@@ -1,0 +1,127 @@
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { basename } from "@/components/Sidebar";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { usePoll } from "@/lib/tracking";
+import type { UsageRow } from "@/types";
+
+const REFRESH_MS = 10_000;
+const MAX_ROWS = 15;
+
+type Range = "today" | "week";
+
+/** Hour key (`2026-10-14T08`, UTC) of local midnight `daysBack` days ago, the format Rust buckets use. */
+function sinceHour(daysBack: number) {
+  const d = new Date();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - daysBack).toISOString().slice(0, 13);
+}
+
+const fmt = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const sum = (rows: UsageRow[], key: "turns" | "input" | "output" | "cacheCreate" | "cacheRead") =>
+  rows.reduce((n, r) => n + r[key], 0);
+
+/** Groups rows by `key`, biggest total (input + output + cache) first. */
+function group(rows: UsageRow[], key: (r: UsageRow) => string) {
+  const map = new Map<string, UsageRow[]>();
+  for (const r of rows) map.set(key(r), [...(map.get(key(r)) ?? []), r]);
+  const total = (rs: UsageRow[]) => sum(rs, "input") + sum(rs, "output") + sum(rs, "cacheCreate") + sum(rs, "cacheRead");
+  return [...map.entries()].sort((a, b) => total(b[1]) - total(a[1]));
+}
+
+export function UsageView({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const [range, setRange] = useState<Range>("today");
+  const [rows, setRows] = useState<UsageRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Refreshes only while the dialog is open, so the app reads no transcripts the rest of the time.
+  usePoll(
+    () => (open ? invoke<UsageRow[]>("usage_query", { since: sinceHour(range === "today" ? 0 : 6) }) : null),
+    (next) => {
+      setRows(next);
+      setError(null);
+    },
+    [open, range],
+    REFRESH_MS,
+  );
+
+  const shown = rows ?? [];
+  const byWorktree = group(shown, (r) => r.cwd);
+  const byModel = group(shown, (r) => r.model);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>Usage</DialogTitle>
+          <DialogDescription>
+            Token đã dùng, không phải tiền. Không có số quota còn lại. Ước lượng từ transcript của Claude Code.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex gap-2">
+          <Button size="sm" variant={range === "today" ? "secondary" : "ghost"} onClick={() => setRange("today")}>
+            Hôm nay
+          </Button>
+          <Button size="sm" variant={range === "week" ? "secondary" : "ghost"} onClick={() => setRange("week")}>
+            7 ngày
+          </Button>
+        </div>
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        {rows === null && <p className="text-sm text-muted-foreground">Đang đọc transcript…</p>}
+        {rows !== null && shown.length === 0 && <p className="text-sm text-muted-foreground">Chưa có dữ liệu trong khoảng này.</p>}
+        {shown.length > 0 && (
+          <>
+            <Table title="Theo worktree" head="Worktree" groups={byWorktree.slice(0, MAX_ROWS)} label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""}`} hint={(rs) => rs[0].cwd} />
+            <Table title="Theo model" head="Model" groups={byModel} label={(rs) => rs[0].model} />
+            <p className="text-xs text-muted-foreground">
+              Tổng: {sum(shown, "turns")} lượt, {fmt.format(sum(shown, "input"))} input, {fmt.format(sum(shown, "output"))} output,{" "}
+              {fmt.format(sum(shown, "cacheCreate"))} cache tạo, {fmt.format(sum(shown, "cacheRead"))} cache đọc.
+            </p>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+type TableProps = {
+  title: string;
+  head: string;
+  groups: [string, UsageRow[]][];
+  label: (rows: UsageRow[]) => string;
+  hint?: (rows: UsageRow[]) => string;
+};
+
+function Table({ title, head, groups, label, hint }: TableProps) {
+  return (
+    <section className="flex flex-col gap-1">
+      <h3 className="text-sm font-medium">{title}</h3>
+      <table className="w-full text-xs tabular-nums">
+        <thead className="text-left text-muted-foreground">
+          <tr>
+            <th className="py-1 font-normal">{head}</th>
+            <th className="text-right font-normal">Lượt</th>
+            <th className="text-right font-normal">Input</th>
+            <th className="text-right font-normal">Output</th>
+            <th className="text-right font-normal">Cache tạo</th>
+            <th className="text-right font-normal">Cache đọc</th>
+          </tr>
+        </thead>
+        <tbody>
+          {groups.map(([key, rs]) => (
+            <tr key={key} className="border-t">
+              <td className="max-w-64 truncate py-1" title={hint?.(rs)}>
+                {label(rs)}
+              </td>
+              <td className="text-right">{sum(rs, "turns")}</td>
+              <td className="text-right">{fmt.format(sum(rs, "input"))}</td>
+              <td className="text-right">{fmt.format(sum(rs, "output"))}</td>
+              <td className="text-right">{fmt.format(sum(rs, "cacheCreate"))}</td>
+              <td className="text-right">{fmt.format(sum(rs, "cacheRead"))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}

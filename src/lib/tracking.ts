@@ -1,0 +1,70 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import type { AgentInfo, Tab, WorktreeStatus } from "@/types";
+
+const POLL_MS = 3000;
+
+/** Calls `load` now and every `ms` while the window is visible. Nothing runs while it is hidden.
+ * A `load` that returns null skips that tick. */
+export function usePoll<T>(load: () => Promise<T | null> | null, apply: (value: T) => void, deps: unknown[], ms = POLL_MS) {
+  useEffect(() => {
+    let timer: number | undefined;
+    let stopped = false;
+    async function tick() {
+      timer = undefined;
+      try {
+        const value = await load();
+        if (!stopped && value !== null) apply(value);
+      } catch (e) {
+        console.error(e);
+      }
+      if (!stopped && !document.hidden) timer = window.setTimeout(tick, ms);
+    }
+    function onVisibility() {
+      if (document.hidden) window.clearTimeout(timer);
+      else if (timer === undefined) void tick();
+    }
+    document.addEventListener("visibilitychange", onVisibility);
+    if (!document.hidden) void tick();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, deps);
+}
+
+/** Replace state only when the content changed, so an unchanged poll does not re-render the app. */
+function keepIfSame<T>(next: T) {
+  return (prev: T) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+}
+
+/** Claude Code state by tab id, for live tabs that run a command. A tab without a session is absent. */
+export function useAgents(tabs: Tab[]): Record<string, AgentInfo> {
+  const [agents, setAgents] = useState<Record<string, AgentInfo>>({});
+  const live = tabs.filter((t) => t.command.length > 0 && !t.exited && t.pid !== null);
+  const key = live.map((t) => `${t.id}:${t.pid}`).join();
+  usePoll(
+    () => (live.length === 0 ? null : invoke<Record<number, AgentInfo>>("agent_status", { pids: live.map((t) => t.pid) })),
+    (byPid) => {
+      const next: Record<string, AgentInfo> = {};
+      for (const t of live) if (byPid[t.pid!]) next[t.id] = byPid[t.pid!];
+      setAgents(keepIfSame(next));
+    },
+    [key],
+  );
+  // Drop the state of tabs that went away without waiting for the next poll.
+  const liveIds = new Set(live.map((t) => t.id));
+  return Object.fromEntries(Object.entries(agents).filter(([id]) => liveIds.has(id)));
+}
+
+/** Changed files and ahead/behind by worktree path. Git calls run one after another in Rust. */
+export function useWorktreeStatus(paths: string[]): Record<string, WorktreeStatus> {
+  const [status, setStatus] = useState<Record<string, WorktreeStatus>>({});
+  usePoll(
+    () => (paths.length === 0 ? null : invoke<Record<string, WorktreeStatus>>("worktree_status", { paths })),
+    (next) => setStatus(keepIfSame(next)),
+    [paths.join("\n")],
+  );
+  return status;
+}

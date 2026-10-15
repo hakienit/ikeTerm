@@ -1,0 +1,123 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+/// What `~/.claude/sessions/<pid>.json` holds. This is Claude Code's internal format, so every
+/// field is optional and unknown fields are ignored.
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct SessionFile {
+    pid: Option<u32>,
+    session_id: Option<String>,
+    status: Option<String>,
+    name: Option<String>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentInfo {
+    /// Raw value from Claude Code: `busy` and `idle` are known, anything else is passed on.
+    pub status: String,
+    pub session_id: Option<String>,
+    pub name: Option<String>,
+}
+
+/// Reads only the file named after `pid`, so the `<pid>.<hash>.key` files next to it are never touched.
+/// A missing, unreadable or mismatched file means no session yet.
+fn read_session(dir: &Path, pid: u32) -> Option<AgentInfo> {
+    let text = fs::read_to_string(dir.join(format!("{pid}.json"))).ok()?;
+    let file: SessionFile = match serde_json::from_str(&text) {
+        Ok(file) => file,
+        Err(e) => {
+            eprintln!("agents: {pid}.json is not readable: {e}");
+            return None;
+        }
+    };
+    if file.pid != Some(pid) {
+        return None;
+    }
+    Some(AgentInfo {
+        status: file.status?,
+        session_id: file.session_id,
+        name: file.name,
+    })
+}
+
+/// Session info for each tab process id. Pids without a live session are left out.
+#[tauri::command(async)]
+pub fn agent_status(app: AppHandle, pids: Vec<u32>) -> Result<HashMap<u32, AgentInfo>, String> {
+    // ponytail: fixed ~/.claude. Honour CLAUDE_CONFIG_DIR if the config dir ever moves.
+    let dir = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude/sessions");
+    Ok(pids.into_iter().filter_map(|pid| Some((pid, read_session(&dir, pid)?))).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn read_session_is_tolerant() {
+        let dir = std::env::temp_dir().join(format!("iketerm-agents-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        write("10.json", r#"{"pid":10,"sessionId":"s","status":"busy","name":"fix","extra":{"a":1}}"#);
+        write("11.json", "{not json");
+        write("12.json", r#"{"pid":99,"status":"idle"}"#);
+        write("13.json", r#"{"pid":13}"#);
+        write("14.json", r#"{"pid":14,"status":"waiting"}"#);
+
+        let busy = read_session(&dir, 10).unwrap();
+        assert_eq!((busy.status.as_str(), busy.session_id.as_deref()), ("busy", Some("s")));
+        assert!(read_session(&dir, 11).is_none(), "broken json");
+        assert!(read_session(&dir, 12).is_none(), "pid mismatch");
+        assert!(read_session(&dir, 13).is_none(), "no status");
+        assert!(read_session(&dir, 15).is_none(), "no file");
+        assert_eq!(read_session(&dir, 14).unwrap().status, "waiting", "unknown status passes through");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Starts the real `claude` (haiku, no prompt sent, so no API call) under a PTY, the way a tab does,
+    /// and checks that the PTY child's pid has a session file. Run: `cargo test real_claude -- --ignored`
+    #[test]
+    #[ignore = "starts the real claude CLI"]
+    fn real_claude_pid_matches_session_file() {
+        use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+        let size = PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 };
+        let pair = native_pty_system().openpty(size).unwrap();
+        let mut cmd = CommandBuilder::new("claude");
+        cmd.args(["--model", "claude-haiku-5-5"]);
+        cmd.env("PATH", crate::pty::login_path().unwrap());
+        for (key, _) in std::env::vars() {
+            if crate::claude::is_session_var(&key) {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.env("TERM", "xterm-256color");
+        // The repo root is already trusted, so no trust prompt blocks startup.
+        cmd.cwd(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+        let mut child = pair.slave.spawn_command(cmd).unwrap();
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while reader.read(&mut buf).is_ok_and(|n| n > 0) {}
+        });
+        let pid = child.process_id().unwrap();
+        let dir = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".claude/sessions");
+        let mut found = None;
+        for _ in 0..60 {
+            if let Some(info) = read_session(&dir, pid) {
+                found = Some(info);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        let _ = child.kill();
+        let info = found.unwrap_or_else(|| panic!("no session file for pty pid {pid} in {}", dir.display()));
+        println!("pid {pid}: status={} sessionId={:?} name={:?}", info.status, info.session_id, info.name);
+    }
+}
