@@ -56,9 +56,41 @@ pub fn add_recent_repo(app: AppHandle, path: String) -> Result<Vec<String>, Stri
     Ok(state.recent_repos)
 }
 
+/// Open tabs from the last run, as the UI wrote them. Rust only stores the text.
+#[tauri::command]
+pub fn load_session(app: AppHandle) -> Result<Option<String>, String> {
+    Ok(fs::read_to_string(data_dir(&app)?.join("session.json")).ok())
+}
+
+#[tauri::command]
+pub fn save_session(app: AppHandle, json: String) -> Result<(), String> {
+    write_atomic(&data_dir(&app)?.join("session.json"), &json)
+}
+
+/// Writes through a temp file, so a crash never leaves half a file.
+fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_atomic_replaces_the_file_and_leaves_no_temp() {
+        let dir = std::env::temp_dir().join(format!("iketerm-state-{}", std::process::id()));
+        let file = dir.join("session.json");
+        write_atomic(&file, "{\"a\":1}").unwrap();
+        write_atomic(&file, "{\"a\":2}").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{\"a\":2}");
+        assert!(!dir.join("session.json.tmp").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn push_recent_moves_repeat_to_front_and_caps_length() {

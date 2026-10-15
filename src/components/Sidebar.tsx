@@ -180,6 +180,9 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
 
 type RowProps = { tab: Tab; agent: AgentInfo | undefined; indent: string; active: boolean; onSelect: (tab: Tab) => void; onClose: (id: string) => void };
 
+/** Claude Code's own status words in Vietnamese. Any other value shows as it is. */
+const STATUS_LABEL: Record<string, string> = { busy: "đang chạy", idle: "rảnh" };
+
 function TabRow({ tab, agent, indent, active, onSelect, onClose }: RowProps) {
   return (
     <div
@@ -189,9 +192,16 @@ function TabRow({ tab, agent, indent, active, onSelect, onClose }: RowProps) {
         active && "bg-sidebar-accent text-foreground",
       )}
     >
-      <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left" onClick={() => onSelect(tab)}>
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left" onClick={() => onSelect(tab)}>
         <TabIcon tab={tab} className="size-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{tab.title}</span>
+          {agent && !tab.exited && (
+            <span className="block truncate text-xs text-muted-foreground" data-testid="agent-line">
+              {[agent.name, STATUS_LABEL[agent.status] ?? agent.status].filter(Boolean).join(" · ")}
+            </span>
+          )}
+        </span>
         {tab.exited ? <span className="shrink-0 text-xs">đã thoát</span> : <AgentDot agent={agent} />}
       </button>
       <Button variant="ghost" size="icon-xs" aria-label={`Đóng ${tab.title}`} className="opacity-0 group-hover:opacity-100" onClick={() => onClose(tab.id)}>

@@ -41,12 +41,14 @@ test("Quick Launch opens a Claude tab that runs `claude` directly", async ({ pag
 });
 
 test("tab badge follows the session status, matched by pty pid", async ({ page }) => {
-  await boot(page, { agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "s", name: "fix login" } } });
   await openClaudeTab(page); // first command tab gets pid 4000
   await expect(page.getByLabel("Đang chạy").first()).toBeVisible();
   await expect(page.getByText("1 agent đang chạy").first()).toBeVisible();
-  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: null } } });
+  await expect(page.getByTestId("agent-line")).toHaveText("fix login · đang chạy");
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: "fix login" } } });
   await expect(page.getByRole("img", { name: "idle" }).first()).toBeVisible({ timeout: 8000 });
+  await expect(page.getByTestId("agent-line")).toHaveText("fix login · rảnh");
   await setFake(page, { agents: { 4000: { status: "waiting", sessionId: "s", name: null } } });
   await expect(page.getByRole("img", { name: "waiting" }).first()).toBeVisible({ timeout: 8000 });
   // A shell tab never gets a badge.
@@ -271,4 +273,48 @@ test("fan-out sends the prompt to the chosen Claude tabs, paste first, then Ente
   expect(writes[0]).toEqual({ id: idleId, data: "\x1b[200~run the tests[201~\x1b[201~" });
   expect(writes[1]).toEqual({ id: idleId, data: "\r" });
   expect(writes.some((w) => w.id === busyId)).toBe(false);
+});
+
+test("a Claude tab is saved with its session id and the next launch resumes it", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "sess-1", name: null } } });
+  await openClaudeTab(page);
+  const saved = () => page.evaluate(() => JSON.parse((window as any).__fake.state.saved ?? "null"));
+  await expect.poll(async () => (await saved())?.tabs?.[1]?.sessionId, { timeout: 8000 }).toBe("sess-1");
+  const snap = await saved();
+  expect(snap.tabs.map((t: any) => [t.title, t.command])).toEqual([["Shell", []], ["Claude", ["claude"]]]);
+  expect(snap.active).toBe(1);
+
+  // Next launch: a fresh page with that snapshot.
+  const second = await page.context().newPage();
+  await installTauri(second, { session: JSON.stringify(snap) });
+  await second.goto("/");
+  await expect.poll(async () => (await callsTo(second, "pty_spawn")).length).toBe(2);
+  const spawns = (await callsTo(second, "pty_spawn")).map((c) => c.args.command);
+  expect(spawns).toContainEqual([]);
+  expect(spawns).toContainEqual(["claude", "--resume", "sess-1"]);
+  await expect(second.locator("aside").getByRole("button", { name: /^Claude/ })).toBeVisible();
+});
+
+test("nothing is saved over the old session before it is restored", async ({ page }) => {
+  const old = JSON.stringify({ tabs: [{ title: "Shell", command: [], repo: null, cwd: null, sessionId: null }], active: 0 });
+  await boot(page, { session: old });
+  const calls = await callsTo(page, "save_session");
+  expect(calls.every((c) => JSON.parse(c.args.json).tabs.length > 0)).toBe(true);
+});
+
+test("notifies when an agent finishes while the window is not focused, and only then", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
+  await openClaudeTab(page);
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible();
+  // Focused window: busy to idle gives no notice.
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: null } } });
+  await expect(page.getByRole("img", { name: "idle" }).first()).toBeVisible({ timeout: 8000 });
+  expect(await callsTo(page, "notification")).toHaveLength(0);
+  // Unfocused window: the next busy to idle does.
+  await page.evaluate(() => (document.hasFocus = () => false));
+  await setFake(page, { agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: null } } });
+  await expect.poll(async () => (await callsTo(page, "notification")).length, { timeout: 8000 }).toBe(1);
+  expect((await callsTo(page, "notification"))[0].args.body).toContain("Claude đã xong");
 });

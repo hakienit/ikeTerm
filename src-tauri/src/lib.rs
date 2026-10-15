@@ -14,6 +14,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(PtyState::default())
         .manage(claude::AskState::default())
         .manage(usage::UsageState::default())
@@ -39,6 +40,8 @@ pub fn run() {
             config::load_config,
             state::recent_repos,
             state::add_recent_repo,
+            state::load_session,
+            state::save_session,
             git::repo_root,
             git::worktree_list,
             git::worktree_add,

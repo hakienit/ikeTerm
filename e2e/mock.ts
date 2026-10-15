@@ -14,6 +14,8 @@ export type Fake = {
   /** Answer of the native confirm dialog. */
   confirm?: boolean;
   dirty?: boolean;
+  /** JSON the app saved in the previous run. */
+  session?: string | null;
   changes?: { path: string; status: string }[];
   diffs?: Record<string, string>;
 };
@@ -46,6 +48,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       askAnswer: "answer",
       confirm: true,
       dirty: false,
+      session: null,
       changes: [],
       diffs: {},
       ...initial,
@@ -74,6 +77,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         state.worktrees = state.worktrees.filter((x: any) => x.path !== a.path);
       },
       worktree_status: () => state.worktreeStatus,
+      load_session: () => state.session,
+      save_session: (a) => {
+        state.saved = a.json;
+        return null;
+      },
       worktree_changes: () => state.changes,
       file_diff: (a) => state.diffs[a.file] ?? "",
       agent_status: (a) => Object.fromEntries(a.pids.filter((p: number) => state.agents[p]).map((p: number) => [p, state.agents[p]])),
@@ -95,6 +103,13 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       "plugin:event|unlisten": () => null,
     };
 
+    // The notification plugin sends through window.Notification. Record what the app asks for.
+    w.Notification = class {
+      static permission = "granted";
+      constructor(title: string, options: any = {}) {
+        calls.push({ cmd: "notification", args: { title, ...options } });
+      }
+    };
     w.__fake = { calls, state, emit };
     w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     w.__TAURI_INTERNALS__ = {

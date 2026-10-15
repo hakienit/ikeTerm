@@ -1,0 +1,20 @@
+import type { AgentInfo, Tab } from "@/types";
+
+/** What is saved about a tab, enough to open it again. */
+export type SavedTab = Pick<Tab, "title" | "command" | "repo" | "cwd"> & { sessionId: string | null };
+export type SavedSession = { tabs: SavedTab[]; active: number };
+
+/** Open tabs plus each Claude session id, so the next launch can resume the conversation. Exited tabs are dropped. */
+export function snapshot(tabs: Tab[], activeId: string | null, agents: Record<string, AgentInfo>): SavedSession {
+  const live = tabs.filter((t) => !t.exited);
+  return {
+    tabs: live.map((t) => ({ title: t.title, command: t.command, repo: t.repo, cwd: t.cwd, sessionId: agents[t.id]?.sessionId ?? null })),
+    active: Math.max(0, live.findIndex((t) => t.id === activeId)),
+  };
+}
+
+/** Command to start a saved tab: `claude` resumes its session when one was recorded, anything else starts as it was. */
+export function resumeCommand(saved: SavedTab): string[] {
+  const program = saved.command[0]?.split(/[\\/]/).pop()?.replace(/\.(cmd|exe)$/i, "");
+  return program === "claude" && saved.sessionId ? [...saved.command, "--resume", saved.sessionId] : saved.command;
+}

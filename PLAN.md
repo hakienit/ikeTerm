@@ -374,7 +374,7 @@ Mặc định, đổi được bất cứ lúc nào:
 
 Test tự động (2026-10-15, macOS):
 
-- `npm run test:e2e`: 20 test Playwright chạy app React thật trong Chromium, chỉ giả phía Rust (`e2e/mock.ts` thay `__TAURI_INTERNALS__`). Phủ: khởi động, Quick Launch, badge busy/idle/status lạ theo pid, cảnh báo `maxBusyAgents`, hỏi trước khi đóng tab busy, tab thoát và Mở lại, zoom, tìm, kéo thả, Usage, `±file ↑↓`, Task mới, tab Setup, xóa worktree dirty, chèn câu trả lời Hỏi Claude (không lọt ESC), dừng polling khi ẩn. Cần Vite ở `localhost:1420` (tự bật nếu chưa chạy).
+- `npm run test:e2e`: 23 test Playwright chạy app React thật trong Chromium, chỉ giả phía Rust (`e2e/mock.ts` thay `__TAURI_INTERNALS__`). Phủ: khởi động, Quick Launch, badge busy/idle/status lạ theo pid, cảnh báo `maxBusyAgents`, hỏi trước khi đóng tab busy, tab thoát và Mở lại, zoom, tìm, kéo thả, Usage, `±file ↑↓`, Task mới, tab Setup, xóa worktree dirty, chèn câu trả lời Hỏi Claude (không lọt ESC), dừng polling khi ẩn. Cần Vite ở `localhost:1420` (tự bật nếu chưa chạy).
 - Từ 2026-10-15 phủ thêm: panel Thay đổi, `Cmd+J`, bấm worktree, gửi prompt nhiều agent. Không phủ: Rust thật, cửa sổ Tauri thật, WebGL (chạy với `--disable-webgl`), Gate B, Windows.
 - `cargo test real_claude_pid_matches_session_file -- --ignored --nocapture`: chạy `claude --model claude-haiku-5-5` thật dưới PTY như một tab, không gửi prompt. **Pid của PTY child trùng pid trong `~/.claude/sessions/<pid>.json`, status `idle`** (2026-10-15). Trong thư mục chưa được tin cậy, `claude` chờ trust prompt và chưa ghi file session, nên badge chưa hiện cho tới khi bạn chấp nhận.
 
@@ -414,6 +414,11 @@ Lưu ý nguồn: trang docs Orca tôi đọc được chỉ là phần giới th
 - **Gửi prompt tới nhiều agent** (nút mũi tên gửi ở thanh trên): chọn các tab Claude, gõ prompt, gửi. Dán bằng bracketed paste rồi Enter ở lần ghi riêng. Agent busy mặc định bỏ chọn. Đây là mục fan-out 3.2 số 6. Chỉ ghi khi bạn bấm Gửi.
 - Bấm tên branch ở sidebar để mở hoặc chuyển tới worktree.
 - Chưa kiểm tay: gửi nhiều agent vào Claude Code thật (Enter sau paste có nhận không), panel Thay đổi trong cửa sổ Tauri.
+
+- **Khôi phục phiên** (2026-10-15, mục 3.2 số 1): app lưu các tab đang mở (tên, command, repo, cwd, session id của Claude) vào `~/.iketerm/session.json` sau mỗi thay đổi. Lần mở sau, mỗi tab Claude chạy lại với `--resume <session id>` (chỉ khi command là `claude`). Tab shell mở lại đúng thư mục, không giữ scrollback. Tab đã thoát không được lưu. Chưa có session id (chưa qua trust prompt hoặc chưa thấy file session) thì tab mở như mới. Không lưu gì trước khi khôi phục xong, để không ghi đè phiên cũ bằng danh sách rỗng. Check: `node --experimental-strip-types src/lib/session.check.ts`. Đã kiểm với Claude thật (2026-10-15, haiku, `claude -p`): `--resume <id>` nhận id của lần chạy trước và giữ nguyên session id. Chưa kiểm dạng tương tác (tab thật).
+
+- **Thông báo khi xong** (mục 3.2 số 2): agent chuyển busy sang idle lúc cửa sổ không có focus thì gửi thông báo hệ thống ("<tab> đã xong (<branch>)"). Dùng `tauri-plugin-notification`, chỉ cấp quyền hỏi, kiểm tra và gửi. Lần đầu macOS hỏi quyền; từ chối thì im lặng. Giới hạn: polling dừng khi cửa sổ ẩn hoặc thu nhỏ, nên các trường hợp đó không có thông báo. Chưa kiểm tay trên macOS thật.
+- **Sidebar hai tầng**: dưới tên tab Claude có dòng phụ `<name của session> · đang chạy|rảnh`. `name` lấy từ `~/.claude/sessions/<pid>.json`.
 
 Làm sau, theo phase:
 

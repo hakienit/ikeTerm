@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
@@ -18,6 +18,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd } from "@/components/ui/kbd";
+import { resumeCommand, snapshot, type SavedSession } from "@/lib/session";
+import { notifyDone } from "@/lib/notify";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals, zoomFont } from "@/lib/terminals";
 import { useAgents, useWorktreeStatus } from "@/lib/tracking";
@@ -79,10 +81,51 @@ export default function App() {
     return () => window.removeEventListener("focus", reload);
   }, [recent]);
 
-  // Open one shell tab at startup.
+  // Open the tabs of the last run, each Claude tab resuming its session. With nothing saved, open one shell tab.
+  const started = useRef(false);
+  const [ready, setReady] = useState(false);
   useEffect(() => {
-    if (presets.length > 0 && tabs.length === 0) addTab(presets[0]);
+    if (presets.length === 0 || started.current) return;
+    started.current = true;
+    invoke<string | null>("load_session")
+      .then((json) => {
+        const saved: SavedSession | null = json ? JSON.parse(json) : null;
+        if (!saved || saved.tabs.length === 0) return addTab(presets[0]);
+        const opened: Tab[] = saved.tabs.map((s) => ({
+          id: crypto.randomUUID(), title: s.title, command: resumeCommand(s), repo: s.repo, cwd: s.cwd, pid: null, exited: false, run: 0,
+        }));
+        setTabs(opened);
+        const current = opened[Math.min(saved.active, opened.length - 1)];
+        setRepo(current.repo);
+        setActiveId(current.id);
+      })
+      .catch((e) => {
+        setError(`Không khôi phục được phiên trước: ${String(e)}`);
+        addTab(presets[0]);
+      })
+      // Same render as the tabs above, so the save below never sees an empty list.
+      .finally(() => setReady(true));
   }, [presets]);
+
+  // An agent that goes from busy to idle while the window is not focused: tell the user.
+  // ponytail: polling stops while the window is hidden or minimized, so those cases get no notice.
+  const lastStatus = useRef<Record<string, string>>({});
+  useEffect(() => {
+    for (const t of tabs) {
+      const now = agents[t.id]?.status;
+      if (lastStatus.current[t.id] === "busy" && now === "idle" && !document.hasFocus()) {
+        notifyDone(`${t.title} đã xong${branchOf(t) ? ` (${branchOf(t)})` : ""}`).catch(console.error);
+      }
+      if (now) lastStatus.current[t.id] = now;
+      else delete lastStatus.current[t.id];
+    }
+  }, [agents]);
+
+  // Save the open tabs after every change. Nothing is saved before the restore above has run.
+  const sessionJson = JSON.stringify(snapshot(tabs, activeId, agents));
+  useEffect(() => {
+    if (ready) invoke("save_session", { json: sessionJson }).catch(console.error);
+  }, [ready, sessionJson]);
 
   // The search bar belongs to one tab, so it closes when another tab becomes active.
   useEffect(() => setSearchOpen(false), [activeId]);
