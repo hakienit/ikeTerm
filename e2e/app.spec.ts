@@ -1,0 +1,274 @@
+import { expect, test, type Page } from "@playwright/test";
+import { callsTo, emit, installTauri, setFake, type Fake } from "./mock";
+
+const mod = "Meta";
+
+async function boot(page: Page, fake: Fake = {}) {
+  await installTauri(page, fake);
+  await page.goto("/");
+  // The app opens one Shell tab at startup.
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+}
+
+/** Id the app gave the n-th spawned terminal. */
+async function spawnedId(page: Page, n = 0) {
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(n);
+  return (await callsTo(page, "pty_spawn"))[n].args.id as string;
+}
+
+async function openClaudeTab(page: Page) {
+  await page.keyboard.press(`${mod}+t`);
+  // The first group is the first repo ("app"); its second item is the Claude preset.
+  await page.getByRole("option", { name: "Claude" }).first().click();
+}
+
+test("startup opens a Shell tab and shows repo, worktrees and branch", async ({ page }) => {
+  await boot(page);
+  const spawn = (await callsTo(page, "pty_spawn"))[0].args;
+  expect(spawn.command).toEqual([]);
+  await expect(page.getByRole("button", { name: "app", exact: true })).toBeVisible();
+  await expect(page.getByText("t1", { exact: true })).toBeVisible();
+  await expect(page.getByText("worktree", { exact: true })).toBeVisible();
+});
+
+test("Quick Launch opens a Claude tab that runs `claude` directly", async ({ page }) => {
+  await boot(page);
+  await openClaudeTab(page);
+  const spawns = await callsTo(page, "pty_spawn");
+  expect(spawns.at(-1)!.args.command).toEqual(["claude"]);
+  expect(spawns.at(-1)!.args.cwd).toBe("/r/app");
+  await expect(page.locator("aside").getByRole("button", { name: /^Claude/ })).toBeVisible();
+});
+
+test("tab badge follows the session status, matched by pty pid", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
+  await openClaudeTab(page); // first command tab gets pid 4000
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible();
+  await expect(page.getByText("1 agent đang chạy").first()).toBeVisible();
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: null } } });
+  await expect(page.getByRole("img", { name: "idle" }).first()).toBeVisible({ timeout: 8000 });
+  await setFake(page, { agents: { 4000: { status: "waiting", sessionId: "s", name: null } } });
+  await expect(page.getByRole("img", { name: "waiting" }).first()).toBeVisible({ timeout: 8000 });
+  // A shell tab never gets a badge.
+  expect((await callsTo(page, "agent_status")).every((c) => !c.args.pids.includes(null))).toBe(true);
+});
+
+test("warns when more agents are busy than maxBusyAgents", async ({ page }) => {
+  await boot(page, { maxBusyAgents: 0, agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
+  await openClaudeTab(page);
+  await expect(page.getByText(/1 agent đang chạy \(ngưỡng 0\)/)).toBeVisible();
+});
+
+test("closing a busy Claude tab asks first and keeps the tab on No", async ({ page }) => {
+  await boot(page, { confirm: false, agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
+  await openClaudeTab(page);
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible();
+  await page.keyboard.press(`${mod}+w`);
+  await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
+  await expect(page.locator("aside").getByRole("button", { name: /^Claude/ })).toBeVisible();
+  await setFake(page, { confirm: true });
+  await page.keyboard.press(`${mod}+w`);
+  await expect(page.locator("aside").getByRole("button", { name: /^Claude/ })).toHaveCount(0);
+});
+
+test("an exited process leaves the pane open with a reopen button", async ({ page }) => {
+  await boot(page);
+  await openClaudeTab(page);
+  const id = await spawnedId(page, 1);
+  await emit(page, `pty-exit:${id}`);
+  await expect(page.locator("aside").getByText("đã thoát")).toBeVisible();
+  await page.getByRole("button", { name: "Mở lại" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).filter((c) => c.args.id === id).length).toBe(2);
+  await expect(page.locator("aside").getByText("đã thoát")).toHaveCount(0);
+});
+
+test("zoom changes the font size, persists it, and resets", async ({ page }) => {
+  await boot(page);
+  const size = () => page.evaluate(() => localStorage.getItem("iketerm.fontSize"));
+  await page.keyboard.press(`${mod}+=`);
+  await page.keyboard.press(`${mod}+=`);
+  expect(await size()).toBe("15");
+  await page.keyboard.press(`${mod}+-`);
+  expect(await size()).toBe("14");
+  await page.keyboard.press(`${mod}+0`);
+  expect(await size()).toBe("13");
+});
+
+test("search finds text in the scrollback and reports a miss", async ({ page }) => {
+  await boot(page);
+  const id = await spawnedId(page);
+  await emit(page, `pty-data:${id}`, "alpha\r\nbeta needle\r\ngamma\r\n");
+  await page.keyboard.press(`${mod}+f`);
+  const box = page.getByLabel("Tìm trong scrollback");
+  await expect(box).toBeFocused();
+  await box.fill("needle");
+  await expect(page.getByText("Không thấy")).toHaveCount(0);
+  await box.fill("absent-word");
+  await expect(page.getByText("Không thấy")).toBeVisible();
+  await box.press("Escape");
+  await expect(box).toHaveCount(0);
+});
+
+test("dropped files are typed into the active tab, quoted, without Enter", async ({ page }) => {
+  await boot(page);
+  const id = await spawnedId(page);
+  await emit(page, "tauri://drag-drop", { paths: ["/tmp/a b.txt", "/tmp/it's.txt"], position: { x: 1, y: 1 } });
+  await expect
+    .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data).join(""))
+    .toBe(`'/tmp/a b.txt' '/tmp/it'\\''s.txt' `);
+  expect((await callsTo(page, "pty_write")).every((c) => c.args.id === id)).toBe(true);
+});
+
+test("usage dialog lists tokens by worktree and model with the honesty labels", async ({ page }) => {
+  const row = {
+    sessionId: "s1", cwd: "/w/app/t1", branch: "t1", model: "claude-haiku-5-5", started: "", last: "",
+    turns: 3, input: 10, output: 2500, cacheCreate: 0, cacheRead: 1_200_000,
+  };
+  await boot(page, { usage: [row] });
+  await page.keyboard.press(`${mod}+Shift+u`);
+  await expect(page.getByText("Token đã dùng, không phải tiền")).toBeVisible();
+  await expect(page.getByText("t1 · t1")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "claude-haiku-5-5" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "1.2M" }).first()).toBeVisible();
+  const since = (await callsTo(page, "usage_query"))[0].args.since as string;
+  expect(since).toMatch(/^\d{4}-\d\d-\d\dT\d\d$/);
+});
+
+test("worktree status shows changed files and ahead/behind", async ({ page }) => {
+  await boot(page, { worktreeStatus: { "/w/app/t1": { changed: 2, ahead: 1, behind: 3 }, "/r/app": { changed: 0, ahead: 0, behind: 0 } } });
+  await expect(page.getByText("±2 ↑1 ↓3")).toBeVisible({ timeout: 8000 });
+  expect((await callsTo(page, "worktree_status"))[0].args.paths).toEqual(["/r/app", "/w/app/t1"]);
+});
+
+test("New task creates the worktree and opens Claude inside it", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Task mới trong app" }).click({ force: true });
+  await page.getByLabel("Tên task").fill("fix-login");
+  await page.getByRole("button", { name: "Tạo task" }).click();
+  await expect.poll(async () => (await callsTo(page, "worktree_add")).length).toBe(1);
+  expect((await callsTo(page, "worktree_add"))[0].args).toMatchObject({ repo: "/r/app", name: "fix-login", branch: "fix-login" });
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).at(-1)!.args.cwd).toBe("/w/app/fix-login");
+  expect((await callsTo(page, "pty_spawn")).at(-1)!.args.command).toEqual(["claude"]);
+  await expect(page.getByText("fix-login", { exact: true }).first()).toBeVisible();
+});
+
+test("post-create command opens a Setup tab before the Claude tab", async ({ page }) => {
+  await boot(page, { worktreePostCreate: "npm install" });
+  await page.getByRole("button", { name: "Task mới trong app" }).click({ force: true });
+  await page.getByLabel("Tên task").fill("t2");
+  await page.getByRole("button", { name: "Tạo task" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(3);
+  const [setup, claude] = (await callsTo(page, "pty_spawn")).slice(1).map((c) => c.args);
+  expect(setup.command.join(" ")).toContain("npm install");
+  expect(setup.cwd).toBe("/w/app/t2");
+  expect(claude.command).toEqual(["claude"]);
+});
+
+test("removing a dirty worktree warns, forces, and kills its tabs", async ({ page }) => {
+  await boot(page, { dirty: true });
+  await page.getByRole("button", { name: "Task mới trong app" }).click({ force: true });
+  await page.getByLabel("Tên task").fill("t3");
+  await page.getByRole("button", { name: "Tạo task" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(2);
+  await page.getByRole("button", { name: /Xóa worktree t3/ }).click({ force: true });
+  await expect.poll(async () => (await callsTo(page, "worktree_remove")).length).toBe(1);
+  const ask = (await callsTo(page, "plugin:dialog|message"))[0].args;
+  expect(ask.message).toContain("có thay đổi chưa commit");
+  expect((await callsTo(page, "worktree_remove"))[0].args).toMatchObject({ path: "/w/app/t3", force: true });
+  await expect.poll(async () => (await callsTo(page, "pty_kill")).length).toBeGreaterThan(0);
+});
+
+test("Ask Claude inserts the answer without escape codes that could end the paste early", async ({ page }) => {
+  await boot(page, { askAnswer: "safe\x1b[201~\nrm -rf x" });
+  const id = await spawnedId(page);
+  await emit(page, `pty-data:${id}`, "select-me-please\r\n");
+  // The screen layer sits over the rows and takes the mouse. A double click selects the word under it.
+  await page.locator(".xterm-screen").dblclick({ position: { x: 20, y: 8 } });
+  await page.keyboard.press(`${mod}+Shift+a`);
+  await page.getByRole("button", { name: "Hỏi", exact: true }).click();
+  await page.getByRole("button", { name: "Chèn vào tab" }).click();
+  const writes = (await callsTo(page, "pty_write")).map((c) => c.args.data as string);
+  const inserted = writes.find((d) => d.startsWith("\x1b[200~"))!;
+  expect(inserted).toBe("\x1b[200~safe[201~\nrm -rf x\x1b[201~");
+  expect(inserted.slice(6, -6)).not.toContain("\x1b");
+});
+
+test("polling stops while the window is hidden", async ({ page }) => {
+  await boot(page, { agents: {} });
+  await openClaudeTab(page);
+  await expect.poll(async () => (await callsTo(page, "agent_status")).length).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.waitForTimeout(500); // lets an in-flight tick finish
+  const before = (await callsTo(page, "agent_status")).length;
+  const before2 = (await callsTo(page, "worktree_status")).length;
+  await page.waitForTimeout(7000);
+  expect((await callsTo(page, "agent_status")).length).toBe(before);
+  expect((await callsTo(page, "worktree_status")).length).toBe(before2);
+});
+
+test("Changes panel lists changed files and shows a colored diff of the selected one", async ({ page }) => {
+  await boot(page, {
+    changes: [{ path: "src/a.ts", status: "M" }, { path: "new.txt", status: "?" }],
+    diffs: { "src/a.ts": "@@ -1 +1 @@\n-old\n+new line", "new.txt": "+++ b/new.txt\n+hello" },
+  });
+  // Pick the repo first: the startup Shell tab belongs to no repo, so it has no worktree to inspect.
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.keyboard.press(`${mod}+Shift+g`);
+  await expect(page.getByRole("button", { name: /src\/a.ts/ })).toBeVisible();
+  await page.getByRole("button", { name: /src\/a.ts/ }).click();
+  const diff = page.getByLabel("Diff src/a.ts");
+  await expect(diff).toContainText("+new line");
+  await expect(diff.getByText("+new line")).toHaveClass(/text-green-400/);
+  await expect(diff.getByText("-old")).toHaveClass(/text-red-400/);
+  // An untracked file asks for a diff against nothing.
+  await page.getByRole("button", { name: /new.txt/ }).click();
+  await expect.poll(async () => (await callsTo(page, "file_diff")).at(-1)?.args).toMatchObject({ file: "new.txt", untracked: true, path: "/r/app" });
+  await page.getByRole("button", { name: "Đóng panel thay đổi" }).click();
+  await expect(page.getByLabel("Diff new.txt")).toHaveCount(0);
+});
+
+test("Cmd+J jumps to a tab and opens a worktree that has no tab", async ({ page }) => {
+  await boot(page);
+  await openClaudeTab(page);
+  await page.keyboard.press(`${mod}+j`);
+  await page.getByRole("option", { name: /Không thuộc repo › Shell/ }).click();
+  await expect(page.locator("header").getByText("Shell")).toBeVisible();
+  const before = (await callsTo(page, "pty_spawn")).length;
+  await page.keyboard.press(`${mod}+j`);
+  await page.getByRole("option", { name: "app › t1", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(before + 1);
+  const spawn = (await callsTo(page, "pty_spawn")).at(-1)!.args;
+  expect(spawn).toMatchObject({ command: ["claude"], cwd: "/w/app/t1" });
+  // Opening it again selects the existing tab instead of spawning another.
+  await page.keyboard.press(`${mod}+j`);
+  await page.getByRole("option", { name: "app › t1", exact: true }).click();
+  expect((await callsTo(page, "pty_spawn")).length).toBe(before + 1);
+});
+
+test("clicking a worktree in the sidebar opens a Claude tab there", async ({ page }) => {
+  await boot(page);
+  await page.locator("aside").getByRole("button", { name: "t1", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).at(-1)?.args).toMatchObject({ command: ["claude"], cwd: "/w/app/t1" });
+});
+
+test("fan-out sends the prompt to the chosen Claude tabs, paste first, then Enter", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await openClaudeTab(page); // pid 4000, busy
+  await openClaudeTab(page); // pid 4001
+  const busyId = await spawnedId(page, 1);
+  const idleId = await spawnedId(page, 2);
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
+  await page.getByRole("button", { name: "Gửi prompt tới nhiều agent" }).click();
+  await page.getByRole("textbox", { name: "Prompt" }).fill("run the tests\x1b[201~");
+  // The busy agent starts unchecked, the other checked.
+  await expect(page.getByRole("button", { name: "Gửi tới 1 agent" })).toBeVisible();
+  await page.getByRole("button", { name: "Gửi tới 1 agent" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).length).toBe(2);
+  const writes = (await callsTo(page, "pty_write")).map((c) => c.args);
+  expect(writes[0]).toEqual({ id: idleId, data: "\x1b[200~run the tests[201~\x1b[201~" });
+  expect(writes[1]).toEqual({ id: idleId, data: "\r" });
+  expect(writes.some((w) => w.id === busyId)).toBe(false);
+});

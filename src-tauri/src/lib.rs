@@ -1,0 +1,57 @@
+mod agents;
+mod claude;
+mod config;
+mod git;
+mod pty;
+mod state;
+mod usage;
+
+use pty::PtyState;
+use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(PtyState::default())
+        .manage(claude::AskState::default())
+        .manage(usage::UsageState::default())
+        .setup(|app| {
+            // Replaces the default menu, whose Close Window item would take Cmd+W from the tabs.
+            let handle = app.handle();
+            let app_menu = Submenu::with_items(
+                handle,
+                "ikeTerm",
+                true,
+                &[&PredefinedMenuItem::quit(handle, None)?],
+            )?;
+            handle.set_menu(Menu::with_items(handle, &[&app_menu])?)?;
+            // Resolve PATH in the background so the first tab does not wait for the login shell.
+            std::thread::spawn(pty::login_path);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            pty::pty_spawn,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_kill,
+            config::load_config,
+            state::recent_repos,
+            state::add_recent_repo,
+            git::repo_root,
+            git::worktree_list,
+            git::worktree_add,
+            git::worktree_check,
+            git::worktree_remove,
+            git::worktree_status,
+            git::worktree_changes,
+            git::file_diff,
+            agents::agent_status,
+            usage::usage_query,
+            claude::ask_claude,
+            claude::cancel_claude,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running ikeTerm");
+}

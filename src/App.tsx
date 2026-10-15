@@ -1,0 +1,461 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
+import { FolderOpen, Plus, RotateCw, TerminalSquare, TriangleAlert, X } from "lucide-react";
+import { ChangesPanel } from "@/components/ChangesPanel";
+import { FanOutDialog } from "@/components/FanOutDialog";
+import { JumpDialog } from "@/components/JumpDialog";
+import { AskPanel } from "@/components/AskPanel";
+import { NewTaskDialog } from "@/components/NewTaskDialog";
+import { SearchBar } from "@/components/SearchBar";
+import { QuickLaunch } from "@/components/QuickLaunch";
+import { AgentDot, Sidebar, TabIcon, basename, tabDir } from "@/components/Sidebar";
+import { UsageView } from "@/components/UsageView";
+import { TopBar } from "@/components/TopBar";
+import { TerminalView } from "@/components/TerminalView";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Kbd } from "@/components/ui/kbd";
+import { shellQuote } from "@/lib/shellQuote";
+import { terminals, zoomFont } from "@/lib/terminals";
+import { useAgents, useWorktreeStatus } from "@/lib/tracking";
+import { cn } from "@/lib/utils";
+import type { LoadedConfig, Preset, Tab, Worktree, WorktreeState } from "@/types";
+
+const isMac = navigator.platform.startsWith("Mac");
+const mod = isMac ? "⌘" : "Ctrl⇧";
+const MAX_PANES = 16;
+// Cmd +/-/0 on macOS, Ctrl +/-/0 on Windows. Shift is allowed because "+" needs it on most layouts.
+const ZOOM_KEYS: Record<string, number> = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1, Digit0: 0, Numpad0: 0 };
+
+type Ask = { key: string; tabId: string; selection: string; cwd: string | null };
+
+export default function App() {
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [tabs, setTabs] = useState<Tab[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [repo, setRepo] = useState<string | null>(null);
+  const [recent, setRecent] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const [launchOpen, setLaunchOpen] = useState(false);
+  const [grid, setGrid] = useState(false);
+  const [worktrees, setWorktrees] = useState<Record<string, Worktree[]>>({});
+  const [postCreate, setPostCreate] = useState("");
+  const [maxBusy, setMaxBusy] = useState(3);
+  const [usageOpen, setUsageOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [fanOpen, setFanOpen] = useState(false);
+  const [newTaskRepo, setNewTaskRepo] = useState<string | null>(null);
+
+  // Tabs of the current repo, in strip order. Other repos' tabs stay mounted but hidden.
+  const shown = tabs.filter((t) => t.repo === repo);
+  const agents = useAgents(tabs);
+  // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.
+  const worktreeStatus = useWorktreeStatus(Object.values(worktrees).flatMap((list) => list.map((w) => w.path)));
+  const busyCount = Object.values(agents).filter((a) => a.status === "busy").length;
+
+  useEffect(() => {
+    invoke<LoadedConfig>("load_config").then((config) => {
+      setPresets(config.presets);
+      setPostCreate(config.worktreePostCreate);
+      setMaxBusy(config.maxBusyAgents);
+      if (config.error) setError(`config.json: ${config.error}`);
+    });
+    invoke<string[]>("recent_repos")
+      .then(setRecent)
+      .catch((e) => setError(String(e)));
+  }, []);
+
+  // Worktrees can change outside the app, so reload them when the repo list changes and on window focus.
+  useEffect(() => {
+    const reload = () => recent.forEach((r) => void refreshWorktrees(r));
+    reload();
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+  }, [recent]);
+
+  // Open one shell tab at startup.
+  useEffect(() => {
+    if (presets.length > 0 && tabs.length === 0) addTab(presets[0]);
+  }, [presets]);
+
+  // The search bar belongs to one tab, so it closes when another tab becomes active.
+  useEffect(() => setSearchOpen(false), [activeId]);
+
+  // Dropped files become shell-quoted paths typed into the active tab, with no Enter.
+  useEffect(() => {
+    const unlisten = getCurrentWebview().onDragDropEvent((e) => {
+      if (e.payload.type !== "drop" || !activeId || e.payload.paths.length === 0) return;
+      terminals.get(activeId)?.paste(e.payload.paths.map((p) => shellQuote(p, !isMac)).join(" ") + " ");
+    });
+    return () => void unlisten.then((fn) => fn());
+  }, [activeId]);
+
+  // Keys are caught in the capture phase so the terminal never sees them.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      // Zoom uses plain Ctrl on Windows, so it is checked before the Ctrl+Shift rule below.
+      const zoomKey = isMac ? e.metaKey : e.ctrlKey;
+      const zoom = zoomKey && !e.altKey ? ZOOM_KEYS[e.code] : undefined;
+      if (zoom !== undefined) {
+        zoomFont(zoom);
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      const modifier = isMac ? e.metaKey : e.ctrlKey && e.shiftKey;
+      if (!modifier) return;
+      const digit = /^Digit([1-9])$/.exec(e.code);
+      if (e.code === "KeyT" && presets.length > 0) {
+        setLaunchOpen(true);
+      } else if (e.code === "KeyW" && activeId) {
+        closeTab(activeId);
+      } else if (e.code === "KeyA" && e.shiftKey) {
+        openAsk();
+      } else if (e.code === "KeyU" && e.shiftKey) {
+        setUsageOpen(true);
+      } else if (e.code === "KeyG" && e.shiftKey) {
+        setChangesOpen((o) => !o);
+      } else if (e.code === "KeyJ") {
+        setJumpOpen(true);
+      } else if (e.code === "KeyF" && activeId) {
+        setSearchOpen(true);
+      } else if (digit && shown[Number(digit[1]) - 1]) {
+        setActiveId(shown[Number(digit[1]) - 1].id);
+      } else {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [presets, tabs, activeId, repo, agents]);
+
+  async function refreshWorktrees(path: string) {
+    try {
+      const list = await invoke<Worktree[]>("worktree_list", { repo: path });
+      setWorktrees((prev) => ({ ...prev, [path]: list }));
+    } catch {
+      // The repo may have been moved or deleted. Keep the last known list.
+    }
+  }
+
+  function addTab(preset: Preset, target: string | null = repo, cwd: string | null = null) {
+    const same = tabs.filter((t) => t.repo === target && t.cwd === cwd && t.title.replace(/ \d+$/, "") === preset.name).length;
+    const tab: Tab = {
+      id: crypto.randomUUID(),
+      title: same === 0 ? preset.name : `${preset.name} ${same + 1}`,
+      command: preset.command,
+      repo: target,
+      cwd,
+      pid: null,
+      exited: false,
+      run: 0,
+    };
+    setTabs((prev) => [...prev, tab]);
+    setRepo(target);
+    setActiveId(tab.id);
+  }
+
+  function patchTab(id: string, patch: Partial<Tab>) {
+    setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  }
+
+  async function closeTab(id: string) {
+    const closing = tabs.find((t) => t.id === id);
+    if (!closing) return;
+    if (agents[id]?.status === "busy") {
+      const ok = await confirmDialog(`Agent trong tab "${closing.title}" đang chạy. Đóng tab sẽ dừng agent.`, {
+        title: "Đóng tab",
+        kind: "warning",
+      });
+      if (!ok) return;
+    }
+    const siblings = tabs.filter((t) => t.repo === closing.repo);
+    const i = siblings.findIndex((t) => t.id === id);
+    setTabs(tabs.filter((t) => t.id !== id));
+    if (ask?.tabId === id) setAsk(null);
+    if (id === activeId) setActiveId(siblings[i + 1]?.id ?? siblings[i - 1]?.id ?? null);
+  }
+
+  /** Selects the first tab in a worktree, or opens a Claude tab there when it has none. */
+  function openWorktree(target: string, wt: Worktree) {
+    const cwd = wt.isMain ? null : wt.path;
+    const existing = tabs.find((t) => t.repo === target && t.cwd === cwd);
+    if (existing) selectTab(existing);
+    else addTab(presets.find((p) => p.command.length > 0) ?? presets[0], target, cwd);
+  }
+
+  function selectTab(tab: Tab) {
+    setRepo(tab.repo);
+    setActiveId(tab.id);
+  }
+
+  function selectRepo(path: string | null) {
+    setRepo(path);
+    setActiveId(tabs.find((t) => t.repo === path)?.id ?? null);
+  }
+
+  function openAsk() {
+    if (!activeId) return;
+    const selection = terminals.get(activeId)?.getSelection().trim() ?? "";
+    if (!selection) {
+      setError("Chọn text trong terminal trước khi hỏi Claude.");
+      return;
+    }
+    const tab = tabs.find((t) => t.id === activeId);
+    const cwd = tab ? tabDir(tab) : null;
+    setAsk({ key: crypto.randomUUID(), tabId: activeId, selection, cwd });
+  }
+
+  async function openRepo() {
+    try {
+      const picked = await open({ directory: true, multiple: false });
+      if (typeof picked !== "string") return;
+      const root = await invoke<string>("repo_root", { path: picked });
+      setRecent(await invoke<string[]>("add_recent_repo", { path: root }));
+      selectRepo(root);
+      setError(null);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  async function createTask(target: string, name: string, branch: string) {
+    const wt = await invoke<Worktree>("worktree_add", { repo: target, name, branch });
+    await refreshWorktrees(target);
+    if (postCreate.trim()) {
+      // Run the post-create command in its own tab, then leave a shell open there.
+      const command = isMac
+        ? ["/bin/sh", "-c", `${postCreate}; exec "\${SHELL:-/bin/zsh}" -l`]
+        : ["powershell.exe", "-NoExit", "-Command", postCreate];
+      addTab({ name: "Setup", command }, target, wt.path);
+    }
+    addTab(presets.find((p) => p.command.length > 0) ?? presets[0], target, wt.path);
+  }
+
+  async function removeWorktree(target: string, wt: Worktree) {
+    try {
+      const state = await invoke<WorktreeState>("worktree_check", { path: wt.path });
+      const risks = [state.dirty && "có thay đổi chưa commit", state.unpushed && "có commit chưa push"].filter(Boolean);
+      const ok = await confirmDialog(
+        `Xóa thư mục worktree ${wt.path}?\n${risks.length ? `Cảnh báo: ${risks.join(" và ")}. Thay đổi chưa commit sẽ mất.\n` : ""}Branch ${wt.branch ?? ""} được giữ lại.`,
+        { title: "Xóa worktree", kind: "warning" },
+      );
+      if (!ok) return;
+      await invoke("worktree_remove", { repo: target, path: wt.path, force: state.dirty });
+      const gone = tabs.filter((t) => t.cwd === wt.path).map((t) => t.id);
+      setTabs((prev) => prev.filter((t) => t.cwd !== wt.path));
+      if (activeId && gone.includes(activeId)) setActiveId(null);
+      await refreshWorktrees(target);
+      setError(null);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  const branchOf = (t: Tab) => {
+    const list = t.repo ? worktrees[t.repo] : undefined;
+    return (list?.find((w) => w.path === tabDir(t)) ?? list?.find((w) => w.isMain))?.branch ?? null;
+  };
+  const tabLabel = (t: Tab) => [t.repo ? basename(t.repo) : "Không thuộc repo", branchOf(t), t.title].filter(Boolean).join(" › ");
+  const claudeTabs = tabs.filter((t) => t.command.length > 0 && !t.exited);
+
+  // Grid shows the repo's tabs side by side, up to MAX_PANES (4x4). Otherwise only the active tab.
+  const active = shown.find((t) => t.id === activeId);
+
+  // Branch of the active tab's worktree, for the top bar.
+  const activeWorktree = active && repo ? worktrees[repo]?.find((w) => w.path === (tabDir(active) ?? "")) : undefined;
+  const branch = (activeWorktree ?? (repo ? worktrees[repo]?.find((w) => w.isMain) : undefined))?.branch ?? null;
+  const visible = grid ? shown.slice(0, MAX_PANES) : active ? [active] : [];
+  // A tab past the cap swaps in for the last pane, so the active tab is never hidden.
+  if (grid && active && !visible.includes(active)) visible[MAX_PANES - 1] = active;
+  const n = visible.length;
+  // 1 column for 1 pane, 2 up to 4 panes, then the nearest square, at most 4. Three panes use
+  // the Deck layout: one tall pane on the left, two stacked on the right.
+  const cols = n <= 1 ? 1 : n <= 4 ? 2 : Math.min(4, Math.ceil(Math.sqrt(n)));
+  const rows = n === 3 ? 2 : Math.max(1, Math.ceil(n / cols));
+  const gridStyle = {
+    gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+    gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+  };
+
+  return (
+    <div className="flex h-full flex-col bg-background text-foreground">
+      <div className="flex min-h-0 flex-1">
+        <Sidebar
+          repos={recent}
+          repo={repo}
+          tabs={tabs}
+          activeId={activeId}
+          onSelectRepo={selectRepo}
+          onSelectTab={selectTab}
+          onCloseTab={(id) => void closeTab(id)}
+          worktrees={worktrees}
+          agents={agents}
+          worktreeStatus={worktreeStatus}
+          busyCount={busyCount}
+          onOpenRepo={openRepo}
+          onLaunch={() => setLaunchOpen(true)}
+          onNewTask={setNewTaskRepo}
+          onRemoveWorktree={removeWorktree}
+          onOpenWorktree={openWorktree}
+        />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <TopBar
+            repo={repo}
+            branch={branch}
+            tabTitle={active?.title ?? null}
+            grid={grid}
+            onToggleGrid={() => setGrid((g) => !g)}
+            onAsk={openAsk}
+            onUsage={() => setUsageOpen(true)}
+            changes={changesOpen}
+            onToggleChanges={() => setChangesOpen((o) => !o)}
+            onFanOut={() => setFanOpen(true)}
+          />
+          {error && (
+            <Alert variant="destructive" className="rounded-none">
+              <AlertDescription className="whitespace-pre-wrap">{error}</AlertDescription>
+            </Alert>
+          )}
+          {searchOpen && activeId && <SearchBar key={activeId} tabId={activeId} onClose={() => setSearchOpen(false)} />}
+          <main className="relative min-h-0 flex-1">
+            <div className="absolute inset-0 grid gap-2 p-2" style={gridStyle}>
+              {tabs.map((t) => {
+                const shownIndex = visible.findIndex((v) => v.id === t.id);
+                const isShown = shownIndex >= 0;
+                return (
+                  <section
+                    key={t.id}
+                    onMouseDown={() => setActiveId(t.id)}
+                    className={cn(
+                      "min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border bg-[#0a0a0a]",
+                      isShown ? "flex" : "hidden",
+                      isShown && visible.length === 3 && shownIndex === 0 && "row-span-2",
+                      t.id === activeId && visible.length > 1 && "border-ring",
+                    )}
+                  >
+                    <div className="flex h-7 shrink-0 items-center gap-2 border-b bg-sidebar px-2 text-xs text-muted-foreground">
+                      <TabIcon tab={t} className="size-3.5 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                      <AgentDot agent={agents[t.id]} />
+                      {t.exited && (
+                        <Button variant="ghost" size="xs" onClick={() => patchTab(t.id, { exited: false, pid: null, run: t.run + 1 })}>
+                          <RotateCw data-icon="inline-start" />
+                          Mở lại
+                        </Button>
+                      )}
+                      <Button variant="ghost" size="icon-xs" aria-label={`Đóng ${t.title}`} onClick={() => void closeTab(t.id)}>
+                        <X />
+                      </Button>
+                    </div>
+                    <div className="min-h-0 flex-1">
+                      <TerminalView
+                        key={t.run}
+                        id={t.id}
+                        command={t.command}
+                        cwd={tabDir(t)}
+                        active={t.id === activeId}
+                        onSpawn={(pid) => patchTab(t.id, { pid })}
+                        onExit={() => patchTab(t.id, { exited: true })}
+                      />
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+            {visible.length === 0 && (
+              <Empty className="absolute inset-0">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <TerminalSquare />
+                  </EmptyMedia>
+                  <EmptyTitle>{repo ? basename(repo) : "ikeTerm"}</EmptyTitle>
+                  <EmptyDescription>
+                    {repo
+                      ? "Repo này chưa có tab nào. Mở một tab để bắt đầu."
+                      : "Chọn repo ở thanh bên, hoặc mở một tab Shell."}
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {presets.map((p) => (
+                      <Button key={p.name} variant="outline" size="sm" onClick={() => addTab(p)}>
+                        <Plus data-icon="inline-start" />
+                        {p.name}
+                      </Button>
+                    ))}
+                  </div>
+                  <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span>
+                      <Kbd>{mod}T</Kbd> mở nhanh
+                    </span>
+                    <span>
+                      <Kbd>{mod}W</Kbd> đóng tab
+                    </span>
+                    <span>
+                      <Kbd>{mod}1–9</Kbd> chuyển tab
+                    </span>
+                  </p>
+                </EmptyContent>
+              </Empty>
+            )}
+          </main>
+          {ask && (
+            <AskPanel
+              key={ask.key}
+              tabId={ask.tabId}
+              selection={ask.selection}
+              cwd={ask.cwd}
+              onClose={() => setAsk(null)}
+            />
+          )}
+        </div>
+        {changesOpen && <ChangesPanel path={active ? tabDir(active) : repo} onClose={() => setChangesOpen(false)} />}
+      </div>
+      <JumpDialog
+        open={jumpOpen}
+        onOpenChange={setJumpOpen}
+        tabs={tabs.map((t) => ({ id: t.id, label: tabLabel(t), agent: t.command.length > 0 }))}
+        onTab={(id) => {
+          const t = tabs.find((x) => x.id === id);
+          if (t) selectTab(t);
+        }}
+        worktrees={Object.entries(worktrees).flatMap(([r, list]) =>
+          list.map((w) => ({ key: `${r}|${w.path}`, label: `${basename(r)} › ${w.branch ?? w.path}`, open: () => openWorktree(r, w) })),
+        )}
+      />
+      <FanOutDialog
+        key={String(fanOpen)}
+        open={fanOpen}
+        onOpenChange={setFanOpen}
+        targets={claudeTabs.map((t) => ({ id: t.id, label: tabLabel(t), status: agents[t.id]?.status ?? null }))}
+      />
+      <UsageView open={usageOpen} onOpenChange={setUsageOpen} />
+      <NewTaskDialog repo={newTaskRepo} onClose={() => setNewTaskRepo(null)} onCreate={createTask} />
+      <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
+      <footer className="flex h-6 shrink-0 items-center justify-between gap-3 border-t bg-sidebar px-3 text-xs text-muted-foreground">
+        <span className="flex min-w-0 items-center gap-1.5" title={repo ?? undefined}>
+          <FolderOpen className="size-3.5 shrink-0" />
+          <span className="truncate">{repo ?? "Không thuộc repo"}</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-3 tabular-nums">
+          {busyCount > maxBusy && (
+            <span className="flex items-center gap-1 text-amber-500" title="Nhiều agent chạy cùng lúc dùng quota nhanh hơn. Ngưỡng maxBusyAgents trong config.json.">
+              <TriangleAlert className="size-3.5" />
+              {busyCount} agent đang chạy (ngưỡng {maxBusy})
+            </span>
+          )}
+          {shown.length} tab
+        </span>
+      </footer>
+    </div>
+  );
+}

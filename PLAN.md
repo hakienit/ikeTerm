@@ -1,0 +1,441 @@
+# ikeTerm — Plan
+
+Terminal desktop cá nhân, chạy local trên macOS và Windows, tối ưu cho vibecoding với Claude Code CLI, nhiều agent song song trên nhiều git worktree.
+
+- Trạng thái: Phase 0 đến 7 đã code. Phase 8 hoãn, chỉ chạy `tauri dev`. Chưa kiểm tay nào trên app thật, Gate B còn chờ. Chưa commit.
+- Cập nhật: 2026-10-15.
+- Chế độ: LOCAL_ONLY. Chỉ dùng trên thiết bị của chủ repo. Không publish, không phát hành công khai.
+
+## 1. Mục tiêu
+
+Thay Terminal.app hoặc iTerm cho việc vibecoding với Claude Code. Khác biệt so với terminal thường:
+
+- Chạy `claude` trong tab như terminal bình thường.
+- Mỗi task một worktree, mỗi worktree một agent. Thấy trạng thái cả cây cùng lúc.
+- Biết mỗi agent đang busy hay idle, đã đổi những file nào, tốn bao nhiêu token.
+- Hỏi Claude về một đoạn output đã chọn, không cần copy qua lại.
+- Nhẹ. Dùng login Claude có sẵn, không cần API key.
+
+## 2. Trạng thái hiện tại
+
+Đã kiểm chứng (2026-10-14):
+
+- Remote `origin` là `https://github.com/hakienit/ikeTerm.git`. Repo GitHub rỗng, chưa có commit.
+- Local: đã `git init`, branch `main`, chưa commit.
+- Untracked: `CLAUDE.md`, `LES-AGENT.md`, `PLAN.md`, `package.json`, `package-lock.json`, `node_modules/`. `CLAUDE.md` và `LES-AGENT.md` là file của bạn, chưa sửa.
+- `package.json` còn deps Electron: `electron` 44.7.2, `electron-builder` 26.15.3, `node-pty` 1.1.0. Deps xterm đã có: `@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0.
+- `node_modules/electron/dist` chưa có. Electron binary chưa tải.
+- Máy: macOS arm64, Node v26.8.1, npm 11.19.0, git 2.54.0, Xcode CLT đã cài. `git worktree` hoạt động.
+- `claude` CLI 2.1.299 nằm trong PATH của shell (qua nvm). App mở từ Finder có thể không thấy PATH này. Xem rủi ro.
+- Rust chưa cài (`rustc`, `cargo` không có).
+- `ANTHROPIC_API_KEY` không set trong shell hiện tại.
+
+Dữ liệu local của Claude Code, đã kiểm tra cấu trúc (chỉ xem key, không đọc nội dung hội thoại):
+
+- `~/.claude/projects/<cwd đã mã hóa>/<sessionId>.jsonl`: transcript. Dòng `assistant` có `message.usage` (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) và `message.model`. Dòng có `cwd`, `gitBranch`, `timestamp`. Kiểm tra trên 1 session của repo này.
+- `~/.claude/sessions/<pid>.json`: session đang sống. Có `pid`, `sessionId`, `cwd`, `status` (giá trị đã thấy: `idle`, `busy`), `startedAt`, `updatedAt`. Kiểm tra trên 3 file.
+- Trong các key đã thấy, transcript không có số quota còn lại. Không đọc được quota subscription từ các file này.
+- Đây là định dạng nội bộ của Claude Code, không có tài liệu đảm bảo ổn định. Xem rủi ro.
+
+Chưa kiểm chứng:
+
+- Gate `claude -p` khi spawn từ app. Build Windows. Số đo size và RAM.
+- Hành vi `status` ngoài hai giá trị `idle` và `busy` đã thấy.
+
+## 3. Phạm vi
+
+### 3.1 V1: dùng được ngay
+
+**Terminal**
+
+- Shell mặc định: zsh trên macOS, PowerShell trên Windows.
+- Render bằng WebGL (xterm.js).
+- Copy và paste theo phím của từng OS (bảng ở mục 4).
+- Click link mở trình duyệt.
+- Tìm trong scrollback.
+- Zoom font.
+- Kéo thả file vào tab thì chèn đường dẫn.
+
+**Repo, tab và project**
+
+- Mở folder repo. Danh sách repo gần đây.
+- Tab mới, đóng, chuyển bằng phím tắt.
+- Preset: "Shell" và "Claude" (chạy `claude`).
+- Hỏi xác nhận khi đóng tab Claude đang busy.
+
+**Worktree và agent**
+
+- Tạo task mới: nhập tên task, app chạy `git worktree add` với branch cùng tên (sửa được), rồi mở tab Claude trong worktree đó.
+- Path mặc định: `~/.iketerm/worktrees/<repo>/<tên task>`. Đổi được trong config. Worktree nằm ngoài repo nên không sửa `.gitignore`.
+- Mở worktree đã có từ `git worktree list`.
+- Xóa worktree: chỉ xóa thư mục, không xóa branch. Nếu có thay đổi chưa commit hoặc commit chưa push thì chặn và yêu cầu xác nhận.
+- Lệnh chạy sau khi tạo worktree (ví dụ `npm install`): cấu hình trong config, mặc định trống.
+- `maxBusyAgents` (mặc định 3): khi số agent busy vượt ngưỡng thì hiện cảnh báo về quota. Không chặn.
+
+**Cây theo dõi (tracking tree)**
+
+- Sidebar hiển thị: repo → worktree → tab.
+- Mỗi worktree hiện: branch, số file đã đổi, ahead/behind so với upstream.
+- Mỗi tab Claude hiện: busy, idle, hoặc không có session.
+- Dữ liệu cập nhật mỗi 3 giây khi cửa sổ đang hiển thị. Khi app ẩn thì dừng polling.
+- Click một node để chuyển tới tab tương ứng.
+
+**Claude**
+
+- Tab Claude dùng login subscription có sẵn.
+- Hỏi Claude: chọn text, app chạy `claude -p`, kết quả hiện ở panel. Có nút Copy và Chèn vào tab. Không tự chạy lệnh.
+- Khi chạy Claude, bỏ `ANTHROPIC_API_KEY` khỏi env. Có thể tắt trong config.
+- Có nút Hủy và timeout cho `claude -p`.
+
+**Usage và session**
+
+- Đọc transcript `.jsonl` theo tăng dần: lưu byte offset từng file, chỉ đọc dòng mới.
+- Mỗi session hiện: repo, worktree, branch, model, thời gian bắt đầu và cuối, số lượt, token input, output, cache create, cache read.
+- Tổng hợp theo: hôm nay, 7 ngày, từng worktree, từng model.
+- Chỉ lưu số liệu trong `~/.iketerm/usage.json`. Không lưu nội dung prompt hay code.
+- Hiển thị theo token, không hiển thị tiền. Đây là token đã dùng, không phải số tiền bạn trả khi dùng subscription.
+- Không hiển thị quota còn lại. Ghi nhãn rõ trong UI.
+
+**Config và đóng gói**
+
+- `~/.iketerm/config.json`: preset, shell, cỡ font, bỏ API key, `worktreeRoot`, `worktreePostCreate`, `maxBusyAgents`.
+- `~/.iketerm/state.json`: repo gần đây, tab đã mở.
+- `~/.iketerm/usage.json`: tổng hợp usage và offset từng file. Quyền file `600`.
+- App không tự gọi mạng. Chỉ `claude` CLI gọi ra ngoài.
+
+### 3.2 Tương lai (theo ưu tiên)
+
+Gần (sau v1, vài tuần):
+
+1. Khôi phục phiên: tab, worktree, preset khi mở lại app.
+2. Thông báo khi agent chuyển từ busy sang idle, khi app ở background.
+3. Xem diff: panel `git diff` của worktree, chỉ xem.
+4. Hỏi Claude khi lỗi: nhận diện stack trace, hiện nút "Hỏi Claude giải thích".
+5. Prompt snippet: lưu prompt hay dùng, chèn vào tab Claude bằng một cú bấm.
+6. Gửi một prompt tới nhiều worktree cùng lúc (fan-out).
+7. Hỗ trợ merge: hiện conflict, nút mở branch để so sánh. Merge vẫn do bạn làm.
+
+Xa (chỉ làm khi thật sự cần):
+
+8. Chia pane trong tab, ngang hoặc dọc.
+9. Task runner cho lệnh như `npm run dev`: xem trạng thái, restart.
+10. Đồng bộ config giữa macOS và Windows.
+11. Settings UI thay vì sửa JSON.
+12. Tìm lịch sử output xuyên tab, lưu log ra file.
+13. Biểu đồ usage theo ngày và tuần.
+14. Voice input chạy local.
+
+### 3.3 Không làm
+
+- Auto-update, code signing, cloud sync, SSH remote, plugin system.
+- Lý do: LOCAL_ONLY và chưa có nhu cầu. Thêm lại khi có lý do cụ thể.
+- App không tự push, không tự merge, không tự xóa branch.
+
+## 4. Kiến trúc
+
+```
+React (WebView)                              Rust core (Tauri)
+  TabBar, TerminalView (xterm, một tab)        pty.rs: portable-pty, một PTY mỗi tab
+  RepoTree (sidebar)                           git.rs: worktree list/add/remove, status
+  ClaudePanel (Hỏi Claude)                     claude.rs: claude -p
+  UsageView                                    agents.rs: đọc ~/.claude/sessions
+        ── invoke (lệnh) ──▶                   usage.rs: đọc transcript theo offset
+        ◀── event: pty-data:<id>, tree-update, usage-update ──
+```
+
+Stack:
+
+- Tauri 2. WebView của hệ thống: WebKit trên macOS, WebView2 trên Windows.
+- React 19, TypeScript, Vite.
+- xterm.js: `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-webgl`, `@xterm/addon-search`, `@xterm/addon-web-links`.
+- Rust: `portable-pty` (ConPTY trên Windows), `serde`, `serde_json`.
+- Không dùng file watcher. Polling đủ cho vài agent và ít code hơn.
+
+Cấu trúc repo dự kiến:
+
+```
+ikeTerm/
+  src/                  React UI
+    components/         TabBar, TerminalView, RepoTree, ClaudePanel, UsageView
+    lib/                wrapper invoke/event, đọc config
+  src-tauri/
+    src/
+      main.rs
+      pty.rs            spawn, write, resize, kill
+      git.rs            worktree list/add/remove, status, ahead/behind
+      agents.rs         đọc ~/.claude/sessions, map pid và cwd
+      usage.rs          đọc transcript theo offset, gom số liệu
+      claude.rs         chạy claude -p
+    tauri.conf.json
+  config.example.json
+  PLAN.md
+```
+
+Ranh giới:
+
+- Rust không biết gì về UI. React không chạm PTY, git hay file của Claude trực tiếp. Mọi thao tác đi qua command Rust.
+- Tab Claude chạy `claude` làm process PTY trực tiếp, không qua shell. Nhờ vậy pid của tab trùng pid trong `~/.claude/sessions`, map chính xác.
+- Tab Shell không gắn session.
+- Khi `claude` thoát, tab hiện "Claude đã thoát" và nút mở lại. Không tự đóng tab.
+
+Model dữ liệu:
+
+- `Repo`: path, tên.
+- `Worktree`: repoPath, path, branch, `source` (`app` hoặc `manual`).
+- `AgentTab`: tabId, pid, sessionId, worktreePath, status (`busy`, `idle`, `none`).
+- `SessionUsage`: sessionId, cwd, branch, models, startedAt, lastAt, turns, tokens (`input`, `output`, `cacheCreate`, `cacheRead`).
+
+Phím tắt:
+
+| Chức năng | macOS | Windows |
+|---|---|---|
+| Copy | Cmd+C | Ctrl+Shift+C |
+| Paste | Cmd+V | Ctrl+Shift+V |
+| Đóng tab | Cmd+W | Ctrl+Shift+W |
+| Tìm | Cmd+F | Ctrl+Shift+F |
+| Zoom | Cmd +/- | Ctrl +/- |
+| Chuyển tab 1–9 | Cmd+1…9 | Ctrl+Shift+1…9 |
+| Hỏi Claude về text đã chọn | Cmd+Shift+A | Ctrl+Shift+A |
+| Mở nhanh (Quick Launch) | Cmd+T | Ctrl+Shift+T |
+
+Ctrl+C không dùng để copy trên cả hai OS, để shell nhận SIGINT.
+
+## 5. Phase
+
+Mỗi phase có tiêu chí xong và mức kiểm chứng theo LES verification tier (1 đến 5).
+
+### Phase 0: Setup và gate (tier 2, 4)
+
+- [x] Gỡ `electron`, `electron-builder`, `node-pty` khỏi `package.json` (2026-10-14). `npm install` đã gỡ 286 package khỏi `node_modules` và cập nhật lock. Chưa xóa `node_modules/` và `package-lock.json`, chờ xác nhận. **Cần bạn xác nhận** trước khi xóa `node_modules/` và `package-lock.json`. Đây là file untracked của bạn, sinh lại được bằng `npm install`.
+- [x] Cài Rust bằng rustup trên macOS (rustc 1.99.0, 2026-10-14). Windows: chưa làm.
+- [ ] Windows: cài MSVC Build Tools, kiểm tra WebView2.
+- [x] Scaffold Tauri 2 + React 19 + Vite + TypeScript. `npm run build` và `cargo test` pass (2026-10-14, macOS).
+- [ ] **Gate A (macOS):** đạt một phần. Lần đầu 2026-10-14 trả `ok`. Các lần đo sau, cùng lệnh `claude -p --model claude-haiku-5-5 "reply ok"` với env sạch, lỗi `400 system.4.type` khoảng 1/3 số lần, có và không có stdin. Xem rủi ro. Windows: chưa làm.
+- [ ] **Gate B (macOS):** mở app từ Finder hoặc Dock, không mở từ terminal. Bản để test: `src-tauri/target/debug/bundle/macos/ikeTerm.app`, build 2026-10-14 (chưa test). Tạo tab Claude, phải chạy được. Nếu không, resolve PATH bằng login shell lúc khởi động app.
+- Xong khi: `tauri dev` mở cửa sổ React trên cả hai máy, qua cả Gate A và Gate B. Nếu Gate A hoặc B không qua thì Phase 3 và Phase 4 phải thiết kế lại.
+
+### Phase 1: Terminal core (tier 2, 4)
+
+- [x] `pty.rs`: spawn, write, resize, kill. Output stream qua event `pty-data:<id>`.
+- [x] `TerminalView`: xterm + FitAddon + WebglAddon. Gửi resize khi đổi kích thước.
+- [x] Keymap theo OS (mục 4). Chưa kiểm tay Cmd+C, Cmd+V.
+- [x] Một test Rust: spawn `echo`, đọc output, assert chuỗi mong đợi. `cargo test` 2/2 pass (2026-10-14).
+- Xong khi: `ls`, `vim`, màu sắc, đổi kích thước, Ctrl+C, dán nhiều dòng đều đúng. Chạy được trên cả hai OS.
+
+### Phase 2: Repo và tab (tier 2, 4)
+
+- [x] Mở folder repo bằng dialog native. Kiểm tra là git repo (`git.rs`, `repo_root`). Chưa kiểm tay.
+- [x] Tab state và phím tắt tab. Chưa kiểm tay.
+- [x] Preset đọc từ `config.json` (`config.rs`, mẫu ở `config.example.json`). Thiếu file thì dùng preset mặc định.
+- [x] Lưu và hiện repo gần đây trong `state.json` (`state.rs`). Chưa kiểm tay sau khi restart.
+- Xong khi: mở 5 tab, chuyển và đóng đúng. Danh sách repo gần đây còn sau khi restart app. Chưa kiểm tay (đang chờ bạn test từ Finder).
+
+### Phase 3: Hỏi Claude (tier 3)
+
+- [x] `claude.rs`: chạy `claude -p "<prompt>"`, đưa text chọn qua stdin. Bỏ `ANTHROPIC_API_KEY` khỏi env theo config (`ask.dropApiKey`). Unit test 12/12 pass. Test thật với haiku chưa pass, xem rủi ro.
+- [x] Timeout và nút Hủy (kill process). Unit test cho cả hai pass. Chưa kiểm `ps` trên app thật.
+- [x] Báo lỗi rõ khi không tìm thấy `claude`, chưa login, hoặc hết quota (`failure_message`, có test). Chưa thử với lỗi thật.
+- [x] `ClaudePanel` (`AskPanel`): hiện kết quả, nút Copy, nút Chèn vào tab. Chèn dùng bracketed paste, không kèm Enter. Build pass, chưa kiểm tay.
+- Xong khi:
+  - Chọn output 50 dòng thì có câu trả lời.
+  - Bấm Hủy thì process `claude` biến mất (kiểm tra bằng `ps`).
+  - Chèn không tự chạy lệnh.
+  - Thiếu `claude` thì hiện thông báo, app không crash.
+
+### Phase 4: Worktree và agent (tier 2, 3)
+
+- [x] `git.rs`: `worktree_list`, `worktree_add`, `worktree_check` (dirty và unpushed), `worktree_remove`. Test Rust: parse `worktree list --porcelain` và vòng đời worktree (dirty bị chặn, branch còn). `cargo test` pass (2026-10-15).
+- [x] Nút "Task mới" (`NewTaskDialog`): tạo worktree, chạy `worktreePostCreate` trong tab Setup nếu có, mở tab Claude. Chưa kiểm tay.
+- [x] Mở tab trong worktree đã có: bấm tên branch ở sidebar, hoặc `Cmd+J`. Có tab thì chuyển tới, chưa có thì mở tab Claude. Có e2e test.
+- [x] Xóa worktree: chặn khi chưa commit hoặc chưa push (hỏi xác nhận), không xóa branch. Chưa kiểm tay.
+- [x] Cảnh báo khi số agent busy vượt `maxBusyAgents` (status bar). Chưa kiểm tay.
+- Biết lỗi: xóa worktree gọi `git worktree remove` trước khi PTY của các tab bị kill. Windows khóa thư mục đang là cwd. Sửa khi làm Windows.
+- Xong khi:
+  - Tạo 3 worktree từ UI: `git worktree list` khớp, mỗi tab Claude có cwd đúng.
+  - Xóa worktree có file chưa commit: app chặn. Xóa worktree sạch: thư mục biến mất, branch còn.
+
+### Phase 5: Cây theo dõi (tier 3)
+
+- [x] `pty.rs`: `pty_spawn` trả pid, emit `pty-exit:<id>`. Tab hiện "[Process đã thoát]" và nút "Mở lại", không tự đóng.
+- [x] `agents.rs`: `agent_status(pids)` đọc đúng `~/.claude/sessions/<pid>.json` cho pid của tab (không quét thư mục, không chạm file `.key`). Parse tolerant, file lỗi thì `eprintln` rồi bỏ qua. Test fixture pass.
+- [x] Map `pid` tab với `pid` session. Tab Claude chạy `claude` trực tiếp làm process PTY. **Chưa kiểm trên app thật** rằng pid của PTY child trùng pid trong session (cần `node` shebang giữ pid qua exec).
+- [x] `git_status`: `worktree_status(paths)` dùng `git status --porcelain=v2 --branch`, gọi tuần tự, `--no-optional-locks`. Test parse pass.
+- [x] Sidebar: spinner (busy), chấm xám (idle), chấm vàng (status khác, hiện tên gốc), `±file ↑ahead ↓behind` cạnh branch, "N agent đang chạy" ở header.
+- [x] Polling 3 giây, dừng khi `document.hidden`, chỉ cho worktree của repo đang chọn.
+- [x] Đóng tab Claude đang busy thì hỏi xác nhận.
+- [x] Env của tab: bỏ `CLAUDECODE`, `CLAUDE_CODE_*` cho mọi tab, bỏ `ANTHROPIC_API_KEY` cho tab có command khi `ask.dropApiKey`.
+- Xong khi (chưa kiểm):
+  - 3 agent cùng chạy: badge khớp `status` trong session, lệch không quá khoảng 3 giây.
+  - Sửa 2 file trong worktree: số file đổi khớp `git status --porcelain`.
+  - Thoát một Claude: badge biến mất, tab hiện "đã thoát".
+  - Khi app ẩn, không có lệnh git hay đọc `~/.claude` nào được gọi (kiểm tra bằng log).
+- Còn mở: click node worktree để chuyển tab (hiện chỉ click tab). Chưa rõ status "cần bạn" có tồn tại trong session file không; chấm vàng sẽ lộ giá trị lạ khi gặp.
+
+### Phase 6: Usage và session (tier 2, 3)
+
+- [x] `usage.rs`: đọc `~/.claude/projects/<project>/<session>.jsonl` theo offset. Chỉ lấy dòng `type = assistant` có `message.usage`, bỏ model `<synthetic>`, dòng JSON lỗi bỏ qua, dòng cuối chưa có newline đợi lần sau. File ngắn lại thì đếm lại từ đầu.
+- [x] **Dedupe theo `message.id`.** Claude Code ghi một dòng cho mỗi content block của một reply, các dòng lặp cùng id và cùng usage. Đo trên 1 session: 420 dòng assistant nhưng 141 id. Cộng thẳng sẽ đếm dư khoảng 3 lần. Các dòng lặp liền nhau (0 trường hợp không liền trên 17 file), nên chỉ lưu `last_msg_id` mỗi file.
+- [x] Gom theo session, giờ UTC và model. Cwd và branch lấy từ dòng. Tên session lấy từ tên file.
+- [x] `usage.json`: số liệu và offset từng file, ghi qua file tạm rồi rename, quyền `600`. Không lưu nội dung.
+- [x] `UsageView` (nút biểu đồ ở thanh trên, `Cmd+Shift+U`): hôm nay, 7 ngày, theo worktree, theo model. Nhãn "token, không phải tiền" và "không có quota". Chỉ đọc transcript khi hộp thoại mở, làm mới mỗi 10 giây.
+- [x] Test Rust bằng fixture JSONL: tổng đúng, dòng lặp, dòng nhiễu, chạy lại không đếm trùng, thêm dòng thì tăng, dòng dở, reload `usage.json`, quyền 600, file bị thay.
+- [x] Kiểm với session thật (2026-10-15, macOS): `1aaa2a73-…jsonl`, model `claude-haiku-5-5`. Rust và Python cho cùng kết quả: turns=35 in=80 out=88048 cc=155725 cr=3137970.
+  - Rust: `IKETERM_TRANSCRIPT=<file> cargo test real_transcript_totals -- --ignored --nocapture`
+  - Python: đếm `type=assistant`, bỏ id đã gặp và `<synthetic>`, cộng bốn trường `usage`.
+- Chưa kiểm: số trong UI (mới kiểm tầng Rust), session đang chạy tăng sau khi agent trả lời, thời gian quét lần đầu trên toàn bộ `~/.claude/projects` (369 MB).
+- Giới hạn đã biết: transcript sub-agent (thư mục con) không được đếm. "Hôm nay" cắt theo giờ nguyên, đúng với múi giờ lệch nguyên giờ.
+- Xong khi: số trong UI khớp script ở trên, chạy lại không đổi số, session đang chạy thì số tăng.
+
+### Phase 7: Tiện ích nhỏ (tier 2)
+
+Code xong 2026-10-15, `npm run build`, `cargo test`, `cargo clippy` pass. **Chưa kiểm tay tính năng nào.**
+
+- [x] Zoom font: `Cmd +/-/0` (macOS), `Ctrl +/-/0` (Windows). Một cỡ chung cho mọi tab, lưu trong `localStorage`, giới hạn 8 đến 32.
+- [x] Tìm trong scrollback: `Cmd+F` (macOS), `Ctrl+Shift+F` (Windows). Thanh tìm của tab đang chọn. Enter là kết quả sau, Shift+Enter là kết quả trước, Esc đóng. Đổi tab thì thanh đóng.
+- [x] Link: **Cmd+click** (macOS) hoặc **Ctrl+click** (Windows) mở trình duyệt, không phải click thường. Lý do: click thường kết thúc một lần chọn text sẽ mở trang ngoài ý muốn, và Hỏi Claude dựa vào chọn text. Chỉ cấp quyền `opener:allow-open-url` và `opener:allow-default-urls` (http, https, mailto, tel).
+- [x] Kéo thả file vào cửa sổ thì dán đường dẫn đã quote vào tab đang chọn, thêm một dấu cách, không Enter. Quote: `'…'` trên macOS, `"…"` trên Windows. Check: `node --experimental-strip-types src/lib/shellQuote.check.ts`.
+- [x] Đọc `config.json` với giá trị mặc định khi thiếu file (Phase 2).
+- Checklist kiểm tay (ghi ngày và kết quả khi chạy):
+  - [ ] Zoom: nhấn `Cmd +` vài lần, mọi tab đổi cỡ, `Cmd 0` về 13, mở lại app còn nguyên cỡ.
+  - [ ] Tìm: in nhiều dòng, `Cmd+F`, gõ từ có trong scrollback thì chọn đúng, gõ từ không có thì hiện "Không thấy", Esc trả focus về terminal.
+  - [ ] Link: in `https://example.com`, Cmd+click mở trình duyệt, click thường thì không mở.
+  - [ ] Kéo thả: kéo file có dấu cách trong tên vào tab, đường dẫn hiện đủ trong dấu nháy, lệnh chưa chạy.
+- Giới hạn đã biết: mỗi lần thả chèn vào tab đang chọn, kể cả khi thả lên pane khác trong lưới. Tìm kiếm không tô sáng mọi kết quả, chỉ chọn kết quả hiện tại.
+
+### Phase 8: Đóng gói và dùng thật (tier 4, 5)
+
+**Hoãn (2026-10-15, theo yêu cầu):** chưa build bundle. Chỉ chạy local bằng `npm run tauri dev`. Gate B (mở từ Finder) chờ đến khi build.
+
+- [ ] macOS: `tauri build` ra `.dmg`. App không ký, nên lần đầu mở bằng chuột phải → Open, hoặc `xattr -cr`.
+- [ ] Windows: build `.exe` (NSIS) hoặc `.msi` trên máy Windows. Không build chéo từ macOS.
+- [ ] Đo kích thước installer và RAM lúc idle. Ghi số đo vào mục 8.
+- [ ] Dùng thật ít nhất 1 tuần, có ít nhất 2 worktree chạy song song. Ghi lỗi gặp phải.
+- Xong khi: cài được trên cả hai máy, các luồng ở Phase 1 đến 7 chạy được.
+- **Phát hành cho máy khác hoặc người khác cần bạn duyệt (R3).** Cài local trên máy của bạn thì không cần.
+
+## 6. Quyết định
+
+Đã chốt:
+
+- Tauri 2 + React 19, thay Electron. Lý do: nhẹ hơn nhiều, React giữ nguyên, xterm dùng lại được.
+- Không dùng API key. Claude đi qua login CLI.
+- LOCAL_ONLY: chạy trên thiết bị của chủ repo, không publish.
+- Build từ đầu. Terax (Apache-2.0) là tham khảo, không fork.
+- Shell: zsh trên macOS, PowerShell trên Windows.
+- Tab Claude chạy `claude` làm process PTY trực tiếp, để map pid chính xác.
+- Worktree nằm ngoài repo, mặc định `~/.iketerm/worktrees/<repo>/<tên task>`.
+- App không tự push, không tự merge, không tự xóa branch.
+- Usage hiển thị theo token, không hiển thị tiền. Không hiển thị quota.
+- Tracking dùng polling, không dùng file watcher.
+- PATH của tab lấy từ login shell (`zsh -ilc`), lấy một lần. App mở từ Finder không có PATH của nvm, nên `claude` không tìm thấy nếu không làm vậy.
+- Menu mặc định bị thay bằng menu chỉ có Quit. Menu mặc định có Close Window ăn Cmd+W, trùng phím đóng tab.
+- Layout kiểu agent IDE: sidebar repo (có số tab), thanh tab chip cho repo đang chọn, status bar dưới cùng. Đối thủ cùng pattern, xem mục 10.
+- UI: shadcn/ui (base radix) trên Tailwind v4, icon lucide-react, font Geist. Chỉ dark. Component nằm trong `src/components/ui/`, copy vào repo, không phải dependency runtime.
+
+Mặc định, đổi được bất cứ lúc nào:
+
+- Config ở `~/.iketerm/`, cùng đường dẫn trên cả hai OS.
+- Làm macOS trước, Windows sau trong Phase 8.
+- Tên app: ikeTerm.
+- `maxBusyAgents` = 3. Polling 3 giây.
+
+## 7. Rủi ro
+
+| Rủi ro | Ảnh hưởng | Cách giảm |
+|---|---|---|
+| `~/.claude/sessions` và transcript là định dạng nội bộ của Claude Code | Tree và usage sai hoặc trống khi Claude Code cập nhật | Parser tolerant, fixture test, log lỗi, banner "không đọc được" thay vì crash. Đã kiểm với Claude Code 2.1.299. |
+| App GUI không thừa hưởng PATH của shell (nvm) | Không tìm thấy `claude` | Resolve PATH bằng login shell lúc khởi động. Gate B ở Phase 0. |
+| Trên Windows, `claude` cài qua npm là file `.cmd`, có thể không spawn trực tiếp | Tab Claude lỗi trên Windows | Spawn qua `cmd /c` hoặc PowerShell. Kiểm ở Gate A trên Windows. |
+| Nhiều agent cùng lúc tốn quota nhanh | Hết quota giữa phiên | Cảnh báo khi busy vượt `maxBusyAgents`. Hiển thị ước lượng token. |
+| Mỗi worktree có `node_modules` riêng | Tốn disk, cần cài lại deps | `worktreePostCreate` trong config. Ghi trong README. |
+| Xóa worktree nhầm làm mất thay đổi chưa commit | Mất công việc | Chặn khi dirty hoặc unpushed. Không xóa branch. |
+| Usage lệch vì session đang ghi dở | Số liệu tạm thời sai | Nhãn "ước lượng từ transcript". Số cập nhật ở lần polling sau. |
+| Transcript chứa prompt và code | Lộ dữ liệu nếu lưu sai chỗ | Chỉ lưu số liệu. `usage.json` quyền `600`. |
+| Polling tốn CPU | Máy nóng, pin nhanh hết | Polling 3 giây, chỉ khi app hiển thị, git call tuần tự. |
+| `ANTHROPIC_API_KEY` còn trong env | Bị tính tiền API thay vì subscription | Bỏ khỏi env khi chạy Claude. Kiểm ở Gate A. |
+| Env kế thừa từ phiên Claude Code (`CLAUDECODE`, `CLAUDE_CODE_*`) | `claude -p` trả `API Error: 400 system.4.type`. Tái hiện 2026-10-14 trong phiên Claude Code. Bỏ các biến này là cần, nhưng chưa đủ | Khi spawn tab Claude và `claude -p`, bỏ các biến `CLAUDECODE` và `CLAUDE_CODE_*`. Kiểm ở Gate A và Phase 3. |
+| Route Headroom (`127.0.0.1:8787`) trả `400 system.4.type` ngẫu nhiên, kể cả env sạch. Đo 2026-10-14: khoảng 1/3 số lần gọi | Ứng dụng tự thử lại tối đa 2 lần, chỉ với lỗi này, rồi báo lỗi. Một lần test thật vẫn lỗi cả 3 lần. Chưa xác minh nguyên nhân phía proxy, và không đổi route. |
+| Điều khoản Anthropic về tự động hóa | Rủi ro với tài khoản | Chỉ gọi `claude` CLI chính thức, theo thao tác của người dùng. Chưa verify điều khoản, cần kiểm tra trước khi dùng nhiều. |
+| Rust còn mới với người làm | Chậm ở Phase 1 | Rust chỉ giữ PTY, git và đọc file. UI để ở React. |
+| Quirk của ConPTY trên Windows | Terminal lỗi trên Windows | Test trên Windows ngay ở Phase 1. |
+| Unsigned app bị Gatekeeper hoặc SmartScreen chặn | Mở app khó | Ghi hướng dẫn mở lần đầu vào README. |
+| Số liệu size và RAM là ước lượng từ blog | Kỳ vọng sai | Đo thực tế ở Phase 8. |
+
+## 8. Tiêu chí thành công
+
+- Chạy 3 agent song song trên 3 worktree. Cây và badge đúng suốt phiên làm việc.
+- Usage theo worktree khớp kiểm tra tay trên ít nhất 1 session.
+- Installer dưới 15 MB. Mục tiêu, chưa đo.
+- RAM lúc idle thấp hơn Electron đo trên cùng máy. Chưa đo.
+- Dùng ít nhất 1 tuần làm terminal chính, không quay lại Terminal.app.
+- Hỏi Claude trả lời đúng với đoạn đã chọn.
+
+## 9. Ghi chú kiểm chứng
+
+Test tự động (2026-10-15, macOS):
+
+- `npm run test:e2e`: 20 test Playwright chạy app React thật trong Chromium, chỉ giả phía Rust (`e2e/mock.ts` thay `__TAURI_INTERNALS__`). Phủ: khởi động, Quick Launch, badge busy/idle/status lạ theo pid, cảnh báo `maxBusyAgents`, hỏi trước khi đóng tab busy, tab thoát và Mở lại, zoom, tìm, kéo thả, Usage, `±file ↑↓`, Task mới, tab Setup, xóa worktree dirty, chèn câu trả lời Hỏi Claude (không lọt ESC), dừng polling khi ẩn. Cần Vite ở `localhost:1420` (tự bật nếu chưa chạy).
+- Từ 2026-10-15 phủ thêm: panel Thay đổi, `Cmd+J`, bấm worktree, gửi prompt nhiều agent. Không phủ: Rust thật, cửa sổ Tauri thật, WebGL (chạy với `--disable-webgl`), Gate B, Windows.
+- `cargo test real_claude_pid_matches_session_file -- --ignored --nocapture`: chạy `claude --model claude-haiku-5-5` thật dưới PTY như một tab, không gửi prompt. **Pid của PTY child trùng pid trong `~/.claude/sessions/<pid>.json`, status `idle`** (2026-10-15). Trong thư mục chưa được tin cậy, `claude` chờ trust prompt và chưa ghi file session, nên badge chưa hiện cho tới khi bạn chấp nhận.
+
+- Mỗi phase kết thúc bằng bước kiểm tra tay hoặc test đã nêu. Không đánh dấu xong khi chưa chạy.
+- Kết quả kiểm tra ghi kèm ngày, máy và lệnh đã dùng. Kiểm tra không chạy được thì ghi `SKIPPED` và nêu lý do, không tính là pass.
+- Kiểm tra usage bằng script tay phải dùng cùng file transcript mà app đọc.
+
+## 10. Tham khảo đối thủ (2026-10-14)
+
+Nguồn: Orca ([github.com/stablyai/orca](https://github.com/stablyai/orca)), SpaceVibe Deck ([deck.spacevibe.dev](https://deck.spacevibe.dev/)), BridgeMind ([bridgemind.ai](https://www.bridgemind.ai/)). Chỉ học UI, không copy.
+
+Đã áp dụng vào UI (2026-10-14):
+
+- Theo ảnh chụp Deck thật: bỏ thanh tab chip, tab là các dòng trong sidebar. Nút "Tab" ở đầu sidebar mở Quick Launch. Thanh trên cùng hiện breadcrumb `repo › branch`. Vùng chính là lưới pane có viền bo góc và header riêng, một pane lớn bên trái và các pane xếp dọc bên phải khi có 3 tab. Nút lưới ở thanh trên bật hiển thị mọi tab của repo cạnh nhau. Lưới tối đa 4×4 (16 pane): 1 cột cho 1 pane, 2 cột đến 4 pane, rồi gần vuông nhất, tối đa 4 cột; 3 pane dùng kiểu Deck. Quá 16 tab thì tab đang chọn thay pane cuối. Chưa kéo đổi kích thước được. Breadcrumb thêm tên tab đang chọn (`repo › branch › tab`).
+- Chưa làm từ ảnh Deck: cây file và tab Changes ở panel phải, thanh usage cuối sidebar, hàng icon agent trên header pane.
+
+- Sidebar phân cấp repo → tab, mỗi tab một dòng có icon và nút đóng, mỗi repo có số tab (Deck, Orca).
+- Quick Launch bằng Cmd+T: một danh sách chọn repo và loại tab (Deck).
+
+Thêm từ ảnh chụp Deck và Orca bạn gửi, và trang landing/docs (2026-10-14). Chưa làm:
+
+- Sidebar dòng hai tầng: tiêu đề tác vụ và dòng phụ "agent · trạng thái · kết quả" (Deck, ví dụ "Codex · 96 passed · 0 failed"). Cần tiêu đề và trạng thái từ Phase 5.
+- Sidebar chia theo repo → branch → agent, branch worktree có nhãn "worktree" (Deck). Orca: repo → worktree → "3 agents" mở rộng được, mỗi dòng có icon trạng thái (vòng quay vàng là đang chạy, chấm xám là rảnh, chấm xanh là xong) và tuổi "6h".
+- Thanh trên cùng của Deck: số "cần bạn" (chấm vàng) và số đang chạy (chấm xanh).
+- Cuối sidebar Deck: hàng icon (lịch sử, usage, git graph, chat, trình duyệt, cài đặt). Phím tắt Deck: Cmd+Shift+B explorer, Cmd+Shift+U usage, Cmd+Shift+Y lịch sử phiên.
+- Panel phải có tab Files và Changes (Deck: Changes hiện +64 −12; Orca: icon files, search, source control, checks). Cả hai chỉ xem. Dùng `git status` của Phase 4.
+- Status bar Orca: thanh usage của từng agent theo cửa sổ 5 giờ và tuần, số terminal, RAM. Phần usage chỉ hiện token, không hiện %.
+- Hàng icon chọn agent ở header mỗi pane (Deck, ảnh Deck v2.10).
+- Orca có tab agent kèm tab Terminal trong cùng một thanh, và "hibernation" cho agent không dùng. Chưa rõ cơ chế, cần đọc docs đầy đủ.
+
+Lưu ý nguồn: trang docs Orca tôi đọc được chỉ là phần giới thiệu, không có chi tiết trạng thái hay phím tắt. Phần Orca ở trên lấy từ ảnh chụp bạn gửi.
+
+Đã làm theo hướng "bắt chước Orca, giữ Tauri" (2026-10-15, bạn chọn). Nguồn: README và cấu trúc repo Orca (MIT, Electron), chỉ học tính năng, không chép code:
+
+- **Panel Thay đổi** (`Cmd+Shift+G`, nút ở thanh trên): danh sách file đổi của worktree đang chọn (`M A D R U ?`) và diff chỉ xem, tô màu `+`/`-`. Rust: `worktree_changes`, `file_diff` (file chưa theo dõi diff với `/dev/null`, chặn đường dẫn tuyệt đối và `..`, cắt diff trên 200 KB). Làm mới mỗi 3 giây khi panel mở. Đây là mục "Xem diff" ở 3.2 số 3. Chưa có nhận xét từng dòng.
+- **Chuyển nhanh `Cmd+J`**: một ô tìm cho mọi tab và worktree.
+- **Gửi prompt tới nhiều agent** (nút mũi tên gửi ở thanh trên): chọn các tab Claude, gõ prompt, gửi. Dán bằng bracketed paste rồi Enter ở lần ghi riêng. Agent busy mặc định bỏ chọn. Đây là mục fan-out 3.2 số 6. Chỉ ghi khi bạn bấm Gửi.
+- Bấm tên branch ở sidebar để mở hoặc chuyển tới worktree.
+- Chưa kiểm tay: gửi nhiều agent vào Claude Code thật (Enter sau paste có nhận không), panel Thay đổi trong cửa sổ Tauri.
+
+Làm sau, theo phase:
+
+- Phase 4: dòng branch dưới tên repo, worktree làm cấp giữa repo và tab (Orca: project → worktree → agent).
+- Phase 5: trạng thái mỗi tab trên sidebar: spinner khi busy, "Cần bạn" khi chờ input, "Xong" khi xong; số "cần bạn" trên từng repo; dòng tóm tắt một câu cho mỗi agent (Deck). Plan hiện chỉ có busy và idle. Chưa rõ file session có tín hiệu "cần bạn" không, phải kiểm trước.
+- Phase 5: header sidebar hiện "N agent đang chạy" (Orca).
+- Status bar theo thư mục hiện tại của terminal qua OSC 7, nên branch cập nhật sau `cd` (Deck). Dùng thay cho polling branch riêng.
+- Khôi phục phiên: thẻ "Last session" kèm nút Reopen, mỗi agent resume bằng session id (Deck). Đã có ở mục 3.2.
+- Chia pane cạnh nhau, kéo đổi kích thước, giữ tỉ lệ phân số để không trôi khi resize (Deck, Orca). Mục 3.2 số 8.
+- Scrollback giữ lại sau khi khởi động lại, tìm trong scrollback (Orca). Một phần ở Phase 7.
+- Danh sách agent "đã cài" và "chưa cài" kèm lệnh chạy (Deck). Hiện chỉ có preset Shell và Claude trong config.
+- Đóng tab không làm thanh tab nhảy (Deck). Kiểm khi làm chia pane.
+- Tìm kiếm toàn cục bằng Cmd+J qua worktree, tab, lệnh (Orca). Chưa có trong plan, thêm vào mục 3.2 phần xa nếu cần.
+- Nhận xét từng dòng diff rồi gửi lại cho agent (Orca). Gắn với "Xem diff" ở mục 3.2 số 3.
+
+Không lấy, giữ theo plan:
+
+- Deck hiện "Estimated API cost" bằng tiền, Orca hiện % quota 5 giờ và 7 ngày. Plan cấm cả hai, chỉ hiện token.
+- Trình duyệt nhúng, design mode, editor, GitHub/Linear, SSH, app mobile, Orca CLI: ngoài phạm vi, xem mục 3.3.
+- Preset chạy agent với cờ bỏ qua xác nhận quyền (Deck có vài preset như vậy). Không làm mặc định.
+
+Lưu ý:
+
+- Không tìm thấy sản phẩm "SpaceVibe IDE". Deck là sản phẩm gần nhất, tự mô tả là terminal macOS.
+- Nguồn BridgeMind mâu thuẫn về việc chạy cloud hay desktop, và về giá. Chỉ dùng để tham khảo, không dựa vào số liệu của họ.

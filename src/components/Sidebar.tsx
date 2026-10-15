@@ -1,0 +1,227 @@
+import { FolderGit2, GitBranch, GitBranchPlus, Inbox, LoaderCircle, Plus, Sparkles, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { cn } from "@/lib/utils";
+import type { AgentInfo, Tab, Worktree, WorktreeStatus } from "@/types";
+
+type Props = {
+  repos: string[];
+  repo: string | null;
+  tabs: Tab[];
+  worktrees: Record<string, Worktree[]>;
+  agents: Record<string, AgentInfo>;
+  worktreeStatus: Record<string, WorktreeStatus>;
+  busyCount: number;
+  activeId: string | null;
+  onSelectRepo: (path: string | null) => void;
+  onSelectTab: (tab: Tab) => void;
+  onCloseTab: (id: string) => void;
+  onOpenRepo: () => void;
+  onLaunch: () => void;
+  onNewTask: (repo: string) => void;
+  onRemoveWorktree: (repo: string, worktree: Worktree) => void;
+  onOpenWorktree: (repo: string, worktree: Worktree) => void;
+};
+
+/** The directory a tab runs in: its worktree, or the repo root. */
+export function tabDir(t: Tab): string | null {
+  return t.cwd ?? t.repo;
+}
+
+/** Repo → worktree → tab tree, as in Orca and Deck. Every tab of every repo is one click away. */
+export function Sidebar({
+  repos,
+  repo,
+  tabs,
+  worktrees,
+  agents,
+  worktreeStatus,
+  busyCount,
+  activeId,
+  onSelectRepo,
+  onSelectTab,
+  onCloseTab,
+  onOpenRepo,
+  onLaunch,
+  onNewTask,
+  onRemoveWorktree,
+  onOpenWorktree,
+}: Props) {
+  const groups: { path: string | null; label: string; icon: LucideIcon }[] = [
+    ...repos.map((path) => ({ path, label: basename(path), icon: FolderGit2 })),
+    ...(tabs.some((t) => t.repo === null) ? [{ path: null, label: "Không thuộc repo", icon: Inbox }] : []),
+  ];
+  return (
+    <aside className="flex min-h-0 w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground">
+      {/* Top strip holds the macOS traffic lights and drags the window. Same height as the top bar. */}
+      <div data-tauri-drag-region className="h-10 shrink-0 border-b" />
+      <div className="flex shrink-0 gap-2 px-3 pt-3">
+        <Button variant="outline" size="sm" className="flex-1" onClick={onOpenRepo}>
+          <FolderGit2 data-icon="inline-start" />
+          Repo
+        </Button>
+        <Button size="sm" className="flex-1" onClick={onLaunch}>
+          <Plus data-icon="inline-start" />
+          Tab
+        </Button>
+      </div>
+      <p className="shrink-0 px-4 pt-3 pb-1 text-[11px] font-semibold tracking-widest text-muted-foreground uppercase">
+        {tabs.length} tab{busyCount > 0 && ` · ${busyCount} agent đang chạy`}
+      </p>
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="flex flex-col gap-2 px-2 pb-2">
+          {groups.length === 0 && (
+            <div className="flex flex-col items-start gap-3 px-2 py-3">
+              <p className="text-sm text-muted-foreground">Chưa có repo nào.</p>
+              <Button variant="outline" size="sm" onClick={onOpenRepo}>
+                <FolderGit2 data-icon="inline-start" />
+                Mở repo
+              </Button>
+            </div>
+          )}
+          {groups.map((g) => (
+            <RepoGroup
+              key={g.path ?? "none"}
+              {...g}
+              current={repo === g.path}
+              tabs={tabs.filter((t) => t.repo === g.path)}
+              worktrees={g.path ? (worktrees[g.path] ?? []) : []}
+              agents={agents}
+              worktreeStatus={worktreeStatus}
+              activeId={activeId}
+              onSelectRepo={onSelectRepo}
+              onSelectTab={onSelectTab}
+              onCloseTab={onCloseTab}
+              onNewTask={onNewTask}
+              onRemoveWorktree={onRemoveWorktree}
+              onOpenWorktree={onOpenWorktree}
+            />
+          ))}
+        </div>
+      </ScrollArea>
+    </aside>
+  );
+}
+
+type GroupProps = {
+  path: string | null;
+  label: string;
+  icon: LucideIcon;
+  current: boolean;
+  tabs: Tab[];
+  worktrees: Worktree[];
+  agents: Record<string, AgentInfo>;
+  worktreeStatus: Record<string, WorktreeStatus>;
+  activeId: string | null;
+  onSelectRepo: (path: string | null) => void;
+  onSelectTab: (tab: Tab) => void;
+  onCloseTab: (id: string) => void;
+  onNewTask: (repo: string) => void;
+  onRemoveWorktree: (repo: string, worktree: Worktree) => void;
+  onOpenWorktree: (repo: string, worktree: Worktree) => void;
+};
+
+function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, worktreeStatus, activeId, onSelectRepo, onSelectTab, onCloseTab, onNewTask, onRemoveWorktree, onOpenWorktree }: GroupProps) {
+  // Tabs in a directory that git does not list (a stale or manual path) fall under the main worktree.
+  const known = new Set(worktrees.map((w) => w.path));
+  const main = worktrees.find((w) => w.isMain)?.path ?? path;
+  const tabsOf = (w: Worktree) => tabs.filter((t) => (known.has(tabDir(t) ?? "") ? tabDir(t) : main) === w.path);
+  return (
+    <div className="flex flex-col gap-0.5">
+      <div
+        className={cn(
+          "group flex items-center gap-2.5 rounded-md pr-1 pl-2.5 text-sm transition-colors hover:bg-sidebar-accent",
+          current && "font-medium",
+        )}
+      >
+        <button type="button" title={path ?? "Tab mở ngoài repo"} onClick={() => onSelectRepo(path)} className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 text-left">
+          <Icon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+        </button>
+        {path && (
+          <Button variant="ghost" size="icon-xs" aria-label={`Task mới trong ${label}`} title="Task mới (worktree)" className="opacity-0 group-hover:opacity-100" onClick={() => onNewTask(path)}>
+            <GitBranchPlus />
+          </Button>
+        )}
+        <Badge variant="secondary" className="shrink-0 tabular-nums">
+          {tabs.length}
+        </Badge>
+      </div>
+      {path === null || worktrees.length === 0
+        ? tabs.map((t) => <TabRow key={t.id} tab={t} agent={agents[t.id]} indent="ml-4" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} />)
+        : worktrees.map((w) => (
+            <div key={w.path} className="flex flex-col gap-0.5">
+              <div className="group ml-4 flex items-center gap-2 rounded-md pr-1 pl-2.5 text-xs text-muted-foreground">
+                <GitBranch className="size-3.5 shrink-0" />
+                <button type="button" className="min-w-0 flex-1 truncate py-1 text-left" title={`${w.path}\nMở hoặc chuyển tới worktree`} onClick={() => onOpenWorktree(path, w)}>
+                  {w.branch ?? "(detached)"}
+                </button>
+                <StatusText status={worktreeStatus[w.path]} />
+                {!w.isMain && (
+                  <>
+                    <Badge variant="outline" className="shrink-0">
+                      worktree
+                    </Badge>
+                    <Button variant="ghost" size="icon-xs" aria-label={`Xóa worktree ${w.branch ?? w.path}`} title="Xóa worktree (giữ branch)" className="opacity-0 group-hover:opacity-100" onClick={() => onRemoveWorktree(path, w)}>
+                      <Trash2 />
+                    </Button>
+                  </>
+                )}
+              </div>
+              {tabsOf(w).map((t) => (
+                <TabRow key={t.id} tab={t} agent={agents[t.id]} indent="ml-8" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} />
+              ))}
+            </div>
+          ))}
+    </div>
+  );
+}
+
+type RowProps = { tab: Tab; agent: AgentInfo | undefined; indent: string; active: boolean; onSelect: (tab: Tab) => void; onClose: (id: string) => void };
+
+function TabRow({ tab, agent, indent, active, onSelect, onClose }: RowProps) {
+  return (
+    <div
+      className={cn(
+        "group flex items-center gap-2 rounded-md pr-1 pl-2.5 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground",
+        indent,
+        active && "bg-sidebar-accent text-foreground",
+      )}
+    >
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left" onClick={() => onSelect(tab)}>
+        <TabIcon tab={tab} className="size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+        {tab.exited ? <span className="shrink-0 text-xs">đã thoát</span> : <AgentDot agent={agent} />}
+      </button>
+      <Button variant="ghost" size="icon-xs" aria-label={`Đóng ${tab.title}`} className="opacity-0 group-hover:opacity-100" onClick={() => onClose(tab.id)}>
+        <X />
+      </Button>
+    </div>
+  );
+}
+
+export function TabIcon({ tab, className }: { tab: Tab; className?: string }) {
+  const Icon = tab.command.length === 0 ? TerminalSquare : Sparkles;
+  return <Icon className={className} />;
+}
+
+/** Spinner while Claude works, grey dot when idle. Any other status from Claude Code shows as an amber dot with its raw name. */
+export function AgentDot({ agent }: { agent: AgentInfo | undefined }) {
+  if (!agent) return null;
+  if (agent.status === "busy") return <LoaderCircle aria-label="Đang chạy" className="size-3.5 shrink-0 animate-spin text-amber-500" />;
+  const color = agent.status === "idle" ? "bg-muted-foreground" : "bg-amber-500";
+  return <span role="img" aria-label={agent.status} title={agent.status} className={cn("size-2 shrink-0 rounded-full", color)} />;
+}
+
+/** `±3 ↑1 ↓2`: changed files, commits ahead of and behind upstream. Shows nothing when all are zero. */
+function StatusText({ status }: { status: WorktreeStatus | undefined }) {
+  if (!status) return null;
+  const parts = [status.changed > 0 && `±${status.changed}`, status.ahead && `↑${status.ahead}`, status.behind && `↓${status.behind}`].filter(Boolean);
+  if (parts.length === 0) return null;
+  return <span className="shrink-0 tabular-nums" title="File đã đổi, commit ahead/behind upstream">{parts.join(" ")}</span>;
+}
+
+export function basename(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}

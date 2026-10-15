@@ -1,0 +1,137 @@
+import type { Page } from "@playwright/test";
+
+/** What the fake Rust side returns. Tests override fields before `page.goto`. */
+export type Fake = {
+  presets?: { name: string; command: string[] }[];
+  maxBusyAgents?: number;
+  worktreePostCreate?: string;
+  worktrees?: { path: string; branch: string | null; isMain: boolean }[];
+  /** pty pid -> session info, the shape of `agent_status`. */
+  agents?: Record<number, { status: string; sessionId: string | null; name: string | null }>;
+  worktreeStatus?: Record<string, { changed: number; ahead: number | null; behind: number | null }>;
+  usage?: Record<string, unknown>[];
+  askAnswer?: string;
+  /** Answer of the native confirm dialog. */
+  confirm?: boolean;
+  dirty?: boolean;
+  changes?: { path: string; status: string }[];
+  diffs?: Record<string, string>;
+};
+
+export type Call = { cmd: string; args: Record<string, any> };
+
+/**
+ * Replaces the Tauri bridge before the app loads, so the real React app runs in plain Chromium.
+ * Only the Rust side is faked. `window.__fake` is the test's handle: set data, read `calls`, `emit` events.
+ */
+export async function installTauri(page: Page, fake: Fake = {}) {
+  await page.addInitScript((initial) => {
+    const w = window as any;
+    const calls: any[] = [];
+    const callbacks: Record<number, (data: any) => void> = {};
+    const listeners: Record<string, number[]> = {};
+    let nextCb = 1;
+    let nextPid = 4000;
+    const state: any = {
+      presets: [{ name: "Shell", command: [] }, { name: "Claude", command: ["claude"] }],
+      maxBusyAgents: 3,
+      worktreePostCreate: "",
+      worktrees: [
+        { path: "/r/app", branch: "main", isMain: true },
+        { path: "/w/app/t1", branch: "t1", isMain: false },
+      ],
+      agents: {},
+      worktreeStatus: {},
+      usage: [],
+      askAnswer: "answer",
+      confirm: true,
+      dirty: false,
+      changes: [],
+      diffs: {},
+      ...initial,
+    };
+
+    function emit(event: string, payload: unknown) {
+      for (const id of listeners[event] ?? []) callbacks[id]?.({ event, id, payload });
+    }
+
+    const handlers: Record<string, (args: any) => unknown> = {
+      load_config: () => ({
+        presets: state.presets, worktreePostCreate: state.worktreePostCreate, maxBusyAgents: state.maxBusyAgents,
+        ask: {}, error: null,
+      }),
+      recent_repos: () => ["/r/app"],
+      add_recent_repo: () => ["/r/app"],
+      repo_root: (a) => a.path,
+      worktree_list: () => state.worktrees,
+      worktree_add: (a) => {
+        const wt = { path: `/w/app/${a.name}`, branch: a.branch, isMain: false };
+        state.worktrees = [...state.worktrees, wt];
+        return wt;
+      },
+      worktree_check: () => ({ dirty: state.dirty, unpushed: false }),
+      worktree_remove: (a) => {
+        state.worktrees = state.worktrees.filter((x: any) => x.path !== a.path);
+      },
+      worktree_status: () => state.worktreeStatus,
+      worktree_changes: () => state.changes,
+      file_diff: (a) => state.diffs[a.file] ?? "",
+      agent_status: (a) => Object.fromEntries(a.pids.filter((p: number) => state.agents[p]).map((p: number) => [p, state.agents[p]])),
+      usage_query: () => state.usage,
+      ask_claude: () => state.askAnswer,
+      cancel_claude: () => null,
+      pty_spawn: (a) => (a.command.length > 0 ? nextPid++ : null),
+      pty_write: () => null,
+      pty_resize: () => null,
+      pty_kill: () => null,
+      // `ask` is a YesNo message dialog that answers "Yes" or "No".
+      "plugin:dialog|message": () => (state.confirm ? "Yes" : "No"),
+      "plugin:dialog|open": () => "/r/app",
+      "plugin:opener|open_url": () => null,
+      "plugin:event|listen": (a) => {
+        (listeners[a.event] ??= []).push(a.handler);
+        return a.handler;
+      },
+      "plugin:event|unlisten": () => null,
+    };
+
+    w.__fake = { calls, state, emit };
+    w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+    w.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
+      transformCallback(cb: (d: any) => void, once?: boolean) {
+        const id = nextCb++;
+        callbacks[id] = (d) => {
+          if (once) delete callbacks[id];
+          cb(d);
+        };
+        return id;
+      },
+      unregisterCallback(id: number) {
+        delete callbacks[id];
+      },
+      convertFileSrc: (p: string) => p,
+      async invoke(cmd: string, args: any = {}) {
+        calls.push({ cmd, args });
+        const handler = handlers[cmd];
+        if (!handler) throw `unmocked command: ${cmd}`;
+        return handler(args);
+      },
+    };
+  }, fake);
+}
+
+/** Calls made so far to `cmd`. */
+export function callsTo(page: Page, cmd: string): Promise<Call[]> {
+  return page.evaluate((c) => (window as any).__fake.calls.filter((x: any) => x.cmd === c), cmd);
+}
+
+/** Sends a Rust-side event to the app. */
+export function emit(page: Page, event: string, payload: unknown = null) {
+  return page.evaluate(([e, p]) => (window as any).__fake.emit(e, p), [event, payload] as const);
+}
+
+/** Changes fake data while the app runs. */
+export function setFake(page: Page, patch: Fake) {
+  return page.evaluate((p) => Object.assign((window as any).__fake.state, p), patch);
+}
