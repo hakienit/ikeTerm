@@ -8,6 +8,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import "@xterm/xterm/css/xterm.css";
+import { terminalTrace } from "../lib/stackTrace";
 import { fontSize, searches, terminals } from "../lib/terminals";
 
 const isMac = navigator.platform.startsWith("Mac");
@@ -20,9 +21,11 @@ type Props = {
   onSpawn: (pid: number | null) => void;
   /** The process ended, or could not start. */
   onExit: () => void;
+  /** Stack trace near the bottom of a Shell tab's output, or null when there is none. */
+  onTrace: (trace: string | null) => void;
 };
 
-export function TerminalView({ id, command, cwd, active, onSpawn, onExit }: Props) {
+export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrace }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
 
@@ -98,6 +101,15 @@ export function TerminalView({ id, command, cwd, active, onSpawn, onExit }: Prop
     const input = term.onData((data) => {
       invoke("pty_write", { id, data }).catch(console.error);
     });
+    // A Claude tab is a full-screen UI, so its screen holds no useful trace. Only Shell tabs are scanned.
+    let scan: ReturnType<typeof setTimeout> | undefined;
+    const written =
+      command.length === 0
+        ? term.onWriteParsed(() => {
+            clearTimeout(scan);
+            scan = setTimeout(() => onTrace(terminalTrace(term)), 500);
+          })
+        : null;
     const observer = new ResizeObserver(() => {
       fit.fit();
       invoke("pty_resize", { id, cols: term.cols, rows: term.rows }).catch(() => {});
@@ -106,6 +118,8 @@ export function TerminalView({ id, command, cwd, active, onSpawn, onExit }: Prop
 
     return () => {
       disposed = true;
+      clearTimeout(scan);
+      written?.dispose();
       observer.disconnect();
       input.dispose();
       listening.then((unlisten) => unlisten());

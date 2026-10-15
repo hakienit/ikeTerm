@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, Plus, RotateCw, TerminalSquare, TriangleAlert, X } from "lucide-react";
+import { FolderOpen, Plus, RotateCw, Sparkles, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { FanOutDialog } from "@/components/FanOutDialog";
 import { JumpDialog } from "@/components/JumpDialog";
@@ -34,7 +34,7 @@ const MAX_PANES = 16;
 // Cmd +/-/0 on macOS, Ctrl +/-/0 on Windows. Shift is allowed because "+" needs it on most layouts.
 const ZOOM_KEYS: Record<string, number> = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1, Digit0: 0, Numpad0: 0 };
 
-type Ask = { key: string; tabId: string; selection: string; cwd: string | null };
+type Ask = { key: string; tabId: string; selection: string; question: string; cwd: string | null };
 
 export default function App() {
   const [presets, setPresets] = useState<Preset[]>([]);
@@ -44,6 +44,8 @@ export default function App() {
   const [recent, setRecent] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
+  /** Stack trace found in each Shell tab, by tab id. */
+  const [traces, setTraces] = useState<Record<string, string>>({});
   const [launchOpen, setLaunchOpen] = useState(false);
   const [grid, setGrid] = useState(false);
   const [worktrees, setWorktrees] = useState<Record<string, Worktree[]>>({});
@@ -231,6 +233,7 @@ export default function App() {
     const i = siblings.findIndex((t) => t.id === id);
     setTabs(tabs.filter((t) => t.id !== id));
     if (ask?.tabId === id) setAsk(null);
+    setTrace(id, null);
     if (id === activeId) setActiveId(siblings[i + 1]?.id ?? siblings[i - 1]?.id ?? null);
   }
 
@@ -252,16 +255,25 @@ export default function App() {
     setActiveId(tabs.find((t) => t.repo === path)?.id ?? null);
   }
 
-  function openAsk() {
-    if (!activeId) return;
-    const selection = terminals.get(activeId)?.getSelection().trim() ?? "";
+  /** Asks about the selected text, or about `trace` when given. */
+  function openAsk(trace?: string, tabId = activeId) {
+    if (!tabId) return;
+    const selection = trace ?? terminals.get(tabId)?.getSelection().trim() ?? "";
     if (!selection) {
       setError("Chọn text trong terminal trước khi hỏi Claude.");
       return;
     }
-    const tab = tabs.find((t) => t.id === activeId);
-    const cwd = tab ? tabDir(tab) : null;
-    setAsk({ key: crypto.randomUUID(), tabId: activeId, selection, cwd });
+    const tab = tabs.find((t) => t.id === tabId);
+    const question = trace ? "Giải thích lỗi này và cách sửa." : "Giải thích đoạn này.";
+    setAsk({ key: crypto.randomUUID(), tabId, selection, question, cwd: tab ? tabDir(tab) : null });
+  }
+
+  function setTrace(id: string, trace: string | null) {
+    setTraces((prev) => {
+      if ((prev[id] ?? null) === trace) return prev;
+      const { [id]: _, ...rest } = prev;
+      return trace === null ? rest : { ...rest, [id]: trace };
+    });
   }
 
   async function openRepo() {
@@ -366,7 +378,7 @@ export default function App() {
             tabTitle={active?.title ?? null}
             grid={grid}
             onToggleGrid={() => setGrid((g) => !g)}
-            onAsk={openAsk}
+            onAsk={() => openAsk()}
             onUsage={() => setUsageOpen(true)}
             changes={changesOpen}
             onToggleChanges={() => setChangesOpen((o) => !o)}
@@ -398,6 +410,12 @@ export default function App() {
                       <TabIcon tab={t} className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">{t.title}</span>
                       <AgentDot agent={agents[t.id]} />
+                      {traces[t.id] && (
+                        <Button variant="ghost" size="xs" onClick={() => openAsk(traces[t.id], t.id)}>
+                          <Sparkles data-icon="inline-start" />
+                          Hỏi Claude về lỗi
+                        </Button>
+                      )}
                       {t.exited && (
                         <Button variant="ghost" size="xs" onClick={() => patchTab(t.id, { exited: false, pid: null, run: t.run + 1 })}>
                           <RotateCw data-icon="inline-start" />
@@ -417,6 +435,7 @@ export default function App() {
                         active={t.id === activeId}
                         onSpawn={(pid) => patchTab(t.id, { pid })}
                         onExit={() => patchTab(t.id, { exited: true })}
+                        onTrace={(trace) => setTrace(t.id, trace)}
                       />
                     </div>
                   </section>
@@ -465,6 +484,7 @@ export default function App() {
               key={ask.key}
               tabId={ask.tabId}
               selection={ask.selection}
+              question={ask.question}
               cwd={ask.cwd}
               onClose={() => setAsk(null)}
             />

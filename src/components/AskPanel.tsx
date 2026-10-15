@@ -11,11 +11,12 @@ type Props = {
   tabId: string;
   selection: string;
   cwd: string | null;
+  question: string;
   onClose: () => void;
 };
 
-export function AskPanel({ tabId, selection, cwd, onClose }: Props) {
-  const [question, setQuestion] = useState("Giải thích đoạn này.");
+export function AskPanel({ tabId, selection, cwd, question: initial, onClose }: Props) {
+  const [question, setQuestion] = useState(initial);
   const [answer, setAnswer] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

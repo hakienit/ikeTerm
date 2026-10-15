@@ -198,6 +198,20 @@ test("Ask Claude inserts the answer without escape codes that could end the past
   expect(inserted.slice(6, -6)).not.toContain("\x1b");
 });
 
+test("a stack trace in a Shell tab offers to ask Claude about it", async ({ page }) => {
+  await boot(page);
+  const id = await spawnedId(page);
+  await expect(page.getByRole("button", { name: "Hỏi Claude về lỗi" })).toHaveCount(0);
+  await emit(page, `pty-data:${id}`, "$ node a.js\r\nTypeError: x is not a function\r\n    at f (/a.js:3:5)\r\n    at g (/a.js:9:1)\r\n");
+  await page.getByRole("button", { name: "Hỏi Claude về lỗi" }).click();
+  await expect(page.getByLabel("Câu hỏi")).toHaveValue("Giải thích lỗi này và cách sửa.");
+  await page.getByRole("button", { name: "Hỏi", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "ask_claude")).length).toBe(1);
+  const input = (await callsTo(page, "ask_claude"))[0].args.input as string;
+  expect(input).toContain("TypeError: x is not a function");
+  expect(input).toContain("at g (/a.js:9:1)");
+});
+
 test("polling stops while the window is hidden", async ({ page }) => {
   await boot(page, { agents: {} });
   await openClaudeTab(page);

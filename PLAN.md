@@ -304,11 +304,11 @@ Code xong 2026-10-15, `npm run build`, `cargo test`, `cargo clippy` pass. **Chư
 
 ### Phase 8: Đóng gói và dùng thật (tier 4, 5)
 
-**Hoãn (2026-10-15, theo yêu cầu):** chưa build bundle. Chỉ chạy local bằng `npm run tauri dev`. Gate B (mở từ Finder) chờ đến khi build.
+macOS build xong 2026-10-15 theo yêu cầu "làm tiếp phase mới". Windows chưa làm.
 
-- [ ] macOS: `tauri build` ra `.dmg`. App không ký, nên lần đầu mở bằng chuột phải → Open, hoặc `xattr -cr`.
+- [x] macOS: `npm run tauri build` ra `.app` (4.85 MiB) và `ikeTerm_0.1.0_aarch64.dmg` (2.41 MiB) trong `src-tauri/target/release/bundle/`. App không ký, nên lần đầu mở bằng chuột phải → Open, hoặc `xattr -cr`.
 - [ ] Windows: build `.exe` (NSIS) hoặc `.msi` trên máy Windows. Không build chéo từ macOS.
-- [ ] Đo kích thước installer và RAM lúc idle. Ghi số đo vào mục 8.
+- [x] Đo (2026-10-15, macOS arm64, `open` bản release, 8 giây sau khi mở, 1 tab Shell): installer `.dmg` 2.41 MiB. RSS: tiến trình app 103 MB, WebKit WebContent 68 MB, GPU 32 MB, Networking 11 MB, tổng khoảng 214 MB (RSS tính trùng bộ nhớ dùng chung). Chưa đo Electron cùng máy để so.
 - [ ] Dùng thật ít nhất 1 tuần, có ít nhất 2 worktree chạy song song. Ghi lỗi gặp phải.
 - Xong khi: cài được trên cả hai máy, các luồng ở Phase 1 đến 7 chạy được.
 - **Phát hành cho máy khác hoặc người khác cần bạn duyệt (R3).** Cài local trên máy của bạn thì không cần.
@@ -365,8 +365,8 @@ Mặc định, đổi được bất cứ lúc nào:
 
 - Chạy 3 agent song song trên 3 worktree. Cây và badge đúng suốt phiên làm việc.
 - Usage theo worktree khớp kiểm tra tay trên ít nhất 1 session.
-- Installer dưới 15 MB. Mục tiêu, chưa đo.
-- RAM lúc idle thấp hơn Electron đo trên cùng máy. Chưa đo.
+- Installer dưới 15 MB. Đạt: 2.41 MiB (macOS).
+- RAM lúc idle thấp hơn Electron đo trên cùng máy. Đo app: khoảng 214 MB RSS. Chưa đo Electron để so.
 - Dùng ít nhất 1 tuần làm terminal chính, không quay lại Terminal.app.
 - Hỏi Claude trả lời đúng với đoạn đã chọn.
 
@@ -421,6 +421,8 @@ Lưu ý nguồn: trang docs Orca tôi đọc được chỉ là phần giới th
 - **Sidebar hai tầng**: dưới tên tab Claude có dòng phụ `<name của session> · đang chạy|rảnh`. `name` lấy từ `~/.claude/sessions/<pid>.json`.
 
 - **Prompt đã lưu** (mục 3.2 số 5): `snippets: [{name, text}]` trong `config.json`, mở bằng `Cmd+Shift+P` (macOS) hoặc `Ctrl+Shift+P` (Windows). Chọn một prompt thì gõ vào tab đang chọn bằng bracketed paste, không Enter. Mẫu trong `config.example.json`.
+
+- **Hỏi Claude về lỗi** (mục 3.2 số 4, 2026-10-15): tab Shell quét 80 dòng cuối của buffer sau mỗi lần ghi (debounce 500 ms). Thấy stack trace Node, Python hoặc Rust thì header pane hiện nút "Hỏi Claude về lỗi", mở panel Hỏi Claude với trace làm input và câu hỏi "Giải thích lỗi này và cách sửa.". Không tự chạy gì. Tab Claude không quét. Check: `node --experimental-strip-types src/lib/stackTrace.check.ts`; e2e có 1 test. Giới hạn: nhận diện bằng regex, trace định dạng khác (Go, Java) không bắt; Rust chỉ bắt dòng `panicked at` và frame `N: ...`. Chưa kiểm tay trong cửa sổ Tauri.
 
 Làm sau, theo phase:
 
