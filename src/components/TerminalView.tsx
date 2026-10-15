@@ -1,0 +1,132 @@
+import { useEffect, useRef } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import "@xterm/xterm/css/xterm.css";
+import { fontSize, searches, terminals } from "../lib/terminals";
+
+const isMac = navigator.platform.startsWith("Mac");
+
+type Props = {
+  id: string;
+  command: string[];
+  cwd: string | null;
+  active: boolean;
+  onSpawn: (pid: number | null) => void;
+  /** The process ended, or could not start. */
+  onExit: () => void;
+};
+
+export function TerminalView({ id, command, cwd, active, onSpawn, onExit }: Props) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<Terminal | null>(null);
+
+  useEffect(() => {
+    const host = hostRef.current!;
+    const term = new Terminal({
+      fontFamily: 'Menlo, Consolas, "Courier New", monospace',
+      fontSize: fontSize(),
+      theme: { background: "#0a0a0a", foreground: "#e5e5e5", cursor: "#e5e5e5", selectionBackground: "#3f3f46" },
+      cursorBlink: true,
+      scrollback: 10000,
+    });
+    termRef.current = term;
+    terminals.set(id, term);
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    const search = new SearchAddon();
+    term.loadAddon(search);
+    searches.set(id, search);
+    // Cmd/Ctrl+click only, so a click that ends a text selection never opens a page.
+    term.loadAddon(
+      new WebLinksAddon((e, uri) => {
+        if (isMac ? e.metaKey : e.ctrlKey) openUrl(uri).catch(console.error);
+      }),
+    );
+    term.open(host);
+    try {
+      const webgl = new WebglAddon();
+      // WebKit caps live WebGL contexts. A tab that loses its context falls back to the DOM renderer.
+      webgl.onContextLoss(() => webgl.dispose());
+      term.loadAddon(webgl);
+    } catch {
+      // WebGL unavailable: xterm keeps its DOM renderer.
+    }
+    fit.fit();
+
+    // Copy and paste follow each OS convention. Ctrl+C always reaches the shell.
+    term.attachCustomKeyEventHandler((e) => {
+      const modifier = isMac ? e.metaKey : e.ctrlKey && e.shiftKey;
+      if (e.type !== "keydown" || !modifier) return true;
+      if (e.code === "KeyC" && term.hasSelection()) {
+        void navigator.clipboard.writeText(term.getSelection());
+        return false;
+      }
+      if (e.code === "KeyV") {
+        void navigator.clipboard.readText().then((text) => term.paste(text));
+        return false;
+      }
+      return true;
+    });
+
+    let disposed = false;
+    // Listen before spawning, so the shell's first output is not lost.
+    const listening = listen<string>(`pty-data:${id}`, (e) => term.write(e.payload));
+    const listeningExit = listen(`pty-exit:${id}`, () => {
+      term.write("\r\n\x1b[2m[Process đã thoát]\x1b[0m\r\n");
+      onExit();
+    });
+    Promise.all([listening, listeningExit])
+      .then(() => {
+        if (!disposed) {
+          return invoke<number | null>("pty_spawn", { id, cols: term.cols, rows: term.rows, command, cwd }).then(
+            (pid) => !disposed && onSpawn(pid),
+          );
+        }
+      })
+      .catch((e) => {
+        if (disposed) return;
+        term.write(`\r\n\x1b[31m${String(e)}\x1b[0m\r\n`);
+        onExit();
+      });
+
+    const input = term.onData((data) => {
+      invoke("pty_write", { id, data }).catch(console.error);
+    });
+    const observer = new ResizeObserver(() => {
+      fit.fit();
+      invoke("pty_resize", { id, cols: term.cols, rows: term.rows }).catch(() => {});
+    });
+    observer.observe(host);
+
+    return () => {
+      disposed = true;
+      observer.disconnect();
+      input.dispose();
+      listening.then((unlisten) => unlisten());
+      listeningExit.then((unlisten) => unlisten());
+      invoke("pty_kill", { id }).catch(() => {});
+      terminals.delete(id);
+      searches.delete(id);
+      termRef.current = null;
+      term.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (active) termRef.current?.focus();
+  }, [active]);
+
+  // Padding sits on the outer div. FitAddon measures its parent without subtracting padding,
+  // so the div that xterm opens in must have none, or the last rows spill under the status bar.
+  return (
+    <div className="h-full overflow-hidden p-3">
+      <div ref={hostRef} className="h-full" />
+    </div>
+  );
+}

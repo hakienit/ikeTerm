@@ -1,0 +1,10 @@
+{
+  "presets": [
+    { "name": "Shell" },
+    { "name": "Claude", "command": ["claude"] }
+  ],
+  "ask": {
+    "timeoutSecs": 120,
+    "dropApiKey": true
+  }
+}

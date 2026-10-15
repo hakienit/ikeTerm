@@ -1,0 +1,235 @@
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+#[derive(Default)]
+pub struct PtyState(Mutex<HashMap<String, Session>>);
+
+struct Session {
+    master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn Write + Send>,
+    child: Box<dyn Child + Send + Sync>,
+}
+
+fn size(cols: u16, rows: u16) -> PtySize {
+    PtySize {
+        rows,
+        cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
+fn default_shell() -> String {
+    if cfg!(windows) {
+        "powershell.exe".into()
+    } else {
+        std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())
+    }
+}
+
+/// PATH from the user's login shell. A GUI app started from Finder gets a bare PATH,
+/// so tools installed through nvm, such as `claude`, are missing without this.
+pub fn login_path() -> Option<&'static str> {
+    static LOGIN_PATH: OnceLock<Option<String>> = OnceLock::new();
+    LOGIN_PATH
+        .get_or_init(|| {
+            if cfg!(windows) {
+                return None;
+            }
+            // The marker keeps banners printed by shell startup files out of the value.
+            let out = Command::new(default_shell())
+                .args(["-ilc", "printf 'IKETERM_PATH=%s\\n' \"$PATH\""])
+                .output()
+                .ok()?;
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .find_map(|line| line.strip_prefix("IKETERM_PATH=").map(str::to_owned))
+        })
+        .as_deref()
+}
+
+/// Starts `command`, or the default shell when it is empty, under a PTY in `cwd`
+/// (home when unset). Output goes out as `pty-data:<id>`, and `pty-exit:<id>` fires when
+/// the process ends. The caller picks `id`, so it can listen before the first byte arrives.
+/// Returns the process id, which is also the pid in `~/.claude/sessions` for a `claude` tab.
+#[tauri::command]
+pub fn pty_spawn(
+    app: AppHandle,
+    state: State<PtyState>,
+    id: String,
+    cols: u16,
+    rows: u16,
+    command: Vec<String>,
+    cwd: Option<String>,
+) -> Result<Option<u32>, String> {
+    let drop_api_key = !command.is_empty() && crate::config::load_config(app.clone()).ask.drop_api_key;
+    let pair = native_pty_system()
+        .openpty(size(cols, rows))
+        .map_err(|e| e.to_string())?;
+    let mut cmd = match command.split_first() {
+        Some((program, args)) => {
+            let mut cmd = CommandBuilder::new(program);
+            cmd.args(args);
+            cmd
+        }
+        None => CommandBuilder::new(default_shell()),
+    };
+    cmd.env("TERM", "xterm-256color");
+    for (key, _) in std::env::vars() {
+        if crate::claude::is_session_var(&key) {
+            cmd.env_remove(key);
+        }
+    }
+    if drop_api_key {
+        cmd.env_remove("ANTHROPIC_API_KEY");
+    }
+    if let Some(path) = login_path() {
+        cmd.env("PATH", path);
+    }
+    let dir = match cwd {
+        Some(dir) => PathBuf::from(dir),
+        None => app.path().home_dir().map_err(|e| e.to_string())?,
+    };
+    cmd.cwd(dir);
+    let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+
+    let pid = child.process_id();
+    let event = format!("pty-data:{id}");
+    let exit_event = format!("pty-exit:{id}");
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        let mut pending = Vec::new();
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    pending.extend_from_slice(&buf[..n]);
+                    let text = take_utf8(&mut pending);
+                    if !text.is_empty() {
+                        let _ = app.emit(&event, text);
+                    }
+                }
+            }
+        }
+        let _ = app.emit(&exit_event, ());
+    });
+
+    state
+        .0
+        .lock()
+        .unwrap()
+        .insert(id, Session { master: pair.master, writer, child });
+    Ok(pid)
+}
+
+#[tauri::command]
+pub fn pty_write(state: State<PtyState>, id: String, data: String) -> Result<(), String> {
+    let mut sessions = state.0.lock().unwrap();
+    let session = sessions.get_mut(&id).ok_or("pty not found")?;
+    session
+        .writer
+        .write_all(data.as_bytes())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn pty_resize(state: State<PtyState>, id: String, cols: u16, rows: u16) -> Result<(), String> {
+    let sessions = state.0.lock().unwrap();
+    let session = sessions.get(&id).ok_or("pty not found")?;
+    session
+        .master
+        .resize(size(cols, rows))
+        .map_err(|e| e.to_string())
+}
+
+/// Unknown ids are a no-op, so a kill that races a spawn is safe.
+#[tauri::command]
+pub fn pty_kill(state: State<PtyState>, id: String) {
+    let Some(mut session) = state.0.lock().unwrap().remove(&id) else {
+        return;
+    };
+    let _ = session.child.kill();
+    // Reap off the UI thread so the shell does not stay a zombie.
+    std::thread::spawn(move || {
+        let _ = session.child.wait();
+    });
+}
+
+/// Drains complete UTF-8 from `buf`. A trailing partial char stays for the next read.
+/// Invalid bytes become U+FFFD.
+fn take_utf8(buf: &mut Vec<u8>) -> String {
+    let mut out = String::new();
+    loop {
+        let (good, invalid) = match std::str::from_utf8(buf) {
+            Ok(_) => (buf.len(), None),
+            Err(e) => (e.valid_up_to(), e.error_len()),
+        };
+        out.push_str(std::str::from_utf8(&buf[..good]).unwrap());
+        match invalid {
+            Some(len) => {
+                out.push('\u{FFFD}');
+                buf.drain(..good + len);
+            }
+            None => {
+                buf.drain(..good);
+                return out;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn take_utf8_keeps_split_char_and_replaces_invalid_byte() {
+        let mut pending = vec![b'a', 0xC3];
+        assert_eq!(take_utf8(&mut pending), "a");
+        pending.push(0xA9);
+        assert_eq!(take_utf8(&mut pending), "é");
+        assert!(pending.is_empty());
+
+        let mut pending = vec![0xFF, b'b'];
+        assert_eq!(take_utf8(&mut pending), "\u{FFFD}b");
+    }
+
+    #[test]
+    fn echo_output_reaches_reader() {
+        let pair = native_pty_system().openpty(size(80, 24)).unwrap();
+        let mut cmd = CommandBuilder::new("echo");
+        cmd.arg("iketerm-ok");
+        let mut child = pair.slave.spawn_command(cmd).unwrap();
+        drop(pair.slave);
+
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let mut out = String::new();
+        let mut pending = Vec::new();
+        let mut buf = [0u8; 256];
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            pending.extend_from_slice(&buf[..n]);
+            out.push_str(&take_utf8(&mut pending));
+        }
+        child.wait().unwrap();
+        assert!(out.contains("iketerm-ok"), "got {out:?}");
+    }
+
+    #[test]
+    fn login_path_has_system_dirs() {
+        if cfg!(unix) {
+            assert!(login_path().unwrap().contains("/usr/bin"));
+        }
+    }
+}

@@ -1,0 +1,74 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+const MAX_RECENT_REPOS: usize = 10;
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppState {
+    recent_repos: Vec<String>,
+}
+
+/// `~/.iketerm`, the same path on macOS and Windows.
+pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    Ok(home.join(".iketerm"))
+}
+
+fn read_state(path: &Path) -> AppState {
+    // A missing or corrupt file only loses the recent list, so start empty.
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_state(path: &Path, state: &AppState) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
+    fs::write(path, text).map_err(|e| e.to_string())
+}
+
+/// Moves `path` to the front, drops older copies, keeps at most MAX_RECENT_REPOS.
+fn push_recent(repos: &mut Vec<String>, path: String) {
+    repos.retain(|p| p != &path);
+    repos.insert(0, path);
+    repos.truncate(MAX_RECENT_REPOS);
+}
+
+#[tauri::command]
+pub fn recent_repos(app: AppHandle) -> Result<Vec<String>, String> {
+    let file = data_dir(&app)?.join("state.json");
+    Ok(read_state(&file).recent_repos)
+}
+
+#[tauri::command]
+pub fn add_recent_repo(app: AppHandle, path: String) -> Result<Vec<String>, String> {
+    let file = data_dir(&app)?.join("state.json");
+    let mut state = read_state(&file);
+    push_recent(&mut state.recent_repos, path);
+    write_state(&file, &state)?;
+    Ok(state.recent_repos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_recent_moves_repeat_to_front_and_caps_length() {
+        let mut repos = Vec::new();
+        for i in 0..12 {
+            push_recent(&mut repos, format!("/repo/{i}"));
+        }
+        push_recent(&mut repos, "/repo/5".into());
+        assert_eq!(repos.len(), MAX_RECENT_REPOS);
+        assert_eq!(repos[0], "/repo/5");
+        assert_eq!(repos.iter().filter(|p| *p == "/repo/5").count(), 1);
+    }
+}

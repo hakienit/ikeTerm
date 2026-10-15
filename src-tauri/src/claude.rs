@@ -1,0 +1,269 @@
+use std::collections::HashMap;
+use std::io::{ErrorKind, Read, Write};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use tauri::{AppHandle, State};
+
+use crate::pty::login_path;
+
+type Jobs = Arc<Mutex<HashMap<String, Arc<Mutex<Child>>>>>;
+
+/// Running `claude -p` jobs by request id, so a job can be cancelled.
+#[derive(Default, Clone)]
+pub struct AskState(Jobs);
+
+/// A Claude Code session started from inside another Claude Code session fails with
+/// HTTP 400, so children must not inherit these variables.
+pub fn is_session_var(key: &str) -> bool {
+    key == "CLAUDECODE" || key.starts_with("CLAUDE_CODE_")
+}
+
+fn claude_command(model: Option<&str>, question: &str, drop_api_key: bool, cwd: Option<&str>) -> Command {
+    let mut cmd = Command::new("claude");
+    if let Some(model) = model {
+        cmd.args(["--model", model]);
+    }
+    cmd.args(["-p", question]);
+    if drop_api_key {
+        cmd.env_remove("ANTHROPIC_API_KEY");
+    }
+    for (key, _) in std::env::vars() {
+        if is_session_var(&key) {
+            cmd.env_remove(key);
+        }
+    }
+    if let Some(path) = login_path() {
+        cmd.env("PATH", path);
+    }
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    cmd
+}
+
+/// Asks Claude with `input` on stdin. The answer comes back once the process exits.
+// ponytail: waits for the full answer. Streaming to the panel is the upgrade path.
+#[tauri::command]
+pub async fn ask_claude(
+    app: AppHandle,
+    state: State<'_, AskState>,
+    id: String,
+    question: String,
+    input: String,
+    cwd: Option<String>,
+) -> Result<String, String> {
+    let ask = crate::config::load_config(app).ask;
+    let jobs = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let timeout = Duration::from_secs(ask.timeout_secs);
+        let mut attempt = 0;
+        loop {
+            let command = claude_command(ask.model.as_deref(), &question, ask.drop_api_key, cwd.as_deref());
+            let result = run_job(&jobs, &id, command, input.clone(), timeout);
+            let retry = matches!(&result, Err(e) if is_transient(e)) && attempt < RETRIES;
+            attempt += 1;
+            if !retry {
+                return result;
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The proxy route sometimes rejects a valid request with HTTP 400 "Input should be 'text'".
+/// A retry usually succeeds, so only this error is retried.
+const RETRIES: usize = 2;
+
+fn is_transient(err: &str) -> bool {
+    err.contains("Input should be 'text'")
+}
+
+#[tauri::command]
+pub fn cancel_claude(state: State<AskState>, id: String) {
+    cancel_job(&state.0, &id);
+}
+
+/// Runs `command` with `input` on stdin and returns its stdout.
+/// The job stays in `jobs` while it runs. A missing entry at the end means it was cancelled.
+fn run_job(
+    jobs: &Jobs,
+    id: &str,
+    mut command: Command,
+    input: String,
+    timeout: Duration,
+) -> Result<String, String> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|e| match e.kind() {
+        ErrorKind::NotFound => format!("Không tìm thấy lệnh `{program}` trong PATH."),
+        _ => e.to_string(),
+    })?;
+
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    // Write on its own thread, so a child that exits early cannot block the wait below.
+    thread::spawn(move || {
+        let _ = stdin.write_all(input.as_bytes());
+    });
+    // Drain both pipes in the background, so a full pipe cannot stall the child.
+    let stdout = drain(child.stdout.take().expect("stdout is piped"));
+    let stderr = drain(child.stderr.take().expect("stderr is piped"));
+
+    let child = Arc::new(Mutex::new(child));
+    jobs.lock().unwrap().insert(id.to_owned(), child.clone());
+    let waited = wait(&child, timeout);
+    // cancel_job removes the entry before it kills, so a missing entry means cancelled.
+    let cancelled = jobs.lock().unwrap().remove(id).is_none();
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
+
+    let (status, timed_out) = waited?;
+    if cancelled {
+        return Err("Đã hủy.".into());
+    }
+    if timed_out {
+        return Err(format!("Quá thời gian chờ ({} giây).", timeout.as_secs()));
+    }
+    if status.success() {
+        Ok(stdout.trim().to_owned())
+    } else {
+        Err(failure_message(&stderr, &stdout))
+    }
+}
+
+fn cancel_job(jobs: &Jobs, id: &str) {
+    // Remove before killing: the waiting job reads the missing entry as "cancelled".
+    let child = jobs.lock().unwrap().remove(id);
+    if let Some(child) = child {
+        let _ = child.lock().unwrap().kill();
+    }
+}
+
+fn drain<R: Read + Send + 'static>(mut reader: R) -> thread::JoinHandle<String> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = reader.read_to_end(&mut bytes);
+        String::from_utf8_lossy(&bytes).into_owned()
+    })
+}
+
+/// Polls until the child exits. Kills it once `timeout` passes. Returns (status, timed_out).
+fn wait(child: &Mutex<Child>, timeout: Duration) -> Result<(ExitStatus, bool), String> {
+    let started = Instant::now();
+    let mut timed_out = false;
+    loop {
+        let mut c = child.lock().unwrap();
+        if let Some(status) = c.try_wait().map_err(|e| e.to_string())? {
+            return Ok((status, timed_out));
+        }
+        if !timed_out && started.elapsed() > timeout {
+            timed_out = true;
+            let _ = c.kill();
+        }
+        drop(c);
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Turns CLI failure output into a message the user can act on.
+fn failure_message(stderr: &str, stdout: &str) -> String {
+    let text = if stderr.trim().is_empty() {
+        stdout.trim()
+    } else {
+        stderr.trim()
+    };
+    let lower = text.to_lowercase();
+    let hint = if lower.contains("log in") || lower.contains("login") || lower.contains("authenticat") {
+        "Chưa đăng nhập. Chạy `claude` trong một tab để đăng nhập."
+    } else if lower.contains("rate limit") || lower.contains("limit reached") || lower.contains("quota") {
+        "Hết quota hoặc bị giới hạn tốc độ. Thử lại sau."
+    } else if is_transient(text) {
+        "API từ chối yêu cầu (400) sau nhiều lần thử. Bấm Hỏi để thử lại."
+    } else {
+        ""
+    };
+    if hint.is_empty() {
+        format!("claude lỗi: {text}")
+    } else {
+        format!("{hint}\n{text}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn jobs() -> Jobs {
+        Arc::default()
+    }
+
+    #[test]
+    fn missing_binary_reports_clear_error() {
+        let err = run_job(
+            &jobs(),
+            "missing",
+            Command::new("iketerm-no-such-binary"),
+            String::new(),
+            Duration::from_secs(5),
+        )
+        .unwrap_err();
+        assert!(err.contains("Không tìm thấy"), "{err}");
+    }
+
+    #[test]
+    fn timeout_kills_slow_child() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30");
+        let err = run_job(&jobs(), "slow", cmd, String::new(), Duration::from_secs(1)).unwrap_err();
+        assert_eq!(err, "Quá thời gian chờ (1 giây).");
+    }
+
+    #[test]
+    fn cancel_kills_running_child() {
+        let jobs = jobs();
+        let worker = {
+            let jobs = jobs.clone();
+            thread::spawn(move || {
+                let mut cmd = Command::new("sleep");
+                cmd.arg("30");
+                run_job(&jobs, "cancel", cmd, String::new(), Duration::from_secs(60))
+            })
+        };
+        // Wait until the job is registered, then cancel it.
+        while !jobs.lock().unwrap().contains_key("cancel") {
+            thread::sleep(Duration::from_millis(10));
+        }
+        cancel_job(&jobs, "cancel");
+        assert_eq!(worker.join().unwrap().unwrap_err(), "Đã hủy.");
+    }
+
+    #[test]
+    fn failure_message_adds_login_hint() {
+        assert!(failure_message("Please run /login", "").starts_with("Chưa đăng nhập"));
+        assert_eq!(failure_message("", "boom"), "claude lỗi: boom");
+    }
+
+    #[test]
+    fn session_vars_are_recognised() {
+        assert!(is_session_var("CLAUDECODE") && is_session_var("CLAUDE_CODE_ENTRYPOINT"));
+        assert!(!is_session_var("CLAUDE_CONFIG_DIR") && !is_session_var("PATH"));
+    }
+
+    #[test]
+    fn only_the_known_400_is_retried() {
+        assert!(is_transient("claude lỗi: API Error: 400 system.4.type: Input should be 'text'"));
+        assert!(!is_transient("claude lỗi: API Error: 401 invalid key"));
+    }
+
+    /// Calls the real CLI with the haiku model only. Run with `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "calls the real claude CLI with claude-haiku-5-5"]
+    fn real_claude_answers_with_haiku() {
+        let cmd = claude_command(Some("claude-haiku-5-5"), "Reply with the single word: ok", true, None);
+        let answer = run_job(&jobs(), "real", cmd, "ping".into(), Duration::from_secs(120)).unwrap();
+        assert!(answer.to_lowercase().contains("ok"), "got {answer:?}");
+    }
+}
