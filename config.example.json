@@ -1,10 +1,23 @@
 {
   "presets": [
-    { "name": "Shell" },
-    { "name": "Claude", "command": ["claude"] }
+    {
+      "name": "Shell"
+    },
+    {
+      "name": "Claude",
+      "command": [
+        "claude"
+      ]
+    }
   ],
   "ask": {
     "timeoutSecs": 120,
     "dropApiKey": true
-  }
+  },
+  "snippets": [
+    {
+      "name": "Review diff",
+      "text": "Review the uncommitted changes in this worktree. List bugs first."
+    }
+  ]
 }

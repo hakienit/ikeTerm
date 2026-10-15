@@ -12,6 +12,13 @@ pub struct Preset {
     pub command: Vec<String>,
 }
 
+/// A saved prompt that can be typed into the active tab.
+#[derive(Serialize, Deserialize)]
+pub struct Snippet {
+    pub name: String,
+    pub text: String,
+}
+
 /// Settings for "Hỏi Claude". Missing keys use the defaults.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -41,6 +48,7 @@ pub struct LoadedConfig {
     pub worktree_post_create: String,
     /// Where worktrees are created. None means `~/.iketerm/worktrees`.
     pub worktree_root: Option<String>,
+    pub snippets: Vec<Snippet>,
     /// Warn when more agents than this are busy at once. Never blocks.
     pub max_busy_agents: u32,
     /// Set when config.json exists but cannot be used. Defaults are returned then.
@@ -59,6 +67,8 @@ struct ConfigFile {
     worktree_root: Option<String>,
     #[serde(default = "default_max_busy")]
     max_busy_agents: u32,
+    #[serde(default)]
+    snippets: Vec<Snippet>,
 }
 
 fn default_max_busy() -> u32 {
@@ -93,6 +103,7 @@ fn default_config() -> ConfigFile {
         worktree_post_create: String::new(),
         worktree_root: None,
         max_busy_agents: default_max_busy(),
+        snippets: vec![],
     }
 }
 
@@ -125,6 +136,7 @@ pub fn load_config(app: AppHandle) -> LoadedConfig {
         worktree_post_create: file.worktree_post_create,
         worktree_root: file.worktree_root,
         max_busy_agents: file.max_busy_agents,
+        snippets: file.snippets,
         error,
     }
 }
@@ -157,6 +169,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(file.max_busy_agents, 5);
+        assert!(file.snippets.is_empty());
         assert_eq!(file.worktree_post_create, "npm install");
         assert_eq!(file.worktree_root.as_deref(), Some("/w"));
     }
@@ -171,5 +184,11 @@ mod tests {
         assert_eq!(ask.timeout_secs, 30);
         assert!(ask.drop_api_key);
         assert_eq!(ask.model.as_deref(), Some("claude-haiku-5-5"));
+    }
+
+    #[test]
+    fn parse_config_reads_snippets() {
+        let file = parse_config(r#"{"presets":[{"name":"Shell"}],"snippets":[{"name":"review","text":"Review the diff"}]}"#).unwrap();
+        assert_eq!((file.snippets[0].name.as_str(), file.snippets[0].text.as_str()), ("review", "Review the diff"));
     }
 }

@@ -16,6 +16,8 @@ export type Tab = {
   run: number;
 };
 
+export type Snippet = { name: string; text: string };
+
 export type Worktree = { path: string; branch: string | null; isMain: boolean };
 
 export type Change = { path: string; status: string };
@@ -26,6 +28,7 @@ export type LoadedConfig = {
   presets: Preset[];
   worktreePostCreate: string;
   maxBusyAgents: number;
+  snippets: Snippet[];
   error: string | null;
 };
 

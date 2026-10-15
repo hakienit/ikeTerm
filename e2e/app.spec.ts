@@ -177,7 +177,10 @@ test("removing a dirty worktree warns, forces, and kills its tabs", async ({ pag
   const ask = (await callsTo(page, "plugin:dialog|message"))[0].args;
   expect(ask.message).toContain("có thay đổi chưa commit");
   expect((await callsTo(page, "worktree_remove"))[0].args).toMatchObject({ path: "/w/app/t3", force: true });
-  await expect.poll(async () => (await callsTo(page, "pty_kill")).length).toBeGreaterThan(0);
+  // The tab's process is killed before git removes its directory, so Windows does not refuse the delete.
+  const order = (await page.evaluate(() => (window as any).__fake.calls.map((c: any) => c.cmd))) as string[];
+  const killedAt = order.lastIndexOf("pty_kill", order.indexOf("worktree_remove"));
+  expect(killedAt).toBeGreaterThan(order.indexOf("worktree_check"));
 });
 
 test("Ask Claude inserts the answer without escape codes that could end the paste early", async ({ page }) => {
@@ -317,4 +320,19 @@ test("notifies when an agent finishes while the window is not focused, and only 
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: null } } });
   await expect.poll(async () => (await callsTo(page, "notification")).length, { timeout: 8000 }).toBe(1);
   expect((await callsTo(page, "notification"))[0].args.body).toContain("Claude đã xong");
+});
+
+test("a saved snippet is typed into the active tab as a paste, without Enter", async ({ page }) => {
+  await boot(page, { snippets: [{ name: "Review", text: "Review the diff\nlist bugs\x1b" }] });
+  const id = await spawnedId(page);
+  await page.keyboard.press(`${mod}+Shift+p`);
+  await page.getByRole("option", { name: /Review/ }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).length).toBe(1);
+  expect((await callsTo(page, "pty_write"))[0].args).toEqual({ id, data: "\x1b[200~Review the diff\nlist bugs\x1b[201~" });
+});
+
+test("the snippet list says how to add snippets when it is empty", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press(`${mod}+Shift+p`);
+  await expect(page.getByText(/Thêm "snippets"/)).toBeVisible();
 });

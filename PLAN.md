@@ -249,7 +249,7 @@ Mỗi phase có tiêu chí xong và mức kiểm chứng theo LES verification t
 - [x] Mở tab trong worktree đã có: bấm tên branch ở sidebar, hoặc `Cmd+J`. Có tab thì chuyển tới, chưa có thì mở tab Claude. Có e2e test.
 - [x] Xóa worktree: chặn khi chưa commit hoặc chưa push (hỏi xác nhận), không xóa branch. Chưa kiểm tay.
 - [x] Cảnh báo khi số agent busy vượt `maxBusyAgents` (status bar). Chưa kiểm tay.
-- Biết lỗi: xóa worktree gọi `git worktree remove` trước khi PTY của các tab bị kill. Windows khóa thư mục đang là cwd. Sửa khi làm Windows.
+- Đã sửa (2026-10-15): xóa worktree kill PTY của các tab trong đó trước khi gọi `git worktree remove`, vì Windows khóa thư mục đang là cwd của một process. Có e2e test kiểm thứ tự. Chưa thử trên Windows thật.
 - Xong khi:
   - Tạo 3 worktree từ UI: `git worktree list` khớp, mỗi tab Claude có cwd đúng.
   - Xóa worktree có file chưa commit: app chặn. Xóa worktree sạch: thư mục biến mất, branch còn.
@@ -374,7 +374,7 @@ Mặc định, đổi được bất cứ lúc nào:
 
 Test tự động (2026-10-15, macOS):
 
-- `npm run test:e2e`: 23 test Playwright chạy app React thật trong Chromium, chỉ giả phía Rust (`e2e/mock.ts` thay `__TAURI_INTERNALS__`). Phủ: khởi động, Quick Launch, badge busy/idle/status lạ theo pid, cảnh báo `maxBusyAgents`, hỏi trước khi đóng tab busy, tab thoát và Mở lại, zoom, tìm, kéo thả, Usage, `±file ↑↓`, Task mới, tab Setup, xóa worktree dirty, chèn câu trả lời Hỏi Claude (không lọt ESC), dừng polling khi ẩn. Cần Vite ở `localhost:1420` (tự bật nếu chưa chạy).
+- `npm run test:e2e`: 25 test Playwright chạy app React thật trong Chromium, chỉ giả phía Rust (`e2e/mock.ts` thay `__TAURI_INTERNALS__`). Phủ: khởi động, Quick Launch, badge busy/idle/status lạ theo pid, cảnh báo `maxBusyAgents`, hỏi trước khi đóng tab busy, tab thoát và Mở lại, zoom, tìm, kéo thả, Usage, `±file ↑↓`, Task mới, tab Setup, xóa worktree dirty, chèn câu trả lời Hỏi Claude (không lọt ESC), dừng polling khi ẩn. Cần Vite ở `localhost:1420` (tự bật nếu chưa chạy).
 - Từ 2026-10-15 phủ thêm: panel Thay đổi, `Cmd+J`, bấm worktree, gửi prompt nhiều agent. Không phủ: Rust thật, cửa sổ Tauri thật, WebGL (chạy với `--disable-webgl`), Gate B, Windows.
 - `cargo test real_claude_pid_matches_session_file -- --ignored --nocapture`: chạy `claude --model claude-haiku-5-5` thật dưới PTY như một tab, không gửi prompt. **Pid của PTY child trùng pid trong `~/.claude/sessions/<pid>.json`, status `idle`** (2026-10-15). Trong thư mục chưa được tin cậy, `claude` chờ trust prompt và chưa ghi file session, nên badge chưa hiện cho tới khi bạn chấp nhận.
 
@@ -419,6 +419,8 @@ Lưu ý nguồn: trang docs Orca tôi đọc được chỉ là phần giới th
 
 - **Thông báo khi xong** (mục 3.2 số 2): agent chuyển busy sang idle lúc cửa sổ không có focus thì gửi thông báo hệ thống ("<tab> đã xong (<branch>)"). Dùng `tauri-plugin-notification`, chỉ cấp quyền hỏi, kiểm tra và gửi. Lần đầu macOS hỏi quyền; từ chối thì im lặng. Giới hạn: polling dừng khi cửa sổ ẩn hoặc thu nhỏ, nên các trường hợp đó không có thông báo. Chưa kiểm tay trên macOS thật.
 - **Sidebar hai tầng**: dưới tên tab Claude có dòng phụ `<name của session> · đang chạy|rảnh`. `name` lấy từ `~/.claude/sessions/<pid>.json`.
+
+- **Prompt đã lưu** (mục 3.2 số 5): `snippets: [{name, text}]` trong `config.json`, mở bằng `Cmd+Shift+P` (macOS) hoặc `Ctrl+Shift+P` (Windows). Chọn một prompt thì gõ vào tab đang chọn bằng bracketed paste, không Enter. Mẫu trong `config.example.json`.
 
 Làm sau, theo phase:
 

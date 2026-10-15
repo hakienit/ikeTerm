@@ -8,6 +8,7 @@ import { FanOutDialog } from "@/components/FanOutDialog";
 import { JumpDialog } from "@/components/JumpDialog";
 import { AskPanel } from "@/components/AskPanel";
 import { NewTaskDialog } from "@/components/NewTaskDialog";
+import { SnippetDialog } from "@/components/SnippetDialog";
 import { SearchBar } from "@/components/SearchBar";
 import { QuickLaunch } from "@/components/QuickLaunch";
 import { AgentDot, Sidebar, TabIcon, basename, tabDir } from "@/components/Sidebar";
@@ -19,12 +20,13 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd } from "@/components/ui/kbd";
 import { resumeCommand, snapshot, type SavedSession } from "@/lib/session";
+import { bracketedPaste } from "@/lib/paste";
 import { notifyDone } from "@/lib/notify";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals, zoomFont } from "@/lib/terminals";
 import { useAgents, useWorktreeStatus } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
-import type { LoadedConfig, Preset, Tab, Worktree, WorktreeState } from "@/types";
+import type { LoadedConfig, Preset, Snippet, Tab, Worktree, WorktreeState } from "@/types";
 
 const isMac = navigator.platform.startsWith("Mac");
 const mod = isMac ? "⌘" : "Ctrl⇧";
@@ -52,6 +54,8 @@ export default function App() {
   const [changesOpen, setChangesOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
   const [fanOpen, setFanOpen] = useState(false);
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [newTaskRepo, setNewTaskRepo] = useState<string | null>(null);
 
   // Tabs of the current repo, in strip order. Other repos' tabs stay mounted but hidden.
@@ -66,6 +70,7 @@ export default function App() {
       setPresets(config.presets);
       setPostCreate(config.worktreePostCreate);
       setMaxBusy(config.maxBusyAgents);
+      setSnippets(config.snippets);
       if (config.error) setError(`config.json: ${config.error}`);
     });
     invoke<string[]>("recent_repos")
@@ -162,6 +167,8 @@ export default function App() {
         openAsk();
       } else if (e.code === "KeyU" && e.shiftKey) {
         setUsageOpen(true);
+      } else if (e.code === "KeyP" && e.shiftKey && activeId) {
+        setSnippetsOpen(true);
       } else if (e.code === "KeyG" && e.shiftKey) {
         setChangesOpen((o) => !o);
       } else if (e.code === "KeyJ") {
@@ -292,6 +299,8 @@ export default function App() {
         { title: "Xóa worktree", kind: "warning" },
       );
       if (!ok) return;
+      // Kill the tabs' processes first: Windows will not delete a directory that is some process's cwd.
+      await Promise.all(tabs.filter((t) => t.cwd === wt.path).map((t) => invoke("pty_kill", { id: t.id })));
       await invoke("worktree_remove", { repo: target, path: wt.path, force: state.dirty });
       const gone = tabs.filter((t) => t.cwd === wt.path).map((t) => t.id);
       setTabs((prev) => prev.filter((t) => t.cwd !== wt.path));
@@ -474,6 +483,16 @@ export default function App() {
         worktrees={Object.entries(worktrees).flatMap(([r, list]) =>
           list.map((w) => ({ key: `${r}|${w.path}`, label: `${basename(r)} › ${w.branch ?? w.path}`, open: () => openWorktree(r, w) })),
         )}
+      />
+      <SnippetDialog
+        open={snippetsOpen}
+        onOpenChange={setSnippetsOpen}
+        snippets={snippets}
+        onPick={(s) => {
+          if (!activeId) return;
+          invoke("pty_write", { id: activeId, data: bracketedPaste(s.text) }).catch((e) => setError(String(e)));
+          terminals.get(activeId)?.focus();
+        }}
       />
       <FanOutDialog
         key={String(fanOpen)}

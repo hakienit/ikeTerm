@@ -14,6 +14,7 @@ export type Fake = {
   /** Answer of the native confirm dialog. */
   confirm?: boolean;
   dirty?: boolean;
+  snippets?: { name: string; text: string }[];
   /** JSON the app saved in the previous run. */
   session?: string | null;
   changes?: { path: string; status: string }[];
@@ -49,6 +50,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       confirm: true,
       dirty: false,
       session: null,
+      snippets: [],
       changes: [],
       diffs: {},
       ...initial,
@@ -60,7 +62,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
 
     const handlers: Record<string, (args: any) => unknown> = {
       load_config: () => ({
-        presets: state.presets, worktreePostCreate: state.worktreePostCreate, maxBusyAgents: state.maxBusyAgents,
+        presets: state.presets, worktreePostCreate: state.worktreePostCreate, maxBusyAgents: state.maxBusyAgents, snippets: state.snippets,
         ask: {}, error: null,
       }),
       recent_repos: () => ["/r/app"],
