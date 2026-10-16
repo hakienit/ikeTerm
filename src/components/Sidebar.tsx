@@ -55,7 +55,9 @@ export function Sidebar({
   return (
     <aside className="flex min-h-0 w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground">
       {/* Top strip holds the macOS traffic lights and drags the window. Same height as the top bar. */}
-      <div data-tauri-drag-region className="h-10 shrink-0 border-b" />
+      <div data-tauri-drag-region className={cn("flex h-10 shrink-0 items-center border-b text-sm font-semibold tracking-tight", navigator.platform.startsWith("Mac") ? "pl-20" : "pl-4")}>
+        ikeTerm
+      </div>
       <div className="flex shrink-0 gap-2 px-3 pt-3">
         <Button variant="outline" size="sm" className="flex-1" onClick={onOpenRepo}>
           <FolderGit2 data-icon="inline-start" />
@@ -189,7 +191,7 @@ function TabRow({ tab, agent, indent, active, onSelect, onClose }: RowProps) {
       className={cn(
         "group flex items-center gap-2 rounded-md pr-1 pl-2.5 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground",
         indent,
-        active && "bg-sidebar-accent text-foreground",
+        active && "bg-sidebar-accent text-foreground shadow-[inset_2px_0_0_var(--primary)]",
       )}
     >
       <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left" onClick={() => onSelect(tab)}>
@@ -229,7 +231,7 @@ function StatusText({ status }: { status: WorktreeStatus | undefined }) {
   if (!status) return null;
   const parts = [status.changed > 0 && `±${status.changed}`, status.ahead && `↑${status.ahead}`, status.behind && `↓${status.behind}`].filter(Boolean);
   if (parts.length === 0) return null;
-  return <span className="shrink-0 tabular-nums" title="File đã đổi, commit ahead/behind upstream">{parts.join(" ")}</span>;
+  return <span className="shrink-0 tabular-nums text-amber-500/80" title="File đã đổi, commit ahead/behind upstream">{parts.join(" ")}</span>;
 }
 
 export function basename(path: string): string {

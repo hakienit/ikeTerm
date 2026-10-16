@@ -1,4 +1,4 @@
-import { FolderGit2, Inbox, Sparkles, TerminalSquare } from "lucide-react";
+import { Sparkles, TerminalSquare } from "lucide-react";
 import {
   CommandDialog,
   CommandEmpty,
@@ -47,7 +47,6 @@ export function QuickLaunch({ open, onOpenChange, presets, repos, onLaunch }: Pr
               >
                 {preset.command.length === 0 ? <TerminalSquare /> : <Sparkles />}
                 {preset.name}
-                {target.repo ? <FolderGit2 className="ml-auto" /> : <Inbox className="ml-auto" />}
               </CommandItem>
             ))}
           </CommandGroup>

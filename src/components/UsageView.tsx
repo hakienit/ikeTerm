@@ -71,12 +71,24 @@ export function UsageView({ open, onOpenChange }: { open: boolean; onOpenChange:
         {rows !== null && shown.length === 0 && <p className="text-sm text-muted-foreground">Chưa có dữ liệu trong khoảng này.</p>}
         {shown.length > 0 && (
           <>
+            <div className="grid grid-cols-5 gap-2">
+              {(
+                [
+                  ["Lượt", sum(shown, "turns")],
+                  ["Input", sum(shown, "input")],
+                  ["Output", sum(shown, "output")],
+                  ["Cache tạo", sum(shown, "cacheCreate")],
+                  ["Cache đọc", sum(shown, "cacheRead")],
+                ] as const
+              ).map(([name, n]) => (
+                <div key={name} className="rounded-lg border bg-muted/40 px-3 py-2">
+                  <p className="text-xs text-muted-foreground">{name}</p>
+                  <p className="text-lg font-semibold tabular-nums">{name === "Lượt" ? n : fmt.format(n)}</p>
+                </div>
+              ))}
+            </div>
             <Table title="Theo worktree" head="Worktree" groups={byWorktree.slice(0, MAX_ROWS)} label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""}`} hint={(rs) => rs[0].cwd} />
             <Table title="Theo model" head="Model" groups={byModel} label={(rs) => rs[0].model} />
-            <p className="text-xs text-muted-foreground">
-              Tổng: {sum(shown, "turns")} lượt, {fmt.format(sum(shown, "input"))} input, {fmt.format(sum(shown, "output"))} output,{" "}
-              {fmt.format(sum(shown, "cacheCreate"))} cache tạo, {fmt.format(sum(shown, "cacheRead"))} cache đọc.
-            </p>
           </>
         )}
       </DialogContent>
@@ -109,8 +121,8 @@ function Table({ title, head, groups, label, hint }: TableProps) {
         </thead>
         <tbody>
           {groups.map(([key, rs]) => (
-            <tr key={key} className="border-t">
-              <td className="max-w-64 truncate py-1" title={hint?.(rs)}>
+            <tr key={key} className="border-t hover:bg-muted/40">
+              <td className="max-w-64 truncate py-1.5" title={hint?.(rs)}>
                 {label(rs)}
               </td>
               <td className="text-right">{sum(rs, "turns")}</td>

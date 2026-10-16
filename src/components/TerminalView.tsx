@@ -34,7 +34,7 @@ export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrac
     const term = new Terminal({
       fontFamily: 'Menlo, Consolas, "Courier New", monospace',
       fontSize: fontSize(),
-      theme: { background: "#0a0a0a", foreground: "#e5e5e5", cursor: "#e5e5e5", selectionBackground: "#3f3f46" },
+      theme: { background: getComputedStyle(document.documentElement).getPropertyValue("--terminal").trim(), foreground: "#e6e6ec", cursor: "#a5a5fa", selectionBackground: "#34344a" },
       cursorBlink: true,
       scrollback: 10000,
     });

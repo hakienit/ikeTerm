@@ -57,12 +57,16 @@ export function ChangesPanel({ path, onClose }: { path: string | null; onClose: 
               <button
                 type="button"
                 title={c.path}
+                aria-label={c.path}
                 aria-pressed={c.path === file}
                 onClick={() => setFile(c.path === file ? null : c.path)}
                 className={cn("flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs hover:bg-sidebar-accent", c.path === file && "bg-sidebar-accent")}
               >
                 <span className={cn("w-3 shrink-0 font-mono", COLOR[c.status])}>{c.status}</span>
-                <span className="min-w-0 flex-1 truncate">{c.path}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {basename(c.path)}
+                  <span className="ml-2 text-muted-foreground">{c.path.slice(0, c.path.length - basename(c.path).length)}</span>
+                </span>
               </button>
             </li>
           ))}

@@ -400,13 +400,13 @@ export default function App() {
                     key={t.id}
                     onMouseDown={() => setActiveId(t.id)}
                     className={cn(
-                      "min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border bg-[#0a0a0a]",
+                      "min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border bg-terminal",
                       isShown ? "flex" : "hidden",
                       isShown && visible.length === 3 && shownIndex === 0 && "row-span-2",
                       t.id === activeId && visible.length > 1 && "border-ring",
                     )}
                   >
-                    <div className="flex h-7 shrink-0 items-center gap-2 border-b bg-sidebar px-2 text-xs text-muted-foreground">
+                    <div className={cn("flex h-8 shrink-0 items-center gap-2 border-b bg-sidebar px-2.5 text-xs text-muted-foreground", t.id === activeId && "text-foreground")}>
                       <TabIcon tab={t} className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">{t.title}</span>
                       <AgentDot agent={agents[t.id]} />
