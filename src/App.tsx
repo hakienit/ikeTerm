@@ -436,6 +436,7 @@ export default function App() {
                         onSpawn={(pid) => patchTab(t.id, { pid })}
                         onExit={() => patchTab(t.id, { exited: true })}
                         onTrace={(trace) => setTrace(t.id, trace)}
+                        onTopic={(topic) => patchTab(t.id, { topic })}
                       />
                     </div>
                   </section>

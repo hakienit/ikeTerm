@@ -200,7 +200,7 @@ function TabRow({ tab, agent, indent, active, onSelect, onClose }: RowProps) {
           <span className="block truncate">{tab.title}</span>
           {agent && !tab.exited && (
             <span className="block truncate text-xs text-muted-foreground" data-testid="agent-line">
-              {[agent.name, STATUS_LABEL[agent.status] ?? agent.status].filter(Boolean).join(" · ")}
+              {[tab.topic ?? agent.name, STATUS_LABEL[agent.status] ?? agent.status].filter(Boolean).join(" · ")}
             </span>
           )}
         </span>

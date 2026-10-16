@@ -350,3 +350,35 @@ test("the snippet list says how to add snippets when it is empty", async ({ page
   await page.keyboard.press(`${mod}+Shift+p`);
   await expect(page.getByText(/Thêm "snippets"/)).toBeVisible();
 });
+
+test("Telex in WebKit sends replacement text per key, and the shell ends up with the last word", async ({ page }) => {
+  await boot(page);
+  await page.locator(".xterm-helper-textarea").first().focus();
+  await page.keyboard.type("v");
+  // Each Telex key replaces the word typed so far; the final "ê" changes a letter in the middle.
+  for (const word of ["vi", "vie", "viet", "viêt", "việt"]) {
+    await page.evaluate((data) => {
+      document.querySelector(".xterm-helper-textarea")!.dispatchEvent(new InputEvent("input", { inputType: "insertReplacementText", data }));
+    }, word);
+  }
+  await page.keyboard.type(" nam");
+  await expect.poll(async () => (await callsTo(page, "pty_write")).length).toBeGreaterThan(5);
+  // Replay the bytes on a line editor: 0x7f erases the previous character.
+  const line = (await callsTo(page, "pty_write")).map((c) => c.args.data as string).join("").split("").reduce((s, ch) => (ch === "\x7f" ? s.slice(0, -1) : s + ch), "");
+  expect(line).toBe("việt nam");
+});
+
+test("the sidebar shows the topic from Claude Code's terminal title, not the generated session name", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "s", name: "ikeTerm-4e" } } });
+  await openClaudeTab(page);
+  const id = await spawnedId(page, 1);
+  await expect(page.getByTestId("agent-line")).toHaveText("ikeTerm-4e · đang chạy");
+  // Before the first prompt the title is only the product name, so the generated name stays.
+  await emit(page, `pty-data:${id}`, "\x1b]0;✳ Claude Code\x07");
+  await expect(page.getByTestId("agent-line")).toHaveText("ikeTerm-4e · đang chạy");
+  await emit(page, `pty-data:${id}`, "\x1b]0;◐ Sửa lỗi đăng nhập\x07");
+  await expect(page.getByTestId("agent-line")).toHaveText("Sửa lỗi đăng nhập · đang chạy");
+  // The spinner glyph changes every frame. The topic does not.
+  await emit(page, `pty-data:${id}`, "\x1b]0;◑ Sửa lỗi đăng nhập\x07");
+  await expect(page.getByTestId("agent-line")).toHaveText("Sửa lỗi đăng nhập · đang chạy");
+});

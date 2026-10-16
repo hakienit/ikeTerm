@@ -14,6 +14,8 @@ export type Tab = {
   exited: boolean;
   /** Bumped on reopen, so the terminal remounts and spawns again. */
   run: number;
+  /** What the conversation is about, from the title Claude Code sets on the terminal. Null until the first prompt. */
+  topic?: string | null;
 };
 
 export type Snippet = { name: string; text: string };

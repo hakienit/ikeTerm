@@ -23,9 +23,11 @@ type Props = {
   onExit: () => void;
   /** Stack trace near the bottom of a Shell tab's output, or null when there is none. */
   onTrace: (trace: string | null) => void;
+  /** Topic of a Claude tab's conversation, taken from the terminal title. */
+  onTopic: (topic: string | null) => void;
 };
 
-export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrace }: Props) {
+export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrace, onTopic }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
 
@@ -98,9 +100,34 @@ export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrac
         onExit();
       });
 
+    // macOS Vietnamese Telex in WebKit sends no composition events. Each key arrives as `insertReplacementText`
+    // holding the whole word so far, which xterm ignores, so only the first letter reached the shell.
+    // `word` is what the shell already has of the current word. A replacement erases the part that differs.
+    let word = "";
+    const send = (data: string) => invoke("pty_write", { id, data }).catch(console.error);
     const input = term.onData((data) => {
-      invoke("pty_write", { id, data }).catch(console.error);
+      word = /[\x00-\x1f\x7f]/.test(data) ? "" : (word + data).replace(/^.*\s/, "");
+      void send(data);
     });
+    term.textarea!.addEventListener("input", (e) => {
+      const { inputType, data } = e as InputEvent;
+      if (inputType !== "insertReplacementText" || !data) return;
+      let same = 0;
+      while (same < word.length && same < data.length && word[same] === data[same]) same++;
+      void send("\x7f".repeat(word.length - same) + data.slice(same));
+      word = data;
+    });
+    // Claude Code titles the terminal `<status glyph> Claude Code`, then `<glyph> <topic>` after the first prompt.
+    // The glyph spins while it works, so only a changed topic is reported.
+    let topic: string | null = null;
+    const titled =
+      command.length > 0
+        ? term.onTitleChange((title) => {
+            const next = title.replace(/^[^\p{L}\p{N}]+/u, "");
+            const value = next && next !== "Claude Code" ? next : null;
+            if (value !== topic) onTopic((topic = value));
+          })
+        : null;
     // A Claude tab is a full-screen UI, so its screen holds no useful trace. Only Shell tabs are scanned.
     let scan: ReturnType<typeof setTimeout> | undefined;
     const written =
@@ -120,6 +147,7 @@ export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrac
       disposed = true;
       clearTimeout(scan);
       written?.dispose();
+      titled?.dispose();
       observer.disconnect();
       input.dispose();
       listening.then((unlisten) => unlisten());
