@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { FolderGit2, GitBranch, GitBranchPlus, Inbox, LoaderCircle, Plus, Sparkles, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,6 +25,32 @@ type Props = {
   onOpenWorktree: (repo: string, worktree: Worktree) => void;
 };
 
+const WIDTH_KEY = "iketerm.sidebarWidth";
+const MIN_WIDTH = 200;
+const MAX_WIDTH = 480;
+const DEFAULT_WIDTH = 256;
+
+/** Sidebar width in px. Dragging the right edge changes it, double-click resets it, and it survives restarts. */
+function useSidebarWidth() {
+  const [width, setWidth] = useState(() => {
+    const saved = Number(localStorage.getItem(WIDTH_KEY));
+    return saved >= MIN_WIDTH && saved <= MAX_WIDTH ? saved : DEFAULT_WIDTH;
+  });
+  const apply = (next: number) => {
+    const clamped = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(next)));
+    localStorage.setItem(WIDTH_KEY, String(clamped));
+    setWidth(clamped);
+  };
+  const handle = {
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => e.currentTarget.setPointerCapture(e.pointerId),
+    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) apply(e.clientX);
+    },
+    onDoubleClick: () => apply(DEFAULT_WIDTH),
+  };
+  return { width, handle };
+}
+
 /** The directory a tab runs in: its worktree, or the repo root. */
 export function tabDir(t: Tab): string | null {
   return t.cwd ?? t.repo;
@@ -48,12 +75,21 @@ export function Sidebar({
   onRemoveWorktree,
   onOpenWorktree,
 }: Props) {
+  const { width, handle } = useSidebarWidth();
   const groups: { path: string | null; label: string; icon: LucideIcon }[] = [
     ...repos.map((path) => ({ path, label: basename(path), icon: FolderGit2 })),
     ...(tabs.some((t) => t.repo === null) ? [{ path: null, label: "Không thuộc repo", icon: Inbox }] : []),
   ];
   return (
-    <aside className="flex min-h-0 w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground">
+    <aside style={{ width }} className="relative flex min-h-0 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground">
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Đổi độ rộng thanh bên"
+        title="Kéo để đổi độ rộng, bấm đúp để về mặc định"
+        {...handle}
+        className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none transition-colors hover:bg-primary/40 active:bg-primary/60"
+      />
       {/* Top strip holds the macOS traffic lights and drags the window. Same height as the top bar. */}
       <div data-tauri-drag-region className={cn("flex h-10 shrink-0 items-center border-b text-sm font-semibold tracking-tight", navigator.platform.startsWith("Mac") ? "pl-20" : "pl-4")}>
         ikeTerm
@@ -71,7 +107,7 @@ export function Sidebar({
       <p className="shrink-0 px-4 pt-3 pb-1 text-[11px] font-semibold tracking-widest text-muted-foreground uppercase">
         {tabs.length} tab{busyCount > 0 && ` · ${busyCount} agent đang chạy`}
       </p>
-      <ScrollArea className="min-h-0 flex-1">
+      <ScrollArea className="min-h-0 flex-1 [&_[data-radix-scroll-area-viewport]>div]:!block">
         <div className="flex flex-col gap-2 px-2 pb-2">
           {groups.length === 0 && (
             <div className="flex flex-col items-start gap-3 px-2 py-3">

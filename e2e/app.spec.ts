@@ -382,3 +382,37 @@ test("the sidebar shows the topic from Claude Code's terminal title, not the gen
   await emit(page, `pty-data:${id}`, "\x1b]0;◑ Sửa lỗi đăng nhập\x07");
   await expect(page.getByTestId("agent-line")).toHaveText("Sửa lỗi đăng nhập · đang chạy");
 });
+
+test("sidebar width follows a drag on its edge, is clamped, resets on double-click and is remembered", async ({ page }) => {
+  await boot(page);
+  const aside = page.locator("aside").first();
+  const handle = page.getByRole("separator", { name: "Đổi độ rộng thanh bên" });
+  expect((await aside.boundingBox())!.width).toBe(256);
+  const drag = async (to: number) => {
+    const box = (await handle.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, 300);
+    await page.mouse.down();
+    await page.mouse.move(to, 300, { steps: 4 });
+    await page.mouse.up();
+  };
+  await drag(340);
+  expect((await aside.boundingBox())!.width).toBe(340);
+  await drag(50);
+  expect((await aside.boundingBox())!.width).toBe(200);
+  await drag(2000);
+  expect((await aside.boundingBox())!.width).toBe(480);
+  await page.reload();
+  await expect.poll(async () => (await aside.boundingBox())!.width).toBe(480);
+  await handle.dblclick();
+  expect((await aside.boundingBox())!.width).toBe(256);
+});
+
+test("a long topic truncates inside the sidebar instead of pushing the row count out of view", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s", name: "tên rất dài ".repeat(10) } } });
+  await openClaudeTab(page);
+  const aside = page.locator("aside").first();
+  const right = (await aside.boundingBox())!.x + (await aside.boundingBox())!.width;
+  const badge = aside.getByText("1", { exact: true }).first();
+  await expect(badge).toBeVisible();
+  expect(((await badge.boundingBox())!.x + (await badge.boundingBox())!.width)).toBeLessThanOrEqual(right);
+});
