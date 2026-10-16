@@ -1,4 +1,4 @@
-import { ChartColumn, ChevronRight, GitCompare, LayoutGrid, Send, Sparkles } from "lucide-react";
+import { ChartColumn, ChevronRight, GitCompare, GitFork, LayoutGrid, Scale, Send, Sparkles } from "lucide-react";
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -16,12 +16,16 @@ type Props = {
   changes: boolean;
   onToggleChanges: () => void;
   onFanOut: () => void;
+  /** Null when no repo is selected. */
+  onParallel: (() => void) | null;
+  /** Null until a batch of worktrees was made. */
+  onCompare: (() => void) | null;
   needCount: number;
   busyCount: number;
 };
 
 /** Breadcrumb `repo › branch` on the left, as in Deck. The bar drags the window. */
-export function TopBar({ repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUsage, changes, onToggleChanges, onFanOut, needCount, busyCount }: Props) {
+export function TopBar({ repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUsage, changes, onToggleChanges, onFanOut, onParallel, onCompare, needCount, busyCount }: Props) {
   return (
     <header data-tauri-drag-region className="flex h-10 shrink-0 items-center justify-between gap-3 border-b bg-sidebar px-3">
       <div className="flex min-w-0 items-center gap-1.5 text-sm" title={repo ?? undefined}>
@@ -55,6 +59,12 @@ export function TopBar({ repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUs
           onClick={onToggleGrid}
         >
           <LayoutGrid />
+        </Button>
+        <Button variant="ghost" size="icon-sm" aria-label="Gửi tới worktree mới" title={onParallel ? "Một prompt, nhiều worktree, mỗi worktree một agent" : "Chọn một repo trước"} disabled={!onParallel} onClick={() => onParallel?.()}>
+          <GitFork />
+        </Button>
+        <Button variant="ghost" size="icon-sm" aria-label="So sánh worktree" title={onCompare ? "So sánh các worktree của đợt vừa tạo" : "Chưa có đợt worktree nào"} disabled={!onCompare} onClick={() => onCompare?.()}>
+          <Scale />
         </Button>
         <Button variant="ghost" size="icon-sm" aria-label="Gửi prompt tới nhiều agent" title="Gửi một prompt tới nhiều tab Claude" onClick={onFanOut}>
           <Send />

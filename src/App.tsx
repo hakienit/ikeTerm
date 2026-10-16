@@ -5,6 +5,8 @@ import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Plus, RotateCw, Sparkles, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { FanOutDialog } from "@/components/FanOutDialog";
+import { CompareDialog } from "@/components/CompareDialog";
+import { ParallelDialog } from "@/components/ParallelDialog";
 import { JumpDialog } from "@/components/JumpDialog";
 import { AskPanel } from "@/components/AskPanel";
 import { NewTaskDialog } from "@/components/NewTaskDialog";
@@ -57,6 +59,11 @@ export default function App() {
   const [changesOpen, setChangesOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
   const [fanOpen, setFanOpen] = useState(false);
+  const [parallelRepo, setParallelRepo] = useState<string | null>(null);
+  // The newest batch from "Gửi tới worktree mới". ponytail: one batch, gone after restart. Keep a list if people compare older runs.
+  const [batch, setBatch] = useState<{ repo: string; paths: string[] } | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareCommand, setCompareCommand] = useState("");
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [newTaskRepo, setNewTaskRepo] = useState<string | null>(null);
@@ -73,6 +80,7 @@ export default function App() {
     invoke<LoadedConfig>("load_config").then((config) => {
       setPresets(config.presets);
       setPostCreate(config.worktreePostCreate);
+      setCompareCommand(config.compareCommand);
       setMaxBusy(config.maxBusyAgents);
       setSnippets(config.snippets);
       if (config.error) setError(`config.json: ${config.error}`);
@@ -115,6 +123,17 @@ export default function App() {
       // Same render as the tabs above, so the save below never sees an empty list.
       .finally(() => setReady(true));
   }, [presets]);
+
+  // Prompts waiting for a new Claude tab to start. A session file means Claude is up (after the trust prompt, if the folder is new).
+  // The prompt is pasted, never submitted: the user presses Enter.
+  const pendingPrompts = useRef<Record<string, string>>({});
+  useEffect(() => {
+    for (const [id, prompt] of Object.entries(pendingPrompts.current)) {
+      if (!agents[id]) continue;
+      delete pendingPrompts.current[id];
+      invoke("pty_write", { id, data: bracketedPaste(prompt) }).catch((e) => setError(String(e)));
+    }
+  }, [agents]);
 
   // An agent that goes from busy to idle while the window is not focused: tell the user.
   // ponytail: polling stops while the window is hidden or minimized, so those cases get no notice.
@@ -219,6 +238,7 @@ export default function App() {
     setTabs((prev) => [...prev, tab]);
     setRepo(target);
     setActiveId(tab.id);
+    return tab.id;
   }
 
   function patchTab(id: string, patch: Partial<Tab>) {
@@ -295,7 +315,7 @@ export default function App() {
     }
   }
 
-  async function createTask(target: string, name: string, branch: string) {
+  async function createTask(target: string, name: string, branch: string, prompt?: string): Promise<string> {
     const wt = await invoke<Worktree>("worktree_add", { repo: target, name, branch });
     await refreshWorktrees(target);
     if (postCreate.trim()) {
@@ -305,7 +325,9 @@ export default function App() {
         : ["powershell.exe", "-NoExit", "-Command", postCreate];
       addTab({ name: "Setup", command }, target, wt.path);
     }
-    addTab(presets.find((p) => p.command.length > 0) ?? presets[0], target, wt.path);
+    const id = addTab(presets.find((p) => p.command.length > 0) ?? presets[0], target, wt.path);
+    if (prompt) pendingPrompts.current[id] = prompt;
+    return wt.path;
   }
 
   async function removeWorktree(target: string, wt: Worktree) {
@@ -397,6 +419,8 @@ export default function App() {
             changes={changesOpen}
             onToggleChanges={() => setChangesOpen((o) => !o)}
             onFanOut={() => setFanOpen(true)}
+            onParallel={repo ? () => setParallelRepo(repo) : null}
+            onCompare={batch ? () => setCompareOpen(true) : null}
             needCount={needCount}
             busyCount={busyCount}
           />
@@ -540,6 +564,16 @@ export default function App() {
         targets={claudeTabs.map((t) => ({ id: t.id, label: tabLabel(t), status: agents[t.id]?.status ?? null }))}
       />
       <UsageView open={usageOpen} onOpenChange={setUsageOpen} />
+      <ParallelDialog
+        repo={parallelRepo}
+        onClose={() => setParallelRepo(null)}
+        onCreate={(r, name, prompt) => createTask(r, name, name, prompt)}
+        onBatch={(r, paths) => {
+          setBatch({ repo: r, paths });
+          setCompareOpen(true);
+        }}
+      />
+      <CompareDialog key={batch?.paths.join("|")} batch={batch} open={compareOpen} onOpenChange={setCompareOpen} command={compareCommand} />
       <NewTaskDialog repo={newTaskRepo} onClose={() => setNewTaskRepo(null)} onCreate={createTask} />
       <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
       <footer className="flex h-6 shrink-0 items-center justify-between gap-3 border-t bg-sidebar px-3 text-xs text-muted-foreground">

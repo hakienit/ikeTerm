@@ -5,6 +5,11 @@ export type Fake = {
   presets?: { name: string; command: string[] }[];
   maxBusyAgents?: number;
   worktreePostCreate?: string;
+  compareCommand?: string;
+  /** worktree path -> diff size, the shape of `worktree_diffstat`. */
+  diffstat?: Record<string, { files: number; added: number; removed: number }>;
+  /** worktree path -> result of the compare command. */
+  checks?: Record<string, { ok: boolean; timedOut: boolean; tail: string }>;
   worktrees?: { path: string; branch: string | null; isMain: boolean }[];
   /** pty pid -> session info, the shape of `agent_status`. */
   agents?: Record<number, { status: string; waitingFor?: string; sessionId: string | null; name: string | null }>;
@@ -39,6 +44,9 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       presets: [{ name: "Shell", command: [] }, { name: "Claude", command: ["claude"] }],
       maxBusyAgents: 3,
       worktreePostCreate: "",
+      compareCommand: "",
+      diffstat: {},
+      checks: {},
       worktrees: [
         { path: "/r/app", branch: "main", isMain: true },
         { path: "/w/app/t1", branch: "t1", isMain: false },
@@ -62,7 +70,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
 
     const handlers: Record<string, (args: any) => unknown> = {
       load_config: () => ({
-        presets: state.presets, worktreePostCreate: state.worktreePostCreate, maxBusyAgents: state.maxBusyAgents, snippets: state.snippets,
+        presets: state.presets, worktreePostCreate: state.worktreePostCreate, compareCommand: state.compareCommand, maxBusyAgents: state.maxBusyAgents, snippets: state.snippets,
         ask: {}, error: null,
       }),
       recent_repos: () => ["/r/app"],
@@ -85,6 +93,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return null;
       },
       worktree_changes: () => state.changes,
+      worktree_diffstat: (a) => Object.fromEntries(a.paths.filter((p: string) => state.diffstat[p]).map((p: string) => [p, state.diffstat[p]])),
+      worktree_run_check: (a) => state.checks[a.path],
       file_diff: (a) => state.diffs[a.file] ?? "",
       agent_status: (a) => Object.fromEntries(a.pids.filter((p: number) => state.agents[p]).map((p: number) => [p, state.agents[p]])),
       usage_query: () => state.usage,

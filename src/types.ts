@@ -26,9 +26,14 @@ export type Change = { path: string; status: string };
 
 export type WorktreeState = { dirty: boolean; unpushed: boolean };
 
+export type DiffStat = { files: number; added: number; removed: number };
+
+export type CheckResult = { ok: boolean; timedOut: boolean; tail: string };
+
 export type LoadedConfig = {
   presets: Preset[];
   worktreePostCreate: string;
+  compareCommand: string;
   maxBusyAgents: number;
   snippets: Snippet[];
   error: string | null;

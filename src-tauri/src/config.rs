@@ -48,6 +48,8 @@ pub struct LoadedConfig {
     pub worktree_post_create: String,
     /// Where worktrees are created. None means `~/.iketerm/worktrees`.
     pub worktree_root: Option<String>,
+    /// Shell command the compare table runs in each worktree, for example `npm test`. Empty runs nothing.
+    pub compare_command: String,
     pub snippets: Vec<Snippet>,
     /// Warn when more agents than this are busy at once. Never blocks.
     pub max_busy_agents: u32,
@@ -65,6 +67,8 @@ struct ConfigFile {
     worktree_post_create: String,
     #[serde(default)]
     worktree_root: Option<String>,
+    #[serde(default)]
+    compare_command: String,
     #[serde(default = "default_max_busy")]
     max_busy_agents: u32,
     #[serde(default)]
@@ -102,6 +106,7 @@ fn default_config() -> ConfigFile {
         ask: AskConfig::default(),
         worktree_post_create: String::new(),
         worktree_root: None,
+        compare_command: String::new(),
         max_busy_agents: default_max_busy(),
         snippets: vec![],
     }
@@ -124,6 +129,10 @@ pub fn worktree_root(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     }
 }
 
+pub fn compare_command(app: &AppHandle) -> Result<String, String> {
+    Ok(read_config(app)?.compare_command)
+}
+
 #[tauri::command]
 pub fn load_config(app: AppHandle) -> LoadedConfig {
     let (file, error) = match read_config(&app) {
@@ -135,6 +144,7 @@ pub fn load_config(app: AppHandle) -> LoadedConfig {
         ask: file.ask,
         worktree_post_create: file.worktree_post_create,
         worktree_root: file.worktree_root,
+        compare_command: file.compare_command,
         max_busy_agents: file.max_busy_agents,
         snippets: file.snippets,
         error,
@@ -165,9 +175,10 @@ mod tests {
     #[test]
     fn parse_config_reads_worktree_settings() {
         let file = parse_config(
-            r#"{"presets":[{"name":"Shell"}],"worktreePostCreate":"npm install","worktreeRoot":"/w","maxBusyAgents":5}"#,
+            r#"{"presets":[{"name":"Shell"}],"worktreePostCreate":"npm install","worktreeRoot":"/w","maxBusyAgents":5,"compareCommand":"npm test"}"#,
         )
         .unwrap();
+        assert_eq!(file.compare_command, "npm test");
         assert_eq!(file.max_busy_agents, 5);
         assert!(file.snippets.is_empty());
         assert_eq!(file.worktree_post_create, "npm install");

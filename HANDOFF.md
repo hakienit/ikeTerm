@@ -13,7 +13,9 @@
 - Đợt B (2026-10-16, chưa commit): trạng thái `waiting` hiện là "cần bạn" ở dòng tab (chuông), badge từng repo, chỉ số `cần bạn / đang chạy` ở thanh trên, viền hổ phách quanh pane chưa focus, thông báo hệ thống khi chuyển sang `waiting` lúc cửa sổ không focus. Dựa vào tài liệu, chưa thấy file session thật có `waiting` (xem `PLAN.md` mục 9).
 - Đợt C1 (2026-10-16, chưa commit): kéo vạch giữa các pane trong chế độ lưới (`src/components/PaneDividers.tsx`). Tỉ lệ không lưu qua lần mở lại app.
 - Đợt D1 (2026-10-16, chưa commit): nhận xét từng dòng diff trong panel Thay đổi, gửi thành một prompt dán vào tab Claude cùng worktree, không Enter (`src/lib/review.ts`, `ChangesPanel.tsx`). Chưa thử với Claude Code thật: chưa biết paste nhiều dòng có hiện `[Pasted text]` và Enter có gửi được không.
-- Kiểm tự động: `npm run test:e2e` (34 test Playwright, Tauri giả, pass 2026-10-16), `cargo test` (24 pass, 3 `--ignored`, lần cuối trước đợt polish, không đổi Rust), `cargo clippy` sạch, `npm run build`.
+- Đợt E1 (2026-10-16, chưa commit): nút "Gửi tới worktree mới" (`ParallelDialog.tsx`). Prompt chỉ được dán, người dùng nhấn Enter ở từng tab. Nếu worktree mới hiện trust prompt thì prompt chờ đến khi Claude ghi file session.
+- Đợt E2 (2026-10-16, chưa commit): bảng so sánh worktree của đợt vừa tạo (`CompareDialog.tsx`, nút cán cân): số file, `+/-`, kết quả `compareCommand` (đặt trong `config.json`, ví dụ `"npm test"`). "Chọn" bản thắng mới chỉ đánh dấu, E3 sẽ merge. Chỉ nhớ đợt mới nhất, mất khi tắt app. Chưa chạy lệnh kiểm tra thật trong Tauri.
+- Kiểm tự động: `npm run test:e2e` (36 test Playwright, Tauri giả, pass 2026-10-16), `cargo test` (26 pass, 3 `--ignored`, chạy lại 2026-10-16 sau E2), `cargo clippy` sạch, `npm run build`.
 
 ## Quy ước làm việc với người dùng
 

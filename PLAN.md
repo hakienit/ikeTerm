@@ -520,8 +520,8 @@ Nguồn là trang chủ và README, đọc ngày 2026-10-16 (danh sách ở 11.6
 
 **Đợt E: so sánh nhiều agent**
 
-- E1. "Gửi tới worktree mới": một prompt tạo N worktree, mở N tab Claude, dán prompt vào từng tab.
-- E2. Bảng so sánh các worktree của một đợt: số file đổi, `+/-`, và kết quả một lệnh kiểm tra bạn cấu hình (ví dụ `npm test`). Bạn chọn bản thắng.
+- E1. [x] "Gửi tới worktree mới": một prompt tạo N worktree, mở N tab Claude, dán prompt vào từng tab. Xong 2026-10-16 (`ParallelDialog.tsx`, nút trên thanh trên): tên `<chung>-1..N`, tối đa 5, tạo tuần tự. Prompt được dán khi tab có file session (tức Claude đã chạy, sau trust prompt nếu thư mục mới), chỉ dán một lần, không nhấn Enter. Kiểm bằng e2e, chưa kiểm với Claude thật: chưa biết thư mục worktree mới có hiện trust prompt không.
+- E2. [x] Bảng so sánh các worktree của một đợt: số file đổi, `+/-`, và kết quả một lệnh kiểm tra bạn cấu hình (ví dụ `npm test`). Bạn chọn bản thắng. Xong 2026-10-16 (`CompareDialog.tsx`, nút cán cân trên thanh trên, tự mở sau khi tạo đợt): so với HEAD của repo gốc (merge-base), gồm commit, file chưa commit và file chưa theo dõi. Lệnh kiểm tra là `compareCommand` trong `config.json`, Rust tự đọc, chạy tuần tự, quá 300 giây thì dừng. Chỉ nhớ đợt mới nhất, mất khi tắt app. "Chọn" mới chỉ đánh dấu, chờ E3. Kiểm bằng e2e và `cargo test` (số liệu khớp `git diff --numstat` trên repo thật tạm), chưa kiểm trong cửa sổ Tauri thật.
 - E3. Hỗ trợ merge bản thắng (mục 3.2 số 7), mỗi bước chờ bạn xác nhận.
 - E4. Usage: thêm 30 ngày và tất cả, biểu đồ theo ngày (mục 3.2 số 13).
 - Xong khi: một prompt tạo 3 worktree, mỗi tab nhận đúng prompt, bảng so sánh khớp `git diff --stat` của từng worktree.

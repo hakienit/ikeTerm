@@ -11,7 +11,7 @@ type Props = {
   /** Repo that gets the new worktree. Null closes the dialog. */
   repo: string | null;
   onClose: () => void;
-  onCreate: (repo: string, name: string, branch: string) => Promise<void>;
+  onCreate: (repo: string, name: string, branch: string) => Promise<unknown>;
 };
 
 export function NewTaskDialog({ repo, onClose, onCreate }: Props) {

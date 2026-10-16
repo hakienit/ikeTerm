@@ -289,6 +289,70 @@ test("review comments cannot be sent when the worktree has no Claude tab", async
   await expect(page.getByRole("button", { name: "Gửi 1 nhận xét cho Claude" })).toBeDisabled();
 });
 
+test("one prompt makes N worktrees, opens N Claude tabs, and pastes into each once its session starts, without Enter", async ({ page }) => {
+  await boot(page);
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.getByRole("button", { name: "Gửi tới worktree mới" }).click();
+  await page.getByRole("textbox", { name: "Prompt", exact: true }).fill("add a retry\nwith backoff");
+  await page.getByLabel("Tên chung").fill("retry");
+  await page.getByLabel("Số agent").fill("3");
+  await page.getByRole("button", { name: "Tạo 3 worktree" }).click();
+  await expect.poll(async () => (await callsTo(page, "worktree_add")).map((c) => c.args.name)).toEqual(["retry-1", "retry-2", "retry-3"]);
+  expect((await callsTo(page, "worktree_add")).map((c) => c.args.branch)).toEqual(["retry-1", "retry-2", "retry-3"]);
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).length).toBe(3);
+  const spawns = (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0);
+  expect(spawns.map((c) => c.args.cwd)).toEqual(["/w/app/retry-1", "/w/app/retry-2", "/w/app/retry-3"]);
+  // Claude has not written a session file yet: nothing is typed into the tabs.
+  await page.waitForTimeout(4000);
+  expect(await callsTo(page, "pty_write")).toHaveLength(0);
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null }, 4001: { status: "idle", sessionId: "b", name: null }, 4002: { status: "idle", sessionId: "c", name: null } } });
+  await expect.poll(async () => (await callsTo(page, "pty_write")).length, { timeout: 8000 }).toBe(3);
+  const writes = await callsTo(page, "pty_write");
+  expect(writes.map((w) => w.args.id).sort()).toEqual(spawns.map((c) => c.args.id).sort());
+  for (const w of writes) expect(w.args.data).toBe("\x1b[200~add a retry\nwith backoff\x1b[201~");
+  // The prompt is pasted once: more polls add nothing.
+  await page.waitForTimeout(4000);
+  expect(await callsTo(page, "pty_write")).toHaveLength(3);
+});
+
+test("the compare table lists a batch with its diff size and check result, and marks the winner", async ({ page }) => {
+  await boot(page, {
+    compareCommand: "npm test",
+    diffstat: { "/w/app/cmp-1": { files: 2, added: 10, removed: 3 }, "/w/app/cmp-2": { files: 1, added: 4, removed: 0 } },
+    checks: { "/w/app/cmp-1": { ok: true, timedOut: false, tail: "all good" }, "/w/app/cmp-2": { ok: false, timedOut: false, tail: "1 failed" } },
+  });
+  await expect(page.getByRole("button", { name: "So sánh worktree" })).toBeDisabled();
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.getByRole("button", { name: "Gửi tới worktree mới" }).click();
+  await page.getByRole("textbox", { name: "Prompt", exact: true }).fill("go");
+  await page.getByLabel("Tên chung").fill("cmp");
+  await page.getByLabel("Số agent").fill("2");
+  await page.getByRole("button", { name: "Tạo 2 worktree" }).click();
+  // The table opens by itself once the batch exists.
+  const row1 = page.getByRole("row", { name: /cmp-1/ });
+  const row2 = page.getByRole("row", { name: /cmp-2/ });
+  await expect(row1).toContainText("2");
+  await expect(row1).toContainText("+10");
+  await expect(row1).toContainText("−3");
+  await expect(row2).toContainText("+4");
+  expect((await callsTo(page, "worktree_diffstat")).at(-1)?.args).toEqual({ repo: "/r/app", paths: ["/w/app/cmp-1", "/w/app/cmp-2"] });
+  await page.getByRole("button", { name: "Chạy kiểm tra" }).click();
+  await expect(row1.getByText("Qua")).toBeVisible();
+  await expect(row2.getByText("Lỗi")).toBeVisible();
+  // The command is never sent from the page: Rust reads it from config.json.
+  expect((await callsTo(page, "worktree_run_check")).map((c) => c.args)).toEqual([{ path: "/w/app/cmp-1" }, { path: "/w/app/cmp-2" }]);
+  await row2.getByText("Lỗi").click();
+  await expect(row2).toContainText("1 failed");
+  await row1.getByRole("button", { name: "Chọn" }).click();
+  await expect(row1.getByRole("button", { name: "Bản thắng" })).toBeVisible();
+  await row2.getByRole("button", { name: "Chọn" }).click();
+  await expect(row1.getByRole("button", { name: "Chọn" })).toBeVisible();
+  // Closed and opened again from the top bar.
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "So sánh worktree" }).click();
+  await expect(page.getByRole("row", { name: /cmp-1/ })).toBeVisible();
+});
+
 test("Cmd+J jumps to a tab and opens a worktree that has no tab", async ({ page }) => {
   await boot(page);
   await openClaudeTab(page);

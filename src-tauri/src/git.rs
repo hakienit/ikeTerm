@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::AppHandle;
@@ -173,23 +176,59 @@ fn inside_worktree(file: &str) -> bool {
     !file.is_empty() && p.is_relative() && p.components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
+/// `git diff --no-index <flag> /dev/null file`: an untracked file against nothing.
+fn diff_untracked(path: &str, flag: &str, file: &str) -> Result<String, String> {
+    // `--no-index` exits 1 when the files differ, so git() would call that a failure.
+    let mut cmd = Command::new("git");
+    cmd.args(["-C", path, "diff", "--no-index", flag, "--", "/dev/null", file]);
+    if let Some(p) = login_path() {
+        cmd.env("PATH", p);
+    }
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    if out.status.code().is_none_or(|c| c > 1) {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[derive(Serialize, Debug, PartialEq, Default)]
+pub struct DiffStat {
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
+}
+
+/// Adds up `git diff --numstat` lines (`added<TAB>removed<TAB>path`). A binary file shows `-` and counts as a file with no lines.
+fn parse_numstat(text: &str, stat: &mut DiffStat) {
+    for line in text.lines() {
+        let mut cols = line.split('\t');
+        let (Some(a), Some(r), Some(_)) = (cols.next(), cols.next(), cols.next()) else { continue };
+        stat.files += 1;
+        stat.added += a.parse().unwrap_or(0);
+        stat.removed += r.parse().unwrap_or(0);
+    }
+}
+
+/// What a worktree changed since it left the repo's own HEAD: commits and uncommitted work, untracked files included.
+fn diff_stat(repo: &str, path: &str) -> Result<DiffStat, String> {
+    let base = git(path, &["merge-base", "HEAD", &git(repo, &["rev-parse", "HEAD"])?])?;
+    let mut stat = DiffStat::default();
+    parse_numstat(&git(path, &["--no-optional-locks", "diff", "--numstat", &base])?, &mut stat);
+    for change in parse_changes(&git(path, &["--no-optional-locks", "status", "--porcelain=v1", "-uall", "-z"])?) {
+        if change.status == '?' && inside_worktree(&change.path) {
+            parse_numstat(&diff_untracked(path, "--numstat", &change.path)?, &mut stat);
+        }
+    }
+    Ok(stat)
+}
+
 /// Diff of one file against HEAD. An untracked file is diffed against nothing, so it shows as all added.
 fn file_diff_text(path: &str, file: &str, untracked: bool) -> Result<String, String> {
     if !inside_worktree(file) {
         return Err(format!("Đường dẫn không hợp lệ: {file}"));
     }
     let text = if untracked {
-        // `--no-index` exits 1 when the files differ, so git() would call that a failure.
-        let mut cmd = Command::new("git");
-        cmd.args(["-C", path, "diff", "--no-index", "--no-color", "--", "/dev/null", file]);
-        if let Some(p) = login_path() {
-            cmd.env("PATH", p);
-        }
-        let out = cmd.output().map_err(|e| e.to_string())?;
-        if out.status.code().is_none_or(|c| c > 1) {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
-        }
-        String::from_utf8_lossy(&out.stdout).into_owned()
+        diff_untracked(path, "--no-color", file)?
     } else {
         git(path, &["--no-optional-locks", "diff", "--no-color", "HEAD", "--", file])?
     };
@@ -258,9 +297,114 @@ pub fn file_diff(path: String, file: String, untracked: bool) -> Result<String, 
     file_diff_text(&path, &file, untracked)
 }
 
+/// Diff size of each worktree against `repo`'s HEAD, one after another. A path that fails is left out.
+#[tauri::command(async)]
+pub fn worktree_diffstat(repo: String, paths: Vec<String>) -> HashMap<String, DiffStat> {
+    paths
+        .into_iter()
+        .filter_map(|path| Some((path.clone(), diff_stat(&repo, &path).ok()?)))
+        .collect()
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckResult {
+    pub ok: bool,
+    pub timed_out: bool,
+    /// Last part of stdout then stderr.
+    pub tail: String,
+}
+
+const CHECK_TIMEOUT: Duration = Duration::from_secs(300);
+const TAIL_BYTES: usize = 2000;
+
+fn tail(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(TAIL_BYTES)..]).into_owned()
+}
+
+fn drain(mut pipe: impl Read + Send + 'static, index: usize, tx: mpsc::Sender<(usize, Vec<u8>)>) {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = pipe.read_to_end(&mut buf);
+        let _ = tx.send((index, buf));
+    });
+}
+
+/// Runs `command` through the shell in `path`. Past `timeout` the shell is killed.
+/// ponytail: only the shell dies, not what it started. Put the check in its own process group if that leaks.
+fn run_check(path: &str, command: &str, timeout: Duration) -> Result<CheckResult, String> {
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/C", command]);
+        c
+    } else {
+        let mut c = Command::new("sh");
+        c.args(["-c", command]);
+        c
+    };
+    cmd.current_dir(path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(p) = login_path() {
+        cmd.env("PATH", p);
+    }
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    // Readers run apart so a full pipe cannot stall the child.
+    let (tx, rx) = mpsc::channel();
+    drain(child.stdout.take().expect("stdout is piped"), 0, tx.clone());
+    drain(child.stderr.take().expect("stderr is piped"), 1, tx);
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if start.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(CheckResult { ok: false, timed_out: true, tail: String::new() });
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // A leftover background process can keep a pipe open, so do not wait for the readers for long.
+    let mut out = [Vec::new(), Vec::new()];
+    for _ in 0..2 {
+        if let Ok((i, buf)) = rx.recv_timeout(Duration::from_secs(2)) {
+            out[i] = buf;
+        }
+    }
+    Ok(CheckResult { ok: status.success(), timed_out: false, tail: tail(&[out[0].as_slice(), out[1].as_slice()].concat()) })
+}
+
+/// Runs the `compareCommand` from config.json in a worktree. The command comes from the file, never from the page.
+#[tauri::command(async)]
+pub fn worktree_run_check(app: AppHandle, path: String) -> Result<CheckResult, String> {
+    let command = crate::config::compare_command(&app)?;
+    if command.trim().is_empty() {
+        return Err("Chưa đặt compareCommand trong config.json.".into());
+    }
+    run_check(&path, &command, CHECK_TIMEOUT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_numstat_sums_lines_and_counts_binary_as_a_file() {
+        let mut stat = DiffStat::default();
+        parse_numstat("3\t1\ta.txt\n-\t-\timg.png\n0\t2\tdir/b.txt\n", &mut stat);
+        assert_eq!(stat, DiffStat { files: 3, added: 3, removed: 3 });
+    }
+
+    #[test]
+    fn run_check_reports_exit_status_output_and_timeout() {
+        let dir = std::env::temp_dir();
+        let dir = dir.to_str().unwrap();
+        let ok = run_check(dir, "echo out; echo err >&2", Duration::from_secs(10)).unwrap();
+        assert!(ok.ok && ok.tail.contains("out") && ok.tail.contains("err"));
+        let bad = run_check(dir, "echo nope; exit 3", Duration::from_secs(10)).unwrap();
+        assert!(!bad.ok && !bad.timed_out && bad.tail.contains("nope"));
+        let slow = run_check(dir, "sleep 5", Duration::from_millis(200)).unwrap();
+        assert!(slow.timed_out && !slow.ok);
+    }
 
     #[test]
     fn parse_changes_maps_status_and_skips_rename_source() {
@@ -349,6 +493,7 @@ mod tests {
         assert!(file_diff_text(&wt.path, "a.txt", false).unwrap().contains("+changed"));
         assert!(file_diff_text(&wt.path, "x.txt", true).unwrap().contains("+x"), "untracked file shows as added");
         assert!(file_diff_text(&wt.path, "../repo/a.txt", false).is_err());
+        assert_eq!(diff_stat(repo_str, &wt.path).unwrap(), DiffStat { files: 2, added: 2, removed: 1 }, "edited a.txt plus untracked x.txt");
         fs::write(Path::new(&wt.path).join("a.txt"), "a").unwrap();
         assert!(check_worktree(&wt.path).unwrap().dirty);
         assert!(remove_worktree(repo_str, &wt.path, false).is_err(), "dirty tree is refused");
