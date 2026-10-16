@@ -1,14 +1,16 @@
-# Handoff: ikeTerm (2026-10-15)
+# Handoff: ikeTerm (2026-10-16)
 
 Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`.
 
 ## Trạng thái
 
 - Terminal desktop Tauri 2 + React 19 + xterm.js cho vibecoding với Claude Code. LOCAL_ONLY, theo Orca nhưng giữ Tauri.
-- Nhánh `main`, 5 commit local, **chưa push**. Remote `origin` là `github.com/hakienit/ikeTerm.git`. Working tree sạch lúc viết file này (ngoài chính `HANDOFF.md`, chưa commit).
-- Commit 1 và 2 không build riêng (file dùng chung nằm ở commit 3). Từ `2602348` trở đi build được.
-- Đã code: Phase 0 đến 7, panel Thay đổi (diff chỉ xem), `Cmd+J`, gửi prompt nhiều agent, khôi phục phiên (`--resume`), thông báo khi agent xong, sidebar hai tầng, prompt đã lưu (`snippets`).
-- Kiểm tự động: `npm run test:e2e` (25 test Playwright, Tauri giả), `cargo test` (24 pass, 3 `--ignored`), `cargo clippy` sạch, `npm run build`.
+- Nhánh `main`, **chưa push**. Remote `origin` là `github.com/hakienit/ikeTerm.git`. Commit 1 và 2 không build riêng (file dùng chung nằm ở commit 3). Từ `2602348` trở đi build được.
+- Working tree còn `LES-AGENT.md` (sửa), `AGENTS.md`, `GEMINI.md` (mới) do cài đặt LES bên ngoài tạo. Chưa commit, đừng sửa tay.
+- Đã code: Phase 0 đến 7, panel Thay đổi (diff chỉ xem), `Cmd+J`, gửi prompt nhiều agent, khôi phục phiên (`--resume`), thông báo khi agent xong, sidebar hai tầng, prompt đã lưu (`snippets`), hỏi Claude khi gặp stack trace ở tab Shell.
+- Polish UI (2026-10-16): bảng màu dark ngả indigo với bốn tầng nền và một màu nhấn (`src/index.css`); token `--terminal` dùng chung cho xterm và nền pane; vạch nhấn cho tab đang chọn; tên app ở đầu sidebar; Usage có 5 ô tổng; panel Thay đổi tách tên file và thư mục. Chỉ xem qua ảnh chụp từ e2e, chưa xem trong cửa sổ Tauri thật.
+- Gate B (mở `.app` từ Finder) đạt 2026-10-15 theo người dùng báo, tôi chưa tự quan sát.
+- Kiểm tự động: `npm run test:e2e` (26 test Playwright, Tauri giả, pass 2026-10-16), `cargo test` (24 pass, 3 `--ignored`, lần cuối trước đợt polish, không đổi Rust), `cargo clippy` sạch, `npm run build`.
 
 ## Quy ước làm việc với người dùng
 
@@ -27,7 +29,8 @@ Tất cả mục dưới chưa được thử trong cửa sổ Tauri thật. E2E
 - Thông báo hệ thống khi agent busy sang idle (macOS hỏi quyền lần đầu).
 - Gửi prompt nhiều agent: Enter gửi riêng sau paste có được Claude Code nhận không. Nếu không, đổi sang gửi `\r` cùng lúc.
 - Panel Thay đổi, prompt đã lưu, tìm, zoom, link (Cmd+click), kéo thả.
-- Gate B (mở `.app` từ Finder, PATH của nvm): cần build, đang hoãn.
+- Hỏi Claude khi gặp stack trace ở tab Shell.
+- Giao diện sau polish: chữ "ikeTerm" ở sidebar không đè nút cửa sổ macOS (padding trái 80px là ước lượng), màu terminal và con trỏ.
 - Windows: toàn bộ chưa làm.
 - Lần đầu quét `~/.claude/projects` (369 MB) của Usage có chậm không.
 
@@ -45,4 +48,4 @@ Tất cả mục dưới chưa được thử trong cửa sổ Tauri thật. E2E
 
 ## Việc tiếp theo (chọn theo người dùng)
 
-Hỏi Claude khi gặp stack trace (3.2 số 4), hỗ trợ merge (số 7), chia pane kéo đổi kích thước (số 8), chỉ số "cần bạn / đang chạy" ở thanh trên, usage ở status bar, Phase 8 (đóng gói, Windows) khi người dùng cho phép build.
+Kiểm tay các mục "Chưa kiểm" ở trên trong `npm run tauri dev` trước, vì chúng là rủi ro lớn nhất. Sau đó: chỉ số "cần bạn / đang chạy" ở thanh trên, usage ở status bar, hỗ trợ merge (3.2 số 7), chia pane kéo đổi kích thước (số 8), Phase 8 (đóng gói, Windows) khi người dùng cho phép build.
