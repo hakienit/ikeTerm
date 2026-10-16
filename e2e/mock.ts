@@ -7,7 +7,7 @@ export type Fake = {
   worktreePostCreate?: string;
   worktrees?: { path: string; branch: string | null; isMain: boolean }[];
   /** pty pid -> session info, the shape of `agent_status`. */
-  agents?: Record<number, { status: string; sessionId: string | null; name: string | null }>;
+  agents?: Record<number, { status: string; waitingFor?: string; sessionId: string | null; name: string | null }>;
   worktreeStatus?: Record<string, { changed: number; ahead: number | null; behind: number | null }>;
   usage?: Record<string, unknown>[];
   askAnswer?: string;

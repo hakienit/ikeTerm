@@ -382,6 +382,14 @@ Test tự động (2026-10-15, macOS):
 - Kết quả kiểm tra ghi kèm ngày, máy và lệnh đã dùng. Kiểm tra không chạy được thì ghi `SKIPPED` và nêu lý do, không tính là pass.
 - Kiểm tra usage bằng script tay phải dùng cùng file transcript mà app đọc.
 
+
+**Đợt B1 (2026-10-16): tín hiệu "agent chờ người"**
+
+- Có tài liệu: `https://code.claude.com/docs/en/agent-view` nêu `status` là `busy`, `waiting` hoặc `idle` khi tiến trình còn sống, và `waitingFor` (chỉ khi `waiting`) là một trong `permission prompt`, `input needed`, `sandbox request`, `worker request`, `dialog open`. Trang không nói `~/.claude/sessions/<pid>.json` có cùng giá trị, nhưng file đó có trường `status` và `statusUpdatedAt`, nên app dùng cùng đường đọc.
+- Đã quan sát thật: tiêu đề terminal (OSC 0) đổi `✳` (rảnh) và `◐`/`◑` (đang chạy) trong một phiên `claude --model claude-haiku-5-5` dưới PTY. Claude còn gửi truy vấn `OSC 7501`; trang `terminal-config` nói đó là Program Status Protocol, báo working, waiting, done cho terminal hỗ trợ (cần Claude Code 2.1.295 trở lên). Chưa đọc đặc tả giao thức, chưa dùng.
+- **Chưa quan sát**: file session thật với `status: "waiting"` lúc Claude xin quyền. Lần chạy thử để bắt nó bị auto mode chặn hai lần, và người dùng không kiểm tay được. Phần B2 đến B4 dựa vào tài liệu, kiểm bằng e2e giả, chưa kiểm với Claude thật.
+- Hook `Notification` (có `permission_prompt`, `idle_prompt`, `agent_needs_input`) tồn tại, nhưng tài liệu không nói bật được hook riêng cho từng lần chạy. Không dùng.
+
 ## 10. Tham khảo đối thủ (2026-10-14)
 
 Nguồn: Orca ([github.com/stablyai/orca](https://github.com/stablyai/orca)), SpaceVibe Deck ([deck.spacevibe.dev](https://deck.spacevibe.dev/)), BridgeMind ([bridgemind.ai](https://www.bridgemind.ai/)). Chỉ học UI, không copy.
@@ -497,14 +505,14 @@ Nguồn là trang chủ và README, đọc ngày 2026-10-16 (danh sách ở 11.6
 
 **Đợt C: bố cục**
 
-- C1. Chia pane kéo đổi kích thước, giữ tỉ lệ phân số để không trôi khi đổi cỡ cửa sổ (mục 3.2 số 8).
+- C1. [x] Chia pane kéo đổi kích thước, giữ tỉ lệ phân số để không trôi khi đổi cỡ cửa sổ (mục 3.2 số 8). Xong 2026-10-16 (`PaneDividers.tsx`): kéo vạch để đổi, bấm đúp để chia đều, tỉ lệ nhớ theo từng kiểu lưới đến khi đóng app. Kiểm bằng e2e (kéo, đổi cỡ cửa sổ, bấm đúp), chưa kiểm trong cửa sổ Tauri thật. Lưới 3 pane: vạch ngang chỉ ở cột phải.
 - C2. Giữ scrollback sau khi khởi động lại. Scrollback có thể chứa khóa hoặc token, nên lưu file quyền `600`, giới hạn dung lượng, có công tắc tắt. Cần bạn đồng ý (11.4 số 4).
 - C3. Branch đổi theo `cd` qua OSC 7, thay cho polling branch riêng.
 - Xong khi: kéo vạch chia rồi đổi cỡ cửa sổ, tỉ lệ không trôi. Đóng pane không làm bố cục nhảy. Mở lại app thấy scrollback cũ.
 
 **Đợt D: review thay đổi**
 
-- D1. Nhận xét từng dòng diff, soạn thành một prompt và dán vào tab Claude của worktree đó. Không tự nhấn Enter.
+- D1. [x] Nhận xét từng dòng diff, soạn thành một prompt và dán vào tab Claude của worktree đó. Không tự nhấn Enter. Xong 2026-10-16: bấm một dòng trong panel Thay đổi để nhận xét, nút "Gửi n nhận xét cho Claude" dán một prompt vào tab Claude cùng worktree (ưu tiên tab đang chọn) và chuyển sang tab đó. Kiểm bằng e2e và `src/lib/review.check.ts`, chưa kiểm với Claude Code thật. Nhận xét gắn theo số dòng của diff lúc viết, không dời theo khi file đổi.
 - D2. Diff cạnh nhau hoặc inline, so với `main`, theo từng commit.
 - D3. Nút "Mở trong editor" (VS Code, Cursor, Xcode) cho worktree.
 - D4. Trạng thái PR của branch (chỉ đọc), nếu bạn đồng ý dùng `gh` (11.4 số 3).

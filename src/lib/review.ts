@@ -1,0 +1,34 @@
+export type DiffLine = { text: string; kind: "add" | "del" | "ctx" | "meta"; /** Line number in the new file (old file for deletions). Null on meta lines. */ no: number | null };
+
+/** Numbers each line of a `git diff` from its hunk headers, so a comment can say `file:line`. */
+export function parseDiff(diff: string): DiffLine[] {
+  let oldNo = 0;
+  let newNo = 0;
+  let inHunk = false;
+  return diff.split("\n").map((text) => {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(text);
+    if (hunk) {
+      oldNo = Number(hunk[1]);
+      newNo = Number(hunk[2]);
+      inHunk = true;
+      return { text, kind: "meta", no: null };
+    }
+    if (!inHunk) return { text, kind: "meta", no: null };
+    if (text.startsWith("+")) return { text, kind: "add", no: newNo++ };
+    if (text.startsWith("-")) return { text, kind: "del", no: oldNo++ };
+    if (text.startsWith("\\")) return { text, kind: "meta", no: null };
+    oldNo++;
+    return { text, kind: "ctx", no: newNo++ };
+  });
+}
+
+export type ReviewComment = { file: string; line: DiffLine; text: string };
+
+/** One prompt for Claude with every comment. A deleted line says so, since its number is from the old file. */
+export function reviewPrompt(comments: ReviewComment[]): string {
+  const rows = comments.map(({ file, line, text }) => {
+    const where = line.kind === "del" ? `${file} (old line ${line.no}, deleted)` : `${file}:${line.no}`;
+    return `- ${where}, \`${line.text.slice(1).trim()}\`: ${text}`;
+  });
+  return `Review comments on my changes. Fix each one:\n${rows.join("\n")}`;
+}

@@ -49,8 +49,8 @@ test("tab badge follows the session status, matched by pty pid", async ({ page }
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: "fix login" } } });
   await expect(page.getByRole("img", { name: "idle" }).first()).toBeVisible({ timeout: 8000 });
   await expect(page.getByTestId("agent-line")).toHaveText("fix login · rảnh");
-  await setFake(page, { agents: { 4000: { status: "waiting", sessionId: "s", name: null } } });
-  await expect(page.getByRole("img", { name: "waiting" }).first()).toBeVisible({ timeout: 8000 });
+  await setFake(page, { agents: { 4000: { status: "stalled", sessionId: "s", name: null } } });
+  await expect(page.getByRole("img", { name: "stalled" }).first()).toBeVisible({ timeout: 8000 });
   // A shell tab never gets a badge.
   expect((await callsTo(page, "agent_status")).every((c) => !c.args.pids.includes(null))).toBe(true);
 });
@@ -249,6 +249,46 @@ test("Changes panel lists changed files and shows a colored diff of the selected
   await expect(page.getByLabel("Diff new.txt")).toHaveCount(0);
 });
 
+test("review comments on two diff lines of two files are pasted into the worktree's Claude tab, without Enter", async ({ page }) => {
+  await boot(page, {
+    changes: [{ path: "src/a.ts", status: "M" }, { path: "src/b.ts", status: "M" }],
+    diffs: { "src/a.ts": "@@ -1,2 +1,2 @@\n-old\n+new line\n keep", "src/b.ts": "@@ -10 +10 @@\n-gone" },
+  });
+  await openClaudeTab(page);
+  const claudeId = await spawnedId(page, 1);
+  await page.keyboard.press(`${mod}+Shift+g`);
+  const comment = async (file: RegExp, line: string, text: string) => {
+    await page.getByRole("button", { name: file }).click();
+    await page.getByRole("button", { name: line }).click();
+    await page.getByLabel("Nhận xét").fill(text);
+    await page.keyboard.press("Enter");
+  };
+  await comment(/src\/a.ts/, "+new line", "rename this");
+  await comment(/src\/b.ts/, "-gone", "why removed?");
+  const send = page.getByRole("button", { name: "Gửi 2 nhận xét cho Claude" });
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).filter((c) => c.args.id === claudeId).length).toBe(1);
+  const writes = (await callsTo(page, "pty_write")).filter((c) => c.args.id === claudeId);
+  expect(writes[0].args.data).toBe(
+    "\x1b[200~Review comments on my changes. Fix each one:\n- src/a.ts:1, `new line`: rename this\n- src/b.ts (old line 10, deleted), `gone`: why removed?\x1b[201~",
+  );
+  await page.waitForTimeout(500);
+  expect((await callsTo(page, "pty_write")).some((c) => c.args.data.includes("\r"))).toBe(false);
+  await expect(page.getByRole("button", { name: /Gửi .* nhận xét/ })).toHaveCount(0);
+});
+
+test("review comments cannot be sent when the worktree has no Claude tab", async ({ page }) => {
+  await boot(page, { changes: [{ path: "src/a.ts", status: "M" }], diffs: { "src/a.ts": "@@ -1 +1 @@\n+x" } });
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.keyboard.press(`${mod}+Shift+g`);
+  await page.getByRole("button", { name: /src\/a.ts/ }).click();
+  await page.getByRole("button", { name: "+x" }).click();
+  await page.getByLabel("Nhận xét").fill("hm");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Gửi 1 nhận xét cho Claude" })).toBeDisabled();
+});
+
 test("Cmd+J jumps to a tab and opens a worktree that has no tab", async ({ page }) => {
   await boot(page);
   await openClaudeTab(page);
@@ -334,6 +374,62 @@ test("notifies when an agent finishes while the window is not focused, and only 
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: null } } });
   await expect.poll(async () => (await callsTo(page, "notification")).length, { timeout: 8000 }).toBe(1);
   expect((await callsTo(page, "notification"))[0].args.body).toContain("Claude đã xong");
+});
+
+test("an agent waiting on the user shows in the tab row, repo row, top bar and pane border, and notifies once", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } } });
+  await openClaudeTab(page); // pid 4000
+  await openClaudeTab(page); // pid 4001, the active tab
+  await page.getByRole("button", { name: "Xem các tab cạnh nhau" }).click();
+  const counter = page.getByTestId("agent-counter");
+  await expect(counter).toHaveText("0 cần bạn/ 2 đang chạy");
+  await page.evaluate(() => (document.hasFocus = () => false));
+  await setFake(page, { agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } } });
+  await expect(counter).toHaveText("1 cần bạn/ 1 đang chạy", { timeout: 8000 });
+  await expect(page.getByRole("img", { name: "Cần bạn" }).first()).toBeVisible();
+  await expect(page.getByTestId("agent-line").first()).toContainText("cần bạn");
+  await expect(page.locator("aside").getByText("1 cần bạn", { exact: true }).first()).toBeVisible();
+  await expect(page.locator("section.border-amber-500")).toHaveCount(1);
+  await expect.poll(async () => (await callsTo(page, "notification")).length, { timeout: 8000 }).toBe(1);
+  expect((await callsTo(page, "notification"))[0].args.body).toContain("cần bạn");
+  // Focusing the waiting tab clears the border. Staying in the same state sends no second notice.
+  await page.locator("section.border-amber-500 > div").first().click();
+  await expect(page.locator("section.border-amber-500")).toHaveCount(0);
+  await page.waitForTimeout(4000);
+  expect(await callsTo(page, "notification")).toHaveLength(1);
+});
+
+test("grid panes resize by dragging a divider, keep their ratio when the window resizes, and reset on double-click", async ({ page }) => {
+  await boot(page);
+  await openClaudeTab(page);
+  await openClaudeTab(page);
+  await openClaudeTab(page); // the startup Shell tab is outside the repo, so three Claude tabs make three panes
+  await page.getByRole("button", { name: "Xem các tab cạnh nhau" }).click();
+  const panes = page.locator("main section.flex");
+  await expect(panes).toHaveCount(3);
+  const widths = async () => (await panes.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width)));
+  const [left0, right0] = await widths();
+  expect(Math.abs(left0 - right0)).toBeLessThan(2);
+  // Drag the column divider 150px to the right.
+  const divider = page.getByRole("separator", { name: "Đổi độ rộng pane" });
+  const box = (await divider.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 150, box.y + 100, { steps: 5 });
+  await page.mouse.up();
+  const [left1, right1] = await widths();
+  expect(left1).toBeGreaterThan(left0 + 140);
+  const ratio = left1 / (left1 + right1);
+  // A smaller window keeps the ratio.
+  await page.setViewportSize({ width: 900, height: 600 });
+  await expect.poll(async () => { const [l, r] = await widths(); return Math.round((l / (l + r)) * 100); }).toBe(Math.round(ratio * 100));
+  // The row divider exists only on the right, since the left pane spans both rows.
+  const row = (await page.getByRole("separator", { name: "Đổi độ cao pane" }).boundingBox())!;
+  const leftBox = (await panes.first().boundingBox())!;
+  expect(row.x).toBeGreaterThanOrEqual(leftBox.x + leftBox.width);
+  await divider.dblclick();
+  const [left2, right2] = await widths();
+  expect(Math.abs(left2 - right2)).toBeLessThan(2);
 });
 
 test("a saved snippet is typed into the active tab as a paste, without Enter", async ({ page }) => {

@@ -1,21 +1,43 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { X } from "lucide-react";
+import { MessageSquarePlus, Send, X } from "lucide-react";
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { parseDiff, reviewPrompt, type DiffLine, type ReviewComment } from "@/lib/review";
 import { usePoll } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
 import type { Change } from "@/types";
 
 const COLOR: Record<string, string> = { M: "text-amber-500", A: "text-green-500", D: "text-red-500", R: "text-blue-400", U: "text-red-500", "?": "text-muted-foreground" };
 
-/** Changed files of one worktree and a read-only diff of the selected file, as in Orca's source control panel. */
-export function ChangesPanel({ path, onClose }: { path: string | null; onClose: () => void }) {
+type Props = {
+  path: string | null;
+  /** The Claude tab that runs in this worktree, if any. Review comments go there. */
+  target: { label: string } | null;
+  /** Pastes the text into the target tab. Never presses Enter. */
+  onSend: (text: string) => void;
+  onClose: () => void;
+};
+
+/** Changed files of one worktree and the diff of the selected file. Click a line to comment, then send all comments to Claude as one prompt. */
+export function ChangesPanel({ path, target, onSend, onClose }: Props) {
   const [changes, setChanges] = useState<Change[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
+  // ponytail: comments key on file + line number of the diff as it was when written. They are not re-anchored if the file changes under them.
+  const [comments, setComments] = useState<ReviewComment[]>([]);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const keyOf = (l: DiffLine) => `${l.kind}${l.no}`;
+  const save = (line: DiffLine) => {
+    const text = draft.trim();
+    if (text && file) setComments((c) => [...c.filter((x) => x.file !== file || keyOf(x.line) !== keyOf(line)), { file, line, text }]);
+    setEditing(null);
+    setDraft("");
+  };
 
   const current = changes?.find((c) => c.path === file);
   // Reload the list every 3 s while the panel is open. The open diff reloads with it.
@@ -74,12 +96,75 @@ export function ChangesPanel({ path, onClose }: { path: string | null; onClose: 
       </ScrollArea>
       {diff !== null && (
         <pre aria-label={`Diff ${file}`} className="min-h-0 flex-1 overflow-auto border-t p-2 font-mono text-[11px] leading-snug">
-          {diff === "" ? "(không có diff, có thể là file nhị phân)" : diff.split("\n").map((line, i) => (
-            <div key={i} className={cn("whitespace-pre", line.startsWith("+") && !line.startsWith("+++") && "bg-green-500/15 text-green-400", line.startsWith("-") && !line.startsWith("---") && "bg-red-500/15 text-red-400", line.startsWith("@@") && "text-blue-400")}>
-              {line || " "}
-            </div>
-          ))}
+          {diff === "" ? "(không có diff, có thể là file nhị phân)" : parseDiff(diff).map((line, i) => {
+            const k = keyOf(line);
+            const mine = comments.find((c) => c.file === file && keyOf(c.line) === k);
+            const commentable = line.no !== null;
+            return (
+              <div key={i}>
+                <div
+                  role={commentable ? "button" : undefined}
+                  tabIndex={commentable ? 0 : undefined}
+                  title={commentable ? "Bấm để nhận xét dòng này" : undefined}
+                  onClick={() => commentable && (setEditing(k), setDraft(mine?.text ?? ""))}
+                  onKeyDown={(e) => commentable && e.key === "Enter" && (setEditing(k), setDraft(mine?.text ?? ""))}
+                  className={cn(
+                    "whitespace-pre",
+                    commentable && "cursor-pointer hover:bg-sidebar-accent",
+                    line.kind === "add" && "bg-green-500/15 text-green-400",
+                    line.kind === "del" && "bg-red-500/15 text-red-400",
+                    line.text.startsWith("@@") && "text-blue-400",
+                  )}
+                >
+                  {line.text || " "}
+                </div>
+                {editing === k && (
+                  <Input
+                    autoFocus
+                    aria-label="Nhận xét"
+                    value={draft}
+                    placeholder="Nhận xét, Enter để lưu, Esc để hủy"
+                    className="my-1 h-7 font-sans text-xs"
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") save(line);
+                      if (e.key === "Escape") setEditing(null);
+                    }}
+                  />
+                )}
+                {mine && editing !== k && (
+                  <div className="my-0.5 flex items-start gap-1.5 rounded bg-amber-500/15 px-2 py-1 font-sans text-xs whitespace-normal text-amber-300">
+                    <MessageSquarePlus className="mt-0.5 size-3 shrink-0" />
+                    <span className="min-w-0 flex-1">{mine.text}</span>
+                    <button type="button" aria-label="Xóa nhận xét" className="shrink-0 opacity-70 hover:opacity-100" onClick={() => setComments((c) => c.filter((x) => x !== mine))}>
+                      <X className="size-3" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </pre>
+      )}
+      {comments.length > 0 && (
+        <div className="flex shrink-0 items-center gap-2 border-t px-3 py-2">
+          <Button
+            size="sm"
+            className="flex-1"
+            disabled={!target}
+            title={target ? `Dán vào ${target.label}, không tự nhấn Enter` : "Worktree này chưa có tab Claude"}
+            onClick={() => {
+              onSend(reviewPrompt(comments));
+              setComments([]);
+            }}
+          >
+            <Send data-icon="inline-start" />
+            Gửi {comments.length} nhận xét cho Claude
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setComments([])}>
+            Xóa hết
+          </Button>
+        </div>
       )}
     </aside>
   );

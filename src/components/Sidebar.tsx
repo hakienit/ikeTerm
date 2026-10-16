@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { FolderGit2, GitBranch, GitBranchPlus, Inbox, LoaderCircle, Plus, Sparkles, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
+import { BellRing, FolderGit2, GitBranch, GitBranchPlus, Inbox, LoaderCircle, Plus, Sparkles, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
-import type { AgentInfo, Tab, Worktree, WorktreeStatus } from "@/types";
+import { needsYou, type AgentInfo, type Tab, type Worktree, type WorktreeStatus } from "@/types";
 
 type Props = {
   repos: string[];
@@ -76,6 +76,7 @@ export function Sidebar({
   onOpenWorktree,
 }: Props) {
   const { width, handle } = useSidebarWidth();
+  const waitingCount = Object.values(agents).filter(needsYou).length;
   const groups: { path: string | null; label: string; icon: LucideIcon }[] = [
     ...repos.map((path) => ({ path, label: basename(path), icon: FolderGit2 })),
     ...(tabs.some((t) => t.repo === null) ? [{ path: null, label: "Không thuộc repo", icon: Inbox }] : []),
@@ -106,6 +107,7 @@ export function Sidebar({
       </div>
       <p className="shrink-0 px-4 pt-3 pb-1 text-[11px] font-semibold tracking-widest text-muted-foreground uppercase">
         {tabs.length} tab{busyCount > 0 && ` · ${busyCount} agent đang chạy`}
+        {waitingCount > 0 && ` · ${waitingCount} cần bạn`}
       </p>
       <ScrollArea className="min-h-0 flex-1 [&_[data-radix-scroll-area-viewport]>div]:!block">
         <div className="flex flex-col gap-2 px-2 pb-2">
@@ -164,6 +166,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
   // Tabs in a directory that git does not list (a stale or manual path) fall under the main worktree.
   const known = new Set(worktrees.map((w) => w.path));
   const main = worktrees.find((w) => w.isMain)?.path ?? path;
+  const waiting = tabs.filter((t) => needsYou(agents[t.id])).length;
   const tabsOf = (w: Worktree) => tabs.filter((t) => (known.has(tabDir(t) ?? "") ? tabDir(t) : main) === w.path);
   return (
     <div className="flex flex-col gap-0.5">
@@ -181,6 +184,11 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
           <Button variant="ghost" size="icon-xs" aria-label={`Task mới trong ${label}`} title="Task mới (worktree)" className="opacity-0 group-hover:opacity-100" onClick={() => onNewTask(path)}>
             <GitBranchPlus />
           </Button>
+        )}
+        {waiting > 0 && (
+          <Badge className="shrink-0 bg-amber-500 text-black tabular-nums" title={`${waiting} agent cần bạn`}>
+            {waiting} cần bạn
+          </Badge>
         )}
         <Badge variant="secondary" className="shrink-0 tabular-nums">
           {tabs.length}
@@ -219,7 +227,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
 type RowProps = { tab: Tab; agent: AgentInfo | undefined; indent: string; active: boolean; onSelect: (tab: Tab) => void; onClose: (id: string) => void };
 
 /** Claude Code's own status words in Vietnamese. Any other value shows as it is. */
-const STATUS_LABEL: Record<string, string> = { busy: "đang chạy", idle: "rảnh" };
+const STATUS_LABEL: Record<string, string> = { busy: "đang chạy", idle: "rảnh", waiting: "cần bạn" };
 
 function TabRow({ tab, agent, indent, active, onSelect, onClose }: RowProps) {
   return (
@@ -254,9 +262,10 @@ export function TabIcon({ tab, className }: { tab: Tab; className?: string }) {
   return <Icon className={className} />;
 }
 
-/** Spinner while Claude works, grey dot when idle. Any other status from Claude Code shows as an amber dot with its raw name. */
+/** Spinner while Claude works, bell when it waits on the user, grey dot when idle. Any other status from Claude Code shows as an amber dot with its raw name. */
 export function AgentDot({ agent }: { agent: AgentInfo | undefined }) {
   if (!agent) return null;
+  if (needsYou(agent)) return <BellRing role="img" aria-label="Cần bạn" className="size-3.5 shrink-0 animate-pulse text-amber-500"><title>{agent.waitingFor ?? "Cần bạn"}</title></BellRing>;
   if (agent.status === "busy") return <LoaderCircle aria-label="Đang chạy" className="size-3.5 shrink-0 animate-spin text-amber-500" />;
   const color = agent.status === "idle" ? "bg-muted-foreground" : "bg-amber-500";
   return <span role="img" aria-label={agent.status} title={agent.status} className={cn("size-2 shrink-0 rounded-full", color)} />;

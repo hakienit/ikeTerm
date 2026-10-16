@@ -13,14 +13,17 @@ struct SessionFile {
     pid: Option<u32>,
     session_id: Option<String>,
     status: Option<String>,
+    waiting_for: Option<String>,
     name: Option<String>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentInfo {
-    /// Raw value from Claude Code: `busy` and `idle` are known, anything else is passed on.
+    /// Raw value from Claude Code: `busy`, `idle` and `waiting` are documented, anything else is passed on.
     pub status: String,
+    /// Why Claude waits (`permission prompt`, `input needed`, ...). Only set while `status` is `waiting`.
+    pub waiting_for: Option<String>,
     pub session_id: Option<String>,
     pub name: Option<String>,
 }
@@ -41,6 +44,7 @@ fn read_session(dir: &Path, pid: u32) -> Option<AgentInfo> {
     }
     Some(AgentInfo {
         status: file.status?,
+        waiting_for: file.waiting_for,
         session_id: file.session_id,
         name: file.name,
     })
@@ -68,7 +72,7 @@ mod tests {
         write("11.json", "{not json");
         write("12.json", r#"{"pid":99,"status":"idle"}"#);
         write("13.json", r#"{"pid":13}"#);
-        write("14.json", r#"{"pid":14,"status":"waiting"}"#);
+        write("14.json", r#"{"pid":14,"status":"waiting","waitingFor":"permission prompt"}"#);
 
         let busy = read_session(&dir, 10).unwrap();
         assert_eq!((busy.status.as_str(), busy.session_id.as_deref()), ("busy", Some("s")));
@@ -76,7 +80,8 @@ mod tests {
         assert!(read_session(&dir, 12).is_none(), "pid mismatch");
         assert!(read_session(&dir, 13).is_none(), "no status");
         assert!(read_session(&dir, 15).is_none(), "no file");
-        assert_eq!(read_session(&dir, 14).unwrap().status, "waiting", "unknown status passes through");
+        let waiting = read_session(&dir, 14).unwrap();
+        assert_eq!((waiting.status.as_str(), waiting.waiting_for.as_deref()), ("waiting", Some("permission prompt")));
         fs::remove_dir_all(&dir).unwrap();
     }
 

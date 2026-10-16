@@ -16,10 +16,12 @@ type Props = {
   changes: boolean;
   onToggleChanges: () => void;
   onFanOut: () => void;
+  needCount: number;
+  busyCount: number;
 };
 
 /** Breadcrumb `repo › branch` on the left, as in Deck. The bar drags the window. */
-export function TopBar({ repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUsage, changes, onToggleChanges, onFanOut }: Props) {
+export function TopBar({ repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUsage, changes, onToggleChanges, onFanOut, needCount, busyCount }: Props) {
   return (
     <header data-tauri-drag-region className="flex h-10 shrink-0 items-center justify-between gap-3 border-b bg-sidebar px-3">
       <div className="flex min-w-0 items-center gap-1.5 text-sm" title={repo ?? undefined}>
@@ -38,6 +40,12 @@ export function TopBar({ repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUs
         )}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
+        {(needCount > 0 || busyCount > 0) && (
+          <span data-testid="agent-counter" className="flex items-center gap-1.5 text-xs tabular-nums" title="Agent cần bạn / agent đang chạy">
+            <span className={needCount > 0 ? "font-medium text-amber-500" : "text-muted-foreground"}>{needCount} cần bạn</span>
+            <span className="text-muted-foreground">/ {busyCount} đang chạy</span>
+          </span>
+        )}
         <Button
           variant={grid ? "secondary" : "ghost"}
           size="icon-sm"

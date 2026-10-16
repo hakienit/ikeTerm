@@ -10,7 +10,10 @@
 - Đã code: Phase 0 đến 7, panel Thay đổi (diff chỉ xem), `Cmd+J`, gửi prompt nhiều agent, khôi phục phiên (`--resume`), thông báo khi agent xong, sidebar hai tầng, prompt đã lưu (`snippets`), hỏi Claude khi gặp stack trace ở tab Shell.
 - Polish UI (2026-10-16): bảng màu dark ngả indigo với bốn tầng nền và một màu nhấn (`src/index.css`); token `--terminal` dùng chung cho xterm và nền pane; vạch nhấn cho tab đang chọn; tên app ở đầu sidebar; Usage có 5 ô tổng; panel Thay đổi tách tên file và thư mục. Chỉ xem qua ảnh chụp từ e2e, chưa xem trong cửa sổ Tauri thật.
 - Gate B (mở `.app` từ Finder) đạt 2026-10-15 theo người dùng báo, tôi chưa tự quan sát.
-- Kiểm tự động: `npm run test:e2e` (26 test Playwright, Tauri giả, pass 2026-10-16), `cargo test` (24 pass, 3 `--ignored`, lần cuối trước đợt polish, không đổi Rust), `cargo clippy` sạch, `npm run build`.
+- Đợt B (2026-10-16, chưa commit): trạng thái `waiting` hiện là "cần bạn" ở dòng tab (chuông), badge từng repo, chỉ số `cần bạn / đang chạy` ở thanh trên, viền hổ phách quanh pane chưa focus, thông báo hệ thống khi chuyển sang `waiting` lúc cửa sổ không focus. Dựa vào tài liệu, chưa thấy file session thật có `waiting` (xem `PLAN.md` mục 9).
+- Đợt C1 (2026-10-16, chưa commit): kéo vạch giữa các pane trong chế độ lưới (`src/components/PaneDividers.tsx`). Tỉ lệ không lưu qua lần mở lại app.
+- Đợt D1 (2026-10-16, chưa commit): nhận xét từng dòng diff trong panel Thay đổi, gửi thành một prompt dán vào tab Claude cùng worktree, không Enter (`src/lib/review.ts`, `ChangesPanel.tsx`). Chưa thử với Claude Code thật: chưa biết paste nhiều dòng có hiện `[Pasted text]` và Enter có gửi được không.
+- Kiểm tự động: `npm run test:e2e` (34 test Playwright, Tauri giả, pass 2026-10-16), `cargo test` (24 pass, 3 `--ignored`, lần cuối trước đợt polish, không đổi Rust), `cargo clippy` sạch, `npm run build`.
 
 ## Quy ước làm việc với người dùng
 
@@ -22,6 +25,8 @@
 - Chạy app: `npm run tauri dev` (Vite ở `localhost:1420`). Tiến trình dev của phiên trước **đã kết thúc**, phải chạy lại để nạp phần Rust mới.
 
 ## Chưa kiểm (đừng báo là xong)
+
+Người dùng cho biết họ không kiểm tay được (2026-10-16). Các mục dưới chỉ có bằng chứng e2e hoặc không có bằng chứng; đừng ghi là đã kiểm.
 
 Tất cả mục dưới chưa được thử trong cửa sổ Tauri thật. E2E chỉ chạy React trong Chromium với Rust giả.
 

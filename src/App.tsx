@@ -26,7 +26,8 @@ import { shellQuote } from "@/lib/shellQuote";
 import { terminals, zoomFont } from "@/lib/terminals";
 import { useAgents, useWorktreeStatus } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
-import type { LoadedConfig, Preset, Snippet, Tab, Worktree, WorktreeState } from "@/types";
+import { PaneDividers, usePaneSplits } from "@/components/PaneDividers";
+import { needsYou, type LoadedConfig, type Preset, type Snippet, type Tab, type Worktree, type WorktreeState } from "@/types";
 
 const isMac = navigator.platform.startsWith("Mac");
 const mod = isMac ? "⌘" : "Ctrl⇧";
@@ -66,6 +67,7 @@ export default function App() {
   // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.
   const worktreeStatus = useWorktreeStatus(Object.values(worktrees).flatMap((list) => list.map((w) => w.path)));
   const busyCount = Object.values(agents).filter((a) => a.status === "busy").length;
+  const needCount = Object.values(agents).filter(needsYou).length;
 
   useEffect(() => {
     invoke<LoadedConfig>("load_config").then((config) => {
@@ -120,8 +122,12 @@ export default function App() {
   useEffect(() => {
     for (const t of tabs) {
       const now = agents[t.id]?.status;
+      const where = branchOf(t) ? ` (${branchOf(t)})` : "";
       if (lastStatus.current[t.id] === "busy" && now === "idle" && !document.hasFocus()) {
-        notifyDone(`${t.title} đã xong${branchOf(t) ? ` (${branchOf(t)})` : ""}`).catch(console.error);
+        notifyDone(`${t.title} đã xong${where}`).catch(console.error);
+      }
+      if (lastStatus.current[t.id] !== "waiting" && now === "waiting" && !document.hasFocus()) {
+        notifyDone(`${t.title} cần bạn${where}`).catch(console.error);
       }
       if (now) lastStatus.current[t.id] = now;
       else delete lastStatus.current[t.id];
@@ -334,6 +340,16 @@ export default function App() {
   // Grid shows the repo's tabs side by side, up to MAX_PANES (4x4). Otherwise only the active tab.
   const active = shown.find((t) => t.id === activeId);
 
+  // Review comments go to a Claude tab in the same worktree as the Changes panel: the active one if it fits, else the first.
+  const changesPath = active ? tabDir(active) : repo;
+  const reviewTarget = claudeTabs.find((t) => t.id === activeId && tabDir(t) === changesPath) ?? claudeTabs.find((t) => tabDir(t) === changesPath);
+  function sendReview(text: string) {
+    if (!reviewTarget) return;
+    invoke("pty_write", { id: reviewTarget.id, data: bracketedPaste(text) }).catch((e) => setError(String(e)));
+    selectTab(reviewTarget);
+    terminals.get(reviewTarget.id)?.focus();
+  }
+
   // Branch of the active tab's worktree, for the top bar.
   const activeWorktree = active && repo ? worktrees[repo]?.find((w) => w.path === (tabDir(active) ?? "")) : undefined;
   const branch = (activeWorktree ?? (repo ? worktrees[repo]?.find((w) => w.isMain) : undefined))?.branch ?? null;
@@ -345,10 +361,8 @@ export default function App() {
   // the Deck layout: one tall pane on the left, two stacked on the right.
   const cols = n <= 1 ? 1 : n <= 4 ? 2 : Math.min(4, Math.ceil(Math.sqrt(n)));
   const rows = n === 3 ? 2 : Math.max(1, Math.ceil(n / cols));
-  const gridStyle = {
-    gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-    gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
-  };
+  const { splits, set: setSplits, template } = usePaneSplits(cols, rows);
+  const gridStyle = { gridTemplateColumns: template(splits.cols), gridTemplateRows: template(splits.rows) };
 
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
@@ -383,6 +397,8 @@ export default function App() {
             changes={changesOpen}
             onToggleChanges={() => setChangesOpen((o) => !o)}
             onFanOut={() => setFanOpen(true)}
+            needCount={needCount}
+            busyCount={busyCount}
           />
           {error && (
             <Alert variant="destructive" className="rounded-none">
@@ -391,6 +407,7 @@ export default function App() {
           )}
           {searchOpen && activeId && <SearchBar key={activeId} tabId={activeId} onClose={() => setSearchOpen(false)} />}
           <main className="relative min-h-0 flex-1">
+            {n > 1 && <PaneDividers splits={splits} onChange={setSplits} rowsRightOnly={n === 3} />}
             <div className="absolute inset-0 grid gap-2 p-2" style={gridStyle}>
               {tabs.map((t) => {
                 const shownIndex = visible.findIndex((v) => v.id === t.id);
@@ -404,6 +421,7 @@ export default function App() {
                       isShown ? "flex" : "hidden",
                       isShown && visible.length === 3 && shownIndex === 0 && "row-span-2",
                       t.id === activeId && visible.length > 1 && "border-ring",
+                      needsYou(agents[t.id]) && t.id !== activeId && "border-amber-500 shadow-[0_0_0_1px_var(--color-amber-500)]",
                     )}
                   >
                     <div className={cn("flex h-8 shrink-0 items-center gap-2 border-b bg-sidebar px-2.5 text-xs text-muted-foreground", t.id === activeId && "text-foreground")}>
@@ -491,7 +509,7 @@ export default function App() {
             />
           )}
         </div>
-        {changesOpen && <ChangesPanel path={active ? tabDir(active) : repo} onClose={() => setChangesOpen(false)} />}
+        {changesOpen && <ChangesPanel path={changesPath} target={reviewTarget ? { label: reviewTarget.title } : null} onSend={sendReview} onClose={() => setChangesOpen(false)} />}
       </div>
       <JumpDialog
         open={jumpOpen}

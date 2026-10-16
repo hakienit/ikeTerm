@@ -1,0 +1,76 @@
+import { useState } from "react";
+
+const GAP = 8; // px, the grid's `gap-2`
+const MIN = 0.12; // smallest share of a track
+
+export type Splits = { cols: number[]; rows: number[] };
+
+const equal = (n: number) => Array<number>(n).fill(1 / n);
+const sum = (a: number[], to: number) => a.slice(0, to).reduce((x, y) => x + y, 0);
+
+/** Track sizes as fractions that add up to 1, so a resize of the window keeps the ratio. Remembered per layout until the app closes. */
+export function usePaneSplits(cols: number, rows: number) {
+  const [saved, setSaved] = useState<Record<string, Splits>>({});
+  const key = `${cols}x${rows}`;
+  const splits = saved[key] ?? { cols: equal(cols), rows: equal(rows) };
+  const set = (next: Splits) => setSaved((s) => ({ ...s, [key]: next }));
+  return { splits, set, template: (f: number[]) => f.map((x) => `minmax(0, ${x}fr)`).join(" ") };
+}
+
+type Props = {
+  splits: Splits;
+  onChange: (next: Splits) => void;
+  /** With 3 panes the left one spans both rows, so the row divider covers the right column only. */
+  rowsRightOnly: boolean;
+};
+
+/** Drag handles on the boundaries between grid tracks. Must sit in an element that covers the grid's content box. */
+export function PaneDividers({ splits, onChange, rowsRightOnly }: Props) {
+  const [axis, setAxis] = useState<"cols" | "rows" | null>(null);
+  const handle = (kind: "cols" | "rows", i: number) => {
+    const f = splits[kind];
+    const move = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+      const box = e.currentTarget.parentElement!.getBoundingClientRect();
+      const size = kind === "cols" ? box.width : box.height;
+      const at = (kind === "cols" ? e.clientX - box.left : e.clientY - box.top) - (i - 1) * GAP - GAP / 2;
+      const lo = sum(f, i - 1);
+      const hi = sum(f, i + 1);
+      const cum = Math.min(hi - MIN, Math.max(lo + MIN, at / (size - (f.length - 1) * GAP)));
+      const next = [...f];
+      next[i - 1] = cum - lo;
+      next[i] = hi - cum;
+      onChange({ ...splits, [kind]: next });
+    };
+    const pos = `calc((100% - ${(f.length - 1) * GAP}px) * ${sum(f, i)} + ${(i - 1) * GAP}px)`;
+    const style =
+      kind === "cols"
+        ? { left: pos, top: 0, bottom: 0, width: GAP }
+        : { top: pos, right: 0, height: GAP, left: rowsRightOnly ? `calc((100% - ${GAP}px) * ${splits.cols[0]} + ${GAP}px)` : 0 };
+    return (
+      <div
+        key={`${kind}${i}`}
+        role="separator"
+        aria-orientation={kind === "cols" ? "vertical" : "horizontal"}
+        aria-label={kind === "cols" ? "Đổi độ rộng pane" : "Đổi độ cao pane"}
+        title="Kéo để đổi cỡ, bấm đúp để chia đều"
+        data-active={axis === kind || undefined}
+        style={style}
+        className={`pointer-events-auto absolute z-10 touch-none transition-colors hover:bg-primary/40 data-[active]:bg-primary/60 ${kind === "cols" ? "cursor-col-resize" : "cursor-row-resize"}`}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setAxis(kind);
+        }}
+        onPointerUp={() => setAxis(null)}
+        onPointerMove={move}
+        onDoubleClick={() => onChange({ ...splits, [kind]: equal(f.length) })}
+      />
+    );
+  };
+  return (
+    <div className="pointer-events-none absolute inset-2">
+      {splits.cols.slice(1).map((_, i) => handle("cols", i + 1))}
+      {splits.rows.slice(1).map((_, i) => handle("rows", i + 1))}
+    </div>
+  );
+}
