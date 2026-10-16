@@ -211,7 +211,7 @@ Mỗi phase có tiêu chí xong và mức kiểm chứng theo LES verification t
 - [ ] Windows: cài MSVC Build Tools, kiểm tra WebView2.
 - [x] Scaffold Tauri 2 + React 19 + Vite + TypeScript. `npm run build` và `cargo test` pass (2026-10-14, macOS).
 - [ ] **Gate A (macOS):** đạt một phần. Lần đầu 2026-10-14 trả `ok`. Các lần đo sau, cùng lệnh `claude -p --model claude-haiku-5-5 "reply ok"` với env sạch, lỗi `400 system.4.type` khoảng 1/3 số lần, có và không có stdin. Xem rủi ro. Windows: chưa làm.
-- [ ] **Gate B (macOS):** mở app từ Finder hoặc Dock, không mở từ terminal. Bản để test: `src-tauri/target/debug/bundle/macos/ikeTerm.app`, build 2026-10-14 (chưa test). Tạo tab Claude, phải chạy được. Nếu không, resolve PATH bằng login shell lúc khởi động app.
+- [x] **Gate B (macOS):** đạt 2026-10-15. Mở `ikeTerm.app` bản release (`src-tauri/target/release/bundle/macos/`) không từ terminal, tạo tab Claude, chạy được. Người dùng báo, tôi chưa tự quan sát.
 - Xong khi: `tauri dev` mở cửa sổ React trên cả hai máy, qua cả Gate A và Gate B. Nếu Gate A hoặc B không qua thì Phase 3 và Phase 4 phải thiết kế lại.
 
 ### Phase 1: Terminal core (tier 2, 4)

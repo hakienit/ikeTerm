@@ -1,0 +1,48 @@
+# Handoff: ikeTerm (2026-10-15)
+
+Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`.
+
+## Trạng thái
+
+- Terminal desktop Tauri 2 + React 19 + xterm.js cho vibecoding với Claude Code. LOCAL_ONLY, theo Orca nhưng giữ Tauri.
+- Nhánh `main`, 5 commit local, **chưa push**. Remote `origin` là `github.com/hakienit/ikeTerm.git`. Working tree sạch lúc viết file này (ngoài chính `HANDOFF.md`, chưa commit).
+- Commit 1 và 2 không build riêng (file dùng chung nằm ở commit 3). Từ `2602348` trở đi build được.
+- Đã code: Phase 0 đến 7, panel Thay đổi (diff chỉ xem), `Cmd+J`, gửi prompt nhiều agent, khôi phục phiên (`--resume`), thông báo khi agent xong, sidebar hai tầng, prompt đã lưu (`snippets`).
+- Kiểm tự động: `npm run test:e2e` (25 test Playwright, Tauri giả), `cargo test` (24 pass, 3 `--ignored`), `cargo clippy` sạch, `npm run build`.
+
+## Quy ước làm việc với người dùng
+
+- Người dùng ít thời gian, muốn bạn tự làm, tự test, tự sửa. Trả lời tiếng Việt, ngắn.
+- **Chỉ commit khi người dùng nói "commit".** Không push. Không build bundle (`tauri build`) cho tới khi họ nói. "tốt", "ok" không phải lệnh commit.
+- Tác giả đã đặt riêng cho repo: `Ha Kien IT <hakien.it.antdev@gmail.com>` (`git config --local`). Cuối commit thêm dòng `Co-Authored-By` theo hướng dẫn của phiên.
+- Mọi lệnh `claude` để test chỉ dùng `--model claude-haiku-5-5`.
+- Lệnh shell thêm tiền tố `rtk`. Cargo cần `export PATH="$HOME/.cargo/bin:$PATH"`.
+- Chạy app: `npm run tauri dev` (Vite ở `localhost:1420`). Tiến trình dev của phiên trước **đã kết thúc**, phải chạy lại để nạp phần Rust mới.
+
+## Chưa kiểm (đừng báo là xong)
+
+Tất cả mục dưới chưa được thử trong cửa sổ Tauri thật. E2E chỉ chạy React trong Chromium với Rust giả.
+
+- Khôi phục phiên: đóng rồi mở lại app, tab Claude resume đúng.
+- Thông báo hệ thống khi agent busy sang idle (macOS hỏi quyền lần đầu).
+- Gửi prompt nhiều agent: Enter gửi riêng sau paste có được Claude Code nhận không. Nếu không, đổi sang gửi `\r` cùng lúc.
+- Panel Thay đổi, prompt đã lưu, tìm, zoom, link (Cmd+click), kéo thả.
+- Gate B (mở `.app` từ Finder, PATH của nvm): cần build, đang hoãn.
+- Windows: toàn bộ chưa làm.
+- Lần đầu quét `~/.claude/projects` (369 MB) của Usage có chậm không.
+
+Đã kiểm thật: pid của PTY child trùng `~/.claude/sessions/<pid>.json` (`cargo test real_claude_pid_matches_session_file -- --ignored`); `claude -p --resume <id>` giữ nguyên session id; tổng usage Rust khớp script Python trên 1 session.
+
+## Bẫy đã gặp
+
+- Transcript ghi một dòng cho mỗi content block, lặp `message.id`. Usage phải dedupe theo id.
+- `~/.claude/sessions/` có file `<pid>.<hash>.key` chứa token. Không đọc, không log.
+- `git()` trong `git.rs` chỉ cắt cuối output vì dòng `status --porcelain` bắt đầu bằng dấu cách có nghĩa.
+- Trong thư mục chưa tin cậy, `claude` chờ trust prompt và chưa ghi file session, nên badge chưa hiện.
+- Route Headroom thỉnh thoảng trả `400 system.4.type`, `claude -p` tự thử lại 2 lần.
+- `ls` trong `~/.claude/projects` cần `cd` vào thư mục, tên thư mục bắt đầu bằng `-`.
+- Polling dừng khi cửa sổ ẩn, nên không có thông báo khi thu nhỏ cửa sổ.
+
+## Việc tiếp theo (chọn theo người dùng)
+
+Hỏi Claude khi gặp stack trace (3.2 số 4), hỗ trợ merge (số 7), chia pane kéo đổi kích thước (số 8), chỉ số "cần bạn / đang chạy" ở thanh trên, usage ở status bar, Phase 8 (đóng gói, Windows) khi người dùng cho phép build.
