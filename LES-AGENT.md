@@ -14,10 +14,14 @@ Then read `~/.les-agents/skills/les-bootstrap/SKILL.md` before starting work.
 <!-- LES-MANAGED
 {
   "configuredProviders": [
-    "claude-code"
+    "claude-code",
+    "codex",
+    "gemini-cli"
   ],
   "activeProviders": [
-    "claude-code"
+    "claude-code",
+    "codex",
+    "gemini-cli"
   ]
 }
 -->
