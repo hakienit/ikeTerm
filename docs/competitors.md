@@ -6,13 +6,15 @@ Phạm vi: ikeTerm là terminal desktop LOCAL_ONLY, chỉ hỗ trợ Claude Code
 
 ## Danh sách ưu tiên (top 5)
 
-Xếp theo giá trị với người chạy nhiều agent cùng lúc. Chi tiết ở mục 2026-10-16.
+Xếp theo giá trị với người chạy nhiều agent cùng lúc. Chi tiết ở các mục theo ngày. Cập nhật lần 2 (2026-10-16): đổi thứ tự theo nguồn mới đọc được.
 
-1. **Nút Dừng agent, kết thúc cả process và lệnh nền con** (Orca v1.4.220). Nguồn đã đọc. ikeTerm hiện chỉ đóng tab, không có cách dừng agent mà giữ tab.
+1. **Nút Dừng agent, kết thúc cả process và lệnh nền con** (Orca v1.4.220). Nguồn đã đọc, vẫn đúng ở v1.4.227. ikeTerm hiện chỉ đóng tab, không có cách dừng agent mà giữ tab.
 2. **Giữ máy không ngủ khi có agent đang chạy** (Kanban Code, README). Nguồn đã đọc. Chạy cục bộ, không cần mạng. Chạy qua `caffeinate` trên macOS, kiểm tra thêm trên Windows.
-3. **Lưu checkpoint scrollback và tự tiếp tục khi agent dừng do lỗi tạm thời** (cmux 0.65.0). **Chưa xác minh**: chỉ có đoạn tóm tắt từ kết quả tìm kiếm, không đọc được trang chính thức.
-4. **Xử lý xung đột cổng dev server giữa các worktree** (Vibe Kanban). **Chưa xác minh**: chỉ có nguồn tổng hợp bên thứ ba. Khớp với mục "task runner" ở PLAN.md 3.2 số 9.
+3. **Nhắn thêm vào agent đang chạy (steer)** (Superset v1.37.0, 2026-10-08). Nguồn đã đọc từ trang releases. ikeTerm chưa có. Cần kiểm trước: Claude Code có nhận input giữa lúc đang làm việc không, và dán bằng bracketed paste có hoạt động không.
+4. **Chip trạng thái dev server cho từng worktree, có nút chạy và dừng** (Deck 2.9.0, 2026-10-10). Nguồn đã đọc từ repo `mxrsv/spacevibe-deck` (không phải trang chính thức). Nhiều worktree thì mỗi cái thường có một dev server. Chưa đụng tới phần cổng, nên không trùng xung đột cổng.
 5. **Dán ảnh chụp màn hình vào tab Claude** (Orca v1.4.220). Nguồn đã đọc. Giá trị vừa phải. Ảnh đi qua đường dẫn file cục bộ, không gửi đi đâu.
+
+Đã rớt khỏi top 5: xử lý xung đột cổng dev server (Vibe Kanban) và checkpoint scrollback (cmux). Cả hai vẫn **chưa xác minh**. Checkpoint scrollback thì trang releases cmux không có mục đó trong phần đã đọc.
 
 ## Ghi chú nguồn
 
@@ -96,3 +98,84 @@ Không đọc được `superset.sh` (proxy 403). Đoạn tóm tắt từ kết 
 
 - Changelog 2026-08-02 (theo tóm tắt): ghim workspace và thao tác hàng loạt; skill điều phối để một agent chính chạy công việc song song qua Superset CLI (gần với fan-out đã có); thêm agent Grok và Kimi Code; sidebar hiện chip trạng thái agent đang chạy.
 - Giấy phép "Elastic License 2.0" chỉ là nguồn bên thứ ba. **Chưa xác minh.**
+
+## 2026-10-16 (lần 2, cùng ngày)
+
+Lần này đọc lại trang releases và README trên GitHub. Ngày là ngày trên trang, năm 2026 suy ra từ asset. Mục này chỉ ghi phần mới hoặc đổi trạng thái so với mục trên.
+
+### Nâng cấp trạng thái nguồn
+
+- **Deck**: trang chính `deck.spacevibe.dev` lần này báo `getaddrinfo ENOTFOUND` (không phải 403 như lần trước). Không đọc được. Repo công khai `https://github.com/mxrsv/spacevibe-deck/releases` đọc được (tìm qua kết quả tìm kiếm, nội dung khớp với mô tả Deck trong PLAN.md: terminal, agent, Quick Launch, Usage). Giấy phép repo không nêu. Từ đây, các tính năng Deck dưới đây là **xác minh từ releases**, không từ trang chính thức.
+- **Kanban Code**: README đã đọc (https://github.com/langwatch/kanban-code). Các tính năng đã ghi ở mục trước giờ là xác minh. Bản mới nhất vẫn **chưa xác minh**: README không có số bản.
+- **cmux**: trang releases đọc được (https://github.com/manaflow-ai/cmux/releases). Bản mới nhất là **0.65.2 (16/10)**. Các ý "0.65.0" trong mục trước (SSH, checkpoint, tự tiếp tục) vẫn **chưa xác minh** vì không thấy trong phần trang đã đọc. Trang có một dòng nightly "15 Feb" mâu thuẫn với ngày khác, nên các ngày không đáng tin tuyệt đối.
+- **Superset**: trang releases đọc được (https://github.com/superset-sh/superset/releases), từ 02/10 đến 16/10. Mục "changelog 2026-08-02" trong mục trước vẫn **chưa xác minh** vì không thấy trong trang.
+- Chưa thử lại `cmux.com` và `superset.sh` trong lần này.
+
+### Deck (repo `mxrsv/spacevibe-deck`, releases 23/09 đến 11/10, bản 2.1.0 đến 2.10.0)
+
+| Tính năng | Bản / ngày | Khớp ikeTerm? |
+|---|---|---|
+| Phiên không tự khôi phục nữa, hiện dòng "Reopen" để người dùng bấm mở | 2.2.0, 03/10 | **Có, ý tưởng.** ikeTerm tự chạy `claude --resume` cho mọi tab Claude khi mở app. Cân nhắc cho tắt, hoặc hỏi trước khi resume nhiều tab (tốn token và bất ngờ) |
+| Quick Launch chọn project và branch ngay trong launcher | 2.7.0, 08/10 | Có, vừa. Launcher hiện chọn repo, thêm chọn worktree/branch |
+| Thử lại phát hiện agent khi khởi động chậm | 2.6.0, 07/10 | Có, vừa. Bài học: trạng thái có thể sai khi máy chậm |
+| Ẩn space thì chỉ vẽ lại một lần khi chuyển về | 2.5.0, 05/10 | Có, nhỏ. Giảm xử lý khi có nhiều tab ẩn trong lưới pane |
+| Chip dev server trên macOS: trạng thái, nút chạy và dừng | 2.9.0, 10/10 | **Có, ưu tiên cao** (đã đưa vào top 5). Cần quyết định vì nằm ngoài plan |
+| Explorer có tab Changes; tab Changes là git changes | 2.9.0, 10/10 | Trùng panel Thay đổi đã làm |
+| Thanh nhắc các agent cần bạn; đếm agent trên từng project | 2.6.0, 2.2.0 | Trùng chỉ báo chờ bạn và "N agent đang chạy" đã có |
+| Agent đang chạy có spinner trên logo; sidebar dạng cây project → checkout → agent | 2.9.0, 2.7.0 | Trùng badge và cây đã làm |
+| Usage ưu tiên "chi phí ước tính" bằng tiền | 2.5.0, 2.2.0 | **Xung đột PLAN** (cấm hiện tiền). Không làm |
+| Cài agent còn thiếu từ app, thu gọn sidebar còn cột avatar | 2.10.0, 2.7.0 | Ít giá trị. Không làm |
+
+### Orca (phần chưa ghi ở mục trước: v1.4.223 và v1.4.224)
+
+| Tính năng | Bản / ngày | Khớp ikeTerm? |
+|---|---|---|
+| Chat đặt tên theo tin nhắn đầu, báo khi cần phê duyệt | 1.4.223, 08/10 | Trùng chỉ báo chờ và tên session đã có. Không làm |
+| Automation đặt model và effort theo từng lần chạy | 1.4.224, 10/10 | Không khớp: ikeTerm không có automation. Ghi nhận |
+
+Không có bản Orca nào mới hơn 1.4.227 (16/10) ngoài Mobile Android 0.0.55 (13/10). Mobile nằm trong mục xung đột.
+
+### Superset (CLI và desktop v1.34.0 đến v1.38.0, 02/10 đến 14/10)
+
+| Tính năng | Bản / ngày | Khớp ikeTerm? |
+|---|---|---|
+| Nhắn thêm khi agent đang chạy (Cmd+Enter "steer"); ảnh đính kèm trong chat | Desktop 1.37.0, 08/10 | **Có, ưu tiên cao** (đã đưa vào top 5). Xem kiểm tra ở top 5 |
+| Khôi phục workspace đã xóa hoặc đã merge; trước đó lưu trữ thay vì xóa | Desktop 1.36.0, 06/10; 1.34.0, 02/10 | Có, vừa. Lưu trữ worktree thay vì xóa hẳn, kiểm tra xong mới xóa. Chỉ local |
+| CLI: `agent wait`, `snapshot`, `panes`, `raw keys` để script điều khiển agent | CLI 1.38.0, 14/10 | Ý tưởng có. PLAN đặt CLI ngoài phạm vi (mục Orca CLI). **Cần quyết định** |
+| Chuyển workspace nhanh bằng Cmd+; | Desktop 1.37.0, 08/10 | Trùng Cmd+J đã có |
+| Cloud workspace (ngủ, lưu trữ), relay, mobile, iPad, SSH và attach host, plugin Neon, PostHog, Stripe, Vercel, Linear | nhiều bản, 02/10 đến 14/10 | **Xung đột LOCAL_ONLY** (cloud, relay, SSH, mobile) và plugin. Không làm |
+
+### Cline Kanban (`cline/kanban`, README đã đọc)
+
+Nguồn: https://github.com/cline/kanban, đọc 2026-10-16. Apache-2.0. Chạy cục bộ trên web app. README nói "CLI agents" chung, không nêu Claude Code: **chưa xác minh hỗ trợ Claude Code**. Bản mới nhất chưa xác minh (trang không hiện release).
+
+| Tính năng | Ngày | Khớp ikeTerm? |
+|---|---|---|
+| Symlink file gitignore (như `node_modules`) vào worktree mới để khỏi cài lại | README | **Có, dễ làm.** Ghi nhận cho phần tạo worktree |
+| Liên kết thẻ: xong thẻ A thì chạy thẻ B | README | Có, vừa. Chỉ làm chuỗi có điều kiện rõ ràng, không chạy nối tiếp không giám sát |
+| Tin nhắn hoặc tool gần nhất hiện trên mỗi thẻ | README | Trùng dòng tóm tắt sidebar đã có trong plan. Không làm thêm |
+| Nút Commit và Open PR, auto-commit và auto-PR | README | **Xung đột** quyết định "không tự push, không tự merge" |
+| Nhận xét dòng diff gửi lại agent | README | Trùng đã có |
+
+### Claude Squad (`smtg-ai/claude-squad`, README đã đọc)
+
+Nguồn: https://github.com/smtg-ai/claude-squad, đọc 2026-10-16. AGPL-3.0. Lệnh `cs`, dùng tmux và git worktree. Trang không có bản mới nhất nào.
+
+| Tính năng | Khớp ikeTerm? |
+|---|---|
+| Tạm dừng phiên: commit phần đang làm rồi dừng, tiếp tục khi cần | Gần với khôi phục phiên đã có. Ý tưởng: commit WIP khi pause, nhưng app không được tự commit thay bạn. Chỉ làm nếu người dùng bấm |
+| Phím `s`: commit rồi push branch lên GitHub | **Xung đột** quyết định "không tự push" |
+| Chế độ `-y` (auto-accept) cho Claude Code, đánh dấu thử nghiệm | **Xung đột** PLAN: cấm preset bỏ xác nhận quyền |
+| Diff và preview tách tab, xem trước ngay | Trùng panel Thay đổi |
+| Lỗi "timed out waiting for tmux session" thường do CLI cũ, cập nhật là hết | Bài học: kiểm phiên bản Claude CLI khi tab không khởi động. Không phải tính năng |
+
+### Ứng viên đã thử nhưng không tính
+
+- `ComposioHQ/agent-orchestrator`: URL trả về README của một sản phẩm khác (Orchestrator.inc), không khớp tên dự án. Không dùng. **Chưa xác minh** gì về dự án này.
+- `awesome-agent-orchestrators` (andyrewlee), openalternative.co và các repo `crew`, `bernstein`, `Orchestra`: chỉ thấy trong kết quả tìm kiếm. **Chưa xác minh**, chưa đọc.
+
+### Xung đột với LOCAL_ONLY hoặc quyết định trong PLAN.md (lần 2)
+
+- Superset: cloud workspace, relay, mobile, SSH host (xem bảng trên).
+- Deck: usage bằng tiền (đã ghi ở trên).
+- Cline Kanban và Claude Squad: nút commit, push và PR tự động. Vi phạm "không tự push, không tự merge". Claude Squad còn có auto-accept (vi phạm cấm preset bỏ xác nhận quyền).
