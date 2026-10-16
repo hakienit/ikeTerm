@@ -2,8 +2,8 @@
 
 Terminal desktop cá nhân, chạy local trên macOS và Windows, tối ưu cho vibecoding với Claude Code CLI, nhiều agent song song trên nhiều git worktree.
 
-- Trạng thái: Phase 0 đến 7 đã code. Phase 8 hoãn, chỉ chạy `tauri dev`. Chưa kiểm tay nào trên app thật, Gate B còn chờ. Chưa commit.
-- Cập nhật: 2026-10-15.
+- Trạng thái: Phase 0 đến 7 đã code, đã commit và push `main`. Gate B đạt 2026-10-15 (theo bạn báo). Phase 8 hoãn, chỉ chạy `tauri dev`. Nhiều mục chưa kiểm tay trên app thật, danh sách ở `HANDOFF.md`. Kế hoạch cải tiến đợt 2 ở mục 11.
+- Cập nhật: 2026-10-16.
 - Chế độ: LOCAL_ONLY. Chỉ dùng trên thiết bị của chủ repo. Không publish, không phát hành công khai.
 
 ## 1. Mục tiêu
@@ -448,3 +448,101 @@ Lưu ý:
 
 - Không tìm thấy sản phẩm "SpaceVibe IDE". Deck là sản phẩm gần nhất, tự mô tả là terminal macOS.
 - Nguồn BridgeMind mâu thuẫn về việc chạy cloud hay desktop, và về giá. Chỉ dùng để tham khảo, không dựa vào số liệu của họ.
+
+## 11. Kế hoạch cải tiến đợt 2 (2026-10-16)
+
+Mục tiêu: biến ikeTerm từ "terminal có sidebar agent" thành một deck điều khiển nhiều agent Claude Code song song. Người dùng nhìn một chỗ biết agent nào cần mình, xem và nhận xét thay đổi, rồi so sánh kết quả của nhiều agent. Vẫn giữ LOCAL_ONLY, Tauri, và các điều cấm ở mục 3.3 và mục 10.
+
+### 11.1 So sánh với đối thủ
+
+Nguồn là trang chủ và README, đọc ngày 2026-10-16 (danh sách ở 11.6). Cột "Đối thủ" chỉ ghi điều trang đó nói. Tôi chưa chạy thử sản phẩm nào.
+
+| Năng lực | ikeTerm hiện có | Đối thủ |
+|---|---|---|
+| Trạng thái agent | busy, idle; thông báo hệ thống khi busy sang idle lúc cửa sổ không focus | Deck: "Needs you", "Finished". cmux: viền xanh quanh pane, huy hiệu chưa đọc, thông báo qua OSC 9/99/777. Superset: working, review, ready, PR opened. Orca: đánh dấu thread chưa đọc |
+| Chia pane | lưới tối đa 4×4, chưa kéo đổi kích thước | Deck, Orca, cmux: chia ngang/dọc tự do. Deck: tách pane thành cửa sổ riêng |
+| Phiên | khôi phục tab và `--resume`, không giữ scrollback | cmux và Orca giữ cả scrollback. Deck: thẻ "Last session" kèm nút Reopen |
+| Review thay đổi | danh sách file và diff chỉ xem | Orca: nhận xét từng dòng diff rồi gửi lại agent. Superset: diff cạnh nhau hoặc inline, nút Approve và Comment. Conductor: "review merge changes" (trang không nêu chi tiết) |
+| Nhiều agent, một prompt | gửi một prompt tới các tab đã mở | Orca: một prompt cho 5 agent, mỗi agent một worktree, so sánh rồi merge bản tốt nhất |
+| Git trên sidebar | branch, `±n ↑n ↓n` | cmux: thêm trạng thái PR đã liên kết, cổng đang nghe. Deck: branch đổi theo `cd` qua OSC 7 |
+| Mở ngoài app | không | Superset: mở worktree trong VS Code, Cursor, Xcode, JetBrains |
+| Usage | token theo ngày, worktree, model | Deck: thêm ước tính tiền "API equivalent", 30 ngày, tất cả, thanh quota 5 giờ và 7 ngày. Orca: thời điểm reset |
+| Điều khiển bằng lệnh | không | cmux: socket và CLI. Orca: CLI. Superset: MCP, CLI, SDK |
+
+Điều ikeTerm đã có và đối thủ không nêu trên trang chủ: chủ đề hội thoại ở dòng phụ của tab, gửi prompt tới nhiều tab kèm bỏ chọn agent đang busy, kill tiến trình tab trước khi xóa worktree, prompt đã lưu.
+
+### 11.2 Nguyên tắc chọn
+
+- Chỉ nhận thứ giúp một người điều khiển nhiều agent Claude Code trên một máy. Không nhận thứ cần tài khoản, cloud hoặc mobile.
+- Mỗi mục phải có cách kiểm. Thứ chỉ kiểm được trong cửa sổ Tauri thật thì ghi rõ và chờ bạn kiểm tay, không đánh dấu xong.
+- Không đổi dữ liệu của Claude Code. Không sửa `~/.claude/settings.json` của bạn.
+- App không tự push, tự merge, tự xóa branch (mục 3.3).
+
+### 11.3 Các đợt
+
+**Đợt A: chốt nền (làm trước, không thêm tính năng)**
+
+- A1. Kiểm tay các mục "Chưa kiểm" trong `HANDOFF.md`, gồm cả gõ Telex, kéo sidebar và chủ đề hội thoại. Mỗi mục ghi pass hoặc fail kèm ngày.
+- A2. Commit phần sidebar kéo đổi độ rộng đang nằm trong working tree.
+- Xong khi: `npm run test:e2e`, `cargo test`, `cargo clippy` đều sạch trên `HEAD`, và danh sách kiểm tay có kết quả từng mục. Mục fail thành việc sửa trước đợt B.
+
+**Đợt B: biết agent nào cần mình (giá trị cao nhất)**
+
+- B1. Spike một phiên: tìm tín hiệu đáng tin cho "agent đang chờ người" (xin quyền, hỏi lại). Thử ba nguồn: giá trị `status` trong `~/.claude/sessions/<pid>.json` lúc Claude xin quyền; tiêu đề terminal (OSC 0) và chuỗi OSC 9/99/777 mà Claude Code phát; hook `Notification` và `Stop` của Claude Code (cmux dùng hook cho việc này). Chỉ dùng hook nếu bật được riêng cho từng lần chạy mà không sửa settings toàn cục. Kết quả ghi vào mục 9.
+- Nếu B1 không tìm ra tín hiệu đáng tin thì dừng B2 đến B4 và ghi lý do ở đây.
+- B2. Trạng thái "Cần bạn" trên dòng tab, số "cần bạn" trên từng repo.
+- B3. Chỉ số "cần bạn / đang chạy" ở thanh trên.
+- B4. Viền sáng ở header pane và thông báo hệ thống khi agent chờ người, xóa khi bạn focus tab đó.
+- Xong khi: e2e giả lập tín hiệu và thấy cả ba chỗ hiện đúng. Kiểm tay một lần: Claude thật xin quyền chạy lệnh, tab hiện "Cần bạn".
+
+**Đợt C: bố cục**
+
+- C1. Chia pane kéo đổi kích thước, giữ tỉ lệ phân số để không trôi khi đổi cỡ cửa sổ (mục 3.2 số 8).
+- C2. Giữ scrollback sau khi khởi động lại. Scrollback có thể chứa khóa hoặc token, nên lưu file quyền `600`, giới hạn dung lượng, có công tắc tắt. Cần bạn đồng ý (11.4 số 4).
+- C3. Branch đổi theo `cd` qua OSC 7, thay cho polling branch riêng.
+- Xong khi: kéo vạch chia rồi đổi cỡ cửa sổ, tỉ lệ không trôi. Đóng pane không làm bố cục nhảy. Mở lại app thấy scrollback cũ.
+
+**Đợt D: review thay đổi**
+
+- D1. Nhận xét từng dòng diff, soạn thành một prompt và dán vào tab Claude của worktree đó. Không tự nhấn Enter.
+- D2. Diff cạnh nhau hoặc inline, so với `main`, theo từng commit.
+- D3. Nút "Mở trong editor" (VS Code, Cursor, Xcode) cho worktree.
+- D4. Trạng thái PR của branch (chỉ đọc), nếu bạn đồng ý dùng `gh` (11.4 số 3).
+- Xong khi: nhận xét hai dòng ở hai file, bấm gửi, prompt dán đúng nội dung vào đúng tab, và không có Enter.
+
+**Đợt E: so sánh nhiều agent**
+
+- E1. "Gửi tới worktree mới": một prompt tạo N worktree, mở N tab Claude, dán prompt vào từng tab.
+- E2. Bảng so sánh các worktree của một đợt: số file đổi, `+/-`, và kết quả một lệnh kiểm tra bạn cấu hình (ví dụ `npm test`). Bạn chọn bản thắng.
+- E3. Hỗ trợ merge bản thắng (mục 3.2 số 7), mỗi bước chờ bạn xác nhận.
+- E4. Usage: thêm 30 ngày và tất cả, biểu đồ theo ngày (mục 3.2 số 13).
+- Xong khi: một prompt tạo 3 worktree, mỗi tab nhận đúng prompt, bảng so sánh khớp `git diff --stat` của từng worktree.
+
+**Đợt F: Phase 8 (đóng gói, Windows)**
+
+Chỉ làm khi bạn cho phép build. Windows toàn bộ chưa làm, và nhiều tính năng ở trên chưa có bản Windows.
+
+Thứ tự đề xuất: A, rồi B, rồi C1, rồi D1, rồi E1. Lý do: A giữ cho nền không có lỗi ẩn. B giải quyết nhu cầu cốt lõi (biết ai cần mình) và có rủi ro cao nhất (chưa biết có tín hiệu hay không), nên cần biết sớm.
+
+### 11.4 Quyết định (2026-10-16: bạn chọn mặc định cả 5 mục, nên D4 và C2 không làm)
+
+1. Ước tính tiền "API equivalent" như Deck. Plan hiện cấm hiển thị tiền. Mặc định: giữ cấm.
+2. Thanh quota 5 giờ và 7 ngày. Mục 2 ghi rằng các file transcript và session không có số quota còn lại, và tôi chưa tìm nguồn khác đã kiểm chứng. Mặc định: giữ cấm, không làm.
+3. Trạng thái PR qua `gh`: lệnh này gọi mạng tới GitHub bằng tài khoản `gh` của bạn. Mặc định: không làm D4.
+4. Lưu scrollback xuống đĩa (C2). Mặc định: không làm cho đến khi bạn đồng ý.
+5. Agent khác (Codex, Gemini, OpenCode): preset chạy được, nhưng chỉ Claude có badge trạng thái. Mặc định: chỉ hỗ trợ Claude.
+
+### 11.5 Không lấy
+
+Trình duyệt nhúng, design mode, editor tích hợp, GitHub hay Linear trong app, SSH và remote, app mobile, sandbox cloud, tự động hóa theo lịch, đổi tài khoản nóng, máy chủ MCP và socket điều khiển từ bên ngoài. Lý do: ngoài LOCAL_ONLY hoặc chưa có nhu cầu (mục 3.3). Điều khiển bằng lệnh (cmux, Orca, Superset) có thể xét lại sau đợt E nếu bạn muốn cho agent tự mở worktree.
+
+### 11.6 Nguồn và độ tin cậy
+
+- [Deck](https://deck.spacevibe.dev/): trang chủ, đọc 2026-10-16. Số tiền và phần trăm trên trang là dữ liệu mẫu của bản demo, tôi không dựa vào.
+- [Orca](https://github.com/stablyai/orca): README. Trang Releases trống, README không có roadmap.
+- [cmux](https://cmux.com): trang chủ. Trang mô tả hook nhưng không nêu chi tiết cho Claude Code. Chi tiết nằm ở `/docs/notifications`, tôi chưa đọc.
+- [Conductor](https://www.conductor.build): trang ngắn, không nêu kiểm tra, PR, thông báo hay usage. Phần review chỉ có một dòng.
+- [Superset](https://superset.sh): trang chủ. Các bài so sánh trên `superset.sh/compare/*` do chính Superset viết, tôi không dùng làm bằng chứng.
+- Bài so sánh bên thứ ba qua tìm kiếm: [DEV Community](https://dev.to/stravukarl/best-tools-for-managing-parallel-ai-coding-agents-in-2026-14l8), [Abralo](https://abralo.com/alternatives), [cmux trên DEV](https://dev.to/arshtechpro/cmux-the-native-macos-terminal-built-for-running-ai-coding-agents-in-parallel-52il). Chỉ lấy điều nhiều nguồn cùng nêu: Claude Squad dùng tmux và không chạy native trên Windows, Crystal đã ngừng (nguồn mâu thuẫn về giấy phép của bản kế nhiệm Nimbalyst), cmux chỉ có macOS.
+- Warp: chỉ biết qua bài tổng hợp, không đọc trang chính thức. Bài tổng hợp nói nó có quản lý phiên agent và Tab Config, nhưng các bài viết mâu thuẫn về thông báo. Không dựa vào Warp cho quyết định nào ở trên.
+- Số sao GitHub trong kết quả tìm kiếm không dùng.
