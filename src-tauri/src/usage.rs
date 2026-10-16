@@ -297,7 +297,7 @@ mod tests {
         write!(f, "{b}\n{c}\n{}", &c[..20]).unwrap();
         assert!(scan(&mut db, &dir));
         assert_eq!(total(&db, ""), (3, 7, 157, 10, 50), "repeat of m2 skipped, m3 added, partial line waits");
-        write!(f, "{}\n", &c[20..]).unwrap();
+        writeln!(f, "{}", &c[20..]).unwrap();
         assert!(scan(&mut db, &dir));
         assert_eq!(total(&db, "").0, 3, "completed line repeats m3, so it is not counted twice");
 
