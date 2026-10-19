@@ -19,6 +19,8 @@ pub struct Worktree {
     pub branch: Option<String>,
     /// The first entry of `git worktree list` is the repo's own checkout.
     pub is_main: bool,
+    /// The directory is gone but git still lists the worktree. Removing it only drops git's record.
+    pub prunable: bool,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -54,7 +56,7 @@ pub fn repo_root(path: String) -> Result<String, String> {
 fn parse_worktrees(text: &str) -> Vec<Worktree> {
     let mut out = Vec::new();
     for block in text.split("\n\n") {
-        let (mut path, mut branch, mut bare) = (None, None, false);
+        let (mut path, mut branch, mut bare, mut prunable) = (None, None, false, false);
         for line in block.lines() {
             if let Some(p) = line.strip_prefix("worktree ") {
                 path = Some(p.to_owned());
@@ -62,11 +64,13 @@ fn parse_worktrees(text: &str) -> Vec<Worktree> {
                 branch = Some(b.strip_prefix("refs/heads/").unwrap_or(b).to_owned());
             } else if line == "bare" {
                 bare = true;
+            } else if line.starts_with("prunable") {
+                prunable = true;
             }
         }
         if let (Some(path), false) = (path, bare) {
             let is_main = out.is_empty();
-            out.push(Worktree { path, branch, is_main });
+            out.push(Worktree { path, branch, is_main, prunable });
         }
     }
     out
@@ -101,11 +105,34 @@ fn add_worktree(repo: &str, root: &Path, name: &str, branch: &str) -> Result<Wor
     fs::create_dir_all(path.parent().expect("path has a parent")).map_err(|e| e.to_string())?;
     let path = path.to_string_lossy().into_owned();
     git(repo, &["worktree", "add", "-b", branch, &path])?;
+    copy_worktree_include(Path::new(repo), Path::new(&path));
     Ok(Worktree {
         path,
         branch: Some(branch.to_owned()),
         is_main: false,
+        prunable: false,
     })
+}
+
+/// Copies the files named in `<repo>/.worktreeinclude` (one relative path per line, `#` comments) into a new
+/// worktree, so untracked files such as `.env` come along. Never overwrites, never follows a symlink, and
+/// skips anything missing or outside the repo. ponytail: plain file paths, best effort. Add globs and
+/// directories if people list `node_modules`.
+fn copy_worktree_include(repo: &Path, wt: &Path) {
+    let Ok(list) = fs::read_to_string(repo.join(".worktreeinclude")) else { return };
+    for rel in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let (from, to) = (repo.join(rel), wt.join(rel));
+        let is_file = fs::symlink_metadata(&from).is_ok_and(|m| m.is_file());
+        if !inside_worktree(rel) || !is_file || to.exists() {
+            continue;
+        }
+        if let Some(dir) = to.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        if let Err(e) = fs::copy(&from, &to) {
+            eprintln!("worktreeinclude: {rel}: {e}");
+        }
+    }
 }
 
 fn check_worktree(path: &str) -> Result<WorktreeState, String> {
@@ -435,13 +462,15 @@ mod tests {
     fn parse_worktrees_reads_branch_detached_and_main() {
         let sample = "worktree /r/main\nHEAD aaa\nbranch refs/heads/main\n\n\
                       worktree /w/task\nHEAD bbb\nbranch refs/heads/feat/task\n\n\
-                      worktree /w/detached\nHEAD ccc\ndetached\n";
+                      worktree /w/detached\nHEAD ccc\ndetached\n\n\
+                      worktree /w/gone\nHEAD ddd\nbranch refs/heads/gone\nprunable gitdir file points to non-existent location\n";
         let list = parse_worktrees(sample);
-        assert_eq!(list.len(), 3);
-        assert_eq!(list[0], Worktree { path: "/r/main".into(), branch: Some("main".into()), is_main: true });
+        assert_eq!(list.len(), 4);
+        assert_eq!(list[0], Worktree { path: "/r/main".into(), branch: Some("main".into()), is_main: true, prunable: false });
         assert_eq!(list[1].branch.as_deref(), Some("feat/task"));
         assert!(!list[1].is_main);
         assert_eq!(list[2].branch, None);
+        assert!(list[3].prunable && !list[1].prunable);
     }
 
     #[test]
@@ -450,6 +479,27 @@ mod tests {
         for bad in ["", "-x", ".hidden", "a/b", "a b", "..", "x\n"] {
             assert!(!valid_name(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn worktree_include_copies_listed_files_without_overwriting_or_escaping() {
+        let base = std::env::temp_dir().join(format!("iketerm-inc-{}", std::process::id()));
+        let (repo, wt) = (base.join("repo"), base.join("deep/wt"));
+        fs::create_dir_all(repo.join("cfg")).unwrap();
+        fs::create_dir_all(wt.join("cfg")).unwrap();
+        fs::write(base.join("outside.txt"), "no").unwrap();
+        fs::write(repo.join(".env"), "secret").unwrap();
+        fs::write(repo.join("cfg/local.json"), "{}").unwrap();
+        fs::write(repo.join("keep.txt"), "repo").unwrap();
+        fs::write(wt.join("keep.txt"), "wt").unwrap();
+        fs::write(repo.join(".worktreeinclude"), "# comment\n.env\ncfg/local.json\nkeep.txt\n../outside.txt\nmissing\n").unwrap();
+        copy_worktree_include(&repo, &wt);
+        assert_eq!(fs::read_to_string(wt.join(".env")).unwrap(), "secret");
+        assert_eq!(fs::read_to_string(wt.join("cfg/local.json")).unwrap(), "{}");
+        assert_eq!(fs::read_to_string(wt.join("keep.txt")).unwrap(), "wt", "existing file is kept");
+        assert!(!base.join("deep/outside.txt").exists(), "path outside the repo is refused");
+        assert!(!wt.join("missing").exists());
+        fs::remove_dir_all(&base).unwrap();
     }
 
     fn run(dir: &Path, args: &[&str]) {

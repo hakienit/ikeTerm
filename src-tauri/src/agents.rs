@@ -60,10 +60,100 @@ pub fn agent_status(app: AppHandle, pids: Vec<u32>) -> Result<HashMap<u32, Agent
     Ok(pids.into_iter().filter_map(|pid| Some((pid, read_session(&dir, pid)?))).collect())
 }
 
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionHit {
+    pub session_id: String,
+    pub snippet: String,
+}
+
+/// Text of a `user` or `assistant` transcript line: a string, or the `text` blocks of a content array.
+fn message_text(line: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    if !matches!(v["type"].as_str()?, "user" | "assistant") {
+        return None;
+    }
+    match &v["message"]["content"] {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Array(blocks) => Some(blocks.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n")),
+        _ => None,
+    }
+}
+
+/// The text around the first case-insensitive match of `needle` (already lowercase), on one line.
+fn snippet(text: &str, needle: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    // Lowercasing can change the byte length, and then the match offset is not valid in `text`.
+    let text = if lower.len() == text.len() { text } else { &lower };
+    let at = lower.find(needle)?;
+    let before: String = text[..at].chars().rev().take(30).collect::<Vec<_>>().into_iter().rev().collect();
+    let after: String = text[at..].chars().take(70).collect();
+    Some(format!("{before}{after}").replace('\n', " "))
+}
+
+/// Largest transcript read per search. Bigger files are skipped.
+const MAX_TRANSCRIPT: u64 = 64 << 20;
+
+/// For each session id, the latest user or assistant message that contains `query`. Reads the transcript
+/// `<projects>/<project>/<id>.jsonl` and never writes. ponytail: rereads whole files on every search.
+/// Build an index if people search very long sessions.
+fn search_sessions(projects: &Path, session_ids: &[String], query: &str) -> Vec<SessionHit> {
+    let needle = query.trim().to_lowercase();
+    if needle.chars().count() < 3 {
+        return vec![];
+    }
+    let dirs: Vec<_> = fs::read_dir(projects).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    let mut hits = Vec::new();
+    for id in session_ids {
+        // The id becomes a file name, so it must not carry a path.
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            continue;
+        }
+        let name = format!("{id}.jsonl");
+        let Some(file) = dirs.iter().map(|d: &std::path::PathBuf| d.join(&name)).find(|f| f.is_file()) else { continue };
+        if fs::metadata(&file).map_or(true, |m| m.len() > MAX_TRANSCRIPT) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&file) else { continue };
+        if let Some(snippet) = text.lines().filter_map(message_text).filter_map(|t| snippet(&t, &needle)).last() {
+            hits.push(SessionHit { session_id: id.clone(), snippet });
+        }
+    }
+    hits
+}
+
+#[tauri::command(async)]
+pub fn session_search(app: AppHandle, session_ids: Vec<String>, query: String) -> Result<Vec<SessionHit>, String> {
+    let projects = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude/projects");
+    Ok(search_sessions(&projects, &session_ids, &query))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn search_sessions_finds_the_latest_matching_message_and_ignores_bad_ids() {
+        let dir = std::env::temp_dir().join(format!("iketerm-search-{}", std::process::id()));
+        fs::create_dir_all(dir.join("proj")).unwrap();
+        fs::write(
+            dir.join("proj/abc-1.jsonl"),
+            concat!(
+                r#"{"type":"user","message":{"content":"first Needle here"}}"#, "\n",
+                r#"{"type":"assistant","message":{"content":[{"type":"text","text":"a second NEEDLE\nlater"},{"type":"tool_use","name":"needle"}]}}"#, "\n",
+                r#"{"type":"system","content":"needle in a system line"}"#, "\n",
+                "{not json\n",
+            ),
+        )
+        .unwrap();
+        fs::write(dir.join("proj/other.jsonl"), r#"{"type":"user","message":{"content":"nothing"}}"#).unwrap();
+        let ids: Vec<String> = ["abc-1", "other", "../abc-1", "missing", ""].map(String::from).to_vec();
+        let hits = search_sessions(&dir, &ids, "  needle ");
+        assert_eq!(hits, [SessionHit { session_id: "abc-1".into(), snippet: "a second NEEDLE later".into() }]);
+        assert!(search_sessions(&dir, &ids, "ne").is_empty(), "short queries search nothing");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn read_session_is_tolerant() {

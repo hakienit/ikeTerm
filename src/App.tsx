@@ -365,10 +365,13 @@ export default function App() {
 
   async function removeWorktree(target: string, wt: Worktree) {
     try {
-      const state = await invoke<WorktreeState>("worktree_check", { path: wt.path });
+      // A worktree whose directory is gone has nothing to lose: git only drops its record.
+      const state = wt.prunable ? { dirty: true, unpushed: false } : await invoke<WorktreeState>("worktree_check", { path: wt.path });
       const risks = [state.dirty && "có thay đổi chưa commit", state.unpushed && "có commit chưa push"].filter(Boolean);
       const ok = await confirmDialog(
-        `Xóa thư mục worktree ${wt.path}?\n${risks.length ? `Cảnh báo: ${risks.join(" và ")}. Thay đổi chưa commit sẽ mất.\n` : ""}Branch ${wt.branch ?? ""} được giữ lại.`,
+        wt.prunable
+          ? `Thư mục worktree ${wt.path} đã mất. Bỏ bản ghi của nó trong git?\nBranch ${wt.branch ?? ""} được giữ lại.`
+          : `Xóa thư mục worktree ${wt.path}?\n${risks.length ? `Cảnh báo: ${risks.join(" và ")}. Thay đổi chưa commit sẽ mất.\n` : ""}Branch ${wt.branch ?? ""} được giữ lại.`,
         { title: "Xóa worktree", kind: "warning" },
       );
       if (!ok) return;
@@ -572,12 +575,18 @@ export default function App() {
         {changesOpen && <ChangesPanel path={changesPath} target={reviewTarget ? { label: reviewTarget.title } : null} onSend={sendReview} onClose={() => setChangesOpen(false)} />}
       </div>
       <JumpDialog
+        key={String(jumpOpen)}
         open={jumpOpen}
         onOpenChange={setJumpOpen}
         tabs={tabs.map((t) => ({ id: t.id, label: tabLabel(t), agent: t.command.length > 0 }))}
         onTab={(id) => {
           const t = tabs.find((x) => x.id === id);
           if (t) selectTab(t);
+        }}
+        onSearch={async (query) => {
+          const byTab = tabs.flatMap((t) => (agents[t.id]?.sessionId ? [[agents[t.id].sessionId as string, t.id]] : []));
+          const hits = await invoke<{ sessionId: string; snippet: string }[]>("session_search", { sessionIds: byTab.map(([sid]) => sid), query });
+          return hits.flatMap((h) => byTab.filter(([sid]) => sid === h.sessionId).map(([, tabId]) => ({ tabId, snippet: h.snippet })));
         }}
         worktrees={Object.entries(worktrees).flatMap(([r, list]) =>
           list.map((w) => ({ key: `${r}|${w.path}`, label: `${basename(r)} › ${w.branch ?? w.path}`, open: () => openWorktree(r, w) })),

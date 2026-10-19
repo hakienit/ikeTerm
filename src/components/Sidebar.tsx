@@ -222,10 +222,10 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
                 <StatusText status={worktreeStatus[w.path]} />
                 {!w.isMain && (
                   <>
-                    <Badge variant="outline" className="shrink-0">
-                      worktree
+                    <Badge variant="outline" className={cn("shrink-0", w.prunable && "text-amber-500")}>
+                      {w.prunable ? "thư mục mất" : "worktree"}
                     </Badge>
-                    <Button variant="ghost" size="icon-xs" aria-label={`Xóa worktree ${w.branch ?? w.path}`} title="Xóa worktree (giữ branch)" className="opacity-0 group-hover:opacity-100" onClick={() => onRemoveWorktree(path, w)}>
+                    <Button variant="ghost" size="icon-xs" aria-label={`Xóa worktree ${w.branch ?? w.path}`} title={w.prunable ? "Bỏ bản ghi worktree trong git (thư mục đã mất, giữ branch)" : "Xóa worktree (giữ branch)"} className="opacity-0 group-hover:opacity-100" onClick={() => onRemoveWorktree(path, w)}>
                       <Trash2 />
                     </Button>
                   </>

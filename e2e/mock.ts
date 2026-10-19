@@ -22,6 +22,8 @@ export type Fake = {
   snippets?: { name: string; text: string }[];
   /** JSON the app saved in the previous run. */
   session?: string | null;
+  /** What `session_search` finds, by session id. */
+  sessionHits?: { sessionId: string; snippet: string }[];
   changes?: { path: string; status: string }[];
   diffs?: Record<string, string>;
 };
@@ -58,6 +60,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       confirm: true,
       dirty: false,
       session: null,
+    sessionHits: [],
       snippets: [],
       changes: [],
       diffs: {},
@@ -98,6 +101,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       file_diff: (a) => state.diffs[a.file] ?? "",
       agent_status: (a) => Object.fromEntries(a.pids.filter((p: number) => state.agents[p]).map((p: number) => [p, state.agents[p]])),
       keep_awake: () => null,
+      session_search: (a) => state.sessionHits.filter((h: any) => a.sessionIds.includes(h.sessionId) && a.query.trim().length >= 3),
       usage_query: () => state.usage,
       ask_claude: () => state.askAnswer,
       cancel_claude: () => null,

@@ -54,6 +54,7 @@ pub fn run() {
             git::worktree_run_check,
             agents::agent_status,
             agents::keep_awake,
+            agents::session_search,
             usage::usage_query,
             claude::ask_claude,
             claude::cancel_claude,

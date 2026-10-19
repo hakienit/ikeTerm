@@ -22,6 +22,9 @@ async function openClaudeTab(page: Page) {
   await page.getByRole("option", { name: "Claude" }).first().click();
 }
 
+/** Position of the active tab among the sidebar's agent rows. */
+const activeRow = (page: Page) => page.locator("div.group").filter({ has: page.getByTestId("agent-line") }).evaluateAll((els) => els.findIndex((e) => e.className.includes("inset_2px")));
+
 test("startup opens a Shell tab and shows repo, worktrees and branch", async ({ page }) => {
   await boot(page);
   const spawn = (await callsTo(page, "pty_spawn"))[0].args;
@@ -396,12 +399,39 @@ test("fan-out sends the prompt to the chosen Claude tabs, paste first, then Ente
   expect(writes.some((w) => w.id === busyId)).toBe(false);
 });
 
+test("quick jump finds a Claude tab by what its session said", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s-a", name: null }, 4001: { status: "idle", sessionId: "s-b", name: null } }, sessionHits: [{ sessionId: "s-a", snippet: "fix the pineapple bug" }] });
+  await openClaudeTab(page); // pid 4000
+  await openClaudeTab(page); // pid 4001, the active tab
+  await expect(page.getByTestId("agent-line")).toHaveCount(2, { timeout: 8000 });
+  expect(await activeRow(page)).toBe(1);
+  await page.keyboard.press(`${mod}+j`);
+  await page.getByPlaceholder(/Tìm tab/).fill("pineapple");
+  await page.getByRole("option", { name: /fix the pineapple bug/ }).click();
+  expect((await callsTo(page, "session_search")).at(-1)?.args).toMatchObject({ sessionIds: ["s-a", "s-b"], query: "pineapple" });
+  await expect.poll(() => activeRow(page)).toBe(0);
+});
+
+test("a worktree whose directory is gone is marked, and removing it only asks git to drop the record", async ({ page }) => {
+  await boot(page, {
+    worktrees: [
+      { path: "/r/app", branch: "main", isMain: true, prunable: false },
+      { path: "/w/app/t9", branch: "t9", isMain: false, prunable: true },
+    ],
+  });
+  await expect(page.getByText("thư mục mất")).toBeVisible();
+  await page.getByRole("button", { name: /Xóa worktree t9/ }).click({ force: true });
+  await expect.poll(async () => (await callsTo(page, "worktree_remove")).length).toBe(1);
+  expect((await callsTo(page, "plugin:dialog|message"))[0].args.message).toContain("đã mất");
+  expect((await callsTo(page, "worktree_remove"))[0].args).toMatchObject({ path: "/w/app/t9", force: true });
+  expect(await callsTo(page, "worktree_check")).toHaveLength(0);
+});
+
 test("Cmd+Shift+B returns to the tab the last fan-out sent to", async ({ page }) => {
   await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null }, 4001: { status: "idle", sessionId: "b", name: null } } });
   await openClaudeTab(page); // pid 4000
   await openClaudeTab(page); // pid 4001, the active tab
   const rows = page.locator("div.group").filter({ has: page.getByTestId("agent-line") });
-  const active = page.locator("div.group[class*='inset_2px']");
   await expect(rows).toHaveCount(2, { timeout: 8000 });
   await page.keyboard.press(`${mod}+Shift+b`); // nothing sent yet
   await page.getByRole("button", { name: "Gửi prompt tới nhiều agent" }).click();
@@ -410,11 +440,9 @@ test("Cmd+Shift+B returns to the tab the last fan-out sent to", async ({ page })
   await page.getByRole("button", { name: /Gửi tới 1 agent/ }).click();
   await expect.poll(async () => (await callsTo(page, "pty_write")).length).toBe(2);
   await rows.nth(0).getByRole("button").first().click();
-  await expect(active).toHaveCount(1);
-  await expect(active.getByTestId("agent-line")).toHaveCount(1);
-  const before = await active.innerText();
+  expect(await activeRow(page)).toBe(0);
   await page.keyboard.press(`${mod}+Shift+b`);
-  await expect.poll(async () => await active.innerText()).not.toBe(before);
+  await expect.poll(() => activeRow(page)).toBe(1);
 });
 
 test("the Mac is kept awake only while an agent is busy", async ({ page }) => {

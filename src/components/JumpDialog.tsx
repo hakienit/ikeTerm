@@ -1,7 +1,9 @@
-import { GitBranch, Sparkles, TerminalSquare } from "lucide-react";
+import { useEffect, useState } from "react";
+import { GitBranch, MessageSquareText, Sparkles, TerminalSquare } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 
 export type JumpTab = { id: string; label: string; agent: boolean };
+export type JumpHit = { tabId: string; snippet: string };
 export type JumpWorktree = { key: string; label: string; open: () => void };
 
 type Props = {
@@ -10,17 +12,30 @@ type Props = {
   tabs: JumpTab[];
   worktrees: JumpWorktree[];
   onTab: (id: string) => void;
+  /** Messages of the open Claude sessions that contain the query. */
+  onSearch: (query: string) => Promise<JumpHit[]>;
 };
 
 /** Global jump, as Cmd+J in Orca: one search over every tab and worktree. */
-export function JumpDialog({ open, onOpenChange, tabs, worktrees, onTab }: Props) {
+export function JumpDialog({ open, onOpenChange, tabs, worktrees, onTab, onSearch }: Props) {
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<JumpHit[]>([]);
+  // Wait for a pause in typing, and drop an answer that a newer query has outdated.
+  useEffect(() => {
+    let stale = false;
+    const timer = setTimeout(() => onSearch(query).then((h) => !stale && setHits(h), () => !stale && setHits([])), 300);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [query]);
   const done = (fn: () => void) => () => {
     fn();
     onOpenChange(false);
   };
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange} title="Chuyển nhanh" description="Tìm tab hoặc worktree.">
-      <CommandInput placeholder="Tìm tab hoặc worktree…" />
+    <CommandDialog open={open} onOpenChange={onOpenChange} title="Chuyển nhanh" description="Tìm tab, worktree hoặc nội dung phiên Claude.">
+      <CommandInput value={query} onValueChange={setQuery} placeholder="Tìm tab, worktree hoặc nội dung phiên…" />
       <CommandList>
         <CommandEmpty>Không có kết quả.</CommandEmpty>
         <CommandGroup heading="Tab">
@@ -31,6 +46,17 @@ export function JumpDialog({ open, onOpenChange, tabs, worktrees, onTab }: Props
             </CommandItem>
           ))}
         </CommandGroup>
+        {hits.length > 0 && (
+          <CommandGroup heading="Nội dung phiên">
+            {hits.map((h) => (
+              // The query is part of the value so the list filter keeps the hit.
+              <CommandItem key={h.tabId} value={`hit ${h.tabId} ${query}`} onSelect={done(() => onTab(h.tabId))}>
+                <MessageSquareText />
+                <span className="min-w-0 flex-1 truncate">{h.snippet}</span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
         <CommandGroup heading="Worktree">
           {worktrees.map((w) => (
             <CommandItem key={w.key} value={`worktree ${w.label} ${w.key}`} onSelect={done(w.open)}>
