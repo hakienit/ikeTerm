@@ -5,15 +5,20 @@
 ## Trạng thái
 
 - Terminal desktop Tauri 2 + React 19 + xterm.js cho vibecoding với Claude Code. LOCAL_ONLY, theo Orca nhưng giữ Tauri.
-- Nhánh `main` khớp `origin/main` (`87fa33b`), working tree sạch trước khi viết file này. Remote `origin` là `github.com/hakienit/ikeTerm.git`.
+- Nhánh `main` khớp `origin/main` (`e1a8dbe`) lúc viết file này, working tree sạch ngoài file này. Remote `origin` là `github.com/hakienit/ikeTerm.git`.
 - Đã code từ trước (đều đã commit): Phase 0 đến 7, panel Thay đổi, `Cmd+J`, gửi prompt nhiều agent, khôi phục phiên (`--resume`), thông báo khi agent xong, sidebar hai tầng, prompt đã lưu, hỏi Claude khi gặp stack trace, trạng thái "cần bạn", kéo vạch pane, nhận xét diff, gửi tới worktree mới, bảng so sánh worktree.
-- Phiên 2026-10-19 thêm bốn mục từ danh sách ưu tiên đối thủ (`docs/competitors/README.md`, top 5), đã commit và push:
+- Phiên 2026-10-19 làm hai đợt từ danh sách ưu tiên đối thủ (`docs/competitors/README.md`). Đợt 1 (top 5 cũ), đã commit và push:
   - `cd09988` hạng 3: `Cmd+Shift+N` (Windows `Ctrl+Shift+N`) nhảy tới tab đang chờ bạn kế tiếp, mọi repo, quay vòng. Tooltip trên dòng tiêu đề sidebar.
   - `a12c2d4` hạng 1: sidebar xếp tab trong từng worktree theo `cần bạn`, `rảnh`, `đang chạy`, còn lại. Dòng agent hiện thời gian ở trạng thái. Mốc `since` do `useAgents` ghi ở frontend (`src/lib/tracking.ts`), tính lại khi mở app.
   - `2e67b5c` hạng 2: trong hộp thoại gửi nhiều agent, agent `busy` hoặc `waiting` được xếp hàng, prompt tự dán và Enter khi agent thành `idle`. Một prompt mỗi tab, trong bộ nhớ, mất khi khởi động lại. Có nút hủy trên hàng tab. Hàm `submitPrompt` trong `src/lib/paste.ts` dùng chung với fan-out.
   - `38558cf` và `87fa33b` hạng 4: nút Dừng trên hàng tab (khi `busy`, `waiting` hoặc `shell`) ghi Esc vào PTY. Giữ tab và phiên. Trạng thái `shell` hiện là "lệnh nền đang chạy". Chấm `idle` giờ có nhãn "rảnh".
-- Automation Orca `7f414f0b-4138-4589-8fff-e6271605e731` "ikeTerm competitor research": hằng ngày 09:00 `Asia/Saigon`, provider `claude`, `--model claude-sonnet-5-5 --effort medium`, worktree mới mỗi lần từ `main`, commit rồi push `docs/competitors/` lên `main`. **Đang tắt.** Prompt do tôi dựng lại, không phải bản gốc. Tác vụ cũ cùng tên trong Scheduled tasks của Claude vẫn Paused. Đừng bật cả hai. Bật bằng `orca automations edit <id> --enabled`.
-- Kiểm tự động: `npm run test:e2e` 40 test pass (2026-10-19, Tauri giả), `tsc --noEmit` sạch. `cargo test` và `cargo clippy` **không chạy lại** phiên này, vì không sửa Rust. Lần pass gần nhất ghi nhận: 26 test, 3 `--ignored`, sạch clippy (2026-10-16).
+- Đợt 2 (top 5 của lần chạy thứ hai và ba, đã push):
+  - `d6207d3`: fan-out chỉ gửi ngay cho tab `idle`, tab khác xếp hàng (steer vẫn gửi ngay cho `busy`).
+  - Giữ Mac không ngủ khi có tab `busy` (`keep_awake`, `caffeinate`), `Cmd+Shift+B` về tab vừa nhận fan-out.
+  - `e1a8dbe`: `.worktreeinclude`, tìm nội dung phiên trong `Cmd+J`, nhãn "thư mục mất" cho worktree mất thư mục.
+  - `PLAN.md` mục 11.4b **chưa** ghi đợt 2. Ghi vào khi có dịp.
+- Automation Orca `7f414f0b-4138-4589-8fff-e6271605e731` "ikeTerm competitor research": hằng ngày 09:00 `Asia/Saigon`, provider `claude`, `--model claude-sonnet-5-5 --effort medium`, worktree mới mỗi lần từ `main`, commit rồi push `docs/competitors/` lên `main`. **Đang BẬT** (`orca automations show` 2026-10-19: `enabled: true`, lần chạy kế 2026-10-20 09:00). Bản trước của file này ghi "tắt" là sai. Người dùng quyết **giữ bật** (2026-10-19). Tôi chạy tay `orca automations run <id>` một lần (run 2, 05:13): trạng thái `completed` nhưng worktree của nó không có commit mới. Sau đó `origin/main` có thêm `d43b3ce` ("third 2026-10-19 competitor run"), chưa rõ do run nào đẩy lên. Automation push thẳng `main`, nên `git fetch` và rebase trước khi push. Prompt do tôi dựng lại, không phải bản gốc. Tác vụ cũ cùng tên trong Scheduled tasks của Claude vẫn Paused. Đừng bật cả hai. Bật bằng `orca automations edit <id> --enabled`.
+- Kiểm tự động: `npx playwright test` 45 test pass (2026-10-19, Tauri giả), `tsc --noEmit` sạch, `cargo test` 28 pass và 3 `--ignored`. `cargo clippy` **không chạy lại** sau khi sửa Rust (`agents.rs`, `git.rs`). Lần sạch gần nhất ghi nhận: 2026-10-16.
 
 ## Quy ước làm việc với người dùng
 
@@ -63,12 +68,13 @@ Chỉ có bằng chứng e2e (React trong Chromium, Rust giả) hoặc không c�
 ## Đề xuất, chờ người dùng quyết
 
 - **Giết lệnh nền thật (hạng 4 đầy đủ):** lệnh nền là tiến trình con của `claude`, nhưng MCP server cũng vậy. Giết cả cây sẽ phá phiên. Cần phân biệt hai loại, thử với một MCP server thật. Chưa làm.
-- **Hạng 5, steer (đã làm, chưa commit):** hộp thoại gửi nhiều agent có ô "Nhắn ngay cho agent đang chạy (steer)". Bật thì agent `busy` được chọn sẵn và nhận prompt ngay bằng `submitPrompt`; agent `waiting` vẫn xếp hàng. Đã thử `claude` thật (haiku-5-5, PTY, 2026-10-19): dán và Enter giữa lượt được nhận, Claude Code hiện "Press up to edit queued messages" và đọc tin ở ranh giới tool kế tiếp (câu trả lời có cả `DONE` và `PINEAPPLE`). Chưa thử trong cửa sổ Tauri thật. Chưa thử steer vào agent `shell`.
+- **Hạng 5, steer (đã làm, đã commit `282eb60`):** hộp thoại gửi nhiều agent có ô "Nhắn ngay cho agent đang chạy (steer)". Bật thì agent `busy` được chọn sẵn và nhận prompt ngay bằng `submitPrompt`; agent `waiting` vẫn xếp hàng. Đã thử `claude` thật (haiku-5-5, PTY, 2026-10-19): dán và Enter giữa lượt được nhận, Claude Code hiện "Press up to edit queued messages" và đọc tin ở ranh giới tool kế tiếp (câu trả lời có cả `DONE` và `PINEAPPLE`). Chưa thử trong cửa sổ Tauri thật. Chưa thử steer vào agent `shell`.
 - Top 5 lần chạy thứ hai 2026-10-19: đã làm mục 1 (`keep_awake` trong `agents.rs`, `caffeinate -i -w <pid>`, chỉ macOS, đã kiểm `pmset` thấy assertion; chưa thử trong cửa sổ Tauri thật) và mục 3 (`Cmd+Shift+B`). Mục 2 (`.worktreeinclude`, `copy_worktree_include` trong `git.rs`, chép file, không ghi đè, không symlink), 4 (`session_search` trong `agents.rs`, hộp thoại `Cmd+J`, đọc `~/.claude/projects/*/<sessionId>.jsonl`, chỉ đọc, bỏ file trên 64 MB) và 5 (chỉ phần worktree còn trong git mà thư mục đã mất: nhãn "thư mục mất", nút xóa chạy `git worktree remove --force`; thư mục sót không có trong git thì chưa làm, vì xóa thư mục lạ là rủi ro) đã làm, chỉ kiểm bằng test Rust và e2e, chưa thử trong cửa sổ Tauri thật.
 - Gợi ý: khi agent ở `shell`, báo lý do prompt xếp hàng chưa gửi.
-- Bật automation đối thủ sau khi `main` đã có các thay đổi mong muốn.
+- Chưa làm: dọn thư mục worktree sót mà git không biết (rủi ro xóa nhầm), glob và thư mục trong `.worktreeinclude`, `keep_awake` cho Windows, chạy `cargo clippy`.
 - Còn lại từ trước: usage ở status bar, hỗ trợ merge (3.2 số 7), Phase 8 (đóng gói, Windows) khi người dùng cho phép build. `PLAN.md` mục 11.4b ghi năm mục top 5 đã làm.
 
 ## Đã cũ hoặc không chắc
 
-- Danh sách "Đã có" trong `docs/competitors/README.md` đã gồm năm mục top 5 (cập nhật 2026-10-19, chưa commit), nên automation sẽ không đề xuất lại. Automation vẫn tắt, chờ người dùng quyết bật.
+- Danh sách "Đã có" trong `docs/competitors/README.md` đã gồm cả hai đợt, nên automation không đề xuất lại. Chưa kiểm xem lần chạy 2026-10-20 có đọc đúng danh sách đó không.
+- Mục "Chưa kiểm" ở trên ghi `Cmd+Shift+N` và hàng đợi "chưa thử trong Tauri thật"; đợt 2 (`keep_awake`, `Cmd+Shift+B`, `.worktreeinclude`, `session_search`, worktree mất thư mục) cũng chỉ có bằng chứng Rust test và e2e.
