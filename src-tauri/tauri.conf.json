@@ -41,7 +41,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVDMDgwRThGMDU2NjZBMkUKUldRdWFtWUZqdzRJWEZzTWRVZW9ubDZaOHVZTUdYSmRRaGErQ0FQd2xEbWNGVVY5cWpaVFBPUzIK",
       "endpoints": [
-        "https://github.com/hakienit/ikeTerm/releases/latest/download/latest.json"
+        "https://github.com/hakienit/ikeTerm-releases/releases/latest/download/latest.json"
       ]
     }
   }

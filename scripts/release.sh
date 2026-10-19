@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 key="${TAURI_SIGNING_PRIVATE_KEY_PATH:-$HOME/.tauri/iketerm.key}"
 version=$(python3 -c 'import json;print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
-repo=hakienit/ikeTerm
+repo=hakienit/ikeTerm-releases
 bundle=src-tauri/target/release/bundle/macos
 
 export PATH="$HOME/.cargo/bin:$PATH"

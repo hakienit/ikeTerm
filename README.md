@@ -21,7 +21,7 @@ Tauri 2, React 19, xterm.js. Chạy local trên macOS. Dùng đăng nhập Claud
 - **Hỏi Claude.** Chọn đoạn output, hỏi, chèn câu trả lời vào tab. Gặp stack trace trong tab Shell thì có nút hỏi sẵn.
 - **Nhảy nhanh `⌘J`.** Tab, worktree và nội dung phiên Claude.
 - **Khôi phục phiên.** Mở lại app, các tab Claude chạy `claude --resume` với phiên cũ.
-- **Tự cập nhật.** Khi có release mới, thanh thông báo hiện dưới thanh trên. Một cú bấm tải bản mới với thanh tiến độ, cài, rồi khởi động lại app. Phát hành bằng `scripts/release.sh`; cần khóa ký ở `~/.tauri/iketerm.key`.
+- **Tự cập nhật.** Khi có release mới, thanh thông báo hiện dưới thanh trên. Một cú bấm tải bản mới với thanh tiến độ, cài, rồi khởi động lại app. Phát hành: nâng `version` trong `tauri.conf.json` và `Cargo.toml`, commit, rồi đẩy tag `vX.Y.Z`; GitHub Actions (`.github/workflows/release.yml`) build, ký và đăng release lên repo public `hakienit/ikeTerm-releases` (repo nguồn là private). Cần secret `TAURI_SIGNING_PRIVATE_KEY` và `RELEASES_TOKEN`. `scripts/release.sh` làm cùng việc trên máy local.
 - **Khác.** Thông báo khi agent xong hoặc cần bạn, nút Dừng (gửi Esc), prompt đã lưu, usage theo token, tìm trong scrollback, zoom, kéo thả file, dán ảnh clipboard thành đường dẫn, giữ máy thức khi có agent đang chạy (macOS).
 
 Usage hiện token đã dùng, ước lượng từ transcript của Claude Code. Đó không phải tiền, và không có số quota còn lại.

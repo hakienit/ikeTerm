@@ -1,0 +1,55 @@
+# Push a tag like v0.1.1 to build, sign and publish a release with latest.json for the in-app updater.
+# The source repo is private, so the release is published to the public hakienit/ikeTerm-releases,
+# where the app's updater can download it without a token.
+# Secrets: TAURI_SIGNING_PRIVATE_KEY (contents of ~/.tauri/iketerm.key) and
+# RELEASES_TOKEN (fine-grained PAT with Contents: read/write on ikeTerm-releases only).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: macos-latest # Apple silicon; the updater manifest gets the darwin-aarch64 platform
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag must match the app version
+        run: |
+          version=$(python3 -c 'import json;print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != tauri.conf.json version $version"; exit 1; }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - run: npx tsc --noEmit
+
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        with:
+          owner: hakienit
+          repo: ikeTerm-releases
+          tagName: ${{ github.ref_name }}
+          releaseName: ${{ github.ref_name }}
+          releaseDraft: false
+          generateReleaseNotes: true
+          uploadUpdaterJson: true
