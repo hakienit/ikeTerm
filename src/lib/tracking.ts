@@ -47,9 +47,13 @@ export function useAgents(tabs: Tab[]): Record<string, AgentInfo> {
   usePoll(
     () => (live.length === 0 ? null : invoke<Record<number, AgentInfo>>("agent_status", { pids: live.map((t) => t.pid) })),
     (byPid) => {
-      const next: Record<string, AgentInfo> = {};
-      for (const t of live) if (byPid[t.pid!]) next[t.id] = byPid[t.pid!];
-      setAgents(keepIfSame(next));
+      setAgents((prev) => {
+        const now = Date.now();
+        const next: Record<string, AgentInfo> = {};
+        // ponytail: `since` is the first poll that saw the status, so it restarts at app launch and is up to one poll late.
+        for (const t of live) if (byPid[t.pid!]) next[t.id] = { ...byPid[t.pid!], since: prev[t.id]?.status === byPid[t.pid!].status ? prev[t.id].since : now };
+        return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+      });
     },
     [key],
   );

@@ -463,6 +463,16 @@ test("an agent waiting on the user shows in the tab row, repo row, top bar and p
   expect(await callsTo(page, "notification")).toHaveLength(1);
 });
 
+test("the sidebar lists a tab that waits on the user above a busy tab, even when it opened later", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } } });
+  await openClaudeTab(page); // pid 4000
+  await openClaudeTab(page); // pid 4001
+  const lines = page.getByTestId("agent-line");
+  await expect(lines).toHaveText(["đang chạy", "đang chạy"], { timeout: 8000 });
+  await setFake(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "waiting", waitingFor: "permission prompt", sessionId: "b", name: null } } });
+  await expect(lines).toHaveText(["cần bạn", "đang chạy"], { timeout: 8000 });
+});
+
 test("the next-waiting shortcut focuses the tab that waits on the user and does nothing when none waits", async ({ page }) => {
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } } });
   await openClaudeTab(page); // pid 4000

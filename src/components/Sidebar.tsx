@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BellRing, FolderGit2, GitBranch, GitBranchPlus, Inbox, LoaderCircle, Plus, Sparkles, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -170,7 +170,8 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
   const known = new Set(worktrees.map((w) => w.path));
   const main = worktrees.find((w) => w.isMain)?.path ?? path;
   const waiting = tabs.filter((t) => needsYou(agents[t.id])).length;
-  const tabsOf = (w: Worktree) => tabs.filter((t) => (known.has(tabDir(t) ?? "") ? tabDir(t) : main) === w.path);
+  const tabsOf = (w: Worktree) => byPriority(tabs.filter((t) => (known.has(tabDir(t) ?? "") ? tabDir(t) : main) === w.path), agents);
+  const now = useNow();
   return (
     <div className="flex flex-col gap-0.5">
       <div
@@ -198,7 +199,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
         </Badge>
       </div>
       {path === null || worktrees.length === 0
-        ? tabs.map((t) => <TabRow key={t.id} tab={t} agent={agents[t.id]} indent="ml-4" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} />)
+        ? byPriority(tabs, agents).map((t) => <TabRow key={t.id} tab={t} agent={agents[t.id]} now={now} indent="ml-4" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} />)
         : worktrees.map((w) => (
             <div key={w.path} className="flex flex-col gap-0.5">
               <div className="group ml-4 flex items-center gap-2 rounded-md pr-1 pl-2.5 text-xs text-muted-foreground">
@@ -219,7 +220,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
                 )}
               </div>
               {tabsOf(w).map((t) => (
-                <TabRow key={t.id} tab={t} agent={agents[t.id]} indent="ml-8" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} />
+                <TabRow key={t.id} tab={t} agent={agents[t.id]} now={now} indent="ml-8" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} />
               ))}
             </div>
           ))}
@@ -227,12 +228,36 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
   );
 }
 
-type RowProps = { tab: Tab; agent: AgentInfo | undefined; indent: string; active: boolean; onSelect: (tab: Tab) => void; onClose: (id: string) => void };
+type RowProps = { tab: Tab; agent: AgentInfo | undefined; now: number; indent: string; active: boolean; onSelect: (tab: Tab) => void; onClose: (id: string) => void };
 
 /** Claude Code's own status words in Vietnamese. Any other value shows as it is. */
 const STATUS_LABEL: Record<string, string> = { busy: "đang chạy", idle: "rảnh", waiting: "cần bạn" };
 
-function TabRow({ tab, agent, indent, active, onSelect, onClose }: RowProps) {
+/** Tabs that need a look come first: waiting, then idle, then busy, then the rest. The sort is stable, so ties keep the strip order. */
+const RANK: Record<string, number> = { waiting: 0, idle: 1, busy: 2 };
+function byPriority(tabs: Tab[], agents: Record<string, AgentInfo>): Tab[] {
+  const rank = (t: Tab) => RANK[agents[t.id]?.status ?? ""] ?? 3;
+  return [...tabs].sort((a, b) => rank(a) - rank(b));
+}
+
+/** Re-renders every 30 s so the time a tab has spent in its status keeps moving. */
+function useNow() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+/** `5 phút`, `2 giờ`. Empty under one minute. */
+function elapsed(since: number | undefined, now: number): string {
+  const minutes = since ? Math.floor((now - since) / 60_000) : 0;
+  if (minutes < 1) return "";
+  return minutes < 60 ? `${minutes} phút` : `${Math.floor(minutes / 60)} giờ`;
+}
+
+function TabRow({ tab, agent, now, indent, active, onSelect, onClose }: RowProps) {
   return (
     <div
       className={cn(
@@ -247,7 +272,7 @@ function TabRow({ tab, agent, indent, active, onSelect, onClose }: RowProps) {
           <span className="block truncate">{tab.title}</span>
           {agent && !tab.exited && (
             <span className="block truncate text-xs text-muted-foreground" data-testid="agent-line">
-              {[tab.topic ?? agent.name, STATUS_LABEL[agent.status] ?? agent.status].filter(Boolean).join(" · ")}
+              {[tab.topic ?? agent.name, STATUS_LABEL[agent.status] ?? agent.status, elapsed(agent.since, now)].filter(Boolean).join(" · ")}
             </span>
           )}
         </span>
