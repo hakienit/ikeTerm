@@ -107,6 +107,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       cancel_claude: () => null,
       pty_spawn: (a) => (a.command.length > 0 ? nextPid++ : null),
       pty_write: () => null,
+      save_clipboard_image: () => "/h/.iketerm/paste/clipboard-1.png",
       pty_resize: () => null,
       pty_kill: () => null,
       // `ask` is a YesNo message dialog that answers "Yes" or "No".
