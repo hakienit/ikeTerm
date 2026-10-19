@@ -2,7 +2,7 @@
 
 Terminal desktop cho vibecoding với [Claude Code](https://claude.com/claude-code): mỗi task một git worktree, mỗi worktree một agent, và một cửa sổ cho bạn thấy agent nào đang chạy, agent nào đang chờ bạn.
 
-Tauri 2, React 19, xterm.js. Chạy local trên macOS. Dùng đăng nhập Claude sẵn có, không cần API key. App không tự gọi mạng, chỉ `claude` CLI gọi ra ngoài.
+Tauri 2, React 19, xterm.js. Chạy local trên macOS. Dùng đăng nhập Claude sẵn có, không cần API key. App chỉ gọi mạng để kiểm bản cập nhật (GitHub Releases), ngoài ra chỉ `claude` CLI gọi ra ngoài.
 
 > Công cụ cá nhân, phiên bản 0.1.0, chưa phát hành. Chưa có bản đóng gói, chưa có file LICENSE. Xem [Trạng thái](#trạng-thái).
 
@@ -21,6 +21,7 @@ Tauri 2, React 19, xterm.js. Chạy local trên macOS. Dùng đăng nhập Claud
 - **Hỏi Claude.** Chọn đoạn output, hỏi, chèn câu trả lời vào tab. Gặp stack trace trong tab Shell thì có nút hỏi sẵn.
 - **Nhảy nhanh `⌘J`.** Tab, worktree và nội dung phiên Claude.
 - **Khôi phục phiên.** Mở lại app, các tab Claude chạy `claude --resume` với phiên cũ.
+- **Tự cập nhật.** Khi có release mới, thanh thông báo hiện dưới thanh trên. Một cú bấm tải bản mới với thanh tiến độ, cài, rồi khởi động lại app. Phát hành bằng `scripts/release.sh`; cần khóa ký ở `~/.tauri/iketerm.key`.
 - **Khác.** Thông báo khi agent xong hoặc cần bạn, nút Dừng (gửi Esc), prompt đã lưu, usage theo token, tìm trong scrollback, zoom, kéo thả file, dán ảnh clipboard thành đường dẫn, giữ máy thức khi có agent đang chạy (macOS).
 
 Usage hiện token đã dùng, ước lượng từ transcript của Claude Code. Đó không phải tiền, và không có số quota còn lại.
@@ -71,7 +72,7 @@ Tạo lại ảnh trong `docs/assets/`: `CAPTURE=1 npx playwright test capture`.
 
 - Đã code: terminal, repo và worktree, theo dõi agent, hàng đợi prompt, panel Thay đổi, usage, khôi phục phiên, thông báo, bảng Agents.
 - Chưa thử trong cửa sổ Tauri thật với Claude Code thật: hàng đợi prompt, bảng Agents, hàng "Cần bạn", panel Thay đổi, khôi phục phiên, thông báo. Bằng chứng hiện có là test e2e (Rust giả) và test Rust.
-- Windows: chưa làm. Đóng gói (`tauri build`): chưa làm.
+- Windows: chưa làm. Tự cập nhật: đã code và có test e2e (Rust giả), chưa thử với release thật.
 - Hành vi dựa vào định dạng nội bộ của Claude Code (`~/.claude/sessions`, `~/.claude/projects`), có thể đổi theo phiên bản `claude`.
 
 ## Tài liệu trong repo

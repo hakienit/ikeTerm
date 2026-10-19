@@ -17,6 +17,7 @@ import { AgentDot, StatusPill } from "@/components/AgentStatus";
 import { Sidebar, TabIcon, basename, branchOf, tabDir } from "@/components/Sidebar";
 import { UsageView } from "@/components/UsageView";
 import { TopBar, type View } from "@/components/TopBar";
+import { UpdateBanner } from "@/components/UpdateBanner";
 import { AgentsBoard } from "@/components/AgentsBoard";
 import { TerminalView } from "@/components/TerminalView";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -474,6 +475,7 @@ export default function App() {
             needCount={needCount}
             busyCount={busyCount}
           />
+          <UpdateBanner busyCount={busyCount} />
           {error && (
             <Alert variant="destructive" className="rounded-none">
               <AlertDescription className="whitespace-pre-wrap">{error}</AlertDescription>

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { callsTo, emit, installTauri, setFake, type Fake } from "./mock";
+import { callsTo, emit, finishDownload, installTauri, setFake, type Fake } from "./mock";
 
 const mod = "Meta";
 
@@ -833,4 +833,34 @@ test("the Agents board says so when the repo has no Claude tab, and a tab picked
   await page.keyboard.press(`${mod}+j`);
   await page.getByRole("option", { name: /Shell/ }).first().click();
   await expect(page.getByText("Chưa có agent nào")).toHaveCount(0);
+});
+
+test("no banner when the app is current or the update check fails", async ({ page }) => {
+  await boot(page, { update: null });
+  await expect.poll(async () => (await callsTo(page, "plugin:updater|check")).length).toBeGreaterThan(0);
+  await expect(page.getByTestId("update-banner")).toHaveCount(0);
+  const offline = await page.context().newPage();
+  await boot(offline, { updateCheckFails: true });
+  await expect.poll(async () => (await callsTo(offline, "plugin:updater|check")).length).toBeGreaterThan(0);
+  await expect(offline.getByTestId("update-banner")).toHaveCount(0);
+});
+
+test("one click downloads the update with progress, then restarts the app", async ({ page }) => {
+  await boot(page, { update: { version: "0.1.1" } });
+  const banner = page.getByTestId("update-banner");
+  await expect(banner).toContainText("0.1.1");
+  await banner.getByRole("button", { name: "Cập nhật" }).click();
+  await expect(banner.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");
+  expect(await callsTo(page, "plugin:process|restart")).toHaveLength(0);
+  await finishDownload(page);
+  await expect.poll(async () => (await callsTo(page, "plugin:process|restart")).length).toBe(1);
+});
+
+test("updating while an agent is busy asks first and downloads nothing on No", async ({ page }) => {
+  await boot(page, { confirm: false, update: { version: "0.1.1" }, agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
+  await openClaudeTab(page);
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible();
+  await page.getByTestId("update-banner").getByRole("button", { name: "Cập nhật" }).click();
+  await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
+  expect(await callsTo(page, "plugin:updater|download_and_install")).toHaveLength(0);
 });

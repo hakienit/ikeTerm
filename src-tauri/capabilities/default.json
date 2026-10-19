@@ -13,6 +13,8 @@
     "opener:allow-default-urls",
     "notification:allow-is-permission-granted",
     "notification:allow-request-permission",
-    "notification:allow-notify"
+    "notification:allow-notify",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

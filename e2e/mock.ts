@@ -28,6 +28,10 @@ export type Fake = {
   sessionHits?: { sessionId: string; snippet: string }[];
   changes?: { path: string; status: string }[];
   diffs?: Record<string, string>;
+  /** The release `plugin:updater|check` finds. Null means the app is current. */
+  update?: { version: string; body?: string } | null;
+  /** Makes `plugin:updater|check` reject, as when offline. */
+  updateCheckFails?: boolean;
 };
 
 export type Call = { cmd: string; args: Record<string, any> };
@@ -66,12 +70,19 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       snippets: [],
       changes: [],
       diffs: {},
+      update: null,
       ...initial,
     };
 
     function emit(event: string, payload: unknown) {
       for (const id of listeners[event] ?? []) callbacks[id]?.({ event, id, payload });
     }
+
+    /** Delivers one Channel message, the shape Tauri's Rust side sends. */
+    const send = (channel: { id: number }, index: number, message: unknown) => callbacks[channel.id]?.({ index, message });
+    /** `finishDownload()` lets a held update download complete, so a test can look at the half-way state. */
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
 
     const handlers: Record<string, (args: any) => unknown> = {
       load_config: () => ({
@@ -116,6 +127,20 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       "plugin:dialog|message": () => (state.confirm ? "Yes" : "No"),
       "plugin:dialog|open": () => state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
+      "plugin:updater|check": () => {
+        if (state.updateCheckFails) throw "offline";
+        return state.update && { rid: 7, currentVersion: "0.1.0", version: state.update.version, date: null, body: state.update.body ?? "", rawJson: {} };
+      },
+      "plugin:updater|download_and_install": async (a) => {
+        send(a.onEvent, 0, { event: "Started", data: { contentLength: 1000 } });
+        send(a.onEvent, 1, { event: "Progress", data: { chunkLength: 400 } });
+        await gate;
+        send(a.onEvent, 2, { event: "Progress", data: { chunkLength: 600 } });
+        send(a.onEvent, 3, { event: "Finished" });
+        return null;
+      },
+      "plugin:resources|close": () => null,
+      "plugin:process|restart": () => null,
       "plugin:event|listen": (a) => {
         (listeners[a.event] ??= []).push(a.handler);
         return a.handler;
@@ -130,7 +155,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         calls.push({ cmd: "notification", args: { title, ...options } });
       }
     };
-    w.__fake = { calls, state, emit };
+    w.__fake = { calls, state, emit, finishDownload: release };
     w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     w.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
@@ -169,4 +194,9 @@ export function emit(page: Page, event: string, payload: unknown = null) {
 /** Changes fake data while the app runs. */
 export function setFake(page: Page, patch: Fake) {
   return page.evaluate((p) => Object.assign((window as any).__fake.state, p), patch);
+}
+
+/** Lets a held update download finish. */
+export function finishDownload(page: Page) {
+  return page.evaluate(() => (window as any).__fake.finishDownload());
 }
