@@ -940,3 +940,15 @@ test("a click on a pane header or a short wiggle does not move the pane", async 
   await page.mouse.up();
   await expect(panes(page).nth(0)).not.toContainText("Shell 2");
 });
+
+test("with no tab open, the Agents view shows only its own empty state, not the terminal one under it", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press(`${mod}+w`);
+  const terminalEmpty = page.getByText(/Chọn repo ở thanh bên|Mở một tab để bắt đầu/);
+  await expect(terminalEmpty).toBeVisible();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await expect(page.getByText("Chưa có agent nào")).toBeVisible();
+  await expect(terminalEmpty).toHaveCount(0);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Terminal" }).click();
+  await expect(terminalEmpty).toBeVisible();
+});

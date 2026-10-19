@@ -647,13 +647,13 @@ export default function App() {
                 onStop={stopAgent}
               />
             )}
-            {visible.length === 0 && !ready && (
+            {view === "terminal" && visible.length === 0 && !ready && (
               <div role="status" aria-label="Đang tải" className="absolute inset-0 flex flex-col gap-3 p-6">
                 <div className="h-3 w-2/5 animate-pulse rounded bg-muted motion-reduce:animate-none" />
                 <div className="h-3 w-1/4 animate-pulse rounded bg-muted motion-reduce:animate-none" />
               </div>
             )}
-            {visible.length === 0 && ready && (
+            {view === "terminal" && visible.length === 0 && ready && (
               <Empty className="absolute inset-0">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
