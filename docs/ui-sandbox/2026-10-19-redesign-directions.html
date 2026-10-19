@@ -1,0 +1,181 @@
+<h2>Hướng thiết kế lại ikeTerm: 6 bản nháp</h2>
+<p class="subtitle">Cùng nội dung mẫu ở cả 6 bản: repo ikeTerm, 2 worktree, 4 tab (1 cần bạn, 1 đang chạy, 2 rảnh). Bấm để chọn một hoặc nhiều bản bạn thích, rồi nói trong terminal lý do.</p>
+
+<style>
+.mk{height:350px;border-radius:10px;overflow:hidden;display:flex;font:12px/1.4 -apple-system,system-ui,"Geist",sans-serif;position:relative;border:1px solid #2a2a35;color:#ececf1;background:#0e0e13}
+.mk *{box-sizing:border-box}
+.mk .d{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
+.mk .am{background:#f5a524}.mk .gr{background:#3ecf8e}.mk .gy{background:#6b6b7a}.mk .bl{background:#7c7cf5}
+.mk .mut{color:#9a9aa8}
+.mk .tm{font:10.5px/1.55 ui-monospace,Menlo,monospace;color:#c9c9d4;padding:9px 11px;overflow:hidden;white-space:pre}
+.mk .tl{display:flex;gap:6px}.mk .tl i{width:10px;height:10px;border-radius:50%;background:#3a3a46;display:block}
+.mk .ico{width:22px;height:22px;border-radius:6px;background:#1a1a22;display:inline-block}
+.mk .row{display:flex;align-items:center;gap:7px;padding:5px 8px;border-radius:6px}
+.mk .sel{background:#1a1a22}
+.mk .kb{font:10px ui-monospace,monospace;border:1px solid #33333f;border-radius:4px;padding:0 4px;color:#9a9aa8}
+.card-body h3{margin-top:0}
+</style>
+
+<div style="display:grid;gap:20px">
+
+<!-- A -->
+<div class="card" data-choice="a" onclick="toggleSelect(this)">
+<div class="card-image">
+<div class="mk">
+  <div style="width:210px;background:#0a0a0e;border-right:1px solid #1c1c24;padding:10px 8px;display:flex;flex-direction:column;gap:2px">
+    <div class="tl" style="padding:2px 6px 12px"><i></i><i></i><i></i></div>
+    <div class="row mut" style="font-size:10px;letter-spacing:.06em">REPO</div>
+    <div class="row"><b>ikeTerm</b><span class="mut" style="margin-left:auto">4</span></div>
+    <div class="row mut" style="padding-left:16px">main</div>
+    <div class="row sel" style="padding-left:16px">feat/ui-polish <span class="kb">worktree</span></div>
+    <div class="row" style="padding-left:28px"><span class="d am"></span>Polish sidebar<span class="mut" style="margin-left:auto">cần bạn 2m</span></div>
+    <div class="row" style="padding-left:28px"><span class="d gr"></span>e2e tests<span class="mut" style="margin-left:auto">4m</span></div>
+    <div class="row" style="padding-left:28px"><span class="d gy"></span>zsh</div>
+    <div class="row mut" style="margin-top:auto">＋ Tab <span class="kb" style="margin-left:auto">⌘T</span></div>
+  </div>
+  <div style="flex:1;display:flex;flex-direction:column">
+    <div style="height:34px;border-bottom:1px solid #1c1c24;display:flex;align-items:center;padding:0 12px;gap:6px;background:#0a0a0e"><b>ikeTerm</b><span class="mut">›</span><span class="mut">feat/ui-polish</span><span class="mut">›</span>Polish sidebar<span style="margin-left:auto;color:#f5a524">1 cần bạn</span><span class="mut">/ 1 đang chạy</span><span class="ico"></span><span class="ico"></span><span class="ico"></span></div>
+    <div style="flex:1;padding:8px;display:grid;grid-template-columns:1.4fr 1fr;grid-template-rows:1fr 1fr;gap:8px">
+      <div style="grid-row:span 2;border:1px solid #23232d;border-radius:10px;background:#08080b;overflow:hidden"><div style="padding:6px 10px;border-bottom:1px solid #1c1c24" class="mut"><span class="d am"></span> Polish sidebar</div><div class="tm">● Edit src/components/Sidebar.tsx
+  Allow edit? (y/n)
+&gt; _</div></div>
+      <div style="border:1px solid #23232d;border-radius:10px;background:#08080b;overflow:hidden"><div style="padding:6px 10px;border-bottom:1px solid #1c1c24" class="mut"><span class="d gr"></span> e2e tests</div><div class="tm">45 passed (38s)</div></div>
+      <div style="border:1px solid #23232d;border-radius:10px;background:#08080b;overflow:hidden"><div style="padding:6px 10px;border-bottom:1px solid #1c1c24" class="mut"><span class="d gy"></span> zsh</div><div class="tm">~/ikeTerm $ _</div></div>
+    </div>
+  </div>
+</div>
+</div>
+<div class="card-body"><h3>A. Deck tinh chỉnh</h3><p>Giữ khung hiện tại (sidebar cây, breadcrumb, lưới pane bo góc). Làm lại nhịp khoảng cách, chữ, trạng thái, icon. Rủi ro thấp, đổi ít hành vi.</p></div>
+</div>
+
+<!-- B -->
+<div class="card" data-choice="b" onclick="toggleSelect(this)">
+<div class="card-image">
+<div class="mk">
+  <div style="width:52px;background:#0a0a0e;border-right:1px solid #1c1c24;display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0">
+    <div class="tl" style="margin-bottom:6px"><i></i></div>
+    <span class="ico" style="background:#7c7cf5"></span><span class="ico"></span><span class="ico"></span><span class="ico" style="margin-top:auto"></span>
+  </div>
+  <div style="flex:1;padding:14px 16px;display:flex;flex-direction:column;gap:12px">
+    <div style="display:flex;align-items:center;gap:10px"><b style="font-size:15px">Agents</b><span class="mut">ikeTerm · 4 tab</span><span style="margin-left:auto" class="kb">⌘K</span><span class="kb">Gửi nhiều agent</span></div>
+    <div style="flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:12px">
+      <div style="background:#12121a;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px"><div class="mut"><span class="d am"></span> Cần bạn · 1</div>
+        <div style="background:#1a1a22;border:1px solid #f5a52455;border-radius:8px;padding:9px"><b>Polish sidebar</b><div class="mut">feat/ui-polish · 2m</div><div class="tm" style="padding:6px 0 0;font-size:10px">Allow edit Sidebar.tsx? (y/n)</div><div style="margin-top:6px;display:flex;gap:6px"><span class="kb">Mở</span><span class="kb">Trả lời</span></div></div></div>
+      <div style="background:#12121a;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px"><div class="mut"><span class="d gr"></span> Đang chạy · 1</div>
+        <div style="background:#1a1a22;border-radius:8px;padding:9px"><b>e2e tests</b><div class="mut">main · 4m</div><div class="tm" style="padding:6px 0 0;font-size:10px">running 45 tests…</div><div style="margin-top:6px"><span class="kb">Dừng</span></div></div></div>
+      <div style="background:#12121a;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px"><div class="mut"><span class="d gy"></span> Rảnh · 2</div>
+        <div style="background:#1a1a22;border-radius:8px;padding:9px"><b>Rust clippy</b><div class="mut">main · 1h</div></div>
+        <div style="background:#1a1a22;border-radius:8px;padding:9px"><b>zsh</b><div class="mut">main</div></div></div>
+    </div>
+  </div>
+</div>
+</div>
+<div class="card-body"><h3>B. Trung tâm điều khiển agent</h3><p>Màn chính là bảng agent theo trạng thái (cần bạn / đang chạy / rảnh), mỗi thẻ có đoạn cuối terminal và nút hành động. Terminal mở ra như chế độ tập trung. Hợp với việc chạy nhiều agent song song.</p></div>
+</div>
+
+<!-- C -->
+<div class="card" data-choice="c" onclick="toggleSelect(this)">
+<div class="card-image">
+<div class="mk">
+  <div style="width:44px;background:#08080b;border-right:1px solid #1c1c24;display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 0">
+    <div class="tl" style="margin-bottom:6px"><i></i></div>
+    <span class="ico" style="background:#7c7cf5;text-align:center;line-height:22px;font-weight:600">i</span><span class="ico" style="text-align:center;line-height:22px">o</span><span class="ico" style="text-align:center;line-height:22px">w</span>
+  </div>
+  <div style="width:158px;background:#0c0c11;border-right:1px solid #1c1c24;padding:12px 8px;display:flex;flex-direction:column;gap:2px">
+    <div class="mut" style="padding:0 8px 6px;font-size:10px;letter-spacing:.06em">WORKTREE</div>
+    <div class="row">main <span class="mut" style="margin-left:auto">2</span></div>
+    <div class="row sel">feat/ui-polish <span class="d am" style="margin-left:auto"></span></div>
+    <div class="row">fix/queue <span class="mut" style="margin-left:auto">1</span></div>
+  </div>
+  <div style="flex:1;display:flex;flex-direction:column;min-width:0">
+    <div style="height:32px;display:flex;align-items:flex-end;gap:2px;padding:0 8px;background:#0a0a0e;border-bottom:1px solid #1c1c24">
+      <div class="row sel" style="border-radius:6px 6px 0 0;padding:6px 10px"><span class="d am"></span>Polish sidebar ✕</div>
+      <div class="row mut" style="padding:6px 10px"><span class="d gr"></span>e2e tests</div>
+      <div class="row mut" style="padding:6px 10px"><span class="d gy"></span>zsh</div>
+      <div class="row mut" style="padding:6px 10px">＋</div>
+    </div>
+    <div style="flex:1;display:flex">
+      <div class="tm" style="flex:1;background:#08080b">● Edit src/components/Sidebar.tsx
+  Allow edit? (y/n)
+&gt; _</div>
+      <div style="width:150px;border-left:1px solid #1c1c24;background:#0c0c11;padding:10px"><div class="mut" style="font-size:10px;letter-spacing:.06em;margin-bottom:6px">THAY ĐỔI · 3</div><div style="font-size:11px;line-height:1.9">Sidebar.tsx <span style="color:#3ecf8e">+24</span> <span style="color:#f87171">−6</span><br>index.css <span style="color:#3ecf8e">+9</span><br>TopBar.tsx <span style="color:#3ecf8e">+3</span> <span style="color:#f87171">−3</span></div></div>
+    </div>
+  </div>
+</div>
+</div>
+<div class="card-body"><h3>C. Rail + cột worktree + thanh tab</h3><p>Kiểu IDE (Zed, Linear): thanh icon repo, cột worktree, thanh tab ngang quay lại, một terminal lớn, inspector Thay đổi bên phải. Quen thuộc, dễ tìm, nhưng ít chỗ cho lưới nhiều agent.</p></div>
+</div>
+
+<!-- D -->
+<div class="card" data-choice="d" onclick="toggleSelect(this)">
+<div class="card-image">
+<div class="mk" style="background:#08080b;flex-direction:column">
+  <div style="position:absolute;top:10px;left:12px" class="tl"><i></i><i></i><i></i></div>
+  <div style="position:absolute;top:8px;left:50%;transform:translateX(-50%);background:#17171eee;border:1px solid #2a2a35;border-radius:999px;padding:4px 12px;display:flex;gap:10px;align-items:center;z-index:2"><span class="d am"></span><span class="d gr"></span><span class="d gy"></span><span class="d gy"></span><span class="mut">·</span><b>Polish sidebar</b><span class="kb">⌘K</span></div>
+  <div class="tm" style="padding:46px 24px 0;font-size:11.5px">● Edit src/components/Sidebar.tsx
+  - &lt;aside className="w-52"&gt;
+  + &lt;aside className="w-56 backdrop-blur"&gt;
+  Allow edit? (y/n)
+&gt; _</div>
+  <div style="position:absolute;left:50%;top:92px;transform:translateX(-50%);width:62%;background:#17171e;border:1px solid #33333f;border-radius:12px;box-shadow:0 20px 50px #000a;padding:10px;z-index:3">
+    <div style="padding:6px 8px;border-bottom:1px solid #2a2a35" class="mut">Chuyển tab, repo, worktree, lệnh…</div>
+    <div class="row sel" style="margin-top:6px"><span class="d am"></span>Polish sidebar<span class="mut" style="margin-left:auto">cần bạn</span></div>
+    <div class="row"><span class="d gr"></span>e2e tests<span class="mut" style="margin-left:auto">đang chạy</span></div>
+    <div class="row"><span class="d gy"></span>Gửi prompt tới nhiều agent<span class="kb" style="margin-left:auto">⌘⇧F</span></div>
+  </div>
+  <div style="margin-top:auto;height:22px;border-top:1px solid #1c1c24;display:flex;align-items:center;padding:0 12px;gap:10px" class="mut"><span>ikeTerm › feat/ui-polish</span><span style="margin-left:auto;color:#f5a524">1 cần bạn</span><span>1 đang chạy</span></div>
+</div>
+</div>
+<div class="card-body"><h3>D. Ưu tiên bàn phím, ít khung</h3><p>Terminal chiếm gần hết cửa sổ. Một thanh viên thuốc nổi cho tab và trạng thái, mọi thứ khác qua palette ⌘K, sidebar trượt ra khi cần. Gọn nhất, nhưng khó khám phá với người mới.</p></div>
+</div>
+
+<!-- E -->
+<div class="card" data-choice="e" onclick="toggleSelect(this)">
+<div class="card-image">
+<div class="mk" style="background:#0b0a08;color:#e8dcc0;font-family:ui-monospace,Menlo,monospace;font-size:11px;border-radius:2px;border-color:#3a3220">
+  <div style="width:216px;border-right:1px solid #3a3220;padding:10px 12px;line-height:1.75;white-space:pre">ikeTerm
+├─ main
+│   ├─ <span style="color:#7a6f55">○</span> e2e tests
+│   └─ <span style="color:#7a6f55">○</span> zsh
+└─ feat/ui-polish <span style="color:#7a6f55">[wt]</span>
+    └─ <span style="color:#ffb000">●</span> Polish sidebar
+          <span style="color:#ffb000">cần bạn 2m</span>
+
+<span style="color:#7a6f55">[t] tab  [g] lưới  [f] fan-out</span></div>
+  <div style="flex:1;display:flex;flex-direction:column">
+    <div style="padding:3px 12px;border-bottom:1px solid #3a3220;color:#7a6f55">┤ ikeTerm › feat/ui-polish › Polish sidebar ├</div>
+    <div style="flex:1;padding:10px 14px;white-space:pre;line-height:1.55">● Edit src/components/Sidebar.tsx
+  Allow edit? (y/n)
+<span style="color:#ffb000">&gt; _</span></div>
+    <div style="background:#ffb000;color:#0b0a08;padding:2px 12px;display:flex;gap:16px"><b>NORMAL</b><span>1 cần bạn</span><span>1 chạy</span><span style="margin-left:auto">⌘K lệnh  ⌘⇧N tiếp</span></div>
+  </div>
+</div>
+</div>
+<div class="card-body"><h3>E. Thuần terminal (TUI)</h3><p>Chữ đơn cách, góc vuông, cây ký tự, thanh trạng thái kiểu tmux/vim, một màu nhấn hổ phách. Cá tính mạnh, hợp dân terminal. Ít mềm mại, kém "app".</p></div>
+</div>
+
+<!-- F -->
+<div class="card" data-choice="f" onclick="toggleSelect(this)">
+<div class="card-image">
+<div class="mk" style="background:radial-gradient(120% 90% at 10% 0%,#2a2358 0%,#12121c 55%,#0b0b12 100%);padding:10px;gap:10px;border-radius:14px">
+  <div style="width:190px;background:#ffffff0d;border:1px solid #ffffff14;border-radius:14px;padding:12px 10px;display:flex;flex-direction:column;gap:3px;backdrop-filter:blur(20px)">
+    <div class="tl" style="padding:0 6px 12px"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+    <div class="row"><b>ikeTerm</b></div>
+    <div class="row mut" style="padding-left:16px">main</div>
+    <div class="row" style="background:#ffffff14;padding-left:16px">feat/ui-polish</div>
+    <div class="row" style="padding-left:28px"><span class="d am" style="box-shadow:0 0 8px #f5a524"></span>Polish sidebar</div>
+    <div class="row" style="padding-left:28px"><span class="d gr" style="box-shadow:0 0 8px #3ecf8e"></span>e2e tests</div>
+    <div class="row mut" style="margin-top:auto;justify-content:center;border:1px dashed #ffffff22">＋ Tab mới</div>
+  </div>
+  <div style="flex:1;display:flex;flex-direction:column;gap:10px">
+    <div style="display:flex;align-items:center;gap:8px;padding:2px 6px"><b>Polish sidebar</b><span class="mut">feat/ui-polish</span><span style="margin-left:auto;background:#f5a52422;color:#f5a524;border-radius:999px;padding:2px 10px">1 cần bạn</span></div>
+    <div style="flex:1;border-radius:14px;background:#08080bcc;border:1px solid #ffffff14;box-shadow:0 12px 40px #0008"><div class="tm" style="font-size:11.5px">● Edit src/components/Sidebar.tsx
+  Allow edit? (y/n)
+&gt; _</div></div>
+  </div>
+</div>
+</div>
+<div class="card-body"><h3>F. Kính mờ kiểu macOS</h3><p>Sidebar nổi bo tròn lớn, nền mờ (vibrancy), nền gradient, chấm trạng thái phát sáng, đổ bóng mềm. Đẹp nhất khi chụp ảnh. Tốn GPU hơn, và Windows không có vibrancy thật.</p></div>
+</div>
+
+</div>

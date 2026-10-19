@@ -711,7 +711,7 @@ test("sidebar width follows a drag on its edge, is clamped, resets on double-cli
   await boot(page);
   const aside = page.locator("aside").first();
   const handle = page.getByRole("separator", { name: "Đổi độ rộng thanh bên" });
-  expect((await aside.boundingBox())!.width).toBe(256);
+  expect((await aside.boundingBox())!.width).toBe(268);
   const drag = async (to: number) => {
     const box = (await handle.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, 300);
@@ -728,7 +728,7 @@ test("sidebar width follows a drag on its edge, is clamped, resets on double-cli
   await page.reload();
   await expect.poll(async () => (await aside.boundingBox())!.width).toBe(480);
   await handle.dblclick();
-  expect((await aside.boundingBox())!.width).toBe(256);
+  expect((await aside.boundingBox())!.width).toBe(268);
 });
 
 test("a long topic truncates inside the sidebar instead of pushing the row count out of view", async ({ page }) => {
@@ -739,4 +739,98 @@ test("a long topic truncates inside the sidebar instead of pushing the row count
   const badge = aside.getByText("1", { exact: true }).first();
   await expect(badge).toBeVisible();
   expect(((await badge.boundingBox())!.x + (await badge.boundingBox())!.width)).toBeLessThanOrEqual(right);
+});
+
+test("the busy spinner and the waiting pulse stop under reduced motion, and the matrix colors apply", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "waiting", sessionId: "b", name: null } } });
+  await openClaudeTab(page);
+  await openClaudeTab(page);
+  const animation = (label: string) => page.locator(`[aria-label="${label}"]`).first().evaluate((el) => getComputedStyle(el).animationName);
+  const color = (label: string) => page.locator(`[aria-label="${label}"]`).first().evaluate((el) => getComputedStyle(el).color);
+  await expect.poll(() => animation("Đang chạy"), { timeout: 8000 }).toBe("spin");
+  expect(await animation("Cần bạn")).toBe("pulse");
+  expect(await color("Đang chạy")).toBe("rgb(62, 207, 142)");
+  expect(await color("Cần bạn")).toBe("rgb(245, 165, 36)");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(() => animation("Đang chạy")).toBe("none");
+  expect(await animation("Cần bạn")).toBe("none");
+});
+
+test("the sidebar pins every waiting tab under 'Cần bạn', longest wait first, selects it on click, and hides the section when none waits", async ({ page }) => {
+  const busy = { status: "busy", sessionId: "x", name: null };
+  await boot(page, { agents: { 4000: { ...busy, sessionId: "a" }, 4001: { ...busy, sessionId: "b" } } });
+  await openClaudeTab(page); // pid 4000
+  await openClaudeTab(page); // pid 4001, the active tab
+  const pinned = page.getByRole("region", { name: "Agent cần bạn" });
+  await expect(pinned).toHaveCount(0);
+  await setFake(page, { agents: { 4000: { ...busy, sessionId: "a" }, 4001: { status: "waiting", waitingFor: "first ask", sessionId: "b", name: null } } });
+  await expect(pinned).toContainText("first ask", { timeout: 8000 });
+  await setFake(page, { agents: { 4000: { status: "waiting", waitingFor: "second ask", sessionId: "a", name: null }, 4001: { status: "waiting", waitingFor: "first ask", sessionId: "b", name: null } } });
+  await expect(pinned.getByRole("button")).toHaveCount(2, { timeout: 8000 });
+  await expect(pinned.getByRole("button").first()).toContainText("first ask");
+  await expect(pinned.getByRole("button").last()).toContainText("second ask");
+  // The active tab is the second Claude tab. Clicking the other card brings its pane forward.
+  await pinned.getByRole("button").last().click();
+  await expect(page.locator("main section").nth(1)).toBeVisible();
+  await expect(page.locator("main section").nth(2)).toBeHidden();
+  await setFake(page, { agents: { 4000: { ...busy, sessionId: "a" }, 4001: { status: "idle", sessionId: "b", name: null } } });
+  await expect(pinned).toHaveCount(0, { timeout: 8000 });
+});
+
+test("the pane header names the status, stops a busy agent from the pane, and says when the process exited", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await openClaudeTab(page); // pid 4000
+  const id = await spawnedId(page, 1);
+  const pane = page.locator("main section").nth(1);
+  await expect(pane.getByText("đang chạy", { exact: true })).toBeVisible({ timeout: 8000 });
+  await pane.getByRole("button", { name: "Dừng Claude trong pane" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toEqual([{ id, data: "\x1b" }]);
+  await emit(page, `pty-exit:${id}`);
+  await expect(pane.getByText("Đã thoát", { exact: true })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Mở lại" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Dừng Claude trong pane" })).toHaveCount(0);
+});
+
+test("the Agents board groups Claude tabs by status, shows the end of each terminal, and opens or stops a tab", async ({ page }) => {
+  await boot(page, {
+    agents: {
+      4000: { status: "busy", sessionId: "a", name: null },
+      4001: { status: "waiting", waitingFor: "permission prompt", sessionId: "b", name: null },
+      4002: { status: "idle", sessionId: "c", name: null },
+    },
+  });
+  await openClaudeTab(page); // 4000
+  await openClaudeTab(page); // 4001
+  await openClaudeTab(page); // 4002, the active tab
+  const busyId = await spawnedId(page, 1);
+  await emit(page, `pty-data:${busyId}`, "compiling\r\nrunning 45 tests\r\n");
+  const toggle = page.getByRole("group", { name: "Chế độ xem" });
+  await expect(toggle.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("agent-card")).toHaveCount(0);
+  await toggle.getByRole("button", { name: "Agents" }).click();
+  await expect(toggle.getByRole("button", { name: "Agents" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("agent-card")).toHaveCount(3, { timeout: 8000 });
+  await expect(page.getByRole("region", { name: "Cần bạn" }).getByTestId("agent-card")).toContainText("permission prompt");
+  const running = page.getByRole("region", { name: "Đang chạy" }).getByTestId("agent-card");
+  await expect(running).toHaveCount(1);
+  await expect(running).toContainText("running 45 tests", { timeout: 8000 });
+  await expect(page.getByRole("region", { name: "Rảnh" }).getByTestId("agent-card")).toHaveCount(1);
+  // Stop sends Esc and leaves the board up. Open returns to that tab's terminal.
+  await running.getByRole("button", { name: /^Dừng/ }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toEqual([{ id: busyId, data: "\x1b" }]);
+  await expect(page.getByTestId("agent-card")).toHaveCount(3);
+  await running.getByRole("button", { name: /^Mở/ }).click();
+  await expect(page.getByTestId("agent-card")).toHaveCount(0);
+  await expect(toggle.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("main section").nth(1)).toBeVisible();
+  await expect(page.locator("main section").nth(3)).toBeHidden();
+});
+
+test("the Agents board says so when the repo has no Claude tab, and a tab picked from elsewhere returns to the terminal", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await expect(page.getByText("Chưa có agent nào")).toBeVisible();
+  await page.keyboard.press(`${mod}+j`);
+  await page.getByRole("option", { name: /Shell/ }).first().click();
+  await expect(page.getByText("Chưa có agent nào")).toHaveCount(0);
 });

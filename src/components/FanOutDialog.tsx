@@ -47,10 +47,10 @@ export function FanOutDialog({ open, onOpenChange, targets, onQueue, onSent }: P
         </DialogHeader>
         <Textarea aria-label="Prompt" autoFocus rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Việc cần làm…" />
         {targets.length === 0 && <p className="text-sm text-muted-foreground">Chưa có tab Claude nào đang mở.</p>}
-        <ul className="flex flex-col gap-1">
+        <ul className="flex flex-col gap-2">
           {targets.map((t) => (
             <li key={t.id}>
-              <label className="flex items-center gap-2 text-sm">
+              <label className="flex items-center gap-3 text-sm">
                 <input type="checkbox" checked={picked(t)} onChange={(e) => setOverrides((o) => ({ ...o, [t.id]: e.target.checked }))} />
                 <span className="min-w-0 flex-1 truncate">{t.label}</span>
                 {t.status && <span className="text-xs text-muted-foreground">{t.status}</span>}
@@ -58,7 +58,7 @@ export function FanOutDialog({ open, onOpenChange, targets, onQueue, onSent }: P
             </li>
           ))}
         </ul>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-3 text-sm">
           <input type="checkbox" checked={steer} onChange={(e) => setSteer(e.target.checked)} />
           Nhắn ngay cho agent đang chạy (steer), không chờ rảnh
         </label>

@@ -40,6 +40,10 @@
     --color-foreground: var(--foreground);
     --color-background: var(--background);
     --color-terminal: var(--terminal);
+    --color-state-waiting: var(--state-waiting);
+    --color-state-busy: var(--state-busy);
+    --color-state-shell: var(--state-shell);
+    --color-state-error: var(--state-error);
     --radius-sm: calc(var(--radius) * 0.6);
     --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
@@ -117,6 +121,19 @@
     --sidebar-border: oklch(1 0 0 / 7%);
     --sidebar-ring: oklch(0.64 0.17 277);
     --terminal: #08080b;
+    --state-waiting: #f5a524;
+    --state-busy: #3ecf8e;
+    --state-shell: #8b8bf7;
+    --state-error: #f87171;
+}
+
+/* FitAddon subtracts the padding of `.xterm`, so the text gets room without a wrong column count. */
+.xterm {
+    padding: 12px 16px;
+}
+/* xterm paints its scroll area black. Match the pane so the padding does not show as a frame. */
+.xterm .xterm-viewport {
+    background-color: var(--terminal) !important;
 }
 
 @layer base {

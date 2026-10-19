@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
-import { BellRing, FolderGit2, GitBranch, GitBranchPlus, Inbox, ListX, LoaderCircle, Plus, Sparkles, Square, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
+import { useState } from "react";
+import { FolderGit2, GitBranch, GitBranchPlus, Inbox, ListX, Plus, Search, Sparkles, Square, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
+import { AgentDot, STATUS_LABEL, elapsed, useNow } from "@/components/AgentStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { needsYou, type AgentInfo, type Tab, type Worktree, type WorktreeStatus } from "@/types";
@@ -26,12 +28,14 @@ type Props = {
   onNewTask: (repo: string) => void;
   onRemoveWorktree: (repo: string, worktree: Worktree) => void;
   onOpenWorktree: (repo: string, worktree: Worktree) => void;
+  onJump: () => void;
 };
 
+const isMac = navigator.platform.startsWith("Mac");
 const WIDTH_KEY = "iketerm.sidebarWidth";
 const MIN_WIDTH = 200;
 const MAX_WIDTH = 480;
-const DEFAULT_WIDTH = 256;
+const DEFAULT_WIDTH = 268;
 
 /** Sidebar width in px. Dragging the right edge changes it, double-click resets it, and it survives restarts. */
 function useSidebarWidth() {
@@ -59,6 +63,12 @@ export function tabDir(t: Tab): string | null {
   return t.cwd ?? t.repo;
 }
 
+/** Branch of the worktree a tab runs in, or of the main worktree when git does not list its directory. */
+export function branchOf(t: Tab, worktrees: Record<string, Worktree[]>): string | null {
+  const list = t.repo ? worktrees[t.repo] : undefined;
+  return (list?.find((w) => w.path === tabDir(t)) ?? list?.find((w) => w.isMain))?.branch ?? null;
+}
+
 /** Repo → worktree → tab tree, as in Orca and Deck. Every tab of every repo is one click away. */
 export function Sidebar({
   repos,
@@ -80,9 +90,13 @@ export function Sidebar({
   onNewTask,
   onRemoveWorktree,
   onOpenWorktree,
+  onJump,
 }: Props) {
   const { width, handle } = useSidebarWidth();
+  const now = useNow();
   const waitingCount = Object.values(agents).filter(needsYou).length;
+  // Every repo's waiting tabs, longest wait first, so the one that needs you most is on top.
+  const waiting = tabs.filter((t) => needsYou(agents[t.id])).sort((a, b) => (agents[a.id].since ?? Infinity) - (agents[b.id].since ?? Infinity));
   const groups: { path: string | null; label: string; icon: LucideIcon }[] = [
     ...repos.map((path) => ({ path, label: basename(path), icon: FolderGit2 })),
     ...(tabs.some((t) => t.repo === null) ? [{ path: null, label: "Không thuộc repo", icon: Inbox }] : []),
@@ -98,28 +112,54 @@ export function Sidebar({
         className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none transition-colors hover:bg-primary/40 active:bg-primary/60"
       />
       {/* Top strip holds the macOS traffic lights and drags the window. Same height as the top bar. */}
-      <div data-tauri-drag-region className={cn("flex h-10 shrink-0 items-center border-b text-sm font-semibold tracking-tight", navigator.platform.startsWith("Mac") ? "pl-20" : "pl-4")}>
+      <div data-tauri-drag-region className={cn("flex h-12 shrink-0 items-center border-b text-sm font-semibold tracking-tight", navigator.platform.startsWith("Mac") ? "pl-20" : "pl-4")}>
         ikeTerm
       </div>
-      <div className="flex shrink-0 gap-2 px-3 pt-3">
-        <Button variant="outline" size="sm" className="flex-1" onClick={onOpenRepo}>
-          <FolderGit2 data-icon="inline-start" />
-          Repo
-        </Button>
-        <Button size="sm" className="flex-1" onClick={onLaunch}>
-          <Plus data-icon="inline-start" />
-          Tab
+      <div className="shrink-0 px-3 pt-3">
+        <Button variant="outline" size="sm" className="w-full justify-start text-muted-foreground" onClick={onJump}>
+          <Search data-icon="inline-start" />
+          Nhảy tới tab, phiên…
+          <Kbd className="ml-auto">{isMac ? "⌘J" : "Ctrl+J"}</Kbd>
         </Button>
       </div>
+      {waiting.length > 0 && (
+        <section aria-label="Agent cần bạn" className="flex shrink-0 flex-col gap-2 px-3 pt-5">
+          <p className="flex items-center gap-2 px-1 text-[10.5px] font-semibold tracking-[0.07em] text-muted-foreground uppercase">
+            Cần bạn
+            <span className="text-state-waiting tabular-nums">{waiting.length}</span>
+            <Kbd className="ml-auto normal-case">{isMac ? "⌘⇧N" : "Ctrl⇧N"}</Kbd>
+          </p>
+          {waiting.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => onSelectTab(t)}
+              className={cn(
+                "flex items-start gap-3 rounded-md border-l-2 border-state-waiting bg-sidebar-accent/60 px-3 py-2.5 text-left transition-colors hover:bg-sidebar-accent",
+                t.id === activeId && "bg-sidebar-accent",
+              )}
+            >
+              <span className="mt-0.5">
+                <AgentDot agent={agents[t.id]} />
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className="truncate text-sm">{t.title}</span>
+                <span className="truncate text-xs text-muted-foreground">{[t.repo ? basename(t.repo) : "Không thuộc repo", branchOf(t, worktrees)].filter(Boolean).join(" · ")}</span>
+                <span className="truncate text-xs text-state-waiting">{[agents[t.id].waitingFor ?? "Cần bạn", elapsed(agents[t.id].since, now)].filter(Boolean).join(" · ")}</span>
+              </span>
+            </button>
+          ))}
+        </section>
+      )}
       <p
-        className="shrink-0 px-4 pt-3 pb-1 text-[11px] font-semibold tracking-widest text-muted-foreground uppercase"
+        className="shrink-0 px-4 pt-5 pb-2 text-[10.5px] font-semibold tracking-[0.07em] text-muted-foreground uppercase"
         title={waitingCount > 0 ? `Nhảy tới agent cần bạn (${navigator.platform.startsWith("Mac") ? "⌘⇧N" : "Ctrl⇧N"})` : undefined}
       >
         {tabs.length} tab{busyCount > 0 && ` · ${busyCount} agent đang chạy`}
         {waitingCount > 0 && ` · ${waitingCount} cần bạn`}
       </p>
       <ScrollArea className="min-h-0 flex-1 [&_[data-radix-scroll-area-viewport]>div]:!block">
-        <div className="flex flex-col gap-2 px-2 pb-2">
+        <div className="flex flex-col gap-3 px-2 pb-3">
           {groups.length === 0 && (
             <div className="flex flex-col items-start gap-3 px-2 py-3">
               <p className="text-sm text-muted-foreground">Chưa có repo nào.</p>
@@ -152,6 +192,16 @@ export function Sidebar({
           ))}
         </div>
       </ScrollArea>
+      <div className="flex shrink-0 gap-2 border-t px-3 py-3">
+        <Button variant="outline" size="sm" className="flex-1" onClick={onOpenRepo}>
+          <FolderGit2 data-icon="inline-start" />
+          Repo
+        </Button>
+        <Button size="sm" className="flex-1" onClick={onLaunch}>
+          <Plus data-icon="inline-start" />
+          Tab
+        </Button>
+      </div>
     </aside>
   );
 }
@@ -185,14 +235,14 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
   const tabsOf = (w: Worktree) => byPriority(tabs.filter((t) => (known.has(tabDir(t) ?? "") ? tabDir(t) : main) === w.path), agents);
   const now = useNow();
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex flex-col gap-1">
       <div
         className={cn(
           "group flex items-center gap-2.5 rounded-md pr-1 pl-2.5 text-sm transition-colors hover:bg-sidebar-accent",
           current && "font-medium",
         )}
       >
-        <button type="button" title={path ?? "Tab mở ngoài repo"} onClick={() => onSelectRepo(path)} className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 text-left">
+        <button type="button" title={path ?? "Tab mở ngoài repo"} onClick={() => onSelectRepo(path)} className="flex min-w-0 flex-1 items-center gap-2.5 py-2 text-left">
           <Icon className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{label}</span>
         </button>
@@ -216,7 +266,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
             <div key={w.path} className="flex flex-col gap-0.5">
               <div className="group ml-4 flex items-center gap-2 rounded-md pr-1 pl-2.5 text-xs text-muted-foreground">
                 <GitBranch className="size-3.5 shrink-0" />
-                <button type="button" className="min-w-0 flex-1 truncate py-1 text-left" title={`${w.path}\nMở hoặc chuyển tới worktree`} onClick={() => onOpenWorktree(path, w)}>
+                <button type="button" className="min-w-0 flex-1 truncate py-1.5 text-left" title={`${w.path}\nMở hoặc chuyển tới worktree`} onClick={() => onOpenWorktree(path, w)}>
                   {w.branch ?? "(detached)"}
                 </button>
                 <StatusText status={worktreeStatus[w.path]} />
@@ -242,31 +292,11 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
 
 type RowProps = { tab: Tab; agent: AgentInfo | undefined; queued: boolean; onCancelQueued: (id: string) => void; onStop: (id: string) => void; now: number; indent: string; active: boolean; onSelect: (tab: Tab) => void; onClose: (id: string) => void };
 
-/** Claude Code's own status words in Vietnamese. Any other value shows as it is. */
-const STATUS_LABEL: Record<string, string> = { busy: "đang chạy", idle: "rảnh", waiting: "cần bạn", shell: "lệnh nền đang chạy" };
-
 /** Tabs that need a look come first: waiting, then idle, then busy, then the rest. The sort is stable, so ties keep the strip order. */
 const RANK: Record<string, number> = { waiting: 0, idle: 1, busy: 2 };
 function byPriority(tabs: Tab[], agents: Record<string, AgentInfo>): Tab[] {
   const rank = (t: Tab) => RANK[agents[t.id]?.status ?? ""] ?? 3;
   return [...tabs].sort((a, b) => rank(a) - rank(b));
-}
-
-/** Re-renders every 30 s so the time a tab has spent in its status keeps moving. */
-function useNow() {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
-
-/** `5 phút`, `2 giờ`. Empty under one minute. */
-function elapsed(since: number | undefined, now: number): string {
-  const minutes = since ? Math.floor((now - since) / 60_000) : 0;
-  if (minutes < 1) return "";
-  return minutes < 60 ? `${minutes} phút` : `${Math.floor(minutes / 60)} giờ`;
 }
 
 function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, active, onSelect, onClose }: RowProps) {
@@ -278,12 +308,12 @@ function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, activ
         active && "bg-sidebar-accent text-foreground shadow-[inset_2px_0_0_var(--primary)]",
       )}
     >
-      <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left" onClick={() => onSelect(tab)}>
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 text-left" onClick={() => onSelect(tab)}>
         <TabIcon tab={tab} className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1">
           <span className="block truncate">{tab.title}</span>
           {agent && !tab.exited && (
-            <span className="block truncate text-xs text-muted-foreground" data-testid="agent-line">
+            <span className="mt-1 block truncate text-xs text-muted-foreground" data-testid="agent-line">
               {[tab.topic ?? agent.name, STATUS_LABEL[agent.status] ?? agent.status, elapsed(agent.since, now), queued && (agent.status === "shell" ? "xếp hàng 1 prompt, chờ lệnh nền xong" : "xếp hàng 1 prompt")].filter(Boolean).join(" · ")}
             </span>
           )}
@@ -310,16 +340,6 @@ function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, activ
 export function TabIcon({ tab, className }: { tab: Tab; className?: string }) {
   const Icon = tab.command.length === 0 ? TerminalSquare : Sparkles;
   return <Icon className={className} />;
-}
-
-/** Spinner while Claude works, bell when it waits on the user, grey dot when idle. Any other status from Claude Code shows as an amber dot with its raw name. */
-export function AgentDot({ agent }: { agent: AgentInfo | undefined }) {
-  if (!agent) return null;
-  if (needsYou(agent)) return <BellRing role="img" aria-label="Cần bạn" className="size-3.5 shrink-0 animate-pulse text-amber-500"><title>{agent.waitingFor ?? "Cần bạn"}</title></BellRing>;
-  if (agent.status === "busy") return <LoaderCircle aria-label="Đang chạy" className="size-3.5 shrink-0 animate-spin text-amber-500" />;
-  const color = agent.status === "idle" ? "bg-muted-foreground" : "bg-amber-500";
-  const label = STATUS_LABEL[agent.status] ?? agent.status;
-  return <span role="img" aria-label={label} title={label} className={cn("size-2 shrink-0 rounded-full", color)} />;
 }
 
 /** `±3 ↑1 ↓2`: changed files, commits ahead of and behind upstream. Shows nothing when all are zero. */

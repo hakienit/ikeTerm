@@ -71,7 +71,7 @@ export function UsageView({ open, onOpenChange }: { open: boolean; onOpenChange:
         {rows !== null && shown.length === 0 && <p className="text-sm text-muted-foreground">Chưa có dữ liệu trong khoảng này.</p>}
         {shown.length > 0 && (
           <>
-            <div className="grid grid-cols-5 gap-2">
+            <div className="grid grid-cols-5 gap-3">
               {(
                 [
                   ["Lượt", sum(shown, "turns")],
@@ -81,7 +81,7 @@ export function UsageView({ open, onOpenChange }: { open: boolean; onOpenChange:
                   ["Cache đọc", sum(shown, "cacheRead")],
                 ] as const
               ).map(([name, n]) => (
-                <div key={name} className="rounded-lg border bg-muted/40 px-3 py-2">
+                <div key={name} className="rounded-lg border bg-muted/40 px-4 py-3">
                   <p className="text-xs text-muted-foreground">{name}</p>
                   <p className="text-lg font-semibold tabular-nums">{name === "Lượt" ? n : fmt.format(n)}</p>
                 </div>
@@ -106,12 +106,12 @@ type TableProps = {
 
 function Table({ title, head, groups, label, hint }: TableProps) {
   return (
-    <section className="flex flex-col gap-1">
+    <section className="flex flex-col gap-1.5">
       <h3 className="text-sm font-medium">{title}</h3>
       <table className="w-full text-xs tabular-nums">
         <thead className="text-left text-muted-foreground">
           <tr>
-            <th className="py-1 font-normal">{head}</th>
+            <th className="py-1.5 font-normal">{head}</th>
             <th className="text-right font-normal">Lượt</th>
             <th className="text-right font-normal">Input</th>
             <th className="text-right font-normal">Output</th>
@@ -122,7 +122,7 @@ function Table({ title, head, groups, label, hint }: TableProps) {
         <tbody>
           {groups.map(([key, rs]) => (
             <tr key={key} className="border-t hover:bg-muted/40">
-              <td className="max-w-64 truncate py-1.5" title={hint?.(rs)}>
+              <td className="max-w-64 truncate py-2" title={hint?.(rs)}>
                 {label(rs)}
               </td>
               <td className="text-right">{sum(rs, "turns")}</td>

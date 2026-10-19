@@ -22,7 +22,7 @@ export function SearchBar({ tabId, onClose }: { tabId: string; onClose: () => vo
   }
 
   return (
-    <div className="flex shrink-0 items-center gap-1.5 border-b bg-sidebar px-3 py-1.5">
+    <div className="flex shrink-0 items-center gap-2 border-b bg-sidebar px-4 py-2.5">
       <Input
         autoFocus
         value={query}

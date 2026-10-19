@@ -61,7 +61,7 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
 
   return (
     <aside className="flex min-h-0 w-96 shrink-0 flex-col border-l bg-sidebar text-sidebar-foreground">
-      <div data-tauri-drag-region className="flex h-10 shrink-0 items-center justify-between border-b px-3">
+      <div data-tauri-drag-region className="flex h-12 shrink-0 items-center justify-between border-b px-4">
         <span className="truncate text-sm font-medium" title={path ?? undefined}>
           Thay đổi{path ? ` · ${basename(path)}` : ""}
         </span>
@@ -69,11 +69,11 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
           <X />
         </Button>
       </div>
-      {error && <p className="px-3 py-2 text-xs text-destructive">{error}</p>}
-      {!path && <p className="px-3 py-2 text-xs text-muted-foreground">Chọn một tab trong repo.</p>}
-      {path && changes?.length === 0 && <p className="px-3 py-2 text-xs text-muted-foreground">Không có thay đổi.</p>}
+      {error && <p className="px-4 py-3 text-xs text-destructive">{error}</p>}
+      {!path && <p className="px-4 py-3 text-xs text-muted-foreground">Chọn một tab trong repo.</p>}
+      {path && changes?.length === 0 && <p className="px-4 py-3 text-xs text-muted-foreground">Không có thay đổi.</p>}
       <ScrollArea className={cn("min-h-0", diff === null ? "flex-1" : "max-h-48 shrink-0")}>
-        <ul className="flex flex-col px-2 py-1">
+        <ul className="flex flex-col gap-0.5 px-3 py-2">
           {changes?.map((c) => (
             <li key={c.path}>
               <button
@@ -95,7 +95,7 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
         </ul>
       </ScrollArea>
       {diff !== null && (
-        <pre aria-label={`Diff ${file}`} className="min-h-0 flex-1 overflow-auto border-t p-2 font-mono text-[11px] leading-snug">
+        <pre aria-label={`Diff ${file}`} className="min-h-0 flex-1 overflow-auto border-t p-3 font-mono text-[11px] leading-normal">
           {diff === "" ? "(không có diff, có thể là file nhị phân)" : parseDiff(diff).map((line, i) => {
             const k = keyOf(line);
             const mine = comments.find((c) => c.file === file && keyOf(c.line) === k);
@@ -147,7 +147,7 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
         </pre>
       )}
       {comments.length > 0 && (
-        <div className="flex shrink-0 items-center gap-2 border-t px-3 py-2">
+        <div className="flex shrink-0 items-center gap-2 border-t px-4 py-3">
           <Button
             size="sm"
             className="flex-1"

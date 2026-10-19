@@ -56,7 +56,7 @@ export function AskPanel({ tabId, selection, cwd, question: initial, onClose }: 
   }
 
   return (
-    <section className="flex max-h-[45%] shrink-0 flex-col gap-3 overflow-y-auto border-t bg-card p-3">
+    <section className="flex max-h-[45%] shrink-0 flex-col gap-4 overflow-y-auto border-t bg-card p-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-sm font-medium">
           <Sparkles className="size-4 text-muted-foreground" />
@@ -66,7 +66,7 @@ export function AskPanel({ tabId, selection, cwd, question: initial, onClose }: 
           <X />
         </Button>
       </div>
-      <pre className="max-h-24 overflow-auto rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap">
+      <pre className="max-h-24 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
         {selection}
       </pre>
       <form
@@ -102,7 +102,7 @@ export function AskPanel({ tabId, selection, cwd, question: initial, onClose }: 
       )}
       {answer !== null && (
         <>
-          <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 text-sm whitespace-pre-wrap">{answer}</pre>
+          <pre className="max-h-64 overflow-auto rounded-md bg-muted p-4 text-sm whitespace-pre-wrap">{answer}</pre>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={copy}>
               <Copy data-icon="inline-start" />

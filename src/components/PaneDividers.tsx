@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-const GAP = 8; // px, the grid's `gap-2`
+const GAP = 14; // px, the grid's `gap-3.5`
 const MIN = 0.12; // smallest share of a track
 
 export type Splits = { cols: number[]; rows: number[] };
@@ -68,7 +68,7 @@ export function PaneDividers({ splits, onChange, rowsRightOnly }: Props) {
     );
   };
   return (
-    <div className="pointer-events-none absolute inset-2">
+    <div className="pointer-events-none absolute inset-3.5">
       {splits.cols.slice(1).map((_, i) => handle("cols", i + 1))}
       {splits.rows.slice(1).map((_, i) => handle("rows", i + 1))}
     </div>

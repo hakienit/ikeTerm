@@ -66,10 +66,10 @@ export function CompareDialog({ batch, open, onOpenChange, command }: Props) {
         <table className="w-full text-sm">
           <thead className="text-left text-xs text-muted-foreground">
             <tr>
-              <th className="py-1 font-normal">Worktree</th>
-              <th className="py-1 font-normal">File</th>
-              <th className="py-1 font-normal">Dòng</th>
-              {command && <th className="py-1 font-normal">Kiểm tra</th>}
+              <th className="py-1.5 font-normal">Worktree</th>
+              <th className="py-1.5 font-normal">File</th>
+              <th className="py-1.5 font-normal">Dòng</th>
+              {command && <th className="py-1.5 font-normal">Kiểm tra</th>}
               <th />
             </tr>
           </thead>
@@ -79,9 +79,9 @@ export function CompareDialog({ batch, open, onOpenChange, command }: Props) {
               const check = checks[path];
               return (
                 <tr key={path} className="border-t align-top">
-                  <td className="py-2 pr-3 font-medium">{basename(path)}</td>
-                  <td className="py-2 pr-3 tabular-nums">{stat ? stat.files : "…"}</td>
-                  <td className="py-2 pr-3 tabular-nums">
+                  <td className="py-2.5 pr-4 font-medium">{basename(path)}</td>
+                  <td className="py-2.5 pr-4 tabular-nums">{stat ? stat.files : "…"}</td>
+                  <td className="py-2.5 pr-4 tabular-nums">
                     {stat ? (
                       <>
                         <span className="text-emerald-400">+{stat.added}</span> <span className="text-red-400">−{stat.removed}</span>
@@ -91,11 +91,11 @@ export function CompareDialog({ batch, open, onOpenChange, command }: Props) {
                     )}
                   </td>
                   {command && (
-                    <td className="py-2 pr-3">
+                    <td className="py-2.5 pr-4">
                       <CheckCell check={check} />
                     </td>
                   )}
-                  <td className="py-2 text-right">
+                  <td className="py-2.5 text-right">
                     <Button size="sm" variant={winner === path ? "default" : "outline"} aria-pressed={winner === path} onClick={() => setWinner(winner === path ? null : path)}>
                       {winner === path ? <Trophy data-icon="inline-start" /> : <Check data-icon="inline-start" />}
                       {winner === path ? "Bản thắng" : "Chọn"}
@@ -106,7 +106,7 @@ export function CompareDialog({ batch, open, onOpenChange, command }: Props) {
             })}
           </tbody>
         </table>
-        <div className="flex justify-end gap-2">
+        <div className="flex justify-end gap-3">
           <Button variant="outline" disabled={running} onClick={refresh}>
             <RefreshCw data-icon="inline-start" />
             Làm mới

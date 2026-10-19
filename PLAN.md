@@ -398,6 +398,7 @@ Nguồn: Orca ([github.com/stablyai/orca](https://github.com/stablyai/orca)), Sp
 Đã áp dụng vào UI (2026-10-14):
 
 - Theo ảnh chụp Deck thật: bỏ thanh tab chip, tab là các dòng trong sidebar. Nút "Tab" ở đầu sidebar mở Quick Launch. Thanh trên cùng hiện breadcrumb `repo › branch`. Vùng chính là lưới pane có viền bo góc và header riêng, một pane lớn bên trái và các pane xếp dọc bên phải khi có 3 tab. Nút lưới ở thanh trên bật hiển thị mọi tab của repo cạnh nhau. Lưới tối đa 4×4 (16 pane): 1 cột cho 1 pane, 2 cột đến 4 pane, rồi gần vuông nhất, tối đa 4 cột; 3 pane dùng kiểu Deck. Quá 16 tab thì tab đang chọn thay pane cuối. Chưa kéo đổi kích thước được. Breadcrumb thêm tên tab đang chọn (`repo › branch › tab`).
+- 2026-10-19: thiết kế lại UI hướng A+B (mục "Cần bạn" ghim, bảng Agents, nhãn trạng thái, khoảng cách). Chi tiết ở `docs/ui-redesign-spec.md`, `docs/ui-redesign-plan.md`.
 - Chưa làm từ ảnh Deck: cây file và tab Changes ở panel phải, thanh usage cuối sidebar, hàng icon agent trên header pane.
 
 - Sidebar phân cấp repo → tab, mỗi tab một dòng có icon và nút đóng, mỗi repo có số tab (Deck, Orca).

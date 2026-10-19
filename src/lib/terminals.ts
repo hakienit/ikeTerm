@@ -7,6 +7,18 @@ export const terminals = new Map<string, Terminal>();
 /** Search addon of each live terminal, by tab id. */
 export const searches = new Map<string, SearchAddon>();
 
+/** Last `n` non-empty lines of a tab's screen and scrollback. Empty when the tab has no live terminal. Every tab keeps its terminal while hidden. */
+export function tail(id: string, n: number): string[] {
+  const buf = terminals.get(id)?.buffer.active;
+  if (!buf) return [];
+  const lines: string[] = [];
+  for (let i = buf.length - 1; i >= 0 && lines.length < n; i--) {
+    const text = buf.getLine(i)?.translateToString(true).trimEnd();
+    if (text) lines.push(text);
+  }
+  return lines.reverse();
+}
+
 const SIZE_KEY = "iketerm.fontSize";
 export const DEFAULT_FONT_SIZE = 13;
 const MIN_FONT_SIZE = 8;

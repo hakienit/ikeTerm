@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, Plus, RotateCw, Sparkles, TerminalSquare, TriangleAlert, X } from "lucide-react";
+import { FolderOpen, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { FanOutDialog } from "@/components/FanOutDialog";
 import { CompareDialog } from "@/components/CompareDialog";
@@ -13,9 +13,11 @@ import { NewTaskDialog } from "@/components/NewTaskDialog";
 import { SnippetDialog } from "@/components/SnippetDialog";
 import { SearchBar } from "@/components/SearchBar";
 import { QuickLaunch } from "@/components/QuickLaunch";
-import { AgentDot, Sidebar, TabIcon, basename, tabDir } from "@/components/Sidebar";
+import { AgentDot, StatusPill } from "@/components/AgentStatus";
+import { Sidebar, TabIcon, basename, branchOf, tabDir } from "@/components/Sidebar";
 import { UsageView } from "@/components/UsageView";
-import { TopBar } from "@/components/TopBar";
+import { TopBar, type View } from "@/components/TopBar";
+import { AgentsBoard } from "@/components/AgentsBoard";
 import { TerminalView } from "@/components/TerminalView";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -51,6 +53,7 @@ export default function App() {
   const [traces, setTraces] = useState<Record<string, string>>({});
   const [launchOpen, setLaunchOpen] = useState(false);
   const [grid, setGrid] = useState(false);
+  const [view, setView] = useState<View>("terminal");
   const [worktrees, setWorktrees] = useState<Record<string, Worktree[]>>({});
   const [postCreate, setPostCreate] = useState("");
   const [maxBusy, setMaxBusy] = useState(3);
@@ -157,7 +160,8 @@ export default function App() {
   useEffect(() => {
     for (const t of tabs) {
       const now = agents[t.id]?.status;
-      const where = branchOf(t) ? ` (${branchOf(t)})` : "";
+      const branch = branchOf(t, worktrees);
+      const where = branch ? ` (${branch})` : "";
       if (lastStatus.current[t.id] === "busy" && now === "idle" && !document.hasFocus()) {
         notifyDone(`${t.title} đã xong${where}`).catch(console.error);
       }
@@ -177,6 +181,8 @@ export default function App() {
 
   // The search bar belongs to one tab, so it closes when another tab becomes active.
   useEffect(() => setSearchOpen(false), [activeId]);
+  // Picking a tab by any route (sidebar, Cmd+J, Cmd+Shift+N, a new tab) shows its terminal, never a board that hides it.
+  useEffect(() => setView("terminal"), [activeId]);
 
   // Dropped files become shell-quoted paths typed into the active tab, with no Enter.
   useEffect(() => {
@@ -307,6 +313,8 @@ export default function App() {
   function selectTab(tab: Tab) {
     setRepo(tab.repo);
     setActiveId(tab.id);
+    // Also when the tab is already active, so the effect on `activeId` would not fire.
+    setView("terminal");
   }
 
   function selectRepo(path: string | null) {
@@ -388,11 +396,7 @@ export default function App() {
     }
   }
 
-  const branchOf = (t: Tab) => {
-    const list = t.repo ? worktrees[t.repo] : undefined;
-    return (list?.find((w) => w.path === tabDir(t)) ?? list?.find((w) => w.isMain))?.branch ?? null;
-  };
-  const tabLabel = (t: Tab) => [t.repo ? basename(t.repo) : "Không thuộc repo", branchOf(t), t.title].filter(Boolean).join(" › ");
+  const tabLabel = (t: Tab) => [t.repo ? basename(t.repo) : "Không thuộc repo", branchOf(t, worktrees), t.title].filter(Boolean).join(" › ");
   const claudeTabs = tabs.filter((t) => t.command.length > 0 && !t.exited);
 
   // Grid shows the repo's tabs side by side, up to MAX_PANES (4x4). Otherwise only the active tab.
@@ -445,9 +449,16 @@ export default function App() {
           onNewTask={setNewTaskRepo}
           onRemoveWorktree={removeWorktree}
           onOpenWorktree={openWorktree}
+          onJump={() => setJumpOpen(true)}
         />
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar
+            view={view}
+            onView={(v) => {
+              // A terminal keeps keyboard focus under the board otherwise, and typing would reach it.
+              if (v === "agents") (document.activeElement as HTMLElement | null)?.blur();
+              setView(v);
+            }}
             repo={repo}
             branch={branch}
             tabTitle={active?.title ?? null}
@@ -471,7 +482,7 @@ export default function App() {
           {searchOpen && activeId && <SearchBar key={activeId} tabId={activeId} onClose={() => setSearchOpen(false)} />}
           <main className="relative min-h-0 flex-1">
             {n > 1 && <PaneDividers splits={splits} onChange={setSplits} rowsRightOnly={n === 3} />}
-            <div className="absolute inset-0 grid gap-2 p-2" style={gridStyle}>
+            <div className="absolute inset-0 grid gap-3.5 p-3.5" style={gridStyle}>
               {tabs.map((t) => {
                 const shownIndex = visible.findIndex((v) => v.id === t.id);
                 const isShown = shownIndex >= 0;
@@ -480,17 +491,32 @@ export default function App() {
                     key={t.id}
                     onMouseDown={() => setActiveId(t.id)}
                     className={cn(
-                      "min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border bg-terminal",
+                      "min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-terminal",
                       isShown ? "flex" : "hidden",
                       isShown && visible.length === 3 && shownIndex === 0 && "row-span-2",
                       t.id === activeId && visible.length > 1 && "border-ring",
                       needsYou(agents[t.id]) && t.id !== activeId && "border-amber-500 shadow-[0_0_0_1px_var(--color-amber-500)]",
                     )}
                   >
-                    <div className={cn("flex h-8 shrink-0 items-center gap-2 border-b bg-sidebar px-2.5 text-xs text-muted-foreground", t.id === activeId && "text-foreground")}>
+                    <div className={cn("flex h-[42px] shrink-0 items-center gap-2.5 border-b bg-sidebar px-3.5 text-xs text-muted-foreground", t.id === activeId && "text-foreground")}>
                       <TabIcon tab={t} className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">{t.title}</span>
-                      <AgentDot agent={agents[t.id]} />
+                      {t.exited ? (
+                        <span className="shrink-0 rounded-full bg-state-error/15 px-2 py-0.5 text-state-error">Đã thoát</span>
+                      ) : (
+                        agents[t.id] && (
+                          <>
+                            <AgentDot agent={agents[t.id]} />
+                            <StatusPill agent={agents[t.id]} />
+                          </>
+                        )
+                      )}
+                      {t.id in queued && <span className="shrink-0 rounded-full bg-state-shell/15 px-2 py-0.5 text-state-shell">1 prompt chờ</span>}
+                      {!t.exited && agents[t.id] && (agents[t.id].status === "busy" || agents[t.id].status === "shell" || needsYou(agents[t.id])) && (
+                        <Button variant="ghost" size="icon-xs" aria-label={`Dừng ${t.title} trong pane`} title="Dừng việc đang làm (gửi Esc), giữ tab và phiên" onClick={() => stopAgent(t.id)}>
+                          <Square />
+                        </Button>
+                      )}
                       {traces[t.id] && (
                         <Button variant="ghost" size="xs" onClick={() => openAsk(traces[t.id], t.id)}>
                           <Sparkles data-icon="inline-start" />
@@ -524,7 +550,23 @@ export default function App() {
                 );
               })}
             </div>
-            {visible.length === 0 && (
+            {view === "agents" && (
+              <AgentsBoard
+                tabs={shown.filter((t) => t.command.length > 0)}
+                agents={agents}
+                worktrees={worktrees}
+                queued={queued}
+                onOpen={selectTab}
+                onStop={stopAgent}
+              />
+            )}
+            {visible.length === 0 && !ready && (
+              <div role="status" aria-label="Đang tải" className="absolute inset-0 flex flex-col gap-3 p-6">
+                <div className="h-3 w-2/5 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+                <div className="h-3 w-1/4 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+              </div>
+            )}
+            {visible.length === 0 && ready && (
               <Empty className="absolute inset-0">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
@@ -545,6 +587,10 @@ export default function App() {
                         {p.name}
                       </Button>
                     ))}
+                    <Button variant="ghost" size="sm" onClick={() => void openRepo()}>
+                      <FolderOpen data-icon="inline-start" />
+                      Mở thư mục…
+                    </Button>
                   </div>
                   <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                     <span>
@@ -623,7 +669,7 @@ export default function App() {
       <CompareDialog key={batch?.paths.join("|")} batch={batch} open={compareOpen} onOpenChange={setCompareOpen} command={compareCommand} />
       <NewTaskDialog repo={newTaskRepo} onClose={() => setNewTaskRepo(null)} onCreate={createTask} />
       <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
-      <footer className="flex h-6 shrink-0 items-center justify-between gap-3 border-t bg-sidebar px-3 text-xs text-muted-foreground">
+      <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t bg-sidebar px-4 text-xs text-muted-foreground">
         <span className="flex min-w-0 items-center gap-1.5" title={repo ?? undefined}>
           <FolderOpen className="size-3.5 shrink-0" />
           <span className="truncate">{repo ?? "Không thuộc repo"}</span>

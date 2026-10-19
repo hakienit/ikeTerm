@@ -2,10 +2,15 @@ import { ChartColumn, ChevronRight, GitCompare, GitFork, LayoutGrid, Scale, Send
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
+import { cn } from "@/lib/utils";
 
 const isMac = navigator.platform.startsWith("Mac");
 
+export type View = "terminal" | "agents";
+
 type Props = {
+  view: View;
+  onView: (view: View) => void;
   repo: string | null;
   branch: string | null;
   tabTitle: string | null;
@@ -25,31 +30,39 @@ type Props = {
 };
 
 /** Breadcrumb `repo › branch` on the left, as in Deck. The bar drags the window. */
-export function TopBar({ repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUsage, changes, onToggleChanges, onFanOut, onParallel, onCompare, needCount, busyCount }: Props) {
+export function TopBar({ view, onView, repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUsage, changes, onToggleChanges, onFanOut, onParallel, onCompare, needCount, busyCount }: Props) {
   return (
-    <header data-tauri-drag-region className="flex h-10 shrink-0 items-center justify-between gap-3 border-b bg-sidebar px-3">
-      <div className="flex min-w-0 items-center gap-1.5 text-sm" title={repo ?? undefined}>
-        <span className="truncate font-medium">{repo ? basename(repo) : "Không thuộc repo"}</span>
+    <header data-tauri-drag-region className="@container flex h-12 shrink-0 items-center justify-between gap-4 border-b bg-sidebar px-4">
+      <div className="flex min-w-0 items-center gap-2 text-sm" title={repo ?? undefined}>
+        <span className="min-w-12 truncate font-medium">{repo ? basename(repo) : "Không thuộc repo"}</span>
+        {/* Branch and tab go first when the bar is narrow (a side panel is open); the pane header names the tab. */}
         {branch && (
-          <>
+          <span className="flex min-w-0 items-center gap-2 @max-3xl:hidden">
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="truncate text-muted-foreground">{branch}</span>
-          </>
+          </span>
         )}
         {tabTitle && (
-          <>
+          <span className="flex min-w-0 items-center gap-2 @max-3xl:hidden">
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="truncate">{tabTitle}</span>
-          </>
+          </span>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-2">
         {(needCount > 0 || busyCount > 0) && (
-          <span data-testid="agent-counter" className="flex items-center gap-1.5 text-xs tabular-nums" title="Agent cần bạn / agent đang chạy">
-            <span className={needCount > 0 ? "font-medium text-amber-500" : "text-muted-foreground"}>{needCount} cần bạn</span>
+          <span data-testid="agent-counter" className="mr-1 flex items-center gap-2 text-xs tabular-nums" title="Agent cần bạn / agent đang chạy">
+            <span className={cn("rounded-full px-2.5 py-0.5", needCount > 0 ? "bg-state-waiting/15 font-medium text-state-waiting" : "text-muted-foreground")}>{needCount} cần bạn</span>
             <span className="text-muted-foreground">/ {busyCount} đang chạy</span>
           </span>
         )}
+        <div role="group" aria-label="Chế độ xem" className="flex rounded-lg border p-0.5">
+          {(["terminal", "agents"] as const).map((v) => (
+            <Button key={v} variant={view === v ? "secondary" : "ghost"} size="sm" aria-pressed={view === v} onClick={() => onView(v)}>
+              {v === "terminal" ? "Terminal" : "Agents"}
+            </Button>
+          ))}
+        </div>
         <Button
           variant={grid ? "secondary" : "ghost"}
           size="icon-sm"
@@ -84,8 +97,11 @@ export function TopBar({ repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUs
         </Button>
         <Button variant="ghost" size="sm" onClick={onAsk} title="Hỏi Claude về text đã chọn">
           <Sparkles data-icon="inline-start" />
-          Hỏi Claude
-          <Kbd>{isMac ? "⌘⇧A" : "Ctrl⇧A"}</Kbd>
+          {/* Narrow bar (a side panel is open): icon only, the name stays for screen readers. */}
+          <span className="@max-3xl:sr-only">Hỏi Claude</span>
+          <span className="@max-4xl:hidden">
+            <Kbd>{isMac ? "⌘⇧A" : "Ctrl⇧A"}</Kbd>
+          </span>
         </Button>
       </div>
     </header>
