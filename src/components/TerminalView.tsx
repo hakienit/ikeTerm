@@ -10,8 +10,26 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import "@xterm/xterm/css/xterm.css";
 import { terminalTrace } from "../lib/stackTrace";
 import { fontSize, searches, terminals } from "../lib/terminals";
+import { shellQuote } from "../lib/shellQuote";
 
 const isMac = navigator.platform.startsWith("Mac");
+
+/** Pastes the clipboard. An image is saved to a file and its path is pasted, since Claude Code reads images by path. */
+async function pasteClipboard(term: Terminal) {
+  try {
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find((t) => t.startsWith("image/"));
+      if (!type) continue;
+      const bytes = new Uint8Array(await (await item.getType(type)).arrayBuffer());
+      const path = await invoke<string>("save_clipboard_image", bytes, { headers: { type } });
+      term.paste(shellQuote(path, !isMac) + " ");
+      return;
+    }
+  } catch {
+    // No image, or the webview refused to read the clipboard: paste text as before.
+  }
+  term.paste(await navigator.clipboard.readText());
+}
 
 type Props = {
   id: string;
@@ -73,7 +91,7 @@ export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrac
         return false;
       }
       if (e.code === "KeyV") {
-        void navigator.clipboard.readText().then((text) => term.paste(text));
+        void pasteClipboard(term);
         return false;
       }
       return true;

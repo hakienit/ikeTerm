@@ -67,6 +67,38 @@ pub fn save_session(app: AppHandle, json: String) -> Result<(), String> {
     write_atomic(&data_dir(&app)?.join("session.json"), &json)
 }
 
+/// Saves a pasted clipboard image under `~/.iketerm/paste` and returns its path, for the UI to paste into a tab.
+/// The body is the raw image bytes, the `type` header its MIME type. Files older than a day are deleted on the way.
+#[tauri::command]
+pub fn save_clipboard_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Thiếu dữ liệu ảnh".into());
+    };
+    let mime = request.headers().get("type").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let ext = match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => return Err(format!("Không hỗ trợ ảnh dạng {mime:?}")),
+    };
+    let dir = data_dir(&app)?.join("paste");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let day = std::time::Duration::from_secs(24 * 3600);
+    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if old.is_some_and(|age| age > day) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let file = dir.join(format!("clipboard-{stamp}.{ext}"));
+    fs::write(&file, bytes).map_err(|e| e.to_string())?;
+    Ok(file.to_string_lossy().into_owned())
+}
+
 /// Writes through a temp file, so a crash never leaves half a file.
 fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {

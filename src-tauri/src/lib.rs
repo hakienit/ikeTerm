@@ -42,6 +42,7 @@ pub fn run() {
             state::add_recent_repo,
             state::load_session,
             state::save_session,
+        state::save_clipboard_image,
             git::repo_root,
             git::worktree_list,
             git::worktree_add,
