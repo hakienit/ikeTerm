@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ikeTerm: terminal cho nhiều agent Claude Code trên nhiều git worktree</title>
+<meta name="description" content="ikeTerm là terminal desktop (Tauri 2, React 19, xterm.js) cho vibecoding với Claude Code. Mỗi task một worktree, mỗi worktree một agent, thấy trạng thái cả cây cùng lúc.">
+<meta name="color-scheme" content="dark">
+<style>
+  :root {
+    --bg: #0e0e13; --sidebar: #0a0a0e; --card: #17171e; --line: #ffffff17;
+    --fg: #ececf1; --muted: #9a9aa8; --primary: #8b8bf7; --waiting: #f5a524; --busy: #3ecf8e;
+    --max: 1120px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.65 "Geist Variable", Geist, -apple-system, "Segoe UI", system-ui, sans-serif; }
+  a { color: var(--primary); text-underline-offset: 3px; }
+  a:focus-visible, summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 4px; }
+  .skip { position: absolute; left: 12px; top: -56px; background: var(--card); padding: 0 16px; min-height: 44px; display: inline-flex; align-items: center; border-radius: 8px; z-index: 10; }
+  .skip:focus { top: 12px; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+  header.top { border-bottom: 1px solid var(--line); background: var(--sidebar); }
+  header.top .wrap { display: flex; align-items: center; gap: 24px; min-height: 60px; flex-wrap: wrap; }
+  header.top b { font-size: 18px; letter-spacing: -0.01em; }
+  header.top nav { display: flex; gap: 20px; flex-wrap: wrap; margin-left: auto; }
+  header.top nav a { color: var(--muted); text-decoration: none; padding: 10px 0; min-height: 44px; display: inline-flex; align-items: center; }
+  header.top nav a:hover { color: var(--fg); }
+  .hero { padding-top: 72px; padding-bottom: 40px; }
+  .hero h1 { font-size: clamp(32px, 5vw, 52px); line-height: 1.12; letter-spacing: -0.025em; margin: 0 0 20px; max-width: 18ch; }
+  .hero p.lead { font-size: 19px; color: var(--muted); max-width: 62ch; margin: 0 0 28px; }
+  .pills { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 36px; padding: 0; list-style: none; }
+  .pills li { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 4px 14px; font-size: 14px; color: var(--muted); }
+  .btns { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 48px; }
+  .btn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 20px; border-radius: 10px; text-decoration: none; font-weight: 500; border: 1px solid var(--line); color: var(--fg); background: var(--card); }
+  .btn.primary { background: #6b63e8; border-color: transparent; color: #fff; }
+  main:focus { outline: none; }
+  figure { margin: 0; }
+  figure img { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); background: var(--sidebar); }
+  figcaption { color: var(--muted); font-size: 15px; margin-top: 12px; }
+  figcaption b { color: var(--fg); font-weight: 600; }
+  section { padding: 56px 0; border-top: 1px solid var(--line); }
+  section > .wrap > h2 { font-size: 28px; letter-spacing: -0.02em; margin: 0 0 8px; }
+  section > .wrap > p.sub { color: var(--muted); margin: 0 0 32px; max-width: 70ch; }
+  .grid { display: grid; gap: 32px 28px; grid-template-columns: 1fr; }
+  @media (min-width: 900px) { .grid.two { grid-template-columns: 1fr 1fr; } }
+  .features { display: grid; gap: 16px; grid-template-columns: 1fr; padding: 0; margin: 0; list-style: none; }
+  @media (min-width: 700px) { .features { grid-template-columns: 1fr 1fr; } }
+  @media (min-width: 1000px) { .features { grid-template-columns: repeat(3, 1fr); } }
+  .features li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  .features h3 { margin: 0 0 6px; font-size: 16px; }
+  .features p { margin: 0; color: var(--muted); font-size: 15px; }
+  .note { border: 1px solid #f5a52455; background: #f5a52412; border-radius: 12px; padding: 16px 20px; color: var(--fg); margin: 0 0 32px; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 520px; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 14px; }
+  kbd { font: 13px ui-monospace, Menlo, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; white-space: nowrap; }
+  code { font: 14px ui-monospace, Menlo, monospace; background: var(--card); padding: 2px 6px; border-radius: 6px; }
+  pre { background: var(--sidebar); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; overflow-x: auto; font: 14px/1.6 ui-monospace, Menlo, monospace; }
+  pre code { background: none; padding: 0; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; }
+  footer a { display: inline-flex; align-items: center; min-height: 44px; }
+  footer { border-top: 1px solid var(--line); padding: 32px 0 56px; color: var(--muted); font-size: 15px; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Bỏ qua tới nội dung</a>
+
+<header class="top">
+  <div class="wrap">
+    <b>ikeTerm</b>
+    <nav aria-label="Mục chính">
+      <a href="#ui">Giao diện</a>
+      <a href="#features">Tính năng</a>
+      <a href="#keys">Phím tắt</a>
+      <a href="#run">Chạy thử</a>
+      <a href="#status">Trạng thái</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <div class="wrap hero">
+    <h1>Terminal cho nhiều agent Claude Code song song</h1>
+    <p class="lead">Mỗi task một git worktree, mỗi worktree một agent. ikeTerm cho bạn thấy agent nào đang chạy, agent nào đang chờ bạn, và nhảy tới đúng chỗ cần trả lời, trong một cửa sổ.</p>
+    <ul class="pills" aria-label="Công nghệ và phạm vi">
+      <li>Tauri 2</li><li>React 19</li><li>xterm.js</li><li>macOS</li><li>Chạy local, không gọi mạng</li><li>Dùng đăng nhập Claude có sẵn</li>
+    </ul>
+    <div class="btns">
+      <a class="btn primary" href="#run">Chạy từ mã nguồn</a>
+      <a class="btn" href="#ui">Xem toàn bộ giao diện</a>
+    </div>
+    <figure>
+      <a href="assets/01-workspace.png"><img src="assets/01-workspace.png" width="1920" height="1200" alt="Cửa sổ ikeTerm: sidebar có mục Cần bạn ghim trên đầu và cây repo, worktree, tab; bên phải là terminal Claude Code đang hỏi quyền sửa file."></a>
+      <figcaption><b>Không gian làm việc.</b> Agent đang chờ bạn được ghim trên đầu sidebar. Ảnh chụp từ app thật với dữ liệu mẫu (xem ghi chú ở mục Giao diện).</figcaption>
+    </figure>
+  </div>
+
+  <section id="ui" aria-labelledby="ui-h">
+    <div class="wrap">
+      <h2 id="ui-h">Toàn bộ giao diện</h2>
+      <p class="sub">16 màn hình, nhóm theo việc bạn làm. Bấm vào ảnh để xem cỡ đầy đủ.</p>
+      <p class="note"><b>Về các ảnh này.</b> Chúng là ảnh chụp của giao diện React thật, nhưng phần Rust (PTY, git, trạng thái agent) được thay bằng dữ liệu mẫu, và output terminal là văn bản mẫu. Không có agent Claude nào thật đã chạy khi chụp. Tạo lại ảnh: <code>CAPTURE=1 npx playwright test capture</code>.</p>
+
+      <h3>Làm việc với nhiều agent</h3>
+      <div class="grid two">
+        <figure><a href="assets/02-grid.png"><img loading="lazy" src="assets/02-grid.png" width="1920" height="1200" alt="Lưới bốn pane cạnh nhau, mỗi pane có nhãn trạng thái: Đang chạy, Cần bạn, Rảnh, Lệnh nền đang chạy."></a>
+          <figcaption><b>Lưới pane.</b> Tới 16 tab của repo cạnh nhau. Kéo vạch giữa để đổi cỡ. Viền hổ phách báo pane đang chờ bạn.</figcaption></figure>
+        <figure><a href="assets/03-agents.png"><img loading="lazy" src="assets/03-agents.png" width="1920" height="1200" alt="Bảng Agents ba cột: Cần bạn, Đang chạy, Rảnh. Mỗi thẻ có vài dòng cuối của terminal, nút Dừng và nút Mở."></a>
+          <figcaption><b>Bảng Agents.</b> Mọi agent của repo theo trạng thái, kèm vài dòng cuối terminal. Mở tab hoặc dừng việc đang làm ngay trên thẻ.</figcaption></figure>
+        <figure><a href="assets/09-fan-out.png"><img loading="lazy" src="assets/09-fan-out.png" width="1920" height="1200" alt="Hộp thoại gửi một prompt tới nhiều agent, có danh sách tab Claude và tùy chọn nhắn ngay cho agent đang chạy."></a>
+          <figcaption><b>Gửi prompt tới nhiều agent.</b> Chỉ agent rảnh nhận ngay. Agent khác xếp hàng và tự nhận khi rảnh.</figcaption></figure>
+        <figure><a href="assets/13-parallel.png"><img loading="lazy" src="assets/13-parallel.png" width="1920" height="1200" alt="Hộp thoại tạo nhiều worktree từ một prompt: tên chung, số agent, nút Tạo 3 worktree."></a>
+          <figcaption><b>Một prompt, nhiều worktree.</b> Tạo N worktree, mở một tab Claude ở mỗi nơi và dán prompt. Bạn tự nhấn Enter.</figcaption></figure>
+        <figure><a href="assets/14-compare.png"><img loading="lazy" src="assets/14-compare.png" width="1920" height="1200" alt="Bảng so sánh worktree: số file, số dòng thêm và xóa, kết quả kiểm tra Qua hoặc Lỗi, nút Chọn."></a>
+          <figcaption><b>So sánh worktree.</b> Kích cỡ diff và kết quả lệnh kiểm tra của từng worktree, rồi chọn bản thắng. Merge vẫn do bạn làm.</figcaption></figure>
+        <figure><a href="assets/12-new-task.png"><img loading="lazy" src="assets/12-new-task.png" width="1920" height="1200" alt="Hộp thoại Task mới: ô tên task và ô branch."></a>
+          <figcaption><b>Task mới.</b> Một tên task tạo worktree cùng branch và mở tab Claude trong đó.</figcaption></figure>
+      </div>
+
+      <h3 style="margin-top:48px">Tìm, hỏi, xem thay đổi</h3>
+      <div class="grid two">
+        <figure><a href="assets/05-jump.png"><img loading="lazy" src="assets/05-jump.png" width="1920" height="1200" alt="Hộp tìm nhanh: danh sách tab và worktree, ô gõ để tìm cả nội dung phiên."></a>
+          <figcaption><b>Nhảy nhanh.</b> Một ô tìm cho tab, worktree và nội dung phiên Claude.</figcaption></figure>
+        <figure><a href="assets/04-quick-launch.png"><img loading="lazy" src="assets/04-quick-launch.png" width="1920" height="1200" alt="Hộp mở nhanh: chọn repo và loại tab, Shell hoặc Claude."></a>
+          <figcaption><b>Mở tab nhanh.</b> Chọn repo và loại tab (Shell, Claude).</figcaption></figure>
+        <figure><a href="assets/06-changes.png"><img loading="lazy" src="assets/06-changes.png" width="1920" height="1200" alt="Panel Thay đổi bên phải: danh sách file đã đổi và diff tô màu của file đang chọn."></a>
+          <figcaption><b>Panel Thay đổi.</b> File đã đổi của worktree và diff tô màu. Nhận xét từng dòng gửi thẳng vào tab Claude.</figcaption></figure>
+        <figure><a href="assets/11-ask-claude.png"><img loading="lazy" src="assets/11-ask-claude.png" width="1920" height="1200" alt="Panel Hỏi Claude dưới terminal: đoạn đã chọn, câu hỏi, câu trả lời và nút Copy, Chèn vào tab."></a>
+          <figcaption><b>Hỏi Claude.</b> Chọn đoạn output, hỏi, nhận câu trả lời, chèn vào tab. Gặp stack trace trong tab Shell thì có nút hỏi sẵn.</figcaption></figure>
+        <figure><a href="assets/08-snippets.png"><img loading="lazy" src="assets/08-snippets.png" width="1920" height="1200" alt="Danh sách prompt đã lưu, chọn một dòng để dán vào tab."></a>
+          <figcaption><b>Prompt đã lưu.</b> Lưu trong <code>config.json</code>, dán vào tab bằng một cú bấm, không tự nhấn Enter.</figcaption></figure>
+        <figure><a href="assets/10-search.png"><img loading="lazy" src="assets/10-search.png" width="1920" height="1200" alt="Thanh tìm trong scrollback phía trên terminal."></a>
+          <figcaption><b>Tìm trong scrollback.</b></figcaption></figure>
+        <figure><a href="assets/07-usage.png"><img loading="lazy" src="assets/07-usage.png" width="1920" height="1200" alt="Hộp Usage: số lượt, input, output, cache theo worktree và theo model."></a>
+          <figcaption><b>Usage.</b> Token đã dùng theo worktree và model, ước lượng từ transcript của Claude Code. Đây là token, không phải tiền, và không có quota còn lại.</figcaption></figure>
+      </div>
+
+      <h3 style="margin-top:48px">Thoát và trống</h3>
+      <div class="grid two">
+        <figure><a href="assets/15-exited.png"><img loading="lazy" src="assets/15-exited.png" width="1920" height="1200" alt="Pane có tiến trình đã thoát: nhãn Đã thoát và nút Mở lại."></a>
+          <figcaption><b>Tiến trình đã thoát.</b> Pane ở lại, có nút Mở lại.</figcaption></figure>
+        <figure><a href="assets/16-empty.png"><img loading="lazy" src="assets/16-empty.png" width="1920" height="1200" alt="Màn hình trống khi chưa có tab: nút Shell, Claude, Mở thư mục và các phím tắt."></a>
+          <figcaption><b>Chưa có tab.</b> Mở Shell, Claude hoặc một thư mục.</figcaption></figure>
+      </div>
+      <p style="margin-top:32px"><span class="dot" style="background:var(--waiting)"></span>Cần bạn &nbsp; <span class="dot" style="background:var(--busy)"></span>Đang chạy &nbsp; <span class="dot" style="background:#8b8bf7"></span>Lệnh nền đang chạy &nbsp; <span class="dot" style="background:var(--muted)"></span>Rảnh. Mỗi trạng thái luôn có nhãn chữ, không chỉ màu.</p>
+    </div>
+  </section>
+
+  <section id="features" aria-labelledby="f-h">
+    <div class="wrap">
+      <h2 id="f-h">Tính năng</h2>
+      <p class="sub">Chỉ liệt kê những gì đã có trong mã. Mục "Trạng thái" nói rõ cái nào chưa thử trong cửa sổ Tauri thật.</p>
+      <ul class="features">
+        <li><h3>Cây repo, worktree, tab</h3><p>Mỗi worktree hiện branch, số file đổi, ahead và behind. Mỗi tab Claude hiện trạng thái và thời gian ở trạng thái đó.</p></li>
+        <li><h3>Hàng "Cần bạn"</h3><p>Agent đang chờ quyền hoặc câu trả lời được ghim và xếp theo thời gian chờ. <kbd>⌘⇧N</kbd> nhảy tới agent kế tiếp.</p></li>
+        <li><h3>Hàng đợi prompt</h3><p>Prompt cho agent đang bận được giữ lại và gửi khi agent rảnh. Có nút hủy. Nhắn ngay (steer) là tùy chọn.</p></li>
+        <li><h3>Nút Dừng</h3><p>Gửi Esc vào tab để ngắt lượt đang chạy, giữ tab và phiên.</p></li>
+        <li><h3>Khôi phục phiên</h3><p>Mở lại app thì các tab Claude trở lại, mỗi tab chạy <code>claude --resume</code> với phiên cũ.</p></li>
+        <li><h3>Thông báo</h3><p>Báo khi agent xong hoặc cần bạn, chỉ lúc cửa sổ không được focus.</p></li>
+        <li><h3>Terminal tử tế</h3><p>WebGL, copy và paste theo phím từng OS, link mở bằng Cmd+click, kéo thả file, dán ảnh từ clipboard thành đường dẫn, zoom chữ.</p></li>
+        <li><h3>Giữ máy thức</h3><p>macOS không ngủ khi còn agent đang chạy (<code>caffeinate</code>).</p></li>
+        <li><h3>Cục bộ</h3><p>App không tự gọi mạng. Chỉ <code>claude</code> CLI gọi ra ngoài. Dùng đăng nhập Claude sẵn có, không cần API key.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="keys" aria-labelledby="k-h">
+    <div class="wrap">
+      <h2 id="k-h">Phím tắt (macOS)</h2>
+      <p class="sub">Trên Windows dùng <kbd>Ctrl</kbd>+<kbd>Shift</kbd> thay cho <kbd>⌘</kbd>, nhưng Windows chưa được kiểm.</p>
+      <div class="scroll">
+      <table>
+        <thead><tr><th scope="col">Phím</th><th scope="col">Việc</th></tr></thead>
+        <tbody>
+          <tr><td><kbd>⌘T</kbd></td><td>Mở tab nhanh</td></tr>
+          <tr><td><kbd>⌘W</kbd></td><td>Đóng tab</td></tr>
+          <tr><td><kbd>⌘1</kbd> tới <kbd>⌘9</kbd></td><td>Chuyển tab</td></tr>
+          <tr><td><kbd>⌘J</kbd></td><td>Nhảy tới tab, worktree, nội dung phiên</td></tr>
+          <tr><td><kbd>⌘⇧N</kbd></td><td>Agent đang chờ bạn kế tiếp</td></tr>
+          <tr><td><kbd>⌘⇧B</kbd></td><td>Về tab vừa nhận prompt gửi nhiều agent</td></tr>
+          <tr><td><kbd>⌘⇧A</kbd></td><td>Hỏi Claude về đoạn đã chọn</td></tr>
+          <tr><td><kbd>⌘⇧G</kbd></td><td>Bật tắt panel Thay đổi</td></tr>
+          <tr><td><kbd>⌘⇧U</kbd></td><td>Usage</td></tr>
+          <tr><td><kbd>⌘⇧P</kbd></td><td>Prompt đã lưu</td></tr>
+          <tr><td><kbd>⌘F</kbd></td><td>Tìm trong scrollback</td></tr>
+          <tr><td><kbd>⌘+</kbd> <kbd>⌘−</kbd> <kbd>⌘0</kbd></td><td>Zoom chữ terminal</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="run" aria-labelledby="r-h">
+    <div class="wrap">
+      <h2 id="r-h">Chạy từ mã nguồn</h2>
+      <p class="sub">Chưa có bản đóng gói. Hiện chỉ chạy ở chế độ phát triển.</p>
+      <p>Cần: Node.js và npm, bộ công cụ Rust (<code>cargo</code>), Xcode Command Line Tools trên macOS, và <code>claude</code> CLI trong PATH.</p>
+<pre><code>git clone https://github.com/hakienit/ikeTerm.git
+cd ikeTerm
+npm install
+npm run tauri dev</code></pre>
+      <p>Cấu hình nằm ở <code>~/.iketerm/config.json</code>. Sao chép từ <code>config.example.json</code> rồi sửa.</p>
+    </div>
+  </section>
+
+  <section id="status" aria-labelledby="s-h">
+    <div class="wrap">
+      <h2 id="s-h">Trạng thái</h2>
+      <p class="sub">Phiên bản 0.1.0. Công cụ cá nhân, chạy local. Chưa phát hành.</p>
+      <ul>
+        <li>Đã có test: 51 test e2e (giao diện React trong Chromium, phần Rust giả, chạy bằng <code>npm run test:e2e</code>) và 31 hàm test Rust trong <code>src-tauri</code> (chạy bằng <code>cargo test</code>).</li>
+        <li>Chưa thử trong cửa sổ Tauri thật: hàng đợi prompt, bảng Agents, hàng "Cần bạn", panel Thay đổi, khôi phục phiên và thông báo với Claude Code thật.</li>
+        <li>Windows: chưa làm. Chưa có bản đóng gói (<code>tauri build</code>).</li>
+        <li>Repo chưa có file LICENSE.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">ikeTerm · <a href="https://github.com/hakienit/ikeTerm">github.com/hakienit/ikeTerm</a> · Các ảnh trên trang này là dữ liệu mẫu.</div>
+</footer>
+</body>
+</html>

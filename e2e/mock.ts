@@ -2,6 +2,8 @@ import type { Page } from "@playwright/test";
 
 /** What the fake Rust side returns. Tests override fields before `page.goto`. */
 export type Fake = {
+  /** The one recent repo, default `/r/app`. The capture script sets a real-looking name. */
+  repo?: string;
   presets?: { name: string; command: string[] }[];
   maxBusyAgents?: number;
   worktreePostCreate?: string;
@@ -76,8 +78,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         presets: state.presets, worktreePostCreate: state.worktreePostCreate, compareCommand: state.compareCommand, maxBusyAgents: state.maxBusyAgents, snippets: state.snippets,
         ask: {}, error: null,
       }),
-      recent_repos: () => ["/r/app"],
-      add_recent_repo: () => ["/r/app"],
+      recent_repos: () => [state.repo ?? "/r/app"],
+      add_recent_repo: () => [state.repo ?? "/r/app"],
       repo_root: (a) => a.path,
       worktree_list: () => state.worktrees,
       worktree_add: (a) => {
@@ -112,7 +114,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       pty_kill: () => null,
       // `ask` is a YesNo message dialog that answers "Yes" or "No".
       "plugin:dialog|message": () => (state.confirm ? "Yes" : "No"),
-      "plugin:dialog|open": () => "/r/app",
+      "plugin:dialog|open": () => state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
       "plugin:event|listen": (a) => {
         (listeners[a.event] ??= []).push(a.handler);
