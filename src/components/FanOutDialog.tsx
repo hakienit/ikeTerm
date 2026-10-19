@@ -1,31 +1,32 @@
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { bracketedPaste } from "@/lib/paste";
+import { submitPrompt } from "@/lib/paste";
 
 export type FanTarget = { id: string; label: string; status: string | null };
 
-type Props = { open: boolean; onOpenChange: (open: boolean) => void; targets: FanTarget[] };
+type Props = { open: boolean; onOpenChange: (open: boolean) => void; targets: FanTarget[]; onQueue: (id: string, prompt: string) => void };
 
-/** Sends one prompt to several Claude tabs at once, as Orca's parallel worktrees do. Only an explicit Send writes anything. */
-export function FanOutDialog({ open, onOpenChange, targets }: Props) {
+/** Typing into a busy agent, or one that waits on a permission prompt, would answer the wrong question. Those tabs get the prompt when they turn idle. */
+const sendsNow = (t: FanTarget) => t.status !== "busy" && t.status !== "waiting";
+
+/** Sends one prompt to several Claude tabs at once, as Orca's parallel worktrees do. Only an explicit Send writes or queues anything. */
+export function FanOutDialog({ open, onOpenChange, targets, onQueue }: Props) {
   const [prompt, setPrompt] = useState("");
   // Tabs the user changed. Everything else follows the default: pick agents that are not busy.
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const picked = (t: FanTarget) => overrides[t.id] ?? t.status !== "busy";
   const chosen = targets.filter(picked);
+  const queuedCount = chosen.filter((t) => !sendsNow(t)).length;
 
   async function send() {
     setError(null);
     try {
-      // Paste first, then Enter in its own write, so Claude Code takes the paste as one block and then submits it.
-      await Promise.all(chosen.map((t) => invoke("pty_write", { id: t.id, data: bracketedPaste(prompt.trim()) })));
-      await new Promise((r) => setTimeout(r, 200));
-      await Promise.all(chosen.map((t) => invoke("pty_write", { id: t.id, data: "\r" })));
+      for (const t of chosen) if (!sendsNow(t)) onQueue(t.id, prompt.trim());
+      await Promise.all(chosen.filter(sendsNow).map((t) => submitPrompt(t.id, prompt.trim())));
       setPrompt("");
       onOpenChange(false);
     } catch (e) {
@@ -38,7 +39,9 @@ export function FanOutDialog({ open, onOpenChange, targets }: Props) {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Gửi prompt tới nhiều agent</DialogTitle>
-          <DialogDescription>Prompt được gõ vào từng tab Claude đã chọn rồi nhấn Enter. Agent đang chạy mặc định không được chọn.</DialogDescription>
+          <DialogDescription>
+            Prompt được gõ vào từng tab Claude đã chọn rồi nhấn Enter. Agent đang chạy hoặc đang chờ bạn mặc định không được chọn. Nếu bạn chọn, prompt xếp hàng và tự gửi khi agent rảnh.
+          </DialogDescription>
         </DialogHeader>
         <Textarea aria-label="Prompt" autoFocus rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Việc cần làm…" />
         {targets.length === 0 && <p className="text-sm text-muted-foreground">Chưa có tab Claude nào đang mở.</p>}
@@ -60,7 +63,7 @@ export function FanOutDialog({ open, onOpenChange, targets }: Props) {
           </Button>
           <Button disabled={prompt.trim() === "" || chosen.length === 0} onClick={() => void send()}>
             <Send data-icon="inline-start" />
-            Gửi tới {chosen.length} agent
+            Gửi tới {chosen.length} agent{queuedCount > 0 && ` (${queuedCount} xếp hàng)`}
           </Button>
         </DialogFooter>
       </DialogContent>

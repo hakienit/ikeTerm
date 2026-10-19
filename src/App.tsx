@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd } from "@/components/ui/kbd";
 import { resumeCommand, snapshot, type SavedSession } from "@/lib/session";
-import { bracketedPaste } from "@/lib/paste";
+import { bracketedPaste, submitPrompt } from "@/lib/paste";
 import { notifyDone } from "@/lib/notify";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals, zoomFont } from "@/lib/terminals";
@@ -134,6 +134,17 @@ export default function App() {
       invoke("pty_write", { id, data: bracketedPaste(prompt) }).catch((e) => setError(String(e)));
     }
   }, [agents]);
+
+  // One prompt per tab, sent when its agent turns idle. ponytail: lives in memory, so a restart drops it. Persist if people queue long jobs.
+  const [queued, setQueued] = useState<Record<string, string>>({});
+  const dropQueued = (id: string) => setQueued(({ [id]: _, ...rest }) => rest);
+  useEffect(() => {
+    for (const [id, prompt] of Object.entries(queued)) {
+      if (agents[id]?.status !== "idle") continue;
+      dropQueued(id);
+      submitPrompt(id, prompt).catch((e) => setError(String(e)));
+    }
+  }, [agents, queued]);
 
   // An agent that goes from busy to idle while the window is not focused: tell the user.
   // ponytail: polling stops while the window is hidden or minimized, so those cases get no notice.
@@ -264,6 +275,7 @@ export default function App() {
     const siblings = tabs.filter((t) => t.repo === closing.repo);
     const i = siblings.findIndex((t) => t.id === id);
     setTabs(tabs.filter((t) => t.id !== id));
+    dropQueued(id);
     if (ask?.tabId === id) setAsk(null);
     setTrace(id, null);
     if (id === activeId) setActiveId(siblings[i + 1]?.id ?? siblings[i - 1]?.id ?? null);
@@ -405,6 +417,8 @@ export default function App() {
           onCloseTab={(id) => void closeTab(id)}
           worktrees={worktrees}
           agents={agents}
+          queued={queued}
+          onCancelQueued={dropQueued}
           worktreeStatus={worktreeStatus}
           busyCount={busyCount}
           onOpenRepo={openRepo}
@@ -568,6 +582,7 @@ export default function App() {
         open={fanOpen}
         onOpenChange={setFanOpen}
         targets={claudeTabs.map((t) => ({ id: t.id, label: tabLabel(t), status: agents[t.id]?.status ?? null }))}
+        onQueue={(id, prompt) => setQueued((q) => ({ ...q, [id]: prompt }))}
       />
       <UsageView open={usageOpen} onOpenChange={setUsageOpen} />
       <ParallelDialog

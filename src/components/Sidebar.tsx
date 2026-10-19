@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BellRing, FolderGit2, GitBranch, GitBranchPlus, Inbox, LoaderCircle, Plus, Sparkles, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
+import { BellRing, FolderGit2, GitBranch, GitBranchPlus, Inbox, ListX, LoaderCircle, Plus, Sparkles, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -12,6 +12,8 @@ type Props = {
   tabs: Tab[];
   worktrees: Record<string, Worktree[]>;
   agents: Record<string, AgentInfo>;
+  queued: Record<string, string>;
+  onCancelQueued: (id: string) => void;
   worktreeStatus: Record<string, WorktreeStatus>;
   busyCount: number;
   activeId: string | null;
@@ -63,6 +65,8 @@ export function Sidebar({
   tabs,
   worktrees,
   agents,
+  queued,
+  onCancelQueued,
   worktreeStatus,
   busyCount,
   activeId,
@@ -131,6 +135,8 @@ export function Sidebar({
               tabs={tabs.filter((t) => t.repo === g.path)}
               worktrees={g.path ? (worktrees[g.path] ?? []) : []}
               agents={agents}
+              queued={queued}
+              onCancelQueued={onCancelQueued}
               worktreeStatus={worktreeStatus}
               activeId={activeId}
               onSelectRepo={onSelectRepo}
@@ -155,6 +161,8 @@ type GroupProps = {
   tabs: Tab[];
   worktrees: Worktree[];
   agents: Record<string, AgentInfo>;
+  queued: Record<string, string>;
+  onCancelQueued: (id: string) => void;
   worktreeStatus: Record<string, WorktreeStatus>;
   activeId: string | null;
   onSelectRepo: (path: string | null) => void;
@@ -165,7 +173,7 @@ type GroupProps = {
   onOpenWorktree: (repo: string, worktree: Worktree) => void;
 };
 
-function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, worktreeStatus, activeId, onSelectRepo, onSelectTab, onCloseTab, onNewTask, onRemoveWorktree, onOpenWorktree }: GroupProps) {
+function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, queued, onCancelQueued, worktreeStatus, activeId, onSelectRepo, onSelectTab, onCloseTab, onNewTask, onRemoveWorktree, onOpenWorktree }: GroupProps) {
   // Tabs in a directory that git does not list (a stale or manual path) fall under the main worktree.
   const known = new Set(worktrees.map((w) => w.path));
   const main = worktrees.find((w) => w.isMain)?.path ?? path;
@@ -199,7 +207,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
         </Badge>
       </div>
       {path === null || worktrees.length === 0
-        ? byPriority(tabs, agents).map((t) => <TabRow key={t.id} tab={t} agent={agents[t.id]} now={now} indent="ml-4" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} />)
+        ? byPriority(tabs, agents).map((t) => <TabRow key={t.id} tab={t} agent={agents[t.id]} queued={t.id in queued} onCancelQueued={onCancelQueued} now={now} indent="ml-4" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} />)
         : worktrees.map((w) => (
             <div key={w.path} className="flex flex-col gap-0.5">
               <div className="group ml-4 flex items-center gap-2 rounded-md pr-1 pl-2.5 text-xs text-muted-foreground">
@@ -220,7 +228,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
                 )}
               </div>
               {tabsOf(w).map((t) => (
-                <TabRow key={t.id} tab={t} agent={agents[t.id]} now={now} indent="ml-8" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} />
+                <TabRow key={t.id} tab={t} agent={agents[t.id]} queued={t.id in queued} onCancelQueued={onCancelQueued} now={now} indent="ml-8" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} />
               ))}
             </div>
           ))}
@@ -228,7 +236,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
   );
 }
 
-type RowProps = { tab: Tab; agent: AgentInfo | undefined; now: number; indent: string; active: boolean; onSelect: (tab: Tab) => void; onClose: (id: string) => void };
+type RowProps = { tab: Tab; agent: AgentInfo | undefined; queued: boolean; onCancelQueued: (id: string) => void; now: number; indent: string; active: boolean; onSelect: (tab: Tab) => void; onClose: (id: string) => void };
 
 /** Claude Code's own status words in Vietnamese. Any other value shows as it is. */
 const STATUS_LABEL: Record<string, string> = { busy: "đang chạy", idle: "rảnh", waiting: "cần bạn" };
@@ -257,7 +265,7 @@ function elapsed(since: number | undefined, now: number): string {
   return minutes < 60 ? `${minutes} phút` : `${Math.floor(minutes / 60)} giờ`;
 }
 
-function TabRow({ tab, agent, now, indent, active, onSelect, onClose }: RowProps) {
+function TabRow({ tab, agent, queued, onCancelQueued, now, indent, active, onSelect, onClose }: RowProps) {
   return (
     <div
       className={cn(
@@ -272,12 +280,17 @@ function TabRow({ tab, agent, now, indent, active, onSelect, onClose }: RowProps
           <span className="block truncate">{tab.title}</span>
           {agent && !tab.exited && (
             <span className="block truncate text-xs text-muted-foreground" data-testid="agent-line">
-              {[tab.topic ?? agent.name, STATUS_LABEL[agent.status] ?? agent.status, elapsed(agent.since, now)].filter(Boolean).join(" · ")}
+              {[tab.topic ?? agent.name, STATUS_LABEL[agent.status] ?? agent.status, elapsed(agent.since, now), queued && "xếp hàng 1 prompt"].filter(Boolean).join(" · ")}
             </span>
           )}
         </span>
         {tab.exited ? <span className="shrink-0 text-xs">đã thoát</span> : <AgentDot agent={agent} />}
       </button>
+      {queued && (
+        <Button variant="ghost" size="icon-xs" aria-label={`Hủy prompt xếp hàng của ${tab.title}`} title="Hủy prompt xếp hàng" onClick={() => onCancelQueued(tab.id)}>
+          <ListX />
+        </Button>
+      )}
       <Button variant="ghost" size="icon-xs" aria-label={`Đóng ${tab.title}`} className="opacity-0 group-hover:opacity-100" onClick={() => onClose(tab.id)}>
         <X />
       </Button>
