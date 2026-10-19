@@ -1,8 +1,5 @@
 # Push a tag like v0.1.1 to build, sign and publish a release with latest.json for the in-app updater.
-# The source repo is private, so the release is published to the public hakienit/ikeTerm-releases,
-# where the app's updater can download it without a token.
-# Secrets: TAURI_SIGNING_PRIVATE_KEY (contents of ~/.tauri/iketerm.key) and
-# RELEASES_TOKEN (fine-grained PAT with Contents: read/write on ikeTerm-releases only).
+# Needs the repo secret TAURI_SIGNING_PRIVATE_KEY (contents of ~/.tauri/iketerm.key).
 name: release
 
 on:
@@ -10,7 +7,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   release:
@@ -42,12 +39,10 @@ jobs:
 
       - uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
-          owner: hakienit
-          repo: ikeTerm-releases
           tagName: ${{ github.ref_name }}
           releaseName: ${{ github.ref_name }}
           releaseDraft: false
