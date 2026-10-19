@@ -463,6 +463,19 @@ test("an agent waiting on the user shows in the tab row, repo row, top bar and p
   expect(await callsTo(page, "notification")).toHaveLength(1);
 });
 
+test("the next-waiting shortcut focuses the tab that waits on the user and does nothing when none waits", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } } });
+  await openClaudeTab(page); // pid 4000
+  await openClaudeTab(page); // pid 4001, the active tab
+  await page.getByRole("button", { name: "Xem các tab cạnh nhau" }).click();
+  await page.evaluate(() => (document.hasFocus = () => false));
+  await page.keyboard.press(`${mod}+Shift+n`); // nobody waits yet
+  await setFake(page, { agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } } });
+  await expect(page.locator("section.border-amber-500")).toHaveCount(1, { timeout: 8000 });
+  await page.keyboard.press(`${mod}+Shift+n`);
+  await expect(page.locator("section.border-amber-500")).toHaveCount(0);
+});
+
 test("grid panes resize by dragging a divider, keep their ratio when the window resizes, and reset on double-click", async ({ page }) => {
   await boot(page);
   await openClaudeTab(page);

@@ -105,7 +105,10 @@ export function Sidebar({
           Tab
         </Button>
       </div>
-      <p className="shrink-0 px-4 pt-3 pb-1 text-[11px] font-semibold tracking-widest text-muted-foreground uppercase">
+      <p
+        className="shrink-0 px-4 pt-3 pb-1 text-[11px] font-semibold tracking-widest text-muted-foreground uppercase"
+        title={waitingCount > 0 ? `Nhảy tới agent cần bạn (${navigator.platform.startsWith("Mac") ? "⌘⇧N" : "Ctrl⇧N"})` : undefined}
+      >
         {tabs.length} tab{busyCount > 0 && ` · ${busyCount} agent đang chạy`}
         {waitingCount > 0 && ` · ${waitingCount} cần bạn`}
       </p>

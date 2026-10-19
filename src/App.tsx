@@ -198,6 +198,12 @@ export default function App() {
         setSnippetsOpen(true);
       } else if (e.code === "KeyG" && e.shiftKey) {
         setChangesOpen((o) => !o);
+      } else if (e.code === "KeyN" && e.shiftKey) {
+        // Next agent that waits on you, in any repo, wrapping around after the active tab.
+        const waiting = tabs.filter((t) => needsYou(agents[t.id]) && t.id !== activeId);
+        if (waiting.length === 0) return;
+        const from = tabs.findIndex((t) => t.id === activeId);
+        selectTab(waiting.find((t) => tabs.indexOf(t) > from) ?? waiting[0]);
       } else if (e.code === "KeyJ") {
         setJumpOpen(true);
       } else if (e.code === "KeyF" && activeId) {
