@@ -39,7 +39,7 @@ Thử bằng `claude` 2.1.301 thật, `--model claude-haiku-5-5` và `--allowedT
 
 Chỉ có bằng chứng e2e (React trong Chromium, Rust giả) hoặc không có bằng chứng. Chưa thử trong cửa sổ Tauri thật:
 
-- Hàng đợi prompt và `Cmd+Shift+N` với Claude Code thật. Còn mở: Enter ngay sau khi dán có được nhận không (fan-out cũng dùng cách này), gợi ý chữ mờ của Claude Code có dính vào prompt không.
+- Hàng đợi prompt và `Cmd+Shift+N` với Claude Code thật. Còn mở: Enter ngay sau khi dán có được nhận không (fan-out cũng dùng cách này). Đã thử `claude` 2.1.301 thật (haiku-5-5, PTY, 2026-10-19): khi gợi ý chữ mờ "run the tests" đang hiện, `submitPrompt` gửi đúng "Reply with exactly the word PINEAPPLE", gợi ý không dính vào. Một lần thử khác gửi lúc lượt trước còn chạy hook Stop thì tin bị mất và Enter nhận gợi ý `/auto-mode-setup`; hàng đợi chỉ gửi khi `idle`. Fan-out giờ cũng vậy: chỉ tab `idle` nhận ngay, `waiting`, `shell` và trạng thái chưa biết xếp hàng (`sendsNow` trong `FanOutDialog.tsx`). Steer vẫn gửi ngay cho `busy` khi người dùng bật. Tab Setup (`worktreePostCreate`) chạy trong tab riêng, không chặn tạo worktree (đọc `createTask` trong `src/App.tsx`).
 - Nút Dừng ở trạng thái `shell`: Esc lần hai không có lượt để ngắt, chưa biết có vô hại hoàn toàn không. Esc ở hộp xin quyền (`waiting`) chưa thử.
 - Thời gian ở trạng thái (`since`): không có test cho phần hiển thị thời gian. Sai lệch tới một lần poll (3 giây).
 - Hộp thoại "Teach auto mode about your environment?" hiện ở cuối lần thử Esc. Chưa rõ nguyên nhân.

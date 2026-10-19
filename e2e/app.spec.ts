@@ -378,9 +378,9 @@ test("clicking a worktree in the sidebar opens a Claude tab there", async ({ pag
 });
 
 test("fan-out sends the prompt to the chosen Claude tabs, paste first, then Enter", async ({ page }) => {
-  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "idle", sessionId: "b", name: null } } });
   await openClaudeTab(page); // pid 4000, busy
-  await openClaudeTab(page); // pid 4001
+  await openClaudeTab(page); // pid 4001, idle
   const busyId = await spawnedId(page, 1);
   const idleId = await spawnedId(page, 2);
   await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });

@@ -9,8 +9,8 @@ export type FanTarget = { id: string; label: string; status: string | null };
 
 type Props = { open: boolean; onOpenChange: (open: boolean) => void; targets: FanTarget[]; onQueue: (id: string, prompt: string) => void };
 
-/** Typing into a waiting agent would answer its permission prompt, so it always queues. A busy agent queues too, unless the user steers: Claude Code takes a message sent mid-turn and reads it at the next tool boundary. */
-const sendsNow = (t: FanTarget, steer: boolean) => (t.status === "busy" ? steer : t.status !== "waiting");
+/** Only an idle agent takes a prompt at once: a paste while Claude Code is still finishing a turn (Stop hooks, background command) can be lost, and Enter then takes its faded suggestion. Waiting, shell and unknown queue. A busy agent queues too, unless the user steers: Claude Code takes a message sent mid-turn and reads it at the next tool boundary. */
+const sendsNow = (t: FanTarget, steer: boolean) => (t.status === "busy" ? steer : t.status === "idle");
 
 /** Sends one prompt to several Claude tabs at once, as Orca's parallel worktrees do. Only an explicit Send writes or queues anything. */
 export function FanOutDialog({ open, onOpenChange, targets, onQueue }: Props) {
@@ -41,7 +41,7 @@ export function FanOutDialog({ open, onOpenChange, targets, onQueue }: Props) {
         <DialogHeader>
           <DialogTitle>Gửi prompt tới nhiều agent</DialogTitle>
           <DialogDescription>
-            Prompt được gõ vào từng tab Claude đã chọn rồi nhấn Enter. Agent đang chạy hoặc đang chờ bạn mặc định không được chọn. Nếu bạn chọn, prompt xếp hàng và tự gửi khi agent rảnh.
+            Prompt được gõ vào từng tab Claude đã chọn rồi nhấn Enter. Chỉ agent rảnh nhận prompt ngay. Agent đang chạy mặc định không được chọn. Agent khác (đang chờ bạn, chạy lệnh nền) nếu được chọn thì prompt xếp hàng và tự gửi khi agent rảnh.
           </DialogDescription>
         </DialogHeader>
         <Textarea aria-label="Prompt" autoFocus rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Việc cần làm…" />
