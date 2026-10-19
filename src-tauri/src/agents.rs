@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::process::{Child, Command};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -124,5 +126,22 @@ mod tests {
         let _ = child.kill();
         let info = found.unwrap_or_else(|| panic!("no session file for pty pid {pid} in {}", dir.display()));
         println!("pid {pid}: status={} sessionId={:?} name={:?}", info.status, info.session_id, info.name);
+    }
+}
+
+static AWAKE: Mutex<Option<Child>> = Mutex::new(None);
+
+/// Keeps the Mac awake while an agent works. `-w` ends `caffeinate` when ikeTerm exits, even after a crash.
+/// ponytail: macOS only, a no-op elsewhere. Add SetThreadExecutionState for Windows in Phase 8.
+#[tauri::command]
+pub fn keep_awake(on: bool) {
+    let mut awake = AWAKE.lock().unwrap();
+    if !on {
+        if let Some(mut child) = awake.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    } else if cfg!(target_os = "macos") && awake.is_none() {
+        *awake = Command::new("caffeinate").args(["-i", "-w", &std::process::id().to_string()]).spawn().ok();
     }
 }

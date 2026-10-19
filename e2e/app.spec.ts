@@ -396,6 +396,36 @@ test("fan-out sends the prompt to the chosen Claude tabs, paste first, then Ente
   expect(writes.some((w) => w.id === busyId)).toBe(false);
 });
 
+test("Cmd+Shift+B returns to the tab the last fan-out sent to", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null }, 4001: { status: "idle", sessionId: "b", name: null } } });
+  await openClaudeTab(page); // pid 4000
+  await openClaudeTab(page); // pid 4001, the active tab
+  const rows = page.locator("div.group").filter({ has: page.getByTestId("agent-line") });
+  const active = page.locator("div.group[class*='inset_2px']");
+  await expect(rows).toHaveCount(2, { timeout: 8000 });
+  await page.keyboard.press(`${mod}+Shift+b`); // nothing sent yet
+  await page.getByRole("button", { name: "Gửi prompt tới nhiều agent" }).click();
+  await page.getByRole("checkbox").nth(0).uncheck(); // send to the second tab only
+  await page.getByRole("textbox", { name: "Prompt" }).fill("go");
+  await page.getByRole("button", { name: /Gửi tới 1 agent/ }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).length).toBe(2);
+  await rows.nth(0).getByRole("button").first().click();
+  await expect(active).toHaveCount(1);
+  await expect(active.getByTestId("agent-line")).toHaveCount(1);
+  const before = await active.innerText();
+  await page.keyboard.press(`${mod}+Shift+b`);
+  await expect.poll(async () => await active.innerText()).not.toBe(before);
+});
+
+test("the Mac is kept awake only while an agent is busy", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await openClaudeTab(page); // pid 4000
+  const last = async () => (await callsTo(page, "keep_awake")).at(-1)?.args;
+  await expect.poll(last, { timeout: 8000 }).toEqual({ on: true });
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await expect.poll(last, { timeout: 8000 }).toEqual({ on: false });
+});
+
 test("the stop button sends Esc to a busy agent, keeps its tab, and is absent for an idle agent", async ({ page }) => {
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
   await openClaudeTab(page); // pid 4000

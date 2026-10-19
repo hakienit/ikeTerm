@@ -64,6 +64,7 @@ Chỉ có bằng chứng e2e (React trong Chromium, Rust giả) hoặc không c�
 
 - **Giết lệnh nền thật (hạng 4 đầy đủ):** lệnh nền là tiến trình con của `claude`, nhưng MCP server cũng vậy. Giết cả cây sẽ phá phiên. Cần phân biệt hai loại, thử với một MCP server thật. Chưa làm.
 - **Hạng 5, steer (đã làm, chưa commit):** hộp thoại gửi nhiều agent có ô "Nhắn ngay cho agent đang chạy (steer)". Bật thì agent `busy` được chọn sẵn và nhận prompt ngay bằng `submitPrompt`; agent `waiting` vẫn xếp hàng. Đã thử `claude` thật (haiku-5-5, PTY, 2026-10-19): dán và Enter giữa lượt được nhận, Claude Code hiện "Press up to edit queued messages" và đọc tin ở ranh giới tool kế tiếp (câu trả lời có cả `DONE` và `PINEAPPLE`). Chưa thử trong cửa sổ Tauri thật. Chưa thử steer vào agent `shell`.
+- Top 5 lần chạy thứ hai 2026-10-19: đã làm mục 1 (`keep_awake` trong `agents.rs`, `caffeinate -i -w <pid>`, chỉ macOS, đã kiểm `pmset` thấy assertion; chưa thử trong cửa sổ Tauri thật) và mục 3 (`Cmd+Shift+B`). Chưa làm: mục 2 (copy file không theo git vào worktree mới), 4 (tìm theo nội dung phiên), 5 (dọn worktree mồ côi).
 - Gợi ý: khi agent ở `shell`, báo lý do prompt xếp hàng chưa gửi.
 - Bật automation đối thủ sau khi `main` đã có các thay đổi mong muốn.
 - Còn lại từ trước: usage ở status bar, hỗ trợ merge (3.2 số 7), Phase 8 (đóng gói, Windows) khi người dùng cho phép build. `PLAN.md` mục 11.4b ghi năm mục top 5 đã làm.

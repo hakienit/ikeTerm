@@ -7,13 +7,13 @@ import { submitPrompt } from "@/lib/paste";
 
 export type FanTarget = { id: string; label: string; status: string | null };
 
-type Props = { open: boolean; onOpenChange: (open: boolean) => void; targets: FanTarget[]; onQueue: (id: string, prompt: string) => void };
+type Props = { open: boolean; onOpenChange: (open: boolean) => void; targets: FanTarget[]; onQueue: (id: string, prompt: string) => void; onSent: (ids: string[]) => void };
 
 /** Only an idle agent takes a prompt at once: a paste while Claude Code is still finishing a turn (Stop hooks, background command) can be lost, and Enter then takes its faded suggestion. Waiting, shell and unknown queue. A busy agent queues too, unless the user steers: Claude Code takes a message sent mid-turn and reads it at the next tool boundary. */
 const sendsNow = (t: FanTarget, steer: boolean) => (t.status === "busy" ? steer : t.status === "idle");
 
 /** Sends one prompt to several Claude tabs at once, as Orca's parallel worktrees do. Only an explicit Send writes or queues anything. */
-export function FanOutDialog({ open, onOpenChange, targets, onQueue }: Props) {
+export function FanOutDialog({ open, onOpenChange, targets, onQueue, onSent }: Props) {
   const [prompt, setPrompt] = useState("");
   // Tabs the user changed. Everything else follows the default: pick agents that are not busy.
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
@@ -28,6 +28,7 @@ export function FanOutDialog({ open, onOpenChange, targets, onQueue }: Props) {
     try {
       for (const t of chosen) if (!sendsNow(t, steer)) onQueue(t.id, prompt.trim());
       await Promise.all(chosen.filter((t) => sendsNow(t, steer)).map((t) => submitPrompt(t.id, prompt.trim())));
+      onSent(chosen.map((t) => t.id));
       setPrompt("");
       onOpenChange(false);
     } catch (e) {

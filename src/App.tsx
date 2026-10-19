@@ -59,6 +59,8 @@ export default function App() {
   const [changesOpen, setChangesOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
   const [fanOpen, setFanOpen] = useState(false);
+  /** Tabs the last fan-out sent to, so Cmd+Shift+B can go back to them. */
+  const lastSent = useRef<string[]>([]);
   const [parallelRepo, setParallelRepo] = useState<string | null>(null);
   // The newest batch from "Gửi tới worktree mới". ponytail: one batch, gone after restart. Keep a list if people compare older runs.
   const [batch, setBatch] = useState<{ repo: string; paths: string[] } | null>(null);
@@ -75,6 +77,9 @@ export default function App() {
   const worktreeStatus = useWorktreeStatus(Object.values(worktrees).flatMap((list) => list.map((w) => w.path)));
   const busyCount = Object.values(agents).filter((a) => a.status === "busy").length;
   const needCount = Object.values(agents).filter(needsYou).length;
+  useEffect(() => {
+    invoke("keep_awake", { on: busyCount > 0 }).catch(() => {});
+  }, [busyCount > 0]);
 
   useEffect(() => {
     invoke<LoadedConfig>("load_config").then((config) => {
@@ -215,6 +220,11 @@ export default function App() {
         if (waiting.length === 0) return;
         const from = tabs.findIndex((t) => t.id === activeId);
         selectTab(waiting.find((t) => tabs.indexOf(t) > from) ?? waiting[0]);
+      } else if (e.code === "KeyB" && e.shiftKey) {
+        // Back to the tab the last fan-out sent to, the first one still open.
+        const sent = tabs.find((t) => lastSent.current.includes(t.id));
+        if (!sent) return;
+        selectTab(sent);
       } else if (e.code === "KeyJ") {
         setJumpOpen(true);
       } else if (e.code === "KeyF" && activeId) {
@@ -589,6 +599,7 @@ export default function App() {
         onOpenChange={setFanOpen}
         targets={claudeTabs.map((t) => ({ id: t.id, label: tabLabel(t), status: agents[t.id]?.status ?? null }))}
         onQueue={(id, prompt) => setQueued((q) => ({ ...q, [id]: prompt }))}
+        onSent={(ids) => (lastSent.current = ids)}
       />
       <UsageView open={usageOpen} onOpenChange={setUsageOpen} />
       <ParallelDialog

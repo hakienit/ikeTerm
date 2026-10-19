@@ -97,6 +97,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       worktree_run_check: (a) => state.checks[a.path],
       file_diff: (a) => state.diffs[a.file] ?? "",
       agent_status: (a) => Object.fromEntries(a.pids.filter((p: number) => state.agents[p]).map((p: number) => [p, state.agents[p]])),
+      keep_awake: () => null,
       usage_query: () => state.usage,
       ask_claude: () => state.askAnswer,
       cancel_claude: () => null,
