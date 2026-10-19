@@ -426,6 +426,11 @@ test("a prompt queued for a busy agent is sent only when that agent turns idle, 
   await expect(page.getByTestId("agent-line")).toContainText("xếp hàng 1 prompt");
   await page.waitForTimeout(4000);
   expect(await callsTo(page, "pty_write")).toHaveLength(0);
+  // A background command keeps the agent in "shell", not idle: the prompt keeps waiting and the row says why.
+  await setFake(page, { agents: { 4000: { status: "shell", sessionId: "a", name: null } } });
+  await expect(page.getByTestId("agent-line")).toContainText("chờ lệnh nền xong", { timeout: 8000 });
+  await page.waitForTimeout(4000);
+  expect(await callsTo(page, "pty_write")).toHaveLength(0);
   // Cancelled: the agent turns idle and nothing is written.
   await page.getByRole("button", { name: /Hủy prompt xếp hàng/ }).click();
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });

@@ -284,7 +284,7 @@ function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, activ
           <span className="block truncate">{tab.title}</span>
           {agent && !tab.exited && (
             <span className="block truncate text-xs text-muted-foreground" data-testid="agent-line">
-              {[tab.topic ?? agent.name, STATUS_LABEL[agent.status] ?? agent.status, elapsed(agent.since, now), queued && "xếp hàng 1 prompt"].filter(Boolean).join(" · ")}
+              {[tab.topic ?? agent.name, STATUS_LABEL[agent.status] ?? agent.status, elapsed(agent.since, now), queued && (agent.status === "shell" ? "xếp hàng 1 prompt, chờ lệnh nền xong" : "xếp hàng 1 prompt")].filter(Boolean).join(" · ")}
             </span>
           )}
         </span>

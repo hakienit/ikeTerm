@@ -1,47 +1,52 @@
-# Handoff: ikeTerm (2026-10-16)
+# Handoff: ikeTerm (2026-10-19)
 
-Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`.
+Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`.
 
 ## Trạng thái
 
 - Terminal desktop Tauri 2 + React 19 + xterm.js cho vibecoding với Claude Code. LOCAL_ONLY, theo Orca nhưng giữ Tauri.
-- Nhánh `main`, **chưa push**. Remote `origin` là `github.com/hakienit/ikeTerm.git`. Commit 1 và 2 không build riêng (file dùng chung nằm ở commit 3). Từ `2602348` trở đi build được.
-- Working tree còn `LES-AGENT.md` (sửa), `AGENTS.md`, `GEMINI.md` (mới) do cài đặt LES bên ngoài tạo. Chưa commit, đừng sửa tay.
-- Đã code: Phase 0 đến 7, panel Thay đổi (diff chỉ xem), `Cmd+J`, gửi prompt nhiều agent, khôi phục phiên (`--resume`), thông báo khi agent xong, sidebar hai tầng, prompt đã lưu (`snippets`), hỏi Claude khi gặp stack trace ở tab Shell.
-- Polish UI (2026-10-16): bảng màu dark ngả indigo với bốn tầng nền và một màu nhấn (`src/index.css`); token `--terminal` dùng chung cho xterm và nền pane; vạch nhấn cho tab đang chọn; tên app ở đầu sidebar; Usage có 5 ô tổng; panel Thay đổi tách tên file và thư mục. Chỉ xem qua ảnh chụp từ e2e, chưa xem trong cửa sổ Tauri thật.
-- Gate B (mở `.app` từ Finder) đạt 2026-10-15 theo người dùng báo, tôi chưa tự quan sát.
-- Đợt B (2026-10-16, chưa commit): trạng thái `waiting` hiện là "cần bạn" ở dòng tab (chuông), badge từng repo, chỉ số `cần bạn / đang chạy` ở thanh trên, viền hổ phách quanh pane chưa focus, thông báo hệ thống khi chuyển sang `waiting` lúc cửa sổ không focus. Dựa vào tài liệu, chưa thấy file session thật có `waiting` (xem `PLAN.md` mục 9).
-- Đợt C1 (2026-10-16, chưa commit): kéo vạch giữa các pane trong chế độ lưới (`src/components/PaneDividers.tsx`). Tỉ lệ không lưu qua lần mở lại app.
-- Đợt D1 (2026-10-16, chưa commit): nhận xét từng dòng diff trong panel Thay đổi, gửi thành một prompt dán vào tab Claude cùng worktree, không Enter (`src/lib/review.ts`, `ChangesPanel.tsx`). Chưa thử với Claude Code thật: chưa biết paste nhiều dòng có hiện `[Pasted text]` và Enter có gửi được không.
-- Đợt E1 (2026-10-16, chưa commit): nút "Gửi tới worktree mới" (`ParallelDialog.tsx`). Prompt chỉ được dán, người dùng nhấn Enter ở từng tab. Nếu worktree mới hiện trust prompt thì prompt chờ đến khi Claude ghi file session.
-- Đợt E2 (2026-10-16, chưa commit): bảng so sánh worktree của đợt vừa tạo (`CompareDialog.tsx`, nút cán cân): số file, `+/-`, kết quả `compareCommand` (đặt trong `config.json`, ví dụ `"npm test"`). "Chọn" bản thắng mới chỉ đánh dấu, E3 sẽ merge. Chỉ nhớ đợt mới nhất, mất khi tắt app. Chưa chạy lệnh kiểm tra thật trong Tauri.
-- Kiểm tự động: `npm run test:e2e` (36 test Playwright, Tauri giả, pass 2026-10-16), `cargo test` (26 pass, 3 `--ignored`, chạy lại 2026-10-16 sau E2), `cargo clippy` sạch, `npm run build`.
+- Nhánh `main` khớp `origin/main` (`87fa33b`), working tree sạch trước khi viết file này. Remote `origin` là `github.com/hakienit/ikeTerm.git`.
+- Đã code từ trước (đều đã commit): Phase 0 đến 7, panel Thay đổi, `Cmd+J`, gửi prompt nhiều agent, khôi phục phiên (`--resume`), thông báo khi agent xong, sidebar hai tầng, prompt đã lưu, hỏi Claude khi gặp stack trace, trạng thái "cần bạn", kéo vạch pane, nhận xét diff, gửi tới worktree mới, bảng so sánh worktree.
+- Phiên 2026-10-19 thêm bốn mục từ danh sách ưu tiên đối thủ (`docs/competitors/README.md`, top 5), đã commit và push:
+  - `cd09988` hạng 3: `Cmd+Shift+N` (Windows `Ctrl+Shift+N`) nhảy tới tab đang chờ bạn kế tiếp, mọi repo, quay vòng. Tooltip trên dòng tiêu đề sidebar.
+  - `a12c2d4` hạng 1: sidebar xếp tab trong từng worktree theo `cần bạn`, `rảnh`, `đang chạy`, còn lại. Dòng agent hiện thời gian ở trạng thái. Mốc `since` do `useAgents` ghi ở frontend (`src/lib/tracking.ts`), tính lại khi mở app.
+  - `2e67b5c` hạng 2: trong hộp thoại gửi nhiều agent, agent `busy` hoặc `waiting` được xếp hàng, prompt tự dán và Enter khi agent thành `idle`. Một prompt mỗi tab, trong bộ nhớ, mất khi khởi động lại. Có nút hủy trên hàng tab. Hàm `submitPrompt` trong `src/lib/paste.ts` dùng chung với fan-out.
+  - `38558cf` và `87fa33b` hạng 4: nút Dừng trên hàng tab (khi `busy`, `waiting` hoặc `shell`) ghi Esc vào PTY. Giữ tab và phiên. Trạng thái `shell` hiện là "lệnh nền đang chạy". Chấm `idle` giờ có nhãn "rảnh".
+- Automation Orca `7f414f0b-4138-4589-8fff-e6271605e731` "ikeTerm competitor research": hằng ngày 09:00 `Asia/Saigon`, provider `claude`, `--model claude-sonnet-5-5 --effort medium`, worktree mới mỗi lần từ `main`, commit rồi push `docs/competitors/` lên `main`. **Đang tắt.** Prompt do tôi dựng lại, không phải bản gốc. Tác vụ cũ cùng tên trong Scheduled tasks của Claude vẫn Paused. Đừng bật cả hai. Bật bằng `orca automations edit <id> --enabled`.
+- Kiểm tự động: `npm run test:e2e` 40 test pass (2026-10-19, Tauri giả), `tsc --noEmit` sạch. `cargo test` và `cargo clippy` **không chạy lại** phiên này, vì không sửa Rust. Lần pass gần nhất ghi nhận: 26 test, 3 `--ignored`, sạch clippy (2026-10-16).
 
 ## Quy ước làm việc với người dùng
 
 - Người dùng ít thời gian, muốn bạn tự làm, tự test, tự sửa. Trả lời tiếng Việt, ngắn.
-- **Chỉ commit khi người dùng nói "commit".** Không push. Không build bundle (`tauri build`) cho tới khi họ nói. "tốt", "ok" không phải lệnh commit.
+- **Chỉ commit khi người dùng nói "commit". Chỉ push khi họ nói "push".** Phiên này họ nói cả hai mỗi lần ("commit và push"). Không build bundle (`tauri build`) cho tới khi họ nói. "tốt", "ok" không phải lệnh commit.
 - Tác giả đã đặt riêng cho repo: `Ha Kien IT <hakien.it.antdev@gmail.com>` (`git config --local`). Cuối commit thêm dòng `Co-Authored-By` theo hướng dẫn của phiên.
 - Mọi lệnh `claude` để test chỉ dùng `--model claude-haiku-5-5`.
-- Lệnh shell thêm tiền tố `rtk`. Cargo cần `export PATH="$HOME/.cargo/bin:$PATH"`.
-- Chạy app: `npm run tauri dev` (Vite ở `localhost:1420`). Tiến trình dev của phiên trước **đã kết thúc**, phải chạy lại để nạp phần Rust mới.
+- Lệnh shell thêm tiền tố `rtk`. Output của `rtk` có thể bị nén và đứt đoạn. Dùng `rtk proxy <lệnh>` để đọc đủ, chỉ cho lệnh chỉ đọc. `rtk grep` không nhận `--include`. Cargo cần `export PATH="$HOME/.cargo/bin:$PATH"`.
+- Chạy app: `npm run tauri dev` (Vite ở `localhost:1420`). Không có tiến trình dev nào đang chạy.
+- Repo dùng LES (`~/.les-agents`). Đọc adapter và `les-bootstrap` theo `LES-AGENT.md`. Trả lời task có footer `LES status` và `Session`.
+- Máy chạy báo cáo đối thủ từ xa không có `~/.les-agents`.
+
+## Đã kiểm thật phiên này
+
+Thử bằng `claude` 2.1.301 thật, `--model claude-haiku-5-5` và `--allowedTools 'Bash(sleep *)'`, trong PTY, ngoài repo (2026-10-19):
+
+- Ghi Esc (`\x1b`) vào PTY ngắt lượt trong khoảng 0,7 giây và giết lệnh Bash tiền cảnh. Tiến trình `claude`, tab và phiên còn.
+- Lệnh `run_in_background` **vẫn chạy** sau Esc.
+- Sau Esc, `~/.claude/sessions/<pid>.json` có `status: "shell"`, không phải `idle`, và giữ `shell` suốt 30 giây theo dõi. Hệ quả: hàng đợi prompt (chờ `idle`) không gửi khi agent còn lệnh nền, và không báo lý do.
+- Bài học cũ vẫn đúng: pid của PTY child trùng file session; `claude -p --resume <id>` giữ session id; tổng usage Rust khớp script Python trên 1 session.
 
 ## Chưa kiểm (đừng báo là xong)
 
-Người dùng cho biết họ không kiểm tay được (2026-10-16). Các mục dưới chỉ có bằng chứng e2e hoặc không có bằng chứng; đừng ghi là đã kiểm.
+Chỉ có bằng chứng e2e (React trong Chromium, Rust giả) hoặc không có bằng chứng. Chưa thử trong cửa sổ Tauri thật:
 
-Tất cả mục dưới chưa được thử trong cửa sổ Tauri thật. E2E chỉ chạy React trong Chromium với Rust giả.
-
-- Khôi phục phiên: đóng rồi mở lại app, tab Claude resume đúng.
-- Thông báo hệ thống khi agent busy sang idle (macOS hỏi quyền lần đầu).
-- Gửi prompt nhiều agent: Enter gửi riêng sau paste có được Claude Code nhận không. Nếu không, đổi sang gửi `\r` cùng lúc.
-- Panel Thay đổi, prompt đã lưu, tìm, zoom, link (Cmd+click), kéo thả.
-- Hỏi Claude khi gặp stack trace ở tab Shell.
-- Giao diện sau polish: chữ "ikeTerm" ở sidebar không đè nút cửa sổ macOS (padding trái 80px là ước lượng), màu terminal và con trỏ.
+- Hàng đợi prompt và `Cmd+Shift+N` với Claude Code thật. Còn mở: Enter ngay sau khi dán có được nhận không (fan-out cũng dùng cách này), gợi ý chữ mờ của Claude Code có dính vào prompt không.
+- Nút Dừng ở trạng thái `shell`: Esc lần hai không có lượt để ngắt, chưa biết có vô hại hoàn toàn không. Esc ở hộp xin quyền (`waiting`) chưa thử.
+- Thời gian ở trạng thái (`since`): không có test cho phần hiển thị thời gian. Sai lệch tới một lần poll (3 giây).
+- Hộp thoại "Teach auto mode about your environment?" hiện ở cuối lần thử Esc. Chưa rõ nguyên nhân.
+- Khôi phục phiên, thông báo khi xong, panel Thay đổi, prompt đã lưu, tìm, zoom, link, kéo thả, hỏi Claude khi gặp stack trace, giao diện sau polish (padding trái 80px ở sidebar là ước lượng).
 - Windows: toàn bộ chưa làm.
 - Lần đầu quét `~/.claude/projects` (369 MB) của Usage có chậm không.
-
-Đã kiểm thật: pid của PTY child trùng `~/.claude/sessions/<pid>.json` (`cargo test real_claude_pid_matches_session_file -- --ignored`); `claude -p --resume <id>` giữ nguyên session id; tổng usage Rust khớp script Python trên 1 session.
+- Gate B (mở `.app` từ Finder) đạt 2026-10-15 theo người dùng báo, tôi chưa tự quan sát.
 
 ## Bẫy đã gặp
 
@@ -52,7 +57,17 @@ Tất cả mục dưới chưa được thử trong cửa sổ Tauri thật. E2E
 - Route Headroom thỉnh thoảng trả `400 system.4.type`, `claude -p` tự thử lại 2 lần.
 - `ls` trong `~/.claude/projects` cần `cd` vào thư mục, tên thư mục bắt đầu bằng `-`.
 - Polling dừng khi cửa sổ ẩn, nên không có thông báo khi thu nhỏ cửa sổ.
+- Trạng thái `status` của Claude Code có giá trị ngoài `busy`, `idle`, `waiting`: đã thấy `shell`. Mọi chỗ so sánh status phải chịu được giá trị lạ.
+- Trong e2e, StrictMode làm `pty_kill` chạy sẵn cho vài tab ở dev. Test nên so số lần gọi trước và sau, không đòi bằng 0. Chấm trạng thái hiện cả ở sidebar và thanh tab, nên locator `img` cần `.first()`.
 
-## Việc tiếp theo (chọn theo người dùng)
+## Đề xuất, chờ người dùng quyết
 
-Kiểm tay các mục "Chưa kiểm" ở trên trong `npm run tauri dev` trước, vì chúng là rủi ro lớn nhất. Sau đó: chỉ số "cần bạn / đang chạy" ở thanh trên, usage ở status bar, hỗ trợ merge (3.2 số 7), chia pane kéo đổi kích thước (số 8), Phase 8 (đóng gói, Windows) khi người dùng cho phép build.
+- **Giết lệnh nền thật (hạng 4 đầy đủ):** lệnh nền là tiến trình con của `claude`, nhưng MCP server cũng vậy. Giết cả cây sẽ phá phiên. Cần phân biệt hai loại, thử với một MCP server thật. Chưa làm.
+- **Hạng 5, steer:** nhắn thêm khi agent đang chạy (Superset desktop 1.37.0). Cần kiểm Claude Code nhận input giữa lượt không. Hàng đợi (hạng 2) và steer có thể dùng chung cơ chế gửi.
+- Gợi ý: khi agent ở `shell`, báo lý do prompt xếp hàng chưa gửi.
+- Bật automation đối thủ sau khi `main` đã có các thay đổi mong muốn.
+- Còn lại từ trước: usage ở status bar, hỗ trợ merge (3.2 số 7), Phase 8 (đóng gói, Windows) khi người dùng cho phép build. `PLAN.md` chưa được cập nhật trong phiên này cho bốn mục trên.
+
+## Đã cũ hoặc không chắc
+
+- Danh sách "đã có" trong `docs/competitors/README.md` có thể chưa gồm `Cmd+Shift+N`, hàng đợi prompt, nút Dừng và sắp xếp theo ưu tiên. Lần chạy automation đầu có thể đề xuất lại chúng. Nên thêm vào danh sách "Đã có" trước khi bật.
