@@ -66,8 +66,8 @@ Chỉ có bằng chứng e2e (React trong Chromium, Rust giả) hoặc không c�
 - **Hạng 5, steer (đã làm, chưa commit):** hộp thoại gửi nhiều agent có ô "Nhắn ngay cho agent đang chạy (steer)". Bật thì agent `busy` được chọn sẵn và nhận prompt ngay bằng `submitPrompt`; agent `waiting` vẫn xếp hàng. Đã thử `claude` thật (haiku-5-5, PTY, 2026-10-19): dán và Enter giữa lượt được nhận, Claude Code hiện "Press up to edit queued messages" và đọc tin ở ranh giới tool kế tiếp (câu trả lời có cả `DONE` và `PINEAPPLE`). Chưa thử trong cửa sổ Tauri thật. Chưa thử steer vào agent `shell`.
 - Gợi ý: khi agent ở `shell`, báo lý do prompt xếp hàng chưa gửi.
 - Bật automation đối thủ sau khi `main` đã có các thay đổi mong muốn.
-- Còn lại từ trước: usage ở status bar, hỗ trợ merge (3.2 số 7), Phase 8 (đóng gói, Windows) khi người dùng cho phép build. `PLAN.md` chưa được cập nhật trong phiên này cho bốn mục trên.
+- Còn lại từ trước: usage ở status bar, hỗ trợ merge (3.2 số 7), Phase 8 (đóng gói, Windows) khi người dùng cho phép build. `PLAN.md` mục 11.4b ghi năm mục top 5 đã làm.
 
 ## Đã cũ hoặc không chắc
 
-- Danh sách "đã có" trong `docs/competitors/README.md` có thể chưa gồm `Cmd+Shift+N`, hàng đợi prompt, nút Dừng và sắp xếp theo ưu tiên. Lần chạy automation đầu có thể đề xuất lại chúng. Nên thêm vào danh sách "Đã có" trước khi bật.
+- Danh sách "Đã có" trong `docs/competitors/README.md` đã gồm năm mục top 5 (cập nhật 2026-10-19, chưa commit), nên automation sẽ không đề xuất lại. Automation vẫn tắt, chờ người dùng quyết bật.

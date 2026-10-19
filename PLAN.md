@@ -540,6 +540,16 @@ Thứ tự đề xuất: A, rồi B, rồi C1, rồi D1, rồi E1. Lý do: A gi�
 4. Lưu scrollback xuống đĩa (C2). Mặc định: không làm cho đến khi bạn đồng ý.
 5. Agent khác (Codex, Gemini, OpenCode): preset chạy được, nhưng chỉ Claude có badge trạng thái. Mặc định: chỉ hỗ trợ Claude.
 
+### 11.4b Đã làm từ danh sách ưu tiên đối thủ (2026-10-19)
+
+Từ top 5 của `docs/competitors/README.md`. Kiểm bằng e2e (Tauri giả), chưa kiểm trong cửa sổ Tauri thật.
+
+- Hạng 1 `a12c2d4`: sidebar xếp tab theo `cần bạn`, `rảnh`, `đang chạy`; dòng agent hiện thời gian ở trạng thái.
+- Hạng 2 `2e67b5c`: hàng đợi prompt, mỗi tab một prompt, gửi khi agent `idle`. `261ec9a`: dòng agent báo "chờ lệnh nền xong" khi trạng thái là `shell`.
+- Hạng 3 `cd09988`: `Cmd+Shift+N` nhảy tới tab đang chờ bạn.
+- Hạng 4 `38558cf`, `87fa33b`: nút Dừng gửi Esc, giữ tab và phiên. Lệnh nền vẫn chạy (đã thử với `claude` thật). Giết lệnh nền chưa làm: MCP server cũng là tiến trình con của `claude`.
+- Hạng 5 `282eb60`: steer, ô trong hộp thoại fan-out gửi ngay cho agent `busy`. Đã thử với `claude` thật: tin dán giữa lượt được đọc ở ranh giới tool kế tiếp.
+
 ### 11.5 Không lấy
 
 Trình duyệt nhúng, design mode, editor tích hợp, GitHub hay Linear trong app, SSH và remote, app mobile, sandbox cloud, tự động hóa theo lịch, đổi tài khoản nóng, máy chủ MCP và socket điều khiển từ bên ngoài. Lý do: ngoài LOCAL_ONLY hoặc chưa có nhu cầu (mục 3.3). Điều khiển bằng lệnh (cmux, Orca, Superset) có thể xét lại sau đợt E nếu bạn muốn cho agent tự mở worktree.
