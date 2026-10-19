@@ -396,6 +396,19 @@ test("fan-out sends the prompt to the chosen Claude tabs, paste first, then Ente
   expect(writes.some((w) => w.id === busyId)).toBe(false);
 });
 
+test("the stop button sends Esc to a busy agent, keeps its tab, and is absent for an idle agent", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await openClaudeTab(page); // pid 4000
+  const id = await spawnedId(page, 1);
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
+  const killsBefore = (await callsTo(page, "pty_kill")).length; // StrictMode's remount kills the first pty in dev
+  await page.getByRole("button", { name: /Dừng agent/ }).click({ force: true });
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toEqual([{ id, data: "\x1b" }]);
+  expect(await callsTo(page, "pty_kill")).toHaveLength(killsBefore);
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await expect(page.getByRole("button", { name: /Dừng agent/ })).toHaveCount(0, { timeout: 8000 });
+});
+
 test("a prompt queued for a busy agent is sent only when that agent turns idle, and a cancelled one is never sent", async ({ page }) => {
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
   await openClaudeTab(page); // pid 4000, busy

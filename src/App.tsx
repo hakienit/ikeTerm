@@ -262,6 +262,11 @@ export default function App() {
     setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
   }
 
+  /** Esc interrupts the turn that Claude Code is on and keeps the tab and the session. ponytail: background commands it started keep running. Kill the process tree if people need that. */
+  function stopAgent(id: string) {
+    invoke("pty_write", { id, data: "\x1b" }).catch((e) => setError(String(e)));
+  }
+
   async function closeTab(id: string) {
     const closing = tabs.find((t) => t.id === id);
     if (!closing) return;
@@ -419,6 +424,7 @@ export default function App() {
           agents={agents}
           queued={queued}
           onCancelQueued={dropQueued}
+          onStopTab={stopAgent}
           worktreeStatus={worktreeStatus}
           busyCount={busyCount}
           onOpenRepo={openRepo}
