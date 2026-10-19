@@ -9,24 +9,25 @@ export type FanTarget = { id: string; label: string; status: string | null };
 
 type Props = { open: boolean; onOpenChange: (open: boolean) => void; targets: FanTarget[]; onQueue: (id: string, prompt: string) => void };
 
-/** Typing into a busy agent, or one that waits on a permission prompt, would answer the wrong question. Those tabs get the prompt when they turn idle. */
-const sendsNow = (t: FanTarget) => t.status !== "busy" && t.status !== "waiting";
+/** Typing into a waiting agent would answer its permission prompt, so it always queues. A busy agent queues too, unless the user steers: Claude Code takes a message sent mid-turn and reads it at the next tool boundary. */
+const sendsNow = (t: FanTarget, steer: boolean) => (t.status === "busy" ? steer : t.status !== "waiting");
 
 /** Sends one prompt to several Claude tabs at once, as Orca's parallel worktrees do. Only an explicit Send writes or queues anything. */
 export function FanOutDialog({ open, onOpenChange, targets, onQueue }: Props) {
   const [prompt, setPrompt] = useState("");
   // Tabs the user changed. Everything else follows the default: pick agents that are not busy.
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const [steer, setSteer] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const picked = (t: FanTarget) => overrides[t.id] ?? t.status !== "busy";
+  const picked = (t: FanTarget) => overrides[t.id] ?? (t.status !== "busy" || steer);
   const chosen = targets.filter(picked);
-  const queuedCount = chosen.filter((t) => !sendsNow(t)).length;
+  const queuedCount = chosen.filter((t) => !sendsNow(t, steer)).length;
 
   async function send() {
     setError(null);
     try {
-      for (const t of chosen) if (!sendsNow(t)) onQueue(t.id, prompt.trim());
-      await Promise.all(chosen.filter(sendsNow).map((t) => submitPrompt(t.id, prompt.trim())));
+      for (const t of chosen) if (!sendsNow(t, steer)) onQueue(t.id, prompt.trim());
+      await Promise.all(chosen.filter((t) => sendsNow(t, steer)).map((t) => submitPrompt(t.id, prompt.trim())));
       setPrompt("");
       onOpenChange(false);
     } catch (e) {
@@ -56,6 +57,10 @@ export function FanOutDialog({ open, onOpenChange, targets, onQueue }: Props) {
             </li>
           ))}
         </ul>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={steer} onChange={(e) => setSteer(e.target.checked)} />
+          Nhắn ngay cho agent đang chạy (steer), không chờ rảnh
+        </label>
         {error && <p className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>

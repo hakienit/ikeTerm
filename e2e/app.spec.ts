@@ -421,7 +421,7 @@ test("a prompt queued for a busy agent is sent only when that agent turns idle, 
   await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
   await page.getByRole("button", { name: "Gửi prompt tới nhiều agent" }).click();
   await page.getByRole("textbox", { name: "Prompt" }).fill("run the tests");
-  await page.getByRole("checkbox").check(); // the busy agent starts unchecked
+  await page.getByRole("checkbox").first().check(); // the busy agent starts unchecked
   await page.getByRole("button", { name: "Gửi tới 1 agent (1 xếp hàng)" }).click();
   await expect(page.getByTestId("agent-line")).toContainText("xếp hàng 1 prompt");
   await page.waitForTimeout(4000);
@@ -442,12 +442,26 @@ test("a prompt queued for a busy agent is sent only when that agent turns idle, 
   await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
   await page.getByRole("button", { name: "Gửi prompt tới nhiều agent" }).click();
   await page.getByRole("textbox", { name: "Prompt" }).fill("run the tests");
-  await page.getByRole("checkbox").check();
+  await page.getByRole("checkbox").first().check();
   await page.getByRole("button", { name: "Gửi tới 1 agent (1 xếp hàng)" }).click();
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
   await expect.poll(async () => (await callsTo(page, "pty_write")).length, { timeout: 8000 }).toBe(2);
   const writes = (await callsTo(page, "pty_write")).map((c) => c.args);
   expect(writes).toEqual([{ id: busyId, data: "\x1b[200~run the tests\x1b[201~" }, { id: busyId, data: "\r" }]);
+  await expect(page.getByTestId("agent-line")).not.toContainText("xếp hàng");
+});
+
+test("steer sends to a busy agent at once", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await openClaudeTab(page); // pid 4000, busy
+  const id = await spawnedId(page, 1);
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
+  await page.getByRole("button", { name: "Gửi prompt tới nhiều agent" }).click();
+  await page.getByRole("textbox", { name: "Prompt" }).fill("also add tests");
+  await page.getByRole("checkbox", { name: /steer/ }).check(); // a busy agent is then picked by default
+  await page.getByRole("button", { name: "Gửi tới 1 agent" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).length, { timeout: 8000 }).toBe(2);
+  expect((await callsTo(page, "pty_write")).map((c) => c.args)).toEqual([{ id, data: "\x1b[200~also add tests\x1b[201~" }, { id, data: "\r" }]);
   await expect(page.getByTestId("agent-line")).not.toContainText("xếp hàng");
 });
 
