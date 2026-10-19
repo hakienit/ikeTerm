@@ -115,7 +115,7 @@ fn search_sessions(projects: &Path, session_ids: &[String], query: &str) -> Vec<
             continue;
         }
         let Ok(text) = fs::read_to_string(&file) else { continue };
-        if let Some(snippet) = text.lines().filter_map(message_text).filter_map(|t| snippet(&t, &needle)).last() {
+        if let Some(snippet) = text.lines().filter_map(message_text).filter_map(|t| snippet(&t, &needle)).next_back() {
             hits.push(SessionHit { session_id: id.clone(), snippet });
         }
     }
