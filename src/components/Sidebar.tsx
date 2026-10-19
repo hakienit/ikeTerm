@@ -243,7 +243,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
 type RowProps = { tab: Tab; agent: AgentInfo | undefined; queued: boolean; onCancelQueued: (id: string) => void; onStop: (id: string) => void; now: number; indent: string; active: boolean; onSelect: (tab: Tab) => void; onClose: (id: string) => void };
 
 /** Claude Code's own status words in Vietnamese. Any other value shows as it is. */
-const STATUS_LABEL: Record<string, string> = { busy: "đang chạy", idle: "rảnh", waiting: "cần bạn" };
+const STATUS_LABEL: Record<string, string> = { busy: "đang chạy", idle: "rảnh", waiting: "cần bạn", shell: "lệnh nền đang chạy" };
 
 /** Tabs that need a look come first: waiting, then idle, then busy, then the rest. The sort is stable, so ties keep the strip order. */
 const RANK: Record<string, number> = { waiting: 0, idle: 1, busy: 2 };
@@ -290,8 +290,8 @@ function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, activ
         </span>
         {tab.exited ? <span className="shrink-0 text-xs">đã thoát</span> : <AgentDot agent={agent} />}
       </button>
-      {(agent?.status === "busy" || needsYou(agent)) && !tab.exited && (
-        <Button variant="ghost" size="icon-xs" aria-label={`Dừng agent ${tab.title}`} title="Dừng việc đang làm (gửi Esc), giữ tab và phiên" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => onStop(tab.id)}>
+      {(agent?.status === "busy" || agent?.status === "shell" || needsYou(agent)) && !tab.exited && (
+        <Button variant="ghost" size="icon-xs" aria-label={`Dừng agent ${tab.title}`} title="Dừng việc đang làm (gửi Esc), giữ tab và phiên. Lệnh nền vẫn chạy." className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => onStop(tab.id)}>
           <Square />
         </Button>
       )}
@@ -318,7 +318,8 @@ export function AgentDot({ agent }: { agent: AgentInfo | undefined }) {
   if (needsYou(agent)) return <BellRing role="img" aria-label="Cần bạn" className="size-3.5 shrink-0 animate-pulse text-amber-500"><title>{agent.waitingFor ?? "Cần bạn"}</title></BellRing>;
   if (agent.status === "busy") return <LoaderCircle aria-label="Đang chạy" className="size-3.5 shrink-0 animate-spin text-amber-500" />;
   const color = agent.status === "idle" ? "bg-muted-foreground" : "bg-amber-500";
-  return <span role="img" aria-label={agent.status} title={agent.status} className={cn("size-2 shrink-0 rounded-full", color)} />;
+  const label = STATUS_LABEL[agent.status] ?? agent.status;
+  return <span role="img" aria-label={label} title={label} className={cn("size-2 shrink-0 rounded-full", color)} />;
 }
 
 /** `±3 ↑1 ↓2`: changed files, commits ahead of and behind upstream. Shows nothing when all are zero. */

@@ -47,7 +47,7 @@ test("tab badge follows the session status, matched by pty pid", async ({ page }
   await expect(page.getByText("1 agent đang chạy").first()).toBeVisible();
   await expect(page.getByTestId("agent-line")).toHaveText("fix login · đang chạy");
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: "fix login" } } });
-  await expect(page.getByRole("img", { name: "idle" }).first()).toBeVisible({ timeout: 8000 });
+  await expect(page.getByRole("img", { name: "rảnh" }).first()).toBeVisible({ timeout: 8000 });
   await expect(page.getByTestId("agent-line")).toHaveText("fix login · rảnh");
   await setFake(page, { agents: { 4000: { status: "stalled", sessionId: "s", name: null } } });
   await expect(page.getByRole("img", { name: "stalled" }).first()).toBeVisible({ timeout: 8000 });
@@ -407,6 +407,11 @@ test("the stop button sends Esc to a busy agent, keeps its tab, and is absent fo
   expect(await callsTo(page, "pty_kill")).toHaveLength(killsBefore);
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
   await expect(page.getByRole("button", { name: /Dừng agent/ })).toHaveCount(0, { timeout: 8000 });
+  // Claude Code reports "shell" while a background command runs after the turn ended.
+  await setFake(page, { agents: { 4000: { status: "shell", sessionId: "a", name: null } } });
+  await expect(page.getByTestId("agent-line")).toContainText("lệnh nền đang chạy", { timeout: 8000 });
+  await expect(page.getByRole("img", { name: "lệnh nền đang chạy" }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /Dừng agent/ })).toHaveCount(1);
 });
 
 test("a prompt queued for a busy agent is sent only when that agent turns idle, and a cancelled one is never sent", async ({ page }) => {
@@ -474,7 +479,7 @@ test("notifies when an agent finishes while the window is not focused, and only 
   await expect(page.getByLabel("Đang chạy").first()).toBeVisible();
   // Focused window: busy to idle gives no notice.
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: null } } });
-  await expect(page.getByRole("img", { name: "idle" }).first()).toBeVisible({ timeout: 8000 });
+  await expect(page.getByRole("img", { name: "rảnh" }).first()).toBeVisible({ timeout: 8000 });
   expect(await callsTo(page, "notification")).toHaveLength(0);
   // Unfocused window: the next busy to idle does.
   await page.evaluate(() => (document.hasFocus = () => false));
