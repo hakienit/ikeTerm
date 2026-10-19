@@ -4,14 +4,14 @@ File này là chỉ mục. Mỗi lần chạy ghi chi tiết vào file theo ngà
 
 Phạm vi: ikeTerm là terminal desktop LOCAL_ONLY, chỉ hỗ trợ Claude Code, không có trình duyệt nhúng, remote/SSH hay cloud sandbox. Đã có, không đề xuất lại: badge trạng thái tab, chỉ báo đang chờ bạn, lưới pane kéo đổi kích thước, nhận xét diff từng dòng gửi cho Claude, một prompt gửi tới N worktree, bảng so sánh worktree, khôi phục phiên, màn hình usage, prompt đã lưu, fan-out prompt tới nhiều agent. Cũng đã có: hỏi xác nhận khi đóng tab Claude đang busy, kéo file vào tab để dán đường dẫn. Đã có từ 2026-10-19 (năm mục top 5 của lần chạy trước, đừng đề xuất lại): sắp tab trong từng worktree theo ưu tiên kèm thời gian ở trạng thái, hàng đợi prompt gửi khi agent rảnh, phím `Cmd+Shift+N` nhảy tới tab đang chờ bạn, nút Dừng giữ tab và phiên (gửi Esc, lệnh nền vẫn chạy), steer (nhắn ngay cho agent đang chạy từ hộp thoại fan-out). Chưa có: giết lệnh nền thật.
 
-Cập nhật lần cuối: 2026-10-19.
+Cập nhật lần cuối: 2026-10-19 (lần chạy thứ ba).
 
 ## Top 5 ý tưởng
 
 Xếp theo giá trị với người chạy nhiều agent cùng lúc. Năm mục top 5 của lần chạy trước đã làm xong (xem phạm vi ở trên), nên danh sách này lấy lại từ mục từng rớt và mục mới của lần chạy thứ hai 2026-10-19. Chi tiết ở file theo ngày.
 
 1. **Giữ máy không ngủ khi có agent đang chạy**. Nguồn: Kanban Code README (đọc 2026-10-16, 2026-10-17), cmux nightly 4/10 (đọc 2026-10-19). Chưa có trong ikeTerm (grep `caffeinate` không ra). Dễ trên macOS: chạy `caffeinate` khi còn tab busy. Cần kiểm trên Windows. Chưa thấy trong bản ổn định cmux.
-2. **Copy hoặc symlink file không theo git vào worktree mới**. Nguồn: agent-deck README (`.worktreeinclude`, đọc 2026-10-19) và parallel-code README (symlink `node_modules` và thư mục gitignore, đọc 2026-10-19, công cụ mới). Hiện ikeTerm chỉ có `worktreePostCreate`. Cần quyết định: symlink `node_modules` có thể ghi ngược vào bản chính, copy an toàn hơn.
+2. **Copy hoặc symlink file không theo git vào worktree mới**. Nguồn: agent-deck README (`.worktreeinclude`), parallel-code README (symlink `node_modules` và thư mục gitignore) và ccmanager README (`.worktreeinclude`, công cụ mới lần ba), đều đọc 2026-10-19. Ba nguồn độc lập cho cùng nhu cầu. Hiện ikeTerm chỉ có `worktreePostCreate`. Cần quyết định: symlink `node_modules` có thể ghi ngược vào bản chính, copy an toàn hơn.
 3. **Nhảy về tab vừa gửi prompt** (sau fan-out). Nguồn: cmux 0.65.2 (16/10, ⌘⇧B), đọc 2026-10-19. Dễ: ikeTerm nhớ id tab gửi cuối. Bổ sung cho `Cmd+Shift+N` và Chuyển nhanh đã có.
 4. **Tìm theo nội dung trong các phiên đang mở**. Nguồn: cmux 0.65.2 (⌘⌥F), Kanban Code README (đọc 2026-10-19). Vừa: Chuyển nhanh (`JumpDialog.tsx`) chỉ tìm nhãn tab và worktree. Cần đọc file session `.jsonl` của Claude (chỉ đọc).
 5. **Tìm và dọn worktree bị mồ côi**. Nguồn: Kanban Code README (đọc 2026-10-19) và v0.1.27 (29/4, đọc 2026-10-19). ikeTerm chưa có (grep `prune` không ra). Dùng `git worktree list`, cần xác nhận trước khi xóa, không tự xóa branch.
@@ -25,6 +25,9 @@ Rớt khỏi top 5 lần này (vẫn có giá trị, xem file theo ngày):
 - Chip trạng thái dev server cho từng worktree (Deck 2.9.0, 10/10). Vẫn đúng.
 - Daemon giữ PTY để phiên sống khi đóng app (graith, README đọc 2026-10-18). Lớn, liên quan C2. Cần quyết định trước khi làm.
 - Nháp prompt chưa gửi còn sau khi khởi động lại (parallel-code v2.0.0, 10/9). Chưa kiểm ikeTerm có giữ nháp không.
+- Dán ảnh từ clipboard vào tab Claude (Emdash v1.2.6, 21/9, đọc 2026-10-19 lần ba). Vừa: `TerminalView.tsx` chỉ dán văn bản. Ghi ảnh ra file tạm rồi dán đường dẫn; cần kiểm Claude Code đọc ảnh theo đường dẫn.
+- Cần kiểm, chưa đề xuất: hàng đợi prompt và fan-out có ghi đè chữ người dùng gõ dở trong ô nhập của Claude không (agent-deck v1.16.27/28); khôi phục phiên có khởi động mọi tab cùng lúc không (herdr v0.9.2).
+- Copy dữ liệu phiên Claude sang worktree mới để `--resume` dùng được (ccmanager README, đọc 2026-10-19). Vừa, cần quyết định vì ghi vào `~/.claude/projects/`.
 
 ## Bảng các công cụ đã thấy
 
@@ -63,9 +66,11 @@ Trạng thái:
 | parallel-code (`johannesjo/parallel-code`) | còn hoạt động (v4.0.0, 10/10). Mới 2026-10-19 lần hai | https://github.com/johannesjo/parallel-code/releases | MIT. macOS và Linux. Symlink `node_modules` vào worktree. Điện thoại, Docker, CI GitHub: xung đột |
 | Emdash (`generalaction/emdash`) | còn hoạt động (v1.2.8, 10/10). Mới 2026-10-19 lần hai | https://github.com/generalaction/emdash/releases | Apache-2.0. Thêm mục vào cấu hình agent người dùng, usage, SSH, ticket, PR: xung đột |
 | FleetCode (`built-by-as/FleetCode`) | chưa xác minh (README đọc 2026-10-19 lần hai, không có bản phát hành hay ngày) | https://github.com/built-by-as/FleetCode | ISC. Không có gì mới so với ikeTerm |
+| ccmanager (`kbwo/ccmanager`) | còn hoạt động (v4.4.9, 18/10). Mới 2026-10-19 lần ba | https://github.com/kbwo/ccmanager/releases | MIT. CLI, không tmux. `.worktreeinclude`, copy dữ liệu phiên Claude giữa worktree. Tự duyệt prompt và hook lệnh: xung đột. Nền tảng chưa nêu rõ |
+| dmux (`standardagents/dmux`) | chưa xác minh (bản mới nhất v5.11.1, 16/8, hơn hai tháng; README đọc 2026-10-19 lần ba) | https://github.com/standardagents/dmux | MIT. CLI dùng tmux. Đặt tên bằng AI qua khóa API, tự merge và PR GitHub: xung đột. Không có gì mới đáng thêm. `dmux.ai` không thử |
 | ChatML (`chatml/chatml`) | chưa xác minh | không có nguồn chính | Chỉ thấy trong kết quả tìm kiếm, 2026-10-18 |
 
-Không có công cụ nào được đánh dấu ngừng trong hai lần chạy 2026-10-19.
+Không có công cụ nào được đánh dấu ngừng trong ba lần chạy 2026-10-19.
 
 ## Xung đột với LOCAL_ONLY hoặc quyết định trong PLAN.md
 
@@ -88,6 +93,9 @@ Không đưa vào top 5. Chỉ ghi nhận:
 - **herdr (2026-10-19)**: socket API tạo pane, gửi prompt giữa agent, chờ agent bị chặn. Xung đột mục 11.5 (socket điều khiển từ bên ngoài).
 - **parallel-code (2026-10-19 lần hai)**: app Android và push qua Tailscale, theo dõi CI của GitHub, Docker sandbox, tour thay đổi do LLM, trình duyệt xem trước. Xung đột LOCAL_ONLY, mục 11.5, không gọi GitHub.
 - **Emdash (2026-10-19 lần hai)**: thêm mục vào cấu hình agent cấp người dùng (xung đột mục 11.2), hiện hạn mức Claude Code và Codex (cấm hiện quota), SSH/SFTP, ticket, PR và merge trong app (LOCAL_ONLY, mục 11.5), telemetry tùy chọn.
+- **ccmanager (2026-10-19 lần ba)**: tự duyệt prompt "an toàn" (vi phạm cấm preset bỏ xác nhận quyền), hook đổi trạng thái chạy lệnh tùy ý (mục 11.5), devcontainer.
+- **dmux (2026-10-19 lần ba)**: đặt tên branch/commit bằng AI qua khóa API (LOCAL_ONLY), tự commit, merge và tạo GitHub PR (cấm tự merge, không gọi GitHub).
+- **Deck 2.10.0 (11/10) và Superset 1.37.0/CLI 1.38.0 (lần ba)**: Deck cài agent còn thiếu bằng lệnh tải từ mạng; Superset plugin (Neon, PostHog, Vercel), trigger đóng PR, `hosts add` SSH, điều khiển terminal từ CLI. Xung đột LOCAL_ONLY, plugin, mục 11.5. agent-deck v1.16.30: `agent-deck browser` và ngân sách chi phí (trình duyệt nhúng, cấm hiện tiền).
 - **Kanban Code v0.1.30 (5/7)**: tab trình duyệt WebView2 nhúng, Slack, Mutagen. Xung đột LOCAL_ONLY và mục 11.5.
 - **Cline Kanban** và **Claude Squad**: nút commit, push và PR tự động. Vi phạm "không tự push, không tự merge". Claude Squad còn có auto-accept, vi phạm cấm preset bỏ xác nhận quyền.
 
@@ -106,11 +114,12 @@ Không đưa vào top 5. Chỉ ghi nhận:
 - Lần hai 2026-10-19: trang releases đọc bằng WebFetch (tóm tắt tự động, có thể lược mục; một số trang bị cắt phần cuối). Vì vậy Orca âm báo/tạo worktree nền và Superset steer ở 1.37.0 chưa tái hiện được và ghi "chưa xác minh lại". Không có lỗi tải trang mới; không thử lại các trang lỗi DNS.
 - cmux: trang danh sách releases chỉ hiện nightly. Bản ổn định đọc qua `/releases/latest`.
 - Kết quả tìm kiếm về parallel-code, Emdash, FleetCode chỉ dùng để lấy tên; nội dung lấy từ README và releases của repo.
+- Lần ba 2026-10-19: trang releases đọc bằng WebFetch. Orca (36.107 ký tự cuối), cmux (9.303) và agent-deck (7.815) bị cắt, phần cuối chưa đọc. Superset steer ở desktop 1.37.0 (8/10) nay đã đọc hai lần: đã xác minh. Orca âm báo và worktree nền vẫn chưa xác minh lại. README của ccmanager và dmux không có số bản; số bản lấy từ trang releases, năm 2026 suy ra từ ngữ cảnh. Không có lỗi tải trang mới; không thử lại các trang lỗi DNS.
 - LES (`~/.les-agents`) không có trên máy chạy lần 2026-10-18 và 2026-10-19 (đường dẫn `/root/.les-agents`).
 
 ## Các file theo ngày (mới nhất trước)
 
-- [2026-10-19](./2026-10-19.md): lần chạy thứ hai ở cuối file (parallel-code, Emdash, FleetCode; đính chính Kanban Code có releases, parallel-code có thật, cmux 0.65.2 đã đối chiếu; top 5 mới). Lần đầu: agent-deck v1.16.30 và herdr v0.9.5 (mới, đọc từ nguồn chính), Deck 2.11.0 tín hiệu qua hook, Orca âm báo và worktree nền (v1.4.221–1.4.223), cmux nightly 4/10, Superset steer đính chính về 1.37.0, Kanban Code gom thông báo và dọn worktree mồ côi, Paseo chưa xác minh.
+- [2026-10-19](./2026-10-19.md): lần chạy thứ ba ở cuối file (ccmanager mới, dmux chưa xác minh; không có bản mới của 12 công cụ đã có; Superset steer đã xác minh; kiểm mã: tiêu đề tab an toàn, Cmd+C đúng; thêm ý dán ảnh clipboard; top 5 giữ nguyên, mục 2 thêm nguồn). Lần chạy thứ hai: (parallel-code, Emdash, FleetCode; đính chính Kanban Code có releases, parallel-code có thật, cmux 0.65.2 đã đối chiếu; top 5 mới). Lần đầu: agent-deck v1.16.30 và herdr v0.9.5 (mới, đọc từ nguồn chính), Deck 2.11.0 tín hiệu qua hook, Orca âm báo và worktree nền (v1.4.221–1.4.223), cmux nightly 4/10, Superset steer đính chính về 1.37.0, Kanban Code gom thông báo và dọn worktree mồ côi, Paseo chưa xác minh.
 - [2026-10-18](./2026-10-18.md): Orca v1.4.229 và 1.4.227 (dừng lệnh nền), đính chính Kanban Code (Windows), ba công cụ mới đọc từ nguồn chính (workmux, graith, Tortie), danh sách awesome đọc lại.
 - [2026-10-17](./2026-10-17.md): Deck 2.11.0, cmux 0.65.2 đã xác minh, Superset 1.38.0 chi tiết, ba công cụ mới (Orchestrator.inc, opentree, Orchestra).
 - [2026-10-16](./2026-10-16.md): báo cáo đầu tiên, chuyển từ `docs/competitors.md` sang đây (gồm cả lần 2 cùng ngày).
