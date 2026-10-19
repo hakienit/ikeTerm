@@ -47,4 +47,3 @@ jobs:
           releaseName: ${{ github.ref_name }}
           releaseDraft: false
           generateReleaseNotes: true
-          uploadUpdaterJson: true

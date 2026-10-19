@@ -1,34 +1,83 @@
+<div align="center">
+
+**English** · [Tiếng Việt](README.vi.md)
+
 # ikeTerm
 
-Terminal desktop cho vibecoding với [Claude Code](https://claude.com/claude-code): mỗi task một git worktree, mỗi worktree một agent, và một cửa sổ cho bạn thấy agent nào đang chạy, agent nào đang chờ bạn.
+**One git worktree per task. One Claude Code agent per worktree. One window that shows who is working and who is waiting for you.**
 
-Tauri 2, React 19, xterm.js. Chạy local trên macOS. Dùng đăng nhập Claude sẵn có, không cần API key. App chỉ gọi mạng để kiểm bản cập nhật (GitHub Releases), ngoài ra chỉ `claude` CLI gọi ra ngoài.
+A desktop terminal for vibecoding with [Claude Code](https://claude.com/claude-code). macOS, Apple silicon.
 
-> Công cụ cá nhân, phiên bản 0.1.0, chưa phát hành. Chưa có bản đóng gói, chưa có file LICENSE. Xem [Trạng thái](#trạng-thái).
+[**Download**](https://github.com/hakienit/ikeTerm/releases/latest) · [Install](#install) · [Features](#features) · [Status](#status) · [All screens](docs/index.html)
 
-![Không gian làm việc: sidebar có mục Cần bạn ghim trên đầu, bên phải là terminal Claude Code đang hỏi quyền](docs/assets/01-workspace.png)
+![Workspace: the sidebar pins a "Needs you" queue on top, and a Claude Code terminal asks for permission on the right](docs/assets/01-workspace.png)
 
-Ảnh trong repo là ảnh chụp của giao diện React thật, nhưng phần Rust được thay bằng dữ liệu mẫu và output terminal là văn bản mẫu. Xem [toàn bộ 16 màn hình](docs/index.html).
+</div>
 
-## Làm được gì
+> The screenshots are the real React UI, but the Rust side is replaced by sample data and the terminal output is sample text. No live Claude agent appears in them.
 
-- **Cây repo, worktree, tab.** Mỗi worktree hiện branch, số file đổi, ahead và behind. Mỗi tab Claude hiện trạng thái (cần bạn, đang chạy, lệnh nền, rảnh) và thời gian ở trạng thái đó.
-- **Hàng "Cần bạn".** Agent đang chờ quyền hoặc câu trả lời được ghim trên đầu sidebar, xếp theo thời gian chờ. `⌘⇧N` nhảy tới agent kế tiếp.
-- **Bảng Agents.** Nút Terminal | Agents ở thanh trên. Bảng ba cột theo trạng thái, mỗi thẻ có vài dòng cuối terminal, nút Mở và nút Dừng.
-- **Gửi prompt tới nhiều agent.** Chỉ agent rảnh nhận ngay. Agent bận xếp hàng và nhận khi rảnh. Tùy chọn nhắn ngay (steer).
-- **Một prompt, nhiều worktree.** Tạo N worktree, mở một tab Claude ở mỗi nơi, dán prompt. Bảng so sánh cho thấy kích cỡ diff và kết quả lệnh kiểm tra của từng worktree.
-- **Panel Thay đổi.** File đã đổi, diff tô màu, nhận xét từng dòng gửi vào tab Claude của worktree đó.
-- **Hỏi Claude.** Chọn đoạn output, hỏi, chèn câu trả lời vào tab. Gặp stack trace trong tab Shell thì có nút hỏi sẵn.
-- **Nhảy nhanh `⌘J`.** Tab, worktree và nội dung phiên Claude.
-- **Khôi phục phiên.** Mở lại app, các tab Claude chạy `claude --resume` với phiên cũ.
-- **Tự cập nhật.** Khi có release mới, thanh thông báo hiện dưới thanh trên. Một cú bấm tải bản mới với thanh tiến độ, cài, rồi khởi động lại app. Phát hành: nâng `version` trong `tauri.conf.json` và `Cargo.toml`, commit, rồi đẩy tag `vX.Y.Z`; GitHub Actions (`.github/workflows/release.yml`) build, ký và tạo release ngay trong repo này. Cần secret `TAURI_SIGNING_PRIVATE_KEY`. Repo đang private nên app chưa tải được bản cập nhật; cần đổi repo sang public. `scripts/release.sh` làm cùng việc trên máy local.
-- **Khác.** Thông báo khi agent xong hoặc cần bạn, nút Dừng (gửi Esc), prompt đã lưu, usage theo token, tìm trong scrollback, zoom, kéo thả file, dán ảnh clipboard thành đường dẫn, giữ máy thức khi có agent đang chạy (macOS).
+## Why ikeTerm
 
-Usage hiện token đã dùng, ước lượng từ transcript của Claude Code. Đó không phải tiền, và không có số quota còn lại.
+|  |  |
+| --- | --- |
+| **See every agent at once** | Each tab shows its state (needs you, running, background command, idle) and how long it has been in that state. Agents that wait on you are pinned on top. |
+| **Isolate every task** | A task is a git worktree, so parallel agents never touch the same files. Send one prompt to N new worktrees and compare the results side by side. |
+| **Stay on your own login** | ikeTerm runs the `claude` CLI you already use. No API key, no account, no telemetry. The only network call the app makes is the update check. |
 
-## Chạy thử
+Built with Tauri 2, React 19 and xterm.js.
 
-Cần: Node.js và npm, bộ công cụ Rust (`cargo`), Xcode Command Line Tools trên macOS, và `claude` CLI trong PATH.
+## Features
+
+### Know who needs you
+
+The **Needs you** queue sits at the top of the sidebar, ordered by waiting time. `⌘⇧N` jumps to the next waiting agent. A notification fires when an agent finishes or asks for permission.
+
+### Agents board
+
+Switch **Terminal | Agents** in the top bar. The board has three columns by state. Each card shows the last lines of the terminal, with Open and Stop buttons.
+
+![Agents board with three columns](docs/assets/03-agents.png)
+
+### One prompt, many agents
+
+- **Send to many tabs.** Idle agents get the prompt now. Busy agents queue it and receive it when they turn idle. An optional steer mode sends it right away.
+- **One prompt, many worktrees.** Create N worktrees, open a Claude tab in each, and paste the prompt. A compare table shows each worktree's diff size and the result of your check command.
+
+![Send one prompt to several agents](docs/assets/09-fan-out.png)
+
+### Review without leaving the app
+
+The **Changes** panel lists changed files with a colored diff. Line comments go straight into the Claude tab of that worktree.
+
+![Changes panel with a colored diff and line comments](docs/assets/06-changes.png)
+
+### And more
+
+- **Repo, worktree and tab tree.** Each worktree shows its branch, changed files, ahead and behind counts.
+- **Ask Claude.** Select terminal output, ask a question, and insert the answer into a tab. A stack trace in a Shell tab gets a ready-made Ask button.
+- **Quick jump `⌘J`.** Tabs, worktrees, and the content of Claude sessions.
+- **Session restore.** Reopen the app and the Claude tabs run `claude --resume` on their old sessions.
+- **Stop button.** Sends Esc to interrupt a busy agent and keeps the tab.
+- **Saved prompts, usage, search, zoom.** Usage counts tokens, estimated from Claude Code transcripts. It is not money and not a remaining quota.
+- **Drag and drop files, paste clipboard images** as file paths.
+- **Keeps your Mac awake** while an agent is busy (macOS).
+- **In-app updates.** A banner offers a newer release. One click downloads it with a progress bar, installs it, and restarts the app.
+
+## Install
+
+1. Download `ikeTerm_<version>_aarch64.dmg` from [Releases](https://github.com/hakienit/ikeTerm/releases/latest).
+2. Drag ikeTerm to Applications.
+3. The app is not signed with an Apple certificate. On first launch, right-click ikeTerm and choose **Open**, or run:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/ikeTerm.app
+   ```
+
+You also need the [`claude` CLI](https://claude.com/claude-code) in your `PATH`.
+
+### Build from source
+
+Needs Node.js and npm, the Rust toolchain (`cargo`), Xcode Command Line Tools, and `claude` in `PATH`.
 
 ```sh
 git clone https://github.com/hakienit/ikeTerm.git
@@ -37,48 +86,59 @@ npm install
 npm run tauri dev
 ```
 
-Cấu hình nằm ở `~/.iketerm/config.json`. Sao chép từ [`config.example.json`](config.example.json) rồi sửa. Các khóa chính: `presets`, `snippets`, `worktreeRoot` (mặc định `~/.iketerm/worktrees`), `worktreePostCreate`, `compareCommand`, `maxBusyAgents`.
+`npm run tauri build` needs the updater signing key in `TAURI_SIGNING_PRIVATE_KEY`, because the bundle config creates update artifacts.
 
-## Phím tắt (macOS)
+## Configuration
 
-| Phím | Việc |
+Config lives in `~/.iketerm/config.json`. Copy [`config.example.json`](config.example.json) and edit it. Main keys: `presets`, `snippets`, `worktreeRoot` (default `~/.iketerm/worktrees`), `worktreePostCreate`, `compareCommand`, `maxBusyAgents`.
+
+## Shortcuts (macOS)
+
+| Keys | Action |
 | --- | --- |
-| `⌘T` | Mở tab nhanh |
-| `⌘W` | Đóng tab |
-| `⌘1` tới `⌘9` | Chuyển tab |
-| `⌘J` | Nhảy tới tab, worktree, nội dung phiên |
-| `⌘⇧N` | Agent đang chờ bạn kế tiếp |
-| `⌘⇧B` | Về tab vừa nhận prompt gửi nhiều agent |
-| `⌘⇧A` | Hỏi Claude về đoạn đã chọn |
-| `⌘⇧G` | Bật tắt panel Thay đổi |
+| `⌘T` | Quick launch a tab |
+| `⌘W` | Close tab |
+| `⌘1` to `⌘9` | Switch tab |
+| `⌘J` | Jump to a tab, worktree or session content |
+| `⌘⇧N` | Next agent that waits on you |
+| `⌘⇧B` | Back to the tab that last received a multi-agent prompt |
+| `⌘⇧A` | Ask Claude about the selection |
+| `⌘⇧G` | Toggle the Changes panel |
 | `⌘⇧U` | Usage |
-| `⌘⇧P` | Prompt đã lưu |
-| `⌘F` | Tìm trong scrollback |
-| `⌘+` `⌘−` `⌘0` | Zoom chữ terminal |
+| `⌘⇧P` | Saved prompts |
+| `⌘F` | Search the scrollback |
+| `⌘+` `⌘−` `⌘0` | Zoom terminal text |
 
-Trên Windows dùng `Ctrl+Shift` thay cho `⌘`. Windows chưa được kiểm.
+## Status
 
-## Kiểm thử
+Version 0.1.1 is a personal tool in early release.
+
+- **Platform:** macOS on Apple silicon only. Windows is not done.
+- **Signing:** the app is not Apple-signed or notarized (see [Install](#install)). Updates are signed with a separate updater key.
+- **Tested:** type check, 54 end-to-end tests (the React UI in Chromium with a fake Rust side), and Rust unit tests.
+- **Not yet tried in a real Tauri window with a real Claude Code:** the prompt queue, the Agents board, the Needs you queue, the Changes panel, session restore, notifications, and the in-app update flow.
+- **Fragile by design:** state tracking reads Claude Code's internal files (`~/.claude/sessions`, `~/.claude/projects`). A new `claude` version can change them.
+- **Known gap:** while an agent runs a background command (status `shell`), a queued prompt waits and the app does not say why.
+- **No LICENSE file yet.**
+
+## Documentation
+
+- [`PLAN.md`](PLAN.md): scope, decisions, risks.
+- [`HANDOFF.md`](HANDOFF.md): latest working state, unverified items, pitfalls.
+- [`docs/ui-redesign-spec.md`](docs/ui-redesign-spec.md) and [`docs/ui-redesign-plan.md`](docs/ui-redesign-plan.md): the 2026-10-19 UI redesign.
+- [`docs/competitors/`](docs/competitors/): competitor research.
+- [`docs/index.html`](docs/index.html): one page with all 16 screens.
+
+## Development
 
 ```sh
-npx tsc --noEmit        # kiểu
-npm run test:e2e        # 51 test, giao diện React trong Chromium, Rust giả
-cd src-tauri && cargo test   # test Rust
+npx tsc --noEmit             # types
+npm run test:e2e             # 54 tests: React UI in Chromium, fake Rust
+cd src-tauri && cargo test   # Rust tests
 ```
 
-Tạo lại ảnh trong `docs/assets/`: `CAPTURE=1 npx playwright test capture`.
+Regenerate the screenshots in `docs/assets/` with `CAPTURE=1 npx playwright test capture`.
 
-## Trạng thái
+### Release
 
-- Đã code: terminal, repo và worktree, theo dõi agent, hàng đợi prompt, panel Thay đổi, usage, khôi phục phiên, thông báo, bảng Agents.
-- Chưa thử trong cửa sổ Tauri thật với Claude Code thật: hàng đợi prompt, bảng Agents, hàng "Cần bạn", panel Thay đổi, khôi phục phiên, thông báo. Bằng chứng hiện có là test e2e (Rust giả) và test Rust.
-- Windows: chưa làm. Tự cập nhật: đã code và có test e2e (Rust giả), chưa thử với release thật.
-- Hành vi dựa vào định dạng nội bộ của Claude Code (`~/.claude/sessions`, `~/.claude/projects`), có thể đổi theo phiên bản `claude`.
-
-## Tài liệu trong repo
-
-- [`PLAN.md`](PLAN.md): phạm vi, quyết định, rủi ro.
-- [`HANDOFF.md`](HANDOFF.md): trạng thái làm việc mới nhất, việc chưa kiểm, bẫy đã gặp.
-- [`docs/ui-redesign-spec.md`](docs/ui-redesign-spec.md) và [`docs/ui-redesign-plan.md`](docs/ui-redesign-plan.md): thiết kế lại giao diện (2026-10-19). Bản xem trước ở [`docs/ui-sandbox/`](docs/ui-sandbox/).
-- [`docs/competitors/`](docs/competitors/): nghiên cứu đối thủ.
-- [`docs/index.html`](docs/index.html): trang tổng hợp giao diện.
+Bump `version` in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, commit, then push a tag `vX.Y.Z`. GitHub Actions (`.github/workflows/release.yml`) builds, signs and publishes the release with `latest.json` for the in-app updater. It needs the repo secret `TAURI_SIGNING_PRIVATE_KEY`. `scripts/release.sh` does the same locally.
