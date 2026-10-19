@@ -550,7 +550,7 @@ Từ top 5 của `docs/competitors/README.md`. Kiểm bằng e2e (Tauri giả), 
 - Hạng 3 `cd09988`: `Cmd+Shift+N` nhảy tới tab đang chờ bạn.
 - Hạng 4 `38558cf`, `87fa33b`: nút Dừng gửi Esc, giữ tab và phiên. Lệnh nền vẫn chạy (đã thử với `claude` thật). Giết lệnh nền chưa làm: MCP server cũng là tiến trình con của `claude`.
 - Hạng 5 `282eb60`: steer, ô trong hộp thoại fan-out gửi ngay cho agent `busy`. Đã thử với `claude` thật: tin dán giữa lượt được đọc ở ranh giới tool kế tiếp.
-- Dán ảnh clipboard `8578111` (ý từ Emdash, ngoài top 5): lệnh Rust `save_clipboard_image`, ảnh đọc bằng `navigator.clipboard.read()`. Có e2e. Đã thử `claude -p` (haiku-5-5, 2026-10-19) đọc ảnh theo đường dẫn: trả "Red." cho ảnh đỏ. Chưa thử Cmd+V trong cửa sổ Tauri thật (WKWebView có thể hỏi quyền Paste hoặc chặn; khi đó rơi về dán văn bản).
+- Dán ảnh clipboard `8578111`, `8d8c278` (ý từ Emdash, ngoài top 5): lệnh Rust `save_clipboard_image`. Ảnh đọc từ sự kiện `paste` của webview, không dùng `navigator.clipboard.read()` vì WebKit hỏi quyền Paste. macOS chỉ bắn sự kiện `paste` khi menu có Edit > Paste, nên `lib.rs` thêm menu Edit chỉ có Paste. Có e2e. Đã thử `claude -p` (haiku-5-5, 2026-10-19) đọc ảnh theo đường dẫn: trả "Red." cho ảnh đỏ. Đã thử tay Cmd+V với ảnh trong cửa sổ Tauri thật trên macOS (2026-10-19): dán được. Chưa thử văn bản sau khi thêm menu (nguy cơ dán đôi), chưa thử Windows/Linux.
 
 ### 11.5 Không lấy
 

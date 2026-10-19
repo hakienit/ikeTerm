@@ -27,7 +27,9 @@ pub fn run() {
                 true,
                 &[&PredefinedMenuItem::quit(handle, None)?],
             )?;
-            handle.set_menu(Menu::with_items(handle, &[&app_menu])?)?;
+            // macOS fires the webview's paste event only through an Edit > Paste item. Without it Cmd+V does nothing.
+            let edit_menu = Submenu::with_items(handle, "Edit", true, &[&PredefinedMenuItem::paste(handle, None)?])?;
+            handle.set_menu(Menu::with_items(handle, &[&app_menu, &edit_menu])?)?;
             // Resolve PATH in the background so the first tab does not wait for the login shell.
             std::thread::spawn(pty::login_path);
             Ok(())
