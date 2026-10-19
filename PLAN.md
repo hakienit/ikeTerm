@@ -55,6 +55,7 @@ Chưa kiểm chứng:
 - Tìm trong scrollback.
 - Zoom font.
 - Kéo thả file vào tab thì chèn đường dẫn.
+- Cmd+V (Ctrl+Shift+V trên Windows) với ảnh trong clipboard thì lưu ảnh vào `~/.iketerm/paste` (xóa file quá 1 ngày) và dán đường dẫn đã quote, không Enter.
 
 **Repo, tab và project**
 
@@ -549,6 +550,7 @@ Từ top 5 của `docs/competitors/README.md`. Kiểm bằng e2e (Tauri giả), 
 - Hạng 3 `cd09988`: `Cmd+Shift+N` nhảy tới tab đang chờ bạn.
 - Hạng 4 `38558cf`, `87fa33b`: nút Dừng gửi Esc, giữ tab và phiên. Lệnh nền vẫn chạy (đã thử với `claude` thật). Giết lệnh nền chưa làm: MCP server cũng là tiến trình con của `claude`.
 - Hạng 5 `282eb60`: steer, ô trong hộp thoại fan-out gửi ngay cho agent `busy`. Đã thử với `claude` thật: tin dán giữa lượt được đọc ở ranh giới tool kế tiếp.
+- Dán ảnh clipboard `8578111` (ý từ Emdash, ngoài top 5): lệnh Rust `save_clipboard_image`, ảnh đọc bằng `navigator.clipboard.read()`. Có e2e. Đã thử `claude -p` (haiku-5-5, 2026-10-19) đọc ảnh theo đường dẫn: trả "Red." cho ảnh đỏ. Chưa thử Cmd+V trong cửa sổ Tauri thật (WKWebView có thể hỏi quyền Paste hoặc chặn; khi đó rơi về dán văn bản).
 
 ### 11.5 Không lấy
 
