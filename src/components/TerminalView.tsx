@@ -14,21 +14,10 @@ import { shellQuote } from "../lib/shellQuote";
 
 const isMac = navigator.platform.startsWith("Mac");
 
-/** Pastes the clipboard. An image is saved to a file and its path is pasted, since Claude Code reads images by path. */
-async function pasteClipboard(term: Terminal) {
-  try {
-    for (const item of await navigator.clipboard.read()) {
-      const type = item.types.find((t) => t.startsWith("image/"));
-      if (!type) continue;
-      const bytes = new Uint8Array(await (await item.getType(type)).arrayBuffer());
-      const path = await invoke<string>("save_clipboard_image", bytes, { headers: { type } });
-      term.paste(shellQuote(path, !isMac) + " ");
-      return;
-    }
-  } catch {
-    // No image, or the webview refused to read the clipboard: paste text as before.
-  }
-  term.paste(await navigator.clipboard.readText());
+/** Saves a pasted image to a file and pastes its path, since Claude Code reads images by path. */
+async function pasteImage(term: Terminal, file: File) {
+  const path = await invoke<string>("save_clipboard_image", new Uint8Array(await file.arrayBuffer()), { headers: { type: file.type } });
+  term.paste(shellQuote(path, !isMac) + " ");
 }
 
 type Props = {
@@ -90,12 +79,24 @@ export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrac
         void navigator.clipboard.writeText(term.getSelection());
         return false;
       }
-      if (e.code === "KeyV") {
-        void pasteClipboard(term);
-        return false;
-      }
+      // The browser's own paste event does the work (text in xterm, images below), with no permission prompt.
+      if (e.code === "KeyV") return false;
       return true;
     });
+
+    // The paste event reads an image without the "Paste" prompt that `navigator.clipboard.read()` raises in WebKit.
+    // Text is left to xterm's own paste handler.
+    term.textarea!.addEventListener(
+      "paste",
+      (e) => {
+        const image = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
+        if (!image) return;
+        e.preventDefault();
+        e.stopPropagation();
+        pasteImage(term, image).catch((err) => term.write(`\r\n\x1b[31m${String(err)}\x1b[0m\r\n`));
+      },
+      true,
+    );
 
     let disposed = false;
     // Listen before spawning, so the shell's first output is not lost.

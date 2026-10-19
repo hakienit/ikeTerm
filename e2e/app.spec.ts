@@ -127,12 +127,11 @@ test("dropped files are typed into the active tab, quoted, without Enter", async
 test("pasting a clipboard image saves it and types its quoted path, without Enter", async ({ page }) => {
   await boot(page);
   await spawnedId(page);
-  await page.evaluate(() => {
-    const item = { types: ["image/png"], getType: async () => new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }) };
-    navigator.clipboard.read = async () => [item] as unknown as ClipboardItems;
+  await page.locator(".xterm-helper-textarea").first().evaluate((el) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([1, 2, 3])], "image.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   });
-  await page.locator(".xterm-helper-textarea").first().focus();
-  await page.keyboard.press(`${mod}+v`);
   await expect
     .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data).join(""))
     .toContain(`'/h/.iketerm/paste/clipboard-1.png' `);
