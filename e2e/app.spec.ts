@@ -864,3 +864,79 @@ test("updating while an agent is busy asks first and downloads nothing on No", a
   await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
   expect(await callsTo(page, "plugin:updater|download_and_install")).toHaveLength(0);
 });
+
+const panes = (page: Page) => page.locator("main section:visible");
+
+test("Cmd+D splits the active terminal into a new Shell pane in the same grid", async ({ page }) => {
+  await boot(page);
+  await expect(panes(page)).toHaveCount(1);
+  await page.keyboard.press(`${mod}+d`);
+  await expect(panes(page)).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Xem các tab cạnh nhau" })).toHaveAttribute("aria-pressed", "true");
+  const spawns = await callsTo(page, "pty_spawn");
+  expect(spawns).toHaveLength(2);
+  expect(spawns[1].args.command).toEqual([]);
+  await page.keyboard.press(`${mod}+d`);
+  await expect(panes(page)).toHaveCount(3);
+});
+
+test("right-click a pane offers a split per preset, a grid toggle and close", async ({ page }) => {
+  await boot(page);
+  await panes(page).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: /Chia pane với Claude/ }).click();
+  await expect(panes(page)).toHaveCount(2);
+  expect((await callsTo(page, "pty_spawn"))[1].args.command).toEqual(["claude"]);
+
+  await panes(page).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Chỉ một pane" }).click();
+  await expect(panes(page)).toHaveCount(1);
+
+  await panes(page).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Xem lưới" }).click();
+  await expect(panes(page)).toHaveCount(2);
+
+  await panes(page).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: /Đóng pane/ }).click();
+  await expect(panes(page)).toHaveCount(1);
+});
+
+test("splitting stops at 16 panes (4x4) and says so", async ({ page }) => {
+  await boot(page);
+  for (let i = 0; i < 17; i++) await page.keyboard.press(`${mod}+d`);
+  await expect(panes(page)).toHaveCount(16);
+  await expect(page.getByText(/Tối đa 16 pane/)).toBeVisible();
+});
+
+/** Drags a pane by its header onto another pane, with real mouse events. */
+async function dragPane(page: Page, from: number, to: number) {
+  const a = await panes(page).nth(from).locator("[data-pane-header]").boundingBox();
+  const b = await panes(page).nth(to).boundingBox();
+  await page.mouse.move(a!.x + 40, a!.y + a!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b!.x + b!.width / 2, b!.y + b!.height / 2, { steps: 8 });
+  await page.mouse.up();
+}
+
+test("dragging a pane header onto another pane swaps their places", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press(`${mod}+d`);
+  await expect(panes(page)).toHaveCount(2);
+  await expect(panes(page).nth(0)).toContainText("Shell");
+  await expect(panes(page).nth(1)).toContainText("Shell 2");
+  await dragPane(page, 0, 1);
+  await expect(panes(page).nth(0)).toContainText("Shell 2");
+  await expect(panes(page).nth(1)).not.toContainText("Shell 2");
+  // The sidebar follows: the first tab is now "Shell 2". Nothing was respawned or killed for the swap.
+  expect(await callsTo(page, "pty_spawn")).toHaveLength(2);
+});
+
+test("a click on a pane header or a short wiggle does not move the pane", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press(`${mod}+d`);
+  const h = await panes(page).nth(0).locator("[data-pane-header]").boundingBox();
+  await page.mouse.move(h!.x + 40, h!.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(h!.x + 43, h!.y + 12);
+  await page.mouse.up();
+  await expect(panes(page).nth(0)).not.toContainText("Shell 2");
+});

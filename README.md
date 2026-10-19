@@ -53,6 +53,7 @@ The **Changes** panel lists changed files with a colored diff. Line comments go 
 
 ### And more
 
+- **Split panes.** `⌘D` opens a new Shell pane beside the active one, up to a 4×4 grid (16 panes). Right-click a pane to split with any preset (for example Claude), switch between grid and single pane, close it, or drag a pane header onto another pane to swap their places.
 - **Repo, worktree and tab tree.** Each worktree shows its branch, changed files, ahead and behind counts.
 - **Ask Claude.** Select terminal output, ask a question, and insert the answer into a tab. A stack trace in a Shell tab gets a ready-made Ask button.
 - **Quick jump `⌘J`.** Tabs, worktrees, and the content of Claude sessions.
@@ -99,6 +100,7 @@ Config lives in `~/.iketerm/config.json`. Copy [`config.example.json`](config.ex
 | `⌘T` | Quick launch a tab |
 | `⌘W` | Close tab |
 | `⌘1` to `⌘9` | Switch tab |
+| `⌘D` | Split: open a new Shell pane beside the active one |
 | `⌘J` | Jump to a tab, worktree or session content |
 | `⌘⇧N` | Next agent that waits on you |
 | `⌘⇧B` | Back to the tab that last received a multi-agent prompt |
@@ -111,11 +113,11 @@ Config lives in `~/.iketerm/config.json`. Copy [`config.example.json`](config.ex
 
 ## Status
 
-Version 0.1.1 is a personal tool in early release.
+Version 0.1.2 is a personal tool in early release.
 
 - **Platform:** macOS on Apple silicon only. Windows is not done.
 - **Signing:** the app is not Apple-signed or notarized (see [Install](#install)). Updates are signed with a separate updater key.
-- **Tested:** type check, 54 end-to-end tests (the React UI in Chromium with a fake Rust side), and Rust unit tests.
+- **Tested:** type check, 59 end-to-end tests (the React UI in Chromium with a fake Rust side), and Rust unit tests.
 - **Not yet tried in a real Tauri window with a real Claude Code:** the prompt queue, the Agents board, the Needs you queue, the Changes panel, session restore, notifications, and the in-app update flow.
 - **Fragile by design:** state tracking reads Claude Code's internal files (`~/.claude/sessions`, `~/.claude/projects`). A new `claude` version can change them.
 - **Known gap:** while an agent runs a background command (status `shell`), a queued prompt waits and the app does not say why.
@@ -133,7 +135,7 @@ Version 0.1.1 is a personal tool in early release.
 
 ```sh
 npx tsc --noEmit             # types
-npm run test:e2e             # 54 tests: React UI in Chromium, fake Rust
+npm run test:e2e             # 59 tests: React UI in Chromium, fake Rust
 cd src-tauri && cargo test   # Rust tests
 ```
 

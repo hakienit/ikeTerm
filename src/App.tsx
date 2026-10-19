@@ -22,6 +22,7 @@ import { AgentsBoard } from "@/components/AgentsBoard";
 import { TerminalView } from "@/components/TerminalView";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd } from "@/components/ui/kbd";
 import { resumeCommand, snapshot, type SavedSession } from "@/lib/session";
@@ -234,6 +235,8 @@ export default function App() {
         selectTab(sent);
       } else if (e.code === "KeyJ") {
         setJumpOpen(true);
+      } else if (e.code === "KeyD" && active) {
+        splitPane(shellPreset, active);
       } else if (e.code === "KeyF" && activeId) {
         setSearchOpen(true);
       } else if (digit && shown[Number(digit[1]) - 1]) {
@@ -273,6 +276,60 @@ export default function App() {
     setRepo(target);
     setActiveId(tab.id);
     return tab.id;
+  }
+
+  /** Splits a pane: a new tab beside `from`, in its worktree, with the grid on. The grid holds MAX_PANES (4×4). */
+  function splitPane(preset: Preset | undefined, from: Tab) {
+    if (!preset) return;
+    if (tabs.filter((t) => t.repo === from.repo).length >= MAX_PANES) {
+      setError(`Tối đa ${MAX_PANES} pane (lưới 4×4). Đóng bớt tab rồi chia tiếp.`);
+      return;
+    }
+    setGrid(true);
+    addTab(preset, from.repo, from.cwd);
+  }
+
+  /** Drag state of a pane being moved by its header. Pointer events, not HTML5 drag and drop: Tauri's file-drop handler eats the latter in the webview. */
+  const [drag, setDrag] = useState<{ from: string; over: string | null } | null>(null);
+  function startPaneDrag(e: React.PointerEvent, id: string) {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+    const [x0, y0] = [e.clientX, e.clientY];
+    let moved = false;
+    let over: string | null = null;
+    const paneAt = (x: number, y: number) => {
+      const hit = document.elementsFromPoint(x, y).find((el) => el.closest("[data-pane]"));
+      return hit?.closest("[data-pane]")?.getAttribute("data-pane") ?? null;
+    };
+    const move = (ev: PointerEvent) => {
+      // A few pixels of wiggle is a click, not a drag.
+      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+      moved = true;
+      const hit = paneAt(ev.clientX, ev.clientY);
+      over = hit === id ? null : hit;
+      setDrag({ from: id, over });
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", end);
+      setDrag(null);
+    };
+    const up = () => {
+      end();
+      if (moved && over) swapTabs(id, over);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", end);
+  }
+
+  function swapTabs(a: string, b: string) {
+    setTabs((prev) => {
+      const next = [...prev];
+      const [i, j] = [next.findIndex((t) => t.id === a), next.findIndex((t) => t.id === b)];
+      if (i >= 0 && j >= 0) [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
   }
 
   function patchTab(id: string, patch: Partial<Tab>) {
@@ -402,6 +459,8 @@ export default function App() {
 
   // Grid shows the repo's tabs side by side, up to MAX_PANES (4x4). Otherwise only the active tab.
   const active = shown.find((t) => t.id === activeId);
+  /** What ⌘D opens: the preset without a command, else the first one. */
+  const shellPreset = presets.find((p) => p.command.length === 0) ?? presets[0];
 
   // Review comments go to a Claude tab in the same worktree as the Changes panel: the active one if it fits, else the first.
   const changesPath = active ? tabDir(active) : repo;
@@ -489,18 +548,28 @@ export default function App() {
                 const shownIndex = visible.findIndex((v) => v.id === t.id);
                 const isShown = shownIndex >= 0;
                 return (
+                  <ContextMenu key={t.id}>
+                  <ContextMenuTrigger asChild>
                   <section
-                    key={t.id}
+                    data-pane={t.id}
                     onMouseDown={() => setActiveId(t.id)}
                     className={cn(
                       "min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-terminal",
+                      drag && "select-none",
+                      drag?.from === t.id && "opacity-60",
+                      drag?.over === t.id && "ring-2 ring-primary",
                       isShown ? "flex" : "hidden",
                       isShown && visible.length === 3 && shownIndex === 0 && "row-span-2",
                       t.id === activeId && visible.length > 1 && "border-ring",
                       needsYou(agents[t.id]) && t.id !== activeId && "border-amber-500 shadow-[0_0_0_1px_var(--color-amber-500)]",
                     )}
                   >
-                    <div className={cn("flex h-[42px] shrink-0 items-center gap-2.5 border-b bg-sidebar px-3.5 text-xs text-muted-foreground", t.id === activeId && "text-foreground")}>
+                    <div
+                      data-pane-header
+                      onPointerDown={visible.length > 1 ? (e) => startPaneDrag(e, t.id) : undefined}
+                      title={visible.length > 1 ? "Kéo thả lên pane khác để đổi chỗ" : undefined}
+                      className={cn("flex h-[42px] shrink-0 items-center gap-2.5 border-b bg-sidebar px-3.5 text-xs text-muted-foreground", visible.length > 1 && "cursor-grab", drag && "cursor-grabbing", t.id === activeId && "text-foreground")}
+                    >
                       <TabIcon tab={t} className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">{t.title}</span>
                       {t.exited ? (
@@ -549,6 +618,22 @@ export default function App() {
                       />
                     </div>
                   </section>
+                  </ContextMenuTrigger>
+                  <ContextMenuContent>
+                    {presets.map((p) => (
+                      <ContextMenuItem key={p.name} onSelect={() => splitPane(p, t)}>
+                        Chia pane với {p.name}
+                        {p === shellPreset && <ContextMenuShortcut>{isMac ? "⌘D" : "Ctrl⇧D"}</ContextMenuShortcut>}
+                      </ContextMenuItem>
+                    ))}
+                    <ContextMenuSeparator />
+                    <ContextMenuItem onSelect={() => setGrid((g) => !g)}>{grid ? "Chỉ một pane" : "Xem lưới"}</ContextMenuItem>
+                    <ContextMenuItem onSelect={() => void closeTab(t.id)}>
+                      Đóng pane
+                      <ContextMenuShortcut>{isMac ? "⌘W" : "Ctrl⇧W"}</ContextMenuShortcut>
+                    </ContextMenuItem>
+                  </ContextMenuContent>
+                  </ContextMenu>
                 );
               })}
             </div>

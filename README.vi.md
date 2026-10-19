@@ -53,6 +53,7 @@ Panel **Thay đổi** liệt kê file đã đổi, diff tô màu. Nhận xét t�
 
 ### Và còn nữa
 
+- **Chia pane.** `⌘D` mở pane Shell mới cạnh pane đang chọn, tối đa lưới 4×4 (16 pane). Bấm chuột phải vào pane để chia với preset bất kỳ (ví dụ Claude), đổi giữa lưới và một pane, đóng pane, hoặc kéo thanh tiêu đề pane thả lên pane khác để đổi chỗ.
 - **Cây repo, worktree, tab.** Mỗi worktree hiện branch, số file đổi, ahead và behind.
 - **Hỏi Claude.** Chọn đoạn output, hỏi, chèn câu trả lời vào tab. Gặp stack trace trong tab Shell thì có sẵn nút hỏi.
 - **Nhảy nhanh `⌘J`.** Tab, worktree và nội dung phiên Claude.
@@ -99,6 +100,7 @@ Cấu hình nằm ở `~/.iketerm/config.json`. Sao chép từ [`config.example.
 | `⌘T` | Mở tab nhanh |
 | `⌘W` | Đóng tab |
 | `⌘1` tới `⌘9` | Chuyển tab |
+| `⌘D` | Chia pane: mở pane Shell mới cạnh pane đang chọn |
 | `⌘J` | Nhảy tới tab, worktree, nội dung phiên |
 | `⌘⇧N` | Agent đang chờ bạn kế tiếp |
 | `⌘⇧B` | Về tab vừa nhận prompt gửi nhiều agent |
@@ -111,11 +113,11 @@ Cấu hình nằm ở `~/.iketerm/config.json`. Sao chép từ [`config.example.
 
 ## Trạng thái
 
-Phiên bản 0.1.1 là công cụ cá nhân, mới phát hành.
+Phiên bản 0.1.2 là công cụ cá nhân, mới phát hành.
 
 - **Nền tảng:** chỉ macOS trên Apple silicon. Windows chưa làm.
 - **Ký số:** app chưa được Apple ký hay notarize (xem [Cài đặt](#cài-đặt)). Bản cập nhật được ký bằng khóa updater riêng.
-- **Đã kiểm:** kiểu TypeScript, 54 test end-to-end (giao diện React trong Chromium, Rust giả), và test Rust.
+- **Đã kiểm:** kiểu TypeScript, 59 test end-to-end (giao diện React trong Chromium, Rust giả), và test Rust.
 - **Chưa thử trong cửa sổ Tauri thật với Claude Code thật:** hàng đợi prompt, bảng Agents, hàng Cần bạn, panel Thay đổi, khôi phục phiên, thông báo, và luồng tự cập nhật.
 - **Dễ vỡ theo thiết kế:** theo dõi trạng thái đọc file nội bộ của Claude Code (`~/.claude/sessions`, `~/.claude/projects`). Phiên bản `claude` mới có thể đổi chúng.
 - **Lỗi đã biết:** khi agent đang chạy lệnh nền (trạng thái `shell`), prompt xếp hàng không được gửi và app không nói lý do.
@@ -133,7 +135,7 @@ Phiên bản 0.1.1 là công cụ cá nhân, mới phát hành.
 
 ```sh
 npx tsc --noEmit             # kiểu
-npm run test:e2e             # 54 test: giao diện React trong Chromium, Rust giả
+npm run test:e2e             # 59 test: giao diện React trong Chromium, Rust giả
 cd src-tauri && cargo test   # test Rust
 ```
 
