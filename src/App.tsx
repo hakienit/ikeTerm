@@ -32,7 +32,7 @@ import { shellQuote } from "@/lib/shellQuote";
 import { terminals, zoomFont } from "@/lib/terminals";
 import { useAgents, useWorktreeStatus } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
-import { PaneDividers, usePaneSplits } from "@/components/PaneDividers";
+import { PaneDividers, usePaneSplits, type Splits } from "@/components/PaneDividers";
 import { needsYou, type LoadedConfig, type Preset, type Snippet, type Tab, type Worktree, type WorktreeState } from "@/types";
 
 const isMac = navigator.platform.startsWith("Mac");
@@ -55,6 +55,8 @@ export default function App() {
   const [traces, setTraces] = useState<Record<string, string>>({});
   const [launchOpen, setLaunchOpen] = useState(false);
   const [grid, setGrid] = useState(false);
+  /** Divider positions of the pane grid, per layout. Saved with the session. */
+  const [paneSplits, setPaneSplits] = useState<Record<string, Splits>>({});
   const [view, setView] = useState<View>("terminal");
   const [worktrees, setWorktrees] = useState<Record<string, Worktree[]>>({});
   const [postCreate, setPostCreate] = useState("");
@@ -125,6 +127,8 @@ export default function App() {
         const current = opened[Math.min(saved.active, opened.length - 1)];
         setRepo(current.repo);
         setActiveId(current.id);
+        setGrid(saved.grid === true);
+        setPaneSplits(saved.splits ?? {});
       })
       .catch((e) => {
         setError(`Không khôi phục được phiên trước: ${String(e)}`);
@@ -176,7 +180,7 @@ export default function App() {
   }, [agents]);
 
   // Save the open tabs after every change. Nothing is saved before the restore above has run.
-  const sessionJson = JSON.stringify(snapshot(tabs, activeId, agents));
+  const sessionJson = JSON.stringify(snapshot(tabs, activeId, agents, { grid, splits: paneSplits }));
   useEffect(() => {
     if (ready) invoke("save_session", { json: sessionJson }).catch(console.error);
   }, [ready, sessionJson]);
@@ -261,7 +265,10 @@ export default function App() {
   }
 
   function addTab(preset: Preset, target: string | null = repo, cwd: string | null = null) {
-    const same = tabs.filter((t) => t.repo === target && t.cwd === cwd && t.title.replace(/ \d+$/, "") === preset.name).length;
+    // The lowest number no open tab of this preset and place uses, so a closed middle tab never makes a duplicate title.
+    const taken = new Set(tabs.filter((t) => t.repo === target && t.cwd === cwd && t.title.replace(/ \d+$/, "") === preset.name).map((t) => t.title));
+    let same = 0;
+    while (taken.has(same === 0 ? preset.name : `${preset.name} ${same + 1}`)) same++;
     const tab: Tab = {
       id: crypto.randomUUID(),
       title: same === 0 ? preset.name : `${preset.name} ${same + 1}`,
@@ -483,7 +490,7 @@ export default function App() {
   // the Deck layout: one tall pane on the left, two stacked on the right.
   const cols = n <= 1 ? 1 : n <= 4 ? 2 : Math.min(4, Math.ceil(Math.sqrt(n)));
   const rows = n === 3 ? 2 : Math.max(1, Math.ceil(n / cols));
-  const { splits, set: setSplits, template } = usePaneSplits(cols, rows);
+  const { splits, set: setSplits, template } = usePaneSplits(cols, rows, paneSplits, setPaneSplits);
   const gridStyle = { gridTemplateColumns: template(splits.cols), gridTemplateRows: template(splits.rows) };
 
   return (

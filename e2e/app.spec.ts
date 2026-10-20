@@ -952,3 +952,51 @@ test("with no tab open, the Agents view shows only its own empty state, not the 
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Terminal" }).click();
   await expect(terminalEmpty).toBeVisible();
 });
+
+const savedSession = (page: Page) => page.evaluate(() => JSON.parse((window as any).__fake.state.saved ?? "null"));
+
+test("the split layout survives a restart: grid on, pane order, and divider position", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press(`${mod}+d`);
+  await expect(panes(page)).toHaveCount(2);
+  await dragPane(page, 0, 1); // Shell 2 now first
+  const divider = page.getByRole("separator", { name: "Đổi độ rộng pane" });
+  const box = (await divider.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + 100, { steps: 5 });
+  await page.mouse.up();
+  const widths = async (p: Page) => panes(p).evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width));
+  const [left, right] = await widths(page);
+  expect(left).toBeGreaterThan(right + 100);
+  await expect.poll(async () => (await savedSession(page))?.grid).toBe(true);
+  const snap = await savedSession(page);
+
+  const second = await page.context().newPage();
+  await installTauri(second, { session: JSON.stringify(snap) });
+  await second.goto("/");
+  await expect(panes(second)).toHaveCount(2);
+  await expect(second.getByRole("button", { name: "Xem các tab cạnh nhau" })).toHaveAttribute("aria-pressed", "true");
+  await expect(panes(second).nth(0)).toContainText("Shell 2");
+  const [l2, r2] = await widths(second);
+  expect(Math.abs(l2 / (l2 + r2) - left / (left + right))).toBeLessThan(0.02);
+});
+
+test("a session saved before layouts existed still opens", async ({ page }) => {
+  const old = JSON.stringify({ tabs: [{ title: "Shell", command: [], repo: null, cwd: null, sessionId: null }], active: 0 });
+  await boot(page, { session: old });
+  await expect(panes(page)).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Xem các tab cạnh nhau" })).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a new tab never reuses the title of an open tab, even after a middle one was closed", async ({ page }) => {
+  await boot(page);
+  for (let i = 0; i < 3; i++) await page.keyboard.press(`${mod}+d`); // Shell, Shell 2, Shell 3, Shell 4
+  await expect(panes(page)).toHaveCount(4);
+  await panes(page).nth(2).getByRole("button", { name: "Đóng Shell 3" }).click();
+  await expect(panes(page)).toHaveCount(3);
+  await page.keyboard.press(`${mod}+d`);
+  await expect(panes(page)).toHaveCount(4);
+  const titles = await panes(page).evaluateAll((els) => els.map((e) => e.querySelector("[data-pane-header] span")?.textContent));
+  expect(new Set(titles).size).toBe(4);
+});

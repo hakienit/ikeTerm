@@ -57,7 +57,7 @@ The **Changes** panel lists changed files with a colored diff. Line comments go 
 - **Repo, worktree and tab tree.** Each worktree shows its branch, changed files, ahead and behind counts.
 - **Ask Claude.** Select terminal output, ask a question, and insert the answer into a tab. A stack trace in a Shell tab gets a ready-made Ask button.
 - **Quick jump `⌘J`.** Tabs, worktrees, and the content of Claude sessions.
-- **Session restore.** Reopen the app and the Claude tabs run `claude --resume` on their old sessions.
+- **Session restore.** Reopen the app and the Claude tabs run `claude --resume` on their old sessions. The pane layout (grid, pane order, divider positions) comes back too.
 - **Stop button.** Sends Esc to interrupt a busy agent and keeps the tab.
 - **Saved prompts, usage, search, zoom.** Usage counts tokens, estimated from Claude Code transcripts. It is not money and not a remaining quota.
 - **Drag and drop files, paste clipboard images** as file paths.
@@ -117,7 +117,7 @@ Version 0.1.2 is a personal tool in early release.
 
 - **Platform:** macOS on Apple silicon only. Windows is not done.
 - **Signing:** the app is not Apple-signed or notarized (see [Install](#install)). Updates are signed with a separate updater key.
-- **Tested:** type check, 59 end-to-end tests (the React UI in Chromium with a fake Rust side), and Rust unit tests.
+- **Tested:** type check, 63 end-to-end tests (the React UI in Chromium with a fake Rust side), and Rust unit tests.
 - **Not yet tried in a real Tauri window with a real Claude Code:** the prompt queue, the Agents board, the Needs you queue, the Changes panel, session restore, notifications, and the in-app update flow.
 - **Fragile by design:** state tracking reads Claude Code's internal files (`~/.claude/sessions`, `~/.claude/projects`). A new `claude` version can change them.
 - **Known gap:** while an agent runs a background command (status `shell`), a queued prompt waits and the app does not say why.
@@ -135,7 +135,7 @@ Version 0.1.2 is a personal tool in early release.
 
 ```sh
 npx tsc --noEmit             # types
-npm run test:e2e             # 59 tests: React UI in Chromium, fake Rust
+npm run test:e2e             # 63 tests: React UI in Chromium, fake Rust
 cd src-tauri && cargo test   # Rust tests
 ```
 

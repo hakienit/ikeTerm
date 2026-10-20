@@ -8,12 +8,11 @@ export type Splits = { cols: number[]; rows: number[] };
 const equal = (n: number) => Array<number>(n).fill(1 / n);
 const sum = (a: number[], to: number) => a.slice(0, to).reduce((x, y) => x + y, 0);
 
-/** Track sizes as fractions that add up to 1, so a resize of the window keeps the ratio. Remembered per layout until the app closes. */
-export function usePaneSplits(cols: number, rows: number) {
-  const [saved, setSaved] = useState<Record<string, Splits>>({});
+/** Track sizes as fractions that add up to 1, so a resize of the window keeps the ratio. `saved` (one entry per layout) lives in the caller, which stores it with the session. */
+export function usePaneSplits(cols: number, rows: number, saved: Record<string, Splits>, setSaved: (next: Record<string, Splits>) => void) {
   const key = `${cols}x${rows}`;
   const splits = saved[key] ?? { cols: equal(cols), rows: equal(rows) };
-  const set = (next: Splits) => setSaved((s) => ({ ...s, [key]: next }));
+  const set = (next: Splits) => setSaved({ ...saved, [key]: next });
   return { splits, set, template: (f: number[]) => f.map((x) => `minmax(0, ${x}fr)`).join(" ") };
 }
 

@@ -134,6 +134,11 @@
 /* xterm paints its scroll area black. Match the pane so the padding does not show as a frame. */
 .xterm .xterm-viewport {
     background-color: var(--terminal) !important;
+    /* macOS shows the viewport's native scrollbar (a wide white bar) when a mouse is attached. xterm draws its own slider, so hide the native one. Wheel and touchpad scrolling still work. */
+    scrollbar-width: none;
+}
+.xterm .xterm-viewport::-webkit-scrollbar {
+    display: none;
 }
 
 /* Slim, rounded scrollbar slider. The slider colors come from the xterm theme in TerminalView. */
@@ -141,6 +146,11 @@
     width: 6px !important;
     left: 4px !important;
     border-radius: 3px;
+    background: rgb(255 255 255 / 0.14) !important;
+}
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover,
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
+    background: rgb(255 255 255 / 0.3) !important;
 }
 
 @layer base {

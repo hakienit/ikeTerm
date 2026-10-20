@@ -57,7 +57,7 @@ Panel **Thay đổi** liệt kê file đã đổi, diff tô màu. Nhận xét t�
 - **Cây repo, worktree, tab.** Mỗi worktree hiện branch, số file đổi, ahead và behind.
 - **Hỏi Claude.** Chọn đoạn output, hỏi, chèn câu trả lời vào tab. Gặp stack trace trong tab Shell thì có sẵn nút hỏi.
 - **Nhảy nhanh `⌘J`.** Tab, worktree và nội dung phiên Claude.
-- **Khôi phục phiên.** Mở lại app, các tab Claude chạy `claude --resume` với phiên cũ.
+- **Khôi phục phiên.** Mở lại app, các tab Claude chạy `claude --resume` với phiên cũ. Bố cục pane (lưới, thứ tự pane, vị trí thanh chia) cũng được khôi phục.
 - **Nút Dừng.** Gửi Esc để ngắt agent đang bận và giữ nguyên tab.
 - **Prompt đã lưu, usage, tìm kiếm, zoom.** Usage đếm token, ước lượng từ transcript của Claude Code. Đó không phải tiền, và không có số quota còn lại.
 - **Kéo thả file, dán ảnh clipboard** thành đường dẫn.
@@ -117,7 +117,7 @@ Phiên bản 0.1.2 là công cụ cá nhân, mới phát hành.
 
 - **Nền tảng:** chỉ macOS trên Apple silicon. Windows chưa làm.
 - **Ký số:** app chưa được Apple ký hay notarize (xem [Cài đặt](#cài-đặt)). Bản cập nhật được ký bằng khóa updater riêng.
-- **Đã kiểm:** kiểu TypeScript, 59 test end-to-end (giao diện React trong Chromium, Rust giả), và test Rust.
+- **Đã kiểm:** kiểu TypeScript, 63 test end-to-end (giao diện React trong Chromium, Rust giả), và test Rust.
 - **Chưa thử trong cửa sổ Tauri thật với Claude Code thật:** hàng đợi prompt, bảng Agents, hàng Cần bạn, panel Thay đổi, khôi phục phiên, thông báo, và luồng tự cập nhật.
 - **Dễ vỡ theo thiết kế:** theo dõi trạng thái đọc file nội bộ của Claude Code (`~/.claude/sessions`, `~/.claude/projects`). Phiên bản `claude` mới có thể đổi chúng.
 - **Lỗi đã biết:** khi agent đang chạy lệnh nền (trạng thái `shell`), prompt xếp hàng không được gửi và app không nói lý do.
@@ -135,7 +135,7 @@ Phiên bản 0.1.2 là công cụ cá nhân, mới phát hành.
 
 ```sh
 npx tsc --noEmit             # kiểu
-npm run test:e2e             # 59 test: giao diện React trong Chromium, Rust giả
+npm run test:e2e             # 63 test: giao diện React trong Chromium, Rust giả
 cd src-tauri && cargo test   # test Rust
 ```
 

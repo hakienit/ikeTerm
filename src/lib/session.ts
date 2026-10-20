@@ -1,15 +1,19 @@
+import type { Splits } from "@/components/PaneDividers";
 import type { AgentInfo, Tab } from "@/types";
 
 /** What is saved about a tab, enough to open it again. */
 export type SavedTab = Pick<Tab, "title" | "command" | "repo" | "cwd"> & { sessionId: string | null };
-export type SavedSession = { tabs: SavedTab[]; active: number };
+/** The pane grid: on or off, and the divider positions per layout. Optional, because older sessions have none. */
+export type SavedLayout = { grid?: boolean; splits?: Record<string, Splits> };
+export type SavedSession = { tabs: SavedTab[]; active: number } & SavedLayout;
 
 /** Open tabs plus each Claude session id, so the next launch can resume the conversation. Exited tabs are dropped. */
-export function snapshot(tabs: Tab[], activeId: string | null, agents: Record<string, AgentInfo>): SavedSession {
+export function snapshot(tabs: Tab[], activeId: string | null, agents: Record<string, AgentInfo>, layout: SavedLayout = {}): SavedSession {
   const live = tabs.filter((t) => !t.exited);
   return {
     tabs: live.map((t) => ({ title: t.title, command: t.command, repo: t.repo, cwd: t.cwd, sessionId: agents[t.id]?.sessionId ?? null })),
     active: Math.max(0, live.findIndex((t) => t.id === activeId)),
+    ...layout,
   };
 }
 
