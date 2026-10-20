@@ -119,7 +119,7 @@ Cấu hình nằm ở `~/.iketerm/config.json`. Sao chép từ [`config.example.
 
 ## Trạng thái
 
-Phiên bản 0.1.4 là công cụ cá nhân, mới phát hành.
+Phiên bản 0.1.5 là công cụ cá nhân, mới phát hành.
 
 - **Nền tảng:** chỉ macOS trên Apple silicon. Windows chưa làm.
 - **Ký số:** app chưa được Apple ký hay notarize (xem [Cài đặt](#cài-đặt)). Bản cập nhật được ký bằng khóa updater riêng.
