@@ -23,3 +23,9 @@ export function resumeCommand(saved: SavedTab): string[] {
   return program === "claude" && saved.sessionId ? [...saved.command, "--resume", saved.sessionId] : saved.command;
 }
 
+
+/** Command without `--resume <id>`. Reopen uses it, because a resume that failed would fail again every time. */
+export function freshCommand(command: string[]): string[] {
+  const at = command.indexOf("--resume");
+  return at < 0 ? command : [...command.slice(0, at), ...command.slice(at + 2)];
+}

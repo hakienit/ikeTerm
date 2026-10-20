@@ -64,6 +64,7 @@ Panel **Thay đổi** liệt kê file đã đổi, diff tô màu. Nhận xét t�
 - **Nút Dừng.** Gửi Esc để ngắt agent đang bận và giữ nguyên tab.
 - **Prompt đã lưu, usage, tìm kiếm, zoom.** Usage đếm token, ước lượng từ transcript của Claude Code. Đó không phải tiền, và không có số quota còn lại.
 - **Kéo thả file, dán ảnh clipboard** thành đường dẫn.
+- **Hai ngôn ngữ.** Tiếng Anh và tiếng Việt. App theo ngôn ngữ hệ thống cho tới khi bạn chọn trong Giao diện (`⌘,`).
 - **Giữ máy thức** khi có agent đang chạy (macOS).
 - **Tự cập nhật.** Thanh thông báo hiện khi có bản mới. Một cú bấm tải về với thanh tiến độ, cài, rồi khởi động lại app.
 

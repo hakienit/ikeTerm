@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/session.check.ts
-import { resumeCommand, snapshot } from "./session.ts";
+import { freshCommand, resumeCommand, snapshot } from "./session.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`);
@@ -13,6 +13,9 @@ eq(resumeCommand({ ...base, command: [], sessionId: "s1" }), [], "shell stays a 
 eq(resumeCommand({ ...base, command: ["vim"], sessionId: "s1" }), ["vim"], "other program");
 
 const tab = (id: string, exited = false) => ({ id, title: id, command: ["claude"], repo: "/r", cwd: null, pid: 1, exited, run: 0 });
+eq(freshCommand(["claude", "--model", "m", "--resume", "s1"]), ["claude", "--model", "m"], "resume dropped");
+eq(freshCommand(["claude"]), ["claude"], "nothing to drop");
+
 const snap = snapshot([tab("a"), tab("b", true), tab("c")], "c", { c: { status: "idle", sessionId: "sc", name: null } });
 eq(snap.tabs.map((t) => [t.title, t.sessionId]), [["a", null], ["c", "sc"]], "exited dropped, id kept");
 eq(snap.active, 1, "active index counts live tabs only");

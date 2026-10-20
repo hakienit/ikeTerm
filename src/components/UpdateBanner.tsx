@@ -4,6 +4,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { tr } from "@/lib/i18n";
 
 const RECHECK_MS = 6 * 60 * 60 * 1000;
 
@@ -26,8 +27,8 @@ export function UpdateBanner({ busyCount }: { busyCount: number }) {
 
   async function install(u: Update) {
     if (busyCount > 0) {
-      const ok = await confirmDialog(`${busyCount} agent đang chạy. Cập nhật sẽ khởi động lại app và dừng agent. Phiên Claude được khôi phục khi mở lại.`, {
-        title: "Cập nhật ikeTerm",
+      const ok = await confirmDialog(tr("{count} agent đang chạy. Cập nhật sẽ khởi động lại app và dừng agent. Phiên Claude được khôi phục khi mở lại.", { count: busyCount }), {
+        title: tr("Cập nhật ikeTerm"),
         kind: "warning",
       });
       if (!ok) return;
@@ -58,10 +59,10 @@ export function UpdateBanner({ busyCount }: { busyCount: number }) {
       <Download className="size-4 shrink-0 text-muted-foreground" />
       {progress ? (
         <>
-          <span className="shrink-0">{percent === 100 ? "Đang cài và khởi động lại…" : "Đang tải bản " + update.version}</span>
+          <span className="shrink-0">{percent === 100 ? tr("Đang cài và khởi động lại…") : tr("Đang tải bản {version}", { version: update.version })}</span>
           <div
             role="progressbar"
-            aria-label="Tiến độ tải bản cập nhật"
+            aria-label={tr("Tiến độ tải bản cập nhật")}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={percent ?? undefined}
@@ -74,11 +75,11 @@ export function UpdateBanner({ busyCount }: { busyCount: number }) {
       ) : (
         <>
           <span className="min-w-0 flex-1 truncate">
-            Có bản mới <span className="font-medium">{update.version}</span> (đang dùng {update.currentVersion}).
-            {error && <span className="ml-2 text-destructive">Cập nhật lỗi: {error}</span>}
+            {tr("Có bản mới")} <span className="font-medium">{update.version}</span> {tr("(đang dùng {version}).", { version: update.currentVersion })}
+            {error && <span className="ml-2 text-destructive">{tr("Cập nhật lỗi: {error}", { error })}</span>}
           </span>
           <Button size="sm" onClick={() => void install(update)}>
-            {error ? "Thử lại" : "Cập nhật"}
+            {error ? tr("Thử lại") : tr("Cập nhật")}
           </Button>
         </>
       )}

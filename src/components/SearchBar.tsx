@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { tr } from "@/lib/i18n";
 import { searches, terminals } from "@/lib/terminals";
 
 /** Find in the scrollback of one tab. Enter finds next, Shift+Enter previous, Esc closes. */
@@ -26,9 +27,9 @@ export function SearchBar({ tabId, onClose }: { tabId: string; onClose: () => vo
       <Input
         autoFocus
         value={query}
-        aria-label="Tìm trong scrollback"
+        aria-label={tr("Tìm trong scrollback")}
         aria-invalid={missing}
-        placeholder="Tìm trong scrollback"
+        placeholder={tr("Tìm trong scrollback")}
         className="h-7 max-w-xs"
         onChange={(e) => {
           setQuery(e.target.value);
@@ -39,14 +40,14 @@ export function SearchBar({ tabId, onClose }: { tabId: string; onClose: () => vo
           else if (e.key === "Escape") close();
         }}
       />
-      <Button variant="ghost" size="icon-xs" aria-label="Kết quả trước" onClick={() => find(false)}>
+      <Button variant="ghost" size="icon-xs" aria-label={tr("Kết quả trước")} onClick={() => find(false)}>
         <ChevronUp />
       </Button>
-      <Button variant="ghost" size="icon-xs" aria-label="Kết quả sau" onClick={() => find(true)}>
+      <Button variant="ghost" size="icon-xs" aria-label={tr("Kết quả sau")} onClick={() => find(true)}>
         <ChevronDown />
       </Button>
-      {missing && <span className="text-xs text-muted-foreground">Không thấy</span>}
-      <Button variant="ghost" size="icon-xs" aria-label="Đóng tìm kiếm" className="ml-auto" onClick={close}>
+      {missing && <span className="text-xs text-muted-foreground">{tr("Không thấy")}</span>}
+      <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng tìm kiếm")} className="ml-auto" onClick={close}>
         <X />
       </Button>
     </div>

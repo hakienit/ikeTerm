@@ -64,6 +64,7 @@ The **Changes** panel lists changed files with a colored diff. Line comments go 
 - **Stop button.** Sends Esc to interrupt a busy agent and keeps the tab.
 - **Saved prompts, usage, search, zoom.** Usage counts tokens, estimated from Claude Code transcripts. It is not money and not a remaining quota.
 - **Drag and drop files, paste clipboard images** as file paths.
+- **Two languages.** English and Vietnamese. The app follows the system language until you pick one in Appearance (`⌘,`).
 - **Keeps your Mac awake** while an agent is busy (macOS).
 - **In-app updates.** A banner offers a newer release. One click downloads it with a progress bar, installs it, and restarts the app.
 

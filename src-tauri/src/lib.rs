@@ -3,6 +3,7 @@ mod claude;
 mod config;
 mod dock;
 mod git;
+mod lang;
 mod pty;
 mod shell;
 mod state;
@@ -60,6 +61,7 @@ pub fn run() {
             git::worktree_diffstat,
             git::worktree_run_check,
             agents::agent_status,
+            lang::set_lang,
             agents::keep_awake,
             dock::set_dock_icon,
             agents::session_search,

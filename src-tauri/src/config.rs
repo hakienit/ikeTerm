@@ -3,6 +3,7 @@ use std::io::ErrorKind;
 
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
+use crate::lang::tr;
 
 /// A tab type in the "+" menu. An empty `command` opens the default shell.
 #[derive(Serialize, Deserialize)]
@@ -95,7 +96,7 @@ fn default_presets() -> Vec<Preset> {
 fn parse_config(text: &str) -> Result<ConfigFile, String> {
     let file: ConfigFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if file.presets.is_empty() {
-        return Err("presets rỗng".into());
+        return Err(tr("presets rỗng", "presets is empty"));
     }
     Ok(file)
 }

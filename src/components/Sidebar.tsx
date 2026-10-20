@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { FolderGit2, GitBranch, GitBranchPlus, Inbox, ListX, PanelLeftClose, Plus, Search, Sparkles, Square, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
-import { AgentDot, STATUS_LABEL, elapsed, useNow } from "@/components/AgentStatus";
+import { AgentDot, elapsed, statusLabel, useNow } from "@/components/AgentStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Logo } from "@/components/Logo";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { needsYou, type AgentInfo, type Tab, type Worktree, type WorktreeStatus } from "@/types";
 
@@ -108,7 +109,7 @@ export function Sidebar({
   const waiting = tabs.filter((t) => needsYou(agents[t.id])).sort((a, b) => (agents[a.id].since ?? Infinity) - (agents[b.id].since ?? Infinity));
   const groups: { path: string | null; label: string; icon: LucideIcon }[] = [
     ...repos.map((path) => ({ path, label: basename(path), icon: FolderGit2 })),
-    ...(tabs.some((t) => t.repo === null) ? [{ path: null, label: "Không thuộc repo", icon: Inbox }] : []),
+    ...(tabs.some((t) => t.repo === null) ? [{ path: null, label: tr("Không thuộc repo"), icon: Inbox }] : []),
   ];
   if (collapsed) {
     return <Rail groups={groups} repo={repo} tabs={tabs} agents={agents} waitingCount={waitingCount} onSelectRepo={onSelectRepo} onJump={onJump} onOpenRepo={onOpenRepo} onLaunch={onLaunch} />;
@@ -118,8 +119,8 @@ export function Sidebar({
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label="Đổi độ rộng thanh bên"
-        title="Kéo để đổi độ rộng, bấm đúp để về mặc định"
+        aria-label={tr("Đổi độ rộng thanh bên")}
+        title={tr("Kéo để đổi độ rộng, bấm đúp để về mặc định")}
         {...handle}
         className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none transition-colors hover:bg-primary/40 active:bg-primary/60"
       />
@@ -127,21 +128,21 @@ export function Sidebar({
       <div data-tauri-drag-region className={cn("flex h-12 shrink-0 items-center border-b text-sm font-semibold tracking-tight", navigator.platform.startsWith("Mac") ? "pl-20" : "pl-4")}>
         <Logo className="mr-2.5 size-[22px] shrink-0" />
         ikeTerm
-        <Button variant="ghost" size="icon-sm" className="ml-2.5 text-muted-foreground [&_svg]:size-[18px]" aria-label="Thu gọn thanh bên" title={`Thu gọn thanh bên (${isMac ? "⌘B" : "Ctrl+B"})`} onClick={onToggleCollapsed}>
+        <Button variant="ghost" size="icon-sm" className="ml-2.5 text-muted-foreground [&_svg]:size-[18px]" aria-label={tr("Thu gọn thanh bên")} title={`${tr("Thu gọn thanh bên")} (${isMac ? "⌘B" : "Ctrl+B"})`} onClick={onToggleCollapsed}>
           <PanelLeftClose />
         </Button>
       </div>
       <div className="shrink-0 px-3 pt-3">
         <Button variant="ghost" size="sm" className="w-full justify-start text-muted-foreground" onClick={onJump}>
           <Search data-icon="inline-start" />
-          Nhảy tới tab, phiên…
+          {tr("Nhảy tới tab, phiên…")}
           <Kbd className="ml-auto">{isMac ? "⌘J" : "Ctrl+J"}</Kbd>
         </Button>
       </div>
       {waiting.length > 0 && (
-        <section aria-label="Agent cần bạn" className="flex shrink-0 flex-col gap-2 px-3 pt-5">
+        <section aria-label={tr("Agent cần bạn")} className="flex shrink-0 flex-col gap-2 px-3 pt-5">
           <p className="flex items-center gap-2 px-1 text-[10.5px] font-semibold tracking-[0.07em] text-muted-foreground uppercase">
-            Cần bạn
+            {tr("Cần bạn")}
             <span className="text-state-waiting tabular-nums">{waiting.length}</span>
             <Kbd className="ml-auto normal-case">{isMac ? "⌘⇧N" : "Ctrl⇧N"}</Kbd>
           </p>
@@ -160,8 +161,8 @@ export function Sidebar({
               </span>
               <span className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="truncate text-sm">{t.title}</span>
-                <span className="truncate text-xs text-muted-foreground">{[t.repo ? basename(t.repo) : "Không thuộc repo", branchOf(t, worktrees)].filter(Boolean).join(" · ")}</span>
-                <span className="truncate text-xs text-state-waiting">{[agents[t.id].waitingFor ?? "Cần bạn", elapsed(agents[t.id].since, now)].filter(Boolean).join(" · ")}</span>
+                <span className="truncate text-xs text-muted-foreground">{[t.repo ? basename(t.repo) : tr("Không thuộc repo"), branchOf(t, worktrees)].filter(Boolean).join(" · ")}</span>
+                <span className="truncate text-xs text-state-waiting">{[agents[t.id].waitingFor ?? tr("Cần bạn"), elapsed(agents[t.id].since, now)].filter(Boolean).join(" · ")}</span>
               </span>
             </button>
           ))}
@@ -169,19 +170,20 @@ export function Sidebar({
       )}
       <p
         className="shrink-0 px-4 pt-5 pb-2 text-[10.5px] font-semibold tracking-[0.07em] text-muted-foreground uppercase"
-        title={waitingCount > 0 ? `Nhảy tới agent cần bạn (${navigator.platform.startsWith("Mac") ? "⌘⇧N" : "Ctrl⇧N"})` : undefined}
+        title={waitingCount > 0 ? `${tr("Nhảy tới agent cần bạn")} (${navigator.platform.startsWith("Mac") ? "⌘⇧N" : "Ctrl⇧N"})` : undefined}
       >
-        {tabs.length} tab{busyCount > 0 && ` · ${busyCount} agent đang chạy`}
-        {waitingCount > 0 && ` · ${waitingCount} cần bạn`}
+        {tr("{count} tab", { count: tabs.length })}
+        {busyCount > 0 && ` · ${tr("{count} agent đang chạy", { count: busyCount })}`}
+        {waitingCount > 0 && ` · ${tr("{count} cần bạn", { count: waitingCount })}`}
       </p>
       <ScrollArea className="min-h-0 flex-1 [&_[data-radix-scroll-area-viewport]>div]:!block">
         <div className="flex flex-col gap-3 px-2 pb-3">
           {groups.length === 0 && (
             <div className="flex flex-col items-start gap-3 px-2 py-3">
-              <p className="text-sm text-muted-foreground">Chưa có repo nào.</p>
+              <p className="text-sm text-muted-foreground">{tr("Chưa có repo nào.")}</p>
               <Button variant="outline" size="sm" onClick={onOpenRepo}>
                 <FolderGit2 data-icon="inline-start" />
-                Mở repo
+                {tr("Mở repo")}
               </Button>
             </div>
           )}
@@ -260,18 +262,18 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
           current && "font-medium",
         )}
       >
-        <button type="button" title={path ?? "Tab mở ngoài repo"} onClick={() => onSelectRepo(path)} className="flex min-w-0 flex-1 items-center gap-2.5 py-2 text-left">
+        <button type="button" title={path ?? tr("Tab mở ngoài repo")} onClick={() => onSelectRepo(path)} className="flex min-w-0 flex-1 items-center gap-2.5 py-2 text-left">
           <Icon className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{label}</span>
         </button>
         {path && (
-          <Button variant="ghost" size="icon-xs" aria-label={`Task mới trong ${label}`} title="Task mới (worktree)" className="opacity-0 group-hover:opacity-100" onClick={() => onNewTask(path)}>
+          <Button variant="ghost" size="icon-xs" aria-label={tr("Task mới trong {label}", { label })} title={tr("Task mới (worktree)")} className="opacity-0 group-hover:opacity-100" onClick={() => onNewTask(path)}>
             <GitBranchPlus />
           </Button>
         )}
         {waiting > 0 && (
-          <Badge className="shrink-0 bg-amber-500 text-black tabular-nums" title={`${waiting} agent cần bạn`}>
-            {waiting} cần bạn
+          <Badge className="shrink-0 bg-amber-500 text-black tabular-nums" title={tr("{count} agent cần bạn", { count: waiting })}>
+            {tr("{count} cần bạn", { count: waiting })}
           </Badge>
         )}
         <Badge variant="secondary" className="shrink-0 tabular-nums">
@@ -284,16 +286,16 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
             <div key={w.path} className="flex flex-col gap-0.5">
               <div className="group ml-4 flex items-center gap-2 rounded-md pr-1 pl-2.5 text-xs text-muted-foreground">
                 <GitBranch className="size-3.5 shrink-0" />
-                <button type="button" className="min-w-0 flex-1 truncate py-1.5 text-left" title={`${w.path}\nMở hoặc chuyển tới worktree`} onClick={() => onOpenWorktree(path, w)}>
+                <button type="button" className="min-w-0 flex-1 truncate py-1.5 text-left" title={`${w.path}\n${tr("Mở hoặc chuyển tới worktree")}`} onClick={() => onOpenWorktree(path, w)}>
                   {w.branch ?? "(detached)"}
                 </button>
                 <StatusText status={worktreeStatus[w.path]} />
                 {!w.isMain && (
                   <>
                     <Badge variant="outline" className={cn("shrink-0", w.prunable && "text-amber-500")}>
-                      {w.prunable ? "thư mục mất" : "worktree"}
+                      {w.prunable ? tr("thư mục mất") : "worktree"}
                     </Badge>
-                    <Button variant="ghost" size="icon-xs" aria-label={`Xóa worktree ${w.branch ?? w.path}`} title={w.prunable ? "Bỏ bản ghi worktree trong git (thư mục đã mất, giữ branch)" : "Xóa worktree (giữ branch)"} className="opacity-0 group-hover:opacity-100" onClick={() => onRemoveWorktree(path, w)}>
+                    <Button variant="ghost" size="icon-xs" aria-label={tr("Xóa worktree {name}", { name: w.branch ?? w.path })} title={w.prunable ? tr("Bỏ bản ghi worktree trong git (thư mục đã mất, giữ branch)") : tr("Xóa worktree (giữ branch)")} className="opacity-0 group-hover:opacity-100" onClick={() => onRemoveWorktree(path, w)}>
                       <Trash2 />
                     </Button>
                   </>
@@ -326,29 +328,29 @@ function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, activ
         active && "bg-sidebar-accent text-foreground shadow-[inset_2px_0_0_var(--primary)]",
       )}
     >
-      <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 text-left" title="Bấm đúp để đổi tên" onClick={() => onSelect(tab)} onDoubleClick={() => onRename(tab)}>
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 text-left" title={tr("Bấm đúp để đổi tên")} onClick={() => onSelect(tab)} onDoubleClick={() => onRename(tab)}>
         <TabIcon tab={tab} className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1">
           <span className="block truncate">{tab.title}</span>
           {agent && !tab.exited && (
             <span className="mt-1 block truncate text-xs text-muted-foreground" data-testid="agent-line">
-              {[tab.topic ?? agent.name, STATUS_LABEL[agent.status] ?? agent.status, elapsed(agent.since, now), queued && (agent.status === "shell" ? "xếp hàng 1 prompt, chờ lệnh nền xong" : "xếp hàng 1 prompt")].filter(Boolean).join(" · ")}
+              {[tab.topic ?? agent.name, statusLabel(agent.status), elapsed(agent.since, now), queued && (agent.status === "shell" ? tr("xếp hàng 1 prompt, chờ lệnh nền xong") : tr("xếp hàng 1 prompt"))].filter(Boolean).join(" · ")}
             </span>
           )}
         </span>
-        {tab.exited ? <span className="shrink-0 text-xs">đã thoát</span> : <AgentDot agent={agent} />}
+        {tab.exited ? <span className="shrink-0 text-xs">{tr("đã thoát")}</span> : <AgentDot agent={agent} />}
       </button>
       {(agent?.status === "busy" || agent?.status === "shell" || needsYou(agent)) && !tab.exited && (
-        <Button variant="ghost" size="icon-xs" aria-label={`Dừng agent ${tab.title}`} title="Dừng việc đang làm (gửi Esc), giữ tab và phiên. Lệnh nền vẫn chạy." className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => onStop(tab.id)}>
+        <Button variant="ghost" size="icon-xs" aria-label={tr("Dừng agent {title}", { title: tab.title })} title={tr("Dừng việc đang làm (gửi Esc), giữ tab và phiên. Lệnh nền vẫn chạy.")} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => onStop(tab.id)}>
           <Square />
         </Button>
       )}
       {queued && (
-        <Button variant="ghost" size="icon-xs" aria-label={`Hủy prompt xếp hàng của ${tab.title}`} title="Hủy prompt xếp hàng" onClick={() => onCancelQueued(tab.id)}>
+        <Button variant="ghost" size="icon-xs" aria-label={tr("Hủy prompt xếp hàng của {title}", { title: tab.title })} title={tr("Hủy prompt xếp hàng")} onClick={() => onCancelQueued(tab.id)}>
           <ListX />
         </Button>
       )}
-      <Button variant="ghost" size="icon-xs" aria-label={`Đóng ${tab.title}`} className="opacity-0 group-hover:opacity-100" onClick={() => onClose(tab.id)}>
+      <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng {title}", { title: tab.title })} className="opacity-0 group-hover:opacity-100" onClick={() => onClose(tab.id)}>
         <X />
       </Button>
     </div>
@@ -365,7 +367,7 @@ function StatusText({ status }: { status: WorktreeStatus | undefined }) {
   if (!status) return null;
   const parts = [status.changed > 0 && `±${status.changed}`, status.ahead && `↑${status.ahead}`, status.behind && `↓${status.behind}`].filter(Boolean);
   if (parts.length === 0) return null;
-  return <span className="shrink-0 tabular-nums text-amber-500/80" title="File đã đổi, commit ahead/behind upstream">{parts.join(" ")}</span>;
+  return <span className="shrink-0 tabular-nums text-amber-500/80" title={tr("File đã đổi, commit ahead/behind upstream")}>{parts.join(" ")}</span>;
 }
 
 export function basename(path: string): string {
@@ -399,7 +401,7 @@ function Rail({ groups, repo, tabs, agents, waitingCount, onSelectRepo, onJump, 
     <aside className="relative flex min-h-0 w-20 shrink-0 flex-col items-center border-r bg-sidebar text-sidebar-foreground">
       {/* The top 48px is left empty and drags the window: macOS puts the window buttons there, about 70px wide. The unfold button lives in the top bar, on the same row. */}
       <div data-tauri-drag-region className="h-12 w-full shrink-0 border-b" />
-      <Button variant="ghost" size="icon" className="mt-3 text-muted-foreground" aria-label="Nhảy tới tab, phiên" title={`Nhảy tới tab, phiên (${isMac ? "⌘J" : "Ctrl+J"})`} onClick={onJump}>
+      <Button variant="ghost" size="icon" className="mt-3 text-muted-foreground" aria-label={tr("Nhảy tới tab, phiên")} title={`${tr("Nhảy tới tab, phiên")} (${isMac ? "⌘J" : "Ctrl+J"})`} onClick={onJump}>
         <Search />
       </Button>
       <nav aria-label="Repo" className="flex min-h-0 w-full flex-1 flex-col items-center gap-3 overflow-y-auto py-4">
@@ -411,7 +413,7 @@ function Rail({ groups, repo, tabs, agents, waitingCount, onSelectRepo, onJump, 
             <button
               key={g.path ?? "none"}
               type="button"
-              aria-label={`${g.label}, ${mine.length} tab`}
+              aria-label={`${g.label}, ${tr("{count} tab", { count: mine.length })}`}
               aria-current={g.path === repo ? "true" : undefined}
               title={g.path ?? g.label}
               onClick={() => onSelectRepo(g.path)}
@@ -427,12 +429,12 @@ function Rail({ groups, repo, tabs, agents, waitingCount, onSelectRepo, onJump, 
           );
         })}
       </nav>
-      {waitingCount > 0 && <span className="mb-2 text-[10.5px] font-semibold text-state-waiting tabular-nums" title="Agent cần bạn">{waitingCount}</span>}
+      {waitingCount > 0 && <span className="mb-2 text-[10.5px] font-semibold text-state-waiting tabular-nums" title={tr("Agent cần bạn")}>{waitingCount}</span>}
       <div className="flex w-full shrink-0 flex-col items-center gap-2 border-t py-3">
-        <Button variant="outline" size="icon" aria-label="Mở repo" title="Mở repo" onClick={onOpenRepo}>
+        <Button variant="outline" size="icon" aria-label={tr("Mở repo")} title={tr("Mở repo")} onClick={onOpenRepo}>
           <FolderGit2 />
         </Button>
-        <Button size="icon" aria-label="Mở tab nhanh" title={`Mở tab nhanh (${isMac ? "⌘T" : "Ctrl+Shift+T"})`} onClick={onLaunch}>
+        <Button size="icon" aria-label={tr("Mở tab nhanh")} title={`${tr("Mở tab nhanh")} (${isMac ? "⌘T" : "Ctrl+Shift+T"})`} onClick={onLaunch}>
           <Plus />
         </Button>
       </div>

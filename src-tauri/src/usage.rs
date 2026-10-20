@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
+use crate::lang::tr;
 
 /// Token counts only. No prompt or code text is ever read into these types or stored.
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -128,7 +129,7 @@ fn add_line(sessions: &mut HashMap<String, Session>, sid: &str, last_id: &mut Op
 /// Reads the bytes of one transcript past its saved offset. Returns whether anything was consumed.
 /// A last line without a newline is still being written, so it waits for the next call.
 fn ingest(db: &mut Db, path: &Path) -> Result<bool, String> {
-    let sid = path.file_stem().and_then(|s| s.to_str()).ok_or("tên file lạ")?;
+    let sid = path.file_stem().and_then(|s| s.to_str()).ok_or_else(|| tr("tên file lạ", "unexpected file name"))?;
     let len = fs::metadata(path).map_err(|e| e.to_string())?.len();
     let cursor = db.files.entry(path.to_string_lossy().into_owned()).or_default();
     if len < cursor.offset {

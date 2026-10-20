@@ -4,6 +4,7 @@ import { ClipboardPaste, Copy, LoaderCircle, Sparkles, Square, X } from "lucide-
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { tr } from "@/lib/i18n";
 import { bracketedPaste } from "@/lib/paste";
 
 
@@ -60,9 +61,9 @@ export function AskPanel({ tabId, selection, cwd, question: initial, onClose }: 
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-sm font-medium">
           <Sparkles className="size-4 text-muted-foreground" />
-          Hỏi Claude
+          {tr("Hỏi Claude")}
         </div>
-        <Button variant="ghost" size="icon-xs" onClick={onClose} aria-label="Đóng">
+        <Button variant="ghost" size="icon-xs" onClick={onClose} aria-label={tr("Đóng")}>
           <X />
         </Button>
       </div>
@@ -76,23 +77,23 @@ export function AskPanel({ tabId, selection, cwd, question: initial, onClose }: 
           if (!busy) void ask();
         }}
       >
-        <Input value={question} onChange={(e) => setQuestion(e.target.value)} aria-label="Câu hỏi" />
+        <Input value={question} onChange={(e) => setQuestion(e.target.value)} aria-label={tr("Câu hỏi")} />
         {busy ? (
           <Button type="button" variant="outline" onClick={cancel}>
             <Square data-icon="inline-start" />
-            Hủy
+            {tr("Hủy")}
           </Button>
         ) : (
           <Button type="submit">
             <Sparkles data-icon="inline-start" />
-            Hỏi
+            {tr("Hỏi")}
           </Button>
         )}
       </form>
       {busy && (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <LoaderCircle className="size-3.5 animate-spin" />
-          Đang hỏi Claude…
+          {tr("Đang hỏi Claude…")}
         </p>
       )}
       {error && (
@@ -110,7 +111,7 @@ export function AskPanel({ tabId, selection, cwd, question: initial, onClose }: 
             </Button>
             <Button variant="outline" size="sm" onClick={insert}>
               <ClipboardPaste data-icon="inline-start" />
-              Chèn vào tab
+              {tr("Chèn vào tab")}
             </Button>
           </div>
         </>

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+use crate::lang::tr;
 
 const MAX_RECENT_REPOS: usize = 10;
 
@@ -72,7 +73,7 @@ pub fn save_session(app: AppHandle, json: String) -> Result<(), String> {
 #[tauri::command]
 pub fn save_clipboard_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Thiếu dữ liệu ảnh".into());
+        return Err(tr("Thiếu dữ liệu ảnh", "Missing image data"));
     };
     let mime = request.headers().get("type").and_then(|v| v.to_str().ok()).unwrap_or("");
     let ext = match mime {
@@ -80,7 +81,7 @@ pub fn save_clipboard_image(app: AppHandle, request: tauri::ipc::Request<'_>) ->
         "image/jpeg" => "jpg",
         "image/gif" => "gif",
         "image/webp" => "webp",
-        _ => return Err(format!("Không hỗ trợ ảnh dạng {mime:?}")),
+        _ => return Err(tr(format!("Không hỗ trợ ảnh dạng {mime:?}"), format!("Unsupported image type {mime:?}"))),
     };
     let dir = data_dir(&app)?.join("paste");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

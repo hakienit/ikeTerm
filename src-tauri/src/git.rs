@@ -10,6 +10,7 @@ use serde::Serialize;
 use tauri::AppHandle;
 
 use crate::pty::login_path;
+use crate::lang::tr;
 
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -41,7 +42,7 @@ fn git(path: &str, args: &[&str]) -> Result<String, String> {
     let out = cmd.output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        return Err(if err.is_empty() { format!("git {} lỗi", args.join(" ")) } else { err });
+        return Err(if err.is_empty() { tr(format!("git {} lỗi", args.join(" ")), format!("git {} failed", args.join(" "))) } else { err });
     }
     // Only the end is trimmed: `status --porcelain` lines start with a significant space.
     Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
@@ -50,7 +51,7 @@ fn git(path: &str, args: &[&str]) -> Result<String, String> {
 /// Top-level directory of the git repo that contains `path`.
 #[tauri::command]
 pub fn repo_root(path: String) -> Result<String, String> {
-    git(&path, &["rev-parse", "--show-toplevel"]).map_err(|_| format!("Không phải git repo: {path}"))
+    git(&path, &["rev-parse", "--show-toplevel"]).map_err(|_| tr(format!("Không phải git repo: {path}"), format!("Not a git repo: {path}")))
 }
 
 fn parse_worktrees(text: &str) -> Vec<Worktree> {
@@ -90,17 +91,17 @@ fn valid_name(name: &str) -> bool {
 /// Creates `<root>/<repo name>/<name>` on a new branch. An existing branch name is an error.
 fn add_worktree(repo: &str, root: &Path, name: &str, branch: &str) -> Result<Worktree, String> {
     if !valid_name(name) {
-        return Err("Tên task chỉ gồm chữ, số, '-', '_', '.' và không bắt đầu bằng '-' hoặc '.'.".into());
+        return Err(tr("Tên task chỉ gồm chữ, số, '-', '_', '.' và không bắt đầu bằng '-' hoặc '.'.", "A task name has only letters, digits, '-', '_' and '.', and does not start with '-' or '.'."));
     }
     if branch.starts_with('-') || git(repo, &["check-ref-format", "--branch", branch]).is_err() {
-        return Err(format!("Tên branch không hợp lệ: {branch}"));
+        return Err(tr(format!("Tên branch không hợp lệ: {branch}"), format!("Invalid branch name: {branch}")));
     }
     let repo_name = Path::new(repo)
         .file_name()
-        .ok_or("Đường dẫn repo không hợp lệ")?;
+        .ok_or_else(|| tr("Đường dẫn repo không hợp lệ", "Invalid repo path"))?;
     let path = root.join(repo_name).join(name);
     if path.exists() {
-        return Err(format!("Đã có thư mục {}", path.display()));
+        return Err(tr(format!("Đã có thư mục {}", path.display()), format!("Folder {} already exists", path.display())));
     }
     fs::create_dir_all(path.parent().expect("path has a parent")).map_err(|e| e.to_string())?;
     let path = path.to_string_lossy().into_owned();
@@ -252,7 +253,7 @@ fn diff_stat(repo: &str, path: &str) -> Result<DiffStat, String> {
 /// Diff of one file against HEAD. An untracked file is diffed against nothing, so it shows as all added.
 fn file_diff_text(path: &str, file: &str, untracked: bool) -> Result<String, String> {
     if !inside_worktree(file) {
-        return Err(format!("Đường dẫn không hợp lệ: {file}"));
+        return Err(tr(format!("Đường dẫn không hợp lệ: {file}"), format!("Invalid path: {file}")));
     }
     let text = if untracked {
         diff_untracked(path, "--no-color", file)?
@@ -260,7 +261,7 @@ fn file_diff_text(path: &str, file: &str, untracked: bool) -> Result<String, Str
         git(path, &["--no-optional-locks", "diff", "--no-color", "HEAD", "--", file])?
     };
     Ok(match text.char_indices().nth(MAX_DIFF_BYTES) {
-        Some((i, _)) => format!("{}\n… cắt bớt, diff quá dài", &text[..i]),
+        Some((i, _)) => tr(format!("{}\n… cắt bớt, diff quá dài", &text[..i]), format!("{}\n… truncated, the diff is too long", &text[..i])),
         None => text,
     })
 }
@@ -268,8 +269,8 @@ fn file_diff_text(path: &str, file: &str, untracked: bool) -> Result<String, Str
 /// Removes the worktree directory. The branch stays. Without `force`, git refuses a dirty tree.
 fn remove_worktree(repo: &str, path: &str, force: bool) -> Result<(), String> {
     match list_worktrees(repo)?.iter().find(|w| w.path == path) {
-        None => return Err("Không phải worktree của repo này.".into()),
-        Some(w) if w.is_main => return Err("Không xóa được worktree chính của repo.".into()),
+        None => return Err(tr("Không phải worktree của repo này.", "Not a worktree of this repo.")),
+        Some(w) if w.is_main => return Err(tr("Không xóa được worktree chính của repo.", "The main worktree of the repo cannot be deleted.")),
         Some(_) => {}
     }
     let mut args = vec!["worktree", "remove"];
@@ -405,7 +406,7 @@ fn run_check(path: &str, command: &str, timeout: Duration) -> Result<CheckResult
 pub fn worktree_run_check(app: AppHandle, path: String) -> Result<CheckResult, String> {
     let command = crate::config::compare_command(&app)?;
     if command.trim().is_empty() {
-        return Err("Chưa đặt compareCommand trong config.json.".into());
+        return Err(tr("Chưa đặt compareCommand trong config.json.", "compareCommand is not set in config.json."));
     }
     run_check(&path, &command, CHECK_TIMEOUT)
 }

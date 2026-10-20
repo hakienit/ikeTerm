@@ -3,6 +3,7 @@ import { Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
+import { tr } from "@/lib/i18n";
 import { submitPrompt } from "@/lib/paste";
 
 export type FanTarget = { id: string; label: string; status: string | null };
@@ -40,13 +41,13 @@ export function FanOutDialog({ open, onOpenChange, targets, onQueue, onSent }: P
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Gửi prompt tới nhiều agent</DialogTitle>
+          <DialogTitle>{tr("Gửi prompt tới nhiều agent")}</DialogTitle>
           <DialogDescription>
-            Prompt được gõ vào từng tab Claude đã chọn rồi nhấn Enter. Chỉ agent rảnh nhận prompt ngay. Agent đang chạy mặc định không được chọn. Agent khác (đang chờ bạn, chạy lệnh nền) nếu được chọn thì prompt xếp hàng và tự gửi khi agent rảnh.
+            {tr("Prompt được gõ vào từng tab Claude đã chọn rồi nhấn Enter. Chỉ agent rảnh nhận prompt ngay. Agent đang chạy mặc định không được chọn. Agent khác (đang chờ bạn, chạy lệnh nền) nếu được chọn thì prompt xếp hàng và tự gửi khi agent rảnh.")}
           </DialogDescription>
         </DialogHeader>
-        <Textarea aria-label="Prompt" autoFocus rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Việc cần làm…" />
-        {targets.length === 0 && <p className="text-sm text-muted-foreground">Chưa có tab Claude nào đang mở.</p>}
+        <Textarea aria-label="Prompt" autoFocus rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={tr("Việc cần làm…")} />
+        {targets.length === 0 && <p className="text-sm text-muted-foreground">{tr("Chưa có tab Claude nào đang mở.")}</p>}
         <ul className="flex flex-col gap-2">
           {targets.map((t) => (
             <li key={t.id}>
@@ -60,16 +61,17 @@ export function FanOutDialog({ open, onOpenChange, targets, onQueue, onSent }: P
         </ul>
         <label className="flex items-center gap-3 text-sm">
           <input type="checkbox" checked={steer} onChange={(e) => setSteer(e.target.checked)} />
-          Nhắn ngay cho agent đang chạy (steer), không chờ rảnh
+          {tr("Nhắn ngay cho agent đang chạy (steer), không chờ rảnh")}
         </label>
         {error && <p className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            Hủy
+            {tr("Hủy")}
           </Button>
           <Button disabled={prompt.trim() === "" || chosen.length === 0} onClick={() => void send()}>
             <Send data-icon="inline-start" />
-            Gửi tới {chosen.length} agent{queuedCount > 0 && ` (${queuedCount} xếp hàng)`}
+            {tr("Gửi tới {count} agent", { count: chosen.length })}
+            {queuedCount > 0 && tr(" ({count} xếp hàng)", { count: queuedCount })}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { CheckResult, DiffStat } from "@/types";
+import { tr } from "@/lib/i18n";
 
 type Props = {
   batch: { repo: string; paths: string[] } | null;
@@ -52,10 +53,10 @@ export function CompareDialog({ batch, open, onOpenChange, command }: Props) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>So sánh worktree</DialogTitle>
+          <DialogTitle>{tr("So sánh worktree")}</DialogTitle>
           <DialogDescription>
-            Thay đổi so với HEAD của {batch ? basename(batch.repo) : "repo"}, gồm commit, file chưa commit và file chưa theo dõi.
-            {command ? <> Kiểm tra chạy: <code>{command}</code></> : <> Đặt <code>compareCommand</code> trong config.json để chạy một lệnh kiểm tra ở từng worktree.</>}
+            {tr("Thay đổi so với HEAD của {repo}, gồm commit, file chưa commit và file chưa theo dõi.", { repo: batch ? basename(batch.repo) : "repo" })}
+            {command ? <> {tr("Kiểm tra chạy:")} <code>{command}</code></> : <> {tr("Đặt")} <code>compareCommand</code> {tr("trong config.json để chạy một lệnh kiểm tra ở từng worktree.")}</>}
           </DialogDescription>
         </DialogHeader>
         {error && (
@@ -68,8 +69,8 @@ export function CompareDialog({ batch, open, onOpenChange, command }: Props) {
             <tr>
               <th className="py-1.5 font-normal">Worktree</th>
               <th className="py-1.5 font-normal">File</th>
-              <th className="py-1.5 font-normal">Dòng</th>
-              {command && <th className="py-1.5 font-normal">Kiểm tra</th>}
+              <th className="py-1.5 font-normal">{tr("Dòng")}</th>
+              {command && <th className="py-1.5 font-normal">{tr("Kiểm tra")}</th>}
               <th />
             </tr>
           </thead>
@@ -98,7 +99,7 @@ export function CompareDialog({ batch, open, onOpenChange, command }: Props) {
                   <td className="py-2.5 text-right">
                     <Button size="sm" variant={winner === path ? "default" : "outline"} aria-pressed={winner === path} onClick={() => setWinner(winner === path ? null : path)}>
                       {winner === path ? <Trophy data-icon="inline-start" /> : <Check data-icon="inline-start" />}
-                      {winner === path ? "Bản thắng" : "Chọn"}
+                      {winner === path ? tr("Bản thắng") : tr("Chọn")}
                     </Button>
                   </td>
                 </tr>
@@ -109,12 +110,12 @@ export function CompareDialog({ batch, open, onOpenChange, command }: Props) {
         <div className="flex justify-end gap-3">
           <Button variant="outline" disabled={running} onClick={refresh}>
             <RefreshCw data-icon="inline-start" />
-            Làm mới
+            {tr("Làm mới")}
           </Button>
           {command && (
             <Button disabled={running} onClick={() => void runChecks()}>
               {running ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : <Play data-icon="inline-start" />}
-              Chạy kiểm tra
+              {tr("Chạy kiểm tra")}
             </Button>
           )}
         </div>
@@ -124,15 +125,15 @@ export function CompareDialog({ batch, open, onOpenChange, command }: Props) {
 }
 
 function CheckCell({ check }: { check: CheckResult | "running" | string | undefined }) {
-  if (check === undefined) return <span className="text-muted-foreground">chưa chạy</span>;
-  if (check === "running") return <LoaderCircle className="size-4 animate-spin" aria-label="Đang chạy" />;
+  if (check === undefined) return <span className="text-muted-foreground">{tr("chưa chạy")}</span>;
+  if (check === "running") return <LoaderCircle className="size-4 animate-spin" aria-label={tr("Đang chạy")} />;
   if (typeof check === "string") return <span className="text-red-400">{check}</span>;
   return (
     <details>
       <summary className="cursor-pointer list-none">
-        <Badge variant={check.ok ? "secondary" : "destructive"}>{check.ok ? "Qua" : check.timedOut ? "Quá giờ" : "Lỗi"}</Badge>
+        <Badge variant={check.ok ? "secondary" : "destructive"}>{check.ok ? tr("Qua") : check.timedOut ? tr("Quá giờ") : tr("Lỗi")}</Badge>
       </summary>
-      <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs text-muted-foreground">{check.tail || "(không có output)"}</pre>
+      <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs text-muted-foreground">{check.tail || tr("(không có output)")}</pre>
     </details>
   );
 }

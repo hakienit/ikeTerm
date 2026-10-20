@@ -1077,6 +1077,36 @@ test("the Appearance dialog lists six themes, applies one at once, and keeps it 
   expect(await htmlVar(page, "--primary")).toBe("#ffb000");
 });
 
+test("the Appearance dialog switches the language at once, tells Rust, and keeps it after a reload", async ({ page }) => {
+  await boot(page);
+  await expect(page.getByRole("button", { name: "Giao diện" })).toBeVisible();
+  await page.getByRole("button", { name: "Giao diện" }).click();
+  await page.getByRole("radio", { name: "English" }).click();
+  await expect(page.getByRole("heading", { name: "Appearance" })).toBeVisible();
+  await expect(page.getByRole("radiogroup", { name: "Theme" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.lang)).toBe("en");
+  expect((await callsTo(page, "set_lang")).map((c) => c.args.lang)).toEqual(["vi", "en"]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Appearance" })).toBeVisible();
+  // The open terminal stays: no reload, no second spawn.
+  expect(await callsTo(page, "pty_spawn")).toHaveLength(1);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Appearance" })).toBeVisible();
+  await page.getByRole("button", { name: "Appearance" }).click();
+  await page.getByRole("radio", { name: "Tiếng Việt" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Giao diện" })).toBeVisible();
+});
+
+test.describe("system language", () => {
+  test.use({ locale: "en-US" });
+  test("an English system opens in English until the user picks a language", async ({ page }) => {
+    await boot(page);
+    await expect(page.getByRole("button", { name: "Appearance" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.lang)).toBe("en");
+  });
+});
+
 test("an unknown saved theme falls back to the default", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("iketerm.theme", "no-such-theme"));
   await boot(page);

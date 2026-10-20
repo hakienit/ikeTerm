@@ -11,6 +11,8 @@ export default defineConfig({
   reporter: "list",
   use: {
     baseURL: "http://localhost:1420",
+    // The tests read Vietnamese labels. A test of the system-language default sets its own locale.
+    locale: "vi-VN",
     launchOptions: {
       executablePath: existsSync(cached) ? cached : undefined,
       args: ["--disable-gpu", "--disable-webgl"],

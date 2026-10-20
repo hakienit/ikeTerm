@@ -5,6 +5,7 @@ import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { tr } from "@/lib/i18n";
 import { parseDiff, reviewPrompt, type DiffLine, type ReviewComment } from "@/lib/review";
 import { usePoll } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
@@ -63,15 +64,15 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
     <aside className="flex min-h-0 w-96 shrink-0 flex-col border-l bg-sidebar text-sidebar-foreground">
       <div data-tauri-drag-region className="flex h-12 shrink-0 items-center justify-between border-b px-4">
         <span className="truncate text-sm font-medium" title={path ?? undefined}>
-          Thay đổi{path ? ` · ${basename(path)}` : ""}
+          {tr("Thay đổi")}{path ? ` · ${basename(path)}` : ""}
         </span>
-        <Button variant="ghost" size="icon-xs" aria-label="Đóng panel thay đổi" onClick={onClose}>
+        <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng panel thay đổi")} onClick={onClose}>
           <X />
         </Button>
       </div>
       {error && <p className="px-4 py-3 text-xs text-destructive">{error}</p>}
-      {!path && <p className="px-4 py-3 text-xs text-muted-foreground">Chọn một tab trong repo.</p>}
-      {path && changes?.length === 0 && <p className="px-4 py-3 text-xs text-muted-foreground">Không có thay đổi.</p>}
+      {!path && <p className="px-4 py-3 text-xs text-muted-foreground">{tr("Chọn một tab trong repo.")}</p>}
+      {path && changes?.length === 0 && <p className="px-4 py-3 text-xs text-muted-foreground">{tr("Không có thay đổi.")}</p>}
       <ScrollArea className={cn("min-h-0", diff === null ? "flex-1" : "max-h-48 shrink-0")}>
         <ul className="flex flex-col gap-0.5 px-3 py-2">
           {changes?.map((c) => (
@@ -96,7 +97,7 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
       </ScrollArea>
       {diff !== null && (
         <pre aria-label={`Diff ${file}`} className="min-h-0 flex-1 overflow-auto border-t p-3 font-mono text-[11px] leading-normal">
-          {diff === "" ? "(không có diff, có thể là file nhị phân)" : parseDiff(diff).map((line, i) => {
+          {diff === "" ? tr("(không có diff, có thể là file nhị phân)") : parseDiff(diff).map((line, i) => {
             const k = keyOf(line);
             const mine = comments.find((c) => c.file === file && keyOf(c.line) === k);
             const commentable = line.no !== null;
@@ -105,7 +106,7 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
                 <div
                   role={commentable ? "button" : undefined}
                   tabIndex={commentable ? 0 : undefined}
-                  title={commentable ? "Bấm để nhận xét dòng này" : undefined}
+                  title={commentable ? tr("Bấm để nhận xét dòng này") : undefined}
                   onClick={() => commentable && (setEditing(k), setDraft(mine?.text ?? ""))}
                   onKeyDown={(e) => commentable && e.key === "Enter" && (setEditing(k), setDraft(mine?.text ?? ""))}
                   className={cn(
@@ -121,9 +122,9 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
                 {editing === k && (
                   <Input
                     autoFocus
-                    aria-label="Nhận xét"
+                    aria-label={tr("Nhận xét")}
                     value={draft}
-                    placeholder="Nhận xét, Enter để lưu, Esc để hủy"
+                    placeholder={tr("Nhận xét, Enter để lưu, Esc để hủy")}
                     className="my-1 h-7 font-sans text-xs"
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
@@ -136,7 +137,7 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
                   <div className="my-0.5 flex items-start gap-1.5 rounded bg-amber-500/15 px-2 py-1 font-sans text-xs whitespace-normal text-amber-300">
                     <MessageSquarePlus className="mt-0.5 size-3 shrink-0" />
                     <span className="min-w-0 flex-1">{mine.text}</span>
-                    <button type="button" aria-label="Xóa nhận xét" className="shrink-0 opacity-70 hover:opacity-100" onClick={() => setComments((c) => c.filter((x) => x !== mine))}>
+                    <button type="button" aria-label={tr("Xóa nhận xét")} className="shrink-0 opacity-70 hover:opacity-100" onClick={() => setComments((c) => c.filter((x) => x !== mine))}>
                       <X className="size-3" />
                     </button>
                   </div>
@@ -152,17 +153,17 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
             size="sm"
             className="flex-1"
             disabled={!target}
-            title={target ? `Dán vào ${target.label}, không tự nhấn Enter` : "Worktree này chưa có tab Claude"}
+            title={target ? tr("Dán vào {label}, không tự nhấn Enter", { label: target.label }) : tr("Worktree này chưa có tab Claude")}
             onClick={() => {
               onSend(reviewPrompt(comments));
               setComments([]);
             }}
           >
             <Send data-icon="inline-start" />
-            Gửi {comments.length} nhận xét cho Claude
+            {tr("Gửi {count} nhận xét cho Claude", { count: comments.length })}
           </Button>
           <Button variant="ghost" size="sm" onClick={() => setComments([])}>
-            Xóa hết
+            {tr("Xóa hết")}
           </Button>
         </div>
       )}

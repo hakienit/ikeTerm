@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { tr } from "@/lib/i18n";
 
 export const MAX_PARALLEL = 5;
 
@@ -42,7 +43,7 @@ export function ParallelDialog({ repo, onClose, onCreate, onBatch }: Props) {
       setBase("");
       onClose();
     } catch (e) {
-      setError(`${paths.length > 0 ? `Đã tạo ${paths.length}/${count} worktree. ` : ""}${String(e)}`);
+      setError(`${paths.length > 0 ? tr("Đã tạo {done}/{count} worktree. ", { done: paths.length, count }) : ""}${String(e)}`);
     } finally {
       if (paths.length > 0) onBatch(repo, paths);
       setBusy(false);
@@ -53,9 +54,9 @@ export function ParallelDialog({ repo, onClose, onCreate, onBatch }: Props) {
     <Dialog open={repo !== null} onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Gửi tới worktree mới</DialogTitle>
+          <DialogTitle>{tr("Gửi tới worktree mới")}</DialogTitle>
           <DialogDescription>
-            Tạo {count} worktree trong {repo ? basename(repo) : "repo"}, mở một tab Claude ở mỗi nơi và dán prompt vào. Bạn tự nhấn Enter ở từng tab.
+            {tr("Tạo {count} worktree trong {repo}, mở một tab Claude ở mỗi nơi và dán prompt vào. Bạn tự nhấn Enter ở từng tab.", { count, repo: repo ? basename(repo) : "repo" })}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -67,17 +68,17 @@ export function ParallelDialog({ repo, onClose, onCreate, onBatch }: Props) {
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor="par-prompt">Prompt</FieldLabel>
-              <Textarea id="par-prompt" autoFocus rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Việc cần làm…" />
+              <Textarea id="par-prompt" autoFocus rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={tr("Việc cần làm…")} />
             </Field>
             <Field>
-              <FieldLabel htmlFor="par-base">Tên chung</FieldLabel>
+              <FieldLabel htmlFor="par-base">{tr("Tên chung")}</FieldLabel>
               <Input id="par-base" value={base} onChange={(e) => setBase(e.target.value)} placeholder="fix-login" />
-              <FieldDescription>Worktree và branch đặt tên {base.trim() || "tên"}-1, {base.trim() || "tên"}-2, … Branch phải chưa tồn tại.</FieldDescription>
+              <FieldDescription>{tr("Worktree và branch đặt tên {name}-1, {name}-2, … Branch phải chưa tồn tại.", { name: base.trim() || tr("tên") })}</FieldDescription>
             </Field>
             <Field>
-              <FieldLabel htmlFor="par-count">Số agent</FieldLabel>
+              <FieldLabel htmlFor="par-count">{tr("Số agent")}</FieldLabel>
               <Input id="par-count" type="number" min={1} max={MAX_PARALLEL} value={count} onChange={(e) => setCount(Math.min(MAX_PARALLEL, Math.max(1, Number(e.target.value) || 1)))} />
-              <FieldDescription>Tối đa {MAX_PARALLEL}. Nhiều agent chạy cùng lúc dùng quota nhanh hơn.</FieldDescription>
+              <FieldDescription>{tr("Tối đa {max}. Nhiều agent chạy cùng lúc dùng quota nhanh hơn.", { max: MAX_PARALLEL })}</FieldDescription>
             </Field>
             {error && (
               <Alert variant="destructive">
@@ -87,11 +88,11 @@ export function ParallelDialog({ repo, onClose, onCreate, onBatch }: Props) {
           </FieldGroup>
           <DialogFooter className="mt-4">
             <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
-              Hủy
+              {tr("Hủy")}
             </Button>
             <Button type="submit" disabled={busy || prompt.trim() === "" || base.trim() === ""}>
               {busy ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : <GitFork data-icon="inline-start" />}
-              Tạo {count} worktree
+              {tr("Tạo {count} worktree", { count })}
             </Button>
           </DialogFooter>
         </form>

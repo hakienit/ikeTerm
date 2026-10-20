@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { tr } from "@/lib/i18n";
 
 const GAP = 14; // px, the grid's `gap-3.5`
 const MIN = 0.12; // smallest share of a track
@@ -51,8 +52,8 @@ export function PaneDividers({ splits, onChange, rowsRightOnly }: Props) {
         key={`${kind}${i}`}
         role="separator"
         aria-orientation={kind === "cols" ? "vertical" : "horizontal"}
-        aria-label={kind === "cols" ? "Đổi độ rộng pane" : "Đổi độ cao pane"}
-        title="Kéo để đổi cỡ, bấm đúp để chia đều"
+        aria-label={kind === "cols" ? tr("Đổi độ rộng pane") : tr("Đổi độ cao pane")}
+        title={tr("Kéo để đổi cỡ, bấm đúp để chia đều")}
         data-active={axis === kind || undefined}
         style={style}
         className={`pointer-events-auto absolute z-10 touch-none transition-colors hover:bg-primary/40 data-[active]:bg-primary/60 ${kind === "cols" ? "cursor-col-resize" : "cursor-row-resize"}`}

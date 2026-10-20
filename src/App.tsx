@@ -27,7 +27,8 @@ import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd } from "@/components/ui/kbd";
-import { resumeCommand, snapshot, type SavedSession } from "@/lib/session";
+import { tr, useLang } from "@/lib/i18n";
+import { freshCommand, resumeCommand, snapshot, type SavedSession } from "@/lib/session";
 import { bracketedPaste, submitPrompt } from "@/lib/paste";
 import { notifyDone } from "@/lib/notify";
 import { shellQuote } from "@/lib/shellQuote";
@@ -47,6 +48,8 @@ const ZOOM_KEYS: Record<string, number> = { Equal: 1, NumpadAdd: 1, Minus: -1, N
 type Ask = { key: string; tabId: string; selection: string; question: string; cwd: string | null };
 
 export default function App() {
+  // Renders the whole tree again when the language changes.
+  useLang();
   const [presets, setPresets] = useState<Preset[]>([]);
   /** Creation counter for `Tab.seq`. */
   const nextSeq = useRef(0);
@@ -148,7 +151,7 @@ export default function App() {
         setPaneSplits(saved.splits ?? {});
       })
       .catch((e) => {
-        setError(`Không khôi phục được phiên trước: ${String(e)}`);
+        setError(tr("Không khôi phục được phiên trước: {error}", { error: String(e) }));
         addTab(presets[0]);
       })
       // Same render as the tabs above, so the save below never sees an empty list.
@@ -186,10 +189,10 @@ export default function App() {
       const branch = branchOf(t, worktrees);
       const where = branch ? ` (${branch})` : "";
       if (lastStatus.current[t.id] === "busy" && now === "idle" && !document.hasFocus()) {
-        notifyDone(`${t.title} đã xong${where}`).catch(console.error);
+        notifyDone(tr("{title} đã xong{where}", { title: t.title, where })).catch(console.error);
       }
       if (lastStatus.current[t.id] !== "waiting" && now === "waiting" && !document.hasFocus()) {
-        notifyDone(`${t.title} cần bạn${where}`).catch(console.error);
+        notifyDone(tr("{title} cần bạn{where}", { title: t.title, where })).catch(console.error);
       }
       if (now) lastStatus.current[t.id] = now;
       else delete lastStatus.current[t.id];
@@ -307,7 +310,7 @@ export default function App() {
   function splitPane(preset: Preset | undefined, from: Tab) {
     if (!preset) return;
     if (tabs.filter((t) => t.repo === from.repo).length >= MAX_PANES) {
-      setError(`Tối đa ${MAX_PANES} pane (lưới 4×4). Đóng bớt tab rồi chia tiếp.`);
+      setError(tr("Tối đa {max} pane (lưới 4×4). Đóng bớt tab rồi chia tiếp.", { max: MAX_PANES }));
       return;
     }
     setGrid(true);
@@ -370,8 +373,8 @@ export default function App() {
     const closing = tabs.find((t) => t.id === id);
     if (!closing) return;
     if (agents[id]?.status === "busy") {
-      const ok = await confirmDialog(`Agent trong tab "${closing.title}" đang chạy. Đóng tab sẽ dừng agent.`, {
-        title: "Đóng tab",
+      const ok = await confirmDialog(tr('Agent trong tab "{title}" đang chạy. Đóng tab sẽ dừng agent.', { title: closing.title }), {
+        title: tr("Đóng tab"),
         kind: "warning",
       });
       if (!ok) return;
@@ -410,11 +413,11 @@ export default function App() {
     if (!tabId) return;
     const selection = trace ?? terminals.get(tabId)?.getSelection().trim() ?? "";
     if (!selection) {
-      setError("Chọn text trong terminal trước khi hỏi Claude.");
+      setError(tr("Chọn text trong terminal trước khi hỏi Claude."));
       return;
     }
     const tab = tabs.find((t) => t.id === tabId);
-    const question = trace ? "Giải thích lỗi này và cách sửa." : "Giải thích đoạn này.";
+    const question = trace ? tr("Giải thích lỗi này và cách sửa.") : tr("Giải thích đoạn này.");
     setAsk({ key: crypto.randomUUID(), tabId, selection, question, cwd: tab ? tabDir(tab) : null });
   }
 
@@ -458,12 +461,16 @@ export default function App() {
     try {
       // A worktree whose directory is gone has nothing to lose: git only drops its record.
       const state = wt.prunable ? { dirty: true, unpushed: false } : await invoke<WorktreeState>("worktree_check", { path: wt.path });
-      const risks = [state.dirty && "có thay đổi chưa commit", state.unpushed && "có commit chưa push"].filter(Boolean);
+      const risks = [state.dirty && tr("có thay đổi chưa commit"), state.unpushed && tr("có commit chưa push")].filter(Boolean);
       const ok = await confirmDialog(
         wt.prunable
-          ? `Thư mục worktree ${wt.path} đã mất. Bỏ bản ghi của nó trong git?\nBranch ${wt.branch ?? ""} được giữ lại.`
-          : `Xóa thư mục worktree ${wt.path}?\n${risks.length ? `Cảnh báo: ${risks.join(" và ")}. Thay đổi chưa commit sẽ mất.\n` : ""}Branch ${wt.branch ?? ""} được giữ lại.`,
-        { title: "Xóa worktree", kind: "warning" },
+          ? tr("Thư mục worktree {path} đã mất. Bỏ bản ghi của nó trong git?\nBranch {branch} được giữ lại.", { path: wt.path, branch: wt.branch ?? "" })
+          : tr("Xóa thư mục worktree {path}?\n{warning}Branch {branch} được giữ lại.", {
+              path: wt.path,
+              warning: risks.length ? tr("Cảnh báo: {risks}. Thay đổi chưa commit sẽ mất.", { risks: risks.join(tr(" và ")) }) + "\n" : "",
+              branch: wt.branch ?? "",
+            }),
+        { title: tr("Xóa worktree"), kind: "warning" },
       );
       if (!ok) return;
       // Kill the tabs' processes first: Windows will not delete a directory that is some process's cwd.
@@ -479,7 +486,7 @@ export default function App() {
     }
   }
 
-  const tabLabel = (t: Tab) => [t.repo ? basename(t.repo) : "Không thuộc repo", branchOf(t, worktrees), t.title].filter(Boolean).join(" › ");
+  const tabLabel = (t: Tab) => [t.repo ? basename(t.repo) : tr("Không thuộc repo"), branchOf(t, worktrees), t.title].filter(Boolean).join(" › ");
   const claudeTabs = tabs.filter((t) => t.command.length > 0 && !t.exited);
 
   // Grid shows the repo's tabs side by side, up to MAX_PANES (4x4). Otherwise only the active tab.
@@ -599,13 +606,13 @@ export default function App() {
                       data-pane-header
                       onDoubleClick={(e) => !(e.target as HTMLElement).closest("button") && setRenaming(t)}
                       onPointerDown={visible.length > 1 ? (e) => startPaneDrag(e, t.id) : undefined}
-                      title={visible.length > 1 ? "Kéo thả lên pane khác để đổi chỗ" : undefined}
+                      title={visible.length > 1 ? tr("Kéo thả lên pane khác để đổi chỗ") : undefined}
                       className={cn("flex h-[42px] shrink-0 items-center gap-2.5 border-b bg-sidebar px-3.5 text-xs text-muted-foreground", visible.length > 1 && "cursor-grab", drag && "cursor-grabbing", t.id === activeId && "text-foreground")}
                     >
                       <TabIcon tab={t} className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">{t.title}</span>
                       {t.exited ? (
-                        <span className="shrink-0 rounded-full bg-state-error/15 px-2 py-0.5 text-state-error">Đã thoát</span>
+                        <span className="shrink-0 rounded-full bg-state-error/15 px-2 py-0.5 text-state-error">{tr("Đã thoát")}</span>
                       ) : (
                         agents[t.id] && (
                           <>
@@ -614,25 +621,25 @@ export default function App() {
                           </>
                         )
                       )}
-                      {t.id in queued && <span className="shrink-0 rounded-full bg-state-shell/15 px-2 py-0.5 text-state-shell">1 prompt chờ</span>}
+                      {t.id in queued && <span className="shrink-0 rounded-full bg-state-shell/15 px-2 py-0.5 text-state-shell">{tr("1 prompt chờ")}</span>}
                       {!t.exited && agents[t.id] && (agents[t.id].status === "busy" || agents[t.id].status === "shell" || needsYou(agents[t.id])) && (
-                        <Button variant="ghost" size="icon-xs" aria-label={`Dừng ${t.title} trong pane`} title="Dừng việc đang làm (gửi Esc), giữ tab và phiên" onClick={() => stopAgent(t.id)}>
+                        <Button variant="ghost" size="icon-xs" aria-label={tr("Dừng {title} trong pane", { title: t.title })} title={tr("Dừng việc đang làm (gửi Esc), giữ tab và phiên")} onClick={() => stopAgent(t.id)}>
                           <Square />
                         </Button>
                       )}
                       {traces[t.id] && (
                         <Button variant="ghost" size="xs" onClick={() => openAsk(traces[t.id], t.id)}>
                           <Sparkles data-icon="inline-start" />
-                          Hỏi Claude về lỗi
+                          {tr("Hỏi Claude về lỗi")}
                         </Button>
                       )}
                       {t.exited && (
-                        <Button variant="ghost" size="xs" onClick={() => patchTab(t.id, { exited: false, pid: null, run: t.run + 1 })}>
+                        <Button variant="ghost" size="xs" onClick={() => patchTab(t.id, { exited: false, pid: null, command: freshCommand(t.command), run: t.run + 1 })}>
                           <RotateCw data-icon="inline-start" />
-                          Mở lại
+                          {tr("Mở lại")}
                         </Button>
                       )}
-                      <Button variant="ghost" size="icon-xs" aria-label={`Đóng ${t.title}`} onClick={() => void closeTab(t.id)}>
+                      <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng {title}", { title: t.title })} onClick={() => void closeTab(t.id)}>
                         <X />
                       </Button>
                     </div>
@@ -654,15 +661,15 @@ export default function App() {
                   <ContextMenuContent>
                     {presets.map((p) => (
                       <ContextMenuItem key={p.name} onSelect={() => splitPane(p, t)}>
-                        Chia pane với {p.name}
+                        {tr("Chia pane với {name}", { name: p.name })}
                         {p === shellPreset && <ContextMenuShortcut>{isMac ? "⌘D" : "Ctrl⇧D"}</ContextMenuShortcut>}
                       </ContextMenuItem>
                     ))}
                     <ContextMenuSeparator />
-                    <ContextMenuItem onSelect={() => setRenaming(t)}>Đổi tên tab</ContextMenuItem>
-                    <ContextMenuItem onSelect={() => setGrid((g) => !g)}>{grid ? "Chỉ một pane" : "Xem lưới"}</ContextMenuItem>
+                    <ContextMenuItem onSelect={() => setRenaming(t)}>{tr("Đổi tên tab")}</ContextMenuItem>
+                    <ContextMenuItem onSelect={() => setGrid((g) => !g)}>{grid ? tr("Chỉ một pane") : tr("Xem lưới")}</ContextMenuItem>
                     <ContextMenuItem onSelect={() => void closeTab(t.id)}>
-                      Đóng pane
+                      {tr("Đóng pane")}
                       <ContextMenuShortcut>{isMac ? "⌘W" : "Ctrl⇧W"}</ContextMenuShortcut>
                     </ContextMenuItem>
                   </ContextMenuContent>
@@ -681,7 +688,7 @@ export default function App() {
               />
             )}
             {view === "terminal" && visible.length === 0 && !ready && (
-              <div role="status" aria-label="Đang tải" className="absolute inset-0 flex flex-col gap-3 p-6">
+              <div role="status" aria-label={tr("Đang tải")} className="absolute inset-0 flex flex-col gap-3 p-6">
                 <div className="h-3 w-2/5 animate-pulse rounded bg-muted motion-reduce:animate-none" />
                 <div className="h-3 w-1/4 animate-pulse rounded bg-muted motion-reduce:animate-none" />
               </div>
@@ -695,8 +702,8 @@ export default function App() {
                   <EmptyTitle>{repo ? basename(repo) : "ikeTerm"}</EmptyTitle>
                   <EmptyDescription>
                     {repo
-                      ? "Repo này chưa có tab nào. Mở một tab để bắt đầu."
-                      : "Chọn repo ở thanh bên, hoặc mở một tab Shell."}
+                      ? tr("Repo này chưa có tab nào. Mở một tab để bắt đầu.")
+                      : tr("Chọn repo ở thanh bên, hoặc mở một tab Shell.")}
                   </EmptyDescription>
                 </EmptyHeader>
                 <EmptyContent>
@@ -709,18 +716,18 @@ export default function App() {
                     ))}
                     <Button variant="ghost" size="sm" onClick={() => void openRepo()}>
                       <FolderOpen data-icon="inline-start" />
-                      Mở thư mục…
+                      {tr("Mở thư mục…")}
                     </Button>
                   </div>
                   <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                     <span>
-                      <Kbd>{mod}T</Kbd> mở nhanh
+                      <Kbd>{mod}T</Kbd> {tr("mở nhanh")}
                     </span>
                     <span>
-                      <Kbd>{mod}W</Kbd> đóng tab
+                      <Kbd>{mod}W</Kbd> {tr("đóng tab")}
                     </span>
                     <span>
-                      <Kbd>{mod}1–9</Kbd> chuyển tab
+                      <Kbd>{mod}1–9</Kbd> {tr("chuyển tab")}
                     </span>
                   </p>
                 </EmptyContent>
@@ -794,19 +801,19 @@ export default function App() {
       <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t bg-sidebar px-4 text-xs text-muted-foreground">
         <span className="flex min-w-0 items-center gap-1.5" title={repo ?? undefined}>
           <FolderOpen className="size-3.5 shrink-0" />
-          <span className="truncate">{repo ?? "Không thuộc repo"}</span>
+          <span className="truncate">{repo ?? tr("Không thuộc repo")}</span>
         </span>
         <span className="flex shrink-0 items-center gap-3 tabular-nums">
           {branch && (
-            <span className="flex items-center gap-1" title="Branch của worktree đang chọn">
+            <span className="flex items-center gap-1" title={tr("Branch của worktree đang chọn")}>
               <GitBranch className="size-3.5" />
               {branch}
             </span>
           )}
           {busyCount > maxBusy && (
-            <span className="flex items-center gap-1 text-amber-500" title="Nhiều agent chạy cùng lúc dùng quota nhanh hơn. Ngưỡng maxBusyAgents trong config.json.">
+            <span className="flex items-center gap-1 text-amber-500" title={tr("Nhiều agent chạy cùng lúc dùng quota nhanh hơn. Ngưỡng maxBusyAgents trong config.json.")}>
               <TriangleAlert className="size-3.5" />
-              {busyCount} agent đang chạy (ngưỡng {maxBusy})
+              {tr("{count} agent đang chạy (ngưỡng {max})", { count: busyCount, max: maxBusy })}
             </span>
           )}
           {shown.length} tab

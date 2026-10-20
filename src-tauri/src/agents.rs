@@ -52,12 +52,35 @@ fn read_session(dir: &Path, pid: u32) -> Option<AgentInfo> {
     })
 }
 
-/// Session info for each tab process id. Pids without a live session are left out.
+/// The transcript `<projects>/<project>/<id>.jsonl`, if it exists. The id becomes a file name, so it must not carry a path.
+fn find_transcript(dirs: &[std::path::PathBuf], id: &str) -> Option<std::path::PathBuf> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return None;
+    }
+    let name = format!("{id}.jsonl");
+    dirs.iter().map(|d| d.join(&name)).find(|f| f.is_file())
+}
+
+fn project_dirs(projects: &Path) -> Vec<std::path::PathBuf> {
+    fs::read_dir(projects).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default()
+}
+
+/// Session info for each tab process id. Pids without a live session are left out. Claude writes the session id
+/// before the first message, but the transcript only after it, and `--resume` fails without a transcript.
+/// So an id without a transcript is reported as no id.
 #[tauri::command(async)]
 pub fn agent_status(app: AppHandle, pids: Vec<u32>) -> Result<HashMap<u32, AgentInfo>, String> {
     // ponytail: fixed ~/.claude. Honour CLAUDE_CONFIG_DIR if the config dir ever moves.
-    let dir = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude/sessions");
-    Ok(pids.into_iter().filter_map(|pid| Some((pid, read_session(&dir, pid)?))).collect())
+    let claude = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude");
+    let dirs = project_dirs(&claude.join("projects"));
+    Ok(pids
+        .into_iter()
+        .filter_map(|pid| {
+            let mut info = read_session(&claude.join("sessions"), pid)?;
+            info.session_id = info.session_id.filter(|id| find_transcript(&dirs, id).is_some());
+            Some((pid, info))
+        })
+        .collect())
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -102,15 +125,10 @@ fn search_sessions(projects: &Path, session_ids: &[String], query: &str) -> Vec<
     if needle.chars().count() < 3 {
         return vec![];
     }
-    let dirs: Vec<_> = fs::read_dir(projects).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    let dirs = project_dirs(projects);
     let mut hits = Vec::new();
     for id in session_ids {
-        // The id becomes a file name, so it must not carry a path.
-        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-            continue;
-        }
-        let name = format!("{id}.jsonl");
-        let Some(file) = dirs.iter().map(|d: &std::path::PathBuf| d.join(&name)).find(|f| f.is_file()) else { continue };
+        let Some(file) = find_transcript(&dirs, id) else { continue };
         if fs::metadata(&file).map_or(true, |m| m.len() > MAX_TRANSCRIPT) {
             continue;
         }
@@ -152,6 +170,9 @@ mod tests {
         let hits = search_sessions(&dir, &ids, "  needle ");
         assert_eq!(hits, [SessionHit { session_id: "abc-1".into(), snippet: "a second NEEDLE later".into() }]);
         assert!(search_sessions(&dir, &ids, "ne").is_empty(), "short queries search nothing");
+        let dirs = project_dirs(&dir);
+        assert!(find_transcript(&dirs, "abc-1").is_some());
+        assert!(find_transcript(&dirs, "no-transcript-yet").is_none(), "id before first message");
         fs::remove_dir_all(&dir).unwrap();
     }
 

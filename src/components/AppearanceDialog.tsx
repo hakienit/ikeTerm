@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Check } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { LANGS, setLang, tr, useLang } from "@/lib/i18n";
 import { terminals } from "@/lib/terminals";
 import { applyDockIcon } from "@/lib/logo";
 import { THEMES, applyTheme, currentThemeId } from "@/lib/themes";
@@ -8,17 +10,25 @@ import { cn } from "@/lib/utils";
 
 type Props = { open: boolean; onOpenChange: (open: boolean) => void };
 
-/** Picks the color theme. A choice applies at once, to the app and to every terminal, and is kept across restarts. */
+/** Picks the language and the color theme. A choice applies at once, to the app and to every terminal, and is kept across restarts. */
 export function AppearanceDialog({ open, onOpenChange }: Props) {
   const [current, setCurrent] = useState(currentThemeId);
+  const lang = useLang();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Giao diện</DialogTitle>
-          <DialogDescription>Chọn bảng màu. Áp dụng ngay và được nhớ cho lần mở sau.</DialogDescription>
+          <DialogTitle>{tr("Giao diện")}</DialogTitle>
+          <DialogDescription>{tr("Chọn ngôn ngữ và bảng màu. Áp dụng ngay và được nhớ cho lần mở sau.")}</DialogDescription>
         </DialogHeader>
-        <div role="radiogroup" aria-label="Chủ đề" className="grid grid-cols-2 gap-3">
+        <div role="radiogroup" aria-label={tr("Ngôn ngữ")} className="flex gap-2">
+          {LANGS.map((l) => (
+            <Button key={l.id} type="button" role="radio" aria-checked={l.id === lang} variant={l.id === lang ? "secondary" : "outline"} size="sm" onClick={() => setLang(l.id)}>
+              {l.label}
+            </Button>
+          ))}
+        </div>
+        <div role="radiogroup" aria-label={tr("Chủ đề")} className="grid grid-cols-2 gap-3">
           {THEMES.map((t) => {
             const p = t.palette;
             const on = t.id === current;
@@ -28,7 +38,7 @@ export function AppearanceDialog({ open, onOpenChange }: Props) {
                 type="button"
                 role="radio"
                 aria-checked={on}
-                aria-label={`${t.name}. ${t.tagline}`}
+                aria-label={`${t.name}. ${tr(t.tagline)}`}
                 onClick={() => {
                   setCurrent(t.id);
                   applyTheme(t.id, terminals.values());
@@ -53,7 +63,7 @@ export function AppearanceDialog({ open, onOpenChange }: Props) {
                     ))}
                   </span>
                 </span>
-                <span className="text-xs text-muted-foreground">{t.tagline}</span>
+                <span className="text-xs text-muted-foreground">{tr(t.tagline)}</span>
               </button>
             );
           })}

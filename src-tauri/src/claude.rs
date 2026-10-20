@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, State};
 
 use crate::pty::login_path;
+use crate::lang::tr;
 
 type Jobs = Arc<Mutex<HashMap<String, Arc<Mutex<Child>>>>>;
 
@@ -99,7 +100,7 @@ fn run_job(
     let program = command.get_program().to_string_lossy().into_owned();
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| match e.kind() {
-        ErrorKind::NotFound => format!("Không tìm thấy lệnh `{program}` trong PATH."),
+        ErrorKind::NotFound => tr(format!("Không tìm thấy lệnh `{program}` trong PATH."), format!("Command `{program}` not found in PATH.")),
         _ => e.to_string(),
     })?;
 
@@ -122,10 +123,10 @@ fn run_job(
 
     let (status, timed_out) = waited?;
     if cancelled {
-        return Err("Đã hủy.".into());
+        return Err(tr("Đã hủy.", "Cancelled."));
     }
     if timed_out {
-        return Err(format!("Quá thời gian chờ ({} giây).", timeout.as_secs()));
+        return Err(tr(format!("Quá thời gian chờ ({} giây).", timeout.as_secs()), format!("Timed out ({} s).", timeout.as_secs())));
     }
     if status.success() {
         Ok(stdout.trim().to_owned())
@@ -177,16 +178,16 @@ fn failure_message(stderr: &str, stdout: &str) -> String {
     };
     let lower = text.to_lowercase();
     let hint = if lower.contains("log in") || lower.contains("login") || lower.contains("authenticat") {
-        "Chưa đăng nhập. Chạy `claude` trong một tab để đăng nhập."
+        tr("Chưa đăng nhập. Chạy `claude` trong một tab để đăng nhập.", "Not logged in. Run `claude` in a tab to log in.")
     } else if lower.contains("rate limit") || lower.contains("limit reached") || lower.contains("quota") {
-        "Hết quota hoặc bị giới hạn tốc độ. Thử lại sau."
+        tr("Hết quota hoặc bị giới hạn tốc độ. Thử lại sau.", "Out of quota or rate limited. Try again later.")
     } else if is_transient(text) {
-        "API từ chối yêu cầu (400) sau nhiều lần thử. Bấm Hỏi để thử lại."
+        tr("API từ chối yêu cầu (400) sau nhiều lần thử. Bấm Hỏi để thử lại.", "The API rejected the request (400) after several tries. Press Ask to retry.")
     } else {
-        ""
+        String::new()
     };
     if hint.is_empty() {
-        format!("claude lỗi: {text}")
+        tr(format!("claude lỗi: {text}"), format!("claude error: {text}"))
     } else {
         format!("{hint}\n{text}")
     }

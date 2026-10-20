@@ -12,6 +12,7 @@ import { terminalTrace } from "../lib/stackTrace";
 import { fontSize, searches, terminals } from "../lib/terminals";
 import { terminalTheme } from "../lib/themes";
 import { shellQuote } from "../lib/shellQuote";
+import { tr } from "@/lib/i18n";
 
 const isMac = navigator.platform.startsWith("Mac");
 
@@ -103,7 +104,7 @@ export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrac
     // Listen before spawning, so the shell's first output is not lost.
     const listening = listen<string>(`pty-data:${id}`, (e) => term.write(e.payload));
     const listeningExit = listen(`pty-exit:${id}`, () => {
-      term.write("\r\n\x1b[2m[Process đã thoát]\x1b[0m\r\n");
+      term.write(`\r\n\x1b[2m[${tr("Process đã thoát")}]\x1b[0m\r\n`);
       onExit();
     });
     Promise.all([listening, listeningExit])

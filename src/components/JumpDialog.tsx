@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { GitBranch, MessageSquareText, Sparkles, TerminalSquare } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { tr } from "@/lib/i18n";
 
 export type JumpTab = { id: string; label: string; agent: boolean };
 export type JumpHit = { tabId: string; snippet: string };
@@ -34,10 +35,10 @@ export function JumpDialog({ open, onOpenChange, tabs, worktrees, onTab, onSearc
     onOpenChange(false);
   };
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange} title="Chuyển nhanh" description="Tìm tab, worktree hoặc nội dung phiên Claude.">
-      <CommandInput value={query} onValueChange={setQuery} placeholder="Tìm tab, worktree hoặc nội dung phiên…" />
+    <CommandDialog open={open} onOpenChange={onOpenChange} title={tr("Chuyển nhanh")} description={tr("Tìm tab, worktree hoặc nội dung phiên Claude.")}>
+      <CommandInput value={query} onValueChange={setQuery} placeholder={tr("Tìm tab, worktree hoặc nội dung phiên…")} />
       <CommandList>
-        <CommandEmpty>Không có kết quả.</CommandEmpty>
+        <CommandEmpty>{tr("Không có kết quả.")}</CommandEmpty>
         <CommandGroup heading="Tab">
           {tabs.map((t) => (
             <CommandItem key={t.id} value={`tab ${t.label} ${t.id}`} onSelect={done(() => onTab(t.id))}>
@@ -47,7 +48,7 @@ export function JumpDialog({ open, onOpenChange, tabs, worktrees, onTab, onSearc
           ))}
         </CommandGroup>
         {hits.length > 0 && (
-          <CommandGroup heading="Nội dung phiên">
+          <CommandGroup heading={tr("Nội dung phiên")}>
             {hits.map((h) => (
               // The query is part of the value so the list filter keeps the hit.
               <CommandItem key={h.tabId} value={`hit ${h.tabId} ${query}`} onSelect={done(() => onTab(h.tabId))}>

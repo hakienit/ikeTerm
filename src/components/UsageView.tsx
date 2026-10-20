@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { tr } from "@/lib/i18n";
 import { usePoll } from "@/lib/tracking";
 import type { UsageRow } from "@/types";
 
@@ -55,20 +56,20 @@ export function UsageView({ open, onOpenChange }: { open: boolean; onOpenChange:
         <DialogHeader>
           <DialogTitle>Usage</DialogTitle>
           <DialogDescription>
-            Token đã dùng, không phải tiền. Không có số quota còn lại. Ước lượng từ transcript của Claude Code.
+            {tr("Token đã dùng, không phải tiền. Không có số quota còn lại. Ước lượng từ transcript của Claude Code.")}
           </DialogDescription>
         </DialogHeader>
         <div className="flex gap-2">
           <Button size="sm" variant={range === "today" ? "secondary" : "ghost"} onClick={() => setRange("today")}>
-            Hôm nay
+            {tr("Hôm nay")}
           </Button>
           <Button size="sm" variant={range === "week" ? "secondary" : "ghost"} onClick={() => setRange("week")}>
-            7 ngày
+            {tr("7 ngày")}
           </Button>
         </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
-        {rows === null && <p className="text-sm text-muted-foreground">Đang đọc transcript…</p>}
-        {rows !== null && shown.length === 0 && <p className="text-sm text-muted-foreground">Chưa có dữ liệu trong khoảng này.</p>}
+        {rows === null && <p className="text-sm text-muted-foreground">{tr("Đang đọc transcript…")}</p>}
+        {rows !== null && shown.length === 0 && <p className="text-sm text-muted-foreground">{tr("Chưa có dữ liệu trong khoảng này.")}</p>}
         {shown.length > 0 && (
           <>
             <div className="grid grid-cols-5 gap-3">
@@ -82,13 +83,13 @@ export function UsageView({ open, onOpenChange }: { open: boolean; onOpenChange:
                 ] as const
               ).map(([name, n]) => (
                 <div key={name} className="rounded-lg border bg-muted/40 px-4 py-3">
-                  <p className="text-xs text-muted-foreground">{name}</p>
+                  <p className="text-xs text-muted-foreground">{tr(name)}</p>
                   <p className="text-lg font-semibold tabular-nums">{name === "Lượt" ? n : fmt.format(n)}</p>
                 </div>
               ))}
             </div>
-            <Table title="Theo worktree" head="Worktree" groups={byWorktree.slice(0, MAX_ROWS)} label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""}`} hint={(rs) => rs[0].cwd} />
-            <Table title="Theo model" head="Model" groups={byModel} label={(rs) => rs[0].model} />
+            <Table title={tr("Theo worktree")} head="Worktree" groups={byWorktree.slice(0, MAX_ROWS)} label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""}`} hint={(rs) => rs[0].cwd} />
+            <Table title={tr("Theo model")} head="Model" groups={byModel} label={(rs) => rs[0].model} />
           </>
         )}
       </DialogContent>
@@ -112,11 +113,11 @@ function Table({ title, head, groups, label, hint }: TableProps) {
         <thead className="text-left text-muted-foreground">
           <tr>
             <th className="py-1.5 font-normal">{head}</th>
-            <th className="text-right font-normal">Lượt</th>
+            <th className="text-right font-normal">{tr("Lượt")}</th>
             <th className="text-right font-normal">Input</th>
             <th className="text-right font-normal">Output</th>
-            <th className="text-right font-normal">Cache tạo</th>
-            <th className="text-right font-normal">Cache đọc</th>
+            <th className="text-right font-normal">{tr("Cache tạo")}</th>
+            <th className="text-right font-normal">{tr("Cache đọc")}</th>
           </tr>
         </thead>
         <tbody>

@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import type { Tab } from "@/types";
+import { tr } from "@/lib/i18n";
 
 type Props = {
   /** The tab to rename, with its display name in `title`. Null closes the dialog. */
@@ -33,19 +34,19 @@ function Form({ tab, onClose, onRename }: { tab: Tab; onClose: () => void; onRen
       }}
     >
       <DialogHeader>
-        <DialogTitle>Đổi tên tab</DialogTitle>
-        <DialogDescription>Tab Claude tự lấy tên theo task, tab Shell theo thư mục và lệnh đang chạy.</DialogDescription>
+        <DialogTitle>{tr("Đổi tên tab")}</DialogTitle>
+        <DialogDescription>{tr("Tab Claude tự lấy tên theo task, tab Shell theo thư mục và lệnh đang chạy.")}</DialogDescription>
       </DialogHeader>
       <Field className="my-4">
-        <FieldLabel htmlFor="tab-name">Tên tab</FieldLabel>
+        <FieldLabel htmlFor="tab-name">{tr("Tên tab")}</FieldLabel>
         <Input id="tab-name" autoFocus onFocus={(e) => e.currentTarget.select()} value={name} onChange={(e) => setName(e.target.value)} />
-        <FieldDescription>Để trống để quay lại tên tự động.</FieldDescription>
+        <FieldDescription>{tr("Để trống để quay lại tên tự động.")}</FieldDescription>
       </Field>
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={onClose}>
-          Hủy
+          {tr("Hủy")}
         </Button>
-        <Button type="submit">Lưu</Button>
+        <Button type="submit">{tr("Lưu")}</Button>
       </DialogFooter>
     </form>
   );
