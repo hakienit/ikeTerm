@@ -16,7 +16,14 @@ export type Tab = {
   run: number;
   /** What the conversation is about, from the title Claude Code sets on the terminal. Null until the first prompt. */
   topic?: string | null;
+  /** Order of creation. Numbers like "(2)" follow it, so moving a pane does not swap them. */
+  seq?: number;
+  /** A name the user typed. It wins over the automatic name. */
+  name?: string | null;
 };
+
+/** What a Shell tab shows: its folder now (`~` for home) and the command in the foreground, null at the prompt. */
+export type ShellInfo = { cwd: string | null; command: string | null };
 
 export type Snippet = { name: string; text: string };
 

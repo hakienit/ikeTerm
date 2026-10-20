@@ -54,6 +54,7 @@ The **Changes** panel lists changed files with a colored diff. Line comments go 
 ### And more
 
 - **Split panes.** `⌘D` opens a new Shell pane beside the active one, up to a 4×4 grid (16 panes). Right-click a pane to split with any preset (for example Claude), switch between grid and single pane, close it, or drag a pane header onto another pane to swap their places.
+- **Tab names that say something.** A Claude tab is named after its task (the topic Claude Code sets on the terminal). A Shell tab is named after its folder and the command it runs, for example `web · npm run dev`. Two tabs with one name get a number only then, like `web (2)`. Double-click a tab (in the sidebar or on its pane header), or right-click and choose Rename, to set your own name. Clear it to return to the automatic name.
 - **Repo, worktree and tab tree.** Each worktree shows its branch, changed files, ahead and behind counts.
 - **Ask Claude.** Select terminal output, ask a question, and insert the answer into a tab. A stack trace in a Shell tab gets a ready-made Ask button.
 - **Quick jump `⌘J`.** Tabs, worktrees, and the content of Claude sessions.
@@ -117,7 +118,7 @@ Version 0.1.3 is a personal tool in early release.
 
 - **Platform:** macOS on Apple silicon only. Windows is not done.
 - **Signing:** the app is not Apple-signed or notarized (see [Install](#install)). Updates are signed with a separate updater key.
-- **Tested:** type check, 63 end-to-end tests (the React UI in Chromium with a fake Rust side), and Rust unit tests.
+- **Tested:** type check, 67 end-to-end tests (the React UI in Chromium with a fake Rust side), and Rust unit tests.
 - **Not yet tried in a real Tauri window with a real Claude Code:** the prompt queue, the Agents board, the Needs you queue, the Changes panel, session restore, notifications, and the in-app update flow.
 - **Fragile by design:** state tracking reads Claude Code's internal files (`~/.claude/sessions`, `~/.claude/projects`). A new `claude` version can change them.
 - **Known gap:** while an agent runs a background command (status `shell`), a queued prompt waits and the app does not say why.
@@ -135,7 +136,7 @@ Version 0.1.3 is a personal tool in early release.
 
 ```sh
 npx tsc --noEmit             # types
-npm run test:e2e             # 63 tests: React UI in Chromium, fake Rust
+npm run test:e2e             # 67 tests: React UI in Chromium, fake Rust
 cd src-tauri && cargo test   # Rust tests
 ```
 

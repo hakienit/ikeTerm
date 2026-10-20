@@ -29,6 +29,8 @@ type Props = {
   onRemoveWorktree: (repo: string, worktree: Worktree) => void;
   onOpenWorktree: (repo: string, worktree: Worktree) => void;
   onJump: () => void;
+  /** Double-click on a tab row. */
+  onRenameTab: (tab: Tab) => void;
 };
 
 const isMac = navigator.platform.startsWith("Mac");
@@ -91,6 +93,7 @@ export function Sidebar({
   onRemoveWorktree,
   onOpenWorktree,
   onJump,
+  onRenameTab,
 }: Props) {
   const { width, handle } = useSidebarWidth();
   const now = useNow();
@@ -187,6 +190,7 @@ export function Sidebar({
               onCloseTab={onCloseTab}
               onNewTask={onNewTask}
               onRemoveWorktree={onRemoveWorktree}
+              onRenameTab={onRenameTab}
               onOpenWorktree={onOpenWorktree}
             />
           ))}
@@ -224,10 +228,11 @@ type GroupProps = {
   onCloseTab: (id: string) => void;
   onNewTask: (repo: string) => void;
   onRemoveWorktree: (repo: string, worktree: Worktree) => void;
+  onRenameTab: (tab: Tab) => void;
   onOpenWorktree: (repo: string, worktree: Worktree) => void;
 };
 
-function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, queued, onCancelQueued, onStopTab, worktreeStatus, activeId, onSelectRepo, onSelectTab, onCloseTab, onNewTask, onRemoveWorktree, onOpenWorktree }: GroupProps) {
+function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, queued, onCancelQueued, onStopTab, worktreeStatus, activeId, onSelectRepo, onSelectTab, onCloseTab, onNewTask, onRemoveWorktree, onRenameTab, onOpenWorktree }: GroupProps) {
   // Tabs in a directory that git does not list (a stale or manual path) fall under the main worktree.
   const known = new Set(worktrees.map((w) => w.path));
   const main = worktrees.find((w) => w.isMain)?.path ?? path;
@@ -261,7 +266,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
         </Badge>
       </div>
       {path === null || worktrees.length === 0
-        ? byPriority(tabs, agents).map((t) => <TabRow key={t.id} tab={t} agent={agents[t.id]} queued={t.id in queued} onCancelQueued={onCancelQueued} onStop={onStopTab} now={now} indent="ml-4" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} />)
+        ? byPriority(tabs, agents).map((t) => <TabRow key={t.id} tab={t} agent={agents[t.id]} queued={t.id in queued} onCancelQueued={onCancelQueued} onStop={onStopTab} now={now} indent="ml-4" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} onRename={onRenameTab} />)
         : worktrees.map((w) => (
             <div key={w.path} className="flex flex-col gap-0.5">
               <div className="group ml-4 flex items-center gap-2 rounded-md pr-1 pl-2.5 text-xs text-muted-foreground">
@@ -282,7 +287,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
                 )}
               </div>
               {tabsOf(w).map((t) => (
-                <TabRow key={t.id} tab={t} agent={agents[t.id]} queued={t.id in queued} onCancelQueued={onCancelQueued} onStop={onStopTab} now={now} indent="ml-8" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} />
+                <TabRow key={t.id} tab={t} agent={agents[t.id]} queued={t.id in queued} onCancelQueued={onCancelQueued} onStop={onStopTab} now={now} indent="ml-8" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} onRename={onRenameTab} />
               ))}
             </div>
           ))}
@@ -290,7 +295,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
   );
 }
 
-type RowProps = { tab: Tab; agent: AgentInfo | undefined; queued: boolean; onCancelQueued: (id: string) => void; onStop: (id: string) => void; now: number; indent: string; active: boolean; onSelect: (tab: Tab) => void; onClose: (id: string) => void };
+type RowProps = { tab: Tab; agent: AgentInfo | undefined; queued: boolean; onCancelQueued: (id: string) => void; onStop: (id: string) => void; now: number; indent: string; active: boolean; onSelect: (tab: Tab) => void; onClose: (id: string) => void; onRename: (tab: Tab) => void };
 
 /** Tabs that need a look come first: waiting, then idle, then busy, then the rest. The sort is stable, so ties keep the strip order. */
 const RANK: Record<string, number> = { waiting: 0, idle: 1, busy: 2 };
@@ -299,7 +304,7 @@ function byPriority(tabs: Tab[], agents: Record<string, AgentInfo>): Tab[] {
   return [...tabs].sort((a, b) => rank(a) - rank(b));
 }
 
-function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, active, onSelect, onClose }: RowProps) {
+function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, active, onSelect, onClose, onRename }: RowProps) {
   return (
     <div
       className={cn(
@@ -308,7 +313,7 @@ function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, activ
         active && "bg-sidebar-accent text-foreground shadow-[inset_2px_0_0_var(--primary)]",
       )}
     >
-      <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 text-left" onClick={() => onSelect(tab)}>
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 text-left" title="Bấm đúp để đổi tên" onClick={() => onSelect(tab)} onDoubleClick={() => onRename(tab)}>
         <TabIcon tab={tab} className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1">
           <span className="block truncate">{tab.title}</span>

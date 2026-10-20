@@ -922,11 +922,11 @@ test("dragging a pane header onto another pane swaps their places", async ({ pag
   await page.keyboard.press(`${mod}+d`);
   await expect(panes(page)).toHaveCount(2);
   await expect(panes(page).nth(0)).toContainText("Shell");
-  await expect(panes(page).nth(1)).toContainText("Shell 2");
+  await expect(panes(page).nth(1)).toContainText("Shell (2)");
   await dragPane(page, 0, 1);
-  await expect(panes(page).nth(0)).toContainText("Shell 2");
-  await expect(panes(page).nth(1)).not.toContainText("Shell 2");
-  // The sidebar follows: the first tab is now "Shell 2". Nothing was respawned or killed for the swap.
+  await expect(panes(page).nth(0)).toContainText("Shell (2)");
+  await expect(panes(page).nth(1)).not.toContainText("Shell (2)");
+  // The sidebar follows: the first tab is now "Shell (2)". Nothing was respawned or killed for the swap.
   expect(await callsTo(page, "pty_spawn")).toHaveLength(2);
 });
 
@@ -938,7 +938,7 @@ test("a click on a pane header or a short wiggle does not move the pane", async 
   await page.mouse.down();
   await page.mouse.move(h!.x + 43, h!.y + 12);
   await page.mouse.up();
-  await expect(panes(page).nth(0)).not.toContainText("Shell 2");
+  await expect(panes(page).nth(0)).not.toContainText("Shell (2)");
 });
 
 test("with no tab open, the Agents view shows only its own empty state, not the terminal one under it", async ({ page }) => {
@@ -977,7 +977,7 @@ test("the split layout survives a restart: grid on, pane order, and divider posi
   await second.goto("/");
   await expect(panes(second)).toHaveCount(2);
   await expect(second.getByRole("button", { name: "Xem các tab cạnh nhau" })).toHaveAttribute("aria-pressed", "true");
-  await expect(panes(second).nth(0)).toContainText("Shell 2");
+  await expect(panes(second).nth(0)).toContainText("Shell (2)");
   const [l2, r2] = await widths(second);
   expect(Math.abs(l2 / (l2 + r2) - left / (left + right))).toBeLessThan(0.02);
 });
@@ -989,14 +989,67 @@ test("a session saved before layouts existed still opens", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Xem các tab cạnh nhau" })).toHaveAttribute("aria-pressed", "false");
 });
 
-test("a new tab never reuses the title of an open tab, even after a middle one was closed", async ({ page }) => {
+
+
+/** Names shown in the sidebar for the tabs of the current list. */
+const sidebarNames = (page: Page) => page.locator("aside").getByRole("button", { name: /Bấm đúp|^[^\s]/ }).evaluateAll((els) => els.map((e) => (e.querySelector("span.block.truncate")?.textContent ?? "").trim()).filter(Boolean));
+
+test("a Shell tab is named after its folder and the command it runs", async ({ page }) => {
+  await boot(page, { shellInfo: { 9000: { cwd: "/r/app/web", command: null } } });
+  await expect(page.locator("main section:visible [data-pane-header]")).toContainText("web");
+  await setFake(page, { shellInfo: { 9000: { cwd: "/r/app/web", command: "npm run dev" } } });
+  await expect(page.locator("main section:visible [data-pane-header]")).toContainText("web · npm run dev", { timeout: 8000 });
+});
+
+test("a Claude tab is named after its task; two tabs with one name get a number only then", async ({ page }) => {
   await boot(page);
-  for (let i = 0; i < 3; i++) await page.keyboard.press(`${mod}+d`); // Shell, Shell 2, Shell 3, Shell 4
-  await expect(panes(page)).toHaveCount(4);
-  await panes(page).nth(2).getByRole("button", { name: "Đóng Shell 3" }).click();
-  await expect(panes(page)).toHaveCount(3);
-  await page.keyboard.press(`${mod}+d`);
-  await expect(panes(page)).toHaveCount(4);
-  const titles = await panes(page).evaluateAll((els) => els.map((e) => e.querySelector("[data-pane-header] span")?.textContent));
-  expect(new Set(titles).size).toBe(4);
+  await openClaudeTab(page);
+  await openClaudeTab(page);
+  const claudeNames = async () => (await sidebarNames(page)).filter((n) => n.startsWith("Claude") || n.startsWith("Fix"));
+  await expect.poll(claudeNames).toEqual(["Claude", "Claude (2)"]);
+  // Claude Code sets the terminal title to `<glyph> <task>` after the first prompt.
+  const id = await spawnedId(page, 2);
+  await emit(page, `pty-data:${id}`, "\x1b]0;✳ Fix login bug\x07");
+  await expect.poll(claudeNames).toEqual(["Claude", "Fix login bug"]);
+});
+
+test("double-click renames a tab, the name survives a restart, and an empty name returns to the automatic one", async ({ page }) => {
+  await boot(page, { shellInfo: { 9000: { cwd: "/r/app/web", command: null } } });
+  const header = page.locator("main section:visible [data-pane-header]");
+  await expect(header).toContainText("web");
+  await header.dblclick({ position: { x: 60, y: 20 } });
+  await page.getByRole("textbox", { name: "Tên tab" }).fill("My server");
+  await page.keyboard.press("Enter");
+  await expect(header).toContainText("My server");
+  await expect.poll(async () => (await savedSession(page))?.tabs?.[0]?.name).toBe("My server");
+
+  const second = await page.context().newPage();
+  await installTauri(second, { session: JSON.stringify(await savedSession(page)), shellInfo: { 9000: { cwd: "/r/app/web", command: null } } });
+  await second.goto("/");
+  await expect(second.locator("main section:visible [data-pane-header]")).toContainText("My server");
+
+  await header.dblclick({ position: { x: 60, y: 20 } });
+  await page.getByRole("textbox", { name: "Tên tab" }).fill("");
+  await page.keyboard.press("Enter");
+  await expect(header).toContainText("web");
+  await expect.poll(async () => (await savedSession(page))?.tabs?.[0]?.name).toBeNull();
+});
+
+test("right-click offers Rename, and the sidebar row renames on double-click", async ({ page }) => {
+  await boot(page);
+  await panes(page).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Đổi tên tab" }).click();
+  await page.getByRole("textbox", { name: "Tên tab" }).fill("from menu");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main section:visible [data-pane-header]")).toContainText("from menu");
+  await page.locator("aside").getByTitle("Bấm đúp để đổi tên").filter({ hasText: "from menu" }).dblclick();
+  await expect(page.getByRole("textbox", { name: "Tên tab" })).toHaveValue("from menu");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox", { name: "Tên tab" })).toHaveCount(0);
+});
+
+test("a session saved with numbered titles opens with automatic names and no clash", async ({ page }) => {
+  const tab = (title: string) => ({ title, command: [], repo: "/r/app", cwd: null, sessionId: null });
+  await boot(page, { session: JSON.stringify({ tabs: [tab("Shell 4"), tab("Shell 2"), tab("Shell 3"), tab("Shell 4")], active: 0 }) });
+  await expect.poll(async () => new Set(await sidebarNames(page)).size).toBe(4);
 });

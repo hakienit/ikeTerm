@@ -3,6 +3,7 @@ mod claude;
 mod config;
 mod git;
 mod pty;
+mod shell;
 mod state;
 mod usage;
 
@@ -60,6 +61,7 @@ pub fn run() {
             agents::agent_status,
             agents::keep_awake,
             agents::session_search,
+            shell::shell_info,
             usage::usage_query,
             claude::ask_claude,
             claude::cancel_claude,

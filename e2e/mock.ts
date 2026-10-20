@@ -24,6 +24,8 @@ export type Fake = {
   snippets?: { name: string; text: string }[];
   /** JSON the app saved in the previous run. */
   session?: string | null;
+  /** pty pid -> folder and foreground command of a Shell tab, the shape of `shell_info`. */
+  shellInfo?: Record<number, { cwd: string | null; command: string | null }>;
   /** What `session_search` finds, by session id. */
   sessionHits?: { sessionId: string; snippet: string }[];
   changes?: { path: string; status: string }[];
@@ -48,6 +50,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
     const listeners: Record<string, number[]> = {};
     let nextCb = 1;
     let nextPid = 4000;
+    // Shell tabs get their own range, so agent pids (4000, 4001, ...) stay tied to Claude tabs.
+    let nextShellPid = 9000;
     const state: any = {
       presets: [{ name: "Shell", command: [] }, { name: "Claude", command: ["claude"] }],
       maxBusyAgents: 3,
@@ -71,6 +75,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       changes: [],
       diffs: {},
       update: null,
+      shellInfo: {},
       ...initial,
     };
 
@@ -114,11 +119,12 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       file_diff: (a) => state.diffs[a.file] ?? "",
       agent_status: (a) => Object.fromEntries(a.pids.filter((p: number) => state.agents[p]).map((p: number) => [p, state.agents[p]])),
       keep_awake: () => null,
+      shell_info: (a) => Object.fromEntries(a.pids.filter((p: number) => state.shellInfo[p]).map((p: number) => [p, state.shellInfo[p]])),
       session_search: (a) => state.sessionHits.filter((h: any) => a.sessionIds.includes(h.sessionId) && a.query.trim().length >= 3),
       usage_query: () => state.usage,
       ask_claude: () => state.askAnswer,
       cancel_claude: () => null,
-      pty_spawn: (a) => (a.command.length > 0 ? nextPid++ : null),
+      pty_spawn: (a) => (a.command.length > 0 ? nextPid++ : nextShellPid++),
       pty_write: () => null,
       save_clipboard_image: () => "/h/.iketerm/paste/clipboard-1.png",
       pty_resize: () => null,

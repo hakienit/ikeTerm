@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
@@ -17,6 +17,7 @@ import { AgentDot, StatusPill } from "@/components/AgentStatus";
 import { Sidebar, TabIcon, basename, branchOf, tabDir } from "@/components/Sidebar";
 import { UsageView } from "@/components/UsageView";
 import { TopBar, type View } from "@/components/TopBar";
+import { RenameDialog } from "@/components/RenameDialog";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { AgentsBoard } from "@/components/AgentsBoard";
 import { TerminalView } from "@/components/TerminalView";
@@ -30,7 +31,8 @@ import { bracketedPaste, submitPrompt } from "@/lib/paste";
 import { notifyDone } from "@/lib/notify";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals, zoomFont } from "@/lib/terminals";
-import { useAgents, useWorktreeStatus } from "@/lib/tracking";
+import { useAgents, useShellInfo, useWorktreeStatus } from "@/lib/tracking";
+import { withLabels } from "@/lib/tabName";
 import { cn } from "@/lib/utils";
 import { PaneDividers, usePaneSplits, type Splits } from "@/components/PaneDividers";
 import { needsYou, type LoadedConfig, type Preset, type Snippet, type Tab, type Worktree, type WorktreeState } from "@/types";
@@ -45,7 +47,10 @@ type Ask = { key: string; tabId: string; selection: string; question: string; cw
 
 export default function App() {
   const [presets, setPresets] = useState<Preset[]>([]);
-  const [tabs, setTabs] = useState<Tab[]>([]);
+  /** Creation counter for `Tab.seq`. */
+  const nextSeq = useRef(0);
+  /** Tabs as stored. `tabs` below is the same list with each `title` replaced by its display name. */
+  const [rawTabs, setTabs] = useState<Tab[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [repo, setRepo] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
@@ -75,11 +80,14 @@ export default function App() {
   const [compareCommand, setCompareCommand] = useState("");
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
+  const [renaming, setRenaming] = useState<Tab | null>(null);
   const [newTaskRepo, setNewTaskRepo] = useState<string | null>(null);
 
+  const agents = useAgents(rawTabs);
+  const shells = useShellInfo(rawTabs);
+  const tabs = useMemo(() => withLabels(rawTabs, agents, shells), [rawTabs, agents, shells]);
   // Tabs of the current repo, in strip order. Other repos' tabs stay mounted but hidden.
   const shown = tabs.filter((t) => t.repo === repo);
-  const agents = useAgents(tabs);
   // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.
   const worktreeStatus = useWorktreeStatus(Object.values(worktrees).flatMap((list) => list.map((w) => w.path)));
   const busyCount = Object.values(agents).filter((a) => a.status === "busy").length;
@@ -121,8 +129,9 @@ export default function App() {
         const saved: SavedSession | null = json ? JSON.parse(json) : null;
         if (!saved || saved.tabs.length === 0) return addTab(presets[0]);
         const opened: Tab[] = saved.tabs.map((s) => ({
-          id: crypto.randomUUID(), title: s.title, command: resumeCommand(s), repo: s.repo, cwd: s.cwd, pid: null, exited: false, run: 0,
+          id: crypto.randomUUID(), seq: s.seq ?? nextSeq.current++, title: s.title.replace(/ \d+$/, ""), name: s.name ?? null, command: resumeCommand(s), repo: s.repo, cwd: s.cwd, pid: null, exited: false, run: 0,
         }));
+        nextSeq.current = Math.max(nextSeq.current, ...opened.map((t) => (t.seq ?? -1) + 1));
         setTabs(opened);
         const current = opened[Math.min(saved.active, opened.length - 1)];
         setRepo(current.repo);
@@ -180,7 +189,7 @@ export default function App() {
   }, [agents]);
 
   // Save the open tabs after every change. Nothing is saved before the restore above has run.
-  const sessionJson = JSON.stringify(snapshot(tabs, activeId, agents, { grid, splits: paneSplits }));
+  const sessionJson = JSON.stringify(snapshot(rawTabs, activeId, agents, { grid, splits: paneSplits }));
   useEffect(() => {
     if (ready) invoke("save_session", { json: sessionJson }).catch(console.error);
   }, [ready, sessionJson]);
@@ -265,13 +274,10 @@ export default function App() {
   }
 
   function addTab(preset: Preset, target: string | null = repo, cwd: string | null = null) {
-    // The lowest number no open tab of this preset and place uses, so a closed middle tab never makes a duplicate title.
-    const taken = new Set(tabs.filter((t) => t.repo === target && t.cwd === cwd && t.title.replace(/ \d+$/, "") === preset.name).map((t) => t.title));
-    let same = 0;
-    while (taken.has(same === 0 ? preset.name : `${preset.name} ${same + 1}`)) same++;
     const tab: Tab = {
       id: crypto.randomUUID(),
-      title: same === 0 ? preset.name : `${preset.name} ${same + 1}`,
+      seq: nextSeq.current++,
+      title: preset.name,
       command: preset.command,
       repo: target,
       cwd,
@@ -360,7 +366,7 @@ export default function App() {
     }
     const siblings = tabs.filter((t) => t.repo === closing.repo);
     const i = siblings.findIndex((t) => t.id === id);
-    setTabs(tabs.filter((t) => t.id !== id));
+    setTabs((prev) => prev.filter((t) => t.id !== id));
     dropQueued(id);
     if (ask?.tabId === id) setAsk(null);
     setTrace(id, null);
@@ -517,6 +523,7 @@ export default function App() {
           onRemoveWorktree={removeWorktree}
           onOpenWorktree={openWorktree}
           onJump={() => setJumpOpen(true)}
+          onRenameTab={setRenaming}
         />
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar
@@ -573,6 +580,7 @@ export default function App() {
                   >
                     <div
                       data-pane-header
+                      onDoubleClick={(e) => !(e.target as HTMLElement).closest("button") && setRenaming(t)}
                       onPointerDown={visible.length > 1 ? (e) => startPaneDrag(e, t.id) : undefined}
                       title={visible.length > 1 ? "Kéo thả lên pane khác để đổi chỗ" : undefined}
                       className={cn("flex h-[42px] shrink-0 items-center gap-2.5 border-b bg-sidebar px-3.5 text-xs text-muted-foreground", visible.length > 1 && "cursor-grab", drag && "cursor-grabbing", t.id === activeId && "text-foreground")}
@@ -634,6 +642,7 @@ export default function App() {
                       </ContextMenuItem>
                     ))}
                     <ContextMenuSeparator />
+                    <ContextMenuItem onSelect={() => setRenaming(t)}>Đổi tên tab</ContextMenuItem>
                     <ContextMenuItem onSelect={() => setGrid((g) => !g)}>{grid ? "Chỉ một pane" : "Xem lưới"}</ContextMenuItem>
                     <ContextMenuItem onSelect={() => void closeTab(t.id)}>
                       Đóng pane
@@ -761,6 +770,7 @@ export default function App() {
         }}
       />
       <CompareDialog key={batch?.paths.join("|")} batch={batch} open={compareOpen} onOpenChange={setCompareOpen} command={compareCommand} />
+      <RenameDialog tab={renaming} onClose={() => setRenaming(null)} onRename={(id, name) => patchTab(id, { name: name || null })} />
       <NewTaskDialog repo={newTaskRepo} onClose={() => setNewTaskRepo(null)} onCreate={createTask} />
       <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
       <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t bg-sidebar px-4 text-xs text-muted-foreground">

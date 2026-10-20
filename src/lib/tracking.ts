@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentInfo, Tab, WorktreeStatus } from "@/types";
+import type { AgentInfo, ShellInfo, Tab, WorktreeStatus } from "@/types";
 
 const POLL_MS = 3000;
 
@@ -60,6 +60,20 @@ export function useAgents(tabs: Tab[]): Record<string, AgentInfo> {
   // Drop the state of tabs that went away without waiting for the next poll.
   const liveIds = new Set(live.map((t) => t.id));
   return Object.fromEntries(Object.entries(agents).filter(([id]) => liveIds.has(id)));
+}
+
+/** Folder and foreground command of each live Shell tab, by tab id. Empty where the platform cannot tell (Windows). */
+export function useShellInfo(tabs: Tab[]): Record<string, ShellInfo> {
+  const [info, setInfo] = useState<Record<string, ShellInfo>>({});
+  const live = tabs.filter((t) => t.command.length === 0 && !t.exited && t.pid !== null);
+  const key = live.map((t) => `${t.id}:${t.pid}`).join();
+  usePoll(
+    () => (live.length === 0 ? null : invoke<Record<number, ShellInfo>>("shell_info", { pids: live.map((t) => t.pid) })),
+    (byPid) => setInfo(keepIfSame(Object.fromEntries(live.filter((t) => byPid[t.pid!]).map((t) => [t.id, byPid[t.pid!]])))),
+    [key],
+  );
+  const liveIds = new Set(live.map((t) => t.id));
+  return Object.fromEntries(Object.entries(info).filter(([id]) => liveIds.has(id)));
 }
 
 /** Changed files and ahead/behind by worktree path. Git calls run one after another in Rust. */
