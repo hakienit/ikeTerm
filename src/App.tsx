@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
+import { FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { FanOutDialog } from "@/components/FanOutDialog";
 import { CompareDialog } from "@/components/CompareDialog";
@@ -17,6 +17,7 @@ import { AgentDot, StatusPill } from "@/components/AgentStatus";
 import { Sidebar, TabIcon, basename, branchOf, tabDir } from "@/components/Sidebar";
 import { UsageView } from "@/components/UsageView";
 import { TopBar, type View } from "@/components/TopBar";
+import { AppearanceDialog } from "@/components/AppearanceDialog";
 import { RenameDialog } from "@/components/RenameDialog";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { AgentsBoard } from "@/components/AgentsBoard";
@@ -80,6 +81,13 @@ export default function App() {
   const [compareCommand, setCompareCommand] = useState("");
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("iketerm.sidebarCollapsed") === "1");
+  const toggleCollapsed = () =>
+    setCollapsed((c) => {
+      localStorage.setItem("iketerm.sidebarCollapsed", c ? "0" : "1");
+      return !c;
+    });
   const [renaming, setRenaming] = useState<Tab | null>(null);
   const [newTaskRepo, setNewTaskRepo] = useState<string | null>(null);
 
@@ -248,6 +256,10 @@ export default function App() {
         selectTab(sent);
       } else if (e.code === "KeyJ") {
         setJumpOpen(true);
+      } else if (e.code === "Comma") {
+        setAppearanceOpen(true);
+      } else if (e.code === "KeyB" && !e.shiftKey) {
+        toggleCollapsed();
       } else if (e.code === "KeyD" && active) {
         splitPane(shellPreset, active);
       } else if (e.code === "KeyF" && activeId) {
@@ -524,9 +536,13 @@ export default function App() {
           onOpenWorktree={openWorktree}
           onJump={() => setJumpOpen(true)}
           onRenameTab={setRenaming}
+          collapsed={collapsed}
+          onToggleCollapsed={toggleCollapsed}
         />
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar
+            collapsed={collapsed}
+            onExpand={toggleCollapsed}
             view={view}
             onView={(v) => {
               // A terminal keeps keyboard focus under the board otherwise, and typing would reach it.
@@ -540,6 +556,7 @@ export default function App() {
             onToggleGrid={() => setGrid((g) => !g)}
             onAsk={() => openAsk()}
             onUsage={() => setUsageOpen(true)}
+            onAppearance={() => setAppearanceOpen(true)}
             changes={changesOpen}
             onToggleChanges={() => setChangesOpen((o) => !o)}
             onFanOut={() => setFanOpen(true)}
@@ -574,7 +591,7 @@ export default function App() {
                       drag?.over === t.id && "ring-2 ring-primary",
                       isShown ? "flex" : "hidden",
                       isShown && visible.length === 3 && shownIndex === 0 && "row-span-2",
-                      t.id === activeId && visible.length > 1 && "border-ring",
+                      t.id === activeId && visible.length > 1 && "border-ring shadow-[inset_0_2px_0_var(--primary)]",
                       needsYou(agents[t.id]) && t.id !== activeId && "border-amber-500 shadow-[0_0_0_1px_var(--color-amber-500)]",
                     )}
                   >
@@ -770,6 +787,7 @@ export default function App() {
         }}
       />
       <CompareDialog key={batch?.paths.join("|")} batch={batch} open={compareOpen} onOpenChange={setCompareOpen} command={compareCommand} />
+      <AppearanceDialog open={appearanceOpen} onOpenChange={setAppearanceOpen} />
       <RenameDialog tab={renaming} onClose={() => setRenaming(null)} onRename={(id, name) => patchTab(id, { name: name || null })} />
       <NewTaskDialog repo={newTaskRepo} onClose={() => setNewTaskRepo(null)} onCreate={createTask} />
       <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
@@ -779,6 +797,12 @@ export default function App() {
           <span className="truncate">{repo ?? "Không thuộc repo"}</span>
         </span>
         <span className="flex shrink-0 items-center gap-3 tabular-nums">
+          {branch && (
+            <span className="flex items-center gap-1" title="Branch của worktree đang chọn">
+              <GitBranch className="size-3.5" />
+              {branch}
+            </span>
+          )}
           {busyCount > maxBusy && (
             <span className="flex items-center gap-1 text-amber-500" title="Nhiều agent chạy cùng lúc dùng quota nhanh hơn. Ngưỡng maxBusyAgents trong config.json.">
               <TriangleAlert className="size-3.5" />

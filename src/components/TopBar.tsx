@@ -1,7 +1,8 @@
-import { ChartColumn, ChevronRight, GitCompare, GitFork, LayoutGrid, Scale, Send, Sparkles } from "lucide-react";
+import { ChartColumn, ChevronRight, GitCompare, GitFork, LayoutGrid, Palette, PanelLeftOpen, Scale, Send, Sparkles } from "lucide-react";
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
+import { Logo } from "@/components/Logo";
 import { cn } from "@/lib/utils";
 
 const isMac = navigator.platform.startsWith("Mac");
@@ -9,6 +10,9 @@ const isMac = navigator.platform.startsWith("Mac");
 export type View = "terminal" | "agents";
 
 type Props = {
+  /** Sidebar is folded: the bar then carries the logo and the unfold button, on the window-button row. */
+  collapsed: boolean;
+  onExpand: () => void;
   view: View;
   onView: (view: View) => void;
   repo: string | null;
@@ -18,6 +22,7 @@ type Props = {
   onToggleGrid: () => void;
   onAsk: () => void;
   onUsage: () => void;
+  onAppearance: () => void;
   changes: boolean;
   onToggleChanges: () => void;
   onFanOut: () => void;
@@ -30,24 +35,36 @@ type Props = {
 };
 
 /** Breadcrumb `repo › branch` on the left, as in Deck. The bar drags the window. */
-export function TopBar({ view, onView, repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUsage, changes, onToggleChanges, onFanOut, onParallel, onCompare, needCount, busyCount }: Props) {
+export function TopBar({ collapsed, onExpand, view, onView, repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUsage, onAppearance, changes, onToggleChanges, onFanOut, onParallel, onCompare, needCount, busyCount }: Props) {
   return (
     <header data-tauri-drag-region className="@container flex h-12 shrink-0 items-center justify-between gap-4 border-b bg-sidebar px-4">
-      <div className="flex min-w-0 items-center gap-2 text-sm" title={repo ?? undefined}>
-        <span className="min-w-12 truncate font-medium">{repo ? basename(repo) : "Không thuộc repo"}</span>
-        {/* Branch and tab go first when the bar is narrow (a side panel is open); the pane header names the tab. */}
-        {branch && (
-          <span className="flex min-w-0 items-center gap-2 @max-3xl:hidden">
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate text-muted-foreground">{branch}</span>
-          </span>
+      <div className="flex min-w-0 items-center">
+        {collapsed && (
+          <div className="flex shrink-0 items-center text-sm font-semibold tracking-tight">
+            <Logo className="mr-2.5 size-[22px] shrink-0" />
+            ikeTerm
+            <Button variant="ghost" size="icon-sm" className="ml-2.5 text-muted-foreground [&_svg]:size-[18px]" aria-label="Mở rộng thanh bên" title={`Mở rộng thanh bên (${isMac ? "⌘B" : "Ctrl+B"})`} onClick={onExpand}>
+              <PanelLeftOpen />
+            </Button>
+            <span aria-hidden className="mx-3 h-4 w-px bg-border" />
+          </div>
         )}
-        {tabTitle && (
-          <span className="flex min-w-0 items-center gap-2 @max-3xl:hidden">
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate">{tabTitle}</span>
-          </span>
-        )}
+        <div className="flex min-w-0 items-center gap-2 text-sm" title={repo ?? undefined}>
+          <span className="min-w-12 truncate font-medium">{repo ? basename(repo) : "Không thuộc repo"}</span>
+          {/* Branch and tab go first when the bar is narrow (a side panel is open); the pane header names the tab. */}
+          {branch && (
+            <span className="flex min-w-0 items-center gap-2 @max-3xl:hidden">
+              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate text-muted-foreground">{branch}</span>
+            </span>
+          )}
+          {tabTitle && (
+            <span className="flex min-w-0 items-center gap-2 @max-3xl:hidden">
+              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{tabTitle}</span>
+            </span>
+          )}
+        </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {(needCount > 0 || busyCount > 0) && (
@@ -94,6 +111,9 @@ export function TopBar({ view, onView, repo, branch, tabTitle, grid, onToggleGri
         </Button>
         <Button variant="ghost" size="icon-sm" aria-label="Usage" title={`Usage (${isMac ? "⌘⇧U" : "Ctrl⇧U"})`} onClick={onUsage}>
           <ChartColumn />
+        </Button>
+        <Button variant="ghost" size="icon-sm" aria-label="Giao diện" title={`Giao diện (${isMac ? "⌘," : "Ctrl⇧,"})`} onClick={onAppearance}>
+          <Palette />
         </Button>
         <Button variant="ghost" size="sm" onClick={onAsk} title="Hỏi Claude về text đã chọn">
           <Sparkles data-icon="inline-start" />

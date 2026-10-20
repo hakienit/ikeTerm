@@ -10,6 +10,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import "@xterm/xterm/css/xterm.css";
 import { terminalTrace } from "../lib/stackTrace";
 import { fontSize, searches, terminals } from "../lib/terminals";
+import { terminalTheme } from "../lib/themes";
 import { shellQuote } from "../lib/shellQuote";
 
 const isMac = navigator.platform.startsWith("Mac");
@@ -43,7 +44,7 @@ export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrac
     const term = new Terminal({
       fontFamily: 'Menlo, Consolas, "Courier New", monospace',
       fontSize: fontSize(),
-      theme: { background: getComputedStyle(document.documentElement).getPropertyValue("--terminal").trim(), foreground: "#e6e6ec", cursor: "#a5a5fa", selectionBackground: "#34344a", scrollbarSliderBackground: "#ffffff1f", scrollbarSliderHoverBackground: "#ffffff3d", scrollbarSliderActiveBackground: "#ffffff52" },
+      theme: terminalTheme(),
       cursorBlink: true,
       scrollback: 10000,
     });

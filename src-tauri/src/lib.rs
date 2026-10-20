@@ -1,6 +1,7 @@
 mod agents;
 mod claude;
 mod config;
+mod dock;
 mod git;
 mod pty;
 mod shell;
@@ -60,6 +61,7 @@ pub fn run() {
             git::worktree_run_check,
             agents::agent_status,
             agents::keep_awake,
+            dock::set_dock_icon,
             agents::session_search,
             shell::shell_info,
             usage::usage_query,

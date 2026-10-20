@@ -35,3 +35,18 @@ Evidence, by kind (kept separate):
 Changes made after seeing the screenshots: xterm padding made its black scroll area show as a frame, so `.xterm-viewport` now uses `--terminal`; the top bar overflowed with a side panel open, so below a 768 px bar the branch and tab drop out of the breadcrumb and "Hỏi Claude" becomes icon-only (name kept for screen readers).
 
 Not verified: the look inside a real Tauri window (traffic-light inset still an estimate), WebGL rendering next to the new padding (tests run with WebGL off), Windows, speed of the first usage scan.
+
+## Polish round 2 (2026-10-20)
+
+`2026-10-20-polish-drafts.html`: six full-UI drafts of the same screen (4-pane grid, "Cần bạn" queue, update banner, status bar), each with its own palette. Static HTML with sample data, open it in a browser.
+
+| Draft | Direction | Notes |
+| --- | --- | --- |
+| A | Midnight Indigo | Polish of the current look. Lowest risk. |
+| B | Graphite Amber | Terminal-native: monospace UI, square corners, status line. |
+| C | Frost Glass | macOS vibrancy sidebar, floating panes. Needs Tauri vibrancy, no Windows equivalent. |
+| D | Paper Light | The only light theme. PLAN.md says dark only, so this needs a decision. |
+| E | Dusk Rosé | Icon-rail sidebar, Rosé Pine palette. |
+| F | Ink Mono | Black and white, color only on status dots. |
+
+Status: `Selected` (user, 2026-10-20): base A, plus the status line and thin accent stripe from B, plus the icon rail from E. All six palettes are kept as user-selectable themes (`src/lib/themes.ts`, Appearance dialog). Not carried over: B's flat panes and C's glass or floating panes, which are layout changes, not palette (themes change colors, corner radius and, for Graphite Amber, the UI font).

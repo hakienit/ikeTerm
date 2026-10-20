@@ -1053,3 +1053,105 @@ test("a session saved with numbered titles opens with automatic names and no cla
   await boot(page, { session: JSON.stringify({ tabs: [tab("Shell 4"), tab("Shell 2"), tab("Shell 3"), tab("Shell 4")], active: 0 }) });
   await expect.poll(async () => new Set(await sidebarNames(page)).size).toBe(4);
 });
+
+const htmlVar = (page: Page, name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
+
+test("the Appearance dialog lists six themes, applies one at once, and keeps it after a reload", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Giao diện" }).click();
+  const group = page.getByRole("radiogroup", { name: "Chủ đề" });
+  await expect(group.getByRole("radio")).toHaveCount(6);
+  expect(await htmlVar(page, "--background")).toBe("#0b0b10"); // Midnight Indigo is the default
+  await group.getByRole("radio", { name: /Paper Light/ }).click();
+  await expect(group.getByRole("radio", { name: /Paper Light/ })).toBeChecked();
+  expect(await htmlVar(page, "--background")).toBe("#f4efe6");
+  expect(await page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(false);
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(page.locator("aside")).toBeVisible();
+  expect(await htmlVar(page, "--background")).toBe("#f4efe6");
+  await page.keyboard.press(`${mod}+,`);
+  await expect(page.getByRole("radiogroup", { name: "Chủ đề" }).getByRole("radio", { name: /Paper Light/ })).toBeChecked();
+  await page.getByRole("radio", { name: /Graphite Amber/ }).click();
+  expect(await page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(true);
+  expect(await htmlVar(page, "--primary")).toBe("#ffb000");
+});
+
+test("an unknown saved theme falls back to the default", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("iketerm.theme", "no-such-theme"));
+  await boot(page);
+  expect(await htmlVar(page, "--background")).toBe("#0b0b10");
+});
+
+test("Cmd+B folds the sidebar into an icon rail that keeps repos, waiting dots and the new-tab button", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "s", name: null } } });
+  await openClaudeTab(page);
+  const aside = page.locator("aside");
+  const wide = (await aside.boundingBox())!.width;
+  expect(wide).toBeGreaterThan(200);
+  await page.keyboard.press(`${mod}+b`);
+  await expect.poll(async () => (await aside.boundingBox())!.width).toBeLessThan(90);
+  // macOS draws the window buttons over the top-left 80 x 48 px, so nothing in the rail may sit there.
+  // Like Orca, the unfold button stays on the window-button row, right after the logo and name.
+  const expand = (await page.getByRole("button", { name: "Mở rộng thanh bên" }).boundingBox())!;
+  expect(expand.y + expand.height).toBeLessThanOrEqual(48);
+  expect(expand.x).toBeGreaterThanOrEqual(80);
+  expect(expand.width).toBeGreaterThanOrEqual(28);
+  const logo = (await page.getByRole("img", { name: "ikeTerm" }).boundingBox())!;
+  expect(logo.x).toBeGreaterThanOrEqual(80);
+  expect(expand.x).toBeGreaterThan(logo.x + logo.width);
+  expect(await aside.getByRole("button", { name: "Mở rộng thanh bên" }).count()).toBe(0);
+  // The breadcrumb follows the logo group on the left, not floating to the middle of the bar.
+  const crumb = (await page.locator("header span.font-medium").first().boundingBox())!;
+  expect(crumb.x).toBeLessThan(expand.x + expand.width + 60);
+  // The ring on the selected repo must fit inside the rail, not be cut at its edge.
+  const rail = page.getByRole("navigation", { name: "Repo" });
+  const railBox = (await rail.boundingBox())!;
+  const asideBox = (await aside.boundingBox())!;
+  expect(railBox.width).toBeGreaterThanOrEqual(asideBox.width - 1);
+  await expect(rail.getByRole("button", { name: /^app/ })).toBeVisible();
+  await expect(rail.getByLabel("Cần bạn").first()).toBeVisible();
+  await aside.getByRole("button", { name: "Mở tab nhanh" }).click();
+  await expect(page.getByRole("option", { name: "Claude" }).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect.poll(async () => (await page.locator("aside").boundingBox())!.width).toBeLessThan(90);
+  await page.keyboard.press(`${mod}+b`);
+  await expect.poll(async () => (await page.locator("aside").boundingBox())!.width).toBeGreaterThan(200);
+});
+
+test("the sidebar header shows the logo before the name, in the theme's accent color", async ({ page }) => {
+  await boot(page);
+  const header = page.locator("aside [data-tauri-drag-region]").first();
+  const logo = header.getByRole("img", { name: "ikeTerm" });
+  await expect(logo).toBeVisible();
+  // Like Orca: window buttons, then the logo and name, then the fold button right after the name.
+  const [l, fold] = await Promise.all([logo.boundingBox(), header.getByRole("button", { name: "Thu gọn thanh bên" }).boundingBox()]);
+  expect(l!.x).toBeGreaterThanOrEqual(72);
+  expect(fold!.x).toBeGreaterThan(l!.x + l!.width);
+  expect(fold!.x).toBeLessThan(l!.x + 160);
+  expect(l!.height).toBeGreaterThanOrEqual(18);
+  expect(fold!.width).toBeGreaterThanOrEqual(28);
+  // Logo and fold button sit on the middle of the 48px row, where the window buttons are centered.
+  expect(Math.abs(l!.y + l!.height / 2 - 24)).toBeLessThanOrEqual(1);
+  expect(Math.abs(fold!.y + fold!.height / 2 - 24)).toBeLessThanOrEqual(1);
+  const fill = () => logo.locator("rect").first().evaluate((e) => getComputedStyle(e).fill);
+  const before = await fill();
+  await page.getByRole("button", { name: "Giao diện" }).click();
+  await page.getByRole("radio", { name: /Graphite/ }).click();
+  await page.keyboard.press("Escape");
+  expect(await fill()).not.toBe(before);
+});
+
+test("the Dock icon is drawn in the theme's accent color at start and after every theme change", async ({ page }) => {
+  await boot(page);
+  const icons = async () => (await callsTo(page, "set_dock_icon")).map((c) => Object.values(c.args as Record<string, number>));
+  await expect.poll(async () => (await icons()).length).toBe(1);
+  const first = (await icons())[0];
+  expect(first.slice(0, 4)).toEqual([0x89, 0x50, 0x4e, 0x47]); // PNG signature
+  expect(first.length).toBeGreaterThan(1000);
+  await page.getByRole("button", { name: "Giao diện" }).click();
+  await page.getByRole("radio", { name: /Paper Light/ }).click();
+  await expect.poll(async () => (await icons()).length).toBe(2);
+  expect((await icons())[1]).not.toEqual(first);
+});

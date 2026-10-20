@@ -1,0 +1,439 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ikeTerm · 6 bản nháp polish UI (2026-10-20)</title>
+<style>
+body{margin:0;background:#101014;color:#e8e8ee;font:14px/1.6 -apple-system,"Geist Variable",system-ui,sans-serif}
+main{max-width:1280px;margin:0 auto;padding:40px 24px 80px}
+h1{font-size:26px;margin:0 0 6px}.lead{color:#a0a0ad;max-width:820px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0 8px;position:sticky;top:0;background:#101014ee;padding:10px 0;z-index:5}
+nav a{color:#cfcfe0;text-decoration:none;border:1px solid #2c2c38;border-radius:8px;padding:5px 12px;font-size:13px}nav a:hover{background:#1c1c26}
+.card{margin:44px 0 0}.hd{display:flex;align-items:center;gap:14px}.hd h2{margin:0;font-size:20px}.badge{width:36px;height:36px;border-radius:10px;background:#7c7cf5;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}
+.tag{margin:0;color:#a0a0ad;font-size:13px}.ref{margin-left:auto;color:#8a8a99;font-size:12.5px}.desc{max-width:900px;color:#c4c4d0;margin:10px 0 0}
+table{border-collapse:collapse;width:100%;margin-top:14px;font-size:13px}th,td{border:1px solid #2a2a35;padding:8px 10px;text-align:left;vertical-align:top}th{background:#17171f}
+.note{background:#17171f;border:1px solid #2a2a35;border-radius:10px;padding:14px 18px;margin-top:20px;color:#c4c4d0}
+
+.mk{--r:12px;height:700px;border-radius:14px;overflow:hidden;display:flex;position:relative;border:1px solid var(--line);color:var(--text);background:var(--bg);font:13px/1.5 var(--ui);}
+.mk *{box-sizing:border-box;margin:0}
+.mk[data-font=sans]{--ui:"Geist Variable","Geist",-apple-system,system-ui,sans-serif}
+.mk[data-font=mono]{--ui:ui-monospace,"SF Mono",Menlo,monospace;font-size:12.5px}
+.mono{font:12.5px/1.7 ui-monospace,"SF Mono",Menlo,monospace;color:var(--tfg);white-space:pre;overflow:hidden}
+.mut{color:var(--mut)}.dim{color:var(--dim)}.tg{color:var(--tg)}.tr{color:var(--tr)}.ty{color:var(--ty)}.tbl{color:var(--tb)}.ac{color:var(--acc)}
+.d{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.d.w{background:var(--wait)}.d.b{background:var(--busy)}.d.s{background:var(--shell)}.d.i{background:var(--dim)}.d.e{background:var(--err)}
+.mk[data-glow=on] .d.w{box-shadow:0 0 0 3px color-mix(in srgb,var(--wait) 25%,transparent),0 0 12px var(--wait)}
+.mk[data-glow=on] .d.b{box-shadow:0 0 10px var(--busy)}
+.kb{font:10.5px ui-monospace,monospace;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--mut);line-height:17px}
+.pill{border-radius:999px;padding:2px 9px;font-size:11.5px;display:inline-flex;gap:6px;align-items:center;flex:none}
+.mk[data-pane=flush] .pill{border-radius:3px}
+.pill.w{background:color-mix(in srgb,var(--wait) 16%,transparent);color:var(--wait)}
+.pill.b{background:color-mix(in srgb,var(--busy) 16%,transparent);color:var(--busy)}
+.pill.s{background:color-mix(in srgb,var(--shell) 16%,transparent);color:var(--shell)}
+.pill.i{background:color-mix(in srgb,var(--mut) 14%,transparent);color:var(--mut)}
+.ib{width:30px;height:30px;border-radius:calc(var(--r) * .6);display:inline-flex;align-items:center;justify-content:center;color:var(--mut);font-size:14px;flex:none}
+.ib.on{background:var(--sel);color:var(--text)}
+.tl{display:flex;gap:8px;padding:0 16px;height:44px;align-items:center;flex:none}.tl i{width:12px;height:12px;border-radius:50%;display:block}
+/* sidebar */
+.sb{width:272px;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;flex:none;min-height:0}
+.mk[data-side=glass] .sb{background:linear-gradient(180deg,#14262cb0,#0b161aa0);backdrop-filter:blur(24px);border-right-color:var(--line)}
+.mk[data-side=rail] .sb{width:64px;align-items:center}
+.mk[data-side=rail] .sb .full{display:none}
+.rail{display:none;flex-direction:column;align-items:center;gap:10px;padding:6px 0;width:100%}
+.mk[data-side=rail] .rail{display:flex}
+.rail .ri{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:var(--sel);color:var(--text);font-size:12px;font-weight:600;position:relative}
+.rail .ri.cur{outline:2px solid var(--acc);outline-offset:2px}
+.rail .ri .d{position:absolute;right:-2px;top:-2px;border:2px solid var(--side);width:12px;height:12px}
+.rail .sep{width:24px;height:1px;background:var(--line)}
+.srch{margin:2px 12px 6px;border:1px solid var(--line);border-radius:calc(var(--r) * .65);padding:7px 11px;display:flex;gap:8px;color:var(--dim);background:color-mix(in srgb,var(--bg) 60%,transparent)}
+.sec{font-size:10.5px;letter-spacing:.08em;color:var(--dim);padding:18px 18px 8px;display:flex;align-items:center;gap:8px;text-transform:uppercase}
+.sec b{color:var(--wait);font-weight:600}
+.row{display:flex;gap:10px;align-items:flex-start;padding:8px 12px 9px;margin:1px 8px;border-radius:calc(var(--r) * .65)}
+.row .t{font-size:13px;line-height:1.3;color:var(--text)}.row .s{font-size:11.5px;color:var(--mut);line-height:1.4;margin-top:3px}
+.row .d{margin-top:5px}.row.sel{background:var(--sel)}
+.row.need{border-left:2px solid var(--wait);border-radius:2px calc(var(--r) * .65) calc(var(--r) * .65) 2px;background:color-mix(in srgb,var(--wait) 8%,transparent)}
+.row.sel.act{box-shadow:inset 2px 0 0 var(--acc)}
+.grp{display:flex;align-items:center;gap:8px;padding:6px 18px;font-weight:600}
+.grp .n{margin-left:auto;font-weight:400;font-size:11.5px;color:var(--mut);background:var(--sel);border-radius:999px;padding:0 8px}
+.br{display:flex;gap:8px;align-items:center;padding:5px 18px 5px 34px;color:var(--mut);font-size:12.5px}
+.sbf{margin-top:auto;padding:12px;display:flex;gap:8px;border-top:1px solid var(--line)}
+.btn{flex:1;border:1px solid var(--line);border-radius:calc(var(--r) * .65);padding:7px;text-align:center;color:var(--text);font-size:12.5px}
+.btn.p{background:var(--acc);border-color:transparent;color:var(--accfg,#fff);font-weight:600}
+/* main */
+.mn{flex:1;min-width:0;display:flex;flex-direction:column}
+.upd{display:flex;align-items:center;gap:12px;padding:7px 16px;background:var(--accsoft);border-bottom:1px solid var(--line);font-size:12.5px}
+.upd .btn{flex:none;padding:3px 12px}
+.tb{height:50px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:0 16px;flex:none;background:color-mix(in srgb,var(--side) 70%,var(--bg))}
+.mk[data-side=glass] .tb{background:transparent}
+.crumb{display:flex;gap:8px;align-items:center;min-width:0;white-space:nowrap;overflow:hidden}.crumb>*{flex:none}.crumb>span:last-child{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}.cnt,.seg,.pill{white-space:nowrap}
+.sp{flex:1}
+.cnt{display:flex;gap:8px;align-items:center;font-size:12px;margin-right:6px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:calc(var(--r) * .7);padding:2px}
+.seg span{padding:4px 12px;border-radius:calc(var(--r) * .5);font-size:12px;color:var(--mut)}.seg span.on{background:var(--sel);color:var(--text)}
+.grid{flex:1;min-height:0;display:grid;grid-template-columns:1.1fr 1fr;grid-template-rows:1fr 1fr;gap:var(--gap);padding:var(--gap)}
+.mk[data-pane=flush] .grid{padding:0;background:var(--line)}
+.pane{background:var(--panel);display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:var(--r)}
+.mk[data-pane=flush] .pane{border:0;border-radius:0}
+.mk[data-pane=float] .pane{box-shadow:0 12px 32px #00000066,0 1px 0 #ffffff10 inset;border-color:transparent}
+.pane.focus{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.mk[data-pane=float] .pane.focus{border-color:var(--acc);box-shadow:0 12px 32px #00000066,0 0 0 1px var(--acc),0 0 28px color-mix(in srgb,var(--acc) 30%,transparent)}
+.mk[data-pane=flush] .pane.focus{box-shadow:inset 0 2px 0 var(--acc)}
+.pane.need{border-color:var(--wait)}
+.mk[data-pane=flush] .pane.need{box-shadow:inset 0 2px 0 var(--wait)}
+.ph{height:42px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line);background:var(--head);font-size:12.5px;flex:none;color:var(--mut)}
+.pane.focus .ph{color:var(--text)}
+.ph .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb{padding:14px 18px;flex:1;min-height:0}
+.sbar{height:28px;border-top:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:0 14px;font-size:11.5px;color:var(--mut);background:var(--side);flex:none}
+.sbar .r{margin-left:auto}
+.mk[data-pane=flush] .sbar{background:var(--acc);color:#000;border:0}
+.mk[data-side=glass]{background:radial-gradient(1200px 600px at 10% 0%,#133a40 0%,#0a1215 55%)}
+.mk[data-side=glass] .grid{background:transparent}
+.sw{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+.sw i{display:flex;align-items:flex-end;width:78px;height:54px;border-radius:8px;border:1px solid #8884;padding:4px 6px;font:10px/1.2 ui-monospace,monospace;font-style:normal}
+</style><main>
+<h1>ikeTerm · 6 bản nháp polish UI</h1>
+<p class="lead">Cùng một màn hình (lưới 4 pane, hàng "Cần bạn", banner cập nhật, thanh trạng thái), vẽ lại theo 6 hướng. Mỗi bản có bảng màu riêng (11 token chính), kiểu pane, kiểu sidebar và font. Nội dung là dữ liệu mẫu, không phải app chạy thật.</p>
+<nav><a href="#draft-A">A · Midnight Indigo</a><a href="#draft-B">B · Graphite Amber</a><a href="#draft-C">C · Frost Glass</a><a href="#draft-D">D · Paper Light</a><a href="#draft-E">E · Dusk Rosé</a><a href="#draft-F">F · Ink Mono</a></nav>
+<section class="card" id="draft-A"><div class="hd"><span class="badge">A</span><div><h2>Midnight Indigo</h2><p class="tag">Bản tinh chỉnh của giao diện hiện tại</p></div><span class="ref">Tham khảo: Linear, Zed</span></div>
+<p class="desc">Giữ tính cách hiện tại (nền gần đen, chàm), nhưng đổi lớp nền theo 4 bậc rõ ràng, viền mảnh hơn, bóng mềm cho pane đang chọn. Thay đổi ít nhất, rủi ro thấp nhất.</p>
+<div class="sw"><i style="background:#0b0b10;color:#fff">bg<br>#0b0b10</i><i style="background:#0e0e14;color:#fff">side<br>#0e0e14</i><i style="background:#08080c;color:#fff">panel<br>#08080c</i><i style="background:#1a1a24;color:#fff">sel<br>#1a1a24</i><i style="background:#ececf1;color:#000">text<br>#ececf1</i><i style="background:#9a9aa8;color:#000">mut<br>#9a9aa8</i><i style="background:#7c7cf5;color:#000">acc<br>#7c7cf5</i><i style="background:#f5a524;color:#000">wait<br>#f5a524</i><i style="background:#3ecf8e;color:#000">busy<br>#3ecf8e</i><i style="background:#8b8bf7;color:#000">shell<br>#8b8bf7</i><i style="background:#f87171;color:#fff">err<br>#f87171</i></div>
+<div class="mk" data-side="solid" data-pane="card" data-font="sans" data-glow="off" style="--bg:#0b0b10;--side:#0e0e14;--panel:#08080c;--head:#101017;--line:#ffffff14;--text:#ececf1;--mut:#9a9aa8;--dim:#62626f;--acc:#7c7cf5;--accsoft:#7c7cf522;--sel:#1a1a24;--wait:#f5a524;--busy:#3ecf8e;--shell:#8b8bf7;--err:#f87171;--tfg:#cfcfd9;--tg:#3ecf8e;--tr:#f87171;--ty:#f5a524;--tb:#8b8bf7;--r:12px;--gap:14px;--accfg:#fff">
+<div class="sb"><div class="full"><div class="tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+<div class="srch"><span>⌕</span> Nhảy tới tab, phiên… <span class="kb" style="margin-left:auto">⌘J</span></div>
+<div class="sec">Cần bạn <b>1</b><span class="kb" style="margin-left:auto">⌘⇧N</span></div>
+<div class="row need sel"><span class="d w"></span><div><div class="t">Polish sidebar spacing</div><div class="s">ikeTerm · feat/ui-polish</div><div class="s" style="color:var(--wait)">Xin quyền chạy lệnh · 2 phút</div></div></div>
+<div class="sec">Repo</div>
+<div class="grp"><span class="mut">▾</span>ikeTerm<span class="n">4</span></div>
+<div class="br">⎇ main</div>
+<div class="row"><span class="d i"></span><div><div class="t">ikeTerm</div><div class="s">Shell · Rảnh · 6 phút</div></div></div>
+<div class="row"><span class="d b"></span><div><div class="t">Fix flaky drag test</div><div class="s">Đang chạy · 40 giây</div></div></div>
+<div class="br">⎇ feat/ui-polish <span class="pill s" style="margin-left:auto">worktree</span></div>
+<div class="row sel act"><span class="d w"></span><div><div class="t">Polish sidebar spacing</div><div class="s">Cần bạn · 2 phút</div></div></div>
+<div class="row"><span class="d s"></span><div><div class="t">web · npm run dev</div><div class="s">Shell · Lệnh nền</div></div></div>
+<div class="grp" style="margin-top:6px"><span class="mut">▸</span>aurora-client<span class="n">2</span></div>
+<div class="sbf"><div class="btn">▣ Repo</div><div class="btn p">＋ Tab</div></div></div><div class="rail"><div class="tl" style="padding:0 0 0 0;justify-content:center;gap:6px;height:44px"><i style="background:#ff5f57;width:10px;height:10px"></i><i style="background:#febc2e;width:10px;height:10px"></i><i style="background:#28c840;width:10px;height:10px"></i></div>
+<div class="ri" style="background:var(--accsoft);color:var(--acc)">⌕</div><div class="sep"></div>
+<div class="ri cur">iT<span class="d w"></span></div><div class="ri">au<span class="d b"></span></div><div class="ri">pt</div><div class="ri">le</div>
+<div style="margin-top:auto;display:flex;flex-direction:column;gap:10px;padding-bottom:12px"><div class="ri">▣</div><div class="ri" style="background:var(--acc);color:#000">＋</div></div></div></div>
+<div class="mn"><div class="upd"><span class="ac">⬇</span><span>Có bản mới <b>0.1.4</b> (đang dùng 0.1.3).</span><span class="sp"></span><span class="btn p">Cập nhật</span></div><div class="tb"><div class="crumb"><b>ikeTerm</b><span class="dim">›</span><span class="mut">feat/ui-polish</span><span class="dim">›</span><span>Polish sidebar spacing</span></div><div class="sp"></div>
+<div class="cnt"><span class="pill w">1 cần bạn</span><span class="mut">/ 2 đang chạy</span></div>
+<div class="seg"><span class="on">Terminal</span><span>Agents</span></div><span class="ib on">▦</span><span class="ib">⑂</span><span class="ib">⚖</span><span class="ib">➤</span><span class="ib">±</span><span class="ib">▮</span><span class="pill i" style="padding:5px 12px">✦ Hỏi Claude <span class="kb">⌘⇧A</span></span></div><div class="grid"><div class="pane focus need"><div class="ph"><span>✳</span><span class="nm">Polish sidebar spacing</span><span class="pill w"><span class="d w"></span>Cần bạn · 2 phút</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="dim">╭─ Claude Code ──────────────────────────╮</span>
+<span class="dim">│</span> <span class="ac">✳</span> Polish sidebar spacing               <span class="dim">│</span>
+<span class="dim">╰────────────────────────────────────────╯</span>
+
+<span class="tg">●</span> Read(src/components/Sidebar.tsx)
+<span class="tg">●</span> Edit(src/index.css)
+  <span class="dim">⎿</span> <span class="tg">+12</span> <span class="tr">-4</span>
+
+<span class="ty">╭─ Cho phép chạy lệnh? ──────────────────╮</span>
+<span class="ty">│</span> <b>npm run test:e2e</b>                       <span class="ty">│</span>
+<span class="ty">│</span> <span class="ac">❯ 1. Có</span>  2. Luôn cho phép  3. Không     <span class="ty">│</span>
+<span class="ty">╰────────────────────────────────────────╯</span></div></div><div class="pane "><div class="ph"><span>⌗</span><span class="nm">web · npm run dev</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="mut">$</span> npm run dev
+<span class="tg">  VITE v8.3.4</span>  ready in 312 ms
+
+  <span class="tg">➜</span>  Local:   <span class="tbl">http://localhost:1420/</span>
+  <span class="tg">➜</span>  press <b>h + enter</b> to show help
+
+<span class="dim">5:49:39 PM</span> <span class="tg">[vite]</span> hmr update <span class="tbl">/src/App.tsx</span>
+<span class="dim">5:49:41 PM</span> <span class="tg">[vite]</span> hmr update <span class="tbl">/src/index.css</span></div></div><div class="pane "><div class="ph"><span>✳</span><span class="nm">Fix flaky drag test</span><span class="pill b"><span class="d b"></span>Đang chạy · 40s</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="mut">$</span> npx playwright test
+Running 67 tests using 4 workers
+
+  <span class="tg">✓</span>  1 app.spec.ts:28 startup opens a Shell tab
+  <span class="tg">✓</span>  2 app.spec.ts:61 warns when more agents are busy
+  <span class="tg">✓</span>  3 app.spec.ts:67 closing a busy Claude tab asks
+  <span class="tr">✘</span>  4 app.spec.ts:920 dragging a pane header
+
+<span class="tg">  66 passed</span>  <span class="tr">1 failed</span></div></div><div class="pane "><div class="ph"><span>⌗</span><span class="nm">ikeTerm</span><span class="pill i">Rảnh</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="tg">ikeha</span>@<span class="tbl">Ikes-MacBook-Pro</span> <span class="ac">ikeTerm</span> % git status -sb
+<span class="tg">##</span> main...origin/main
+ <span class="ty">M</span> src/App.tsx
+ <span class="ty">M</span> src/index.css
+<span class="tr">??</span> src/lib/tabName.ts
+
+<span class="tg">ikeha</span>@<span class="tbl">Ikes-MacBook-Pro</span> <span class="ac">ikeTerm</span> % <span style="background:var(--acc);color:var(--bg)"> </span></div></div></div><div class="sbar"><span>/Users/ikeha/Documents/AI/ikeTerm</span><span class="r">4 tab · ⎇ main</span></div></div></div></section>
+<section class="card" id="draft-B"><div class="hd"><span class="badge">B</span><div><h2>Graphite Amber</h2><p class="tag">Terminal-native: đơn sắc, góc vuông, status line</p></div><span class="ref">Tham khảo: Warp, Ghostty, tmux</span></div>
+<p class="desc">Giao diện như một ứng dụng TUI: font mono toàn bộ, góc gần vuông, viền một pixel, màu hổ phách làm điểm nhấn duy nhất. Mật độ cao, hợp người ở trong terminal cả ngày.</p>
+<div class="sw"><i style="background:#121212;color:#fff">bg<br>#121212</i><i style="background:#161616;color:#fff">side<br>#161616</i><i style="background:#0d0d0d;color:#fff">panel<br>#0d0d0d</i><i style="background:#1f1d18;color:#fff">sel<br>#1f1d18</i><i style="background:#e8e6e1;color:#000">text<br>#e8e6e1</i><i style="background:#a09d96;color:#000">mut<br>#a09d96</i><i style="background:#ffb000;color:#000">acc<br>#ffb000</i><i style="background:#ffb000;color:#000">wait<br>#ffb000</i><i style="background:#7fd962;color:#000">busy<br>#7fd962</i><i style="background:#6cb6ff;color:#000">shell<br>#6cb6ff</i><i style="background:#ff6b6b;color:#fff">err<br>#ff6b6b</i></div>
+<div class="mk" data-side="solid" data-pane="flush" data-font="mono" data-glow="off" style="--bg:#121212;--side:#161616;--panel:#0d0d0d;--head:#171717;--line:#ffffff1c;--text:#e8e6e1;--mut:#a09d96;--dim:#6b6862;--acc:#ffb000;--accsoft:#ffb00022;--sel:#1f1d18;--wait:#ffb000;--busy:#7fd962;--shell:#6cb6ff;--err:#ff6b6b;--tfg:#d8d5ce;--tg:#7fd962;--tr:#ff6b6b;--ty:#ffb000;--tb:#6cb6ff;--r:3px;--gap:1px;--accfg:#000">
+<div class="sb"><div class="full"><div class="tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+<div class="srch"><span>⌕</span> Nhảy tới tab, phiên… <span class="kb" style="margin-left:auto">⌘J</span></div>
+<div class="sec">Cần bạn <b>1</b><span class="kb" style="margin-left:auto">⌘⇧N</span></div>
+<div class="row need sel"><span class="d w"></span><div><div class="t">Polish sidebar spacing</div><div class="s">ikeTerm · feat/ui-polish</div><div class="s" style="color:var(--wait)">Xin quyền chạy lệnh · 2 phút</div></div></div>
+<div class="sec">Repo</div>
+<div class="grp"><span class="mut">▾</span>ikeTerm<span class="n">4</span></div>
+<div class="br">⎇ main</div>
+<div class="row"><span class="d i"></span><div><div class="t">ikeTerm</div><div class="s">Shell · Rảnh · 6 phút</div></div></div>
+<div class="row"><span class="d b"></span><div><div class="t">Fix flaky drag test</div><div class="s">Đang chạy · 40 giây</div></div></div>
+<div class="br">⎇ feat/ui-polish <span class="pill s" style="margin-left:auto">worktree</span></div>
+<div class="row sel act"><span class="d w"></span><div><div class="t">Polish sidebar spacing</div><div class="s">Cần bạn · 2 phút</div></div></div>
+<div class="row"><span class="d s"></span><div><div class="t">web · npm run dev</div><div class="s">Shell · Lệnh nền</div></div></div>
+<div class="grp" style="margin-top:6px"><span class="mut">▸</span>aurora-client<span class="n">2</span></div>
+<div class="sbf"><div class="btn">▣ Repo</div><div class="btn p">＋ Tab</div></div></div><div class="rail"><div class="tl" style="padding:0 0 0 0;justify-content:center;gap:6px;height:44px"><i style="background:#ff5f57;width:10px;height:10px"></i><i style="background:#febc2e;width:10px;height:10px"></i><i style="background:#28c840;width:10px;height:10px"></i></div>
+<div class="ri" style="background:var(--accsoft);color:var(--acc)">⌕</div><div class="sep"></div>
+<div class="ri cur">iT<span class="d w"></span></div><div class="ri">au<span class="d b"></span></div><div class="ri">pt</div><div class="ri">le</div>
+<div style="margin-top:auto;display:flex;flex-direction:column;gap:10px;padding-bottom:12px"><div class="ri">▣</div><div class="ri" style="background:var(--acc);color:#000">＋</div></div></div></div>
+<div class="mn"><div class="upd"><span class="ac">⬇</span><span>Có bản mới <b>0.1.4</b> (đang dùng 0.1.3).</span><span class="sp"></span><span class="btn p">Cập nhật</span></div><div class="tb"><div class="crumb"><b>ikeTerm</b><span class="dim">›</span><span class="mut">feat/ui-polish</span><span class="dim">›</span><span>Polish sidebar spacing</span></div><div class="sp"></div>
+<div class="cnt"><span class="pill w">1 cần bạn</span><span class="mut">/ 2 đang chạy</span></div>
+<div class="seg"><span class="on">Terminal</span><span>Agents</span></div><span class="ib on">▦</span><span class="ib">⑂</span><span class="ib">⚖</span><span class="ib">➤</span><span class="ib">±</span><span class="ib">▮</span><span class="pill i" style="padding:5px 12px">✦ Hỏi Claude <span class="kb">⌘⇧A</span></span></div><div class="grid"><div class="pane focus need"><div class="ph"><span>✳</span><span class="nm">Polish sidebar spacing</span><span class="pill w"><span class="d w"></span>Cần bạn · 2 phút</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="dim">╭─ Claude Code ──────────────────────────╮</span>
+<span class="dim">│</span> <span class="ac">✳</span> Polish sidebar spacing               <span class="dim">│</span>
+<span class="dim">╰────────────────────────────────────────╯</span>
+
+<span class="tg">●</span> Read(src/components/Sidebar.tsx)
+<span class="tg">●</span> Edit(src/index.css)
+  <span class="dim">⎿</span> <span class="tg">+12</span> <span class="tr">-4</span>
+
+<span class="ty">╭─ Cho phép chạy lệnh? ──────────────────╮</span>
+<span class="ty">│</span> <b>npm run test:e2e</b>                       <span class="ty">│</span>
+<span class="ty">│</span> <span class="ac">❯ 1. Có</span>  2. Luôn cho phép  3. Không     <span class="ty">│</span>
+<span class="ty">╰────────────────────────────────────────╯</span></div></div><div class="pane "><div class="ph"><span>⌗</span><span class="nm">web · npm run dev</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="mut">$</span> npm run dev
+<span class="tg">  VITE v8.3.4</span>  ready in 312 ms
+
+  <span class="tg">➜</span>  Local:   <span class="tbl">http://localhost:1420/</span>
+  <span class="tg">➜</span>  press <b>h + enter</b> to show help
+
+<span class="dim">5:49:39 PM</span> <span class="tg">[vite]</span> hmr update <span class="tbl">/src/App.tsx</span>
+<span class="dim">5:49:41 PM</span> <span class="tg">[vite]</span> hmr update <span class="tbl">/src/index.css</span></div></div><div class="pane "><div class="ph"><span>✳</span><span class="nm">Fix flaky drag test</span><span class="pill b"><span class="d b"></span>Đang chạy · 40s</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="mut">$</span> npx playwright test
+Running 67 tests using 4 workers
+
+  <span class="tg">✓</span>  1 app.spec.ts:28 startup opens a Shell tab
+  <span class="tg">✓</span>  2 app.spec.ts:61 warns when more agents are busy
+  <span class="tg">✓</span>  3 app.spec.ts:67 closing a busy Claude tab asks
+  <span class="tr">✘</span>  4 app.spec.ts:920 dragging a pane header
+
+<span class="tg">  66 passed</span>  <span class="tr">1 failed</span></div></div><div class="pane "><div class="ph"><span>⌗</span><span class="nm">ikeTerm</span><span class="pill i">Rảnh</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="tg">ikeha</span>@<span class="tbl">Ikes-MacBook-Pro</span> <span class="ac">ikeTerm</span> % git status -sb
+<span class="tg">##</span> main...origin/main
+ <span class="ty">M</span> src/App.tsx
+ <span class="ty">M</span> src/index.css
+<span class="tr">??</span> src/lib/tabName.ts
+
+<span class="tg">ikeha</span>@<span class="tbl">Ikes-MacBook-Pro</span> <span class="ac">ikeTerm</span> % <span style="background:var(--acc);color:var(--bg)"> </span></div></div></div><div class="sbar"><span>/Users/ikeha/Documents/AI/ikeTerm</span><span class="r">4 tab · ⎇ main</span></div></div></div></section>
+<section class="card" id="draft-C"><div class="hd"><span class="badge">C</span><div><h2>Frost Glass</h2><p class="tag">macOS vibrancy: sidebar kính mờ, pane nổi</p></div><span class="ref">Tham khảo: Arc, Raycast, Things</span></div>
+<p class="desc">Sidebar trong mờ như cửa sổ macOS, các pane là thẻ nổi bo lớn có bóng, chấm trạng thái phát sáng. Màu xanh ngọc lạnh. Đẹp nhất nhưng tốn GPU và chỉ hợp macOS.</p>
+<div class="sw"><i style="background:#0a1215;color:#fff">bg<br>#0a1215</i><i style="background:#0f1b20aa;color:#fff">side<br>#0f1b20</i><i style="background:#071014;color:#fff">panel<br>#071014</i><i style="background:#4fd1c518;color:#fff">sel<br>#4fd1c5</i><i style="background:#e6f3f2;color:#000">text<br>#e6f3f2</i><i style="background:#8fb0b0;color:#000">mut<br>#8fb0b0</i><i style="background:#4fd1c5;color:#000">acc<br>#4fd1c5</i><i style="background:#ffbf5a;color:#000">wait<br>#ffbf5a</i><i style="background:#5fe3a1;color:#000">busy<br>#5fe3a1</i><i style="background:#79b8ff;color:#000">shell<br>#79b8ff</i><i style="background:#ff8a8a;color:#fff">err<br>#ff8a8a</i></div>
+<div class="mk" data-side="glass" data-pane="float" data-font="sans" data-glow="on" style="--bg:#0a1215;--side:#0f1b20aa;--panel:#071014;--head:#0d1a1fcc;--line:#8fe3dc1f;--text:#e6f3f2;--mut:#8fb0b0;--dim:#5b7676;--acc:#4fd1c5;--accsoft:#4fd1c526;--sel:#4fd1c518;--wait:#ffbf5a;--busy:#5fe3a1;--shell:#79b8ff;--err:#ff8a8a;--tfg:#cfe6e4;--tg:#5fe3a1;--tr:#ff8a8a;--ty:#ffbf5a;--tb:#79b8ff;--r:18px;--gap:16px;--accfg:#fff">
+<div class="sb"><div class="full"><div class="tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+<div class="srch"><span>⌕</span> Nhảy tới tab, phiên… <span class="kb" style="margin-left:auto">⌘J</span></div>
+<div class="sec">Cần bạn <b>1</b><span class="kb" style="margin-left:auto">⌘⇧N</span></div>
+<div class="row need sel"><span class="d w"></span><div><div class="t">Polish sidebar spacing</div><div class="s">ikeTerm · feat/ui-polish</div><div class="s" style="color:var(--wait)">Xin quyền chạy lệnh · 2 phút</div></div></div>
+<div class="sec">Repo</div>
+<div class="grp"><span class="mut">▾</span>ikeTerm<span class="n">4</span></div>
+<div class="br">⎇ main</div>
+<div class="row"><span class="d i"></span><div><div class="t">ikeTerm</div><div class="s">Shell · Rảnh · 6 phút</div></div></div>
+<div class="row"><span class="d b"></span><div><div class="t">Fix flaky drag test</div><div class="s">Đang chạy · 40 giây</div></div></div>
+<div class="br">⎇ feat/ui-polish <span class="pill s" style="margin-left:auto">worktree</span></div>
+<div class="row sel act"><span class="d w"></span><div><div class="t">Polish sidebar spacing</div><div class="s">Cần bạn · 2 phút</div></div></div>
+<div class="row"><span class="d s"></span><div><div class="t">web · npm run dev</div><div class="s">Shell · Lệnh nền</div></div></div>
+<div class="grp" style="margin-top:6px"><span class="mut">▸</span>aurora-client<span class="n">2</span></div>
+<div class="sbf"><div class="btn">▣ Repo</div><div class="btn p">＋ Tab</div></div></div><div class="rail"><div class="tl" style="padding:0 0 0 0;justify-content:center;gap:6px;height:44px"><i style="background:#ff5f57;width:10px;height:10px"></i><i style="background:#febc2e;width:10px;height:10px"></i><i style="background:#28c840;width:10px;height:10px"></i></div>
+<div class="ri" style="background:var(--accsoft);color:var(--acc)">⌕</div><div class="sep"></div>
+<div class="ri cur">iT<span class="d w"></span></div><div class="ri">au<span class="d b"></span></div><div class="ri">pt</div><div class="ri">le</div>
+<div style="margin-top:auto;display:flex;flex-direction:column;gap:10px;padding-bottom:12px"><div class="ri">▣</div><div class="ri" style="background:var(--acc);color:#000">＋</div></div></div></div>
+<div class="mn"><div class="upd"><span class="ac">⬇</span><span>Có bản mới <b>0.1.4</b> (đang dùng 0.1.3).</span><span class="sp"></span><span class="btn p">Cập nhật</span></div><div class="tb"><div class="crumb"><b>ikeTerm</b><span class="dim">›</span><span class="mut">feat/ui-polish</span><span class="dim">›</span><span>Polish sidebar spacing</span></div><div class="sp"></div>
+<div class="cnt"><span class="pill w">1 cần bạn</span><span class="mut">/ 2 đang chạy</span></div>
+<div class="seg"><span class="on">Terminal</span><span>Agents</span></div><span class="ib on">▦</span><span class="ib">⑂</span><span class="ib">⚖</span><span class="ib">➤</span><span class="ib">±</span><span class="ib">▮</span><span class="pill i" style="padding:5px 12px">✦ Hỏi Claude <span class="kb">⌘⇧A</span></span></div><div class="grid"><div class="pane focus need"><div class="ph"><span>✳</span><span class="nm">Polish sidebar spacing</span><span class="pill w"><span class="d w"></span>Cần bạn · 2 phút</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="dim">╭─ Claude Code ──────────────────────────╮</span>
+<span class="dim">│</span> <span class="ac">✳</span> Polish sidebar spacing               <span class="dim">│</span>
+<span class="dim">╰────────────────────────────────────────╯</span>
+
+<span class="tg">●</span> Read(src/components/Sidebar.tsx)
+<span class="tg">●</span> Edit(src/index.css)
+  <span class="dim">⎿</span> <span class="tg">+12</span> <span class="tr">-4</span>
+
+<span class="ty">╭─ Cho phép chạy lệnh? ──────────────────╮</span>
+<span class="ty">│</span> <b>npm run test:e2e</b>                       <span class="ty">│</span>
+<span class="ty">│</span> <span class="ac">❯ 1. Có</span>  2. Luôn cho phép  3. Không     <span class="ty">│</span>
+<span class="ty">╰────────────────────────────────────────╯</span></div></div><div class="pane "><div class="ph"><span>⌗</span><span class="nm">web · npm run dev</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="mut">$</span> npm run dev
+<span class="tg">  VITE v8.3.4</span>  ready in 312 ms
+
+  <span class="tg">➜</span>  Local:   <span class="tbl">http://localhost:1420/</span>
+  <span class="tg">➜</span>  press <b>h + enter</b> to show help
+
+<span class="dim">5:49:39 PM</span> <span class="tg">[vite]</span> hmr update <span class="tbl">/src/App.tsx</span>
+<span class="dim">5:49:41 PM</span> <span class="tg">[vite]</span> hmr update <span class="tbl">/src/index.css</span></div></div><div class="pane "><div class="ph"><span>✳</span><span class="nm">Fix flaky drag test</span><span class="pill b"><span class="d b"></span>Đang chạy · 40s</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="mut">$</span> npx playwright test
+Running 67 tests using 4 workers
+
+  <span class="tg">✓</span>  1 app.spec.ts:28 startup opens a Shell tab
+  <span class="tg">✓</span>  2 app.spec.ts:61 warns when more agents are busy
+  <span class="tg">✓</span>  3 app.spec.ts:67 closing a busy Claude tab asks
+  <span class="tr">✘</span>  4 app.spec.ts:920 dragging a pane header
+
+<span class="tg">  66 passed</span>  <span class="tr">1 failed</span></div></div><div class="pane "><div class="ph"><span>⌗</span><span class="nm">ikeTerm</span><span class="pill i">Rảnh</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="tg">ikeha</span>@<span class="tbl">Ikes-MacBook-Pro</span> <span class="ac">ikeTerm</span> % git status -sb
+<span class="tg">##</span> main...origin/main
+ <span class="ty">M</span> src/App.tsx
+ <span class="ty">M</span> src/index.css
+<span class="tr">??</span> src/lib/tabName.ts
+
+<span class="tg">ikeha</span>@<span class="tbl">Ikes-MacBook-Pro</span> <span class="ac">ikeTerm</span> % <span style="background:var(--acc);color:var(--bg)"> </span></div></div></div><div class="sbar"><span>/Users/ikeha/Documents/AI/ikeTerm</span><span class="r">4 tab · ⎇ main</span></div></div></div></section>
+<section class="card" id="draft-D"><div class="hd"><span class="badge">D</span><div><h2>Paper Light</h2><p class="tag">Chế độ sáng: giấy kem, mực nâu, đất nung</p></div><span class="ref">Tham khảo: Notion, Bear, Things</span></div>
+<p class="desc">Giao diện sáng duy nhất trong 6 bản. Nền kem ấm, chữ mực, màu đất nung. Terminal cũng sáng để không có khối đen chói giữa trang. Cần quyết định có hỗ trợ light theme không (PLAN.md đang ghi chỉ dark).</p>
+<div class="sw"><i style="background:#f4efe6;color:#000">bg<br>#f4efe6</i><i style="background:#ede7db;color:#000">side<br>#ede7db</i><i style="background:#fbf8f2;color:#fff">panel<br>#fbf8f2</i><i style="background:#e3dccd;color:#fff">sel<br>#e3dccd</i><i style="background:#2a2118;color:#000">text<br>#2a2118</i><i style="background:#6e6354;color:#000">mut<br>#6e6354</i><i style="background:#c2542d;color:#000">acc<br>#c2542d</i><i style="background:#b7791f;color:#000">wait<br>#b7791f</i><i style="background:#2f855a;color:#000">busy<br>#2f855a</i><i style="background:#3b6fb6;color:#fff">shell<br>#3b6fb6</i><i style="background:#c53030;color:#fff">err<br>#c53030</i></div>
+<div class="mk" data-side="solid" data-pane="card" data-font="sans" data-glow="off" style="--bg:#f4efe6;--side:#ede7db;--panel:#fbf8f2;--head:#f1ebdf;--line:#2a201414;--text:#2a2118;--mut:#6e6354;--dim:#9b8f7e;--acc:#c2542d;--accsoft:#c2542d1c;--sel:#e3dccd;--wait:#b7791f;--busy:#2f855a;--shell:#3b6fb6;--err:#c53030;--tfg:#2f2820;--tg:#2f855a;--tr:#c53030;--ty:#b7791f;--tb:#3b6fb6;--r:12px;--gap:14px;--accfg:#fff">
+<div class="sb"><div class="full"><div class="tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+<div class="srch"><span>⌕</span> Nhảy tới tab, phiên… <span class="kb" style="margin-left:auto">⌘J</span></div>
+<div class="sec">Cần bạn <b>1</b><span class="kb" style="margin-left:auto">⌘⇧N</span></div>
+<div class="row need sel"><span class="d w"></span><div><div class="t">Polish sidebar spacing</div><div class="s">ikeTerm · feat/ui-polish</div><div class="s" style="color:var(--wait)">Xin quyền chạy lệnh · 2 phút</div></div></div>
+<div class="sec">Repo</div>
+<div class="grp"><span class="mut">▾</span>ikeTerm<span class="n">4</span></div>
+<div class="br">⎇ main</div>
+<div class="row"><span class="d i"></span><div><div class="t">ikeTerm</div><div class="s">Shell · Rảnh · 6 phút</div></div></div>
+<div class="row"><span class="d b"></span><div><div class="t">Fix flaky drag test</div><div class="s">Đang chạy · 40 giây</div></div></div>
+<div class="br">⎇ feat/ui-polish <span class="pill s" style="margin-left:auto">worktree</span></div>
+<div class="row sel act"><span class="d w"></span><div><div class="t">Polish sidebar spacing</div><div class="s">Cần bạn · 2 phút</div></div></div>
+<div class="row"><span class="d s"></span><div><div class="t">web · npm run dev</div><div class="s">Shell · Lệnh nền</div></div></div>
+<div class="grp" style="margin-top:6px"><span class="mut">▸</span>aurora-client<span class="n">2</span></div>
+<div class="sbf"><div class="btn">▣ Repo</div><div class="btn p">＋ Tab</div></div></div><div class="rail"><div class="tl" style="padding:0 0 0 0;justify-content:center;gap:6px;height:44px"><i style="background:#ff5f57;width:10px;height:10px"></i><i style="background:#febc2e;width:10px;height:10px"></i><i style="background:#28c840;width:10px;height:10px"></i></div>
+<div class="ri" style="background:var(--accsoft);color:var(--acc)">⌕</div><div class="sep"></div>
+<div class="ri cur">iT<span class="d w"></span></div><div class="ri">au<span class="d b"></span></div><div class="ri">pt</div><div class="ri">le</div>
+<div style="margin-top:auto;display:flex;flex-direction:column;gap:10px;padding-bottom:12px"><div class="ri">▣</div><div class="ri" style="background:var(--acc);color:#000">＋</div></div></div></div>
+<div class="mn"><div class="upd"><span class="ac">⬇</span><span>Có bản mới <b>0.1.4</b> (đang dùng 0.1.3).</span><span class="sp"></span><span class="btn p">Cập nhật</span></div><div class="tb"><div class="crumb"><b>ikeTerm</b><span class="dim">›</span><span class="mut">feat/ui-polish</span><span class="dim">›</span><span>Polish sidebar spacing</span></div><div class="sp"></div>
+<div class="cnt"><span class="pill w">1 cần bạn</span><span class="mut">/ 2 đang chạy</span></div>
+<div class="seg"><span class="on">Terminal</span><span>Agents</span></div><span class="ib on">▦</span><span class="ib">⑂</span><span class="ib">⚖</span><span class="ib">➤</span><span class="ib">±</span><span class="ib">▮</span><span class="pill i" style="padding:5px 12px">✦ Hỏi Claude <span class="kb">⌘⇧A</span></span></div><div class="grid"><div class="pane focus need"><div class="ph"><span>✳</span><span class="nm">Polish sidebar spacing</span><span class="pill w"><span class="d w"></span>Cần bạn · 2 phút</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="dim">╭─ Claude Code ──────────────────────────╮</span>
+<span class="dim">│</span> <span class="ac">✳</span> Polish sidebar spacing               <span class="dim">│</span>
+<span class="dim">╰────────────────────────────────────────╯</span>
+
+<span class="tg">●</span> Read(src/components/Sidebar.tsx)
+<span class="tg">●</span> Edit(src/index.css)
+  <span class="dim">⎿</span> <span class="tg">+12</span> <span class="tr">-4</span>
+
+<span class="ty">╭─ Cho phép chạy lệnh? ──────────────────╮</span>
+<span class="ty">│</span> <b>npm run test:e2e</b>                       <span class="ty">│</span>
+<span class="ty">│</span> <span class="ac">❯ 1. Có</span>  2. Luôn cho phép  3. Không     <span class="ty">│</span>
+<span class="ty">╰────────────────────────────────────────╯</span></div></div><div class="pane "><div class="ph"><span>⌗</span><span class="nm">web · npm run dev</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="mut">$</span> npm run dev
+<span class="tg">  VITE v8.3.4</span>  ready in 312 ms
+
+  <span class="tg">➜</span>  Local:   <span class="tbl">http://localhost:1420/</span>
+  <span class="tg">➜</span>  press <b>h + enter</b> to show help
+
+<span class="dim">5:49:39 PM</span> <span class="tg">[vite]</span> hmr update <span class="tbl">/src/App.tsx</span>
+<span class="dim">5:49:41 PM</span> <span class="tg">[vite]</span> hmr update <span class="tbl">/src/index.css</span></div></div><div class="pane "><div class="ph"><span>✳</span><span class="nm">Fix flaky drag test</span><span class="pill b"><span class="d b"></span>Đang chạy · 40s</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="mut">$</span> npx playwright test
+Running 67 tests using 4 workers
+
+  <span class="tg">✓</span>  1 app.spec.ts:28 startup opens a Shell tab
+  <span class="tg">✓</span>  2 app.spec.ts:61 warns when more agents are busy
+  <span class="tg">✓</span>  3 app.spec.ts:67 closing a busy Claude tab asks
+  <span class="tr">✘</span>  4 app.spec.ts:920 dragging a pane header
+
+<span class="tg">  66 passed</span>  <span class="tr">1 failed</span></div></div><div class="pane "><div class="ph"><span>⌗</span><span class="nm">ikeTerm</span><span class="pill i">Rảnh</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="tg">ikeha</span>@<span class="tbl">Ikes-MacBook-Pro</span> <span class="ac">ikeTerm</span> % git status -sb
+<span class="tg">##</span> main...origin/main
+ <span class="ty">M</span> src/App.tsx
+ <span class="ty">M</span> src/index.css
+<span class="tr">??</span> src/lib/tabName.ts
+
+<span class="tg">ikeha</span>@<span class="tbl">Ikes-MacBook-Pro</span> <span class="ac">ikeTerm</span> % <span style="background:var(--acc);color:var(--bg)"> </span></div></div></div><div class="sbar"><span>/Users/ikeha/Documents/AI/ikeTerm</span><span class="r">4 tab · ⎇ main</span></div></div></div></section>
+<section class="card" id="draft-E"><div class="hd"><span class="badge">E</span><div><h2>Dusk Rosé</h2><p class="tag">Tím hoàng hôn: dịu mắt, thân thiện</p></div><span class="ref">Tham khảo: Rosé Pine, Catppuccin</span></div>
+<p class="desc">Bảng màu Rosé Pine: nền tím than, hồng đào làm điểm nhấn, trạng thái dùng màu pastel. Sidebar thu thành thanh icon, cây repo mở ra khi rê chuột. Nhường chỗ cho pane.</p>
+<div class="sw"><i style="background:#191724;color:#fff">bg<br>#191724</i><i style="background:#1f1d2e;color:#fff">side<br>#1f1d2e</i><i style="background:#16141f;color:#fff">panel<br>#16141f</i><i style="background:#26233a;color:#fff">sel<br>#26233a</i><i style="background:#e0def4;color:#000">text<br>#e0def4</i><i style="background:#908caa;color:#000">mut<br>#908caa</i><i style="background:#ebbcba;color:#000">acc<br>#ebbcba</i><i style="background:#f6c177;color:#000">wait<br>#f6c177</i><i style="background:#9ccfd8;color:#000">busy<br>#9ccfd8</i><i style="background:#c4a7e7;color:#000">shell<br>#c4a7e7</i><i style="background:#eb6f92;color:#fff">err<br>#eb6f92</i></div>
+<div class="mk" data-side="rail" data-pane="card" data-font="sans" data-glow="on" style="--bg:#191724;--side:#1f1d2e;--panel:#16141f;--head:#1f1d2e;--line:#e0def41a;--text:#e0def4;--mut:#908caa;--dim:#6e6a86;--acc:#ebbcba;--accsoft:#ebbcba22;--sel:#26233a;--wait:#f6c177;--busy:#9ccfd8;--shell:#c4a7e7;--err:#eb6f92;--tfg:#e0def4;--tg:#9ccfd8;--tr:#eb6f92;--ty:#f6c177;--tb:#c4a7e7;--r:14px;--gap:12px;--accfg:#fff">
+<div class="sb"><div class="full"><div class="tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+<div class="srch"><span>⌕</span> Nhảy tới tab, phiên… <span class="kb" style="margin-left:auto">⌘J</span></div>
+<div class="sec">Cần bạn <b>1</b><span class="kb" style="margin-left:auto">⌘⇧N</span></div>
+<div class="row need sel"><span class="d w"></span><div><div class="t">Polish sidebar spacing</div><div class="s">ikeTerm · feat/ui-polish</div><div class="s" style="color:var(--wait)">Xin quyền chạy lệnh · 2 phút</div></div></div>
+<div class="sec">Repo</div>
+<div class="grp"><span class="mut">▾</span>ikeTerm<span class="n">4</span></div>
+<div class="br">⎇ main</div>
+<div class="row"><span class="d i"></span><div><div class="t">ikeTerm</div><div class="s">Shell · Rảnh · 6 phút</div></div></div>
+<div class="row"><span class="d b"></span><div><div class="t">Fix flaky drag test</div><div class="s">Đang chạy · 40 giây</div></div></div>
+<div class="br">⎇ feat/ui-polish <span class="pill s" style="margin-left:auto">worktree</span></div>
+<div class="row sel act"><span class="d w"></span><div><div class="t">Polish sidebar spacing</div><div class="s">Cần bạn · 2 phút</div></div></div>
+<div class="row"><span class="d s"></span><div><div class="t">web · npm run dev</div><div class="s">Shell · Lệnh nền</div></div></div>
+<div class="grp" style="margin-top:6px"><span class="mut">▸</span>aurora-client<span class="n">2</span></div>
+<div class="sbf"><div class="btn">▣ Repo</div><div class="btn p">＋ Tab</div></div></div><div class="rail"><div class="tl" style="padding:0 0 0 0;justify-content:center;gap:6px;height:44px"><i style="background:#ff5f57;width:10px;height:10px"></i><i style="background:#febc2e;width:10px;height:10px"></i><i style="background:#28c840;width:10px;height:10px"></i></div>
+<div class="ri" style="background:var(--accsoft);color:var(--acc)">⌕</div><div class="sep"></div>
+<div class="ri cur">iT<span class="d w"></span></div><div class="ri">au<span class="d b"></span></div><div class="ri">pt</div><div class="ri">le</div>
+<div style="margin-top:auto;display:flex;flex-direction:column;gap:10px;padding-bottom:12px"><div class="ri">▣</div><div class="ri" style="background:var(--acc);color:#000">＋</div></div></div></div>
+<div class="mn"><div class="upd"><span class="ac">⬇</span><span>Có bản mới <b>0.1.4</b> (đang dùng 0.1.3).</span><span class="sp"></span><span class="btn p">Cập nhật</span></div><div class="tb"><div class="crumb"><b>ikeTerm</b><span class="dim">›</span><span class="mut">feat/ui-polish</span><span class="dim">›</span><span>Polish sidebar spacing</span></div><div class="sp"></div>
+<div class="cnt"><span class="pill w">1 cần bạn</span><span class="mut">/ 2 đang chạy</span></div>
+<div class="seg"><span class="on">Terminal</span><span>Agents</span></div><span class="ib on">▦</span><span class="ib">⑂</span><span class="ib">⚖</span><span class="ib">➤</span><span class="ib">±</span><span class="ib">▮</span><span class="pill i" style="padding:5px 12px">✦ Hỏi Claude <span class="kb">⌘⇧A</span></span></div><div class="grid"><div class="pane focus need"><div class="ph"><span>✳</span><span class="nm">Polish sidebar spacing</span><span class="pill w"><span class="d w"></span>Cần bạn · 2 phút</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="dim">╭─ Claude Code ──────────────────────────╮</span>
+<span class="dim">│</span> <span class="ac">✳</span> Polish sidebar spacing               <span class="dim">│</span>
+<span class="dim">╰────────────────────────────────────────╯</span>
+
+<span class="tg">●</span> Read(src/components/Sidebar.tsx)
+<span class="tg">●</span> Edit(src/index.css)
+  <span class="dim">⎿</span> <span class="tg">+12</span> <span class="tr">-4</span>
+
+<span class="ty">╭─ Cho phép chạy lệnh? ──────────────────╮</span>
+<span class="ty">│</span> <b>npm run test:e2e</b>                       <span class="ty">│</span>
+<span class="ty">│</span> <span class="ac">❯ 1. Có</span>  2. Luôn cho phép  3. Không     <span class="ty">│</span>
+<span class="ty">╰────────────────────────────────────────╯</span></div></div><div class="pane "><div class="ph"><span>⌗</span><span class="nm">web · npm run dev</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="mut">$</span> npm run dev
+<span class="tg">  VITE v8.3.4</span>  ready in 312 ms
+
+  <span class="tg">➜</span>  Local:   <span class="tbl">http://localhost:1420/</span>
+  <span class="tg">➜</span>  press <b>h + enter</b> to show help
+
+<span class="dim">5:49:39 PM</span> <span class="tg">[vite]</span> hmr update <span class="tbl">/src/App.tsx</span>
+<span class="dim">5:49:41 PM</span> <span class="tg">[vite]</span> hmr update <span class="tbl">/src/index.css</span></div></div><div class="pane "><div class="ph"><span>✳</span><span class="nm">Fix flaky drag test</span><span class="pill b"><span class="d b"></span>Đang chạy · 40s</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="mut">$</span> npx playwright test
+Running 67 tests using 4 workers
+
+  <span class="tg">✓</span>  1 app.spec.ts:28 startup opens a Shell tab
+  <span class="tg">✓</span>  2 app.spec.ts:61 warns when more agents are busy
+  <span class="tg">✓</span>  3 app.spec.ts:67 closing a busy Claude tab asks
+  <span class="tr">✘</span>  4 app.spec.ts:920 dragging a pane header
+
+<span class="tg">  66 passed</span>  <span class="tr">1 failed</span></div></div><div class="pane "><div class="ph"><span>⌗</span><span class="nm">ikeTerm</span><span class="pill i">Rảnh</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="tg">ikeha</span>@<span class="tbl">Ikes-MacBook-Pro</span> <span class="ac">ikeTerm</span> % git status -sb
+<span class="tg">##</span> main...origin/main
+ <span class="ty">M</span> src/App.tsx
+ <span class="ty">M</span> src/index.css
+<span class="tr">??</span> src/lib/tabName.ts
+
+<span class="tg">ikeha</span>@<span class="tbl">Ikes-MacBook-Pro</span> <span class="ac">ikeTerm</span> % <span style="background:var(--acc);color:var(--bg)"> </span></div></div></div><div class="sbar"><span>/Users/ikeha/Documents/AI/ikeTerm</span><span class="r">4 tab · ⎇ main</span></div></div></div></section>
+<section class="card" id="draft-F"><div class="hd"><span class="badge">F</span><div><h2>Ink Mono</h2><p class="tag">Đen trắng tối giản, màu chỉ dành cho trạng thái</p></div><span class="ref">Tham khảo: Vercel, Linear (monochrome)</span></div>
+<p class="desc">Nền đen thuần, chữ trắng, không có màu nhấn. Màu chỉ xuất hiện ở chấm trạng thái nên mắt tự nhìn vào chỗ cần chú ý. Sạch nhất, nhưng ít cá tính và khó phân biệt pane đang chọn nếu không dùng viền trắng.</p>
+<div class="sw"><i style="background:#000000;color:#fff">bg<br>#000000</i><i style="background:#050505;color:#fff">side<br>#050505</i><i style="background:#000000;color:#fff">panel<br>#000000</i><i style="background:#141414;color:#fff">sel<br>#141414</i><i style="background:#fafafa;color:#000">text<br>#fafafa</i><i style="background:#a1a1a1;color:#000">mut<br>#a1a1a1</i><i style="background:#ffffff;color:#000">acc<br>#ffffff</i><i style="background:#f5a524;color:#000">wait<br>#f5a524</i><i style="background:#3ecf8e;color:#000">busy<br>#3ecf8e</i><i style="background:#52a8ff;color:#000">shell<br>#52a8ff</i><i style="background:#ff5555;color:#fff">err<br>#ff5555</i></div>
+<div class="mk" data-side="solid" data-pane="flush" data-font="sans" data-glow="off" style="--bg:#000000;--side:#050505;--panel:#000000;--head:#0a0a0a;--line:#ffffff1f;--text:#fafafa;--mut:#a1a1a1;--dim:#666666;--acc:#ffffff;--accsoft:#ffffff14;--sel:#141414;--wait:#f5a524;--busy:#3ecf8e;--shell:#52a8ff;--err:#ff5555;--tfg:#e5e5e5;--tg:#3ecf8e;--tr:#ff5555;--ty:#f5a524;--tb:#52a8ff;--r:8px;--gap:1px;--accfg:#000">
+<div class="sb"><div class="full"><div class="tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+<div class="srch"><span>⌕</span> Nhảy tới tab, phiên… <span class="kb" style="margin-left:auto">⌘J</span></div>
+<div class="sec">Cần bạn <b>1</b><span class="kb" style="margin-left:auto">⌘⇧N</span></div>
+<div class="row need sel"><span class="d w"></span><div><div class="t">Polish sidebar spacing</div><div class="s">ikeTerm · feat/ui-polish</div><div class="s" style="color:var(--wait)">Xin quyền chạy lệnh · 2 phút</div></div></div>
+<div class="sec">Repo</div>
+<div class="grp"><span class="mut">▾</span>ikeTerm<span class="n">4</span></div>
+<div class="br">⎇ main</div>
+<div class="row"><span class="d i"></span><div><div class="t">ikeTerm</div><div class="s">Shell · Rảnh · 6 phút</div></div></div>
+<div class="row"><span class="d b"></span><div><div class="t">Fix flaky drag test</div><div class="s">Đang chạy · 40 giây</div></div></div>
+<div class="br">⎇ feat/ui-polish <span class="pill s" style="margin-left:auto">worktree</span></div>
+<div class="row sel act"><span class="d w"></span><div><div class="t">Polish sidebar spacing</div><div class="s">Cần bạn · 2 phút</div></div></div>
+<div class="row"><span class="d s"></span><div><div class="t">web · npm run dev</div><div class="s">Shell · Lệnh nền</div></div></div>
+<div class="grp" style="margin-top:6px"><span class="mut">▸</span>aurora-client<span class="n">2</span></div>
+<div class="sbf"><div class="btn">▣ Repo</div><div class="btn p">＋ Tab</div></div></div><div class="rail"><div class="tl" style="padding:0 0 0 0;justify-content:center;gap:6px;height:44px"><i style="background:#ff5f57;width:10px;height:10px"></i><i style="background:#febc2e;width:10px;height:10px"></i><i style="background:#28c840;width:10px;height:10px"></i></div>
+<div class="ri" style="background:var(--accsoft);color:var(--acc)">⌕</div><div class="sep"></div>
+<div class="ri cur">iT<span class="d w"></span></div><div class="ri">au<span class="d b"></span></div><div class="ri">pt</div><div class="ri">le</div>
+<div style="margin-top:auto;display:flex;flex-direction:column;gap:10px;padding-bottom:12px"><div class="ri">▣</div><div class="ri" style="background:var(--acc);color:#000">＋</div></div></div></div>
+<div class="mn"><div class="upd"><span class="ac">⬇</span><span>Có bản mới <b>0.1.4</b> (đang dùng 0.1.3).</span><span class="sp"></span><span class="btn p">Cập nhật</span></div><div class="tb"><div class="crumb"><b>ikeTerm</b><span class="dim">›</span><span class="mut">feat/ui-polish</span><span class="dim">›</span><span>Polish sidebar spacing</span></div><div class="sp"></div>
+<div class="cnt"><span class="pill w">1 cần bạn</span><span class="mut">/ 2 đang chạy</span></div>
+<div class="seg"><span class="on">Terminal</span><span>Agents</span></div><span class="ib on">▦</span><span class="ib">⑂</span><span class="ib">⚖</span><span class="ib">➤</span><span class="ib">±</span><span class="ib">▮</span><span class="pill i" style="padding:5px 12px">✦ Hỏi Claude <span class="kb">⌘⇧A</span></span></div><div class="grid"><div class="pane focus need"><div class="ph"><span>✳</span><span class="nm">Polish sidebar spacing</span><span class="pill w"><span class="d w"></span>Cần bạn · 2 phút</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="dim">╭─ Claude Code ──────────────────────────╮</span>
+<span class="dim">│</span> <span class="ac">✳</span> Polish sidebar spacing               <span class="dim">│</span>
+<span class="dim">╰────────────────────────────────────────╯</span>
+
+<span class="tg">●</span> Read(src/components/Sidebar.tsx)
+<span class="tg">●</span> Edit(src/index.css)
+  <span class="dim">⎿</span> <span class="tg">+12</span> <span class="tr">-4</span>
+
+<span class="ty">╭─ Cho phép chạy lệnh? ──────────────────╮</span>
+<span class="ty">│</span> <b>npm run test:e2e</b>                       <span class="ty">│</span>
+<span class="ty">│</span> <span class="ac">❯ 1. Có</span>  2. Luôn cho phép  3. Không     <span class="ty">│</span>
+<span class="ty">╰────────────────────────────────────────╯</span></div></div><div class="pane "><div class="ph"><span>⌗</span><span class="nm">web · npm run dev</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="mut">$</span> npm run dev
+<span class="tg">  VITE v8.3.4</span>  ready in 312 ms
+
+  <span class="tg">➜</span>  Local:   <span class="tbl">http://localhost:1420/</span>
+  <span class="tg">➜</span>  press <b>h + enter</b> to show help
+
+<span class="dim">5:49:39 PM</span> <span class="tg">[vite]</span> hmr update <span class="tbl">/src/App.tsx</span>
+<span class="dim">5:49:41 PM</span> <span class="tg">[vite]</span> hmr update <span class="tbl">/src/index.css</span></div></div><div class="pane "><div class="ph"><span>✳</span><span class="nm">Fix flaky drag test</span><span class="pill b"><span class="d b"></span>Đang chạy · 40s</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="mut">$</span> npx playwright test
+Running 67 tests using 4 workers
+
+  <span class="tg">✓</span>  1 app.spec.ts:28 startup opens a Shell tab
+  <span class="tg">✓</span>  2 app.spec.ts:61 warns when more agents are busy
+  <span class="tg">✓</span>  3 app.spec.ts:67 closing a busy Claude tab asks
+  <span class="tr">✘</span>  4 app.spec.ts:920 dragging a pane header
+
+<span class="tg">  66 passed</span>  <span class="tr">1 failed</span></div></div><div class="pane "><div class="ph"><span>⌗</span><span class="nm">ikeTerm</span><span class="pill i">Rảnh</span><span class="ib" style="width:22px;height:22px;font-size:11px">■</span><span class="ib" style="width:22px;height:22px;font-size:12px">✕</span></div><div class="pb mono"><span class="tg">ikeha</span>@<span class="tbl">Ikes-MacBook-Pro</span> <span class="ac">ikeTerm</span> % git status -sb
+<span class="tg">##</span> main...origin/main
+ <span class="ty">M</span> src/App.tsx
+ <span class="ty">M</span> src/index.css
+<span class="tr">??</span> src/lib/tabName.ts
+
+<span class="tg">ikeha</span>@<span class="tbl">Ikes-MacBook-Pro</span> <span class="ac">ikeTerm</span> % <span style="background:var(--acc);color:var(--bg)"> </span></div></div></div><div class="sbar"><span>/Users/ikeha/Documents/AI/ikeTerm</span><span class="r">4 tab · ⎇ main</span></div></div></div></section>
+<h2 style="margin-top:56px">So sánh nhanh</h2>
+<table><tr><th>Bản</th><th>Nền</th><th>Nhấn</th><th>Sidebar</th><th>Pane</th><th>Font</th><th>Điểm mạnh</th><th>Rủi ro / chi phí</th></tr>
+<tr><td>A Midnight Indigo</td><td>Dark</td><td>Chàm</td><td>Đặc</td><td>Thẻ bo 12</td><td>Geist</td><td>Ít đổi, an toàn, đã quen</td><td>Ít cá tính mới</td></tr>
+<tr><td>B Graphite Amber</td><td>Dark</td><td>Hổ phách</td><td>Đặc</td><td>Phẳng, ngăn 1px</td><td>Mono</td><td>Mật độ cao, đậm chất terminal, có status line</td><td>Chữ mono cho UI khó đọc đoạn dài; đổi font toàn app</td></tr>
+<tr><td>C Frost Glass</td><td>Dark</td><td>Xanh ngọc</td><td>Kính mờ</td><td>Thẻ nổi, bóng</td><td>Geist</td><td>Đẹp, cảm giác macOS</td><td>Cần vibrancy của Tauri, tốn GPU, không có trên Windows</td></tr>
+<tr><td>D Paper Light</td><td>Light</td><td>Đất nung</td><td>Đặc</td><td>Thẻ bo 12</td><td>Geist</td><td>Có chế độ sáng, dễ đọc ban ngày</td><td>PLAN.md chỉ dark; phải làm hai bộ token và theme cho xterm</td></tr>
+<tr><td>E Dusk Rosé</td><td>Dark</td><td>Hồng đào</td><td>Thanh icon</td><td>Thẻ bo 14</td><td>Geist</td><td>Nhiều chỗ cho terminal, dịu mắt</td><td>Mất tên tab dài ở sidebar; cần tooltip, rê chuột mở rộng</td></tr>
+<tr><td>F Ink Mono</td><td>Dark</td><td>Trắng</td><td>Đặc</td><td>Phẳng, ngăn 1px</td><td>Geist</td><td>Sạch nhất, màu chỉ dành cho trạng thái</td><td>Ít cá tính; pane đang chọn chỉ khác ở vạch trắng</td></tr></table>
+<div class="note"><b>Gợi ý của tôi:</b> bắt đầu từ <b>A</b> (polish, rủi ro thấp), mượn từ <b>B</b> thanh trạng thái và vạch nhấn mỏng trên pane đang chọn, và mượn từ <b>E</b> chế độ thu gọn sidebar thành thanh icon. <b>D</b> chỉ làm nếu bạn thật sự cần light theme.</div>
+</main></html>
