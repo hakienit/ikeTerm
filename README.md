@@ -118,7 +118,7 @@ Config lives in `~/.iketerm/config.json`. Copy [`config.example.json`](config.ex
 
 ## Status
 
-Version 0.1.3 is a personal tool in early release.
+Version 0.1.4 is a personal tool in early release.
 
 - **Platform:** macOS on Apple silicon only. Windows is not done.
 - **Signing:** the app is not Apple-signed or notarized (see [Install](#install)). Updates are signed with a separate updater key.
