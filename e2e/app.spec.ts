@@ -193,6 +193,7 @@ test("removing a dirty worktree warns, forces, and kills its tabs", async ({ pag
   await expect.poll(async () => (await callsTo(page, "worktree_remove")).length).toBe(1);
   const ask = (await callsTo(page, "plugin:dialog|message"))[0].args;
   expect(ask.message).toContain("có thay đổi chưa commit");
+  expect(ask.message).toContain("git stash");
   expect((await callsTo(page, "worktree_remove"))[0].args).toMatchObject({ path: "/w/app/t3", force: true });
   // The tab's process is killed before git removes its directory, so Windows does not refuse the delete.
   const order = (await page.evaluate(() => (window as any).__fake.calls.map((c: any) => c.cmd))) as string[];

@@ -271,15 +271,23 @@ fn file_diff_text(path: &str, file: &str, untracked: bool) -> Result<String, Str
 }
 
 /// Removes the worktree directory. The branch stays. Without `force`, git refuses a dirty tree.
+/// With `force`, uncommitted work (untracked files included) is stashed first, so it survives in `git stash list`.
+/// If the stash fails, nothing is removed.
 fn remove_worktree(repo: &str, path: &str, force: bool) -> Result<(), String> {
-    match list_worktrees(repo)?.iter().find(|w| w.path == path) {
+    let name = match list_worktrees(repo)?.iter().find(|w| w.path == path) {
         None => return Err(tr("Không phải worktree của repo này.", "Not a worktree of this repo.")),
         Some(w) if w.is_main => return Err(tr("Không xóa được worktree chính của repo.", "The main worktree of the repo cannot be deleted.")),
-        Some(_) => {}
-    }
+        Some(w) => w.branch.clone().unwrap_or_else(|| path.to_owned()),
+    };
     let mut args = vec!["worktree", "remove"];
     if force {
         args.push("--force");
+        // A directory that is already gone has nothing to save. Ignored files are not saved.
+        if Path::new(path).exists() {
+            let message = format!("iketerm: before removing {name}");
+            // The identity lets the stash commit on a machine with no git user configured.
+            git(path, &["-c", "user.name=ikeTerm", "-c", "user.email=iketerm@localhost", "stash", "push", "--include-untracked", "-m", &message])?;
+        }
     }
     args.extend(["--", path]);
     git(repo, &args).map(|_| ())
@@ -568,6 +576,41 @@ mod tests {
         remove_worktree(repo_str, &wt.path, false).unwrap();
         assert!(!Path::new(&wt.path).exists());
         git(repo_str, &["rev-parse", "--verify", "task-1"]).expect("branch stays");
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn forced_removal_stashes_uncommitted_work_first() {
+        let base = std::env::temp_dir().join(format!("iketerm-stash-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let base = fs::canonicalize(&base).unwrap();
+        let base = std::path::PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+        let repo = base.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        run(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("a.txt"), "a").unwrap();
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", "init"]);
+        let repo_str = repo.to_str().unwrap();
+        let wts = base.join("wts");
+
+        let clean = add_worktree(repo_str, &wts, "clean", "clean").unwrap();
+        remove_worktree(repo_str, &clean.path, true).unwrap();
+        assert_eq!(git(repo_str, &["stash", "list"]).unwrap(), "", "a clean tree leaves no stash");
+
+        let gone = add_worktree(repo_str, &wts, "gone", "gone").unwrap();
+        fs::remove_dir_all(&gone.path).unwrap();
+        remove_worktree(repo_str, &gone.path, true).unwrap();
+        assert_eq!(git(repo_str, &["stash", "list"]).unwrap(), "", "a missing directory has nothing to stash");
+
+        let wt = add_worktree(repo_str, &wts, "task-1", "task-1").unwrap();
+        fs::write(Path::new(&wt.path).join("a.txt"), "changed").unwrap();
+        fs::write(Path::new(&wt.path).join("x.txt"), "x").unwrap();
+        remove_worktree(repo_str, &wt.path, true).unwrap();
+        assert!(!Path::new(&wt.path).exists());
+        assert!(git(repo_str, &["stash", "list"]).unwrap().contains("task-1"), "stash names the worktree");
+        assert_eq!(git(repo_str, &["show", "stash@{0}:a.txt"]).unwrap(), "changed", "tracked edit is kept");
+        assert_eq!(git(repo_str, &["show", "stash@{0}^3:x.txt"]).unwrap(), "x", "untracked file is kept");
         fs::remove_dir_all(&base).unwrap();
     }
 }

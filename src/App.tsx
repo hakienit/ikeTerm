@@ -486,7 +486,7 @@ export default function App() {
           ? tr("Thư mục worktree {path} đã mất. Bỏ bản ghi của nó trong git?\nBranch {branch} được giữ lại.", { path: wt.path, branch: wt.branch ?? "" })
           : tr("Xóa thư mục worktree {path}?\n{warning}Branch {branch} được giữ lại.", {
               path: wt.path,
-              warning: risks.length ? tr("Cảnh báo: {risks}. Thay đổi chưa commit sẽ mất.", { risks: risks.join(tr(" và ")) }) + "\n" : "",
+              warning: risks.length ? tr("Cảnh báo: {risks}.", { risks: risks.join(tr(" và ")) }) + (state.dirty ? " " + tr("Thay đổi chưa commit được cất vào git stash.") : "") + "\n" : "",
               branch: wt.branch ?? "",
             }),
         { title: tr("Xóa worktree"), kind: "warning" },
