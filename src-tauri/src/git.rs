@@ -35,6 +35,7 @@ pub struct WorktreeState {
 /// Runs `git -C path args…` and returns stdout without trailing whitespace. A failure returns git's own message.
 fn git(path: &str, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("git");
+    crate::platform::hide_window(&mut cmd);
     cmd.args(["-C", path]).args(args);
     if let Some(p) = login_path() {
         cmd.env("PATH", p);
@@ -104,7 +105,9 @@ fn add_worktree(repo: &str, root: &Path, name: &str, branch: &str) -> Result<Wor
         return Err(tr(format!("Đã có thư mục {}", path.display()), format!("Folder {} already exists", path.display())));
     }
     fs::create_dir_all(path.parent().expect("path has a parent")).map_err(|e| e.to_string())?;
+    // `git worktree list` prints `C:/a/b` on Windows, and the app compares paths as text, so use that form here too.
     let path = path.to_string_lossy().into_owned();
+    let path = if cfg!(windows) { path.replace('\\', "/") } else { path };
     git(repo, &["worktree", "add", "-b", branch, &path])?;
     copy_worktree_include(Path::new(repo), Path::new(&path));
     Ok(Worktree {
@@ -208,6 +211,7 @@ fn inside_worktree(file: &str) -> bool {
 fn diff_untracked(path: &str, flag: &str, file: &str) -> Result<String, String> {
     // `--no-index` exits 1 when the files differ, so git() would call that a failure.
     let mut cmd = Command::new("git");
+    crate::platform::hide_window(&mut cmd);
     cmd.args(["-C", path, "diff", "--no-index", flag, "--", "/dev/null", file]);
     if let Some(p) = login_path() {
         cmd.env("PATH", p);
@@ -370,6 +374,7 @@ fn run_check(path: &str, command: &str, timeout: Duration) -> Result<CheckResult
         c.args(["-c", command]);
         c
     };
+    crate::platform::hide_window(&mut cmd);
     cmd.current_dir(path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(p) = login_path() {
         cmd.env("PATH", p);

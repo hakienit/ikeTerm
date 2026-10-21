@@ -34,6 +34,8 @@ export type Fake = {
   update?: { version: string; body?: string } | null;
   /** Makes `plugin:updater|check` reject, as when offline. */
   updateCheckFails?: boolean;
+  /** What `claude_version` answers. Default is a release the app was checked against. */
+  claudeVersion?: { version: string; tested: boolean } | null;
 };
 
 export type Call = { cmd: string; args: Record<string, any> };
@@ -75,6 +77,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       changes: [],
       diffs: {},
       update: null,
+      claudeVersion: { version: "2.1.301", tested: true },
       shellInfo: {},
       ...initial,
     };
@@ -119,6 +122,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       file_diff: (a) => state.diffs[a.file] ?? "",
       agent_status: (a) => Object.fromEntries(a.pids.filter((p: number) => state.agents[p]).map((p: number) => [p, state.agents[p]])),
       keep_awake: () => null,
+      claude_version: () => state.claudeVersion,
       set_lang: () => null,
       set_dock_icon: () => null,
       shell_info: (a) => Object.fromEntries(a.pids.filter((p: number) => state.shellInfo[p]).map((p: number) => [p, state.shellInfo[p]])),
@@ -148,12 +152,16 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return null;
       },
       "plugin:resources|close": () => null,
+      "plugin:window|destroy": () => null,
       "plugin:process|restart": () => null,
       "plugin:event|listen": (a) => {
         (listeners[a.event] ??= []).push(a.handler);
         return a.handler;
       },
-      "plugin:event|unlisten": () => null,
+      "plugin:event|unlisten": (a) => {
+        listeners[a.event] = (listeners[a.event] ?? []).filter((id) => id !== a.eventId);
+        return null;
+      },
     };
 
     // The notification plugin sends through window.Notification. Record what the app asks for.

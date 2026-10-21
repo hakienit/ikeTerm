@@ -523,6 +523,59 @@ test("a prompt queued for a busy agent is sent only when that agent turns idle, 
   await expect(page.getByTestId("agent-line")).not.toContainText("xếp hàng");
 });
 
+/** Queues "run the tests" for the one busy Claude tab. */
+async function queueForBusyAgent(page: Page) {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await openClaudeTab(page); // pid 4000, busy
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
+  await page.getByRole("button", { name: "Gửi prompt tới nhiều agent" }).click();
+  await page.getByRole("textbox", { name: "Prompt" }).fill("run the tests");
+  await page.getByRole("checkbox").first().check();
+  await page.getByRole("button", { name: "Gửi tới 1 agent (1 xếp hàng)" }).click();
+  await expect(page.getByTestId("agent-line")).toContainText("xếp hàng 1 prompt");
+}
+
+test("the queued-prompt chip and row say why the prompt waits, also for a status the app does not know", async ({ page }) => {
+  await queueForBusyAgent(page);
+  await setFake(page, { agents: { 4000: { status: "shell", sessionId: "a", name: null } } });
+  await expect(page.getByText("1 prompt chờ")).toHaveAttribute("title", /chờ lệnh nền xong/, { timeout: 8000 });
+  await setFake(page, { agents: { 4000: { status: "waiting", sessionId: "a", name: null } } });
+  await expect(page.getByTestId("agent-line")).toContainText("chờ bạn trả lời", { timeout: 8000 });
+  await setFake(page, { agents: { 4000: { status: "paused", sessionId: "a", name: null } } });
+  await expect(page.getByTestId("agent-line")).toContainText("trạng thái paused chưa hỗ trợ", { timeout: 8000 });
+  await page.waitForTimeout(4000);
+  expect(await callsTo(page, "pty_write")).toHaveLength(0);
+});
+
+test("closing the window with a queued prompt asks first, and declining keeps the window open", async ({ page }) => {
+  await queueForBusyAgent(page);
+  await setFake(page, { confirm: false });
+  await emit(page, "tauri://close-requested");
+  await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
+  expect(await callsTo(page, "plugin:window|destroy")).toHaveLength(0);
+  await setFake(page, { confirm: true });
+  await emit(page, "tauri://close-requested");
+  await expect.poll(async () => (await callsTo(page, "plugin:window|destroy")).length).toBe(1);
+});
+
+test("closing the window with nothing queued asks nothing", async ({ page }) => {
+  await boot(page);
+  await emit(page, "tauri://close-requested");
+  await expect.poll(async () => (await callsTo(page, "plugin:window|destroy")).length).toBe(1);
+  expect(await callsTo(page, "plugin:dialog|message")).toHaveLength(0);
+});
+
+test("a Claude Code release the app was not checked against shows a warning, a known one does not", async ({ page }) => {
+  await boot(page, { claudeVersion: { version: "2.1.301", tested: true } });
+  await expect(page.getByRole("button", { name: "Gửi prompt tới nhiều agent" })).toBeVisible();
+  await expect(page.getByText(/chưa được kiểm với ikeTerm/)).toHaveCount(0);
+  const other = await page.context().newPage();
+  await installTauri(other, { claudeVersion: { version: "3.0.1", tested: false } });
+  await other.goto("/");
+  await expect(other.getByText("Claude Code 3.0.1 chưa được kiểm với ikeTerm")).toBeVisible();
+  await other.close();
+});
+
 test("steer sends to a busy agent at once", async ({ page }) => {
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
   await openClaudeTab(page); // pid 4000, busy

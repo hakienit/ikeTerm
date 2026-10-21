@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { FolderGit2, GitBranch, GitBranchPlus, Inbox, ListX, PanelLeftClose, Plus, Search, Sparkles, Square, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
-import { AgentDot, elapsed, statusLabel, useNow } from "@/components/AgentStatus";
+import { AgentDot, elapsed, queueNote, statusLabel, useNow } from "@/components/AgentStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -128,7 +128,7 @@ export function Sidebar({
       <div data-tauri-drag-region className={cn("flex h-12 shrink-0 items-center border-b text-sm font-semibold tracking-tight", navigator.platform.startsWith("Mac") ? "pl-20" : "pl-4")}>
         <Logo className="mr-2.5 size-[22px] shrink-0" />
         ikeTerm
-        <Button variant="ghost" size="icon-sm" className="ml-2.5 text-muted-foreground [&_svg]:size-[18px]" aria-label={tr("Thu gọn thanh bên")} title={`${tr("Thu gọn thanh bên")} (${isMac ? "⌘B" : "Ctrl+B"})`} onClick={onToggleCollapsed}>
+        <Button variant="ghost" size="icon-sm" className="ml-2.5 text-muted-foreground [&_svg]:size-[18px]" aria-label={tr("Thu gọn thanh bên")} title={`${tr("Thu gọn thanh bên")} (${isMac ? "⌘B" : "Ctrl⇧B"})`} onClick={onToggleCollapsed}>
           <PanelLeftClose />
         </Button>
       </div>
@@ -136,7 +136,7 @@ export function Sidebar({
         <Button variant="ghost" size="sm" className="w-full justify-start text-muted-foreground" onClick={onJump}>
           <Search data-icon="inline-start" />
           {tr("Nhảy tới tab, phiên…")}
-          <Kbd className="ml-auto">{isMac ? "⌘J" : "Ctrl+J"}</Kbd>
+          <Kbd className="ml-auto">{isMac ? "⌘J" : "Ctrl⇧J"}</Kbd>
         </Button>
       </div>
       {waiting.length > 0 && (
@@ -334,7 +334,7 @@ function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, activ
           <span className="block truncate">{tab.title}</span>
           {agent && !tab.exited && (
             <span className="mt-1 block truncate text-xs text-muted-foreground" data-testid="agent-line">
-              {[tab.topic ?? agent.name, statusLabel(agent.status), elapsed(agent.since, now), queued && (agent.status === "shell" ? tr("xếp hàng 1 prompt, chờ lệnh nền xong") : tr("xếp hàng 1 prompt"))].filter(Boolean).join(" · ")}
+              {[tab.topic ?? agent.name, statusLabel(agent.status), elapsed(agent.since, now), queued && queueNote(agent.status)].filter(Boolean).join(" · ")}
             </span>
           )}
         </span>
@@ -401,7 +401,7 @@ function Rail({ groups, repo, tabs, agents, waitingCount, onSelectRepo, onJump, 
     <aside className="relative flex min-h-0 w-20 shrink-0 flex-col items-center border-r bg-sidebar text-sidebar-foreground">
       {/* The top 48px is left empty and drags the window: macOS puts the window buttons there, about 70px wide. The unfold button lives in the top bar, on the same row. */}
       <div data-tauri-drag-region className="h-12 w-full shrink-0 border-b" />
-      <Button variant="ghost" size="icon" className="mt-3 text-muted-foreground" aria-label={tr("Nhảy tới tab, phiên")} title={`${tr("Nhảy tới tab, phiên")} (${isMac ? "⌘J" : "Ctrl+J"})`} onClick={onJump}>
+      <Button variant="ghost" size="icon" className="mt-3 text-muted-foreground" aria-label={tr("Nhảy tới tab, phiên")} title={`${tr("Nhảy tới tab, phiên")} (${isMac ? "⌘J" : "Ctrl⇧J"})`} onClick={onJump}>
         <Search />
       </Button>
       <nav aria-label="Repo" className="flex min-h-0 w-full flex-1 flex-col items-center gap-3 overflow-y-auto py-4">

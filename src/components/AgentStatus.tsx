@@ -10,6 +10,14 @@ export function statusLabel(status: string): string {
   return label ? tr(label) : status;
 }
 
+/** Why a queued prompt has not gone out yet. Only `idle` sends it, so every other status waits, and the note says which. */
+export function queueNote(status: string): string {
+  if (status === "shell") return tr("xếp hàng 1 prompt, chờ lệnh nền xong");
+  if (status === "busy" || status === "idle") return tr("xếp hàng 1 prompt");
+  if (status === "waiting") return tr("xếp hàng 1 prompt, chờ bạn trả lời");
+  return tr("xếp hàng 1 prompt, trạng thái {status} chưa hỗ trợ", { status });
+}
+
 /** Re-renders every 30 s so the time a tab has spent in its status keeps moving. */
 export function useNow() {
   const [now, setNow] = useState(Date.now);

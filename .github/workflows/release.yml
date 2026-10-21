@@ -1,7 +1,7 @@
-# Push a tag like v0.1.1 to build, sign and publish a release with latest.json for the in-app updater.
+# Push a tag like v0.1.1 to build, sign and publish a release for macOS and Windows,
+# with latest.json for the in-app updater.
 # Needs the repo secret TAURI_SIGNING_PRIVATE_KEY (contents of ~/.tauri/iketerm.key).
 name: release
-
 on:
   push:
     tags: ["v*"]
@@ -10,33 +10,46 @@ permissions:
   contents: write
 
 jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the release once, so the platform jobs only upload to it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+
   release:
-    runs-on: macos-latest # Apple silicon; the updater manifest gets the darwin-aarch64 platform
+    needs: create-release
+    strategy:
+      fail-fast: false
+      # One job at a time: each job merges its platform into latest.json, and parallel jobs would overwrite each other.
+      max-parallel: 1
+      matrix:
+        include:
+          - os: macos-latest # Apple silicon; the updater manifest gets darwin-aarch64
+            args: ""
+          - os: windows-latest # NSIS installer; the updater manifest gets windows-x86_64
+            args: "--bundles nsis"
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Tag must match the app version
+      - name: Tag matches app version
+        shell: bash
         run: |
           version=$(python3 -c 'import json;print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != tauri.conf.json version $version"; exit 1; }
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
       - uses: dtolnay/rust-toolchain@stable
-
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-
       - run: npm ci
-
       - run: npx tsc --noEmit
-
+      - run: npm run check
       - run: cargo test --manifest-path src-tauri/Cargo.toml
-
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -46,4 +59,4 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: ${{ github.ref_name }}
           releaseDraft: false
-          generateReleaseNotes: true
+          args: ${{ matrix.args }}

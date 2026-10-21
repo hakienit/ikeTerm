@@ -44,7 +44,7 @@ export function TopBar({ collapsed, onExpand, view, onView, repo, branch, tabTit
           <div className="flex shrink-0 items-center text-sm font-semibold tracking-tight">
             <Logo className="mr-2.5 size-[22px] shrink-0" />
             ikeTerm
-            <Button variant="ghost" size="icon-sm" className="ml-2.5 text-muted-foreground [&_svg]:size-[18px]" aria-label={tr("Mở rộng thanh bên")} title={`${tr("Mở rộng thanh bên")} (${isMac ? "⌘B" : "Ctrl+B"})`} onClick={onExpand}>
+            <Button variant="ghost" size="icon-sm" className="ml-2.5 text-muted-foreground [&_svg]:size-[18px]" aria-label={tr("Mở rộng thanh bên")} title={`${tr("Mở rộng thanh bên")} (${isMac ? "⌘B" : "Ctrl⇧B"})`} onClick={onExpand}>
               <PanelLeftOpen />
             </Button>
             <span aria-hidden className="mx-3 h-4 w-px bg-border" />

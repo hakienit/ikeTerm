@@ -72,7 +72,8 @@ pub fn pty_spawn(
     let pair = native_pty_system()
         .openpty(size(cols, rows))
         .map_err(|e| e.to_string())?;
-    let mut cmd = match command.split_first() {
+    let argv = crate::platform::pty_argv(&command);
+    let mut cmd = match argv.split_first() {
         Some((program, args)) => {
             let mut cmd = CommandBuilder::new(program);
             cmd.args(args);
@@ -206,8 +207,13 @@ mod tests {
     #[test]
     fn echo_output_reaches_reader() {
         let pair = native_pty_system().openpty(size(80, 24)).unwrap();
-        let mut cmd = CommandBuilder::new("echo");
-        cmd.arg("iketerm-ok");
+        // `echo` is a cmd.exe builtin on Windows, not a program.
+        let mut cmd = if cfg!(windows) { CommandBuilder::new("cmd.exe") } else { CommandBuilder::new("echo") };
+        if cfg!(windows) {
+            cmd.args(["/c", "echo", "iketerm-ok"]);
+        } else {
+            cmd.arg("iketerm-ok");
+        }
         let mut child = pair.slave.spawn_command(cmd).unwrap();
         drop(pair.slave);
 

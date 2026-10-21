@@ -4,6 +4,7 @@ mod config;
 mod dock;
 mod git;
 mod lang;
+mod platform;
 mod pty;
 mod shell;
 mod state;
@@ -69,6 +70,7 @@ pub fn run() {
             usage::usage_query,
             claude::ask_claude,
             claude::cancel_claude,
+            claude::claude_version,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ikeTerm");

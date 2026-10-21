@@ -255,6 +255,21 @@ pub fn usage_query(app: AppHandle, state: State<UsageState>, since: String) -> R
 mod tests {
     use super::*;
 
+    /// Times the first and the next scan of the real `~/.claude/projects`. Run: `cargo test real_projects_scan -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads the real ~/.claude/projects"]
+    fn real_projects_scan_time() {
+        let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap();
+        let projects = Path::new(&home).join(".claude/projects");
+        let mut db = Db::default();
+        let t = std::time::Instant::now();
+        scan(&mut db, &projects);
+        let first = t.elapsed();
+        let t = std::time::Instant::now();
+        scan(&mut db, &projects);
+        println!("first scan {first:?}, next scan {:?}", t.elapsed());
+    }
+
     fn line(id: &str, ts: &str, model: &str, i: u64, o: u64, cc: u64, cr: u64) -> String {
         format!(
             r#"{{"type":"assistant","timestamp":"{ts}","cwd":"/w/a","gitBranch":"feat","message":{{"id":"{id}","model":"{model}","usage":{{"input_tokens":{i},"output_tokens":{o},"cache_creation_input_tokens":{cc},"cache_read_input_tokens":{cr}}}}}}}"#

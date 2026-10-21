@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Square } from "lucide-react";
-import { StatusPill, elapsed, useNow } from "@/components/AgentStatus";
+import { StatusPill, elapsed, queueNote, useNow } from "@/components/AgentStatus";
 import { branchOf } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -80,7 +80,7 @@ export function AgentsBoard({ tabs, agents, worktrees, queued, onOpen, onStop }:
                   </pre>
                   <div className="flex flex-wrap items-center gap-2.5">
                     {t.exited ? <span className="rounded-full bg-state-error/15 px-2 py-0.5 text-xs text-state-error">{tr("Đã thoát")}</span> : agent && <StatusPill agent={agent} className="text-xs" />}
-                    {t.id in queued && <span className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell">{tr("1 prompt chờ")}</span>}
+                    {t.id in queued && <span title={agent ? queueNote(agent.status) : undefined} className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell">{tr("1 prompt chờ")}</span>}
                     <span className="ml-auto flex gap-2">
                       {agent && !t.exited && (agent.status === "busy" || agent.status === "shell" || needsYou(agent)) && (
                         <Button variant="ghost" size="sm" aria-label={tr("Dừng {title} trên bảng", { title: t.title })} onClick={() => onStop(t.id)}>

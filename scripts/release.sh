@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# macOS only: it writes a latest.json without a Windows entry. Releases of both platforms come from the tag-triggered workflow (.github/workflows/release.yml).
 # Builds the signed update bundle for the version in tauri.conf.json and publishes it as a GitHub release.
 # Before running: bump "version" in src-tauri/tauri.conf.json and src-tauri/Cargo.toml, and commit.
 # The in-app updater reads latest.json from the latest release (endpoint in tauri.conf.json).

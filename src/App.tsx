@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { ChangesPanel } from "@/components/ChangesPanel";
@@ -13,7 +14,7 @@ import { NewTaskDialog } from "@/components/NewTaskDialog";
 import { SnippetDialog } from "@/components/SnippetDialog";
 import { SearchBar } from "@/components/SearchBar";
 import { QuickLaunch } from "@/components/QuickLaunch";
-import { AgentDot, StatusPill } from "@/components/AgentStatus";
+import { AgentDot, StatusPill, queueNote } from "@/components/AgentStatus";
 import { Sidebar, TabIcon, basename, branchOf, tabDir } from "@/components/Sidebar";
 import { UsageView } from "@/components/UsageView";
 import { TopBar, type View } from "@/components/TopBar";
@@ -59,6 +60,8 @@ export default function App() {
   const [repo, setRepo] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  /** Set when the installed Claude Code is a release ikeTerm was not checked against. */
+  const [untested, setUntested] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   /** Stack trace found in each Shell tab, by tab id. */
   const [traces, setTraces] = useState<Record<string, string>>({});
@@ -116,6 +119,9 @@ export default function App() {
       setSnippets(config.snippets);
       if (config.error) setError(`config.json: ${config.error}`);
     });
+    invoke<{ version: string; tested: boolean } | null>("claude_version")
+      .then((v) => v && !v.tested && setUntested(v.version))
+      .catch(console.error);
     invoke<string[]>("recent_repos")
       .then(setRecent)
       .catch((e) => setError(String(e)));
@@ -179,6 +185,17 @@ export default function App() {
       submitPrompt(id, prompt).catch((e) => setError(String(e)));
     }
   }, [agents, queued]);
+
+  // Queued prompts live in memory, so closing the window loses them. Ask first. ponytail: Cmd+Q on macOS skips the close event and is not guarded.
+  const queuedCount = useRef(0);
+  queuedCount.current = Object.keys(queued).length;
+  useEffect(() => {
+    const unlisten = getCurrentWindow().onCloseRequested(async (e) => {
+      const count = queuedCount.current;
+      if (count > 0 && !(await confirmDialog(tr("Còn {count} prompt xếp hàng chưa gửi. Thoát sẽ mất chúng.", { count }), { title: tr("Thoát ikeTerm"), kind: "warning" }))) e.preventDefault();
+    });
+    return () => void unlisten.then((off) => off());
+  }, []);
 
   // An agent that goes from busy to idle while the window is not focused: tell the user.
   // ponytail: polling stops while the window is hidden or minimized, so those cases get no notice.
@@ -578,6 +595,11 @@ export default function App() {
               <AlertDescription className="whitespace-pre-wrap">{error}</AlertDescription>
             </Alert>
           )}
+          {untested && (
+            <Alert className="rounded-none">
+              <AlertDescription>{tr("Claude Code {version} chưa được kiểm với ikeTerm. Trạng thái agent và hàng đợi prompt có thể sai.", { version: untested })}</AlertDescription>
+            </Alert>
+          )}
           {searchOpen && activeId && <SearchBar key={activeId} tabId={activeId} onClose={() => setSearchOpen(false)} />}
           <main className="relative min-h-0 flex-1">
             {n > 1 && <PaneDividers splits={splits} onChange={setSplits} rowsRightOnly={n === 3} />}
@@ -621,7 +643,7 @@ export default function App() {
                           </>
                         )
                       )}
-                      {t.id in queued && <span className="shrink-0 rounded-full bg-state-shell/15 px-2 py-0.5 text-state-shell">{tr("1 prompt chờ")}</span>}
+                      {t.id in queued && <span title={agents[t.id] ? queueNote(agents[t.id].status) : undefined} className="shrink-0 rounded-full bg-state-shell/15 px-2 py-0.5 text-state-shell">{tr("1 prompt chờ")}</span>}
                       {!t.exited && agents[t.id] && (agents[t.id].status === "busy" || agents[t.id].status === "shell" || needsYou(agents[t.id])) && (
                         <Button variant="ghost" size="icon-xs" aria-label={tr("Dừng {title} trong pane", { title: t.title })} title={tr("Dừng việc đang làm (gửi Esc), giữ tab và phiên")} onClick={() => stopAgent(t.id)}>
                           <Square />

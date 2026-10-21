@@ -6,7 +6,7 @@
 
 **One git worktree per task. One Claude Code agent per worktree. One window that shows who is working and who is waiting for you.**
 
-A desktop terminal for vibecoding with [Claude Code](https://claude.com/claude-code). macOS, Apple silicon.
+A desktop terminal for vibecoding with [Claude Code](https://claude.com/claude-code). macOS (Apple silicon) and Windows 10/11 (x64).
 
 [**Download**](https://github.com/hakienit/ikeTerm/releases/latest) · [Install](#install) · [Features](#features) · [Status](#status) · [All screens](docs/index.html)
 
@@ -65,10 +65,12 @@ The **Changes** panel lists changed files with a colored diff. Line comments go 
 - **Saved prompts, usage, search, zoom.** Usage counts tokens, estimated from Claude Code transcripts. It is not money and not a remaining quota.
 - **Drag and drop files, paste clipboard images** as file paths.
 - **Two languages.** English and Vietnamese. The app follows the system language until you pick one in Appearance (`⌘,`).
-- **Keeps your Mac awake** while an agent is busy (macOS).
+- **Keeps your computer awake** while an agent is busy (macOS and Windows).
 - **In-app updates.** A banner offers a newer release. One click downloads it with a progress bar, installs it, and restarts the app.
 
 ## Install
+
+**macOS (Apple silicon)**
 
 1. Download `ikeTerm_<version>_aarch64.dmg` from [Releases](https://github.com/hakienit/ikeTerm/releases/latest).
 2. Drag ikeTerm to Applications.
@@ -78,11 +80,17 @@ The **Changes** panel lists changed files with a colored diff. Line comments go 
    xattr -dr com.apple.quarantine /Applications/ikeTerm.app
    ```
 
+**Windows (x64)**
+
+1. Download `ikeTerm_<version>_x64-setup.exe` from [Releases](https://github.com/hakienit/ikeTerm/releases/latest) and run it.
+2. The installer is not code-signed, so SmartScreen warns. Choose **More info**, then **Run anyway**.
+3. WebView2 is already part of Windows 11 and recent Windows 10. The installer fetches it when it is missing.
+
 You also need the [`claude` CLI](https://claude.com/claude-code) in your `PATH`.
 
 ### Build from source
 
-Needs Node.js and npm, the Rust toolchain (`cargo`), Xcode Command Line Tools, and `claude` in `PATH`.
+Needs Node.js and npm, the Rust toolchain (`cargo`), and `claude` in `PATH`. On macOS add the Xcode Command Line Tools. On Windows add the Visual Studio C++ Build Tools.
 
 ```sh
 git clone https://github.com/hakienit/ikeTerm.git
@@ -97,7 +105,9 @@ npm run tauri dev
 
 Config lives in `~/.iketerm/config.json`. Copy [`config.example.json`](config.example.json) and edit it. Main keys: `presets`, `snippets`, `worktreeRoot` (default `~/.iketerm/worktrees`), `worktreePostCreate`, `compareCommand`, `maxBusyAgents`.
 
-## Shortcuts (macOS)
+## Shortcuts
+
+On Windows, use `Ctrl+Shift` where the table says `⌘` (for example `Ctrl+Shift+T` for quick launch, and `Ctrl+Shift+N` for the next agent that waits on you). Plain `Ctrl+C` and `Ctrl+V` still reach the shell, and copy and paste use `Ctrl+Shift+C` and `Ctrl+Shift+V`. Zoom is plain `Ctrl` with `+`, `−` or `0`.
 
 | Keys | Action |
 | --- | --- |
@@ -121,12 +131,13 @@ Config lives in `~/.iketerm/config.json`. Copy [`config.example.json`](config.ex
 
 Version 0.1.5 is a personal tool in early release.
 
-- **Platform:** macOS on Apple silicon only. Windows is not done.
+- **Platform:** macOS on Apple silicon, and Windows x64 (new in this version). The Windows build is compiled and tested in CI, but the author has not run it on a real Windows machine yet. Shortcuts use `Ctrl+Shift` there instead of `⌘`. A Shell tab keeps its default name on Windows, because folder and command detection uses `ps` and `lsof`. A Windows install of `claude` can be the native `claude.exe` or the npm `claude.cmd`.
 - **Signing:** the app is not Apple-signed or notarized (see [Install](#install)). Updates are signed with a separate updater key.
-- **Tested:** type check, 72 end-to-end tests (the React UI in Chromium with a fake Rust side), and Rust unit tests.
-- **Not yet tried in a real Tauri window with a real Claude Code:** the prompt queue, the Agents board, the Needs you queue, the Changes panel, session restore, notifications, and the in-app update flow.
-- **Fragile by design:** state tracking reads Claude Code's internal files (`~/.claude/sessions`, `~/.claude/projects`). A new `claude` version can change them.
-- **Known gap:** while an agent runs a background command (status `shell`), a queued prompt waits and the app does not say why.
+- **Tested:** type check, 78 end-to-end tests (the React UI in Chromium with a fake Rust side), unit checks, and Rust unit tests. Ignored Rust tests drive a real `claude` (haiku only) and check the session files the status tracking reads: `cargo test real_claude -- --ignored --test-threads=1`.
+- **Not yet tried in a real Tauri window with a real Claude Code:** the prompt queue, the Agents board, the Needs you queue, the Changes panel, session restore, notifications, and the in-app update flow. [`docs/smoke.md`](docs/smoke.md) is the checklist.
+- **Fragile by design:** state tracking reads Claude Code's internal files (`~/.claude/sessions`, `~/.claude/projects`). A new `claude` version can change them. At startup the app compares the installed version with the releases it was checked against (2.1.x) and shows a warning for any other. A queued prompt goes out only when the status is `idle`, so an unknown status never sends it.
+- **Queued prompts live in memory.** Closing the window asks first when one is queued. `⌘Q` on macOS skips that question.
+- **Unsigned installers:** macOS Gatekeeper and Windows SmartScreen both warn on first launch (see [Install](#install)).
 - **No LICENSE file yet.**
 
 ## Documentation

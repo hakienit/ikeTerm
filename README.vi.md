@@ -65,10 +65,12 @@ Panel **Thay đổi** liệt kê file đã đổi, diff tô màu. Nhận xét t�
 - **Prompt đã lưu, usage, tìm kiếm, zoom.** Usage đếm token, ước lượng từ transcript của Claude Code. Đó không phải tiền, và không có số quota còn lại.
 - **Kéo thả file, dán ảnh clipboard** thành đường dẫn.
 - **Hai ngôn ngữ.** Tiếng Anh và tiếng Việt. App theo ngôn ngữ hệ thống cho tới khi bạn chọn trong Giao diện (`⌘,`).
-- **Giữ máy thức** khi có agent đang chạy (macOS).
+- **Giữ máy thức** khi có agent đang chạy (macOS và Windows).
 - **Tự cập nhật.** Thanh thông báo hiện khi có bản mới. Một cú bấm tải về với thanh tiến độ, cài, rồi khởi động lại app.
 
 ## Cài đặt
+
+**macOS (Apple silicon)**
 
 1. Tải `ikeTerm_<phiên bản>_aarch64.dmg` ở trang [Releases](https://github.com/hakienit/ikeTerm/releases/latest).
 2. Kéo ikeTerm vào Applications.
@@ -78,11 +80,17 @@ Panel **Thay đổi** liệt kê file đã đổi, diff tô màu. Nhận xét t�
    xattr -dr com.apple.quarantine /Applications/ikeTerm.app
    ```
 
+**Windows (x64)**
+
+1. Tải `ikeTerm_<phiên bản>_x64-setup.exe` ở trang [Releases](https://github.com/hakienit/ikeTerm/releases/latest) rồi chạy.
+2. Bộ cài chưa được ký số nên SmartScreen cảnh báo. Chọn **More info**, rồi **Run anyway**.
+3. Windows 11 và Windows 10 bản mới đã có WebView2. Bộ cài tự tải khi máy chưa có.
+
 Bạn cũng cần [`claude` CLI](https://claude.com/claude-code) trong `PATH`.
 
 ### Build từ mã nguồn
 
-Cần Node.js và npm, bộ công cụ Rust (`cargo`), Xcode Command Line Tools, và `claude` trong `PATH`.
+Cần Node.js và npm, bộ công cụ Rust (`cargo`), và `claude` trong `PATH`. Trên macOS thêm Xcode Command Line Tools. Trên Windows thêm Visual Studio C++ Build Tools.
 
 ```sh
 git clone https://github.com/hakienit/ikeTerm.git
@@ -97,7 +105,9 @@ npm run tauri dev
 
 Cấu hình nằm ở `~/.iketerm/config.json`. Sao chép từ [`config.example.json`](config.example.json) rồi sửa. Các khóa chính: `presets`, `snippets`, `worktreeRoot` (mặc định `~/.iketerm/worktrees`), `worktreePostCreate`, `compareCommand`, `maxBusyAgents`.
 
-## Phím tắt (macOS)
+## Phím tắt
+
+Trên Windows, dùng `Ctrl+Shift` thay cho `⌘` trong bảng (ví dụ `Ctrl+Shift+T` để mở tab nhanh, `Ctrl+Shift+N` để tới agent đang chờ bạn). `Ctrl+C` và `Ctrl+V` thường vẫn đi tới shell, còn sao chép và dán dùng `Ctrl+Shift+C` và `Ctrl+Shift+V`. Zoom dùng `Ctrl` thường với `+`, `−` hoặc `0`.
 
 | Phím | Việc |
 | --- | --- |
@@ -121,12 +131,13 @@ Cấu hình nằm ở `~/.iketerm/config.json`. Sao chép từ [`config.example.
 
 Phiên bản 0.1.5 là công cụ cá nhân, mới phát hành.
 
-- **Nền tảng:** chỉ macOS trên Apple silicon. Windows chưa làm.
+- **Nền tảng:** macOS Apple silicon và Windows x64 (mới ở bản này). Bản Windows được build và test trong CI, nhưng tác giả chưa chạy nó trên máy Windows thật. Phím tắt dùng `Ctrl+Shift` thay `⌘`. Tab Shell giữ tên mặc định trên Windows, vì việc nhận ra thư mục và lệnh dùng `ps` và `lsof`. `claude` trên Windows có thể là `claude.exe` bản native hoặc `claude.cmd` của npm.
 - **Ký số:** app chưa được Apple ký hay notarize (xem [Cài đặt](#cài-đặt)). Bản cập nhật được ký bằng khóa updater riêng.
-- **Đã kiểm:** kiểu TypeScript, 72 test end-to-end (giao diện React trong Chromium, Rust giả), và test Rust.
-- **Chưa thử trong cửa sổ Tauri thật với Claude Code thật:** hàng đợi prompt, bảng Agents, hàng Cần bạn, panel Thay đổi, khôi phục phiên, thông báo, và luồng tự cập nhật.
-- **Dễ vỡ theo thiết kế:** theo dõi trạng thái đọc file nội bộ của Claude Code (`~/.claude/sessions`, `~/.claude/projects`). Phiên bản `claude` mới có thể đổi chúng.
-- **Lỗi đã biết:** khi agent đang chạy lệnh nền (trạng thái `shell`), prompt xếp hàng không được gửi và app không nói lý do.
+- **Đã kiểm:** kiểu TypeScript, 78 test end-to-end (giao diện React trong Chromium, Rust giả), các kiểm tra đơn vị, và test Rust. Các test Rust bị `ignore` chạy `claude` thật (chỉ haiku) và kiểm file phiên mà việc theo dõi trạng thái đọc: `cargo test real_claude -- --ignored --test-threads=1`.
+- **Chưa thử trong cửa sổ Tauri thật với Claude Code thật:** hàng đợi prompt, bảng Agents, hàng Cần bạn, panel Thay đổi, khôi phục phiên, thông báo, và luồng tự cập nhật. Checklist ở [`docs/smoke.md`](docs/smoke.md).
+- **Dễ vỡ theo thiết kế:** theo dõi trạng thái đọc file nội bộ của Claude Code (`~/.claude/sessions`, `~/.claude/projects`). Phiên bản `claude` mới có thể đổi chúng. Lúc khởi động app so phiên bản đã cài với các bản đã kiểm (2.1.x) và cảnh báo nếu khác. Prompt xếp hàng chỉ được gửi khi trạng thái là `idle`, nên trạng thái lạ không bao giờ gửi nó.
+- **Prompt xếp hàng nằm trong bộ nhớ.** Đóng cửa sổ khi còn prompt xếp hàng thì app hỏi trước. `⌘Q` trên macOS bỏ qua câu hỏi này.
+- **Bộ cài chưa ký số:** macOS Gatekeeper và Windows SmartScreen đều cảnh báo lần mở đầu (xem [Cài đặt](#cài-đặt)).
 - **Chưa có file LICENSE.**
 
 ## Tài liệu trong repo

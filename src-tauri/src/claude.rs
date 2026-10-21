@@ -22,15 +22,10 @@ pub fn is_session_var(key: &str) -> bool {
     key == "CLAUDECODE" || key.starts_with("CLAUDE_CODE_")
 }
 
-fn claude_command(model: Option<&str>, question: &str, drop_api_key: bool, cwd: Option<&str>) -> Command {
-    let mut cmd = Command::new("claude");
-    if let Some(model) = model {
-        cmd.args(["--model", model]);
-    }
-    cmd.args(["-p", question]);
-    if drop_api_key {
-        cmd.env_remove("ANTHROPIC_API_KEY");
-    }
+/// `claude` with the environment a child needs: no session variables, the login shell's PATH.
+fn claude_base() -> Command {
+    let mut cmd = Command::new(crate::platform::program("claude"));
+    crate::platform::hide_window(&mut cmd);
     for (key, _) in std::env::vars() {
         if is_session_var(&key) {
             cmd.env_remove(key);
@@ -39,10 +34,52 @@ fn claude_command(model: Option<&str>, question: &str, drop_api_key: bool, cwd: 
     if let Some(path) = login_path() {
         cmd.env("PATH", path);
     }
+    cmd
+}
+
+fn claude_command(model: Option<&str>, question: &str, drop_api_key: bool, cwd: Option<&str>) -> Command {
+    let mut cmd = claude_base();
+    if let Some(model) = model {
+        cmd.args(["--model", model]);
+    }
+    cmd.args(["-p", question]);
+    if drop_api_key {
+        cmd.env_remove("ANTHROPIC_API_KEY");
+    }
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
     cmd
+}
+
+/// Claude Code releases (`major.minor`) whose `~/.claude/sessions` files ikeTerm was checked against.
+/// Tab status reads those files, so a release outside this list may report a wrong status.
+const TESTED: &[&str] = &["2.1"];
+
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct ClaudeVersion {
+    pub version: String,
+    pub tested: bool,
+}
+
+/// `2.1.301 (Claude Code)` becomes `2.1.301`. Anything that does not start with a digit is not a version.
+fn parse_version(output: &str) -> Option<String> {
+    let word = output.split_whitespace().next()?;
+    word.starts_with(|c: char| c.is_ascii_digit()).then(|| word.to_string())
+}
+
+fn is_tested(version: &str) -> bool {
+    let mut parts = version.split('.');
+    let major_minor = format!("{}.{}", parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    TESTED.contains(&major_minor.as_str())
+}
+
+/// The installed Claude Code version, or None when `claude` is missing or answers something else.
+#[tauri::command(async)]
+pub fn claude_version() -> Option<ClaudeVersion> {
+    let out = claude_base().arg("--version").output().ok()?;
+    let version = parse_version(&String::from_utf8_lossy(&out.stdout))?;
+    Some(ClaudeVersion { tested: is_tested(&version), version })
 }
 
 /// Asks Claude with `input` on stdin. The answer comes back once the process exits.
@@ -214,10 +251,22 @@ mod tests {
         assert!(err.contains("Không tìm thấy"), "{err}");
     }
 
+    /// A child that outlives every test timeout.
+    fn slow_child() -> Command {
+        if cfg!(windows) {
+            let mut cmd = Command::new("ping");
+            cmd.args(["-n", "30", "127.0.0.1"]);
+            cmd
+        } else {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("30");
+            cmd
+        }
+    }
+
     #[test]
     fn timeout_kills_slow_child() {
-        let mut cmd = Command::new("sleep");
-        cmd.arg("30");
+        let cmd = slow_child();
         let err = run_job(&jobs(), "slow", cmd, String::new(), Duration::from_secs(1)).unwrap_err();
         assert_eq!(err, "Quá thời gian chờ (1 giây).");
     }
@@ -228,9 +277,7 @@ mod tests {
         let worker = {
             let jobs = jobs.clone();
             thread::spawn(move || {
-                let mut cmd = Command::new("sleep");
-                cmd.arg("30");
-                run_job(&jobs, "cancel", cmd, String::new(), Duration::from_secs(60))
+                run_job(&jobs, "cancel", slow_child(), String::new(), Duration::from_secs(60))
             })
         };
         // Wait until the job is registered, then cancel it.
@@ -254,9 +301,26 @@ mod tests {
     }
 
     #[test]
+    fn version_output_is_parsed_and_checked_against_the_tested_releases() {
+        assert_eq!(parse_version("2.1.301 (Claude Code)\n"), Some("2.1.301".into()));
+        assert_eq!(parse_version("command not found"), None);
+        assert_eq!(parse_version(""), None);
+        assert!(is_tested("2.1.301") && is_tested("2.1.0"));
+        assert!(!is_tested("2.2.0") && !is_tested("3.0.1") && !is_tested("2"));
+    }
+
+    #[test]
     fn only_the_known_400_is_retried() {
         assert!(is_transient("claude lỗi: API Error: 400 system.4.type: Input should be 'text'"));
         assert!(!is_transient("claude lỗi: API Error: 401 invalid key"));
+    }
+
+    /// Fails when the installed `claude` is outside `TESTED`. Run the other `real_claude` tests, then add the release to `TESTED`.
+    #[test]
+    #[ignore = "runs the real claude CLI"]
+    fn real_claude_release_is_tested() {
+        let v = claude_version().expect("claude --version answers");
+        assert!(v.tested, "claude {} is not in TESTED", v.version);
     }
 
     /// Calls the real CLI with the haiku model only. Run with `cargo test -- --ignored`.

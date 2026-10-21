@@ -22,6 +22,25 @@
 - Automation Orca `7f414f0b-4138-4589-8fff-e6271605e731` "ikeTerm competitor research": hằng ngày 09:00 `Asia/Saigon`, provider `claude`, `--model claude-sonnet-5-5 --effort medium`, chạy thẳng trên checkout `main` (`/Users/ikeha/Documents/AI/ikeTerm`, `workspaceMode: existing`, đổi 2026-10-19, không tạo worktree hay nhánh mới), prompt dặn `git pull --ff-only origin main` trước, không đụng thay đổi chưa commit ngoài `docs/competitors/`, rồi commit và push `docs/competitors/` lên `main`. **Đang BẬT** (`orca automations show` 2026-10-19: `enabled: true`, lần chạy kế 2026-10-20 09:00). Bản trước của file này ghi "tắt" là sai. Người dùng quyết **giữ bật** (2026-10-19). Tôi chạy tay `orca automations run <id>` một lần (run 2, 05:13): trạng thái `completed` nhưng worktree của nó không có commit mới. Sau đó `origin/main` có thêm `d43b3ce` ("third 2026-10-19 competitor run"), chưa rõ do run nào đẩy lên. Automation push thẳng `main`, nên `git fetch` và rebase trước khi push. Prompt do tôi dựng lại, không phải bản gốc. Tác vụ cũ cùng tên trong Scheduled tasks của Claude vẫn Paused. Đừng bật cả hai. Bật bằng `orca automations edit <id> --enabled`.
 - Kiểm tự động: `npx playwright test` 51 test pass (2026-10-19, Tauri giả, sau thiết kế lại UI và gộp commit dán ảnh từ origin), `tsc --noEmit` sạch, `cargo test` 28 pass và 3 `--ignored`. `cargo clippy` **không chạy lại** sau khi sửa Rust (`agents.rs`, `git.rs`). Lần sạch gần nhất ghi nhận: 2026-10-16.
 
+## Phiên 2026-10-21: Windows và chống rủi ro (chưa commit)
+
+Làm theo plan đã duyệt. Không đụng Apple signing (người dùng bỏ qua).
+
+- **Hàng đợi prompt:** chip ở header pane, thẻ bảng Agents và dòng sidebar đều nói lý do chờ (`queueNote` trong `AgentStatus.tsx`): `shell` chờ lệnh nền, `waiting` chờ bạn, trạng thái lạ nói thẳng là chưa hỗ trợ. Đóng cửa sổ khi còn prompt xếp hàng thì hỏi trước (`onCloseRequested` trong `App.tsx`, quyền `core:window:allow-destroy`). `Cmd+Q` trên macOS không qua sự kiện này nên không được chặn.
+- **Phiên bản `claude`:** lệnh `claude_version` (`claude.rs`) so với `TESTED = ["2.1"]`. Ngoài khoảng đó app hiện cảnh báo ở đầu cửa sổ. Test `real_claude_release_is_tested` (ignore) báo khi cần thêm bản mới vào `TESTED`.
+- **Parser lỗi không đoán:** `read_session` trả `None` cho file hỏng, thiếu hoặc không khớp pid, tab đó không có trạng thái, và hàng đợi chỉ gửi khi `idle`. Đã có test, không đổi code.
+- **Windows (`src-tauri/src/platform.rs`):** tìm `claude.cmd` qua PATH x PATHEXT; `.cmd`/`.bat` chạy qua `cmd.exe /d /c` trong PTY; `agent_status` tìm file phiên ở tiến trình con khi pid của PTY là shim; `keep_awake` dùng `SetThreadExecutionState`; đường dẫn worktree mới dùng `/` như `git worktree list`; test dùng `ping`/`cmd` thay `sleep`/`echo`. Tab Shell vẫn giữ tên mặc định vì `shell_info` dùng `ps`/`lsof`.
+- **CI:** `.github/workflows/ci.yml` (tsc, `npm run check`, clippy `-D warnings`, `cargo test` trên macOS và Windows; e2e chỉ macOS vì test bấm phím Meta). `release.yml` build cả macOS và Windows (NSIS), `max-parallel: 1` để `latest.json` không bị ghi đè.
+- **Checklist thật:** `docs/smoke.md`.
+
+Đã kiểm thật (macOS, `claude` 2.1.301, haiku-5-5, 2026-10-21):
+- `cargo test real_claude -- --ignored --test-threads=1`: 3 test đạt. Trạng thái `idle` → `busy` → `idle`, transcript có đúng từ trả lời, prompt thứ hai gửi lúc `idle` được nhận.
+- Stop hook `sleep 6` (qua `--settings`): trạng thái giữ `busy` suốt thời gian hook, chỉ `idle` sau khi hook xong. Prompt gửi ngay lúc `idle` được nhận. **Không tái hiện được** vụ mất tin ghi ở mục "Chưa kiểm" bên dưới với kiểu hook này; vụ cũ có thể do hook khác.
+- Quét `~/.claude/projects` 525 MB: lần đầu 4,5 s, lần sau 2 ms. Chạy ngoài luồng UI (`command(async)`).
+- `cargo clippy --all-targets -- -D warnings` sạch trên macOS. `platform.rs` qua `cargo check` và `cargo clippy --tests` với target `x86_64-pc-windows-msvc` (trong crate tạm ngoài repo, vì `ring` cần header MSVC nên crate chính không check chéo được trên Mac).
+
+**Chưa kiểm:** mọi thứ trên Windows ở mức chạy thật (chỉ có biên dịch chéo của `platform.rs`; CI Windows chưa chạy lần nào); `windows_snapshot_finds_a_real_child` chỉ chạy trên Windows. Toàn bộ checklist thủ công trong `docs/smoke.md` mục 2 và 3.
+
 ## Quy ước làm việc với người dùng
 
 - Người dùng ít thời gian, muốn bạn tự làm, tự test, tự sửa. Trả lời tiếng Việt, ngắn.
