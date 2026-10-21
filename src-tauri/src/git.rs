@@ -635,6 +635,8 @@ mod tests {
         let from = add_worktree(repo_str, &wts, "wa", "wa").unwrap().path;
         let to = add_worktree(repo_str, &wts, "wb", "wb").unwrap().path;
         let head = git(&to, &["rev-parse", "HEAD"]).unwrap();
+        // Git on Windows may check files out with CRLF, and apply writes the same.
+        let read = |dir: &str, file: &str| fs::read_to_string(Path::new(dir).join(file)).unwrap().replace("\r\n", "\n");
 
         fs::write(Path::new(&from).join("a.txt"), "changed\n").unwrap();
         fs::write(Path::new(&from).join("x.txt"), "x\n").unwrap();
@@ -642,11 +644,11 @@ mod tests {
         apply_change(repo_str, &from, &to, "a.txt", false).unwrap();
         apply_change(repo_str, &from, &to, "x.txt", true).unwrap();
         apply_change(repo_str, &from, &to, "d.txt", false).unwrap();
-        assert_eq!(fs::read_to_string(Path::new(&to).join("a.txt")).unwrap(), "changed\n", "tracked edit");
-        assert_eq!(fs::read_to_string(Path::new(&to).join("x.txt")).unwrap(), "x\n", "untracked file");
+        assert_eq!(read(&to, "a.txt"), "changed\n", "tracked edit");
+        assert_eq!(read(&to, "x.txt"), "x\n", "untracked file");
         assert!(!Path::new(&to).join("d.txt").exists(), "deleted file");
         assert_eq!(git(&to, &["rev-parse", "HEAD"]).unwrap(), head, "nothing is committed");
-        assert_eq!(fs::read_to_string(Path::new(&from).join("a.txt")).unwrap(), "changed\n", "source keeps its change");
+        assert_eq!(read(&from, "a.txt"), "changed\n", "source keeps its change");
 
         assert!(apply_change(repo_str, &from, &to, "a.txt", false).is_err(), "target already changed that file");
         assert!(apply_change(repo_str, &from, &from, "a.txt", false).is_err(), "same worktree");
