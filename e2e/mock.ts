@@ -136,7 +136,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       pty_resize: () => null,
       pty_kill: () => null,
       // `ask` is a YesNo message dialog that answers "Yes" or "No".
-      "plugin:dialog|message": () => (state.confirm ? "Yes" : "No"),
+      "plugin:dialog|message": (a) => {
+        // `ask` with custom labels sends { OkCancelCustom: [ok, cancel] }, and the dialog answers the label that was pressed.
+        const custom = a.buttons?.OkCancelCustom;
+        return state.confirm ? (custom?.[0] ?? "Yes") : (custom?.[1] ?? "No");
+      },
       "plugin:dialog|open": () => state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
       "plugin:updater|check": () => {

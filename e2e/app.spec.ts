@@ -547,13 +547,15 @@ test("the queued-prompt chip and row say why the prompt waits, also for a status
   expect(await callsTo(page, "pty_write")).toHaveLength(0);
 });
 
-test("closing the window with a queued prompt asks first, and declining keeps the window open", async ({ page }) => {
+test("closing the window with a queued prompt asks first, and the safe default button keeps the window open", async ({ page }) => {
   await queueForBusyAgent(page);
-  await setFake(page, { confirm: false });
+  await setFake(page, { confirm: true }); // OK is the first, default button: "Ở lại"
   await emit(page, "tauri://close-requested");
   await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
+  const dialog = (await callsTo(page, "plugin:dialog|message"))[0].args;
+  expect(dialog.buttons).toEqual({ OkCancelCustom: ["Ở lại", "Thoát"] });
   expect(await callsTo(page, "plugin:window|destroy")).toHaveLength(0);
-  await setFake(page, { confirm: true });
+  await setFake(page, { confirm: false }); // the user picks "Thoát"
   await emit(page, "tauri://close-requested");
   await expect.poll(async () => (await callsTo(page, "plugin:window|destroy")).length).toBe(1);
 });

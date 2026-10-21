@@ -5,7 +5,8 @@ export function parseDiff(diff: string): DiffLine[] {
   let oldNo = 0;
   let newNo = 0;
   let inHunk = false;
-  return diff.split("\n").map((text) => {
+  // A diff that ends in a newline (an untracked file) would give a last empty line, which is not part of the file.
+  return diff.replace(/\n$/, "").split("\n").map((text) => {
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(text);
     if (hunk) {
       oldNo = Number(hunk[1]);

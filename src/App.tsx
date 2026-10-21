@@ -192,7 +192,9 @@ export default function App() {
   useEffect(() => {
     const unlisten = getCurrentWindow().onCloseRequested(async (e) => {
       const count = queuedCount.current;
-      if (count > 0 && !(await confirmDialog(tr("Còn {count} prompt xếp hàng chưa gửi. Thoát sẽ mất chúng.", { count }), { title: tr("Thoát ikeTerm"), kind: "warning" }))) e.preventDefault();
+      // The first button is the default one, so it is the safe one: Enter keeps the window and the prompts.
+      const stay = count > 0 && (await confirmDialog(tr("Còn {count} prompt xếp hàng chưa gửi. Thoát sẽ mất chúng.", { count }), { title: tr("Thoát ikeTerm"), kind: "warning", okLabel: tr("Ở lại"), cancelLabel: tr("Thoát") }));
+      if (stay) e.preventDefault();
     });
     return () => void unlisten.then((off) => off());
   }, []);

@@ -164,6 +164,8 @@ export const en: Record<string, string> = {
   "xếp hàng 1 prompt, trạng thái {status} chưa hỗ trợ": "1 prompt queued, status {status} is not supported",
   "Còn {count} prompt xếp hàng chưa gửi. Thoát sẽ mất chúng.": "{count} queued prompt is not sent yet. Quitting loses it.|{count} queued prompts are not sent yet. Quitting loses them.",
   "Thoát ikeTerm": "Quit ikeTerm",
+  "Ở lại": "Stay",
+  "Thoát": "Quit",
   "Claude Code {version} chưa được kiểm với ikeTerm. Trạng thái agent và hàng đợi prompt có thể sai.": "Claude Code {version} has not been checked with ikeTerm. Agent status and the prompt queue may be wrong.",
   "đã thoát": "exited",
   "Dừng agent {title}": "Stop agent {title}",
