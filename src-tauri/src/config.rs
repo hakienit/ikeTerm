@@ -52,6 +52,8 @@ pub struct LoadedConfig {
     /// Shell command the compare table runs in each worktree, for example `npm test`. Empty runs nothing.
     pub compare_command: String,
     pub snippets: Vec<Snippet>,
+    /// Run `claude` tabs in Claude Code's fullscreen renderer, which pins the input box to the bottom of the pane.
+    pub claude_fullscreen: bool,
     /// Warn when more agents than this are busy at once. Never blocks.
     pub max_busy_agents: u32,
     /// Set when config.json exists but cannot be used. Defaults are returned then.
@@ -74,6 +76,12 @@ struct ConfigFile {
     max_busy_agents: u32,
     #[serde(default)]
     snippets: Vec<Snippet>,
+    #[serde(default = "default_true")]
+    claude_fullscreen: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_max_busy() -> u32 {
@@ -110,6 +118,7 @@ fn default_config() -> ConfigFile {
         compare_command: String::new(),
         max_busy_agents: default_max_busy(),
         snippets: vec![],
+        claude_fullscreen: true,
     }
 }
 
@@ -148,6 +157,7 @@ pub fn load_config(app: AppHandle) -> LoadedConfig {
         compare_command: file.compare_command,
         max_busy_agents: file.max_busy_agents,
         snippets: file.snippets,
+        claude_fullscreen: file.claude_fullscreen,
         error,
     }
 }

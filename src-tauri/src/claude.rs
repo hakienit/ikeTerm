@@ -16,6 +16,13 @@ type Jobs = Arc<Mutex<HashMap<String, Arc<Mutex<Child>>>>>;
 #[derive(Default, Clone)]
 pub struct AskState(Jobs);
 
+/// The command starts Claude Code: `claude`, `/path/to/claude`, `claude.cmd` or `claude.exe`.
+pub fn is_claude_command(command: &[String]) -> bool {
+    let Some(first) = command.first() else { return false };
+    let name = first.rsplit(['/', '\\']).next().unwrap_or(first).to_ascii_lowercase();
+    matches!(name.as_str(), "claude" | "claude.cmd" | "claude.exe")
+}
+
 /// A Claude Code session started from inside another Claude Code session fails with
 /// HTTP 400, so children must not inherit these variables.
 pub fn is_session_var(key: &str) -> bool {
@@ -292,6 +299,18 @@ mod tests {
     fn failure_message_adds_login_hint() {
         assert!(failure_message("Please run /login", "").starts_with("Chưa đăng nhập"));
         assert_eq!(failure_message("", "boom"), "claude lỗi: boom");
+    }
+
+    #[test]
+    fn claude_commands_are_recognised_by_their_file_name() {
+        let cmd = |s: &str| vec![s.to_string(), "--resume".into()];
+        for yes in ["claude", "/usr/local/bin/claude", r"C:\npm\claude.cmd", "claude.exe"] {
+            assert!(is_claude_command(&cmd(yes)), "{yes}");
+        }
+        for no in ["zsh", "claude-code-helper", "/bin/sh", "npm"] {
+            assert!(!is_claude_command(&cmd(no)), "{no}");
+        }
+        assert!(!is_claude_command(&[]));
     }
 
     #[test]

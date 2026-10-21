@@ -103,7 +103,9 @@ npm run tauri dev
 
 ## Cấu hình
 
-Cấu hình nằm ở `~/.iketerm/config.json`. Sao chép từ [`config.example.json`](config.example.json) rồi sửa. Các khóa chính: `presets`, `snippets`, `worktreeRoot` (mặc định `~/.iketerm/worktrees`), `worktreePostCreate`, `compareCommand`, `maxBusyAgents`.
+Cấu hình nằm ở `~/.iketerm/config.json`. Sao chép từ [`config.example.json`](config.example.json) rồi sửa. Các khóa chính: `presets`, `snippets`, `worktreeRoot` (mặc định `~/.iketerm/worktrees`), `worktreePostCreate`, `compareCommand`, `maxBusyAgents`, `claudeFullscreen`.
+
+`claudeFullscreen` (mặc định `true`) chạy mọi tab `claude` với `CLAUDE_CODE_NO_FLICKER=1`, nên Claude Code dùng bộ vẽ fullscreen ([tài liệu](https://code.claude.com/docs/en/fullscreen), bản research preview). Khi đó ô nhập nằm ở đáy pane, không còn nằm ngay dưới một cuộc trò chuyện ngắn. Đổi lại: cuộc trò chuyện không nằm trong scrollback của terminal, nên `⌘F` và bảng Agents chỉ thấy phần đang hiện trên màn hình. Cuộn bằng chuột hoặc `PgUp`/`PgDn` (Claude Code tự xử lý), bấm `Ctrl+O` rồi `[` để đổ cả cuộc trò chuyện vào scrollback, và giữ `Shift` khi kéo chuột để chọn bằng terminal thay vì Claude Code. Đặt `false` để quay về bộ vẽ cổ điển.
 
 ## Phím tắt
 

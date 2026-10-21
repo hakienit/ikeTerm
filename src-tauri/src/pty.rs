@@ -68,7 +68,9 @@ pub fn pty_spawn(
     command: Vec<String>,
     cwd: Option<String>,
 ) -> Result<Option<u32>, String> {
-    let drop_api_key = !command.is_empty() && crate::config::load_config(app.clone()).ask.drop_api_key;
+    let config = crate::config::load_config(app.clone());
+    let drop_api_key = !command.is_empty() && config.ask.drop_api_key;
+    let fullscreen = config.claude_fullscreen && crate::claude::is_claude_command(&command);
     let pair = native_pty_system()
         .openpty(size(cols, rows))
         .map_err(|e| e.to_string())?;
@@ -89,6 +91,10 @@ pub fn pty_spawn(
     }
     if drop_api_key {
         cmd.env_remove("ANTHROPIC_API_KEY");
+    }
+    // Set after the loop above, which removes every inherited CLAUDE_CODE_* variable.
+    if fullscreen {
+        cmd.env("CLAUDE_CODE_NO_FLICKER", "1");
     }
     if let Some(path) = login_path() {
         cmd.env("PATH", path);
