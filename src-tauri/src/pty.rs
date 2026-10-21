@@ -223,39 +223,58 @@ mod tests {
         assert_eq!(take_utf8(&mut pending), "\u{FFFD}b");
     }
 
+    /// The work runs in its own thread and reports through a channel, so a hang fails the test with the stage it
+    /// stopped at instead of holding the CI job. Closing a Windows pseudo console can block, and that happens
+    /// after the result is sent.
     #[test]
     fn echo_output_reaches_reader() {
-        let pair = native_pty_system().openpty(size(80, 24)).unwrap();
-        // `echo` is a cmd.exe builtin on Windows, not a program.
-        let mut cmd = if cfg!(windows) { CommandBuilder::new("cmd.exe") } else { CommandBuilder::new("echo") };
-        if cfg!(windows) {
-            cmd.args(["/c", "echo", "iketerm-ok"]);
-        } else {
-            cmd.arg("iketerm-ok");
-        }
-        let mut child = pair.slave.spawn_command(cmd).unwrap();
-        drop(pair.slave);
-
-        // On Windows the reader sees no EOF while the master lives, so read until the text shows up or time runs out.
-        let mut reader = pair.master.try_clone_reader().unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
+        use std::sync::atomic::{AtomicU8, Ordering};
+        use std::sync::{mpsc, Arc};
+        use std::time::{Duration, Instant};
+        let stage = Arc::new(AtomicU8::new(0));
+        let (done, result) = mpsc::channel();
+        let at = stage.clone();
         std::thread::spawn(move || {
-            let mut buf = [0u8; 256];
-            while let Ok(n) = reader.read(&mut buf) {
-                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
-                    break;
-                }
+            let pair = native_pty_system().openpty(size(80, 24)).unwrap();
+            at.store(1, Ordering::SeqCst); // pty open
+            // `echo` is a cmd.exe builtin on Windows, not a program.
+            let mut cmd = if cfg!(windows) { CommandBuilder::new("cmd.exe") } else { CommandBuilder::new("echo") };
+            if cfg!(windows) {
+                cmd.args(["/c", "echo", "iketerm-ok"]);
+            } else {
+                cmd.arg("iketerm-ok");
             }
+            let mut child = pair.slave.spawn_command(cmd).unwrap();
+            drop(pair.slave);
+            at.store(2, Ordering::SeqCst); // child started
+
+            // On Windows the reader sees no EOF while the master lives, so read until the text shows up.
+            let mut reader = pair.master.try_clone_reader().unwrap();
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 256];
+                while let Ok(n) = reader.read(&mut buf) {
+                    if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            });
+            let (mut out, mut pending) = (String::new(), Vec::new());
+            let end = Instant::now() + Duration::from_secs(15);
+            while !out.contains("iketerm-ok") {
+                let Some(left) = end.checked_duration_since(Instant::now()) else { break };
+                let Ok(chunk) = rx.recv_timeout(left) else { break };
+                pending.extend_from_slice(&chunk);
+                out.push_str(&take_utf8(&mut pending));
+            }
+            at.store(3, Ordering::SeqCst); // output read
+            let _ = done.send(out);
+            let _ = child.wait();
+            at.store(4, Ordering::SeqCst); // child reaped
         });
-        let (mut out, mut pending) = (String::new(), Vec::new());
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        while !out.contains("iketerm-ok") {
-            let Some(left) = end.checked_duration_since(std::time::Instant::now()) else { break };
-            let Ok(chunk) = rx.recv_timeout(left) else { break };
-            pending.extend_from_slice(&chunk);
-            out.push_str(&take_utf8(&mut pending));
-        }
-        child.wait().unwrap();
+        let out = result
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|_| panic!("no result after 60 s; stopped at stage {} (0 open, 1 spawn, 2 read)", stage.load(Ordering::SeqCst)));
         assert!(out.contains("iketerm-ok"), "got {out:?}");
     }
 

@@ -13,7 +13,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40 # a hung test must not hold a runner for hours
+    timeout-minutes: 25 # a hung test must not hold a runner for hours
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,6 +31,7 @@ jobs:
       - run: npm run check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+        timeout-minutes: 10
       - name: e2e (React UI in Chromium, fake Rust side)
         if: runner.os == 'macOS'
         run: |
