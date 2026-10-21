@@ -250,6 +250,7 @@ mod tests {
 
             // On Windows the reader sees no EOF while the master lives, so read until the text shows up.
             let mut reader = pair.master.try_clone_reader().unwrap();
+            let mut writer = pair.master.take_writer().unwrap();
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
                 let mut buf = [0u8; 256];
@@ -259,13 +260,20 @@ mod tests {
                     }
                 }
             });
-            let (mut out, mut pending) = (String::new(), Vec::new());
+            let (mut out, mut pending, mut answered) = (String::new(), Vec::new(), false);
             let end = Instant::now() + Duration::from_secs(15);
             while !out.contains("iketerm-ok") {
                 let Some(left) = end.checked_duration_since(Instant::now()) else { break };
                 let Ok(chunk) = rx.recv_timeout(left) else { break };
                 pending.extend_from_slice(&chunk);
                 out.push_str(&take_utf8(&mut pending));
+                // ConPTY asks for the cursor position (`ESC [ 6 n`) and prints nothing until the terminal answers.
+                // xterm.js answers in the app, so the test must too.
+                if out.contains("\x1b[6n") && !answered {
+                    answered = true;
+                    writer.write_all(b"\x1b[1;1R").unwrap();
+                    writer.flush().unwrap();
+                }
             }
             at.store(3, Ordering::SeqCst); // output read
             let _ = done.send(out);
