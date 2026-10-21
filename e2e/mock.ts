@@ -110,6 +110,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       worktree_remove: (a) => {
         state.worktrees = state.worktrees.filter((x: any) => x.path !== a.path);
       },
+      worktree_apply: () => null,
       worktree_status: () => state.worktreeStatus,
       load_session: () => state.session,
       save_session: (a) => {

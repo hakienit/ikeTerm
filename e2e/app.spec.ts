@@ -267,6 +267,36 @@ test("Changes panel lists changed files and shows a colored diff of the selected
   await expect(page.getByLabel("Diff new.txt")).toHaveCount(0);
 });
 
+test("a changed file is applied to another worktree only after a confirmation, and renames are not offered", async ({ page }) => {
+  await boot(page, {
+    changes: [{ path: "src/a.ts", status: "M" }, { path: "new.txt", status: "?" }, { path: "moved.ts", status: "R" }],
+    diffs: { "src/a.ts": "@@ -1 +1 @@\n-old\n+new line", "new.txt": "+++ b/new.txt\n+hello", "moved.ts": "+x" },
+    confirm: false,
+  });
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.keyboard.press(`${mod}+Shift+g`);
+  await page.getByRole("button", { name: /moved.ts/ }).click();
+  await expect(page.getByRole("button", { name: "Áp sang worktree khác" })).toHaveCount(0);
+  await page.getByRole("button", { name: /src\/a.ts/ }).click();
+  await page.getByRole("button", { name: "Áp sang worktree khác" }).click();
+  // The worktree being shown is not offered as a target.
+  await expect(page.getByRole("menuitem", { name: "main" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "t1" }).click();
+  await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
+  expect(await callsTo(page, "worktree_apply")).toHaveLength(0);
+  await page.evaluate(() => ((window as any).__fake.state.confirm = true));
+  await page.getByRole("button", { name: "Áp sang worktree khác" }).click();
+  await page.getByRole("menuitem", { name: "t1" }).click();
+  await expect.poll(async () => (await callsTo(page, "worktree_apply")).length).toBe(1);
+  expect((await callsTo(page, "worktree_apply"))[0].args).toEqual({ repo: "/r/app", from: "/r/app", to: "/w/app/t1", file: "src/a.ts", untracked: false });
+  await expect(page.getByRole("status")).toContainText("t1");
+  await page.getByRole("button", { name: /new.txt/ }).click();
+  await page.getByRole("button", { name: "Áp sang worktree khác" }).click();
+  await page.getByRole("menuitem", { name: "t1" }).click();
+  await expect.poll(async () => (await callsTo(page, "worktree_apply")).length).toBe(2);
+  expect((await callsTo(page, "worktree_apply"))[1].args).toMatchObject({ file: "new.txt", untracked: true });
+});
+
 test("review comments on two diff lines of two files are pasted into the worktree's Claude tab, without Enter", async ({ page }) => {
   await boot(page, {
     changes: [{ path: "src/a.ts", status: "M" }, { path: "src/b.ts", status: "M" }],
@@ -635,6 +665,30 @@ test("notifies when an agent finishes while the window is not focused, and only 
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: null } } });
   await expect.poll(async () => (await callsTo(page, "notification")).length, { timeout: 8000 }).toBe(1);
   expect((await callsTo(page, "notification"))[0].args.body).toContain("Claude đã xong");
+});
+
+test("a muted tab sends no notification, is saved muted, and notifies again once unmuted", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
+  await openClaudeTab(page);
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible();
+  await page.evaluate(() => (document.hasFocus = () => false));
+  await panes(page).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Tắt thông báo tab này" }).click();
+  await expect.poll(async () => (await savedSession(page))?.tabs?.some((t: any) => t.muted === true)).toBe(true);
+  // The pane header and the sidebar row both show it.
+  const muteIcon = page.getByRole("img", { name: "Đã tắt thông báo" });
+  await expect(muteIcon).toHaveCount(2);
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: null } } });
+  await expect(page.getByRole("img", { name: "rảnh" }).first()).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(4000);
+  expect(await callsTo(page, "notification")).toHaveLength(0);
+  await panes(page).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Bật lại thông báo tab này" }).click();
+  await expect(muteIcon).toHaveCount(0);
+  await setFake(page, { agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: null } } });
+  await expect.poll(async () => (await callsTo(page, "notification")).length, { timeout: 8000 }).toBe(1);
 });
 
 test("an agent waiting on the user shows in the tab row, repo row, top bar and pane border, and notifies once", async ({ page }) => {

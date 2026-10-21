@@ -20,6 +20,8 @@ export type Tab = {
   seq?: number;
   /** A name the user typed. It wins over the automatic name. */
   name?: string | null;
+  /** The user turned off desktop notifications for this tab. */
+  muted?: boolean;
 };
 
 /** What a Shell tab shows: its folder now (`~` for home) and the command in the foreground, null at the prompt. */

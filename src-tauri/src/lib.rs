@@ -56,6 +56,7 @@ pub fn run() {
             git::worktree_add,
             git::worktree_check,
             git::worktree_remove,
+            git::worktree_apply,
             git::worktree_status,
             git::worktree_changes,
             git::file_diff,

@@ -34,6 +34,12 @@ pub struct WorktreeState {
 
 /// Runs `git -C path args…` and returns stdout without trailing whitespace. A failure returns git's own message.
 fn git(path: &str, args: &[&str]) -> Result<String, String> {
+    // Only the end is trimmed: `status --porcelain` lines start with a significant space.
+    git_bytes(path, args).map(|out| String::from_utf8_lossy(&out).trim_end().to_owned())
+}
+
+/// Like `git`, but stdout comes back untouched. A patch needs its trailing whitespace and non-UTF-8 bytes.
+fn git_bytes(path: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     let mut cmd = Command::new("git");
     crate::platform::hide_window(&mut cmd);
     cmd.args(["-C", path]).args(args);
@@ -45,8 +51,7 @@ fn git(path: &str, args: &[&str]) -> Result<String, String> {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if err.is_empty() { tr(format!("git {} lỗi", args.join(" ")), format!("git {} failed", args.join(" "))) } else { err });
     }
-    // Only the end is trimmed: `status --porcelain` lines start with a significant space.
-    Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
+    Ok(out.stdout)
 }
 
 /// Top-level directory of the git repo that contains `path`.
@@ -209,6 +214,10 @@ fn inside_worktree(file: &str) -> bool {
 
 /// `git diff --no-index <flag> /dev/null file`: an untracked file against nothing.
 fn diff_untracked(path: &str, flag: &str, file: &str) -> Result<String, String> {
+    diff_untracked_bytes(path, flag, file).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+fn diff_untracked_bytes(path: &str, flag: &str, file: &str) -> Result<Vec<u8>, String> {
     // `--no-index` exits 1 when the files differ, so git() would call that a failure.
     let mut cmd = Command::new("git");
     crate::platform::hide_window(&mut cmd);
@@ -220,7 +229,7 @@ fn diff_untracked(path: &str, flag: &str, file: &str) -> Result<String, String> 
     if out.status.code().is_none_or(|c| c > 1) {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(out.stdout)
 }
 
 #[derive(Serialize, Debug, PartialEq, Default)]
@@ -291,6 +300,35 @@ fn remove_worktree(repo: &str, path: &str, force: bool) -> Result<(), String> {
     }
     args.extend(["--", path]);
     git(repo, &args).map(|_| ())
+}
+
+/// Copies one changed file of worktree `from` onto worktree `to` as a patch (`git diff`, then `git apply`).
+/// Nothing is committed and `from` is left as it is. `git apply` changes nothing when the patch does not fit.
+/// Refused when either path is not a worktree of the repo, when they are the same, or when `to` already changed the file.
+fn apply_change(repo: &str, from: &str, to: &str, file: &str, untracked: bool) -> Result<(), String> {
+    if !inside_worktree(file) {
+        return Err(tr(format!("Đường dẫn không hợp lệ: {file}"), format!("Invalid path: {file}")));
+    }
+    let worktrees = list_worktrees(repo)?;
+    let live = |p: &str| worktrees.iter().any(|w| w.path == p && !w.prunable);
+    if from == to || !live(from) || !live(to) {
+        return Err(tr("Cần hai worktree khác nhau của cùng repo.", "Needs two different worktrees of the same repo."));
+    }
+    if !git(to, &["--no-optional-locks", "status", "--porcelain", "--", file])?.is_empty() {
+        return Err(tr(format!("Worktree đích đã có thay đổi ở {file}."), format!("The target worktree already has changes in {file}.")));
+    }
+    let patch = if untracked { diff_untracked_bytes(from, "--binary", file)? } else { git_bytes(from, &["--no-optional-locks", "diff", "--binary", "--no-color", "HEAD", "--", file])? };
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let patch_file = std::env::temp_dir().join(format!("iketerm-apply-{}-{nanos}.patch", std::process::id()));
+    fs::write(&patch_file, &patch).map_err(|e| e.to_string())?;
+    let applied = git(to, &["apply", &patch_file.to_string_lossy()]);
+    let _ = fs::remove_file(&patch_file);
+    applied.map(|_| ())
+}
+
+#[tauri::command(async)]
+pub fn worktree_apply(repo: String, from: String, to: String, file: String, untracked: bool) -> Result<(), String> {
+    apply_change(&repo, &from, &to, &file, untracked)
 }
 
 #[tauri::command(async)]
@@ -576,6 +614,44 @@ mod tests {
         remove_worktree(repo_str, &wt.path, false).unwrap();
         assert!(!Path::new(&wt.path).exists());
         git(repo_str, &["rev-parse", "--verify", "task-1"]).expect("branch stays");
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn apply_change_copies_one_file_onto_another_worktree_without_committing() {
+        let base = std::env::temp_dir().join(format!("iketerm-apply-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let base = fs::canonicalize(&base).unwrap();
+        let base = std::path::PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+        let repo = base.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        run(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("a.txt"), "a\n").unwrap();
+        fs::write(repo.join("d.txt"), "d\n").unwrap();
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", "init"]);
+        let repo_str = repo.to_str().unwrap();
+        let wts = base.join("wts");
+        let from = add_worktree(repo_str, &wts, "wa", "wa").unwrap().path;
+        let to = add_worktree(repo_str, &wts, "wb", "wb").unwrap().path;
+        let head = git(&to, &["rev-parse", "HEAD"]).unwrap();
+
+        fs::write(Path::new(&from).join("a.txt"), "changed\n").unwrap();
+        fs::write(Path::new(&from).join("x.txt"), "x\n").unwrap();
+        fs::remove_file(Path::new(&from).join("d.txt")).unwrap();
+        apply_change(repo_str, &from, &to, "a.txt", false).unwrap();
+        apply_change(repo_str, &from, &to, "x.txt", true).unwrap();
+        apply_change(repo_str, &from, &to, "d.txt", false).unwrap();
+        assert_eq!(fs::read_to_string(Path::new(&to).join("a.txt")).unwrap(), "changed\n", "tracked edit");
+        assert_eq!(fs::read_to_string(Path::new(&to).join("x.txt")).unwrap(), "x\n", "untracked file");
+        assert!(!Path::new(&to).join("d.txt").exists(), "deleted file");
+        assert_eq!(git(&to, &["rev-parse", "HEAD"]).unwrap(), head, "nothing is committed");
+        assert_eq!(fs::read_to_string(Path::new(&from).join("a.txt")).unwrap(), "changed\n", "source keeps its change");
+
+        assert!(apply_change(repo_str, &from, &to, "a.txt", false).is_err(), "target already changed that file");
+        assert!(apply_change(repo_str, &from, &from, "a.txt", false).is_err(), "same worktree");
+        assert!(apply_change(repo_str, &from, "/tmp", "a.txt", false).is_err(), "not a worktree of the repo");
+        assert!(apply_change(repo_str, &from, &to, "../a.txt", false).is_err(), "path escapes the worktree");
         fs::remove_dir_all(&base).unwrap();
     }
 

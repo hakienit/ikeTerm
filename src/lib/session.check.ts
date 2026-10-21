@@ -20,5 +20,6 @@ const snap = snapshot([tab("a"), tab("b", true), tab("c")], "c", { c: { status: 
 eq(snap.tabs.map((t) => [t.title, t.sessionId]), [["a", null], ["c", "sc"]], "exited dropped, id kept");
 eq(snap.active, 1, "active index counts live tabs only");
 eq(snapshot([{ ...tab("a"), name: "Mine" }, tab("b")], "a", {}).tabs.map((t) => t.name), ["Mine", null], "manual name is saved");
+eq(snapshot([{ ...tab("a"), muted: true }, tab("b")], "a", {}).tabs.map((t) => t.muted), [true, false], "muted flag is saved");
 console.log("session ok");
 

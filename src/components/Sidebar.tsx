@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FolderGit2, GitBranch, GitBranchPlus, Inbox, ListX, PanelLeftClose, Plus, Search, Sparkles, Square, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
+import { BellOff, FolderGit2, GitBranch, GitBranchPlus, Inbox, ListX, PanelLeftClose, Plus, Search, Sparkles, Square, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
 import { AgentDot, elapsed, queueNote, statusLabel, useNow } from "@/components/AgentStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -338,6 +338,7 @@ function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, activ
             </span>
           )}
         </span>
+        {tab.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
         {tab.exited ? <span className="shrink-0 text-xs">{tr("đã thoát")}</span> : <AgentDot agent={agent} />}
       </button>
       {(agent?.status === "busy" || agent?.status === "shell" || needsYou(agent)) && !tab.exited && (

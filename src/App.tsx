@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
+import { BellOff, FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { FanOutDialog } from "@/components/FanOutDialog";
 import { CompareDialog } from "@/components/CompareDialog";
@@ -146,7 +146,7 @@ export default function App() {
         const saved: SavedSession | null = json ? JSON.parse(json) : null;
         if (!saved || saved.tabs.length === 0) return addTab(presets[0]);
         const opened: Tab[] = saved.tabs.map((s) => ({
-          id: crypto.randomUUID(), seq: s.seq ?? nextSeq.current++, title: s.title.replace(/ \d+$/, ""), name: s.name ?? null, command: resumeCommand(s), repo: s.repo, cwd: s.cwd, pid: null, exited: false, run: 0,
+          id: crypto.randomUUID(), seq: s.seq ?? nextSeq.current++, title: s.title.replace(/ \d+$/, ""), name: s.name ?? null, muted: s.muted === true, command: resumeCommand(s), repo: s.repo, cwd: s.cwd, pid: null, exited: false, run: 0,
         }));
         nextSeq.current = Math.max(nextSeq.current, ...opened.map((t) => (t.seq ?? -1) + 1));
         setTabs(opened);
@@ -207,10 +207,10 @@ export default function App() {
       const now = agents[t.id]?.status;
       const branch = branchOf(t, worktrees);
       const where = branch ? ` (${branch})` : "";
-      if (lastStatus.current[t.id] === "busy" && now === "idle" && !document.hasFocus()) {
+      if (lastStatus.current[t.id] === "busy" && now === "idle" && !document.hasFocus() && !t.muted) {
         notifyDone(tr("{title} đã xong{where}", { title: t.title, where })).catch(console.error);
       }
-      if (lastStatus.current[t.id] !== "waiting" && now === "waiting" && !document.hasFocus()) {
+      if (lastStatus.current[t.id] !== "waiting" && now === "waiting" && !document.hasFocus() && !t.muted) {
         notifyDone(tr("{title} cần bạn{where}", { title: t.title, where })).catch(console.error);
       }
       if (now) lastStatus.current[t.id] = now;
@@ -635,6 +635,7 @@ export default function App() {
                     >
                       <TabIcon tab={t} className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                      {t.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
                       {t.exited ? (
                         <span className="shrink-0 rounded-full bg-state-error/15 px-2 py-0.5 text-state-error">{tr("Đã thoát")}</span>
                       ) : (
@@ -691,6 +692,7 @@ export default function App() {
                     ))}
                     <ContextMenuSeparator />
                     <ContextMenuItem onSelect={() => setRenaming(t)}>{tr("Đổi tên tab")}</ContextMenuItem>
+                    <ContextMenuItem onSelect={() => patchTab(t.id, { muted: !t.muted })}>{t.muted ? tr("Bật lại thông báo tab này") : tr("Tắt thông báo tab này")}</ContextMenuItem>
                     <ContextMenuItem onSelect={() => setGrid((g) => !g)}>{grid ? tr("Chỉ một pane") : tr("Xem lưới")}</ContextMenuItem>
                     <ContextMenuItem onSelect={() => void closeTab(t.id)}>
                       {tr("Đóng pane")}
@@ -769,7 +771,7 @@ export default function App() {
             />
           )}
         </div>
-        {changesOpen && <ChangesPanel path={changesPath} target={reviewTarget ? { label: reviewTarget.title } : null} onSend={sendReview} onClose={() => setChangesOpen(false)} />}
+        {changesOpen && <ChangesPanel path={changesPath} repo={active ? active.repo : repo} worktrees={worktrees[(active ? active.repo : repo) ?? ""] ?? []} target={reviewTarget ? { label: reviewTarget.title } : null} onSend={sendReview} onClose={() => setChangesOpen(false)} />}
       </div>
       <JumpDialog
         key={String(jumpOpen)}

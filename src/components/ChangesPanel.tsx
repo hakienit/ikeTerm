@@ -1,20 +1,25 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { MessageSquarePlus, Send, X } from "lucide-react";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { CopyPlus, MessageSquarePlus, Send, X } from "lucide-react";
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { tr } from "@/lib/i18n";
 import { parseDiff, reviewPrompt, type DiffLine, type ReviewComment } from "@/lib/review";
 import { usePoll } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
-import type { Change } from "@/types";
+import type { Change, Worktree } from "@/types";
 
 const COLOR: Record<string, string> = { M: "text-amber-500", A: "text-green-500", D: "text-red-500", R: "text-blue-400", U: "text-red-500", "?": "text-muted-foreground" };
 
 type Props = {
   path: string | null;
+  /** Repo that owns `path`, and its worktrees. A changed file can be applied to any other live one. */
+  repo: string | null;
+  worktrees: Worktree[];
   /** The Claude tab that runs in this worktree, if any. Review comments go there. */
   target: { label: string } | null;
   /** Pastes the text into the target tab. Never presses Enter. */
@@ -23,9 +28,10 @@ type Props = {
 };
 
 /** Changed files of one worktree and the diff of the selected file. Click a line to comment, then send all comments to Claude as one prompt. */
-export function ChangesPanel({ path, target, onSend, onClose }: Props) {
+export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }: Props) {
   const [changes, setChanges] = useState<Change[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
   // ponytail: comments key on file + line number of the diff as it was when written. They are not re-anchored if the file changes under them.
@@ -41,6 +47,21 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
   };
 
   const current = changes?.find((c) => c.path === file);
+  // A rename is not offered: its patch would add the new name and leave the old file behind.
+  const targets = path && repo && current && current.status !== "R" && current.status !== "U" ? worktrees.filter((w) => w.path !== path && !w.prunable) : [];
+  async function applyTo(w: Worktree) {
+    if (!path || !repo || !current) return;
+    const name = w.branch ?? basename(w.path);
+    if (!(await ask(tr("Áp thay đổi của {file} vào worktree {name}?\nKhông commit. Worktree này giữ nguyên.", { file: current.path, name }), { title: tr("Áp sang worktree khác"), kind: "warning" }))) return;
+    try {
+      await invoke("worktree_apply", { repo, from: path, to: w.path, file: current.path, untracked: current.status === "?" });
+      setError(null);
+      setNotice(tr("Đã áp {file} vào {name}. Chưa commit.", { file: current.path, name }));
+    } catch (e) {
+      setNotice(null);
+      setError(String(e));
+    }
+  }
   // Reload the list every 3 s while the panel is open. The open diff reloads with it.
   usePoll(
     async () => {
@@ -71,6 +92,7 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
         </Button>
       </div>
       {error && <p className="px-4 py-3 text-xs text-destructive">{error}</p>}
+      {notice && <p role="status" className="px-4 py-3 text-xs text-muted-foreground">{notice}</p>}
       {!path && <p className="px-4 py-3 text-xs text-muted-foreground">{tr("Chọn một tab trong repo.")}</p>}
       {path && changes?.length === 0 && <p className="px-4 py-3 text-xs text-muted-foreground">{tr("Không có thay đổi.")}</p>}
       <ScrollArea className={cn("min-h-0", diff === null ? "flex-1" : "max-h-48 shrink-0")}>
@@ -82,7 +104,7 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
                 title={c.path}
                 aria-label={c.path}
                 aria-pressed={c.path === file}
-                onClick={() => setFile(c.path === file ? null : c.path)}
+                onClick={() => (setNotice(null), setFile(c.path === file ? null : c.path))}
                 className={cn("flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs hover:bg-sidebar-accent", c.path === file && "bg-sidebar-accent")}
               >
                 <span className={cn("w-3 shrink-0 font-mono", COLOR[c.status])}>{c.status}</span>
@@ -95,6 +117,25 @@ export function ChangesPanel({ path, target, onSend, onClose }: Props) {
           ))}
         </ul>
       </ScrollArea>
+      {targets.length > 0 && (
+        <div className="flex shrink-0 items-center justify-end border-t px-3 py-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="xs" aria-label={tr("Áp sang worktree khác")} title={tr("Chép thay đổi của file này sang worktree khác, không commit")}>
+                <CopyPlus data-icon="inline-start" />
+                {tr("Áp sang…")}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {targets.map((w) => (
+                <DropdownMenuItem key={w.path} title={w.path} onSelect={() => void applyTo(w)}>
+                  {w.branch ?? basename(w.path)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
       {diff !== null && (
         <pre aria-label={`Diff ${file}`} className="min-h-0 flex-1 overflow-auto border-t p-3 font-mono text-[11px] leading-normal">
           {diff === "" ? tr("(không có diff, có thể là file nhị phân)") : parseDiff(diff).map((line, i) => {
