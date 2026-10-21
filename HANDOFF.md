@@ -22,7 +22,7 @@
 - Automation Orca `7f414f0b-4138-4589-8fff-e6271605e731` "ikeTerm competitor research": hằng ngày 09:00 `Asia/Saigon`, provider `claude`, `--model claude-sonnet-5-5 --effort medium`, chạy thẳng trên checkout `main` (`/Users/ikeha/Documents/AI/ikeTerm`, `workspaceMode: existing`, đổi 2026-10-19, không tạo worktree hay nhánh mới), prompt dặn `git pull --ff-only origin main` trước, không đụng thay đổi chưa commit ngoài `docs/competitors/`, rồi commit và push `docs/competitors/` lên `main`. **Đang BẬT** (`orca automations show` 2026-10-19: `enabled: true`, lần chạy kế 2026-10-20 09:00). Bản trước của file này ghi "tắt" là sai. Người dùng quyết **giữ bật** (2026-10-19). Tôi chạy tay `orca automations run <id>` một lần (run 2, 05:13): trạng thái `completed` nhưng worktree của nó không có commit mới. Sau đó `origin/main` có thêm `d43b3ce` ("third 2026-10-19 competitor run"), chưa rõ do run nào đẩy lên. Automation push thẳng `main`, nên `git fetch` và rebase trước khi push. Prompt do tôi dựng lại, không phải bản gốc. Tác vụ cũ cùng tên trong Scheduled tasks của Claude vẫn Paused. Đừng bật cả hai. Bật bằng `orca automations edit <id> --enabled`.
 - Kiểm tự động: `npx playwright test` 51 test pass (2026-10-19, Tauri giả, sau thiết kế lại UI và gộp commit dán ảnh từ origin), `tsc --noEmit` sạch, `cargo test` 28 pass và 3 `--ignored`. `cargo clippy` **không chạy lại** sau khi sửa Rust (`agents.rs`, `git.rs`). Lần sạch gần nhất ghi nhận: 2026-10-16.
 
-## Phiên 2026-10-21: Windows và chống rủi ro (chưa commit)
+## Phiên 2026-10-21: Windows và chống rủi ro (đã push, `b6e7ad9` đến `Answer ConPTY`)
 
 Làm theo plan đã duyệt. Không đụng Apple signing (người dùng bỏ qua).
 
@@ -39,7 +39,9 @@ Làm theo plan đã duyệt. Không đụng Apple signing (người dùng bỏ q
 - Quét `~/.claude/projects` 525 MB: lần đầu 4,5 s, lần sau 2 ms. Chạy ngoài luồng UI (`command(async)`).
 - `cargo clippy --all-targets -- -D warnings` sạch trên macOS. `platform.rs` qua `cargo check` và `cargo clippy --tests` với target `x86_64-pc-windows-msvc` (trong crate tạm ngoài repo, vì `ring` cần header MSVC nên crate chính không check chéo được trên Mac).
 
-**Chưa kiểm:** mọi thứ trên Windows ở mức chạy thật (chỉ có biên dịch chéo của `platform.rs`; CI Windows chưa chạy lần nào); `windows_snapshot_finds_a_real_child` chỉ chạy trên Windows. Toàn bộ checklist thủ công trong `docs/smoke.md` mục 2 và 3.
+CI (run `39540155870`, 2026-10-21): macOS và Windows đều đạt (tsc, `npm run check`, clippy `-D warnings`, `cargo test`; e2e chỉ macOS). Lần chạy Windows đầu lộ 4 lỗi, đã sửa: (1) ConPTY không đóng pipe khi con thoát nên `pty-exit` không bắn, giờ có luồng theo dõi trong `pty_spawn` (`#[cfg(windows)]`); (2) ConPTY gửi `ESC[6n` và chờ trả lời, xterm.js trả lời trong app, test phải tự trả lời; (3) test `run_check` dùng cú pháp shell Unix; (4) test worktree cần bỏ tiền tố `\\?\` của `canonicalize`.
+
+**Chưa kiểm:** mọi thứ trên Windows ở mức app thật (CI chỉ chạy test, không mở cửa sổ). Luồng theo dõi thoát của `pty_spawn` trên Windows chưa có test, chỉ qua biên dịch. Toàn bộ checklist thủ công trong `docs/smoke.md` mục 2 và 3.
 
 ## Quy ước làm việc với người dùng
 
