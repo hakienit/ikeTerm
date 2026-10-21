@@ -431,11 +431,17 @@ mod tests {
     fn run_check_reports_exit_status_output_and_timeout() {
         let dir = std::env::temp_dir();
         let dir = dir.to_str().unwrap();
-        let ok = run_check(dir, "echo out; echo err >&2", Duration::from_secs(10)).unwrap();
-        assert!(ok.ok && ok.tail.contains("out") && ok.tail.contains("err"));
-        let bad = run_check(dir, "echo nope; exit 3", Duration::from_secs(10)).unwrap();
-        assert!(!bad.ok && !bad.timed_out && bad.tail.contains("nope"));
-        let slow = run_check(dir, "sleep 5", Duration::from_millis(200)).unwrap();
+        // cmd.exe chains with `&`, redirects with `1>&2`, and has no `sleep`.
+        let (both, fail, wait) = if cfg!(windows) {
+            ("echo out & echo err 1>&2", "echo nope & exit 3", "ping -n 6 127.0.0.1 >nul")
+        } else {
+            ("echo out; echo err >&2", "echo nope; exit 3", "sleep 5")
+        };
+        let ok = run_check(dir, both, Duration::from_secs(10)).unwrap();
+        assert!(ok.ok && ok.tail.contains("out") && ok.tail.contains("err"), "{:?}", ok.tail);
+        let bad = run_check(dir, fail, Duration::from_secs(10)).unwrap();
+        assert!(!bad.ok && !bad.timed_out && bad.tail.contains("nope"), "{:?}", bad.tail);
+        let slow = run_check(dir, wait, Duration::from_millis(200)).unwrap();
         assert!(slow.timed_out && !slow.ok);
     }
 
@@ -524,6 +530,8 @@ mod tests {
         let base = std::env::temp_dir().join(format!("iketerm-wt-{}", std::process::id()));
         fs::create_dir_all(&base).unwrap();
         let base = fs::canonicalize(&base).unwrap();
+        // Windows canonicalizes to a `\\?\` path, which git does not take.
+        let base = std::path::PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
         let repo = base.join("repo");
         fs::create_dir_all(&repo).unwrap();
         run(&repo, &["init", "-q", "-b", "main"]);

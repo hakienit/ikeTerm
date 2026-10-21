@@ -104,6 +104,8 @@ pub fn pty_spawn(
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 
     let pid = child.process_id();
+    #[cfg(windows)]
+    let app_for_exit = app.clone();
     let event = format!("pty-data:{id}");
     let exit_event = format!("pty-exit:{id}");
     std::thread::spawn(move || {
@@ -128,7 +130,24 @@ pub fn pty_spawn(
         .0
         .lock()
         .unwrap()
-        .insert(id, Session { master: pair.master, writer, child });
+        .insert(id.clone(), Session { master: pair.master, writer, child });
+    // ConPTY keeps the output pipe open after the child exits, so the reader above never ends and
+    // `pty-exit` never fires. Poll the child, and drop its session once it is gone: closing the master ends the reader.
+    #[cfg(windows)]
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let state = app_for_exit.state::<PtyState>();
+        let mut sessions = state.0.lock().unwrap();
+        let Some(session) = sessions.get_mut(&id) else { return };
+        if session.child.try_wait().ok().flatten().is_some() {
+            let gone = sessions.remove(&id);
+            drop(sessions);
+            drop(gone); // closing the pseudo console can block, so not under the lock
+            return;
+        }
+    });
+    #[cfg(not(windows))]
+    let _ = id;
     Ok(pid)
 }
 
@@ -217,15 +236,23 @@ mod tests {
         let mut child = pair.slave.spawn_command(cmd).unwrap();
         drop(pair.slave);
 
+        // On Windows the reader sees no EOF while the master lives, so read until the text shows up or time runs out.
         let mut reader = pair.master.try_clone_reader().unwrap();
-        let mut out = String::new();
-        let mut pending = Vec::new();
-        let mut buf = [0u8; 256];
-        while let Ok(n) = reader.read(&mut buf) {
-            if n == 0 {
-                break;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 256];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
             }
-            pending.extend_from_slice(&buf[..n]);
+        });
+        let (mut out, mut pending) = (String::new(), Vec::new());
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !out.contains("iketerm-ok") {
+            let Some(left) = end.checked_duration_since(std::time::Instant::now()) else { break };
+            let Ok(chunk) = rx.recv_timeout(left) else { break };
+            pending.extend_from_slice(&chunk);
             out.push_str(&take_utf8(&mut pending));
         }
         child.wait().unwrap();

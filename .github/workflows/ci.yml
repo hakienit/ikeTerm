@@ -13,6 +13,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40 # a hung test must not hold a runner for hours
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
