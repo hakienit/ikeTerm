@@ -10,8 +10,8 @@ Cập nhật lần cuối: 2026-10-21.
 
 Xếp theo giá trị với người chạy nhiều agent cùng lúc. Danh sách viết lại ngày 2026-10-21: bốn mục cũ (giữ máy không ngủ, `.worktreeinclude`, nhảy về tab vừa gửi prompt, tìm theo nội dung phiên) đã làm xong, xem phạm vi ở trên. Chi tiết ở file theo ngày.
 
-1. **Lưu bản vá trước khi xóa worktree có thay đổi chưa commit**. Nguồn: Baton README (thùng rác giữ thay đổi chưa commit 7 ngày, đọc 2026-10-21); wmux README (không bao giờ xóa cưỡng bức, đọc 2026-10-21). ikeTerm hỏi xác nhận rồi `git worktree remove --force` (`App.tsx:475-490`, `git.rs:269-278`), sau đó không lấy lại được. Vừa: ghi `git diff HEAD` cùng file mới vào `~/.iketerm/`, không đụng dữ liệu Claude.
-2. **Tắt thông báo cho từng tab**. Nguồn: wmux v4.7.0 (19/10, đọc 2026-10-21). Dễ: `notify.ts` và `App.tsx:204,207` gửi cho mọi tab, grep `mute` không ra.
+1. **Lưu bản vá trước khi xóa worktree có thay đổi chưa commit**. Nguồn: Baton README (thùng rác giữ thay đổi chưa commit 7 ngày, đọc 2026-10-21); wmux README (không bao giờ xóa cưỡng bức, đọc 2026-10-21). ikeTerm hỏi xác nhận rồi `git worktree remove --force` (`App.tsx:497`, `git.rs:273-286`), sau đó không lấy lại được. Vừa: ghi `git diff HEAD` cùng file mới vào `~/.iketerm/`, không đụng dữ liệu Claude.
+2. **Tắt thông báo cho từng tab**. Nguồn: wmux v4.7.0 (19/10, đọc 2026-10-21). Dễ: `notify.ts` và `App.tsx:211,214` gửi cho mọi tab, grep `mute` không ra.
 3. **Tìm và dọn worktree bị mồ côi** (có trong `git worktree list` nhưng không gắn tab). Nguồn: Kanban Code README (đọc 2026-10-19). ikeTerm đã đánh dấu worktree mất thư mục; phần còn thiếu là liệt kê và dọn có xác nhận, không tự xóa branch.
 4. **Lấy hunk đã chọn từ diff một worktree sang chỗ khác bằng một lệnh `git apply` hoặc không áp gì**. Nguồn: wmux README gốc (đọc 2026-10-21). Vừa, **cần quyết định**: do người dùng bấm, không commit, nhưng ghi vào cây làm việc khác, sát mục 3.3 của PLAN.
 5. **Ngủ đông tab rảnh để giảm bộ nhớ**. Nguồn: wmux v4.6.0 (16/10, đọc 2026-10-21). Vừa, **chưa đo**: cần số liệu bộ nhớ khi mở nhiều tab trước khi làm.
@@ -25,7 +25,7 @@ Rớt khỏi top 5 lần này (vẫn có giá trị, xem file theo ngày):
 - Chip dev server / cổng cho từng worktree (Deck 2.9.0, 10/10; Superset 1.39.0 hiện cổng ở tiêu đề workspace, đọc 2026-10-21).
 - Daemon giữ PTY để phiên sống khi đóng app (graith, README đọc 2026-10-18; wmux có daemon). Lớn, liên quan C2. Cần quyết định.
 - Nháp prompt chưa gửi còn sau khi khởi động lại (parallel-code v2.0.0, 10/9). Chưa kiểm.
-- Cần kiểm, chưa đề xuất: hàng đợi prompt và fan-out có ghi đè chữ gõ dở không (agent-deck v1.16.27/28); khôi phục phiên có khởi động mọi tab cùng lúc không (herdr v0.9.2); tần suất `git status` của ikeTerm có bị đánh thức bởi output bị git ignore không (Deck 2.12.0, đọc 2026-10-21); tab cho thư mục không phải git (Baton v0.3.17).
+- Cần kiểm, chưa đề xuất: hàng đợi prompt và fan-out có ghi đè chữ gõ dở không (agent-deck v1.16.27/28); khôi phục phiên có khởi động mọi tab cùng lúc không (herdr v0.9.2); tần suất `git status` (đã kiểm: poll cố định 3 giây khi cửa sổ hiện, không theo sự kiện file, N worktree = N lần chạy mỗi lần poll; chưa đo repo lớn) (Deck 2.12.0, đọc 2026-10-21); tab cho thư mục không phải git (Baton v0.3.17).
 - Copy dữ liệu phiên Claude sang worktree mới để `--resume` dùng được (ccmanager README, đọc 2026-10-19). Vừa, cần quyết định vì ghi vào `~/.claude/projects/`.
 
 ## Bảng các công cụ đã thấy
