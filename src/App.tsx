@@ -605,7 +605,8 @@ export default function App() {
           {searchOpen && activeId && <SearchBar key={activeId} tabId={activeId} onClose={() => setSearchOpen(false)} />}
           <main className="relative min-h-0 flex-1">
             {n > 1 && <PaneDividers splits={splits} onChange={setSplits} rowsRightOnly={n === 3} />}
-            <div className="absolute inset-0 grid gap-3.5 p-3.5" style={gridStyle}>
+            {/* `isolate` keeps xterm's z-indexed layers (the WebGL link canvas) under the Agents board, which would otherwise eat its clicks. */}
+            <div className="absolute inset-0 isolate grid gap-3.5 p-3.5" style={gridStyle}>
               {tabs.map((t) => {
                 const shownIndex = visible.findIndex((v) => v.id === t.id);
                 const isShown = shownIndex >= 0;
