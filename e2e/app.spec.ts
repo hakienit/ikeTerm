@@ -31,7 +31,32 @@ test("startup opens a Shell tab and shows repo, worktrees and branch", async ({ 
   expect(spawn.command).toEqual([]);
   await expect(page.getByRole("button", { name: "app", exact: true })).toBeVisible();
   await expect(page.getByText("t1", { exact: true })).toBeVisible();
-  await expect(page.getByText("worktree", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Xóa worktree t1" })).toHaveCount(1);
+});
+
+test("a long tab name wraps instead of being cut, and hover actions take no width from it", async ({ page }) => {
+  const title = "Trạng thái merge MR và kiểm tra pipeline release";
+  await boot(page, {
+    session: JSON.stringify({ tabs: [{ title, command: ["claude"], repo: "/r/app", cwd: "/w/app/t1", sessionId: null, name: title }], active: 0 }),
+    agents: { 4000: { status: "idle", sessionId: "s", name: title } },
+    worktreeDisk: { "/w/app/t1": 614_000_000 },
+    worktreeStatus: { "/w/app/t1": { changed: 1, ahead: null, behind: null } },
+  });
+  const sidebar = page.locator("aside").first();
+  const name = sidebar.getByText(title, { exact: true });
+  await expect(name).toBeVisible();
+  // Not cut with an ellipsis: the whole name fits in at most two lines.
+  expect(await name.evaluate((el) => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  // The agent line does not repeat the name.
+  await expect(sidebar.getByTestId("agent-line")).toHaveText("rảnh");
+  // The branch name keeps its room next to the size and status.
+  const branch = sidebar.getByRole("button", { name: "t1", exact: true });
+  expect(await branch.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // Hidden actions take no clicks: the element under the row's right end is the row, not the hidden Close button.
+  await page.mouse.move(0, 0);
+  const row = (await name.locator("xpath=ancestor::button[1]").boundingBox())!;
+  const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label") ?? null, [row.x + row.width - 4, row.y + 8]);
+  expect(hit).not.toBe("Đóng " + title);
 });
 
 test("Quick Launch opens a Claude tab that runs `claude` directly", async ({ page }) => {
@@ -48,10 +73,12 @@ test("tab badge follows the session status, matched by pty pid", async ({ page }
   await openClaudeTab(page); // first command tab gets pid 4000
   await expect(page.getByLabel("Đang chạy").first()).toBeVisible();
   await expect(page.getByText("1 agent đang chạy").first()).toBeVisible();
-  await expect(page.getByTestId("agent-line")).toHaveText("fix login · đang chạy");
+  await expect(page.locator("aside").getByText("fix login", { exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId("agent-line")).toHaveText("đang chạy");
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: "fix login" } } });
   await expect(page.getByRole("img", { name: "rảnh" }).first()).toBeVisible({ timeout: 8000 });
-  await expect(page.getByTestId("agent-line")).toHaveText("fix login · rảnh");
+  await expect(page.locator("aside").getByText("fix login", { exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId("agent-line")).toHaveText("rảnh");
   await setFake(page, { agents: { 4000: { status: "stalled", sessionId: "s", name: null } } });
   await expect(page.getByRole("img", { name: "stalled" }).first()).toBeVisible({ timeout: 8000 });
   // A shell tab never gets a badge.
@@ -164,6 +191,7 @@ test("a worktree row shows its disk use", async ({ page }) => {
 
 test("an old session of a worktree resumes in a new Claude tab there", async ({ page }) => {
   await boot(page, { pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() - 2 * 3600_000 }] });
+  await page.locator("aside").getByRole("button", { name: "t1", exact: true }).hover();
   await page.locator("aside").getByRole("button", { name: "Phiên cũ của t1" }).click();
   const item = page.getByRole("menuitem", { name: /fix the login bug/ });
   await expect(item).toContainText("2 giờ");
@@ -172,6 +200,7 @@ test("an old session of a worktree resumes in a new Claude tab there", async ({ 
   // Once the tab runs it, the session is not offered again.
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "old-1", name: null } } });
   await expect(page.locator("aside")).toContainText("rảnh", { timeout: 8000 });
+  await page.locator("aside").getByRole("button", { name: "t1", exact: true }).hover();
   await page.locator("aside").getByRole("button", { name: "Phiên cũ của t1" }).click();
   await expect(page.getByRole("menuitem", { name: "Không có phiên cũ" })).toBeVisible();
 });
@@ -181,6 +210,7 @@ test("an old session resumes with the Claude preset's own arguments", async ({ p
     presets: [{ name: "Shell", command: [] }, { name: "Haiku", command: ["claude", "--model", "claude-haiku-5-5"] }],
     pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() }],
   });
+  await page.locator("aside").getByRole("button", { name: "main", exact: true }).hover();
   await page.locator("aside").getByRole("button", { name: "Phiên cũ của main" }).click();
   await expect(page.getByRole("menuitem", { name: /fix the login bug/ })).toContainText("vừa xong");
   await page.getByRole("menuitem", { name: /fix the login bug/ }).click();
@@ -190,6 +220,7 @@ test("an old session resumes with the Claude preset's own arguments", async ({ p
 
 test("an old session from days ago shows its age in days", async ({ page }) => {
   await boot(page, { pastSessions: [{ sessionId: "old-1", title: "a long session title that does not fit in the menu at all", modified: Date.now() - 76 * 3600_000 }] });
+  await page.locator("aside").getByRole("button", { name: "t1", exact: true }).hover();
   await page.locator("aside").getByRole("button", { name: "Phiên cũ của t1" }).click();
   const item = page.getByRole("menuitem", { name: /a long session/ });
   await expect(item).toContainText("3 ngày");
@@ -201,6 +232,7 @@ test("an old session from days ago shows its age in days", async ({ page }) => {
 
 test("a worktree with no old sessions says so", async ({ page }) => {
   await boot(page);
+  await page.locator("aside").getByRole("button", { name: "t1", exact: true }).hover();
   await page.locator("aside").getByRole("button", { name: "Phiên cũ của t1" }).click();
   await expect(page.getByRole("menuitem", { name: "Không có phiên cũ" })).toBeVisible();
   expect((await callsTo(page, "past_sessions_in")).map((c) => c.args)).toEqual([{ cwd: "/w/app/t1", open: [] }]);
@@ -1096,6 +1128,22 @@ test("the snippet list says how to add snippets when it is empty", async ({ page
   await expect(page.getByText(/Thêm "snippets"/)).toBeVisible();
 });
 
+test("Telex after a slash or other punctuation keeps that character", async ({ page }) => {
+  await boot(page);
+  await page.locator(".xterm-helper-textarea").first().focus();
+  const replace = (data: string) =>
+    page.evaluate((d) => document.querySelector(".xterm-helper-textarea")!.dispatchEvent(new InputEvent("input", { inputType: "insertReplacementText", data: d })), data);
+  // Telex counts only letters as the word, so after "/" its replacement holds "he", not "/he".
+  await page.keyboard.type("/h");
+  await replace("he");
+  await replace("hel");
+  await page.keyboard.type(" a.b");
+  await replace("bo");
+  await expect.poll(async () => (await callsTo(page, "pty_write")).length).toBeGreaterThan(5);
+  const line = (await callsTo(page, "pty_write")).map((c) => c.args.data as string).join("").split("").reduce((s, ch) => (ch === "\x7f" ? s.slice(0, -1) : s + ch), "");
+  expect(line).toBe("/hel a.bo");
+});
+
 test("Telex in WebKit sends replacement text per key, and the shell ends up with the last word", async ({ page }) => {
   await boot(page);
   await page.locator(".xterm-helper-textarea").first().focus();
@@ -1117,15 +1165,19 @@ test("the sidebar shows the topic from Claude Code's terminal title, not the gen
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "s", name: "ikeTerm-4e" } } });
   await openClaudeTab(page);
   const id = await spawnedId(page, 1);
-  await expect(page.getByTestId("agent-line")).toHaveText("ikeTerm-4e · đang chạy");
+  await expect(page.locator("aside").getByText("ikeTerm-4e", { exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId("agent-line")).toHaveText("đang chạy");
   // Before the first prompt the title is only the product name, so the generated name stays.
   await emit(page, `pty-data:${id}`, "\x1b]0;✳ Claude Code\x07");
-  await expect(page.getByTestId("agent-line")).toHaveText("ikeTerm-4e · đang chạy");
+  await expect(page.locator("aside").getByText("ikeTerm-4e", { exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId("agent-line")).toHaveText("đang chạy");
   await emit(page, `pty-data:${id}`, "\x1b]0;◐ Sửa lỗi đăng nhập\x07");
-  await expect(page.getByTestId("agent-line")).toHaveText("Sửa lỗi đăng nhập · đang chạy");
+  await expect(page.locator("aside").getByText("Sửa lỗi đăng nhập", { exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId("agent-line")).toHaveText("đang chạy");
   // The spinner glyph changes every frame. The topic does not.
   await emit(page, `pty-data:${id}`, "\x1b]0;◑ Sửa lỗi đăng nhập\x07");
-  await expect(page.getByTestId("agent-line")).toHaveText("Sửa lỗi đăng nhập · đang chạy");
+  await expect(page.locator("aside").getByText("Sửa lỗi đăng nhập", { exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId("agent-line")).toHaveText("đang chạy");
 });
 
 test("sidebar width follows a drag on its edge, is clamped, resets on double-click and is remembered", async ({ page }) => {
@@ -1413,7 +1465,7 @@ test("a session saved before layouts existed still opens", async ({ page }) => {
 
 
 /** Names shown in the sidebar for the tabs of the current list. */
-const sidebarNames = (page: Page) => page.locator("aside").getByRole("button", { name: /Bấm đúp|^[^\s]/ }).evaluateAll((els) => els.map((e) => (e.querySelector("span.block.truncate")?.textContent ?? "").trim()).filter(Boolean));
+const sidebarNames = (page: Page) => page.locator("aside").getByRole("button", { name: /Bấm đúp|^[^\s]/ }).evaluateAll((els) => els.map((e) => (e.querySelector("span.line-clamp-2")?.textContent ?? "").trim()).filter(Boolean));
 
 test("a Shell tab is named after its folder and the command it runs", async ({ page }) => {
   await boot(page, { shellInfo: { 9000: { cwd: "/r/app/web", command: null } } });

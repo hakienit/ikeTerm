@@ -124,10 +124,11 @@ export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrac
     // macOS Vietnamese Telex in WebKit sends no composition events. Each key arrives as `insertReplacementText`
     // holding the whole word so far, which xterm ignores, so only the first letter reached the shell.
     // `word` is what the shell already has of the current word. A replacement erases the part that differs.
+    // Telex counts only letters as the word, so any other character ("/", ".", a digit, a space) ends it here too.
     let word = "";
     const send = (data: string) => invoke("pty_write", { id, data }).catch(console.error);
     const input = term.onData((data) => {
-      word = /[\x00-\x1f\x7f]/.test(data) ? "" : (word + data).replace(/^.*\s/, "");
+      word = /[\x00-\x1f\x7f]/.test(data) ? "" : (word + data).replace(/^.*[^\p{L}\p{M}]/u, "");
       void send(data);
     });
     term.textarea!.addEventListener("input", (e) => {

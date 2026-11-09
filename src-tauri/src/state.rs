@@ -11,10 +11,19 @@ struct AppState {
     recent_repos: Vec<String>,
 }
 
-/// `~/.iketerm`, the same path on macOS and Windows.
+/// `~/.iketerm`, the same path on macOS and Windows. A debug build (`tauri dev`) uses `~/.iketerm-dev`, so a dev
+/// run next to the installed app does not overwrite its session. Its config starts as a copy of the installed one.
 pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    Ok(home.join(".iketerm"))
+    if !cfg!(debug_assertions) {
+        return Ok(home.join(".iketerm"));
+    }
+    let dir = home.join(".iketerm-dev");
+    if !dir.join("config.json").exists() {
+        let _ = fs::create_dir_all(&dir);
+        let _ = fs::copy(home.join(".iketerm/config.json"), dir.join("config.json"));
+    }
+    Ok(dir)
 }
 
 fn read_state(path: &Path) -> AppState {

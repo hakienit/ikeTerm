@@ -300,24 +300,27 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
         ? byPriority(tabs, agents).map((t) => <TabRow key={t.id} tab={t} agent={agents[t.id]} queued={t.id in queued} onCancelQueued={onCancelQueued} onStop={onStopTab} now={now} indent="ml-4" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} onRename={onRenameTab} />)
         : worktrees.map((w) => (
             <div key={w.path} className="flex flex-col gap-0.5">
-              <div className="group ml-4 flex items-center gap-2 rounded-md pr-1 pl-2.5 text-xs text-muted-foreground">
+              <div className="group relative ml-4 flex items-center gap-2 rounded-md pr-2 pl-2.5 text-xs text-muted-foreground hover:bg-sidebar-accent">
                 <GitBranch className="size-3.5 shrink-0" />
-                <button type="button" className="min-w-0 flex-1 truncate py-1.5 text-left" title={`${w.path}\n${tr("Mở hoặc chuyển tới worktree")}`} onClick={() => onOpenWorktree(path, w)}>
+                <button type="button" className="min-w-0 flex-1 truncate py-2 text-left" title={`${w.branch ?? "(detached)"}\n${w.path}\n${tr("Mở hoặc chuyển tới worktree")}`} onClick={() => onOpenWorktree(path, w)}>
                   {w.branch ?? "(detached)"}
                 </button>
                 <StatusText status={worktreeStatus[w.path]} />
                 {worktreeDisk[w.path] !== undefined && <span className="shrink-0 tabular-nums" title={tr("Dung lượng thư mục worktree trên đĩa")}>{sizeText(worktreeDisk[w.path])}</span>}
-                {!w.prunable && <PastSessions name={w.branch ?? w.path} load={() => onListSessions(w.path)} onPick={(s) => onResumeSession(path, w.path, s)} />}
-                {!w.isMain && (
-                  <>
-                    <Badge variant="outline" className={cn("shrink-0", w.prunable && "text-amber-500")}>
-                      {w.prunable ? tr("thư mục mất") : "worktree"}
-                    </Badge>
-                    <Button variant="ghost" size="icon-xs" aria-label={tr("Xóa worktree {name}", { name: w.branch ?? w.path })} title={w.prunable ? tr("Bỏ bản ghi worktree trong git (thư mục đã mất, giữ branch)") : tr("Xóa worktree (giữ branch)")} className="opacity-0 group-hover:opacity-100" onClick={() => onRemoveWorktree(path, w)}>
+                {w.prunable && (
+                  <Badge variant="outline" className="shrink-0 text-amber-500">
+                    {tr("thư mục mất")}
+                  </Badge>
+                )}
+                {/* Hover actions float over the row's end, so they take no width from the branch name. */}
+                <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center rounded-md bg-sidebar-accent pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100">
+                  {!w.prunable && <PastSessions name={w.branch ?? w.path} load={() => onListSessions(w.path)} onPick={(s) => onResumeSession(path, w.path, s)} />}
+                  {!w.isMain && (
+                    <Button variant="ghost" size="icon-xs" aria-label={tr("Xóa worktree {name}", { name: w.branch ?? w.path })} title={w.prunable ? tr("Bỏ bản ghi worktree trong git (thư mục đã mất, giữ branch)") : tr("Xóa worktree (giữ branch)")} onClick={() => onRemoveWorktree(path, w)}>
                       <Trash2 />
                     </Button>
-                  </>
-                )}
+                  )}
+                </div>
               </div>
               {tabsOf(w).map((t) => (
                 <TabRow key={t.id} tab={t} agent={agents[t.id]} queued={t.id in queued} onCancelQueued={onCancelQueued} onStop={onStopTab} now={now} indent="ml-8" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} onRename={onRenameTab} />
@@ -341,18 +344,20 @@ function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, activ
   return (
     <div
       className={cn(
-        "group flex items-center gap-2 rounded-md pr-1 pl-2.5 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground",
+        "group relative flex items-center gap-2 rounded-md pr-2 pl-2.5 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground",
         indent,
         active && "bg-sidebar-accent text-foreground shadow-[inset_2px_0_0_var(--primary)]",
       )}
     >
-      <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 text-left" title={tr("Bấm đúp để đổi tên")} onClick={() => onSelect(tab)} onDoubleClick={() => onRename(tab)}>
-        <TabIcon tab={tab} className="size-3.5 shrink-0" />
+      <button type="button" className="flex min-w-0 flex-1 items-start gap-2.5 py-2 text-left" title={`${tab.title}\n${tr("Bấm đúp để đổi tên")}`} onClick={() => onSelect(tab)} onDoubleClick={() => onRename(tab)}>
+        <TabIcon tab={tab} className="mt-0.5 size-3.5 shrink-0" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate">{tab.title}</span>
+          {/* A long name wraps to a second line instead of being cut. */}
+          <span className="line-clamp-2 break-words">{tab.title}</span>
           {agent && !tab.exited && (
             <span className="mt-1 block truncate text-xs text-muted-foreground" data-testid="agent-line">
-              {[tab.topic ?? agent.name, statusLabel(agent.status), elapsed(agent.since, now), queued && queueNote(agent.status)].filter(Boolean).join(" · ")}
+              {/* The topic is left out when it is already the tab's name. */}
+              {[tab.topic ?? agent.name, statusLabel(agent.status), elapsed(agent.since, now), queued && queueNote(agent.status)].filter((x, i) => x && !(i === 0 && x === tab.title)).join(" · ")}
             </span>
           )}
           {agent && !tab.exited && stuckNote(agent, now) && (
@@ -362,21 +367,25 @@ function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, activ
           )}
         </span>
         {tab.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
-        {tab.exited ? <span className="shrink-0 text-xs">{tr("đã thoát")}</span> : <AgentDot agent={agent} />}
+        <span className="mt-0.5 flex shrink-0">{tab.exited ? <span className="text-xs">{tr("đã thoát")}</span> : <AgentDot agent={agent} />}</span>
       </button>
-      {(agent?.status === "busy" || agent?.status === "shell" || needsYou(agent)) && !tab.exited && (
-        <Button variant="ghost" size="icon-xs" aria-label={tr("Dừng agent {title}", { title: tab.title })} title={tr("Dừng việc đang làm (gửi Esc), giữ tab và phiên. Lệnh nền vẫn chạy.")} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => onStop(tab.id)}>
-          <Square />
+      {/* Hover actions float over the row's end, so they take no width from the name. Invisible, they take no clicks either. */}
+      <div className={cn("absolute top-1.5 right-1 flex items-center rounded-md bg-sidebar-accent", queued ? "" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100")}>
+        {/* A queued prompt keeps the actions shown, so its cancel button is always reachable. */}
+        {queued && (
+          <Button variant="ghost" size="icon-xs" aria-label={tr("Hủy prompt xếp hàng của {title}", { title: tab.title })} title={tr("Hủy prompt xếp hàng")} onClick={() => onCancelQueued(tab.id)}>
+            <ListX />
+          </Button>
+        )}
+        {(agent?.status === "busy" || agent?.status === "shell" || needsYou(agent)) && !tab.exited && (
+          <Button variant="ghost" size="icon-xs" aria-label={tr("Dừng agent {title}", { title: tab.title })} title={tr("Dừng việc đang làm (gửi Esc), giữ tab và phiên. Lệnh nền vẫn chạy.")} onClick={() => onStop(tab.id)}>
+            <Square />
+          </Button>
+        )}
+        <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng {title}", { title: tab.title })} onClick={() => onClose(tab.id)}>
+          <X />
         </Button>
-      )}
-      {queued && (
-        <Button variant="ghost" size="icon-xs" aria-label={tr("Hủy prompt xếp hàng của {title}", { title: tab.title })} title={tr("Hủy prompt xếp hàng")} onClick={() => onCancelQueued(tab.id)}>
-          <ListX />
-        </Button>
-      )}
-      <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng {title}", { title: tab.title })} className="opacity-0 group-hover:opacity-100" onClick={() => onClose(tab.id)}>
-        <X />
-      </Button>
+      </div>
     </div>
   );
 }
@@ -405,7 +414,7 @@ function PastSessions({ name, load, onPick }: { name: string; load: () => Promis
       }}
     >
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-xs" aria-label={tr("Phiên cũ của {name}", { name })} title={tr("Mở lại phiên Claude cũ của worktree này")} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100">
+        <Button variant="ghost" size="icon-xs" aria-label={tr("Phiên cũ của {name}", { name })} title={tr("Mở lại phiên Claude cũ của worktree này")}>
           <History />
         </Button>
       </DropdownMenuTrigger>
