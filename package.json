@@ -8,7 +8,7 @@
     "build": "tsc && vite build",
     "tauri": "tauri",
     "test:e2e": "playwright test",
-    "check": "node --experimental-strip-types src/lib/i18n.check.ts && node --experimental-strip-types src/lib/review.check.ts && node --experimental-strip-types src/lib/session.check.ts && node --experimental-strip-types src/lib/shellQuote.check.ts && node --experimental-strip-types src/lib/stackTrace.check.ts && node --experimental-strip-types src/lib/tabName.check.ts && node --experimental-strip-types src/lib/themes.check.ts"
+    "check": "node --experimental-strip-types src/lib/args.check.ts && node --experimental-strip-types src/lib/i18n.check.ts && node --experimental-strip-types src/lib/review.check.ts && node --experimental-strip-types src/lib/session.check.ts && node --experimental-strip-types src/lib/shellQuote.check.ts && node --experimental-strip-types src/lib/stackTrace.check.ts && node --experimental-strip-types src/lib/tabName.check.ts && node --experimental-strip-types src/lib/themes.check.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",

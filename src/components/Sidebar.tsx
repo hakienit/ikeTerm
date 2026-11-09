@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { BellOff, FolderGit2, GitBranch, GitBranchPlus, Inbox, ListX, PanelLeftClose, Plus, Search, Sparkles, Square, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
+import { BellOff, Code, Ellipsis, FolderGit2, GitBranch, GitBranchPlus, Inbox, ListX, PanelLeftClose, Plus, Search, Sparkles, Square, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
 import { AgentDot, elapsed, queueNote, statusLabel, useNow } from "@/components/AgentStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
 import { Logo } from "@/components/Logo";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -29,6 +30,9 @@ type Props = {
   onLaunch: () => void;
   onNewTask: (repo: string) => void;
   onRemoveWorktree: (repo: string, worktree: Worktree) => void;
+  onOpenEditor: (path: string) => void;
+  onPinRepo: (path: string) => void;
+  onRemoveRepo: (path: string) => void;
   onOpenWorktree: (repo: string, worktree: Worktree) => void;
   onJump: () => void;
   /** Folds the sidebar into a narrow icon rail. */
@@ -96,6 +100,9 @@ export function Sidebar({
   onLaunch,
   onNewTask,
   onRemoveWorktree,
+  onOpenEditor,
+  onPinRepo,
+  onRemoveRepo,
   onOpenWorktree,
   onJump,
   collapsed,
@@ -205,6 +212,9 @@ export function Sidebar({
               onCloseTab={onCloseTab}
               onNewTask={onNewTask}
               onRemoveWorktree={onRemoveWorktree}
+              onOpenEditor={onOpenEditor}
+              onPinRepo={onPinRepo}
+              onRemoveRepo={onRemoveRepo}
               onRenameTab={onRenameTab}
               onOpenWorktree={onOpenWorktree}
             />
@@ -243,11 +253,14 @@ type GroupProps = {
   onCloseTab: (id: string) => void;
   onNewTask: (repo: string) => void;
   onRemoveWorktree: (repo: string, worktree: Worktree) => void;
+  onOpenEditor: (path: string) => void;
+  onPinRepo: (path: string) => void;
+  onRemoveRepo: (path: string) => void;
   onRenameTab: (tab: Tab) => void;
   onOpenWorktree: (repo: string, worktree: Worktree) => void;
 };
 
-function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, queued, onCancelQueued, onStopTab, worktreeStatus, activeId, onSelectRepo, onSelectTab, onCloseTab, onNewTask, onRemoveWorktree, onRenameTab, onOpenWorktree }: GroupProps) {
+function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, queued, onCancelQueued, onStopTab, worktreeStatus, activeId, onSelectRepo, onSelectTab, onCloseTab, onNewTask, onRemoveWorktree, onOpenEditor, onPinRepo, onRemoveRepo, onRenameTab, onOpenWorktree }: GroupProps) {
   // Tabs in a directory that git does not list (a stale or manual path) fall under the main worktree.
   const known = new Set(worktrees.map((w) => w.path));
   const main = worktrees.find((w) => w.isMain)?.path ?? path;
@@ -266,6 +279,24 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
           <Icon className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{label}</span>
         </button>
+        {path && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-xs" aria-label={tr("Tùy chọn repo {label}", { label })} title={tr("Tùy chọn repo")} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100">
+                <Ellipsis />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-max min-w-48 whitespace-nowrap">
+              <DropdownMenuItem onSelect={() => onOpenEditor(path)}>{tr("Mở trong editor")}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onPinRepo(path)}>{tr("Đưa lên đầu")}</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {/* A removed repo's tabs would have no group to show in, so its tabs close first. */}
+              <DropdownMenuItem disabled={tabs.length > 0} title={tabs.length > 0 ? tr("Đóng hết tab của repo này trước") : undefined} onSelect={() => onRemoveRepo(path)}>
+                {tabs.length > 0 ? tr("Gỡ khỏi sidebar (còn {count} tab)", { count: tabs.length }) : tr("Gỡ khỏi sidebar")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         {path && (
           <Button variant="ghost" size="icon-xs" aria-label={tr("Task mới trong {label}", { label })} title={tr("Task mới (worktree)")} className="opacity-0 group-hover:opacity-100" onClick={() => onNewTask(path)}>
             <GitBranchPlus />
@@ -290,6 +321,11 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
                   {w.branch ?? "(detached)"}
                 </button>
                 <StatusText status={worktreeStatus[w.path]} />
+                {!w.prunable && (
+                  <Button variant="ghost" size="icon-xs" aria-label={tr("Mở {name} trong editor", { name: w.branch ?? w.path })} title={tr("Mở thư mục worktree trong editor (đặt bằng editor trong config.json)")} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => onOpenEditor(w.path)}>
+                    <Code />
+                  </Button>
+                )}
                 {!w.isMain && (
                   <>
                     <Badge variant="outline" className={cn("shrink-0", w.prunable && "text-amber-500")}>

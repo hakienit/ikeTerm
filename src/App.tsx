@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
+import { ask as confirmDialog, message, open } from "@tauri-apps/plugin-dialog";
 import { BellOff, FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { FanOutDialog } from "@/components/FanOutDialog";
@@ -19,6 +19,7 @@ import { Sidebar, TabIcon, basename, branchOf, tabDir } from "@/components/Sideb
 import { UsageView } from "@/components/UsageView";
 import { TopBar, type View } from "@/components/TopBar";
 import { AppearanceDialog } from "@/components/AppearanceDialog";
+import { SettingsDialog } from "@/components/SettingsDialog";
 import { RenameDialog } from "@/components/RenameDialog";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { AgentsBoard } from "@/components/AgentsBoard";
@@ -34,7 +35,7 @@ import { bracketedPaste, submitPrompt } from "@/lib/paste";
 import { notifyDone } from "@/lib/notify";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals, zoomFont } from "@/lib/terminals";
-import { useAgents, useShellInfo, useWorktreeStatus } from "@/lib/tracking";
+import { usageText, useAgents, useShellInfo, useTabUsage, useWorktreeStatus } from "@/lib/tracking";
 import { withLabels } from "@/lib/tabName";
 import { cn } from "@/lib/utils";
 import { PaneDividers, usePaneSplits, type Splits } from "@/components/PaneDividers";
@@ -88,6 +89,8 @@ export default function App() {
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [config, setConfig] = useState<LoadedConfig | null>(null);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("iketerm.sidebarCollapsed") === "1");
   const toggleCollapsed = () =>
     setCollapsed((c) => {
@@ -99,6 +102,7 @@ export default function App() {
 
   const agents = useAgents(rawTabs);
   const shells = useShellInfo(rawTabs);
+  const usage = useTabUsage(rawTabs);
   const tabs = useMemo(() => withLabels(rawTabs, agents, shells), [rawTabs, agents, shells]);
   // Tabs of the current repo, in strip order. Other repos' tabs stay mounted but hidden.
   const shown = tabs.filter((t) => t.repo === repo);
@@ -111,14 +115,7 @@ export default function App() {
   }, [busyCount > 0]);
 
   useEffect(() => {
-    invoke<LoadedConfig>("load_config").then((config) => {
-      setPresets(config.presets);
-      setPostCreate(config.worktreePostCreate);
-      setCompareCommand(config.compareCommand);
-      setMaxBusy(config.maxBusyAgents);
-      setSnippets(config.snippets);
-      if (config.error) setError(`config.json: ${config.error}`);
-    });
+    invoke<LoadedConfig>("load_config").then(applyConfig);
     invoke<{ version: string; tested: boolean } | null>("claude_version")
       .then((v) => v && !v.tested && setUntested(v.version))
       .catch(console.error);
@@ -397,6 +394,12 @@ export default function App() {
         kind: "warning",
       });
       if (!ok) return;
+    } else if (shells[id]?.command) {
+      const ok = await confirmDialog(tr('Tab "{title}" đang chạy {command}. Đóng tab sẽ dừng lệnh này.', { title: closing.title, command: shells[id].command! }), {
+        title: tr("Đóng tab"),
+        kind: "warning",
+      });
+      if (!ok) return;
     }
     const siblings = tabs.filter((t) => t.repo === closing.repo);
     const i = siblings.findIndex((t) => t.id === id);
@@ -413,6 +416,16 @@ export default function App() {
     const existing = tabs.find((t) => t.repo === target && t.cwd === cwd);
     if (existing) selectTab(existing);
     else addTab(presets.find((p) => p.command.length > 0) ?? presets[0], target, cwd);
+  }
+
+  function applyConfig(config: LoadedConfig) {
+    setConfig(config);
+    setPresets(config.presets);
+    setPostCreate(config.worktreePostCreate);
+    setCompareCommand(config.compareCommand);
+    setMaxBusy(config.maxBusyAgents);
+    setSnippets(config.snippets);
+    if (config.error) setError(`config.json: ${config.error}`);
   }
 
   function selectTab(tab: Tab) {
@@ -559,6 +572,16 @@ export default function App() {
           onLaunch={() => setLaunchOpen(true)}
           onNewTask={setNewTaskRepo}
           onRemoveWorktree={removeWorktree}
+          onPinRepo={(path) => void invoke<string[]>("add_recent_repo", { path }).then(setRecent).catch((e) => setError(String(e)))}
+          onRemoveRepo={(path) =>
+            void invoke<string[]>("remove_recent_repo", { path })
+              .then((next) => {
+                setRecent(next);
+                if (repo === path) selectRepo(next[0] ?? null);
+              })
+              .catch((e) => setError(String(e)))
+          }
+          onOpenEditor={(path) => invoke("open_in_editor", { path }).catch((e) => void message(String(e), { title: tr("Mở editor"), kind: "error" }))}
           onOpenWorktree={openWorktree}
           onJump={() => setJumpOpen(true)}
           onRenameTab={setRenaming}
@@ -583,6 +606,7 @@ export default function App() {
             onAsk={() => openAsk()}
             onUsage={() => setUsageOpen(true)}
             onAppearance={() => setAppearanceOpen(true)}
+            onSettings={() => setSettingsOpen(true)}
             changes={changesOpen}
             onToggleChanges={() => setChangesOpen((o) => !o)}
             onFanOut={() => setFanOpen(true)}
@@ -636,6 +660,7 @@ export default function App() {
                     >
                       <TabIcon tab={t} className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                      {usage[t.id] && <span title={tr("CPU và bộ nhớ của tab, gồm mọi tiến trình con")} className="shrink-0 tabular-nums">{usageText(usage[t.id])}</span>}
                       {t.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
                       {t.exited ? (
                         <span className="shrink-0 rounded-full bg-state-error/15 px-2 py-0.5 text-state-error">{tr("Đã thoát")}</span>
@@ -822,6 +847,8 @@ export default function App() {
       />
       <CompareDialog key={batch?.paths.join("|")} batch={batch} open={compareOpen} onOpenChange={setCompareOpen} command={compareCommand} />
       <AppearanceDialog open={appearanceOpen} onOpenChange={setAppearanceOpen} />
+      {/* Mounted only while open, so the form starts from the saved config each time. */}
+      {config && settingsOpen && <SettingsDialog open onOpenChange={setSettingsOpen} config={config} onSaved={applyConfig} />}
       <RenameDialog tab={renaming} onClose={() => setRenaming(null)} onRename={(id, name) => patchTab(id, { name: name || null })} />
       <NewTaskDialog repo={newTaskRepo} onClose={() => setNewTaskRepo(null)} onCreate={createTask} />
       <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />

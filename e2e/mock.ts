@@ -26,6 +26,8 @@ export type Fake = {
   session?: string | null;
   /** pty pid -> folder and foreground command of a Shell tab, the shape of `shell_info`. */
   shellInfo?: Record<number, { cwd: string | null; command: string | null }>;
+  /** pty pid -> CPU and memory of its process tree, the shape of `tab_usage`. */
+  tabUsage?: Record<number, { cpu: number; rssKb: number }>;
   /** What `session_search` finds, by session id. */
   sessionHits?: { sessionId: string; snippet: string }[];
   changes?: { path: string; status: string }[];
@@ -67,6 +69,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       ],
       agents: {},
       worktreeStatus: {},
+      tabUsage: {},
       usage: [],
       askAnswer: "answer",
       confirm: true,
@@ -95,10 +98,17 @@ export async function installTauri(page: Page, fake: Fake = {}) {
     const handlers: Record<string, (args: any) => unknown> = {
       load_config: () => ({
         presets: state.presets, worktreePostCreate: state.worktreePostCreate, compareCommand: state.compareCommand, maxBusyAgents: state.maxBusyAgents, snippets: state.snippets,
+        worktreeRoot: state.worktreeRoot ?? null, editor: state.editor ?? ["code"], claudeFullscreen: state.claudeFullscreen ?? true,
         ask: {}, error: null,
       }),
-      recent_repos: () => [state.repo ?? "/r/app"],
-      add_recent_repo: () => [state.repo ?? "/r/app"],
+      // Like the Rust side: the patch's keys replace the saved ones, and the result is what load_config now returns.
+      save_config: (a) => {
+        Object.assign(state, a.patch);
+        return handlers.load_config({});
+      },
+      recent_repos: () => (state.recent ??= [state.repo ?? "/r/app"]),
+      add_recent_repo: (a) => (state.recent = [a.path, ...(state.recent ?? []).filter((r: string) => r !== a.path)]),
+      remove_recent_repo: (a) => (state.recent = (state.recent ?? []).filter((r: string) => r !== a.path)),
       repo_root: (a) => a.path,
       worktree_list: () => state.worktrees,
       worktree_add: (a) => {
@@ -111,6 +121,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         state.worktrees = state.worktrees.filter((x: any) => x.path !== a.path);
       },
       worktree_apply: () => null,
+      open_in_editor: () => null,
       worktree_status: () => state.worktreeStatus,
       load_session: () => state.session,
       save_session: (a) => {
@@ -126,6 +137,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       claude_version: () => state.claudeVersion,
       set_lang: () => null,
       set_dock_icon: () => null,
+      tab_usage: (a) => Object.fromEntries(a.pids.filter((p: number) => state.tabUsage[p]).map((p: number) => [p, state.tabUsage[p]])),
       shell_info: (a) => Object.fromEntries(a.pids.filter((p: number) => state.shellInfo[p]).map((p: number) => [p, state.shellInfo[p]])),
       session_search: (a) => state.sessionHits.filter((h: any) => a.sessionIds.includes(h.sessionId) && a.query.trim().length >= 3),
       usage_query: () => state.usage,

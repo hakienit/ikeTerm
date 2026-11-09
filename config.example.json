@@ -20,5 +20,8 @@
       "name": "Review diff",
       "text": "Review the uncommitted changes in this worktree. List bugs first."
     }
+  ],
+  "editor": [
+    "code"
   ]
 }

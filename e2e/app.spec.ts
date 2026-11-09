@@ -76,6 +76,83 @@ test("closing a busy Claude tab asks first and keeps the tab on No", async ({ pa
   await expect(page.locator("aside").getByRole("button", { name: /^Claude/ })).toHaveCount(0);
 });
 
+test("closing a Shell tab that runs a command asks first; an idle shell closes at once", async ({ page }) => {
+  await boot(page, { confirm: false, shellInfo: { 9000: { cwd: "/r/app", command: "npm run dev" } } });
+  const header = page.locator("main section:visible [data-pane-header]");
+  await expect(header).toContainText("npm run dev", { timeout: 8000 });
+  await page.keyboard.press(`${mod}+w`);
+  await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
+  expect((await callsTo(page, "plugin:dialog|message"))[0].args.message).toContain("npm run dev");
+  await expect(header).toHaveCount(1);
+  await setFake(page, { shellInfo: { 9000: { cwd: "/r/app", command: null } } });
+  await expect(header).not.toContainText("npm run dev", { timeout: 8000 });
+  await page.keyboard.press(`${mod}+w`);
+  await expect(header).toHaveCount(0);
+  expect((await callsTo(page, "plugin:dialog|message")).length).toBe(1);
+});
+
+test("the pane header shows the tab's CPU and memory", async ({ page }) => {
+  await boot(page, { tabUsage: { 9000: { cpu: 12.4, rssKb: 348160 } } });
+  const header = page.locator("main section:visible [data-pane-header]");
+  await expect(header).toContainText("12% · 340 MB", { timeout: 8000 });
+  await setFake(page, { tabUsage: { 9000: { cpu: 150, rssKb: 1258291 } } });
+  await expect(header).toContainText("150% · 1.2 GB", { timeout: 8000 });
+});
+
+test("a repo moves to the top of the sidebar, and leaves it only once its tabs are closed", async ({ page }) => {
+  await boot(page);
+  await setFake(page, { repo: "/r/web" });
+  const sidebar = page.locator("aside");
+  await sidebar.getByRole("button", { name: "Repo", exact: true }).click();
+  const repoNames = () => sidebar.getByRole("button", { name: /^(app|web)$/ }).allTextContents();
+  await expect.poll(repoNames).toEqual(["web", "app"]);
+
+  await sidebar.getByRole("button", { name: "Tùy chọn repo app" }).click();
+  await page.getByRole("menuitem", { name: "Đưa lên đầu" }).click();
+  await expect.poll(repoNames).toEqual(["app", "web"]);
+  await expect.poll(async () => (await callsTo(page, "add_recent_repo")).at(-1)?.args).toEqual({ path: "/r/app" });
+
+  // A Claude tab in app keeps app in the sidebar. web has no tab and can leave.
+  await openClaudeTab(page);
+  await expect(sidebar.getByRole("button", { name: /^Claude/ })).toBeVisible();
+  await sidebar.getByRole("button", { name: "Tùy chọn repo app" }).click();
+  await expect(page.getByRole("menuitem", { name: /Gỡ khỏi sidebar/ })).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+  await sidebar.getByRole("button", { name: "Tùy chọn repo web" }).click();
+  await page.getByRole("menuitem", { name: "Gỡ khỏi sidebar" }).click();
+  await expect.poll(repoNames).toEqual(["app"]);
+  await expect.poll(async () => (await callsTo(page, "remove_recent_repo")).map((c) => c.args)).toEqual([{ path: "/r/web" }]);
+});
+
+test("Settings saves config.json and applies it without a restart", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const dialog = page.getByRole("dialog", { name: "Cài đặt" });
+  await expect(dialog.getByLabel("Tên preset 2")).toHaveValue("Claude");
+  await expect(dialog.getByLabel("Lệnh preset 2")).toHaveValue("claude");
+  await dialog.getByLabel("Lệnh của bảng so sánh").fill("npm test");
+  await dialog.getByRole("button", { name: "Thêm preset" }).click();
+  // A nameless preset cannot be saved.
+  await expect(dialog.getByRole("button", { name: "Lưu" })).toBeDisabled();
+  await expect(dialog).toContainText("Mỗi preset cần một tên.");
+  await dialog.getByLabel("Tên preset 3").fill("Haiku");
+  await dialog.getByLabel("Lệnh preset 3").fill('claude --append-system-prompt "be brief"');
+  await dialog.getByRole("button", { name: "Lưu" }).click();
+  await expect(dialog).toHaveCount(0);
+  const patch = (await callsTo(page, "save_config"))[0].args.patch;
+  expect(patch.compareCommand).toBe("npm test");
+  expect(patch.presets.at(-1)).toEqual({ name: "Haiku", command: ["claude", "--append-system-prompt", "be brief"] });
+  // The new preset is in the launcher at once.
+  await page.keyboard.press(`${mod}+t`);
+  await expect(page.getByRole("option", { name: "Haiku" }).first()).toBeVisible();
+});
+
+test("a worktree row opens its folder in the editor", async ({ page }) => {
+  await boot(page);
+  await page.locator("aside").getByRole("button", { name: "Mở t1 trong editor" }).click();
+  await expect.poll(async () => (await callsTo(page, "open_in_editor")).map((c) => c.args)).toEqual([{ path: "/w/app/t1" }]);
+});
+
 test("an exited process leaves the pane open with a reopen button", async ({ page }) => {
   await boot(page);
   await openClaudeTab(page);
@@ -260,6 +337,13 @@ test("Changes panel lists changed files and shows a colored diff of the selected
   await expect(diff).toContainText("+new line");
   await expect(diff.getByText("+new line")).toHaveClass(/text-green-400/);
   await expect(diff.getByText("-old")).toHaveClass(/text-red-400/);
+  // The whitespace toggle asks git for `-w` and turns off again.
+  const ws = page.getByRole("button", { name: "Bỏ khoảng trắng" });
+  await ws.click();
+  await expect(ws).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(async () => (await callsTo(page, "file_diff")).at(-1)?.args).toMatchObject({ file: "src/a.ts", ignoreWs: true });
+  await ws.click();
+  await expect.poll(async () => (await callsTo(page, "file_diff")).at(-1)?.args).toMatchObject({ file: "src/a.ts", ignoreWs: false });
   // An untracked file asks for a diff against nothing.
   await page.getByRole("button", { name: /new.txt/ }).click();
   await expect.poll(async () => (await callsTo(page, "file_diff")).at(-1)?.args).toMatchObject({ file: "new.txt", untracked: true, path: "/r/app" });

@@ -27,6 +27,9 @@ export type Tab = {
 /** What a Shell tab shows: its folder now (`~` for home) and the command in the foreground, null at the prompt. */
 export type ShellInfo = { cwd: string | null; command: string | null };
 
+/** CPU in percent of one core and resident memory, summed over a tab's process tree. */
+export type TabUsage = { cpu: number; rssKb: number };
+
 export type Snippet = { name: string; text: string };
 
 export type Worktree = { path: string; branch: string | null; isMain: boolean; prunable: boolean };
@@ -41,6 +44,9 @@ export type CheckResult = { ok: boolean; timedOut: boolean; tail: string };
 
 export type LoadedConfig = {
   presets: Preset[];
+  worktreeRoot: string | null;
+  editor: string[];
+  claudeFullscreen: boolean;
   worktreePostCreate: string;
   compareCommand: string;
   maxBusyAgents: number;

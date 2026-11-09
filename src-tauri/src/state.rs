@@ -5,8 +5,6 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use crate::lang::tr;
 
-const MAX_RECENT_REPOS: usize = 10;
-
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AppState {
@@ -35,11 +33,10 @@ fn write_state(path: &Path, state: &AppState) -> Result<(), String> {
     fs::write(path, text).map_err(|e| e.to_string())
 }
 
-/// Moves `path` to the front, drops older copies, keeps at most MAX_RECENT_REPOS.
+/// Moves `path` to the front and drops older copies. The list is the sidebar's workspaces, so nothing falls off; the user removes repos.
 fn push_recent(repos: &mut Vec<String>, path: String) {
     repos.retain(|p| p != &path);
     repos.insert(0, path);
-    repos.truncate(MAX_RECENT_REPOS);
 }
 
 #[tauri::command]
@@ -53,6 +50,16 @@ pub fn add_recent_repo(app: AppHandle, path: String) -> Result<Vec<String>, Stri
     let file = data_dir(&app)?.join("state.json");
     let mut state = read_state(&file);
     push_recent(&mut state.recent_repos, path);
+    write_state(&file, &state)?;
+    Ok(state.recent_repos)
+}
+
+/// Takes `path` off the sidebar. Nothing on disk changes.
+#[tauri::command]
+pub fn remove_recent_repo(app: AppHandle, path: String) -> Result<Vec<String>, String> {
+    let file = data_dir(&app)?.join("state.json");
+    let mut state = read_state(&file);
+    state.recent_repos.retain(|p| p != &path);
     write_state(&file, &state)?;
     Ok(state.recent_repos)
 }
@@ -101,7 +108,7 @@ pub fn save_clipboard_image(app: AppHandle, request: tauri::ipc::Request<'_>) ->
 }
 
 /// Writes through a temp file, so a crash never leaves half a file.
-fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -126,13 +133,13 @@ mod tests {
     }
 
     #[test]
-    fn push_recent_moves_repeat_to_front_and_caps_length() {
+    fn push_recent_moves_repeat_to_front_and_keeps_every_repo() {
         let mut repos = Vec::new();
         for i in 0..12 {
             push_recent(&mut repos, format!("/repo/{i}"));
         }
         push_recent(&mut repos, "/repo/5".into());
-        assert_eq!(repos.len(), MAX_RECENT_REPOS);
+        assert_eq!(repos.len(), 12);
         assert_eq!(repos[0], "/repo/5");
         assert_eq!(repos.iter().filter(|p| *p == "/repo/5").count(), 1);
     }

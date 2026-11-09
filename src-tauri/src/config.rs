@@ -44,6 +44,7 @@ impl Default for AskConfig {
 #[serde(rename_all = "camelCase")]
 pub struct LoadedConfig {
     presets: Vec<Preset>,
+    editor: Vec<String>,
     pub ask: AskConfig,
     /// Shell command to run in a new worktree, for example `npm install`. Empty runs nothing.
     pub worktree_post_create: String,
@@ -78,10 +79,16 @@ struct ConfigFile {
     snippets: Vec<Snippet>,
     #[serde(default = "default_true")]
     claude_fullscreen: bool,
+    #[serde(default = "default_editor")]
+    editor: Vec<String>,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_editor() -> Vec<String> {
+    vec!["code".into()]
 }
 
 fn default_max_busy() -> u32 {
@@ -119,6 +126,7 @@ fn default_config() -> ConfigFile {
         max_busy_agents: default_max_busy(),
         snippets: vec![],
         claude_fullscreen: true,
+        editor: default_editor(),
     }
 }
 
@@ -137,6 +145,11 @@ pub fn worktree_root(app: &AppHandle) -> Result<std::path::PathBuf, String> {
         Some(root) if !root.is_empty() => Ok(root.into()),
         _ => Ok(crate::state::data_dir(app)?.join("worktrees")),
     }
+}
+
+/// Editor command that opens a worktree folder, the folder added as the last argument. Default `code`.
+pub fn editor(app: &AppHandle) -> Result<Vec<String>, String> {
+    Ok(read_config(app)?.editor)
 }
 
 pub fn compare_command(app: &AppHandle) -> Result<String, String> {
@@ -158,8 +171,39 @@ pub fn load_config(app: AppHandle) -> LoadedConfig {
         max_busy_agents: file.max_busy_agents,
         snippets: file.snippets,
         claude_fullscreen: file.claude_fullscreen,
+        editor: file.editor,
         error,
     }
+}
+
+/// `text` (config.json, or None when there is none) with the top-level keys of `patch` replaced.
+/// Keys the patch does not name stay as they are, unknown ones too. Fails rather than write a file the app could not load.
+fn merge_config(text: Option<&str>, patch: serde_json::Map<String, serde_json::Value>) -> Result<String, String> {
+    let mut obj: serde_json::Map<String, serde_json::Value> = match text {
+        // A file that is not valid JSON is the user's to fix: overwriting it would lose what they wrote.
+        Some(text) => serde_json::from_str(text).map_err(|e| tr(format!("config.json không đọc được, sửa tay trước: {e}"), format!("config.json cannot be read, fix it by hand first: {e}")))?,
+        None => serde_json::Map::new(),
+    };
+    obj.extend(patch);
+    if !obj.contains_key("presets") {
+        obj.insert("presets".into(), serde_json::to_value(default_presets()).map_err(|e| e.to_string())?);
+    }
+    let out = serde_json::to_string_pretty(&obj).map_err(|e| e.to_string())?;
+    parse_config(&out)?;
+    Ok(out)
+}
+
+/// Saves the Settings screen into config.json and returns the config as the app now loads it.
+#[tauri::command]
+pub fn save_config(app: AppHandle, patch: serde_json::Map<String, serde_json::Value>) -> Result<LoadedConfig, String> {
+    let file = crate::state::data_dir(&app)?.join("config.json");
+    let text = match fs::read_to_string(&file) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    crate::state::write_atomic(&file, &merge_config(text.as_deref(), patch)?)?;
+    Ok(load_config(app))
 }
 
 #[cfg(test)]
@@ -179,6 +223,20 @@ mod tests {
     }
 
     #[test]
+    fn merge_config_keeps_other_keys_and_refuses_bad_input() {
+        let patch = |v: serde_json::Value| v.as_object().unwrap().clone();
+        let out = merge_config(Some(r#"{"presets":[{"name":"Shell"}],"ask":{"model":"m"},"mine":1}"#), patch(serde_json::json!({"compareCommand":"npm test"}))).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["compareCommand"], "npm test");
+        assert_eq!(v["ask"]["model"], "m", "a key the form does not show stays");
+        assert_eq!(v["mine"], 1, "an unknown key stays");
+        let fresh = merge_config(None, patch(serde_json::json!({"editor":["zed"]}))).unwrap();
+        assert_eq!(parse_config(&fresh).unwrap().presets.len(), 2, "no file yet: default presets are written");
+        assert!(merge_config(Some("{not json"), patch(serde_json::json!({}))).is_err(), "a broken file is not overwritten");
+        assert!(merge_config(None, patch(serde_json::json!({"presets":[]}))).is_err(), "an empty preset list is refused");
+    }
+
+    #[test]
     fn parse_config_rejects_empty_list() {
         assert!(parse_config(r#"{"presets":[]}"#).is_err());
     }
@@ -194,6 +252,8 @@ mod tests {
         assert!(file.snippets.is_empty());
         assert_eq!(file.worktree_post_create, "npm install");
         assert_eq!(file.worktree_root.as_deref(), Some("/w"));
+        assert_eq!(file.editor, ["code"], "default editor");
+        assert_eq!(parse_config(r#"{"presets":[{"name":"Shell"}],"editor":["zed","-n"]}"#).unwrap().editor, ["zed", "-n"]);
     }
 
     #[test]

@@ -18,6 +18,7 @@ eq(translate("vi", "{count} tab", { count: 2 }), "2 tab", "vi params");
 eq(translate("en", "{count} tab", { count: 1 }), "1 tab", "en singular");
 eq(translate("en", "{count} tab", { count: 3 }), "3 tabs", "en plural");
 eq(translate("en", "Lưu"), "Save", "en plain");
+eq(translate("en", "Gỡ khỏi sidebar (còn {count} tab)", { count: 1 }), "Remove from sidebar (1 tab open)", "plural keeps the closing paren");
 eq(translate("en", "không có trong từ điển"), "không có trong từ điển", "missing entry falls back");
 
 // Source files: every literal tr("...") key has an English entry, and every entry is used.

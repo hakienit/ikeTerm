@@ -34,6 +34,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
   const [notice, setNotice] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
+  const [ignoreWs, setIgnoreWs] = useState(false);
   // ponytail: comments key on file + line number of the diff as it was when written. They are not re-anchored if the file changes under them.
   const [comments, setComments] = useState<ReviewComment[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
@@ -68,7 +69,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
       if (!path) return null;
       const list = await invoke<Change[]>("worktree_changes", { path });
       const open = list.find((c) => c.path === file);
-      const text = open ? await invoke<string>("file_diff", { path, file: open.path, untracked: open.status === "?" }) : null;
+      const text = open ? await invoke<string>("file_diff", { path, file: open.path, untracked: open.status === "?", ignoreWs }) : null;
       return { list, text };
     },
     ({ list, text }) => {
@@ -76,7 +77,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
       setDiff(text);
       setError(null);
     },
-    [path, file],
+    [path, file, ignoreWs],
   );
   // A file that left the list (committed or reverted) closes its diff.
   if (file && changes && !current) setFile(null);
@@ -87,6 +88,11 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
         <span className="truncate text-sm font-medium" title={path ?? undefined}>
           {tr("Thay đổi")}{path ? ` · ${basename(path)}` : ""}
         </span>
+        {diff !== null && (
+          <Button variant="ghost" size="xs" className="ml-auto" aria-pressed={ignoreWs} title={tr("Ẩn dòng chỉ khác khoảng trắng (git diff -w)")} onClick={() => setIgnoreWs((v) => !v)}>
+            {tr("Bỏ khoảng trắng")}
+          </Button>
+        )}
         <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng panel thay đổi")} onClick={onClose}>
           <X />
         </Button>

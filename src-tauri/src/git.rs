@@ -264,14 +264,20 @@ fn diff_stat(repo: &str, path: &str) -> Result<DiffStat, String> {
 }
 
 /// Diff of one file against HEAD. An untracked file is diffed against nothing, so it shows as all added.
-fn file_diff_text(path: &str, file: &str, untracked: bool) -> Result<String, String> {
+/// `ignore_ws` hides lines that differ only in whitespace (`git diff -w`). An untracked file is all new lines, so it has no effect there.
+fn file_diff_text(path: &str, file: &str, untracked: bool, ignore_ws: bool) -> Result<String, String> {
     if !inside_worktree(file) {
         return Err(tr(format!("Đường dẫn không hợp lệ: {file}"), format!("Invalid path: {file}")));
     }
     let text = if untracked {
         diff_untracked(path, "--no-color", file)?
     } else {
-        git(path, &["--no-optional-locks", "diff", "--no-color", "HEAD", "--", file])?
+        let mut args = vec!["--no-optional-locks", "diff", "--no-color"];
+        if ignore_ws {
+            args.push("-w");
+        }
+        args.extend(["HEAD", "--", file]);
+        git(path, &args)?
     };
     Ok(match text.char_indices().nth(MAX_DIFF_BYTES) {
         Some((i, _)) => tr(format!("{}\n… cắt bớt, diff quá dài", &text[..i]), format!("{}\n… truncated, the diff is too long", &text[..i])),
@@ -371,8 +377,28 @@ pub fn worktree_changes(path: String) -> Result<Vec<Change>, String> {
 }
 
 #[tauri::command(async)]
-pub fn file_diff(path: String, file: String, untracked: bool) -> Result<String, String> {
-    file_diff_text(&path, &file, untracked)
+pub fn file_diff(path: String, file: String, untracked: bool, ignore_ws: bool) -> Result<String, String> {
+    file_diff_text(&path, &file, untracked, ignore_ws)
+}
+
+/// Opens the worktree folder in the editor from config.json. Returns once the editor has started.
+#[tauri::command]
+pub fn open_in_editor(app: AppHandle, path: String) -> Result<(), String> {
+    let argv = crate::platform::pty_argv(&crate::config::editor(&app)?);
+    let Some((exe, args)) = argv.split_first() else {
+        return Err(tr("Chưa đặt editor trong config.json.", "No editor is set in config.json."));
+    };
+    let mut cmd = Command::new(exe);
+    cmd.args(args).arg(&path);
+    crate::platform::hide_window(&mut cmd);
+    // An app opened from Finder has a short PATH, so `code` would not be found without the login shell's.
+    if let Some(p) = login_path() {
+        cmd.env("PATH", p);
+    }
+    let mut child = cmd.spawn().map_err(|e| tr(format!("Không mở được editor {exe}: {e}. Đặt \"editor\" trong config.json, ví dụ [\"cursor\"]."), format!("Could not open the editor {exe}: {e}. Set \"editor\" in config.json, for example [\"cursor\"].")))?;
+    // Reap it when it exits, so no zombie stays behind.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 /// Diff size of each worktree against `repo`'s HEAD, one after another. A path that fails is left out.
@@ -600,9 +626,13 @@ mod tests {
             .map(|c| (c.path, c.status))
             .collect();
         assert_eq!(changes, [("a.txt".to_owned(), 'M'), ("x.txt".to_owned(), '?')]);
-        assert!(file_diff_text(&wt.path, "a.txt", false).unwrap().contains("+changed"));
-        assert!(file_diff_text(&wt.path, "x.txt", true).unwrap().contains("+x"), "untracked file shows as added");
-        assert!(file_diff_text(&wt.path, "../repo/a.txt", false).is_err());
+        assert!(file_diff_text(&wt.path, "a.txt", false, false).unwrap().contains("+changed"));
+        assert!(file_diff_text(&wt.path, "x.txt", true, false).unwrap().contains("+x"), "untracked file shows as added");
+        assert!(file_diff_text(&wt.path, "../repo/a.txt", false, false).is_err());
+        fs::write(Path::new(&wt.path).join("a.txt"), "a  ").unwrap();
+        assert!(file_diff_text(&wt.path, "a.txt", false, false).unwrap().contains("+a  "));
+        assert!(!file_diff_text(&wt.path, "a.txt", false, true).unwrap().contains("+a"), "whitespace-only change hidden");
+        fs::write(Path::new(&wt.path).join("a.txt"), "changed").unwrap();
         assert_eq!(diff_stat(repo_str, &wt.path).unwrap(), DiffStat { files: 2, added: 2, removed: 1 }, "edited a.txt plus untracked x.txt");
         fs::write(Path::new(&wt.path).join("a.txt"), "a").unwrap();
         assert!(check_worktree(&wt.path).unwrap().dirty);

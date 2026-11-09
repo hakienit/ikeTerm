@@ -1,4 +1,4 @@
-import { ChartColumn, ChevronRight, GitCompare, GitFork, LayoutGrid, Palette, PanelLeftOpen, Scale, Send, Sparkles } from "lucide-react";
+import { ChartColumn, ChevronRight, GitCompare, GitFork, LayoutGrid, Palette, PanelLeftOpen, Scale, Send, Settings, Sparkles } from "lucide-react";
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -24,6 +24,7 @@ type Props = {
   onAsk: () => void;
   onUsage: () => void;
   onAppearance: () => void;
+  onSettings: () => void;
   changes: boolean;
   onToggleChanges: () => void;
   onFanOut: () => void;
@@ -36,7 +37,7 @@ type Props = {
 };
 
 /** Breadcrumb `repo › branch` on the left, as in Deck. The bar drags the window. */
-export function TopBar({ collapsed, onExpand, view, onView, repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUsage, onAppearance, changes, onToggleChanges, onFanOut, onParallel, onCompare, needCount, busyCount }: Props) {
+export function TopBar({ collapsed, onExpand, view, onView, repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUsage, onAppearance, onSettings, changes, onToggleChanges, onFanOut, onParallel, onCompare, needCount, busyCount }: Props) {
   return (
     <header data-tauri-drag-region className="@container flex h-12 shrink-0 items-center justify-between gap-4 border-b bg-sidebar px-4">
       <div className="flex min-w-0 items-center">
@@ -115,6 +116,9 @@ export function TopBar({ collapsed, onExpand, view, onView, repo, branch, tabTit
         </Button>
         <Button variant="ghost" size="icon-sm" aria-label={tr("Giao diện")} title={`${tr("Giao diện")} (${isMac ? "⌘," : "Ctrl⇧,"})`} onClick={onAppearance}>
           <Palette />
+        </Button>
+        <Button variant="ghost" size="icon-sm" aria-label={tr("Cài đặt")} title={tr("Cài đặt")} onClick={onSettings}>
+          <Settings />
         </Button>
         <Button variant="ghost" size="sm" onClick={onAsk} title={tr("Hỏi Claude về text đã chọn")}>
           <Sparkles data-icon="inline-start" />

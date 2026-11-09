@@ -1,6 +1,6 @@
-//! Where each Shell tab is and what it runs, so the tab can be named after it.
-//! Reads the process table with `ps` and `lsof`, two calls for all tabs. macOS and Linux only.
-use std::collections::HashMap;
+//! Where each Shell tab is and what it runs, so the tab can be named after it, and what each tab costs in CPU and memory.
+//! Reads the process table with `ps` and `lsof`, one or two calls for all tabs. macOS and Linux only.
+use std::collections::{HashMap, HashSet};
 use std::process::Command;
 
 use serde::Serialize;
@@ -102,6 +102,54 @@ pub fn shell_info(app: AppHandle, pids: Vec<u32>) -> HashMap<u32, ShellInfo> {
         .collect()
 }
 
+#[derive(Serialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TabUsage {
+    /// Percent of one core, as `ps` reports it, so a busy tab can pass 100.
+    pub cpu: f32,
+    pub rss_kb: u64,
+}
+
+/// Parses `ps -Ao pid=,ppid=,%cpu=,rss=` into `(pid, ppid, cpu, rss_kb)`. Lines that do not fit are skipped.
+fn parse_usage(text: &str) -> Vec<(u32, u32, f32, u64)> {
+    text.lines()
+        .filter_map(|line| {
+            let mut t = line.split_whitespace();
+            Some((t.next()?.parse().ok()?, t.next()?.parse().ok()?, t.next()?.parse().ok()?, t.next()?.parse().ok()?))
+        })
+        .collect()
+}
+
+/// `root` and every process below it, added up. A reused pid could make a loop, so each is counted once.
+fn tree_usage(rows: &[(u32, u32, f32, u64)], root: u32) -> TabUsage {
+    let mut sum = TabUsage::default();
+    let mut seen = HashSet::from([root]);
+    let mut queue = vec![root];
+    while let Some(pid) = queue.pop() {
+        for &(p, ppid, cpu, rss) in rows {
+            if p == pid {
+                sum.cpu += cpu;
+                sum.rss_kb += rss;
+            }
+            if ppid == pid && seen.insert(p) {
+                queue.push(p);
+            }
+        }
+    }
+    sum
+}
+
+/// CPU and memory of each tab's process tree, by the tab's pid. A pid that is gone is left out.
+/// ponytail: macOS and Linux only; Windows would need its own process walk (see `platform::descendants`).
+#[tauri::command(async)]
+pub fn tab_usage(pids: Vec<u32>) -> HashMap<u32, TabUsage> {
+    if pids.is_empty() || cfg!(windows) {
+        return HashMap::new();
+    }
+    let rows = parse_usage(&run("ps", &["-Ao", "pid=,ppid=,%cpu=,rss="]));
+    pids.into_iter().filter(|p| rows.iter().any(|r| r.0 == *p)).map(|p| (p, tree_usage(&rows, p))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,5 +178,14 @@ mod tests {
         let map = parse_lsof("p100\nfcwd\nn/Users/me/proj\np300\nfcwd\nn/tmp\n");
         assert_eq!(map.get(&100).map(String::as_str), Some("/Users/me/proj"));
         assert_eq!(map.get(&300).map(String::as_str), Some("/tmp"));
+    }
+
+    #[test]
+    fn tab_usage_adds_up_the_whole_process_tree() {
+        let rows = parse_usage("  100     1   1.5  1000\n  200   100  50.0  2000\n  201   200   0.5   500\n  300     1  99.0  9000\n bad line\n");
+        assert_eq!(rows.len(), 4);
+        assert_eq!(tree_usage(&rows, 100), TabUsage { cpu: 52.0, rss_kb: 3500 });
+        assert_eq!(tree_usage(&rows, 300), TabUsage { cpu: 99.0, rss_kb: 9000 });
+        assert_eq!(tree_usage(&rows, 999), TabUsage::default());
     }
 }

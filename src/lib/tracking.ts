@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentInfo, ShellInfo, Tab, WorktreeStatus } from "@/types";
+import type { AgentInfo, ShellInfo, Tab, TabUsage, WorktreeStatus } from "@/types";
 
 const POLL_MS = 3000;
 
@@ -74,6 +74,26 @@ export function useShellInfo(tabs: Tab[]): Record<string, ShellInfo> {
   );
   const liveIds = new Set(live.map((t) => t.id));
   return Object.fromEntries(Object.entries(info).filter(([id]) => liveIds.has(id)));
+}
+
+/** CPU and memory of each live tab, by tab id. Empty where the platform cannot tell (Windows). */
+export function useTabUsage(tabs: Tab[]): Record<string, TabUsage> {
+  const [usage, setUsage] = useState<Record<string, TabUsage>>({});
+  const live = tabs.filter((t) => !t.exited && t.pid !== null);
+  const key = live.map((t) => `${t.id}:${t.pid}`).join();
+  usePoll(
+    () => (live.length === 0 ? null : invoke<Record<number, TabUsage>>("tab_usage", { pids: live.map((t) => t.pid) })),
+    (byPid) => setUsage(keepIfSame(Object.fromEntries(live.filter((t) => byPid[t.pid!]).map((t) => [t.id, byPid[t.pid!]])))),
+    [key],
+  );
+  const liveIds = new Set(live.map((t) => t.id));
+  return Object.fromEntries(Object.entries(usage).filter(([id]) => liveIds.has(id)));
+}
+
+/** `12% · 340 MB`, or `· 1.2 GB` from 1024 MB. */
+export function usageText(u: TabUsage): string {
+  const mb = u.rssKb / 1024;
+  return `${Math.round(u.cpu)}% · ${mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`}`;
 }
 
 /** Changed files and ahead/behind by worktree path. Git calls run one after another in Rust. */
