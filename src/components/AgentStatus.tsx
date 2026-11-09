@@ -42,7 +42,9 @@ export function stuckNote(agent: AgentInfo, now: number): string {
 export function elapsed(since: number | undefined, now: number): string {
   const minutes = since ? Math.floor((now - since) / 60_000) : 0;
   if (minutes < 1) return "";
-  return minutes < 60 ? tr("{n} phút", { n: minutes }) : tr("{n} giờ", { n: Math.floor(minutes / 60) });
+  if (minutes < 60) return tr("{n} phút", { n: minutes });
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? tr("{n} giờ", { n: hours }) : tr("{n} ngày", { n: Math.floor(hours / 24) });
 }
 
 /**

@@ -32,9 +32,11 @@ export type Fake = {
   worktreeDisk?: Record<string, number>;
   /** What `past_sessions_in` lists for any folder, before open sessions are left out. */
   pastSessions?: { sessionId: string; title: string; modified: number }[];
+  /** Makes `git_push` fail with this message. */
+  pushError?: string;
   /** What `session_search` finds, by session id. */
   sessionHits?: { sessionId: string; snippet: string }[];
-  changes?: { path: string; status: string }[];
+  changes?: { path: string; status: string; staged?: boolean; unstaged?: boolean }[];
   diffs?: Record<string, string>;
   /** The release `plugin:updater|check` finds. Null means the app is current. */
   update?: { version: string; body?: string } | null;
@@ -104,7 +106,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
     const handlers: Record<string, (args: any) => unknown> = {
       load_config: () => ({
         presets: state.presets, worktreePostCreate: state.worktreePostCreate, compareCommand: state.compareCommand, maxBusyAgents: state.maxBusyAgents, snippets: state.snippets,
-        worktreeRoot: state.worktreeRoot ?? null, editor: state.editor ?? ["code"], claudeFullscreen: state.claudeFullscreen ?? true,
+        worktreeRoot: state.worktreeRoot ?? null, claudeFullscreen: state.claudeFullscreen ?? true,
         ask: {}, error: null,
       }),
       // Like the Rust side: the patch's keys replace the saved ones, and the result is what load_config now returns.
@@ -127,7 +129,6 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         state.worktrees = state.worktrees.filter((x: any) => x.path !== a.path);
       },
       worktree_apply: () => null,
-      open_in_editor: () => null,
       worktree_status: () => state.worktreeStatus,
       worktree_disk: () => state.worktreeDisk,
       past_sessions_in: (a) => state.pastSessions.filter((s: any) => !a.open.includes(s.sessionId)),
@@ -136,7 +137,29 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         state.saved = a.json;
         return null;
       },
-      worktree_changes: () => state.changes,
+      // A change without flags is an unstaged edit, as most tests want.
+      worktree_changes: () => state.changes.map((c: any) => ({ staged: false, unstaged: true, ...c })),
+      // Like git: staging moves a file to the index, unstaging moves it back, a commit takes what is staged.
+      git_stage: (a) => {
+        state.changes = state.changes.map((c: any) => (a.files.length === 0 || a.files.includes(c.path) ? { ...c, status: c.status === "?" ? "A" : c.status, staged: true, unstaged: false } : c));
+        return null;
+      },
+      git_unstage: (a) => {
+        state.changes = state.changes.map((c: any) => (a.files.length === 0 || a.files.includes(c.path) ? { ...c, status: c.status === "A" ? "?" : c.status, staged: false, unstaged: true } : c));
+        return null;
+      },
+      git_discard: (a) => {
+        state.changes = state.changes.filter((c: any) => c.path !== a.file);
+        return null;
+      },
+      git_commit: () => {
+        state.changes = state.changes.filter((c: any) => !c.staged);
+        return "abc1234";
+      },
+      git_push: () => {
+        if (state.pushError) throw state.pushError;
+        return null;
+      },
       worktree_diffstat: (a) => Object.fromEntries(a.paths.filter((p: string) => state.diffstat[p]).map((p: string) => [p, state.diffstat[p]])),
       worktree_run_check: (a) => state.checks[a.path],
       file_diff: (a) => state.diffs[a.file] ?? "",

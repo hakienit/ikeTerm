@@ -167,18 +167,49 @@ test("an old session of a worktree resumes in a new Claude tab there", async ({ 
   await expect(page.getByRole("menuitem", { name: "Không có phiên cũ" })).toBeVisible();
 });
 
+test("an old session resumes with the Claude preset's own arguments", async ({ page }) => {
+  await boot(page, {
+    presets: [{ name: "Shell", command: [] }, { name: "Haiku", command: ["claude", "--model", "claude-haiku-5-5"] }],
+    pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() }],
+  });
+  await page.locator("aside").getByRole("button", { name: "Phiên cũ của main" }).click();
+  await expect(page.getByRole("menuitem", { name: /fix the login bug/ })).toContainText("vừa xong");
+  await page.getByRole("menuitem", { name: /fix the login bug/ }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).map((c) => [c.args.command, c.args.cwd]).at(-1)).toEqual([["claude", "--model", "claude-haiku-5-5", "--resume", "old-1"], "/r/app"]);
+  await expect(page.locator("aside").getByRole("button", { name: /^Haiku/ })).toBeVisible();
+});
+
+test("an old session from days ago shows its age in days", async ({ page }) => {
+  await boot(page, { pastSessions: [{ sessionId: "old-1", title: "a long session title that does not fit in the menu at all", modified: Date.now() - 76 * 3600_000 }] });
+  await page.locator("aside").getByRole("button", { name: "Phiên cũ của t1" }).click();
+  const item = page.getByRole("menuitem", { name: /a long session/ });
+  await expect(item).toContainText("3 ngày");
+  // The age is not cut off by the menu edge.
+  const age = item.getByText("3 ngày");
+  const [a, m] = [(await age.boundingBox())!, (await item.boundingBox())!];
+  expect(a.x + a.width).toBeLessThanOrEqual(m.x + m.width - 8);
+});
+
+test("a worktree with no old sessions says so", async ({ page }) => {
+  await boot(page);
+  await page.locator("aside").getByRole("button", { name: "Phiên cũ của t1" }).click();
+  await expect(page.getByRole("menuitem", { name: "Không có phiên cũ" })).toBeVisible();
+  expect((await callsTo(page, "past_sessions_in")).map((c) => c.args)).toEqual([{ cwd: "/w/app/t1", open: [] }]);
+});
+
+test("only a busy agent is flagged as maybe stuck", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null, lastActivity: Date.now() - 30 * 60_000 } } });
+  await openClaudeTab(page);
+  await expect(page.locator("aside")).toContainText("permission prompt", { timeout: 8000 });
+  await expect(page.locator("aside")).not.toContainText("có thể kẹt");
+});
+
 test("a busy agent whose transcript has not changed for 10 minutes may be stuck", async ({ page }) => {
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null, lastActivity: Date.now() - 12 * 60_000 } } });
   await openClaudeTab(page);
   await expect(page.locator("aside")).toContainText("có thể kẹt, 12 phút không tiến triển", { timeout: 8000 });
   await setFake(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null, lastActivity: Date.now() } } });
   await expect(page.locator("aside")).not.toContainText("có thể kẹt", { timeout: 8000 });
-});
-
-test("a worktree row opens its folder in the editor", async ({ page }) => {
-  await boot(page);
-  await page.locator("aside").getByRole("button", { name: "Mở t1 trong editor" }).click();
-  await expect.poll(async () => (await callsTo(page, "open_in_editor")).map((c) => c.args)).toEqual([{ path: "/w/app/t1" }]);
 });
 
 test("an exited process leaves the pane open with a reopen button", async ({ page }) => {
@@ -354,13 +385,13 @@ test("polling stops while the window is hidden", async ({ page }) => {
 test("Changes panel lists changed files and shows a colored diff of the selected one", async ({ page }) => {
   await boot(page, {
     changes: [{ path: "src/a.ts", status: "M" }, { path: "new.txt", status: "?" }],
-    diffs: { "src/a.ts": "@@ -1 +1 @@\n-old\n+new line", "new.txt": "+++ b/new.txt\n+hello" },
+    diffs: { "src/a.ts": "@@ -1 +1 @@\n-old\n+new line", "new.txt": "+++ b/new.txt\n@@ -0,0 +1 @@\n+hello" },
   });
   // Pick the repo first: the startup Shell tab belongs to no repo, so it has no worktree to inspect.
   await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
   await page.keyboard.press(`${mod}+Shift+g`);
-  await expect(page.getByRole("button", { name: /src\/a.ts/ })).toBeVisible();
-  await page.getByRole("button", { name: /src\/a.ts/ }).click();
+  await expect(page.getByRole("button", { name: "src/a.ts", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "src/a.ts", exact: true }).click();
   const diff = page.getByLabel("Diff src/a.ts");
   await expect(diff).toContainText("+new line");
   await expect(diff.getByText("+new line")).toHaveClass(/text-green-400/);
@@ -373,23 +404,119 @@ test("Changes panel lists changed files and shows a colored diff of the selected
   await ws.click();
   await expect.poll(async () => (await callsTo(page, "file_diff")).at(-1)?.args).toMatchObject({ file: "src/a.ts", ignoreWs: false });
   // An untracked file asks for a diff against nothing.
-  await page.getByRole("button", { name: /new.txt/ }).click();
+  await page.getByRole("button", { name: "new.txt", exact: true }).click();
   await expect.poll(async () => (await callsTo(page, "file_diff")).at(-1)?.args).toMatchObject({ file: "new.txt", untracked: true, path: "/r/app" });
   await page.getByRole("button", { name: "Đóng panel thay đổi" }).click();
   await expect(page.getByLabel("Diff new.txt")).toHaveCount(0);
 });
 
+/** Opens the Changes panel of repo app. The startup Shell tab belongs to no repo, so the repo is picked first. */
+async function openChanges(page: Page) {
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.keyboard.press(`${mod}+Shift+g`);
+}
+
+test("the Changes panel stages, unstages and commits files", async ({ page }) => {
+  await boot(page, { changes: [{ path: "src/a.ts", status: "M" }, { path: "new.txt", status: "?" }] });
+  await openChanges(page);
+  const staged = page.getByRole("region", { name: "Đã stage" });
+  const unstaged = page.getByRole("region", { name: "Thay đổi" });
+  await expect(staged).toHaveCount(0);
+  await page.getByRole("button", { name: "Stage src/a.ts" }).click();
+  await expect(staged.getByRole("button", { name: "src/a.ts", exact: true })).toBeVisible();
+  await expect(unstaged.getByRole("button", { name: "src/a.ts", exact: true })).toHaveCount(0);
+  expect((await callsTo(page, "git_stage")).map((c) => c.args)).toEqual([{ path: "/r/app", files: ["src/a.ts"] }]);
+
+  const commit = page.getByRole("button", { name: "Commit 1 file" });
+  await expect(commit).toBeDisabled();
+  await page.getByLabel("Nội dung commit").fill("Fix the login");
+  await commit.click();
+  await expect(page.getByRole("status")).toHaveText("Đã commit abc1234.");
+  expect((await callsTo(page, "git_commit")).map((c) => c.args)).toEqual([{ path: "/r/app", message: "Fix the login" }]);
+  await expect(page.getByLabel("Nội dung commit")).toHaveValue("");
+  await expect(staged).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Stage hết" }).click();
+  await expect(staged.getByRole("button", { name: "new.txt", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Bỏ stage new.txt" }).click();
+  await expect(unstaged.getByRole("button", { name: "new.txt", exact: true })).toBeVisible();
+  expect((await callsTo(page, "git_unstage")).map((c) => c.args.files)).toEqual([["new.txt"]]);
+});
+
+test("discarding a file asks first, and push reports its result", async ({ page }) => {
+  await boot(page, { changes: [{ path: "src/a.ts", status: "M" }], confirm: false });
+  await openChanges(page);
+  await page.getByRole("button", { name: "Bỏ thay đổi src/a.ts" }).click();
+  await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
+  expect(await callsTo(page, "git_discard")).toEqual([]);
+  await setFake(page, { confirm: true });
+  await page.getByRole("button", { name: "Bỏ thay đổi src/a.ts" }).click();
+  await expect.poll(async () => (await callsTo(page, "git_discard")).map((c) => c.args)).toEqual([{ path: "/r/app", file: "src/a.ts", untracked: false }]);
+  await expect(page.getByText("Không có thay đổi.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Push" }).click();
+  await expect(page.getByRole("status")).toHaveText("Đã push.");
+  await setFake(page, { pushError: "rejected: fetch first" });
+  await page.getByRole("button", { name: "Push" }).click();
+  await expect(page.getByText("rejected: fetch first")).toBeVisible();
+});
+
+test("the diff starts at its first hunk, wraps long lines, and the panel resizes", async ({ page }) => {
+  const long = "x".repeat(300);
+  await boot(page, {
+    changes: [{ path: "src/a.ts", status: "M" }],
+    diffs: { "src/a.ts": `diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+${long}` },
+  });
+  await openChanges(page);
+  await page.getByRole("button", { name: "src/a.ts", exact: true }).click();
+  const diff = page.getByLabel("Diff src/a.ts");
+  await expect(diff).toContainText("@@ -1 +1 @@");
+  await expect(diff).not.toContainText("diff --git");
+  await expect(diff).not.toContainText("index 1111111");
+  await expect(diff).not.toContainText("+++ b/src/a.ts");
+  // The long line wraps, so the diff does not scroll sideways.
+  expect(await diff.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+  const panel = page.locator("aside").filter({ has: diff });
+  const before = (await panel.boundingBox())!.width;
+  const handle = (await page.getByRole("separator", { name: "Đổi độ rộng panel thay đổi" }).boundingBox())!;
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(handle.x - 150, handle.y + 100, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await panel.boundingBox())!.width - before)).toBeGreaterThan(140);
+});
+
+test("with the Changes panel open in a narrow window, the top bar does not overlap", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await openClaudeTab(page);
+  await page.keyboard.press(`${mod}+Shift+g`);
+  const bar = page.locator("header");
+  const views = bar.getByRole("group", { name: "Chế độ xem" });
+  await expect(views.getByRole("button", { name: "Agents" })).toBeVisible();
+  const crumb = (await bar.locator("div").first().boundingBox())!;
+  const tools = (await views.locator("xpath=..").boundingBox())!;
+  expect(crumb.x + crumb.width).toBeLessThanOrEqual(tools.x);
+  const box = (await bar.boundingBox())!;
+  expect(tools.x + tools.width).toBeLessThanOrEqual(box.x + box.width);
+  // The tools that left the bar are in its menu.
+  await bar.getByRole("button", { name: "Thêm công cụ" }).click();
+  await page.getByRole("menuitem", { name: "Cài đặt" }).click();
+  await expect(page.getByRole("dialog", { name: "Cài đặt" })).toBeVisible();
+});
+
 test("a changed file is applied to another worktree only after a confirmation, and renames are not offered", async ({ page }) => {
   await boot(page, {
     changes: [{ path: "src/a.ts", status: "M" }, { path: "new.txt", status: "?" }, { path: "moved.ts", status: "R" }],
-    diffs: { "src/a.ts": "@@ -1 +1 @@\n-old\n+new line", "new.txt": "+++ b/new.txt\n+hello", "moved.ts": "+x" },
+    diffs: { "src/a.ts": "@@ -1 +1 @@\n-old\n+new line", "new.txt": "+++ b/new.txt\n@@ -0,0 +1 @@\n+hello", "moved.ts": "+x" },
     confirm: false,
   });
   await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
   await page.keyboard.press(`${mod}+Shift+g`);
-  await page.getByRole("button", { name: /moved.ts/ }).click();
+  await page.getByRole("button", { name: "moved.ts", exact: true }).click();
   await expect(page.getByRole("button", { name: "Áp sang worktree khác" })).toHaveCount(0);
-  await page.getByRole("button", { name: /src\/a.ts/ }).click();
+  await page.getByRole("button", { name: "src/a.ts", exact: true }).click();
   await page.getByRole("button", { name: "Áp sang worktree khác" }).click();
   // The worktree being shown is not offered as a target.
   await expect(page.getByRole("menuitem", { name: "main" })).toHaveCount(0);
@@ -402,7 +529,7 @@ test("a changed file is applied to another worktree only after a confirmation, a
   await expect.poll(async () => (await callsTo(page, "worktree_apply")).length).toBe(1);
   expect((await callsTo(page, "worktree_apply"))[0].args).toEqual({ repo: "/r/app", from: "/r/app", to: "/w/app/t1", file: "src/a.ts", untracked: false });
   await expect(page.getByRole("status")).toContainText("t1");
-  await page.getByRole("button", { name: /new.txt/ }).click();
+  await page.getByRole("button", { name: "new.txt", exact: true }).click();
   await page.getByRole("button", { name: "Áp sang worktree khác" }).click();
   await page.getByRole("menuitem", { name: "t1" }).click();
   await expect.poll(async () => (await callsTo(page, "worktree_apply")).length).toBe(2);
@@ -418,7 +545,7 @@ test("review comments on two diff lines of two files are pasted into the worktre
   const claudeId = await spawnedId(page, 1);
   await page.keyboard.press(`${mod}+Shift+g`);
   const comment = async (file: RegExp, line: string, text: string) => {
-    await page.getByRole("button", { name: file }).click();
+    await page.getByRole("button", { name: file }).first().click();
     await page.getByRole("button", { name: line }).click();
     await page.getByLabel("Nhận xét").fill(text);
     await page.keyboard.press("Enter");
@@ -442,7 +569,7 @@ test("review comments cannot be sent when the worktree has no Claude tab", async
   await boot(page, { changes: [{ path: "src/a.ts", status: "M" }], diffs: { "src/a.ts": "@@ -1 +1 @@\n+x" } });
   await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
   await page.keyboard.press(`${mod}+Shift+g`);
-  await page.getByRole("button", { name: /src\/a.ts/ }).click();
+  await page.getByRole("button", { name: "src/a.ts", exact: true }).click();
   await page.getByRole("button", { name: "+x" }).click();
   await page.getByLabel("Nhận xét").fill("hm");
   await page.keyboard.press("Enter");

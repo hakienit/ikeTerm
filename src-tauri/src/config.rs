@@ -44,7 +44,6 @@ impl Default for AskConfig {
 #[serde(rename_all = "camelCase")]
 pub struct LoadedConfig {
     presets: Vec<Preset>,
-    editor: Vec<String>,
     pub ask: AskConfig,
     /// Shell command to run in a new worktree, for example `npm install`. Empty runs nothing.
     pub worktree_post_create: String,
@@ -79,16 +78,10 @@ struct ConfigFile {
     snippets: Vec<Snippet>,
     #[serde(default = "default_true")]
     claude_fullscreen: bool,
-    #[serde(default = "default_editor")]
-    editor: Vec<String>,
 }
 
 fn default_true() -> bool {
     true
-}
-
-fn default_editor() -> Vec<String> {
-    vec!["code".into()]
 }
 
 fn default_max_busy() -> u32 {
@@ -126,7 +119,6 @@ fn default_config() -> ConfigFile {
         max_busy_agents: default_max_busy(),
         snippets: vec![],
         claude_fullscreen: true,
-        editor: default_editor(),
     }
 }
 
@@ -145,11 +137,6 @@ pub fn worktree_root(app: &AppHandle) -> Result<std::path::PathBuf, String> {
         Some(root) if !root.is_empty() => Ok(root.into()),
         _ => Ok(crate::state::data_dir(app)?.join("worktrees")),
     }
-}
-
-/// Editor command that opens a worktree folder, the folder added as the last argument. Default `code`.
-pub fn editor(app: &AppHandle) -> Result<Vec<String>, String> {
-    Ok(read_config(app)?.editor)
 }
 
 pub fn compare_command(app: &AppHandle) -> Result<String, String> {
@@ -171,7 +158,6 @@ pub fn load_config(app: AppHandle) -> LoadedConfig {
         max_busy_agents: file.max_busy_agents,
         snippets: file.snippets,
         claude_fullscreen: file.claude_fullscreen,
-        editor: file.editor,
         error,
     }
 }
@@ -230,7 +216,7 @@ mod tests {
         assert_eq!(v["compareCommand"], "npm test");
         assert_eq!(v["ask"]["model"], "m", "a key the form does not show stays");
         assert_eq!(v["mine"], 1, "an unknown key stays");
-        let fresh = merge_config(None, patch(serde_json::json!({"editor":["zed"]}))).unwrap();
+        let fresh = merge_config(None, patch(serde_json::json!({"compareCommand":"npm test"}))).unwrap();
         assert_eq!(parse_config(&fresh).unwrap().presets.len(), 2, "no file yet: default presets are written");
         assert!(merge_config(Some("{not json"), patch(serde_json::json!({}))).is_err(), "a broken file is not overwritten");
         assert!(merge_config(None, patch(serde_json::json!({"presets":[]}))).is_err(), "an empty preset list is refused");
@@ -252,8 +238,6 @@ mod tests {
         assert!(file.snippets.is_empty());
         assert_eq!(file.worktree_post_create, "npm install");
         assert_eq!(file.worktree_root.as_deref(), Some("/w"));
-        assert_eq!(file.editor, ["code"], "default editor");
-        assert_eq!(parse_config(r#"{"presets":[{"name":"Shell"}],"editor":["zed","-n"]}"#).unwrap().editor, ["zed", "-n"]);
     }
 
     #[test]

@@ -43,7 +43,6 @@ export function SettingsDialog({ open, onOpenChange, config, onSaved }: Props) {
   const [worktreeRoot, setWorktreeRoot] = useState(config.worktreeRoot ?? "");
   const [postCreate, setPostCreate] = useState(config.worktreePostCreate);
   const [compare, setCompare] = useState(config.compareCommand);
-  const [editor, setEditor] = useState(joinArgs(config.editor));
   const [maxBusy, setMaxBusy] = useState(String(config.maxBusyAgents));
   const [fullscreen, setFullscreen] = useState(config.claudeFullscreen);
   const [busy, setBusy] = useState(false);
@@ -62,7 +61,6 @@ export function SettingsDialog({ open, onOpenChange, config, onSaved }: Props) {
           worktreeRoot: worktreeRoot.trim() || null,
           worktreePostCreate: postCreate.trim(),
           compareCommand: compare.trim(),
-          editor: splitArgs(editor),
           maxBusyAgents: Number(maxBusy.trim()),
           claudeFullscreen: fullscreen,
         },
@@ -125,11 +123,6 @@ export function SettingsDialog({ open, onOpenChange, config, onSaved }: Props) {
               <Field>
                 <FieldLabel htmlFor="set-compare">{tr("Lệnh của bảng so sánh")}</FieldLabel>
                 <Input id="set-compare" className="font-mono" value={compare} onChange={(e) => setCompare(e.target.value)} placeholder="npm test" />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="set-editor">Editor</FieldLabel>
-                <Input id="set-editor" className="font-mono" value={editor} onChange={(e) => setEditor(e.target.value)} placeholder="code" />
-                <FieldDescription>{tr("Lệnh mở thư mục worktree, ví dụ code, cursor, zed. Thư mục được thêm vào cuối.")}</FieldDescription>
               </Field>
             </FieldSet>
             <FieldSet>

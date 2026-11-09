@@ -314,10 +314,17 @@ mod tests {
 
     impl RealClaude {
         fn start() -> Self {
+            Self::start_with(&[])
+        }
+
+        /// `claude --model claude-haiku-5-5 <extra>` in the repo root.
+        fn start_with(extra: &[&str]) -> Self {
             use portable_pty::{native_pty_system, CommandBuilder, PtySize};
             let size = PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 };
             let pair = native_pty_system().openpty(size).unwrap();
-            let argv = crate::platform::pty_argv(&["claude".into(), "--model".into(), "claude-haiku-5-5".into()]);
+            let mut argv: Vec<String> = ["claude", "--model", "claude-haiku-5-5"].map(String::from).to_vec();
+            argv.extend(extra.iter().map(|a| a.to_string()));
+            let argv = crate::platform::pty_argv(&argv);
             let mut cmd = CommandBuilder::new(&argv[0]);
             cmd.args(&argv[1..]);
             if let Some(path) = crate::pty::login_path() {
@@ -412,6 +419,42 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_secs(2));
             assert!(fs::read_to_string(transcript).unwrap().contains(word), "{word} missing from the transcript");
         }
+    }
+
+    /// What the sidebar's old-session menu relies on: a closed session is listed for its folder with a title and a
+    /// fresh time, and `claude --resume <id>` there picks the conversation up. Costs two haiku turns.
+    #[test]
+    #[ignore = "starts the real claude CLI and sends two short prompts to haiku"]
+    fn real_claude_past_session_is_listed_and_resumes() {
+        let repo = fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).unwrap();
+        let cwd = repo.to_str().unwrap();
+        let mut claude = RealClaude::start();
+        claude.wait_for("idle at start", 60, |i| i.status == "idle");
+        claude.submit("Remember the word KIWI. Reply with exactly OK");
+        claude.wait_for("busy", 20, |i| i.status == "busy");
+        let id = claude.wait_for("idle after the turn", 120, |i| i.status == "idle").session_id.expect("a session id");
+        let projects = claude.projects.clone();
+        drop(claude);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+
+        let listed = past_sessions(&projects, cwd, &[], 20);
+        let past = listed.iter().find(|s| s.session_id == id).unwrap_or_else(|| panic!("{id} not listed for {cwd}"));
+        assert!(!past.title.is_empty());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        assert!(now - past.modified < 120_000, "modified time is not fresh");
+        assert!(past_sessions(&projects, cwd, std::slice::from_ref(&id), 20).iter().all(|s| s.session_id != id), "an open session is left out");
+
+        let mut resumed = RealClaude::start_with(&["--resume", &id]);
+        resumed.wait_for("idle after resume", 60, |i| i.status == "idle");
+        resumed.submit("Which word did I ask you to remember? Reply with only that word");
+        resumed.wait_for("busy", 20, |i| i.status == "busy");
+        let after = resumed.wait_for("idle after the turn", 120, |i| i.status == "idle").session_id.expect("a session id");
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let transcript = find_transcript(&project_dirs(&projects), &after).expect("transcript of the resumed session");
+        let text = fs::read_to_string(transcript).unwrap();
+        let answer = text.lines().filter(|l| l.contains(r#""type":"assistant""#)).filter_map(message_text).next_back().unwrap_or_default();
+        println!("resumed {id} as {after}, answer {answer:?}");
+        assert!(answer.contains("KIWI"), "the resumed session lost the conversation");
     }
 }
 

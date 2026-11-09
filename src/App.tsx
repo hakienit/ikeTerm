@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ask as confirmDialog, message, open } from "@tauri-apps/plugin-dialog";
+import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
 import { BellOff, FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { FanOutDialog } from "@/components/FanOutDialog";
@@ -588,7 +588,6 @@ export default function App() {
               })
               .catch((e) => setError(String(e)))
           }
-          onOpenEditor={(path) => invoke("open_in_editor", { path }).catch((e) => void message(String(e), { title: tr("Mở editor"), kind: "error" }))}
           onOpenWorktree={openWorktree}
           onJump={() => setJumpOpen(true)}
           onRenameTab={setRenaming}

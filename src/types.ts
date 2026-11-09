@@ -34,7 +34,8 @@ export type Snippet = { name: string; text: string };
 
 export type Worktree = { path: string; branch: string | null; isMain: boolean; prunable: boolean };
 
-export type Change = { path: string; status: string };
+/** `staged`: in the index. `unstaged`: the working tree differs from the index. A file staged and edited again is both. */
+export type Change = { path: string; status: string; staged: boolean; unstaged: boolean };
 
 export type WorktreeState = { dirty: boolean; unpushed: boolean };
 
@@ -45,7 +46,6 @@ export type CheckResult = { ok: boolean; timedOut: boolean; tail: string };
 export type LoadedConfig = {
   presets: Preset[];
   worktreeRoot: string | null;
-  editor: string[];
   claudeFullscreen: boolean;
   worktreePostCreate: string;
   compareCommand: string;

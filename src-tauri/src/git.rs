@@ -51,6 +51,8 @@ fn git_bytes(path: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     if let Some(p) = login_path() {
         cmd.env("PATH", p);
     }
+    // A push that needs a password fails at once instead of waiting for a prompt nobody sees.
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
     let out = cmd.output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
@@ -184,6 +186,10 @@ pub struct Change {
     pub path: String,
     /// `M` modified, `A` added, `D` deleted, `R` renamed, `U` conflicted, `?` untracked.
     pub status: char,
+    /// Something of the file is in the index, ready to commit.
+    pub staged: bool,
+    /// The working tree differs from the index: an edit not staged yet, or an untracked file.
+    pub unstaged: bool,
 }
 
 /// Parses `git status --porcelain=v1 -uall -z`. Each entry is `XY path`; a rename or copy is followed by its old path.
@@ -204,7 +210,8 @@ fn parse_changes(text: &str) -> Vec<Change> {
             ('D', _) | (_, 'D') => 'D',
             _ => 'M',
         };
-        out.push(Change { path: path.to_owned(), status });
+        let conflicted = status == 'U';
+        out.push(Change { path: path.to_owned(), status, staged: !conflicted && !matches!(x, ' ' | '?'), unstaged: conflicted || y != ' ' });
     }
     out
 }
@@ -337,6 +344,85 @@ fn apply_change(repo: &str, from: &str, to: &str, file: &str, untracked: bool) -
     applied.map(|_| ())
 }
 
+/// Checks every path, so a page cannot reach outside the worktree.
+fn checked(files: &[String]) -> Result<Vec<&str>, String> {
+    files
+        .iter()
+        .map(|f| if inside_worktree(f) { Ok(f.as_str()) } else { Err(tr(format!("Đường dẫn không hợp lệ: {f}"), format!("Invalid path: {f}"))) })
+        .collect()
+}
+
+/// `git add` of the files, or of every change when `files` is empty. Deletions are staged too.
+fn stage(path: &str, files: &[String]) -> Result<(), String> {
+    let mut args = vec!["add", "-A", "--"];
+    args.extend(if files.is_empty() { vec!["."] } else { checked(files)? });
+    git(path, &args).map(|_| ())
+}
+
+/// Takes the files out of the index, or every file when `files` is empty. The working tree keeps the edits.
+fn unstage(path: &str, files: &[String]) -> Result<(), String> {
+    let files = if files.is_empty() { vec!["."] } else { checked(files)? };
+    let mut args = vec!["restore", "--staged", "--"];
+    args.extend(&files);
+    // A repo with no commit yet has no HEAD to restore from.
+    git(path, &args).or_else(|_| git(path, &[["rm", "--cached", "-r", "-q", "--"].as_slice(), &files].concat())).map(|_| ())
+}
+
+/// Throws away the file's changes: back to HEAD, or deleted when git does not track it. Cannot be undone.
+fn discard(path: &str, file: &str, untracked: bool) -> Result<(), String> {
+    checked(&[file.to_owned()])?;
+    if untracked {
+        let target = Path::new(path).join(file);
+        // Only a plain file. A folder or a symlink is left alone.
+        if !fs::symlink_metadata(&target).is_ok_and(|m| m.is_file()) {
+            return Err(tr(format!("Không phải file: {file}"), format!("Not a file: {file}")));
+        }
+        return fs::remove_file(target).map_err(|e| e.to_string());
+    }
+    git(path, &["restore", "--source=HEAD", "--staged", "--worktree", "--", file]).map(|_| ())
+}
+
+/// Commits what is staged. The repo's own commit hooks run, as on the command line.
+fn commit(path: &str, message: &str) -> Result<String, String> {
+    if message.trim().is_empty() {
+        return Err(tr("Cần nội dung commit.", "A commit message is needed."));
+    }
+    git(path, &["commit", "-q", "-m", message])?;
+    git(path, &["rev-parse", "--short", "HEAD"])
+}
+
+/// Pushes the current branch. A branch with no upstream goes to `origin` under its own name and tracks it.
+fn push(path: &str) -> Result<(), String> {
+    let has_upstream = git(path, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).is_ok();
+    let args: &[&str] = if has_upstream { &["push", "-q"] } else { &["push", "-q", "-u", "origin", "HEAD"] };
+    git(path, args).map(|_| ())
+}
+
+#[tauri::command(async)]
+pub fn git_stage(path: String, files: Vec<String>) -> Result<(), String> {
+    stage(&path, &files)
+}
+
+#[tauri::command(async)]
+pub fn git_unstage(path: String, files: Vec<String>) -> Result<(), String> {
+    unstage(&path, &files)
+}
+
+#[tauri::command(async)]
+pub fn git_discard(path: String, file: String, untracked: bool) -> Result<(), String> {
+    discard(&path, &file, untracked)
+}
+
+#[tauri::command(async)]
+pub fn git_commit(path: String, message: String) -> Result<String, String> {
+    commit(&path, &message)
+}
+
+#[tauri::command(async)]
+pub fn git_push(path: String) -> Result<(), String> {
+    push(&path)
+}
+
 #[tauri::command(async)]
 pub fn worktree_apply(repo: String, from: String, to: String, file: String, untracked: bool) -> Result<(), String> {
     apply_change(&repo, &from, &to, &file, untracked)
@@ -384,26 +470,6 @@ pub fn worktree_changes(path: String) -> Result<Vec<Change>, String> {
 #[tauri::command(async)]
 pub fn file_diff(path: String, file: String, untracked: bool, ignore_ws: bool) -> Result<String, String> {
     file_diff_text(&path, &file, untracked, ignore_ws)
-}
-
-/// Opens the worktree folder in the editor from config.json. Returns once the editor has started.
-#[tauri::command]
-pub fn open_in_editor(app: AppHandle, path: String) -> Result<(), String> {
-    let argv = crate::platform::pty_argv(&crate::config::editor(&app)?);
-    let Some((exe, args)) = argv.split_first() else {
-        return Err(tr("Chưa đặt editor trong config.json.", "No editor is set in config.json."));
-    };
-    let mut cmd = Command::new(exe);
-    cmd.args(args).arg(&path);
-    crate::platform::hide_window(&mut cmd);
-    // An app opened from Finder has a short PATH, so `code` would not be found without the login shell's.
-    if let Some(p) = login_path() {
-        cmd.env("PATH", p);
-    }
-    let mut child = cmd.spawn().map_err(|e| tr(format!("Không mở được editor {exe}: {e}. Đặt \"editor\" trong config.json, ví dụ [\"cursor\"]."), format!("Could not open the editor {exe}: {e}. Set \"editor\" in config.json, for example [\"cursor\"].")))?;
-    // Reap it when it exits, so no zombie stays behind.
-    std::thread::spawn(move || child.wait());
-    Ok(())
 }
 
 /// Bytes of every file under `dir`. Symlinks are counted, not followed.
@@ -551,9 +617,11 @@ mod tests {
     #[test]
     fn parse_changes_maps_status_and_skips_rename_source() {
         let sample = " M a.txt\0?? new file.txt\0A  b.txt\0 D gone.txt\0R  new.txt\0old.txt\0UU c.txt\0";
-        let got: Vec<_> = parse_changes(sample).into_iter().map(|c| (c.path, c.status)).collect();
-        let want = [("a.txt", 'M'), ("new file.txt", '?'), ("b.txt", 'A'), ("gone.txt", 'D'), ("new.txt", 'R'), ("c.txt", 'U')];
-        assert_eq!(got, want.map(|(p, s)| (p.to_owned(), s)));
+        let got: Vec<_> = parse_changes(sample).into_iter().map(|c| (c.path, c.status, c.staged, c.unstaged)).collect();
+        let want = [("a.txt", 'M', false, true), ("new file.txt", '?', false, true), ("b.txt", 'A', true, false), ("gone.txt", 'D', false, true), ("new.txt", 'R', true, false), ("c.txt", 'U', false, true)];
+        assert_eq!(got, want.map(|(p, s, i, w)| (p.to_owned(), s, i, w)));
+        let both: Vec<_> = parse_changes("MM both.txt\0").into_iter().map(|c| (c.staged, c.unstaged)).collect();
+        assert_eq!(both, [(true, true)], "staged, then edited again");
     }
 
     #[test]
@@ -626,6 +694,49 @@ mod tests {
             .unwrap()
             .success();
         assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn stage_unstage_discard_commit_and_push() {
+        let base = std::env::temp_dir().join(format!("iketerm-actions-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (remote, repo) = (base.join("remote.git"), base.join("repo"));
+        fs::create_dir_all(&repo).unwrap();
+        run(&base, &["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]);
+        run(&repo, &["init", "-q", "-b", "main"]);
+        run(&repo, &["config", "user.name", "t"]);
+        run(&repo, &["config", "user.email", "t@t"]);
+        run(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        fs::write(repo.join("a.txt"), "a").unwrap();
+        let p = repo.to_str().unwrap();
+        let state = || parse_changes(&git(p, &["status", "--porcelain=v1", "-uall", "-z"]).unwrap()).into_iter().map(|c| (c.path, c.staged, c.unstaged)).collect::<Vec<_>>();
+
+        stage(p, &[]).unwrap();
+        assert_eq!(state(), [("a.txt".into(), true, false)]);
+        unstage(p, &[]).unwrap();
+        assert_eq!(state(), [("a.txt".into(), false, true)], "unstage works before the first commit");
+        stage(p, &["a.txt".into()]).unwrap();
+        assert!(commit(p, "  ").is_err(), "empty message");
+        assert!(!commit(p, "first").unwrap().is_empty());
+        assert!(stage(p, &["../x".into()]).is_err(), "path outside the worktree");
+
+        fs::write(repo.join("a.txt"), "changed").unwrap();
+        fs::write(repo.join("new.txt"), "n").unwrap();
+        discard(p, "a.txt", false).unwrap();
+        assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "a");
+        discard(p, "new.txt", true).unwrap();
+        assert!(!repo.join("new.txt").exists());
+        assert!(discard(p, ".", true).is_err(), "a folder is not deleted");
+        assert!(state().is_empty());
+
+        push(p).unwrap();
+        assert_eq!(git(remote.to_str().unwrap(), &["log", "--format=%s", "main"]).unwrap(), "first", "first push sets the upstream");
+        fs::write(repo.join("a.txt"), "b").unwrap();
+        stage(p, &[]).unwrap();
+        commit(p, "second").unwrap();
+        push(p).unwrap();
+        assert_eq!(git(remote.to_str().unwrap(), &["log", "-1", "--format=%s", "main"]).unwrap(), "second");
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

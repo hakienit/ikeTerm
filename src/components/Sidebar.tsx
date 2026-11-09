@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BellOff, Code, Ellipsis, History, FolderGit2, GitBranch, GitBranchPlus, Inbox, ListX, PanelLeftClose, Plus, Search, Sparkles, Square, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
+import { BellOff, Ellipsis, History, FolderGit2, GitBranch, GitBranchPlus, Inbox, ListX, PanelLeftClose, Plus, Search, Sparkles, Square, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
 import { AgentDot, elapsed, queueNote, statusLabel, stuckNote, useNow } from "@/components/AgentStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Logo } from "@/components/Logo";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { tr } from "@/lib/i18n";
+import { usePanelWidth } from "@/lib/panelWidth";
 import { cn } from "@/lib/utils";
 import { needsYou, type AgentInfo, type PastSession, type Tab, type Worktree, type WorktreeStatus } from "@/types";
 
@@ -35,7 +36,6 @@ type Props = {
   onLaunch: () => void;
   onNewTask: (repo: string) => void;
   onRemoveWorktree: (repo: string, worktree: Worktree) => void;
-  onOpenEditor: (path: string) => void;
   onPinRepo: (path: string) => void;
   onRemoveRepo: (path: string) => void;
   onOpenWorktree: (repo: string, worktree: Worktree) => void;
@@ -48,31 +48,6 @@ type Props = {
 };
 
 const isMac = navigator.platform.startsWith("Mac");
-const WIDTH_KEY = "iketerm.sidebarWidth";
-const MIN_WIDTH = 200;
-const MAX_WIDTH = 480;
-const DEFAULT_WIDTH = 268;
-
-/** Sidebar width in px. Dragging the right edge changes it, double-click resets it, and it survives restarts. */
-function useSidebarWidth() {
-  const [width, setWidth] = useState(() => {
-    const saved = Number(localStorage.getItem(WIDTH_KEY));
-    return saved >= MIN_WIDTH && saved <= MAX_WIDTH ? saved : DEFAULT_WIDTH;
-  });
-  const apply = (next: number) => {
-    const clamped = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(next)));
-    localStorage.setItem(WIDTH_KEY, String(clamped));
-    setWidth(clamped);
-  };
-  const handle = {
-    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => e.currentTarget.setPointerCapture(e.pointerId),
-    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) apply(e.clientX);
-    },
-    onDoubleClick: () => apply(DEFAULT_WIDTH),
-  };
-  return { width, handle };
-}
 
 /** The directory a tab runs in: its worktree, or the repo root. */
 export function tabDir(t: Tab): string | null {
@@ -108,7 +83,6 @@ export function Sidebar({
   onLaunch,
   onNewTask,
   onRemoveWorktree,
-  onOpenEditor,
   onPinRepo,
   onRemoveRepo,
   onOpenWorktree,
@@ -117,7 +91,7 @@ export function Sidebar({
   onToggleCollapsed,
   onRenameTab,
 }: Props) {
-  const { width, handle } = useSidebarWidth();
+  const { width, handle } = usePanelWidth("iketerm.sidebarWidth", "left", 268, 200, 480);
   const now = useNow();
   const waitingCount = Object.values(agents).filter(needsYou).length;
   // Every repo's waiting tabs, longest wait first, so the one that needs you most is on top.
@@ -223,7 +197,6 @@ export function Sidebar({
               onCloseTab={onCloseTab}
               onNewTask={onNewTask}
               onRemoveWorktree={onRemoveWorktree}
-              onOpenEditor={onOpenEditor}
               onPinRepo={onPinRepo}
               onRemoveRepo={onRemoveRepo}
               onRenameTab={onRenameTab}
@@ -264,7 +237,6 @@ type GroupProps = {
   onCloseTab: (id: string) => void;
   onNewTask: (repo: string) => void;
   onRemoveWorktree: (repo: string, worktree: Worktree) => void;
-  onOpenEditor: (path: string) => void;
   onPinRepo: (path: string) => void;
   onRemoveRepo: (path: string) => void;
   onRenameTab: (tab: Tab) => void;
@@ -274,7 +246,7 @@ type GroupProps = {
   onResumeSession: (repo: string, cwd: string, session: PastSession) => void;
 };
 
-function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, queued, onCancelQueued, onStopTab, worktreeStatus, worktreeDisk, onListSessions, onResumeSession, activeId, onSelectRepo, onSelectTab, onCloseTab, onNewTask, onRemoveWorktree, onOpenEditor, onPinRepo, onRemoveRepo, onRenameTab, onOpenWorktree }: GroupProps) {
+function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, queued, onCancelQueued, onStopTab, worktreeStatus, worktreeDisk, onListSessions, onResumeSession, activeId, onSelectRepo, onSelectTab, onCloseTab, onNewTask, onRemoveWorktree, onPinRepo, onRemoveRepo, onRenameTab, onOpenWorktree }: GroupProps) {
   // Tabs in a directory that git does not list (a stale or manual path) fall under the main worktree.
   const known = new Set(worktrees.map((w) => w.path));
   const main = worktrees.find((w) => w.isMain)?.path ?? path;
@@ -301,7 +273,6 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-max min-w-48 whitespace-nowrap">
-              <DropdownMenuItem onSelect={() => onOpenEditor(path)}>{tr("Mở trong editor")}</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => onPinRepo(path)}>{tr("Đưa lên đầu")}</DropdownMenuItem>
               <DropdownMenuSeparator />
               {/* A removed repo's tabs would have no group to show in, so its tabs close first. */}
@@ -337,11 +308,6 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
                 <StatusText status={worktreeStatus[w.path]} />
                 {worktreeDisk[w.path] !== undefined && <span className="shrink-0 tabular-nums" title={tr("Dung lượng thư mục worktree trên đĩa")}>{sizeText(worktreeDisk[w.path])}</span>}
                 {!w.prunable && <PastSessions name={w.branch ?? w.path} load={() => onListSessions(w.path)} onPick={(s) => onResumeSession(path, w.path, s)} />}
-                {!w.prunable && (
-                  <Button variant="ghost" size="icon-xs" aria-label={tr("Mở {name} trong editor", { name: w.branch ?? w.path })} title={tr("Mở thư mục worktree trong editor (đặt bằng editor trong config.json)")} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => onOpenEditor(w.path)}>
-                    <Code />
-                  </Button>
-                )}
                 {!w.isMain && (
                   <>
                     <Badge variant="outline" className={cn("shrink-0", w.prunable && "text-amber-500")}>
@@ -447,7 +413,8 @@ function PastSessions({ name, load, onPick }: { name: string; load: () => Promis
         {list === null && <DropdownMenuItem disabled>{tr("Đang tải…")}</DropdownMenuItem>}
         {list?.length === 0 && <DropdownMenuItem disabled>{tr("Không có phiên cũ")}</DropdownMenuItem>}
         {list?.map((s) => (
-          <DropdownMenuItem key={s.sessionId} onSelect={() => onPick(s)} className="flex justify-between gap-3">
+          // Right padding keeps the time clear of the menu's scrollbar.
+          <DropdownMenuItem key={s.sessionId} onSelect={() => onPick(s)} className="flex justify-between gap-3 pr-4">
             <span className="min-w-0 truncate">{s.title}</span>
             <span className="shrink-0 text-xs text-muted-foreground">{elapsed(s.modified, now) || tr("vừa xong")}</span>
           </DropdownMenuItem>
