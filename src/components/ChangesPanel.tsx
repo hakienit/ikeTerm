@@ -1,19 +1,19 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { ArrowUp, Check, CopyPlus, MessageSquarePlus, Minus, Plus, Send, Undo2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronDown, CopyPlus, GitBranch, GitMerge, MessageSquarePlus, Minus, Plus, RefreshCw, Send, Undo2, X } from "lucide-react";
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";
-import { parseDiff, reviewPrompt, type DiffLine, type ReviewComment } from "@/lib/review";
+import { parseDiff, reviewPrompt, sideBySide, type DiffLine, type ReviewComment } from "@/lib/review";
 import { usePoll } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
-import type { Change, Worktree } from "@/types";
+import type { Branches, Change, Worktree } from "@/types";
 
 const COLOR: Record<string, string> = { M: "text-amber-500", A: "text-green-500", D: "text-red-500", R: "text-blue-400", U: "text-red-500", "?": "text-muted-foreground" };
 
@@ -42,6 +42,10 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
+  // Which diff of the file is open: what is staged (index against HEAD) or what is not yet (working tree against index).
+  const [side, setSide] = useState<"staged" | "unstaged">("unstaged");
+  const [split, setSplit] = useState(false);
+  const [branches, setBranches] = useState<Branches | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
   const [ignoreWs, setIgnoreWs] = useState(false);
   const [message, setMessage] = useState("");
@@ -63,7 +67,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
     setDraft("");
   };
 
-  const current = changes?.find((c) => c.path === file);
+  const current = changes?.find((c) => c.path === file && (side === "staged" ? c.staged : c.unstaged));
   // A rename is not offered: its patch would add the new name and leave the old file behind.
   const targets = path && repo && current && current.status !== "R" && current.status !== "U" ? worktrees.filter((w) => w.path !== path && !w.prunable) : [];
   async function applyTo(w: Worktree) {
@@ -103,6 +107,12 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
   }
   const staged = changes?.filter((c) => c.staged) ?? [];
   const unstaged = changes?.filter((c) => c.unstaged) ?? [];
+  async function abortMerge() {
+    if (!(await ask(tr("Hủy merge và trả worktree về trước khi merge? Thay đổi đã sửa trong lúc merge sẽ mất."), { title: tr("Hủy merge"), kind: "warning", okLabel: tr("Hủy merge"), cancelLabel: tr("Không") }))) return;
+    await act("abort", "git_merge_abort", {}, () => setNotice(tr("Đã hủy merge.")));
+  }
+  // A hunk can be staged or unstaged only from the diff git would split the same way: no `-w`, a tracked file, no conflict.
+  const hunks = !ignoreWs && current !== undefined && current.status !== "?" && current.status !== "U";
   const commit = () =>
     act("commit", "git_commit", { message }, (hash) => {
       setMessage("");
@@ -114,16 +124,17 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
     async () => {
       if (!path) return null;
       const list = await invoke<Change[]>("worktree_changes", { path });
-      const open = list.find((c) => c.path === file);
-      const text = open ? await invoke<string>("file_diff", { path, file: open.path, untracked: open.status === "?", ignoreWs }) : null;
-      return { list, text };
+      const open = list.find((c) => c.path === file && (side === "staged" ? c.staged : c.unstaged));
+      const text = open ? await invoke<string>("file_diff", { path, file: open.path, untracked: open.status === "?", ignoreWs, staged: side === "staged" }) : null;
+      return { list, text, branches: await invoke<Branches>("git_branches", { path }) };
     },
-    ({ list, text }) => {
+    ({ list, text, branches }) => {
       setChanges(list);
       setDiff(text);
+      setBranches(branches);
       setError(null);
     },
-    [path, file, ignoreWs, reload],
+    [path, file, side, ignoreWs, reload],
   );
   // A file that left the list (committed or reverted) closes its diff.
   if (file && changes && !current) setFile(null);
@@ -143,7 +154,12 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
           {tr("Thay đổi")}{path ? ` · ${basename(path)}` : ""}
         </span>
         {diff !== null && (
-          <Button variant="ghost" size="xs" className="ml-auto" aria-pressed={ignoreWs} title={tr("Ẩn dòng chỉ khác khoảng trắng (git diff -w)")} onClick={() => setIgnoreWs((v) => !v)}>
+          <Button variant="ghost" size="xs" className="ml-auto" aria-pressed={split} title={tr("Bản cũ bên trái, bản mới bên phải")} onClick={() => setSplit((v) => !v)}>
+            {tr("Diff cạnh nhau")}
+          </Button>
+        )}
+        {diff !== null && (
+          <Button variant="ghost" size="xs" aria-pressed={ignoreWs} title={tr("Ẩn dòng chỉ khác khoảng trắng (git diff -w)")} onClick={() => setIgnoreWs((v) => !v)}>
             {tr("Bỏ khoảng trắng")}
           </Button>
         )}
@@ -154,6 +170,59 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
       {(failed ?? error) && <p role="alert" className="px-4 py-3 text-xs whitespace-pre-wrap text-destructive">{failed ?? error}</p>}
       {notice && <p role="status" className="px-4 py-3 text-xs text-muted-foreground">{notice}</p>}
       {!path && <p className="px-4 py-3 text-xs text-muted-foreground">{tr("Chọn một tab trong repo.")}</p>}
+      {path && branches && (
+        <div className="flex shrink-0 items-center gap-1 border-b px-3 py-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="xs" className="min-w-0" aria-label={tr("Branch hiện tại: {branch}", { branch: branches.current ?? "detached" })} title={tr("Đổi branch")} disabled={running !== null}>
+                <GitBranch data-icon="inline-start" />
+                <span className="truncate">{branches.current ?? "(detached)"}</span>
+                <ChevronDown data-icon="inline-end" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="max-h-80 w-max overflow-y-auto">
+              <DropdownMenuLabel>{tr("Đổi sang branch")}</DropdownMenuLabel>
+              {branches.local.filter((b) => b !== branches.current).map((b) => (
+                <DropdownMenuItem key={b} onSelect={() => void act("switch", "git_switch", { branch: b }, () => setNotice(tr("Đã đổi sang {branch}.", { branch: b })))}>
+                  {b}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {branches.current && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="xs" aria-label={tr("Merge vào {branch}", { branch: branches.current })} title={tr("Merge một branch vào branch hiện tại")} disabled={running !== null || branches.merging}>
+                  <GitMerge data-icon="inline-start" />
+                  Merge
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="max-h-80 w-max overflow-y-auto">
+                <DropdownMenuLabel>{tr("Merge vào {branch}", { branch: branches.current })}</DropdownMenuLabel>
+                {branches.local.filter((b) => b !== branches.current).map((b) => (
+                  <DropdownMenuItem key={b} onSelect={() => void act("merge", "git_merge", { branch: b }, () => setNotice(tr("Đã merge {branch}.", { branch: b })))}>
+                    {b}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <Button variant="ghost" size="icon-xs" className="ml-auto" aria-label="Fetch" title={tr("Lấy branch mới từ remote, không đổi file")} disabled={running !== null} onClick={() => void act("fetch", "git_fetch", {}, () => setNotice(tr("Đã fetch.")))}>
+            <RefreshCw className={cn(running === "fetch" && "animate-spin")} />
+          </Button>
+          <Button variant="ghost" size="icon-xs" aria-label="Pull" title={tr("Pull khi chỉ cần fast-forward, không tự merge")} disabled={running !== null} onClick={() => void act("pull", "git_pull", {}, () => setNotice(tr("Đã pull.")))}>
+            <ArrowDown />
+          </Button>
+        </div>
+      )}
+      {branches?.merging && (
+        <div role="status" aria-label={tr("Đang merge")} className="flex shrink-0 items-center gap-2 border-b bg-amber-500/10 px-4 py-2 text-xs text-amber-500">
+          <span className="min-w-0 flex-1">{tr("Đang merge. Sửa file xung đột, stage rồi commit.")}</span>
+          <Button variant="outline" size="xs" disabled={running !== null} onClick={() => void abortMerge()}>
+            {tr("Hủy merge")}
+          </Button>
+        </div>
+      )}
       {path && (
         <div className="flex shrink-0 flex-col gap-2 border-b px-3 py-3">
           <Textarea
@@ -197,13 +266,18 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
               </div>
               <ul className="flex flex-col gap-0.5">
                 {g.list.map((c) => (
-                  <li key={c.path} className={cn("group flex items-center rounded-md pr-1 hover:bg-sidebar-accent", c.path === file && "bg-sidebar-accent")}>
+                  <li key={c.path} className={cn("group flex items-center rounded-md pr-1 hover:bg-sidebar-accent", c.path === file && side === g.key && "bg-sidebar-accent")}>
                     <button
                       type="button"
                       title={c.path}
                       aria-label={c.path}
-                      aria-pressed={c.path === file}
-                      onClick={() => (setNotice(null), setFile(c.path === file ? null : c.path))}
+                      aria-pressed={c.path === file && side === g.key}
+                      onClick={() => {
+                        setNotice(null);
+                        const open = c.path === file && side === g.key;
+                        setFile(open ? null : c.path);
+                        setSide(g.key === "staged" ? "staged" : "unstaged");
+                      }}
                       className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-left text-xs"
                     >
                       <span className={cn("w-3 shrink-0 font-mono", COLOR[c.status])}>{c.status}</span>
@@ -253,7 +327,26 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
       )}
       {diff !== null && (
         <pre aria-label={`Diff ${file}`} className="min-h-0 flex-1 overflow-auto border-t p-3 font-mono text-[11px] leading-normal">
-          {diffBody(diff).length === 0 ? tr("(không có diff, có thể là file nhị phân)") : diffBody(diff).map((line, i) => {
+          {diffBody(diff).length === 0 ? tr("(không có diff, có thể là file nhị phân)") : split ? (
+            // ponytail: comments are made in the one-column view only.
+            <div className="grid grid-cols-2 gap-x-2">
+              {sideBySide(diffBody(diff)).map((row, i) =>
+                row.left?.kind === "meta" ? (
+                  <div key={i} className="col-span-2 whitespace-pre-wrap break-all text-blue-400">
+                    {row.left.text}
+                  </div>
+                ) : (
+                  [row.left, row.right].map((l, j) => (
+                    <div key={`${i}${j}`} data-testid={j === 0 ? "diff-left" : "diff-right"} className={cn("min-w-0 whitespace-pre-wrap break-all", l?.kind === "add" && "bg-green-500/15 text-green-400", l?.kind === "del" && "bg-red-500/15 text-red-400")}>
+                      {l ? l.text.slice(1) || " " : " "}
+                    </div>
+                  ))
+                ),
+              )}
+            </div>
+          ) : diffBody(diff).map((line, i, all) => {
+            // Hunk n is the n-th `@@` line, as git splits the same diff.
+            const hunk = line.text.startsWith("@@") ? all.slice(0, i).filter((l) => l.text.startsWith("@@")).length : -1;
             const k = keyOf(line);
             const mine = comments.find((c) => c.file === file && keyOf(c.line) === k);
             const commentable = line.no !== null;
@@ -274,6 +367,20 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
                     line.text.startsWith("@@") && "text-blue-400",
                   )}
                 >
+                  {hunk >= 0 && hunks && current && (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      className="float-right ml-2 h-5 px-1.5 font-sans text-[10.5px]"
+                      disabled={running !== null}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void act("hunk", "git_stage_hunk", { file: current.path, index: hunk, unstage: side === "staged" });
+                      }}
+                    >
+                      {side === "staged" ? tr("Bỏ stage hunk") : tr("Stage hunk")}
+                    </Button>
+                  )}
                   {line.text || " "}
                 </div>
                 {editing === k && (

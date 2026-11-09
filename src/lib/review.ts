@@ -23,6 +23,33 @@ export function parseDiff(diff: string): DiffLine[] {
   });
 }
 
+export type SideRow = { left: DiffLine | null; right: DiffLine | null };
+
+/** Unified diff lines as two columns, old left and new right. Deletions pair with the additions that follow them, line by line.
+ * A context line sits on both sides. A meta line (`@@`) is `left` only and spans both columns. */
+export function sideBySide(lines: DiffLine[]): SideRow[] {
+  const rows: SideRow[] = [];
+  let dels: DiffLine[] = [];
+  let adds: DiffLine[] = [];
+  const flush = () => {
+    for (let i = 0; i < Math.max(dels.length, adds.length); i++) rows.push({ left: dels[i] ?? null, right: adds[i] ?? null });
+    dels = [];
+    adds = [];
+  };
+  for (const l of lines) {
+    if (l.kind === "del") {
+      if (adds.length > 0) flush();
+      dels.push(l);
+    } else if (l.kind === "add") adds.push(l);
+    else {
+      flush();
+      rows.push({ left: l, right: l.kind === "ctx" ? l : null });
+    }
+  }
+  flush();
+  return rows;
+}
+
 export type ReviewComment = { file: string; line: DiffLine; text: string };
 
 /** One prompt for Claude with every comment. A deleted line says so, since its number is from the old file. */

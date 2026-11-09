@@ -277,7 +277,9 @@ fn diff_stat(repo: &str, path: &str) -> Result<DiffStat, String> {
 
 /// Diff of one file against HEAD. An untracked file is diffed against nothing, so it shows as all added.
 /// `ignore_ws` hides lines that differ only in whitespace (`git diff -w`). An untracked file is all new lines, so it has no effect there.
-fn file_diff_text(path: &str, file: &str, untracked: bool, ignore_ws: bool) -> Result<String, String> {
+/// `side` None diffs against HEAD. `Some(true)` is what is staged (index against HEAD), `Some(false)` what is not
+/// staged yet (working tree against index). The panel shows one side, so its hunks can be staged or unstaged.
+fn file_diff_side(path: &str, file: &str, untracked: bool, ignore_ws: bool, side: Option<bool>) -> Result<String, String> {
     if !inside_worktree(file) {
         return Err(tr(format!("Đường dẫn không hợp lệ: {file}"), format!("Invalid path: {file}")));
     }
@@ -288,7 +290,12 @@ fn file_diff_text(path: &str, file: &str, untracked: bool, ignore_ws: bool) -> R
         if ignore_ws {
             args.push("-w");
         }
-        args.extend(["HEAD", "--", file]);
+        match side {
+            None => args.push("HEAD"),
+            Some(true) => args.push("--cached"),
+            Some(false) => {}
+        }
+        args.extend(["--", file]);
         git(path, &args)?
     };
     Ok(match text.char_indices().nth(MAX_DIFF_BYTES) {
@@ -398,6 +405,127 @@ fn push(path: &str) -> Result<(), String> {
     git(path, args).map(|_| ())
 }
 
+/// Splits a one-file diff into its header (`diff --git` … `+++`) and its hunks, each starting at an `@@` line.
+fn split_hunks(diff: &str) -> (String, Vec<String>) {
+    let mut header = String::new();
+    let mut hunks: Vec<String> = Vec::new();
+    for line in diff.split_inclusive('\n') {
+        if line.starts_with("@@") {
+            hunks.push(String::new());
+        }
+        match hunks.last_mut() {
+            Some(h) => h.push_str(line),
+            None => header.push_str(line),
+        }
+    }
+    (header, hunks)
+}
+
+/// Stages hunk `index` of the file's unstaged diff, or with `unstage` takes hunk `index` of its staged diff back
+/// out of the index. The working tree is never touched. Hunks count as `git diff` shows them, without `-w`.
+fn stage_hunk(path: &str, file: &str, index: usize, unstage: bool) -> Result<(), String> {
+    checked(&[file.to_owned()])?;
+    let mut args = vec!["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--no-color"];
+    if unstage {
+        args.push("--cached");
+    }
+    args.extend(["--", file]);
+    let bytes = git_bytes(path, &args)?;
+    let diff = String::from_utf8(bytes).map_err(|_| tr("File không phải văn bản UTF-8, hãy stage cả file.", "The file is not UTF-8 text. Stage the whole file."))?;
+    let (header, hunks) = split_hunks(&diff);
+    let hunk = hunks.get(index).ok_or_else(|| tr("Diff đã đổi, hãy thử lại.", "The diff changed. Try again."))?;
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let patch_file = std::env::temp_dir().join(format!("iketerm-hunk-{}-{nanos}.patch", std::process::id()));
+    fs::write(&patch_file, format!("{header}{hunk}")).map_err(|e| e.to_string())?;
+    let patch = patch_file.to_string_lossy().into_owned();
+    let mut apply = vec!["apply", "--cached"];
+    if unstage {
+        apply.push("-R");
+    }
+    apply.push(&patch);
+    let done = git(path, &apply);
+    let _ = fs::remove_file(&patch_file);
+    done.map(|_| ())
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Branches {
+    /// None on a detached HEAD.
+    pub current: Option<String>,
+    /// Local branches, sorted by name.
+    pub local: Vec<String>,
+    /// A merge stopped on conflicts and waits for a commit or an abort.
+    pub merging: bool,
+}
+
+fn branches(path: &str) -> Result<Branches, String> {
+    let local = git(path, &["--no-optional-locks", "branch", "--format=%(refname:short)"])?;
+    Ok(Branches {
+        current: git(path, &["symbolic-ref", "--short", "-q", "HEAD"]).ok().filter(|b| !b.is_empty()),
+        local: local.lines().map(str::to_owned).collect(),
+        merging: git(path, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok(),
+    })
+}
+
+/// Only a branch git lists, so a name cannot be read as an option.
+fn known_branch(path: &str, branch: &str) -> Result<(), String> {
+    if branch.starts_with('-') || !branches(path)?.local.iter().any(|b| b == branch) {
+        return Err(tr(format!("Không có branch {branch}"), format!("No branch {branch}")));
+    }
+    Ok(())
+}
+
+/// Checks out another local branch. Git refuses when uncommitted work would be overwritten,
+/// or when another worktree has the branch checked out.
+fn switch(path: &str, branch: &str) -> Result<(), String> {
+    known_branch(path, branch)?;
+    git(path, &["switch", "-q", branch]).map(|_| ())
+}
+
+/// Merges a local branch into the current one. On conflicts the merge stays open: the files show as conflicted,
+/// and the user fixes and commits them, or aborts.
+fn merge(path: &str, branch: &str) -> Result<(), String> {
+    known_branch(path, branch)?;
+    git(path, &["merge", "--no-edit", branch]).map(|_| ())
+}
+
+#[tauri::command(async)]
+pub fn git_branches(path: String) -> Result<Branches, String> {
+    branches(&path)
+}
+
+#[tauri::command(async)]
+pub fn git_switch(path: String, branch: String) -> Result<(), String> {
+    switch(&path, &branch)
+}
+
+#[tauri::command(async)]
+pub fn git_merge(path: String, branch: String) -> Result<(), String> {
+    merge(&path, &branch)
+}
+
+#[tauri::command(async)]
+pub fn git_merge_abort(path: String) -> Result<(), String> {
+    git(&path, &["merge", "--abort"]).map(|_| ())
+}
+
+/// Updates the remote branches. Changes nothing in the worktree.
+#[tauri::command(async)]
+pub fn git_fetch(path: String) -> Result<(), String> {
+    git(&path, &["fetch", "-q", "--prune"]).map(|_| ())
+}
+
+/// Pulls the upstream only when it is a fast-forward, so a pull never starts a merge or a rebase.
+#[tauri::command(async)]
+pub fn git_pull(path: String) -> Result<(), String> {
+    git(&path, &["pull", "-q", "--ff-only"]).map(|_| ())
+}
+
+#[tauri::command(async)]
+pub fn git_stage_hunk(path: String, file: String, index: usize, unstage: bool) -> Result<(), String> {
+    stage_hunk(&path, &file, index, unstage)
+}
+
 #[tauri::command(async)]
 pub fn git_stage(path: String, files: Vec<String>) -> Result<(), String> {
     stage(&path, &files)
@@ -468,8 +596,8 @@ pub fn worktree_changes(path: String) -> Result<Vec<Change>, String> {
 }
 
 #[tauri::command(async)]
-pub fn file_diff(path: String, file: String, untracked: bool, ignore_ws: bool) -> Result<String, String> {
-    file_diff_text(&path, &file, untracked, ignore_ws)
+pub fn file_diff(path: String, file: String, untracked: bool, ignore_ws: bool, staged: Option<bool>) -> Result<String, String> {
+    file_diff_side(&path, &file, untracked, ignore_ws, staged)
 }
 
 /// Bytes of every file under `dir`. Symlinks are counted, not followed.
@@ -740,6 +868,73 @@ mod tests {
     }
 
     #[test]
+    fn hunks_stage_one_at_a_time_and_branches_switch_merge_and_pull() {
+        let base = std::env::temp_dir().join(format!("iketerm-hunks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (remote, repo) = (base.join("remote.git"), base.join("repo"));
+        fs::create_dir_all(&repo).unwrap();
+        run(&base, &["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]);
+        run(&repo, &["init", "-q", "-b", "main"]);
+        run(&repo, &["config", "user.name", "t"]);
+        run(&repo, &["config", "user.email", "t@t"]);
+        let p = repo.to_str().unwrap();
+        let lines: Vec<String> = (1..=20).map(|n| format!("line {n}\n")).collect();
+        fs::write(repo.join("a.txt"), lines.concat()).unwrap();
+        stage(p, &[]).unwrap();
+        commit(p, "init").unwrap();
+
+        // Two edits far apart make two hunks.
+        let mut edited = lines.clone();
+        edited[1] = "TWO\n".into();
+        edited[17] = "EIGHTEEN\n".into();
+        fs::write(repo.join("a.txt"), edited.concat()).unwrap();
+        assert_eq!(split_hunks(&file_diff_side(p, "a.txt", false, false, Some(false)).unwrap()).1.len(), 2);
+        stage_hunk(p, "a.txt", 1, false).unwrap();
+        let staged = file_diff_side(p, "a.txt", false, false, Some(true)).unwrap();
+        assert!(staged.contains("+EIGHTEEN") && !staged.contains("+TWO"), "only the second hunk is staged");
+        let unstaged = file_diff_side(p, "a.txt", false, false, Some(false)).unwrap();
+        assert!(unstaged.contains("+TWO") && !unstaged.contains("+EIGHTEEN"));
+        stage_hunk(p, "a.txt", 0, true).unwrap();
+        assert!(file_diff_side(p, "a.txt", false, false, Some(true)).unwrap().is_empty(), "unstaged again");
+        assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), edited.concat(), "the working tree is untouched");
+        assert!(stage_hunk(p, "a.txt", 5, false).is_err(), "no such hunk");
+        discard(p, "a.txt", false).unwrap();
+
+        // Branches: switch, merge, conflict, abort.
+        run(&repo, &["branch", "feature"]);
+        assert!(switch(p, "--orphan").is_err() && merge(p, "nope").is_err(), "unknown names are refused");
+        switch(p, "feature").unwrap();
+        assert_eq!(branches(p).unwrap().current.as_deref(), Some("feature"));
+        fs::write(repo.join("a.txt"), "feature\n").unwrap();
+        stage(p, &[]).unwrap();
+        commit(p, "on feature").unwrap();
+        switch(p, "main").unwrap();
+        fs::write(repo.join("a.txt"), "main\n").unwrap();
+        stage(p, &[]).unwrap();
+        commit(p, "on main").unwrap();
+        assert!(merge(p, "feature").is_err(), "conflict");
+        assert!(branches(p).unwrap().merging);
+        git_merge_abort(p.into()).unwrap();
+        let b = branches(p).unwrap();
+        assert!(!b.merging);
+        assert_eq!(b.local, ["feature", "main"]);
+
+        // Fetch and a fast-forward pull from a second clone.
+        run(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        push(p).unwrap();
+        let other = base.join("other");
+        run(&base, &["clone", "-q", remote.to_str().unwrap(), other.to_str().unwrap()]);
+        fs::write(other.join("b.txt"), "b").unwrap();
+        run(&other, &["add", "."]);
+        run(&other, &["commit", "-q", "-m", "from other"]);
+        run(&other, &["push", "-q"]);
+        git_fetch(p.into()).unwrap();
+        git_pull(p.into()).unwrap();
+        assert!(repo.join("b.txt").exists(), "pulled");
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn worktree_lifecycle_blocks_dirty_and_keeps_branch() {
         let base = std::env::temp_dir().join(format!("iketerm-wt-{}", std::process::id()));
         fs::create_dir_all(&base).unwrap();
@@ -768,18 +963,18 @@ mod tests {
             .map(|c| (c.path, c.status))
             .collect();
         assert_eq!(changes, [("a.txt".to_owned(), 'M'), ("x.txt".to_owned(), '?')]);
-        assert!(file_diff_text(&wt.path, "a.txt", false, false).unwrap().contains("+changed"));
-        assert!(file_diff_text(&wt.path, "x.txt", true, false).unwrap().contains("+x"), "untracked file shows as added");
-        assert!(file_diff_text(&wt.path, "../repo/a.txt", false, false).is_err());
+        assert!(file_diff_side(&wt.path, "a.txt", false, false, None).unwrap().contains("+changed"));
+        assert!(file_diff_side(&wt.path, "x.txt", true, false, None).unwrap().contains("+x"), "untracked file shows as added");
+        assert!(file_diff_side(&wt.path, "../repo/a.txt", false, false, None).is_err());
         fs::write(Path::new(&wt.path).join("a.txt"), "a  ").unwrap();
-        assert!(file_diff_text(&wt.path, "a.txt", false, false).unwrap().contains("+a  "));
-        assert!(!file_diff_text(&wt.path, "a.txt", false, true).unwrap().contains("+a"), "whitespace-only change hidden");
+        assert!(file_diff_side(&wt.path, "a.txt", false, false, None).unwrap().contains("+a  "));
+        assert!(!file_diff_side(&wt.path, "a.txt", false, true, None).unwrap().contains("+a"), "whitespace-only change hidden");
         // Repo config that would run programs: an fsmonitor hook and an external diff tool. Neither may run.
         let marker = base.join("ran");
         let tool = format!("touch '{}'", marker.display());
         run(&repo, &["config", "core.fsmonitor", &tool]);
         run(&repo, &["config", "diff.external", &tool]);
-        assert!(file_diff_text(&wt.path, "a.txt", false, false).unwrap().contains("+a  "));
+        assert!(file_diff_side(&wt.path, "a.txt", false, false, None).unwrap().contains("+a  "));
         worktree_status(vec![wt.path.clone()]);
         assert!(!marker.exists(), "repo config ran a program");
         run(&repo, &["config", "--unset", "core.fsmonitor"]);

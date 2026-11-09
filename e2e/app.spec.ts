@@ -470,6 +470,69 @@ test("discarding a file asks first, and push reports its result", async ({ page 
   await expect(page.getByText("rejected: fetch first")).toBeVisible();
 });
 
+test("the Changes panel switches branch, merges, and offers an abort while a merge has conflicts", async ({ page }) => {
+  await boot(page, { mergeConflict: true });
+  await openChanges(page);
+  await page.getByRole("button", { name: "Branch hiện tại: main" }).click();
+  await page.getByRole("menuitem", { name: "t1" }).click();
+  await expect(page.getByRole("button", { name: "Branch hiện tại: t1" })).toBeVisible();
+  expect((await callsTo(page, "git_switch")).map((c) => c.args)).toEqual([{ path: "/r/app", branch: "t1" }]);
+
+  await page.getByRole("button", { name: "Merge vào t1" }).click();
+  await page.getByRole("menuitem", { name: "main" }).click();
+  await expect(page.getByRole("alert")).toContainText("CONFLICT");
+  const banner = page.getByRole("status", { name: "Đang merge" });
+  await expect(banner).toBeVisible();
+  await expect(page.getByRole("button", { name: "Merge vào t1" })).toBeDisabled();
+  await banner.getByRole("button", { name: "Hủy merge" }).click();
+  await expect(banner).toHaveCount(0);
+  expect((await callsTo(page, "git_merge_abort")).length).toBe(1);
+});
+
+test("fetch and pull run on a click and say so", async ({ page }) => {
+  await boot(page);
+  await openChanges(page);
+  await page.getByRole("button", { name: "Fetch" }).click();
+  await expect(page.getByRole("status")).toHaveText("Đã fetch.");
+  await page.getByRole("button", { name: "Pull" }).click();
+  await expect(page.getByRole("status")).toHaveText("Đã pull.");
+  expect((await callsTo(page, "git_pull")).map((c) => c.args)).toEqual([{ path: "/r/app" }]);
+});
+
+test("a hunk is staged on its own, and a staged file shows its staged diff with unstage per hunk", async ({ page }) => {
+  await boot(page, {
+    changes: [{ path: "src/a.ts", status: "M", staged: true, unstaged: true }],
+    diffs: { "src/a.ts": "@@ -1 +1 @@\n-a\n+A\n@@ -9 +9 @@\n-i\n+I" },
+  });
+  await openChanges(page);
+  await page.getByRole("region", { name: "Thay đổi" }).getByRole("button", { name: "src/a.ts", exact: true }).click();
+  const diff = page.getByLabel("Diff src/a.ts");
+  await expect(diff.getByRole("button", { name: "Stage hunk" })).toHaveCount(2);
+  await diff.getByRole("button", { name: "Stage hunk" }).nth(1).click();
+  await expect.poll(async () => (await callsTo(page, "git_stage_hunk")).map((c) => c.args)).toEqual([{ path: "/r/app", file: "src/a.ts", index: 1, unstage: false }]);
+  expect((await callsTo(page, "file_diff")).at(-1)?.args.staged).toBe(false);
+  // With whitespace ignored, git would cut different hunks, so none is offered.
+  await page.getByRole("button", { name: "Bỏ khoảng trắng" }).click();
+  await expect(diff.getByRole("button", { name: "Stage hunk" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Bỏ khoảng trắng" }).click();
+
+  await page.getByRole("region", { name: "Đã stage" }).getByRole("button", { name: "src/a.ts", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "file_diff")).at(-1)?.args.staged).toBe(true);
+  await diff.getByRole("button", { name: "Bỏ stage hunk" }).first().click();
+  await expect.poll(async () => (await callsTo(page, "git_stage_hunk")).at(-1)?.args).toEqual({ path: "/r/app", file: "src/a.ts", index: 0, unstage: true });
+});
+
+test("the diff can show old and new side by side", async ({ page }) => {
+  await boot(page, { changes: [{ path: "src/a.ts", status: "M" }], diffs: { "src/a.ts": "@@ -1,3 +1,3 @@\n keep\n-old\n+new\n+more" } });
+  await openChanges(page);
+  await page.getByRole("button", { name: "src/a.ts", exact: true }).click();
+  await page.getByRole("button", { name: "Diff cạnh nhau" }).click();
+  const diff = page.getByLabel("Diff src/a.ts");
+  await expect(diff.getByTestId("diff-left")).toHaveText(["keep", "old", " "]);
+  await expect(diff.getByTestId("diff-right")).toHaveText(["keep", "new", "more"]);
+  await expect(diff.getByTestId("diff-left").nth(1)).toHaveClass(/text-red-400/);
+});
+
 test("the diff starts at its first hunk, wraps long lines, and the panel resizes", async ({ page }) => {
   const long = "x".repeat(300);
   await boot(page, {

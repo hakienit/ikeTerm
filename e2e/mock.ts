@@ -32,6 +32,10 @@ export type Fake = {
   worktreeDisk?: Record<string, number>;
   /** What `past_sessions_in` lists for any folder, before open sessions are left out. */
   pastSessions?: { sessionId: string; title: string; modified: number }[];
+  /** What `git_branches` answers. */
+  branches?: { current: string | null; local: string[]; merging: boolean };
+  /** Makes `git_merge` stop on a conflict, as git does. */
+  mergeConflict?: boolean;
   /** Makes `git_push` fail with this message. */
   pushError?: string;
   /** What `session_search` finds, by session id. */
@@ -156,6 +160,23 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         state.changes = state.changes.filter((c: any) => !c.staged);
         return "abc1234";
       },
+      git_branches: () => (state.branches ??= { current: "main", local: ["main", "t1"], merging: false }),
+      git_switch: (a) => {
+        state.branches.current = a.branch;
+        return null;
+      },
+      git_merge: () => {
+        if (!state.mergeConflict) return null;
+        state.branches.merging = true;
+        throw "CONFLICT (content): Merge conflict in src/a.ts";
+      },
+      git_merge_abort: () => {
+        state.branches.merging = false;
+        return null;
+      },
+      git_fetch: () => null,
+      git_pull: () => null,
+      git_stage_hunk: () => null,
       git_push: () => {
         if (state.pushError) throw state.pushError;
         return null;
