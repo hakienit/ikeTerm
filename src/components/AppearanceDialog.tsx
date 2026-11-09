@@ -58,8 +58,8 @@ export function AppearanceDialog({ open, onOpenChange }: Props) {
                   <span className="text-sm font-medium">{t.name}</span>
                   {on && <Check className="size-4 text-primary" />}
                   <span className="ml-auto flex gap-1">
-                    {[p.acc, p.wait, p.busy, p.shell, p.err].map((c) => (
-                      <i key={c} className="size-2.5 rounded-full" style={{ background: c }} />
+                    {[p.acc, p.wait, p.busy, p.shell, p.err].map((c, i) => (
+                      <i key={i} className="size-2.5 rounded-full" style={{ background: c }} />
                     ))}
                   </span>
                 </span>

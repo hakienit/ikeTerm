@@ -91,6 +91,15 @@ test("closing a Shell tab that runs a command asks first; an idle shell closes a
   expect((await callsTo(page, "plugin:dialog|message")).length).toBe(1);
 });
 
+test("React warns about no duplicate keys, also in the Appearance dialog", async ({ page }) => {
+  const warnings: string[] = [];
+  page.on("console", (m) => m.type() === "error" && m.text().includes("same key") && warnings.push(m.text()));
+  await boot(page);
+  await page.getByRole("button", { name: "Giao diện" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(warnings).toEqual([]);
+});
+
 test("the pane header shows the tab's CPU and memory", async ({ page }) => {
   await boot(page, { tabUsage: { 9000: { cpu: 12.4, rssKb: 348160 } } });
   const header = page.locator("main section:visible [data-pane-header]");

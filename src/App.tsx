@@ -806,7 +806,7 @@ export default function App() {
         {changesOpen && <ChangesPanel path={changesPath} repo={active ? active.repo : repo} worktrees={worktrees[(active ? active.repo : repo) ?? ""] ?? []} target={reviewTarget ? { label: reviewTarget.title } : null} onSend={sendReview} onClose={() => setChangesOpen(false)} />}
       </div>
       <JumpDialog
-        key={String(jumpOpen)}
+        key={`jump-${jumpOpen}`}
         open={jumpOpen}
         onOpenChange={setJumpOpen}
         tabs={tabs.map((t) => ({ id: t.id, label: tabLabel(t), agent: t.command.length > 0 }))}
@@ -834,7 +834,7 @@ export default function App() {
         }}
       />
       <FanOutDialog
-        key={String(fanOpen)}
+        key={`fan-${fanOpen}`}
         open={fanOpen}
         onOpenChange={setFanOpen}
         targets={claudeTabs.map((t) => ({ id: t.id, label: tabLabel(t), status: agents[t.id]?.status ?? null }))}
