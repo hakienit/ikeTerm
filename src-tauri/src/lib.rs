@@ -70,6 +70,8 @@ pub fn run() {
             agents::keep_awake,
             dock::set_dock_icon,
             agents::session_search,
+            agents::past_sessions_in,
+            git::worktree_disk,
             shell::shell_info,
             shell::tab_usage,
             usage::usage_query,

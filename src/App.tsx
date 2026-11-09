@@ -35,11 +35,11 @@ import { bracketedPaste, submitPrompt } from "@/lib/paste";
 import { notifyDone } from "@/lib/notify";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals, zoomFont } from "@/lib/terminals";
-import { usageText, useAgents, useShellInfo, useTabUsage, useWorktreeStatus } from "@/lib/tracking";
+import { usageText, useAgents, useShellInfo, useTabUsage, useWorktreeDisk, useWorktreeStatus } from "@/lib/tracking";
 import { withLabels } from "@/lib/tabName";
 import { cn } from "@/lib/utils";
 import { PaneDividers, usePaneSplits, type Splits } from "@/components/PaneDividers";
-import { needsYou, type LoadedConfig, type Preset, type Snippet, type Tab, type Worktree, type WorktreeState } from "@/types";
+import { needsYou, type LoadedConfig, type PastSession, type Preset, type Snippet, type Tab, type Worktree, type WorktreeState } from "@/types";
 
 const isMac = navigator.platform.startsWith("Mac");
 const mod = isMac ? "⌘" : "Ctrl⇧";
@@ -108,6 +108,7 @@ export default function App() {
   const shown = tabs.filter((t) => t.repo === repo);
   // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.
   const worktreeStatus = useWorktreeStatus(Object.values(worktrees).flatMap((list) => list.map((w) => w.path)));
+  const worktreeDisk = useWorktreeDisk(Object.values(worktrees).flatMap((list) => list.filter((w) => !w.prunable).map((w) => w.path)));
   const busyCount = Object.values(agents).filter((a) => a.status === "busy").length;
   const needCount = Object.values(agents).filter(needsYou).length;
   useEffect(() => {
@@ -567,6 +568,12 @@ export default function App() {
           onCancelQueued={dropQueued}
           onStopTab={stopAgent}
           worktreeStatus={worktreeStatus}
+          worktreeDisk={worktreeDisk}
+          onListSessions={(cwd) => invoke<PastSession[]>("past_sessions_in", { cwd, open: Object.values(agents).flatMap((a) => (a.sessionId ? [a.sessionId] : [])) })}
+          onResumeSession={(target, cwd, s) => {
+            const claude = presets.find((p) => p.command[0]?.split(/[\\/]/).pop()?.startsWith("claude")) ?? { name: "Claude", command: ["claude"] };
+            addTab({ name: claude.name, command: [...freshCommand(claude.command), "--resume", s.sessionId] }, target, cwd);
+          }}
           busyCount={busyCount}
           onOpenRepo={openRepo}
           onLaunch={() => setLaunchOpen(true)}

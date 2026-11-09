@@ -29,6 +29,16 @@ export function useNow() {
 }
 
 /** `5 phút`, `2 giờ` (`5 min`, `2 h` in English). Empty under one minute. */
+/** A busy agent whose transcript has not changed for this long gets a "may be stuck" note. A long build or test run looks the same. */
+const STUCK_MS = 10 * 60_000;
+
+/** "may be stuck, 12 min without progress", or "" while the agent moves. */
+export function stuckNote(agent: AgentInfo, now: number): string {
+  const last = agent.lastActivity;
+  if (agent.status !== "busy" || !last || now - last < STUCK_MS) return "";
+  return tr("có thể kẹt, {time} không tiến triển", { time: elapsed(last, now) });
+}
+
 export function elapsed(since: number | undefined, now: number): string {
   const minutes = since ? Math.floor((now - since) / 60_000) : 0;
   if (minutes < 1) return "";

@@ -38,11 +38,16 @@ fn git(path: &str, args: &[&str]) -> Result<String, String> {
     git_bytes(path, args).map(|out| String::from_utf8_lossy(&out).trim_end().to_owned())
 }
 
+/// Repo config cannot make a poll run a program: `core.fsmonitor` may name a hook command. Diffs also pass
+/// `--no-ext-diff --no-textconv`, so `diff.external` and textconv drivers do not run either.
+/// ponytail: also turns off git's built-in fsmonitor, so `git status` is slower on very large repos.
+const SAFE: [&str; 2] = ["-c", "core.fsmonitor=false"];
+
 /// Like `git`, but stdout comes back untouched. A patch needs its trailing whitespace and non-UTF-8 bytes.
 fn git_bytes(path: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     let mut cmd = Command::new("git");
     crate::platform::hide_window(&mut cmd);
-    cmd.args(["-C", path]).args(args);
+    cmd.args(["-C", path]).args(SAFE).args(args);
     if let Some(p) = login_path() {
         cmd.env("PATH", p);
     }
@@ -221,7 +226,7 @@ fn diff_untracked_bytes(path: &str, flag: &str, file: &str) -> Result<Vec<u8>, S
     // `--no-index` exits 1 when the files differ, so git() would call that a failure.
     let mut cmd = Command::new("git");
     crate::platform::hide_window(&mut cmd);
-    cmd.args(["-C", path, "diff", "--no-index", flag, "--", "/dev/null", file]);
+    cmd.args(["-C", path]).args(SAFE).args(["diff", "--no-ext-diff", "--no-textconv", "--no-index", flag, "--", "/dev/null", file]);
     if let Some(p) = login_path() {
         cmd.env("PATH", p);
     }
@@ -254,7 +259,7 @@ fn parse_numstat(text: &str, stat: &mut DiffStat) {
 fn diff_stat(repo: &str, path: &str) -> Result<DiffStat, String> {
     let base = git(path, &["merge-base", "HEAD", &git(repo, &["rev-parse", "HEAD"])?])?;
     let mut stat = DiffStat::default();
-    parse_numstat(&git(path, &["--no-optional-locks", "diff", "--numstat", &base])?, &mut stat);
+    parse_numstat(&git(path, &["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--numstat", &base])?, &mut stat);
     for change in parse_changes(&git(path, &["--no-optional-locks", "status", "--porcelain=v1", "-uall", "-z"])?) {
         if change.status == '?' && inside_worktree(&change.path) {
             parse_numstat(&diff_untracked(path, "--numstat", &change.path)?, &mut stat);
@@ -272,7 +277,7 @@ fn file_diff_text(path: &str, file: &str, untracked: bool, ignore_ws: bool) -> R
     let text = if untracked {
         diff_untracked(path, "--no-color", file)?
     } else {
-        let mut args = vec!["--no-optional-locks", "diff", "--no-color"];
+        let mut args = vec!["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--no-color"];
         if ignore_ws {
             args.push("-w");
         }
@@ -323,7 +328,7 @@ fn apply_change(repo: &str, from: &str, to: &str, file: &str, untracked: bool) -
     if !git(to, &["--no-optional-locks", "status", "--porcelain", "--", file])?.is_empty() {
         return Err(tr(format!("Worktree đích đã có thay đổi ở {file}."), format!("The target worktree already has changes in {file}.")));
     }
-    let patch = if untracked { diff_untracked_bytes(from, "--binary", file)? } else { git_bytes(from, &["--no-optional-locks", "diff", "--binary", "--no-color", "HEAD", "--", file])? };
+    let patch = if untracked { diff_untracked_bytes(from, "--binary", file)? } else { git_bytes(from, &["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--binary", "--no-color", "HEAD", "--", file])? };
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let patch_file = std::env::temp_dir().join(format!("iketerm-apply-{}-{nanos}.patch", std::process::id()));
     fs::write(&patch_file, &patch).map_err(|e| e.to_string())?;
@@ -399,6 +404,32 @@ pub fn open_in_editor(app: AppHandle, path: String) -> Result<(), String> {
     // Reap it when it exits, so no zombie stays behind.
     std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+/// Bytes of every file under `dir`. Symlinks are counted, not followed.
+/// ponytail: apparent size, and a hard link (pnpm) counts once per link. Count disk blocks if the numbers look too big.
+fn dir_size(dir: &Path) -> u64 {
+    let mut total = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&d) else { continue };
+        for e in entries.flatten() {
+            // `DirEntry::metadata` does not follow symlinks.
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                stack.push(e.path());
+            } else {
+                total += m.len();
+            }
+        }
+    }
+    total
+}
+
+/// Disk use of each worktree folder in bytes, one after another. A missing folder is left out.
+#[tauri::command(async)]
+pub fn worktree_disk(paths: Vec<String>) -> HashMap<String, u64> {
+    paths.into_iter().filter(|p| Path::new(p).is_dir()).map(|p| (p.clone(), dir_size(Path::new(&p)))).collect()
 }
 
 /// Diff size of each worktree against `repo`'s HEAD, one after another. A path that fails is left out.
@@ -632,6 +663,17 @@ mod tests {
         fs::write(Path::new(&wt.path).join("a.txt"), "a  ").unwrap();
         assert!(file_diff_text(&wt.path, "a.txt", false, false).unwrap().contains("+a  "));
         assert!(!file_diff_text(&wt.path, "a.txt", false, true).unwrap().contains("+a"), "whitespace-only change hidden");
+        // Repo config that would run programs: an fsmonitor hook and an external diff tool. Neither may run.
+        let marker = base.join("ran");
+        let tool = format!("touch '{}'", marker.display());
+        run(&repo, &["config", "core.fsmonitor", &tool]);
+        run(&repo, &["config", "diff.external", &tool]);
+        assert!(file_diff_text(&wt.path, "a.txt", false, false).unwrap().contains("+a  "));
+        worktree_status(vec![wt.path.clone()]);
+        assert!(!marker.exists(), "repo config ran a program");
+        run(&repo, &["config", "--unset", "core.fsmonitor"]);
+        run(&repo, &["config", "--unset", "diff.external"]);
+        assert_eq!(dir_size(Path::new(&wt.path)), 3 + 1 + fs::metadata(Path::new(&wt.path).join(".git")).unwrap().len(), "a.txt, x.txt and the .git file");
         fs::write(Path::new(&wt.path).join("a.txt"), "changed").unwrap();
         assert_eq!(diff_stat(repo_str, &wt.path).unwrap(), DiffStat { files: 2, added: 2, removed: 1 }, "edited a.txt plus untracked x.txt");
         fs::write(Path::new(&wt.path).join("a.txt"), "a").unwrap();

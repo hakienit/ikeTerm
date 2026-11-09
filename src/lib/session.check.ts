@@ -9,6 +9,7 @@ const base = { title: "t", repo: "/r", cwd: null };
 eq(resumeCommand({ ...base, command: ["claude", "--model", "m"], sessionId: "s1" }), ["claude", "--model", "m", "--resume", "s1"], "claude resumes");
 eq(resumeCommand({ ...base, command: ["/usr/bin/claude.cmd"], sessionId: "s1" }), ["/usr/bin/claude.cmd", "--resume", "s1"], "path and .cmd");
 eq(resumeCommand({ ...base, command: ["claude"], sessionId: null }), ["claude"], "no session id");
+eq(resumeCommand({ ...base, command: ["claude", "--resume", "old"], sessionId: "s1" }), ["claude", "--resume", "s1"], "one --resume only");
 eq(resumeCommand({ ...base, command: [], sessionId: "s1" }), [], "shell stays a shell");
 eq(resumeCommand({ ...base, command: ["vim"], sessionId: "s1" }), ["vim"], "other program");
 

@@ -147,6 +147,34 @@ test("Settings saves config.json and applies it without a restart", async ({ pag
   await expect(page.getByRole("option", { name: "Haiku" }).first()).toBeVisible();
 });
 
+test("a worktree row shows its disk use", async ({ page }) => {
+  await boot(page, { worktreeDisk: { "/w/app/t1": 1610612736, "/r/app": 5_000_000 } });
+  const sidebar = page.locator("aside");
+  await expect(sidebar.getByTitle("Dung lượng thư mục worktree trên đĩa")).toHaveText(["5 MB", "1.5 GB"]);
+});
+
+test("an old session of a worktree resumes in a new Claude tab there", async ({ page }) => {
+  await boot(page, { pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() - 2 * 3600_000 }] });
+  await page.locator("aside").getByRole("button", { name: "Phiên cũ của t1" }).click();
+  const item = page.getByRole("menuitem", { name: /fix the login bug/ });
+  await expect(item).toContainText("2 giờ");
+  await item.click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).map((c) => [c.args.command, c.args.cwd]).at(-1)).toEqual([["claude", "--resume", "old-1"], "/w/app/t1"]);
+  // Once the tab runs it, the session is not offered again.
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "old-1", name: null } } });
+  await expect(page.locator("aside")).toContainText("rảnh", { timeout: 8000 });
+  await page.locator("aside").getByRole("button", { name: "Phiên cũ của t1" }).click();
+  await expect(page.getByRole("menuitem", { name: "Không có phiên cũ" })).toBeVisible();
+});
+
+test("a busy agent whose transcript has not changed for 10 minutes may be stuck", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null, lastActivity: Date.now() - 12 * 60_000 } } });
+  await openClaudeTab(page);
+  await expect(page.locator("aside")).toContainText("có thể kẹt, 12 phút không tiến triển", { timeout: 8000 });
+  await setFake(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null, lastActivity: Date.now() } } });
+  await expect(page.locator("aside")).not.toContainText("có thể kẹt", { timeout: 8000 });
+});
+
 test("a worktree row opens its folder in the editor", async ({ page }) => {
   await boot(page);
   await page.locator("aside").getByRole("button", { name: "Mở t1 trong editor" }).click();

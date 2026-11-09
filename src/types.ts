@@ -56,7 +56,10 @@ export type LoadedConfig = {
 
 /** `status` is Claude Code's own value: "busy", "idle" and "waiting" are known, others pass through. `waitingFor` is set only while waiting.
  * `since` (ms) is when the app first saw this status, set by `useAgents`, not by Claude Code. */
-export type AgentInfo = { status: string; waitingFor?: string | null; sessionId: string | null; name: string | null; since?: number };
+export type AgentInfo = { status: string; waitingFor?: string | null; sessionId: string | null; name: string | null; since?: number; lastActivity?: number | null };
+
+/** A Claude session that ran in a folder and is not open in a tab. */
+export type PastSession = { sessionId: string; title: string; modified: number };
 
 /** The agent waits on the user: a permission prompt, a question, a dialog. */
 export const needsYou = (a: AgentInfo | undefined) => a?.status === "waiting";

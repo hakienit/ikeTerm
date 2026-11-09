@@ -14,7 +14,7 @@ export type Fake = {
   checks?: Record<string, { ok: boolean; timedOut: boolean; tail: string }>;
   worktrees?: { path: string; branch: string | null; isMain: boolean }[];
   /** pty pid -> session info, the shape of `agent_status`. */
-  agents?: Record<number, { status: string; waitingFor?: string; sessionId: string | null; name: string | null }>;
+  agents?: Record<number, { status: string; waitingFor?: string; sessionId: string | null; name: string | null; lastActivity?: number }>;
   worktreeStatus?: Record<string, { changed: number; ahead: number | null; behind: number | null }>;
   usage?: Record<string, unknown>[];
   askAnswer?: string;
@@ -28,6 +28,10 @@ export type Fake = {
   shellInfo?: Record<number, { cwd: string | null; command: string | null }>;
   /** pty pid -> CPU and memory of its process tree, the shape of `tab_usage`. */
   tabUsage?: Record<number, { cpu: number; rssKb: number }>;
+  /** worktree path -> bytes on disk, the shape of `worktree_disk`. */
+  worktreeDisk?: Record<string, number>;
+  /** What `past_sessions_in` lists for any folder, before open sessions are left out. */
+  pastSessions?: { sessionId: string; title: string; modified: number }[];
   /** What `session_search` finds, by session id. */
   sessionHits?: { sessionId: string; snippet: string }[];
   changes?: { path: string; status: string }[];
@@ -69,6 +73,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       ],
       agents: {},
       worktreeStatus: {},
+      worktreeDisk: {},
+      pastSessions: [],
       tabUsage: {},
       usage: [],
       askAnswer: "answer",
@@ -123,6 +129,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       worktree_apply: () => null,
       open_in_editor: () => null,
       worktree_status: () => state.worktreeStatus,
+      worktree_disk: () => state.worktreeDisk,
+      past_sessions_in: (a) => state.pastSessions.filter((s: any) => !a.open.includes(s.sessionId)),
       load_session: () => state.session,
       save_session: (a) => {
         state.saved = a.json;

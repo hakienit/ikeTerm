@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { BellOff, Code, Ellipsis, FolderGit2, GitBranch, GitBranchPlus, Inbox, ListX, PanelLeftClose, Plus, Search, Sparkles, Square, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
-import { AgentDot, elapsed, queueNote, statusLabel, useNow } from "@/components/AgentStatus";
+import { BellOff, Code, Ellipsis, History, FolderGit2, GitBranch, GitBranchPlus, Inbox, ListX, PanelLeftClose, Plus, Search, Sparkles, Square, TerminalSquare, Trash2, X, type LucideIcon } from "lucide-react";
+import { AgentDot, elapsed, queueNote, statusLabel, stuckNote, useNow } from "@/components/AgentStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -9,7 +9,7 @@ import { Logo } from "@/components/Logo";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { needsYou, type AgentInfo, type Tab, type Worktree, type WorktreeStatus } from "@/types";
+import { needsYou, type AgentInfo, type PastSession, type Tab, type Worktree, type WorktreeStatus } from "@/types";
 
 type Props = {
   repos: string[];
@@ -21,6 +21,11 @@ type Props = {
   onCancelQueued: (id: string) => void;
   onStopTab: (id: string) => void;
   worktreeStatus: Record<string, WorktreeStatus>;
+  /** Bytes on disk of each worktree folder. */
+  worktreeDisk: Record<string, number>;
+  /** Claude sessions that ran in a folder and are not open now. */
+  onListSessions: (cwd: string) => Promise<PastSession[]>;
+  onResumeSession: (repo: string, cwd: string, session: PastSession) => void;
   busyCount: number;
   activeId: string | null;
   onSelectRepo: (path: string | null) => void;
@@ -91,6 +96,9 @@ export function Sidebar({
   onCancelQueued,
   onStopTab,
   worktreeStatus,
+  worktreeDisk,
+  onListSessions,
+  onResumeSession,
   busyCount,
   activeId,
   onSelectRepo,
@@ -206,6 +214,9 @@ export function Sidebar({
               onCancelQueued={onCancelQueued}
               onStopTab={onStopTab}
               worktreeStatus={worktreeStatus}
+              worktreeDisk={worktreeDisk}
+              onListSessions={onListSessions}
+              onResumeSession={onResumeSession}
               activeId={activeId}
               onSelectRepo={onSelectRepo}
               onSelectTab={onSelectTab}
@@ -258,9 +269,12 @@ type GroupProps = {
   onRemoveRepo: (path: string) => void;
   onRenameTab: (tab: Tab) => void;
   onOpenWorktree: (repo: string, worktree: Worktree) => void;
+  worktreeDisk: Record<string, number>;
+  onListSessions: (cwd: string) => Promise<PastSession[]>;
+  onResumeSession: (repo: string, cwd: string, session: PastSession) => void;
 };
 
-function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, queued, onCancelQueued, onStopTab, worktreeStatus, activeId, onSelectRepo, onSelectTab, onCloseTab, onNewTask, onRemoveWorktree, onOpenEditor, onPinRepo, onRemoveRepo, onRenameTab, onOpenWorktree }: GroupProps) {
+function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, queued, onCancelQueued, onStopTab, worktreeStatus, worktreeDisk, onListSessions, onResumeSession, activeId, onSelectRepo, onSelectTab, onCloseTab, onNewTask, onRemoveWorktree, onOpenEditor, onPinRepo, onRemoveRepo, onRenameTab, onOpenWorktree }: GroupProps) {
   // Tabs in a directory that git does not list (a stale or manual path) fall under the main worktree.
   const known = new Set(worktrees.map((w) => w.path));
   const main = worktrees.find((w) => w.isMain)?.path ?? path;
@@ -321,6 +335,8 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
                   {w.branch ?? "(detached)"}
                 </button>
                 <StatusText status={worktreeStatus[w.path]} />
+                {worktreeDisk[w.path] !== undefined && <span className="shrink-0 tabular-nums" title={tr("Dung lượng thư mục worktree trên đĩa")}>{sizeText(worktreeDisk[w.path])}</span>}
+                {!w.prunable && <PastSessions name={w.branch ?? w.path} load={() => onListSessions(w.path)} onPick={(s) => onResumeSession(path, w.path, s)} />}
                 {!w.prunable && (
                   <Button variant="ghost" size="icon-xs" aria-label={tr("Mở {name} trong editor", { name: w.branch ?? w.path })} title={tr("Mở thư mục worktree trong editor (đặt bằng editor trong config.json)")} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => onOpenEditor(w.path)}>
                     <Code />
@@ -373,6 +389,11 @@ function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, activ
               {[tab.topic ?? agent.name, statusLabel(agent.status), elapsed(agent.since, now), queued && queueNote(agent.status)].filter(Boolean).join(" · ")}
             </span>
           )}
+          {agent && !tab.exited && stuckNote(agent, now) && (
+            <span className="mt-0.5 block truncate text-xs text-amber-500" title={tr("Transcript không đổi trong lúc agent chạy. Một lệnh build hay test dài cũng trông như vậy. Bấm Dừng nếu nó kẹt thật.")}>
+              {stuckNote(agent, now)}
+            </span>
+          )}
         </span>
         {tab.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
         {tab.exited ? <span className="shrink-0 text-xs">{tr("đã thoát")}</span> : <AgentDot agent={agent} />}
@@ -397,6 +418,43 @@ function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, activ
 export function TabIcon({ tab, className }: { tab: Tab; className?: string }) {
   const Icon = tab.command.length === 0 ? TerminalSquare : Sparkles;
   return <Icon className={className} />;
+}
+
+/** `340 MB`, or `1.2 GB` from 1024 MB. */
+export function sizeText(bytes: number): string {
+  const mb = bytes / 1024 / 1024;
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`;
+}
+
+/** Old Claude sessions of one worktree, loaded when the menu opens. Picking one resumes it in a new tab. */
+function PastSessions({ name, load, onPick }: { name: string; load: () => Promise<PastSession[]>; onPick: (s: PastSession) => void }) {
+  const [list, setList] = useState<PastSession[] | null>(null);
+  const now = useNow();
+  return (
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (!open) return;
+        setList(null);
+        void load().then(setList, () => setList([]));
+      }}
+    >
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-xs" aria-label={tr("Phiên cũ của {name}", { name })} title={tr("Mở lại phiên Claude cũ của worktree này")} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100">
+          <History />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-h-80 w-80 overflow-y-auto">
+        {list === null && <DropdownMenuItem disabled>{tr("Đang tải…")}</DropdownMenuItem>}
+        {list?.length === 0 && <DropdownMenuItem disabled>{tr("Không có phiên cũ")}</DropdownMenuItem>}
+        {list?.map((s) => (
+          <DropdownMenuItem key={s.sessionId} onSelect={() => onPick(s)} className="flex justify-between gap-3">
+            <span className="min-w-0 truncate">{s.title}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">{elapsed(s.modified, now) || tr("vừa xong")}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 /** `±3 ↑1 ↓2`: changed files, commits ahead of and behind upstream. Shows nothing when all are zero. */

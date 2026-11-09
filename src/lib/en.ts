@@ -269,4 +269,12 @@ export const en: Record<string, string> = {
   "Chế độ sáng: giấy kem, mực nâu, đất nung.": "Light mode: cream paper, brown ink, terracotta.",
   "Tím hoàng hôn, hồng đào, màu pastel.": "Dusk purple, peach pink, pastel colors.",
   "Đen trắng, màu chỉ dành cho trạng thái.": "Black and white, color only for status.",
+  "có thể kẹt, {time} không tiến triển": "may be stuck, no progress for {time}",
+  "Transcript không đổi trong lúc agent chạy. Một lệnh build hay test dài cũng trông như vậy. Bấm Dừng nếu nó kẹt thật.": "The transcript has not changed while the agent runs. A long build or test run looks the same. Press Stop if it is really stuck.",
+  "Dung lượng thư mục worktree trên đĩa": "Disk space used by the worktree folder",
+  "Phiên cũ của {name}": "Old sessions of {name}",
+  "Mở lại phiên Claude cũ của worktree này": "Resume an old Claude session of this worktree",
+  "Đang tải…": "Loading…",
+  "Không có phiên cũ": "No old sessions",
+  "vừa xong": "just now",
 };

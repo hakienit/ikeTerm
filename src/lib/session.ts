@@ -20,7 +20,8 @@ export function snapshot(tabs: Tab[], activeId: string | null, agents: Record<st
 /** Command to start a saved tab: `claude` resumes its session when one was recorded, anything else starts as it was. */
 export function resumeCommand(saved: SavedTab): string[] {
   const program = saved.command[0]?.split(/[\\/]/).pop()?.replace(/\.(cmd|exe)$/i, "");
-  return program === "claude" && saved.sessionId ? [...saved.command, "--resume", saved.sessionId] : saved.command;
+  // A tab opened from an old session already carries `--resume`, so drop it before adding the current id.
+  return program === "claude" && saved.sessionId ? [...freshCommand(saved.command), "--resume", saved.sessionId] : saved.command;
 }
 
 

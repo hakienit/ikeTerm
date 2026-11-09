@@ -106,3 +106,15 @@ export function useWorktreeStatus(paths: string[]): Record<string, WorktreeStatu
   );
   return status;
 }
+
+/** Disk use of each worktree folder in bytes, by path. Walking a folder with `node_modules` takes a while, so it reloads every 5 minutes. */
+export function useWorktreeDisk(paths: string[]): Record<string, number> {
+  const [disk, setDisk] = useState<Record<string, number>>({});
+  usePoll(
+    () => (paths.length === 0 ? null : invoke<Record<string, number>>("worktree_disk", { paths })),
+    (next) => setDisk(keepIfSame(next)),
+    [paths.join("\n")],
+    5 * 60_000,
+  );
+  return disk;
+}

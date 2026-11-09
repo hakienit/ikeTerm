@@ -29,6 +29,9 @@ pub struct AgentInfo {
     pub waiting_for: Option<String>,
     pub session_id: Option<String>,
     pub name: Option<String>,
+    /// When the transcript last changed, in ms since the epoch. A busy agent whose transcript has not
+    /// changed for long may be stuck. None without a transcript.
+    pub last_activity: Option<u64>,
 }
 
 /// Reads only the file named after `pid`, so the `<pid>.<hash>.key` files next to it are never touched.
@@ -50,7 +53,13 @@ fn read_session(dir: &Path, pid: u32) -> Option<AgentInfo> {
         waiting_for: file.waiting_for,
         session_id: file.session_id,
         name: file.name,
+        last_activity: None,
     })
+}
+
+fn modified_ms(file: &Path) -> Option<u64> {
+    let time = fs::metadata(file).and_then(|m| m.modified()).ok()?;
+    Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
 }
 
 /// The transcript `<projects>/<project>/<id>.jsonl`, if it exists. The id becomes a file name, so it must not carry a path.
@@ -81,7 +90,9 @@ pub fn agent_status(app: AppHandle, pids: Vec<u32>) -> Result<HashMap<u32, Agent
             // On Windows a `.cmd` shim is the PTY child and the real `claude` runs below it, so its pid carries the file.
             let mut info = read_session(&sessions, pid)
                 .or_else(|| crate::platform::descendants(pid).into_iter().find_map(|child| read_session(&sessions, child)))?;
-            info.session_id = info.session_id.filter(|id| find_transcript(&dirs, id).is_some());
+            let transcript = info.session_id.as_deref().and_then(|id| find_transcript(&dirs, id));
+            info.last_activity = transcript.as_deref().and_then(modified_ms);
+            info.session_id = info.session_id.filter(|_| transcript.is_some());
             Some((pid, info))
         })
         .collect())
@@ -144,6 +155,75 @@ fn search_sessions(projects: &Path, session_ids: &[String], query: &str) -> Vec<
     hits
 }
 
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PastSession {
+    pub session_id: String,
+    pub title: String,
+    /// When the transcript last changed, in ms since the epoch.
+    pub modified: u64,
+}
+
+/// Claude keeps a folder's transcripts in `projects/<the folder path with each non-alphanumeric character as '-'>`.
+/// ponytail: Claude shortens very long names with a hash, and those folders are not found. Match on the `cwd` lines if that bites.
+fn project_dir_name(cwd: &str) -> String {
+    cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+}
+
+/// The newest title Claude gave the session (`/rename`, then its own), else the first prompt typed.
+fn session_title(text: &str) -> Option<String> {
+    let mut title = None;
+    let mut first_prompt = None;
+    for line in text.lines() {
+        if line.contains(r#""type":"custom-title""#) || line.contains(r#""type":"ai-title""#) {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+            // A name set by hand wins over Claude's own title.
+            if let Some(t) = v["customTitle"].as_str() {
+                title = Some((true, t.to_owned()));
+            } else if let Some(t) = v["aiTitle"].as_str().filter(|_| !title.as_ref().is_some_and(|(by_hand, _)| *by_hand)) {
+                title = Some((false, t.to_owned()));
+            }
+        } else if first_prompt.is_none() && line.contains(r#""type":"user""#) {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+            // A string prompt typed by the user. Tool results are arrays, and `<command-name>` lines are not prompts.
+            first_prompt = v["message"]["content"].as_str().filter(|t| v["isMeta"] != true && !t.starts_with('<')).map(str::to_owned);
+        }
+    }
+    let text = title.map(|(_, t)| t).or(first_prompt)?;
+    let line = text.lines().find(|l| !l.trim().is_empty())?.trim();
+    Some(line.chars().take(80).collect())
+}
+
+/// Most recent first, at most `limit`, never the ones in `skip` (sessions open in a tab). Read only.
+fn past_sessions(projects: &Path, cwd: &str, skip: &[String], limit: usize) -> Vec<PastSession> {
+    let Ok(dir) = fs::read_dir(projects.join(project_dir_name(cwd))) else { return vec![] };
+    let mut files: Vec<(u64, String, std::path::PathBuf)> = dir
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let id = path.file_name()?.to_str()?.strip_suffix(".jsonl")?.to_owned();
+            (!skip.contains(&id)).then_some((modified_ms(&path)?, id, path))
+        })
+        .collect();
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    files
+        .into_iter()
+        .filter(|(_, _, path)| fs::metadata(path).is_ok_and(|m| m.len() <= MAX_TRANSCRIPT))
+        .filter_map(|(modified, session_id, path)| {
+            let title = session_title(&fs::read_to_string(&path).ok()?)?;
+            Some(PastSession { session_id, title, modified })
+        })
+        .take(limit)
+        .collect()
+}
+
+/// Claude sessions that ran in folder `cwd` and are not open now, to resume with `claude --resume <id>`.
+#[tauri::command(async)]
+pub fn past_sessions_in(app: AppHandle, cwd: String, open: Vec<String>) -> Result<Vec<PastSession>, String> {
+    let projects = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude/projects");
+    Ok(past_sessions(&projects, &cwd, &open, 20))
+}
+
 #[tauri::command(async)]
 pub fn session_search(app: AppHandle, session_ids: Vec<String>, query: String) -> Result<Vec<SessionHit>, String> {
     let projects = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude/projects");
@@ -177,6 +257,26 @@ mod tests {
         let dirs = project_dirs(&dir);
         assert!(find_transcript(&dirs, "abc-1").is_some());
         assert!(find_transcript(&dirs, "no-transcript-yet").is_none(), "id before first message");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn past_sessions_lists_titled_sessions_of_one_folder_newest_first() {
+        let dir = std::env::temp_dir().join(format!("iketerm-past-{}", std::process::id()));
+        let folder = dir.join(project_dir_name("/w/app.x/t1"));
+        assert!(folder.ends_with("-w-app-x-t1"));
+        fs::create_dir_all(&folder).unwrap();
+        let write = |id: &str, text: &str| {
+            fs::write(folder.join(format!("{id}.jsonl")), text).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        write("old", concat!(r#"{"type":"user","message":{"content":"<command-name>/clear</command-name>"}}"#, "\n", r#"{"type":"user","message":{"content":"fix the login\nbug please"}}"#));
+        write("named", concat!(r#"{"type":"ai-title","aiTitle":"Claude's title"}"#, "\n", r#"{"type":"custom-title","customTitle":"my name"}"#, "\n", r#"{"type":"ai-title","aiTitle":"later title"}"#));
+        write("empty", r#"{"type":"user","message":{"content":[{"type":"tool_result"}]}}"#);
+        write("open", r#"{"type":"ai-title","aiTitle":"open now"}"#);
+        let got: Vec<(String, String)> = past_sessions(&dir, "/w/app.x/t1", &["open".into()], 10).into_iter().map(|s| (s.session_id, s.title)).collect();
+        assert_eq!(got, [("named".into(), "my name".into()), ("old".into(), "fix the login".into())]);
+        assert!(past_sessions(&dir, "/elsewhere", &[], 10).is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
 
