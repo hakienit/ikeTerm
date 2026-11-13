@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -23,6 +23,8 @@ import { SettingsDialog } from "@/components/SettingsDialog";
 import { RenameDialog } from "@/components/RenameDialog";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { AgentsBoard } from "@/components/AgentsBoard";
+// three.js is large, so the Office view loads on first use.
+const OfficeView = lazy(() => import("@/components/OfficeView"));
 import { TerminalView } from "@/components/TerminalView";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -71,6 +73,9 @@ export default function App() {
   /** Divider positions of the pane grid, per layout. Saved with the session. */
   const [paneSplits, setPaneSplits] = useState<Record<string, Splits>>({});
   const [view, setView] = useState<View>("terminal");
+  // The Office view mounts on first open and then stays mounted behind the terminal, so its music and history survive.
+  const officeSeen = useRef(false);
+  if (view === "office") officeSeen.current = true;
   const [worktrees, setWorktrees] = useState<Record<string, Worktree[]>>({});
   const [postCreate, setPostCreate] = useState("");
   const [maxBusy, setMaxBusy] = useState(3);
@@ -106,6 +111,8 @@ export default function App() {
   const tabs = useMemo(() => withLabels(rawTabs, agents, shells), [rawTabs, agents, shells]);
   // Tabs of the current repo, in strip order. Other repos' tabs stay mounted but hidden.
   const shown = tabs.filter((t) => t.repo === repo);
+  // Agent tabs of every repo for the Office; memoized so its data is not rebuilt on every render.
+  const agentTabs = useMemo(() => tabs.filter((t) => t.command.length > 0), [tabs]);
   // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.
   const worktreeStatus = useWorktreeStatus(Object.values(worktrees).flatMap((list) => list.map((w) => w.path)));
   const worktreeDisk = useWorktreeDisk(Object.values(worktrees).flatMap((list) => list.filter((w) => !w.prunable).map((w) => w.path)));
@@ -225,7 +232,11 @@ export default function App() {
   // The search bar belongs to one tab, so it closes when another tab becomes active.
   useEffect(() => setSearchOpen(false), [activeId]);
   // Picking a tab by any route (sidebar, Cmd+J, Cmd+Shift+N, a new tab) shows its terminal, never a board that hides it.
-  useEffect(() => setView("terminal"), [activeId]);
+  const stayInOffice = useRef(false);
+  useEffect(() => {
+    if (stayInOffice.current) stayInOffice.current = false;
+    else setView("terminal");
+  }, [activeId]);
 
   // Dropped files become shell-quoted paths typed into the active tab, with no Enter.
   useEffect(() => {
@@ -379,6 +390,23 @@ export default function App() {
 
   function patchTab(id: string, patch: Partial<Tab>) {
     setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  }
+
+  /** Office "Giao việc": an agent tab of the chosen kind in that worktree, with the prompt pasted once Claude is up. */
+  function assignTask(target: string | null, cwd: string | null, kind: string, prompt: string) {
+    const agentsPresets = presets.filter((p) => p.command.length > 0);
+    const preset = agentsPresets.find((p) => p.command.join(" ").includes(kind)) ?? agentsPresets[0] ?? presets[0];
+    const id = addTab(preset, target, cwd);
+    // ponytail: the paste waits for a Claude session file, so Codex and Gemini tabs get no prompt. Watch their output if needed.
+    pendingPrompts.current[id] = prompt;
+    stayInOffice.current = true; // the new desk appears in the office; the user stays there
+  }
+  /** Office chat: submit now when the agent is idle, else queue it for when it turns idle. */
+  function officeSend(id: string, text: string) {
+    const status = agents[id]?.status;
+    // Only idle: on a waiting prompt the Enter after the paste would pick its default answer ("Yes").
+    if (status === "idle") submitPrompt(id, text).catch((e) => setError(String(e)));
+    else setQueued((q) => ({ ...q, [id]: text }));
   }
 
   /** Esc interrupts the turn that Claude Code is on and keeps the tab and the session. ponytail: background commands it started keep running. Kill the process tree if people need that. */
@@ -735,6 +763,22 @@ export default function App() {
                 );
               })}
             </div>
+            {officeSeen.current && (
+              <Suspense fallback={null}>
+                <OfficeView
+                  visible={view === "office"}
+                  tabs={agentTabs}
+                  agents={agents}
+                  worktrees={worktrees}
+                  usage={usage}
+                  queued={queued}
+                  onSend={officeSend}
+                  onOpen={selectTab}
+                  onAssign={assignTask}
+                  onError={setError}
+                />
+              </Suspense>
+            )}
             {view === "agents" && (
               <AgentsBoard
                 tabs={shown.filter((t) => t.command.length > 0)}

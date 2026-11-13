@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { joinArgs, splitArgs } from "@/lib/args";
 import { tr } from "@/lib/i18n";
+import { OFFICE_MODE_KEY } from "@/lib/officeMode";
 import type { LoadedConfig } from "@/types";
 
 type Props = {
@@ -45,6 +46,8 @@ export function SettingsDialog({ open, onOpenChange, config, onSaved }: Props) {
   const [compare, setCompare] = useState(config.compareCommand);
   const [maxBusy, setMaxBusy] = useState(String(config.maxBusyAgents));
   const [fullscreen, setFullscreen] = useState(config.claudeFullscreen);
+  // Office time slider: a per-machine view preference, kept in localStorage like the theme.
+  const [officeTime, setOfficeTime] = useState(() => localStorage.getItem(OFFICE_MODE_KEY) !== "3d");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const invalid = problem(presets, snippets, maxBusy);
@@ -65,6 +68,7 @@ export function SettingsDialog({ open, onOpenChange, config, onSaved }: Props) {
           claudeFullscreen: fullscreen,
         },
       });
+      localStorage.setItem(OFFICE_MODE_KEY, officeTime ? "4d" : "3d");
       onSaved(saved);
       onOpenChange(false);
     } catch (e) {
@@ -134,6 +138,10 @@ export function SettingsDialog({ open, onOpenChange, config, onSaved }: Props) {
               <Field orientation="horizontal">
                 <input id="set-full" type="checkbox" className="size-4 accent-primary" checked={fullscreen} onChange={(e) => setFullscreen(e.target.checked)} />
                 <FieldLabel htmlFor="set-full">{tr("Chạy tab claude ở chế độ fullscreen (áp dụng cho tab mới)")}</FieldLabel>
+              </Field>
+              <Field orientation="horizontal">
+                <input id="set-office-time" type="checkbox" className="size-4 accent-primary" checked={officeTime} onChange={(e) => setOfficeTime(e.target.checked)} />
+                <FieldLabel htmlFor="set-office-time">{tr("Office: thanh thời gian xem lại 30 phút (4D)")}</FieldLabel>
               </Field>
             </FieldSet>
             <FieldSet>

@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ikeTerm Office preview</title>
+<style>
+  :root {
+    --bg: #0b0b10; --side: #121219; --card: #17171f; --line: #26263a; --text: #e6e6f0; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --shell: #8b8bf7; --error: #f87171; --idle: #6b6b80;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif; overflow: hidden; }
+  #app { display: grid; grid-template-rows: 48px 1fr auto; height: 100%; }
+  header { display: flex; align-items: center; gap: 10px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--side); }
+  header b { font-weight: 600; }
+  .seg { display: inline-flex; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--mut); padding: 5px 12px; border-radius: 8px; font: inherit; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  .spacer { flex: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--mut); font-size: 12px; white-space: nowrap; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  main { position: relative; min-height: 0; }
+  canvas { display: block; width: 100%; height: 100%; outline: none; }
+  #hud { position: absolute; top: 12px; left: 12px; display: grid; gap: 6px; font-size: 12px; pointer-events: none; }
+  #hud .chip { pointer-events: auto; }
+  #legend { position: absolute; bottom: 12px; left: 12px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 60%; }
+  #card { position: absolute; top: 12px; right: 12px; width: 300px; max-height: calc(100% - 24px); overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: none; }
+  #card h3 { margin: 0 0 2px; font-size: 14px; }
+  #card .sub { color: var(--mut); font-size: 12px; margin-bottom: 10px; }
+  #card ul { list-style: none; padding: 0; margin: 6px 0 10px; display: grid; gap: 4px; }
+  #card li { display: flex; gap: 6px; align-items: baseline; font-size: 12px; }
+  #card li code { color: var(--mut); font-size: 11px; }
+  #card .sec { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut); margin-top: 8px; }
+  #card .actions { display: flex; gap: 6px; margin-top: 8px; }
+  #card button, footer button { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: inherit; cursor: pointer; }
+  #card button.primary { background: var(--acc); border-color: var(--acc); color: #fff; }
+  footer { display: none; align-items: center; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--side); }
+  footer.on { display: flex; }
+  footer input[type=range] { flex: 1; accent-color: var(--acc); }
+  #note { position: absolute; bottom: 12px; right: 12px; max-width: 340px; font-size: 12px; color: var(--mut); background: color-mix(in srgb, var(--card) 85%, transparent); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  #note b { color: var(--text); }
+  @media (max-width: 760px) { #card { width: calc(100% - 24px); top: auto; bottom: 12px; max-height: 50%; } #note { display: none; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <b>ikeTerm</b>
+    <div class="seg" role="group" aria-label="View">
+      <button aria-pressed="false" disabled title="Có sẵn trong app">Terminal</button>
+      <button aria-pressed="false" disabled title="Có sẵn trong app">Agents</button>
+      <button aria-pressed="true">Office</button>
+    </div>
+    <div class="seg" role="group" aria-label="Phương án">
+      <button id="opt3d" aria-pressed="true">A · 3D live</button>
+      <button id="opt4d" aria-pressed="false">B · 4D (3D + thời gian)</button>
+    </div>
+    <span class="spacer"></span>
+    <span class="chip"><span class="dot" style="background:var(--waiting)"></span><span id="cntWait">0</span> cần bạn</span>
+    <span class="chip"><span class="dot" style="background:var(--busy)"></span><span id="cntBusy">0</span> đang chạy</span>
+  </header>
+  <main>
+    <canvas id="c" tabindex="0" aria-label="Văn phòng 3D các agent. Bấm vào một agent để xem chi tiết."></canvas>
+    <div id="hud">
+      <span class="chip" id="perf">render: —</span>
+      <label class="chip"><input type="checkbox" id="motion"> giảm chuyển động</label>
+    </div>
+    <div id="legend">
+      <span class="chip"><span class="dot" style="background:var(--busy)"></span>busy (gõ phím)</span>
+      <span class="chip"><span class="dot" style="background:var(--waiting)"></span>waiting (bong bóng !)</span>
+      <span class="chip"><span class="dot" style="background:var(--shell)"></span>shell (lệnh nền)</span>
+      <span class="chip"><span class="dot" style="background:var(--error)"></span>stuck &gt;10 phút</span>
+      <span class="chip"><span class="dot" style="background:var(--idle)"></span>idle</span>
+      <span class="chip">ghế nhỏ = subagent</span>
+      <span class="chip">màn hình phụ = bash/monitor nền</span>
+      <span class="chip">tủ rack = port dev server</span>
+      <span class="chip">sảnh = session --bg</span>
+    </div>
+    <div id="card" role="dialog" aria-label="Chi tiết agent"></div>
+    <div id="note"><b>Dữ liệu mẫu.</b> Kéo để xoay, cuộn để zoom, bấm agent để xem chi tiết. Ô "render" cho thấy số frame thực vẽ: chỉ vẽ khi có thay đổi hoặc có agent đang chạy, tối đa 30 fps, dừng khi tab ẩn.</div>
+  </main>
+  <footer id="timeline">
+    <button id="play" aria-label="Phát lại">▶</button>
+    <span class="chip" id="tLabel">bây giờ</span>
+    <input type="range" id="t" min="-1800" max="0" step="5" value="0" aria-label="Thời điểm (30 phút qua)">
+    <span class="chip">−30 phút … bây giờ</span>
+  </footer>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+// ---------- sample data: what session_activity / listening_ports / background_sessions would return ----------
+const C = { busy: 0x3ecf8e, waiting: 0xf5a524, shell: 0x8b8bf7, stuck: 0xf87171, idle: 0x6b6b80 };
+const rooms = [
+  { name: "yellowtail", branch: "hakienit/yellowtail", agents: [
+      { name: "office-view", status: "busy", topic: "Building Office view", subs: [["Explore", "Map agent views", true], ["general-purpose", "P0 Rust activity layer", false]], tasks: [["bash", "npm run dev", true]], cpu: "14% · 512 MB" },
+      { name: "fix-telex", status: "waiting", waitingFor: "permission prompt", topic: "Edit src/lib/telex.ts", subs: [], tasks: [], cpu: "0% · 230 MB" },
+    ], ports: [[5173, "vite"], [1420, "tauri dev"]] },
+  { name: "hba-fe", branch: "feat/leave-api", agents: [
+      { name: "leave-api", status: "shell", topic: "Waiting on pnpm test", subs: [["hba:qa-engineer", "Write acceptance tests", false]], tasks: [["bash", "pnpm test --watch", true], ["monitor", "CI pipeline #812", true]], cpu: "38% · 1.1 GB" },
+      { name: "review", status: "stuck", topic: "Reviewing MR !214", subs: [["hba:code-reviewer", "Cold review", false], ["hba:security-reviewer", "Auth review", false], ["hba:ux-reviewer", "UX journey", true]], tasks: [["workflow", "review-changes (3/5)", true]], cpu: "2% · 410 MB" },
+      { name: "docs", status: "idle", topic: "Done: updated README", subs: [], tasks: [], cpu: "0% · 180 MB" },
+    ], ports: [[3000, "next dev"]] },
+  { name: "test-bench", branch: "main", agents: [
+      { name: "bench-68", status: "idle", topic: "Idle", subs: [], tasks: [], cpu: "0% · 160 MB" },
+    ], ports: [] },
+];
+const lobby = [ { name: "nightly-audit", status: "busy", topic: "claude --bg · audit deps" }, { name: "triage", status: "waiting", topic: "claude --bg · input needed" } ];
+
+// 30-minute history per agent for option B, as [secondsAgoStart, status] segments.
+const STATES = ["busy", "idle", "waiting", "shell", "busy", "busy"];
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+for (const a of [...rooms.flatMap(r => r.agents), ...lobby]) {
+  a.history = []; let t = -1800;
+  while (t < -60) { a.history.push([t, STATES[Math.floor(rnd() * STATES.length)]]); t += 60 + Math.floor(rnd() * 360); }
+  a.history.push([Math.max(t, -60), a.status]);
+}
+const statusAt = (a, t) => { let s = a.history[0][1]; for (const [at, st] of a.history) if (at <= t) s = st; return s; };
+
+// ---------- scene ----------
+const canvas = document.getElementById("c");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power" });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); // ponytail: cap DPR, the biggest GPU win on Retina
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0b10);
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
+camera.position.set(22, 20, 22);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = false; controls.maxPolarAngle = Math.PI * 0.45; controls.minZoom = 0.5; controls.maxZoom = 3;
+controls.target.set(0, 0, 0);
+scene.add(new THREE.HemisphereLight(0xc8c8ff, 0x202030, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(8, 16, 6); scene.add(sun);
+
+const box = new THREE.BoxGeometry(1, 1, 1), cap = new THREE.CapsuleGeometry(0.28, 0.5, 4, 8), ball = new THREE.SphereGeometry(0.22, 12, 10);
+const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
+function mesh(geo, m, [x, y, z], [sx, sy, sz] = [1, 1, 1]) { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); return o; }
+function label(text, color = "#e6e6f0", size = 0.5) {
+  const cv = document.createElement("canvas"), ctx = cv.getContext("2d"); const px = 48;
+  ctx.font = `600 ${px}px system-ui`; cv.width = Math.ceil(ctx.measureText(text).width) + 24; cv.height = px + 20;
+  ctx.font = `600 ${px}px system-ui`; ctx.fillStyle = color; ctx.textBaseline = "middle"; ctx.fillText(text, 12, cv.height / 2);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false }));
+  s.scale.set(size * cv.width / cv.height, size, 1); return s;
+}
+
+const agents3d = []; // { data, group, body, screen, ring, bang, hands, tower }
+const pickable = [];
+const ROOM_W = 9, ROOM_D = 7;
+const totalW = rooms.length * (ROOM_W + 1.5);
+rooms.forEach((room, ri) => {
+  const ox = ri * (ROOM_W + 1.5) - totalW / 2 + ROOM_W / 2, oz = -2;
+  scene.add(mesh(box, mat(0x17171f), [ox, -0.1, oz], [ROOM_W, 0.2, ROOM_D]));
+  scene.add(mesh(box, mat(0x1d1d2a), [ox, 1, oz - ROOM_D / 2], [ROOM_W, 2.2, 0.15]));
+  const l = label(`${room.name} · ${room.branch}`, "#b9b9d0", 0.45); l.position.set(ox, 2.6, oz - ROOM_D / 2); scene.add(l);
+  room.agents.forEach((a, ai) => addAgent(a, ox - ROOM_W / 2 + 2 + ai * 2.7, oz - 1));
+  // server rack: one LED per listening port
+  if (room.ports.length) {
+    const rx = ox + ROOM_W / 2 - 0.8, rz = oz + ROOM_D / 2 - 1;
+    scene.add(mesh(box, mat(0x22222e), [rx, 0.9, rz], [0.9, 1.8, 0.7]));
+    room.ports.forEach(([port, cmd], pi) => {
+      const led = mesh(box, mat(0x3ecf8e, { emissive: 0x3ecf8e, emissiveIntensity: 1.2 }), [rx - 0.36, 1.5 - pi * 0.35, rz + 0.36], [0.12, 0.12, 0.02]);
+      scene.add(led);
+      const pl = label(`:${port} ${cmd}`, "#3ecf8e", 0.32); pl.position.set(rx, 2.1 + pi * 0.35, rz); scene.add(pl);
+    });
+  }
+});
+// lobby for detached `claude --bg` sessions
+const lz = 5.2;
+scene.add(mesh(box, mat(0x141420), [0, -0.12, lz], [totalW - 1.5, 0.16, 3]));
+const ll = label("Sảnh · session chạy nền (--bg)", "#8a8aa3", 0.4); ll.position.set(-totalW / 2 + 4, 0.6, lz + 1.2); scene.add(ll);
+lobby.forEach((a, i) => addAgent(a, -2 + i * 3, lz, true));
+
+function addAgent(a, x, z, noDesk = false) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); scene.add(g);
+  const it = { data: a, group: g };
+  if (!noDesk) {
+    g.add(mesh(box, mat(0x2a2a3a), [0, 0.45, -0.5], [1.6, 0.9, 0.8]));
+    g.add(mesh(box, mat(0x0f0f15), [0, 1.25, -0.75], [0.9, 0.6, 0.06]));
+    it.screen = mesh(box, mat(0x000000, { emissive: 0xffffff, emissiveIntensity: 1 }), [0, 1.25, -0.71], [0.8, 0.5, 0.02]);
+    g.add(it.screen);
+  }
+  it.ring = mesh(new THREE.TorusGeometry(0.45, 0.04, 6, 24), mat(0xffffff, { emissive: 0xffffff, emissiveIntensity: 0.8 }), [0, 0.03, 0.3]);
+  it.ring.rotation.x = Math.PI / 2; g.add(it.ring);
+  it.body = mesh(cap, mat(0xffffff), [0, 0.65, 0.3]); g.add(it.body);
+  it.head = mesh(ball, mat(0xf0d8c0), [0, 1.25, 0.3]); g.add(it.head);
+  it.bang = label("!", "#f5a524", 0.7); it.bang.position.set(0, 2.25, 0.3); g.add(it.bang);
+  const nl = label(a.name, "#e6e6f0", 0.32); nl.position.set(0, 1.7, 0.3); g.add(nl);
+  // subagents: small figures on stools next to the parent, linked by a line
+  it.subs = (a.subs || []).map(([type, , bg], si) => {
+    const sx = 0.95 + (si % 2) * 0.6, sz = 0.2 + Math.floor(si / 2) * 0.6;
+    const s = mesh(cap, mat(0xffffff), [sx, 0.38, sz], [0.55, 0.55, 0.55]);
+    const h = mesh(ball, mat(0xf0d8c0), [sx, 0.75, sz], [0.6, 0.6, 0.6]);
+    g.add(s, h);
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.9, 0.3), new THREE.Vector3(sx, 0.6, sz)]), new THREE.LineDashedMaterial({ color: bg ? 0x8b8bf7 : 0x55556a, dashSize: 0.08, gapSize: 0.06 }));
+    line.computeLineDistances(); g.add(line);
+    return { s, sx };
+  });
+  // background tasks: side monitors (bash), radar (monitor), stacked crates (workflow)
+  it.tasks = (a.tasks || []).map(([kind], ti) => {
+    const tx = -1.05 - ti * 0.15, tz = -0.4 + ti * 0.5;
+    if (kind === "monitor") { const d = mesh(new THREE.ConeGeometry(0.22, 0.25, 12, 1, true), mat(0x8b8bf7, { emissive: 0x8b8bf7, emissiveIntensity: 0.5, side: THREE.DoubleSide }), [tx, 1.15, tz]); d.rotation.x = Math.PI; g.add(d); return { kind, o: d }; }
+    if (kind === "workflow") { const w = new THREE.Group(); for (let k = 0; k < 5; k++) w.add(mesh(box, mat(k < 3 ? 0x3ecf8e : 0x33334a), [tx, 0.15 + k * 0.22, tz], [0.3, 0.18, 0.3])); g.add(w); return { kind, o: w }; }
+    const m = mesh(box, mat(0x000000, { emissive: 0x8b8bf7, emissiveIntensity: 1 }), [tx, 1.0, tz], [0.05, 0.35, 0.45]); g.add(m); return { kind, o: m };
+  });
+  // option B: a time tower behind the desk, one slab per minute, oldest at the bottom
+  it.tower = new THREE.Group(); it.tower.position.set(0, 0, noDesk ? -0.6 : -1.15); g.add(it.tower);
+  for (let m = 0; m < 30; m++) {
+    const st = statusAt(a, -1800 + m * 60);
+    const slab = mesh(box, mat(C[st] ?? C.idle, { emissive: C[st] ?? C.idle, emissiveIntensity: 0.35, transparent: true, opacity: 0.85 }), [0, 0.06 + m * 0.07, 0], [0.5, 0.06, 0.16]);
+    slab.userData.t = -1800 + m * 60; it.tower.add(slab);
+  }
+  it.cursor = mesh(box, mat(0xffffff, { emissive: 0xffffff, emissiveIntensity: 1 }), [0, 0, 0], [0.62, 0.015, 0.22]);
+  it.tower.add(it.cursor);
+  [it.body, it.head, ...(it.screen ? [it.screen] : [])].forEach(o => { o.userData.agent = it; pickable.push(o); });
+  agents3d.push(it);
+}
+
+// ---------- state ----------
+let mode = "3d", t = 0, reduced = matchMedia("(prefers-reduced-motion: reduce)").matches, selected = null;
+document.getElementById("motion").checked = reduced;
+function applyStatus() {
+  let wait = 0, busy = 0;
+  for (const it of agents3d) {
+    const st = mode === "4d" ? statusAt(it.data, t) : it.data.status;
+    it.status = st;
+    if (st === "waiting") wait++; if (st === "busy" || st === "shell") busy++;
+    const col = C[st] ?? C.idle;
+    it.body.material.color.setHex(col);
+    it.ring.material.color.setHex(col); it.ring.material.emissive.setHex(col);
+    if (it.screen) { it.screen.material.emissive.setHex(st === "idle" ? 0x15151d : col); it.screen.material.emissiveIntensity = st === "idle" ? 0.4 : 0.9; }
+    it.bang.visible = st === "waiting";
+    it.subs.forEach(({ s }) => s.material.color.setHex(st === "idle" ? C.idle : 0xb9b9ff));
+    it.tower.visible = mode === "4d";
+    it.cursor.position.y = 0.06 + ((t + 1800) / 60) * 0.07;
+  }
+  document.getElementById("cntWait").textContent = wait;
+  document.getElementById("cntBusy").textContent = busy;
+  invalidate();
+}
+
+// ---------- render loop: on demand, 30 fps cap only while something animates ----------
+let frames = 0, needs = true, last = 0, rafId = 0;
+const animating = () => !reduced && !document.hidden && (playing || agents3d.some(a => a.status === "busy" || a.status === "waiting" || a.status === "shell" || a.status === "stuck"));
+function invalidate() { needs = true; if (!rafId) rafId = requestAnimationFrame(loop); }
+function loop(now) {
+  rafId = 0;
+  const anim = animating();
+  if (anim && now - last < 33) { rafId = requestAnimationFrame(loop); return; }
+  if (playing) { t = Math.min(0, t + (now - last) / 1000 * 60); slider.value = t; tLabel(); if (t >= 0) stopPlay(); applyStatusNoInvalidate(); }
+  last = now;
+  if (anim) tick(now / 1000);
+  if (needs || anim) { renderer.render(scene, camera); frames++; needs = false; }
+  if (anim) rafId = requestAnimationFrame(loop);
+}
+function applyStatusNoInvalidate() { const n = needs; applyStatus(); needs = n || true; }
+function tick(s) {
+  for (const it of agents3d) {
+    const st = it.status;
+    it.body.position.y = 0.65 + (st === "busy" ? Math.sin(s * 14) * 0.03 : 0);
+    it.head.position.y = 1.25 + (st === "busy" ? Math.sin(s * 14 + 1) * 0.03 : 0);
+    if (it.screen && (st === "busy" || st === "shell")) it.screen.material.emissiveIntensity = 0.7 + Math.sin(s * 9) * 0.25;
+    if (st === "waiting") it.bang.position.y = 2.25 + Math.sin(s * 4) * 0.12;
+    if (st === "stuck") it.ring.material.emissiveIntensity = 0.5 + Math.abs(Math.sin(s * 3)) * 1.5;
+    for (const tk of it.tasks) if (tk.kind === "monitor") tk.o.rotation.y = s * 2; else if (tk.kind === "bash") tk.o.material.emissiveIntensity = 0.6 + Math.sin(s * 7) * 0.4;
+  }
+}
+setInterval(() => { document.getElementById("perf").textContent = `render: ${frames} frame/s · ${animating() ? "đang animate (≤30fps)" : "đứng yên (0 fps)"}`; frames = 0; }, 1000);
+document.addEventListener("visibilitychange", invalidate);
+controls.addEventListener("change", invalidate);
+
+function resize() {
+  const r = canvas.parentElement.getBoundingClientRect(); const asp = r.width / r.height, v = 9;
+  camera.left = -v * asp; camera.right = v * asp; camera.top = v; camera.bottom = -v; camera.updateProjectionMatrix();
+  renderer.setSize(r.width, r.height, false); invalidate();
+}
+new ResizeObserver(resize).observe(canvas.parentElement);
+
+// ---------- picking + detail card ----------
+const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(); let downAt = null;
+canvas.addEventListener("pointerdown", e => downAt = [e.clientX, e.clientY]);
+canvas.addEventListener("pointerup", e => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) return;
+  const r = canvas.getBoundingClientRect();
+  ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  const hit = ray.intersectObjects(pickable)[0];
+  showCard(hit?.object.userData.agent ?? null);
+});
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const DOT = st => `<span class="dot" style="background:#${(C[st] ?? C.idle).toString(16).padStart(6, "0")}"></span>`;
+function showCard(it) {
+  const el = document.getElementById("card");
+  if (selected) selected.ring.scale.setScalar(1);
+  selected = it; if (!it) { el.style.display = "none"; invalidate(); return; }
+  it.ring.scale.setScalar(1.35);
+  const a = it.data, st = it.status;
+  el.innerHTML = `<h3>${DOT(st)} ${esc(a.name)}</h3>
+    <div class="sub">${esc(st)}${a.waitingFor ? " · " + esc(a.waitingFor) : ""} · ${esc(a.cpu ?? "")}</div>
+    <div>${esc(a.topic)}</div>
+    <div class="sec">Subagents (${(a.subs || []).length})</div>
+    <ul>${(a.subs || []).map(([ty, d, done]) => `<li>${done ? "✓" : "⟳"} <span>${esc(d)}</span> <code>${esc(ty)}</code></li>`).join("") || "<li>—</li>"}</ul>
+    <div class="sec">Tác vụ nền (${(a.tasks || []).length})</div>
+    <ul>${(a.tasks || []).map(([k, d, run]) => `<li>${run ? "⟳" : "✓"} <code>${esc(k)}</code> <span>${esc(d)}</span></li>`).join("") || "<li>—</li>"}</ul>
+    <div class="actions"><button class="primary">Mở tab</button>${st === "waiting" ? "<button>Trả lời</button>" : ""}<button>Stop</button></div>`;
+  el.style.display = "block"; invalidate();
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape") showCard(null); });
+
+// ---------- option switch + timeline ----------
+const slider = document.getElementById("t"); let playing = false;
+const tLabel = () => document.getElementById("tLabel").textContent = t >= 0 ? "bây giờ" : `${Math.round(-t / 60)} phút trước`;
+function setMode(m) {
+  mode = m; t = 0; slider.value = 0; tLabel();
+  document.getElementById("opt3d").setAttribute("aria-pressed", m === "3d");
+  document.getElementById("opt4d").setAttribute("aria-pressed", m === "4d");
+  document.getElementById("timeline").classList.toggle("on", m === "4d");
+  requestAnimationFrame(resize); applyStatus();
+}
+function stopPlay() { playing = false; document.getElementById("play").textContent = "▶"; }
+document.getElementById("opt3d").onclick = () => setMode("3d");
+document.getElementById("opt4d").onclick = () => setMode("4d");
+slider.oninput = () => { t = +slider.value; tLabel(); applyStatus(); };
+document.getElementById("play").onclick = () => {
+  if (playing) return stopPlay();
+  if (t >= 0) t = -1800; playing = true; last = performance.now(); document.getElementById("play").textContent = "❚❚"; invalidate();
+};
+document.getElementById("motion").onchange = e => { reduced = e.target.checked; invalidate(); };
+
+setMode("3d");
+</script>
+</body>
+</html>

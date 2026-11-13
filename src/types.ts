@@ -82,3 +82,41 @@ export type UsageRow = {
   cacheCreate: number;
   cacheRead: number;
 };
+
+/** A subagent a session started, from `session_activity`. */
+export type Subagent = {
+  id: string;
+  agentType: string;
+  description: string;
+  background: boolean;
+  finished: boolean;
+  lastActivity: number | null;
+};
+
+/** A background Bash or Monitor command and its last printed lines. */
+export type BackgroundTask = {
+  id: string;
+  running: boolean;
+  lastActivity: number | null;
+  tail: string;
+};
+
+export type Activity = {
+  subagents: Subagent[];
+  tasks: BackgroundTask[];
+};
+
+export type ListeningPort = {
+  port: number;
+  pid: number;
+  command: string;
+};
+
+/** A live Claude session no terminal runs, such as `claude --bg`. */
+export type BackgroundSession = {
+  sessionId: string;
+  pid: number;
+  cwd: string;
+  name: string | null;
+  status: string | null;
+};

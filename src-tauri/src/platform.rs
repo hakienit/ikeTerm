@@ -1,5 +1,4 @@
 //! What differs between macOS and Windows when starting and watching a process.
-#[cfg(any(windows, test))]
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -53,9 +52,8 @@ fn launch(command: &[String], windows: bool, resolve: impl Fn(&str) -> PathBuf) 
     argv
 }
 
-#[cfg(any(windows, test))]
 /// `root` and every process below it, from `(pid, parent pid)` pairs. A reused pid can make a loop, so each is visited once.
-fn descendants_of(root: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
+pub(crate) fn descendants_of(root: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
     let mut seen = HashSet::from([root]);
     let mut found = vec![];
     let mut queue = vec![root];

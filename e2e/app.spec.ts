@@ -1299,6 +1299,15 @@ test("the Agents board groups Claude tabs by status, shows the end of each termi
   await expect(page.locator("main section").nth(3)).toBeHidden();
 });
 
+test("without WebGL the Office view says so instead of breaking", async ({ page }) => {
+  await boot(page);
+  const toggle = page.getByRole("group", { name: "Chế độ xem" });
+  await toggle.getByRole("button", { name: "Office" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "WebGL" })).toBeVisible({ timeout: 10000 });
+  await toggle.getByRole("button", { name: "Terminal" }).click();
+  await expect(toggle.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
+});
+
 test("the Agents board says so when the repo has no Claude tab, and a tab picked from elsewhere returns to the terminal", async ({ page }) => {
   await boot(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();

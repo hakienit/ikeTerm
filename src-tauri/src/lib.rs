@@ -1,3 +1,4 @@
+mod activity;
 mod agents;
 mod claude;
 mod config;
@@ -86,6 +87,10 @@ pub fn run() {
             shell::shell_info,
             shell::tab_usage,
             usage::usage_query,
+            activity::session_activity,
+            activity::listening_ports,
+            activity::background_sessions,
+            activity::session_digest,
             claude::ask_claude,
             claude::cancel_claude,
             claude::claude_version,

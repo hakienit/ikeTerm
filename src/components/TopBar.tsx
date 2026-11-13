@@ -1,4 +1,4 @@
-import { ChartColumn, ChevronRight, Ellipsis, GitCompare, GitFork, LayoutDashboard, LayoutGrid, Palette, PanelLeftOpen, Scale, Send, Settings, Sparkles, TerminalSquare } from "lucide-react";
+import { Armchair, ChartColumn, ChevronRight, Ellipsis, GitCompare, GitFork, LayoutDashboard, LayoutGrid, Palette, PanelLeftOpen, Scale, Send, Settings, Sparkles, TerminalSquare } from "lucide-react";
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 const isMac = navigator.platform.startsWith("Mac");
 
-export type View = "terminal" | "agents";
+export type View = "terminal" | "agents" | "office";
 
 type Props = {
   /** Sidebar is folded: the bar then carries the logo and the unfold button, on the window-button row. */
@@ -78,11 +78,11 @@ export function TopBar({ collapsed, onExpand, view, onView, repo, branch, tabTit
           </span>
         )}
         <div role="group" aria-label={tr("Chế độ xem")} className="flex rounded-lg border p-0.5">
-          {(["terminal", "agents"] as const).map((v) => (
-            <Button key={v} variant={view === v ? "secondary" : "ghost"} size="sm" aria-pressed={view === v} aria-label={v === "terminal" ? "Terminal" : "Agents"} title={v === "terminal" ? "Terminal" : "Agents"} onClick={() => onView(v)}>
+          {([["terminal", "Terminal", TerminalSquare], ["agents", "Agents", LayoutDashboard], ["office", "Office", Armchair]] as const).map(([v, name, Icon]) => (
+            <Button key={v} variant={view === v ? "secondary" : "ghost"} size="sm" aria-pressed={view === v} aria-label={name} title={name} onClick={() => onView(v)}>
               {/* A narrow bar keeps only the icon. */}
-              {v === "terminal" ? <TerminalSquare className="hidden @max-2xl:block" /> : <LayoutDashboard className="hidden @max-2xl:block" />}
-              <span className="@max-2xl:hidden">{v === "terminal" ? "Terminal" : "Agents"}</span>
+              <Icon className="hidden @max-2xl:block" />
+              <span className="@max-2xl:hidden">{name}</span>
             </Button>
           ))}
         </div>

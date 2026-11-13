@@ -1,0 +1,183 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { ask as confirmDialog } from "@tauri-apps/plugin-dialog";
+import { basename, branchOf, tabDir } from "@/components/Sidebar";
+import { tr, useLang } from "@/lib/i18n";
+import { officeMode } from "@/lib/officeMode";
+import { currentThemeId } from "@/lib/themes";
+import { useBackgroundSessions, useListeningPorts, useSessionActivity, usageText } from "@/lib/tracking";
+import { mountOffice, type OfficeAction, type OfficeAgent, type OfficeData, type OfficeScene, type OfficeSession } from "@/office/scene.js";
+import type { AgentInfo, Tab, TabUsage, Worktree } from "@/types";
+
+/** A busy agent whose transcript has not moved for this long shows as stuck (same rule as the Agents board's note). */
+const STUCK_MS = 10 * 60_000;
+
+/** What `session_digest` returns. */
+type Digest = { model: string | null; effort: string | null; contextUsed: number | null; started: number | null; lastActivity: number | null; messages: OfficeSession["messages"] };
+
+
+type Props = {
+  /** Shown or kept mounted behind the terminal, so music and history survive switching views. */
+  visible: boolean;
+  /** Agent tabs of every repo. */
+  tabs: Tab[];
+  agents: Record<string, AgentInfo>;
+  worktrees: Record<string, Worktree[]>;
+  usage: Record<string, TabUsage>;
+  queued: Record<string, string>;
+  /** Pastes and submits now when the agent is idle or waiting, else queues it. */
+  onSend: (id: string, text: string) => void;
+  onOpen: (tab: Tab) => void;
+  /** Opens an agent tab in a worktree and pastes `prompt` once the agent is up. */
+  onAssign: (repo: string | null, cwd: string | null, kind: string, prompt: string) => void;
+  onError: (message: string) => void;
+};
+
+const write = (id: string, data: string) => invoke("pty_write", { id, data });
+/** A slash command typed into Claude Code: the text, then Enter in its own write so it is not taken as a paste. */
+const command = async (id: string, text: string) => {
+  await write(id, text);
+  await new Promise((r) => setTimeout(r, 120));
+  await write(id, "\r");
+};
+
+/** Agents as chibis in a 3D office: one room per repo, one corner per worktree, one desk per agent tab. */
+export default function OfficeView({ visible, tabs, agents, worktrees, usage, queued, onSend, onOpen, onAssign, onError }: Props) {
+  const lang = useLang();
+  const host = useRef<HTMLDivElement>(null);
+  const scene = useRef<OfficeScene | null>(null);
+  /** Set when the scene could not start, such as without WebGL. */
+  const [failed, setFailed] = useState<string | null>(null);
+  // The scene keeps one set of callbacks for its lifetime; they read the latest props through this ref.
+  const live = useRef({ tabs, agents, onSend, onOpen, onAssign, onError, keys: new Map<string, { repo: string | null; cwd: string | null }>() });
+  live.current = { ...live.current, tabs, agents, onSend, onOpen, onAssign, onError };
+
+  const sessions = useMemo(() => Object.fromEntries(tabs.flatMap((t) => (agents[t.id]?.sessionId && t.pid ? [[agents[t.id].sessionId!, t.pid]] : []))), [tabs, agents]);
+  const activity = useSessionActivity(sessions, visible);
+  const ports = useListeningPorts(tabs.flatMap((t) => (t.pid ? [t.pid] : [])), visible);
+  const background = useBackgroundSessions(visible);
+
+  const data = useMemo<OfficeData>(() => {
+    const now = Date.now();
+    const toAgent = (t: Tab): OfficeAgent => {
+      const a = agents[t.id];
+      const act = a?.sessionId ? activity[a.sessionId] : undefined;
+      const stuck = a?.status === "busy" && a.lastActivity && now - a.lastActivity > STUCK_MS;
+      const permission = a?.status === "waiting" && /permission/i.test(a.waitingFor ?? "");
+      return {
+        id: t.id,
+        name: t.title,
+        status: t.exited ? "idle" : stuck ? "stuck" : (a?.status ?? "idle"),
+        waitingFor: a?.waitingFor ?? null,
+        topic: t.topic ?? "",
+        branch: branchOf(t, worktrees) ?? "",
+        cpu: usage[t.id] ? usageText(usage[t.id]) : null,
+        subs: (act?.subagents ?? []).map((s) => ({ id: s.id, type: s.agentType, description: s.description, done: s.finished })),
+        tasks: (act?.tasks ?? []).map((k) => ({ id: k.id, description: k.tail.split("\n").pop() || k.id, running: k.running })),
+        // Claude Code's permission prompt takes 1, 2 or Esc; other questions are answered in the chat.
+        ask: permission ? { q: a?.waitingFor ?? "", options: ["Cho phép", "Luôn cho phép", "Từ chối"] } : null,
+        queued: queued[t.id] ?? null,
+        exited: t.exited,
+      };
+    };
+    const keys = new Map<string, { repo: string | null; cwd: string | null }>();
+    const byRepo = new Map<string, Tab[]>();
+    for (const t of tabs) byRepo.set(t.repo ?? "", [...(byRepo.get(t.repo ?? "") ?? []), t]);
+    const projects = [...byRepo].map(([repo, list]) => {
+      const name = repo ? basename(repo) : "—";
+      const byDir = new Map<string, Tab[]>();
+      for (const t of list) byDir.set(tabDir(t) ?? "", [...(byDir.get(tabDir(t) ?? "") ?? []), t]);
+      return {
+        name,
+        worktrees: [...byDir].map(([dir, wtTabs], i) => {
+          keys.set(`${name}|${i}`, { repo: repo || null, cwd: wtTabs[0].cwd });
+          return {
+            name: dir ? basename(dir) : name,
+            branch: branchOf(wtTabs[0], worktrees) ?? "",
+            ports: wtTabs.flatMap((t) => (t.pid ? (ports[t.pid] ?? []) : [])).map((p) => ({ port: p.port, command: p.command })),
+            agents: wtTabs.map(toAgent),
+          };
+        }),
+      };
+    });
+    live.current.keys = keys;
+    const tabSessions = new Set(Object.values(agents).map((a) => a.sessionId));
+    const yard = background
+      .filter((b) => !tabSessions.has(b.sessionId))
+      .map((b): OfficeAgent => ({ id: "bg:" + b.sessionId, name: b.name ?? basename(b.cwd), status: b.status ?? "busy", topic: b.cwd, branch: "", subs: [], tasks: [] }));
+    return { projects, yard };
+  }, [tabs, agents, worktrees, usage, queued, activity, ports, background]);
+
+  // Mounted once (per language); the scene then lives behind the terminal so music keeps playing.
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const tabOf = (id: string) => live.current.tabs.find((t) => t.id === id);
+    const fail = (e: unknown) => live.current.onError(String(e));
+    let s: OfficeScene;
+    try {
+      s = mountOffice(
+      el,
+      {
+        send: (id, text) => live.current.onSend(id, text),
+        // Status is polled, so the prompt may have closed since the pin was drawn; then the key would land in the input box.
+        answer: (id, index) => {
+          if (live.current.agents[id]?.status === "waiting") void write(id, ["1", "2", "\x1b"][index] ?? "\x1b").catch(fail);
+        },
+        act: (id, action: OfficeAction) => {
+          const tab = tabOf(id);
+          if (!tab) return;
+          if (action === "open") return live.current.onOpen(tab);
+          if (action === "stop") return void write(id, "\x1b").catch(fail);
+          // A slash command only on an idle agent: on a prompt its Enter would approve it, while busy it lands in the input.
+          const slash = { compact: "/compact", clear: "/clear", exit: "/exit" }[action as string];
+          if (slash && live.current.agents[id]?.status === "idle") void command(id, slash).catch(fail);
+        },
+        assign: (key, kind, prompt) => {
+          const at = live.current.keys.get(key);
+          if (at) live.current.onAssign(at.repo, at.cwd, kind, prompt);
+        },
+        session: async (id) => {
+          const sessionId = id.startsWith("bg:") ? id.slice(3) : live.current.agents[id]?.sessionId;
+          if (!sessionId) return null;
+          const d = await invoke<Digest | null>("session_digest", { sessionId });
+          if (!d) return null;
+          // ponytail: the window size is not in the transcript; 1M is assumed once a session goes past 200k.
+          return { ...d, contextLimit: (d.contextUsed ?? 0) > 200_000 ? 1_000_000 : 200_000 };
+        },
+        confirm: (message) => confirmDialog(message, { kind: "warning", title: "Office" }),
+      },
+      { lang, mode: officeMode(), appTheme: currentThemeId() },
+    );
+    } catch (e) {
+      el.innerHTML = "";
+      setFailed(String(e));
+      return;
+    }
+    setFailed(null);
+    scene.current = s;
+    return () => {
+      s.destroy();
+      scene.current = null;
+    };
+  }, [lang]);
+
+  useEffect(() => scene.current?.update(data), [data, lang]);
+  useEffect(() => {
+    scene.current?.setActive(visible);
+    if (visible) scene.current?.setOptions({ mode: officeMode() });
+  }, [visible, lang]);
+  const theme = currentThemeId();
+  useEffect(() => scene.current?.setOptions({ appTheme: theme }), [theme]);
+
+  return (
+    <div className={visible ? "absolute inset-0 z-10 bg-background" : "pointer-events-none absolute size-px overflow-hidden opacity-0"} aria-hidden={!visible} inert={!visible}>
+      <div ref={host} className="absolute inset-0" />
+      {failed && (
+        <div role="alert" className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-muted-foreground">
+          {tr("Office cần WebGL, máy này không bật được WebGL.")}
+        </div>
+      )}
+    </div>
+  );
+}

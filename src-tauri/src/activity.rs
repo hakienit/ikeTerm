@@ -1,0 +1,483 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+use crate::agents::{find_transcript, modified_ms, project_dirs};
+use crate::platform::descendants_of;
+use crate::shell::run;
+
+/// Lists stay short so a session with hundreds of old subagents or tasks costs the same as a new one.
+const MAX_ITEMS: usize = 20;
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Subagent {
+    pub id: String,
+    pub agent_type: String,
+    pub description: String,
+    /// Started with `run_in_background`, so the parent keeps working meanwhile.
+    pub background: bool,
+    pub finished: bool,
+    pub last_activity: Option<u64>,
+}
+
+/// A background command (Bash `run_in_background` or Monitor) and the last lines it printed.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    pub id: String,
+    pub running: bool,
+    pub last_activity: Option<u64>,
+    pub tail: String,
+}
+
+#[derive(Serialize, Debug, PartialEq, Default)]
+pub struct Activity {
+    pub subagents: Vec<Subagent>,
+    pub tasks: Vec<Task>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct ListeningPort {
+    pub port: u16,
+    pub pid: u32,
+    pub command: String,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundSession {
+    pub session_id: String,
+    pub pid: u32,
+    pub cwd: String,
+    pub name: Option<String>,
+    pub status: Option<String>,
+}
+
+/// `<session>/subagents/agent-<id>.meta.json`. Claude Code's internal format, so every field optional.
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct SubagentMeta {
+    agent_type: Option<String>,
+    description: Option<String>,
+    request_shape: Option<String>,
+    finished: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct SessionFile {
+    pid: Option<u32>,
+    session_id: Option<String>,
+    cwd: Option<String>,
+    kind: Option<String>,
+    name: Option<String>,
+    status: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Roster {
+    workers: HashMap<String, SessionFile>,
+}
+
+/// Up to `MAX_ITEMS` paths in `dir` ending in `suffix`, newest first.
+fn newest(dir: &Path, suffix: &str) -> Vec<PathBuf> {
+    let mut files: Vec<(u64, PathBuf)> = fs::read_dir(dir)
+        .map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.to_string_lossy().ends_with(suffix))
+        .map(|p| (fs::symlink_metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64), p))
+        .collect();
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    files.into_iter().take(MAX_ITEMS).map(|(_, p)| p).collect()
+}
+
+/// The last `lines` lines of a file, reading at most its last 4 KB.
+fn read_tail(path: &Path, lines: usize) -> String {
+    let Ok(mut file) = fs::File::open(path) else { return String::new() };
+    let len = file.metadata().map_or(0, |m| m.len());
+    let _ = file.seek(SeekFrom::Start(len.saturating_sub(4096)));
+    let mut buf = vec![];
+    let _ = file.read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    let kept: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    kept[kept.len().saturating_sub(lines)..].join("\n")
+}
+
+fn subagents(session_dir: &Path) -> Vec<Subagent> {
+    let dir = session_dir.join("subagents");
+    newest(&dir, ".meta.json")
+        .into_iter()
+        .filter_map(|meta| {
+            let id = meta.file_name()?.to_str()?.strip_suffix(".meta.json")?.strip_prefix("agent-")?.to_string();
+            let m: SubagentMeta = serde_json::from_str(&fs::read_to_string(&meta).ok()?).ok()?;
+            Some(Subagent {
+                last_activity: modified_ms(&dir.join(format!("agent-{id}.jsonl"))),
+                id,
+                agent_type: m.agent_type.unwrap_or_default(),
+                description: m.description.unwrap_or_default(),
+                background: m.request_shape.as_deref() == Some("background"),
+                finished: m.finished.unwrap_or(false),
+            })
+        })
+        .collect()
+}
+
+/// Background commands in `tasks_dir`. Subagents show up there too, as symlinks to their transcript;
+/// `subagents` already covers them, so they are skipped. A command is running while some process
+/// still has its output file open: the command's own stdout. `open` holds those file names.
+fn tasks(tasks_dir: &Path, open: &HashSet<String>) -> Vec<Task> {
+    newest(tasks_dir, ".output")
+        .into_iter()
+        .filter(|p| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file()))
+        .filter_map(|p| {
+            let name = p.file_name()?.to_str()?.to_string();
+            Some(Task {
+                id: name.strip_suffix(".output")?.to_string(),
+                running: open.contains(&name),
+                last_activity: modified_ms(&p),
+                tail: read_tail(&p, 3),
+            })
+        })
+        .collect()
+}
+
+/// `(pid, parent pid, command)` from `ps -Ao pid=,ppid=,comm=`.
+fn parse_ps(text: &str) -> Vec<(u32, u32, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let mut t = line.split_whitespace();
+            let pid = t.next()?.parse().ok()?;
+            let ppid = t.next()?.parse().ok()?;
+            let comm = t.collect::<Vec<_>>().join(" ");
+            let short = comm.rsplit('/').next().unwrap_or_default().to_string();
+            Some((pid, ppid, short))
+        })
+        .collect()
+}
+
+/// `(pid, name)` pairs from `lsof -F pn` output, where a `p` line sets the pid for the `n` lines after it.
+fn parse_lsof(text: &str) -> Vec<(u32, String)> {
+    let mut pid = 0;
+    text.lines()
+        .filter_map(|line| match line.split_at_checked(1)? {
+            ("p", p) => {
+                pid = p.parse().unwrap_or(0);
+                None
+            }
+            ("n", name) => Some((pid, name.to_string())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Each root mapped to itself and every process below it.
+fn trees(roots: &[u32], ps: &[(u32, u32, String)]) -> HashMap<u32, u32> {
+    let pairs: Vec<(u32, u32)> = ps.iter().map(|r| (r.0, r.1)).collect();
+    let mut owner = HashMap::new();
+    for &root in roots {
+        owner.insert(root, root);
+        for pid in descendants_of(root, &pairs) {
+            owner.entry(pid).or_insert(root);
+        }
+    }
+    owner
+}
+
+/// `lsof` limited to the given pids. Scanning only these keeps it at ~20 ms instead of ~400 ms for all processes.
+fn lsof_of(pids: impl Iterator<Item = u32>, extra: &[&str]) -> Vec<(u32, String)> {
+    let list = pids.map(|p| p.to_string()).collect::<Vec<_>>().join(",");
+    if list.is_empty() {
+        return vec![];
+    }
+    let mut args = vec!["-nP", "-F", "pn"];
+    args.extend_from_slice(extra);
+    args.extend(["-p", &list]);
+    parse_lsof(&run("lsof", &args))
+}
+
+/// `/tmp/claude-<uid>`, where Claude Code keeps each session's background task output.
+fn tasks_root(home: &Path) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(PathBuf::from(format!("/tmp/claude-{}", fs::metadata(home).ok()?.uid())))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = home;
+        None
+    }
+}
+
+/// Subagents and background commands per session. `sessions` maps a session id to the pid of its
+/// `claude` process, whose children run the background commands. macOS and Linux only for commands.
+#[tauri::command(async)]
+pub fn session_activity(app: AppHandle, sessions: HashMap<String, u32>) -> Result<HashMap<String, Activity>, String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    let dirs = project_dirs(&home.join(".claude").join("projects"));
+    let root = tasks_root(&home);
+    let open: HashSet<String> = if cfg!(windows) || sessions.is_empty() {
+        HashSet::new()
+    } else {
+        let ps = parse_ps(&run("ps", &["-Ao", "pid=,ppid=,comm="]));
+        let owned = trees(&sessions.values().copied().collect::<Vec<_>>(), &ps);
+        lsof_of(owned.into_keys(), &[])
+            .into_iter()
+            .filter(|(_, n)| n.ends_with(".output"))
+            .filter_map(|(_, n)| Some(Path::new(&n).file_name()?.to_str()?.to_string()))
+            .collect()
+    };
+    Ok(sessions
+        .into_keys()
+        .filter_map(|id| {
+            let transcript = find_transcript(&dirs, &id)?;
+            let project = transcript.parent()?;
+            let tasks = match &root {
+                Some(r) => tasks(&r.join(project.file_name()?).join(&id).join("tasks"), &open),
+                None => vec![],
+            };
+            Some((id.clone(), Activity { subagents: subagents(&project.join(&id)), tasks }))
+        })
+        .collect())
+}
+
+/// TCP ports listened on by each tab's process tree, keyed by the tab's root pid. macOS and Linux only.
+#[tauri::command(async)]
+pub fn listening_ports(pids: Vec<u32>) -> HashMap<u32, Vec<ListeningPort>> {
+    if pids.is_empty() || cfg!(windows) {
+        return HashMap::new();
+    }
+    let ps = parse_ps(&run("ps", &["-Ao", "pid=,ppid=,comm="]));
+    let owner = trees(&pids, &ps);
+    let comm: HashMap<u32, &str> = ps.iter().map(|r| (r.0, r.2.as_str())).collect();
+    let mut out: HashMap<u32, Vec<ListeningPort>> = HashMap::new();
+    for (pid, name) in lsof_of(owner.keys().copied(), &["-a", "-iTCP", "-sTCP:LISTEN"]) {
+        let Some(port) = name.rsplit(':').next().and_then(|p| p.parse().ok()) else { continue };
+        let Some(&root) = owner.get(&pid) else { continue };
+        let ports = out.entry(root).or_default();
+        // IPv4 and IPv6 listeners of one server report the same port twice.
+        if !ports.iter().any(|p| p.port == port && p.pid == pid) {
+            ports.push(ListeningPort { port, pid, command: comm.get(&pid).unwrap_or(&"").to_string() });
+        }
+    }
+    out
+}
+
+/// A non-interactive session file name is `<pid>.json`; `<pid>.<hash>.key` files sit beside them.
+fn is_session_file(name: &str) -> bool {
+    name.strip_suffix(".json").is_some_and(|pid| !pid.is_empty() && pid.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Live Claude sessions that no terminal runs: `claude --bg` workers and other non-interactive kinds.
+/// The frontend drops the ones it already shows as tabs.
+#[tauri::command(async)]
+pub fn background_sessions(app: AppHandle) -> Result<Vec<BackgroundSession>, String> {
+    let claude = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude");
+    let alive: HashSet<u32> = run("ps", &["-Ao", "pid="]).lines().filter_map(|l| l.trim().parse().ok()).collect();
+    let mut files: Vec<SessionFile> = fs::read_dir(claude.join("sessions"))
+        .map(|d| d.flatten().filter(|e| is_session_file(&e.file_name().to_string_lossy())).map(|e| e.path()).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|p| serde_json::from_str(&fs::read_to_string(p).ok()?).ok())
+        .filter(|f: &SessionFile| f.kind.as_deref() != Some("interactive"))
+        .collect();
+    if let Some(roster) = fs::read_to_string(claude.join("daemon").join("roster.json")).ok().and_then(|t| serde_json::from_str::<Roster>(&t).ok()) {
+        files.extend(roster.workers.into_values());
+    }
+    let mut seen = HashSet::new();
+    Ok(files
+        .into_iter()
+        .filter_map(|f| {
+            let (pid, session_id) = (f.pid?, f.session_id?);
+            (alive.contains(&pid) && seen.insert(session_id.clone())).then_some(BackgroundSession { session_id, pid, cwd: f.cwd.unwrap_or_default(), name: f.name, status: f.status })
+        })
+        .take(MAX_ITEMS)
+        .collect())
+}
+
+/// What the Office card shows about a session: model, context used, and the last turns of the conversation.
+#[derive(Serialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDigest {
+    pub model: Option<String>,
+    /// `effortLevel` from ~/.claude/settings.json. ponytail: global, so a session that changed its effort shows the default.
+    pub effort: Option<String>,
+    /// Input plus cache tokens of the last reply: what the model saw, so how full the context is.
+    pub context_used: Option<u64>,
+    pub started: Option<u64>,
+    pub last_activity: Option<u64>,
+    pub messages: Vec<DigestMessage>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct DigestMessage {
+    /// "user", "agent" or "tool".
+    pub role: &'static str,
+    pub text: String,
+}
+
+/// Turns kept per digest, and bytes read from the end of the transcript to find them.
+const DIGEST_TURNS: usize = 40;
+const DIGEST_BYTES: u64 = 512 << 10;
+
+/// A tool call as one short line, like the terminal shows it: `Bash(npm test)`.
+fn tool_line(block: &serde_json::Value) -> String {
+    let name = block["name"].as_str().unwrap_or("tool");
+    let input = &block["input"];
+    let arg = ["description", "command", "file_path", "pattern", "url", "prompt"].iter().find_map(|k| input[k].as_str()).unwrap_or("");
+    let arg: String = arg.lines().next().unwrap_or("").chars().take(80).collect();
+    if arg.is_empty() { name.to_string() } else { format!("{name}({arg})") }
+}
+
+/// Parses transcript lines into a digest. Lines that do not parse are skipped.
+fn digest(lines: &str) -> SessionDigest {
+    let mut d = SessionDigest::default();
+    for line in lines.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let kind = v["type"].as_str().unwrap_or("");
+        if kind != "user" && kind != "assistant" {
+            continue;
+        }
+        let msg = &v["message"];
+        if kind == "assistant" {
+            if let Some(m) = msg["model"].as_str() {
+                d.model = Some(m.to_string());
+            }
+            let u = &msg["usage"];
+            if u.is_object() {
+                let n = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| u[k].as_u64()).sum::<u64>();
+                d.context_used = Some(n);
+            }
+        }
+        match &msg["content"] {
+            serde_json::Value::String(t) if kind == "user" => d.messages.push(DigestMessage { role: "user", text: t.clone() }),
+            serde_json::Value::Array(blocks) => {
+                for b in blocks {
+                    match b["type"].as_str() {
+                        Some("text") => d.messages.push(DigestMessage { role: if kind == "user" { "user" } else { "agent" }, text: b["text"].as_str().unwrap_or("").to_string() }),
+                        Some("tool_use") => d.messages.push(DigestMessage { role: "tool", text: tool_line(b) }),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    d.messages.retain(|m| !m.text.trim().is_empty() && !m.text.starts_with('<'));
+    let skip = d.messages.len().saturating_sub(DIGEST_TURNS);
+    d.messages.drain(..skip);
+    d
+}
+
+/// Digest of a session's transcript, read from its last 512 KB. None when the transcript is missing.
+#[tauri::command(async)]
+pub fn session_digest(app: AppHandle, session_id: String) -> Result<Option<SessionDigest>, String> {
+    let claude = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude");
+    let Some(path) = find_transcript(&project_dirs(&claude.join("projects")), &session_id) else { return Ok(None) };
+    let mut file = fs::File::open(&path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    file.seek(SeekFrom::Start(meta.len().saturating_sub(DIGEST_BYTES))).map_err(|e| e.to_string())?;
+    let mut buf = vec![];
+    file.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&buf);
+    // The read may start mid-line; the first line is then cut, so it is dropped.
+    let text = if meta.len() > DIGEST_BYTES { text.split_once('\n').map_or("", |x| x.1) } else { &text };
+    let mut d = digest(text);
+    d.effort = fs::read_to_string(claude.join("settings.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["effortLevel"].as_str().map(String::from));
+    let ms = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64);
+    d.started = ms(meta.created());
+    d.last_activity = ms(meta.modified());
+    Ok(Some(d))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("iketerm-activity-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn lsof_names_belong_to_the_pid_before_them() {
+        let text = "p10\nf1\nn/tmp/a.output\np20\nn*:5173\nn[::1]:5173\n";
+        assert_eq!(parse_lsof(text), [(10, "/tmp/a.output".into()), (20, "*:5173".into()), (20, "[::1]:5173".into())]);
+    }
+
+    #[test]
+    fn ps_rows_keep_the_short_command() {
+        assert_eq!(parse_ps("  1   0 /sbin/launchd\n 42  1 node\nbad\n"), [(1, 0, "launchd".into()), (42, 1, "node".into())]);
+    }
+
+    #[test]
+    fn trees_map_children_to_their_root() {
+        let ps = parse_ps("10 1 zsh\n11 10 claude\n12 11 node\n20 1 zsh\n");
+        let owner = trees(&[10, 20], &ps);
+        assert_eq!((owner[&12], owner[&20]), (10, 20));
+        assert!(!owner.contains_key(&1));
+    }
+
+    #[test]
+    fn subagents_read_meta_and_skip_bad_files() {
+        let dir = temp("sub");
+        let sub = dir.join("subagents");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("agent-a1.meta.json"), r#"{"agentType":"Explore","description":"Map","requestShape":"background","finished":true,"new":1}"#).unwrap();
+        fs::write(sub.join("agent-a2.meta.json"), "not json").unwrap();
+        let got = subagents(&dir);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].id.as_str(), got[0].agent_type.as_str(), got[0].background, got[0].finished), ("a1", "Explore", true, true));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn tasks_skip_subagent_links_and_mark_open_files_running() {
+        let dir = temp("tasks");
+        fs::write(dir.join("b1.output"), "one\n\ntwo\nthree\nfour\n").unwrap();
+        fs::write(dir.join("b2.output"), "").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.join("b1.output"), dir.join("a9.output")).unwrap();
+        let mut got = tasks(&dir, &HashSet::from(["b1.output".to_string()]));
+        got.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(got.iter().map(|t| (t.id.as_str(), t.running)).collect::<Vec<_>>(), [("b1", true), ("b2", false)]);
+        assert_eq!(got[0].tail, "two\nthree\nfour");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn digest_keeps_turns_tools_model_and_context() {
+        let lines = [
+            r#"{"type":"user","message":{"role":"user","content":"Fix the tests"}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","usage":{"input_tokens":2,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":5},"content":[{"type":"thinking","thinking":"x"},{"type":"tool_use","name":"Bash","input":{"command":"npm test\nmore"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#,
+            "not json",
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}"#,
+            r#"{"type":"user","message":{"content":"<command-name>/clear</command-name>"}}"#,
+        ]
+        .join("
+");
+        let d = digest(&lines);
+        assert_eq!(d.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(d.context_used, Some(1002));
+        let got: Vec<(&str, &str)> = d.messages.iter().map(|m| (m.role, m.text.as_str())).collect();
+        assert_eq!(got, [("user", "Fix the tests"), ("tool", "Bash(npm test)"), ("agent", "Done.")]);
+    }
+
+    #[test]
+    fn session_files_are_pid_json_only() {
+        assert!(is_session_file("49990.json"));
+        assert!(!is_session_file("49990.abc.key"));
+        assert!(!is_session_file("x.json"));
+        assert!(!is_session_file(".json"));
+    }
+}

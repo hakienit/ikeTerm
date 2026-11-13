@@ -50,3 +50,69 @@ Not verified: the look inside a real Tauri window (traffic-light inset still an 
 | F | Ink Mono | Black and white, color only on status dots. |
 
 Status: `Selected` (user, 2026-10-20): base A, plus the status line and thin accent stripe from B, plus the icon rail from E. All six palettes are kept as user-selectable themes (`src/lib/themes.ts`, Appearance dialog). Not carried over: B's flat panes and C's glass or floating panes, which are layout changes, not palette (themes change colors, corner radius and, for Graphite Amber, the UI font).
+
+## Office view (2026-11-13)
+
+`2026-11-13-office-3d.html`: a third top-bar view that draws agents as people in a 3D office. Standalone Three.js page (three@0.170.0 from a CDN) with sample data, open it in a browser. In the app, three would be an npm dependency, lazy-loaded only when the Office view opens.
+
+Mapping: one room per worktree, one desk per agent tab, subagents on small stools next to their parent, background bash, Monitor and Workflow tasks as side props, listening ports as LEDs on a server rack, detached `claude --bg` sessions in a lobby.
+
+| ID | Option | Status | Notes |
+| --- | --- | --- | --- |
+| A | 3D live: current state only | Draft | Draws a frame only when something changes, capped at 30 fps while an agent is busy, stops when the tab is hidden or reduced motion is on. |
+| B | 4D: A plus time | Draft | A timeline slider and replay for the last 30 minutes, and a stack of slabs behind each desk showing that agent's status per minute. Needs a status history the app does not keep yet. |
+
+Evidence: headless Chromium (SwiftShader) shows no console errors, 30 rendered frames per second while agents animate, 0 when reduced motion is on. Not verified: the GPU and CPU cost inside a real Tauri webview.
+
+Round 2 (user: "simple graphics, want gothic chibi", then "add several chibi themes", "the office is ugly and cramped"):
+- `2026-11-13-office-gothic-chibi.html`: gothic chibi characters (toon shading, outlines), bats as subagents, stained glass, candles. Superseded by the next file.
+- `2026-11-13-office-chibi-themes.html`: the current draft. Rooms are 12.5 x 9 and laid out in one row so no wall hides another room; the background-session yard runs along the front. Five themes (Gothic, Sweet Lolita, Vampire Night, Cyber-goth, Miko Shrine) change the characters, the familiar that stands for a subagent (bat, bunny, drone, fox), the props, the light and the UI colors. "Toàn cảnh" fits the whole world; room chips fly the camera to one room. Evidence: headless Chromium, no console errors in any theme, no horizontal scroll at 390 px.
+
+Round 3 (2026-11-13, same file `2026-11-13-office-chibi-themes.html`):
+- Office theme defaults to the current ikeTerm theme (the six palettes of `src/lib/themes.ts`, in a plain modern studio). The gothic and other sets are opt-in.
+- Second dropdown picks the chibi type: SD, Nendoroid, Kemonomimi, Mochi, plush animal, Voxel, Robot.
+- Every subagent and every background task is its own small chibi in front of its parent's desk, holding a prop for its kind.
+- One big room per project, one corner per worktree, one desk per agent session; detached sessions in the yard.
+- Dropdowns follow the app's design system (ghost trigger, popover with group labels and a check, Geist font), listbox keyboard support: arrows, Home/End, Enter, Escape. In the React build they would be `DropdownMenu` + `RadioGroup`.
+Evidence: headless Chromium, no console errors; keyboard selection and Escape/outside-click close checked by script; no horizontal page scroll at 390 px.
+
+## Chibi gallery (2026-11-13)
+
+`2026-11-13-chibi-gallery.html`: twelve kawaii chibi styles built in code (no model files) so the user can pick the ones Office should offer: pastel clay, vinyl blind-box, Nendoroid, anime fantasy, jelly bean, plush animal, 3D avatar, handmade clay, spooky cute, mochi blob, kemono plush, mini robot. Faces are painted on a canvas (gradient iris, layered highlights, lashes, blush) and wrapped on the head, with a blink texture. A rim light separates each silhouette. "Thấp" is toon shading without shadows (the planned default in the app); "Cao" is PBR clay, glossy vinyl and plush sheen with environment reflections and soft shadows. All cards share one WebGL context with scissored viewports and draw only when visible.
+
+Sources for the style traits: Dribbble and Pinterest search pages (both block automated reading, so traits come from general style descriptions), Pixabay chibi 3D models, vmake.ai's chibi article. No specific character or brand is reproduced.
+
+Evidence: headless Chromium, no console errors in either quality, 30 fps while animating, about 160 draw calls and 200k triangles for the eight visible cards; no horizontal scroll at 390 px. Not measured: GPU or CPU cost inside the Tauri webview.
+
+Round 4 (2026-11-13, same Office file, plus the gallery):
+- Mode B (4D) is the default; theme, chibi and mode each start on the first option and then remember the last choice.
+- The gallery gained the vmake.ai role outfits (school, magical, princess, warrior, ninja, mage, strawberry, baby dragon) and manga marks: sweat drop while busy, anger mark and tears when stuck.
+- Office talks to agents without the terminal view: a floating question pin above each waiting agent answers it in one click (permission or multiple choice); clicking the pin, the name tag or the character opens the agent card.
+- The agent card is a chat with the session: transcript turns, a composer that sends now when idle and queues when busy, session facts (model, effort, context used / limit with a meter, CPU and RAM, branch, uptime, last activity) and actions Compact, Handoff, Stop, Clear, Exit, Open tab. Clear and Exit ask first. A Details tab lists subagents and background tasks.
+- "+ Giao việc" starts a new agent in a chosen worktree with a prompt; Handoff prefills it from the current agent.
+- Bilingual with the app's scheme (Vietnamese key, English map); the language comes from the app setting (`iketerm.lang`), with no toggle in Office. The toolbar keeps only theme, chibi and view; the legend sits behind "? Chú thích"; reduced motion follows the system setting.
+Data sources checked on this machine: the transcript's last assistant message has `model` and `usage` (context used = input + cache creation + cache read tokens). The context limit is not in the transcript; effort is only in `~/.claude/settings.json` (`effortLevel`), which is global, not per session.
+
+Round 5 (2026-11-13): the gallery is approved. Its twelve styles moved to `chibi.js` (a classic script, since pages opened from file:// cannot import local modules), which both previews load. The Office chibi dropdown now lists those twelve styles; each agent's outfit is picked from its name, random-looking but stable, with no outfit setting. Face textures are cached per style, so many agents of one style share two textures.
+Links: an event draws an arc with a flying packet that fades after about four seconds: main to subagent (dispatch), subagent to main (result), session to session (message), worktree to worktree (merge). At most twelve at once; with none, the scene stops animating. Sources in the app: Agent tool calls and task notifications in transcripts, SendMessage between sessions, git merges between worktrees.
+
+Round 6 (2026-11-13): every agent gets its own colours (hair, clothes and outfit hue-shifted from a hash of its name; skin tones stay). Agents in different rooms walk over through the corridor in front of the rooms, turn to each other, talk in speech bubbles and walk back; agents in one room turn and talk in place, with a short arc. "Đi lại" switches walking off, then everything happens in place. Rooms gained a coffee bar, a cat, beanbags and a wall clock; the yard gained benches, flower beds, a vending machine and a ping-pong table. Idle agents now and then get coffee, pet the cat, chat on the sofa, stretch, or walk to the yard for a game of ping-pong; yard agents stroll. The scene animates only while someone walks, talks or plays.
+
+Round 7 (2026-11-13): only main agents travel to other rooms (a subagent's errand to another room is run by its main). Trips to another room or the yard go by kick scooter, three times walking speed; inside a room agents walk. Each subagent and background task has its own small desk, stool and screen; yard agents have no desks. Rooms gained bookshelves, a printer, a water cooler and a tall plant; the yard gained a picnic table with an umbrella, a swing, a basketball hoop and a scooter rack. Status ring and history column follow an agent that walks.
+
+Round 8 (2026-11-13): each theme has its own kit of props and vehicle (modern studio, gothic, vampire, sweet, cyber, miko: bar, pet, seats, corner piece, tall piece, yard trees and three yard props); the 4D history columns behind desks are gone, the time slider stays. Same worktree: agents talk in place; same room: the main walks over; other room: a courier ("Culi") rides to the sender, takes the message, delivers it, brings the answer back. Notification chimes (an agent asks, an agent finishes, a message lands) are synthesised with Web Audio; no room tone. Music: a YouTube embed (youtube-nocookie) in a visible mini player, as YouTube's policy requires; the app's CSP must allow it. All text over the scene is HTML (CSS2DRenderer) at full Retina resolution, with fewer labels when zoomed out; the view opens on the first room. App themes take muted room colours from the app palette; themed sets are a little darker. Text on accent buttons switches to dark on a light accent.
+
+Round 9 (2026-11-13): the assign dialog's Worktree and Agent fields use the same dropdown as Theme and Chibi (no native selects left); the time slider is restyled. Music: saved songs show their YouTube titles (oEmbed, no API key) in a dropdown with remove buttons, previous and next buttons, and a minimise button that turns the panel into a small draggable player (still 200 px tall, as YouTube requires) instead of stopping the music. YouTube refuses to play from file:// (error 153); serve the sandbox over http, for example `python3 -m http.server` in this folder. Office actions, rooms and settings moved to a left rail; the music player sits bottom right and steps aside when an agent card is open.
+
+Round 10 (2026-11-13): saved music moved from a dropdown to a side panel next to the player (title, kind, remove on hover, current song highlighted; ☰ shows or hides it, remembered); long titles no longer stretch the player. The 4D/3D switch left the toolbar: 4D is the default and 3D is a setting in ikeTerm's Settings.
+
+Round 11 (2026-11-13): the music player has no Play button: ＋ in its bar opens a link box in place of the title, Enter plays, Esc closes. A link already saved (any URL form of the same video or playlist) plays that entry instead of adding a duplicate. A grip at the top-left corner resizes the player (280 to 900 px wide, 16:9 video), remembered. When a video ends the next saved song plays; 🔀 shuffles through songs not yet played this session; a lone saved video plays as a YouTube Mix so YouTube's suggestions follow. Opening the player resumes the last song, else the first saved one; with nothing saved it opens the link box. End-of-video detection uses the embed's postMessage events (`enablejsapi=1`); it was checked with a simulated event, not with a real video ending.
+
+## Implemented (2026-11-13)
+
+The approved Office preview is in the app as a third view (Terminal / Agents / Office):
+- `src/office/scene.js` (+ `chibi.js`, `office.css`, `scene.d.ts`): the preview's scene ported as a module, mounted into a root element, all DOM ids prefixed `of-`, CSS nested under `.office-root`. Sample data and the random event generator are gone; `update(data)` repaints statuses and rebuilds the world only when rooms, desks, helpers or ports change. Subagents that start or finish become dispatch and result moments.
+- `src/components/OfficeView.tsx`: lazy-loaded (three.js is its own 677 kB chunk), mounted on first open and kept behind the terminal afterwards. It maps tabs to rooms (repo), corners (worktree) and desks, and wires the scene to the app: pins answer a permission prompt with 1 / 2 / Esc, the chat sends or queues prompts, the actions write Esc, /compact, /clear, /exit, Giao việc opens an agent tab with the prompt. Without WebGL it shows a notice.
+- Rust: `session_digest` reads the last 512 KB of a transcript for the card (model, context used, last 40 turns); effort comes from `~/.claude/settings.json`.
+- Settings: "Office: thanh thời gian xem lại 30 phút (4D)", on by default.
+Evidence: `tsc` clean, `npm run check` ok, `cargo test` 50 passed, clippy clean, Playwright 105 passed (new: Office with WebGL, Office without WebGL). Not verified: a real Tauri window, YouTube playback inside the Tauri webview, the context window size (assumed 200k, 1M past 200k).

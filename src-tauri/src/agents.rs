@@ -57,13 +57,13 @@ fn read_session(dir: &Path, pid: u32) -> Option<AgentInfo> {
     })
 }
 
-fn modified_ms(file: &Path) -> Option<u64> {
+pub(crate) fn modified_ms(file: &Path) -> Option<u64> {
     let time = fs::metadata(file).and_then(|m| m.modified()).ok()?;
     Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
 }
 
 /// The transcript `<projects>/<project>/<id>.jsonl`, if it exists. The id becomes a file name, so it must not carry a path.
-fn find_transcript(dirs: &[std::path::PathBuf], id: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn find_transcript(dirs: &[std::path::PathBuf], id: &str) -> Option<std::path::PathBuf> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return None;
     }
@@ -71,7 +71,7 @@ fn find_transcript(dirs: &[std::path::PathBuf], id: &str) -> Option<std::path::P
     dirs.iter().map(|d| d.join(&name)).find(|f| f.is_file())
 }
 
-fn project_dirs(projects: &Path) -> Vec<std::path::PathBuf> {
+pub(crate) fn project_dirs(projects: &Path) -> Vec<std::path::PathBuf> {
     fs::read_dir(projects).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default()
 }
 

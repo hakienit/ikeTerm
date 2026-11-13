@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentInfo, ShellInfo, Tab, TabUsage, WorktreeStatus } from "@/types";
+import type { AgentInfo, ShellInfo, Tab, TabUsage, WorktreeStatus, Activity, ListeningPort, BackgroundSession } from "@/types";
 
 const POLL_MS = 3000;
 
@@ -117,4 +117,42 @@ export function useWorktreeDisk(paths: string[]): Record<string, number> {
     5 * 60_000,
   );
   return disk;
+}
+
+/** Subagents and background commands per session id. `sessions` maps a session id to its `claude` pid. */
+export function useSessionActivity(sessions: Record<string, number>, enabled = true): Record<string, Activity> {
+  const [activity, setActivity] = useState<Record<string, Activity>>({});
+  const key = JSON.stringify(sessions);
+  usePoll(
+    () => (enabled && key !== "{}" ? invoke<Record<string, Activity>>("session_activity", { sessions }) : null),
+    (next) => setActivity(keepIfSame(next)),
+    [key, enabled],
+    5000,
+  );
+  return activity;
+}
+
+/** TCP ports each tab's process tree listens on, keyed by tab pid. */
+export function useListeningPorts(pids: number[], enabled = true): Record<number, ListeningPort[]> {
+  const [ports, setPorts] = useState<Record<number, ListeningPort[]>>({});
+  const key = pids.join(",");
+  usePoll(
+    () => (enabled && pids.length > 0 ? invoke<Record<number, ListeningPort[]>>("listening_ports", { pids }) : null),
+    (next) => setPorts(keepIfSame(next)),
+    [key, enabled],
+    10000,
+  );
+  return ports;
+}
+
+/** Live Claude sessions that no tab runs, such as `claude --bg`. */
+export function useBackgroundSessions(enabled = true): BackgroundSession[] {
+  const [sessions, setSessions] = useState<BackgroundSession[]>([]);
+  usePoll(
+    () => (enabled ? invoke<BackgroundSession[]>("background_sessions") : null),
+    (next) => setSessions(keepIfSame(next)),
+    [enabled],
+    5000,
+  );
+  return sessions;
 }
