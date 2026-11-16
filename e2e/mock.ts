@@ -127,7 +127,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         claudeFullscreen: state.claudeFullscreen ?? true,
         claudeArgs: state.claudeArgs ?? [],
         claudeEnv: state.claudeEnv ?? {},
-        claudeAccounts: false,
+        claudeAccounts: state.claudeAccounts ?? false,
+        claudeAccount: state.claudeAccount ?? null,
         ask: {},
         error: null,
       }),
@@ -206,6 +207,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       worktree_diffstat: (a) => Object.fromEntries(a.paths.filter((p: string) => state.diffstat[p]).map((p: string) => [p, state.diffstat[p]])),
       worktree_run_check: (a) => state.checks[a.path],
       repo_scripts: () => state.repoScripts ?? { install: null, test: null },
+      account_add: () => {
+        const configDir = "/Users/me/.iketerm/claude-profiles/abc/home";
+        state.accounts = [...(state.accounts ?? []), { id: "iketerm:abc", source: "iketerm", configDir, email: null, active: false }];
+        return configDir;
+      },
       claude_accounts: () => state.accounts ?? [{ id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true }],
       file_diff: (a) => state.diffs[a.file] ?? "",
       agent_status: (a) => Object.fromEntries(a.pids.filter((p: number) => state.agents[p]).map((p: number) => [p, state.agents[p]])),

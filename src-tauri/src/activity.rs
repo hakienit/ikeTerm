@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::agents::{find_transcript, modified_ms, project_dirs};
+use crate::agents::{find_transcript, modified_ms};
 use crate::platform::descendants_of;
 use crate::shell::run;
 
@@ -232,7 +232,7 @@ fn tasks_root(home: &Path) -> Option<PathBuf> {
 #[tauri::command(async)]
 pub fn session_activity(app: AppHandle, sessions: HashMap<String, u32>) -> Result<HashMap<String, Activity>, String> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    let dirs = project_dirs(&crate::accounts::claude_dir(&app)?.join("projects"));
+    let dirs = crate::accounts::all_project_dirs(&app)?;
     let root = tasks_root(&home);
     let open: HashSet<String> = if cfg!(windows) || sessions.is_empty() {
         HashSet::new()
@@ -290,17 +290,20 @@ fn is_session_file(name: &str) -> bool {
 /// The frontend drops the ones it already shows as tabs.
 #[tauri::command(async)]
 pub fn background_sessions(app: AppHandle) -> Result<Vec<BackgroundSession>, String> {
-    let claude = crate::accounts::claude_dir(&app)?;
     let alive: HashSet<u32> = run("ps", &["-Ao", "pid="]).lines().filter_map(|l| l.trim().parse().ok()).collect();
-    let mut files: Vec<SessionFile> = fs::read_dir(claude.join("sessions"))
-        .map(|d| d.flatten().filter(|e| is_session_file(&e.file_name().to_string_lossy())).map(|e| e.path()).collect::<Vec<_>>())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|p| serde_json::from_str(&fs::read_to_string(p).ok()?).ok())
-        .filter(|f: &SessionFile| f.kind.as_deref() != Some("interactive"))
-        .collect();
-    if let Some(roster) = fs::read_to_string(claude.join("daemon").join("roster.json")).ok().and_then(|t| serde_json::from_str::<Roster>(&t).ok()) {
-        files.extend(roster.workers.into_values());
+    let mut files: Vec<SessionFile> = vec![];
+    for claude in crate::accounts::claude_dirs(&app)? {
+        files.extend(
+            fs::read_dir(claude.join("sessions"))
+                .map(|d| d.flatten().filter(|e| is_session_file(&e.file_name().to_string_lossy())).map(|e| e.path()).collect::<Vec<_>>())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|p| serde_json::from_str(&fs::read_to_string(p).ok()?).ok())
+                .filter(|f: &SessionFile| f.kind.as_deref() != Some("interactive")),
+        );
+        if let Some(roster) = fs::read_to_string(claude.join("daemon").join("roster.json")).ok().and_then(|t| serde_json::from_str::<Roster>(&t).ok()) {
+            files.extend(roster.workers.into_values());
+        }
     }
     let mut seen = HashSet::new();
     Ok(files
@@ -390,8 +393,7 @@ fn digest(lines: &str) -> SessionDigest {
 /// Digest of a session's transcript, read from its last 512 KB. None when the transcript is missing.
 #[tauri::command(async)]
 pub fn session_digest(app: AppHandle, session_id: String) -> Result<Option<SessionDigest>, String> {
-    let claude = crate::accounts::claude_dir(&app)?;
-    let Some(path) = find_transcript(&project_dirs(&claude.join("projects")), &session_id) else { return Ok(None) };
+    let Some(path) = find_transcript(&crate::accounts::all_project_dirs(&app)?, &session_id) else { return Ok(None) };
     let mut file = fs::File::open(&path).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
     file.seek(SeekFrom::Start(meta.len().saturating_sub(DIGEST_BYTES))).map_err(|e| e.to_string())?;
@@ -401,6 +403,8 @@ pub fn session_digest(app: AppHandle, session_id: String) -> Result<Option<Sessi
     // The read may start mid-line; the first line is then cut, so it is dropped.
     let text = if meta.len() > DIGEST_BYTES { text.split_once('\n').map_or("", |x| x.1) } else { &text };
     let mut d = digest(text);
+    // `<config dir>/projects/<project>/<id>.jsonl`: the effort setting is in that account's settings.json.
+    let claude = path.ancestors().nth(3).unwrap_or(Path::new(""));
     d.effort = fs::read_to_string(claude.join("settings.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["effortLevel"].as_str().map(String::from));
     let ms = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64);
     d.started = ms(meta.created());

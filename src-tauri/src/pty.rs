@@ -59,6 +59,10 @@ fn claude_launch(command: &[String], args: &[String], env: &std::collections::BT
     if !crate::claude::is_claude_command(command) {
         return (command.to_vec(), vec![]);
     }
+    // `claude auth login` signs an account in; session arguments like --model would break it.
+    if command.get(1).is_some_and(|a| a == "auth") {
+        return (command.to_vec(), vec![]);
+    }
     let full = command.iter().chain(args).cloned().collect();
     (full, env.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
 }
@@ -67,6 +71,8 @@ fn claude_launch(command: &[String], args: &[String], env: &std::collections::BT
 /// (home when unset). Output goes out as `pty-data:<id>`, and `pty-exit:<id>` fires when
 /// the process ends. The caller picks `id`, so it can listen before the first byte arrives.
 /// Returns the process id, which is also the pid in `~/.claude/sessions` for a `claude` tab.
+// A Tauri command takes its arguments flat, as the page sends them.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn pty_spawn(
     app: AppHandle,
@@ -76,8 +82,17 @@ pub fn pty_spawn(
     rows: u16,
     command: Vec<String>,
     cwd: Option<String>,
+    config_dir: Option<String>,
 ) -> Result<Option<u32>, String> {
     let config = crate::config::load_config(app.clone());
+    // A tab of another Claude account: checked before anything starts. None runs with the system account.
+    let config_dir = match config_dir {
+        Some(dir) => crate::accounts::allowed_config_dir(&crate::accounts::claude_dirs(&app)?, &dir)?,
+        None => {
+            let is_claude = crate::claude::is_claude_command(&command);
+            crate::accounts::launch_config_dir(is_claude, config.claude_accounts, config.claude_account.as_deref(), &crate::accounts::claude_dirs(&app)?)?
+        }
+    };
     let drop_api_key = !command.is_empty() && config.ask.drop_api_key;
     let fullscreen = config.claude_fullscreen && crate::claude::is_claude_command(&command);
     let (command, claude_env) = claude_launch(&command, &config.claude_args, &config.claude_env);
@@ -105,6 +120,10 @@ pub fn pty_spawn(
     // Set after the loop above, which removes every inherited CLAUDE_CODE_* variable.
     if fullscreen {
         cmd.env("CLAUDE_CODE_NO_FLICKER", "1");
+    }
+    // Set after the loop that drops an inherited CLAUDE_CONFIG_DIR.
+    if let Some(dir) = config_dir {
+        cmd.env("CLAUDE_CONFIG_DIR", dir);
     }
     for (key, value) in claude_env {
         // dropApiKey still wins: a key from Settings would bypass it.
@@ -244,6 +263,8 @@ mod tests {
         let (cmd, vars) = claude_launch(&["npm".to_string()], &args, &env);
         assert_eq!((cmd, vars.len()), (vec!["npm".to_string()], 0));
         assert_eq!(claude_launch(&[], &args, &env).0, Vec::<String>::new(), "the default shell stays a shell");
+        let login: Vec<String> = ["claude", "auth", "login", "--claudeai"].map(String::from).to_vec();
+        assert_eq!(claude_launch(&login, &args, &env).0, login, "a sign-in gets no session arguments");
     }
 
     #[test]

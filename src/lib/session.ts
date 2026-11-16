@@ -9,7 +9,8 @@ export type SavedSession = { tabs: SavedTab[]; active: number } & SavedLayout;
 
 /** Open tabs plus each Claude session id, so the next launch can resume the conversation. Exited tabs are dropped. */
 export function snapshot(tabs: Tab[], activeId: string | null, agents: Record<string, AgentInfo>, layout: SavedLayout = {}): SavedSession {
-  const live = tabs.filter((t) => !t.exited);
+  // ponytail: a tab of another Claude account is not saved (sign-in tabs only, for now). Save `configDir` once tabs pick accounts (PLAN 12.2 A3).
+  const live = tabs.filter((t) => !t.exited && !t.configDir);
   return {
     tabs: live.map((t) => ({
       title: t.title,
@@ -27,6 +28,17 @@ export function snapshot(tabs: Tab[], activeId: string | null, agents: Record<st
     ),
     ...layout,
   };
+}
+
+/** The command starts Claude Code: `claude`, a path to it, `claude.cmd` or `claude.exe`. */
+export function isClaudeCommand(command: string[]): boolean {
+  return (
+    command[0]
+      ?.split(/[\\/]/)
+      .pop()
+      ?.replace(/\.(cmd|exe)$/i, "")
+      .toLowerCase() === "claude"
+  );
 }
 
 /** Command to start a saved tab: `claude` resumes its session when one was recorded, anything else starts as it was. */

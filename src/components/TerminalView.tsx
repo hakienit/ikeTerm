@@ -26,6 +26,8 @@ type Props = {
   id: string;
   command: string[];
   cwd: string | null;
+  /** CLAUDE_CONFIG_DIR of the Claude account the tab runs with. Null is the system account. */
+  configDir?: string | null;
   active: boolean;
   onSpawn: (pid: number | null) => void;
   /** The process ended, or could not start. */
@@ -36,7 +38,7 @@ type Props = {
   onTopic: (topic: string | null) => void;
 };
 
-export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrace, onTopic }: Props) {
+export function TerminalView({ id, command, cwd, configDir = null, active, onSpawn, onExit, onTrace, onTopic }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
 
@@ -110,7 +112,7 @@ export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrac
     Promise.all([listening, listeningExit])
       .then(() => {
         if (!disposed) {
-          return invoke<number | null>("pty_spawn", { id, cols: term.cols, rows: term.rows, command, cwd }).then((pid) => !disposed && onSpawn(pid));
+          return invoke<number | null>("pty_spawn", { id, cols: term.cols, rows: term.rows, command, cwd, configDir }).then((pid) => !disposed && onSpawn(pid));
         }
       })
       .catch((e) => {

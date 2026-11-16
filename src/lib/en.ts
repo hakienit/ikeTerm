@@ -14,6 +14,14 @@ export const en: Record<string, string> = {
   "Cài đặt": "Settings",
   "Bỏ các thay đổi chưa lưu?": "Discard unsaved changes?",
   "Quay lại": "Back",
+  Dùng: "Use",
+  "Đã chuyển tài khoản Claude sang {name}. Đã khởi động lại {count} phiên Claude.":
+    "Switched the Claude account to {name}. Restarted {count} Claude session.|Switched the Claude account to {name}. Restarted {count} Claude sessions.",
+  "Thêm tài khoản": "Add account",
+  "Tạo một profile trống trong ~/.iketerm/claude-profiles và mở tab đăng nhập (claude auth login). Token mới nằm riêng, không đụng tài khoản đang có.":
+    "Creates an empty profile in ~/.iketerm/claude-profiles and opens a sign-in tab (claude auth login). The new token is kept apart and the accounts already signed in are not touched.",
+  "Đã lưu trong ikeTerm": "Saved in ikeTerm",
+  "Đăng nhập Claude": "Claude sign-in",
   "Tài khoản": "Accounts",
   "Tài khoản Claude mà tab claude dùng.": "The Claude account claude tabs use.",
   "Nhiều tài khoản Claude": "Multiple Claude accounts",

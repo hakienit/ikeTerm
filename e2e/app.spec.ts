@@ -257,6 +257,61 @@ test("Settings > Accounts lists the system account and Orca's profiles; switchin
   await expect(orca).toContainText("Nhập được khi bỏ Orca");
   await expect(settings.getByRole("switch", { name: "Nhiều tài khoản Claude" })).toBeDisabled();
   await expect(settings.getByRole("switch", { name: "Nhiều tài khoản Claude" })).not.toBeChecked();
+  // While the switch is off, no account can be picked.
+  await expect(settings.getByRole("button", { name: /^Dùng / })).toHaveCount(0);
+});
+
+test("switching the Claude account restarts every Claude tab on its session, with only a notice", async ({ page }) => {
+  const other = "/Users/me/.iketerm/claude-profiles/abc/home";
+  await boot(page, {
+    claudeAccounts: true,
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    accounts: [
+      { id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true },
+      { id: "iketerm:abc", source: "iketerm", configDir: other, email: "me@side.example", active: false },
+    ],
+  } as any);
+  await openClaudeTab(page); // pid 4000
+  await expect(page.getByRole("img", { name: "rảnh" }).first()).toBeVisible({ timeout: 8000 });
+  const claudeId = (await callsTo(page, "pty_spawn"))[1].args.id;
+  const spawnsBefore = (await callsTo(page, "pty_spawn")).length;
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Tài khoản" }).click();
+  await expect(settings.getByRole("listitem").filter({ hasText: "me@work.example" })).toContainText("Đang dùng");
+  await settings.getByRole("button", { name: "Dùng me@side.example" }).click();
+  // No dialog to pick sessions: the setting is saved, the page closes, a notice says what happened.
+  await expect(settings).toHaveCount(0);
+  expect((await callsTo(page, "save_config")).at(-1)!.args.patch).toEqual({ claudeAccount: other });
+  await expect(page.getByRole("status")).toContainText("me@side.example");
+  await expect(page.getByRole("status")).toContainText("Đã khởi động lại 1 phiên Claude");
+  // Only the Claude tab restarts, on its conversation; the Shell tab keeps running.
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(spawnsBefore + 1);
+  const respawn = (await callsTo(page, "pty_spawn")).at(-1)!.args;
+  expect([respawn.id, respawn.command]).toEqual([claudeId, ["claude", "--resume", "s1"]]);
+  expect((await callsTo(page, "pty_kill")).map((c) => c.args.id)).toContain(claudeId);
+  expect(await callsTo(page, "plugin:dialog|message")).toHaveLength(0);
+});
+
+test("Settings > Accounts adds an account: a new empty profile and a tab that signs it in", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Tài khoản" }).click();
+  await settings.getByRole("button", { name: "Thêm tài khoản" }).click();
+  // The page closes on the new tab, which signs in with the new profile only.
+  await expect(settings).toHaveCount(0);
+  const spawn = (await callsTo(page, "pty_spawn")).at(-1)!.args;
+  expect(spawn.command).toEqual(["claude", "auth", "login", "--claudeai"]);
+  expect(spawn.configDir).toBe("/Users/me/.iketerm/claude-profiles/abc/home");
+  // A sign-in tab is not restored after a restart: without its account it would sign in the system account.
+  await expect.poll(async () => (await callsTo(page, "save_session")).length).toBeGreaterThan(0);
+  const saved = JSON.parse((await callsTo(page, "save_session")).at(-1)!.args.json);
+  expect(saved.tabs.map((t: { command: string[] }) => t.command.join(" "))).not.toContain("claude auth login --claudeai");
+  // Back in Settings, the new account is listed as an ikeTerm account.
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Tài khoản" }).click();
+  await expect(settings.getByRole("listitem").filter({ hasText: "abc" })).toContainText("ikeTerm");
 });
 
 test("a worktree row shows its disk use", async ({ page }) => {

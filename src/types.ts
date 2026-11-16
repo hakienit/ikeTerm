@@ -20,6 +20,8 @@ export type Tab = {
   seq?: number;
   /** A name the user typed. It wins over the automatic name. */
   name?: string | null;
+  /** CLAUDE_CONFIG_DIR of the Claude account the tab runs with. Unset is the system account (~/.claude). */
+  configDir?: string | null;
   /** The user turned off desktop notifications for this tab. */
   muted?: boolean;
 };
@@ -47,7 +49,7 @@ export type DiffStat = { files: number; added: number; removed: number };
 export type CheckResult = { ok: boolean; timedOut: boolean; tail: string };
 
 /** A Claude account from `claude_accounts`: the system one (~/.claude) or an Orca profile, listed read-only. */
-export type ClaudeAccount = { id: string; source: "system" | "orca"; configDir: string; email: string | null; active: boolean };
+export type ClaudeAccount = { id: string; source: "system" | "iketerm" | "orca"; configDir: string; email: string | null; active: boolean };
 
 /** Commands guessed from a repo's files (`repo_scripts`), used when config.json leaves them empty. */
 export type RepoScripts = { install: string | null; test: string | null };
@@ -66,6 +68,8 @@ export type LoadedConfig = {
   claudeEnv: Record<string, string>;
   /** Run tabs with other Claude accounts. Off and locked until Orca is no longer used. */
   claudeAccounts: boolean;
+  /** CLAUDE_CONFIG_DIR of the account claude tabs run with. Null is the system account. */
+  claudeAccount: string | null;
   error: string | null;
 };
 

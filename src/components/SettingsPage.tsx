@@ -48,6 +48,10 @@ type Props = {
   repo: string | null;
   onSaved: (config: LoadedConfig) => void;
   onClose: () => void;
+  /** Opens a tab that signs a new account in, with that account's config dir. */
+  onSignIn: (configDir: string) => void;
+  /** Makes claude tabs run with this account (null: the system one) and restarts the open ones. */
+  onSwitchAccount: (configDir: string | null, name: string) => void;
 };
 
 type ListRow = { name: string; text: string };
@@ -227,7 +231,7 @@ function Card({ title, children }: { title?: string; children: ReactNode }) {
  * Appearance, Terminal, Notifications and the Office slider are per-machine preferences that apply at once.
  * The rest edits config.json; a save bar shows while there are unsaved changes. Keys the form does not show stay as they are.
  */
-export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
+export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitchAccount }: Props) {
   const [section, setSection] = useState<Section>("appearance");
   const [query, setQuery] = useState("");
   const [saved, setSaved] = useState(() => initial(config));
@@ -264,6 +268,17 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
   const [testSent, setTestSent] = useState(false);
 
   const [accounts, setAccounts] = useState<ClaudeAccount[] | null>(null);
+  const [adding, setAdding] = useState(false);
+  async function addAccount() {
+    setAdding(true);
+    try {
+      onSignIn(await invoke<string>("account_add"));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setAdding(false);
+    }
+  }
   useEffect(() => {
     invoke<ClaudeAccount[]>("claude_accounts").then(setAccounts, () => setAccounts([]));
   }, []);
@@ -590,6 +605,20 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
             <Switch id="set-accounts" checked={config.claudeAccounts} disabled />
           </SettingRow>
         </Card>
+        <Card>
+          <SettingRow
+            title={tr("Thêm tài khoản")}
+            description={tr(
+              "Tạo một profile trống trong ~/.iketerm/claude-profiles và mở tab đăng nhập (claude auth login). Token mới nằm riêng, không đụng tài khoản đang có.",
+            )}
+            keywords="add account login sign in"
+          >
+            <Button type="button" variant="outline" size="sm" disabled={adding} onClick={() => void addAccount()}>
+              {adding ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : <Plus data-icon="inline-start" />}
+              {tr("Thêm tài khoản")}
+            </Button>
+          </SettingRow>
+        </Card>
         <Card title={tr("Tài khoản tìm thấy")}>
           <SettingRow
             title={tr("Tài khoản")}
@@ -601,24 +630,41 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
               <span className="text-sm text-muted-foreground">…</span>
             ) : (
               <ul className="flex flex-col divide-y">
-                {accounts.map((a) => (
-                  <li key={a.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
-                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="flex items-center gap-2 text-sm font-medium">
-                        {a.email ?? tr("chưa đăng nhập")}
-                        <span className="rounded-md border px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
-                          {a.source === "system" ? "System default" : "Orca"}
+                {accounts.map((a) => {
+                  // The account claude tabs run with: the chosen one while multiple accounts are on, else the system one.
+                  const inUse = config.claudeAccounts && config.claudeAccount ? a.configDir === config.claudeAccount : a.source === "system";
+                  const name = a.email ?? a.configDir;
+                  return (
+                    <li key={a.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="flex items-center gap-2 text-sm font-medium">
+                          {a.email ?? tr("chưa đăng nhập")}
+                          <span className="rounded-md border px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                            {{ system: "System default", iketerm: "ikeTerm", orca: "Orca" }[a.source]}
+                          </span>
                         </span>
+                        <code className="truncate text-xs text-muted-foreground" title={a.configDir}>
+                          {a.configDir}
+                        </code>
                       </span>
-                      <code className="truncate text-xs text-muted-foreground" title={a.configDir}>
-                        {a.configDir}
-                      </code>
-                    </span>
-                    <span className={cn("shrink-0 text-xs", a.active ? "text-primary" : "text-muted-foreground")}>
-                      {a.active ? tr("Đang dùng") : tr("Nhập được khi bỏ Orca")}
-                    </span>
-                  </li>
-                ))}
+                      <span className={cn("shrink-0 text-xs", inUse ? "text-primary" : "text-muted-foreground")}>
+                        {inUse ? tr("Đang dùng") : a.source === "orca" ? tr("Nhập được khi bỏ Orca") : tr("Đã lưu trong ikeTerm")}
+                      </span>
+                      {/* Orca's accounts are imported first (PLAN 12.2 A5); picking is off until multiple accounts are turned on. */}
+                      {config.claudeAccounts && !inUse && a.source !== "orca" && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={`${tr("Dùng")} ${name}`}
+                          onClick={() => onSwitchAccount(a.source === "system" ? null : a.configDir, name)}
+                        >
+                          {tr("Dùng")}
+                        </Button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </SettingRow>

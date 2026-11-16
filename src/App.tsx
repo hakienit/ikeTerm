@@ -31,7 +31,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd } from "@/components/ui/kbd";
 import { tr, useLang } from "@/lib/i18n";
-import { freshCommand, resumeCommand, snapshot, type SavedSession } from "@/lib/session";
+import { freshCommand, isClaudeCommand, resumeCommand, snapshot, type SavedSession } from "@/lib/session";
 import { bracketedPaste, submitPrompt } from "@/lib/paste";
 import { notifyDone, notifyOn } from "@/lib/notify";
 import { shellQuote } from "@/lib/shellQuote";
@@ -72,6 +72,8 @@ export default function App() {
   const [repo, setRepo] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  /** A short message about something the app did, such as restarting tabs. Not an error. */
+  const [notice, setNotice] = useState<string | null>(null);
   /** Set when the installed Claude Code is a release ikeTerm was not checked against. */
   const [untested, setUntested] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
@@ -359,8 +361,9 @@ export default function App() {
     }
   }
 
-  function addTab(preset: Preset, target: string | null = repo, cwd: string | null = null) {
+  function addTab(preset: Preset, target: string | null = repo, cwd: string | null = null, configDir: string | null = null) {
     const tab: Tab = {
+      ...(configDir ? { configDir } : {}),
       id: crypto.randomUUID(),
       seq: nextSeq.current++,
       title: preset.name,
@@ -501,6 +504,31 @@ export default function App() {
     setMaxBusy(config.maxBusyAgents);
     setSnippets(config.snippets);
     if (config.error) setError(`config.json: ${config.error}`);
+  }
+
+  /**
+   * Makes claude tabs run with another account, like Orca: saves the choice, then restarts every open
+   * Claude tab on its conversation (`--resume`). Transcripts are shared between accounts, so each resumes.
+   * No session picking, only a notice. A sign-in tab keeps its own account.
+   */
+  async function switchAccount(configDir: string | null, name: string) {
+    try {
+      applyConfig(await invoke<LoadedConfig>("save_config", { patch: { claudeAccount: configDir } }));
+    } catch (e) {
+      setError(String(e));
+      return;
+    }
+    setSettingsOpen(false);
+    setView("terminal");
+    const restart = tabs.filter((t) => !t.exited && !t.configDir && isClaudeCommand(t.command));
+    setTabs((prev) =>
+      prev.map((t) =>
+        restart.some((r) => r.id === t.id)
+          ? { ...t, pid: null, command: resumeCommand({ ...t, sessionId: agents[t.id]?.sessionId ?? null }), run: t.run + 1 }
+          : t,
+      ),
+    );
+    setNotice(tr("Đã chuyển tài khoản Claude sang {name}. Đã khởi động lại {count} phiên Claude.", { name, count: restart.length }));
   }
 
   function selectTab(tab: Tab) {
@@ -712,6 +740,14 @@ export default function App() {
                 <AlertDescription className="whitespace-pre-wrap">{error}</AlertDescription>
               </Alert>
             )}
+            {notice && (
+              <Alert role="status" className="flex items-center gap-3 rounded-none">
+                <AlertDescription className="flex-1">{notice}</AlertDescription>
+                <Button variant="ghost" size="sm" onClick={() => setNotice(null)}>
+                  {tr("Đóng")}
+                </Button>
+              </Alert>
+            )}
             {untested && (
               <Alert className="rounded-none">
                 <AlertDescription>
@@ -819,6 +855,7 @@ export default function App() {
                               id={t.id}
                               command={t.command}
                               cwd={tabDir(t)}
+                              configDir={t.configDir ?? null}
                               active={t.id === activeId}
                               onSpawn={(pid) => patchTab(t.id, { pid })}
                               onExit={() => patchTab(t.id, { exited: true })}
@@ -1011,7 +1048,21 @@ export default function App() {
         </footer>
       </div>
       {/* Outside the inert app shell, so the page stays usable. Mounted only while open, so the form starts from the saved config each time. */}
-      {config && settingsOpen && <SettingsPage config={config} repo={repo} onSaved={applyConfig} onClose={() => setSettingsOpen(false)} />}
+      {config && settingsOpen && (
+        <SettingsPage
+          config={config}
+          repo={repo}
+          onSaved={applyConfig}
+          onClose={() => setSettingsOpen(false)}
+          onSwitchAccount={(configDir, name) => void switchAccount(configDir, name)}
+          onSignIn={(configDir) => {
+            // A new account signs in in its own tab, like Orca's Add account.
+            setSettingsOpen(false);
+            setView("terminal");
+            addTab({ name: tr("Đăng nhập Claude"), command: ["claude", "auth", "login", "--claudeai"] }, null, null, configDir);
+          }}
+        />
+      )}
     </>
   );
 }

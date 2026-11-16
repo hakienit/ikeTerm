@@ -80,12 +80,13 @@ pub(crate) fn project_dirs(projects: &Path) -> Vec<std::path::PathBuf> {
 /// So an id without a transcript is reported as no id.
 #[tauri::command(async)]
 pub fn agent_status(app: AppHandle, pids: Vec<u32>) -> Result<HashMap<u32, AgentInfo>, String> {
-    let claude = crate::accounts::claude_dir(&app)?;
-    let dirs = project_dirs(&claude.join("projects"));
+    let claude_dirs = crate::accounts::claude_dirs(&app)?;
+    let dirs = crate::accounts::all_project_dirs(&app)?;
     Ok(pids
         .into_iter()
         .filter_map(|pid| {
-            let sessions = claude.join("sessions");
+            // A tab's pid has a file in the sessions folder of the account it runs with.
+            let sessions = claude_dirs.iter().map(|d| d.join("sessions")).find(|s| s.join(format!("{pid}.json")).is_file()).unwrap_or_else(|| claude_dirs[0].join("sessions"));
             // On Windows a `.cmd` shim is the PTY child and the real `claude` runs below it, so its pid carries the file.
             let mut info = read_session(&sessions, pid)
                 .or_else(|| crate::platform::descendants(pid).into_iter().find_map(|child| read_session(&sessions, child)))?;
@@ -216,17 +217,23 @@ fn past_sessions(projects: &Path, cwd: &str, skip: &[String], limit: usize) -> V
         .collect()
 }
 
+/// `past_sessions` of several accounts' projects folders, newest first, at most `limit`.
+fn past_sessions_all(projects: &[std::path::PathBuf], cwd: &str, skip: &[String], limit: usize) -> Vec<PastSession> {
+    let mut all: Vec<PastSession> = projects.iter().flat_map(|p| past_sessions(p, cwd, skip, limit)).collect();
+    all.sort_by_key(|s| std::cmp::Reverse(s.modified));
+    all.truncate(limit);
+    all
+}
+
 /// Claude sessions that ran in folder `cwd` and are not open now, to resume with `claude --resume <id>`.
 #[tauri::command(async)]
 pub fn past_sessions_in(app: AppHandle, cwd: String, open: Vec<String>) -> Result<Vec<PastSession>, String> {
-    let projects = crate::accounts::claude_dir(&app)?.join("projects");
-    Ok(past_sessions(&projects, &cwd, &open, 20))
+    Ok(past_sessions_all(&crate::accounts::projects_dirs(&app)?, &cwd, &open, 20))
 }
 
 #[tauri::command(async)]
 pub fn session_search(app: AppHandle, session_ids: Vec<String>, query: String) -> Result<Vec<SessionHit>, String> {
-    let projects = crate::accounts::claude_dir(&app)?.join("projects");
-    Ok(search_sessions(&projects, &session_ids, &query))
+    Ok(crate::accounts::projects_dirs(&app)?.iter().flat_map(|p| search_sessions(p, &session_ids, &query)).collect())
 }
 
 #[cfg(test)]
@@ -277,6 +284,21 @@ mod tests {
         assert_eq!(got, [("named".into(), "my name".into()), ("old".into(), "fix the login".into())]);
         assert!(past_sessions(&dir, "/elsewhere", &[], 10).is_empty());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn past_sessions_of_several_accounts_are_merged_newest_first() {
+        let root = std::env::temp_dir().join(format!("iketerm-past-many-{}", std::process::id()));
+        let (a, b) = (root.join("a"), root.join("b"));
+        for (projects, id) in [(&a, "one"), (&b, "two")] {
+            let folder = projects.join(project_dir_name("/w/app"));
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(format!("{id}.jsonl")), format!(r#"{{"type":"ai-title","aiTitle":"{id}"}}"#)).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let ids: Vec<String> = past_sessions_all(&[a, b], "/w/app", &[], 1).into_iter().map(|s| s.session_id).collect();
+        assert_eq!(ids, ["two"], "the newest of both accounts, cut to the limit");
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

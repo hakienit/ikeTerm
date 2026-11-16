@@ -567,3 +567,42 @@ Trình duyệt nhúng, design mode, editor tích hợp, GitHub hay Linear trong 
 - Bài so sánh bên thứ ba qua tìm kiếm: [DEV Community](https://dev.to/stravukarl/best-tools-for-managing-parallel-ai-coding-agents-in-2026-14l8), [Abralo](https://abralo.com/alternatives), [cmux trên DEV](https://dev.to/arshtechpro/cmux-the-native-macos-terminal-built-for-running-ai-coding-agents-in-parallel-52il). Chỉ lấy điều nhiều nguồn cùng nêu: Claude Squad dùng tmux và không chạy native trên Windows, Crystal đã ngừng (nguồn mâu thuẫn về giấy phép của bản kế nhiệm Nimbalyst), cmux chỉ có macOS.
 - Warp: chỉ biết qua bài tổng hợp, không đọc trang chính thức. Bài tổng hợp nói nó có quản lý phiên agent và Tab Config, nhưng các bài viết mâu thuẫn về thông báo. Không dựa vào Warp cho quyết định nào ở trên.
 - Số sao GitHub trong kết quả tìm kiếm không dùng.
+
+## 12. Thay Orca (2026-11-16)
+
+Mục tiêu: ikeTerm thay Orca hoàn toàn, nhanh nhất có thể. Quyết định của người dùng ngày 2026-11-16:
+
+- Bỏ qua hỏi quyền (`--dangerously-skip-permissions`) do người dùng tự đặt trong preset. App không thêm preset hay nút nào cho việc này.
+- Sau khi thay, mọi repo dùng các profile trong `~/.iketerm/claude-profiles`, chép toàn bộ từ Orca, kể cả token, để không phải đăng nhập lại.
+- Automation làm sau, chỉ khi người dùng đã chuyển hẳn sang ikeTerm.
+- Cả hai tài khoản Claude không đăng nhập lại được. Mất token là mất tài khoản.
+
+Hiện trạng Orca (đọc ngày 2026-11-16): 7 repo (hba-fe, test-bench, aurora-admin-frontend, aurora-client-frontend, ikeTerm, les, pet-tracker), 1 tài khoản Claude được quản lý (profile `cf04cbc1-…`), 4 automation đều tắt, orchestration chỉ còn dữ liệu cũ.
+
+Mục 11.2 "không nhận thứ cần tài khoản" không còn áp dụng cho phần tài khoản Claude ở mục này.
+
+### 12.1 Token: điều phải giữ
+
+- Token nằm trong Keychain macOS: `Claude Code-credentials` cho `~/.claude`, `Claude Code-credentials-<8 hex đầu SHA-256 của CLAUDE_CONFIG_DIR>` cho profile.
+- Refresh token xoay vòng. Hai nơi giữ cùng một token thì bên làm mới trước làm bên kia mất đăng nhập (GitHub anthropics/claude-code #80085, #76905, #74250).
+- Vì vậy chỉ chép token của profile Orca khi Orca đã tắt hẳn và không còn tiến trình `claude` nào dùng profile đó. Sau khi chép, Orca không được dùng profile đó nữa.
+- Profile "System default" trong `~/.iketerm/claude-profiles` là con trỏ tới `~/.claude`, như Orca làm, không chép token. Lý do: `claude` chạy ngoài ikeTerm (terminal, các công cụ khác) vẫn dùng `~/.claude`. Bản chép sẽ tranh token với nó.
+- Quay lại Orca sau khi ikeTerm đã làm mới token: token trong mục Keychain cũ của Orca đã hết hạn. Muốn quay lại phải chép ngược token hiện tại của ikeTerm vào mục cũ, lúc ikeTerm đã tắt. App làm bước này, không để người dùng tự làm.
+
+### 12.2 Các bước
+
+A. Làm trước khi chuyển. Cờ `claudeAccounts` vẫn tắt, không đụng token:
+
+1. [x] Kho profile `~/.iketerm/claude-profiles/<id>/home` (`profiles_dir`, `config_dirs` trong `accounts.rs`). "System default" là `~/.claude`, luôn đứng đầu. Cài đặt > Tài khoản liệt kê System default, profile của ikeTerm và profile của Orca (2026-11-16).
+2. [x] Mọi chỗ đọc dữ liệu Claude (trạng thái, transcript, usage, subagent, phiên cũ, tìm phiên, phiên nền, digest) đọc trên mọi profile qua `claude_dirs` (2026-11-16).
+2b. [x] Thêm tài khoản như Orca: `account_add` tạo profile trống, tab "Đăng nhập Claude" chạy `claude auth login --claudeai` với `CLAUDE_CONFIG_DIR` của profile đó. Rust chỉ cho tab dùng thư mục cấu hình có trong `claude_dirs`. Tab đăng nhập không được lưu vào phiên. Chưa thử với `claude` thật (2026-11-16).
+3. [x] Một tài khoản đang dùng cho mọi tab claude, như Orca (`claudeAccount` trong config.json, chỉ có tác dụng khi `claudeAccounts` bật). Rust đặt `CLAUDE_CONFIG_DIR` lúc mở tab (`launch_config_dir`). Đổi tài khoản trong Cài đặt > Tài khoản thì mọi tab claude đang mở được khởi động lại bằng `--resume`, không hỏi chọn phiên, chỉ hiện thông báo; tab Shell giữ nguyên, agent đang chạy bị ngắt giữa lượt. Profile mới symlink các thư mục dùng chung vào `~/.claude` như Orca (`projects`, history, plugins, skills, hooks…), riêng `sessions`, `settings.json` (chép) và `.claude.json`, nên transcript dùng chung và `--resume` chạy được sau khi đổi. Thư mục transcript chỉ đọc một lần dù nhiều profile cùng trỏ tới. Chỉ có bằng chứng test Rust và e2e (2026-11-16).
+4. [ ] Nhập danh sách repo từ Orca (`orca repo list`), chỉ đọc.
+5. [ ] Lệnh chép profile và token, cùng lệnh chép ngược. Quyết định 2026-11-16: giữ nguyên id thư mục của Orca (`cf04cbc1-dd56-4a91-88d4-90c1e041c995`), `profile.json` chỉ ghi `{"source":"iketerm"}`, không lưu dấu vết Orca. Đích: `~/.iketerm/claude-profiles/cf04cbc1-…/home`, mục Keychain mới `Claude Code-credentials-e71d58e7`. Không đổi tên thư mục sau khi chép (tên mục Keychain gắn với đường dẫn). Kiểm Orca đã tắt và không còn tiến trình dùng profile nguồn. Giữ mục Keychain gốc. Chỉ chạy khi người dùng bấm và xác nhận.
+6. [ ] Kiểm trong cửa sổ thật theo `docs/smoke.md`.
+
+B. Chạy song song khoảng 1 tuần: ikeTerm dùng System default cho ikeTerm, les, pet-tracker; Orca dùng `claimxi` cho các repo còn lại. Xong khi 3 ngày liền không có lỗi chặn việc.
+
+C. Ngày chuyển (người dùng duyệt ngay trước khi làm): đóng mọi phiên claude trong Orca, thoát Orca và runtime của nó, kiểm không còn tiến trình dùng profile, chạy bước A5, bật `claudeAccounts`, mở lại phiên cũ bằng `--resume`.
+
+D. Sau khi chuyển hẳn: automation. Không làm: orchestration và CLI của Orca, trình duyệt nhúng, computer use, Codex/Gemini.

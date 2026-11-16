@@ -239,10 +239,11 @@ fn save(path: &Path, db: &Db) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn usage_query(app: AppHandle, state: State<UsageState>, since: String) -> Result<Vec<UsageRow>, String> {
     let file = crate::state::data_dir(&app)?.join("usage.json");
-    let projects = crate::accounts::claude_dir(&app)?.join("projects");
+    let all = crate::accounts::projects_dirs(&app)?;
     let mut guard = state.0.lock().unwrap();
     let db = guard.get_or_insert_with(|| load(&file));
-    if scan(db, &projects) {
+    // Every account, then one save: `|` so each folder is scanned even after an earlier one changed.
+    if all.iter().fold(false, |changed, projects| scan(db, projects) | changed) {
         if let Some(dir) = file.parent() {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }

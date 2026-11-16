@@ -68,6 +68,7 @@ pub fn run() {
             git::worktree_run_check,
             git::repo_scripts,
             accounts::claude_accounts,
+            accounts::account_add,
             agents::agent_status,
             lang::set_lang,
             agents::keep_awake,
