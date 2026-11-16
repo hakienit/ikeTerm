@@ -1462,7 +1462,8 @@ export function mountOffice(root, callbacks, options) {
 
   const dlg = $("assignDlg");
   let aWt = null;
-  const aAgent = dropdown($("aAgent"), "Agent", [{ items: [["claude", "Claude Code"], ["codex", "Codex"], ["gemini", "Gemini CLI"]] }]);
+  // ikeTerm supports Claude Code only. Codex and Gemini stay off until the owner asks for them.
+  const aAgent = dropdown($("aAgent"), "Agent", [{ items: [["claude", "Claude Code"]] }]);
   aAgent.value = "claude";
   $("assign").onclick = () => openAssign();
   function openAssign(from = null, prompt = "") {

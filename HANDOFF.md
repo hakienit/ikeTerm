@@ -1,6 +1,23 @@
-# Handoff: ikeTerm (2026-10-19)
+# Handoff: ikeTerm (cập nhật 2026-11-16)
 
-Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`.
+Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây.
+
+## Mới nhất (2026-11-09 đến 2026-11-16)
+
+- **Phạm vi:** ikeTerm chỉ hỗ trợ Claude Code. Người dùng quyết ngày 2026-11-16: tắt Codex và Gemini cho tới khi họ yêu cầu mở lại. Hộp "Giao việc" của Office chỉ còn "Claude Code" (`src/office/scene.js`, `aAgent`). Có e2e test kiểm (`e2e/office.spec.ts`).
+- **Tạm hoãn theo lời người dùng (2026-11-09):** phần agent (giết lệnh nền thật, sidebar subagent), phát hành và Windows.
+- **Người dùng dùng bản local hằng ngày** trong `/Applications/ikeTerm.app`, không dùng bản release. Có lỗi thì họ báo. Lệnh build và cài (bỏ updater):
+  `npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'`, chuyển bản cũ vào `~/.Trash`, `ditto` bản mới vào `/Applications`, `xattr -cr`. Bản dev (`tauri dev`) dùng dữ liệu `~/.iketerm-dev`, không đụng dữ liệu bản cài.
+- **Đã commit và push:**
+  - `ca6cb56`: báo agent có thể kẹt (transcript không đổi 10 phút khi `busy`), danh sách phiên cũ theo worktree để mở lại, dung lượng đĩa từng worktree, git chạy với `core.fsmonitor=false`, `--no-ext-diff`, `--no-textconv`.
+  - `7ad5215`, `53eb761`: panel Thay đổi có stage và unstage, bỏ thay đổi, commit, push, chuyển nhánh, merge (có hủy merge khi xung đột), fetch và pull `--ff-only`, stage từng hunk, diff hai cột. Bỏ tính năng mở trong editor.
+  - `d105569`: sửa cảnh báo key trùng của React.
+  - `4f381c2`: Telex không làm mất "/" trước từ, sidebar hiện đủ tên tab, bản dev dùng thư mục dữ liệu riêng.
+  - `5b70388` (2026-11-13, làm trong worktree `ikeTerm-yellowtail`, đã xóa): Office view, view thứ ba bên cạnh Terminal và Agents. Mỗi repo là một phòng, mỗi worktree một góc, mỗi tab agent một bàn có chibi. Có trả lời hỏi quyền ngay trên ghim, chat với agent, Compact, Clear, Exit, Stop, Giao việc, thanh replay 30 phút. Rust: `src-tauri/src/activity.rs`. Scene ở `src/office/`, bản xem trước ở `docs/ui-sandbox/`. Three.js chỉ tải khi mở Office lần đầu. Đã có review độc lập trước khi push; ba lỗi chặn đã sửa (chèn HTML qua tên nhánh, Enter tự chọn "Yes" ở hộp hỏi quyền, Compact/Clear/Exit gửi Enter lúc không rảnh).
+- **Phiên 2026-11-16 (chưa commit):** tắt Codex và Gemini trong "Giao việc". Build từ working tree này và cài vào `/Applications` (bản cũ ở `~/.Trash/ikeTerm-4f381c2-old-*.app`). Sau khi kéo commit Office về phải chạy `npm install` (thêm `three`), nếu không e2e Office lỗi "Failed to resolve import three".
+- **Kiểm tra 2026-11-16:** `tsc --noEmit` sạch, `npm run check` ok, Playwright 105 pass và 3 skip. Không chạy lại `cargo test` và `clippy` vì phiên này không sửa Rust; lần sạch gần nhất là lúc commit `5b70388` (cargo test 50 pass, clippy sạch).
+- **Chưa kiểm:** Office trong cửa sổ Tauri thật với agent thật, nhạc YouTube trong webview, reviewer chưa xem lại bản Office đã sửa. Panel Thay đổi (merge, stage hunk) chỉ có bằng chứng e2e.
+- **Còn mở:** gửi prompt vòng kín (mục 4 top 5 ngày 2026-11-09 trong `docs/competitors/README.md`, cần thử tay trước). `PLAN.md` mục 11.4b vẫn chưa ghi đợt 2 ngày 2026-10-19 và các phần trên.
 
 ## Trạng thái
 

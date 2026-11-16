@@ -63,6 +63,8 @@ test("the Office view shows agents as chibis, answers a permission prompt in pla
   await page.getByRole("button", { name: "Xếp hàng", exact: true }).click();
   await page.waitForTimeout(500);
   expect((await callsTo(page, "pty_write")).filter((c) => c.args.id === waitingId).map((c) => c.args.data)).toEqual(["1"]);
+  // ikeTerm supports Claude Code only, so "Giao việc" offers no other agent.
+  await expect(page.locator("#of-aAgent [role=option]")).toHaveText(["Claude Code"]);
   // Back to the terminal: the office stays mounted but hidden.
   await toggle.getByRole("button", { name: "Terminal" }).click();
   await expect(page.locator("[aria-hidden='true']:has(> .office-root)")).toHaveCount(1);

@@ -47,7 +47,7 @@ export type OfficeCallbacks = {
   answer(agentId: string, index: number): void;
   act(agentId: string, action: OfficeAction): void;
   /** Start an agent in a worktree ("<project>|<index>") with a first prompt. */
-  assign(worktree: string, agent: "claude" | "codex" | "gemini", prompt: string): void;
+  assign(worktree: string, agent: "claude", prompt: string): void;
   session(agentId: string): Promise<OfficeSession | null>;
   confirm(message: string): Promise<boolean>;
 };

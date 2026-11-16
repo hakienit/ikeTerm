@@ -397,7 +397,7 @@ export default function App() {
     const agentsPresets = presets.filter((p) => p.command.length > 0);
     const preset = agentsPresets.find((p) => p.command.join(" ").includes(kind)) ?? agentsPresets[0] ?? presets[0];
     const id = addTab(preset, target, cwd);
-    // ponytail: the paste waits for a Claude session file, so Codex and Gemini tabs get no prompt. Watch their output if needed.
+    // ponytail: the paste waits for a Claude session file. Office offers Claude only; other agents need their own ready signal.
     pendingPrompts.current[id] = prompt;
     stayInOffice.current = true; // the new desk appears in the office; the user stays there
   }
