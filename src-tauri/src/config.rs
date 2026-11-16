@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 
@@ -56,6 +57,10 @@ pub struct LoadedConfig {
     pub claude_fullscreen: bool,
     /// Warn when more agents than this are busy at once. Never blocks.
     pub max_busy_agents: u32,
+    /// Added to the end of every `claude` tab's command line, resumed ones too.
+    pub claude_args: Vec<String>,
+    /// Set in every `claude` tab's environment.
+    pub claude_env: BTreeMap<String, String>,
     /// Set when config.json exists but cannot be used. Defaults are returned then.
     error: Option<String>,
 }
@@ -78,6 +83,21 @@ struct ConfigFile {
     snippets: Vec<Snippet>,
     #[serde(default = "default_true")]
     claude_fullscreen: bool,
+    #[serde(default)]
+    claude_args: Vec<String>,
+    #[serde(default)]
+    claude_env: BTreeMap<String, String>,
+}
+
+/// Why `claude_env` cannot be used, or None. A name must be a shell variable name.
+/// CLAUDE_CONFIG_DIR would move a tab's sessions and transcripts out of ~/.claude, where ikeTerm reads them.
+fn env_problem(env: &BTreeMap<String, String>) -> Option<String> {
+    let valid = |k: &str| k.chars().next().is_some_and(|c| c == '_' || c.is_ascii_alphabetic()) && k.chars().all(|c| c == '_' || c.is_ascii_alphanumeric());
+    env.keys().find_map(|k| match k.as_str() {
+        "CLAUDE_CONFIG_DIR" => Some(tr("claudeEnv: CLAUDE_CONFIG_DIR chưa được hỗ trợ", "claudeEnv: CLAUDE_CONFIG_DIR is not supported yet")),
+        k if !valid(k) => Some(tr(format!("claudeEnv: tên biến không hợp lệ: {k}"), format!("claudeEnv: invalid variable name: {k}"))),
+        _ => None,
+    })
 }
 
 fn default_true() -> bool {
@@ -106,6 +126,9 @@ fn parse_config(text: &str) -> Result<ConfigFile, String> {
     if file.presets.is_empty() {
         return Err(tr("presets rỗng", "presets is empty"));
     }
+    if let Some(problem) = env_problem(&file.claude_env) {
+        return Err(problem);
+    }
     Ok(file)
 }
 
@@ -119,6 +142,8 @@ fn default_config() -> ConfigFile {
         max_busy_agents: default_max_busy(),
         snippets: vec![],
         claude_fullscreen: true,
+        claude_args: vec![],
+        claude_env: BTreeMap::new(),
     }
 }
 
@@ -164,6 +189,8 @@ pub fn load_config(app: AppHandle) -> LoadedConfig {
         max_busy_agents: file.max_busy_agents,
         snippets: file.snippets,
         claude_fullscreen: file.claude_fullscreen,
+        claude_args: file.claude_args,
+        claude_env: file.claude_env,
         error,
     }
 }
@@ -233,6 +260,15 @@ mod tests {
         assert_eq!(parse_config(&fresh).unwrap().presets.len(), 2, "no file yet: default presets are written");
         assert!(merge_config(Some("{not json"), patch(serde_json::json!({}))).is_err(), "a broken file is not overwritten");
         assert!(merge_config(None, patch(serde_json::json!({"presets":[]}))).is_err(), "an empty preset list is refused");
+    }
+
+    #[test]
+    fn parse_config_reads_claude_args_and_env_and_refuses_bad_names() {
+        let file = parse_config(r#"{"presets":[{"name":"Shell"}],"claudeArgs":["--model","m"],"claudeEnv":{"FOO":"1"}}"#).unwrap();
+        assert_eq!((file.claude_args.len(), file.claude_env["FOO"].as_str()), (2, "1"));
+        assert!(parse_config(r#"{"presets":[{"name":"Shell"}],"claudeEnv":{"1BAD":"x"}}"#).is_err());
+        // ikeTerm watches ~/.claude, so a tab must not move Claude Code's data elsewhere.
+        assert!(parse_config(r#"{"presets":[{"name":"Shell"}],"claudeEnv":{"CLAUDE_CONFIG_DIR":"/x"}}"#).is_err());
     }
 
     #[test]

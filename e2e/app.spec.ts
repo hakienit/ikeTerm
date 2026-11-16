@@ -216,6 +216,29 @@ test("Settings is its own page with sections, saves config.json and applies it w
   await expect(page.getByRole("option", { name: "Haiku" }).first()).toBeVisible();
 });
 
+test("Settings > Agent: Claude Code's version, default arguments and environment for claude tabs", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent" }).click();
+  await expect(settings).toContainText("2.1.301");
+  await settings.getByRole("button", { name: "Dò lại" }).click();
+  await expect.poll(async () => (await callsTo(page, "claude_version")).length).toBeGreaterThan(1);
+  await settings.getByLabel("Tham số mặc định").fill("--model claude-haiku-5-5");
+  const env = settings.getByLabel("Biến môi trường");
+  await env.fill("CLAUDE_CONFIG_DIR=/elsewhere");
+  await expect(settings).toContainText("CLAUDE_CONFIG_DIR chưa được hỗ trợ");
+  await expect(settings.getByRole("button", { name: "Lưu", exact: true })).toBeDisabled();
+  await env.fill("1BAD=x");
+  await expect(settings).toContainText("Dòng 1 của biến môi trường");
+  await env.fill("# a comment\nFOO=bar baz\n\nDISABLE_TELEMETRY=1");
+  await settings.getByRole("button", { name: "Lưu", exact: true }).click();
+  await expect(settings.getByText("Có thay đổi chưa lưu")).toHaveCount(0);
+  const patch = (await callsTo(page, "save_config"))[0].args.patch;
+  expect(patch.claudeArgs).toEqual(["--model", "claude-haiku-5-5"]);
+  expect(patch.claudeEnv).toEqual({ FOO: "bar baz", DISABLE_TELEMETRY: "1" });
+});
+
 test("a worktree row shows its disk use", async ({ page }) => {
   await boot(page, { worktreeDisk: { "/w/app/t1": 1610612736, "/r/app": 5_000_000 } });
   const sidebar = page.locator("aside");
@@ -1167,7 +1190,6 @@ test("Settings: search finds a setting in any section; Terminal font size, Short
   await expect(settings.getByRole("row", { name: /Chuyển nhanh/ })).toContainText("⌘J");
   await nav.getByRole("button", { name: "Giới thiệu" }).click();
   await expect(settings).toContainText("0.1.7");
-  await expect(settings).toContainText("2.1.301");
 });
 
 test("a muted tab sends no notification, is saved muted, and notifies again once unmuted", async ({ page }) => {

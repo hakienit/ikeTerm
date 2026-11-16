@@ -14,6 +14,16 @@ export const en: Record<string, string> = {
   "Cài đặt": "Settings",
   "Bỏ các thay đổi chưa lưu?": "Discard unsaved changes?",
   "Quay lại": "Back",
+  "Dòng {n} của biến môi trường không có dạng KEY=VALUE với tên biến hợp lệ.": "Line {n} of the environment is not KEY=VALUE with a valid variable name.",
+  "CLAUDE_CONFIG_DIR chưa được hỗ trợ: ikeTerm theo dõi agent qua ~/.claude.":
+    "CLAUDE_CONFIG_DIR is not supported yet: ikeTerm watches agents through ~/.claude.",
+  "Dò lại": "Detect again",
+  "Tham số mặc định": "Default arguments",
+  "Thêm vào cuối lệnh của mọi tab claude, kể cả tab mở lại phiên. Ví dụ: --model claude-sonnet-5-5 --effort medium.":
+    "Added to the end of every claude tab's command, resumed ones too. For example: --model claude-sonnet-5-5 --effort medium.",
+  "Biến môi trường": "Environment",
+  "Mỗi dòng KEY=VALUE, đặt cho mọi tab claude. Dòng bắt đầu bằng # bị bỏ qua. Lưu dạng chữ trong config.json.":
+    "One KEY=VALUE per line, set for every claude tab. Lines starting with # are skipped. Saved as plain text in config.json.",
   Preset: "Presets",
   "Ngôn ngữ của app và thông báo.": "Language of the app and its notifications.",
   "Bảng màu cho app, mọi terminal và icon trên Dock.": "Colors for the app, every terminal and the Dock icon.",

@@ -123,6 +123,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         snippets: state.snippets,
         worktreeRoot: state.worktreeRoot ?? null,
         claudeFullscreen: state.claudeFullscreen ?? true,
+        claudeArgs: state.claudeArgs ?? [],
+        claudeEnv: state.claudeEnv ?? {},
         ask: {},
         error: null,
       }),

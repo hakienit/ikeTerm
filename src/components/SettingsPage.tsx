@@ -124,13 +124,32 @@ const SHORTCUTS: { group: string; items: [string, string][] }[] = [
 const up = <T,>(list: T[], i: number) => (i === 0 ? list : [...list.slice(0, i - 1), list[i], list[i - 1], ...list.slice(i + 1)]);
 
 /** Why the form cannot be saved, or null. */
-function problem(presets: ListRow[], snippets: ListRow[], maxBusy: string): string | null {
+/** `KEY=VALUE` lines as a map. Empty lines and lines starting with `#` are skipped. A bad line gives its 1-based number. */
+export function parseEnv(text: string): { env: Record<string, string>; bad: number | null } {
+  const env: Record<string, string> = {};
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    const key = eq > 0 ? line.slice(0, eq).trim() : "";
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return { env, bad: i + 1 };
+    env[key] = line.slice(eq + 1);
+  }
+  return { env, bad: null };
+}
+
+function problem(presets: ListRow[], snippets: ListRow[], maxBusy: string, envText: string): string | null {
   if (presets.length === 0) return tr("Cần ít nhất một preset.");
   const names = presets.map((p) => p.name.trim());
   if (names.some((n) => n === "")) return tr("Mỗi preset cần một tên.");
   if (new Set(names).size !== names.length) return tr("Tên preset không được trùng.");
   if (snippets.some((s) => s.name.trim() === "" || s.text.trim() === "")) return tr("Mỗi prompt đã lưu cần tên và nội dung.");
   if (!/^\d+$/.test(maxBusy.trim())) return tr("Ngưỡng agent phải là số nguyên không âm.");
+  const { env, bad } = parseEnv(envText);
+  if (bad !== null) return tr("Dòng {n} của biến môi trường không có dạng KEY=VALUE với tên biến hợp lệ.", { n: bad });
+  // ikeTerm reads sessions and transcripts from ~/.claude; this variable would move them.
+  if ("CLAUDE_CONFIG_DIR" in env) return tr("CLAUDE_CONFIG_DIR chưa được hỗ trợ: ikeTerm theo dõi agent qua ~/.claude.");
   return null;
 }
 
@@ -145,6 +164,10 @@ function initial(config: LoadedConfig) {
     compare: config.compareCommand,
     maxBusy: String(config.maxBusyAgents),
     fullscreen: config.claudeFullscreen,
+    claudeArgs: joinArgs(config.claudeArgs),
+    claudeEnv: Object.entries(config.claudeEnv)
+      .map(([k, v]) => `${k}=${v}`)
+      .join("\n"),
   };
 }
 
@@ -211,7 +234,7 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const dirty = JSON.stringify(form) !== JSON.stringify(saved);
-  const invalid = problem(form.presets, form.snippets, form.maxBusy);
+  const invalid = problem(form.presets, form.snippets, form.maxBusy, form.claudeEnv);
   const searching = query.trim() !== "";
 
   // What an empty command falls back to, shown for the current repo.
@@ -240,9 +263,14 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
 
   const [version, setVersion] = useState<string | null>(null);
   const [claude, setClaude] = useState<{ version: string; tested: boolean } | null | undefined>(undefined);
+  const readClaude = () => invoke<{ version: string; tested: boolean } | null>("claude_version").then(setClaude, () => setClaude(null));
+  const detect = () => {
+    setClaude(undefined);
+    void readClaude();
+  };
   useEffect(() => {
     getVersion().then(setVersion, () => setVersion(null));
-    invoke<{ version: string; tested: boolean } | null>("claude_version").then(setClaude, () => setClaude(null));
+    void readClaude();
   }, []);
 
   // Esc leaves the page, unless an open menu or dialog took it first.
@@ -280,6 +308,8 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
           compareCommand: form.compare.trim(),
           maxBusyAgents: Number(form.maxBusy.trim()),
           claudeFullscreen: form.fullscreen,
+          claudeArgs: splitArgs(form.claudeArgs),
+          claudeEnv: parseEnv(form.claudeEnv).env,
         },
       });
       onSaved(next);
@@ -449,39 +479,95 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
       </Card>
     ),
     agent: (
-      <Card>
-        <SettingRow
-          htmlFor="set-max"
-          title={tr("Ngưỡng agent chạy cùng lúc")}
-          description={tr("Thanh dưới cảnh báo khi số agent đang chạy vượt số này.")}
-          keywords="max busy limit"
-        >
-          <Input id="set-max" inputMode="numeric" className="w-20 text-right" value={form.maxBusy} onChange={(e) => set({ maxBusy: e.target.value })} />
-        </SettingRow>
-        <SettingRow
-          htmlFor="set-full"
-          title={tr("Fullscreen cho tab Claude")}
-          description={tr("Chạy claude ở chế độ fullscreen. Áp dụng cho tab mới.")}
-          keywords="fullscreen claude"
-        >
-          <Switch id="set-full" checked={form.fullscreen} onCheckedChange={(on) => set({ fullscreen: on })} />
-        </SettingRow>
-        <SettingRow
-          htmlFor="set-office-time"
-          title={tr("Thanh thời gian của Office")}
-          description={tr("Xem lại 30 phút gần nhất trong Office (4D). Áp dụng ngay.")}
-          keywords="office replay timeline 4d"
-        >
-          <Switch
-            id="set-office-time"
-            checked={officeTime}
-            onCheckedChange={(on) => {
-              setOfficeTime(on);
-              localStorage.setItem(OFFICE_MODE_KEY, on ? "4d" : "3d");
-            }}
-          />
-        </SettingRow>
-      </Card>
+      <>
+        <Card title="Claude Code">
+          <SettingRow title="Claude Code" description={tr("Bản claude tìm thấy trên PATH.")} keywords="claude version">
+            <span className="flex items-center gap-3 text-sm">
+              <span>
+                {claude === undefined ? (
+                  "…"
+                ) : claude ? (
+                  <>
+                    <span className="font-mono">{claude.version}</span>
+                    <span className={cn("ml-2 text-xs", claude.tested ? "text-muted-foreground" : "text-amber-500")}>
+                      {claude.tested ? tr("đã kiểm với ikeTerm") : tr("chưa kiểm với ikeTerm")}
+                    </span>
+                  </>
+                ) : (
+                  tr("không tìm thấy")
+                )}
+              </span>
+              <Button type="button" variant="outline" size="sm" onClick={detect}>
+                {tr("Dò lại")}
+              </Button>
+            </span>
+          </SettingRow>
+          <SettingRow
+            htmlFor="set-args"
+            title={tr("Tham số mặc định")}
+            description={tr("Thêm vào cuối lệnh của mọi tab claude, kể cả tab mở lại phiên. Ví dụ: --model claude-sonnet-5-5 --effort medium.")}
+            keywords="arguments args flags model effort"
+            stacked
+          >
+            <Input
+              id="set-args"
+              className="font-mono"
+              value={form.claudeArgs}
+              onChange={(e) => set({ claudeArgs: e.target.value })}
+              placeholder="--model claude-sonnet-5-5"
+            />
+          </SettingRow>
+          <SettingRow
+            htmlFor="set-env"
+            title={tr("Biến môi trường")}
+            description={tr("Mỗi dòng KEY=VALUE, đặt cho mọi tab claude. Dòng bắt đầu bằng # bị bỏ qua. Lưu dạng chữ trong config.json.")}
+            keywords="environment env variables"
+            stacked
+          >
+            <Textarea
+              id="set-env"
+              className="font-mono"
+              rows={4}
+              value={form.claudeEnv}
+              onChange={(e) => set({ claudeEnv: e.target.value })}
+              placeholder={"DISABLE_TELEMETRY=1"}
+            />
+          </SettingRow>
+        </Card>
+        <Card>
+          <SettingRow
+            htmlFor="set-max"
+            title={tr("Ngưỡng agent chạy cùng lúc")}
+            description={tr("Thanh dưới cảnh báo khi số agent đang chạy vượt số này.")}
+            keywords="max busy limit"
+          >
+            <Input id="set-max" inputMode="numeric" className="w-20 text-right" value={form.maxBusy} onChange={(e) => set({ maxBusy: e.target.value })} />
+          </SettingRow>
+          <SettingRow
+            htmlFor="set-full"
+            title={tr("Fullscreen cho tab Claude")}
+            description={tr("Chạy claude ở chế độ fullscreen. Áp dụng cho tab mới.")}
+            keywords="fullscreen claude"
+          >
+            <Switch id="set-full" checked={form.fullscreen} onCheckedChange={(on) => set({ fullscreen: on })} />
+          </SettingRow>
+          <SettingRow
+            htmlFor="set-office-time"
+            title={tr("Thanh thời gian của Office")}
+            description={tr("Xem lại 30 phút gần nhất trong Office (4D). Áp dụng ngay.")}
+            keywords="office replay timeline 4d"
+          >
+            <Switch
+              id="set-office-time"
+              checked={officeTime}
+              onCheckedChange={(on) => {
+                setOfficeTime(on);
+                localStorage.setItem(OFFICE_MODE_KEY, on ? "4d" : "3d");
+              }}
+            />
+          </SettingRow>
+        </Card>
+      </>
     ),
     worktree: (
       <Card>
@@ -579,22 +665,6 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
       <Card>
         <SettingRow title="ikeTerm" description={tr("Phiên bản đang chạy.")} keywords="version about">
           <span className="font-mono text-sm">{version ?? "—"}</span>
-        </SettingRow>
-        <SettingRow title="Claude Code" description={tr("Bản claude tìm thấy trên PATH.")} keywords="claude version">
-          <span className="text-sm">
-            {claude === undefined ? (
-              "…"
-            ) : claude ? (
-              <>
-                <span className="font-mono">{claude.version}</span>
-                <span className={cn("ml-2 text-xs", claude.tested ? "text-muted-foreground" : "text-amber-500")}>
-                  {claude.tested ? tr("đã kiểm với ikeTerm") : tr("chưa kiểm với ikeTerm")}
-                </span>
-              </>
-            ) : (
-              tr("không tìm thấy")
-            )}
-          </span>
         </SettingRow>
         <SettingRow title={tr("Cấu hình")} description={tr("Các mục Agent, Worktree, Preset và Prompt đã lưu ghi vào file này.")} keywords="config json path">
           <code className="text-xs">~/.iketerm/config.json</code>

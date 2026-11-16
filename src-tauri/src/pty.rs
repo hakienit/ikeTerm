@@ -54,6 +54,15 @@ pub fn login_path() -> Option<&'static str> {
         .as_deref()
 }
 
+/// `command` with Settings' default arguments added, and the variables to set, when it starts Claude Code. Other commands are left alone.
+fn claude_launch(command: &[String], args: &[String], env: &std::collections::BTreeMap<String, String>) -> (Vec<String>, Vec<(String, String)>) {
+    if !crate::claude::is_claude_command(command) {
+        return (command.to_vec(), vec![]);
+    }
+    let full = command.iter().chain(args).cloned().collect();
+    (full, env.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+}
+
 /// Starts `command`, or the default shell when it is empty, under a PTY in `cwd`
 /// (home when unset). Output goes out as `pty-data:<id>`, and `pty-exit:<id>` fires when
 /// the process ends. The caller picks `id`, so it can listen before the first byte arrives.
@@ -71,6 +80,7 @@ pub fn pty_spawn(
     let config = crate::config::load_config(app.clone());
     let drop_api_key = !command.is_empty() && config.ask.drop_api_key;
     let fullscreen = config.claude_fullscreen && crate::claude::is_claude_command(&command);
+    let (command, claude_env) = claude_launch(&command, &config.claude_args, &config.claude_env);
     let pair = native_pty_system()
         .openpty(size(cols, rows))
         .map_err(|e| e.to_string())?;
@@ -95,6 +105,12 @@ pub fn pty_spawn(
     // Set after the loop above, which removes every inherited CLAUDE_CODE_* variable.
     if fullscreen {
         cmd.env("CLAUDE_CODE_NO_FLICKER", "1");
+    }
+    for (key, value) in claude_env {
+        // dropApiKey still wins: a key from Settings would bypass it.
+        if !(drop_api_key && key == "ANTHROPIC_API_KEY") {
+            cmd.env(key, value);
+        }
     }
     if let Some(path) = login_path() {
         cmd.env("PATH", path);
@@ -216,6 +232,19 @@ fn take_utf8(buf: &mut Vec<u8>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_tabs_get_the_default_args_and_env_other_tabs_do_not() {
+        let args = vec!["--model".to_string(), "m".to_string()];
+        let env = std::collections::BTreeMap::from([("FOO".to_string(), "1".to_string())]);
+        let claude = vec!["claude".to_string(), "--resume".to_string(), "s".to_string()];
+        let (cmd, vars) = claude_launch(&claude, &args, &env);
+        assert_eq!(cmd, ["claude", "--resume", "s", "--model", "m"]);
+        assert_eq!(vars, [("FOO".to_string(), "1".to_string())]);
+        let (cmd, vars) = claude_launch(&["npm".to_string()], &args, &env);
+        assert_eq!((cmd, vars.len()), (vec!["npm".to_string()], 0));
+        assert_eq!(claude_launch(&[], &args, &env).0, Vec::<String>::new(), "the default shell stays a shell");
+    }
 
     #[test]
     fn take_utf8_keeps_split_char_and_replaces_invalid_byte() {

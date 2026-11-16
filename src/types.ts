@@ -57,6 +57,10 @@ export type LoadedConfig = {
   compareCommand: string;
   maxBusyAgents: number;
   snippets: Snippet[];
+  /** Added to every `claude` tab's command line. */
+  claudeArgs: string[];
+  /** Set in every `claude` tab's environment. */
+  claudeEnv: Record<string, string>;
   error: string | null;
 };
 
