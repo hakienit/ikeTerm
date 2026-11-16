@@ -21,6 +21,7 @@ import {
   SquareTerminal,
   TerminalSquare,
   Trash2,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 import { basename } from "@/components/Sidebar";
@@ -38,7 +39,7 @@ import { OFFICE_MODE_KEY } from "@/lib/officeMode";
 import { DEFAULT_FONT_SIZE, fontSize, terminals, zoomFont } from "@/lib/terminals";
 import { THEMES, applyTheme, currentThemeId } from "@/lib/themes";
 import { cn } from "@/lib/utils";
-import type { LoadedConfig, RepoScripts } from "@/types";
+import type { ClaudeAccount, LoadedConfig, RepoScripts } from "@/types";
 
 type Props = {
   /** The config as last loaded. The form starts from it each time the page opens. */
@@ -50,7 +51,7 @@ type Props = {
 };
 
 type ListRow = { name: string; text: string };
-type Section = "appearance" | "terminal" | "notifications" | "shortcuts" | "agent" | "worktree" | "presets" | "snippets" | "about";
+type Section = "appearance" | "terminal" | "notifications" | "shortcuts" | "agent" | "accounts" | "worktree" | "presets" | "snippets" | "about";
 
 const GROUPS: { label: string; sections: { id: Section; label: string; icon: LucideIcon; description: string }[] }[] = [
   {
@@ -66,6 +67,7 @@ const GROUPS: { label: string; sections: { id: Section; label: string; icon: Luc
     label: "Agent và worktree",
     sections: [
       { id: "agent", label: "Agent", icon: Bot, description: "Cách ikeTerm chạy và theo dõi tab Claude Code." },
+      { id: "accounts", label: "Tài khoản", icon: Users, description: "Tài khoản Claude mà tab claude dùng." },
       { id: "worktree", label: "Worktree", icon: FolderGit2, description: "Nơi tạo worktree mới và lệnh chạy cho nó." },
       { id: "presets", label: "Preset", icon: TerminalSquare, description: "Loại tab trong menu +. Dấu nháy giữ khoảng trắng trong một tham số." },
       { id: "snippets", label: "Prompt đã lưu", icon: MessageSquareText, description: "Prompt mở bằng Cmd+Shift+P, dán vào tab đang chọn." },
@@ -260,6 +262,11 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
   };
   const [officeTime, setOfficeTime] = useState(() => localStorage.getItem(OFFICE_MODE_KEY) !== "3d");
   const [testSent, setTestSent] = useState(false);
+
+  const [accounts, setAccounts] = useState<ClaudeAccount[] | null>(null);
+  useEffect(() => {
+    invoke<ClaudeAccount[]>("claude_accounts").then(setAccounts, () => setAccounts([]));
+  }, []);
 
   const [version, setVersion] = useState<string | null>(null);
   const [claude, setClaude] = useState<{ version: string; tested: boolean } | null | undefined>(undefined);
@@ -565,6 +572,55 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
                 localStorage.setItem(OFFICE_MODE_KEY, on ? "4d" : "3d");
               }}
             />
+          </SettingRow>
+        </Card>
+      </>
+    ),
+    accounts: (
+      <>
+        <Card>
+          <SettingRow
+            htmlFor="set-accounts"
+            title={tr("Nhiều tài khoản Claude")}
+            description={tr(
+              "Chọn tài khoản cho từng tab claude. Chưa bật được: tài khoản Orca chỉ nhập được khi bạn bỏ hẳn Orca, vì hai app dùng chung token sẽ làm một bên bị đăng xuất. Hiện ikeTerm dùng tài khoản hệ thống (~/.claude).",
+            )}
+            keywords="account accounts profile orca login"
+          >
+            <Switch id="set-accounts" checked={config.claudeAccounts} disabled />
+          </SettingRow>
+        </Card>
+        <Card title={tr("Tài khoản tìm thấy")}>
+          <SettingRow
+            title={tr("Tài khoản")}
+            description={tr("ikeTerm chỉ đọc danh sách này. Không đọc token, không sửa file của Orca hay ~/.claude.")}
+            keywords="account email orca system"
+            stacked
+          >
+            {accounts === null ? (
+              <span className="text-sm text-muted-foreground">…</span>
+            ) : (
+              <ul className="flex flex-col divide-y">
+                {accounts.map((a) => (
+                  <li key={a.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="flex items-center gap-2 text-sm font-medium">
+                        {a.email ?? tr("chưa đăng nhập")}
+                        <span className="rounded-md border px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                          {a.source === "system" ? "System default" : "Orca"}
+                        </span>
+                      </span>
+                      <code className="truncate text-xs text-muted-foreground" title={a.configDir}>
+                        {a.configDir}
+                      </code>
+                    </span>
+                    <span className={cn("shrink-0 text-xs", a.active ? "text-primary" : "text-muted-foreground")}>
+                      {a.active ? tr("Đang dùng") : tr("Nhập được khi bỏ Orca")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </SettingRow>
         </Card>
       </>

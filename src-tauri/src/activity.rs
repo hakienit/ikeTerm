@@ -232,7 +232,7 @@ fn tasks_root(home: &Path) -> Option<PathBuf> {
 #[tauri::command(async)]
 pub fn session_activity(app: AppHandle, sessions: HashMap<String, u32>) -> Result<HashMap<String, Activity>, String> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    let dirs = project_dirs(&home.join(".claude").join("projects"));
+    let dirs = project_dirs(&crate::accounts::claude_dir(&app)?.join("projects"));
     let root = tasks_root(&home);
     let open: HashSet<String> = if cfg!(windows) || sessions.is_empty() {
         HashSet::new()
@@ -290,7 +290,7 @@ fn is_session_file(name: &str) -> bool {
 /// The frontend drops the ones it already shows as tabs.
 #[tauri::command(async)]
 pub fn background_sessions(app: AppHandle) -> Result<Vec<BackgroundSession>, String> {
-    let claude = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude");
+    let claude = crate::accounts::claude_dir(&app)?;
     let alive: HashSet<u32> = run("ps", &["-Ao", "pid="]).lines().filter_map(|l| l.trim().parse().ok()).collect();
     let mut files: Vec<SessionFile> = fs::read_dir(claude.join("sessions"))
         .map(|d| d.flatten().filter(|e| is_session_file(&e.file_name().to_string_lossy())).map(|e| e.path()).collect::<Vec<_>>())
@@ -390,7 +390,7 @@ fn digest(lines: &str) -> SessionDigest {
 /// Digest of a session's transcript, read from its last 512 KB. None when the transcript is missing.
 #[tauri::command(async)]
 pub fn session_digest(app: AppHandle, session_id: String) -> Result<Option<SessionDigest>, String> {
-    let claude = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude");
+    let claude = crate::accounts::claude_dir(&app)?;
     let Some(path) = find_transcript(&project_dirs(&claude.join("projects")), &session_id) else { return Ok(None) };
     let mut file = fs::File::open(&path).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;

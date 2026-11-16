@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::platform::Awake;
 
@@ -80,8 +80,7 @@ pub(crate) fn project_dirs(projects: &Path) -> Vec<std::path::PathBuf> {
 /// So an id without a transcript is reported as no id.
 #[tauri::command(async)]
 pub fn agent_status(app: AppHandle, pids: Vec<u32>) -> Result<HashMap<u32, AgentInfo>, String> {
-    // ponytail: fixed ~/.claude. Honour CLAUDE_CONFIG_DIR if the config dir ever moves.
-    let claude = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude");
+    let claude = crate::accounts::claude_dir(&app)?;
     let dirs = project_dirs(&claude.join("projects"));
     Ok(pids
         .into_iter()
@@ -220,13 +219,13 @@ fn past_sessions(projects: &Path, cwd: &str, skip: &[String], limit: usize) -> V
 /// Claude sessions that ran in folder `cwd` and are not open now, to resume with `claude --resume <id>`.
 #[tauri::command(async)]
 pub fn past_sessions_in(app: AppHandle, cwd: String, open: Vec<String>) -> Result<Vec<PastSession>, String> {
-    let projects = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude/projects");
+    let projects = crate::accounts::claude_dir(&app)?.join("projects");
     Ok(past_sessions(&projects, &cwd, &open, 20))
 }
 
 #[tauri::command(async)]
 pub fn session_search(app: AppHandle, session_ids: Vec<String>, query: String) -> Result<Vec<SessionHit>, String> {
-    let projects = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude/projects");
+    let projects = crate::accounts::claude_dir(&app)?.join("projects");
     Ok(search_sessions(&projects, &session_ids, &query))
 }
 

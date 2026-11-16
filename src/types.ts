@@ -46,6 +46,9 @@ export type DiffStat = { files: number; added: number; removed: number };
 
 export type CheckResult = { ok: boolean; timedOut: boolean; tail: string };
 
+/** A Claude account from `claude_accounts`: the system one (~/.claude) or an Orca profile, listed read-only. */
+export type ClaudeAccount = { id: string; source: "system" | "orca"; configDir: string; email: string | null; active: boolean };
+
 /** Commands guessed from a repo's files (`repo_scripts`), used when config.json leaves them empty. */
 export type RepoScripts = { install: string | null; test: string | null };
 
@@ -61,6 +64,8 @@ export type LoadedConfig = {
   claudeArgs: string[];
   /** Set in every `claude` tab's environment. */
   claudeEnv: Record<string, string>;
+  /** Run tabs with other Claude accounts. Off and locked until Orca is no longer used. */
+  claudeAccounts: boolean;
   error: string | null;
 };
 

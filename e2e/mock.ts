@@ -8,6 +8,8 @@ export type Fake = {
   maxBusyAgents?: number;
   worktreePostCreate?: string;
   compareCommand?: string;
+  /** What `claude_accounts` lists. */
+  accounts?: { id: string; source: string; configDir: string; email: string | null; active: boolean }[];
   /** What `repo_scripts` guesses for any repo. */
   repoScripts?: { install: string | null; test: string | null };
   /** The folder the open dialog returns when the page asks for a folder other than a repo. */
@@ -125,6 +127,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         claudeFullscreen: state.claudeFullscreen ?? true,
         claudeArgs: state.claudeArgs ?? [],
         claudeEnv: state.claudeEnv ?? {},
+        claudeAccounts: false,
         ask: {},
         error: null,
       }),
@@ -203,6 +206,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       worktree_diffstat: (a) => Object.fromEntries(a.paths.filter((p: string) => state.diffstat[p]).map((p: string) => [p, state.diffstat[p]])),
       worktree_run_check: (a) => state.checks[a.path],
       repo_scripts: () => state.repoScripts ?? { install: null, test: null },
+      claude_accounts: () => state.accounts ?? [{ id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true }],
       file_diff: (a) => state.diffs[a.file] ?? "",
       agent_status: (a) => Object.fromEntries(a.pids.filter((p: number) => state.agents[p]).map((p: number) => [p, state.agents[p]])),
       keep_awake: () => null,

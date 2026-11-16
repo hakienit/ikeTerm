@@ -61,6 +61,8 @@ pub struct LoadedConfig {
     pub claude_args: Vec<String>,
     /// Set in every `claude` tab's environment.
     pub claude_env: BTreeMap<String, String>,
+    /// Run tabs with other Claude accounts. Off until the owner stops using Orca; phase 1 always uses ~/.claude.
+    pub claude_accounts: bool,
     /// Set when config.json exists but cannot be used. Defaults are returned then.
     error: Option<String>,
 }
@@ -87,6 +89,8 @@ struct ConfigFile {
     claude_args: Vec<String>,
     #[serde(default)]
     claude_env: BTreeMap<String, String>,
+    #[serde(default)]
+    claude_accounts: bool,
 }
 
 /// Why `claude_env` cannot be used, or None. A name must be a shell variable name.
@@ -144,6 +148,7 @@ fn default_config() -> ConfigFile {
         claude_fullscreen: true,
         claude_args: vec![],
         claude_env: BTreeMap::new(),
+        claude_accounts: false,
     }
 }
 
@@ -191,6 +196,7 @@ pub fn load_config(app: AppHandle) -> LoadedConfig {
         claude_fullscreen: file.claude_fullscreen,
         claude_args: file.claude_args,
         claude_env: file.claude_env,
+        claude_accounts: file.claude_accounts,
         error,
     }
 }

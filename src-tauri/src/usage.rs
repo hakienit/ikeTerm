@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 use crate::lang::tr;
 
 /// Token counts only. No prompt or code text is ever read into these types or stored.
@@ -239,7 +239,7 @@ fn save(path: &Path, db: &Db) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn usage_query(app: AppHandle, state: State<UsageState>, since: String) -> Result<Vec<UsageRow>, String> {
     let file = crate::state::data_dir(&app)?.join("usage.json");
-    let projects = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude/projects");
+    let projects = crate::accounts::claude_dir(&app)?.join("projects");
     let mut guard = state.0.lock().unwrap();
     let db = guard.get_or_insert_with(|| load(&file));
     if scan(db, &projects) {

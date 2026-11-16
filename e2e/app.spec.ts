@@ -239,6 +239,26 @@ test("Settings > Agent: Claude Code's version, default arguments and environment
   expect(patch.claudeEnv).toEqual({ FOO: "bar baz", DISABLE_TELEMETRY: "1" });
 });
 
+test("Settings > Accounts lists the system account and Orca's profiles; switching stays off", async ({ page }) => {
+  await boot(page, {
+    accounts: [
+      { id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true },
+      { id: "orca:p1", source: "orca", configDir: "/Users/me/orca/p1/home", email: "me@side.example", active: false },
+    ],
+  });
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Tài khoản" }).click();
+  const system = settings.getByRole("listitem").filter({ hasText: "me@work.example" });
+  await expect(system).toContainText("System default");
+  await expect(system).toContainText("Đang dùng");
+  const orca = settings.getByRole("listitem").filter({ hasText: "me@side.example" });
+  await expect(orca).toContainText("Orca");
+  await expect(orca).toContainText("Nhập được khi bỏ Orca");
+  await expect(settings.getByRole("switch", { name: "Nhiều tài khoản Claude" })).toBeDisabled();
+  await expect(settings.getByRole("switch", { name: "Nhiều tài khoản Claude" })).not.toBeChecked();
+});
+
 test("a worktree row shows its disk use", async ({ page }) => {
   await boot(page, { worktreeDisk: { "/w/app/t1": 1610612736, "/r/app": 5_000_000 } });
   const sidebar = page.locator("aside");

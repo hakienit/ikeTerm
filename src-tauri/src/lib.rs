@@ -1,3 +1,4 @@
+mod accounts;
 mod activity;
 mod agents;
 mod claude;
@@ -66,6 +67,7 @@ pub fn run() {
             git::worktree_diffstat,
             git::worktree_run_check,
             git::repo_scripts,
+            accounts::claude_accounts,
             agents::agent_status,
             lang::set_lang,
             agents::keep_awake,
