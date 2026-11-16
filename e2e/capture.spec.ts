@@ -251,15 +251,6 @@ test("ask Claude, new task, parallel and compare", async ({ page }) => {
   await shot(page, "12-new-task");
   await page.keyboard.press("Escape");
 
-  await page.getByRole("button", { name: "Gửi tới worktree mới" }).click();
-  await page.getByRole("textbox", { name: "Prompt", exact: true }).fill("Thêm retry với backoff cho lệnh gọi mạng");
-  await page.getByLabel("Tên chung").fill("retry");
-  await page.getByLabel("Số agent").fill("3");
-  await shot(page, "13-parallel");
-  await page.getByRole("button", { name: /^Tạo 3 worktree$/ }).click();
-  // Making the batch opens the compare table by itself.
-  await page.getByRole("button", { name: "Chạy kiểm tra" }).click();
-  await expect(page.getByRole("row", { name: /retry-2/ }).getByText("Lỗi")).toBeVisible({ timeout: 10_000 });
   await shot(page, "14-compare");
 });
 

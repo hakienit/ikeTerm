@@ -2,7 +2,6 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
 import { usePoll } from "@/lib/tracking";
 import type { UsageRow } from "@/types";
@@ -29,19 +28,20 @@ function group(rows: UsageRow[], key: (r: UsageRow) => string) {
   return [...map.entries()].sort((a, b) => total(b[1]) - total(a[1]));
 }
 
-export function UsageView({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+/** Token use by hour, day, session, worktree and model. Shown in Settings > Usage; reads transcripts only while it is on screen. */
+export function UsagePanel() {
   const [range, setRange] = useState<Range>("today");
   const [rows, setRows] = useState<UsageRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Refreshes only while the dialog is open, so the app reads no transcripts the rest of the time.
+  // Refreshes only while the panel is mounted (its Settings section is open), so the app reads no transcripts the rest of the time.
   usePoll(
-    () => (open ? invoke<UsageRow[]>("usage_query", { since: sinceHour(range === "today" ? 0 : 6) }) : null),
+    () => invoke<UsageRow[]>("usage_query", { since: sinceHour(range === "today" ? 0 : 6) }),
     (next) => {
       setRows(next);
       setError(null);
     },
-    [open, range],
+    [range],
     REFRESH_MS,
   );
 
@@ -51,60 +51,54 @@ export function UsageView({ open, onOpenChange }: { open: boolean; onOpenChange:
   const bySession = group(shown, (r) => r.sessionId);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>Usage</DialogTitle>
-          <DialogDescription>{tr("Token đã dùng, không phải tiền. Không có số quota còn lại. Ước lượng từ transcript của Claude Code.")}</DialogDescription>
-        </DialogHeader>
-        <div className="flex gap-2">
-          <Button size="sm" variant={range === "today" ? "secondary" : "ghost"} onClick={() => setRange("today")}>
-            {tr("Hôm nay")}
-          </Button>
-          <Button size="sm" variant={range === "week" ? "secondary" : "ghost"} onClick={() => setRange("week")}>
-            {tr("7 ngày")}
-          </Button>
-        </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
-        {rows === null && <p className="text-sm text-muted-foreground">{tr("Đang đọc transcript…")}</p>}
-        {rows !== null && shown.length === 0 && <p className="text-sm text-muted-foreground">{tr("Chưa có dữ liệu trong khoảng này.")}</p>}
-        {shown.length > 0 && (
-          <>
-            <div className="grid grid-cols-5 gap-3">
-              {(
-                [
-                  ["Lượt", sum(shown, "turns")],
-                  ["Input", sum(shown, "input")],
-                  ["Output", sum(shown, "output")],
-                  ["Cache tạo", sum(shown, "cacheCreate")],
-                  ["Cache đọc", sum(shown, "cacheRead")],
-                ] as const
-              ).map(([name, n]) => (
-                <div key={name} className="rounded-lg border bg-muted/40 px-4 py-3">
-                  <p className="text-xs text-muted-foreground">{tr(name)}</p>
-                  <p className="text-lg font-semibold tabular-nums">{name === "Lượt" ? n : fmt.format(n)}</p>
-                </div>
-              ))}
-            </div>
-            <Table
-              title={tr("Theo worktree")}
-              head="Worktree"
-              groups={byWorktree.slice(0, MAX_ROWS)}
-              label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""}`}
-              hint={(rs) => rs[0].cwd}
-            />
-            <Table
-              title={tr("Theo session")}
-              head="Session"
-              groups={bySession.slice(0, MAX_ROWS)}
-              label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""} · ${rs[0].sessionId.slice(0, 8)}`}
-              hint={(rs) => rs[0].sessionId}
-            />
-            <Table title={tr("Theo model")} head="Model" groups={byModel} label={(rs) => rs[0].model} />
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+    <div className="flex flex-col gap-4">
+      <div className="flex gap-2">
+        <Button size="sm" variant={range === "today" ? "secondary" : "ghost"} onClick={() => setRange("today")}>
+          {tr("Hôm nay")}
+        </Button>
+        <Button size="sm" variant={range === "week" ? "secondary" : "ghost"} onClick={() => setRange("week")}>
+          {tr("7 ngày")}
+        </Button>
+      </div>
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      {rows === null && <p className="text-sm text-muted-foreground">{tr("Đang đọc transcript…")}</p>}
+      {rows !== null && shown.length === 0 && <p className="text-sm text-muted-foreground">{tr("Chưa có dữ liệu trong khoảng này.")}</p>}
+      {shown.length > 0 && (
+        <>
+          <div className="grid grid-cols-5 gap-3">
+            {(
+              [
+                ["Lượt", sum(shown, "turns")],
+                ["Input", sum(shown, "input")],
+                ["Output", sum(shown, "output")],
+                ["Cache tạo", sum(shown, "cacheCreate")],
+                ["Cache đọc", sum(shown, "cacheRead")],
+              ] as const
+            ).map(([name, n]) => (
+              <div key={name} className="rounded-lg border bg-muted/40 px-4 py-3">
+                <p className="text-xs text-muted-foreground">{tr(name)}</p>
+                <p className="text-lg font-semibold tabular-nums">{name === "Lượt" ? n : fmt.format(n)}</p>
+              </div>
+            ))}
+          </div>
+          <Table
+            title={tr("Theo worktree")}
+            head="Worktree"
+            groups={byWorktree.slice(0, MAX_ROWS)}
+            label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""}`}
+            hint={(rs) => rs[0].cwd}
+          />
+          <Table
+            title={tr("Theo session")}
+            head="Session"
+            groups={bySession.slice(0, MAX_ROWS)}
+            label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""} · ${rs[0].sessionId.slice(0, 8)}`}
+            hint={(rs) => rs[0].sessionId}
+          />
+          <Table title={tr("Theo model")} head="Model" groups={byModel} label={(rs) => rs[0].model} />
+        </>
+      )}
+    </div>
   );
 }
 

@@ -7,6 +7,7 @@ import {
   ArrowUp,
   Bell,
   Bot,
+  ChartColumn,
   Check,
   FolderGit2,
   FolderOpen,
@@ -25,6 +26,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { basename } from "@/components/Sidebar";
+import { UsagePanel } from "@/components/UsageView";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,10 +54,13 @@ type Props = {
   onSignIn: (configDir: string) => void;
   /** Makes claude tabs run with this account (null: the system one) and restarts the open ones. */
   onSwitchAccount: (configDir: string | null, name: string) => void;
+  /** The section to open on. Usage opens from the top bar and from ⌘⇧U. */
+  initialSection?: Section;
 };
 
 type ListRow = { name: string; text: string };
-type Section = "appearance" | "terminal" | "notifications" | "shortcuts" | "agent" | "accounts" | "worktree" | "presets" | "snippets" | "about";
+export type Section =
+  "appearance" | "terminal" | "notifications" | "shortcuts" | "agent" | "accounts" | "usage" | "worktree" | "presets" | "snippets" | "about";
 
 const GROUPS: { label: string; sections: { id: Section; label: string; icon: LucideIcon; description: string }[] }[] = [
   {
@@ -72,6 +77,12 @@ const GROUPS: { label: string; sections: { id: Section; label: string; icon: Luc
     sections: [
       { id: "agent", label: "Agent", icon: Bot, description: "Cách ikeTerm chạy và theo dõi tab Claude Code." },
       { id: "accounts", label: "Tài khoản", icon: Users, description: "Tài khoản Claude mà tab claude dùng." },
+      {
+        id: "usage",
+        label: "Usage",
+        icon: ChartColumn,
+        description: "Token đã dùng, không phải tiền. Không có số quota còn lại. Ước lượng từ transcript của Claude Code.",
+      },
       { id: "worktree", label: "Worktree", icon: FolderGit2, description: "Nơi tạo worktree mới và lệnh chạy cho nó." },
       { id: "presets", label: "Preset", icon: TerminalSquare, description: "Loại tab trong menu +. Dấu nháy giữ khoảng trắng trong một tham số." },
       { id: "snippets", label: "Prompt đã lưu", icon: MessageSquareText, description: "Prompt mở bằng Cmd+Shift+P, dán vào tab đang chọn." },
@@ -231,8 +242,8 @@ function Card({ title, children }: { title?: string; children: ReactNode }) {
  * Appearance, Terminal, Notifications and the Office slider are per-machine preferences that apply at once.
  * The rest edits config.json; a save bar shows while there are unsaved changes. Keys the form does not show stay as they are.
  */
-export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitchAccount }: Props) {
-  const [section, setSection] = useState<Section>("appearance");
+export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitchAccount, initialSection = "appearance" }: Props) {
+  const [section, setSection] = useState<Section>(initialSection);
   const [query, setQuery] = useState("");
   const [saved, setSaved] = useState(() => initial(config));
   const [form, setForm] = useState(saved);
@@ -399,6 +410,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
     });
 
   const body: Record<Section, ReactNode> = {
+    usage: <UsagePanel />,
     appearance: (
       <Card>
         <SettingRow title={tr("Ngôn ngữ")} description={tr("Ngôn ngữ của app và thông báo.")} keywords="language tieng viet english">
@@ -776,7 +788,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
   const sectionView = (id: Section) => {
     const s = SECTIONS.find((x) => x.id === id)!;
     return (
-      <section key={id} aria-labelledby={`settings-${id}`} className="flex flex-col gap-4 [&:not(:has([data-setting-row]))]:hidden">
+      <section key={id} aria-labelledby={`settings-${id}`} className={cn("flex flex-col gap-4", id !== "usage" && "[&:not(:has([data-setting-row]))]:hidden")}>
         <header className="flex flex-col gap-1">
           <h2 id={`settings-${id}`} className="text-lg font-semibold">
             {tr(s.label)}

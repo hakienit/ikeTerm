@@ -4,11 +4,9 @@ import {
   ChevronRight,
   Ellipsis,
   GitCompare,
-  GitFork,
   LayoutDashboard,
   LayoutGrid,
   PanelLeftOpen,
-  Scale,
   Send,
   Settings,
   Sparkles,
@@ -44,14 +42,14 @@ type Props = {
   onToggleChanges: () => void;
   onFanOut: () => void;
   /** Null when no repo is selected. */
-  onParallel: (() => void) | null;
-  /** Null until a batch of worktrees was made. */
-  onCompare: (() => void) | null;
   needCount: number;
   busyCount: number;
 };
 
 /** Breadcrumb `repo › branch` on the left, as in Deck. The bar drags the window. */
+/** Look of an icon button that is on: a tinted fill and the accent color, clearly apart from the ghost style. */
+const TOGGLE_ON = "bg-primary/20 text-primary hover:bg-primary/25";
+
 export function TopBar({
   collapsed,
   onExpand,
@@ -68,8 +66,6 @@ export function TopBar({
   changes,
   onToggleChanges,
   onFanOut,
-  onParallel,
-  onCompare,
   needCount,
   busyCount,
 }: Props) {
@@ -148,8 +144,9 @@ export function TopBar({
           ))}
         </div>
         <Button
-          variant={grid ? "secondary" : "ghost"}
+          variant="ghost"
           size="icon-sm"
+          className={cn(grid && TOGGLE_ON)}
           aria-pressed={grid}
           aria-label={tr("Xem các tab cạnh nhau")}
           title={tr("Xem các tab của repo cạnh nhau (tối đa 4×4)")}
@@ -158,7 +155,8 @@ export function TopBar({
           <LayoutGrid />
         </Button>
         <Button
-          variant={changes ? "secondary" : "ghost"}
+          variant="ghost"
+          className={cn(changes && TOGGLE_ON)}
           size="icon-sm"
           aria-pressed={changes}
           aria-label={tr("Thay đổi")}
@@ -169,26 +167,6 @@ export function TopBar({
         </Button>
         {/* Less used tools: inline on a wide bar, in a menu when a side panel narrows it. */}
         <div className="flex items-center gap-2 @max-3xl:hidden">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={tr("Gửi tới worktree mới")}
-            title={onParallel ? tr("Một prompt, nhiều worktree, mỗi worktree một agent") : tr("Chọn một repo trước")}
-            disabled={!onParallel}
-            onClick={() => onParallel?.()}
-          >
-            <GitFork />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={tr("So sánh worktree")}
-            title={onCompare ? tr("So sánh các worktree của đợt vừa tạo") : tr("Chưa có đợt worktree nào")}
-            disabled={!onCompare}
-            onClick={() => onCompare?.()}
-          >
-            <Scale />
-          </Button>
           <Button
             variant="ghost"
             size="icon-sm"
@@ -212,14 +190,6 @@ export function TopBar({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-max">
-            <DropdownMenuItem disabled={!onParallel} onSelect={() => onParallel?.()}>
-              <GitFork />
-              {tr("Gửi tới worktree mới")}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={!onCompare} onSelect={() => onCompare?.()}>
-              <Scale />
-              {tr("So sánh worktree")}
-            </DropdownMenuItem>
             <DropdownMenuItem onSelect={onFanOut}>
               <Send />
               {tr("Gửi prompt tới nhiều agent")}

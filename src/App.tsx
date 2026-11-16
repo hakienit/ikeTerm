@@ -6,8 +6,6 @@ import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
 import { BellOff, FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { FanOutDialog } from "@/components/FanOutDialog";
-import { CompareDialog } from "@/components/CompareDialog";
-import { ParallelDialog } from "@/components/ParallelDialog";
 import { JumpDialog } from "@/components/JumpDialog";
 import { AskPanel } from "@/components/AskPanel";
 import { NewTaskDialog } from "@/components/NewTaskDialog";
@@ -16,9 +14,8 @@ import { SearchBar } from "@/components/SearchBar";
 import { QuickLaunch } from "@/components/QuickLaunch";
 import { AgentDot, StatusPill, queueNote } from "@/components/AgentStatus";
 import { Sidebar, TabIcon, basename, branchOf, tabDir } from "@/components/Sidebar";
-import { UsageView } from "@/components/UsageView";
 import { TopBar, type View } from "@/components/TopBar";
-import { SettingsPage } from "@/components/SettingsPage";
+import { SettingsPage, type Section } from "@/components/SettingsPage";
 import { RenameDialog } from "@/components/RenameDialog";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { AgentsBoard } from "@/components/AgentsBoard";
@@ -90,18 +87,18 @@ export default function App() {
   const [worktrees, setWorktrees] = useState<Record<string, Worktree[]>>({});
   const [postCreate, setPostCreate] = useState("");
   const [maxBusy, setMaxBusy] = useState(3);
-  const [usageOpen, setUsageOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<Section>("appearance");
+  /** Opens Settings on a section. It is mounted only while open, so the section is read when it opens. */
+  const openSettings = (section: Section = "appearance") => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  };
   const [searchOpen, setSearchOpen] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
   const [fanOpen, setFanOpen] = useState(false);
   /** Tabs the last fan-out sent to, so Cmd+Shift+B can go back to them. */
   const lastSent = useRef<string[]>([]);
-  const [parallelRepo, setParallelRepo] = useState<string | null>(null);
-  // The newest batch from "Gửi tới worktree mới". ponytail: one batch, gone after restart. Keep a list if people compare older runs.
-  const [batch, setBatch] = useState<{ repo: string; paths: string[] } | null>(null);
-  const [compareOpen, setCompareOpen] = useState(false);
-  const [compareCommand, setCompareCommand] = useState("");
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -314,7 +311,7 @@ export default function App() {
       } else if (e.code === "KeyA" && e.shiftKey) {
         openAsk();
       } else if (e.code === "KeyU" && e.shiftKey) {
-        setUsageOpen(true);
+        openSettings("usage");
       } else if (e.code === "KeyP" && e.shiftKey && activeId) {
         setSnippetsOpen(true);
       } else if (e.code === "KeyG" && e.shiftKey) {
@@ -333,7 +330,7 @@ export default function App() {
       } else if (e.code === "KeyJ") {
         setJumpOpen(true);
       } else if (e.code === "Comma") {
-        setSettingsOpen(true);
+        openSettings();
       } else if (e.code === "KeyB" && !e.shiftKey) {
         toggleCollapsed();
       } else if (e.code === "KeyD" && active) {
@@ -500,7 +497,6 @@ export default function App() {
     setConfig(config);
     setPresets(config.presets);
     setPostCreate(config.worktreePostCreate);
-    setCompareCommand(config.compareCommand);
     setMaxBusy(config.maxBusyAgents);
     setSnippets(config.snippets);
     if (config.error) setError(`config.json: ${config.error}`);
@@ -724,13 +720,11 @@ export default function App() {
               grid={grid}
               onToggleGrid={() => setGrid((g) => !g)}
               onAsk={() => openAsk()}
-              onUsage={() => setUsageOpen(true)}
-              onSettings={() => setSettingsOpen(true)}
+              onUsage={() => openSettings("usage")}
+              onSettings={() => openSettings()}
               changes={changesOpen}
               onToggleChanges={() => setChangesOpen((o) => !o)}
               onFanOut={() => setFanOpen(true)}
-              onParallel={repo ? () => setParallelRepo(repo) : null}
-              onCompare={batch ? () => setCompareOpen(true) : null}
               needCount={needCount}
               busyCount={busyCount}
             />
@@ -1008,17 +1002,6 @@ export default function App() {
           onQueue={(id, prompt) => setQueued((q) => ({ ...q, [id]: prompt }))}
           onSent={(ids) => (lastSent.current = ids)}
         />
-        <UsageView open={usageOpen} onOpenChange={setUsageOpen} />
-        <ParallelDialog
-          repo={parallelRepo}
-          onClose={() => setParallelRepo(null)}
-          onCreate={(r, name, prompt) => createTask(r, name, name, prompt)}
-          onBatch={(r, paths) => {
-            setBatch({ repo: r, paths });
-            setCompareOpen(true);
-          }}
-        />
-        <CompareDialog key={batch?.paths.join("|")} batch={batch} open={compareOpen} onOpenChange={setCompareOpen} command={compareCommand} />
         <RenameDialog tab={renaming} onClose={() => setRenaming(null)} onRename={(id, name) => patchTab(id, { name: name || null })} />
         <NewTaskDialog repo={newTaskRepo} onClose={() => setNewTaskRepo(null)} onCreate={createTask} />
         <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
@@ -1055,6 +1038,7 @@ export default function App() {
           onSaved={applyConfig}
           onClose={() => setSettingsOpen(false)}
           onSwitchAccount={(configDir, name) => void switchAccount(configDir, name)}
+          initialSection={settingsSection}
           onSignIn={(configDir) => {
             // A new account signs in in its own tab, like Orca's Add account.
             setSettingsOpen(false);
