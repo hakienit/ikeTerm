@@ -33,7 +33,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { tr, useLang } from "@/lib/i18n";
 import { freshCommand, resumeCommand, snapshot, type SavedSession } from "@/lib/session";
 import { bracketedPaste, submitPrompt } from "@/lib/paste";
-import { notifyDone } from "@/lib/notify";
+import { notifyDone, notifyOn } from "@/lib/notify";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals, zoomFont } from "@/lib/terminals";
 import { usageText, useAgents, useSessionActivity, useShellInfo, useTabUsage, useWorktreeDisk, useWorktreeStatus } from "@/lib/tracking";
@@ -254,10 +254,10 @@ export default function App() {
       const now = agents[t.id]?.status;
       const branch = branchOf(t, worktrees);
       const where = branch ? ` (${branch})` : "";
-      if (lastStatus.current[t.id] === "busy" && now === "idle" && !document.hasFocus() && !t.muted) {
+      if (lastStatus.current[t.id] === "busy" && now === "idle" && !document.hasFocus() && !t.muted && notifyOn("done")) {
         notifyDone(tr("{title} đã xong{where}", { title: t.title, where })).catch(console.error);
       }
-      if (lastStatus.current[t.id] !== "waiting" && now === "waiting" && !document.hasFocus() && !t.muted) {
+      if (lastStatus.current[t.id] !== "waiting" && now === "waiting" && !document.hasFocus() && !t.muted && notifyOn("waiting")) {
         notifyDone(tr("{title} cần bạn{where}", { title: t.title, where })).catch(console.error);
       }
       if (now) lastStatus.current[t.id] = now;

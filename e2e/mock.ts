@@ -230,6 +230,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       "plugin:dialog|open": () => state.pickFolder ?? state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
+      "plugin:app|version": () => "0.1.7",
       "plugin:updater|check": () => {
         if (state.updateCheckFails) throw "offline";
         return state.update && { rid: 7, currentVersion: "0.1.0", version: state.update.version, date: null, body: state.update.body ?? "", rawJson: {} };

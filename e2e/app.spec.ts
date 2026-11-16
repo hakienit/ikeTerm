@@ -1121,6 +1121,55 @@ test("notifies when an agent finishes while the window is not focused, and only 
   expect((await callsTo(page, "notification"))[0].args.body).toContain("Claude đã xong");
 });
 
+test("Settings: turning off 'agent finished' notifications stops them, and a test notification can be sent", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
+  await openClaudeTab(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Thông báo" }).click();
+  await settings.getByRole("button", { name: "Gửi thông báo thử" }).click();
+  await expect.poll(async () => (await callsTo(page, "notification")).length).toBe(1);
+  const done = settings.getByRole("switch", { name: "Khi agent xong" });
+  await expect(done).toBeChecked();
+  await done.click();
+  await expect(done).not.toBeChecked();
+  // A view preference: applies at once, no save bar.
+  await expect(settings.getByText("Có thay đổi chưa lưu")).toHaveCount(0);
+  await settings.getByRole("button", { name: "Quay lại" }).click();
+  await page.evaluate(() => (document.hasFocus = () => false));
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "s", name: null } } });
+  await expect(page.getByRole("img", { name: "rảnh" }).first()).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(500);
+  expect(await callsTo(page, "notification")).toHaveLength(1);
+});
+
+test("Settings: search finds a setting in any section; Terminal font size, Shortcuts and About show", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  const nav = settings.getByRole("navigation", { name: "Mục cài đặt" });
+  // Search shows matching rows from every section and hides the rest.
+  await settings.getByRole("searchbox", { name: "Tìm cài đặt" }).fill("fullscreen");
+  await expect(settings.getByText("Fullscreen cho tab Claude", { exact: true })).toBeVisible();
+  await expect(settings.getByRole("radiogroup", { name: "Chủ đề" })).toHaveCount(0);
+  await settings.getByRole("searchbox", { name: "Tìm cài đặt" }).fill("không có cài đặt này");
+  await expect(settings.getByText("Không có cài đặt nào khớp.")).toBeVisible();
+  await settings.getByRole("searchbox", { name: "Tìm cài đặt" }).fill("");
+  // Terminal font size applies at once and is kept like Cmd + and Cmd -.
+  await nav.getByRole("button", { name: "Terminal" }).click();
+  await expect(settings.getByLabel("Cỡ chữ", { exact: true })).toHaveText("13");
+  await settings.getByRole("button", { name: "Tăng cỡ chữ" }).click();
+  await expect(settings.getByLabel("Cỡ chữ", { exact: true })).toHaveText("14");
+  expect(await page.evaluate(() => localStorage.getItem("iketerm.fontSize"))).toBe("14");
+  await settings.getByRole("button", { name: "Cỡ mặc định" }).click();
+  await expect(settings.getByLabel("Cỡ chữ", { exact: true })).toHaveText("13");
+  await nav.getByRole("button", { name: "Phím tắt" }).click();
+  await expect(settings.getByRole("row", { name: /Chuyển nhanh/ })).toContainText("⌘J");
+  await nav.getByRole("button", { name: "Giới thiệu" }).click();
+  await expect(settings).toContainText("0.1.7");
+  await expect(settings).toContainText("2.1.301");
+});
+
 test("a muted tab sends no notification, is saved muted, and notifies again once unmuted", async ({ page }) => {
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
   await openClaudeTab(page);

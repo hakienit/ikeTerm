@@ -1,17 +1,24 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
 import {
   ArrowLeft,
   ArrowUp,
+  Bell,
   Bot,
   Check,
   FolderGit2,
   FolderOpen,
+  Info,
+  Keyboard,
   LoaderCircle,
   MessageSquareText,
+  Minus,
   Palette,
   Plus,
+  Search,
+  SquareTerminal,
   TerminalSquare,
   Trash2,
   type LucideIcon,
@@ -19,14 +26,16 @@ import {
 import { basename } from "@/components/Sidebar";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { joinArgs, splitArgs } from "@/lib/args";
 import { LANGS, setLang, tr, useLang } from "@/lib/i18n";
 import { applyDockIcon } from "@/lib/logo";
+import { notifyDone, notifyOn, setNotifyOn, type NotifyKind } from "@/lib/notify";
 import { OFFICE_MODE_KEY } from "@/lib/officeMode";
-import { terminals } from "@/lib/terminals";
+import { DEFAULT_FONT_SIZE, fontSize, terminals, zoomFont } from "@/lib/terminals";
 import { THEMES, applyTheme, currentThemeId } from "@/lib/themes";
 import { cn } from "@/lib/utils";
 import type { LoadedConfig, RepoScripts } from "@/types";
@@ -40,22 +49,82 @@ type Props = {
   onClose: () => void;
 };
 
-type Row = { name: string; text: string };
-type Section = "appearance" | "agent" | "worktree" | "presets" | "snippets";
+type ListRow = { name: string; text: string };
+type Section = "appearance" | "terminal" | "notifications" | "shortcuts" | "agent" | "worktree" | "presets" | "snippets" | "about";
 
-const SECTIONS: { id: Section; label: string; icon: LucideIcon; description: string }[] = [
-  { id: "appearance", label: "Giao diện", icon: Palette, description: "Chọn ngôn ngữ và bảng màu. Áp dụng ngay và được nhớ cho lần mở sau." },
-  { id: "agent", label: "Agent", icon: Bot, description: "Cách ikeTerm chạy và theo dõi tab Claude Code." },
-  { id: "worktree", label: "Worktree", icon: FolderGit2, description: "Nơi tạo worktree mới và lệnh chạy cho nó." },
-  { id: "presets", label: "Preset", icon: TerminalSquare, description: "Loại tab trong menu +. Dấu nháy giữ khoảng trắng trong một tham số." },
-  { id: "snippets", label: "Prompt đã lưu", icon: MessageSquareText, description: "Prompt mở bằng Cmd+Shift+P, dán vào tab đang chọn." },
+const GROUPS: { label: string; sections: { id: Section; label: string; icon: LucideIcon; description: string }[] }[] = [
+  {
+    label: "Chung",
+    sections: [
+      { id: "appearance", label: "Giao diện", icon: Palette, description: "Chọn ngôn ngữ và bảng màu. Áp dụng ngay và được nhớ cho lần mở sau." },
+      { id: "terminal", label: "Terminal", icon: SquareTerminal, description: "Cách terminal hiển thị. Áp dụng ngay cho mọi tab." },
+      { id: "notifications", label: "Thông báo", icon: Bell, description: "Thông báo hệ thống khi agent cần bạn lúc cửa sổ không được chọn." },
+      { id: "shortcuts", label: "Phím tắt", icon: Keyboard, description: "Phím tắt của ikeTerm. Trên Windows, ⌘ là Ctrl+Shift." },
+    ],
+  },
+  {
+    label: "Agent và worktree",
+    sections: [
+      { id: "agent", label: "Agent", icon: Bot, description: "Cách ikeTerm chạy và theo dõi tab Claude Code." },
+      { id: "worktree", label: "Worktree", icon: FolderGit2, description: "Nơi tạo worktree mới và lệnh chạy cho nó." },
+      { id: "presets", label: "Preset", icon: TerminalSquare, description: "Loại tab trong menu +. Dấu nháy giữ khoảng trắng trong một tham số." },
+      { id: "snippets", label: "Prompt đã lưu", icon: MessageSquareText, description: "Prompt mở bằng Cmd+Shift+P, dán vào tab đang chọn." },
+    ],
+  },
+  { label: "Khác", sections: [{ id: "about", label: "Giới thiệu", icon: Info, description: "Phiên bản và nơi ikeTerm lưu dữ liệu." }] },
+];
+const SECTIONS = GROUPS.flatMap((g) => g.sections);
+
+const isMac = navigator.platform.startsWith("Mac");
+/** `key` with the app modifier: ⌘ on macOS, Ctrl+Shift on Windows (see the key handler in App.tsx). */
+const mod = (key: string, shift = false) => (isMac ? `⌘${shift ? "⇧" : ""}${key}` : `Ctrl⇧${key}`);
+
+// ponytail: a copy of the key handler in App.tsx, so a new shortcut must be added in both. Derive both from one table if they drift.
+const SHORTCUTS: { group: string; items: [string, string][] }[] = [
+  {
+    group: "Tab",
+    items: [
+      ["Mở tab mới (Quick Launch)", mod("T")],
+      ["Đóng tab", mod("W")],
+      ["Tới tab thứ 1–9", mod("1…9")],
+      ["Chia pane với một shell", mod("D")],
+      ["Tìm trong terminal", mod("F")],
+    ],
+  },
+  {
+    group: "Điều hướng",
+    items: [
+      ["Chuyển nhanh", mod("J")],
+      ["Tab đang chờ bạn kế tiếp", mod("N", true)],
+      ["Tab vừa nhận prompt từ fan-out", mod("B", true)],
+      ["Thu hoặc mở sidebar", mod("B")],
+    ],
+  },
+  {
+    group: "Công cụ",
+    items: [
+      ["Panel Thay đổi", mod("G", true)],
+      ["Prompt đã lưu", mod("P", true)],
+      ["Hỏi Claude", mod("A", true)],
+      ["Usage", mod("U", true)],
+      ["Cài đặt", mod(",")],
+    ],
+  },
+  {
+    group: "Cỡ chữ",
+    items: [
+      ["Tăng cỡ chữ", isMac ? "⌘+" : "Ctrl+"],
+      ["Giảm cỡ chữ", isMac ? "⌘−" : "Ctrl−"],
+      ["Cỡ mặc định", isMac ? "⌘0" : "Ctrl0"],
+    ],
+  },
 ];
 
 /** Moves item `i` one place up. */
 const up = <T,>(list: T[], i: number) => (i === 0 ? list : [...list.slice(0, i - 1), list[i], list[i - 1], ...list.slice(i + 1)]);
 
 /** Why the form cannot be saved, or null. */
-function problem(presets: Row[], snippets: Row[], maxBusy: string): string | null {
+function problem(presets: ListRow[], snippets: ListRow[], maxBusy: string): string | null {
   if (presets.length === 0) return tr("Cần ít nhất một preset.");
   const names = presets.map((p) => p.name.trim());
   if (names.some((n) => n === "")) return tr("Mỗi preset cần một tên.");
@@ -65,7 +134,7 @@ function problem(presets: Row[], snippets: Row[], maxBusy: string): string | nul
   return null;
 }
 
-/** The form's values, from a loaded config. */
+/** The config.json values the form edits, from a loaded config. */
 function initial(config: LoadedConfig) {
   return {
     // A preset's command is edited as one line; an empty line opens the default shell.
@@ -76,17 +145,75 @@ function initial(config: LoadedConfig) {
     compare: config.compareCommand,
     maxBusy: String(config.maxBusyAgents),
     fullscreen: config.claudeFullscreen,
-    // Office time slider: a per-machine view preference, kept in localStorage like the theme.
-    officeTime: localStorage.getItem(OFFICE_MODE_KEY) !== "3d",
   };
 }
 
+/** The search text; a row that does not match it is not drawn. */
+const Query = createContext("");
+const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").toLowerCase();
+
 /**
- * Settings as a page over the whole window, with a list of sections on the left. Appearance applies at once.
- * The other sections edit config.json; a save bar shows while there are unsaved changes. Keys the form does not show stay as they are.
+ * One setting: title and description on the left, the control on the right, or under them when `stacked`.
+ * `htmlFor` ties the title to a single control so it names it.
+ */
+function SettingRow({
+  title,
+  description,
+  htmlFor,
+  keywords = "",
+  stacked,
+  children,
+}: {
+  title: string;
+  description?: ReactNode;
+  htmlFor?: string;
+  keywords?: string;
+  stacked?: boolean;
+  children: ReactNode;
+}) {
+  const query = useContext(Query);
+  if (query && !fold(`${title} ${typeof description === "string" ? description : ""} ${keywords}`).includes(fold(query))) return null;
+  const Title = htmlFor ? "label" : "span";
+  return (
+    <div data-setting-row className={cn("flex gap-x-6 gap-y-3 px-4 py-3.5", stacked ? "flex-col" : "items-center justify-between")}>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <Title htmlFor={htmlFor} className="text-sm font-medium">
+          {title}
+        </Title>
+        {description && <div className="text-xs leading-relaxed text-muted-foreground">{description}</div>}
+      </div>
+      <div className={cn("min-w-0", !stacked && "shrink-0")}>{children}</div>
+    </div>
+  );
+}
+
+/** A group of rows in one bordered box. Hidden when search leaves it empty. */
+function Card({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2 [&:not(:has([data-setting-row]))]:hidden">
+      {title && <h3 className="px-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">{title}</h3>}
+      <div className="divide-y rounded-xl border bg-card">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * Settings as a page over the whole window: a searchable list of sections on the left, rows of settings on the right.
+ * Appearance, Terminal, Notifications and the Office slider are per-machine preferences that apply at once.
+ * The rest edits config.json; a save bar shows while there are unsaved changes. Keys the form does not show stay as they are.
  */
 export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
   const [section, setSection] = useState<Section>("appearance");
+  const [query, setQuery] = useState("");
+  const [saved, setSaved] = useState(() => initial(config));
+  const [form, setForm] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  const dirty = JSON.stringify(form) !== JSON.stringify(saved);
+  const invalid = problem(form.presets, form.snippets, form.maxBusy);
+  const searching = query.trim() !== "";
+
   // What an empty command falls back to, shown for the current repo.
   const [scripts, setScripts] = useState<RepoScripts | null>(null);
   useEffect(() => {
@@ -96,6 +223,27 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
     [tr("Để trống để tự nhận theo repo."), repo && tr("Repo {name}: {command}", { name: basename(repo), command: command ?? tr("chưa nhận ra lệnh") })]
       .filter(Boolean)
       .join(" ");
+
+  // Preferences that apply at once, outside config.json.
+  const [size, setSize] = useState(fontSize);
+  const zoom = (delta: number) => {
+    zoomFont(delta);
+    setSize(fontSize());
+  };
+  const [notify, setNotify] = useState(() => ({ done: notifyOn("done"), waiting: notifyOn("waiting") }));
+  const toggleNotify = (kind: NotifyKind, on: boolean) => {
+    setNotifyOn(kind, on);
+    setNotify((n) => ({ ...n, [kind]: on }));
+  };
+  const [officeTime, setOfficeTime] = useState(() => localStorage.getItem(OFFICE_MODE_KEY) !== "3d");
+  const [testSent, setTestSent] = useState(false);
+
+  const [version, setVersion] = useState<string | null>(null);
+  const [claude, setClaude] = useState<{ version: string; tested: boolean } | null | undefined>(undefined);
+  useEffect(() => {
+    getVersion().then(setVersion, () => setVersion(null));
+    invoke<{ version: string; tested: boolean } | null>("claude_version").then(setClaude, () => setClaude(null));
+  }, []);
 
   // Esc leaves the page, unless an open menu or dialog took it first.
   const leaveRef = useRef(leave);
@@ -117,14 +265,6 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
     const picked = await open({ directory: true, multiple: false, defaultPath: form.worktreeRoot || undefined }).catch(() => null);
     if (typeof picked === "string") set({ worktreeRoot: picked });
   }
-  const [saved, setSaved] = useState(() => initial(config));
-  const [form, setForm] = useState(saved);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
-  const dirty = JSON.stringify(form) !== JSON.stringify(saved);
-  const invalid = problem(form.presets, form.snippets, form.maxBusy);
-  const current = SECTIONS.find((s) => s.id === section)!;
 
   async function save() {
     if (invalid || busy) return;
@@ -142,7 +282,6 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
           claudeFullscreen: form.fullscreen,
         },
       });
-      localStorage.setItem(OFFICE_MODE_KEY, form.officeTime ? "4d" : "3d");
       onSaved(next);
       const fresh = initial(next);
       setSaved(fresh);
@@ -160,9 +299,9 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
     onClose();
   }
 
-  const rows = (list: Row[], update: (next: Row[]) => void, kind: "preset" | "snippet") =>
+  const listRows = (list: ListRow[], update: (next: ListRow[]) => void, kind: "preset" | "snippet") =>
     list.map((row, i) => {
-      const patch = (p: Partial<Row>) => update(list.map((r, j) => (j === i ? { ...r, ...p } : r)));
+      const patch = (p: Partial<ListRow>) => update(list.map((r, j) => (j === i ? { ...r, ...p } : r)));
       const n = i + 1;
       return (
         <div key={i} className="flex items-start gap-2">
@@ -208,39 +347,151 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
     });
 
   const body: Record<Section, ReactNode> = {
-    appearance: <Appearance />,
+    appearance: (
+      <Card>
+        <SettingRow title={tr("Ngôn ngữ")} description={tr("Ngôn ngữ của app và thông báo.")} keywords="language tieng viet english">
+          <div role="radiogroup" aria-label={tr("Ngôn ngữ")} className="flex gap-2">
+            {LANGS.map((l) => (
+              <LangButton key={l.id} id={l.id} label={l.label} />
+            ))}
+          </div>
+        </SettingRow>
+        <SettingRow title={tr("Chủ đề")} description={tr("Bảng màu cho app, mọi terminal và icon trên Dock.")} keywords="theme color mau" stacked>
+          <Themes />
+        </SettingRow>
+      </Card>
+    ),
+    terminal: (
+      <Card>
+        <SettingRow title={tr("Cỡ chữ")} description={tr("Cỡ chữ của mọi terminal. Cũng đổi được bằng phím tắt.")} keywords="font size zoom co chu">
+          <div className="flex items-center gap-1">
+            <Button type="button" variant="outline" size="icon-sm" aria-label={tr("Giảm cỡ chữ")} onClick={() => zoom(-1)}>
+              <Minus />
+            </Button>
+            <span aria-label={tr("Cỡ chữ")} aria-live="polite" className="w-10 text-center text-sm tabular-nums">
+              {size}
+            </span>
+            <Button type="button" variant="outline" size="icon-sm" aria-label={tr("Tăng cỡ chữ")} onClick={() => zoom(1)}>
+              <Plus />
+            </Button>
+            <Button type="button" variant="ghost" size="sm" disabled={size === DEFAULT_FONT_SIZE} onClick={() => zoom(0)}>
+              {tr("Cỡ mặc định")}
+            </Button>
+          </div>
+        </SettingRow>
+      </Card>
+    ),
+    notifications: (
+      <>
+        <Card title={tr("Báo khi")}>
+          <SettingRow
+            htmlFor="set-notify-done"
+            title={tr("Khi agent xong")}
+            description={tr("Agent đang chạy chuyển sang rảnh.")}
+            keywords="notification done idle"
+          >
+            <Switch id="set-notify-done" checked={notify.done} onCheckedChange={(on) => toggleNotify("done", on)} />
+          </SettingRow>
+          <SettingRow
+            htmlFor="set-notify-waiting"
+            title={tr("Khi agent cần bạn")}
+            description={tr("Agent hỏi quyền hoặc hỏi lại bạn.")}
+            keywords="notification waiting permission"
+          >
+            <Switch id="set-notify-waiting" checked={notify.waiting} onCheckedChange={(on) => toggleNotify("waiting", on)} />
+          </SettingRow>
+        </Card>
+        <Card>
+          <SettingRow
+            title={tr("Thử thông báo")}
+            description={tr("Không thấy thông báo? Bật thông báo cho ikeTerm trong Cài đặt hệ thống. Tắt cho một tab: chuột phải vào pane của tab đó.")}
+            keywords="notification test"
+          >
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setTestSent(true);
+                void notifyDone(tr("Thông báo thử từ ikeTerm.")).catch(console.error);
+              }}
+            >
+              {testSent ? <Check data-icon="inline-start" /> : <Bell data-icon="inline-start" />}
+              {tr("Gửi thông báo thử")}
+            </Button>
+          </SettingRow>
+        </Card>
+      </>
+    ),
+    shortcuts: (
+      <Card>
+        <SettingRow title={tr("Phím tắt")} description={tr("Phím tắt chỉ chạy khi trang Cài đặt đóng.")} keywords="keyboard shortcut phim tat hotkey" stacked>
+          <table className="w-full text-sm">
+            {SHORTCUTS.map((g) => (
+              <tbody key={g.group}>
+                <tr>
+                  <th colSpan={2} className="pt-3 pb-1 text-left text-xs font-medium text-muted-foreground">
+                    {tr(g.group)}
+                  </th>
+                </tr>
+                {g.items.map(([what, keys]) => (
+                  <tr key={what} className="border-t first:border-t-0">
+                    <td className="py-1.5">{tr(what)}</td>
+                    <td className="py-1.5 text-right">
+                      <Kbd>{keys}</Kbd>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            ))}
+          </table>
+        </SettingRow>
+      </Card>
+    ),
     agent: (
-      <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="set-max">{tr("Cảnh báo khi số agent chạy cùng lúc vượt")}</FieldLabel>
-          <Input id="set-max" inputMode="numeric" className="w-24" value={form.maxBusy} onChange={(e) => set({ maxBusy: e.target.value })} />
-        </Field>
-        <Field orientation="horizontal">
-          <input
-            id="set-full"
-            type="checkbox"
-            className="size-4 accent-primary"
-            checked={form.fullscreen}
-            onChange={(e) => set({ fullscreen: e.target.checked })}
-          />
-          <FieldLabel htmlFor="set-full">{tr("Chạy tab claude ở chế độ fullscreen (áp dụng cho tab mới)")}</FieldLabel>
-        </Field>
-        <Field orientation="horizontal">
-          <input
+      <Card>
+        <SettingRow
+          htmlFor="set-max"
+          title={tr("Ngưỡng agent chạy cùng lúc")}
+          description={tr("Thanh dưới cảnh báo khi số agent đang chạy vượt số này.")}
+          keywords="max busy limit"
+        >
+          <Input id="set-max" inputMode="numeric" className="w-20 text-right" value={form.maxBusy} onChange={(e) => set({ maxBusy: e.target.value })} />
+        </SettingRow>
+        <SettingRow
+          htmlFor="set-full"
+          title={tr("Fullscreen cho tab Claude")}
+          description={tr("Chạy claude ở chế độ fullscreen. Áp dụng cho tab mới.")}
+          keywords="fullscreen claude"
+        >
+          <Switch id="set-full" checked={form.fullscreen} onCheckedChange={(on) => set({ fullscreen: on })} />
+        </SettingRow>
+        <SettingRow
+          htmlFor="set-office-time"
+          title={tr("Thanh thời gian của Office")}
+          description={tr("Xem lại 30 phút gần nhất trong Office (4D). Áp dụng ngay.")}
+          keywords="office replay timeline 4d"
+        >
+          <Switch
             id="set-office-time"
-            type="checkbox"
-            className="size-4 accent-primary"
-            checked={form.officeTime}
-            onChange={(e) => set({ officeTime: e.target.checked })}
+            checked={officeTime}
+            onCheckedChange={(on) => {
+              setOfficeTime(on);
+              localStorage.setItem(OFFICE_MODE_KEY, on ? "4d" : "3d");
+            }}
           />
-          <FieldLabel htmlFor="set-office-time">{tr("Office: thanh thời gian xem lại 30 phút (4D)")}</FieldLabel>
-        </Field>
-      </FieldGroup>
+        </SettingRow>
+      </Card>
     ),
     worktree: (
-      <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="set-root">{tr("Thư mục workspace")}</FieldLabel>
+      <Card>
+        <SettingRow
+          htmlFor="set-root"
+          title={tr("Thư mục workspace")}
+          description={tr("Mỗi repo một thư mục con: <thư mục>/<repo>/<task>. Worktree đã tạo vẫn ở chỗ cũ.")}
+          keywords="folder path worktree root"
+          stacked
+        >
           {/* Picked with the system folder dialog, not typed. Empty is the default folder. */}
           <div className="flex gap-2">
             <Input id="set-root" readOnly className="font-mono" value={form.worktreeRoot} placeholder="~/iketerm/workspaces" />
@@ -254,10 +505,14 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
               </Button>
             )}
           </div>
-          <FieldDescription>{tr("Mỗi repo một thư mục con: <thư mục>/<repo>/<task>. Worktree đã tạo vẫn ở chỗ cũ.")}</FieldDescription>
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="set-post">{tr("Lệnh chạy sau khi tạo worktree")}</FieldLabel>
+        </SettingRow>
+        <SettingRow
+          htmlFor="set-post"
+          title={tr("Lệnh chạy sau khi tạo worktree")}
+          description={guessNote(scripts?.install)}
+          keywords="post create install setup"
+          stacked
+        >
           <Input
             id="set-post"
             className="font-mono"
@@ -265,10 +520,8 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
             onChange={(e) => set({ postCreate: e.target.value })}
             placeholder={tr("Tự nhận theo repo")}
           />
-          <FieldDescription>{guessNote(scripts?.install)}</FieldDescription>
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="set-compare">{tr("Lệnh của bảng so sánh")}</FieldLabel>
+        </SettingRow>
+        <SettingRow htmlFor="set-compare" title={tr("Lệnh của bảng so sánh")} description={guessNote(scripts?.test)} keywords="compare test check" stacked>
           <Input
             id="set-compare"
             className="font-mono"
@@ -276,37 +529,99 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
             onChange={(e) => set({ compare: e.target.value })}
             placeholder={tr("Tự nhận theo repo")}
           />
-          <FieldDescription>{guessNote(scripts?.test)}</FieldDescription>
-        </Field>
-      </FieldGroup>
+        </SettingRow>
+      </Card>
     ),
     presets: (
-      <div className="flex flex-col gap-3">
-        {rows(form.presets, (presets) => set({ presets }), "preset")}
-        <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => set({ presets: [...form.presets, { name: "", text: "" }] })}>
-          <Plus data-icon="inline-start" />
-          {tr("Thêm preset")}
-        </Button>
-      </div>
+      <Card>
+        <SettingRow
+          title={tr("Preset")}
+          description={tr("Tên và lệnh của mỗi loại tab. Trống là shell mặc định.")}
+          keywords="preset tab command launcher"
+          stacked
+        >
+          <div className="flex flex-col gap-3">
+            {listRows(form.presets, (presets) => set({ presets }), "preset")}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="self-start"
+              onClick={() => set({ presets: [...form.presets, { name: "", text: "" }] })}
+            >
+              <Plus data-icon="inline-start" />
+              {tr("Thêm preset")}
+            </Button>
+          </div>
+        </SettingRow>
+      </Card>
     ),
     snippets: (
-      <div className="flex flex-col gap-3">
-        {rows(form.snippets, (snippets) => set({ snippets }), "snippet")}
-        <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => set({ snippets: [...form.snippets, { name: "", text: "" }] })}>
-          <Plus data-icon="inline-start" />
-          {tr("Thêm prompt")}
-        </Button>
-      </div>
+      <Card>
+        <SettingRow title={tr("Prompt đã lưu")} description={tr("Tên và nội dung của mỗi prompt.")} keywords="snippet prompt" stacked>
+          <div className="flex flex-col gap-3">
+            {listRows(form.snippets, (snippets) => set({ snippets }), "snippet")}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="self-start"
+              onClick={() => set({ snippets: [...form.snippets, { name: "", text: "" }] })}
+            >
+              <Plus data-icon="inline-start" />
+              {tr("Thêm prompt")}
+            </Button>
+          </div>
+        </SettingRow>
+      </Card>
     ),
+    about: (
+      <Card>
+        <SettingRow title="ikeTerm" description={tr("Phiên bản đang chạy.")} keywords="version about">
+          <span className="font-mono text-sm">{version ?? "—"}</span>
+        </SettingRow>
+        <SettingRow title="Claude Code" description={tr("Bản claude tìm thấy trên PATH.")} keywords="claude version">
+          <span className="text-sm">
+            {claude === undefined ? (
+              "…"
+            ) : claude ? (
+              <>
+                <span className="font-mono">{claude.version}</span>
+                <span className={cn("ml-2 text-xs", claude.tested ? "text-muted-foreground" : "text-amber-500")}>
+                  {claude.tested ? tr("đã kiểm với ikeTerm") : tr("chưa kiểm với ikeTerm")}
+                </span>
+              </>
+            ) : (
+              tr("không tìm thấy")
+            )}
+          </span>
+        </SettingRow>
+        <SettingRow title={tr("Cấu hình")} description={tr("Các mục Agent, Worktree, Preset và Prompt đã lưu ghi vào file này.")} keywords="config json path">
+          <code className="text-xs">~/.iketerm/config.json</code>
+        </SettingRow>
+      </Card>
+    ),
+  };
+
+  const sectionView = (id: Section) => {
+    const s = SECTIONS.find((x) => x.id === id)!;
+    return (
+      <section key={id} aria-labelledby={`settings-${id}`} className="flex flex-col gap-4 [&:not(:has([data-setting-row]))]:hidden">
+        <header className="flex flex-col gap-1">
+          <h2 id={`settings-${id}`} className="text-lg font-semibold">
+            {tr(s.label)}
+          </h2>
+          <p className="text-sm text-muted-foreground">{tr(s.description)}</p>
+        </header>
+        {body[id]}
+      </section>
+    );
   };
 
   return (
     <section aria-label={tr("Cài đặt")} className="fixed inset-0 z-40 flex flex-col bg-background text-foreground">
       {/* Top strip: same height as the app's, holds the macOS window buttons and drags the window. */}
-      <div
-        data-tauri-drag-region
-        className={cn("flex h-12 shrink-0 items-center gap-3 border-b bg-sidebar pr-4", navigator.platform.startsWith("Mac") ? "pl-20" : "pl-4")}
-      >
+      <div data-tauri-drag-region className={cn("flex h-12 shrink-0 items-center gap-3 border-b bg-sidebar pr-4", isMac ? "pl-20" : "pl-4")}>
         <Button variant="ghost" size="sm" onClick={() => void leave()} autoFocus>
           <ArrowLeft data-icon="inline-start" />
           {tr("Quay lại")}
@@ -316,21 +631,40 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
         </span>
       </div>
       <div className="flex min-h-0 flex-1">
-        <nav aria-label={tr("Mục cài đặt")} className="flex w-56 shrink-0 flex-col gap-0.5 overflow-y-auto border-r bg-sidebar p-3">
-          {SECTIONS.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              aria-current={s.id === section ? "page" : undefined}
-              onClick={() => setSection(s.id)}
-              className={cn(
-                "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
-                s.id === section && "bg-sidebar-accent text-foreground",
-              )}
-            >
-              <s.icon className="size-4 shrink-0" />
-              {tr(s.label)}
-            </button>
+        <nav aria-label={tr("Mục cài đặt")} className="flex w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r bg-sidebar p-3">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              aria-label={tr("Tìm cài đặt")}
+              placeholder={tr("Tìm cài đặt")}
+              className="pl-8"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          {GROUPS.map((g) => (
+            <div key={g.label} className="flex flex-col gap-0.5">
+              <span className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">{tr(g.label)}</span>
+              {g.sections.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-current={!searching && s.id === section ? "page" : undefined}
+                  onClick={() => {
+                    setQuery("");
+                    setSection(s.id);
+                  }}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+                    !searching && s.id === section && "bg-sidebar-accent text-foreground",
+                  )}
+                >
+                  <s.icon className="size-4 shrink-0" />
+                  {tr(s.label)}
+                </button>
+              ))}
+            </div>
           ))}
         </nav>
         <form
@@ -341,14 +675,15 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
           }}
         >
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto flex max-w-3xl flex-col gap-6 px-8 py-8">
-              <header className="flex flex-col gap-1">
-                <h2 className="text-lg font-semibold">{tr(current.label)}</h2>
-                <FieldDescription>{tr(current.description)}</FieldDescription>
-              </header>
-              {body[section]}
-              {section !== "appearance" && <p className="text-xs text-muted-foreground">{tr("Lưu vào ~/.iketerm/config.json và áp dụng ngay.")}</p>}
-            </div>
+            <Query.Provider value={query.trim()}>
+              {/* While searching every section is drawn and rows that do not match drop out; the note shows when none is left. */}
+              <div className="mx-auto flex max-w-3xl flex-col gap-10 px-8 py-8 [&:not(:has([data-setting-row]))_[data-empty]]:block">
+                {searching ? SECTIONS.map((s) => sectionView(s.id)) : sectionView(section)}
+                <p data-empty className="hidden text-sm text-muted-foreground">
+                  {tr("Không có cài đặt nào khớp.")}
+                </p>
+              </div>
+            </Query.Provider>
           </div>
           {(dirty || error) && (
             <div className="flex shrink-0 items-center gap-3 border-t bg-sidebar px-8 py-3">
@@ -374,70 +709,61 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
   );
 }
 
-/** Language and color theme. A choice applies at once, to the app and to every terminal, and is kept across restarts. */
-function Appearance() {
-  const [current, setCurrent] = useState(currentThemeId);
+function LangButton({ id, label }: { id: (typeof LANGS)[number]["id"]; label: string }) {
   const lang = useLang();
   return (
-    <div className="flex flex-col gap-6">
-      <div role="radiogroup" aria-label={tr("Ngôn ngữ")} className="flex gap-2">
-        {LANGS.map((l) => (
-          <Button
-            key={l.id}
+    <Button type="button" role="radio" aria-checked={id === lang} variant={id === lang ? "secondary" : "outline"} size="sm" onClick={() => setLang(id)}>
+      {label}
+    </Button>
+  );
+}
+
+/** Color themes. A choice applies at once, to the app, every terminal and the Dock icon, and is kept across restarts. */
+function Themes() {
+  const [current, setCurrent] = useState(currentThemeId);
+  return (
+    <div role="radiogroup" aria-label={tr("Chủ đề")} className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+      {THEMES.map((t) => {
+        const p = t.palette;
+        const on = t.id === current;
+        return (
+          <button
+            key={t.id}
             type="button"
             role="radio"
-            aria-checked={l.id === lang}
-            variant={l.id === lang ? "secondary" : "outline"}
-            size="sm"
-            onClick={() => setLang(l.id)}
+            aria-checked={on}
+            aria-label={`${t.name}. ${tr(t.tagline)}`}
+            onClick={() => {
+              setCurrent(t.id);
+              applyTheme(t.id, terminals.values());
+              applyDockIcon(t.id);
+            }}
+            className={cn(
+              "flex flex-col gap-2.5 rounded-xl border p-3 text-left transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+              on && "border-primary bg-muted",
+            )}
           >
-            {l.label}
-          </Button>
-        ))}
-      </div>
-      <div role="radiogroup" aria-label={tr("Chủ đề")} className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-        {THEMES.map((t) => {
-          const p = t.palette;
-          const on = t.id === current;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              aria-label={`${t.name}. ${tr(t.tagline)}`}
-              onClick={() => {
-                setCurrent(t.id);
-                applyTheme(t.id, terminals.values());
-                applyDockIcon(t.id);
-              }}
-              className={cn(
-                "flex flex-col gap-2.5 rounded-xl border p-3 text-left transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
-                on && "border-primary bg-muted",
-              )}
-            >
-              {/* A miniature of the app: sidebar, a focused pane, a plain pane, and the status colors. */}
-              <span className="flex h-16 overflow-hidden rounded-lg border" style={{ background: p.bg, borderColor: p.line }}>
-                <span className="w-1/4" style={{ background: p.side, borderRight: `1px solid ${p.line}` }} />
-                <span className="flex flex-1 gap-1.5 p-1.5">
-                  <span className="flex-1 rounded-md border" style={{ background: p.panel, borderColor: p.acc }} />
-                  <span className="flex-1 rounded-md border" style={{ background: p.panel, borderColor: p.line }} />
-                </span>
+            {/* A miniature of the app: sidebar, a focused pane, a plain pane, and the status colors. */}
+            <span className="flex h-16 overflow-hidden rounded-lg border" style={{ background: p.bg, borderColor: p.line }}>
+              <span className="w-1/4" style={{ background: p.side, borderRight: `1px solid ${p.line}` }} />
+              <span className="flex flex-1 gap-1.5 p-1.5">
+                <span className="flex-1 rounded-md border" style={{ background: p.panel, borderColor: p.acc }} />
+                <span className="flex-1 rounded-md border" style={{ background: p.panel, borderColor: p.line }} />
               </span>
-              <span className="flex items-center gap-2">
-                <span className="text-sm font-medium">{t.name}</span>
-                {on && <Check className="size-4 text-primary" />}
-                <span className="ml-auto flex gap-1">
-                  {[p.acc, p.wait, p.busy, p.shell, p.err].map((c, i) => (
-                    <i key={i} className="size-2.5 rounded-full" style={{ background: c }} />
-                  ))}
-                </span>
+            </span>
+            <span className="flex items-center gap-2">
+              <span className="text-sm font-medium">{t.name}</span>
+              {on && <Check className="size-4 text-primary" />}
+              <span className="ml-auto flex gap-1">
+                {[p.acc, p.wait, p.busy, p.shell, p.err].map((c, i) => (
+                  <i key={i} className="size-2.5 rounded-full" style={{ background: c }} />
+                ))}
               </span>
-              <span className="text-xs text-muted-foreground">{tr(t.tagline)}</span>
-            </button>
-          );
-        })}
-      </div>
+            </span>
+            <span className="text-xs text-muted-foreground">{tr(t.tagline)}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
