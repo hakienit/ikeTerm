@@ -41,6 +41,7 @@ import {
   needsYou,
   type LoadedConfig,
   type PastSession,
+  type ClaudeAccount,
   type Preset,
   type RepoScripts,
   type Snippet,
@@ -88,6 +89,7 @@ export default function App() {
   const [postCreate, setPostCreate] = useState("");
   const [maxBusy, setMaxBusy] = useState(3);
   const [settingsSection, setSettingsSection] = useState<Section>("appearance");
+
   /** Opens Settings on a section. It is mounted only while open, so the section is read when it opens. */
   const openSettings = (section: Section = "appearance") => {
     setSettingsSection(section);
@@ -102,6 +104,10 @@ export default function App() {
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [accounts, setAccounts] = useState<ClaudeAccount[]>([]);
+  useEffect(() => {
+    if (!settingsOpen) invoke<ClaudeAccount[]>("claude_accounts").then(setAccounts, () => setAccounts([]));
+  }, [settingsOpen]);
   const [config, setConfig] = useState<LoadedConfig | null>(null);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("iketerm.sidebarCollapsed") === "1");
   const toggleCollapsed = () =>
@@ -720,6 +726,10 @@ export default function App() {
               grid={grid}
               onToggleGrid={() => setGrid((g) => !g)}
               onUsage={() => openSettings("usage")}
+              accounts={accounts}
+              inUse={config?.claudeAccounts && config.claudeAccount ? config.claudeAccount : null}
+              onSwitchAccount={(dir, name) => void switchAccount(dir, name)}
+              onManageAccounts={() => openSettings("accounts")}
               onSettings={() => openSettings()}
               changes={changesOpen}
               onToggleChanges={() => setChangesOpen((o) => !o)}

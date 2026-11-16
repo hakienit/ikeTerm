@@ -331,7 +331,8 @@ test("the Usage dialog lists each session's tokens, not only worktrees and model
     cacheRead: 0,
   });
   await boot(page, { usage: [row("c96932e1-aaaa", "/w/app", 300), row("c96932e1-aaaa", "/w/app", 200), row("0f0f0f0f-bbbb", "/w/web", 50)] } as any);
-  await page.getByRole("button", { name: "Usage" }).click();
+  await page.getByRole("button", { name: "Tài khoản & quota" }).click();
+  await page.getByRole("dialog", { name: "Tài khoản & quota" }).getByRole("button", { name: "Usage details & history" }).click();
   const table = page.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "Session" }) });
   await expect(table).toBeVisible();
   // One line per session, biggest first, with its worktree and branch.
@@ -1924,4 +1925,38 @@ test("the Dock icon is drawn in the theme's accent color at start and after ever
   await page.getByRole("radio", { name: /Paper Light/ }).click();
   await expect.poll(async () => (await icons()).length).toBe(2);
   expect((await icons())[1]).not.toEqual(first);
+});
+
+test("the quota popover shows the account in use, the others' quota, and switches to another account", async ({ page }) => {
+  const other = "/Users/me/.iketerm/claude-profiles/abc/home";
+  await boot(page, {
+    claudeAccounts: true,
+    accounts: [
+      { id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true },
+      { id: "iketerm:abc", source: "iketerm", configDir: other, email: "me@side.example", active: false },
+    ],
+  } as any);
+  const button = page.getByRole("button", { name: "Tài khoản & quota" });
+  await button.click();
+  const panel = page.getByRole("dialog", { name: "Tài khoản & quota" });
+  await expect(panel).toContainText("me@work.example");
+  await expect(panel).toContainText("Đang dùng");
+  await expect(panel).toContainText("12%");
+  // A reset on another day names the day; one later today shows only the time.
+  await expect(panel).toContainText(/reset .+ \d\d\/11 \d\d:\d\d/);
+  // Only the icon shows on the bar, no percent.
+  await expect(button).not.toContainText("%");
+  // The other account shows its own quota under the one in use, with a switch button.
+  await expect(panel).toContainText("me@side.example");
+  await expect(panel).toContainText("38%");
+  // Refresh asks again once, then waits 5 minutes.
+  const refresh = panel.getByRole("button", { name: "Làm mới" });
+  await expect(refresh).toBeEnabled();
+  await refresh.click();
+  await expect(refresh).toBeDisabled();
+  await expect(refresh).toHaveAttribute("title", /^Làm mới được sau [45]:\d\d$/);
+  expect((await callsTo(page, "account_quotas")).filter((c) => c.args.refresh)).toHaveLength(1);
+  await panel.getByRole("button", { name: "Dùng me@side.example" }).click();
+  expect((await callsTo(page, "save_config")).at(-1)!.args.patch).toEqual({ claudeAccount: other });
+  await expect(page.getByRole("status")).toContainText("me@side.example");
 });

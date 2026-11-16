@@ -212,6 +212,24 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         state.accounts = [...(state.accounts ?? []), { id: "iketerm:abc", source: "iketerm", configDir, email: null, active: false }];
         return configDir;
       },
+      account_quotas: (a) => {
+        if (a.refresh && !state.refreshedAt) state.refreshedAt = Date.now();
+        return {
+          accounts: state.quotas ?? [
+            {
+              configDir: "/Users/me/.claude",
+              status: "ok",
+              quota: { fiveHour: { usedPercent: 12, resetsAt: null }, sevenDay: { usedPercent: 40, resetsAt: "2026-11-22T23:00:00Z" } },
+            },
+            {
+              configDir: "/Users/me/.iketerm/claude-profiles/abc/home",
+              status: "ok",
+              quota: { fiveHour: { usedPercent: 38, resetsAt: null }, sevenDay: { usedPercent: 16, resetsAt: null } },
+            },
+          ],
+          refreshInSecs: state.refreshedAt ? 300 : 0,
+        };
+      },
       claude_accounts: () => state.accounts ?? [{ id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true }],
       file_diff: (a) => state.diffs[a.file] ?? "",
       agent_status: (a) => Object.fromEntries(a.pids.filter((p: number) => state.agents[p]).map((p: number) => [p, state.agents[p]])),

@@ -8,6 +8,7 @@ mod git;
 mod lang;
 mod platform;
 mod pty;
+mod quota;
 mod shell;
 mod state;
 mod usage;
@@ -26,6 +27,7 @@ pub fn run() {
         .manage(PtyState::default())
         .manage(claude::AskState::default())
         .manage(usage::UsageState::default())
+        .manage(quota::QuotaCache::default())
         .setup(|app| {
             // Replaces the default menu, whose Close Window item would take Cmd+W from the tabs.
             let handle = app.handle();
@@ -69,6 +71,7 @@ pub fn run() {
             git::repo_scripts,
             accounts::claude_accounts,
             accounts::account_add,
+            quota::account_quotas,
             agents::agent_status,
             lang::set_lang,
             agents::keep_awake,

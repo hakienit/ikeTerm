@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
+import { QuotaMenu } from "@/components/QuotaMenu";
+import type { ClaudeAccount } from "@/types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Logo } from "@/components/Logo";
 import { tr } from "@/lib/i18n";
@@ -34,6 +36,11 @@ type Props = {
   grid: boolean;
   onToggleGrid: () => void;
   onUsage: () => void;
+  /** Accounts and the config dir claude tabs use now, for the quota menu. */
+  accounts: ClaudeAccount[];
+  inUse: string | null;
+  onSwitchAccount: (configDir: string | null, name: string) => void;
+  onManageAccounts: () => void;
   onSettings: () => void;
   changes: boolean;
   onToggleChanges: () => void;
@@ -58,6 +65,10 @@ export function TopBar({
   grid,
   onToggleGrid,
   onUsage,
+  accounts,
+  inUse,
+  onSwitchAccount,
+  onManageAccounts,
   onSettings,
   changes,
   onToggleChanges,
@@ -172,9 +183,7 @@ export function TopBar({
           >
             <Send />
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label="Usage" title={`Usage (${isMac ? "⌘⇧U" : "Ctrl⇧U"})`} onClick={onUsage}>
-            <ChartColumn />
-          </Button>
+          <QuotaMenu accounts={accounts} inUse={inUse} onSwitch={onSwitchAccount} onDetails={onUsage} onManage={onManageAccounts} />
           <Button variant="ghost" size="icon-sm" aria-label={tr("Cài đặt")} title={`${tr("Cài đặt")} (${isMac ? "⌘," : "Ctrl⇧,"})`} onClick={onSettings}>
             <Settings />
           </Button>

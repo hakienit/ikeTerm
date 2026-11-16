@@ -49,6 +49,17 @@ export type DiffStat = { files: number; added: number; removed: number };
 export type CheckResult = { ok: boolean; timedOut: boolean; tail: string };
 
 /** A Claude account from `claude_accounts`: the system one (~/.claude) or a profile ikeTerm keeps. */
+/** A window of the usage endpoint: share used and when it resets. */
+export type QuotaWindow = { usedPercent: number; resetsAt: string | null };
+/** What `account_quotas` returns: each account, and seconds until a refresh is allowed again. */
+export type Quotas = { accounts: AccountQuota[]; refreshInSecs: number };
+/** Quota of one account from `account_quotas`. `status` is ok, expired, unreadable or error. */
+export type AccountQuota = {
+  configDir: string;
+  status: "ok" | "expired" | "unreadable" | "error";
+  quota: { fiveHour: QuotaWindow | null; sevenDay: QuotaWindow | null } | null;
+};
+
 export type ClaudeAccount = { id: string; source: "system" | "iketerm"; configDir: string; email: string | null; active: boolean };
 
 /** Commands guessed from a repo's files (`repo_scripts`), used when config.json leaves them empty. */
