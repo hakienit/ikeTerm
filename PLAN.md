@@ -326,7 +326,7 @@ macOS build xong 2026-10-15 theo yêu cầu "làm tiếp phase mới". Windows c
 - Tab Claude chạy `claude` làm process PTY trực tiếp, để map pid chính xác.
 - Worktree nằm ngoài repo, mặc định `~/iketerm/workspaces/<repo>/<tên task>` (trước 2026-11-16 là `~/.iketerm/worktrees`).
 - App không tự push, không tự merge, không tự xóa branch.
-- Usage hiển thị theo token, không hiển thị tiền. Không hiển thị quota.
+- Usage hiển thị theo token, không hiển thị tiền. Quota (đã dùng và còn lại, cửa sổ 5 giờ và 7 ngày) hiển thị trong dialog "Tài khoản & quota" theo quyết định 2026-11-16. Nguồn: endpoint usage của Anthropic với OAuth token của từng tài khoản, đúng cách Orca làm. Endpoint không có trong tài liệu công khai: nếu lỗi hoặc đổi, dialog báo "không lấy được quota" và không ảnh hưởng phần còn lại. Mỗi tài khoản được gọi tối đa một lần mỗi 5 phút, chỉ khi dialog mở. Footer không hiện quota.
 - Tracking dùng polling, không dùng file watcher.
 - PATH của tab lấy từ login shell (`zsh -ilc`), lấy một lần. App mở từ Finder không có PATH của nvm, nên `claude` không tìm thấy nếu không làm vậy.
 - Menu mặc định bị thay bằng menu chỉ có Quit. Menu mặc định có Close Window ăn Cmd+W, trùng phím đóng tab.
@@ -450,7 +450,7 @@ Làm sau, theo phase:
 
 Không lấy, giữ theo plan:
 
-- Deck hiện "Estimated API cost" bằng tiền, Orca hiện % quota 5 giờ và 7 ngày. Plan cấm cả hai, chỉ hiện token.
+- Deck hiện "Estimated API cost" bằng tiền: vẫn cấm. Orca hiện % quota 5 giờ và 7 ngày: từ 2026-11-16 ikeTerm làm trong dialog "Tài khoản & quota" (mục 1 của mục 6, xem dòng Usage).
 - Trình duyệt nhúng, design mode, editor, GitHub/Linear, SSH, app mobile, Orca CLI: ngoài phạm vi, xem mục 3.3.
 - Preset chạy agent với cờ bỏ qua xác nhận quyền (Deck có vài preset như vậy). Không làm mặc định.
 
