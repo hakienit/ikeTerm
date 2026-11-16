@@ -315,7 +315,6 @@ export const en: Record<string, string> = {
   "Xem các tab của repo cạnh nhau (tối đa 4×4)": "View the repo's tabs side by side (up to 4×4)",
   "Gửi một prompt tới nhiều tab Claude": "Send one prompt to several Claude tabs",
   "Thay đổi của worktree": "Worktree changes",
-  "Hỏi Claude về text đã chọn": "Ask Claude about the selected text",
   "{count} agent đang chạy. Cập nhật sẽ khởi động lại app và dừng agent. Phiên Claude được khôi phục khi mở lại.":
     "{count} agent is running. The update restarts the app and stops it. Claude sessions are restored on relaunch.|{count} agents are running. The update restarts the app and stops them. Claude sessions are restored on relaunch.",
   "Cập nhật ikeTerm": "Update ikeTerm",

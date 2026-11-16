@@ -719,7 +719,6 @@ export default function App() {
               tabTitle={active?.title ?? null}
               grid={grid}
               onToggleGrid={() => setGrid((g) => !g)}
-              onAsk={() => openAsk()}
               onUsage={() => openSettings("usage")}
               onSettings={() => openSettings()}
               changes={changesOpen}

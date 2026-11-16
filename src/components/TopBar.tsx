@@ -9,13 +9,11 @@ import {
   PanelLeftOpen,
   Send,
   Settings,
-  Sparkles,
   TerminalSquare,
 } from "lucide-react";
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Kbd } from "@/components/ui/kbd";
 import { Logo } from "@/components/Logo";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -35,7 +33,6 @@ type Props = {
   tabTitle: string | null;
   grid: boolean;
   onToggleGrid: () => void;
-  onAsk: () => void;
   onUsage: () => void;
   onSettings: () => void;
   changes: boolean;
@@ -60,7 +57,6 @@ export function TopBar({
   tabTitle,
   grid,
   onToggleGrid,
-  onAsk,
   onUsage,
   onSettings,
   changes,
@@ -204,14 +200,6 @@ export function TopBar({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button variant="ghost" size="sm" onClick={onAsk} title={tr("Hỏi Claude về text đã chọn")}>
-          <Sparkles data-icon="inline-start" />
-          {/* Narrow bar (a side panel is open): icon only, the name stays for screen readers. */}
-          <span className="@max-3xl:sr-only">{tr("Hỏi Claude")}</span>
-          <span className="@max-4xl:hidden">
-            <Kbd>{isMac ? "⌘⇧A" : "Ctrl⇧A"}</Kbd>
-          </span>
-        </Button>
       </div>
     </header>
   );
