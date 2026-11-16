@@ -598,7 +598,7 @@ A. Làm trước khi chuyển. Cờ `claudeAccounts` vẫn tắt, không đụng
 2b. [x] Thêm tài khoản như Orca: `account_add` tạo profile trống, tab "Đăng nhập Claude" chạy `claude auth login --claudeai` với `CLAUDE_CONFIG_DIR` của profile đó. Rust chỉ cho tab dùng thư mục cấu hình có trong `claude_dirs`. Tab đăng nhập không được lưu vào phiên. Chưa thử với `claude` thật (2026-11-16).
 3. [x] Một tài khoản đang dùng cho mọi tab claude, như Orca (`claudeAccount` trong config.json, chỉ có tác dụng khi `claudeAccounts` bật). Rust đặt `CLAUDE_CONFIG_DIR` lúc mở tab (`launch_config_dir`). Đổi tài khoản trong Cài đặt > Tài khoản thì mọi tab claude đang mở được khởi động lại bằng `--resume`, không hỏi chọn phiên, chỉ hiện thông báo; tab Shell giữ nguyên, agent đang chạy bị ngắt giữa lượt. Profile mới symlink các thư mục dùng chung vào `~/.claude` như Orca (`projects`, history, plugins, skills, hooks…), riêng `sessions`, `settings.json` (chép) và `.claude.json`, nên transcript dùng chung và `--resume` chạy được sau khi đổi. Thư mục transcript chỉ đọc một lần dù nhiều profile cùng trỏ tới. Chỉ có bằng chứng test Rust và e2e (2026-11-16).
 4. [ ] Nhập danh sách repo từ Orca (`orca repo list`), chỉ đọc.
-5. [ ] Lệnh chép profile và token, cùng lệnh chép ngược. Quyết định 2026-11-16: giữ nguyên id thư mục của Orca (`cf04cbc1-dd56-4a91-88d4-90c1e041c995`), `profile.json` chỉ ghi `{"source":"iketerm"}`, không lưu dấu vết Orca. Đích: `~/.iketerm/claude-profiles/cf04cbc1-…/home`, mục Keychain mới `Claude Code-credentials-e71d58e7`. Không đổi tên thư mục sau khi chép (tên mục Keychain gắn với đường dẫn). Kiểm Orca đã tắt và không còn tiến trình dùng profile nguồn. Giữ mục Keychain gốc. Chỉ chạy khi người dùng bấm và xác nhận.
+5. [x] (2026-11-16, chép tay có kiểm, không dùng lệnh trong app) Lệnh chép profile và token, cùng lệnh chép ngược. Quyết định 2026-11-16: giữ nguyên id thư mục của Orca (`cf04cbc1-dd56-4a91-88d4-90c1e041c995`), `profile.json` chỉ ghi `{"source":"iketerm"}`, không lưu dấu vết Orca. Đích: `~/.iketerm/claude-profiles/cf04cbc1-…/home`, mục Keychain mới `Claude Code-credentials-e71d58e7`. Không đổi tên thư mục sau khi chép (tên mục Keychain gắn với đường dẫn). Kiểm Orca đã tắt và không còn tiến trình dùng profile nguồn. Giữ mục Keychain gốc. Chỉ chạy khi người dùng bấm và xác nhận.
 6. [ ] Kiểm trong cửa sổ thật theo `docs/smoke.md`.
 
 B. Chạy song song khoảng 1 tuần: ikeTerm dùng System default cho ikeTerm, les, pet-tracker; Orca dùng `claimxi` cho các repo còn lại. Xong khi 3 ngày liền không có lỗi chặn việc.
@@ -606,3 +606,12 @@ B. Chạy song song khoảng 1 tuần: ikeTerm dùng System default cho ikeTerm,
 C. Ngày chuyển (người dùng duyệt ngay trước khi làm): đóng mọi phiên claude trong Orca, thoát Orca và runtime của nó, kiểm không còn tiến trình dùng profile, chạy bước A5, bật `claudeAccounts`, mở lại phiên cũ bằng `--resume`.
 
 D. Sau khi chuyển hẳn: automation. Không làm: orchestration và CLI của Orca, trình duyệt nhúng, computer use, Codex/Gemini.
+
+### 12.3 Trạng thái (2026-11-16, 15:17)
+
+- Profile `claimxi` đã chép sang `~/.iketerm/claude-profiles/cf04cbc1-…/home`, token ở mục Keychain `Claude Code-credentials-e71d58e7`, đọc lại khớp. Mục gốc của Orca (`…-164f4239`) giữ nguyên.
+- `claudeAccounts` bật, `claudeAccount` trỏ profile mới. Bản sao lưu config: `config.json.bak-before-accounts`.
+- Phiên `c96932e1…` đã resume trong ikeTerm dưới `claimxi`, trạng thái busy, không lỗi đăng nhập.
+- Orca đã đóng hoàn toàn. Dòng `claimxi` của Orca trong Cài đặt là tham chiếu, không được chọn khi ikeTerm đang dùng bản sao.
+- Máy khác có Orca và nhiều profile: chỉ chép khi Orca đã đóng hẳn trên máy đó và không còn tiến trình nào dùng profile nguồn. Keychain và đường dẫn trên máy đó sẽ khác, phải tính lại mã băm.
+
