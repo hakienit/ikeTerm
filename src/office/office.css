@@ -635,6 +635,35 @@
     color: var(--accfg, #fff);
     border-bottom-right-radius: 4px;
   }
+  .msg.agent code {
+    font:
+      12px/1.4 ui-monospace,
+      Menlo,
+      monospace;
+    background: color-mix(in srgb, var(--mut) 18%, transparent);
+    border-radius: 4px;
+    padding: 0 3px;
+  }
+  .msg.agent pre.code {
+    margin: 6px 0;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--mut) 14%, transparent);
+    overflow-x: auto;
+    white-space: pre;
+  }
+  .msg.agent pre.code code {
+    background: none;
+    padding: 0;
+  }
+  .msg.agent .h {
+    font-weight: 600;
+    margin-top: 4px;
+  }
+  .msg.agent .li {
+    padding-left: 14px;
+    text-indent: -10px;
+  }
   .msg.agent {
     align-self: flex-start;
     background: var(--card);

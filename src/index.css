@@ -130,7 +130,7 @@
 /* FitAddon subtracts the padding of `.xterm`, so the text gets room without a wrong column count.
    It also keeps 14px at the right for the scrollbar, so the right padding is 14px smaller: the gap on both sides then matches. */
 .xterm {
-  padding: 12px 2px 12px 16px;
+  padding: 6px 2px 6px 8px;
 }
 /* xterm paints its scroll area black. Match the pane so the padding does not show as a frame. */
 .xterm .xterm-viewport {

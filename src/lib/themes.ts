@@ -44,10 +44,41 @@ const sliders = (dark: boolean) =>
     ? { scrollbarSliderBackground: "#ffffff1f", scrollbarSliderHoverBackground: "#ffffff3d", scrollbarSliderActiveBackground: "#ffffff52" }
     : { scrollbarSliderBackground: "#0000001f", scrollbarSliderHoverBackground: "#0000003d", scrollbarSliderActiveBackground: "#00000052" };
 
+/** The standard 256-colour table, indices 16 to 255: the 6x6x6 cube, then the grey ramp. */
+function ansi256(): string[] {
+  const level = [0, 95, 135, 175, 215, 255];
+  const hex = (n: number) => n.toString(16).padStart(2, "0");
+  const out: string[] = [];
+  for (let r = 0; r < 6; r++) for (let g = 0; g < 6; g++) for (let b = 0; b < 6; b++) out.push(`#${hex(level[r])}${hex(level[g])}${hex(level[b])}`);
+  for (let i = 0; i < 24; i++) out.push(`#${hex(8 + 10 * i).repeat(3)}`);
+  return out;
+}
+
+/** `a` mixed with `b` by `t` (0 is a, 1 is b), as #rrggbb. */
+function mix(a: string, b: string, t: number): string {
+  const ch = (h: string, i: number) => parseInt(h.slice(1 + 2 * i, 3 + 2 * i), 16);
+  return (
+    "#" +
+    [0, 1, 2]
+      .map((i) =>
+        Math.round(ch(a, i) + (ch(b, i) - ch(a, i)) * t)
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")
+  );
+}
+
+/** Claude Code paints its prompt line with 256-colour 237. The theme sets that one entry: the panel nudged towards the accent. */
+const PROMPT_BAND = 237;
+
 /** Terminal colors: text, cursor, selection and the six ANSI hues, taken from the palette. */
 function term(p: Palette, o: { fg: string; red: string; green: string; yellow: string; blue: string; magenta: string; cyan: string; dark: boolean }): ITheme {
   const { fg, red, green, yellow, blue, magenta, cyan, dark } = o;
+  const extendedAnsi = ansi256();
+  extendedAnsi[PROMPT_BAND - 16] = mix(p.panel, p.acc, 0.14);
   return {
+    extendedAnsi,
     background: p.panel,
     foreground: fg,
     cursor: p.acc,

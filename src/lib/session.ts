@@ -2,7 +2,13 @@ import type { Splits } from "@/components/PaneDividers";
 import type { AgentInfo, Tab } from "@/types";
 
 /** What is saved about a tab, enough to open it again. */
-export type SavedTab = Pick<Tab, "title" | "command" | "repo" | "cwd"> & { sessionId: string | null; name?: string | null; seq?: number; muted?: boolean };
+export type SavedTab = Pick<Tab, "title" | "command" | "repo" | "cwd"> & {
+  sessionId: string | null;
+  name?: string | null;
+  seq?: number;
+  muted?: boolean;
+  account?: string | null;
+};
 /** The pane grid: on or off, and the divider positions per layout. Optional, because older sessions have none. */
 export type SavedLayout = { grid?: boolean; splits?: Record<string, Splits> };
 export type SavedSession = { tabs: SavedTab[]; active: number } & SavedLayout;
@@ -21,6 +27,7 @@ export function snapshot(tabs: Tab[], activeId: string | null, agents: Record<st
       name: t.name ?? null,
       seq: t.seq,
       muted: t.muted === true,
+      account: t.account ?? null,
     })),
     active: Math.max(
       0,

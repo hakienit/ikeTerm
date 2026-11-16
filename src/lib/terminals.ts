@@ -35,4 +35,6 @@ export function zoomFont(delta: number) {
   const next = delta === 0 ? DEFAULT_FONT_SIZE : Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, fontSize() + delta));
   localStorage.setItem(SIZE_KEY, String(next));
   for (const term of terminals.values()) term.options.fontSize = next;
+  // Each terminal refits its columns and rows to the new size (see TerminalView).
+  window.dispatchEvent(new Event("iketerm:font-size"));
 }

@@ -90,3 +90,32 @@ test("the Office view shows agents as chibis, answers a permission prompt in pla
   await expect(page.locator("[aria-hidden='true']:has(> .office-root)")).toHaveCount(1);
   await expect(toggle.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
 });
+
+test("an agent reply in the Office chat is drawn as markdown, not raw text", async ({ page }) => {
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "b", name: null } },
+  });
+  await setFake(page, {
+    digest: {
+      b: {
+        model: "claude-haiku-5-5",
+        effort: "low",
+        contextUsed: 1000,
+        started: null,
+        lastActivity: null,
+        messages: [{ role: "agent", text: "**Bold** and `code`\n- item one\n```\nlet x = 1 <b>\n```" }],
+      },
+    },
+  } as any);
+  await openClaudeTab(page);
+  const toggle = page.getByRole("group", { name: "Chế độ xem" });
+  await toggle.getByRole("button", { name: "Office" }).click();
+  await page.locator(".lbl-agent").first().click();
+  const msg = page.locator(".msg.agent").first();
+  await expect(msg.locator("strong")).toHaveText("Bold");
+  await expect(msg.locator("code").first()).toHaveText("code");
+  await expect(msg.locator("pre.code")).toContainText("let x = 1 <b>");
+  await expect(msg).not.toContainText("**");
+  // Raw HTML from the reply is shown as text, never as an element.
+  await expect(msg.locator("b")).toHaveCount(0);
+});

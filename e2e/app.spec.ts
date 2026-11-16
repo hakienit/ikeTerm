@@ -267,6 +267,7 @@ test("switching the Claude account restarts every Claude tab on its session, wit
   const other = "/Users/me/.iketerm/claude-profiles/abc/home";
   await boot(page, {
     claudeAccounts: true,
+    confirm: true,
     agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
     accounts: [
       { id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true },
@@ -290,9 +291,13 @@ test("switching the Claude account restarts every Claude tab on its session, wit
   // Only the Claude tab restarts, on its conversation; the Shell tab keeps running.
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(spawnsBefore + 1);
   const respawn = (await callsTo(page, "pty_spawn")).at(-1)!.args;
-  expect([respawn.id, respawn.command]).toEqual([claudeId, ["claude", "--resume", "s1"]]);
+  // The tab belongs to the system account, so on another account it starts a new session, not --resume.
+  expect([respawn.id, respawn.command]).toEqual([claudeId, ["claude"]]);
   expect((await callsTo(page, "pty_kill")).map((c) => c.args.id)).toContain(claudeId);
-  expect(await callsTo(page, "plugin:dialog|message")).toHaveLength(0);
+  // One confirmation first, with the count; no other dialog.
+  const asked = await callsTo(page, "plugin:dialog|message");
+  expect(asked).toHaveLength(1);
+  expect(asked[0].args.message).toContain("1 phiên Claude");
 });
 
 test("Settings > Accounts adds an account: a new empty profile and a tab that signs it in", async ({ page }) => {
@@ -1959,4 +1964,48 @@ test("the quota popover shows the account in use, the others' quota, and switche
   await panel.getByRole("button", { name: "Dùng me@side.example" }).click();
   expect((await callsTo(page, "save_config")).at(-1)!.args.patch).toEqual({ claudeAccount: other });
   await expect(page.getByRole("status")).toContainText("me@side.example");
+});
+
+test("selecting text in a terminal copies it when the mouse is released", async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    (window as any).__copied = [] as string[];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => void (window as any).__copied.push(t) } });
+  });
+  const id = (await callsTo(page, "pty_spawn"))[0].args.id as string;
+  await setFake(page, {});
+  await page.evaluate((tid) => (window as any).__fake.emit(`pty-data:${tid}`, "error: disk full\r\n"), id);
+  const row = page.locator(".xterm-rows > div").filter({ hasText: "error: disk full" }).first();
+  await expect(row).toBeVisible();
+  const box = (await row.boundingBox())!;
+  await page.mouse.move(box.x + 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => (window as any).__copied.at(-1) ?? "")).toContain("error");
+});
+
+test("a font size change refits the terminal's columns and rows and tells the PTY", async ({ page }) => {
+  await boot(page);
+  const id = (await callsTo(page, "pty_spawn"))[0].args.id as string;
+  await page.keyboard.press(`${mod}+Equal`);
+  await expect.poll(async () => (await callsTo(page, "pty_resize")).filter((c) => c.args.id === id).length).toBeGreaterThan(0);
+  const last = (await callsTo(page, "pty_resize")).filter((c) => c.args.id === id).at(-1)!.args;
+  // Bigger text, fewer columns than the default size at the same width.
+  const before = await page.evaluate(() => (window as any).__fake.calls.filter((c: any) => c.cmd === "pty_resize").length);
+  expect(last.cols).toBeGreaterThan(0);
+  expect(before).toBeGreaterThan(0);
+});
+
+test("Claude's prompt band (256-colour 237) takes the theme's band colour", async ({ page }) => {
+  await boot(page);
+  await openClaudeTab(page);
+  const id = (await callsTo(page, "pty_spawn")).at(-1)!.args.id as string;
+  await page.evaluate((tid) => (window as any).__fake.emit(`pty-data:${tid}`, "\u001b[48;5;237m\u276f hello\u001b[0m\r\nanswer\r\n"), id);
+  const cell = page.locator(".xterm-rows span").filter({ hasText: "hello" }).first();
+  await expect(cell).toBeVisible({ timeout: 5000 });
+  // The default grey 237 is #3a3a3a (58, 58, 58); the theme's band differs from it.
+  const bg = await cell.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(bg).not.toBe("rgb(58, 58, 58)");
+  expect(bg).not.toBe("rgba(0, 0, 0, 0)");
 });

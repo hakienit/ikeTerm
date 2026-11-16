@@ -2837,6 +2837,33 @@ export function mountOffice(root, callbacks, options) {
     showCard(hit?.object.userData.agent ?? null);
   });
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  /**
+   * Markdown of an agent reply, as HTML. The text is escaped first, so the only tags are the ones made here:
+   * fenced code, inline code, bold, italic, headings and list items. Nothing else (no links, no raw HTML) is drawn.
+   */
+  const md = (text) => {
+    const inline = (s) =>
+      s
+        .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+        .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:]|$)/g, "$1<em>$2</em>");
+    const parts = esc(text).split(/```[^\n]*\n?([\s\S]*?)```/);
+    return parts
+      .map((part, i) => {
+        if (i % 2 === 1) return `<pre class="code"><code>${part.replace(/\n$/, "")}</code></pre>`;
+        return part
+          .split("\n")
+          .map((line) => {
+            const h = /^(#{1,6})\s+(.*)$/.exec(line);
+            if (h) return `<div class="h">${inline(h[2])}</div>`;
+            const li = /^(\s*)([-*]|\d+\.)\s+(.*)$/.exec(line);
+            if (li) return `<div class="li">${inline(li[3])}</div>`;
+            return inline(line);
+          })
+          .join("\n");
+      })
+      .join("");
+  };
   const hex = (st) => "#" + (C[st] ?? C.idle).toString(16).padStart(6, "0");
   const fmtK = (n) => (n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + "M" : Math.round(n / 1000) + "k");
   const ago = (ms) => (ms < 60000 ? tr("vừa xong") : tr("{m} phút", { m: Math.round(ms / 60000) }));
@@ -2881,7 +2908,7 @@ export function mountOffice(root, callbacks, options) {
   function msgsHtml(a, busy) {
     const list = a.sess?.messages ?? [];
     const body =
-      list.map((m) => `<div class="msg ${m.role}">${m.role === "tool" ? "⏺ " : ""}${esc(m.text)}</div>`).join("") ||
+      list.map((m) => `<div class="msg ${m.role}">${m.role === "tool" ? "⏺ " : ""}${m.role === "agent" ? md(m.text) : esc(m.text)}</div>`).join("") ||
       `<div class="typing">${tr(a.sess === undefined ? "Đang tải…" : "Chưa có hội thoại.")}</div>`;
     const ask =
       a.status === "waiting" && a.ask

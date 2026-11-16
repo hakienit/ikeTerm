@@ -14,6 +14,11 @@ export const en: Record<string, string> = {
   "Cài đặt": "Settings",
   "Bỏ các thay đổi chưa lưu?": "Discard unsaved changes?",
   "Quay lại": "Back",
+  "Khởi động lại": "Restart",
+  "Đã chuyển sang {name}. {count} phiên đang bận sẽ khởi động lại khi rảnh.": "Switched to {name}. {count} busy sessions will restart when idle.",
+  "Chuyển tài khoản Claude": "Switch Claude account",
+  "Khởi động lại {count} phiên Claude với {name}? Phiên đang bận sẽ chờ đến khi rảnh rồi mới khởi động lại.":
+    "Restart {count} Claude sessions on {name}? Busy sessions wait until idle before restarting.",
   "Làm mới được sau {min}:{sec}": "Refresh available in {min}:{sec}",
   "reset {time}": "resets {time}",
   "Đang đọc quota…": "Reading quota…",

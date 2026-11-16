@@ -137,8 +137,9 @@ export function TopBar({
           ).map(([v, name, Icon]) => (
             <Button
               key={v}
-              variant={view === v ? "secondary" : "ghost"}
+              variant="ghost"
               size="sm"
+              className={cn(view === v && TOGGLE_ON)}
               aria-pressed={view === v}
               aria-label={name}
               title={name}

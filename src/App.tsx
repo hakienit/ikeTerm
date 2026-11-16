@@ -187,6 +187,7 @@ export default function App() {
           name: s.name ?? null,
           muted: s.muted === true,
           command: resumeCommand(s),
+          account: s.account,
           repo: s.repo,
           cwd: s.cwd,
           pid: null,
@@ -364,9 +365,15 @@ export default function App() {
     }
   }
 
+  /** The account new Claude tabs run with right now: the chosen one while multiple accounts are on, else the system one. */
+  function claudeAccountNow(): string | null {
+    return config?.claudeAccounts && config.claudeAccount ? config.claudeAccount : null;
+  }
+
   function addTab(preset: Preset, target: string | null = repo, cwd: string | null = null, configDir: string | null = null) {
     const tab: Tab = {
       ...(configDir ? { configDir } : {}),
+      account: configDir ?? claudeAccountNow(),
       id: crypto.randomUUID(),
       seq: nextSeq.current++,
       title: preset.name,
@@ -513,7 +520,33 @@ export default function App() {
    * Claude tab on its conversation (`--resume`). Transcripts are shared between accounts, so each resumes.
    * No session picking, only a notice. A sign-in tab keeps its own account.
    */
+  /** Claude tabs that turn idle after a switch, then restart on the new account (busy ones wait, as in Orca). */
+  const [pendingRestart, setPendingRestart] = useState<Record<string, { command: string[]; account: string | null }>>({});
+
+  useEffect(() => {
+    const ids = Object.keys(pendingRestart).filter((id) => agents[id]?.status === "idle" || !agents[id]);
+    if (ids.length === 0) return;
+    setTabs((prev) =>
+      prev.map((t) =>
+        ids.includes(t.id) ? { ...t, pid: null, command: pendingRestart[t.id].command, account: pendingRestart[t.id].account, run: t.run + 1 } : t,
+      ),
+    );
+    setPendingRestart((p) => Object.fromEntries(Object.entries(p).filter(([id]) => !ids.includes(id))));
+  }, [agents, pendingRestart]);
+
+  /**
+   * Makes claude tabs run with another account, like Orca. Asks first, with the count. Each conversation resumes only in
+   * the account that owns it; a tab of another account starts a new session (its old transcript stays in Claude's history).
+   * Busy tabs wait until they are idle, so no turn is cut off. Shell tabs keep running.
+   */
   async function switchAccount(configDir: string | null, name: string) {
+    const before = config?.claudeAccounts && config.claudeAccount ? config.claudeAccount : null;
+    const restart = tabs.filter((t) => !t.exited && !t.configDir && isClaudeCommand(t.command));
+    const ok = await confirmDialog(
+      tr("Khởi động lại {count} phiên Claude với {name}? Phiên đang bận sẽ chờ đến khi rảnh rồi mới khởi động lại.", { count: restart.length, name }),
+      { title: tr("Chuyển tài khoản Claude"), kind: "warning", okLabel: tr("Khởi động lại"), cancelLabel: tr("Hủy") },
+    ).catch(() => false);
+    if (!ok) return;
     try {
       applyConfig(await invoke<LoadedConfig>("save_config", { patch: { claudeAccount: configDir } }));
     } catch (e) {
@@ -522,15 +555,19 @@ export default function App() {
     }
     setSettingsOpen(false);
     setView("terminal");
-    const restart = tabs.filter((t) => !t.exited && !t.configDir && isClaudeCommand(t.command));
-    setTabs((prev) =>
-      prev.map((t) =>
-        restart.some((r) => r.id === t.id)
-          ? { ...t, pid: null, command: resumeCommand({ ...t, sessionId: agents[t.id]?.sessionId ?? null }), run: t.run + 1 }
-          : t,
-      ),
+    const owner = (t: Tab) => t.account ?? before;
+    const commandFor = (t: Tab) =>
+      owner(t) === configDir ? resumeCommand({ ...t, sessionId: agents[t.id]?.sessionId ?? null }) : freshCommand(resumeCommand({ ...t, sessionId: null }));
+    const idle = restart.filter((t) => agents[t.id]?.status !== "busy" && agents[t.id]?.status !== "waiting");
+    const busy = restart.filter((t) => !idle.includes(t));
+    setPendingRestart((p) => ({ ...p, ...Object.fromEntries(busy.map((t) => [t.id, { command: commandFor(t), account: configDir }])) }));
+    const idleIds = idle.map((t) => t.id);
+    setTabs((prev) => prev.map((t) => (idleIds.includes(t.id) ? { ...t, pid: null, command: commandFor(t), account: configDir, run: t.run + 1 } : t)));
+    setNotice(
+      busy.length > 0
+        ? tr("Đã chuyển sang {name}. {count} phiên đang bận sẽ khởi động lại khi rảnh.", { name, count: busy.length })
+        : tr("Đã chuyển tài khoản Claude sang {name}. Đã khởi động lại {count} phiên Claude.", { name, count: idle.length }),
     );
-    setNotice(tr("Đã chuyển tài khoản Claude sang {name}. Đã khởi động lại {count} phiên Claude.", { name, count: restart.length }));
   }
 
   function selectTab(tab: Tab) {

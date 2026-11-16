@@ -22,6 +22,9 @@ async function pasteImage(term: Terminal, file: File) {
   term.paste(shellQuote(path, !isMac) + " ");
 }
 
+/** Line spacing of every terminal: 1 is the font's own, 1.25 leaves room between a prompt and its answer. */
+const LINE_HEIGHT = 1;
+
 type Props = {
   id: string;
   command: string[];
@@ -47,6 +50,8 @@ export function TerminalView({ id, command, cwd, configDir = null, active, onSpa
     const term = new Terminal({
       fontFamily: 'Menlo, Consolas, "Courier New", monospace',
       fontSize: fontSize(),
+      // Extra space between lines, so a prompt and its answer do not run together. Set in the terminal, not in CSS.
+      lineHeight: LINE_HEIGHT,
       theme: terminalTheme(),
       cursorBlink: true,
       scrollback: 10000,
@@ -74,6 +79,12 @@ export function TerminalView({ id, command, cwd, configDir = null, active, onSpa
       // WebGL unavailable: xterm keeps its DOM renderer.
     }
     fit.fit();
+
+    // Copy on select: releasing the mouse over a selection copies it, as in most terminals.
+    const copyOnSelect = () => {
+      if (term.hasSelection()) void navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+    };
+    host.addEventListener("mouseup", copyOnSelect);
 
     // Copy and paste follow each OS convention. Ctrl+C always reaches the shell.
     term.attachCustomKeyEventHandler((e) => {
@@ -160,11 +171,14 @@ export function TerminalView({ id, command, cwd, configDir = null, active, onSpa
             scan = setTimeout(() => onTrace(terminalTrace(term)), 500);
           })
         : null;
-    const observer = new ResizeObserver(() => {
+    const refit = () => {
       fit.fit();
       invoke("pty_resize", { id, cols: term.cols, rows: term.rows }).catch(() => {});
-    });
+    };
+    const observer = new ResizeObserver(refit);
     observer.observe(host);
+    // A font size change alters how many columns and rows fit, so the terminal refits too.
+    window.addEventListener("iketerm:font-size", refit);
 
     return () => {
       disposed = true;
@@ -172,6 +186,8 @@ export function TerminalView({ id, command, cwd, configDir = null, active, onSpa
       written?.dispose();
       titled?.dispose();
       observer.disconnect();
+      window.removeEventListener("iketerm:font-size", refit);
+      host.removeEventListener("mouseup", copyOnSelect);
       input.dispose();
       listening.then((unlisten) => unlisten());
       listeningExit.then((unlisten) => unlisten());
