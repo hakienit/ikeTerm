@@ -110,6 +110,13 @@ fn read_tail(path: &Path, lines: usize) -> String {
     kept[kept.len().saturating_sub(lines)..].join("\n")
 }
 
+/// A subagent without a "finished" flag and no write for this long is taken as done.
+const QUIET_MS: u64 = 30 * 60_000;
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 fn subagents(session_dir: &Path) -> Vec<Subagent> {
     let dir = session_dir.join("subagents");
     newest(&dir, ".meta.json")
@@ -117,13 +124,17 @@ fn subagents(session_dir: &Path) -> Vec<Subagent> {
         .filter_map(|meta| {
             let id = meta.file_name()?.to_str()?.strip_suffix(".meta.json")?.strip_prefix("agent-")?.to_string();
             let m: SubagentMeta = serde_json::from_str(&fs::read_to_string(&meta).ok()?).ok()?;
+            let last_activity = modified_ms(&dir.join(format!("agent-{id}.jsonl")));
+            // A killed or crashed session never writes "finished". ponytail: no write for QUIET_MS counts as done,
+            // so a subagent stuck in one very long command reads as done; read its process if that matters.
+            let quiet = last_activity.or_else(|| modified_ms(&meta)).is_none_or(|t| now_ms().saturating_sub(t) > QUIET_MS);
             Some(Subagent {
-                last_activity: modified_ms(&dir.join(format!("agent-{id}.jsonl"))),
+                last_activity,
                 id,
                 agent_type: m.agent_type.unwrap_or_default(),
                 description: m.description.unwrap_or_default(),
                 background: m.request_shape.as_deref() == Some("background"),
-                finished: m.finished.unwrap_or(false),
+                finished: m.finished.unwrap_or(quiet),
             })
         })
         .collect()
@@ -437,6 +448,28 @@ mod tests {
         let got = subagents(&dir);
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].id.as_str(), got[0].agent_type.as_str(), got[0].background, got[0].finished), ("a1", "Explore", true, true));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn subagent_without_finished_flag_counts_as_done_once_quiet() {
+        let dir = temp("sub-quiet");
+        let sub = dir.join("subagents");
+        fs::create_dir_all(&sub).unwrap();
+        // A crashed or killed session leaves no "finished" flag. Fresh: running. Untouched for an hour: done.
+        fs::write(sub.join("agent-new.meta.json"), r#"{"agentType":"Explore"}"#).unwrap();
+        fs::write(sub.join("agent-new.jsonl"), "{}\n").unwrap();
+        fs::write(sub.join("agent-old.meta.json"), r#"{"agentType":"Explore"}"#).unwrap();
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for name in ["agent-old.meta.json", "agent-old.jsonl"] {
+            let path = sub.join(name);
+            if name.ends_with(".jsonl") {
+                fs::write(&path, "{}\n").unwrap();
+            }
+            fs::File::options().write(true).open(&path).unwrap().set_modified(hour_ago).unwrap();
+        }
+        let got: HashMap<String, bool> = subagents(&dir).into_iter().map(|s| (s.id, s.finished)).collect();
+        assert_eq!(got, HashMap::from([("new".to_string(), false), ("old".to_string(), true)]));
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -79,6 +79,12 @@ test("tab badge follows the session status, matched by pty pid", async ({ page }
   await expect(page.getByRole("img", { name: "rảnh" }).first()).toBeVisible({ timeout: 8000 });
   await expect(page.locator("aside").getByText("fix login", { exact: true }).first()).toBeVisible();
   await expect(page.getByTestId("agent-line")).toHaveText("rảnh");
+  // Subagents that are still running show as a count; finished ones do not.
+  const sub = (id: string, finished: boolean) => ({ id, agentType: "Explore", description: id, background: true, finished, lastActivity: null });
+  await setFake(page, { activity: { s: { subagents: [sub("a", false), sub("b", false), sub("c", true)], tasks: [] } } } as any);
+  await expect(page.getByTestId("agent-line")).toHaveText("rảnh · 2 subagent đang chạy", { timeout: 8000 });
+  await setFake(page, { activity: { s: { subagents: [sub("a", true)], tasks: [] } } } as any);
+  await expect(page.getByTestId("agent-line")).toHaveText("rảnh", { timeout: 8000 });
   await setFake(page, { agents: { 4000: { status: "stalled", sessionId: "s", name: null } } });
   await expect(page.getByRole("img", { name: "stalled" }).first()).toBeVisible({ timeout: 8000 });
   // A shell tab never gets a badge.

@@ -5,9 +5,9 @@ import { basename, branchOf, tabDir } from "@/components/Sidebar";
 import { tr, useLang } from "@/lib/i18n";
 import { officeMode } from "@/lib/officeMode";
 import { currentThemeId } from "@/lib/themes";
-import { useBackgroundSessions, useListeningPorts, useSessionActivity, usageText } from "@/lib/tracking";
+import { useBackgroundSessions, useListeningPorts, usageText } from "@/lib/tracking";
 import { mountOffice, type OfficeAction, type OfficeAgent, type OfficeData, type OfficeScene, type OfficeSession } from "@/office/scene.js";
-import type { AgentInfo, Tab, TabUsage, Worktree } from "@/types";
+import type { Activity, AgentInfo, Tab, TabUsage, Worktree } from "@/types";
 
 /** A busy agent whose transcript has not moved for this long shows as stuck (same rule as the Agents board's note). */
 const STUCK_MS = 10 * 60_000;
@@ -22,6 +22,8 @@ type Props = {
   /** Agent tabs of every repo. */
   tabs: Tab[];
   agents: Record<string, AgentInfo>;
+  /** Subagents and background commands by session id, polled by the app. */
+  activity: Record<string, Activity>;
   worktrees: Record<string, Worktree[]>;
   usage: Record<string, TabUsage>;
   queued: Record<string, string>;
@@ -42,7 +44,7 @@ const command = async (id: string, text: string) => {
 };
 
 /** Agents as chibis in a 3D office: one room per repo, one corner per worktree, one desk per agent tab. */
-export default function OfficeView({ visible, tabs, agents, worktrees, usage, queued, onSend, onOpen, onAssign, onError }: Props) {
+export default function OfficeView({ visible, tabs, agents, activity, worktrees, usage, queued, onSend, onOpen, onAssign, onError }: Props) {
   const lang = useLang();
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<OfficeScene | null>(null);
@@ -52,8 +54,6 @@ export default function OfficeView({ visible, tabs, agents, worktrees, usage, qu
   const live = useRef({ tabs, agents, onSend, onOpen, onAssign, onError, keys: new Map<string, { repo: string | null; cwd: string | null }>() });
   live.current = { ...live.current, tabs, agents, onSend, onOpen, onAssign, onError };
 
-  const sessions = useMemo(() => Object.fromEntries(tabs.flatMap((t) => (agents[t.id]?.sessionId && t.pid ? [[agents[t.id].sessionId!, t.pid]] : []))), [tabs, agents]);
-  const activity = useSessionActivity(sessions, visible);
   const ports = useListeningPorts(tabs.flatMap((t) => (t.pid ? [t.pid] : [])), visible);
   const background = useBackgroundSessions(visible);
 

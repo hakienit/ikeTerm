@@ -187,6 +187,7 @@ export const en: Record<string, string> = {
   "Nhảy tới agent cần bạn": "Jump to the agent that needs you",
   "{count} tab": "{count} tab|{count} tabs",
   "{count} agent đang chạy": "{count} agent running|{count} agents running",
+  "{count} subagent đang chạy": "{count} subagent running|{count} subagents running",
   "{count} cần bạn": "{count} needs you|{count} need you",
   "Chưa có repo nào.": "No repos yet.",
   "Mở repo": "Open repo",

@@ -37,7 +37,7 @@ import { bracketedPaste, submitPrompt } from "@/lib/paste";
 import { notifyDone } from "@/lib/notify";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals, zoomFont } from "@/lib/terminals";
-import { usageText, useAgents, useShellInfo, useTabUsage, useWorktreeDisk, useWorktreeStatus } from "@/lib/tracking";
+import { usageText, useAgents, useSessionActivity, useShellInfo, useTabUsage, useWorktreeDisk, useWorktreeStatus } from "@/lib/tracking";
 import { withLabels } from "@/lib/tabName";
 import { cn } from "@/lib/utils";
 import { PaneDividers, usePaneSplits, type Splits } from "@/components/PaneDividers";
@@ -113,6 +113,13 @@ export default function App() {
   const shown = tabs.filter((t) => t.repo === repo);
   // Agent tabs of every repo for the Office; memoized so its data is not rebuilt on every render.
   const agentTabs = useMemo(() => tabs.filter((t) => t.command.length > 0), [tabs]);
+  // Subagents and background commands per session, shared by the sidebar and the Office.
+  const sessions = useMemo(() => Object.fromEntries(agentTabs.flatMap((t) => (agents[t.id]?.sessionId && t.pid ? [[agents[t.id].sessionId!, t.pid]] : []))), [agentTabs, agents]);
+  const activity = useSessionActivity(sessions);
+  const runningSubagents = useMemo(
+    () => Object.fromEntries(agentTabs.flatMap((t) => { const sid = agents[t.id]?.sessionId; const n = sid ? (activity[sid]?.subagents.filter((s) => !s.finished).length ?? 0) : 0; return n > 0 ? [[t.id, n]] : []; })),
+    [agentTabs, agents, activity],
+  );
   // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.
   const worktreeStatus = useWorktreeStatus(Object.values(worktrees).flatMap((list) => list.map((w) => w.path)));
   const worktreeDisk = useWorktreeDisk(Object.values(worktrees).flatMap((list) => list.filter((w) => !w.prunable).map((w) => w.path)));
@@ -586,6 +593,7 @@ export default function App() {
           repos={recent}
           repo={repo}
           tabs={tabs}
+          subagents={runningSubagents}
           activeId={activeId}
           onSelectRepo={selectRepo}
           onSelectTab={selectTab}
@@ -769,6 +777,7 @@ export default function App() {
                   visible={view === "office"}
                   tabs={agentTabs}
                   agents={agents}
+                  activity={activity}
                   worktrees={worktrees}
                   usage={usage}
                   queued={queued}

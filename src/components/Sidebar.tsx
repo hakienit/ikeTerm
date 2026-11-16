@@ -18,6 +18,8 @@ type Props = {
   tabs: Tab[];
   worktrees: Record<string, Worktree[]>;
   agents: Record<string, AgentInfo>;
+  /** Running subagents by tab id; tabs with none are left out. */
+  subagents: Record<string, number>;
   queued: Record<string, string>;
   onCancelQueued: (id: string) => void;
   onStopTab: (id: string) => void;
@@ -67,6 +69,7 @@ export function Sidebar({
   tabs,
   worktrees,
   agents,
+  subagents,
   queued,
   onCancelQueued,
   onStopTab,
@@ -184,6 +187,7 @@ export function Sidebar({
               tabs={tabs.filter((t) => t.repo === g.path)}
               worktrees={g.path ? (worktrees[g.path] ?? []) : []}
               agents={agents}
+              subagents={subagents}
               queued={queued}
               onCancelQueued={onCancelQueued}
               onStopTab={onStopTab}
@@ -227,6 +231,7 @@ type GroupProps = {
   tabs: Tab[];
   worktrees: Worktree[];
   agents: Record<string, AgentInfo>;
+  subagents: Record<string, number>;
   queued: Record<string, string>;
   onCancelQueued: (id: string) => void;
   onStopTab: (id: string) => void;
@@ -246,7 +251,7 @@ type GroupProps = {
   onResumeSession: (repo: string, cwd: string, session: PastSession) => void;
 };
 
-function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, queued, onCancelQueued, onStopTab, worktreeStatus, worktreeDisk, onListSessions, onResumeSession, activeId, onSelectRepo, onSelectTab, onCloseTab, onNewTask, onRemoveWorktree, onPinRepo, onRemoveRepo, onRenameTab, onOpenWorktree }: GroupProps) {
+function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, subagents, queued, onCancelQueued, onStopTab, worktreeStatus, worktreeDisk, onListSessions, onResumeSession, activeId, onSelectRepo, onSelectTab, onCloseTab, onNewTask, onRemoveWorktree, onPinRepo, onRemoveRepo, onRenameTab, onOpenWorktree }: GroupProps) {
   // Tabs in a directory that git does not list (a stale or manual path) fall under the main worktree.
   const known = new Set(worktrees.map((w) => w.path));
   const main = worktrees.find((w) => w.isMain)?.path ?? path;
@@ -297,7 +302,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
         </Badge>
       </div>
       {path === null || worktrees.length === 0
-        ? byPriority(tabs, agents).map((t) => <TabRow key={t.id} tab={t} agent={agents[t.id]} queued={t.id in queued} onCancelQueued={onCancelQueued} onStop={onStopTab} now={now} indent="ml-4" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} onRename={onRenameTab} />)
+        ? byPriority(tabs, agents).map((t) => <TabRow key={t.id} tab={t} agent={agents[t.id]} subagents={subagents[t.id] ?? 0} queued={t.id in queued} onCancelQueued={onCancelQueued} onStop={onStopTab} now={now} indent="ml-4" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} onRename={onRenameTab} />)
         : worktrees.map((w) => (
             <div key={w.path} className="flex flex-col gap-0.5">
               <div className="group relative ml-4 flex items-center gap-2 rounded-md pr-2 pl-2.5 text-xs text-muted-foreground hover:bg-sidebar-accent">
@@ -323,7 +328,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
                 </div>
               </div>
               {tabsOf(w).map((t) => (
-                <TabRow key={t.id} tab={t} agent={agents[t.id]} queued={t.id in queued} onCancelQueued={onCancelQueued} onStop={onStopTab} now={now} indent="ml-8" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} onRename={onRenameTab} />
+                <TabRow key={t.id} tab={t} agent={agents[t.id]} subagents={subagents[t.id] ?? 0} queued={t.id in queued} onCancelQueued={onCancelQueued} onStop={onStopTab} now={now} indent="ml-8" active={t.id === activeId} onSelect={onSelectTab} onClose={onCloseTab} onRename={onRenameTab} />
               ))}
             </div>
           ))}
@@ -331,7 +336,7 @@ function RepoGroup({ path, label, icon: Icon, current, tabs, worktrees, agents, 
   );
 }
 
-type RowProps = { tab: Tab; agent: AgentInfo | undefined; queued: boolean; onCancelQueued: (id: string) => void; onStop: (id: string) => void; now: number; indent: string; active: boolean; onSelect: (tab: Tab) => void; onClose: (id: string) => void; onRename: (tab: Tab) => void };
+type RowProps = { tab: Tab; agent: AgentInfo | undefined; subagents: number; queued: boolean; onCancelQueued: (id: string) => void; onStop: (id: string) => void; now: number; indent: string; active: boolean; onSelect: (tab: Tab) => void; onClose: (id: string) => void; onRename: (tab: Tab) => void };
 
 /** Tabs that need a look come first: waiting, then idle, then busy, then the rest. The sort is stable, so ties keep the strip order. */
 const RANK: Record<string, number> = { waiting: 0, idle: 1, busy: 2 };
@@ -340,7 +345,7 @@ function byPriority(tabs: Tab[], agents: Record<string, AgentInfo>): Tab[] {
   return [...tabs].sort((a, b) => rank(a) - rank(b));
 }
 
-function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, active, onSelect, onClose, onRename }: RowProps) {
+function TabRow({ tab, agent, subagents, queued, onCancelQueued, onStop, now, indent, active, onSelect, onClose, onRename }: RowProps) {
   return (
     <div
       className={cn(
@@ -357,7 +362,7 @@ function TabRow({ tab, agent, queued, onCancelQueued, onStop, now, indent, activ
           {agent && !tab.exited && (
             <span className="mt-1 block truncate text-xs text-muted-foreground" data-testid="agent-line">
               {/* The topic is left out when it is already the tab's name. */}
-              {[tab.topic ?? agent.name, statusLabel(agent.status), elapsed(agent.since, now), queued && queueNote(agent.status)].filter((x, i) => x && !(i === 0 && x === tab.title)).join(" · ")}
+              {[tab.topic ?? agent.name, statusLabel(agent.status), elapsed(agent.since, now), subagents > 0 && tr("{count} subagent đang chạy", { count: subagents }), queued && queueNote(agent.status)].filter((x, i) => x && !(i === 0 && x === tab.title)).join(" · ")}
             </span>
           )}
           {agent && !tab.exited && stuckNote(agent, now) && (
