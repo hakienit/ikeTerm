@@ -22,7 +22,7 @@ Terminal desktop cho vibecoding với [Claude Code](https://claude.com/claude-co
 | --- | --- |
 | **Thấy mọi agent cùng lúc** | Mỗi tab hiện trạng thái (cần bạn, đang chạy, lệnh nền, rảnh) và thời gian ở trạng thái đó. Agent đang chờ bạn được ghim trên đầu. |
 | **Tách biệt từng task** | Một task là một git worktree, nên các agent chạy song song không đụng file của nhau. Gửi một prompt tới N worktree mới rồi so sánh kết quả cạnh nhau. |
-| **Dùng đăng nhập sẵn có** | ikeTerm chạy chính `claude` CLI bạn đang dùng. Không cần API key, không cần tài khoản, không gửi telemetry. Cuộc gọi mạng duy nhất của app là kiểm bản cập nhật. |
+| **Dùng đăng nhập sẵn có** | ikeTerm chạy chính `claude` CLI bạn đang dùng. Không cần API key, không cần tài khoản, không gửi telemetry. App tự gọi mạng chỉ để kiểm bản cập nhật và, với monitor bạn tạo, gọi tới Jira, GitLab hoặc GitHub mà monitor đó đọc. |
 
 Xây bằng Tauri 2, React 19 và xterm.js.
 
@@ -31,6 +31,10 @@ Xây bằng Tauri 2, React 19 và xterm.js.
 ### Biết ai đang cần bạn
 
 Hàng **Cần bạn** nằm trên đầu sidebar, xếp theo thời gian chờ. `⌘⇧N` nhảy tới agent chờ kế tiếp. Khi agent xong hoặc xin quyền, app gửi thông báo.
+
+### Monitor
+
+Panel **Monitor** (nút nhịp tim trên thanh trên cùng) theo dõi Jira, GitLab, GitHub, Sentry, file log hoặc URL health, một tab agent khác, một lịch hoặc một lệnh của bạn, theo từng repo, và gửi phần thay đổi vào một tab Claude. Ví dụ: bug được assign cho bạn hoặc bị reopen thì vào tab triage; khi MR của bạn được merge và pipeline nhánh đích pass, chính tab đó biết đã deploy để test và handback. Hộp thoại 6 bước chọn repo, loại, tool, params, tab nhận và cách gửi, rồi chạy thử một lần. Lần chạy đầu chỉ ghi mốc. Văn bản từ bên ngoài được bọc như dữ liệu, không phải lệnh; tab chạy `--dangerously-skip-permissions` nhận sự kiện qua hộp thư. Token Jira và Sentry nằm trong Keychain macOS hoặc Credential Manager của Windows (Cài đặt › Tích hợp); GitLab và GitHub dùng đăng nhập của `glab` và `gh`. Office có phòng Monitor, culi mang từng sự kiện tới tab đích.
 
 ### Bảng Agents
 

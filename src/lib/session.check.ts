@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/session.check.ts
-import { freshCommand, resumeCommand, snapshot } from "./session.ts";
+import { contextWindow, freshCommand, modelName, resumeCommand, snapshot, tokensText } from "./session.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`);
@@ -37,4 +37,15 @@ eq(
   [true, false],
   "muted flag is saved",
 );
+const same = (a: unknown, b: unknown, what: string) => {
+  if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
+};
+same(
+  ["claude-opus-5-5", "claude-sonnet-5-5[1m]", "claude-haiku-4-5-20251001", "claude-fable-5-2", "gpt-x"].map(modelName),
+  ["Opus 5.5", "Sonnet 5.5 1M", "Haiku 4.5", "Fable 5.2", "gpt-x"],
+  "model names",
+);
+same(contextWindow(84_000), { used: 84_000, limit: 200_000, percent: 42 }, "200k window");
+same(contextWindow(300_000).limit, 1_000_000, "past 200k means 1M");
+same([tokensText(84_400), tokensText(1_000_000), tokensText(1_250_000)], ["84k", "1M", "1.3M"], "token text");
 console.log("session ok");

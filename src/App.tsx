@@ -3,8 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
-import { BellOff, FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
+import { Activity, BellOff, FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { ChangesPanel } from "@/components/ChangesPanel";
+import { KIND_META, MonitorPanel, clock, everyText, monitorSummary } from "@/components/MonitorPanel";
+import { MonitorDialog } from "@/components/MonitorDialog";
+import { jiraSecret, sentrySecret, setPlatform, setTranslator, TOOL_NAME, type Monitor } from "@/lib/monitor";
+import { useMonitors, type InboxItem } from "@/lib/useMonitors";
 import { FanOutDialog } from "@/components/FanOutDialog";
 import { JumpDialog } from "@/components/JumpDialog";
 import { AskPanel } from "@/components/AskPanel";
@@ -12,7 +16,7 @@ import { NewTaskDialog } from "@/components/NewTaskDialog";
 import { SnippetDialog } from "@/components/SnippetDialog";
 import { SearchBar } from "@/components/SearchBar";
 import { QuickLaunch } from "@/components/QuickLaunch";
-import { AgentDot, StatusPill, queueNote } from "@/components/AgentStatus";
+import { AgentDot, StatusPill, queueNote, stuckNote } from "@/components/AgentStatus";
 import { Sidebar, TabIcon, basename, branchOf, tabDir } from "@/components/Sidebar";
 import { TopBar, type View } from "@/components/TopBar";
 import { SettingsPage, type Section } from "@/components/SettingsPage";
@@ -28,12 +32,12 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd } from "@/components/ui/kbd";
 import { tr, useLang } from "@/lib/i18n";
-import { freshCommand, isClaudeCommand, resumeCommand, snapshot, type SavedSession } from "@/lib/session";
+import { contextWindow, freshCommand, isClaudeCommand, modelName, resumeCommand, snapshot, tokensText, type SavedSession } from "@/lib/session";
 import { bracketedPaste, submitPrompt } from "@/lib/paste";
 import { notifyDone, notifyOn } from "@/lib/notify";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals, zoomFont } from "@/lib/terminals";
-import { usageText, useAgents, useSessionActivity, useShellInfo, useTabUsage, useWorktreeDisk, useWorktreeStatus } from "@/lib/tracking";
+import { usageText, useAgents, useSessionInfo, useSessionActivity, useShellInfo, useTabUsage, useWorktreeDisk, useWorktreeStatus } from "@/lib/tracking";
 import { withLabels } from "@/lib/tabName";
 import { cn } from "@/lib/utils";
 import { PaneDividers, usePaneSplits, type Splits } from "@/components/PaneDividers";
@@ -51,6 +55,9 @@ import {
 } from "@/types";
 
 const isMac = navigator.platform.startsWith("Mac");
+// Monitor prompts follow the app language; custom commands run in PowerShell on Windows.
+setTranslator(tr);
+setPlatform(navigator.platform.startsWith("Win"));
 const mod = isMac ? "⌘" : "Ctrl⇧";
 const MAX_PANES = 16;
 // Cmd +/-/0 on macOS, Ctrl +/-/0 on Windows. Shift is allowed because "+" needs it on most layouts.
@@ -667,6 +674,135 @@ export default function App() {
   const tabLabel = (t: Tab) => [t.repo ? basename(t.repo) : tr("Không thuộc repo"), branchOf(t, worktrees), t.title].filter(Boolean).join(" › ");
   const claudeTabs = tabs.filter((t) => t.command.length > 0 && !t.exited);
 
+  // ---------- Monitors: fetch on a schedule, send what changed to a Claude tab ----------
+  const [monitorOpen, setMonitorOpen] = useState(() => localStorage.getItem("iketerm.monitorOpen") === "1");
+  const toggleMonitor = () =>
+    setMonitorOpen((o) => {
+      localStorage.setItem("iketerm.monitorOpen", o ? "0" : "1");
+      return !o;
+    });
+  const [monitorEdit, setMonitorEdit] = useState<Monitor | "new" | null>(null);
+  const [toolsReady, setToolsReady] = useState({ glab: false, gh: false, jira: false, sentry: false });
+  // Checked again each time the dialog opens, so a sign-in done meanwhile counts.
+  useEffect(() => {
+    for (const t of ["glab", "gh"] as const)
+      invoke<{ signedIn: boolean }>("tool_status", { tool: t }).then(
+        (s) => setToolsReady((r) => ({ ...r, [t]: s.signedIn })),
+        () => {},
+      );
+    const host = config?.jira?.host;
+    if (host)
+      invoke<boolean>("secret_exists", { name: jiraSecret(host) }).then(
+        (ok) => setToolsReady((r) => ({ ...r, jira: ok })),
+        () => {},
+      );
+    const sentryHost = config?.sentry?.host;
+    if (sentryHost)
+      invoke<boolean>("secret_exists", { name: sentrySecret(sentryHost) }).then(
+        (ok) => setToolsReady((r) => ({ ...r, sentry: ok })),
+        () => {},
+      );
+  }, [monitorEdit, config?.jira?.host, config?.sentry?.host]);
+  const skipsPermissions = (t: Tab) => [...t.command, ...(config?.claudeArgs ?? [])].includes("--dangerously-skip-permissions");
+  /** The open tab a monitor sends to: its session first, then its name. */
+  const monitorTab = (m: Monitor) =>
+    claudeTabs.find((t) => t.repo === m.repo && !!m.target?.sessionId && agents[t.id]?.sessionId === m.target.sessionId) ??
+    claudeTabs.find((t) => t.repo === m.repo && t.title === m.target?.name);
+  /** Submits now when the tab is idle with nothing queued, else adds to its queued prompt. */
+  function sendMonitorPrompt(id: string, prompt: string): "sent" | "queued" {
+    if (agents[id]?.status === "idle" && !(id in queued)) {
+      submitPrompt(id, prompt).catch((e) => setError(String(e)));
+      return "sent";
+    }
+    setQueued((q) => ({ ...q, [id]: q[id] ? `${q[id]}\n\n${prompt}` : prompt }));
+    return "queued";
+  }
+  const monitors = useMonitors(
+    { jira: config?.jira ?? null, sentry: config?.sentry ?? null },
+    (m, prompt) => {
+      if (m.deliver === "inbox") return "held";
+      const tab = monitorTab(m);
+      // Text from outside should not reach a tab that runs every tool without asking: it waits for the user.
+      if (tab) return skipsPermissions(tab) ? "held" : sendMonitorPrompt(tab.id, prompt);
+      const claude = presets.find((p) => isClaudeCommand(p.command));
+      if (m.whenClosed !== "open" || !claude) return "held";
+      const id = addTab(claude, m.repo, null);
+      setQueued((q) => ({ ...q, [id]: prompt }));
+      return "queued";
+    },
+    (m, count) => {
+      if (!document.hasFocus() && notifyOn("done")) notifyDone(tr("Monitor {name}: {count} sự kiện", { name: m.name, count })).catch(console.error);
+    },
+  );
+  function sendInbox(item: InboxItem, tabId?: string) {
+    const m = monitors.monitors.find((x) => x.id === item.monitorId);
+    const tab = tabId ? claudeTabs.find((t) => t.id === tabId) : m && monitorTab(m);
+    if (!tab) {
+      setError(tr("Không thấy tab {name} đang mở. Mở lại tab đó hoặc chọn Tab khác.", { name: m?.target?.name ?? "" }));
+      return;
+    }
+    sendMonitorPrompt(tab.id, item.prompt);
+    monitors.takeInbox(item.id);
+    monitors.logSent(item, tab.title);
+  }
+  // Agent → agent: a source tab reaching the chosen state (done, needs you, maybe stuck) fires the monitor.
+  const agentState = useRef<Record<string, string>>({});
+  useEffect(() => {
+    for (const t of claudeTabs) {
+      const a = agents[t.id];
+      if (!a) continue;
+      const state = stuckNote(a, Date.now()) ? "stuck" : a.status;
+      const before = agentState.current[t.id];
+      agentState.current[t.id] = state;
+      if (!before || before === state) continue;
+      for (const m of monitors.monitors) {
+        if (m.kind !== "agent" || !m.on || m.repo !== t.repo || (m.params.when ?? "idle") !== state) continue;
+        if (m.params.source !== a.sessionId && m.params.source !== t.title && m.params.sourceName !== t.title) continue;
+        void fireAgentMonitor(m, t, a.sessionId);
+      }
+    }
+  }, [agents]);
+  async function fireAgentMonitor(m: Monitor, t: Tab, sessionId: string | null) {
+    const state = { idle: tr("đã xong lượt"), waiting: tr("đang cần bạn"), stuck: tr("có thể đang kẹt") }[m.params.when ?? "idle"] ?? "";
+    let text = tr("Tab {name} {state}.", { name: t.title, state });
+    if (m.params.include !== "none" && sessionId) {
+      const digest = await invoke<{ messages: { role: string; text: string }[] } | null>("session_digest", { sessionId }).catch(() => null);
+      const last = digest?.messages.filter((x) => x.role === "agent").at(-1)?.text;
+      if (last) text += `\n${last.slice(0, 3000)}`;
+    }
+    monitors.fire(m, [{ text }]);
+  }
+  const monitorTabsOf = (r: string) =>
+    claudeTabs.filter((t) => t.repo === r).map((t) => ({ id: t.id, title: t.title, sessionId: agents[t.id]?.sessionId ?? null }));
+  const monitorCounts: Record<string, number> = {};
+  for (const m of monitors.monitors) {
+    const t = m.on ? monitorTab(m) : undefined;
+    if (t) monitorCounts[t.id] = (monitorCounts[t.id] ?? 0) + 1;
+  }
+  const monitorBadge = monitors.inbox.length + Object.keys(monitors.errors).length;
+  const officeMonitors = monitors.monitors.map((m) => ({
+    id: m.id,
+    name: m.name,
+    project: basename(m.repo),
+    kind: tr(KIND_META[m.kind].label),
+    tool: TOOL_NAME[m.tool],
+    params: monitorSummary(m),
+    every: everyText(m),
+    state: (!m.on ? "paused" : monitors.errors[m.id] ? "error" : "ok") as "ok" | "error" | "paused",
+    error: monitors.errors[m.id] ?? null,
+    targetId: monitorTab(m)?.id ?? null,
+    targetName: m.target?.name ?? "—",
+    deliver: m.deliver,
+    last: monitors.lastRun[m.id] ? clock(monitors.lastRun[m.id]) : null,
+  }));
+  const officeMonitorEvents = monitors.events
+    .filter((e) => e.status !== "baseline")
+    .slice(0, 50)
+    .map((e) => {
+      const m = monitors.monitors.find((x) => x.id === e.monitorId);
+      return { id: e.id, monitorId: e.monitorId, text: e.text, targetId: m ? (monitorTab(m)?.id ?? null) : null, time: clock(e.at) };
+    });
+
   // Grid shows the repo's tabs side by side, up to MAX_PANES (4x4). Otherwise only the active tab.
   const active = shown.find((t) => t.id === activeId);
   /** What ⌘D opens: the preset without a command, else the first one. */
@@ -694,6 +830,9 @@ export default function App() {
   const cols = n <= 1 ? 1 : n <= 4 ? 2 : Math.min(4, Math.ceil(Math.sqrt(n)));
   const rows = n === 3 ? 2 : Math.max(1, Math.ceil(n / cols));
   const { splits, set: setSplits, template } = usePaneSplits(cols, rows, paneSplits, setPaneSplits);
+  // Model, effort and context of the agent sessions on screen, for the pane headers and the status bar.
+  const sessionInfo = useSessionInfo(visible.flatMap((t) => (agents[t.id]?.sessionId ? [agents[t.id].sessionId!] : [])));
+  const infoOf = (t: Tab) => (agents[t.id]?.sessionId ? sessionInfo[agents[t.id].sessionId!] : undefined);
   const gridStyle = { gridTemplateColumns: template(splits.cols), gridTemplateRows: template(splits.rows) };
 
   return (
@@ -712,6 +851,7 @@ export default function App() {
             worktrees={worktrees}
             agents={agents}
             queued={queued}
+            monitorCounts={monitorCounts}
             onCancelQueued={dropQueued}
             onStopTab={stopAgent}
             worktreeStatus={worktreeStatus}
@@ -770,6 +910,9 @@ export default function App() {
               onSettings={() => openSettings()}
               changes={changesOpen}
               onToggleChanges={() => setChangesOpen((o) => !o)}
+              monitor={monitorOpen}
+              onToggleMonitor={toggleMonitor}
+              monitorBadge={monitorBadge}
               onFanOut={() => setFanOpen(true)}
               needCount={needCount}
               busyCount={busyCount}
@@ -834,12 +977,23 @@ export default function App() {
                           >
                             <TabIcon tab={t} className="size-3.5 shrink-0" />
                             <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                            {infoOf(t)?.model && (
+                              <span className="shrink-0 truncate" title={tr("Model và effort của phiên Claude")}>
+                                {[modelName(infoOf(t)!.model!), infoOf(t)!.effort].filter(Boolean).join(" · ")}
+                              </span>
+                            )}
                             {usage[t.id] && (
                               <span title={tr("CPU và bộ nhớ của tab, gồm mọi tiến trình con")} className="shrink-0 tabular-nums">
                                 {usageText(usage[t.id])}
                               </span>
                             )}
                             {t.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
+                            {monitorCounts[t.id] > 0 && (
+                              <span className="flex shrink-0 items-center gap-1 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-[11px] text-primary">
+                                <Activity className="size-3" />
+                                {tr("nhận từ {count} monitor", { count: monitorCounts[t.id] })}
+                              </span>
+                            )}
                             {t.exited ? (
                               <span className="shrink-0 rounded-full bg-state-error/15 px-2 py-0.5 text-state-error">{tr("Đã thoát")}</span>
                             ) : (
@@ -903,6 +1057,7 @@ export default function App() {
                               onTopic={(topic) => patchTab(t.id, { topic })}
                             />
                           </div>
+                          {infoOf(t)?.contextUsed != null && <ContextBar used={infoOf(t)!.contextUsed!} />}
                         </section>
                       </ContextMenuTrigger>
                       <ContextMenuContent>
@@ -941,6 +1096,13 @@ export default function App() {
                     onOpen={selectTab}
                     onAssign={assignTask}
                     onError={setError}
+                    monitors={officeMonitors}
+                    monitorEvents={officeMonitorEvents}
+                    onMonitor={(id, action) => {
+                      if (action === "run") monitors.runNow(id);
+                      else if (action === "toggle") monitors.toggle(id);
+                      else setMonitorEdit(monitors.monitors.find((m) => m.id === id) ?? null);
+                    }}
                   />
                 </Suspense>
               )}
@@ -1011,6 +1173,16 @@ export default function App() {
               onClose={() => setChangesOpen(false)}
             />
           )}
+          {monitorOpen && view !== "office" && (
+            <MonitorPanel
+              monitors={monitors}
+              onNew={() => setMonitorEdit("new")}
+              onEdit={setMonitorEdit}
+              onSend={sendInbox}
+              tabsOf={monitorTabsOf}
+              onClose={toggleMonitor}
+            />
+          )}
         </div>
         <JumpDialog
           key={`jump-${jumpOpen}`}
@@ -1048,6 +1220,33 @@ export default function App() {
           onQueue={(id, prompt) => setQueued((q) => ({ ...q, [id]: prompt }))}
           onSent={(ids) => (lastSent.current = ids)}
         />
+        {monitorEdit && (
+          <MonitorDialog
+            repos={recent}
+            edit={monitorEdit === "new" ? null : monitorEdit}
+            cfg={{ jira: config?.jira ?? null, sentry: config?.sentry ?? null }}
+            ready={{
+              jira: toolsReady.jira && !!config?.jira,
+              gitlab: toolsReady.glab,
+              github: toolsReady.gh,
+              sentry: toolsReady.sentry && !!config?.sentry,
+              cron: true,
+              shell: true,
+              agent: true,
+            }}
+            tabsOf={monitorTabsOf}
+            skipsPermissions={(id) => {
+              const t = tabs.find((x) => x.id === id);
+              return t ? skipsPermissions(t) : false;
+            }}
+            onSave={monitors.save}
+            onSettings={() => {
+              setMonitorEdit(null);
+              openSettings("integrations");
+            }}
+            onClose={() => setMonitorEdit(null)}
+          />
+        )}
         <RenameDialog tab={renaming} onClose={() => setRenaming(null)} onRename={(id, name) => patchTab(id, { name: name || null })} />
         <NewTaskDialog repo={newTaskRepo} onClose={() => setNewTaskRepo(null)} onCreate={createTask} />
         <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
@@ -1094,5 +1293,27 @@ export default function App() {
         />
       )}
     </>
+  );
+}
+
+/** A Claude pane's footer: the context window used, as tokens and a percent with a meter. */
+function ContextBar({ used }: { used: number }) {
+  const c = contextWindow(used);
+  return (
+    <div
+      data-context-bar
+      className="flex h-7 shrink-0 items-center gap-2.5 border-t bg-sidebar px-3.5 text-xs text-muted-foreground tabular-nums"
+      title={tr("Context window của phiên. Cỡ cửa sổ là ước lượng: 1M khi phiên đã quá 200k.")}
+    >
+      <span>
+        Context {tokensText(c.used)}/{tokensText(c.limit)} tokens · {c.percent}%
+      </span>
+      <span className="h-1 w-24 overflow-hidden rounded-full bg-muted" aria-hidden>
+        <span
+          className={cn("block h-full rounded-full", c.percent >= 80 ? "bg-state-waiting" : "bg-primary")}
+          style={{ width: `${Math.min(100, c.percent)}%` }}
+        />
+      </span>
+    </div>
   );
 }

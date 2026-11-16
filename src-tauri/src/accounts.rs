@@ -137,7 +137,7 @@ struct OauthAccount {
     email_address: Option<String>,
 }
 
-fn email_in(path: &Path) -> Option<String> {
+pub fn email_in(path: &Path) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
     serde_json::from_str::<ClaudeJson>(&text).ok()?.oauth_account?.email_address
 }

@@ -116,3 +116,24 @@ The approved Office preview is in the app as a third view (Terminal / Agents / O
 - Rust: `session_digest` reads the last 512 KB of a transcript for the card (model, context used, last 40 turns); effort comes from `~/.claude/settings.json`.
 - Settings: "Office: thanh thời gian xem lại 30 phút (4D)", on by default.
 Evidence: `tsc` clean, `npm run check` ok, `cargo test` 50 passed, clippy clean, Playwright 105 passed (new: Office with WebGL, Office without WebGL). Not verified: a real Tauri window, YouTube playback inside the Tauri webview, the context window size (assumed 200k, 1M past 200k).
+
+## Monitor (2026-11-16)
+
+Preview gate for the Monitor feature: watch Jira, GitLab, GitHub, schedules, local logs, custom commands and other agents per project, and send each event to one Claude tab. Nothing is implemented before the user selects.
+
+- `2026-11-16-monitor-panel.html`: right panel in the Terminal and Agents views (Monitor button in the top bar, with a badge). Tabs: Monitor (grouped by project, on/off switch, menu), Sự kiện (what was sent where, queued or held), Hộp thư (events waiting for approval). "+ Monitor" opens a six-step dialog: Project, Loại, Tool (only signed-in tools; guessed from the git remote), Params (per tool: JQL with presets, MR/PR scope and target branch, cron, log command, custom JSON command, agent chain), Đích & cách gửi (target tab, what to do when it is closed, auto-send or inbox, prompt template, batching, author filter), Chạy thử (first run only records a baseline and sends nothing). Tabs that receive monitor events carry a "◉" chip in the sidebar, pane header and board cards.
+- `2026-11-16-office-monitor.html`: copy of the approved Office preview with a Monitor station: its own area right of the project rooms, joined by the corridor. One watcher per monitor at a three-screen desk with a tool-coloured stripe and a status lamp (green running, amber event, red error, grey paused), a video wall of recent events, and its own courier ("Culi tin", blue cap) who carries each event to the target session and brings the answer back. Clicking a watcher opens a monitor card (params, interval, target, recent events, Chạy ngay, Tạm dừng, Sửa…).
+
+Design rules carried into both: every monitor is a command run on an interval that prints `{id, state, title, url}` items, diffed against the last run; tools are templates over that. External text reaches the agent inside a `<monitor-event>` block marked as data, not instructions (Agentjacking, 2026-06); a target tab running `--dangerously-skip-permissions` defaults to the inbox. No webhooks.
+
+Evidence: headless Chromium (SwiftShader), no console errors on either page; wizard walked from Project to Save by script; no horizontal page scroll at 390 px for the panel; Office station, video wall, lamps, monitor card and the courier leaving the station checked on screenshots. Not verified: a real Tauri window, keyboard walk of the Office station, Office at 390 px.
+
+| ID | Option | Status |
+| --- | --- | --- |
+| P | Monitor right panel + six-step dialog | Draft |
+| O | Office Monitor station with its own courier | Draft |
+
+Round 2 (2026-11-16, user: "P ổn, cần polish, dropdown theo design system; O: đường tới monitor xa, không liền với yard, culi bỏ tên, layout giống công ty IT hơn"):
+- P: every native select is now the Office preview's dropdown (after `ui/dropdown-menu`: trigger with label, popover, group labels, check on the chosen item, arrows/Home/End/Enter/Escape); row and inbox actions open a `role=menu` with the same look (Chạy ngay, Sửa, Nhân bản, Lịch sử, Xoá; "Tab khác" lists the project's tabs). Switches use the accent like `ui/switch`. Rows got a kind icon with a status dot, tool tag, target line; the panel header shows running / error / paused counts; the dialog got icon cards, a step summary pinned at the bottom, grouped checkboxes and focus rings.
+- O: one office floor. Left to right: lobby (logo wall, reception desk, waiting sofa, glass meeting room), the project rooms, then the Monitor room (renamed from "Trạm Monitor", now with a server rack), all on one slab with a carpeted corridor in front and the yard running the full width. The orange-cap courier waits in the lobby, the blue-cap one in the Monitor room; both are just "Culi". Project rooms got a whiteboard with sticky notes.
+Evidence: headless Chromium, no console errors; dropdown keyboard selection, action menu and the whole dialog walked by script; panel has no horizontal scroll at 390 px; Office overview, lobby and Monitor room checked on screenshots. Not verified: a real Tauri window, Office at 390 px.

@@ -1,5 +1,5 @@
 // Contract between the React app and the Office scene (src/office/scene.js, plain JS ported from
-// docs/ui-sandbox/2026-11-13-office-chibi-themes.html). The scene owns its DOM inside `root`; the app owns the data.
+// docs/ui-sandbox/2026-11-13-office-chibi-themes.html, with the Monitor room of 2026-11-16-office-monitor.html). The scene owns its DOM inside `root`; the app owns the data.
 
 export type OfficeSub = { id: string; type: string; description: string; done: boolean };
 /** A background command (Bash or Monitor) the agent started. */
@@ -25,7 +25,31 @@ export type OfficeAgent = {
 };
 export type OfficeWorktree = { name: string; branch: string; ports: { port: number; command: string }[]; agents: OfficeAgent[] };
 export type OfficeProject = { name: string; worktrees: OfficeWorktree[] };
-export type OfficeData = { projects: OfficeProject[]; yard: OfficeAgent[] };
+export type OfficeMonitor = {
+  id: string;
+  name: string;
+  /** Repo basename. */
+  project: string;
+  /** Kind label, e.g. "Issue / ticket", "Review", "CI/CD", "Lịch", "Tuỳ chỉnh". */
+  kind: string;
+  /** "Jira" | "GitLab" | "GitHub" | "Lịch" | "Shell" (colour by this). */
+  tool: string;
+  /** One-line summary of the params. */
+  params: string;
+  /** "2 phút", "08:30 T2–T6"… */
+  every: string;
+  state: "ok" | "error" | "paused";
+  error: string | null;
+  /** Tab id of the target agent when that tab is open, else null. */
+  targetId: string | null;
+  targetName: string;
+  deliver: "auto" | "inbox";
+  /** "09:12" or null before the first run. */
+  last: string | null;
+};
+/** One monitor event. `time` ("09:12") defaults to now. */
+export type OfficeMonitorEvent = { monitorId: string; text: string; targetId: string | null; time?: string };
+export type OfficeData = { projects: OfficeProject[]; yard: OfficeAgent[]; monitors: OfficeMonitor[] };
 
 /** What the agent card shows about a session, read from its transcript. */
 export type OfficeSession = {
@@ -50,6 +74,7 @@ export type OfficeCallbacks = {
   assign(worktree: string, agent: "claude", prompt: string): void;
   session(agentId: string): Promise<OfficeSession | null>;
   confirm(message: string): Promise<boolean>;
+  monitor(id: string, action: "run" | "toggle" | "edit"): void;
 };
 
 export type OfficeOptions = {
@@ -66,6 +91,8 @@ export type OfficeScene = {
   /** False pauses drawing and timers while the view is hidden; music keeps playing. */
   setActive(active: boolean): void;
   destroy(): void;
+  /** Watcher calls it out, the wall and card log show it; on auto-send the Monitor-room Culi carries it to the target. `quiet` (history) only logs it. */
+  monitorEvent(e: OfficeMonitorEvent, quiet?: boolean): void;
 };
 
 export function mountOffice(root: HTMLElement, callbacks: OfficeCallbacks, options: OfficeOptions): OfficeScene;

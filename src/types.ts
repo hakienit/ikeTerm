@@ -83,6 +83,10 @@ export type LoadedConfig = {
   claudeAccounts: boolean;
   /** CLAUDE_CONFIG_DIR of the account claude tabs run with. Null is the system account. */
   claudeAccount: string | null;
+  /** Jira site that monitors read; the token is in the keychain. */
+  jira: import("@/lib/monitor").JiraConfig | null;
+  /** Sentry server and organization that monitors read; the token is in the keychain. */
+  sentry: import("@/lib/monitor").SentryConfig | null;
   error: string | null;
 };
 

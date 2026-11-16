@@ -557,6 +557,8 @@ Từ top 5 của `docs/competitors/README.md`. Kiểm bằng e2e (Tauri giả), 
 
 Trình duyệt nhúng, design mode, editor tích hợp, GitHub hay Linear trong app, SSH và remote, app mobile, sandbox cloud, tự động hóa theo lịch, đổi tài khoản nóng, máy chủ MCP và socket điều khiển từ bên ngoài. Lý do: ngoài LOCAL_ONLY hoặc chưa có nhu cầu (mục 3.3). Điều khiển bằng lệnh (cmux, Orca, Superset) có thể xét lại sau đợt E nếu bạn muốn cho agent tự mở worktree.
 
+Ngoại lệ (người dùng quyết ngày 2026-11-16): Monitor đọc Jira, GitLab, GitHub, lịch và lệnh tuỳ chỉnh theo từng repo, rồi gửi thay đổi vào một tab Claude. Monitor tắt cho tới khi người dùng tự tạo; app chỉ gọi tới host mà monitor trỏ tới. Token Jira nằm trong Keychain macOS, GitLab và GitHub dùng đăng nhập của `glab` và `gh`. Preview đã duyệt: `docs/ui-sandbox/2026-11-16-monitor-panel.html` và `2026-11-16-office-monitor.html` (vòng 2). Có thêm: Sentry, log và health local, Agent → agent, lọc theo người tạo, gộp sự kiện qua nhiều lần chạy, token trên Windows (Credential Manager). Không làm: chạy monitor khi app tắt; tab đích chỉ sống trong app, và lần mở app kế tiếp so với snapshot đã lưu nên thay đổi lúc tắt vẫn được báo.
+
 ### 11.6 Nguồn và độ tin cậy
 
 - [Deck](https://deck.spacevibe.dev/): trang chủ, đọc 2026-10-16. Số tiền và phần trăm trên trang là dữ liệu mẫu của bản demo, tôi không dựa vào.

@@ -17,6 +17,7 @@ import {
   MessageSquareText,
   Minus,
   Palette,
+  Plug,
   Plus,
   Search,
   SquareTerminal,
@@ -42,6 +43,10 @@ import { DEFAULT_FONT_SIZE, fontSize, terminals, zoomFont } from "@/lib/terminal
 import { THEMES, applyTheme, currentThemeId } from "@/lib/themes";
 import { cn } from "@/lib/utils";
 import type { ClaudeAccount, LoadedConfig, RepoScripts } from "@/types";
+import { jiraSecret, sentrySecret, type JiraConfig, type SentryConfig } from "@/lib/monitor";
+
+type ToolStatus = { installed: boolean; signedIn: boolean; detail: string };
+type DeviceProfile = { id: string; email: string | null; imported: boolean };
 
 type Props = {
   /** The config as last loaded. The form starts from it each time the page opens. */
@@ -60,7 +65,7 @@ type Props = {
 
 type ListRow = { name: string; text: string };
 export type Section =
-  "appearance" | "terminal" | "notifications" | "shortcuts" | "agent" | "accounts" | "usage" | "worktree" | "presets" | "snippets" | "about";
+  "appearance" | "terminal" | "notifications" | "shortcuts" | "agent" | "accounts" | "usage" | "worktree" | "presets" | "snippets" | "integrations" | "about";
 
 const GROUPS: { label: string; sections: { id: Section; label: string; icon: LucideIcon; description: string }[] }[] = [
   {
@@ -86,6 +91,18 @@ const GROUPS: { label: string; sections: { id: Section; label: string; icon: Luc
       { id: "worktree", label: "Worktree", icon: FolderGit2, description: "Nơi tạo worktree mới và lệnh chạy cho nó." },
       { id: "presets", label: "Preset", icon: TerminalSquare, description: "Loại tab trong menu +. Dấu nháy giữ khoảng trắng trong một tham số." },
       { id: "snippets", label: "Prompt đã lưu", icon: MessageSquareText, description: "Prompt mở bằng Cmd+Shift+P, dán vào tab đang chọn." },
+    ],
+  },
+  {
+    label: "Monitor",
+    sections: [
+      {
+        id: "integrations",
+        label: "Tích hợp",
+        icon: Plug,
+        description:
+          "Jira, Sentry, GitLab và GitHub mà monitor đọc. Token nằm trong Keychain (macOS) hoặc Credential Manager (Windows), không nằm trong config.json.",
+      },
     ],
   },
   { label: "Khác", sections: [{ id: "about", label: "Giới thiệu", icon: Info, description: "Phiên bản và nơi ikeTerm lưu dữ liệu." }] },
@@ -292,7 +309,33 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
   }
   useEffect(() => {
     invoke<ClaudeAccount[]>("claude_accounts").then(setAccounts, () => setAccounts([]));
+    invoke<DeviceProfile[]>("device_profiles").then(setDevice, () => setDevice([]));
   }, []);
+  const [device, setDevice] = useState<DeviceProfile[]>([]);
+  const [importing, setImporting] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  /** Copies a profile found on this device and its token into ikeTerm once; the original stays as it is. */
+  async function importFromDevice(p: DeviceProfile) {
+    const ok = await confirmDialog(
+      tr(
+        "Chép tài khoản {name} vào ikeTerm, kèm token trong Keychain?\nApp đang dùng tài khoản này phải đã thoát hẳn. Sau khi chép, đừng dùng tài khoản này ở app đó nữa: hai bên làm mới cùng một token sẽ làm một bên bị đăng xuất.",
+        { name: p.email ?? p.id },
+      ),
+      { title: tr("Nhập vào ikeTerm"), kind: "warning", okLabel: tr("Nhập"), cancelLabel: tr("Hủy") },
+    ).catch(() => false);
+    if (!ok) return;
+    setImporting(p.id);
+    setImportError(null);
+    try {
+      await invoke<string>("device_import", { id: p.id });
+      setDevice((list) => list.map((x) => (x.id === p.id ? { ...x, imported: true } : x)));
+      setAccounts(await invoke<ClaudeAccount[]>("claude_accounts"));
+    } catch (e) {
+      setImportError(String(e));
+    } finally {
+      setImporting(null);
+    }
+  }
 
   const [version, setVersion] = useState<string | null>(null);
   const [claude, setClaude] = useState<{ version: string; tested: boolean } | null | undefined>(undefined);
@@ -411,6 +454,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
 
   const body: Record<Section, ReactNode> = {
     usage: <UsagePanel />,
+    integrations: <Integrations config={config} onSaved={onSaved} />,
     appearance: (
       <Card>
         <SettingRow title={tr("Ngôn ngữ")} description={tr("Ngôn ngữ của app và thông báo.")} keywords="language tieng viet english">
@@ -679,6 +723,31 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
             )}
           </SettingRow>
         </Card>
+        {device.some((p) => !p.imported) && (
+          <Card title={tr("Nhập từ thiết bị")}>
+            {device
+              .filter((p) => !p.imported)
+              .map((p) => (
+                <SettingRow
+                  key={p.id}
+                  title={p.email ?? tr("chưa đăng nhập")}
+                  description={
+                    importError && importing === null
+                      ? importError
+                      : tr(
+                          "Tài khoản Claude đã đăng nhập trong app khác trên máy này. Chép profile và token một lần, không phải đăng nhập lại; bản gốc giữ nguyên.",
+                        )
+                  }
+                  keywords="import device nhap thiet bi profile"
+                >
+                  <Button type="button" variant="outline" size="sm" disabled={importing !== null} onClick={() => void importFromDevice(p)}>
+                    {importing === p.id && <LoaderCircle data-icon="inline-start" className="animate-spin" />}
+                    {tr("Nhập vào ikeTerm")}
+                  </Button>
+                </SettingRow>
+              ))}
+          </Card>
+        )}
       </>
     ),
     worktree: (
@@ -947,5 +1016,225 @@ function Themes() {
         );
       })}
     </div>
+  );
+}
+
+/** Jira site and token for monitors, and whether glab and gh are signed in. The token goes straight to the keychain. */
+function Integrations({ config, onSaved }: { config: LoadedConfig; onSaved: (config: LoadedConfig) => void }) {
+  const [jira, setJira] = useState<JiraConfig>(config.jira ?? { host: "", flavor: "cloud", email: "" });
+  const [token, setToken] = useState("");
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [tools, setTools] = useState<Record<string, ToolStatus | null>>({ glab: null, gh: null });
+  const host = jira.host
+    .trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  useEffect(() => {
+    if (config.jira?.host) invoke<boolean>("secret_exists", { name: jiraSecret(config.jira.host) }).then(setSaved, () => setSaved(false));
+    for (const t of ["glab", "gh"])
+      invoke<ToolStatus>("tool_status", { tool: t }).then(
+        (s) => setTools((x) => ({ ...x, [t]: s })),
+        () => {},
+      );
+  }, []);
+  async function save() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const next = { host, flavor: jira.flavor, email: jira.email.trim() };
+      if (token) {
+        const value = jira.flavor === "cloud" ? `Basic ${btoa(`${next.email}:${token.trim()}`)}` : `Bearer ${token.trim()}`;
+        await invoke("secret_set", { name: jiraSecret(host), value });
+        setToken("");
+        setSaved(true);
+      }
+      onSaved(await invoke<LoadedConfig>("save_config", { patch: { jira: next } }));
+      const out = await invoke<{ code: number | null; stdout: string }>("monitor_exec", {
+        cwd: null,
+        argv: ["curl", "-K", "-"],
+        stdin: `url = "https://${host}/rest/api/${next.flavor === "cloud" ? 3 : 2}/myself"\nheader = "Authorization: {{secret}}"\nsilent\nfail-with-body\nmax-time = 15\n`,
+        secret: jiraSecret(host),
+        timeoutSecs: 20,
+      });
+      const me = out.code === 0 ? (JSON.parse(out.stdout) as { displayName?: string }) : null;
+      setMessage(
+        me
+          ? { ok: true, text: tr("Kết nối được, đăng nhập là {name}.", { name: me.displayName ?? "?" }) }
+          : { ok: false, text: tr("Jira từ chối: {detail}", { detail: out.stdout.slice(0, 200) || `exit ${out.code}` }) },
+      );
+    } catch (e) {
+      setMessage({ ok: false, text: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Card title="Jira">
+        <SettingRow
+          title={tr("Loại")}
+          description={tr("Jira Cloud dùng email và API token. Jira Server hoặc Data Center dùng Personal Access Token.")}
+          keywords="jira cloud server"
+        >
+          <div role="radiogroup" aria-label={tr("Loại Jira")} className="flex gap-2">
+            {(["cloud", "server"] as const).map((f) => (
+              <Button
+                key={f}
+                type="button"
+                role="radio"
+                aria-checked={jira.flavor === f}
+                variant={jira.flavor === f ? "secondary" : "outline"}
+                size="sm"
+                onClick={() => setJira({ ...jira, flavor: f })}
+              >
+                {f === "cloud" ? "Cloud" : "Server / Data Center"}
+              </Button>
+            ))}
+          </div>
+        </SettingRow>
+        <SettingRow htmlFor="set-jira-host" title="Host" description={tr("Ví dụ ten-cong-ty.atlassian.net hoặc jira.cong-ty.vn.")} keywords="jira host url">
+          <Input
+            id="set-jira-host"
+            className="w-72"
+            value={jira.host}
+            placeholder="example.atlassian.net"
+            onChange={(e) => setJira({ ...jira, host: e.target.value })}
+          />
+        </SettingRow>
+        {jira.flavor === "cloud" && (
+          <SettingRow htmlFor="set-jira-email" title="Email" description={tr("Email của tài khoản Atlassian.")} keywords="jira email">
+            <Input id="set-jira-email" className="w-72" value={jira.email} onChange={(e) => setJira({ ...jira, email: e.target.value })} />
+          </SettingRow>
+        )}
+        <SettingRow
+          htmlFor="set-jira-token"
+          title="Token"
+          description={
+            saved ? tr("Đã lưu. Nhập token mới để thay.") : tr("Lưu vào Keychain (macOS) hoặc Credential Manager (Windows). ikeTerm không hiện lại token.")
+          }
+          keywords="jira token api pat keychain"
+        >
+          <Input
+            id="set-jira-token"
+            type="password"
+            autoComplete="off"
+            className="w-72"
+            value={token}
+            placeholder={saved ? "••••••••" : ""}
+            onChange={(e) => setToken(e.target.value)}
+          />
+        </SettingRow>
+        <SettingRow title={tr("Lưu và thử kết nối")} description={message?.text ?? tr("Gọi /myself để kiểm tra host và token.")} keywords="jira test">
+          <Button type="button" size="sm" disabled={busy || !host || (jira.flavor === "cloud" && !jira.email.trim()) || (!token && !saved)} onClick={save}>
+            {busy ? <LoaderCircle className="animate-spin" /> : message?.ok ? <Check /> : null}
+            {tr("Lưu")}
+          </Button>
+        </SettingRow>
+      </Card>
+      <SentrySettings config={config} onSaved={onSaved} />
+      <Card title={tr("GitLab và GitHub")}>
+        {(["glab", "gh"] as const).map((t) => {
+          const s = tools[t];
+          return (
+            <SettingRow
+              key={t}
+              title={t === "glab" ? "GitLab (glab)" : "GitHub (gh)"}
+              description={
+                !s
+                  ? tr("Đang kiểm tra…")
+                  : !s.installed
+                    ? tr("Chưa cài {tool}.", { tool: t })
+                    : s.detail || (s.signedIn ? tr("Đã đăng nhập.") : tr("Chưa đăng nhập."))
+              }
+              keywords={`${t} gitlab github auth`}
+            >
+              <span className={cn("text-sm font-medium", s?.signedIn ? "text-state-busy" : "text-state-waiting")}>
+                {!s ? "…" : s.signedIn ? tr("Đã đăng nhập") : tr("Chạy {command} trong một tab", { command: `${t} auth login` })}
+              </span>
+            </SettingRow>
+          );
+        })}
+      </Card>
+    </>
+  );
+}
+
+/** Sentry server, organization and auth token for error monitors. The token goes straight to the keychain. */
+function SentrySettings({ config, onSaved }: { config: LoadedConfig; onSaved: (config: LoadedConfig) => void }) {
+  const [sentry, setSentry] = useState<SentryConfig>(config.sentry ?? { host: "sentry.io", org: "" });
+  const [token, setToken] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const host = sentry.host
+    .trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  useEffect(() => {
+    if (config.sentry?.host) invoke<boolean>("secret_exists", { name: sentrySecret(config.sentry.host) }).then(setSaved, () => {});
+  }, []);
+  async function save() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const next = { host, org: sentry.org.trim() };
+      if (token) {
+        await invoke("secret_set", { name: sentrySecret(host), value: `Bearer ${token.trim()}` });
+        setToken("");
+        setSaved(true);
+      }
+      onSaved(await invoke<LoadedConfig>("save_config", { patch: { sentry: next } }));
+      const out = await invoke<{ code: number | null; stdout: string }>("monitor_exec", {
+        cwd: null,
+        argv: ["curl", "-K", "-"],
+        stdin: `url = "https://${host}/api/0/organizations/${encodeURIComponent(next.org)}/"\nheader = "Authorization: {{secret}}"\nsilent\nfail-with-body\nmax-time = 15\n`,
+        secret: sentrySecret(host),
+        timeoutSecs: 20,
+      });
+      const org = out.code === 0 ? (JSON.parse(out.stdout) as { name?: string }) : null;
+      setMessage(
+        org
+          ? { ok: true, text: tr("Kết nối được tổ chức {name}.", { name: org.name ?? next.org }) }
+          : { ok: false, text: tr("Sentry từ chối: {detail}", { detail: out.stdout.slice(0, 200) || `exit ${out.code}` }) },
+      );
+    } catch (e) {
+      setMessage({ ok: false, text: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card title="Sentry">
+      <SettingRow htmlFor="set-sentry-host" title="Host" description={tr("sentry.io hoặc server Sentry tự host.")} keywords="sentry host">
+        <Input id="set-sentry-host" className="w-72" value={sentry.host} onChange={(e) => setSentry({ ...sentry, host: e.target.value })} />
+      </SettingRow>
+      <SettingRow htmlFor="set-sentry-org" title={tr("Tổ chức")} description={tr("Slug của tổ chức, trong URL Sentry.")} keywords="sentry org organization">
+        <Input id="set-sentry-org" className="w-72" value={sentry.org} onChange={(e) => setSentry({ ...sentry, org: e.target.value })} />
+      </SettingRow>
+      <SettingRow
+        htmlFor="set-sentry-token"
+        title="Token"
+        description={saved ? tr("Đã lưu. Nhập token mới để thay.") : tr("Auth token có quyền event:read và org:read.")}
+        keywords="sentry token"
+      >
+        <Input
+          id="set-sentry-token"
+          type="password"
+          autoComplete="off"
+          className="w-72"
+          value={token}
+          placeholder={saved ? "••••••••" : ""}
+          onChange={(e) => setToken(e.target.value)}
+        />
+      </SettingRow>
+      <SettingRow title={tr("Lưu và thử kết nối")} description={message?.text ?? tr("Đọc thông tin tổ chức để kiểm tra host và token.")} keywords="sentry test">
+        <Button type="button" size="sm" disabled={busy || !host || !sentry.org.trim() || (!token && !saved)} onClick={save}>
+          {busy ? <LoaderCircle className="animate-spin" /> : message?.ok ? <Check /> : null}
+          {tr("Lưu")}
+        </Button>
+      </SettingRow>
+    </Card>
   );
 }

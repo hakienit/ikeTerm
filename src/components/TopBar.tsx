@@ -1,4 +1,5 @@
 import {
+  Activity,
   Armchair,
   ChartColumn,
   ChevronRight,
@@ -44,6 +45,10 @@ type Props = {
   onSettings: () => void;
   changes: boolean;
   onToggleChanges: () => void;
+  monitor: boolean;
+  onToggleMonitor: () => void;
+  /** Inbox items plus failing monitors: what the Monitor panel wants you to look at. */
+  monitorBadge: number;
   onFanOut: () => void;
   /** Null when no repo is selected. */
   needCount: number;
@@ -72,6 +77,9 @@ export function TopBar({
   onSettings,
   changes,
   onToggleChanges,
+  monitor,
+  onToggleMonitor,
+  monitorBadge,
   onFanOut,
   needCount,
   busyCount,
@@ -172,6 +180,22 @@ export function TopBar({
           onClick={onToggleChanges}
         >
           <GitCompare />
+        </Button>
+        <Button
+          variant="ghost"
+          className={cn("relative", monitor && TOGGLE_ON)}
+          size="icon-sm"
+          aria-pressed={monitor}
+          aria-label={monitorBadge ? tr("Monitor, {count} việc cần xem", { count: monitorBadge }) : "Monitor"}
+          title="Monitor"
+          onClick={onToggleMonitor}
+        >
+          <Activity />
+          {monitorBadge > 0 && (
+            <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-state-waiting px-1 text-[10px] font-bold text-black tabular-nums">
+              {monitorBadge}
+            </span>
+          )}
         </Button>
         {/* Less used tools: inline on a wide bar, in a menu when a side panel narrows it. */}
         <div className="flex items-center gap-2 @max-3xl:hidden">

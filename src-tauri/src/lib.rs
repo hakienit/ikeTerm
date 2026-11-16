@@ -6,6 +6,8 @@ mod config;
 mod dock;
 mod git;
 mod lang;
+mod monitor;
+mod device_import;
 mod platform;
 mod pty;
 mod quota;
@@ -101,6 +103,15 @@ pub fn run() {
             claude::ask_claude,
             claude::cancel_claude,
             claude::claude_version,
+            monitor::monitor_exec,
+            device_import::device_profiles,
+            device_import::device_import,
+            monitor::secret_set,
+            monitor::secret_exists,
+            monitor::secret_delete,
+            monitor::tool_status,
+            monitor::monitors_load,
+            monitor::monitors_save,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ikeTerm");

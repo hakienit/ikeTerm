@@ -65,6 +65,10 @@ pub struct LoadedConfig {
     pub claude_accounts: bool,
     /// CLAUDE_CONFIG_DIR of the account claude tabs run with, while `claude_accounts` is on. None is the system account.
     pub claude_account: Option<String>,
+    /// Jira site for monitors: host, flavor (cloud or server) and email. The token is in the keychain, never here.
+    pub jira: Option<serde_json::Value>,
+    /// Sentry server and organization for monitors. The token is in the keychain.
+    pub sentry: Option<serde_json::Value>,
     /// Set when config.json exists but cannot be used. Defaults are returned then.
     error: Option<String>,
 }
@@ -95,6 +99,10 @@ struct ConfigFile {
     claude_accounts: bool,
     #[serde(default)]
     claude_account: Option<String>,
+    #[serde(default)]
+    jira: Option<serde_json::Value>,
+    #[serde(default)]
+    sentry: Option<serde_json::Value>,
 }
 
 /// Why `claude_env` cannot be used, or None. A name must be a shell variable name.
@@ -154,6 +162,8 @@ fn default_config() -> ConfigFile {
         claude_env: BTreeMap::new(),
         claude_accounts: false,
         claude_account: None,
+        jira: None,
+        sentry: None,
     }
 }
 
@@ -203,6 +213,8 @@ pub fn load_config(app: AppHandle) -> LoadedConfig {
         claude_env: file.claude_env,
         claude_accounts: file.claude_accounts,
         claude_account: file.claude_account,
+        jira: file.jira,
+        sentry: file.sentry,
         error,
     }
 }

@@ -156,3 +156,25 @@ export function useBackgroundSessions(enabled = true): BackgroundSession[] {
   );
   return sessions;
 }
+
+/** Model, effort and context used of a Claude session, read from the end of its transcript. */
+export type SessionInfo = { model: string | null; effort: string | null; contextUsed: number | null };
+
+/** Session info by session id, for the sessions on screen. Every 10 s: the transcript is read from disk each time. */
+export function useSessionInfo(sessionIds: string[]): Record<string, SessionInfo> {
+  const [info, setInfo] = useState<Record<string, SessionInfo>>({});
+  usePoll(
+    () =>
+      sessionIds.length === 0
+        ? null
+        : Promise.all(sessionIds.map((sessionId) => invoke<SessionInfo | null>("session_digest", { sessionId }).catch(() => null))).then((all) =>
+            Object.fromEntries(
+              sessionIds.flatMap((id, i) => (all[i] ? [[id, { model: all[i]!.model, effort: all[i]!.effort, contextUsed: all[i]!.contextUsed }]] : [])),
+            ),
+          ),
+    (next) => setInfo(keepIfSame(next)),
+    [sessionIds.join()],
+    10_000,
+  );
+  return info;
+}

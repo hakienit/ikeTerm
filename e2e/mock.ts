@@ -54,6 +54,10 @@ export type Fake = {
   updateCheckFails?: boolean;
   /** What `claude_version` answers. Default is a release the app was checked against. */
   claudeVersion?: { version: string; tested: boolean } | null;
+  /** What `monitor_exec` prints, by a regex over the joined command line. Unmatched commands print `[]`. */
+  exec?: Record<string, unknown>;
+  /** What `monitors_load` returns. */
+  monitorsJson?: string | null;
 };
 
 export type Call = { cmd: string; args: Record<string, any> };
@@ -129,6 +133,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         claudeEnv: state.claudeEnv ?? {},
         claudeAccounts: state.claudeAccounts ?? false,
         claudeAccount: state.claudeAccount ?? null,
+        jira: state.jira ?? null,
+        sentry: state.sentry ?? null,
         ask: {},
         error: null,
       }),
@@ -207,6 +213,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       worktree_diffstat: (a) => Object.fromEntries(a.paths.filter((p: string) => state.diffstat[p]).map((p: string) => [p, state.diffstat[p]])),
       worktree_run_check: (a) => state.checks[a.path],
       repo_scripts: () => state.repoScripts ?? { install: null, test: null },
+      device_profiles: () => state.deviceProfiles ?? [],
+      device_import: (a) => `/Users/me/.iketerm/claude-profiles/${a.id}/home`,
       account_add: () => {
         const configDir = "/Users/me/.iketerm/claude-profiles/abc/home";
         state.accounts = [...(state.accounts ?? []), { id: "iketerm:abc", source: "iketerm", configDir, email: null, active: false }];
@@ -239,6 +247,21 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       background_sessions: () => [],
       session_digest: (a) => state.digest?.[a.sessionId] ?? null,
       claude_version: () => state.claudeVersion,
+      monitors_load: () => state.monitorsJson ?? null,
+      monitors_save: (a) => {
+        state.monitorsJson = a.json;
+        return null;
+      },
+      monitor_exec: (a) => {
+        const line = a.argv.join(" ");
+        const hit = Object.entries(state.exec ?? {}).find(([re]) => new RegExp(re).test(line));
+        const out = hit ? hit[1] : [];
+        return { code: 0, stdout: typeof out === "string" ? out : JSON.stringify(out), stderr: "" };
+      },
+      tool_status: () => ({ installed: true, signedIn: true, detail: "Logged in" }),
+      secret_exists: () => false,
+      secret_set: () => null,
+      secret_delete: () => null,
       set_lang: () => null,
       set_dock_icon: () => null,
       tab_usage: (a) => Object.fromEntries(a.pids.filter((p: number) => state.tabUsage[p]).map((p: number) => [p, state.tabUsage[p]])),

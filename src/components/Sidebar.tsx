@@ -1,11 +1,13 @@
 import { useState } from "react";
 import {
+  Activity,
   BellOff,
   Ellipsis,
   History,
   FolderGit2,
   GitBranch,
   GitBranchPlus,
+  HardDrive,
   Inbox,
   ListX,
   PanelLeftClose,
@@ -39,6 +41,8 @@ type Props = {
   /** Running subagents by tab id; tabs with none are left out. */
   subagents: Record<string, number>;
   queued: Record<string, string>;
+  /** How many monitors send events to each tab. */
+  monitorCounts?: Record<string, number>;
   onCancelQueued: (id: string) => void;
   onStopTab: (id: string) => void;
   worktreeStatus: Record<string, WorktreeStatus>;
@@ -89,6 +93,7 @@ export function Sidebar({
   agents,
   subagents,
   queued,
+  monitorCounts = {},
   onCancelQueued,
   onStopTab,
   worktreeStatus,
@@ -233,6 +238,7 @@ export function Sidebar({
               agents={agents}
               subagents={subagents}
               queued={queued}
+              monitorCounts={monitorCounts}
               onCancelQueued={onCancelQueued}
               onStopTab={onStopTab}
               worktreeStatus={worktreeStatus}
@@ -277,6 +283,8 @@ type GroupProps = {
   agents: Record<string, AgentInfo>;
   subagents: Record<string, number>;
   queued: Record<string, string>;
+  /** How many monitors send events to each tab. */
+  monitorCounts?: Record<string, number>;
   onCancelQueued: (id: string) => void;
   onStopTab: (id: string) => void;
   worktreeStatus: Record<string, WorktreeStatus>;
@@ -305,6 +313,7 @@ function RepoGroup({
   agents,
   subagents,
   queued,
+  monitorCounts = {},
   onCancelQueued,
   onStopTab,
   worktreeStatus,
@@ -400,6 +409,7 @@ function RepoGroup({
               agent={agents[t.id]}
               subagents={subagents[t.id] ?? 0}
               queued={t.id in queued}
+              monitors={monitorCounts[t.id] ?? 0}
               onCancelQueued={onCancelQueued}
               onStop={onStopTab}
               now={now}
@@ -424,7 +434,11 @@ function RepoGroup({
                 </button>
                 <StatusText status={worktreeStatus[w.path]} />
                 {worktreeDisk[w.path] !== undefined && (
-                  <span className="shrink-0 tabular-nums" title={tr("Dung lượng thư mục worktree trên đĩa")}>
+                  <span
+                    className="flex shrink-0 items-center gap-1 tabular-nums"
+                    title={tr("Dung lượng thư mục worktree trên đĩa, không phải RAM. Gồm cả cache build như target/ và node_modules.")}
+                  >
+                    <HardDrive aria-hidden className="size-3" />
                     {sizeText(worktreeDisk[w.path])}
                   </span>
                 )}
@@ -458,6 +472,7 @@ function RepoGroup({
                   agent={agents[t.id]}
                   subagents={subagents[t.id] ?? 0}
                   queued={t.id in queued}
+                  monitors={monitorCounts[t.id] ?? 0}
                   onCancelQueued={onCancelQueued}
                   onStop={onStopTab}
                   now={now}
@@ -479,6 +494,7 @@ type RowProps = {
   agent: AgentInfo | undefined;
   subagents: number;
   queued: boolean;
+  monitors?: number;
   onCancelQueued: (id: string) => void;
   onStop: (id: string) => void;
   now: number;
@@ -496,7 +512,7 @@ function byPriority(tabs: Tab[], agents: Record<string, AgentInfo>): Tab[] {
   return [...tabs].sort((a, b) => rank(a) - rank(b));
 }
 
-function TabRow({ tab, agent, subagents, queued, onCancelQueued, onStop, now, indent, active, onSelect, onClose, onRename }: RowProps) {
+function TabRow({ tab, agent, subagents, queued, monitors = 0, onCancelQueued, onStop, now, indent, active, onSelect, onClose, onRename }: RowProps) {
   return (
     <div
       className={cn(
@@ -539,6 +555,15 @@ function TabRow({ tab, agent, subagents, queued, onCancelQueued, onStop, now, in
             </span>
           )}
         </span>
+        {monitors > 0 && (
+          <span
+            title={tr("Nhận sự kiện từ {count} monitor", { count: monitors })}
+            className="mt-0.5 flex shrink-0 items-center gap-0.5 rounded-[5px] bg-primary/15 px-1 text-[11px] text-primary"
+          >
+            <Activity className="size-3" />
+            {monitors}
+          </span>
+        )}
         {tab.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
         <span className="mt-0.5 flex shrink-0">{tab.exited ? <span className="text-xs">{tr("đã thoát")}</span> : <AgentDot agent={agent} />}</span>
       </button>

@@ -360,6 +360,10 @@ fn digest(lines: &str) -> SessionDigest {
             continue;
         }
         let msg = &v["message"];
+        // Claude Code writes the effort of each turn on its lines (`perTurnEffort`, older builds `effort`).
+        if let Some(e) = v["perTurnEffort"].as_str().or_else(|| v["effort"].as_str()) {
+            d.effort = Some(e.to_string());
+        }
         if kind == "assistant" {
             if let Some(m) = msg["model"].as_str() {
                 d.model = Some(m.to_string());
@@ -391,6 +395,12 @@ fn digest(lines: &str) -> SessionDigest {
 }
 
 /// Digest of a session's transcript, read from its last 512 KB. None when the transcript is missing.
+/// The effort in a settings.json: the model's own entry first, then the top-level `effortLevel`.
+fn setting_effort(settings: &serde_json::Value, model: Option<&str>) -> Option<String> {
+    let per_model = model.and_then(|m| settings["modelSettings"][m.trim_end_matches("[1m]")]["effortLevel"].as_str());
+    per_model.or_else(|| settings["effortLevel"].as_str()).map(String::from)
+}
+
 #[tauri::command(async)]
 pub fn session_digest(app: AppHandle, session_id: String) -> Result<Option<SessionDigest>, String> {
     let Some(path) = find_transcript(&crate::accounts::all_project_dirs(&app)?, &session_id) else { return Ok(None) };
@@ -405,7 +415,10 @@ pub fn session_digest(app: AppHandle, session_id: String) -> Result<Option<Sessi
     let mut d = digest(text);
     // `<config dir>/projects/<project>/<id>.jsonl`: the effort setting is in that account's settings.json.
     let claude = path.ancestors().nth(3).unwrap_or(Path::new(""));
-    d.effort = fs::read_to_string(claude.join("settings.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["effortLevel"].as_str().map(String::from));
+    // Without a per-turn value, the account's setting: per model (`modelSettings.<model>.effortLevel`), then the global one.
+    if d.effort.is_none() {
+        d.effort = fs::read_to_string(claude.join("settings.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| setting_effort(&v, d.model.as_deref()));
+    }
     let ms = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64);
     d.started = ms(meta.created());
     d.last_activity = ms(meta.modified());
@@ -505,6 +518,12 @@ mod tests {
 ");
         let d = digest(&lines);
         assert_eq!(d.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(d.effort, None, "no per-turn effort in these lines");
+        let e = digest(r#"{"type":"assistant","effort":"low","perTurnEffort":"high","message":{"content":[]}}"#);
+        assert_eq!(e.effort.as_deref(), Some("high"));
+        let s = serde_json::json!({"effortLevel": "low", "modelSettings": {"claude-opus-5-5": {"effortLevel": "medium"}}});
+        assert_eq!(setting_effort(&s, Some("claude-opus-5-5[1m]")).as_deref(), Some("medium"));
+        assert_eq!(setting_effort(&s, Some("claude-haiku-5-5")).as_deref(), Some("low"));
         assert_eq!(d.context_used, Some(1002));
         let got: Vec<(&str, &str)> = d.messages.iter().map(|m| (m.role, m.text.as_str())).collect();
         assert_eq!(got, [("user", "Fix the tests"), ("tool", "Bash(npm test)"), ("agent", "Done.")]);

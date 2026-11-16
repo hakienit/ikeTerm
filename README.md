@@ -22,7 +22,7 @@ A desktop terminal for vibecoding with [Claude Code](https://claude.com/claude-c
 | --- | --- |
 | **See every agent at once** | Each tab shows its state (needs you, running, background command, idle) and how long it has been in that state. Agents that wait on you are pinned on top. |
 | **Isolate every task** | A task is a git worktree, so parallel agents never touch the same files. Send one prompt to N new worktrees and compare the results side by side. |
-| **Stay on your own login** | ikeTerm runs the `claude` CLI you already use. No API key, no account, no telemetry. The only network call the app makes is the update check. |
+| **Stay on your own login** | ikeTerm runs the `claude` CLI you already use. No API key, no account, no telemetry. The app's own network calls are the update check and, only for monitors you create, the Jira, GitLab or GitHub you point them at. |
 
 Built with Tauri 2, React 19 and xterm.js.
 
@@ -31,6 +31,10 @@ Built with Tauri 2, React 19 and xterm.js.
 ### Know who needs you
 
 The **Needs you** queue sits at the top of the sidebar, ordered by waiting time. `⌘⇧N` jumps to the next waiting agent. A notification fires when an agent finishes or asks for permission.
+
+### Monitor
+
+The **Monitor** panel (pulse button in the top bar) watches Jira, GitLab, GitHub, Sentry, a log file or health URL, another agent tab, a schedule or a command of your own, per repo, and sends what changed to one Claude tab. For example: a bug assigned to you or reopened goes to your triage tab; when your MR is merged and the target branch pipeline passes, the same tab hears that it is deployed and can test and hand back. A six-step dialog picks the repo, kind, tool, params, target tab and delivery, then runs the fetch once. The first run only records what is there. Text from outside is fenced as data, not instructions; a tab running `--dangerously-skip-permissions` gets events through the inbox. Jira and Sentry tokens live in the macOS keychain or the Windows Credential Manager (Settings › Integrations); GitLab and GitHub use your `glab` and `gh` logins. The Office has a Monitor room where a runner carries each event to its tab.
 
 ### Agents board
 

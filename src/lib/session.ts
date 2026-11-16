@@ -63,3 +63,19 @@ export function freshCommand(command: string[]): string[] {
   const at = command.indexOf("--resume");
   return at < 0 ? command : [...command.slice(0, at), ...command.slice(at + 2)];
 }
+
+/** "claude-opus-5-5" as "Opus 5.5", "claude-sonnet-5-5[1m]" as "Sonnet 5.5 1M". Anything else is shown as it is. */
+export function modelName(id: string): string {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/.exec(id);
+  if (!m) return id;
+  return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}${m[4] ? " 1M" : ""}`;
+}
+
+/** The context window: the transcript does not say its size, so 1M is assumed once a session is past 200k (as the Office does). */
+export function contextWindow(used: number): { used: number; limit: number; percent: number } {
+  const limit = used > 200_000 ? 1_000_000 : 200_000;
+  return { used, limit, percent: Math.round((used / limit) * 100) };
+}
+
+/** "84k" or "1.2M" tokens. */
+export const tokensText = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M` : `${Math.round(n / 1000)}k`);

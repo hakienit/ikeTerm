@@ -1,5 +1,6 @@
-// Office view: agents as chibis in a 3D office. Ported from the approved preview
-// docs/ui-sandbox/2026-11-13-office-chibi-themes.html; src/components/OfficeView.tsx feeds it data.
+// Office view: agents as chibis in a 3D office. Ported from the approved previews
+// docs/ui-sandbox/2026-11-13-office-chibi-themes.html and 2026-11-16-office-monitor.html (lobby, Monitor room);
+// src/components/OfficeView.tsx feeds it data.
 // Plain JS like the preview; its types live in scene.d.ts.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -38,6 +39,9 @@ const MARKUP = `<div id="of-app">
       <span class="chip"><span class="dot" style="background:#f5a524"></span>session nhắn session</span>
       <span class="chip"><span class="dot" style="background:#c084fc"></span>worktree merge</span>
       <span class="chip">1 phòng = 1 project · 1 góc = 1 worktree · sân sau = session --bg</span>
+      <span class="chip">Một tầng văn phòng: sảnh · phòng các project · phòng Monitor, nối bằng một hành lang; sân sau chạy dọc phía trước</span>
+      <span class="chip">Phòng Monitor: mỗi monitor 1 người canh, đèn = trạng thái (xanh chạy, vàng có sự kiện, đỏ lỗi, xám tạm dừng)</span>
+      <span class="chip">Culi mũ cam (ở sảnh) chạy tin giữa các phòng · culi mũ xanh (ở phòng Monitor) mang sự kiện tới session đích</span>
     </div>
     <div id="of-labels"></div>
     <section id="of-player" hidden aria-label="YouTube">
@@ -57,6 +61,7 @@ const MARKUP = `<div id="of-app">
     </section>
     <div id="of-asks" aria-label="Agent đang hỏi"></div>
     <div id="of-card" role="dialog" aria-label="Chi tiết agent"></div>
+    <div id="of-monCard" role="dialog" aria-label="Monitor"></div>
     <dialog id="of-assignDlg" aria-labelledby="of-assignTitle">
       <form method="dialog" id="of-assignForm">
         <h3 id="of-assignTitle">Giao việc cho agent mới</h3>
@@ -117,6 +122,37 @@ export function mountOffice(root, callbacks, options) {
   // Language is set once in ikeTerm's Settings (localStorage "iketerm.lang"); the preview also takes ?lang=en.
   let LANG = options.lang === "en" ? "en" : "vi";
   const EN = {
+    "Một tầng văn phòng: sảnh · phòng các project · phòng Monitor, nối bằng một hành lang; sân sau chạy dọc phía trước":
+      "One office floor: lobby · project rooms · Monitor room, joined by a corridor; the yard runs along the front",
+    "Phòng Monitor: mỗi monitor 1 người canh, đèn = trạng thái (xanh chạy, vàng có sự kiện, đỏ lỗi, xám tạm dừng)":
+      "Monitor room: one watcher per monitor, lamp = state (green running, amber event, red error, grey paused)",
+    "Culi mũ cam (ở sảnh) chạy tin giữa các phòng · culi mũ xanh (ở phòng Monitor) mang sự kiện tới session đích":
+      "Orange-cap runner (lobby) carries messages between rooms · blue-cap runner (Monitor room) takes events to the target session",
+    Sảnh: "Lobby",
+    "Sảnh · lễ tân": "Lobby · reception",
+    "Phòng họp": "Meeting room",
+    "Phòng Monitor": "Monitor room",
+    "Chưa có monitor": "No monitors yet",
+    "● {n} monitor đang chạy": "● {n} monitors running",
+    "▲ {n} lỗi": "▲ {n} errors",
+    "có sự kiện": "event",
+    lỗi: "error",
+    "tạm dừng": "paused",
+    Params: "Params",
+    "Chu kỳ": "Interval",
+    "Gửi tới": "Sends to",
+    "Lần chạy cuối": "Last run",
+    "Sự kiện gần đây": "Recent events",
+    "Chưa có sự kiện.": "No events yet.",
+    "tự gửi": "auto-send",
+    "hộp thư": "inbox",
+    "Chạy ngay": "Run now",
+    "Tạm dừng": "Pause",
+    "Tiếp tục": "Resume",
+    "Sửa…": "Edit…",
+    Đóng: "Close",
+    "Mở monitor": "Open monitor",
+    "Đã nhận": "Got it",
     "Phương án": "Mode",
     "4D · có thời gian": "4D · with time",
     "3D · chỉ hiện tại": "3D · now only",
@@ -689,7 +725,10 @@ export function mountOffice(root, callbacks, options) {
   // Live data from the app, kept in the shape the scene was written for (subs/tasks as tuples).
   let projects = [],
     rooms = [],
-    yard = [];
+    yard = [],
+    monitors = [];
+  /** Recent monitor events for the video wall, newest first: { time, tool, text }. */
+  const monFeed = [];
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   /** Status history per agent id, [ms, status] pairs over the last 30 minutes, for the time slider. */
@@ -1686,10 +1725,20 @@ export function mountOffice(root, callbacks, options) {
       });
       return { proj, W, D, corners };
     });
-    const rowW = plans.reduce((a, p) => a + p.W, 0) + GAP * (plans.length - 1),
+    // One office floor, left to right: lobby, project rooms, Monitor room, on one slab with a corridor in front.
+    const LW = 10,
+      LD = 9,
+      st = stationSize(),
+      maxD = Math.max(LD, st.SD, ...plans.map((p) => p.D));
+    const rowW = LW + plans.reduce((a, p) => a + p.W, 0) + st.SW + GAP * (plans.length + 1),
       YD = 6;
+    world.add(M(G.box, toon(new THREE.Color(T.wall[0]).multiplyScalar(0.55).getHex()), [0, -0.16, -maxD / 2 + GAP / 2], [rowW + 1.2, 0.2, maxD + GAP + 0.6]));
+    world.add(M(G.box, toon(new THREE.Color(T.rug[0]).multiplyScalar(0.7).getHex()), [0, -0.05, GAP / 2], [rowW, 0.1, GAP - 0.2]));
+    world.add(M(G.box, glow(new THREE.Color(T.ui["--acc"]).getHex(), { transparent: true, opacity: 0.5 }), [0, 0.006, GAP / 2], [rowW, 0.01, 0.06]));
     let cx = -rowW / 2,
       look = 0;
+    buildLobby(T, cx, LW, LD);
+    cx += LW + GAP;
     for (const plan of plans) {
       const { proj, W, D } = plan;
       const R = new THREE.Group();
@@ -1774,6 +1823,9 @@ export function mountOffice(root, callbacks, options) {
         st.position.set(bx, 0, lz + 0.6);
         R.add(st);
       }
+      const wb = whiteboard(look);
+      wb.position.set(W / 4, 1.9, -D / 2 + 0.16);
+      R.add(wb);
       const clock = new THREE.Group();
       clock.position.set(-W / 4, 2.7, -D / 2 + 0.14);
       R.add(clock);
@@ -1806,6 +1858,7 @@ export function mountOffice(root, callbacks, options) {
         look += 3;
       }
     }
+    buildStation(T, cx, st);
     // yard for detached sessions along the front of all rooms
     const Y = new THREE.Group();
     Y.position.set(0, 0, GAP + YD / 2);
@@ -1951,8 +2004,6 @@ export function mountOffice(root, callbacks, options) {
       sc.rotation.y = 0.2;
       R.add(sc);
     }
-    courier = makeCourier(T, R, -W / 2 + 4.6, -D / 2 + 1.4);
-    jobs.length = 0;
     const ya = (x, z) => R.position.clone().add(new THREE.Vector3(x, 0, z));
     spots.set("yard", {
       pingpong: [ya(-W / 2 + 5.8, 1.2), ya(-W / 2 + 8.2, 1.2)],
@@ -1962,6 +2013,324 @@ export function mountOffice(root, callbacks, options) {
     });
     yard.forEach((a) => (a.room = "yard"));
     yard.forEach((a, i) => addAgent(T, a, R, -5 + i * 10, 0.4, true, 40 + i));
+  }
+
+  // ---------- lobby: logo wall, reception, waiting sofa, a glass meeting room; the orange-cap courier waits here ----------
+  function buildLobby(T, x0, W, D) {
+    const R = new THREE.Group();
+    R.position.set(x0 + W / 2, 0, -D / 2);
+    world.add(R);
+    roomCenters.push({ name: "Sảnh", pos: R.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: Math.min(1.5, 30 / Math.max(W, D)) });
+    const acc = new THREE.Color(T.ui["--acc"]).getHex();
+    R.add(M(G.box, toon(0xffffff, { map: floorTex(T.floor, [W / 2, D / 2]) }), [0, -0.1, 0], [W, 0.2, D]));
+    R.add(M(G.box, toon(T.wall[0]), [0, 1.8, -D / 2], [W, 3.8, 0.25]));
+    R.add(M(G.box, toon(T.wall[0]), [-W / 2, 0.45, 0], [0.25, 0.9, D]));
+    R.add(M(G.box, toon(T.trim), [0, 3.75, -D / 2 + 0.05], [W, 0.12, 0.35]));
+    const logo = tex(512, 160, (g, w, h) => {
+      g.fillStyle = T.ui["--card"];
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = T.ui["--acc"];
+      g.fillRect(28, 44, 72, 72);
+      g.fillStyle = "#fff";
+      g.font = `800 52px "${FONT}", sans-serif`;
+      g.fillText("›_", 36, 100);
+      g.fillStyle = T.ui["--text"];
+      g.font = `800 64px "${FONT}", sans-serif`;
+      g.fillText("ikeTerm", 124, 104);
+      g.fillStyle = T.ui["--mut"] ?? "#999";
+      g.font = `500 22px "${FONT}", sans-serif`;
+      g.fillText("agents at work", 128, 140);
+    });
+    R.add(M(G.box, new THREE.MeshBasicMaterial({ map: logo, toneMapped: false }), [-2.0, 2.2, -D / 2 + 0.15], [4.6, 1.44, 0.04]));
+    const desk = new THREE.Group();
+    desk.position.set(-2.4, 0, -D / 2 + 3.0);
+    R.add(desk);
+    desk.add(
+      M(G.box, toon(0xf3f1ec), [0, 0.55, 0], [3.2, 1.1, 0.7], [0, 0, 0], 0.03),
+      M(G.box, toon(0xf3f1ec), [1.85, 0.55, -0.55], [0.7, 1.1, 1.8], [0, 0, 0], 0.03),
+      M(G.box, glow(acc), [0, 0.75, 0.36], [3.2, 0.08, 0.01]),
+      M(G.box, toon(T.wood[0]), [0.3, 1.13, 0], [3.8, 0.06, 0.85], [0, 0, 0], 0.03),
+      M(G.box, toon(0x1d1f27), [-0.6, 1.35, -0.1], [0.5, 0.34, 0.04], [0, 0.3, 0], 0.06),
+    );
+    const sofa = new THREE.Group();
+    sofa.position.set(-W / 2 + 1.6, 0, D / 2 - 1.6);
+    sofa.rotation.y = Math.PI / 2;
+    R.add(sofa);
+    const rug = new THREE.Color(T.rug[0]).getHex();
+    sofa.add(M(G.box, toon(rug), [0, 0.22, 0], [2.2, 0.3, 0.65], [0, 0, 0], 0.03), M(G.box, toon(rug), [0, 0.5, -0.27], [2.2, 0.5, 0.15], [0, 0, 0], 0.03));
+    R.add(M(G.cyl, toon(T.wood[0]), [-W / 2 + 2.7, 0.22, D / 2 - 1.6], [0.45, 0.05, 0.45], [0, 0, 0], 0.06));
+    for (const [px, pz] of [
+      [-W / 2 + 0.6, -D / 2 + 0.7],
+      [W / 2 - 3.6, -D / 2 + 0.7],
+      [-W / 2 + 0.6, D / 2 - 0.5],
+    ]) {
+      const pt = plant(T);
+      pt.scale.setScalar(1.4);
+      pt.position.set(px, 0, pz);
+      R.add(pt);
+    }
+    const mr = new THREE.Group();
+    mr.position.set(W / 2 - 1.7, 0, -D / 2 + 2.0);
+    R.add(mr);
+    const glass = new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+    for (const [x, z, sx, sz] of [
+      [-1.5, 0, 0.05, 3.6],
+      [0, 1.8, 3.0, 0.05],
+    ]) {
+      mr.add(M(G.box, glass, [x, 1.2, z], [sx, 2.4, sz]));
+      mr.add(M(G.box, toon(0x2a2d36), [x, 2.42, z], [Math.max(sx, 0.06), 0.06, Math.max(sz, 0.06)]));
+    }
+    mr.add(M(G.box, toon(T.wood[0]), [0, 0.42, 0], [1.6, 0.06, 1.0], [0, 0, 0], 0.04), M(G.cyl, toon(T.wood[1]), [0, 0.2, 0], [0.08, 0.4, 0.08]));
+    for (const [x, z] of [
+      [-0.55, -0.8],
+      [0.55, -0.8],
+      [-0.55, 0.8],
+      [0.55, 0.8],
+    ])
+      mr.add(M(G.box, toon(0x3a3d48), [x, 0.3, z], [0.4, 0.06, 0.4], [0, 0, 0], 0.08));
+    mr.add(M(G.box, toon(0xffffff), [0, 1.5, -1.7], [1.8, 1.0, 0.04]));
+    const ml = label(tr("Phòng họp"), { kind: "sign", size: 0.26, color: T.ui["--text"], plate: T.ui["--card"] + "ee", edge: T.ui["--gold"] + "88" });
+    ml.position.set(0, 2.7, 1.8);
+    mr.add(ml);
+    const rl = label(tr("Sảnh · lễ tân"), {
+      kind: "room",
+      color: T.ui["--gold"],
+      size: 0.7,
+      plate: T.ui["--card"] + "dd",
+      edge: T.ui["--gold"] + "88",
+      font: `800 44px "${FONT}", sans-serif`,
+    });
+    rl.position.set(0, 4.5, -D / 2);
+    R.add(rl);
+    const pl = new THREE.PointLight(T.light, 12, Math.max(W, D), 1.4);
+    pl.position.set(0, 3, 0);
+    R.add(pl);
+    lights.push(pl);
+    courier = makeCourier(T, R, 0.4, -D / 2 + 4.6);
+  }
+  /** A whiteboard with sticky notes for a project room's back wall. */
+  function whiteboard(n) {
+    const g = new THREE.Group();
+    g.add(M(G.box, toon(0xf7f7f4), [0, 0, 0], [2.4, 1.3, 0.05], [0, 0, 0], 0.03), M(G.box, toon(0x9aa0aa), [0, -0.7, 0.06], [2.4, 0.06, 0.1]));
+    for (let k = 0; k < 9; k++)
+      g.add(
+        M(
+          G.box,
+          toon([0xffd34f, 0xff9ab0, 0x9be7c4, 0x9cc8ff][(k + n) % 4]),
+          [-0.85 + (k % 3) * 0.85 + ((k * 7 + n) % 3) * 0.06, 0.32 - Math.floor(k / 3) * 0.36, 0.035],
+          [0.26, 0.26, 0.01],
+        ),
+      );
+    return g;
+  }
+
+  // ---------- Monitor room: one watcher per monitor, a video wall of recent events, a courier of its own ----------
+  const TOOL_C = { Jira: 0x2684ff, GitLab: 0xfc6d26, GitHub: 0xc9d1d9, Sentry: 0xa78bfa, Lịch: 0xb48aff, Shell: 0x3ecf8e, ikeTerm: 0x5ad1e6 };
+  const MON_C = { ok: 0x3ecf8e, firing: 0xf5a524, error: 0xff4d6d, paused: 0x8a7a95 };
+  const MON_LABEL = { ok: "đang chạy", firing: "có sự kiện", error: "lỗi", paused: "tạm dừng" };
+  const toolHex = (tool) => "#" + (TOOL_C[tool] ?? 0xffffff).toString(16).padStart(6, "0");
+  let wallCanvas = null,
+    wallTexture = null;
+  function stationSize() {
+    const per = 3,
+      rows = Math.max(1, Math.ceil(monitors.length / per));
+    return { per, SW: per * 4.6 + 1.6, SD: rows * 4.4 + 5.4 };
+  }
+  function buildStation(T, x0, { per, SW, SD }) {
+    watchers = [];
+    const R = new THREE.Group();
+    R.position.set(x0 + SW / 2, 0, -SD / 2);
+    world.add(R);
+    roomCenters.push({ name: "Phòng Monitor", pos: R.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: Math.min(1.5, 30 / Math.max(SW, SD)) });
+    const acc = new THREE.Color(T.ui["--acc"]).getHex();
+    R.add(M(G.box, toon(new THREE.Color(T.ui["--card"]).getHex()), [0, -0.1, 0], [SW, 0.2, SD]));
+    for (let gx = -SW / 2 + 1; gx < SW / 2; gx += 1.2) R.add(M(G.box, glow(acc, { transparent: true, opacity: 0.14 }), [gx, 0.005, 0], [0.025, 0.01, SD]));
+    for (let gz = -SD / 2 + 1; gz < SD / 2; gz += 1.2) R.add(M(G.box, glow(acc, { transparent: true, opacity: 0.14 }), [0, 0.005, gz], [SW, 0.01, 0.025]));
+    R.add(M(G.box, toon(T.wall[0]), [0, 1.8, -SD / 2], [SW, 3.8, 0.25]));
+    R.add(M(G.box, toon(T.wall[0]), [SW / 2, 0.45, 0], [0.25, 0.9, SD]));
+    R.add(M(G.box, toon(T.trim), [0, 3.75, -SD / 2 + 0.05], [SW, 0.12, 0.35]));
+    // video wall: recent events from every monitor
+    wallCanvas = document.createElement("canvas");
+    wallCanvas.width = 1024;
+    wallCanvas.height = 400;
+    wallTexture = new THREE.CanvasTexture(wallCanvas);
+    wallTexture.colorSpace = THREE.SRGBColorSpace;
+    const ww = Math.min(SW - 2.4, 7.4),
+      wh = (ww * 400) / 1024; // stays inside the 3.8 high wall
+    R.add(M(G.box, toon(0x15151c), [0, 2.15, -SD / 2 + 0.16], [ww + 0.25, wh + 0.25, 0.08], [0, 0, 0], 0.03));
+    const scr = new THREE.Mesh(G.plane, new THREE.MeshBasicMaterial({ map: wallTexture, toneMapped: false }));
+    scr.scale.set(ww, wh, 1);
+    scr.position.set(0, 2.15, -SD / 2 + 0.21);
+    R.add(scr);
+    const pl = new THREE.PointLight(acc, 10, Math.max(SW, SD), 1.4);
+    pl.position.set(0, 3, 0);
+    R.add(pl);
+    lights.push(pl);
+    const rl = label(tr("Phòng Monitor"), {
+      kind: "room",
+      color: T.ui["--gold"],
+      size: 0.7,
+      plate: T.ui["--card"] + "dd",
+      edge: T.ui["--gold"] + "88",
+      font: `800 44px "${FONT}", sans-serif`,
+    });
+    rl.position.set(0, 4.5, -SD / 2);
+    R.add(rl);
+    // server racks by the side wall
+    for (const rz of [-SD / 2 + 1.2, -SD / 2 + 2.2]) {
+      const rk = new THREE.Group();
+      rk.position.set(SW / 2 - 0.6, 0, rz);
+      R.add(rk);
+      rk.add(M(G.box, toon(0x1b1d24), [0, 1.0, 0], [0.7, 2.0, 0.8], [0, 0, 0], 0.03));
+      for (let k = 0; k < 8; k++)
+        rk.add(M(G.box, glow([0x3ecf8e, 0x4fc3f7, 0xf5a524][k % 3]), [-0.36, 0.3 + k * 0.22, -0.2 + (k % 3) * 0.12], [0.01, 0.05, 0.08]));
+    }
+    monitors.forEach((m, i) => addWatcher(T, m, R, ((i % per) - (per - 1) / 2) * 4.6, -SD / 2 + 3.4 + Math.floor(i / per) * 4.4));
+    for (const px of [-SW / 2 + 0.7, SW / 2 - 0.7]) {
+      const pt = plant(T);
+      pt.position.set(px, 0, SD / 2 - 0.7);
+      R.add(pt);
+    }
+    mcourier = makeCourier(T, R, -SW / 2 + 1.4, SD / 2 - 1.0, { cap: 0x4fc3f7, plate: "rgba(79,195,247,.95)", hash: 0.2 });
+    drawWall();
+  }
+  function addWatcher(T, m, R, x, z) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    R.add(g);
+    const it = { data: { name: m.name, helper: false, monitor: true, mon: m }, group: g, hud: new THREE.Group(), k: 1 };
+    g.add(it.hud);
+    const tc = TOOL_C[m.tool] ?? 0xffffff,
+      desk = new THREE.Group();
+    desk.position.set(0, 0, 0.8);
+    g.add(desk);
+    desk.add(M(G.box, toon(T.wood[0]), [0, 0.4, 0], [1.9, 0.08, 0.62], [0, 0, 0], 0.04));
+    for (const sx of [-0.85, 0.85]) desk.add(M(G.box, toon(T.wood[1]), [sx, 0.19, 0], [0.08, 0.38, 0.5]));
+    desk.add(M(G.box, toon(T.wood[1]), [0, 0.25, 0.27], [1.7, 0.3, 0.04]), M(G.box, glow(tc), [0, 0.3, 0.295], [1.7, 0.06, 0.01]));
+    // three low screens facing the watcher, so the face stays visible over them
+    for (const sx of [-0.55, 0, 0.55]) {
+      desk.add(M(G.box, toon(0x1d1f27), [sx, 0.6, 0.12], [0.48, 0.32, 0.03], [0, sx * -0.6, 0], 0.08));
+      desk.add(M(G.box, glow(tc, { transparent: true, opacity: 0.85 }), [sx, 0.6, 0.1], [0.42, 0.26, 0.005], [0, sx * -0.6, 0]));
+    }
+    g.add(M(G.box, toon(T.wood[1]), [0, 0.62, -0.42], [0.62, 0.7, 0.08], [0, 0, 0], 0.05));
+    g.add(M(G.cyl, toon(0x15101a), [1.15, 0.6, 0.8], [0.04, 1.2, 0.04]));
+    it.lamp = new THREE.Mesh(G.sph, new THREE.MeshBasicMaterial({ color: MON_C[m.state] ?? MON_C.ok }));
+    it.lamp.position.set(1.15, 1.25, 0.8);
+    it.lamp.scale.setScalar(0.14);
+    g.add(it.lamp);
+    it.ch = CH.makeChibi(+ctype.value || 0, CH.outfitFor("mon " + m.id), CH.hashOf("mon " + m.id));
+    it.ch.g.scale.setScalar(1.15);
+    g.add(it.ch.g);
+    it.ch.body.add(heldProp("monitor"));
+    const nl = label(`${m.tool} · ${m.name}`, { kind: "staff", size: 0.3, color: T.ui["--text"], plate: T.ui["--card"] + "e6", edge: toolHex(m.tool) });
+    nl.position.set(0, 2.1, 0);
+    it.hud.add(nl);
+    it.sub = label(`${m.project} → ${m.targetName}`, {
+      kind: "helper",
+      size: 0.22,
+      color: T.ui["--text"],
+      plate: T.ui["--card"] + "cc",
+      edge: toolHex(m.tool) + "88",
+    });
+    it.sub.position.set(0, 0.25, 1.45);
+    it.hud.add(it.sub);
+    nl.element.onclick = () => showMon(it);
+    nl.element.title = tr("Mở monitor");
+    it.ch.g.traverse((o) => {
+      if (o.isMesh) {
+        o.userData.monitor = it;
+        pickable.push(o);
+      }
+    });
+    it.lamp.userData.monitor = it;
+    pickable.push(it.lamp);
+    watchers.push(it);
+  }
+  function setLamp(w) {
+    w.lamp.material.color.setHex(MON_C[w.firingUntil > now() ? "firing" : w.data.mon.state] ?? MON_C.ok);
+    invalidate();
+  }
+  function drawWall() {
+    if (!wallCanvas) return;
+    const g = wallCanvas.getContext("2d"),
+      W = 1024,
+      H = 400;
+    g.fillStyle = "#0b0f1a";
+    g.fillRect(0, 0, W, H);
+    g.font = `700 30px "${FONT}", sans-serif`;
+    if (!monitors.length) {
+      g.fillStyle = "#8d9ab8";
+      g.fillText(tr("Chưa có monitor"), 28, 48);
+    } else {
+      const on = monitors.filter((m) => m.state !== "paused").length,
+        err = monitors.filter((m) => m.state === "error").length;
+      g.fillStyle = "#7cf0b9";
+      g.fillText(tr("● {n} monitor đang chạy", { n: on }), 28, 48);
+      if (err) {
+        g.fillStyle = "#ff6b86";
+        g.fillText(tr("▲ {n} lỗi", { n: err }), 520, 48);
+      }
+    }
+    g.fillStyle = "#2a3350";
+    g.fillRect(28, 66, W - 56, 2);
+    monFeed.slice(0, 6).forEach((e, i) => {
+      const y = 112 + i * 48;
+      g.fillStyle = toolHex(e.tool);
+      g.fillRect(28, y - 28, 8, 36);
+      g.fillStyle = "#8d9ab8";
+      g.font = "500 22px ui-monospace, Menlo, monospace";
+      g.fillText(e.time, 50, y);
+      g.fillStyle = i === 0 ? "#ffffff" : "#c9d3ea";
+      g.font = `${i === 0 ? 700 : 500} 26px "${FONT}", sans-serif`;
+      const txt = `${e.tool} · ${e.text}`;
+      g.fillText(txt.length > 56 ? txt.slice(0, 55) + "…" : txt, 140, y);
+    });
+    if (wallTexture) wallTexture.needsUpdate = true;
+    invalidate();
+  }
+  const hhmm = () => new Date().toTimeString().slice(0, 5);
+  /** One event: the watcher calls it out, the wall and the card log show it; on auto-send the Monitor-room Culi carries it to the target. `quiet` (history at mount) skips the call-out and the trip. */
+  function monitorEvent(e, quiet = false) {
+    const w = watchers.find((x) => x.data.mon.id === e.monitorId),
+      m = monitors.find((x) => x.id === e.monitorId);
+    if (!m) return;
+    const time = e.time ?? hhmm();
+    monFeed.unshift({ time, tool: m.tool, text: e.text });
+    if (monFeed.length > 8) monFeed.length = 8;
+    m.log = [{ time, text: e.text }, ...(m.log ?? [])].slice(0, 5);
+    drawWall();
+    if (w && monOpen === w) showMon(w);
+    if (quiet || !w) return;
+    w.firingUntil = now() + 5;
+    setLamp(w);
+    later(() => setLamp(w), 5100);
+    talk(w, "🔔 " + (e.text.length > 40 ? e.text.slice(0, 39) + "…" : e.text), 2600);
+    sfx("pop");
+    const target = e.targetId && agents3d.find((x) => x.data.id === e.targetId && !x.data.helper);
+    if (target && m.deliver === "auto") courierJob(w, target, "📨 " + (e.text.length > 28 ? e.text.slice(0, 27) + "…" : e.text), tr("Đã nhận"), mcourier);
+  }
+  let monOpen = null;
+  function showMon(w) {
+    const el = $("monCard");
+    monOpen = w;
+    if (!w) {
+      el.classList.remove("open");
+      return;
+    }
+    showCard(null);
+    const m = w.data.mon,
+      col = "#" + (MON_C[m.state] ?? MON_C.ok).toString(16).padStart(6, "0");
+    el.innerHTML = `<h3>${esc(m.name)} <span class="pill" style="color:${col}">${tr(MON_LABEL[m.state] ?? m.state)}</span><button type="button" class="x" aria-label="${tr("Đóng")}">✕</button></h3>
+      <div class="mut">${esc(m.project)} · ${esc(m.kind)} · ${esc(m.tool)}</div>
+      ${m.error ? `<p class="err">${esc(m.error)}</p>` : ""}
+      <dl><dt>${tr("Params")}</dt><dd><code>${esc(m.params)}</code></dd><dt>${tr("Chu kỳ")}</dt><dd>${esc(m.every)}</dd>
+        <dt>${tr("Gửi tới")}</dt><dd>${esc(m.targetName)} · ${tr(m.deliver === "inbox" ? "hộp thư" : "tự gửi")}</dd><dt>${tr("Lần chạy cuối")}</dt><dd>${esc(m.last ?? "—")}</dd></dl>
+      <div class="mut">${tr("Sự kiện gần đây")}</div>
+      <ul>${(m.log ?? []).map((x) => `<li><span class="mut">${esc(x.time)}</span> ${esc(x.text)}</li>`).join("") || `<li class="mut">${tr("Chưa có sự kiện.")}</li>`}</ul>
+      <div class="row"><button type="button" class="primary" data-a="run">${tr("Chạy ngay")}</button><button type="button" data-a="toggle">${tr(m.state === "paused" ? "Tiếp tục" : "Tạm dừng")}</button><button type="button" data-a="edit">${tr("Sửa…")}</button></div>`;
+    el.classList.add("open");
+    el.querySelector(".x").onclick = () => showMon(null);
+    el.querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => callbacks.monitor(m.id, b.dataset.a)));
   }
 
   /** What a helper chibi holds: a clipboard for a subagent, a laptop for a bash command, a magnifier for Monitor, books for a workflow. */
@@ -2414,7 +2783,7 @@ export function mountOffice(root, callbacks, options) {
         trips.splice(trips.indexOf(tp), 1);
       }
     }
-    for (const it of courier ? [...agents3d, courier] : agents3d) {
+    for (const it of [...agents3d, ...extras()]) {
       if (it.talkS && t2 > it.talkUntil) {
         it.hud.remove(it.talkS);
         it.talkS = null;
@@ -2447,8 +2816,7 @@ export function mountOffice(root, callbacks, options) {
       }
     }
   }
-  const lifeBusy = () =>
-    trips.length > 0 || balls.length > 0 || (courier ? [...agents3d, courier] : agents3d).some((it) => it.talkS || it.face || it.stretchUntil);
+  const lifeBusy = () => trips.length > 0 || balls.length > 0 || [...agents3d, ...extras()].some((it) => it.talkS || it.face || it.stretchUntil);
   const L = (k) => tr(k);
   /** One agent talks to another: walk over if they sit in different rooms and walking is on, else turn and talk in place. */
   /** One agent talks to another. Same worktree: they turn and talk in place. Same room (project), other worktree: the main
@@ -2480,29 +2848,33 @@ export function mountOffice(root, callbacks, options) {
     courierJob(a, b, L(lineA), L(lineB));
   }
   // ---------- the courier: one character that runs messages between rooms; it is not an agent ----------
-  let courier = null;
-  const jobs = [];
-  function makeCourier(T, R, x, z) {
+  let courier = null,
+    mcourier = null,
+    watchers = [];
+  const extras = () => [courier, mcourier, ...watchers].filter(Boolean);
+  /** A runner: orange cap in the lobby, blue cap in the Monitor room. Both are named Culi; their tags (like the watchers') are "staff", not "agent". */
+  function makeCourier(T, R, x, z, o = {}) {
+    const CAP = o.cap ?? 0xf5a524;
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     R.add(g);
-    const it = { data: { name: tr("Culi"), helper: false, courier: true }, group: g, hud: new THREE.Group(), k: 0.9, status: "idle" };
+    const it = { data: { name: tr("Culi"), helper: false, courier: true }, group: g, hud: new THREE.Group(), k: 0.9, status: "idle", jobs: [] };
     g.add(it.hud);
-    it.ch = CH.makeChibi(6, "none", 0.55);
+    it.ch = CH.makeChibi(6, "none", o.hash ?? 0.55);
     it.ch.g.scale.setScalar(1.0);
     g.add(it.ch.g); // the hoodie avatar style
     const cap = new THREE.Group();
     cap.position.y = it.ch.top - 0.18;
     it.ch.head.parent.add(cap);
     cap.add(
-      M(G.hairCap, toon(0xf5a524), [0, 0, 0], [0.4, 0.3, 0.4], [-0.1, 0, 0], 0.04),
-      M(G.cyl, toon(0xf5a524), [0, -0.02, 0.32], [0.2, 0.02, 0.16], [0.2, 0, 0], 0.1),
+      M(G.hairCap, toon(CAP), [0, 0, 0], [0.4, 0.3, 0.4], [-0.1, 0, 0], 0.04),
+      M(G.cyl, toon(CAP), [0, -0.02, 0.32], [0.2, 0.02, 0.16], [0.2, 0, 0], 0.1),
     );
     it.ch.body.add(
       M(G.box, toon(0x7a4a2a), [0.2, 0.32, -0.08], [0.12, 0.2, 0.26], [0, 0, 0.15], 0.08),
-      M(G.box, toon(0xf5a524), [0.27, 0.36, -0.08], [0.01, 0.06, 0.18]),
+      M(G.box, toon(CAP), [0.27, 0.36, -0.08], [0.01, 0.06, 0.18]),
     );
-    const nl = label(tr("Culi"), { kind: "agent", size: 0.26, color: "#1a1020", plate: "rgba(245,165,36,.95)", edge: "rgba(0,0,0,.3)" });
+    const nl = label(tr("Culi"), { kind: "staff", size: 0.26, color: "#1a1020", plate: o.plate ?? "rgba(245,165,36,.95)", edge: "rgba(0,0,0,.3)" });
     nl.position.set(0, 1.9, 0);
     it.hud.add(nl);
     it.vehicle = vehicle(T);
@@ -2512,15 +2884,15 @@ export function mountOffice(root, callbacks, options) {
     return it;
   }
   /** Queues a delivery: ride to `from`, take the message, ride to `to`, hand it over, bring the answer back, ride home. */
-  function courierJob(from, to, ask, answer) {
-    jobs.push({ from, to, ask, answer });
-    if (jobs.length > 6) jobs.shift();
-    runCourier();
+  function courierJob(from, to, ask, answer, c = courier) {
+    if (!c) return;
+    c.jobs.push({ from, to, ask, answer });
+    if (c.jobs.length > 6) c.jobs.shift();
+    runCourier(c);
   }
-  function runCourier() {
-    if (!courier || courier.job || !jobs.length) return;
-    const c = courier,
-      job = (c.job = jobs.shift());
+  function runCourier(c) {
+    if (!c || c.job || !c.jobs.length) return;
+    const job = (c.job = c.jobs.shift());
     const leg = (target, arrive, next) =>
       walk(
         c,
@@ -2572,7 +2944,7 @@ export function mountOffice(root, callbacks, options) {
                   () => {
                     c.job = null;
                     c.ch.g.rotation.y = 0;
-                    later(runCourier, 300);
+                    later(() => runCourier(c), 300);
                     return 0.1;
                   },
                   { stay: true, ride: true },
@@ -2833,7 +3205,9 @@ export function mountOffice(root, callbacks, options) {
     const r = canvas.getBoundingClientRect();
     ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ptr, camera);
-    const hit = ray.intersectObjects(pickable, false).find((h) => h.object.userData.agent);
+    const hit = ray.intersectObjects(pickable, false).find((h) => h.object.userData.agent || h.object.userData.monitor);
+    if (hit?.object.userData.monitor) return showMon(hit.object.userData.monitor);
+    showMon(null);
     showCard(hit?.object.userData.agent ?? null);
   });
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -3065,7 +3439,10 @@ export function mountOffice(root, callbacks, options) {
     talk(it, "“" + (text.length > 28 ? text.slice(0, 27) + "…" : text) + "”", 5000);
   }
   onDoc("keydown", (e) => {
-    if (e.key === "Escape" && !(e.target instanceof HTMLTextAreaElement)) showCard(null);
+    if (e.key === "Escape" && !(e.target instanceof HTMLTextAreaElement)) {
+      showCard(null);
+      showMon(null);
+    }
   });
 
   // ---------- controls: theme, option, timeline ----------
@@ -3621,6 +3998,7 @@ export function mountOffice(root, callbacks, options) {
         ]),
       ]),
       d.yard.map((a) => a.id),
+      (d.monitors ?? []).map((m) => [m.id, m.name, m.tool, m.project, m.targetName]),
     ]);
   function update(data) {
     const ids = new Set();
@@ -3635,6 +4013,8 @@ export function mountOffice(root, callbacks, options) {
     }));
     rooms = projects.flatMap((p) => p.worktrees);
     yard = data.yard.map((a) => (ids.add(a.id), toInternal(a, "yard")));
+    // Keep each monitor's object (its card log lives on it); refresh its fields.
+    monitors = (data.monitors ?? []).map((m) => Object.assign(monitors.find((x) => x.id === m.id) ?? {}, m));
     for (const id of known.keys()) if (!ids.has(id)) known.delete(id);
     // Subagents that started or finished since the last poll become dispatch and result events.
     const subs = new Map(),
@@ -3657,6 +4037,7 @@ export function mountOffice(root, callbacks, options) {
         const it = agents3d.find((x) => x.data.id === keep);
         showCard(it ?? null);
       }
+      if (monOpen) showMon(watchers.find((w) => w.data.mon.id === monOpen.data.mon.id) ?? null);
       if (!flewFirst && projects.length && sized) {
         flewFirst = true;
         flyTo(roomCenters[0].pos, roomCenters[0].zoom);
@@ -3665,6 +4046,12 @@ export function mountOffice(root, callbacks, options) {
     } else {
       applyStatus();
       if (selected) refreshCard(selected);
+      for (const w of watchers) {
+        w.data.mon = monitors.find((m) => m.id === w.data.mon.id) ?? w.data.mon;
+        setLamp(w);
+      }
+      drawWall();
+      if (monOpen) showMon(watchers.find((w) => w === monOpen) ?? null);
     }
     for (const [kind, agentId, subId, desc] of events) {
       const main = agents3d.find((x) => x.data.id === agentId && !x.data.helper),
@@ -3716,5 +4103,5 @@ export function mountOffice(root, callbacks, options) {
     root.innerHTML = "";
     root.classList.remove("office-root");
   }
-  return { update, setOptions, setActive, destroy };
+  return { update, setOptions, setActive, destroy, monitorEvent };
 }

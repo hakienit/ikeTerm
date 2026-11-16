@@ -6,11 +6,24 @@ import { tr, useLang } from "@/lib/i18n";
 import { officeMode } from "@/lib/officeMode";
 import { currentThemeId } from "@/lib/themes";
 import { useBackgroundSessions, useListeningPorts, usageText } from "@/lib/tracking";
-import { mountOffice, type OfficeAction, type OfficeAgent, type OfficeData, type OfficeScene, type OfficeSession } from "@/office/scene.js";
+import {
+  mountOffice,
+  type OfficeAction,
+  type OfficeAgent,
+  type OfficeData,
+  type OfficeMonitor,
+  type OfficeMonitorEvent,
+  type OfficeScene,
+  type OfficeSession,
+} from "@/office/scene.js";
 import type { Activity, AgentInfo, Tab, TabUsage, Worktree } from "@/types";
 
 /** A busy agent whose transcript has not moved for this long shows as stuck (same rule as the Agents board's note). */
 const STUCK_MS = 10 * 60_000;
+/** One stable empty list, so a missing prop does not rebuild the scene data on every render. */
+const NONE: never[] = [];
+
+export type MonitorAction = "run" | "toggle" | "edit";
 
 /** What `session_digest` returns. */
 type Digest = {
@@ -39,6 +52,11 @@ type Props = {
   /** Opens an agent tab in a worktree and pastes `prompt` once the agent is up. */
   onAssign: (repo: string | null, cwd: string | null, kind: string, prompt: string) => void;
   onError: (message: string) => void;
+  /** Monitors of every repo, for the Monitor room. */
+  monitors?: OfficeMonitor[];
+  /** Newest first. Events already here when the view mounts are only logged, not called out. */
+  monitorEvents?: (OfficeMonitorEvent & { id: string })[];
+  onMonitor?: (id: string, action: MonitorAction) => void;
 };
 
 const write = (id: string, data: string) => invoke("pty_write", { id, data });
@@ -50,15 +68,30 @@ const command = async (id: string, text: string) => {
 };
 
 /** Agents as chibis in a 3D office: one room per repo, one corner per worktree, one desk per agent tab. */
-export default function OfficeView({ visible, tabs, agents, activity, worktrees, usage, queued, onSend, onOpen, onAssign, onError }: Props) {
+export default function OfficeView({
+  visible,
+  tabs,
+  agents,
+  activity,
+  worktrees,
+  usage,
+  queued,
+  onSend,
+  onOpen,
+  onAssign,
+  onError,
+  monitors = NONE,
+  monitorEvents = NONE,
+  onMonitor,
+}: Props) {
   const lang = useLang();
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<OfficeScene | null>(null);
   /** Set when the scene could not start, such as without WebGL. */
   const [failed, setFailed] = useState<string | null>(null);
   // The scene keeps one set of callbacks for its lifetime; they read the latest props through this ref.
-  const live = useRef({ tabs, agents, onSend, onOpen, onAssign, onError, keys: new Map<string, { repo: string | null; cwd: string | null }>() });
-  live.current = { ...live.current, tabs, agents, onSend, onOpen, onAssign, onError };
+  const live = useRef({ tabs, agents, onSend, onOpen, onAssign, onError, onMonitor, keys: new Map<string, { repo: string | null; cwd: string | null }>() });
+  live.current = { ...live.current, tabs, agents, onSend, onOpen, onAssign, onError, onMonitor };
 
   const ports = useListeningPorts(
     tabs.flatMap((t) => (t.pid ? [t.pid] : [])),
@@ -122,8 +155,8 @@ export default function OfficeView({ visible, tabs, agents, activity, worktrees,
         subs: [],
         tasks: [],
       }));
-    return { projects, yard };
-  }, [tabs, agents, worktrees, usage, queued, activity, ports, background]);
+    return { projects, yard, monitors };
+  }, [tabs, agents, worktrees, usage, queued, activity, ports, background, monitors]);
 
   // Mounted once (per language); the scene then lives behind the terminal so music keeps playing.
   useEffect(() => {
@@ -163,6 +196,7 @@ export default function OfficeView({ visible, tabs, agents, activity, worktrees,
             return { ...d, contextLimit: (d.contextUsed ?? 0) > 200_000 ? 1_000_000 : 200_000 };
           },
           confirm: (message) => confirmDialog(message, { kind: "warning", title: "Office" }),
+          monitor: (id, action) => live.current.onMonitor?.(id, action),
         },
         { lang, mode: officeMode(), appTheme: currentThemeId() },
       );
@@ -180,6 +214,16 @@ export default function OfficeView({ visible, tabs, agents, activity, worktrees,
   }, [lang]);
 
   useEffect(() => scene.current?.update(data), [data, lang]);
+  // Each event once per scene, oldest first. A new scene (first mount, language change) gets the existing ones as quiet history.
+  const seen = useRef<{ scene: OfficeScene | null; ids: Set<string> }>({ scene: null, ids: new Set() });
+  useEffect(() => {
+    const s = scene.current;
+    if (!s) return;
+    const quiet = seen.current.scene !== s;
+    if (quiet) seen.current = { scene: s, ids: new Set() };
+    for (const e of [...monitorEvents].reverse()) if (!seen.current.ids.has(e.id)) s.monitorEvent(e, quiet);
+    seen.current.ids = new Set(monitorEvents.map((e) => e.id));
+  }, [monitorEvents, data, lang]);
   useEffect(() => {
     scene.current?.setActive(visible);
     if (visible) scene.current?.setOptions({ mode: officeMode() });
