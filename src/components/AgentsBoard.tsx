@@ -18,6 +18,9 @@ type Props = {
   queued: Record<string, string>;
   onOpen: (tab: Tab) => void;
   onStop: (id: string) => void;
+  /** Running background commands and subagents of a tab. */
+  tasksOf?: (id: string) => number;
+  onTasks?: () => void;
 };
 
 const TAIL_LINES = 6;
@@ -27,7 +30,7 @@ const TAIL_MS = 2000;
 const columnOf = (a: AgentInfo | undefined) => (needsYou(a) ? 0 : a && a.status !== "idle" ? 1 : 2);
 
 /** Every Claude tab of the repo as a card, grouped by what the agent is doing. Opening a card returns to the terminal view. */
-export function AgentsBoard({ tabs, agents, worktrees, queued, onOpen, onStop }: Props) {
+export function AgentsBoard({ tabs, agents, worktrees, queued, onOpen, onStop, tasksOf, onTasks }: Props) {
   const now = useNow();
   const columns = [
     { title: tr("Cần bạn"), dot: "bg-state-waiting" },
@@ -92,6 +95,16 @@ export function AgentsBoard({ tabs, agents, worktrees, queued, onOpen, onStop }:
                       <span title={agent ? queueNote(agent.status) : undefined} className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell">
                         {tr("1 prompt chờ")}
                       </span>
+                    )}
+                    {(tasksOf?.(t.id) ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        className="rounded-full bg-state-busy/15 px-2 py-0.5 text-xs text-state-busy hover:bg-state-busy/25"
+                        title={tr("Lệnh nền và subagent đang chạy. Bấm để xem và dừng.")}
+                        onClick={onTasks}
+                      >
+                        {tr("{count} tác vụ nền", { count: tasksOf!(t.id) })}
+                      </button>
                     )}
                     <span className="ml-auto flex gap-2">
                       {agent && !t.exited && (agent.status === "busy" || agent.status === "shell" || needsYou(agent)) && (

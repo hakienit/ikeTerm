@@ -47,7 +47,6 @@ type Props = {
   accounts: ClaudeAccount[];
   /** config_dir of the account claude tabs use now, or null for the system one. */
   inUse: string | null;
-  onSwitch: (configDir: string | null, name: string) => void;
   onDetails: () => void;
   onManage: () => void;
 };
@@ -57,7 +56,7 @@ type Props = {
  * a button to switch to another (restarts the Claude tabs), and links to Usage and Accounts in Settings.
  * Quota is read only while the panel is open, at most every 5 minutes.
  */
-export function QuotaMenu({ accounts, inUse, onSwitch, onDetails, onManage }: Props) {
+export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
   const [open, setOpen] = useState(false);
   const [quotas, setQuotas] = useState<Record<string, AccountQuota>>({});
   /** When the refresh button may be used again (ms). Rust allows one refresh per 5 minutes. */
@@ -141,29 +140,6 @@ export function QuotaMenu({ accounts, inUse, onSwitch, onDetails, onManage }: Pr
               {statusText(currentQuota) && <span className="text-xs text-muted-foreground">{statusText(currentQuota)}</span>}
             </div>
           )}
-          {accounts
-            .filter((a) => a !== current)
-            .map((a) => {
-              const q = quotas[a.configDir];
-              return (
-                <div key={a.id} className="mt-2 flex flex-col gap-1.5 rounded-lg border p-2.5">
-                  <span className="flex items-center justify-between gap-2 text-sm">
-                    <span className="truncate">{a.email ?? tr("chưa đăng nhập")}</span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      aria-label={`${tr("Dùng")} ${a.email ?? a.configDir}`}
-                      onClick={() => onSwitch(a.source === "system" ? null : a.configDir, a.email ?? a.configDir)}
-                    >
-                      {tr("Dùng")}
-                    </Button>
-                  </span>
-                  <Bar label="5h" win={q?.quota?.fiveHour ?? null} />
-                  <Bar label="7d" win={q?.quota?.sevenDay ?? null} />
-                  {statusText(q) && <span className="text-xs text-muted-foreground">{statusText(q)}</span>}
-                </div>
-              );
-            })}
           <button type="button" onClick={onDetails} className="mt-2 flex w-full items-center justify-between rounded-md px-2 py-2 text-sm hover:bg-muted">
             {tr("Usage details & history")}
             <ChevronRight className="size-4" />

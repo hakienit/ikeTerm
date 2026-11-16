@@ -84,7 +84,7 @@ pub(crate) fn run(program: &str, args: &[&str]) -> String {
     Command::new(program).args(args).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn shell_info(app: AppHandle, pids: Vec<u32>) -> HashMap<u32, ShellInfo> {
     if pids.is_empty() || cfg!(windows) {
         return HashMap::new();
@@ -187,5 +187,37 @@ mod tests {
         assert_eq!(tree_usage(&rows, 100), TabUsage { cpu: 52.0, rss_kb: 3500 });
         assert_eq!(tree_usage(&rows, 300), TabUsage { cpu: 99.0, rss_kb: 9000 });
         assert_eq!(tree_usage(&rows, 999), TabUsage::default());
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemMemory {
+    total_bytes: u64,
+    /// What macOS's memory_pressure calls free: memory apps can get without swapping hard.
+    free_percent: u8,
+}
+
+/// "System-wide memory free percentage: 71%" as 71.
+fn free_percent(text: &str) -> Option<u8> {
+    text.lines().find_map(|l| l.strip_prefix("System-wide memory free percentage:")?.trim().trim_end_matches('%').parse().ok())
+}
+
+/// Physical memory and how much of it is free. None elsewhere than macOS. ponytail: Windows needs GlobalMemoryStatusEx.
+#[tauri::command(async)]
+pub fn system_memory() -> Option<SystemMemory> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let total_bytes = run("sysctl", &["-n", "hw.memsize"]).trim().parse().ok()?;
+    Some(SystemMemory { total_bytes, free_percent: free_percent(&run("memory_pressure", &["-Q"]))? })
+}
+
+#[cfg(test)]
+mod memory_tests {
+    #[test]
+    fn reads_the_free_percentage() {
+        assert_eq!(super::free_percent("The system has 17179869184 (1048576 pages with a page size of 16384).\nSystem-wide memory free percentage: 71%\n"), Some(71));
+        assert_eq!(super::free_percent("nothing"), None);
     }
 }

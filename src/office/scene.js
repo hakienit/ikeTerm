@@ -163,7 +163,7 @@ export function mountOffice(root, callbacks, options) {
     "+ Giao việc": "+ Assign task",
     "Toàn cảnh": "Overview",
     "giảm chuyển động": "reduce motion",
-    "sân sau": "yard",
+    "sân sau": "Yard",
     "busy: gõ phím": "busy: typing",
     "waiting: bóng thoại !": "waiting: speech bubble !",
     "shell: canh lọ thuốc": "shell: watching a potion",
@@ -267,7 +267,7 @@ export function mountOffice(root, callbacks, options) {
     "Thú bông": "Plush animal",
     "khối vuông": "blocky",
     "Robot mini": "Mini robot",
-    "Sân sau · session chạy nền (--bg)": "Yard · background sessions (--bg)",
+    "Sân sau": "Yard",
     "đang animate (≤30)": "animating (≤30)",
     "đứng yên": "still",
     Subagent: "Subagent",
@@ -315,6 +315,8 @@ export function mountOffice(root, callbacks, options) {
     "Đã dừng theo yêu cầu.": "Stopped on request.",
     "Subagents ({n})": "Subagents ({n})",
     "Tác vụ nền ({n})": "Background tasks ({n})",
+    Dừng: "Stop",
+    "Dừng lệnh nền này. Agent và các lệnh khác vẫn chạy.": "Stops this background command. The agent and its other commands keep running.",
     "Xong. Đã cập nhật và chạy kiểm tra, tất cả pass.": "Done. Updated and ran the checks, all pass.",
     "Đã xong việc: {t}": "Finished: {t}",
     "Chat…": "Chat…",
@@ -1949,7 +1951,7 @@ export function mountOffice(root, callbacks, options) {
     pl.position.set(0, 2.5, 1);
     R.add(pl);
     lights.push(pl);
-    const l = label("Sân sau · session chạy nền (--bg)", {
+    const l = label("Sân sau", {
       kind: "room",
       color: T.ui["--gold"],
       size: 0.5,
@@ -3361,7 +3363,7 @@ export function mountOffice(root, callbacks, options) {
         <div class="sec">${tr("Subagents ({n})", { n: subs.length })}</div>
         <ul>${subs.map(([ty, d, done]) => `<li>${done ? "✓" : "⟳"} <span>${esc(d)}</span> <code>${esc(ty)}</code></li>`).join("") || "<li>—</li>"}</ul>
         <div class="sec">${tr("Tác vụ nền ({n})", { n: tasks.length })}</div>
-        <ul>${tasks.map(([k, d, run]) => `<li>${run ? "⟳" : "✓"} <code>${esc(k)}</code> <span>${esc(d)}</span></li>`).join("") || "<li>—</li>"}</ul></div>`
+        <ul>${tasks.map(([k, d, run, id]) => `<li>${run ? "⟳" : "✓"} <code>${esc(k)}</code> <span>${esc(d)}</span>${run && id ? ` <button type="button" class="task-stop" data-task="${esc(id)}" title="${tr("Dừng lệnh nền này. Agent và các lệnh khác vẫn chạy.")}">${tr("Dừng")}</button>` : ""}</li>`).join("") || "<li>—</li>"}</ul></div>`
           : `<div class="msgs" role="log" aria-live="polite" aria-label="${tr("Hội thoại với {n}", { n: esc(a.name) })}">${msgsHtml(a, busy)}</div>
       ${
         bg
@@ -3383,6 +3385,7 @@ export function mountOffice(root, callbacks, options) {
         }),
     );
     el.querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => act(it, b.dataset.act)));
+    el.querySelectorAll("[data-task]").forEach((b) => (b.onclick = () => ((b.disabled = true), callbacks.stopTask?.(it.data.id, b.dataset.task))));
     el.querySelectorAll("[data-ans]").forEach((b) => (b.onclick = () => answer(it, b.dataset.ans)));
     const box = el.querySelector(".msgs");
     if (box) box.scrollTop = box.scrollHeight;

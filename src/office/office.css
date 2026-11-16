@@ -1226,3 +1226,19 @@
     transform: scale(0.95);
   }
 }
+
+.office-root .task-stop {
+  margin-left: auto;
+  font: inherit;
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--error);
+  color: var(--error);
+  background: transparent;
+  cursor: pointer;
+}
+.office-root .task-stop:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

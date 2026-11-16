@@ -137,3 +137,20 @@ Round 2 (2026-11-16, user: "P ổn, cần polish, dropdown theo design system; O
 - P: every native select is now the Office preview's dropdown (after `ui/dropdown-menu`: trigger with label, popover, group labels, check on the chosen item, arrows/Home/End/Enter/Escape); row and inbox actions open a `role=menu` with the same look (Chạy ngay, Sửa, Nhân bản, Lịch sử, Xoá; "Tab khác" lists the project's tabs). Switches use the accent like `ui/switch`. Rows got a kind icon with a status dot, tool tag, target line; the panel header shows running / error / paused counts; the dialog got icon cards, a step summary pinned at the bottom, grouped checkboxes and focus rings.
 - O: one office floor. Left to right: lobby (logo wall, reception desk, waiting sofa, glass meeting room), the project rooms, then the Monitor room (renamed from "Trạm Monitor", now with a server rack), all on one slab with a carpeted corridor in front and the yard running the full width. The orange-cap courier waits in the lobby, the blue-cap one in the Monitor room; both are just "Culi". Project rooms got a whiteboard with sticky notes.
 Evidence: headless Chromium, no console errors; dropdown keyboard selection, action menu and the whole dialog walked by script; panel has no horizontal scroll at 390 px; Office overview, lobby and Monitor room checked on screenshots. Not verified: a real Tauri window, Office at 390 px.
+
+## Sidebar with many worktrees, and the terminal grid (2026-11-16)
+
+`2026-11-16-sidebar-grid.html`: preview gate for how the sidebar shows a repo with a primary worktree, several feature worktrees and agents with many subagents, and how grid panes are chosen. Switches at the top compare the options.
+
+| ID | Option | Status |
+| --- | --- | --- |
+| A | Sidebar tree: primary pinned first (★), worktrees with tabs ordered needs-you → running → idle, worktrees without tabs folded into one row; each worktree has a colour swatch reused on pane chips | Draft |
+| B | Sidebar by state: primary on top, then groups Needs you / Running / Idle / No tabs | Draft |
+| S1 | Subagents as nested rows under their tab, at most 2, "+n" opens the rest | Draft |
+| S2 | Subagents as a count chip on the tab row | Draft |
+| G1 | Free grid: panes from any worktree of the repo; drag a tab from the sidebar into an empty slot or onto a pane to swap; "New pane" (⌘D) opens a dialog to pick repo, worktree (or a new one), what to open and a first prompt | Draft |
+| G2 | Worktree grid: picking a worktree fills the grid with that worktree's tabs | Draft |
+
+Every pane header carries its worktree chip, model and effort; Claude panes have the context footer. Evidence: headless Chromium, no page errors; drag, dialog and both modes exercised by script; no horizontal scroll at 390 px.
+
+Selection (user, 2026-11-17): A + S2 (count chip) + G1, plus a view menu at the top of the sidebar and collapsible projects. Implemented: sidebar view menu (fold worktrees without tabs, git numbers, subagent chip, sort by attention or name, collapse/expand every project), per-project collapse kept in localStorage, primary worktree pinned with ★ and a colour swatch per worktree, folding starts at three worktrees without tabs, more padding on rows and a 288 px default width. Grid: its own pane list saved with the session, tabs dragged from the sidebar (pointer events, since Tauri takes HTML5 drag and drop) replace a pane or add one, ⌘⇧D opens New pane (repo, worktree or a new one, preset, first prompt), ⌘D still splits with a shell, pane headers carry the worktree chip.

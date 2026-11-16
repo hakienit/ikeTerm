@@ -89,7 +89,7 @@ pub fn launch_config_dir(is_claude: bool, enabled: bool, chosen: Option<&str>, d
 }
 
 /// Adds an empty account. The page then opens a tab that runs `claude auth login --claudeai` in it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn account_add(app: AppHandle) -> Result<String, String> {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let system = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude");

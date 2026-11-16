@@ -62,7 +62,7 @@ fn git_bytes(path: &str, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 /// Top-level directory of the git repo that contains `path`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn repo_root(path: String) -> Result<String, String> {
     git(&path, &["rev-parse", "--show-toplevel"]).map_err(|_| tr(format!("Không phải git repo: {path}"), format!("Not a git repo: {path}")))
 }
@@ -102,7 +102,19 @@ fn valid_name(name: &str) -> bool {
 }
 
 /// Creates `<root>/<repo name>/<name>` on a new branch. An existing branch name is an error.
+#[cfg(test)]
 fn add_worktree(repo: &str, root: &Path, name: &str, branch: &str) -> Result<Worktree, String> {
+    add_worktree_from(repo, root, name, branch, None)
+}
+
+/// A new worktree with a new branch, started from `base` (a branch, tag or commit) or from HEAD when None.
+fn add_worktree_from(repo: &str, root: &Path, name: &str, branch: &str, base: Option<&str>) -> Result<Worktree, String> {
+    if let Some(b) = base {
+        // A ref that looks like an option, or names no commit, is refused before git sees it.
+        if b.starts_with('-') || git(repo, &["rev-parse", "--verify", "--quiet", &format!("{b}^{{commit}}")]).is_err() {
+            return Err(tr(format!("Không thấy nhánh hoặc commit gốc: {b}"), format!("No such base branch or commit: {b}")));
+        }
+    }
     if !valid_name(name) {
         return Err(tr("Tên task chỉ gồm chữ, số, '-', '_', '.' và không bắt đầu bằng '-' hoặc '.'.", "A task name has only letters, digits, '-', '_' and '.', and does not start with '-' or '.'."));
     }
@@ -120,7 +132,11 @@ fn add_worktree(repo: &str, root: &Path, name: &str, branch: &str) -> Result<Wor
     // `git worktree list` prints `C:/a/b` on Windows, and the app compares paths as text, so use that form here too.
     let path = path.to_string_lossy().into_owned();
     let path = if cfg!(windows) { path.replace('\\', "/") } else { path };
-    git(repo, &["worktree", "add", "-b", branch, &path])?;
+    let mut args = vec!["worktree", "add", "-b", branch, &path];
+    if let Some(b) = base {
+        args.push(b);
+    }
+    git(repo, &args)?;
     copy_worktree_include(Path::new(repo), Path::new(&path));
     Ok(Worktree {
         path,
@@ -562,9 +578,39 @@ pub fn worktree_list(repo: String) -> Result<Vec<Worktree>, String> {
 }
 
 #[tauri::command(async)]
-pub fn worktree_add(app: AppHandle, repo: String, name: String, branch: Option<String>) -> Result<Worktree, String> {
+pub fn worktree_add(app: AppHandle, repo: String, name: String, branch: Option<String>, base: Option<String>) -> Result<Worktree, String> {
     let root = crate::config::worktree_root(&app)?;
-    add_worktree(&repo, &root, &name, branch.as_deref().unwrap_or(&name))
+    add_worktree_from(&repo, &root, &name, branch.as_deref().unwrap_or(&name), base.as_deref().filter(|b| !b.is_empty()))
+}
+
+/// Renames the branch checked out in worktree `path` from `from` to `to`, only while it is still `from` and has no
+/// upstream (never pushed), so nothing outside this Mac knows the old name. A taken `to` gets `-2`, `-3`… Returns the name used.
+fn rename_branch(path: &str, from: &str, to: &str) -> Result<String, String> {
+    if to.starts_with('-') || git(path, &["check-ref-format", "--branch", to]).is_err() {
+        return Err(tr(format!("Tên branch không hợp lệ: {to}"), format!("Invalid branch name: {to}")));
+    }
+    let current = git(path, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    if current.trim() != from {
+        return Err(tr("Branch đã đổi, không đổi tên nữa.", "The branch changed; it is not renamed."));
+    }
+    if git(path, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).is_ok() {
+        return Err(tr("Branch đã push, không tự đổi tên.", "The branch was pushed; it is not renamed."));
+    }
+    let taken = |name: &str| git(path, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok();
+    let mut name = to.to_owned();
+    for n in 2.. {
+        if !taken(&name) {
+            break;
+        }
+        name = format!("{to}-{n}");
+    }
+    git(path, &["branch", "-m", from, &name])?;
+    Ok(name)
+}
+
+#[tauri::command(async)]
+pub fn branch_rename(path: String, from: String, to: String) -> Result<String, String> {
+    rename_branch(&path, &from, &to)
 }
 
 #[tauri::command(async)]
@@ -746,7 +792,7 @@ fn detect_scripts(dir: &Path) -> RepoScripts {
     RepoScripts::default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn repo_scripts(path: String) -> RepoScripts {
     detect_scripts(Path::new(&path))
 }
@@ -1006,6 +1052,51 @@ mod tests {
         git_fetch(p.into()).unwrap();
         git_pull(p.into()).unwrap();
         assert!(repo.join("b.txt").exists(), "pulled");
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_worktree_starts_from_the_chosen_base_and_a_bad_base_is_refused() {
+        let base = std::env::temp_dir().join(format!("iketerm-wtbase-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let base = fs::canonicalize(&base).unwrap();
+        let base = std::path::PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+        let repo = base.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        run(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("a.txt"), "a").unwrap();
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", "init"]);
+        run(&repo, &["checkout", "-q", "-b", "develop"]);
+        fs::write(repo.join("d.txt"), "d").unwrap();
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", "dev"]);
+        run(&repo, &["checkout", "-q", "main"]);
+        let r = repo.to_str().unwrap();
+        let wt = add_worktree_from(r, &base.join("wts"), "fix", "fix/a", Some("develop")).unwrap();
+        assert!(Path::new(&wt.path).join("d.txt").exists(), "started from develop, not from HEAD (main)");
+        assert!(add_worktree_from(r, &base.join("wts"), "x", "x", Some("--upload-pack=evil")).is_err());
+        assert!(add_worktree_from(r, &base.join("wts"), "y", "y", Some("no-such-branch")).is_err());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn an_unpushed_branch_is_renamed_once_and_a_taken_name_gets_a_number() {
+        let base = std::env::temp_dir().join(format!("iketerm-rename-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let repo = base.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        run(&repo, &["init", "-q", "-b", "kelomi"]);
+        fs::write(repo.join("a.txt"), "a").unwrap();
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", "init"]);
+        run(&repo, &["branch", "fix-login"]);
+        let r = repo.to_str().unwrap();
+        assert_eq!(rename_branch(r, "kelomi", "fix-login").unwrap(), "fix-login-2", "fix-login is taken");
+        assert!(rename_branch(r, "kelomi", "other").is_err(), "no longer on kelomi");
+        assert!(rename_branch(r, "fix-login-2", "--evil").is_err());
         fs::remove_dir_all(&base).unwrap();
     }
 

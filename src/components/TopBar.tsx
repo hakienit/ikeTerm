@@ -1,6 +1,7 @@
 import {
   Activity,
   Armchair,
+  Cpu,
   ChartColumn,
   ChevronRight,
   Ellipsis,
@@ -40,12 +41,15 @@ type Props = {
   /** Accounts and the config dir claude tabs use now, for the quota menu. */
   accounts: ClaudeAccount[];
   inUse: string | null;
-  onSwitchAccount: (configDir: string | null, name: string) => void;
   onManageAccounts: () => void;
   onSettings: () => void;
   changes: boolean;
   onToggleChanges: () => void;
   monitor: boolean;
+  tasks: boolean;
+  /** Running background commands, subagents and --bg sessions. */
+  tasksCount: number;
+  onToggleTasks: () => void;
   onToggleMonitor: () => void;
   /** Inbox items plus failing monitors: what the Monitor panel wants you to look at. */
   monitorBadge: number;
@@ -72,12 +76,14 @@ export function TopBar({
   onUsage,
   accounts,
   inUse,
-  onSwitchAccount,
   onManageAccounts,
   onSettings,
   changes,
   onToggleChanges,
   monitor,
+  tasks,
+  tasksCount,
+  onToggleTasks,
   onToggleMonitor,
   monitorBadge,
   onFanOut,
@@ -183,6 +189,22 @@ export function TopBar({
         </Button>
         <Button
           variant="ghost"
+          className={cn("relative", tasks && TOGGLE_ON)}
+          size="icon-sm"
+          aria-pressed={tasks}
+          aria-label={tr("Tác vụ nền ({count})", { count: tasksCount })}
+          title={tr("Tác vụ nền")}
+          onClick={onToggleTasks}
+        >
+          <Cpu />
+          {tasksCount > 0 && (
+            <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-state-busy px-1 text-[10px] font-bold text-black tabular-nums">
+              {tasksCount}
+            </span>
+          )}
+        </Button>
+        <Button
+          variant="ghost"
           className={cn("relative", monitor && TOGGLE_ON)}
           size="icon-sm"
           aria-pressed={monitor}
@@ -208,7 +230,7 @@ export function TopBar({
           >
             <Send />
           </Button>
-          <QuotaMenu accounts={accounts} inUse={inUse} onSwitch={onSwitchAccount} onDetails={onUsage} onManage={onManageAccounts} />
+          <QuotaMenu accounts={accounts} inUse={inUse} onDetails={onUsage} onManage={onManageAccounts} />
           <Button variant="ghost" size="icon-sm" aria-label={tr("Cài đặt")} title={`${tr("Cài đặt")} (${isMac ? "⌘," : "Ctrl⇧,"})`} onClick={onSettings}>
             <Settings />
           </Button>

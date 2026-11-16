@@ -1,4 +1,6 @@
 // Run: node --experimental-strip-types src/lib/session.check.ts
+import { memoryLevel } from "./memory.ts";
+import { autoName, workspaceName } from "./workspaceName.ts";
 import { contextWindow, freshCommand, modelName, resumeCommand, snapshot, tokensText } from "./session.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
@@ -48,4 +50,57 @@ same(
 same(contextWindow(84_000), { used: 84_000, limit: 200_000, percent: 42 }, "200k window");
 same(contextWindow(300_000).limit, 1_000_000, "past 200k means 1M");
 same([tokensText(84_400), tokensText(1_000_000), tokensText(1_250_000)], ["84k", "1M", "1.3M"], "token text");
+const G = 1024 ** 3;
+same(
+  [memoryLevel(4 * G, 16 * G, 60), memoryLevel(9 * G, 16 * G, 40), memoryLevel(2 * G, 16 * G, 15), memoryLevel(2 * G, 16 * G, 8)],
+  ["ok", "warn", "warn", "danger"],
+  "memory levels",
+);
+{
+  const t = (id: string, exited = false) => ({ id, title: id, command: [], repo: null, cwd: null, pid: 1, exited, run: 0 }) as any;
+  same(
+    snapshot([t("a"), t("x", true), t("b"), t("c")], "b", {}, { grid: true, paneIds: ["c", "x", "a"] }).panes,
+    [2, 0],
+    "pane order as live indexes, exited tabs dropped",
+  );
+}
+same(
+  [
+    "Sửa lỗi đăng nhập",
+    "https://vinova.atlassian.net/browse/HBA-412",
+    "https://gitlab.vinova.sg/hba/hba-fe/-/merge_requests/214",
+    "https://github.com/hakienit/ikeTerm/pull/12",
+    "https://github.com/hakienit/ikeTerm/issues/88",
+    "--evil name",
+    "https://example.com/x",
+  ].map(workspaceName),
+  [
+    { name: "sua-loi-dang-nhap", branch: "sua-loi-dang-nhap" },
+    { name: "HBA-412", branch: "fix/HBA-412" },
+    { name: "mr-214", branch: "mr-214" },
+    { name: "pr-12", branch: "pr-12" },
+    { name: "issue-88", branch: "issue-88" },
+    { name: "evil-name", branch: "evil-name" },
+    { name: "", branch: "" },
+  ],
+  "workspace names",
+);
+{
+  // A fixed sequence: the first word it makes is taken, so it makes another.
+  const seq = [0, 0.5, 0, 0, 0, 0, 0, 0.5, 0.9, 0.2, 0.2, 0.2, 0.2];
+  let i = 0;
+  const pick = () => seq[i++ % seq.length];
+  const first = autoName([], pick);
+  i = 0;
+  same(autoName([first], pick) !== first, true, "auto name skips a taken word");
+}
+for (let i = 0; i < 200; i++) {
+  const n = autoName([], Math.random);
+  if (n.length < 4 || n.length > 8 || !/^[a-z]+$/.test(n) || /[aeiou]{2}|[^aeiou]{2}/.test(n)) throw new Error(`auto name out of range: ${n}`);
+}
+{
+  const all: string[] = [];
+  for (let i = 0; i < 60; i++) all.push(autoName(all, Math.random));
+  if (all.some((n) => n.length < 4 || n.length > 8) || new Set(all).size !== all.length) throw new Error(`fallback names: ${all.join(",")}`);
+}
 console.log("session ok");

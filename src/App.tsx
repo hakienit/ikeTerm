@@ -3,21 +3,24 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
-import { Activity, BellOff, FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
+import { Activity, BellOff, Cpu, FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { KIND_META, MonitorPanel, clock, everyText, monitorSummary } from "@/components/MonitorPanel";
 import { MonitorDialog } from "@/components/MonitorDialog";
+import { TasksPanel } from "@/components/TasksPanel";
+import { NewPaneDialog } from "@/components/NewPaneDialog";
 import { jiraSecret, sentrySecret, setPlatform, setTranslator, TOOL_NAME, type Monitor } from "@/lib/monitor";
 import { useMonitors, type InboxItem } from "@/lib/useMonitors";
 import { FanOutDialog } from "@/components/FanOutDialog";
 import { JumpDialog } from "@/components/JumpDialog";
 import { AskPanel } from "@/components/AskPanel";
-import { NewTaskDialog } from "@/components/NewTaskDialog";
+import { NewTaskDialog, type NewWorkspace } from "@/components/NewTaskDialog";
+import { autoRenameOn, branchFromTopic } from "@/lib/workspaceName";
 import { SnippetDialog } from "@/components/SnippetDialog";
 import { SearchBar } from "@/components/SearchBar";
 import { QuickLaunch } from "@/components/QuickLaunch";
 import { AgentDot, StatusPill, queueNote, stuckNote } from "@/components/AgentStatus";
-import { Sidebar, TabIcon, basename, branchOf, tabDir } from "@/components/Sidebar";
+import { Sidebar, TabIcon, basename, branchOf, tabDir, worktreeColor } from "@/components/Sidebar";
 import { TopBar, type View } from "@/components/TopBar";
 import { SettingsPage, type Section } from "@/components/SettingsPage";
 import { RenameDialog } from "@/components/RenameDialog";
@@ -35,9 +38,21 @@ import { tr, useLang } from "@/lib/i18n";
 import { contextWindow, freshCommand, isClaudeCommand, modelName, resumeCommand, snapshot, tokensText, type SavedSession } from "@/lib/session";
 import { bracketedPaste, submitPrompt } from "@/lib/paste";
 import { notifyDone, notifyOn } from "@/lib/notify";
+import { gb, memoryLevel, type MemoryLevel } from "@/lib/memory";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals, zoomFont } from "@/lib/terminals";
-import { usageText, useAgents, useSessionInfo, useSessionActivity, useShellInfo, useTabUsage, useWorktreeDisk, useWorktreeStatus } from "@/lib/tracking";
+import {
+  usageText,
+  useAgents,
+  useBackgroundSessions,
+  useSessionInfo,
+  useSystemMemory,
+  useSessionActivity,
+  useShellInfo,
+  useTabUsage,
+  useWorktreeDisk,
+  useWorktreeStatus,
+} from "@/lib/tracking";
 import { withLabels } from "@/lib/tabName";
 import { cn } from "@/lib/utils";
 import { PaneDividers, usePaneSplits, type Splits } from "@/components/PaneDividers";
@@ -86,6 +101,13 @@ export default function App() {
   const [traces, setTraces] = useState<Record<string, string>>({});
   const [launchOpen, setLaunchOpen] = useState(false);
   const [grid, setGrid] = useState(false);
+  /** Tabs in the pane grid, in pane order: any worktree of any repo. Empty: the selected repo's tabs. */
+  const [panes, setPanes] = useState<string[]>([]);
+  const [newPaneOpen, setNewPaneOpen] = useState(false);
+  const visibleRef = useRef<string[]>([]);
+  const gridRef = useRef(false);
+  /** The pane that had focus last, which a tab picked from outside the grid replaces. */
+  const lastPane = useRef<string | null>(null);
   /** Divider positions of the pane grid, per layout. Saved with the session. */
   const [paneSplits, setPaneSplits] = useState<Record<string, Splits>>({});
   const [view, setView] = useState<View>("terminal");
@@ -128,6 +150,21 @@ export default function App() {
   const agents = useAgents(rawTabs);
   const shells = useShellInfo(rawTabs);
   const usage = useTabUsage(rawTabs);
+  // Memory of every tab's process tree against the Mac's: warn before the machine starts to swap and stall.
+  const system = useSystemMemory();
+  const tabsBytes = Object.values(usage).reduce((n, u) => n + u.rssKb * 1024, 0);
+  const memLevel = system ? memoryLevel(tabsBytes, system.totalBytes, system.freePercent) : "ok";
+  const lastMemLevel = useRef<MemoryLevel>("ok");
+  useEffect(() => {
+    if (memLevel !== "ok" && lastMemLevel.current === "ok" && notifyOn("waiting"))
+      notifyDone(
+        tr("Máy sắp hết RAM: các tab ikeTerm dùng {used}, máy còn {free}% trống. Đóng bớt tab hoặc lệnh nền.", {
+          used: gb(tabsBytes),
+          free: system?.freePercent ?? 0,
+        }),
+      ).catch(console.error);
+    lastMemLevel.current = memLevel;
+  }, [memLevel]);
   const tabs = useMemo(() => withLabels(rawTabs, agents, shells), [rawTabs, agents, shells]);
   // Tabs of the current repo, in strip order. Other repos' tabs stay mounted but hidden.
   const shown = tabs.filter((t) => t.repo === repo);
@@ -139,6 +176,31 @@ export default function App() {
     [agentTabs, agents],
   );
   const activity = useSessionActivity(sessions);
+  // ---------- Background work: commands and subagents of each agent tab, and `--bg` sessions ----------
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const allBackground = useBackgroundSessions();
+  const tabSessions = new Set(Object.values(agents).map((a) => a.sessionId));
+  const background = allBackground.filter((b) => !tabSessions.has(b.sessionId));
+  const runningTasks = (id: string) => {
+    const act = agents[id]?.sessionId ? activity[agents[id].sessionId!] : undefined;
+    return (act?.tasks.filter((k) => k.running).length ?? 0) + (act?.subagents.filter((s) => !s.finished).length ?? 0);
+  };
+  const tasksCount = agentTabs.reduce((n, t) => n + runningTasks(t.id), 0) + background.length;
+  async function stopTask(tab: Tab, taskId: string) {
+    if (!tab.pid) return;
+    try {
+      const n = await invoke<number>("task_stop", { pid: tab.pid, task: taskId });
+      setNotice(n > 0 ? tr("Đã dừng lệnh nền {id}.", { id: taskId }) : tr("Lệnh nền {id} đã kết thúc từ trước.", { id: taskId }));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  async function stopBackground(pid: number) {
+    const ok = await confirmDialog(tr("Dừng phiên Claude chạy nền này? Việc đang làm dở sẽ bị ngắt."), { title: tr("Dừng phiên"), kind: "warning" }).catch(
+      () => false,
+    );
+    if (ok) await invoke("background_session_stop", { pid }).catch((e) => setError(String(e)));
+  }
   const runningSubagents = useMemo(
     () =>
       Object.fromEntries(
@@ -208,6 +270,7 @@ export default function App() {
         setActiveId(current.id);
         setGrid(saved.grid === true);
         setPaneSplits(saved.splits ?? {});
+        setPanes((saved.panes ?? []).flatMap((i) => (opened[i] ? [opened[i].id] : [])));
       })
       .catch((e) => {
         setError(tr("Không khôi phục được phiên trước: {error}", { error: String(e) }));
@@ -279,7 +342,7 @@ export default function App() {
   }, [agents]);
 
   // Save the open tabs after every change. Nothing is saved before the restore above has run.
-  const sessionJson = JSON.stringify(snapshot(rawTabs, activeId, agents, { grid, splits: paneSplits }));
+  const sessionJson = JSON.stringify(snapshot(rawTabs, activeId, agents, { grid, splits: paneSplits, paneIds: panes }));
   useEffect(() => {
     if (ready) invoke("save_session", { json: sessionJson }).catch(console.error);
   }, [ready, sessionJson]);
@@ -330,6 +393,8 @@ export default function App() {
         setSnippetsOpen(true);
       } else if (e.code === "KeyG" && e.shiftKey) {
         setChangesOpen((o) => !o);
+      } else if (e.code === "KeyN" && !e.shiftKey) {
+        setNewTaskRepo(active?.repo ?? repo ?? recent[0] ?? "");
       } else if (e.code === "KeyN" && e.shiftKey) {
         // Next agent that waits on you, in any repo, wrapping around after the active tab.
         const waiting = tabs.filter((t) => needsYou(agents[t.id]) && t.id !== activeId);
@@ -347,6 +412,8 @@ export default function App() {
         openSettings();
       } else if (e.code === "KeyB" && !e.shiftKey) {
         toggleCollapsed();
+      } else if (e.code === "KeyD" && e.shiftKey) {
+        setNewPaneOpen(true);
       } else if (e.code === "KeyD" && active) {
         splitPane(shellPreset, active);
       } else if (e.code === "KeyF" && activeId) {
@@ -394,6 +461,8 @@ export default function App() {
     setTabs((prev) => [...prev, tab]);
     setRepo(target);
     setActiveId(tab.id);
+    // With the grid on, a new tab is a new pane next to the others instead of replacing one.
+    if (gridRef.current) setPanes((p) => [...(p.length ? p : visibleRef.current), tab.id].slice(-MAX_PANES));
     return tab.id;
   }
 
@@ -435,7 +504,11 @@ export default function App() {
     };
     const up = () => {
       end();
-      if (moved && over) swapTabs(id, over);
+      // The tab order follows too, so the sidebar and ⌘1–9 match what is on screen.
+      if (moved && over) {
+        if (grid) swapPanes(id, over);
+        swapTabs(id, over);
+      }
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -577,6 +650,62 @@ export default function App() {
     );
   }
 
+  /** Swaps two panes of the grid, or puts `id` (from the sidebar) where `over` is. */
+  function swapPanes(id: string, over: string) {
+    setPanes((p) => {
+      const next = [...(p.length ? p : visibleRef.current)];
+      const [i, j] = [next.indexOf(id), next.indexOf(over)];
+      if (j < 0) return next;
+      if (i >= 0) [next[i], next[j]] = [next[j], next[i]];
+      else next[j] = id;
+      return next;
+    });
+  }
+
+  /** Drags a tab row from the sidebar: dropped on a pane it takes that pane's place, dropped elsewhere on the grid it becomes a new pane. */
+  const [sideDrag, setSideDrag] = useState<{ tab: Tab; x: number; y: number; over: string | null; grid: boolean } | null>(null);
+  function dragFromSidebar(tab: Tab, e: React.PointerEvent) {
+    if (e.button !== 0) return;
+    const [x0, y0] = [e.clientX, e.clientY];
+    let moved = false;
+    let last: { over: string | null; grid: boolean } = { over: null, grid: false };
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 8) return;
+      moved = true;
+      const els = document.elementsFromPoint(ev.clientX, ev.clientY);
+      const pane =
+        els
+          .find((el) => el.closest("[data-pane]"))
+          ?.closest("[data-pane]")
+          ?.getAttribute("data-pane") ?? null;
+      last = { over: pane, grid: els.some((el) => el.closest("[data-pane-grid]")) };
+      setSideDrag({ tab, x: ev.clientX, y: ev.clientY, ...last });
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", end);
+      setSideDrag(null);
+    };
+    const up = () => {
+      end();
+      if (!moved || !last.grid) return;
+      const current = panes.length ? panes : visibleRef.current;
+      setGrid(true);
+      setView("terminal");
+      if (last.over && last.over !== tab.id) swapPanes(tab.id, last.over);
+      else if (!current.includes(tab.id)) {
+        if (current.length >= MAX_PANES) return setError(tr("Tối đa {max} pane (lưới 4×4). Đóng bớt tab rồi chia tiếp.", { max: MAX_PANES }));
+        setPanes([...current, tab.id]);
+      }
+      setRepo(tab.repo);
+      setActiveId(tab.id);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", end);
+  }
+
   function selectTab(tab: Tab) {
     setRepo(tab.repo);
     setActiveId(tab.id);
@@ -623,19 +752,68 @@ export default function App() {
     }
   }
 
-  async function createTask(target: string, name: string, branch: string, prompt?: string): Promise<string> {
-    const wt = await invoke<Worktree>("worktree_add", { repo: target, name, branch });
+  async function createTask(
+    target: string,
+    name: string,
+    branch: string,
+    prompt?: string,
+    { base = null, preset, setup: runSetup = true }: { base?: string | null; preset?: Preset; setup?: boolean } = {},
+  ): Promise<string> {
+    const wt = await invoke<Worktree>("worktree_add", { repo: target, name, branch, base });
     await refreshWorktrees(target);
     // An empty post-create command means the install command guessed from the repo, if any.
-    const setup = postCreate.trim() || (await invoke<RepoScripts>("repo_scripts", { path: wt.path }).catch(() => null))?.install;
+    const setup = runSetup ? postCreate.trim() || (await invoke<RepoScripts>("repo_scripts", { path: wt.path }).catch(() => null))?.install : null;
     if (setup) {
       // Run the post-create command in its own tab, then leave a shell open there.
       const command = isMac ? ["/bin/sh", "-c", `${setup}; exec "\${SHELL:-/bin/zsh}" -l`] : ["powershell.exe", "-NoExit", "-Command", setup];
       addTab({ name: "Setup", command }, target, wt.path);
     }
-    const id = addTab(presets.find((p) => p.command.length > 0) ?? presets[0], target, wt.path);
+    const id = addTab(preset ?? presets.find((p) => p.command.length > 0) ?? presets[0], target, wt.path);
     if (prompt) pendingPrompts.current[id] = prompt;
     return wt.path;
+  }
+
+  // Branches ikeTerm named itself, by worktree path. Once a Claude tab there has a session title, the branch takes it (as Orca does).
+  const [autoBranches, setAutoBranches] = useState<Record<string, { repo: string; branch: string }>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("iketerm.autoBranches") ?? "{}");
+    } catch {
+      return {};
+    }
+  });
+  useEffect(() => localStorage.setItem("iketerm.autoBranches", JSON.stringify(autoBranches)), [autoBranches]);
+  const renamingBranch = useRef(new Set<string>());
+  useEffect(() => {
+    for (const [path, { repo: target, branch }] of Object.entries(autoBranches)) {
+      const topic = rawTabs.find((t) => t.command.length > 0 && tabDir(t) === path && t.topic)?.topic;
+      if (!topic || renamingBranch.current.has(path)) continue;
+      const to = branchFromTopic(topic);
+      if (!to || !autoRenameOn()) continue;
+      renamingBranch.current.add(path);
+      const forget = () =>
+        setAutoBranches(({ [path]: _, ...rest }) => {
+          renamingBranch.current.delete(path);
+          return rest;
+        });
+      // Renamed, pushed or switched since: either way it is done, never tried again.
+      invoke<string>("branch_rename", { path, from: branch, to }).then(() => void refreshWorktrees(target).then(forget), forget);
+    }
+  }, [rawTabs, autoBranches]);
+
+  /** "New workspace" closes at once; the worktree is made in the background, with a notice while it runs (as in Orca). */
+  function createWorkspace(w: NewWorkspace) {
+    setNotice(tr("Đang tạo workspace {name}…", { name: w.name }));
+    setView("terminal");
+    createTask(w.repo, w.name, w.branch, w.prompt, { base: w.base, preset: w.preset, setup: w.setup }).then(
+      (path) => {
+        setNotice(null);
+        if (w.auto) setAutoBranches((b) => ({ ...b, [path]: { repo: w.repo, branch: w.branch } }));
+      },
+      (e) => {
+        setNotice(null);
+        setError(tr("Không tạo được workspace {name}: {error}", { name: w.name, error: String(e) }));
+      },
+    );
   }
 
   async function removeWorktree(target: string, wt: Worktree) {
@@ -821,14 +999,27 @@ export default function App() {
   // Branch of the active tab's worktree, for the top bar.
   const activeWorktree = active && repo ? worktrees[repo]?.find((w) => w.path === (tabDir(active) ?? "")) : undefined;
   const branch = (activeWorktree ?? (repo ? worktrees[repo]?.find((w) => w.isMain) : undefined))?.branch ?? null;
-  const visible = grid ? shown.slice(0, MAX_PANES) : active ? [active] : [];
-  // A tab past the cap swaps in for the last pane, so the active tab is never hidden.
-  if (grid && active && !visible.includes(active)) visible[MAX_PANES - 1] = active;
+  const byId = new Map(tabs.map((t) => [t.id, t]));
+  const chosen = panes.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+  const visible = grid ? (chosen.length ? chosen.slice(0, MAX_PANES) : shown.slice(0, MAX_PANES)) : active ? [active] : [];
+  // A tab picked outside the grid takes the place of the pane that had focus, so the active tab is never hidden.
+  if (grid && active && !visible.includes(active)) {
+    const slot = visible.findIndex((t) => t.id === lastPane.current);
+    visible[slot >= 0 ? slot : Math.min(visible.length, MAX_PANES - 1)] = active;
+  }
+  if (grid && active) lastPane.current = active.id;
   const n = visible.length;
   // 1 column for 1 pane, 2 up to 4 panes, then the nearest square, at most 4. Three panes use
   // the Deck layout: one tall pane on the left, two stacked on the right.
   const cols = n <= 1 ? 1 : n <= 4 ? 2 : Math.min(4, Math.ceil(Math.sqrt(n)));
   const rows = n === 3 ? 2 : Math.max(1, Math.ceil(n / cols));
+  // Keep that swap: the grid's panes follow what is on screen.
+  const visibleIds = visible.map((t) => t.id).join();
+  useEffect(() => {
+    if (grid && chosen.length && visibleIds !== chosen.map((t) => t.id).join()) setPanes(visibleIds.split(","));
+  }, [grid, visibleIds]);
+  visibleRef.current = visible.map((t) => t.id);
+  gridRef.current = grid;
   const { splits, set: setSplits, template } = usePaneSplits(cols, rows, paneSplits, setPaneSplits);
   // Model, effort and context of the agent sessions on screen, for the pane headers and the status bar.
   const sessionInfo = useSessionInfo(visible.flatMap((t) => (agents[t.id]?.sessionId ? [agents[t.id].sessionId!] : [])));
@@ -884,6 +1075,7 @@ export default function App() {
             onOpenWorktree={openWorktree}
             onJump={() => setJumpOpen(true)}
             onRenameTab={setRenaming}
+            onDragTab={dragFromSidebar}
             collapsed={collapsed}
             onToggleCollapsed={toggleCollapsed}
           />
@@ -905,12 +1097,14 @@ export default function App() {
               onUsage={() => openSettings("usage")}
               accounts={accounts}
               inUse={config?.claudeAccounts && config.claudeAccount ? config.claudeAccount : null}
-              onSwitchAccount={(dir, name) => void switchAccount(dir, name)}
               onManageAccounts={() => openSettings("accounts")}
               onSettings={() => openSettings()}
               changes={changesOpen}
               onToggleChanges={() => setChangesOpen((o) => !o)}
               monitor={monitorOpen}
+              tasks={tasksOpen}
+              tasksCount={tasksCount}
+              onToggleTasks={() => setTasksOpen((o) => !o)}
               onToggleMonitor={toggleMonitor}
               monitorBadge={monitorBadge}
               onFanOut={() => setFanOpen(true)}
@@ -942,7 +1136,14 @@ export default function App() {
             <main className="relative min-h-0 flex-1">
               {n > 1 && <PaneDividers splits={splits} onChange={setSplits} rowsRightOnly={n === 3} />}
               {/* `isolate` keeps xterm's z-indexed layers (the WebGL link canvas) under the Agents board, which would otherwise eat its clicks. */}
-              <div className="absolute inset-0 isolate grid gap-3.5 p-3.5" style={gridStyle}>
+              <div
+                data-pane-grid
+                className={cn(
+                  "absolute inset-0 isolate grid gap-3.5 p-3.5",
+                  sideDrag?.grid && !sideDrag.over && "outline-2 -outline-offset-8 outline-primary outline-dashed",
+                )}
+                style={gridStyle}
+              >
                 {tabs.map((t) => {
                   const shownIndex = visible.findIndex((v) => v.id === t.id);
                   const isShown = shownIndex >= 0;
@@ -951,12 +1152,13 @@ export default function App() {
                       <ContextMenuTrigger asChild>
                         <section
                           data-pane={t.id}
+                          style={isShown ? { order: shownIndex } : undefined}
                           onMouseDown={() => setActiveId(t.id)}
                           className={cn(
                             "min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-terminal",
                             drag && "select-none",
                             drag?.from === t.id && "opacity-60",
-                            drag?.over === t.id && "ring-2 ring-primary",
+                            (drag?.over === t.id || sideDrag?.over === t.id) && "ring-2 ring-primary",
                             isShown ? "flex" : "hidden",
                             isShown && visible.length === 3 && shownIndex === 0 && "row-span-2",
                             t.id === activeId && visible.length > 1 && "border-ring shadow-[inset_0_2px_0_var(--primary)]",
@@ -977,6 +1179,9 @@ export default function App() {
                           >
                             <TabIcon tab={t} className="size-3.5 shrink-0" />
                             <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                            {grid && visible.length > 1 && t.repo && (
+                              <PaneWorktree tab={t} list={worktrees[t.repo] ?? []} showRepo={visible.some((v) => v.repo !== t.repo)} />
+                            )}
                             {infoOf(t)?.model && (
                               <span className="shrink-0 truncate" title={tr("Model và effort của phiên Claude")}>
                                 {[modelName(infoOf(t)!.model!), infoOf(t)!.effort].filter(Boolean).join(" · ")}
@@ -988,6 +1193,17 @@ export default function App() {
                               </span>
                             )}
                             {t.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
+                            {runningTasks(t.id) > 0 && (
+                              <button
+                                type="button"
+                                className="flex shrink-0 items-center gap-1 rounded-[5px] bg-state-busy/15 px-1.5 py-0.5 text-[11px] text-state-busy hover:bg-state-busy/25"
+                                title={tr("Lệnh nền và subagent đang chạy. Bấm để xem và dừng.")}
+                                onClick={() => setTasksOpen(true)}
+                              >
+                                <Cpu className="size-3" />
+                                {tr("{count} tác vụ nền", { count: runningTasks(t.id) })}
+                              </button>
+                            )}
                             {monitorCounts[t.id] > 0 && (
                               <span className="flex shrink-0 items-center gap-1 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-[11px] text-primary">
                                 <Activity className="size-3" />
@@ -1073,6 +1289,11 @@ export default function App() {
                           {t.muted ? tr("Bật lại thông báo tab này") : tr("Tắt thông báo tab này")}
                         </ContextMenuItem>
                         <ContextMenuItem onSelect={() => setGrid((g) => !g)}>{grid ? tr("Chỉ một pane") : tr("Xem lưới")}</ContextMenuItem>
+                        {grid && visible.length > 1 && isShown && (
+                          <ContextMenuItem onSelect={() => setPanes(visible.filter((v) => v.id !== t.id).map((v) => v.id))}>
+                            {tr("Bỏ khỏi lưới, giữ tab")}
+                          </ContextMenuItem>
+                        )}
                         <ContextMenuItem onSelect={() => void closeTab(t.id)}>
                           {tr("Đóng pane")}
                           <ContextMenuShortcut>{isMac ? "⌘W" : "Ctrl⇧W"}</ContextMenuShortcut>
@@ -1097,6 +1318,7 @@ export default function App() {
                     onAssign={assignTask}
                     onError={setError}
                     monitors={officeMonitors}
+                    onStopTask={(tab, taskId) => void stopTask(tab, taskId)}
                     monitorEvents={officeMonitorEvents}
                     onMonitor={(id, action) => {
                       if (action === "run") monitors.runNow(id);
@@ -1114,6 +1336,8 @@ export default function App() {
                   queued={queued}
                   onOpen={selectTab}
                   onStop={stopAgent}
+                  tasksOf={runningTasks}
+                  onTasks={() => setTasksOpen(true)}
                 />
               )}
               {view === "terminal" && visible.length === 0 && !ready && (
@@ -1171,6 +1395,20 @@ export default function App() {
               target={reviewTarget ? { label: reviewTarget.title } : null}
               onSend={sendReview}
               onClose={() => setChangesOpen(false)}
+            />
+          )}
+          {tasksOpen && view !== "office" && (
+            <TasksPanel
+              tabs={agentTabs}
+              agents={agents}
+              activity={activity}
+              usage={usage}
+              background={background}
+              onOpen={selectTab}
+              onStopTurn={stopAgent}
+              onStopTask={stopTask}
+              onStopBackground={stopBackground}
+              onClose={() => setTasksOpen(false)}
             />
           )}
           {monitorOpen && view !== "office" && (
@@ -1247,8 +1485,49 @@ export default function App() {
             onClose={() => setMonitorEdit(null)}
           />
         )}
+        {newPaneOpen && (
+          <NewPaneDialog
+            open
+            repos={recent}
+            worktrees={worktrees}
+            presets={presets}
+            initial={{ repo: active?.repo ?? repo, worktree: active ? (tabDir(active) ?? active.repo) : repo }}
+            onOpen={(preset, target, cwd, prompt) => {
+              setGrid(true);
+              gridRef.current = true;
+              setView("terminal");
+              const id = addTab(preset, target, cwd);
+              if (prompt) pendingPrompts.current[id] = prompt;
+            }}
+            onNewWorktree={setNewTaskRepo}
+            onClose={() => setNewPaneOpen(false)}
+          />
+        )}
+        {sideDrag && (
+          <div
+            aria-hidden
+            className="pointer-events-none fixed z-50 rounded-lg border bg-popover px-2.5 py-1.5 text-xs shadow-lg"
+            style={{ left: sideDrag.x + 12, top: sideDrag.y + 8 }}
+          >
+            {sideDrag.tab.title}
+            <span className="ml-2 text-muted-foreground">
+              {!sideDrag.grid ? tr("thả vào lưới pane") : sideDrag.over ? tr("thay pane này") : tr("thêm pane mới")}
+            </span>
+          </div>
+        )}
         <RenameDialog tab={renaming} onClose={() => setRenaming(null)} onRename={(id, name) => patchTab(id, { name: name || null })} />
-        <NewTaskDialog repo={newTaskRepo} onClose={() => setNewTaskRepo(null)} onCreate={createTask} />
+        <NewTaskDialog
+          repo={newTaskRepo}
+          repos={recent}
+          worktrees={worktrees}
+          presets={presets}
+          onClose={() => setNewTaskRepo(null)}
+          onCreate={createWorkspace}
+          onOpenRepo={() => {
+            setNewTaskRepo(null);
+            void openRepo();
+          }}
+        />
         <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
         <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t bg-sidebar px-4 text-xs text-muted-foreground">
           <span className="flex min-w-0 items-center gap-1.5" title={repo ?? undefined}>
@@ -1260,6 +1539,22 @@ export default function App() {
               <span className="flex items-center gap-1" title={tr("Branch của worktree đang chọn")}>
                 <GitBranch className="size-3.5" />
                 {branch}
+              </span>
+            )}
+            {system && (
+              <span
+                className={cn("flex items-center gap-1", memLevel === "warn" && "text-amber-500", memLevel === "danger" && "text-state-error")}
+                title={tr(
+                  "RAM của mọi tab (agent, subagent, lệnh nền, dev server) và phần RAM còn trống của máy. Cảnh báo khi các tab dùng quá nửa RAM hoặc máy còn dưới 20%.",
+                )}
+              >
+                {memLevel !== "ok" && <TriangleAlert className="size-3.5" />}
+                {tr("RAM máy {used}/{total} ({free}% trống) · tab {tabs}", {
+                  used: gb((system.totalBytes * (100 - system.freePercent)) / 100),
+                  total: gb(system.totalBytes),
+                  free: system.freePercent,
+                  tabs: gb(tabsBytes),
+                })}
               </span>
             )}
             {busyCount > maxBusy && (
@@ -1315,5 +1610,26 @@ function ContextBar({ used }: { used: number }) {
         />
       </span>
     </div>
+  );
+}
+
+/** A pane's worktree in the grid: its colour and branch, with the repo when the grid mixes repos. */
+function PaneWorktree({ tab, list, showRepo }: { tab: Tab; list: Worktree[]; showRepo: boolean }) {
+  const dir = tabDir(tab) ?? tab.repo;
+  const wt = list.find((w) => w.path === dir) ?? list.find((w) => w.isMain);
+  if (!wt) return null;
+  const color = worktreeColor(wt.path, wt.isMain);
+  return (
+    <span
+      className="flex max-w-48 shrink-0 items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px]"
+      style={{ color, background: `color-mix(in srgb, ${color} 15%, transparent)` }}
+      title={wt.path}
+    >
+      <GitBranch className="size-3 shrink-0" />
+      <span className="truncate">
+        {showRepo && tab.repo ? `${basename(tab.repo)} · ` : ""}
+        {wt.branch ?? basename(wt.path)}
+      </span>
+    </span>
   );
 }

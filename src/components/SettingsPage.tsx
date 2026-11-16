@@ -46,6 +46,7 @@ import type { ClaudeAccount, LoadedConfig, RepoScripts } from "@/types";
 import { jiraSecret, sentrySecret, type JiraConfig, type SentryConfig } from "@/lib/monitor";
 
 type ToolStatus = { installed: boolean; signedIn: boolean; detail: string };
+import { autoRenameOn, setAutoRename } from "@/lib/workspaceName";
 type DeviceProfile = { id: string; email: string | null; imported: boolean };
 
 type Props = {
@@ -121,7 +122,9 @@ const SHORTCUTS: { group: string; items: [string, string][] }[] = [
       ["Mở tab mới (Quick Launch)", mod("T")],
       ["Đóng tab", mod("W")],
       ["Tới tab thứ 1–9", mod("1…9")],
+      ["Workspace mới (worktree)", mod("N")],
       ["Chia pane với một shell", mod("D")],
+      ["Pane mới: chọn repo, worktree, loại tab", mod("D", true)],
       ["Tìm trong terminal", mod("F")],
     ],
   },
@@ -296,6 +299,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
   const [testSent, setTestSent] = useState(false);
 
   const [accounts, setAccounts] = useState<ClaudeAccount[] | null>(null);
+  const [autoRename, setAutoRenameState] = useState(autoRenameOn);
   const [adding, setAdding] = useState(false);
   async function addAccount() {
     setAdding(true);
@@ -752,6 +756,16 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
     ),
     worktree: (
       <Card>
+        <SettingRow
+          htmlFor="set-autorename"
+          title={tr("Tự đổi tên nhánh theo việc")}
+          description={tr(
+            "Workspace để trống tên được đặt một từ ngẫu nhiên. Khi agent đặt tiêu đề cho phiên, nhánh đổi theo tiêu đề đó. Nhánh đã push không bị đổi; thư mục giữ nguyên.",
+          )}
+          keywords="branch rename auto name workspace"
+        >
+          <Switch id="set-autorename" checked={autoRename} onCheckedChange={(on) => (setAutoRename(on), setAutoRenameState(on))} />
+        </SettingRow>
         <SettingRow
           htmlFor="set-root"
           title={tr("Thư mục workspace")}

@@ -5,6 +5,8 @@ import { callsTo, installTauri, setFake, type Fake } from "./mock";
 const mod = "Meta";
 
 test.use({ launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } });
+// WebGL scenes take ~20 s alone and longer when the whole suite runs in parallel.
+test.describe.configure({ timeout: 60_000 });
 
 async function boot(page: Page, fake: Fake = {}) {
   await installTauri(page, fake);

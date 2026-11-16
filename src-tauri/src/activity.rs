@@ -259,6 +259,56 @@ pub fn session_activity(app: AppHandle, sessions: HashMap<String, u32>) -> Resul
         .collect())
 }
 
+/// Pids in `tab`'s process tree that hold `<task>.output` open: the shell of that background command. Never `tab` itself,
+/// and never a process without that file open, so MCP servers and Claude Code keep running.
+fn task_pids(tab: u32, task: &str, ps: &[(u32, u32, String)], open: &[(u32, String)]) -> Vec<u32> {
+    let tree = trees(&[tab], ps);
+    let file = format!("/{task}.output");
+    let mut pids: Vec<u32> = open.iter().filter(|(pid, name)| *pid != tab && tree.contains_key(pid) && name.ends_with(&file)).map(|(pid, _)| *pid).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    pids
+}
+
+/// Stops one background command of the Claude session that tab pid `pid` runs: SIGTERM to its shell and everything
+/// below it. Returns how many processes got the signal; 0 means the command had already ended. macOS and Linux only.
+#[tauri::command(async)]
+pub fn task_stop(pid: u32, task: String) -> Result<usize, String> {
+    if cfg!(windows) {
+        return Err(crate::lang::tr("Dừng lệnh nền chưa có trên Windows.", "Stopping background commands is not available on Windows yet."));
+    }
+    if task.is_empty() || !task.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(format!("invalid task id: {task}"));
+    }
+    let ps = parse_ps(&run("ps", &["-Ao", "pid=,ppid=,comm="]));
+    let tree = trees(&[pid], &ps);
+    let shells = task_pids(pid, &task, &ps, &lsof_of(tree.into_keys(), &[]));
+    let pairs: Vec<(u32, u32)> = ps.iter().map(|r| (r.0, r.1)).collect();
+    let mut targets: Vec<u32> = shells.iter().flat_map(|&s| std::iter::once(s).chain(descendants_of(s, &pairs))).collect();
+    targets.sort_unstable();
+    targets.dedup();
+    targets.retain(|&p| p != pid);
+    if !targets.is_empty() {
+        let list: Vec<String> = targets.iter().map(u32::to_string).collect();
+        std::process::Command::new("kill").arg("-TERM").args(&list).status().map_err(|e| e.to_string())?;
+    }
+    Ok(targets.len())
+}
+
+/// Ends a `claude --bg` session that no tab runs, with SIGTERM. Only a pid that has a Claude session file is accepted.
+#[tauri::command(async)]
+pub fn background_session_stop(app: AppHandle, pid: u32) -> Result<(), String> {
+    if cfg!(windows) {
+        return Err(crate::lang::tr("Chưa có trên Windows.", "Not available on Windows yet."));
+    }
+    let known = crate::accounts::claude_dirs(&app)?.iter().any(|d| d.join("sessions").join(format!("{pid}.json")).is_file());
+    if !known {
+        return Err(crate::lang::tr("Không phải một phiên Claude.", "Not a Claude session."));
+    }
+    std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).status().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// TCP ports listened on by each tab's process tree, keyed by the tab's root pid. macOS and Linux only.
 #[tauri::command(async)]
 pub fn listening_ports(pids: Vec<u32>) -> HashMap<u32, Vec<ListeningPort>> {
@@ -445,6 +495,35 @@ mod tests {
     #[test]
     fn ps_rows_keep_the_short_command() {
         assert_eq!(parse_ps("  1   0 /sbin/launchd\n 42  1 node\nbad\n"), [(1, 0, "launchd".into()), (42, 1, "node".into())]);
+    }
+
+    #[test]
+    fn a_task_is_only_the_processes_holding_its_output_file() {
+        let ps = parse_ps("10 1 zsh\n11 10 claude\n12 11 zsh\n13 12 node\n14 11 mcp-server\n30 1 zsh\n");
+        let open = vec![(12, "/tmp/claude-501/p/s/tasks/b1.output".to_string()), (14, "/tmp/x/b2.output".into()), (30, "/tmp/y/b1.output".into()), (11, "/tmp/z/b1.output".into())];
+        assert_eq!(task_pids(11, "b1", &ps, &open), vec![12], "not the MCP server, not another tab, not claude itself");
+        assert!(task_pids(11, "b9", &ps, &open).is_empty());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn task_stop_ends_the_command_and_leaves_its_parent() {
+        let dir = temp("taskstop");
+        let out = dir.join("t1.output");
+        // The parent stands in for claude; its child holds t1.output open like a background Bash command.
+        let mut parent = std::process::Command::new("/bin/sh").arg("-c").arg(format!("(exec 3>'{}'; sleep 30) & sleep 30", out.display())).spawn().unwrap();
+        let ok = (0..50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            out.exists() && !task_pids(parent.id(), "t1", &parse_ps(&run("ps", &["-Ao", "pid=,ppid=,comm="])), &lsof_of(trees(&[parent.id()], &parse_ps(&run("ps", &["-Ao", "pid=,ppid=,comm="]))).into_keys(), &[])).is_empty()
+        });
+        assert!(ok, "the child never opened its output file");
+        assert!(task_stop(parent.id(), "t1".into()).unwrap() >= 1);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(parent.try_wait().unwrap().is_none(), "the parent keeps running");
+        assert_eq!(task_stop(parent.id(), "t1".into()).unwrap(), 0, "nothing left to stop");
+        parent.kill().unwrap();
+        let _ = parent.wait();
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -107,7 +107,7 @@ fn not_supported() -> String {
 
 /// Saves a token. macOS: `security -i` reads the command from stdin, so the token is not on a command line.
 /// Windows: the Credential Manager, through the Win32 API.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn secret_set(name: String, value: String) -> Result<(), String> {
     if !safe_secret(&value) || !safe_secret(&name) {
         return Err(tr("Token có ký tự không hợp lệ.", "The token has characters that are not allowed."));
@@ -132,12 +132,12 @@ pub fn secret_set(name: String, value: String) -> Result<(), String> {
 }
 
 /// Whether a token with this name is saved. The token itself never leaves Rust.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn secret_exists(name: String) -> bool {
     keychain_get(&name).is_some()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn secret_delete(name: String) -> Result<(), String> {
     if cfg!(windows) {
         #[cfg(windows)]
@@ -223,11 +223,12 @@ fn auth_detail(text: &str) -> String {
 }
 
 /// Monitors, their last snapshots, events and inbox, as the UI wrote them. Rust only stores the text.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn monitors_load(app: AppHandle) -> Result<Option<String>, String> {
     Ok(std::fs::read_to_string(data_dir(&app)?.join("monitors.json")).ok())
 }
 
+// Sync on purpose, like save_session: writes keep their order.
 #[tauri::command]
 pub fn monitors_save(app: AppHandle, json: String) -> Result<(), String> {
     write_atomic(&data_dir(&app)?.join("monitors.json"), &json)

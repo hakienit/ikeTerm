@@ -9,12 +9,18 @@ export type SavedTab = Pick<Tab, "title" | "command" | "repo" | "cwd"> & {
   muted?: boolean;
   account?: string | null;
 };
-/** The pane grid: on or off, and the divider positions per layout. Optional, because older sessions have none. */
-export type SavedLayout = { grid?: boolean; splits?: Record<string, Splits> };
+/** The pane grid: on or off, the divider positions per layout, and which tabs sit in the grid (indexes into `tabs`, in
+ * pane order). Optional, because older sessions have none. */
+export type SavedLayout = { grid?: boolean; splits?: Record<string, Splits>; panes?: number[] };
 export type SavedSession = { tabs: SavedTab[]; active: number } & SavedLayout;
 
 /** Open tabs plus each Claude session id, so the next launch can resume the conversation. Exited tabs are dropped. */
-export function snapshot(tabs: Tab[], activeId: string | null, agents: Record<string, AgentInfo>, layout: SavedLayout = {}): SavedSession {
+export function snapshot(
+  tabs: Tab[],
+  activeId: string | null,
+  agents: Record<string, AgentInfo>,
+  { paneIds, ...layout }: Omit<SavedLayout, "panes"> & { paneIds?: string[] } = {},
+): SavedSession {
   // ponytail: a tab of another Claude account is not saved (sign-in tabs only, for now). Save `configDir` once tabs pick accounts (PLAN 12.2 A3).
   const live = tabs.filter((t) => !t.exited && !t.configDir);
   return {
@@ -34,6 +40,7 @@ export function snapshot(tabs: Tab[], activeId: string | null, agents: Record<st
       live.findIndex((t) => t.id === activeId),
     ),
     ...layout,
+    ...(paneIds ? { panes: paneIds.map((id) => live.findIndex((t) => t.id === id)).filter((i) => i >= 0) } : {}),
   };
 }
 

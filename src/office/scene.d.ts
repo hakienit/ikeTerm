@@ -70,6 +70,8 @@ export type OfficeCallbacks = {
   /** Answer the agent's `ask` with option `index`. */
   answer(agentId: string, index: number): void;
   act(agentId: string, action: OfficeAction): void;
+  /** Stops one running background command of the agent. */
+  stopTask?(agentId: string, taskId: string): void;
   /** Start an agent in a worktree ("<project>|<index>") with a first prompt. */
   assign(worktree: string, agent: "claude", prompt: string): void;
   session(agentId: string): Promise<OfficeSession | null>;

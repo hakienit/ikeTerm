@@ -48,13 +48,13 @@ fn push_recent(repos: &mut Vec<String>, path: String) {
     repos.insert(0, path);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn recent_repos(app: AppHandle) -> Result<Vec<String>, String> {
     let file = data_dir(&app)?.join("state.json");
     Ok(read_state(&file).recent_repos)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_recent_repo(app: AppHandle, path: String) -> Result<Vec<String>, String> {
     let file = data_dir(&app)?.join("state.json");
     let mut state = read_state(&file);
@@ -64,7 +64,7 @@ pub fn add_recent_repo(app: AppHandle, path: String) -> Result<Vec<String>, Stri
 }
 
 /// Takes `path` off the sidebar. Nothing on disk changes.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_recent_repo(app: AppHandle, path: String) -> Result<Vec<String>, String> {
     let file = data_dir(&app)?.join("state.json");
     let mut state = read_state(&file);
@@ -74,11 +74,12 @@ pub fn remove_recent_repo(app: AppHandle, path: String) -> Result<Vec<String>, S
 }
 
 /// Open tabs from the last run, as the UI wrote them. Rust only stores the text.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn load_session(app: AppHandle) -> Result<Option<String>, String> {
     Ok(fs::read_to_string(data_dir(&app)?.join("session.json")).ok())
 }
 
+// Sync on purpose: saves must land in the order they were sent, and a small file write is quick.
 #[tauri::command]
 pub fn save_session(app: AppHandle, json: String) -> Result<(), String> {
     write_atomic(&data_dir(&app)?.join("session.json"), &json)

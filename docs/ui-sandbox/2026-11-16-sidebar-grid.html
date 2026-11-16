@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sidebar and Grid</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+/* Midnight Indigo, from src/lib/themes.ts */
+:root { --bg:#0b0b10; --side:#0e0e14; --panel:#08080c; --sel:#1a1a24; --card:#13131b; --line:#ffffff14; --line2:#ffffff22; --text:#ececf1; --mut:#9a9aa8; --acc:#7c7cf5; --wait:#f5a524; --busy:#3ecf8e; --shell:#8b8bf7; --err:#f87171; --idle:#6b6b7a;
+  --w1:#7c7cf5; --w2:#3ecf8e; --w3:#f5a524; --w4:#e879f9; --w5:#5ad1e6; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--acc); }
+svg.i { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mut { color: var(--mut); }
+.mono { font-family: "Geist Mono", monospace; }
+.top { display: flex; gap: 10px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--side); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+.top h1 { font-size: 14px; margin: 0 10px 0 0; }
+.seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 2px; }
+.seg button { border: 0; background: none; padding: 4px 10px; border-radius: 7px; color: var(--mut); font-size: 12.5px; }
+.seg button[aria-pressed="true"] { background: var(--sel); color: var(--text); }
+.top .lbl { color: var(--mut); font-size: 12px; margin-left: 6px; }
+.note { padding: 10px 16px; color: var(--mut); font-size: 12.5px; border-bottom: 1px solid var(--line); }
+.note b { color: var(--text); font-weight: 500; }
+.app { display: grid; grid-template-columns: 290px 1fr; height: calc(100vh - 92px); min-height: 560px; }
+
+/* sidebar */
+.side { background: var(--side); border-right: 1px solid var(--line); overflow: auto; padding: 8px 6px 20px; }
+.sec { margin: 10px 8px 4px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); font-weight: 600; display: flex; justify-content: space-between; }
+.repo { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; font-weight: 600; }
+.repo .n { margin-left: auto; font-size: 11px; color: var(--mut); font-weight: 400; }
+.wt { margin: 2px 0 2px 6px; border-radius: 9px; }
+.wt-h { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 8px; color: var(--mut); }
+.wt-h:hover { background: var(--sel); color: var(--text); }
+.wt-h .br { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
+.wt-h .meta { font-size: 11px; display: flex; gap: 6px; font-variant-numeric: tabular-nums; }
+.wt-h .chev { transition: transform .12s; color: var(--mut); }
+.wt[data-open="false"] .chev { transform: rotate(-90deg); }
+.wt[data-open="false"] .tabs { display: none; }
+.swatch { width: 8px; height: 8px; border-radius: 3px; flex: none; }
+.pill { font-size: 10.5px; padding: 0 6px; height: 17px; display: inline-flex; align-items: center; border-radius: 5px; font-weight: 500; }
+.pill.primary { color: var(--acc); background: color-mix(in srgb, var(--acc) 16%, transparent); }
+.pill.agg { color: var(--wait); background: color-mix(in srgb, var(--wait) 14%, transparent); }
+.pill.busy { color: var(--busy); background: color-mix(in srgb, var(--busy) 14%, transparent); }
+.tabs { margin-left: 14px; border-left: 1px solid var(--line); padding-left: 4px; }
+.tab { display: flex; align-items: flex-start; gap: 8px; padding: 5px 8px; border-radius: 7px; cursor: grab; }
+.tab:hover { background: var(--sel); }
+.tab.on { background: var(--sel); box-shadow: inset 2px 0 0 var(--acc); }
+.tab .t { flex: 1; min-width: 0; }
+.tab .t b { font-weight: 500; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab .t small { color: var(--mut); display: block; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; margin-top: 5px; }
+.subs { margin: 0 0 4px 24px; }
+.sub { display: flex; align-items: center; gap: 6px; padding: 2px 6px; font-size: 11.5px; color: var(--mut); border-radius: 6px; }
+.sub:hover { background: var(--sel); }
+.sub .d { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub.more { cursor: pointer; color: var(--acc); }
+.chip-sub { font-size: 10.5px; color: var(--shell); background: color-mix(in srgb, var(--shell) 15%, transparent); padding: 0 6px; border-radius: 5px; height: 17px; display: inline-flex; align-items: center; gap: 3px; flex: none; margin-top: 2px; }
+.others { display: flex; align-items: center; gap: 6px; padding: 5px 8px 5px 14px; color: var(--mut); border-radius: 8px; }
+.others:hover { background: var(--sel); color: var(--text); }
+.drag-hint { margin: 12px 8px 0; padding: 8px 10px; border: 1px dashed var(--line2); border-radius: 9px; color: var(--mut); font-size: 11.5px; }
+
+/* main */
+.main { display: flex; flex-direction: column; min-width: 0; }
+.bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--side); }
+.bar .crumb { font-weight: 600; }
+.bar .crumb span { color: var(--mut); font-weight: 400; }
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; border: 1px solid var(--line2); background: transparent; border-radius: 8px; padding: 0 10px; font-size: 12.5px; font-weight: 500; }
+.btn:hover { background: var(--sel); }
+.btn.primary { background: var(--acc); border-color: transparent; color: #fff; }
+.spacer { flex: 1; }
+.grid { flex: 1; display: grid; gap: 10px; padding: 10px; min-height: 0; }
+.pane { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; position: relative; }
+.pane.drop { outline: 2px dashed var(--acc); outline-offset: -2px; }
+.pane-h { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--side); font-size: 12px; }
+.pane-h b { font-weight: 500; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wtchip { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 0 7px; height: 19px; border-radius: 6px; color: var(--c); background: color-mix(in srgb, var(--c) 15%, transparent); white-space: nowrap; }
+.pane-b { flex: 1; padding: 10px 12px; font: 12px/1.6 "Geist Mono", monospace; color: #cfcfd9; overflow: hidden; white-space: pre-wrap; }
+.pane-b .g { color: #3ecf8e; } .pane-b .d { color: #6b6b7a; }
+.pane-f { height: 24px; border-top: 1px solid var(--line); background: var(--side); font-size: 11px; color: var(--mut); display: flex; align-items: center; gap: 8px; padding: 0 10px; }
+.meter { width: 70px; height: 4px; background: var(--sel); border-radius: 3px; overflow: hidden; } .meter i { display: block; height: 100%; background: var(--acc); }
+.empty { border: 1px dashed var(--line2); border-radius: 12px; display: grid; place-items: center; color: var(--mut); text-align: center; padding: 10px; }
+.empty button { margin-top: 8px; }
+.x { border: 0; background: none; color: var(--mut); padding: 2px; border-radius: 5px; }
+.x:hover { background: var(--sel); color: var(--text); }
+.ghost-edge { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; pointer-events: none; }
+
+/* dialog */
+dialog { border: 0; border-radius: 16px; background: var(--side); color: var(--text); padding: 0; width: min(560px, calc(100vw - 32px)); box-shadow: 0 24px 70px #000c, 0 0 0 1px #ffffff1a; }
+dialog::backdrop { background: #0009; backdrop-filter: blur(2px); }
+.dlg { padding: 18px 20px; display: grid; gap: 14px; }
+.dlg h3 { margin: 0; font-size: 15px; }
+.field { display: grid; gap: 6px; }
+.field > span { font-size: 12.5px; font-weight: 500; }
+.opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.opt { text-align: left; border: 1px solid var(--line2); background: var(--card); border-radius: 10px; padding: 8px 10px; display: grid; gap: 2px; }
+.opt[aria-checked="true"] { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc); background: color-mix(in srgb, var(--acc) 10%, var(--card)); }
+.opt b { font-weight: 600; display: flex; align-items: center; gap: 6px; } .opt small { color: var(--mut); font-size: 11.5px; }
+textarea { width: 100%; background: var(--card); border: 1px solid var(--line2); border-radius: 8px; color: var(--text); padding: 8px 10px; font: 12.5px Geist, sans-serif; resize: vertical; }
+.foot { display: flex; gap: 8px; justify-content: flex-end; padding-top: 4px; }
+kbd { font: 11px "Geist Mono", monospace; border: 1px solid var(--line2); border-radius: 4px; padding: 0 4px; color: var(--mut); }
+@media (max-width: 760px) { .app { grid-template-columns: 1fr; height: auto; } .side { max-height: 420px; } .grid { min-height: 520px; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-branch" viewBox="0 0 24 24"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></symbol>
+  <symbol id="i-sub" viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></symbol>
+</svg>
+
+<div class="top">
+  <h1>Sidebar & grid · preview</h1>
+  <span class="lbl">Sidebar</span>
+  <div class="seg" role="group" aria-label="Sidebar">
+    <button type="button" data-side="tree" aria-pressed="true">A · Cây gọn</button>
+    <button type="button" data-side="status" aria-pressed="false">B · Theo trạng thái</button>
+  </div>
+  <span class="lbl">Subagent</span>
+  <div class="seg" role="group" aria-label="Subagent">
+    <button type="button" data-sub="nested" aria-pressed="true">Dòng con</button>
+    <button type="button" data-sub="chip" aria-pressed="false">Chip đếm</button>
+  </div>
+  <span class="lbl">Grid</span>
+  <div class="seg" role="group" aria-label="Grid">
+    <button type="button" data-grid="free" aria-pressed="true">1 · Tự do (kéo thả + dialog)</button>
+    <button type="button" data-grid="worktree" aria-pressed="false">2 · Theo worktree</button>
+  </div>
+</div>
+<div class="note" id="note"></div>
+
+<div class="app">
+  <nav class="side" id="side" aria-label="Sidebar"></nav>
+  <main class="main">
+    <div class="bar">
+      <span class="crumb" id="crumb"></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="newPane"><svg class="i"><use href="#i-plus"/></svg>Pane mới <kbd>⌘D</kbd></button>
+    </div>
+    <div class="grid" id="grid"></div>
+  </main>
+</div>
+
+<dialog id="dlg" aria-labelledby="dlgTitle">
+  <form method="dialog" class="dlg">
+    <h3 id="dlgTitle">Pane mới</h3>
+    <div class="field"><span>Repo</span><div class="opts" role="radiogroup" id="dRepo"></div></div>
+    <div class="field"><span>Worktree</span><div class="opts" role="radiogroup" id="dWt"></div></div>
+    <div class="field"><span>Mở</span><div class="opts" role="radiogroup" id="dKind"></div></div>
+    <div class="field" id="dPromptF"><span>Prompt đầu (tuỳ chọn)</span><textarea id="dPrompt" rows="2" placeholder="Ví dụ: repro HBA-412 trên nhánh này"></textarea></div>
+    <div class="foot"><button type="button" class="btn" id="dCancel">Huỷ</button><button type="button" class="btn primary" id="dOk">Mở pane</button></div>
+  </form>
+</dialog>
+
+<script>
+// ---------- sample data: one repo with a primary worktree and several feature worktrees ----------
+const REPO = "hba-fe";
+const WTS = [
+  { id: "develop", branch: "develop", primary: true, color: "var(--w1)", changed: 0, ahead: 0, behind: 2,
+    tabs: [{ id: "t1", title: "triage", kind: "claude", status: "busy", topic: "Repro HBA-412", subs: [["qa-engineer", "Viết test repro HBA-412", false], ["Explore", "Tìm chỗ tính số ngày phép", false], ["code-reviewer", "Review diff", true]] },
+           { id: "t2", title: "dev server", kind: "shell", status: null, topic: "pnpm dev · :3000", subs: [] }] },
+  { id: "fix-412", branch: "fix/HBA-412-half-day", color: "var(--w2)", changed: 4, ahead: 2, behind: 0,
+    tabs: [{ id: "t3", title: "fix", kind: "claude", status: "waiting", topic: "Sửa file leave.ts?", subs: [["frontend-engineer", "Sửa rounding", false]] },
+           { id: "t4", title: "test", kind: "claude", status: "idle", topic: "Chờ fix xong", subs: [] }] },
+  { id: "leave-api", branch: "feat/leave-api", color: "var(--w3)", changed: 12, ahead: 5, behind: 1,
+    tabs: [{ id: "t5", title: "leave-api", kind: "claude", status: "busy", topic: "Nối API leave", subs: [["Explore", "Đọc API contract", false], ["qa-engineer", "Acceptance tests", false], ["security-reviewer", "Auth review", false], ["general-purpose", "Đổi DTO", false], ["Explore", "Tìm usage", true]] }] },
+  { id: "review-220", branch: "review/!220", color: "var(--w4)", changed: 0, ahead: 0, behind: 0,
+    tabs: [{ id: "t6", title: "review", kind: "claude", status: "idle", topic: "Đã review !220", subs: [] }] },
+  { id: "old-1", branch: "feat/old-report", color: "var(--w5)", changed: 0, ahead: 0, behind: 14, tabs: [] },
+  { id: "old-2", branch: "chore/deps-2026-10", color: "var(--w5)", changed: 0, ahead: 0, behind: 31, tabs: [] },
+  { id: "old-3", branch: "spike/charts", color: "var(--w5)", changed: 2, ahead: 1, behind: 9, tabs: [] },
+];
+const tabById = (id) => { for (const w of WTS) for (const t of w.tabs) if (t.id === id) return { ...t, wt: w }; };
+const STATUS = { busy: ["var(--busy)", "đang chạy"], waiting: ["var(--wait)", "cần bạn"], idle: ["var(--idle)", "rảnh"] };
+const RANK = { waiting: 0, busy: 1, idle: 2 };
+
+let sideMode = "tree", subMode = "nested", gridMode = "free", active = "t1", showOld = false;
+let panes = ["t1", "t3", "t5", null];            // grid 1: free layout, any worktree of the repo, null = empty slot
+let focusWt = "develop";                           // grid 2: the worktree whose tabs fill the grid
+const expandedSubs = new Set();
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const ic = (id) => `<svg class="i"><use href="#i-${id}"/></svg>`;
+
+function wtAgg(w) {
+  const st = w.tabs.map((t) => t.status).filter(Boolean);
+  if (st.includes("waiting")) return "waiting";
+  if (st.includes("busy")) return "busy";
+  return st.length ? "idle" : null;
+}
+function subsHtml(t) {
+  const running = t.subs.filter((s) => !s[2]);
+  if (!running.length) return "";
+  if (subMode === "chip") return "";
+  const open = expandedSubs.has(t.id), shown = open ? running : running.slice(0, 2);
+  return `<div class="subs">${shown.map(([ty, d]) => `<div class="sub" title="${esc(d)}">${ic("sub")}<span class="d">${esc(d)}</span><span>${esc(ty)}</span></div>`).join("")}
+    ${running.length > 2 ? `<div class="sub more" data-more="${t.id}">${open ? "Thu gọn" : `+${running.length - 2} subagent nữa`}</div>` : ""}</div>`;
+}
+function tabHtml(t) {
+  const [c, label] = t.status ? STATUS[t.status] : ["transparent", ""];
+  const running = t.subs.filter((s) => !s[2]).length;
+  return `<div class="tab${t.id === active ? " on" : ""}" draggable="true" data-tab="${t.id}" title="Kéo vào grid để mở thành pane">
+      ${ic(t.kind === "claude" ? "bot" : "term")}
+      <span class="t"><b>${esc(t.title)}</b><small>${esc(t.topic)}${t.status ? ` · ${label}` : ""}</small></span>
+      ${subMode === "chip" && running ? `<span class="chip-sub">${ic("sub")}${running}</span>` : ""}
+      <span class="dot" style="background:${c}"></span>
+    </div>${subsHtml(t)}`;
+}
+function wtHtml(w, open = true) {
+  const agg = wtAgg(w);
+  return `<div class="wt" data-open="${open}" data-wt="${w.id}">
+    <div class="wt-h" data-toggle="${w.id}" title="${esc(w.branch)}">
+      <svg class="i chev"><use href="#i-chev"/></svg>
+      <span class="swatch" style="background:${w.color}"></span>
+      <span class="br">${esc(w.branch)}</span>
+      ${w.primary ? `<span class="pill primary" title="Worktree chính của repo">${ic("star")} primary</span>` : ""}
+      ${agg === "waiting" ? `<span class="pill agg">cần bạn</span>` : agg === "busy" ? `<span class="pill busy">chạy</span>` : ""}
+      <span class="meta">${w.changed ? `<span>±${w.changed}</span>` : ""}${w.ahead ? `<span>↑${w.ahead}</span>` : ""}${w.behind ? `<span>↓${w.behind}</span>` : ""}</span>
+    </div>
+    <div class="tabs">${[...w.tabs].sort((a, b) => (RANK[a.status] ?? 3) - (RANK[b.status] ?? 3)).map(tabHtml).join("") || `<div class="sub" style="margin-left:8px">Chưa có tab · <a href="#" data-open-wt="${w.id}" style="color:var(--acc)">mở Claude</a></div>`}</div>
+  </div>`;
+}
+function renderSide() {
+  const primary = WTS.find((w) => w.primary), rest = WTS.filter((w) => !w.primary);
+  const live = rest.filter((w) => w.tabs.length), idle = rest.filter((w) => !w.tabs.length);
+  let html = `<div class="repo">${ic("folder")}${REPO}<span class="n">${WTS.length} worktree · ${WTS.reduce((n, w) => n + w.tabs.length, 0)} tab</span></div>`;
+  if (sideMode === "tree") {
+    html += wtHtml(primary);
+    // Worktrees with tabs: the one that needs you first, then busy, then idle.
+    const rank = (w) => ({ waiting: 0, busy: 1, idle: 2 })[wtAgg(w)] ?? 3;
+    html += [...live].sort((a, b) => rank(a) - rank(b)).map((w) => wtHtml(w)).join("");
+    html += `<div class="others" data-others>${ic(showOld ? "chev" : "chev")}${showOld ? "Ẩn" : "Hiện"} ${idle.length} worktree không có tab</div>`;
+    if (showOld) html += idle.map((w) => wtHtml(w, true)).join("");
+  } else {
+    const groups = [["Cần bạn", (w) => wtAgg(w) === "waiting"], ["Đang chạy", (w) => wtAgg(w) === "busy"], ["Rảnh", (w) => wtAgg(w) === "idle"], ["Không có tab", (w) => !w.tabs.length]];
+    html += `<div class="sec">Primary</div>` + wtHtml(primary);
+    for (const [label, test] of groups) {
+      const ws = rest.filter(test);
+      if (ws.length) html += `<div class="sec"><span>${label}</span><span>${ws.length}</span></div>` + ws.map((w) => wtHtml(w, label !== "Không có tab")).join("");
+    }
+  }
+  html += `<div class="drag-hint">Kéo một tab vào grid để mở thành pane, hoặc thả lên pane đang có để thay.</div>`;
+  $("#side").innerHTML = html;
+}
+
+function paneHtml(id, i) {
+  if (!id) return `<div class="empty" data-slot="${i}">Ô trống<br><button type="button" class="btn" data-new="${i}">${ic("plus")}Pane mới</button><br><small class="mut">hoặc kéo tab từ sidebar vào</small></div>`;
+  const t = tabById(id), [c, label] = t.status ? STATUS[t.status] : ["transparent", ""];
+  const pct = { t1: 42, t3: 18, t5: 81, t4: 9, t6: 33 }[id];
+  return `<section class="pane" data-slot="${i}" data-tab="${id}">
+    <div class="pane-h">${ic(t.kind === "claude" ? "bot" : "term")}<b>${esc(t.title)}</b>
+      <span class="wtchip" style="--c:${t.wt.color}">${ic("branch")}${esc(t.wt.branch)}</span>
+      ${t.kind === "claude" ? `<span class="mut">Opus 5.5 · medium</span>` : ""}
+      ${t.status ? `<span class="dot" style="background:${c};margin-top:0"></span>` : ""}
+      <button type="button" class="x" data-close="${i}" aria-label="Đóng pane">${ic("x")}</button></div>
+    <div class="pane-b"><span class="d">${esc(t.wt.branch)} $</span> ${t.kind === "claude" ? `<span class="g">⏺</span> ${esc(t.topic)}…` : "pnpm dev\n  ready on http://localhost:3000"}</div>
+    ${t.kind === "claude" ? `<div class="pane-f">Context ${Math.round(pct * 2)}k/200k tokens · ${pct}% <span class="meter"><i style="width:${pct}%;${pct >= 80 ? "background:var(--wait)" : ""}"></i></span></div>` : ""}
+  </section>`;
+}
+function renderGrid() {
+  const g = $("#grid");
+  let list;
+  if (gridMode === "free") list = panes;
+  else list = WTS.find((w) => w.id === focusWt).tabs.map((t) => t.id);
+  const n = Math.max(1, list.length), cols = n <= 1 ? 1 : n <= 4 ? 2 : 3;
+  g.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  g.style.gridTemplateRows = `repeat(${Math.ceil(n / cols)}, minmax(0, 1fr))`;
+  g.innerHTML = list.length ? list.map(paneHtml).join("") : `<div class="empty">Worktree này chưa có tab.<br><button type="button" class="btn" data-new="0">${ic("plus")}Pane mới</button></div>`;
+  const wt = gridMode === "worktree" ? WTS.find((w) => w.id === focusWt) : null;
+  $("#crumb").innerHTML = wt ? `${REPO} <span>› ${esc(wt.branch)} · grid của worktree này</span>` : `${REPO} <span>› grid tự do · pane từ nhiều worktree</span>`;
+}
+function renderNote() {
+  $("#note").innerHTML = (sideMode === "tree"
+    ? "<b>Sidebar A.</b> Worktree primary luôn đứng đầu (★). Các worktree có tab xếp theo mức cần chú ý (cần bạn → đang chạy → rảnh). Worktree không có tab gom vào một dòng ẩn/hiện. Mỗi worktree có ô màu riêng, dùng lại trên chip của pane."
+    : "<b>Sidebar B.</b> Primary ở trên, các worktree khác chia nhóm theo trạng thái gộp của các tab trong nó. Nhóm 'Không có tab' thu gọn sẵn.")
+    + (subMode === "nested" ? " <b>Subagent:</b> dòng con dưới tab, tối đa 2, '+n' để mở hết." : " <b>Subagent:</b> chip đếm trên dòng tab, không chiếm chỗ.")
+    + (gridMode === "free" ? " <b>Grid 1:</b> pane lấy từ worktree bất kỳ của repo; kéo tab từ sidebar vào ô trống hoặc thả lên pane để thay; nút 'Pane mới' (⌘D) mở dialog chọn repo, worktree, loại tab." : " <b>Grid 2:</b> bấm một worktree ở sidebar thì grid hiện mọi tab của worktree đó; muốn thêm pane thì tạo tab trong chính worktree.");
+}
+function render() { renderSide(); renderGrid(); renderNote(); }
+
+// ---------- interactions ----------
+document.querySelectorAll("[data-side]").forEach((b) => (b.onclick = () => { sideMode = b.dataset.side; document.querySelectorAll("[data-side]").forEach((x) => x.setAttribute("aria-pressed", x === b)); render(); }));
+document.querySelectorAll("[data-sub]").forEach((b) => (b.onclick = () => { subMode = b.dataset.sub; document.querySelectorAll("[data-sub]").forEach((x) => x.setAttribute("aria-pressed", x === b)); render(); }));
+document.querySelectorAll("[data-grid]").forEach((b) => (b.onclick = () => { gridMode = b.dataset.grid; document.querySelectorAll("[data-grid]").forEach((x) => x.setAttribute("aria-pressed", x === b)); render(); }));
+$("#side").addEventListener("click", (e) => {
+  const tog = e.target.closest("[data-toggle]"), tab = e.target.closest("[data-tab]"), more = e.target.closest("[data-more]"), others = e.target.closest("[data-others]"), openWt = e.target.closest("[data-open-wt]");
+  if (more) { expandedSubs.has(more.dataset.more) ? expandedSubs.delete(more.dataset.more) : expandedSubs.add(more.dataset.more); renderSide(); return; }
+  if (others) { showOld = !showOld; renderSide(); return; }
+  if (openWt) { e.preventDefault(); openDialog(null, openWt.dataset.openWt); return; }
+  if (tab) {
+    active = tab.dataset.tab;
+    if (gridMode === "free" && !panes.includes(active)) { const i = panes.indexOf(null); panes[i >= 0 ? i : panes.length - 1] = active; }
+    if (gridMode === "worktree") focusWt = tabById(active).wt.id;
+    render(); return;
+  }
+  if (tog) {
+    if (gridMode === "worktree") { focusWt = tog.dataset.toggle; render(); return; }
+    const wt = tog.closest(".wt"); wt.dataset.open = wt.dataset.open === "false";
+  }
+});
+// drag a tab from the sidebar onto an empty slot or a pane
+$("#side").addEventListener("dragstart", (e) => { const t = e.target.closest("[data-tab]"); if (t) e.dataTransfer.setData("text/tab", t.dataset.tab); });
+const grid = $("#grid");
+grid.addEventListener("dragover", (e) => { const s = e.target.closest("[data-slot]"); if (s && gridMode === "free") { e.preventDefault(); document.querySelectorAll(".drop").forEach((x) => x.classList.remove("drop")); s.classList.add("drop"); } });
+grid.addEventListener("dragleave", (e) => e.target.closest?.("[data-slot]")?.classList.remove("drop"));
+grid.addEventListener("drop", (e) => {
+  const s = e.target.closest("[data-slot]"), id = e.dataTransfer.getData("text/tab");
+  if (!s || !id) return; e.preventDefault();
+  const from = panes.indexOf(id), to = +s.dataset.slot;
+  if (from >= 0) panes[from] = panes[to];
+  panes[to] = id; active = id; render();
+});
+grid.addEventListener("click", (e) => {
+  const c = e.target.closest("[data-close]"), n = e.target.closest("[data-new]");
+  if (c) { panes[+c.dataset.close] = null; while (panes.length > 1 && panes.at(-1) === null && panes.filter((x) => x === null).length > 1) panes.pop(); renderGrid(); }
+  if (n) openDialog(+n.dataset.new);
+});
+$("#newPane").onclick = () => openDialog(null);
+
+// ---------- New pane dialog: repo, worktree (or a new one), what to open, optional first prompt ----------
+let dState = {};
+function opts(el, items, key) {
+  el.innerHTML = items.map(([v, title, sub, color]) => `<button type="button" class="opt" role="radio" aria-checked="${dState[key] === v}" data-v="${v}"><b>${color ? `<span class="swatch" style="background:${color}"></span>` : ""}${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</button>`).join("");
+  el.onclick = (e) => { const b = e.target.closest("[data-v]"); if (b) { dState[key] = b.dataset.v; renderDialog(); } };
+}
+function renderDialog() {
+  opts($("#dRepo"), [["hba-fe", "hba-fe", "7 worktree"], ["ikeTerm", "ikeTerm", "1 worktree"], ["test-bench", "test-bench", "1 worktree"]], "repo");
+  const wts = dState.repo === "hba-fe" ? WTS.map((w) => [w.id, w.branch, w.primary ? "primary" : `${w.tabs.length} tab`, w.color]) : [["main", "main", "primary", "var(--w1)"]];
+  opts($("#dWt"), [...wts, ["new", "+ Worktree mới…", "tạo nhánh mới từ primary"]], "wt");
+  opts($("#dKind"), [["claude", "Claude", "agent"], ["shell", "Shell", "terminal"], ["dev", "pnpm dev", "preset"]], "kind");
+  $("#dPromptF").hidden = dState.kind !== "claude";
+}
+let dSlot = null;
+function openDialog(slot, wt = null) {
+  dSlot = slot; dState = { repo: "hba-fe", wt: wt ?? (gridMode === "worktree" ? focusWt : "develop"), kind: "claude" };
+  renderDialog(); $("#dlg").showModal();
+}
+$("#dCancel").onclick = () => $("#dlg").close();
+$("#dOk").onclick = () => {
+  const w = WTS.find((x) => x.id === dState.wt) ?? WTS[0];
+  const id = "n" + Date.now();
+  w.tabs.push({ id, title: dState.kind === "claude" ? "claude" : dState.kind === "dev" ? "pnpm dev" : "shell", kind: dState.kind === "claude" ? "claude" : "shell", status: dState.kind === "claude" ? "idle" : null, topic: $("#dPrompt").value || "Mới mở", subs: [] });
+  if (gridMode === "free") { if (dSlot !== null) panes[dSlot] = id; else { const i = panes.indexOf(null); i >= 0 ? (panes[i] = id) : panes.push(id); } }
+  else focusWt = w.id;
+  active = id; $("#dlg").close(); render();
+};
+render();
+</script>
+</body>
+</html>

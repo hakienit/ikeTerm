@@ -246,8 +246,8 @@ test("ask Claude, new task, parallel and compare", async ({ page }) => {
   await shot(page, "11-ask-claude");
   await page.getByRole("button", { name: "Đóng", exact: true }).click();
 
-  await page.getByRole("button", { name: "Task mới trong ikeTerm" }).click({ force: true });
-  await page.getByLabel("Tên task").fill("fix-login");
+  await page.getByRole("button", { name: "Workspace mới trong ikeTerm" }).click({ force: true });
+  await page.getByPlaceholder(/dán link Jira/).fill("fix-login");
   await shot(page, "12-new-task");
   await page.keyboard.press("Escape");
 

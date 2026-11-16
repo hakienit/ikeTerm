@@ -57,6 +57,8 @@ type Props = {
   /** Newest first. Events already here when the view mounts are only logged, not called out. */
   monitorEvents?: (OfficeMonitorEvent & { id: string })[];
   onMonitor?: (id: string, action: MonitorAction) => void;
+  /** Stops one background command of an agent tab. */
+  onStopTask?: (tab: Tab, taskId: string) => void;
 };
 
 const write = (id: string, data: string) => invoke("pty_write", { id, data });
@@ -83,6 +85,7 @@ export default function OfficeView({
   monitors = NONE,
   monitorEvents = NONE,
   onMonitor,
+  onStopTask,
 }: Props) {
   const lang = useLang();
   const host = useRef<HTMLDivElement>(null);
@@ -90,8 +93,18 @@ export default function OfficeView({
   /** Set when the scene could not start, such as without WebGL. */
   const [failed, setFailed] = useState<string | null>(null);
   // The scene keeps one set of callbacks for its lifetime; they read the latest props through this ref.
-  const live = useRef({ tabs, agents, onSend, onOpen, onAssign, onError, onMonitor, keys: new Map<string, { repo: string | null; cwd: string | null }>() });
-  live.current = { ...live.current, tabs, agents, onSend, onOpen, onAssign, onError, onMonitor };
+  const live = useRef({
+    tabs,
+    agents,
+    onSend,
+    onOpen,
+    onAssign,
+    onError,
+    onMonitor,
+    onStopTask,
+    keys: new Map<string, { repo: string | null; cwd: string | null }>(),
+  });
+  live.current = { ...live.current, tabs, agents, onSend, onOpen, onAssign, onError, onMonitor, onStopTask };
 
   const ports = useListeningPorts(
     tabs.flatMap((t) => (t.pid ? [t.pid] : [])),
@@ -197,6 +210,10 @@ export default function OfficeView({
           },
           confirm: (message) => confirmDialog(message, { kind: "warning", title: "Office" }),
           monitor: (id, action) => live.current.onMonitor?.(id, action),
+          stopTask: (id, taskId) => {
+            const tab = live.current.tabs.find((t) => t.id === id);
+            if (tab) live.current.onStopTask?.(tab, taskId);
+          },
         },
         { lang, mode: officeMode(), appTheme: currentThemeId() },
       );

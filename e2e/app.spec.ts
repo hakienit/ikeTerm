@@ -89,9 +89,9 @@ test("tab badge follows the session status, matched by pty pid", async ({ page }
   // Subagents that are still running show as a count; finished ones do not.
   const sub = (id: string, finished: boolean) => ({ id, agentType: "Explore", description: id, background: true, finished, lastActivity: null });
   await setFake(page, { activity: { s: { subagents: [sub("a", false), sub("b", false), sub("c", true)], tasks: [] } } } as any);
-  await expect(page.getByTestId("agent-line")).toHaveText("rảnh · 2 subagent đang chạy", { timeout: 8000 });
+  await expect(page.locator("aside").getByTitle("2 subagent đang chạy")).toHaveText("2", { timeout: 8000 });
   await setFake(page, { activity: { s: { subagents: [sub("a", true)], tasks: [] } } } as any);
-  await expect(page.getByTestId("agent-line")).toHaveText("rảnh", { timeout: 8000 });
+  await expect(page.locator("aside").getByTitle(/subagent đang chạy/)).toHaveCount(0, { timeout: 8000 });
   await setFake(page, { agents: { 4000: { status: "stalled", sessionId: "s", name: null } } });
   await expect(page.getByRole("img", { name: "stalled" }).first()).toBeVisible({ timeout: 8000 });
   // A shell tab never gets a badge.
@@ -156,6 +156,7 @@ test("a repo moves to the top of the sidebar, and leaves it only once its tabs a
   const repoNames = () => sidebar.getByRole("button", { name: /^(app|web)$/ }).allTextContents();
   await expect.poll(repoNames).toEqual(["web", "app"]);
 
+  await sidebar.getByRole("button", { name: "app", exact: true }).hover();
   await sidebar.getByRole("button", { name: "Tùy chọn repo app" }).click();
   await page.getByRole("menuitem", { name: "Đưa lên đầu" }).click();
   await expect.poll(repoNames).toEqual(["app", "web"]);
@@ -164,9 +165,11 @@ test("a repo moves to the top of the sidebar, and leaves it only once its tabs a
   // A Claude tab in app keeps app in the sidebar. web has no tab and can leave.
   await openClaudeTab(page);
   await expect(sidebar.getByRole("button", { name: /^Claude/ })).toBeVisible();
+  await sidebar.getByRole("button", { name: "app", exact: true }).hover();
   await sidebar.getByRole("button", { name: "Tùy chọn repo app" }).click();
   await expect(page.getByRole("menuitem", { name: /Gỡ khỏi sidebar/ })).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
+  await sidebar.getByRole("button", { name: "web", exact: true }).hover();
   await sidebar.getByRole("button", { name: "Tùy chọn repo web" }).click();
   await page.getByRole("menuitem", { name: "Gỡ khỏi sidebar" }).click();
   await expect.poll(repoNames).toEqual(["app"]);
@@ -534,11 +537,11 @@ test("worktree status shows changed files and ahead/behind", async ({ page }) =>
   expect((await callsTo(page, "worktree_status"))[0].args.paths).toEqual(["/r/app", "/w/app/t1"]);
 });
 
-test("New task creates the worktree and opens Claude inside it", async ({ page }) => {
+test("New workspace creates the worktree and opens Claude inside it", async ({ page }) => {
   await boot(page);
-  await page.getByRole("button", { name: "Task mới trong app" }).click({ force: true });
-  await page.getByLabel("Tên task").fill("fix-login");
-  await page.getByRole("button", { name: "Tạo task" }).click();
+  await page.getByRole("button", { name: "Workspace mới trong app" }).click({ force: true });
+  await page.getByPlaceholder(/dán link Jira/).fill("fix-login");
+  await page.getByRole("button", { name: /Tạo workspace/ }).click();
   await expect.poll(async () => (await callsTo(page, "worktree_add")).length).toBe(1);
   expect((await callsTo(page, "worktree_add"))[0].args).toMatchObject({ repo: "/r/app", name: "fix-login", branch: "fix-login" });
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).at(-1)!.args.cwd).toBe("/w/app/fix-login");
@@ -548,9 +551,9 @@ test("New task creates the worktree and opens Claude inside it", async ({ page }
 
 test("post-create command opens a Setup tab before the Claude tab", async ({ page }) => {
   await boot(page, { worktreePostCreate: "npm install" });
-  await page.getByRole("button", { name: "Task mới trong app" }).click({ force: true });
-  await page.getByLabel("Tên task").fill("t2");
-  await page.getByRole("button", { name: "Tạo task" }).click();
+  await page.getByRole("button", { name: "Workspace mới trong app" }).click({ force: true });
+  await page.getByPlaceholder(/dán link Jira/).fill("t2");
+  await page.getByRole("button", { name: /Tạo workspace/ }).click();
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(3);
   const [setup, claude] = (await callsTo(page, "pty_spawn")).slice(1).map((c) => c.args);
   expect(setup.command.join(" ")).toContain("npm install");
@@ -560,9 +563,9 @@ test("post-create command opens a Setup tab before the Claude tab", async ({ pag
 
 test("with no post-create command set, the Setup tab runs the one guessed from the repo", async ({ page }) => {
   await boot(page, { repoScripts: { install: "pnpm install", test: null } });
-  await page.getByRole("button", { name: "Task mới trong app" }).click({ force: true });
-  await page.getByLabel("Tên task").fill("t2");
-  await page.getByRole("button", { name: "Tạo task" }).click();
+  await page.getByRole("button", { name: "Workspace mới trong app" }).click({ force: true });
+  await page.getByPlaceholder(/dán link Jira/).fill("t2");
+  await page.getByRole("button", { name: /Tạo workspace/ }).click();
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(3);
   const setup = (await callsTo(page, "pty_spawn"))[1].args;
   expect(setup.command.join(" ")).toContain("pnpm install");
@@ -571,9 +574,9 @@ test("with no post-create command set, the Setup tab runs the one guessed from t
 
 test("removing a dirty worktree warns, forces, and kills its tabs", async ({ page }) => {
   await boot(page, { dirty: true });
-  await page.getByRole("button", { name: "Task mới trong app" }).click({ force: true });
-  await page.getByLabel("Tên task").fill("t3");
-  await page.getByRole("button", { name: "Tạo task" }).click();
+  await page.getByRole("button", { name: "Workspace mới trong app" }).click({ force: true });
+  await page.getByPlaceholder(/dán link Jira/).fill("t3");
+  await page.getByRole("button", { name: /Tạo workspace/ }).click();
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(2);
   await page.getByRole("button", { name: /Xóa worktree t3/ }).click({ force: true });
   await expect.poll(async () => (await callsTo(page, "worktree_remove")).length).toBe(1);
@@ -616,7 +619,7 @@ test("a stack trace in a Shell tab offers to ask Claude about it", async ({ page
   expect(input).toContain("at g (/a.js:9:1)");
 });
 
-test("polling stops while the window is hidden", async ({ page }) => {
+test("polling slows to every 15 s while the window is hidden, and resumes at once when shown", async ({ page }) => {
   await boot(page, { agents: {} });
   await openClaudeTab(page);
   await expect.poll(async () => (await callsTo(page, "agent_status")).length).toBeGreaterThan(0);
@@ -624,12 +627,17 @@ test("polling stops while the window is hidden", async ({ page }) => {
     Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await page.waitForTimeout(500); // lets an in-flight tick finish
+  await page.waitForTimeout(3500); // the tick already planned for the visible window runs once more
   const before = (await callsTo(page, "agent_status")).length;
   const before2 = (await callsTo(page, "worktree_status")).length;
-  await page.waitForTimeout(7000);
+  await page.waitForTimeout(9000);
   expect((await callsTo(page, "agent_status")).length).toBe(before);
   expect((await callsTo(page, "worktree_status")).length).toBe(before2);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(async () => (await callsTo(page, "agent_status")).length, { timeout: 1000 }).toBeGreaterThan(before);
 });
 
 test("Changes panel lists changed files and shows a colored diff of the selected one", async ({ page }) => {
@@ -1428,7 +1436,7 @@ test("sidebar width follows a drag on its edge, is clamped, resets on double-cli
   await boot(page);
   const aside = page.locator("aside").first();
   const handle = page.getByRole("separator", { name: "Đổi độ rộng thanh bên" });
-  expect((await aside.boundingBox())!.width).toBe(268);
+  expect((await aside.boundingBox())!.width).toBe(288);
   const drag = async (to: number) => {
     const box = (await handle.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, 300);
@@ -1445,7 +1453,7 @@ test("sidebar width follows a drag on its edge, is clamped, resets on double-cli
   await page.reload();
   await expect.poll(async () => (await aside.boundingBox())!.width).toBe(480);
   await handle.dblclick();
-  expect((await aside.boundingBox())!.width).toBe(268);
+  expect((await aside.boundingBox())!.width).toBe(288);
 });
 
 test("a long topic truncates inside the sidebar instead of pushing the row count out of view", async ({ page }) => {
@@ -1932,7 +1940,7 @@ test("the Dock icon is drawn in the theme's accent color at start and after ever
   expect((await icons())[1]).not.toEqual(first);
 });
 
-test("the quota popover shows the account in use, the others' quota, and switches to another account", async ({ page }) => {
+test("the quota popover shows only the account in use; other accounts live in Manage Accounts", async ({ page }) => {
   const other = "/Users/me/.iketerm/claude-profiles/abc/home";
   await boot(page, {
     claudeAccounts: true,
@@ -1951,9 +1959,9 @@ test("the quota popover shows the account in use, the others' quota, and switche
   await expect(panel).toContainText(/reset .+ \d\d\/11 \d\d:\d\d/);
   // Only the icon shows on the bar, no percent.
   await expect(button).not.toContainText("%");
-  // The other account shows its own quota under the one in use, with a switch button.
-  await expect(panel).toContainText("me@side.example");
-  await expect(panel).toContainText("38%");
+  // Other accounts are not listed here.
+  await expect(panel).not.toContainText("me@side.example");
+  await expect(panel).not.toContainText("38%");
   // Refresh asks again once, then waits 5 minutes.
   const refresh = panel.getByRole("button", { name: "Làm mới" });
   await expect(refresh).toBeEnabled();
@@ -1961,9 +1969,10 @@ test("the quota popover shows the account in use, the others' quota, and switche
   await expect(refresh).toBeDisabled();
   await expect(refresh).toHaveAttribute("title", /^Làm mới được sau [45]:\d\d$/);
   expect((await callsTo(page, "account_quotas")).filter((c) => c.args.refresh)).toHaveLength(1);
-  await panel.getByRole("button", { name: "Dùng me@side.example" }).click();
-  expect((await callsTo(page, "save_config")).at(-1)!.args.patch).toEqual({ claudeAccount: other });
-  await expect(page.getByRole("status")).toContainText("me@side.example");
+  // Manage Accounts opens Settings › Accounts, where switching happens.
+  await panel.getByRole("button", { name: /Manage Accounts/ }).click();
+  await page.getByRole("button", { name: "Dùng me@side.example" }).click();
+  await expect.poll(async () => (await callsTo(page, "save_config")).at(-1)?.args.patch).toEqual({ claudeAccount: other });
 });
 
 test("selecting text in a terminal copies it when the mouse is released", async ({ page }) => {
@@ -2163,4 +2172,146 @@ test("Settings › Accounts offers accounts found on this device and imports one
   await page.getByRole("button", { name: "Nhập vào ikeTerm" }).click();
   await expect.poll(async () => (await callsTo(page, "device_import")).map((c) => c.args.id)).toEqual(["p1"]);
   await expect(page.getByText("Nhập từ thiết bị")).toHaveCount(0);
+});
+
+test("the status bar warns when tabs use more than half the Mac's memory, and notifies once", async ({ page }) => {
+  await boot(page, { systemMemory: { totalBytes: 16 * 1024 ** 3, freePercent: 40 }, tabUsage: {} });
+  await page.evaluate(() => ((window as any).__fake.state.tabUsage = { 9000: { cpu: 5, rssKb: 9 * 1024 * 1024 } }));
+  await expect(page.getByText("RAM máy 9.6 GB/16.0 GB (40% trống) · tab 9.0 GB")).toBeVisible({ timeout: 20000 });
+  await expect.poll(async () => (await callsTo(page, "notification")).filter((c) => /sắp hết RAM/.test(c.args.body)).length).toBe(1);
+});
+
+test("the background work panel lists a tab's running command and stops only that command", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "s1", name: null } } });
+  await page.evaluate(() => {
+    const s = (window as any).__fake.state;
+    s.activity = { s1: { subagents: [], tasks: [{ id: "b7", running: true, lastActivity: null, tail: "VITE ready\nLocal: http://localhost:5173/" }] } };
+  });
+  await openClaudeTab(page);
+  const pane = page.locator("[data-pane-header]");
+  await expect(pane.getByRole("button", { name: "1 tác vụ nền" })).toBeVisible({ timeout: 15000 });
+  await pane.getByRole("button", { name: "1 tác vụ nền" }).click();
+  const panel = page.getByRole("complementary", { name: "Tác vụ nền" });
+  await expect(panel.getByText("Local: http://localhost:5173/")).toBeVisible();
+  await panel.getByRole("button", { name: "Dừng lệnh nền b7" }).click();
+  await expect.poll(async () => (await callsTo(page, "task_stop")).map((c) => c.args)).toEqual([{ pid: 4000, task: "b7" }]);
+  await expect(page.getByText("Đã dừng lệnh nền b7.")).toBeVisible();
+});
+
+test("the Changes panel picks up a new file by itself, and window focus or show never starts a second poll loop", async ({ page }) => {
+  await boot(page, { changes: [{ path: "src/a.ts", status: "M" }] });
+  await openChanges(page);
+  await expect(page.getByText("a.ts")).toBeVisible();
+  await setFake(page, {
+    changes: [
+      { path: "src/a.ts", status: "M" },
+      { path: "src/new.ts", status: "?" },
+    ],
+  });
+  await expect(page.getByText("new.ts")).toBeVisible({ timeout: 8000 });
+  // Show and focus events while a slow poll runs must not start more loops: about one status call per 4 s (1 s git + 3 s wait).
+  await setFake(page, { changesDelayMs: 1000 } as any);
+  for (let i = 0; i < 6; i++) {
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    await page.waitForTimeout(500);
+  }
+  const before = (await callsTo(page, "worktree_changes")).length;
+  await page.waitForTimeout(8000);
+  expect((await callsTo(page, "worktree_changes")).length - before).toBeLessThanOrEqual(3);
+});
+
+test("a tab dragged from the sidebar onto the grid becomes a pane, and New pane opens a tab in the chosen worktree", async ({ page }) => {
+  await boot(page);
+  await openClaudeTab(page); // Shell (startup, no repo) and Claude in app
+  await page.keyboard.press(`${mod}+d`); // a Shell pane beside Claude: grid on, 2 panes
+  await expect(panes(page)).toHaveCount(2);
+  // Drag the startup Shell (not in the grid) from the sidebar onto the empty part of the grid: a third pane.
+  const row = page
+    .locator("aside")
+    .getByRole("button", { name: /^Shell/ })
+    .last();
+  const from = (await row.boundingBox())!;
+  const grid = (await page.locator("[data-pane-grid]").boundingBox())!;
+  await page.mouse.move(from.x + 20, from.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(grid.x + grid.width / 2, grid.y + 5, { steps: 6 });
+  await expect(page.getByText("thêm pane mới")).toBeVisible();
+  await page.mouse.up();
+  await expect(panes(page)).toHaveCount(3);
+  // ⌘⇧D: New pane, in worktree t1, as a Claude tab with a first prompt.
+  await page.keyboard.press(`${mod}+Shift+d`);
+  const dialog = page.getByRole("dialog", { name: "Pane mới" });
+  await dialog.getByRole("radio", { name: /^t1/ }).click();
+  await dialog.getByRole("radio", { name: /^Claude/ }).click();
+  await dialog.getByRole("textbox").fill("repro HBA-412");
+  await dialog.getByRole("button", { name: "Mở pane" }).click();
+  await expect(panes(page)).toHaveCount(4);
+  const spawn = (await callsTo(page, "pty_spawn")).at(-1)!.args;
+  expect([spawn.command, spawn.cwd]).toEqual([["claude"], "/w/app/t1"]);
+});
+
+test("a project collapses from its chevron and the sidebar view menu, and stays collapsed after a reload", async ({ page }) => {
+  await boot(page);
+  const aside = page.locator("aside").first();
+  await expect(aside.getByText("t1", { exact: true })).toBeVisible();
+  await aside.getByRole("button", { name: "Thu gọn app" }).click();
+  await expect(aside.getByText("t1", { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator("aside").first().getByRole("button", { name: "Mở app" })).toBeVisible();
+  await page.locator("aside").first().getByRole("button", { name: "Tuỳ chỉnh sidebar" }).click();
+  await page.getByRole("menuitem", { name: "Mở mọi project" }).click();
+  await expect(page.locator("aside").first().getByText("t1", { exact: true })).toBeVisible();
+});
+
+test("⌘N opens New workspace: a pasted Jira link names it, the chosen branch is the base, and the dialog closes at once", async ({ page }) => {
+  await boot(page, { branches: { current: "main", local: ["main", "develop"], merging: false } } as any);
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.keyboard.press(`${mod}+n`);
+  const dialog = page.getByRole("dialog", { name: "Workspace mới" });
+  await dialog.getByPlaceholder(/dán link Jira/).fill("https://vinova.atlassian.net/browse/HBA-412");
+  await expect(dialog.getByText("Thư mục HBA-412 · nhánh fix/HBA-412")).toBeVisible();
+  await dialog.getByRole("button", { name: /^main/ }).click();
+  await page.getByRole("menuitemradio", { name: "develop" }).click();
+  await dialog.getByRole("textbox", { name: /Prompt đầu/ }).fill("repro HBA-412");
+  await page.keyboard.press(`${mod}+Enter`);
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(async () => (await callsTo(page, "worktree_add")).map((c) => c.args))
+    .toEqual([{ repo: "/r/app", name: "HBA-412", branch: "fix/HBA-412", base: "develop" }]);
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).at(-1)!.args.cwd).toBe("/w/app/HBA-412");
+});
+
+test("New workspace needs no name: an empty one gets a picked name that is not taken", async ({ page }) => {
+  await boot(page);
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.keyboard.press(`${mod}+n`);
+  const dialog = page.getByRole("dialog", { name: "Workspace mới" });
+  await expect(dialog.getByText(/để trống thì tự đặt tên/)).toBeVisible();
+  await dialog.getByRole("button", { name: /Tạo workspace/ }).click();
+  await expect.poll(async () => (await callsTo(page, "worktree_add")).length).toBe(1);
+  const args = (await callsTo(page, "worktree_add"))[0].args;
+  expect(args.name).toMatch(/^[a-z0-9]{4,8}$/);
+  expect(args.name).not.toBe("t1");
+  expect(args.branch).toBe(args.name);
+});
+
+test("an unnamed workspace's branch takes the session title once the agent sets one", async ({ page }) => {
+  await boot(page);
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.keyboard.press(`${mod}+n`);
+  await page
+    .getByRole("dialog", { name: "Workspace mới" })
+    .getByRole("button", { name: /Tạo workspace/ })
+    .click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(2);
+  const { name } = (await callsTo(page, "worktree_add"))[0].args;
+  const id = (await callsTo(page, "pty_spawn"))[1].args.id;
+  // Claude Code titles the terminal with the task after the first prompt.
+  await page.evaluate(([id]) => (window as any).__fake.emit(`pty-data:${id}`, "\x1b]0;✳ Fix login redirect loop\x07"), [id]);
+  await expect
+    .poll(async () => (await callsTo(page, "branch_rename")).map((c) => c.args))
+    .toEqual([{ path: `/w/app/${name}`, from: name, to: "fix-login-redirect-loop" }]);
 });

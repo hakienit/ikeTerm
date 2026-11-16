@@ -153,6 +153,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         state.worktrees = [...state.worktrees, wt];
         return wt;
       },
+      branch_rename: (a) => {
+        state.worktrees = state.worktrees.map((w: any) => (w.branch === a.from ? { ...w, branch: a.to } : w));
+        return a.to;
+      },
       worktree_check: () => ({ dirty: state.dirty, unpushed: false }),
       worktree_remove: (a) => {
         state.worktrees = state.worktrees.filter((x: any) => x.path !== a.path);
@@ -167,7 +171,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return null;
       },
       // A change without flags is an unstaged edit, as most tests want.
-      worktree_changes: () => state.changes.map((c: any) => ({ staged: false, unstaged: true, ...c })),
+      worktree_changes: async () => {
+        // `changesDelayMs` makes git look slow, so a test can act while a poll is still running.
+        if (state.changesDelayMs) await new Promise((r) => setTimeout(r, state.changesDelayMs));
+        return state.changes.map((c: any) => ({ staged: false, unstaged: true, ...c }));
+      },
       // Like git: staging moves a file to the index, unstaging moves it back, a commit takes what is staged.
       git_stage: (a) => {
         state.changes = state.changes.map((c: any) =>
@@ -244,9 +252,12 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       keep_awake: () => null,
       session_activity: (a) => Object.fromEntries(Object.keys(a.sessions).map((id) => [id, state.activity?.[id] ?? { subagents: [], tasks: [] }])),
       listening_ports: () => ({}),
-      background_sessions: () => [],
+      background_sessions: () => state.background ?? [],
       session_digest: (a) => state.digest?.[a.sessionId] ?? null,
       claude_version: () => state.claudeVersion,
+      task_stop: () => 1,
+      background_session_stop: () => null,
+      system_memory: () => state.systemMemory ?? null,
       monitors_load: () => state.monitorsJson ?? null,
       monitors_save: (a) => {
         state.monitorsJson = a.json;

@@ -4,32 +4,41 @@ import type { AgentInfo, ShellInfo, Tab, TabUsage, WorktreeStatus, Activity, Lis
 
 const POLL_MS = 3000;
 
-/** Calls `load` now and every `ms` while the window is visible. Nothing runs while it is hidden.
+/** Calls `load` now and every `ms`. While the window is hidden (WebKit also hides an occluded or background window)
+ * it slows to every 5 × `ms` instead of stopping, so a missed "visible" event never leaves the data stale. Showing or
+ * focusing the window loads at once. One load at a time: a show or focus during a load does not start a second loop.
  * A `load` that returns null skips that tick. */
 export function usePoll<T>(load: () => Promise<T | null> | null, apply: (value: T) => void, deps: unknown[], ms = POLL_MS) {
   useEffect(() => {
     let timer: number | undefined;
     let stopped = false;
+    let running = false;
     async function tick() {
+      window.clearTimeout(timer);
       timer = undefined;
+      if (running || stopped) return;
+      running = true;
       try {
         const value = await load();
         if (!stopped && value !== null) apply(value);
       } catch (e) {
         console.error(e);
+      } finally {
+        running = false;
       }
-      if (!stopped && !document.hidden) timer = window.setTimeout(tick, ms);
+      if (!stopped) timer = window.setTimeout(tick, document.hidden ? ms * 5 : ms);
     }
-    function onVisibility() {
-      if (document.hidden) window.clearTimeout(timer);
-      else if (timer === undefined) void tick();
-    }
-    document.addEventListener("visibilitychange", onVisibility);
-    if (!document.hidden) void tick();
+    const now = () => {
+      if (!document.hidden) void tick();
+    };
+    document.addEventListener("visibilitychange", now);
+    window.addEventListener("focus", now);
+    void tick();
     return () => {
       stopped = true;
       window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("visibilitychange", now);
+      window.removeEventListener("focus", now);
     };
   }, deps);
 }
@@ -83,7 +92,15 @@ export function useTabUsage(tabs: Tab[]): Record<string, TabUsage> {
   const key = live.map((t) => `${t.id}:${t.pid}`).join();
   usePoll(
     () => (live.length === 0 ? null : invoke<Record<number, TabUsage>>("tab_usage", { pids: live.map((t) => t.pid) })),
-    (byPid) => setUsage(keepIfSame(Object.fromEntries(live.filter((t) => byPid[t.pid!]).map((t) => [t.id, byPid[t.pid!]])))),
+    // Rounded as shown (whole percent, whole MB), so a reading that looks the same does not re-render the app.
+    (byPid) =>
+      setUsage(
+        keepIfSame(
+          Object.fromEntries(
+            live.filter((t) => byPid[t.pid!]).map((t) => [t.id, { cpu: Math.round(byPid[t.pid!].cpu), rssKb: Math.round(byPid[t.pid!].rssKb / 1024) * 1024 }]),
+          ),
+        ),
+      ),
     [key],
   );
   const liveIds = new Set(live.map((t) => t.id));
@@ -177,4 +194,17 @@ export function useSessionInfo(sessionIds: string[]): Record<string, SessionInfo
     10_000,
   );
   return info;
+}
+
+/** The Mac's physical memory and its free percentage, every 15 s. Null elsewhere than macOS. */
+type SystemMemory = { totalBytes: number; freePercent: number } | null;
+export function useSystemMemory(): SystemMemory {
+  const [mem, setMem] = useState<SystemMemory>(null);
+  usePoll(
+    () => invoke<SystemMemory>("system_memory"),
+    (next) => setMem(keepIfSame<SystemMemory>(next)),
+    [],
+    15_000,
+  );
+  return mem;
 }
