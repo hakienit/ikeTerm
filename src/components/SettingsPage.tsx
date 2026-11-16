@@ -240,10 +240,10 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
     worktree: (
       <FieldGroup>
         <Field>
-          <FieldLabel htmlFor="set-root">{tr("Thư mục chứa worktree")}</FieldLabel>
+          <FieldLabel htmlFor="set-root">{tr("Thư mục workspace")}</FieldLabel>
           {/* Picked with the system folder dialog, not typed. Empty is the default folder. */}
           <div className="flex gap-2">
-            <Input id="set-root" readOnly className="font-mono" value={form.worktreeRoot} placeholder="~/.iketerm/worktrees" />
+            <Input id="set-root" readOnly className="font-mono" value={form.worktreeRoot} placeholder="~/iketerm/workspaces" />
             <Button type="button" variant="outline" onClick={() => void browse()}>
               <FolderOpen data-icon="inline-start" />
               {tr("Chọn thư mục…")}
@@ -254,6 +254,7 @@ export function SettingsPage({ config, repo, onSaved, onClose }: Props) {
               </Button>
             )}
           </div>
+          <FieldDescription>{tr("Mỗi repo một thư mục con: <thư mục>/<repo>/<task>. Worktree đã tạo vẫn ở chỗ cũ.")}</FieldDescription>
         </Field>
         <Field>
           <FieldLabel htmlFor="set-post">{tr("Lệnh chạy sau khi tạo worktree")}</FieldLabel>

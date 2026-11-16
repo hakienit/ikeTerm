@@ -185,7 +185,8 @@ test("Settings is its own page with sections, saves config.json and applies it w
   await expect(settings.getByRole("heading", { name: "Worktree" })).toBeVisible();
   // The folder is picked, not typed; empty commands fall back to what the current repo uses.
   await settings.getByRole("button", { name: "Chọn thư mục…" }).click();
-  await expect(settings.getByLabel("Thư mục chứa worktree")).toHaveValue("/Users/me/worktrees");
+  await expect(settings.getByLabel("Thư mục workspace")).toHaveValue("/Users/me/worktrees");
+  await expect(settings.getByLabel("Thư mục workspace")).toHaveAttribute("placeholder", "~/iketerm/workspaces");
   await expect(settings.getByLabel("Lệnh chạy sau khi tạo worktree")).toHaveAttribute("placeholder", "Tự nhận theo repo");
   await expect(settings).toContainText("Repo app: pnpm install");
   await expect(settings).toContainText("Repo app: chưa nhận ra lệnh");

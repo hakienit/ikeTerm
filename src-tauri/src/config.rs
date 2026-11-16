@@ -2,7 +2,7 @@ use std::fs;
 use std::io::ErrorKind;
 
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use crate::lang::tr;
 
 /// A tab type in the "+" menu. An empty `command` opens the default shell.
@@ -47,7 +47,7 @@ pub struct LoadedConfig {
     pub ask: AskConfig,
     /// Shell command to run in a new worktree, for example `npm install`. Empty runs nothing.
     pub worktree_post_create: String,
-    /// Where worktrees are created. None means `~/.iketerm/worktrees`.
+    /// Where worktrees are created, as `<root>/<repo>/<task>`. None means `~/iketerm/workspaces`.
     pub worktree_root: Option<String>,
     /// Shell command the compare table runs in each worktree, for example `npm test`. Empty runs nothing.
     pub compare_command: String,
@@ -131,11 +131,17 @@ fn read_config(app: &AppHandle) -> Result<ConfigFile, String> {
     }
 }
 
+/// The workspace folder when config.json sets none: visible in Finder like Orca's `~/orca/workspaces`.
+/// A debug build (`tauri dev`) gets its own, as it does for its data.
+fn default_root(home: &std::path::Path) -> std::path::PathBuf {
+    home.join(if cfg!(debug_assertions) { "iketerm-dev" } else { "iketerm" }).join("workspaces")
+}
+
 /// Directory that holds `<repo>/<task>` worktrees.
 pub fn worktree_root(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     match read_config(app)?.worktree_root {
         Some(root) if !root.is_empty() => Ok(root.into()),
-        _ => Ok(crate::state::data_dir(app)?.join("worktrees")),
+        _ => Ok(default_root(&app.path().home_dir().map_err(|e| e.to_string())?)),
     }
 }
 
@@ -195,6 +201,13 @@ pub fn save_config(app: AppHandle, patch: serde_json::Map<String, serde_json::Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_workspace_folder_is_visible_and_kept_apart_for_debug_builds() {
+        let home = std::path::Path::new("/Users/me");
+        // Tests build with debug assertions, like `tauri dev`.
+        assert_eq!(default_root(home), home.join("iketerm-dev").join("workspaces"));
+    }
 
     #[test]
     fn parse_config_reads_presets_and_optional_command() {

@@ -103,7 +103,7 @@ npm run tauri dev
 
 ## Configuration
 
-Config lives in `~/.iketerm/config.json`. Edit it in **Settings** (gear in the top bar, saved and applied at once; keys the form does not show are kept), or copy [`config.example.json`](config.example.json) and edit it. Main keys: `presets`, `snippets`, `worktreeRoot` (default `~/.iketerm/worktrees`), `worktreePostCreate`, `compareCommand`, `maxBusyAgents`, `claudeFullscreen`.
+Config lives in `~/.iketerm/config.json`. Edit it in **Settings** (gear in the top bar, saved and applied at once; keys the form does not show are kept), or copy [`config.example.json`](config.example.json) and edit it. Main keys: `presets`, `snippets`, `worktreeRoot` (default `~/iketerm/workspaces`), `worktreePostCreate`, `compareCommand`, `maxBusyAgents`, `claudeFullscreen`.
 
 `claudeFullscreen` (default `true`) starts every `claude` tab with `CLAUDE_CODE_NO_FLICKER=1`, so Claude Code uses its fullscreen renderer ([docs](https://code.claude.com/docs/en/fullscreen), research preview). The input box then stays at the bottom of the pane instead of sitting right under a short conversation. The cost: the conversation is not in the terminal scrollback, so `⌘F` and the Agents board see only what is on screen. Scroll with the wheel or `PgUp`/`PgDn` (Claude Code handles them), press `Ctrl+O` then `[` to dump the whole conversation into the scrollback, and hold `Shift` while dragging to select with the terminal instead of Claude Code. Set it to `false` to get the classic renderer back.
 

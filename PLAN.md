@@ -67,7 +67,7 @@ Chưa kiểm chứng:
 **Worktree và agent**
 
 - Tạo task mới: nhập tên task, app chạy `git worktree add` với branch cùng tên (sửa được), rồi mở tab Claude trong worktree đó.
-- Path mặc định: `~/.iketerm/worktrees/<repo>/<tên task>`. Đổi được trong config. Worktree nằm ngoài repo nên không sửa `.gitignore`.
+- Path mặc định: `~/iketerm/workspaces/<repo>/<tên task>` (trước 2026-11-16 là `~/.iketerm/worktrees`). Đổi được trong config. Worktree nằm ngoài repo nên không sửa `.gitignore`.
 - Mở worktree đã có từ `git worktree list`.
 - Xóa worktree: chỉ xóa thư mục, không xóa branch. Nếu có thay đổi chưa commit hoặc commit chưa push thì chặn và yêu cầu xác nhận.
 - Lệnh chạy sau khi tạo worktree (ví dụ `npm install`): cấu hình trong config, mặc định trống.
@@ -324,7 +324,7 @@ macOS build xong 2026-10-15 theo yêu cầu "làm tiếp phase mới". Windows c
 - Build từ đầu. Terax (Apache-2.0) là tham khảo, không fork.
 - Shell: zsh trên macOS, PowerShell trên Windows.
 - Tab Claude chạy `claude` làm process PTY trực tiếp, để map pid chính xác.
-- Worktree nằm ngoài repo, mặc định `~/.iketerm/worktrees/<repo>/<tên task>`.
+- Worktree nằm ngoài repo, mặc định `~/iketerm/workspaces/<repo>/<tên task>` (trước 2026-11-16 là `~/.iketerm/worktrees`).
 - App không tự push, không tự merge, không tự xóa branch.
 - Usage hiển thị theo token, không hiển thị tiền. Không hiển thị quota.
 - Tracking dùng polling, không dùng file watcher.

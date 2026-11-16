@@ -28,7 +28,9 @@ export const en: Record<string, string> = {
   "Cách ikeTerm chạy và theo dõi tab Claude Code.": "How ikeTerm runs and watches Claude Code tabs.",
   "Nơi tạo worktree mới và lệnh chạy cho nó.": "Where new worktrees go and the commands run for them.",
   "Prompt mở bằng Cmd+Shift+P, dán vào tab đang chọn.": "Prompts opened with Cmd+Shift+P and pasted into the current tab.",
-  "Thư mục chứa worktree": "Folder for worktrees",
+  "Thư mục workspace": "Workspace folder",
+  "Mỗi repo một thư mục con: <thư mục>/<repo>/<task>. Worktree đã tạo vẫn ở chỗ cũ.":
+    "One subfolder per repo: <folder>/<repo>/<task>. Worktrees already made stay where they are.",
   "Lệnh chạy sau khi tạo worktree": "Command to run after creating a worktree",
   "Lệnh của bảng so sánh": "Command for the compare table",
   "Cảnh báo khi số agent chạy cùng lúc vượt": "Warn when more agents than this run at once",
