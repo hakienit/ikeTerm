@@ -65,6 +65,7 @@ pub fn run() {
             git::file_diff,
             git::worktree_diffstat,
             git::worktree_run_check,
+            git::repo_scripts,
             agents::agent_status,
             lang::set_lang,
             agents::keep_awake,

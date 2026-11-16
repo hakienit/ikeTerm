@@ -18,8 +18,7 @@ import { AgentDot, StatusPill, queueNote } from "@/components/AgentStatus";
 import { Sidebar, TabIcon, basename, branchOf, tabDir } from "@/components/Sidebar";
 import { UsageView } from "@/components/UsageView";
 import { TopBar, type View } from "@/components/TopBar";
-import { AppearanceDialog } from "@/components/AppearanceDialog";
-import { SettingsDialog } from "@/components/SettingsDialog";
+import { SettingsPage } from "@/components/SettingsPage";
 import { RenameDialog } from "@/components/RenameDialog";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { AgentsBoard } from "@/components/AgentsBoard";
@@ -41,7 +40,7 @@ import { usageText, useAgents, useSessionActivity, useShellInfo, useTabUsage, us
 import { withLabels } from "@/lib/tabName";
 import { cn } from "@/lib/utils";
 import { PaneDividers, usePaneSplits, type Splits } from "@/components/PaneDividers";
-import { needsYou, type LoadedConfig, type PastSession, type Preset, type Snippet, type Tab, type Worktree, type WorktreeState } from "@/types";
+import { needsYou, type LoadedConfig, type PastSession, type Preset, type RepoScripts, type Snippet, type Tab, type Worktree, type WorktreeState } from "@/types";
 
 const isMac = navigator.platform.startsWith("Mac");
 const mod = isMac ? "⌘" : "Ctrl⇧";
@@ -93,7 +92,6 @@ export default function App() {
   const [compareCommand, setCompareCommand] = useState("");
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [config, setConfig] = useState<LoadedConfig | null>(null);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("iketerm.sidebarCollapsed") === "1");
@@ -267,7 +265,8 @@ export default function App() {
         return;
       }
       const modifier = isMac ? e.metaKey : e.ctrlKey && e.shiftKey;
-      if (!modifier) return;
+      // The Settings page covers the app, so app shortcuts wait until it closes.
+      if (!modifier || settingsOpen) return;
       const digit = /^Digit([1-9])$/.exec(e.code);
       if (e.code === "KeyT" && presets.length > 0) {
         setLaunchOpen(true);
@@ -295,7 +294,7 @@ export default function App() {
       } else if (e.code === "KeyJ") {
         setJumpOpen(true);
       } else if (e.code === "Comma") {
-        setAppearanceOpen(true);
+        setSettingsOpen(true);
       } else if (e.code === "KeyB" && !e.shiftKey) {
         toggleCollapsed();
       } else if (e.code === "KeyD" && active) {
@@ -312,7 +311,7 @@ export default function App() {
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [presets, tabs, activeId, repo, agents]);
+  }, [presets, tabs, activeId, repo, agents, settingsOpen]);
 
   async function refreshWorktrees(path: string) {
     try {
@@ -513,11 +512,11 @@ export default function App() {
   async function createTask(target: string, name: string, branch: string, prompt?: string): Promise<string> {
     const wt = await invoke<Worktree>("worktree_add", { repo: target, name, branch });
     await refreshWorktrees(target);
-    if (postCreate.trim()) {
+    // An empty post-create command means the install command guessed from the repo, if any.
+    const setup = postCreate.trim() || (await invoke<RepoScripts>("repo_scripts", { path: wt.path }).catch(() => null))?.install;
+    if (setup) {
       // Run the post-create command in its own tab, then leave a shell open there.
-      const command = isMac
-        ? ["/bin/sh", "-c", `${postCreate}; exec "\${SHELL:-/bin/zsh}" -l`]
-        : ["powershell.exe", "-NoExit", "-Command", postCreate];
+      const command = isMac ? ["/bin/sh", "-c", `${setup}; exec "\${SHELL:-/bin/zsh}" -l`] : ["powershell.exe", "-NoExit", "-Command", setup];
       addTab({ name: "Setup", command }, target, wt.path);
     }
     const id = addTab(presets.find((p) => p.command.length > 0) ?? presets[0], target, wt.path);
@@ -587,7 +586,8 @@ export default function App() {
   const gridStyle = { gridTemplateColumns: template(splits.cols), gridTemplateRows: template(splits.rows) };
 
   return (
-    <div className="flex h-full flex-col bg-background text-foreground">
+    <>
+    <div className="flex h-full flex-col bg-background text-foreground" inert={settingsOpen}>
       <div className="flex min-h-0 flex-1">
         <Sidebar
           repos={recent}
@@ -647,7 +647,6 @@ export default function App() {
             onToggleGrid={() => setGrid((g) => !g)}
             onAsk={() => openAsk()}
             onUsage={() => setUsageOpen(true)}
-            onAppearance={() => setAppearanceOpen(true)}
             onSettings={() => setSettingsOpen(true)}
             changes={changesOpen}
             onToggleChanges={() => setChangesOpen((o) => !o)}
@@ -905,9 +904,6 @@ export default function App() {
         }}
       />
       <CompareDialog key={batch?.paths.join("|")} batch={batch} open={compareOpen} onOpenChange={setCompareOpen} command={compareCommand} />
-      <AppearanceDialog open={appearanceOpen} onOpenChange={setAppearanceOpen} />
-      {/* Mounted only while open, so the form starts from the saved config each time. */}
-      {config && settingsOpen && <SettingsDialog open onOpenChange={setSettingsOpen} config={config} onSaved={applyConfig} />}
       <RenameDialog tab={renaming} onClose={() => setRenaming(null)} onRename={(id, name) => patchTab(id, { name: name || null })} />
       <NewTaskDialog repo={newTaskRepo} onClose={() => setNewTaskRepo(null)} onCreate={createTask} />
       <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
@@ -933,5 +929,8 @@ export default function App() {
         </span>
       </footer>
     </div>
+    {/* Outside the inert app shell, so the page stays usable. Mounted only while open, so the form starts from the saved config each time. */}
+    {config && settingsOpen && <SettingsPage config={config} repo={repo} onSaved={applyConfig} onClose={() => setSettingsOpen(false)} />}
+    </>
   );
 }

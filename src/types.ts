@@ -46,6 +46,9 @@ export type DiffStat = { files: number; added: number; removed: number };
 
 export type CheckResult = { ok: boolean; timedOut: boolean; tail: string };
 
+/** Commands guessed from a repo's files (`repo_scripts`), used when config.json leaves them empty. */
+export type RepoScripts = { install: string | null; test: string | null };
+
 export type LoadedConfig = {
   presets: Preset[];
   worktreeRoot: string | null;

@@ -703,19 +703,94 @@ fn run_check(path: &str, command: &str, timeout: Duration) -> Result<CheckResult
     Ok(CheckResult { ok: status.success(), timed_out: false, tail: tail(&[out[0].as_slice(), out[1].as_slice()].concat()) })
 }
 
-/// Runs the `compareCommand` from config.json in a worktree. The command comes from the file, never from the page.
+/// Commands guessed from the files at a repo's root, used when config.json leaves `worktreePostCreate` or `compareCommand` empty.
+/// Each command is a fixed string from the table below; nothing from the repo's files is run as given.
+#[derive(Serialize, Debug, PartialEq, Default)]
+pub struct RepoScripts {
+    pub install: Option<String>,
+    pub test: Option<String>,
+}
+
+/// npm writes this test script into a new package.json; it only fails.
+const NPM_PLACEHOLDER_TEST: &str = "no test specified";
+
+fn detect_scripts(dir: &Path) -> RepoScripts {
+    let has = |name: &str| dir.join(name).exists();
+    let both = |install: Option<&str>, test: Option<&str>| RepoScripts { install: install.map(str::to_string), test: test.map(str::to_string) };
+    if has("package.json") {
+        let pm = [("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("bun.lock", "bun"), ("bun.lockb", "bun")]
+            .iter()
+            .find(|(lock, _)| has(lock))
+            .map_or("npm", |(_, pm)| pm);
+        let test = fs::read_to_string(dir.join("package.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|v| v["scripts"]["test"].as_str().map(|t| !t.contains(NPM_PLACEHOLDER_TEST)))
+            .unwrap_or(false);
+        // `bun test` runs Bun's own runner, so the script goes through `bun run`.
+        let run_test = if pm == "bun" { "bun run test".to_string() } else { format!("{pm} test") };
+        return RepoScripts { install: Some(format!("{pm} install")), test: test.then_some(run_test) };
+    }
+    if has("Cargo.toml") {
+        return both(None, Some("cargo test"));
+    }
+    if has("go.mod") {
+        return both(Some("go mod download"), Some("go test ./..."));
+    }
+    if has("uv.lock") {
+        return both(Some("uv sync"), Some("uv run pytest"));
+    }
+    if has("poetry.lock") {
+        return both(Some("poetry install"), Some("poetry run pytest"));
+    }
+    RepoScripts::default()
+}
+
+#[tauri::command]
+pub fn repo_scripts(path: String) -> RepoScripts {
+    detect_scripts(Path::new(&path))
+}
+
+/// Runs the `compareCommand` from config.json in a worktree, or the test command guessed from the worktree when it is empty.
+/// The command comes from the file or the fixed table, never from the page.
 #[tauri::command(async)]
 pub fn worktree_run_check(app: AppHandle, path: String) -> Result<CheckResult, String> {
-    let command = crate::config::compare_command(&app)?;
-    if command.trim().is_empty() {
-        return Err(tr("Chưa đặt compareCommand trong config.json.", "compareCommand is not set in config.json."));
-    }
+    let set = crate::config::compare_command(&app)?;
+    let command = match set.trim() {
+        "" => detect_scripts(Path::new(&path)).test,
+        _ => Some(set),
+    };
+    let Some(command) = command else {
+        return Err(tr("Không nhận ra lệnh kiểm tra của repo này. Đặt lệnh trong Cài đặt > Worktree.", "No test command found for this repo. Set one in Settings > Worktree."));
+    };
     run_check(&path, &command, CHECK_TIMEOUT)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repo_scripts_follow_the_lock_file_and_skip_a_placeholder_test() {
+        let dir = std::env::temp_dir().join(format!("iketerm-scripts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let got = |d: &Path| detect_scripts(d);
+        assert_eq!(got(&dir), RepoScripts { install: None, test: None });
+        fs::write(dir.join("package.json"), r#"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}"#).unwrap();
+        assert_eq!(got(&dir), RepoScripts { install: Some("npm install".into()), test: None });
+        fs::write(dir.join("package.json"), r#"{"scripts":{"test":"vitest run"}}"#).unwrap();
+        fs::write(dir.join("pnpm-lock.yaml"), "").unwrap();
+        assert_eq!(got(&dir), RepoScripts { install: Some("pnpm install".into()), test: Some("pnpm test".into()) });
+        fs::remove_dir_all(&dir).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Cargo.toml"), "").unwrap();
+        assert_eq!(got(&dir), RepoScripts { install: None, test: Some("cargo test".into()) });
+        fs::write(dir.join("package.json"), "not json").unwrap();
+        // A broken package.json still names the package manager; Cargo is not looked at once Node matched.
+        assert_eq!(got(&dir), RepoScripts { install: Some("npm install".into()), test: None });
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn parse_numstat_sums_lines_and_counts_binary_as_a_file() {

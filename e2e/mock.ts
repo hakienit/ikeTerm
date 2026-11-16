@@ -8,6 +8,10 @@ export type Fake = {
   maxBusyAgents?: number;
   worktreePostCreate?: string;
   compareCommand?: string;
+  /** What `repo_scripts` guesses for any repo. */
+  repoScripts?: { install: string | null; test: string | null };
+  /** The folder the open dialog returns when the page asks for a folder other than a repo. */
+  pickFolder?: string;
   /** worktree path -> diff size, the shape of `worktree_diffstat`. */
   diffstat?: Record<string, { files: number; added: number; removed: number }>;
   /** worktree path -> result of the compare command. */
@@ -183,6 +187,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       worktree_diffstat: (a) => Object.fromEntries(a.paths.filter((p: string) => state.diffstat[p]).map((p: string) => [p, state.diffstat[p]])),
       worktree_run_check: (a) => state.checks[a.path],
+      repo_scripts: () => state.repoScripts ?? { install: null, test: null },
       file_diff: (a) => state.diffs[a.file] ?? "",
       agent_status: (a) => Object.fromEntries(a.pids.filter((p: number) => state.agents[p]).map((p: number) => [p, state.agents[p]])),
       keep_awake: () => null,
@@ -210,7 +215,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         const custom = a.buttons?.OkCancelCustom;
         return state.confirm ? (custom?.[0] ?? "Yes") : (custom?.[1] ?? "No");
       },
-      "plugin:dialog|open": () => state.repo ?? "/r/app",
+      "plugin:dialog|open": () => state.pickFolder ?? state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
       "plugin:updater|check": () => {
         if (state.updateCheckFails) throw "offline";

@@ -6,19 +6,29 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { CheckResult, DiffStat } from "@/types";
+import type { CheckResult, DiffStat, RepoScripts } from "@/types";
 import { tr } from "@/lib/i18n";
 
 type Props = {
   batch: { repo: string; paths: string[] } | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** `compareCommand` from config.json. Empty hides the check column. */
+  /** `compareCommand` from config.json. Empty uses the test command guessed from the repo; none hides the check column. */
   command: string;
 };
 
 /** The worktrees of one batch side by side: size of the change and the result of one check command. The user picks the winner. */
-export function CompareDialog({ batch, open, onOpenChange, command }: Props) {
+export function CompareDialog({ batch, open, onOpenChange, command: set }: Props) {
+  const [guessed, setGuessed] = useState<string | null>(null);
+  const repo = batch?.repo;
+  useEffect(() => {
+    if (open && repo && !set)
+      void invoke<RepoScripts>("repo_scripts", { path: repo }).then(
+        (s) => setGuessed(s.test),
+        () => setGuessed(null),
+      );
+  }, [open, repo, set]);
+  const command = set || guessed;
   const [stats, setStats] = useState<Record<string, DiffStat>>({});
   // `running` while the command runs. A failed launch is kept as the message.
   const [checks, setChecks] = useState<Record<string, CheckResult | "running" | string>>({});
@@ -56,7 +66,15 @@ export function CompareDialog({ batch, open, onOpenChange, command }: Props) {
           <DialogTitle>{tr("So sánh worktree")}</DialogTitle>
           <DialogDescription>
             {tr("Thay đổi so với HEAD của {repo}, gồm commit, file chưa commit và file chưa theo dõi.", { repo: batch ? basename(batch.repo) : "repo" })}
-            {command ? <> {tr("Kiểm tra chạy:")} <code>{command}</code></> : <> {tr("Đặt")} <code>compareCommand</code> {tr("trong config.json để chạy một lệnh kiểm tra ở từng worktree.")}</>}
+            {command ? (
+              <>
+                {" "}
+                {tr("Kiểm tra chạy:")} <code>{command}</code>
+                {!set && ` ${tr("(tự nhận theo repo)")}`}
+              </>
+            ) : (
+              ` ${tr("Đặt lệnh kiểm tra trong Cài đặt > Worktree để chạy ở từng worktree.")}`
+            )}
           </DialogDescription>
         </DialogHeader>
         {error && (
@@ -97,7 +115,12 @@ export function CompareDialog({ batch, open, onOpenChange, command }: Props) {
                     </td>
                   )}
                   <td className="py-2.5 text-right">
-                    <Button size="sm" variant={winner === path ? "default" : "outline"} aria-pressed={winner === path} onClick={() => setWinner(winner === path ? null : path)}>
+                    <Button
+                      size="sm"
+                      variant={winner === path ? "default" : "outline"}
+                      aria-pressed={winner === path}
+                      onClick={() => setWinner(winner === path ? null : path)}
+                    >
                       {winner === path ? <Trophy data-icon="inline-start" /> : <Check data-icon="inline-start" />}
                       {winner === path ? tr("Bản thắng") : tr("Chọn")}
                     </Button>

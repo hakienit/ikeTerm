@@ -124,12 +124,12 @@ test("closing a Shell tab that runs a command asks first; an idle shell closes a
   expect((await callsTo(page, "plugin:dialog|message")).length).toBe(1);
 });
 
-test("React warns about no duplicate keys, also in the Appearance dialog", async ({ page }) => {
+test("React warns about no duplicate keys, also on the Settings page", async ({ page }) => {
   const warnings: string[] = [];
   page.on("console", (m) => m.type() === "error" && m.text().includes("same key") && warnings.push(m.text()));
   await boot(page);
-  await page.getByRole("button", { name: "Giao diện" }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await expect(page.getByRole("radiogroup", { name: "Chủ đề" })).toBeVisible();
   expect(warnings).toEqual([]);
 });
 
@@ -166,23 +166,42 @@ test("a repo moves to the top of the sidebar, and leaves it only once its tabs a
   await expect.poll(async () => (await callsTo(page, "remove_recent_repo")).map((c) => c.args)).toEqual([{ path: "/r/web" }]);
 });
 
-test("Settings saves config.json and applies it without a restart", async ({ page }) => {
-  await boot(page);
+test("Settings is its own page with sections, saves config.json and applies it without a restart", async ({ page }) => {
+  await boot(page, { pickFolder: "/Users/me/worktrees", repoScripts: { install: "pnpm install", test: null } });
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
   await page.getByRole("button", { name: "Cài đặt" }).click();
-  const dialog = page.getByRole("dialog", { name: "Cài đặt" });
-  await expect(dialog.getByLabel("Tên preset 2")).toHaveValue("Claude");
-  await expect(dialog.getByLabel("Lệnh preset 2")).toHaveValue("claude");
-  await dialog.getByLabel("Lệnh của bảng so sánh").fill("npm test");
-  await dialog.getByRole("button", { name: "Thêm preset" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  const nav = settings.getByRole("navigation", { name: "Mục cài đặt" });
+  // The page covers the window and opens on Appearance; the left list switches sections.
+  await expect(nav.getByRole("button", { name: "Giao diện" })).toHaveAttribute("aria-current", "page");
+  await nav.getByRole("button", { name: "Worktree" }).click();
+  await expect(settings.getByRole("heading", { name: "Worktree" })).toBeVisible();
+  // The folder is picked, not typed; empty commands fall back to what the current repo uses.
+  await settings.getByRole("button", { name: "Chọn thư mục…" }).click();
+  await expect(settings.getByLabel("Thư mục chứa worktree")).toHaveValue("/Users/me/worktrees");
+  await expect(settings.getByLabel("Lệnh chạy sau khi tạo worktree")).toHaveAttribute("placeholder", "Tự nhận theo repo");
+  await expect(settings).toContainText("Repo app: pnpm install");
+  await expect(settings).toContainText("Repo app: chưa nhận ra lệnh");
+  await settings.getByLabel("Lệnh của bảng so sánh").fill("npm test");
+  // Unsaved changes show a save bar, kept while moving between sections.
+  await expect(settings.getByText("Có thay đổi chưa lưu")).toBeVisible();
+  await nav.getByRole("button", { name: "Preset" }).click();
+  await expect(settings.getByLabel("Tên preset 2")).toHaveValue("Claude");
+  await expect(settings.getByLabel("Lệnh preset 2")).toHaveValue("claude");
+  await settings.getByRole("button", { name: "Thêm preset" }).click();
   // A nameless preset cannot be saved.
-  await expect(dialog.getByRole("button", { name: "Lưu" })).toBeDisabled();
-  await expect(dialog).toContainText("Mỗi preset cần một tên.");
-  await dialog.getByLabel("Tên preset 3").fill("Haiku");
-  await dialog.getByLabel("Lệnh preset 3").fill('claude --append-system-prompt "be brief"');
-  await dialog.getByRole("button", { name: "Lưu" }).click();
-  await expect(dialog).toHaveCount(0);
+  await expect(settings.getByRole("button", { name: "Lưu", exact: true })).toBeDisabled();
+  await expect(settings).toContainText("Mỗi preset cần một tên.");
+  await settings.getByLabel("Tên preset 3").fill("Haiku");
+  await settings.getByLabel("Lệnh preset 3").fill('claude --append-system-prompt "be brief"');
+  await settings.getByRole("button", { name: "Lưu", exact: true }).click();
+  // Saved: the bar goes, the page stays until Back.
+  await expect(settings.getByText("Có thay đổi chưa lưu")).toHaveCount(0);
+  await settings.getByRole("button", { name: "Quay lại" }).click();
+  await expect(settings).toHaveCount(0);
   const patch = (await callsTo(page, "save_config"))[0].args.patch;
   expect(patch.compareCommand).toBe("npm test");
+  expect(patch.worktreeRoot).toBe("/Users/me/worktrees");
   expect(patch.presets.at(-1)).toEqual({ name: "Haiku", command: ["claude", "--append-system-prompt", "be brief"] });
   // The new preset is in the launcher at once.
   await page.keyboard.press(`${mod}+t`);
@@ -364,6 +383,17 @@ test("post-create command opens a Setup tab before the Claude tab", async ({ pag
   expect(setup.command.join(" ")).toContain("npm install");
   expect(setup.cwd).toBe("/w/app/t2");
   expect(claude.command).toEqual(["claude"]);
+});
+
+test("with no post-create command set, the Setup tab runs the one guessed from the repo", async ({ page }) => {
+  await boot(page, { repoScripts: { install: "pnpm install", test: null } });
+  await page.getByRole("button", { name: "Task mới trong app" }).click({ force: true });
+  await page.getByLabel("Tên task").fill("t2");
+  await page.getByRole("button", { name: "Tạo task" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(3);
+  const setup = (await callsTo(page, "pty_spawn"))[1].args;
+  expect(setup.command.join(" ")).toContain("pnpm install");
+  expect((await callsTo(page, "repo_scripts")).at(-1)?.args).toEqual({ path: "/w/app/t2" });
 });
 
 test("removing a dirty worktree warns, forces, and kills its tabs", async ({ page }) => {
@@ -613,7 +643,7 @@ test("with the Changes panel open in a narrow window, the top bar does not overl
   // The tools that left the bar are in its menu.
   await bar.getByRole("button", { name: "Thêm công cụ" }).click();
   await page.getByRole("menuitem", { name: "Cài đặt" }).click();
-  await expect(page.getByRole("dialog", { name: "Cài đặt" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Cài đặt" })).toBeVisible();
 });
 
 test("a changed file is applied to another worktree only after a confirmation, and renames are not offered", async ({ page }) => {
@@ -710,6 +740,19 @@ test("one prompt makes N worktrees, opens N Claude tabs, and pastes into each on
   // The prompt is pasted once: more polls add nothing.
   await page.waitForTimeout(4000);
   expect(await callsTo(page, "pty_write")).toHaveLength(3);
+});
+
+test("with no compare command set, the compare table runs the test command guessed from the repo", async ({ page }) => {
+  await boot(page, { repoScripts: { install: "npm install", test: "npm test" }, checks: { "/w/app/cmp-1": { ok: true, timedOut: false, tail: "ok" } } });
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.getByRole("button", { name: "Gửi tới worktree mới" }).click();
+  await page.getByRole("textbox", { name: "Prompt", exact: true }).fill("go");
+  await page.getByLabel("Tên chung").fill("cmp");
+  await page.getByLabel("Số agent").fill("1");
+  await page.getByRole("button", { name: "Tạo 1 worktree" }).click();
+  await expect(page.getByRole("dialog", { name: "So sánh worktree" })).toContainText("Kiểm tra chạy: npm test (tự nhận theo repo)");
+  await page.getByRole("button", { name: "Chạy kiểm tra" }).click();
+  await expect(page.getByRole("row", { name: /cmp-1/ }).getByText("Qua")).toBeVisible();
 });
 
 test("the compare table lists a batch with its diff size and check result, and marks the winner", async ({ page }) => {
@@ -1544,9 +1587,9 @@ test("a session saved with numbered titles opens with automatic names and no cla
 
 const htmlVar = (page: Page, name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
 
-test("the Appearance dialog lists six themes, applies one at once, and keeps it after a reload", async ({ page }) => {
+test("Settings > Appearance lists six themes, applies one at once, and keeps it after a reload", async ({ page }) => {
   await boot(page);
-  await page.getByRole("button", { name: "Giao diện" }).click();
+  await page.getByRole("button", { name: "Cài đặt" }).click();
   const group = page.getByRole("radiogroup", { name: "Chủ đề" });
   await expect(group.getByRole("radio")).toHaveCount(6);
   expect(await htmlVar(page, "--background")).toBe("#0b0b10"); // Midnight Indigo is the default
@@ -1565,32 +1608,33 @@ test("the Appearance dialog lists six themes, applies one at once, and keeps it 
   expect(await htmlVar(page, "--primary")).toBe("#ffb000");
 });
 
-test("the Appearance dialog switches the language at once, tells Rust, and keeps it after a reload", async ({ page }) => {
+test("Settings > Appearance switches the language at once, tells Rust, and keeps it after a reload", async ({ page }) => {
   await boot(page);
-  await expect(page.getByRole("button", { name: "Giao diện" })).toBeVisible();
-  await page.getByRole("button", { name: "Giao diện" }).click();
+  await expect(page.getByRole("button", { name: "Cài đặt" })).toBeVisible();
+  await page.getByRole("button", { name: "Cài đặt" }).click();
   await page.getByRole("radio", { name: "English" }).click();
   await expect(page.getByRole("heading", { name: "Appearance" })).toBeVisible();
   await expect(page.getByRole("radiogroup", { name: "Theme" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.lang)).toBe("en");
   expect((await callsTo(page, "set_lang")).map((c) => c.args.lang)).toEqual(["vi", "en"]);
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Appearance" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Settings" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Settings" })).toBeVisible();
   // The open terminal stays: no reload, no second spawn.
   expect(await callsTo(page, "pty_spawn")).toHaveLength(1);
   await page.reload();
-  await expect(page.getByRole("button", { name: "Appearance" })).toBeVisible();
-  await page.getByRole("button", { name: "Appearance" }).click();
+  await expect(page.getByRole("button", { name: "Settings" })).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("radio", { name: "Tiếng Việt" }).click();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Giao diện" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cài đặt" })).toBeVisible();
 });
 
 test.describe("system language", () => {
   test.use({ locale: "en-US" });
   test("an English system opens in English until the user picks a language", async ({ page }) => {
     await boot(page);
-    await expect(page.getByRole("button", { name: "Appearance" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Settings" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.lang)).toBe("en");
   });
 });
@@ -1655,7 +1699,7 @@ test("the sidebar header shows the logo before the name, in the theme's accent c
   expect(Math.abs(fold!.y + fold!.height / 2 - 24)).toBeLessThanOrEqual(1);
   const fill = () => logo.locator("rect").first().evaluate((e) => getComputedStyle(e).fill);
   const before = await fill();
-  await page.getByRole("button", { name: "Giao diện" }).click();
+  await page.getByRole("button", { name: "Cài đặt" }).click();
   await page.getByRole("radio", { name: /Graphite/ }).click();
   await page.keyboard.press("Escape");
   expect(await fill()).not.toBe(before);
@@ -1668,7 +1712,7 @@ test("the Dock icon is drawn in the theme's accent color at start and after ever
   const first = (await icons())[0];
   expect(first.slice(0, 4)).toEqual([0x89, 0x50, 0x4e, 0x47]); // PNG signature
   expect(first.length).toBeGreaterThan(1000);
-  await page.getByRole("button", { name: "Giao diện" }).click();
+  await page.getByRole("button", { name: "Cài đặt" }).click();
   await page.getByRole("radio", { name: /Paper Light/ }).click();
   await expect.poll(async () => (await icons()).length).toBe(2);
   expect((await icons())[1]).not.toEqual(first);
