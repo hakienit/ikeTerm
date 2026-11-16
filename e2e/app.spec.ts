@@ -23,7 +23,11 @@ async function openClaudeTab(page: Page) {
 }
 
 /** Position of the active tab among the sidebar's agent rows. */
-const activeRow = (page: Page) => page.locator("div.group").filter({ has: page.getByTestId("agent-line") }).evaluateAll((els) => els.findIndex((e) => e.className.includes("inset_2px")));
+const activeRow = (page: Page) =>
+  page
+    .locator("div.group")
+    .filter({ has: page.getByTestId("agent-line") })
+    .evaluateAll((els) => els.findIndex((e) => e.className.includes("inset_2px")));
 
 test("startup opens a Shell tab and shows repo, worktrees and branch", async ({ page }) => {
   await boot(page);
@@ -55,7 +59,10 @@ test("a long tab name wraps instead of being cut, and hover actions take no widt
   // Hidden actions take no clicks: the element under the row's right end is the row, not the hidden Close button.
   await page.mouse.move(0, 0);
   const row = (await name.locator("xpath=ancestor::button[1]").boundingBox())!;
-  const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label") ?? null, [row.x + row.width - 4, row.y + 8]);
+  const hit = await page.evaluate(
+    ([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label") ?? null,
+    [row.x + row.width - 4, row.y + 8],
+  );
   expect(hit).not.toBe("Đóng " + title);
 });
 
@@ -221,7 +228,9 @@ test("an old session of a worktree resumes in a new Claude tab there", async ({ 
   const item = page.getByRole("menuitem", { name: /fix the login bug/ });
   await expect(item).toContainText("2 giờ");
   await item.click();
-  await expect.poll(async () => (await callsTo(page, "pty_spawn")).map((c) => [c.args.command, c.args.cwd]).at(-1)).toEqual([["claude", "--resume", "old-1"], "/w/app/t1"]);
+  await expect
+    .poll(async () => (await callsTo(page, "pty_spawn")).map((c) => [c.args.command, c.args.cwd]).at(-1))
+    .toEqual([["claude", "--resume", "old-1"], "/w/app/t1"]);
   // Once the tab runs it, the session is not offered again.
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "old-1", name: null } } });
   await expect(page.locator("aside")).toContainText("rảnh", { timeout: 8000 });
@@ -232,19 +241,26 @@ test("an old session of a worktree resumes in a new Claude tab there", async ({ 
 
 test("an old session resumes with the Claude preset's own arguments", async ({ page }) => {
   await boot(page, {
-    presets: [{ name: "Shell", command: [] }, { name: "Haiku", command: ["claude", "--model", "claude-haiku-5-5"] }],
+    presets: [
+      { name: "Shell", command: [] },
+      { name: "Haiku", command: ["claude", "--model", "claude-haiku-5-5"] },
+    ],
     pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() }],
   });
   await page.locator("aside").getByRole("button", { name: "main", exact: true }).hover();
   await page.locator("aside").getByRole("button", { name: "Phiên cũ của main" }).click();
   await expect(page.getByRole("menuitem", { name: /fix the login bug/ })).toContainText("vừa xong");
   await page.getByRole("menuitem", { name: /fix the login bug/ }).click();
-  await expect.poll(async () => (await callsTo(page, "pty_spawn")).map((c) => [c.args.command, c.args.cwd]).at(-1)).toEqual([["claude", "--model", "claude-haiku-5-5", "--resume", "old-1"], "/r/app"]);
+  await expect
+    .poll(async () => (await callsTo(page, "pty_spawn")).map((c) => [c.args.command, c.args.cwd]).at(-1))
+    .toEqual([["claude", "--model", "claude-haiku-5-5", "--resume", "old-1"], "/r/app"]);
   await expect(page.locator("aside").getByRole("button", { name: /^Haiku/ })).toBeVisible();
 });
 
 test("an old session from days ago shows its age in days", async ({ page }) => {
-  await boot(page, { pastSessions: [{ sessionId: "old-1", title: "a long session title that does not fit in the menu at all", modified: Date.now() - 76 * 3600_000 }] });
+  await boot(page, {
+    pastSessions: [{ sessionId: "old-1", title: "a long session title that does not fit in the menu at all", modified: Date.now() - 76 * 3600_000 }],
+  });
   await page.locator("aside").getByRole("button", { name: "t1", exact: true }).hover();
   await page.locator("aside").getByRole("button", { name: "Phiên cũ của t1" }).click();
   const item = page.getByRole("menuitem", { name: /a long session/ });
@@ -264,7 +280,9 @@ test("a worktree with no old sessions says so", async ({ page }) => {
 });
 
 test("only a busy agent is flagged as maybe stuck", async ({ page }) => {
-  await boot(page, { agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null, lastActivity: Date.now() - 30 * 60_000 } } });
+  await boot(page, {
+    agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null, lastActivity: Date.now() - 30 * 60_000 } },
+  });
   await openClaudeTab(page);
   await expect(page.locator("aside")).toContainText("permission prompt", { timeout: 8000 });
   await expect(page.locator("aside")).not.toContainText("có thể kẹt");
@@ -320,30 +338,38 @@ test("dropped files are typed into the active tab, quoted, without Enter", async
   await boot(page);
   const id = await spawnedId(page);
   await emit(page, "tauri://drag-drop", { paths: ["/tmp/a b.txt", "/tmp/it's.txt"], position: { x: 1, y: 1 } });
-  await expect
-    .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data).join(""))
-    .toBe(`'/tmp/a b.txt' '/tmp/it'\\''s.txt' `);
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data).join("")).toBe(`'/tmp/a b.txt' '/tmp/it'\\''s.txt' `);
   expect((await callsTo(page, "pty_write")).every((c) => c.args.id === id)).toBe(true);
 });
 
 test("pasting a clipboard image saves it and types its quoted path, without Enter", async ({ page }) => {
   await boot(page);
   await spawnedId(page);
-  await page.locator(".xterm-helper-textarea").first().evaluate((el) => {
-    const data = new DataTransfer();
-    data.items.add(new File([new Uint8Array([1, 2, 3])], "image.png", { type: "image/png" }));
-    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-  });
-  await expect
-    .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data).join(""))
-    .toContain(`'/h/.iketerm/paste/clipboard-1.png' `);
+  await page
+    .locator(".xterm-helper-textarea")
+    .first()
+    .evaluate((el) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array([1, 2, 3])], "image.png", { type: "image/png" }));
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data).join("")).toContain(`'/h/.iketerm/paste/clipboard-1.png' `);
   expect((await callsTo(page, "save_clipboard_image")).length).toBe(1);
 });
 
 test("usage dialog lists tokens by worktree and model with the honesty labels", async ({ page }) => {
   const row = {
-    sessionId: "s1", cwd: "/w/app/t1", branch: "t1", model: "claude-haiku-5-5", started: "", last: "",
-    turns: 3, input: 10, output: 2500, cacheCreate: 0, cacheRead: 1_200_000,
+    sessionId: "s1",
+    cwd: "/w/app/t1",
+    branch: "t1",
+    model: "claude-haiku-5-5",
+    started: "",
+    last: "",
+    turns: 3,
+    input: 10,
+    output: 2500,
+    cacheCreate: 0,
+    cacheRead: 1_200_000,
   };
   await boot(page, { usage: [row] });
   await page.keyboard.press(`${mod}+Shift+u`);
@@ -461,7 +487,10 @@ test("polling stops while the window is hidden", async ({ page }) => {
 
 test("Changes panel lists changed files and shows a colored diff of the selected one", async ({ page }) => {
   await boot(page, {
-    changes: [{ path: "src/a.ts", status: "M" }, { path: "new.txt", status: "?" }],
+    changes: [
+      { path: "src/a.ts", status: "M" },
+      { path: "new.txt", status: "?" },
+    ],
     diffs: { "src/a.ts": "@@ -1 +1 @@\n-old\n+new line", "new.txt": "+++ b/new.txt\n@@ -0,0 +1 @@\n+hello" },
   });
   // Pick the repo first: the startup Shell tab belongs to no repo, so it has no worktree to inspect.
@@ -494,7 +523,12 @@ async function openChanges(page: Page) {
 }
 
 test("the Changes panel stages, unstages and commits files", async ({ page }) => {
-  await boot(page, { changes: [{ path: "src/a.ts", status: "M" }, { path: "new.txt", status: "?" }] });
+  await boot(page, {
+    changes: [
+      { path: "src/a.ts", status: "M" },
+      { path: "new.txt", status: "?" },
+    ],
+  });
   await openChanges(page);
   const staged = page.getByRole("region", { name: "Đã stage" });
   const unstaged = page.getByRole("region", { name: "Thay đổi" });
@@ -577,7 +611,9 @@ test("a hunk is staged on its own, and a staged file shows its staged diff with 
   const diff = page.getByLabel("Diff src/a.ts");
   await expect(diff.getByRole("button", { name: "Stage hunk" })).toHaveCount(2);
   await diff.getByRole("button", { name: "Stage hunk" }).nth(1).click();
-  await expect.poll(async () => (await callsTo(page, "git_stage_hunk")).map((c) => c.args)).toEqual([{ path: "/r/app", file: "src/a.ts", index: 1, unstage: false }]);
+  await expect
+    .poll(async () => (await callsTo(page, "git_stage_hunk")).map((c) => c.args))
+    .toEqual([{ path: "/r/app", file: "src/a.ts", index: 1, unstage: false }]);
   expect((await callsTo(page, "file_diff")).at(-1)?.args.staged).toBe(false);
   // With whitespace ignored, git would cut different hunks, so none is offered.
   await page.getByRole("button", { name: "Bỏ khoảng trắng" }).click();
@@ -648,7 +684,11 @@ test("with the Changes panel open in a narrow window, the top bar does not overl
 
 test("a changed file is applied to another worktree only after a confirmation, and renames are not offered", async ({ page }) => {
   await boot(page, {
-    changes: [{ path: "src/a.ts", status: "M" }, { path: "new.txt", status: "?" }, { path: "moved.ts", status: "R" }],
+    changes: [
+      { path: "src/a.ts", status: "M" },
+      { path: "new.txt", status: "?" },
+      { path: "moved.ts", status: "R" },
+    ],
     diffs: { "src/a.ts": "@@ -1 +1 @@\n-old\n+new line", "new.txt": "+++ b/new.txt\n@@ -0,0 +1 @@\n+hello", "moved.ts": "+x" },
     confirm: false,
   });
@@ -678,7 +718,10 @@ test("a changed file is applied to another worktree only after a confirmation, a
 
 test("review comments on two diff lines of two files are pasted into the worktree's Claude tab, without Enter", async ({ page }) => {
   await boot(page, {
-    changes: [{ path: "src/a.ts", status: "M" }, { path: "src/b.ts", status: "M" }],
+    changes: [
+      { path: "src/a.ts", status: "M" },
+      { path: "src/b.ts", status: "M" },
+    ],
     diffs: { "src/a.ts": "@@ -1,2 +1,2 @@\n-old\n+new line\n keep", "src/b.ts": "@@ -10 +10 @@\n-gone" },
   });
   await openClaudeTab(page);
@@ -732,7 +775,13 @@ test("one prompt makes N worktrees, opens N Claude tabs, and pastes into each on
   // Claude has not written a session file yet: nothing is typed into the tabs.
   await page.waitForTimeout(4000);
   expect(await callsTo(page, "pty_write")).toHaveLength(0);
-  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null }, 4001: { status: "idle", sessionId: "b", name: null }, 4002: { status: "idle", sessionId: "c", name: null } } });
+  await setFake(page, {
+    agents: {
+      4000: { status: "idle", sessionId: "a", name: null },
+      4001: { status: "idle", sessionId: "b", name: null },
+      4002: { status: "idle", sessionId: "c", name: null },
+    },
+  });
   await expect.poll(async () => (await callsTo(page, "pty_write")).length, { timeout: 8000 }).toBe(3);
   const writes = await callsTo(page, "pty_write");
   expect(writes.map((w) => w.args.id).sort()).toEqual(spawns.map((c) => c.args.id).sort());
@@ -837,7 +886,10 @@ test("fan-out sends the prompt to the chosen Claude tabs, paste first, then Ente
 });
 
 test("quick jump finds a Claude tab by what its session said", async ({ page }) => {
-  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s-a", name: null }, 4001: { status: "idle", sessionId: "s-b", name: null } }, sessionHits: [{ sessionId: "s-a", snippet: "fix the pineapple bug" }] });
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s-a", name: null }, 4001: { status: "idle", sessionId: "s-b", name: null } },
+    sessionHits: [{ sessionId: "s-a", snippet: "fix the pineapple bug" }],
+  });
   await openClaudeTab(page); // pid 4000
   await openClaudeTab(page); // pid 4001, the active tab
   await expect(page.getByTestId("agent-line")).toHaveCount(2, { timeout: 8000 });
@@ -942,7 +994,10 @@ test("a prompt queued for a busy agent is sent only when that agent turns idle, 
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
   await expect.poll(async () => (await callsTo(page, "pty_write")).length, { timeout: 8000 }).toBe(2);
   const writes = (await callsTo(page, "pty_write")).map((c) => c.args);
-  expect(writes).toEqual([{ id: busyId, data: "\x1b[200~run the tests\x1b[201~" }, { id: busyId, data: "\r" }]);
+  expect(writes).toEqual([
+    { id: busyId, data: "\x1b[200~run the tests\x1b[201~" },
+    { id: busyId, data: "\r" },
+  ]);
   await expect(page.getByTestId("agent-line")).not.toContainText("xếp hàng");
 });
 
@@ -1011,7 +1066,10 @@ test("steer sends to a busy agent at once", async ({ page }) => {
   await page.getByRole("checkbox", { name: /steer/ }).check(); // a busy agent is then picked by default
   await page.getByRole("button", { name: "Gửi tới 1 agent" }).click();
   await expect.poll(async () => (await callsTo(page, "pty_write")).length, { timeout: 8000 }).toBe(2);
-  expect((await callsTo(page, "pty_write")).map((c) => c.args)).toEqual([{ id, data: "\x1b[200~also add tests\x1b[201~" }, { id, data: "\r" }]);
+  expect((await callsTo(page, "pty_write")).map((c) => c.args)).toEqual([
+    { id, data: "\x1b[200~also add tests\x1b[201~" },
+    { id, data: "\r" },
+  ]);
   await expect(page.getByTestId("agent-line")).not.toContainText("xếp hàng");
 });
 
@@ -1021,7 +1079,10 @@ test("a Claude tab is saved with its session id and the next launch resumes it",
   const saved = () => page.evaluate(() => JSON.parse((window as any).__fake.state.saved ?? "null"));
   await expect.poll(async () => (await saved())?.tabs?.[1]?.sessionId, { timeout: 8000 }).toBe("sess-1");
   const snap = await saved();
-  expect(snap.tabs.map((t: any) => [t.title, t.command])).toEqual([["Shell", []], ["Claude", ["claude"]]]);
+  expect(snap.tabs.map((t: any) => [t.title, t.command])).toEqual([
+    ["Shell", []],
+    ["Claude", ["claude"]],
+  ]);
   expect(snap.active).toBe(1);
 
   // Next launch: a fresh page with that snapshot.
@@ -1091,7 +1152,9 @@ test("an agent waiting on the user shows in the tab row, repo row, top bar and p
   const counter = page.getByTestId("agent-counter");
   await expect(counter).toHaveText("0 cần bạn/ 2 đang chạy");
   await page.evaluate(() => (document.hasFocus = () => false));
-  await setFake(page, { agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } } });
+  await setFake(page, {
+    agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } },
+  });
   await expect(counter).toHaveText("1 cần bạn/ 1 đang chạy", { timeout: 8000 });
   await expect(page.getByRole("img", { name: "Cần bạn" }).first()).toBeVisible();
   await expect(page.getByTestId("agent-line").first()).toContainText("cần bạn");
@@ -1112,7 +1175,9 @@ test("the sidebar lists a tab that waits on the user above a busy tab, even when
   await openClaudeTab(page); // pid 4001
   const lines = page.getByTestId("agent-line");
   await expect(lines).toHaveText(["đang chạy", "đang chạy"], { timeout: 8000 });
-  await setFake(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "waiting", waitingFor: "permission prompt", sessionId: "b", name: null } } });
+  await setFake(page, {
+    agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "waiting", waitingFor: "permission prompt", sessionId: "b", name: null } },
+  });
   await expect(lines).toHaveText(["cần bạn", "đang chạy"], { timeout: 8000 });
 });
 
@@ -1123,7 +1188,9 @@ test("the next-waiting shortcut focuses the tab that waits on the user and does 
   await page.getByRole("button", { name: "Xem các tab cạnh nhau" }).click();
   await page.evaluate(() => (document.hasFocus = () => false));
   await page.keyboard.press(`${mod}+Shift+n`); // nobody waits yet
-  await setFake(page, { agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } } });
+  await setFake(page, {
+    agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } },
+  });
   await expect(page.locator("section.border-amber-500")).toHaveCount(1, { timeout: 8000 });
   await page.keyboard.press(`${mod}+Shift+n`);
   await expect(page.locator("section.border-amber-500")).toHaveCount(0);
@@ -1137,7 +1204,7 @@ test("grid panes resize by dragging a divider, keep their ratio when the window 
   await page.getByRole("button", { name: "Xem các tab cạnh nhau" }).click();
   const panes = page.locator("main section.flex");
   await expect(panes).toHaveCount(3);
-  const widths = async () => (await panes.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width)));
+  const widths = async () => await panes.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width));
   const [left0, right0] = await widths();
   expect(Math.abs(left0 - right0)).toBeLessThan(2);
   // Drag the column divider 150px to the right.
@@ -1152,7 +1219,12 @@ test("grid panes resize by dragging a divider, keep their ratio when the window 
   const ratio = left1 / (left1 + right1);
   // A smaller window keeps the ratio.
   await page.setViewportSize({ width: 900, height: 600 });
-  await expect.poll(async () => { const [l, r] = await widths(); return Math.round((l / (l + r)) * 100); }).toBe(Math.round(ratio * 100));
+  await expect
+    .poll(async () => {
+      const [l, r] = await widths();
+      return Math.round((l / (l + r)) * 100);
+    })
+    .toBe(Math.round(ratio * 100));
   // The row divider exists only on the right, since the left pane spans both rows.
   const row = (await page.getByRole("separator", { name: "Đổi độ cao pane" }).boundingBox())!;
   const leftBox = (await panes.first().boundingBox())!;
@@ -1181,7 +1253,10 @@ test("Telex after a slash or other punctuation keeps that character", async ({ p
   await boot(page);
   await page.locator(".xterm-helper-textarea").first().focus();
   const replace = (data: string) =>
-    page.evaluate((d) => document.querySelector(".xterm-helper-textarea")!.dispatchEvent(new InputEvent("input", { inputType: "insertReplacementText", data: d })), data);
+    page.evaluate(
+      (d) => document.querySelector(".xterm-helper-textarea")!.dispatchEvent(new InputEvent("input", { inputType: "insertReplacementText", data: d })),
+      data,
+    );
   // Telex counts only letters as the word, so after "/" its replacement holds "he", not "/he".
   await page.keyboard.type("/h");
   await replace("he");
@@ -1189,7 +1264,11 @@ test("Telex after a slash or other punctuation keeps that character", async ({ p
   await page.keyboard.type(" a.b");
   await replace("bo");
   await expect.poll(async () => (await callsTo(page, "pty_write")).length).toBeGreaterThan(5);
-  const line = (await callsTo(page, "pty_write")).map((c) => c.args.data as string).join("").split("").reduce((s, ch) => (ch === "\x7f" ? s.slice(0, -1) : s + ch), "");
+  const line = (await callsTo(page, "pty_write"))
+    .map((c) => c.args.data as string)
+    .join("")
+    .split("")
+    .reduce((s, ch) => (ch === "\x7f" ? s.slice(0, -1) : s + ch), "");
   expect(line).toBe("/hel a.bo");
 });
 
@@ -1206,7 +1285,11 @@ test("Telex in WebKit sends replacement text per key, and the shell ends up with
   await page.keyboard.type(" nam");
   await expect.poll(async () => (await callsTo(page, "pty_write")).length).toBeGreaterThan(5);
   // Replay the bytes on a line editor: 0x7f erases the previous character.
-  const line = (await callsTo(page, "pty_write")).map((c) => c.args.data as string).join("").split("").reduce((s, ch) => (ch === "\x7f" ? s.slice(0, -1) : s + ch), "");
+  const line = (await callsTo(page, "pty_write"))
+    .map((c) => c.args.data as string)
+    .join("")
+    .split("")
+    .reduce((s, ch) => (ch === "\x7f" ? s.slice(0, -1) : s + ch), "");
   expect(line).toBe("việt nam");
 });
 
@@ -1260,15 +1343,23 @@ test("a long topic truncates inside the sidebar instead of pushing the row count
   const right = (await aside.boundingBox())!.x + (await aside.boundingBox())!.width;
   const badge = aside.getByText("1", { exact: true }).first();
   await expect(badge).toBeVisible();
-  expect(((await badge.boundingBox())!.x + (await badge.boundingBox())!.width)).toBeLessThanOrEqual(right);
+  expect((await badge.boundingBox())!.x + (await badge.boundingBox())!.width).toBeLessThanOrEqual(right);
 });
 
 test("the busy spinner and the waiting pulse stop under reduced motion, and the matrix colors apply", async ({ page }) => {
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "waiting", sessionId: "b", name: null } } });
   await openClaudeTab(page);
   await openClaudeTab(page);
-  const animation = (label: string) => page.locator(`[aria-label="${label}"]`).first().evaluate((el) => getComputedStyle(el).animationName);
-  const color = (label: string) => page.locator(`[aria-label="${label}"]`).first().evaluate((el) => getComputedStyle(el).color);
+  const animation = (label: string) =>
+    page
+      .locator(`[aria-label="${label}"]`)
+      .first()
+      .evaluate((el) => getComputedStyle(el).animationName);
+  const color = (label: string) =>
+    page
+      .locator(`[aria-label="${label}"]`)
+      .first()
+      .evaluate((el) => getComputedStyle(el).color);
   await expect.poll(() => animation("Đang chạy"), { timeout: 8000 }).toBe("spin");
   expect(await animation("Cần bạn")).toBe("pulse");
   expect(await color("Đang chạy")).toBe("rgb(62, 207, 142)");
@@ -1287,7 +1378,12 @@ test("the sidebar pins every waiting tab under 'Cần bạn', longest wait first
   await expect(pinned).toHaveCount(0);
   await setFake(page, { agents: { 4000: { ...busy, sessionId: "a" }, 4001: { status: "waiting", waitingFor: "first ask", sessionId: "b", name: null } } });
   await expect(pinned).toContainText("first ask", { timeout: 8000 });
-  await setFake(page, { agents: { 4000: { status: "waiting", waitingFor: "second ask", sessionId: "a", name: null }, 4001: { status: "waiting", waitingFor: "first ask", sessionId: "b", name: null } } });
+  await setFake(page, {
+    agents: {
+      4000: { status: "waiting", waitingFor: "second ask", sessionId: "a", name: null },
+      4001: { status: "waiting", waitingFor: "first ask", sessionId: "b", name: null },
+    },
+  });
   await expect(pinned.getByRole("button")).toHaveCount(2, { timeout: 8000 });
   await expect(pinned.getByRole("button").first()).toContainText("first ask");
   await expect(pinned.getByRole("button").last()).toContainText("second ask");
@@ -1520,10 +1616,12 @@ test("a session saved before layouts existed still opens", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Xem các tab cạnh nhau" })).toHaveAttribute("aria-pressed", "false");
 });
 
-
-
 /** Names shown in the sidebar for the tabs of the current list. */
-const sidebarNames = (page: Page) => page.locator("aside").getByRole("button", { name: /Bấm đúp|^[^\s]/ }).evaluateAll((els) => els.map((e) => (e.querySelector("span.line-clamp-2")?.textContent ?? "").trim()).filter(Boolean));
+const sidebarNames = (page: Page) =>
+  page
+    .locator("aside")
+    .getByRole("button", { name: /Bấm đúp|^[^\s]/ })
+    .evaluateAll((els) => els.map((e) => (e.querySelector("span.line-clamp-2")?.textContent ?? "").trim()).filter(Boolean));
 
 test("a Shell tab is named after its folder and the command it runs", async ({ page }) => {
   await boot(page, { shellInfo: { 9000: { cwd: "/r/app/web", command: null } } });
@@ -1697,7 +1795,11 @@ test("the sidebar header shows the logo before the name, in the theme's accent c
   // Logo and fold button sit on the middle of the 48px row, where the window buttons are centered.
   expect(Math.abs(l!.y + l!.height / 2 - 24)).toBeLessThanOrEqual(1);
   expect(Math.abs(fold!.y + fold!.height / 2 - 24)).toBeLessThanOrEqual(1);
-  const fill = () => logo.locator("rect").first().evaluate((e) => getComputedStyle(e).fill);
+  const fill = () =>
+    logo
+      .locator("rect")
+      .first()
+      .evaluate((e) => getComputedStyle(e).fill);
   const before = await fill();
   await page.getByRole("button", { name: "Cài đặt" }).click();
   await page.getByRole("radio", { name: /Graphite/ }).click();

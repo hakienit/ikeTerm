@@ -40,7 +40,17 @@ import { usageText, useAgents, useSessionActivity, useShellInfo, useTabUsage, us
 import { withLabels } from "@/lib/tabName";
 import { cn } from "@/lib/utils";
 import { PaneDividers, usePaneSplits, type Splits } from "@/components/PaneDividers";
-import { needsYou, type LoadedConfig, type PastSession, type Preset, type RepoScripts, type Snippet, type Tab, type Worktree, type WorktreeState } from "@/types";
+import {
+  needsYou,
+  type LoadedConfig,
+  type PastSession,
+  type Preset,
+  type RepoScripts,
+  type Snippet,
+  type Tab,
+  type Worktree,
+  type WorktreeState,
+} from "@/types";
 
 const isMac = navigator.platform.startsWith("Mac");
 const mod = isMac ? "⌘" : "Ctrl⇧";
@@ -112,10 +122,20 @@ export default function App() {
   // Agent tabs of every repo for the Office; memoized so its data is not rebuilt on every render.
   const agentTabs = useMemo(() => tabs.filter((t) => t.command.length > 0), [tabs]);
   // Subagents and background commands per session, shared by the sidebar and the Office.
-  const sessions = useMemo(() => Object.fromEntries(agentTabs.flatMap((t) => (agents[t.id]?.sessionId && t.pid ? [[agents[t.id].sessionId!, t.pid]] : []))), [agentTabs, agents]);
+  const sessions = useMemo(
+    () => Object.fromEntries(agentTabs.flatMap((t) => (agents[t.id]?.sessionId && t.pid ? [[agents[t.id].sessionId!, t.pid]] : []))),
+    [agentTabs, agents],
+  );
   const activity = useSessionActivity(sessions);
   const runningSubagents = useMemo(
-    () => Object.fromEntries(agentTabs.flatMap((t) => { const sid = agents[t.id]?.sessionId; const n = sid ? (activity[sid]?.subagents.filter((s) => !s.finished).length ?? 0) : 0; return n > 0 ? [[t.id, n]] : []; })),
+    () =>
+      Object.fromEntries(
+        agentTabs.flatMap((t) => {
+          const sid = agents[t.id]?.sessionId;
+          const n = sid ? (activity[sid]?.subagents.filter((s) => !s.finished).length ?? 0) : 0;
+          return n > 0 ? [[t.id, n]] : [];
+        }),
+      ),
     [agentTabs, agents, activity],
   );
   // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.
@@ -156,7 +176,17 @@ export default function App() {
         const saved: SavedSession | null = json ? JSON.parse(json) : null;
         if (!saved || saved.tabs.length === 0) return addTab(presets[0]);
         const opened: Tab[] = saved.tabs.map((s) => ({
-          id: crypto.randomUUID(), seq: s.seq ?? nextSeq.current++, title: s.title.replace(/ \d+$/, ""), name: s.name ?? null, muted: s.muted === true, command: resumeCommand(s), repo: s.repo, cwd: s.cwd, pid: null, exited: false, run: 0,
+          id: crypto.randomUUID(),
+          seq: s.seq ?? nextSeq.current++,
+          title: s.title.replace(/ \d+$/, ""),
+          name: s.name ?? null,
+          muted: s.muted === true,
+          command: resumeCommand(s),
+          repo: s.repo,
+          cwd: s.cwd,
+          pid: null,
+          exited: false,
+          run: 0,
         }));
         nextSeq.current = Math.max(nextSeq.current, ...opened.map((t) => (t.seq ?? -1) + 1));
         setTabs(opened);
@@ -203,7 +233,14 @@ export default function App() {
     const unlisten = getCurrentWindow().onCloseRequested(async (e) => {
       const count = queuedCount.current;
       // The first button is the default one, so it is the safe one: Enter keeps the window and the prompts.
-      const stay = count > 0 && (await confirmDialog(tr("Còn {count} prompt xếp hàng chưa gửi. Thoát sẽ mất chúng.", { count }), { title: tr("Thoát ikeTerm"), kind: "warning", okLabel: tr("Ở lại"), cancelLabel: tr("Thoát") }));
+      const stay =
+        count > 0 &&
+        (await confirmDialog(tr("Còn {count} prompt xếp hàng chưa gửi. Thoát sẽ mất chúng.", { count }), {
+          title: tr("Thoát ikeTerm"),
+          kind: "warning",
+          okLabel: tr("Ở lại"),
+          cancelLabel: tr("Thoát"),
+        }));
       if (stay) e.preventDefault();
     });
     return () => void unlisten.then((off) => off());
@@ -430,10 +467,13 @@ export default function App() {
       });
       if (!ok) return;
     } else if (shells[id]?.command) {
-      const ok = await confirmDialog(tr('Tab "{title}" đang chạy {command}. Đóng tab sẽ dừng lệnh này.', { title: closing.title, command: shells[id].command! }), {
-        title: tr("Đóng tab"),
-        kind: "warning",
-      });
+      const ok = await confirmDialog(
+        tr('Tab "{title}" đang chạy {command}. Đóng tab sẽ dừng lệnh này.', { title: closing.title, command: shells[id].command! }),
+        {
+          title: tr("Đóng tab"),
+          kind: "warning",
+        },
+      );
       if (!ok) return;
     }
     const siblings = tabs.filter((t) => t.repo === closing.repo);
@@ -534,7 +574,11 @@ export default function App() {
           ? tr("Thư mục worktree {path} đã mất. Bỏ bản ghi của nó trong git?\nBranch {branch} được giữ lại.", { path: wt.path, branch: wt.branch ?? "" })
           : tr("Xóa thư mục worktree {path}?\n{warning}Branch {branch} được giữ lại.", {
               path: wt.path,
-              warning: risks.length ? tr("Cảnh báo: {risks}.", { risks: risks.join(tr(" và ")) }) + (state.dirty ? " " + tr("Thay đổi chưa commit được cất vào git stash.") : "") + "\n" : "",
+              warning: risks.length
+                ? tr("Cảnh báo: {risks}.", { risks: risks.join(tr(" và ")) }) +
+                  (state.dirty ? " " + tr("Thay đổi chưa commit được cất vào git stash.") : "") +
+                  "\n"
+                : "",
               branch: wt.branch ?? "",
             }),
         { title: tr("Xóa worktree"), kind: "warning" },
@@ -587,350 +631,387 @@ export default function App() {
 
   return (
     <>
-    <div className="flex h-full flex-col bg-background text-foreground" inert={settingsOpen}>
-      <div className="flex min-h-0 flex-1">
-        <Sidebar
-          repos={recent}
-          repo={repo}
-          tabs={tabs}
-          subagents={runningSubagents}
-          activeId={activeId}
-          onSelectRepo={selectRepo}
-          onSelectTab={selectTab}
-          onCloseTab={(id) => void closeTab(id)}
-          worktrees={worktrees}
-          agents={agents}
-          queued={queued}
-          onCancelQueued={dropQueued}
-          onStopTab={stopAgent}
-          worktreeStatus={worktreeStatus}
-          worktreeDisk={worktreeDisk}
-          onListSessions={(cwd) => invoke<PastSession[]>("past_sessions_in", { cwd, open: Object.values(agents).flatMap((a) => (a.sessionId ? [a.sessionId] : [])) })}
-          onResumeSession={(target, cwd, s) => {
-            const claude = presets.find((p) => p.command[0]?.split(/[\\/]/).pop()?.startsWith("claude")) ?? { name: "Claude", command: ["claude"] };
-            addTab({ name: claude.name, command: [...freshCommand(claude.command), "--resume", s.sessionId] }, target, cwd);
-          }}
-          busyCount={busyCount}
-          onOpenRepo={openRepo}
-          onLaunch={() => setLaunchOpen(true)}
-          onNewTask={setNewTaskRepo}
-          onRemoveWorktree={removeWorktree}
-          onPinRepo={(path) => void invoke<string[]>("add_recent_repo", { path }).then(setRecent).catch((e) => setError(String(e)))}
-          onRemoveRepo={(path) =>
-            void invoke<string[]>("remove_recent_repo", { path })
-              .then((next) => {
-                setRecent(next);
-                if (repo === path) selectRepo(next[0] ?? null);
-              })
-              .catch((e) => setError(String(e)))
-          }
-          onOpenWorktree={openWorktree}
-          onJump={() => setJumpOpen(true)}
-          onRenameTab={setRenaming}
-          collapsed={collapsed}
-          onToggleCollapsed={toggleCollapsed}
-        />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar
-            collapsed={collapsed}
-            onExpand={toggleCollapsed}
-            view={view}
-            onView={(v) => {
-              // A terminal keeps keyboard focus under the board otherwise, and typing would reach it.
-              if (v === "agents") (document.activeElement as HTMLElement | null)?.blur();
-              setView(v);
-            }}
+      <div className="flex h-full flex-col bg-background text-foreground" inert={settingsOpen}>
+        <div className="flex min-h-0 flex-1">
+          <Sidebar
+            repos={recent}
             repo={repo}
-            branch={branch}
-            tabTitle={active?.title ?? null}
-            grid={grid}
-            onToggleGrid={() => setGrid((g) => !g)}
-            onAsk={() => openAsk()}
-            onUsage={() => setUsageOpen(true)}
-            onSettings={() => setSettingsOpen(true)}
-            changes={changesOpen}
-            onToggleChanges={() => setChangesOpen((o) => !o)}
-            onFanOut={() => setFanOpen(true)}
-            onParallel={repo ? () => setParallelRepo(repo) : null}
-            onCompare={batch ? () => setCompareOpen(true) : null}
-            needCount={needCount}
+            tabs={tabs}
+            subagents={runningSubagents}
+            activeId={activeId}
+            onSelectRepo={selectRepo}
+            onSelectTab={selectTab}
+            onCloseTab={(id) => void closeTab(id)}
+            worktrees={worktrees}
+            agents={agents}
+            queued={queued}
+            onCancelQueued={dropQueued}
+            onStopTab={stopAgent}
+            worktreeStatus={worktreeStatus}
+            worktreeDisk={worktreeDisk}
+            onListSessions={(cwd) =>
+              invoke<PastSession[]>("past_sessions_in", { cwd, open: Object.values(agents).flatMap((a) => (a.sessionId ? [a.sessionId] : [])) })
+            }
+            onResumeSession={(target, cwd, s) => {
+              const claude = presets.find((p) => p.command[0]?.split(/[\\/]/).pop()?.startsWith("claude")) ?? { name: "Claude", command: ["claude"] };
+              addTab({ name: claude.name, command: [...freshCommand(claude.command), "--resume", s.sessionId] }, target, cwd);
+            }}
             busyCount={busyCount}
+            onOpenRepo={openRepo}
+            onLaunch={() => setLaunchOpen(true)}
+            onNewTask={setNewTaskRepo}
+            onRemoveWorktree={removeWorktree}
+            onPinRepo={(path) =>
+              void invoke<string[]>("add_recent_repo", { path })
+                .then(setRecent)
+                .catch((e) => setError(String(e)))
+            }
+            onRemoveRepo={(path) =>
+              void invoke<string[]>("remove_recent_repo", { path })
+                .then((next) => {
+                  setRecent(next);
+                  if (repo === path) selectRepo(next[0] ?? null);
+                })
+                .catch((e) => setError(String(e)))
+            }
+            onOpenWorktree={openWorktree}
+            onJump={() => setJumpOpen(true)}
+            onRenameTab={setRenaming}
+            collapsed={collapsed}
+            onToggleCollapsed={toggleCollapsed}
           />
-          <UpdateBanner busyCount={busyCount} />
-          {error && (
-            <Alert variant="destructive" className="rounded-none">
-              <AlertDescription className="whitespace-pre-wrap">{error}</AlertDescription>
-            </Alert>
-          )}
-          {untested && (
-            <Alert className="rounded-none">
-              <AlertDescription>{tr("Claude Code {version} chưa được kiểm với ikeTerm. Trạng thái agent và hàng đợi prompt có thể sai.", { version: untested })}</AlertDescription>
-            </Alert>
-          )}
-          {searchOpen && activeId && <SearchBar key={activeId} tabId={activeId} onClose={() => setSearchOpen(false)} />}
-          <main className="relative min-h-0 flex-1">
-            {n > 1 && <PaneDividers splits={splits} onChange={setSplits} rowsRightOnly={n === 3} />}
-            {/* `isolate` keeps xterm's z-indexed layers (the WebGL link canvas) under the Agents board, which would otherwise eat its clicks. */}
-            <div className="absolute inset-0 isolate grid gap-3.5 p-3.5" style={gridStyle}>
-              {tabs.map((t) => {
-                const shownIndex = visible.findIndex((v) => v.id === t.id);
-                const isShown = shownIndex >= 0;
-                return (
-                  <ContextMenu key={t.id}>
-                  <ContextMenuTrigger asChild>
-                  <section
-                    data-pane={t.id}
-                    onMouseDown={() => setActiveId(t.id)}
-                    className={cn(
-                      "min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-terminal",
-                      drag && "select-none",
-                      drag?.from === t.id && "opacity-60",
-                      drag?.over === t.id && "ring-2 ring-primary",
-                      isShown ? "flex" : "hidden",
-                      isShown && visible.length === 3 && shownIndex === 0 && "row-span-2",
-                      t.id === activeId && visible.length > 1 && "border-ring shadow-[inset_0_2px_0_var(--primary)]",
-                      needsYou(agents[t.id]) && t.id !== activeId && "border-amber-500 shadow-[0_0_0_1px_var(--color-amber-500)]",
-                    )}
-                  >
-                    <div
-                      data-pane-header
-                      onDoubleClick={(e) => !(e.target as HTMLElement).closest("button") && setRenaming(t)}
-                      onPointerDown={visible.length > 1 ? (e) => startPaneDrag(e, t.id) : undefined}
-                      title={visible.length > 1 ? tr("Kéo thả lên pane khác để đổi chỗ") : undefined}
-                      className={cn("flex h-[42px] shrink-0 items-center gap-2.5 border-b bg-sidebar px-3.5 text-xs text-muted-foreground", visible.length > 1 && "cursor-grab", drag && "cursor-grabbing", t.id === activeId && "text-foreground")}
-                    >
-                      <TabIcon tab={t} className="size-3.5 shrink-0" />
-                      <span className="min-w-0 flex-1 truncate">{t.title}</span>
-                      {usage[t.id] && <span title={tr("CPU và bộ nhớ của tab, gồm mọi tiến trình con")} className="shrink-0 tabular-nums">{usageText(usage[t.id])}</span>}
-                      {t.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
-                      {t.exited ? (
-                        <span className="shrink-0 rounded-full bg-state-error/15 px-2 py-0.5 text-state-error">{tr("Đã thoát")}</span>
-                      ) : (
-                        agents[t.id] && (
-                          <>
-                            <AgentDot agent={agents[t.id]} />
-                            <StatusPill agent={agents[t.id]} />
-                          </>
-                        )
-                      )}
-                      {t.id in queued && <span title={agents[t.id] ? queueNote(agents[t.id].status) : undefined} className="shrink-0 rounded-full bg-state-shell/15 px-2 py-0.5 text-state-shell">{tr("1 prompt chờ")}</span>}
-                      {!t.exited && agents[t.id] && (agents[t.id].status === "busy" || agents[t.id].status === "shell" || needsYou(agents[t.id])) && (
-                        <Button variant="ghost" size="icon-xs" aria-label={tr("Dừng {title} trong pane", { title: t.title })} title={tr("Dừng việc đang làm (gửi Esc), giữ tab và phiên")} onClick={() => stopAgent(t.id)}>
-                          <Square />
-                        </Button>
-                      )}
-                      {traces[t.id] && (
-                        <Button variant="ghost" size="xs" onClick={() => openAsk(traces[t.id], t.id)}>
-                          <Sparkles data-icon="inline-start" />
-                          {tr("Hỏi Claude về lỗi")}
-                        </Button>
-                      )}
-                      {t.exited && (
-                        <Button variant="ghost" size="xs" onClick={() => patchTab(t.id, { exited: false, pid: null, command: freshCommand(t.command), run: t.run + 1 })}>
-                          <RotateCw data-icon="inline-start" />
-                          {tr("Mở lại")}
-                        </Button>
-                      )}
-                      <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng {title}", { title: t.title })} onClick={() => void closeTab(t.id)}>
-                        <X />
-                      </Button>
-                    </div>
-                    <div className="min-h-0 flex-1">
-                      <TerminalView
-                        key={t.run}
-                        id={t.id}
-                        command={t.command}
-                        cwd={tabDir(t)}
-                        active={t.id === activeId}
-                        onSpawn={(pid) => patchTab(t.id, { pid })}
-                        onExit={() => patchTab(t.id, { exited: true })}
-                        onTrace={(trace) => setTrace(t.id, trace)}
-                        onTopic={(topic) => patchTab(t.id, { topic })}
-                      />
-                    </div>
-                  </section>
-                  </ContextMenuTrigger>
-                  <ContextMenuContent>
-                    {presets.map((p) => (
-                      <ContextMenuItem key={p.name} onSelect={() => splitPane(p, t)}>
-                        {tr("Chia pane với {name}", { name: p.name })}
-                        {p === shellPreset && <ContextMenuShortcut>{isMac ? "⌘D" : "Ctrl⇧D"}</ContextMenuShortcut>}
-                      </ContextMenuItem>
-                    ))}
-                    <ContextMenuSeparator />
-                    <ContextMenuItem onSelect={() => setRenaming(t)}>{tr("Đổi tên tab")}</ContextMenuItem>
-                    <ContextMenuItem onSelect={() => patchTab(t.id, { muted: !t.muted })}>{t.muted ? tr("Bật lại thông báo tab này") : tr("Tắt thông báo tab này")}</ContextMenuItem>
-                    <ContextMenuItem onSelect={() => setGrid((g) => !g)}>{grid ? tr("Chỉ một pane") : tr("Xem lưới")}</ContextMenuItem>
-                    <ContextMenuItem onSelect={() => void closeTab(t.id)}>
-                      {tr("Đóng pane")}
-                      <ContextMenuShortcut>{isMac ? "⌘W" : "Ctrl⇧W"}</ContextMenuShortcut>
-                    </ContextMenuItem>
-                  </ContextMenuContent>
-                  </ContextMenu>
-                );
-              })}
-            </div>
-            {officeSeen.current && (
-              <Suspense fallback={null}>
-                <OfficeView
-                  visible={view === "office"}
-                  tabs={agentTabs}
-                  agents={agents}
-                  activity={activity}
-                  worktrees={worktrees}
-                  usage={usage}
-                  queued={queued}
-                  onSend={officeSend}
-                  onOpen={selectTab}
-                  onAssign={assignTask}
-                  onError={setError}
-                />
-              </Suspense>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <TopBar
+              collapsed={collapsed}
+              onExpand={toggleCollapsed}
+              view={view}
+              onView={(v) => {
+                // A terminal keeps keyboard focus under the board otherwise, and typing would reach it.
+                if (v === "agents") (document.activeElement as HTMLElement | null)?.blur();
+                setView(v);
+              }}
+              repo={repo}
+              branch={branch}
+              tabTitle={active?.title ?? null}
+              grid={grid}
+              onToggleGrid={() => setGrid((g) => !g)}
+              onAsk={() => openAsk()}
+              onUsage={() => setUsageOpen(true)}
+              onSettings={() => setSettingsOpen(true)}
+              changes={changesOpen}
+              onToggleChanges={() => setChangesOpen((o) => !o)}
+              onFanOut={() => setFanOpen(true)}
+              onParallel={repo ? () => setParallelRepo(repo) : null}
+              onCompare={batch ? () => setCompareOpen(true) : null}
+              needCount={needCount}
+              busyCount={busyCount}
+            />
+            <UpdateBanner busyCount={busyCount} />
+            {error && (
+              <Alert variant="destructive" className="rounded-none">
+                <AlertDescription className="whitespace-pre-wrap">{error}</AlertDescription>
+              </Alert>
             )}
-            {view === "agents" && (
-              <AgentsBoard
-                tabs={shown.filter((t) => t.command.length > 0)}
-                agents={agents}
-                worktrees={worktrees}
-                queued={queued}
-                onOpen={selectTab}
-                onStop={stopAgent}
-              />
+            {untested && (
+              <Alert className="rounded-none">
+                <AlertDescription>
+                  {tr("Claude Code {version} chưa được kiểm với ikeTerm. Trạng thái agent và hàng đợi prompt có thể sai.", { version: untested })}
+                </AlertDescription>
+              </Alert>
             )}
-            {view === "terminal" && visible.length === 0 && !ready && (
-              <div role="status" aria-label={tr("Đang tải")} className="absolute inset-0 flex flex-col gap-3 p-6">
-                <div className="h-3 w-2/5 animate-pulse rounded bg-muted motion-reduce:animate-none" />
-                <div className="h-3 w-1/4 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+            {searchOpen && activeId && <SearchBar key={activeId} tabId={activeId} onClose={() => setSearchOpen(false)} />}
+            <main className="relative min-h-0 flex-1">
+              {n > 1 && <PaneDividers splits={splits} onChange={setSplits} rowsRightOnly={n === 3} />}
+              {/* `isolate` keeps xterm's z-indexed layers (the WebGL link canvas) under the Agents board, which would otherwise eat its clicks. */}
+              <div className="absolute inset-0 isolate grid gap-3.5 p-3.5" style={gridStyle}>
+                {tabs.map((t) => {
+                  const shownIndex = visible.findIndex((v) => v.id === t.id);
+                  const isShown = shownIndex >= 0;
+                  return (
+                    <ContextMenu key={t.id}>
+                      <ContextMenuTrigger asChild>
+                        <section
+                          data-pane={t.id}
+                          onMouseDown={() => setActiveId(t.id)}
+                          className={cn(
+                            "min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-terminal",
+                            drag && "select-none",
+                            drag?.from === t.id && "opacity-60",
+                            drag?.over === t.id && "ring-2 ring-primary",
+                            isShown ? "flex" : "hidden",
+                            isShown && visible.length === 3 && shownIndex === 0 && "row-span-2",
+                            t.id === activeId && visible.length > 1 && "border-ring shadow-[inset_0_2px_0_var(--primary)]",
+                            needsYou(agents[t.id]) && t.id !== activeId && "border-amber-500 shadow-[0_0_0_1px_var(--color-amber-500)]",
+                          )}
+                        >
+                          <div
+                            data-pane-header
+                            onDoubleClick={(e) => !(e.target as HTMLElement).closest("button") && setRenaming(t)}
+                            onPointerDown={visible.length > 1 ? (e) => startPaneDrag(e, t.id) : undefined}
+                            title={visible.length > 1 ? tr("Kéo thả lên pane khác để đổi chỗ") : undefined}
+                            className={cn(
+                              "flex h-[42px] shrink-0 items-center gap-2.5 border-b bg-sidebar px-3.5 text-xs text-muted-foreground",
+                              visible.length > 1 && "cursor-grab",
+                              drag && "cursor-grabbing",
+                              t.id === activeId && "text-foreground",
+                            )}
+                          >
+                            <TabIcon tab={t} className="size-3.5 shrink-0" />
+                            <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                            {usage[t.id] && (
+                              <span title={tr("CPU và bộ nhớ của tab, gồm mọi tiến trình con")} className="shrink-0 tabular-nums">
+                                {usageText(usage[t.id])}
+                              </span>
+                            )}
+                            {t.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
+                            {t.exited ? (
+                              <span className="shrink-0 rounded-full bg-state-error/15 px-2 py-0.5 text-state-error">{tr("Đã thoát")}</span>
+                            ) : (
+                              agents[t.id] && (
+                                <>
+                                  <AgentDot agent={agents[t.id]} />
+                                  <StatusPill agent={agents[t.id]} />
+                                </>
+                              )
+                            )}
+                            {t.id in queued && (
+                              <span
+                                title={agents[t.id] ? queueNote(agents[t.id].status) : undefined}
+                                className="shrink-0 rounded-full bg-state-shell/15 px-2 py-0.5 text-state-shell"
+                              >
+                                {tr("1 prompt chờ")}
+                              </span>
+                            )}
+                            {!t.exited && agents[t.id] && (agents[t.id].status === "busy" || agents[t.id].status === "shell" || needsYou(agents[t.id])) && (
+                              <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label={tr("Dừng {title} trong pane", { title: t.title })}
+                                title={tr("Dừng việc đang làm (gửi Esc), giữ tab và phiên")}
+                                onClick={() => stopAgent(t.id)}
+                              >
+                                <Square />
+                              </Button>
+                            )}
+                            {traces[t.id] && (
+                              <Button variant="ghost" size="xs" onClick={() => openAsk(traces[t.id], t.id)}>
+                                <Sparkles data-icon="inline-start" />
+                                {tr("Hỏi Claude về lỗi")}
+                              </Button>
+                            )}
+                            {t.exited && (
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => patchTab(t.id, { exited: false, pid: null, command: freshCommand(t.command), run: t.run + 1 })}
+                              >
+                                <RotateCw data-icon="inline-start" />
+                                {tr("Mở lại")}
+                              </Button>
+                            )}
+                            <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng {title}", { title: t.title })} onClick={() => void closeTab(t.id)}>
+                              <X />
+                            </Button>
+                          </div>
+                          <div className="min-h-0 flex-1">
+                            <TerminalView
+                              key={t.run}
+                              id={t.id}
+                              command={t.command}
+                              cwd={tabDir(t)}
+                              active={t.id === activeId}
+                              onSpawn={(pid) => patchTab(t.id, { pid })}
+                              onExit={() => patchTab(t.id, { exited: true })}
+                              onTrace={(trace) => setTrace(t.id, trace)}
+                              onTopic={(topic) => patchTab(t.id, { topic })}
+                            />
+                          </div>
+                        </section>
+                      </ContextMenuTrigger>
+                      <ContextMenuContent>
+                        {presets.map((p) => (
+                          <ContextMenuItem key={p.name} onSelect={() => splitPane(p, t)}>
+                            {tr("Chia pane với {name}", { name: p.name })}
+                            {p === shellPreset && <ContextMenuShortcut>{isMac ? "⌘D" : "Ctrl⇧D"}</ContextMenuShortcut>}
+                          </ContextMenuItem>
+                        ))}
+                        <ContextMenuSeparator />
+                        <ContextMenuItem onSelect={() => setRenaming(t)}>{tr("Đổi tên tab")}</ContextMenuItem>
+                        <ContextMenuItem onSelect={() => patchTab(t.id, { muted: !t.muted })}>
+                          {t.muted ? tr("Bật lại thông báo tab này") : tr("Tắt thông báo tab này")}
+                        </ContextMenuItem>
+                        <ContextMenuItem onSelect={() => setGrid((g) => !g)}>{grid ? tr("Chỉ một pane") : tr("Xem lưới")}</ContextMenuItem>
+                        <ContextMenuItem onSelect={() => void closeTab(t.id)}>
+                          {tr("Đóng pane")}
+                          <ContextMenuShortcut>{isMac ? "⌘W" : "Ctrl⇧W"}</ContextMenuShortcut>
+                        </ContextMenuItem>
+                      </ContextMenuContent>
+                    </ContextMenu>
+                  );
+                })}
               </div>
-            )}
-            {view === "terminal" && visible.length === 0 && ready && (
-              <Empty className="absolute inset-0">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <TerminalSquare />
-                  </EmptyMedia>
-                  <EmptyTitle>{repo ? basename(repo) : "ikeTerm"}</EmptyTitle>
-                  <EmptyDescription>
-                    {repo
-                      ? tr("Repo này chưa có tab nào. Mở một tab để bắt đầu.")
-                      : tr("Chọn repo ở thanh bên, hoặc mở một tab Shell.")}
-                  </EmptyDescription>
-                </EmptyHeader>
-                <EmptyContent>
-                  <div className="flex flex-wrap justify-center gap-2">
-                    {presets.map((p) => (
-                      <Button key={p.name} variant="outline" size="sm" onClick={() => addTab(p)}>
-                        <Plus data-icon="inline-start" />
-                        {p.name}
+              {officeSeen.current && (
+                <Suspense fallback={null}>
+                  <OfficeView
+                    visible={view === "office"}
+                    tabs={agentTabs}
+                    agents={agents}
+                    activity={activity}
+                    worktrees={worktrees}
+                    usage={usage}
+                    queued={queued}
+                    onSend={officeSend}
+                    onOpen={selectTab}
+                    onAssign={assignTask}
+                    onError={setError}
+                  />
+                </Suspense>
+              )}
+              {view === "agents" && (
+                <AgentsBoard
+                  tabs={shown.filter((t) => t.command.length > 0)}
+                  agents={agents}
+                  worktrees={worktrees}
+                  queued={queued}
+                  onOpen={selectTab}
+                  onStop={stopAgent}
+                />
+              )}
+              {view === "terminal" && visible.length === 0 && !ready && (
+                <div role="status" aria-label={tr("Đang tải")} className="absolute inset-0 flex flex-col gap-3 p-6">
+                  <div className="h-3 w-2/5 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+                  <div className="h-3 w-1/4 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+                </div>
+              )}
+              {view === "terminal" && visible.length === 0 && ready && (
+                <Empty className="absolute inset-0">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <TerminalSquare />
+                    </EmptyMedia>
+                    <EmptyTitle>{repo ? basename(repo) : "ikeTerm"}</EmptyTitle>
+                    <EmptyDescription>
+                      {repo ? tr("Repo này chưa có tab nào. Mở một tab để bắt đầu.") : tr("Chọn repo ở thanh bên, hoặc mở một tab Shell.")}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {presets.map((p) => (
+                        <Button key={p.name} variant="outline" size="sm" onClick={() => addTab(p)}>
+                          <Plus data-icon="inline-start" />
+                          {p.name}
+                        </Button>
+                      ))}
+                      <Button variant="ghost" size="sm" onClick={() => void openRepo()}>
+                        <FolderOpen data-icon="inline-start" />
+                        {tr("Mở thư mục…")}
                       </Button>
-                    ))}
-                    <Button variant="ghost" size="sm" onClick={() => void openRepo()}>
-                      <FolderOpen data-icon="inline-start" />
-                      {tr("Mở thư mục…")}
-                    </Button>
-                  </div>
-                  <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                    <span>
-                      <Kbd>{mod}T</Kbd> {tr("mở nhanh")}
-                    </span>
-                    <span>
-                      <Kbd>{mod}W</Kbd> {tr("đóng tab")}
-                    </span>
-                    <span>
-                      <Kbd>{mod}1–9</Kbd> {tr("chuyển tab")}
-                    </span>
-                  </p>
-                </EmptyContent>
-              </Empty>
-            )}
-          </main>
-          {ask && (
-            <AskPanel
-              key={ask.key}
-              tabId={ask.tabId}
-              selection={ask.selection}
-              question={ask.question}
-              cwd={ask.cwd}
-              onClose={() => setAsk(null)}
+                    </div>
+                    <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>
+                        <Kbd>{mod}T</Kbd> {tr("mở nhanh")}
+                      </span>
+                      <span>
+                        <Kbd>{mod}W</Kbd> {tr("đóng tab")}
+                      </span>
+                      <span>
+                        <Kbd>{mod}1–9</Kbd> {tr("chuyển tab")}
+                      </span>
+                    </p>
+                  </EmptyContent>
+                </Empty>
+              )}
+            </main>
+            {ask && <AskPanel key={ask.key} tabId={ask.tabId} selection={ask.selection} question={ask.question} cwd={ask.cwd} onClose={() => setAsk(null)} />}
+          </div>
+          {changesOpen && (
+            <ChangesPanel
+              path={changesPath}
+              repo={active ? active.repo : repo}
+              worktrees={worktrees[(active ? active.repo : repo) ?? ""] ?? []}
+              target={reviewTarget ? { label: reviewTarget.title } : null}
+              onSend={sendReview}
+              onClose={() => setChangesOpen(false)}
             />
           )}
         </div>
-        {changesOpen && <ChangesPanel path={changesPath} repo={active ? active.repo : repo} worktrees={worktrees[(active ? active.repo : repo) ?? ""] ?? []} target={reviewTarget ? { label: reviewTarget.title } : null} onSend={sendReview} onClose={() => setChangesOpen(false)} />}
+        <JumpDialog
+          key={`jump-${jumpOpen}`}
+          open={jumpOpen}
+          onOpenChange={setJumpOpen}
+          tabs={tabs.map((t) => ({ id: t.id, label: tabLabel(t), agent: t.command.length > 0 }))}
+          onTab={(id) => {
+            const t = tabs.find((x) => x.id === id);
+            if (t) selectTab(t);
+          }}
+          onSearch={async (query) => {
+            const byTab = tabs.flatMap((t) => (agents[t.id]?.sessionId ? [[agents[t.id].sessionId as string, t.id]] : []));
+            const hits = await invoke<{ sessionId: string; snippet: string }[]>("session_search", { sessionIds: byTab.map(([sid]) => sid), query });
+            return hits.flatMap((h) => byTab.filter(([sid]) => sid === h.sessionId).map(([, tabId]) => ({ tabId, snippet: h.snippet })));
+          }}
+          worktrees={Object.entries(worktrees).flatMap(([r, list]) =>
+            list.map((w) => ({ key: `${r}|${w.path}`, label: `${basename(r)} › ${w.branch ?? w.path}`, open: () => openWorktree(r, w) })),
+          )}
+        />
+        <SnippetDialog
+          open={snippetsOpen}
+          onOpenChange={setSnippetsOpen}
+          snippets={snippets}
+          onPick={(s) => {
+            if (!activeId) return;
+            invoke("pty_write", { id: activeId, data: bracketedPaste(s.text) }).catch((e) => setError(String(e)));
+            terminals.get(activeId)?.focus();
+          }}
+        />
+        <FanOutDialog
+          key={`fan-${fanOpen}`}
+          open={fanOpen}
+          onOpenChange={setFanOpen}
+          targets={claudeTabs.map((t) => ({ id: t.id, label: tabLabel(t), status: agents[t.id]?.status ?? null }))}
+          onQueue={(id, prompt) => setQueued((q) => ({ ...q, [id]: prompt }))}
+          onSent={(ids) => (lastSent.current = ids)}
+        />
+        <UsageView open={usageOpen} onOpenChange={setUsageOpen} />
+        <ParallelDialog
+          repo={parallelRepo}
+          onClose={() => setParallelRepo(null)}
+          onCreate={(r, name, prompt) => createTask(r, name, name, prompt)}
+          onBatch={(r, paths) => {
+            setBatch({ repo: r, paths });
+            setCompareOpen(true);
+          }}
+        />
+        <CompareDialog key={batch?.paths.join("|")} batch={batch} open={compareOpen} onOpenChange={setCompareOpen} command={compareCommand} />
+        <RenameDialog tab={renaming} onClose={() => setRenaming(null)} onRename={(id, name) => patchTab(id, { name: name || null })} />
+        <NewTaskDialog repo={newTaskRepo} onClose={() => setNewTaskRepo(null)} onCreate={createTask} />
+        <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
+        <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t bg-sidebar px-4 text-xs text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5" title={repo ?? undefined}>
+            <FolderOpen className="size-3.5 shrink-0" />
+            <span className="truncate">{repo ?? tr("Không thuộc repo")}</span>
+          </span>
+          <span className="flex shrink-0 items-center gap-3 tabular-nums">
+            {branch && (
+              <span className="flex items-center gap-1" title={tr("Branch của worktree đang chọn")}>
+                <GitBranch className="size-3.5" />
+                {branch}
+              </span>
+            )}
+            {busyCount > maxBusy && (
+              <span
+                className="flex items-center gap-1 text-amber-500"
+                title={tr("Nhiều agent chạy cùng lúc dùng quota nhanh hơn. Ngưỡng maxBusyAgents trong config.json.")}
+              >
+                <TriangleAlert className="size-3.5" />
+                {tr("{count} agent đang chạy (ngưỡng {max})", { count: busyCount, max: maxBusy })}
+              </span>
+            )}
+            {shown.length} tab
+          </span>
+        </footer>
       </div>
-      <JumpDialog
-        key={`jump-${jumpOpen}`}
-        open={jumpOpen}
-        onOpenChange={setJumpOpen}
-        tabs={tabs.map((t) => ({ id: t.id, label: tabLabel(t), agent: t.command.length > 0 }))}
-        onTab={(id) => {
-          const t = tabs.find((x) => x.id === id);
-          if (t) selectTab(t);
-        }}
-        onSearch={async (query) => {
-          const byTab = tabs.flatMap((t) => (agents[t.id]?.sessionId ? [[agents[t.id].sessionId as string, t.id]] : []));
-          const hits = await invoke<{ sessionId: string; snippet: string }[]>("session_search", { sessionIds: byTab.map(([sid]) => sid), query });
-          return hits.flatMap((h) => byTab.filter(([sid]) => sid === h.sessionId).map(([, tabId]) => ({ tabId, snippet: h.snippet })));
-        }}
-        worktrees={Object.entries(worktrees).flatMap(([r, list]) =>
-          list.map((w) => ({ key: `${r}|${w.path}`, label: `${basename(r)} › ${w.branch ?? w.path}`, open: () => openWorktree(r, w) })),
-        )}
-      />
-      <SnippetDialog
-        open={snippetsOpen}
-        onOpenChange={setSnippetsOpen}
-        snippets={snippets}
-        onPick={(s) => {
-          if (!activeId) return;
-          invoke("pty_write", { id: activeId, data: bracketedPaste(s.text) }).catch((e) => setError(String(e)));
-          terminals.get(activeId)?.focus();
-        }}
-      />
-      <FanOutDialog
-        key={`fan-${fanOpen}`}
-        open={fanOpen}
-        onOpenChange={setFanOpen}
-        targets={claudeTabs.map((t) => ({ id: t.id, label: tabLabel(t), status: agents[t.id]?.status ?? null }))}
-        onQueue={(id, prompt) => setQueued((q) => ({ ...q, [id]: prompt }))}
-        onSent={(ids) => (lastSent.current = ids)}
-      />
-      <UsageView open={usageOpen} onOpenChange={setUsageOpen} />
-      <ParallelDialog
-        repo={parallelRepo}
-        onClose={() => setParallelRepo(null)}
-        onCreate={(r, name, prompt) => createTask(r, name, name, prompt)}
-        onBatch={(r, paths) => {
-          setBatch({ repo: r, paths });
-          setCompareOpen(true);
-        }}
-      />
-      <CompareDialog key={batch?.paths.join("|")} batch={batch} open={compareOpen} onOpenChange={setCompareOpen} command={compareCommand} />
-      <RenameDialog tab={renaming} onClose={() => setRenaming(null)} onRename={(id, name) => patchTab(id, { name: name || null })} />
-      <NewTaskDialog repo={newTaskRepo} onClose={() => setNewTaskRepo(null)} onCreate={createTask} />
-      <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
-      <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t bg-sidebar px-4 text-xs text-muted-foreground">
-        <span className="flex min-w-0 items-center gap-1.5" title={repo ?? undefined}>
-          <FolderOpen className="size-3.5 shrink-0" />
-          <span className="truncate">{repo ?? tr("Không thuộc repo")}</span>
-        </span>
-        <span className="flex shrink-0 items-center gap-3 tabular-nums">
-          {branch && (
-            <span className="flex items-center gap-1" title={tr("Branch của worktree đang chọn")}>
-              <GitBranch className="size-3.5" />
-              {branch}
-            </span>
-          )}
-          {busyCount > maxBusy && (
-            <span className="flex items-center gap-1 text-amber-500" title={tr("Nhiều agent chạy cùng lúc dùng quota nhanh hơn. Ngưỡng maxBusyAgents trong config.json.")}>
-              <TriangleAlert className="size-3.5" />
-              {tr("{count} agent đang chạy (ngưỡng {max})", { count: busyCount, max: maxBusy })}
-            </span>
-          )}
-          {shown.length} tab
-        </span>
-      </footer>
-    </div>
-    {/* Outside the inert app shell, so the page stays usable. Mounted only while open, so the form starts from the saved config each time. */}
-    {config && settingsOpen && <SettingsPage config={config} repo={repo} onSaved={applyConfig} onClose={() => setSettingsOpen(false)} />}
+      {/* Outside the inert app shell, so the page stays usable. Mounted only while open, so the form starts from the saved config each time. */}
+      {config && settingsOpen && <SettingsPage config={config} repo={repo} onSaved={applyConfig} onClose={() => setSettingsOpen(false)} />}
     </>
   );
 }

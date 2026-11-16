@@ -1,4 +1,19 @@
-import { Armchair, ChartColumn, ChevronRight, Ellipsis, GitCompare, GitFork, LayoutDashboard, LayoutGrid, PanelLeftOpen, Scale, Send, Settings, Sparkles, TerminalSquare } from "lucide-react";
+import {
+  Armchair,
+  ChartColumn,
+  ChevronRight,
+  Ellipsis,
+  GitCompare,
+  GitFork,
+  LayoutDashboard,
+  LayoutGrid,
+  PanelLeftOpen,
+  Scale,
+  Send,
+  Settings,
+  Sparkles,
+  TerminalSquare,
+} from "lucide-react";
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -37,7 +52,27 @@ type Props = {
 };
 
 /** Breadcrumb `repo › branch` on the left, as in Deck. The bar drags the window. */
-export function TopBar({ collapsed, onExpand, view, onView, repo, branch, tabTitle, grid, onToggleGrid, onAsk, onUsage, onSettings, changes, onToggleChanges, onFanOut, onParallel, onCompare, needCount, busyCount }: Props) {
+export function TopBar({
+  collapsed,
+  onExpand,
+  view,
+  onView,
+  repo,
+  branch,
+  tabTitle,
+  grid,
+  onToggleGrid,
+  onAsk,
+  onUsage,
+  onSettings,
+  changes,
+  onToggleChanges,
+  onFanOut,
+  onParallel,
+  onCompare,
+  needCount,
+  busyCount,
+}: Props) {
   return (
     <header data-tauri-drag-region className="@container flex h-12 shrink-0 items-center justify-between gap-4 border-b bg-sidebar px-4">
       <div className="flex min-w-0 items-center overflow-hidden">
@@ -45,7 +80,14 @@ export function TopBar({ collapsed, onExpand, view, onView, repo, branch, tabTit
           <div className="flex shrink-0 items-center text-sm font-semibold tracking-tight">
             <Logo className="mr-2.5 size-[22px] shrink-0" />
             ikeTerm
-            <Button variant="ghost" size="icon-sm" className="ml-2.5 text-muted-foreground [&_svg]:size-[18px]" aria-label={tr("Mở rộng thanh bên")} title={`${tr("Mở rộng thanh bên")} (${isMac ? "⌘B" : "Ctrl⇧B"})`} onClick={onExpand}>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="ml-2.5 text-muted-foreground [&_svg]:size-[18px]"
+              aria-label={tr("Mở rộng thanh bên")}
+              title={`${tr("Mở rộng thanh bên")} (${isMac ? "⌘B" : "Ctrl⇧B"})`}
+              onClick={onExpand}
+            >
               <PanelLeftOpen />
             </Button>
             <span aria-hidden className="mx-3 h-4 w-px bg-border" />
@@ -71,14 +113,34 @@ export function TopBar({ collapsed, onExpand, view, onView, repo, branch, tabTit
       <div className="flex shrink-0 items-center gap-2">
         {(needCount > 0 || busyCount > 0) && (
           // The sidebar shows the same counts, so the counter is the first thing to go when a side panel narrows the bar.
-          <span data-testid="agent-counter" className="mr-1 flex items-center gap-2 text-xs tabular-nums @max-4xl:hidden" title={tr("Agent cần bạn / agent đang chạy")}>
-            <span className={cn("rounded-full px-2.5 py-0.5", needCount > 0 ? "bg-state-waiting/15 font-medium text-state-waiting" : "text-muted-foreground")}>{tr("{count} cần bạn", { count: needCount })}</span>
+          <span
+            data-testid="agent-counter"
+            className="mr-1 flex items-center gap-2 text-xs tabular-nums @max-4xl:hidden"
+            title={tr("Agent cần bạn / agent đang chạy")}
+          >
+            <span className={cn("rounded-full px-2.5 py-0.5", needCount > 0 ? "bg-state-waiting/15 font-medium text-state-waiting" : "text-muted-foreground")}>
+              {tr("{count} cần bạn", { count: needCount })}
+            </span>
             <span className="text-muted-foreground">/ {tr("{count} đang chạy", { count: busyCount })}</span>
           </span>
         )}
         <div role="group" aria-label={tr("Chế độ xem")} className="flex rounded-lg border p-0.5">
-          {([["terminal", "Terminal", TerminalSquare], ["agents", "Agents", LayoutDashboard], ["office", "Office", Armchair]] as const).map(([v, name, Icon]) => (
-            <Button key={v} variant={view === v ? "secondary" : "ghost"} size="sm" aria-pressed={view === v} aria-label={name} title={name} onClick={() => onView(v)}>
+          {(
+            [
+              ["terminal", "Terminal", TerminalSquare],
+              ["agents", "Agents", LayoutDashboard],
+              ["office", "Office", Armchair],
+            ] as const
+          ).map(([v, name, Icon]) => (
+            <Button
+              key={v}
+              variant={view === v ? "secondary" : "ghost"}
+              size="sm"
+              aria-pressed={view === v}
+              aria-label={name}
+              title={name}
+              onClick={() => onView(v)}
+            >
               {/* A narrow bar keeps only the icon. */}
               <Icon className="hidden @max-2xl:block" />
               <span className="@max-2xl:hidden">{name}</span>
@@ -107,13 +169,33 @@ export function TopBar({ collapsed, onExpand, view, onView, repo, branch, tabTit
         </Button>
         {/* Less used tools: inline on a wide bar, in a menu when a side panel narrows it. */}
         <div className="flex items-center gap-2 @max-3xl:hidden">
-          <Button variant="ghost" size="icon-sm" aria-label={tr("Gửi tới worktree mới")} title={onParallel ? tr("Một prompt, nhiều worktree, mỗi worktree một agent") : tr("Chọn một repo trước")} disabled={!onParallel} onClick={() => onParallel?.()}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={tr("Gửi tới worktree mới")}
+            title={onParallel ? tr("Một prompt, nhiều worktree, mỗi worktree một agent") : tr("Chọn một repo trước")}
+            disabled={!onParallel}
+            onClick={() => onParallel?.()}
+          >
             <GitFork />
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label={tr("So sánh worktree")} title={onCompare ? tr("So sánh các worktree của đợt vừa tạo") : tr("Chưa có đợt worktree nào")} disabled={!onCompare} onClick={() => onCompare?.()}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={tr("So sánh worktree")}
+            title={onCompare ? tr("So sánh các worktree của đợt vừa tạo") : tr("Chưa có đợt worktree nào")}
+            disabled={!onCompare}
+            onClick={() => onCompare?.()}
+          >
             <Scale />
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label={tr("Gửi prompt tới nhiều agent")} title={tr("Gửi một prompt tới nhiều tab Claude")} onClick={onFanOut}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={tr("Gửi prompt tới nhiều agent")}
+            title={tr("Gửi một prompt tới nhiều tab Claude")}
+            onClick={onFanOut}
+          >
             <Send />
           </Button>
           <Button variant="ghost" size="icon-sm" aria-label="Usage" title={`Usage (${isMac ? "⌘⇧U" : "Ctrl⇧U"})`} onClick={onUsage}>

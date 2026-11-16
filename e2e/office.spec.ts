@@ -32,10 +32,25 @@ test("the Office view shows agents as chibis, answers a permission prompt in pla
       4001: { status: "idle", sessionId: "b", name: null },
     },
   });
-  await setFake(page, { digest: { b: { model: "claude-opus-5-5", effort: "medium", contextUsed: 50000, started: null, lastActivity: null, messages: [{ role: "user", text: "Fix the tests" }, { role: "agent", text: "Done." }] } } } as any);
+  await setFake(page, {
+    digest: {
+      b: {
+        model: "claude-opus-5-5",
+        effort: "medium",
+        contextUsed: 50000,
+        started: null,
+        lastActivity: null,
+        messages: [
+          { role: "user", text: "Fix the tests" },
+          { role: "agent", text: "Done." },
+        ],
+      },
+    },
+  } as any);
   await openClaudeTab(page); // 4000
   await openClaudeTab(page); // 4001
-  const waitingId = await spawnedId(page, 1), idleId = await spawnedId(page, 2);
+  const waitingId = await spawnedId(page, 1),
+    idleId = await spawnedId(page, 2);
   const toggle = page.getByRole("group", { name: "Chế độ xem" });
   await toggle.getByRole("button", { name: "Office" }).click();
   await expect(toggle.getByRole("button", { name: "Office" })).toHaveAttribute("aria-pressed", "true");
@@ -52,7 +67,12 @@ test("the Office view shows agents as chibis, answers a permission prompt in pla
   await page.getByRole("textbox", { name: /^Nhắn cho/ }).fill("Run them again");
   await page.getByRole("button", { name: "Gửi", exact: true }).click();
   await expect.poll(async () => (await callsTo(page, "pty_write")).filter((c) => c.args.id === idleId).map((c) => c.args.data)).toContain("\r");
-  expect((await callsTo(page, "pty_write")).filter((c) => c.args.id === idleId).map((c) => c.args.data).join("")).toContain("Run them again");
+  expect(
+    (await callsTo(page, "pty_write"))
+      .filter((c) => c.args.id === idleId)
+      .map((c) => c.args.data)
+      .join(""),
+  ).toContain("Run them again");
   // A message to the waiting agent is queued, never pasted with Enter: that Enter would approve its prompt.
   // Esc in the composer keeps typing safe, so leave it before closing the card.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -70,4 +90,3 @@ test("the Office view shows agents as chibis, answers a permission prompt in pla
   await expect(page.locator("[aria-hidden='true']:has(> .office-root)")).toHaveCount(1);
   await expect(toggle.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
 });
-

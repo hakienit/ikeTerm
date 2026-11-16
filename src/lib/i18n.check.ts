@@ -23,12 +23,15 @@ eq(translate("en", "không có trong từ điển"), "không có trong từ đi�
 
 // Source files: every literal tr("...") key has an English entry, and every entry is used.
 const files = (dir: string): string[] =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((e: { isDirectory(): boolean; name: string }) => (e.isDirectory() ? files(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
+  readdirSync(dir, { withFileTypes: true }).flatMap((e: { isDirectory(): boolean; name: string }) =>
+    e.isDirectory() ? files(`${dir}/${e.name}`) : [`${dir}/${e.name}`],
+  );
 const sources = files("src").filter((f) => /\.tsx?$/.test(f) && !/(\.check|\/en|\/i18n|\/translate)\.ts$/.test(f));
 const text = sources.map((f) => readFileSync(f, "utf8")).join("\n");
 const literal = (q: string) => new RegExp(`\\btr\\(\\s*${q}((?:[^${q}\\\\]|\\\\.)*)${q}`, "g");
 const used = new Set<string>();
-for (const q of ['"', "'"]) for (const m of text.matchAll(literal(q))) used.add(JSON.parse(`"${m[1].replaceAll('\\"', '"').replaceAll("\\'", "'").replaceAll('"', '\\"')}"`));
+for (const q of ['"', "'"])
+  for (const m of text.matchAll(literal(q))) used.add(JSON.parse(`"${m[1].replaceAll('\\"', '"').replaceAll("\\'", "'").replaceAll('"', '\\"')}"`));
 const missing = [...used].filter((k) => !(k in en));
 eq(missing, [], "keys used in source without an English entry");
 // Keys the code reaches by a variable (a status word, a theme tagline) only need to appear as a literal.

@@ -19,8 +19,7 @@ function sinceHour(daysBack: number) {
 }
 
 const fmt = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-const sum = (rows: UsageRow[], key: "turns" | "input" | "output" | "cacheCreate" | "cacheRead") =>
-  rows.reduce((n, r) => n + r[key], 0);
+const sum = (rows: UsageRow[], key: "turns" | "input" | "output" | "cacheCreate" | "cacheRead") => rows.reduce((n, r) => n + r[key], 0);
 
 /** Groups rows by `key`, biggest total (input + output + cache) first. */
 function group(rows: UsageRow[], key: (r: UsageRow) => string) {
@@ -55,9 +54,7 @@ export function UsageView({ open, onOpenChange }: { open: boolean; onOpenChange:
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>Usage</DialogTitle>
-          <DialogDescription>
-            {tr("Token đã dùng, không phải tiền. Không có số quota còn lại. Ước lượng từ transcript của Claude Code.")}
-          </DialogDescription>
+          <DialogDescription>{tr("Token đã dùng, không phải tiền. Không có số quota còn lại. Ước lượng từ transcript của Claude Code.")}</DialogDescription>
         </DialogHeader>
         <div className="flex gap-2">
           <Button size="sm" variant={range === "today" ? "secondary" : "ghost"} onClick={() => setRange("today")}>
@@ -88,7 +85,13 @@ export function UsageView({ open, onOpenChange }: { open: boolean; onOpenChange:
                 </div>
               ))}
             </div>
-            <Table title={tr("Theo worktree")} head="Worktree" groups={byWorktree.slice(0, MAX_ROWS)} label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""}`} hint={(rs) => rs[0].cwd} />
+            <Table
+              title={tr("Theo worktree")}
+              head="Worktree"
+              groups={byWorktree.slice(0, MAX_ROWS)}
+              label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""}`}
+              hint={(rs) => rs[0].cwd}
+            />
             <Table title={tr("Theo model")} head="Model" groups={byModel} label={(rs) => rs[0].model} />
           </>
         )}

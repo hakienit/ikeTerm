@@ -1,4 +1,8 @@
-export type DiffLine = { text: string; kind: "add" | "del" | "ctx" | "meta"; /** Line number in the new file (old file for deletions). Null on meta lines. */ no: number | null };
+export type DiffLine = {
+  text: string;
+  kind: "add" | "del" | "ctx" | "meta";
+  /** Line number in the new file (old file for deletions). Null on meta lines. */ no: number | null;
+};
 
 /** Numbers each line of a `git diff` from its hunk headers, so a comment can say `file:line`. */
 export function parseDiff(diff: string): DiffLine[] {
@@ -6,21 +10,24 @@ export function parseDiff(diff: string): DiffLine[] {
   let newNo = 0;
   let inHunk = false;
   // A diff that ends in a newline (an untracked file) would give a last empty line, which is not part of the file.
-  return diff.replace(/\n$/, "").split("\n").map((text) => {
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(text);
-    if (hunk) {
-      oldNo = Number(hunk[1]);
-      newNo = Number(hunk[2]);
-      inHunk = true;
-      return { text, kind: "meta", no: null };
-    }
-    if (!inHunk) return { text, kind: "meta", no: null };
-    if (text.startsWith("+")) return { text, kind: "add", no: newNo++ };
-    if (text.startsWith("-")) return { text, kind: "del", no: oldNo++ };
-    if (text.startsWith("\\")) return { text, kind: "meta", no: null };
-    oldNo++;
-    return { text, kind: "ctx", no: newNo++ };
-  });
+  return diff
+    .replace(/\n$/, "")
+    .split("\n")
+    .map((text) => {
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(text);
+      if (hunk) {
+        oldNo = Number(hunk[1]);
+        newNo = Number(hunk[2]);
+        inHunk = true;
+        return { text, kind: "meta", no: null };
+      }
+      if (!inHunk) return { text, kind: "meta", no: null };
+      if (text.startsWith("+")) return { text, kind: "add", no: newNo++ };
+      if (text.startsWith("-")) return { text, kind: "del", no: oldNo++ };
+      if (text.startsWith("\\")) return { text, kind: "meta", no: null };
+      oldNo++;
+      return { text, kind: "ctx", no: newNo++ };
+    });
 }
 
 export type SideRow = { left: DiffLine | null; right: DiffLine | null };

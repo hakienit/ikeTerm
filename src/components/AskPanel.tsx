@@ -7,7 +7,6 @@ import { Input } from "@/components/ui/input";
 import { tr } from "@/lib/i18n";
 import { bracketedPaste } from "@/lib/paste";
 
-
 type Props = {
   tabId: string;
   selection: string;
@@ -50,10 +49,7 @@ export function AskPanel({ tabId, selection, cwd, question: initial, onClose }: 
   function insert() {
     if (answer === null) return;
     // Insert only. No Enter, so nothing runs until the user presses it.
-    invoke("pty_write", { id: tabId, data: bracketedPaste(answer) })
-      .catch((e) =>
-      setError(String(e)),
-    );
+    invoke("pty_write", { id: tabId, data: bracketedPaste(answer) }).catch((e) => setError(String(e)));
   }
 
   return (
@@ -67,9 +63,7 @@ export function AskPanel({ tabId, selection, cwd, question: initial, onClose }: 
           <X />
         </Button>
       </div>
-      <pre className="max-h-24 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
-        {selection}
-      </pre>
+      <pre className="max-h-24 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{selection}</pre>
       <form
         className="flex gap-2"
         onSubmit={(e) => {

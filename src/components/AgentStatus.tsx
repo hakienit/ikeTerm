@@ -54,8 +54,14 @@ export function elapsed(since: number | undefined, now: number): string {
  */
 export function AgentDot({ agent }: { agent: AgentInfo | undefined }) {
   if (!agent) return null;
-  if (needsYou(agent)) return <BellRing role="img" aria-label={tr("Cần bạn")} className="size-3.5 shrink-0 animate-pulse text-state-waiting motion-reduce:animate-none"><title>{agent.waitingFor ?? tr("Cần bạn")}</title></BellRing>;
-  if (agent.status === "busy") return <LoaderCircle aria-label={tr("Đang chạy")} className="size-3.5 shrink-0 animate-spin text-state-busy motion-reduce:animate-none" />;
+  if (needsYou(agent))
+    return (
+      <BellRing role="img" aria-label={tr("Cần bạn")} className="size-3.5 shrink-0 animate-pulse text-state-waiting motion-reduce:animate-none">
+        <title>{agent.waitingFor ?? tr("Cần bạn")}</title>
+      </BellRing>
+    );
+  if (agent.status === "busy")
+    return <LoaderCircle aria-label={tr("Đang chạy")} className="size-3.5 shrink-0 animate-spin text-state-busy motion-reduce:animate-none" />;
   const look = agent.status === "idle" ? "bg-muted-foreground" : agent.status === "shell" ? "bg-state-shell" : "border-[1.5px] border-muted-foreground";
   const label = statusLabel(agent.status);
   return <span role="img" aria-label={label} title={label} className={cn("size-2 shrink-0 rounded-full", look)} />;
@@ -71,7 +77,10 @@ const PILL: Record<string, string> = {
 export function StatusPill({ agent, className }: { agent: AgentInfo; className?: string }) {
   const label = statusLabel(agent.status);
   return (
-    <span title={agent.waitingFor ?? undefined} className={cn("shrink-0 rounded-full px-2 py-0.5 first-letter:uppercase", PILL[agent.status] ?? "bg-muted text-muted-foreground", className)}>
+    <span
+      title={agent.waitingFor ?? undefined}
+      className={cn("shrink-0 rounded-full px-2 py-0.5 first-letter:uppercase", PILL[agent.status] ?? "bg-muted text-muted-foreground", className)}
+    >
       {label}
     </span>
   );

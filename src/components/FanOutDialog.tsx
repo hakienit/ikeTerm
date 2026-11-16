@@ -8,7 +8,13 @@ import { submitPrompt } from "@/lib/paste";
 
 export type FanTarget = { id: string; label: string; status: string | null };
 
-type Props = { open: boolean; onOpenChange: (open: boolean) => void; targets: FanTarget[]; onQueue: (id: string, prompt: string) => void; onSent: (ids: string[]) => void };
+type Props = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  targets: FanTarget[];
+  onQueue: (id: string, prompt: string) => void;
+  onSent: (ids: string[]) => void;
+};
 
 /** Only an idle agent takes a prompt at once: a paste while Claude Code is still finishing a turn (Stop hooks, background command) can be lost, and Enter then takes its faded suggestion. Waiting, shell and unknown queue. A busy agent queues too, unless the user steers: Claude Code takes a message sent mid-turn and reads it at the next tool boundary. */
 const sendsNow = (t: FanTarget, steer: boolean) => (t.status === "busy" ? steer : t.status === "idle");
@@ -43,7 +49,9 @@ export function FanOutDialog({ open, onOpenChange, targets, onQueue, onSent }: P
         <DialogHeader>
           <DialogTitle>{tr("Gửi prompt tới nhiều agent")}</DialogTitle>
           <DialogDescription>
-            {tr("Prompt được gõ vào từng tab Claude đã chọn rồi nhấn Enter. Chỉ agent rảnh nhận prompt ngay. Agent đang chạy mặc định không được chọn. Agent khác (đang chờ bạn, chạy lệnh nền) nếu được chọn thì prompt xếp hàng và tự gửi khi agent rảnh.")}
+            {tr(
+              "Prompt được gõ vào từng tab Claude đã chọn rồi nhấn Enter. Chỉ agent rảnh nhận prompt ngay. Agent đang chạy mặc định không được chọn. Agent khác (đang chờ bạn, chạy lệnh nền) nếu được chọn thì prompt xếp hàng và tự gửi khi agent rảnh.",
+            )}
           </DialogDescription>
         </DialogHeader>
         <Textarea aria-label="Prompt" autoFocus rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={tr("Việc cần làm…")} />

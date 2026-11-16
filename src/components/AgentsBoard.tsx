@@ -68,7 +68,11 @@ export function AgentsBoard({ tabs, agents, worktrees, queued, onOpen, onStop }:
               const agent = agents[t.id];
               const lines = tails[t.id] ?? [];
               return (
-                <article key={t.id} data-testid="agent-card" className={cn("flex flex-col gap-3 rounded-lg border bg-card p-4", i === 0 && "border-state-waiting/50")}>
+                <article
+                  key={t.id}
+                  data-testid="agent-card"
+                  className={cn("flex flex-col gap-3 rounded-lg border bg-card p-4", i === 0 && "border-state-waiting/50")}
+                >
                   <div className="flex items-baseline gap-3">
                     <h3 className="min-w-0 flex-1 truncate text-sm font-medium">{t.title}</h3>
                     <span className="shrink-0 text-xs text-muted-foreground">{elapsed(agent?.since, now)}</span>
@@ -79,8 +83,16 @@ export function AgentsBoard({ tabs, agents, worktrees, queued, onOpen, onStop }:
                     {lines.length > 0 ? lines.join("\n") : tr("Chưa có output")}
                   </pre>
                   <div className="flex flex-wrap items-center gap-2.5">
-                    {t.exited ? <span className="rounded-full bg-state-error/15 px-2 py-0.5 text-xs text-state-error">{tr("Đã thoát")}</span> : agent && <StatusPill agent={agent} className="text-xs" />}
-                    {t.id in queued && <span title={agent ? queueNote(agent.status) : undefined} className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell">{tr("1 prompt chờ")}</span>}
+                    {t.exited ? (
+                      <span className="rounded-full bg-state-error/15 px-2 py-0.5 text-xs text-state-error">{tr("Đã thoát")}</span>
+                    ) : (
+                      agent && <StatusPill agent={agent} className="text-xs" />
+                    )}
+                    {t.id in queued && (
+                      <span title={agent ? queueNote(agent.status) : undefined} className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell">
+                        {tr("1 prompt chờ")}
+                      </span>
+                    )}
                     <span className="ml-auto flex gap-2">
                       {agent && !t.exited && (agent.status === "busy" || agent.status === "shell" || needsYou(agent)) && (
                         <Button variant="ghost" size="sm" aria-label={tr("Dừng {title} trên bảng", { title: t.title })} onClick={() => onStop(t.id)}>

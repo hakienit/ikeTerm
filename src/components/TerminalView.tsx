@@ -110,9 +110,7 @@ export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrac
     Promise.all([listening, listeningExit])
       .then(() => {
         if (!disposed) {
-          return invoke<number | null>("pty_spawn", { id, cols: term.cols, rows: term.rows, command, cwd }).then(
-            (pid) => !disposed && onSpawn(pid),
-          );
+          return invoke<number | null>("pty_spawn", { id, cols: term.cols, rows: term.rows, command, cwd }).then((pid) => !disposed && onSpawn(pid));
         }
       })
       .catch((e) => {

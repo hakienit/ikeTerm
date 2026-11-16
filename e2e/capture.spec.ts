@@ -45,9 +45,45 @@ const BASE: Fake = {
     { name: "Giải thích lỗi", text: "Explain this error and propose the smallest fix." },
   ],
   usage: [
-    { sessionId: "a", cwd: WT[0].path, branch: "main", model: "claude-sonnet-5-5", started: "", last: "", turns: 41, input: 9_800, output: 61_200, cacheCreate: 412_000, cacheRead: 5_300_000 },
-    { sessionId: "b", cwd: WT[1].path, branch: "ui-polish", model: "claude-sonnet-5-5", started: "", last: "", turns: 27, input: 6_100, output: 38_400, cacheCreate: 230_000, cacheRead: 2_900_000 },
-    { sessionId: "c", cwd: WT[2].path, branch: "fix-queue", model: "claude-haiku-5-5", started: "", last: "", turns: 12, input: 2_400, output: 9_900, cacheCreate: 61_000, cacheRead: 700_000 },
+    {
+      sessionId: "a",
+      cwd: WT[0].path,
+      branch: "main",
+      model: "claude-sonnet-5-5",
+      started: "",
+      last: "",
+      turns: 41,
+      input: 9_800,
+      output: 61_200,
+      cacheCreate: 412_000,
+      cacheRead: 5_300_000,
+    },
+    {
+      sessionId: "b",
+      cwd: WT[1].path,
+      branch: "ui-polish",
+      model: "claude-sonnet-5-5",
+      started: "",
+      last: "",
+      turns: 27,
+      input: 6_100,
+      output: 38_400,
+      cacheCreate: 230_000,
+      cacheRead: 2_900_000,
+    },
+    {
+      sessionId: "c",
+      cwd: WT[2].path,
+      branch: "fix-queue",
+      model: "claude-haiku-5-5",
+      started: "",
+      last: "",
+      turns: 12,
+      input: 2_400,
+      output: 9_900,
+      cacheCreate: 61_000,
+      cacheRead: 700_000,
+    },
   ],
   changes: [
     { path: "src/components/Sidebar.tsx", status: "M" },
@@ -57,11 +93,11 @@ const BASE: Fake = {
   diffs: {
     "src/components/Sidebar.tsx": [
       "@@ -88,7 +88,12 @@ export function Sidebar({",
-      "-    <aside style={{ width }} className=\"relative flex shrink-0 flex-col border-r\">",
-      "+    <aside style={{ width }} className=\"relative flex shrink-0 flex-col border-r bg-sidebar\">",
+      '-    <aside style={{ width }} className="relative flex shrink-0 flex-col border-r">',
+      '+    <aside style={{ width }} className="relative flex shrink-0 flex-col border-r bg-sidebar">',
       "+      {waiting.length > 0 && (",
-      "+        <section aria-label=\"Agent cần bạn\" className=\"flex flex-col gap-2 px-3 pt-5\">",
-      "       <ScrollArea className=\"min-h-0 flex-1\">",
+      '+        <section aria-label="Agent cần bạn" className="flex flex-col gap-2 px-3 pt-5">',
+      '       <ScrollArea className="min-h-0 flex-1">',
     ].join("\n"),
   },
   askAnswer: "Lỗi này do `agents[t.id]` chưa có khi tab vừa mở và chưa được poll lần nào. Thêm `?.` hoặc bỏ qua tab chưa có trạng thái.",
@@ -81,21 +117,42 @@ async function scene(page: Page, fake: Fake = {}) {
   await page.getByRole("option", { name: "Claude" }).first().click();
   const ids = (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).map((c) => c.args.id as string);
   const say = (i: number, text: string) => emit(page, `pty-data:${ids[i]}`, text.replace(/\n/g, "\r\n"));
-  await say(0, [
-    dim("> Chạy bộ test e2e và sửa test nào fail"), "",
-    `${bold("●")} Bash(npx playwright test)`,
-    `  ${dim("⎿")} Running 51 tests using 4 workers`,
-    `      ${green("✓")} 38 passed`, `      · 13 running…`,
-  ].join("\n"));
-  await say(1, [
-    dim("> Làm thoáng sidebar, ghim agent đang chờ lên đầu"), "",
-    `${bold("●")} Read(src/components/Sidebar.tsx)`,
-    `${bold("●")} Update(src/components/Sidebar.tsx)`,
-    `  ${dim("⎿")} ${red("-")}  <aside style={{ width }} className="relative flex shrink-0 flex-col border-r">`,
-    `     ${green("+")}  <aside style={{ width }} className="relative flex shrink-0 flex-col border-r bg-sidebar">`, "",
-    " Do you want to make this edit?", `\x1b[36m ❯ 1. Yes${R}`, "   2. Yes, allow all edits this session", "   3. No",
-  ].join("\n"));
-  await say(2, [dim("> Hàng đợi prompt không gửi khi agent còn lệnh nền"), "", `${bold("●")} Đã sửa. Hàng đợi chỉ gửi khi trạng thái là idle.`, `  ${green("✓")} 4 test pass`].join("\n"));
+  await say(
+    0,
+    [
+      dim("> Chạy bộ test e2e và sửa test nào fail"),
+      "",
+      `${bold("●")} Bash(npx playwright test)`,
+      `  ${dim("⎿")} Running 51 tests using 4 workers`,
+      `      ${green("✓")} 38 passed`,
+      `      · 13 running…`,
+    ].join("\n"),
+  );
+  await say(
+    1,
+    [
+      dim("> Làm thoáng sidebar, ghim agent đang chờ lên đầu"),
+      "",
+      `${bold("●")} Read(src/components/Sidebar.tsx)`,
+      `${bold("●")} Update(src/components/Sidebar.tsx)`,
+      `  ${dim("⎿")} ${red("-")}  <aside style={{ width }} className="relative flex shrink-0 flex-col border-r">`,
+      `     ${green("+")}  <aside style={{ width }} className="relative flex shrink-0 flex-col border-r bg-sidebar">`,
+      "",
+      " Do you want to make this edit?",
+      `\x1b[36m ❯ 1. Yes${R}`,
+      "   2. Yes, allow all edits this session",
+      "   3. No",
+    ].join("\n"),
+  );
+  await say(
+    2,
+    [
+      dim("> Hàng đợi prompt không gửi khi agent còn lệnh nền"),
+      "",
+      `${bold("●")} Đã sửa. Hàng đợi chỉ gửi khi trạng thái là idle.`,
+      `  ${green("✓")} 4 test pass`,
+    ].join("\n"),
+  );
   await say(3, [`${bold("●")} Bash(cargo clippy)`, `  ${dim("⎿")} Checking iketerm v0.1.0`, `     Finished dev profile in 14.2s`].join("\n"));
   await page.waitForTimeout(4500); // one agent_status poll
   return ids;
@@ -107,7 +164,11 @@ async function shot(page: Page, name: string) {
 }
 
 /** The sidebar row of the tab whose agent has this name. Tab titles are not unique across worktrees. */
-const sidebarTab = (page: Page, agentName: string) => page.locator("aside").getByRole("button", { name: new RegExp(agentName) }).filter({ has: page.getByTestId("agent-line") });
+const sidebarTab = (page: Page, agentName: string) =>
+  page
+    .locator("aside")
+    .getByRole("button", { name: new RegExp(agentName) })
+    .filter({ has: page.getByTestId("agent-line") });
 
 test("main views", async ({ page }) => {
   test.setTimeout(120_000);
@@ -158,7 +219,11 @@ test("ask Claude, new task, parallel and compare", async ({ page }) => {
   test.setTimeout(120_000);
   const ids = await scene(page, {
     compareCommand: "npm test",
-    diffstat: { "/w/app/retry-1": { files: 3, added: 42, removed: 9 }, "/w/app/retry-2": { files: 2, added: 17, removed: 4 }, "/w/app/retry-3": { files: 5, added: 88, removed: 31 } },
+    diffstat: {
+      "/w/app/retry-1": { files: 3, added: 42, removed: 9 },
+      "/w/app/retry-2": { files: 2, added: 17, removed: 4 },
+      "/w/app/retry-3": { files: 5, added: 88, removed: 31 },
+    },
     checks: {
       "/w/app/retry-1": { ok: true, timedOut: false, tail: "51 passed" },
       "/w/app/retry-2": { ok: false, timedOut: false, tail: "2 failed" },
@@ -166,8 +231,15 @@ test("ask Claude, new task, parallel and compare", async ({ page }) => {
     },
   });
   await sidebarTab(page, "Làm thoáng sidebar").click();
-  await emit(page, `pty-data:${ids[1]}`, `\r\n${red("TypeError: Cannot read properties of undefined (reading 'status')")}\r\n    at Sidebar (src/components/Sidebar.tsx:96:31)\r\n`);
-  await page.locator(".xterm-screen").nth(1).dblclick({ position: { x: 120, y: 60 } });
+  await emit(
+    page,
+    `pty-data:${ids[1]}`,
+    `\r\n${red("TypeError: Cannot read properties of undefined (reading 'status')")}\r\n    at Sidebar (src/components/Sidebar.tsx:96:31)\r\n`,
+  );
+  await page
+    .locator(".xterm-screen")
+    .nth(1)
+    .dblclick({ position: { x: 120, y: 60 } });
   await page.keyboard.press(`${mod}+Shift+a`);
   await page.getByRole("button", { name: "Hỏi", exact: true }).click();
   await expect(page.getByText(/chưa có khi tab vừa mở/)).toBeVisible();
@@ -195,9 +267,16 @@ test("empty and exited states", async ({ page }) => {
   test.setTimeout(120_000);
   const ids = await scene(page);
   await emit(page, `pty-exit:${ids[2]}`);
-  await page.locator("aside").getByRole("button", { name: /đã thoát/ }).click();
+  await page
+    .locator("aside")
+    .getByRole("button", { name: /đã thoát/ })
+    .click();
   await shot(page, "15-exited");
-  for (let i = 0; i < 4; i++) await page.getByRole("button", { name: /^Đóng Claude/ }).first().click({ force: true });
+  for (let i = 0; i < 4; i++)
+    await page
+      .getByRole("button", { name: /^Đóng Claude/ })
+      .first()
+      .click({ force: true });
   await setFake(page, { agents: {} });
   await shot(page, "16-empty");
 });

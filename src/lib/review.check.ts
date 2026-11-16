@@ -16,5 +16,6 @@ if (p !== "Review comments on my changes. Fix each one:\n- a:4, `new`: rename\n-
 console.log("review ok");
 
 const side = sideBySide(parseDiff("@@ -1,4 +1,4 @@\n a\n-b\n-c\n+B\n d\n+e")).map((r) => `${r.left?.text ?? "_"}|${r.right?.text ?? "_"}`);
-if (JSON.stringify(side) !== JSON.stringify(["@@ -1,4 +1,4 @@|_", " a| a", "-b|+B", "-c|_", " d| d", "_|+e"])) throw new Error(`sideBySide: ${JSON.stringify(side)}`);
+if (JSON.stringify(side) !== JSON.stringify(["@@ -1,4 +1,4 @@|_", " a| a", "-b|+B", "-c|_", " d| d", "_|+e"]))
+  throw new Error(`sideBySide: ${JSON.stringify(side)}`);
 console.log("sideBySide ok");

@@ -1,12 +1,5 @@
 import { Sparkles, TerminalSquare } from "lucide-react";
-import {
-  CommandDialog,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
+import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { basename } from "@/components/Sidebar";
 import type { Preset } from "@/types";
 import { tr } from "@/lib/i18n";
@@ -26,12 +19,7 @@ export function QuickLaunch({ open, onOpenChange, presets, repos, onLaunch }: Pr
     { repo: null, label: tr("Không thuộc repo") },
   ];
   return (
-    <CommandDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={tr("Mở tab mới")}
-      description={tr("Chọn repo và loại tab.")}
-    >
+    <CommandDialog open={open} onOpenChange={onOpenChange} title={tr("Mở tab mới")} description={tr("Chọn repo và loại tab.")}>
       <CommandInput placeholder={tr("Tìm repo hoặc loại tab…")} />
       <CommandList>
         <CommandEmpty>{tr("Không có kết quả.")}</CommandEmpty>

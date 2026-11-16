@@ -71,7 +71,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
     // Shell tabs get their own range, so agent pids (4000, 4001, ...) stay tied to Claude tabs.
     let nextShellPid = 9000;
     const state: any = {
-      presets: [{ name: "Shell", command: [] }, { name: "Claude", command: ["claude"] }],
+      presets: [
+        { name: "Shell", command: [] },
+        { name: "Claude", command: ["claude"] },
+      ],
       maxBusyAgents: 3,
       worktreePostCreate: "",
       compareCommand: "",
@@ -91,7 +94,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       confirm: true,
       dirty: false,
       session: null,
-    sessionHits: [],
+      sessionHits: [],
       snippets: [],
       changes: [],
       diffs: {},
@@ -113,9 +116,15 @@ export async function installTauri(page: Page, fake: Fake = {}) {
 
     const handlers: Record<string, (args: any) => unknown> = {
       load_config: () => ({
-        presets: state.presets, worktreePostCreate: state.worktreePostCreate, compareCommand: state.compareCommand, maxBusyAgents: state.maxBusyAgents, snippets: state.snippets,
-        worktreeRoot: state.worktreeRoot ?? null, claudeFullscreen: state.claudeFullscreen ?? true,
-        ask: {}, error: null,
+        presets: state.presets,
+        worktreePostCreate: state.worktreePostCreate,
+        compareCommand: state.compareCommand,
+        maxBusyAgents: state.maxBusyAgents,
+        snippets: state.snippets,
+        worktreeRoot: state.worktreeRoot ?? null,
+        claudeFullscreen: state.claudeFullscreen ?? true,
+        ask: {},
+        error: null,
       }),
       // Like the Rust side: the patch's keys replace the saved ones, and the result is what load_config now returns.
       save_config: (a) => {
@@ -149,11 +158,15 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       worktree_changes: () => state.changes.map((c: any) => ({ staged: false, unstaged: true, ...c })),
       // Like git: staging moves a file to the index, unstaging moves it back, a commit takes what is staged.
       git_stage: (a) => {
-        state.changes = state.changes.map((c: any) => (a.files.length === 0 || a.files.includes(c.path) ? { ...c, status: c.status === "?" ? "A" : c.status, staged: true, unstaged: false } : c));
+        state.changes = state.changes.map((c: any) =>
+          a.files.length === 0 || a.files.includes(c.path) ? { ...c, status: c.status === "?" ? "A" : c.status, staged: true, unstaged: false } : c,
+        );
         return null;
       },
       git_unstage: (a) => {
-        state.changes = state.changes.map((c: any) => (a.files.length === 0 || a.files.includes(c.path) ? { ...c, status: c.status === "A" ? "?" : c.status, staged: false, unstaged: true } : c));
+        state.changes = state.changes.map((c: any) =>
+          a.files.length === 0 || a.files.includes(c.path) ? { ...c, status: c.status === "A" ? "?" : c.status, staged: false, unstaged: true } : c,
+        );
         return null;
       },
       git_discard: (a) => {

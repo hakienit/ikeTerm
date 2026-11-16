@@ -13,8 +13,14 @@ import type { Activity, AgentInfo, Tab, TabUsage, Worktree } from "@/types";
 const STUCK_MS = 10 * 60_000;
 
 /** What `session_digest` returns. */
-type Digest = { model: string | null; effort: string | null; contextUsed: number | null; started: number | null; lastActivity: number | null; messages: OfficeSession["messages"] };
-
+type Digest = {
+  model: string | null;
+  effort: string | null;
+  contextUsed: number | null;
+  started: number | null;
+  lastActivity: number | null;
+  messages: OfficeSession["messages"];
+};
 
 type Props = {
   /** Shown or kept mounted behind the terminal, so music and history survive switching views. */
@@ -54,7 +60,10 @@ export default function OfficeView({ visible, tabs, agents, activity, worktrees,
   const live = useRef({ tabs, agents, onSend, onOpen, onAssign, onError, keys: new Map<string, { repo: string | null; cwd: string | null }>() });
   live.current = { ...live.current, tabs, agents, onSend, onOpen, onAssign, onError };
 
-  const ports = useListeningPorts(tabs.flatMap((t) => (t.pid ? [t.pid] : [])), visible);
+  const ports = useListeningPorts(
+    tabs.flatMap((t) => (t.pid ? [t.pid] : [])),
+    visible,
+  );
   const background = useBackgroundSessions(visible);
 
   const data = useMemo<OfficeData>(() => {
@@ -104,7 +113,15 @@ export default function OfficeView({ visible, tabs, agents, activity, worktrees,
     const tabSessions = new Set(Object.values(agents).map((a) => a.sessionId));
     const yard = background
       .filter((b) => !tabSessions.has(b.sessionId))
-      .map((b): OfficeAgent => ({ id: "bg:" + b.sessionId, name: b.name ?? basename(b.cwd), status: b.status ?? "busy", topic: b.cwd, branch: "", subs: [], tasks: [] }));
+      .map((b): OfficeAgent => ({
+        id: "bg:" + b.sessionId,
+        name: b.name ?? basename(b.cwd),
+        status: b.status ?? "busy",
+        topic: b.cwd,
+        branch: "",
+        subs: [],
+        tasks: [],
+      }));
     return { projects, yard };
   }, [tabs, agents, worktrees, usage, queued, activity, ports, background]);
 
@@ -117,38 +134,38 @@ export default function OfficeView({ visible, tabs, agents, activity, worktrees,
     let s: OfficeScene;
     try {
       s = mountOffice(
-      el,
-      {
-        send: (id, text) => live.current.onSend(id, text),
-        // Status is polled, so the prompt may have closed since the pin was drawn; then the key would land in the input box.
-        answer: (id, index) => {
-          if (live.current.agents[id]?.status === "waiting") void write(id, ["1", "2", "\x1b"][index] ?? "\x1b").catch(fail);
+        el,
+        {
+          send: (id, text) => live.current.onSend(id, text),
+          // Status is polled, so the prompt may have closed since the pin was drawn; then the key would land in the input box.
+          answer: (id, index) => {
+            if (live.current.agents[id]?.status === "waiting") void write(id, ["1", "2", "\x1b"][index] ?? "\x1b").catch(fail);
+          },
+          act: (id, action: OfficeAction) => {
+            const tab = tabOf(id);
+            if (!tab) return;
+            if (action === "open") return live.current.onOpen(tab);
+            if (action === "stop") return void write(id, "\x1b").catch(fail);
+            // A slash command only on an idle agent: on a prompt its Enter would approve it, while busy it lands in the input.
+            const slash = { compact: "/compact", clear: "/clear", exit: "/exit" }[action as string];
+            if (slash && live.current.agents[id]?.status === "idle") void command(id, slash).catch(fail);
+          },
+          assign: (key, kind, prompt) => {
+            const at = live.current.keys.get(key);
+            if (at) live.current.onAssign(at.repo, at.cwd, kind, prompt);
+          },
+          session: async (id) => {
+            const sessionId = id.startsWith("bg:") ? id.slice(3) : live.current.agents[id]?.sessionId;
+            if (!sessionId) return null;
+            const d = await invoke<Digest | null>("session_digest", { sessionId });
+            if (!d) return null;
+            // ponytail: the window size is not in the transcript; 1M is assumed once a session goes past 200k.
+            return { ...d, contextLimit: (d.contextUsed ?? 0) > 200_000 ? 1_000_000 : 200_000 };
+          },
+          confirm: (message) => confirmDialog(message, { kind: "warning", title: "Office" }),
         },
-        act: (id, action: OfficeAction) => {
-          const tab = tabOf(id);
-          if (!tab) return;
-          if (action === "open") return live.current.onOpen(tab);
-          if (action === "stop") return void write(id, "\x1b").catch(fail);
-          // A slash command only on an idle agent: on a prompt its Enter would approve it, while busy it lands in the input.
-          const slash = { compact: "/compact", clear: "/clear", exit: "/exit" }[action as string];
-          if (slash && live.current.agents[id]?.status === "idle") void command(id, slash).catch(fail);
-        },
-        assign: (key, kind, prompt) => {
-          const at = live.current.keys.get(key);
-          if (at) live.current.onAssign(at.repo, at.cwd, kind, prompt);
-        },
-        session: async (id) => {
-          const sessionId = id.startsWith("bg:") ? id.slice(3) : live.current.agents[id]?.sessionId;
-          if (!sessionId) return null;
-          const d = await invoke<Digest | null>("session_digest", { sessionId });
-          if (!d) return null;
-          // ponytail: the window size is not in the transcript; 1M is assumed once a session goes past 200k.
-          return { ...d, contextLimit: (d.contextUsed ?? 0) > 200_000 ? 1_000_000 : 200_000 };
-        },
-        confirm: (message) => confirmDialog(message, { kind: "warning", title: "Office" }),
-      },
-      { lang, mode: officeMode(), appTheme: currentThemeId() },
-    );
+        { lang, mode: officeMode(), appTheme: currentThemeId() },
+      );
     } catch (e) {
       el.innerHTML = "";
       setFailed(String(e));
@@ -171,7 +188,11 @@ export default function OfficeView({ visible, tabs, agents, activity, worktrees,
   useEffect(() => scene.current?.setOptions({ appTheme: theme }), [theme]);
 
   return (
-    <div className={visible ? "absolute inset-0 z-10 bg-background" : "pointer-events-none absolute size-px overflow-hidden opacity-0"} aria-hidden={!visible} inert={!visible}>
+    <div
+      className={visible ? "absolute inset-0 z-10 bg-background" : "pointer-events-none absolute size-px overflow-hidden opacity-0"}
+      aria-hidden={!visible}
+      inert={!visible}
+    >
       <div ref={host} className="absolute inset-0" />
       {failed && (
         <div role="alert" className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-muted-foreground">

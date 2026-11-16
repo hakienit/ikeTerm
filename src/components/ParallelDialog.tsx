@@ -56,7 +56,10 @@ export function ParallelDialog({ repo, onClose, onCreate, onBatch }: Props) {
         <DialogHeader>
           <DialogTitle>{tr("Gửi tới worktree mới")}</DialogTitle>
           <DialogDescription>
-            {tr("Tạo {count} worktree trong {repo}, mở một tab Claude ở mỗi nơi và dán prompt vào. Bạn tự nhấn Enter ở từng tab.", { count, repo: repo ? basename(repo) : "repo" })}
+            {tr("Tạo {count} worktree trong {repo}, mở một tab Claude ở mỗi nơi và dán prompt vào. Bạn tự nhấn Enter ở từng tab.", {
+              count,
+              repo: repo ? basename(repo) : "repo",
+            })}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -73,11 +76,20 @@ export function ParallelDialog({ repo, onClose, onCreate, onBatch }: Props) {
             <Field>
               <FieldLabel htmlFor="par-base">{tr("Tên chung")}</FieldLabel>
               <Input id="par-base" value={base} onChange={(e) => setBase(e.target.value)} placeholder="fix-login" />
-              <FieldDescription>{tr("Worktree và branch đặt tên {name}-1, {name}-2, … Branch phải chưa tồn tại.", { name: base.trim() || tr("tên") })}</FieldDescription>
+              <FieldDescription>
+                {tr("Worktree và branch đặt tên {name}-1, {name}-2, … Branch phải chưa tồn tại.", { name: base.trim() || tr("tên") })}
+              </FieldDescription>
             </Field>
             <Field>
               <FieldLabel htmlFor="par-count">{tr("Số agent")}</FieldLabel>
-              <Input id="par-count" type="number" min={1} max={MAX_PARALLEL} value={count} onChange={(e) => setCount(Math.min(MAX_PARALLEL, Math.max(1, Number(e.target.value) || 1)))} />
+              <Input
+                id="par-count"
+                type="number"
+                min={1}
+                max={MAX_PARALLEL}
+                value={count}
+                onChange={(e) => setCount(Math.min(MAX_PARALLEL, Math.max(1, Number(e.target.value) || 1)))}
+              />
               <FieldDescription>{tr("Tối đa {max}. Nhiều agent chạy cùng lúc dùng quota nhanh hơn.", { max: MAX_PARALLEL })}</FieldDescription>
             </Field>
             {error && (

@@ -17,7 +17,10 @@ export function UpdateBanner({ busyCount }: { busyCount: number }) {
 
   useEffect(() => {
     // A failed check (offline, no release yet) stays silent; the next one retries.
-    const run = () => void check().then((u) => u && setUpdate(u)).catch(() => {});
+    const run = () =>
+      void check()
+        .then((u) => u && setUpdate(u))
+        .catch(() => {});
     run();
     const timer = setInterval(run, RECHECK_MS);
     return () => clearInterval(timer);
@@ -27,10 +30,13 @@ export function UpdateBanner({ busyCount }: { busyCount: number }) {
 
   async function install(u: Update) {
     if (busyCount > 0) {
-      const ok = await confirmDialog(tr("{count} agent đang chạy. Cập nhật sẽ khởi động lại app và dừng agent. Phiên Claude được khôi phục khi mở lại.", { count: busyCount }), {
-        title: tr("Cập nhật ikeTerm"),
-        kind: "warning",
-      });
+      const ok = await confirmDialog(
+        tr("{count} agent đang chạy. Cập nhật sẽ khởi động lại app và dừng agent. Phiên Claude được khôi phục khi mở lại.", { count: busyCount }),
+        {
+          title: tr("Cập nhật ikeTerm"),
+          kind: "warning",
+        },
+      );
       if (!ok) return;
     }
     setError(null);
@@ -68,7 +74,10 @@ export function UpdateBanner({ busyCount }: { busyCount: number }) {
             aria-valuenow={percent ?? undefined}
             className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
           >
-            <div className="h-full bg-primary transition-[width]" style={{ width: percent === null ? "100%" : `${percent}%`, opacity: percent === null ? 0.4 : 1 }} />
+            <div
+              className="h-full bg-primary transition-[width]"
+              style={{ width: percent === null ? "100%" : `${percent}%`, opacity: percent === null ? 0.4 : 1 }}
+            />
           </div>
           <span className="w-10 shrink-0 text-right tabular-nums text-muted-foreground">{percent === null ? "" : `${percent}%`}</span>
         </>

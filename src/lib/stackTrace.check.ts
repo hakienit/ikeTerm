@@ -2,7 +2,14 @@
 import { findStackTrace } from "./stackTrace.ts";
 
 const node = ["$ node a.js", "TypeError: x is not a function", "    at f (/a.js:3:5)", "    at Object.<anonymous> (/a.js:9:1)", "$ "];
-const py = ["$ python a.py", "Traceback (most recent call last):", '  File "a.py", line 2, in <module>', "    1/0", "ZeroDivisionError: division by zero", "$ "];
+const py = [
+  "$ python a.py",
+  "Traceback (most recent call last):",
+  '  File "a.py", line 2, in <module>',
+  "    1/0",
+  "ZeroDivisionError: division by zero",
+  "$ ",
+];
 const old = ["    at old (/o.js:1:1)", "", "", "", "", "", "ok", "$ ls"];
 
 const cases: [string[], string | null][] = [

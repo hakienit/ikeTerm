@@ -8,5 +8,11 @@ const eq = (a: unknown, b: unknown, what: string) => {
 eq(splitArgs("  claude   --model x "), ["claude", "--model", "x"], "spaces between words");
 eq(splitArgs(`claude --append-system-prompt "be brief" 'it''s'`), ["claude", "--append-system-prompt", "be brief", "it", "s"], "quotes keep spaces");
 eq(splitArgs(""), [], "empty");
-for (const argv of [["claude", "--model", "claude-haiku-5-5"], ["zed", "a b"], ["x", 'say "hi"'], ["x", ""]]) eq(splitArgs(joinArgs(argv)), argv, `round trip ${JSON.stringify(argv)}`);
+for (const argv of [
+  ["claude", "--model", "claude-haiku-5-5"],
+  ["zed", "a b"],
+  ["x", 'say "hi"'],
+  ["x", ""],
+])
+  eq(splitArgs(joinArgs(argv)), argv, `round trip ${JSON.stringify(argv)}`);
 console.log("args ok");

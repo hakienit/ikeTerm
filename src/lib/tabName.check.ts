@@ -28,5 +28,12 @@ eq(labels([claude("a"), claude("b", { repo: "/other" })]), ["Claude", "Claude"],
 eq(labels([claude("a", { topic: "A" }), claude("b", { topic: "B" })]), ["A", "B"], "distinct stay plain");
 // Numbers follow creation order, so swapping two panes keeps each tab's own name.
 const swapped = withLabels([claude("b", { seq: 2 }), claude("a", { seq: 1 })], {}, {}).map((t) => [t.id, t.title]);
-eq(swapped, [["b", "Claude (2)"], ["a", "Claude"]], "numbers stay with the tab");
+eq(
+  swapped,
+  [
+    ["b", "Claude (2)"],
+    ["a", "Claude"],
+  ],
+  "numbers stay with the tab",
+);
 console.log("tabName ok");

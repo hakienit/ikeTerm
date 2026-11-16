@@ -24,7 +24,14 @@ export function JumpDialog({ open, onOpenChange, tabs, worktrees, onTab, onSearc
   // Wait for a pause in typing, and drop an answer that a newer query has outdated.
   useEffect(() => {
     let stale = false;
-    const timer = setTimeout(() => onSearch(query).then((h) => !stale && setHits(h), () => !stale && setHits([])), 300);
+    const timer = setTimeout(
+      () =>
+        onSearch(query).then(
+          (h) => !stale && setHits(h),
+          () => !stale && setHits([]),
+        ),
+      300,
+    );
     return () => {
       stale = true;
       clearTimeout(timer);
