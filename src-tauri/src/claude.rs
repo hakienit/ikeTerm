@@ -25,8 +25,10 @@ pub fn is_claude_command(command: &[String]) -> bool {
 
 /// A Claude Code session started from inside another Claude Code session fails with
 /// HTTP 400, so children must not inherit these variables.
+/// CLAUDE_CONFIG_DIR is dropped too: ikeTerm reads the system account's ~/.claude (accounts phase 1),
+/// so a tab must run with that account even when ikeTerm was started from a terminal set to another one.
 pub fn is_session_var(key: &str) -> bool {
-    key == "CLAUDECODE" || key.starts_with("CLAUDE_CODE_")
+    key == "CLAUDECODE" || key.starts_with("CLAUDE_CODE_") || key == "CLAUDE_CONFIG_DIR"
 }
 
 /// `claude` with the environment a child needs: no session variables, the login shell's PATH.
@@ -316,7 +318,9 @@ mod tests {
     #[test]
     fn session_vars_are_recognised() {
         assert!(is_session_var("CLAUDECODE") && is_session_var("CLAUDE_CODE_ENTRYPOINT"));
-        assert!(!is_session_var("CLAUDE_CONFIG_DIR") && !is_session_var("PATH"));
+        // ikeTerm reads the system account's ~/.claude, so a tab must not pick up another account
+        // from the environment ikeTerm was started in, such as an Orca terminal.
+        assert!(is_session_var("CLAUDE_CONFIG_DIR") && !is_session_var("PATH"));
     }
 
     #[test]
