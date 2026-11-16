@@ -8,6 +8,9 @@
     "build": "tsc && vite build",
     "tauri": "tauri",
     "test:e2e": "playwright test",
+    "lint": "oxlint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "check": "node --experimental-strip-types src/lib/args.check.ts && node --experimental-strip-types src/lib/i18n.check.ts && node --experimental-strip-types src/lib/review.check.ts && node --experimental-strip-types src/lib/session.check.ts && node --experimental-strip-types src/lib/shellQuote.check.ts && node --experimental-strip-types src/lib/stackTrace.check.ts && node --experimental-strip-types src/lib/tabName.check.ts && node --experimental-strip-types src/lib/themes.check.ts"
   },
   "dependencies": {
@@ -42,6 +45,8 @@
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.170.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "oxlint": "1.90.0",
+    "prettier": "3.9.10",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
     "vite": "^8.3.4"

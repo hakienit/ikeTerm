@@ -128,6 +128,7 @@ export function TerminalView({ id, command, cwd, active, onSpawn, onExit, onTrac
     let word = "";
     const send = (data: string) => invoke("pty_write", { id, data }).catch(console.error);
     const input = term.onData((data) => {
+      // oxlint-disable-next-line no-control-regex -- a control key (Enter, Esc, arrows) ends the tracked word
       word = /[\x00-\x1f\x7f]/.test(data) ? "" : (word + data).replace(/^.*[^\p{L}\p{M}]/u, "");
       void send(data);
     });

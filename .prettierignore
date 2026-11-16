@@ -1,0 +1,5 @@
+# .gitignore is read too. Markdown and docs are written by hand and by the research automation.
+package-lock.json
+*.md
+docs/
+src-tauri/
