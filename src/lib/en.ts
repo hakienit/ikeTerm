@@ -14,6 +14,7 @@ export const en: Record<string, string> = {
   "Cài đặt": "Settings",
   "Bỏ các thay đổi chưa lưu?": "Discard unsaved changes?",
   "Quay lại": "Back",
+  "Theo session": "By session",
   Dùng: "Use",
   "Đã chuyển tài khoản Claude sang {name}. Đã khởi động lại {count} phiên Claude.":
     "Switched the Claude account to {name}. Restarted {count} Claude session.|Switched the Claude account to {name}. Restarted {count} Claude sessions.",
@@ -25,14 +26,13 @@ export const en: Record<string, string> = {
   "Tài khoản": "Accounts",
   "Tài khoản Claude mà tab claude dùng.": "The Claude account claude tabs use.",
   "Nhiều tài khoản Claude": "Multiple Claude accounts",
-  "Chọn tài khoản cho từng tab claude. Chưa bật được: tài khoản Orca chỉ nhập được khi bạn bỏ hẳn Orca, vì hai app dùng chung token sẽ làm một bên bị đăng xuất. Hiện ikeTerm dùng tài khoản hệ thống (~/.claude).":
-    "Pick an account for each claude tab. Not available yet: an Orca account can be imported only once you stop using Orca, since two apps sharing one token log one of them out. For now ikeTerm uses the system account (~/.claude).",
+  "Chọn tài khoản cho từng tab claude. Chưa mở: hiện ikeTerm dùng tài khoản hệ thống (~/.claude).":
+    "Pick an account for each claude tab. Not on yet: ikeTerm uses the system account (~/.claude) for now.",
   "Tài khoản tìm thấy": "Accounts found",
-  "ikeTerm chỉ đọc danh sách này. Không đọc token, không sửa file của Orca hay ~/.claude.":
-    "ikeTerm only reads this list. It does not read tokens or change Orca's files or ~/.claude.",
+  "ikeTerm chỉ đọc danh sách này. Không đọc token và không sửa file trong ~/.claude.":
+    "ikeTerm only reads this list. It does not read tokens or change files in ~/.claude.",
   "chưa đăng nhập": "not signed in",
   "Đang dùng": "In use",
-  "Nhập được khi bỏ Orca": "Importable once Orca is gone",
   "Dòng {n} của biến môi trường không có dạng KEY=VALUE với tên biến hợp lệ.": "Line {n} of the environment is not KEY=VALUE with a valid variable name.",
   "CLAUDE_CONFIG_DIR chưa được hỗ trợ: ikeTerm theo dõi agent qua ~/.claude.":
     "CLAUDE_CONFIG_DIR is not supported yet: ikeTerm watches agents through ~/.claude.",

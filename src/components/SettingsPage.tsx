@@ -597,10 +597,8 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
           <SettingRow
             htmlFor="set-accounts"
             title={tr("Nhiều tài khoản Claude")}
-            description={tr(
-              "Chọn tài khoản cho từng tab claude. Chưa bật được: tài khoản Orca chỉ nhập được khi bạn bỏ hẳn Orca, vì hai app dùng chung token sẽ làm một bên bị đăng xuất. Hiện ikeTerm dùng tài khoản hệ thống (~/.claude).",
-            )}
-            keywords="account accounts profile orca login"
+            description={tr("Chọn tài khoản cho từng tab claude. Chưa mở: hiện ikeTerm dùng tài khoản hệ thống (~/.claude).")}
+            keywords="account accounts profile login"
           >
             <Switch id="set-accounts" checked={config.claudeAccounts} disabled />
           </SettingRow>
@@ -622,8 +620,8 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
         <Card title={tr("Tài khoản tìm thấy")}>
           <SettingRow
             title={tr("Tài khoản")}
-            description={tr("ikeTerm chỉ đọc danh sách này. Không đọc token, không sửa file của Orca hay ~/.claude.")}
-            keywords="account email orca system"
+            description={tr("ikeTerm chỉ đọc danh sách này. Không đọc token và không sửa file trong ~/.claude.")}
+            keywords="account email system"
             stacked
           >
             {accounts === null ? (
@@ -640,7 +638,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
                         <span className="flex items-center gap-2 text-sm font-medium">
                           {a.email ?? tr("chưa đăng nhập")}
                           <span className="rounded-md border px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
-                            {{ system: "System default", iketerm: "ikeTerm", orca: "Orca" }[a.source]}
+                            {a.source === "system" ? "System default" : "ikeTerm"}
                           </span>
                         </span>
                         <code className="truncate text-xs text-muted-foreground" title={a.configDir}>
@@ -648,10 +646,10 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
                         </code>
                       </span>
                       <span className={cn("shrink-0 text-xs", inUse ? "text-primary" : "text-muted-foreground")}>
-                        {inUse ? tr("Đang dùng") : a.source === "orca" ? tr("Nhập được khi bỏ Orca") : tr("Đã lưu trong ikeTerm")}
+                        {inUse ? tr("Đang dùng") : tr("Đã lưu trong ikeTerm")}
                       </span>
-                      {/* Orca's accounts are imported first (PLAN 12.2 A5); picking is off until multiple accounts are turned on. */}
-                      {config.claudeAccounts && !inUse && a.source !== "orca" && (
+                      {/* Picking is off until multiple accounts are turned on. */}
+                      {config.claudeAccounts && !inUse && (
                         <Button
                           type="button"
                           variant="outline"

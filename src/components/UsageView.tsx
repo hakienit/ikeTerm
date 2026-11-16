@@ -48,6 +48,7 @@ export function UsageView({ open, onOpenChange }: { open: boolean; onOpenChange:
   const shown = rows ?? [];
   const byWorktree = group(shown, (r) => r.cwd);
   const byModel = group(shown, (r) => r.model);
+  const bySession = group(shown, (r) => r.sessionId);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -91,6 +92,13 @@ export function UsageView({ open, onOpenChange }: { open: boolean; onOpenChange:
               groups={byWorktree.slice(0, MAX_ROWS)}
               label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""}`}
               hint={(rs) => rs[0].cwd}
+            />
+            <Table
+              title={tr("Theo session")}
+              head="Session"
+              groups={bySession.slice(0, MAX_ROWS)}
+              label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""} · ${rs[0].sessionId.slice(0, 8)}`}
+              hint={(rs) => rs[0].sessionId}
             />
             <Table title={tr("Theo model")} head="Model" groups={byModel} label={(rs) => rs[0].model} />
           </>

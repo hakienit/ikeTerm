@@ -239,11 +239,11 @@ test("Settings > Agent: Claude Code's version, default arguments and environment
   expect(patch.claudeEnv).toEqual({ FOO: "bar baz", DISABLE_TELEMETRY: "1" });
 });
 
-test("Settings > Accounts lists the system account and Orca's profiles; switching stays off", async ({ page }) => {
+test("Settings > Accounts lists the system account and ikeTerm's profiles, never Orca's; switching stays off", async ({ page }) => {
   await boot(page, {
     accounts: [
       { id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true },
-      { id: "orca:p1", source: "orca", configDir: "/Users/me/orca/p1/home", email: "me@side.example", active: false },
+      { id: "iketerm:p1", source: "iketerm", configDir: "/Users/me/.iketerm/claude-profiles/p1/home", email: "me@side.example", active: false },
     ],
   });
   await page.getByRole("button", { name: "Cài đặt" }).click();
@@ -252,9 +252,11 @@ test("Settings > Accounts lists the system account and Orca's profiles; switchin
   const system = settings.getByRole("listitem").filter({ hasText: "me@work.example" });
   await expect(system).toContainText("System default");
   await expect(system).toContainText("Đang dùng");
-  const orca = settings.getByRole("listitem").filter({ hasText: "me@side.example" });
-  await expect(orca).toContainText("Orca");
-  await expect(orca).toContainText("Nhập được khi bỏ Orca");
+  const saved = settings.getByRole("listitem").filter({ hasText: "me@side.example" });
+  await expect(saved).toContainText("ikeTerm");
+  await expect(saved).toContainText("Đã lưu trong ikeTerm");
+  // Nothing on this page mentions Orca.
+  await expect(settings).not.toContainText("Orca");
   await expect(settings.getByRole("switch", { name: "Nhiều tài khoản Claude" })).toBeDisabled();
   await expect(settings.getByRole("switch", { name: "Nhiều tài khoản Claude" })).not.toBeChecked();
   // While the switch is off, no account can be picked.
@@ -312,6 +314,30 @@ test("Settings > Accounts adds an account: a new empty profile and a tab that si
   await page.getByRole("button", { name: "Cài đặt" }).click();
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Tài khoản" }).click();
   await expect(settings.getByRole("listitem").filter({ hasText: "abc" })).toContainText("ikeTerm");
+});
+
+test("the Usage dialog lists each session's tokens, not only worktrees and models", async ({ page }) => {
+  const row = (sessionId: string, cwd: string, input: number) => ({
+    sessionId,
+    cwd,
+    branch: "main",
+    model: "claude-haiku-5-5",
+    started: "2026-11-16T08:00:00Z",
+    last: "2026-11-16T09:00:00Z",
+    turns: 2,
+    input,
+    output: 10,
+    cacheCreate: 0,
+    cacheRead: 0,
+  });
+  await boot(page, { usage: [row("c96932e1-aaaa", "/w/app", 300), row("c96932e1-aaaa", "/w/app", 200), row("0f0f0f0f-bbbb", "/w/web", 50)] } as any);
+  await page.getByRole("button", { name: "Usage" }).click();
+  const table = page.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "Session" }) });
+  await expect(table).toBeVisible();
+  // One line per session, biggest first, with its worktree and branch.
+  await expect(table.getByRole("row").nth(1)).toContainText("app · main · c96932e1");
+  await expect(table.getByRole("row").nth(1)).toContainText("500");
+  await expect(table.getByRole("row").nth(2)).toContainText("web · main · 0f0f0f0f");
 });
 
 test("a worktree row shows its disk use", async ({ page }) => {
@@ -473,7 +499,7 @@ test("usage dialog lists tokens by worktree and model with the honesty labels", 
   await boot(page, { usage: [row] });
   await page.keyboard.press(`${mod}+Shift+u`);
   await expect(page.getByText("Token đã dùng, không phải tiền")).toBeVisible();
-  await expect(page.getByText("t1 · t1")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "t1 · t1" }).first()).toBeVisible();
   await expect(page.getByRole("cell", { name: "claude-haiku-5-5" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "1.2M" }).first()).toBeVisible();
   const since = (await callsTo(page, "usage_query"))[0].args.since as string;

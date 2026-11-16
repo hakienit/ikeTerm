@@ -1,5 +1,5 @@
 //! Claude accounts, phase 1: ikeTerm runs and watches only the system account in ~/.claude.
-//! Orca's profiles are listed read-only. Switching comes once Orca is no longer used (see HANDOFF).
+//! Accounts shown in Settings: the system account and the profiles ikeTerm keeps. Nothing from Orca is listed.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -113,9 +113,9 @@ pub fn all_project_dirs(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
-    /// "system", "iketerm:<profile id>" or "orca:<profile id>".
+    /// "system" or "iketerm:<profile id>".
     id: String,
-    /// "system", "iketerm" (saved in ~/.iketerm/claude-profiles) or "orca".
+    /// "system" or "iketerm" (saved in ~/.iketerm/claude-profiles).
     source: String,
     /// What CLAUDE_CONFIG_DIR would be for this account.
     config_dir: String,
@@ -151,9 +151,8 @@ fn profile_homes(root: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// The system account, ikeTerm's saved profiles, then each Orca profile (a folder with a `home` dir under `orca_profiles`).
-/// Only reads files: nothing is written, in ~/.claude or in Orca's folder. Tokens in the Keychain are not read.
-fn list_accounts(home: &Path, orca_profiles: &Path, saved: &Path) -> Vec<Account> {
+/// The system account, then ikeTerm's saved profiles. Only reads files: nothing is written, and tokens in the Keychain are not read.
+fn list_accounts(home: &Path, saved: &Path) -> Vec<Account> {
     // The system account keeps `.claude.json` beside ~/.claude; a CLAUDE_CONFIG_DIR profile keeps it inside.
     let mut out = vec![Account {
         id: "system".into(),
@@ -162,26 +161,23 @@ fn list_accounts(home: &Path, orca_profiles: &Path, saved: &Path) -> Vec<Account
         email: email_in(&home.join(".claude.json")),
         active: true,
     }];
-    for (source, root) in [("iketerm", saved), ("orca", orca_profiles)] {
-        for (id, config_dir) in profile_homes(root) {
-            out.push(Account {
-                id: format!("{source}:{id}"),
-                source: source.into(),
-                email: email_in(&config_dir.join(".claude.json")),
-                config_dir: config_dir.display().to_string(),
-                active: false,
-            });
-        }
+    for (id, config_dir) in profile_homes(saved) {
+        out.push(Account {
+            id: format!("iketerm:{id}"),
+            source: "iketerm".into(),
+            email: email_in(&config_dir.join(".claude.json")),
+            config_dir: config_dir.display().to_string(),
+            active: false,
+        });
     }
     out
 }
 
-/// Accounts for the Settings page. Orca keeps its profiles in its app data folder.
+/// Accounts for the Settings page.
 #[tauri::command(async)]
 pub fn claude_accounts(app: AppHandle) -> Result<Vec<Account>, String> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    let orca = app.path().data_dir().map_err(|e| e.to_string())?.join("orca").join("claude-profiles");
-    Ok(list_accounts(&home, &orca, &profiles_dir(&app)?))
+    Ok(list_accounts(&home, &profiles_dir(&app)?))
 }
 
 #[cfg(test)]
@@ -217,7 +213,7 @@ mod tests {
         assert!(new_profile(&profiles, "p9", &system).is_err(), "an existing profile is never reused");
         assert!(new_profile(&profiles, "../x", &system).is_err() && new_profile(&profiles, "", &system).is_err());
         assert_eq!(fs::read_to_string(system.join("settings.json")).unwrap(), r#"{"hooks":{}}"#, "the system account is left as it was");
-        let got = list_accounts(&home, &home.join("no-orca"), &profiles);
+        let got = list_accounts(&home, &profiles);
         assert_eq!(got.iter().map(|a| (a.id.as_str(), a.source.as_str(), a.email.is_none())).collect::<Vec<_>>(), [("system", "system", true), ("iketerm:p9", "iketerm", true)]);
         fs::remove_dir_all(&home).unwrap();
         fs::remove_dir_all(&profiles).unwrap();
@@ -271,27 +267,22 @@ mod tests {
     }
 
     #[test]
-    fn lists_the_system_account_first_then_orca_profiles_and_writes_nothing() {
-        let home = temp("home");
-        let orca = temp("orca");
+    fn lists_the_system_account_first_and_never_orcas_profiles() {
+        let home = temp("list-home");
+        let orca = temp("list-orca");
         fs::write(home.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"me@work.example"}}"#).unwrap();
-        let profile = orca.join("p1").join("home");
-        fs::create_dir_all(&profile).unwrap();
-        fs::write(profile.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"me@side.example"},"other":1}"#).unwrap();
-        fs::write(orca.join("selected-host"), "x").unwrap();
-        fs::create_dir_all(orca.join("not-a-profile")).unwrap();
-        let before = |p: &Path| (fs::read(p).unwrap(), fs::metadata(p).unwrap().modified().unwrap());
-        let (a, b) = (before(&profile.join(".claude.json")), before(&orca.join("selected-host")));
-
-        let got = list_accounts(&home, &orca, &orca.join("none"));
+        // An Orca profile sits in its own folder; it is never listed or read.
+        let orca_profile = orca.join("p1").join("home");
+        fs::create_dir_all(&orca_profile).unwrap();
+        fs::write(orca_profile.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"me@side.example"}}"#).unwrap();
+        let saved = home.join("saved");
+        fs::create_dir_all(saved.join("s1").join("home")).unwrap();
+        fs::write(saved.join("s1").join("home").join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"me@ike.example"}}"#).unwrap();
+        let got = list_accounts(&home, &saved);
         let short: Vec<(&str, &str, Option<&str>, bool)> = got.iter().map(|x| (x.id.as_str(), x.source.as_str(), x.email.as_deref(), x.active)).collect();
-        assert_eq!(short, [("system", "system", Some("me@work.example"), true), ("orca:p1", "orca", Some("me@side.example"), false)]);
-        assert_eq!(got[0].config_dir, home.join(".claude").display().to_string());
-        assert_eq!(got[1].config_dir, profile.display().to_string());
-        // Orca's files are only read.
-        assert_eq!((before(&profile.join(".claude.json")), before(&orca.join("selected-host"))), (a, b));
-        // No Orca folder and no system login: the system account is still listed.
-        assert_eq!(list_accounts(&orca.join("none"), &orca.join("none"), &orca.join("none")).len(), 1);
+        assert_eq!(short, [("system", "system", Some("me@work.example"), true), ("iketerm:s1", "iketerm", Some("me@ike.example"), false)]);
+        assert!(got.iter().all(|a| !a.config_dir.contains("orca")));
+        assert_eq!(list_accounts(&orca.join("none"), &orca.join("none")).len(), 1);
         fs::remove_dir_all(&home).unwrap();
         fs::remove_dir_all(&orca).unwrap();
     }
