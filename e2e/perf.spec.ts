@@ -5,7 +5,7 @@ import { callsTo, installTauri, setFake } from "./mock";
 // Many busy Claude tabs, each with subagents that start and finish while the app polls.
 test.skip(!process.env.PERF, "set PERF=1 to measure");
 test.use({ launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } });
-test.describe.configure({ timeout: 180_000 });
+test.describe.configure({ timeout: 300_000 });
 
 const TABS = 8,
   SUBS = 4;
@@ -30,15 +30,24 @@ function activity(round: number) {
   );
 }
 
-/** Long tasks (main thread blocked over 50 ms) seen while `run` goes. */
+/** Long tasks (main thread blocked over 50 ms) seen while `run` goes, and when they started (s from the start). */
 async function longTasks(page: Page, run: () => Promise<void>) {
   await page.evaluate(() => {
-    (window as any).__long = [];
-    new PerformanceObserver((l) => (window as any).__long.push(...l.getEntries().map((e) => e.duration))).observe({ type: "longtask", buffered: false });
+    const w = window as any;
+    w.__obs?.disconnect(); // one observer at a time, or every task is counted once per earlier phase
+    const t0 = performance.now();
+    w.__long = [];
+    w.__obs = new PerformanceObserver((l) => w.__long.push(...l.getEntries().map((e) => [e.duration, (e.startTime - t0) / 1000])));
+    w.__obs.observe({ type: "longtask", buffered: false });
   });
   await run();
-  const long = (await page.evaluate(() => (window as any).__long)) as number[];
-  return { count: long.length, totalMs: Math.round(long.reduce((a, b) => a + b, 0)), maxMs: Math.round(Math.max(0, ...long)) };
+  const long = (await page.evaluate(() => (window as any).__long)) as [number, number][];
+  return {
+    count: long.length,
+    totalMs: Math.round(long.reduce((a, [d]) => a + d, 0)),
+    maxMs: Math.round(Math.max(0, ...long.map(([d]) => d))),
+    ...(process.env.WHEN ? { atS: long.map(([, at]) => Math.round(at * 10) / 10) } : {}),
+  };
 }
 
 test("load: many busy tabs with changing subagents", async ({ page }) => {
@@ -62,7 +71,34 @@ test("load: many busy tabs with changing subagents", async ({ page }) => {
   await page.waitForTimeout(8000);
   const officeStill = await longTasks(page, () => page.waitForTimeout(33_000));
   const office = await longTasks(page, churn);
-  console.log(JSON.stringify({ terminal, officeStill, office }));
+  // Back to the terminal: the Office stays mounted behind it, so music keeps playing.
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Terminal" }).click();
+  await page.waitForTimeout(3000);
+  const terminalAfterOffice = await longTasks(page, churn);
+  if (process.env.TRACE) {
+    // Main-thread time by trace event (style, layout, paint, script) over two rounds.
+    const browser = page.context().browser()!;
+    await browser.startTracing(page, { categories: ["devtools.timeline", "disabled-by-default-devtools.timeline"] });
+    for (let r = 20; r < 22; r++) {
+      await setFake(page, { activity: activity(r) } as any);
+      await page.waitForTimeout(5500);
+    }
+    const events = JSON.parse((await browser.stopTracing()).toString()).traceEvents as any[];
+    const main = events.find((e) => e.name === "thread_name" && e.args?.name === "CrRendererMain");
+    const sum = new Map<string, [number, number]>();
+    for (const e of events)
+      if (e.ph === "X" && e.dur && e.tid === main?.tid && e.pid === main?.pid) {
+        const [t, n] = sum.get(e.name) ?? [0, 0];
+        sum.set(e.name, [t + e.dur / 1000, n + 1]);
+      }
+    console.log(
+      [...sum]
+        .sort((a, b) => b[1][0] - a[1][0])
+        .slice(0, 15)
+        .map(([k, [t, n]]) => `${Math.round(t)}ms x${n} ${k}`)
+        .join("\n"),
+    );
+  }
   if (process.env.PROFILE) {
     // Where the time goes during two rounds: total time per function (self plus callees, by sampled stacks).
     const cdp = await page.context().newCDPSession(page);
@@ -94,5 +130,27 @@ test("load: many busy tabs with changing subagents", async ({ page }) => {
         .map(([k, v]) => `${Math.round(v)}ms ${k}`)
         .join("\n"),
     );
-  }
+  } // Busy Claude tabs redraw their screen many times a second. Each tab gets a full-screen frame every 100 ms, with all
+  // panes on screen (grid view), the way several busy agents are watched side by side.
+  const ids = (await callsTo(page, "pty_spawn")).slice(1).map((c) => c.args.id as string);
+  await page.getByRole("button", { name: "Xem các tab cạnh nhau" }).click();
+  await page.waitForTimeout(2000);
+  const stream = (ms: number) =>
+    page.evaluate(
+      ([ids, ms]) =>
+        new Promise<void>((done) => {
+          let n = 0;
+          const h = setInterval(() => {
+            n++;
+            const rows = [...Array(40)]
+              .map((_, r) => `\x1b[${r + 1};1H\x1b[2K\x1b[3${r % 7}m${"working on step " + n + " ".repeat(r % 9)}\x1b[0m ${"·".repeat(60)}`)
+              .join("");
+            for (const id of ids) (window as any).__fake.emit(`pty-data:${id}`, rows);
+          }, 100);
+          setTimeout(() => (clearInterval(h), done()), ms);
+        }),
+      [ids, ms] as const,
+    );
+  const gridStream = await longTasks(page, () => stream(15_000));
+  console.log(JSON.stringify({ terminal, officeStill, office, terminalAfterOffice, gridStream }));
 });

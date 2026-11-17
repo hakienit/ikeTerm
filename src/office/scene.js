@@ -4029,7 +4029,14 @@ export function mountOffice(root, callbacks, options) {
       d.yard.map((a) => a.id),
       (d.monitors ?? []).map((m) => [m.id, m.name, m.tool, m.project, m.targetName]),
     ]);
+  // While the view is hidden only the newest data is kept; it is applied when the view shows again. A rebuild behind
+  // the terminal cost the terminal view its frames, and nobody sees the scene then.
+  let hiddenData = null;
   function update(data) {
+    if (!active) {
+      hiddenData = data;
+      return;
+    }
     const ids = new Set();
     projects = data.projects.map((p) => ({
       name: p.name,
@@ -4103,6 +4110,12 @@ export function mountOffice(root, callbacks, options) {
     if (active === on) return;
     active = on;
     if (on) {
+      if (hiddenData) {
+        const d = hiddenData;
+        hiddenData = null;
+        prevSubs = null; // what changed while hidden is not replayed as a burst of dispatch and result walks
+        update(d);
+      }
       resize();
       invalidate();
     } else if (rafId) {

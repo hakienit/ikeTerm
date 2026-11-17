@@ -121,3 +121,18 @@ test("an agent reply in the Office chat is drawn as markdown, not raw text", asy
   // Raw HTML from the reply is shown as text, never as an element.
   await expect(msg.locator("b")).toHaveCount(0);
 });
+
+test("a hidden Office does not redraw for new tabs, and shows them when it opens again", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } } });
+  await openClaudeTab(page); // 4000
+  const toggle = page.getByRole("group", { name: "Chế độ xem" });
+  await toggle.getByRole("button", { name: "Office" }).click();
+  await expect(page.locator(".lbl-agent")).toHaveCount(1, { timeout: 20000 });
+  await toggle.getByRole("button", { name: "Terminal" }).click();
+  await openClaudeTab(page); // 4001, opened while the Office is hidden
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(3);
+  await page.waitForTimeout(500);
+  await expect(page.locator(".lbl-agent")).toHaveCount(1);
+  await toggle.getByRole("button", { name: "Office" }).click();
+  await expect(page.locator(".lbl-agent")).toHaveCount(2);
+});
