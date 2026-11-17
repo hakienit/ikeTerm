@@ -95,7 +95,8 @@ export function mountOffice(root, callbacks, options) {
   // Everything that outlives a call is tracked here, so destroy() can undo it.
   let active = true;
   const cleanups = [],
-    timers = new Set();
+    timers = new Set(),
+    stale = []; // geometries and materials of the last world, disposed after the next frame (see disposeStale)
   const every = (fn, ms) => {
     const h = setInterval(() => {
       if (active) fn();
@@ -1659,16 +1660,14 @@ export function mountOffice(root, callbacks, options) {
   function build(T, refit = true) {
     T_CUR = T;
     if (world) {
+      // A world that was never drawn (the view is hidden) holds no shader the next one needs: free the older one now,
+      // so hidden rebuilds cannot pile up.
+      disposeStale();
       scene.remove(world);
       world.traverse((o) => {
-        if (o.isCSS2DObject) o.element.remove();
-        /* removing a parent does not remove its labels */ if (o.geometry && !SHARED.has(o.geometry)) o.geometry.dispose();
-        const ms = [o.material].flat().filter(Boolean);
-        for (const m of ms)
-          if (!SHARED.has(m)) {
-            m.map?.dispose();
-            m.dispose();
-          }
+        if (o.isCSS2DObject) o.element.remove(); // removing a parent does not remove its labels
+        if (o.geometry && !SHARED.has(o.geometry)) stale.push(o.geometry);
+        for (const m of [o.material].flat().filter(Boolean)) if (!SHARED.has(m)) stale.push(m);
       });
     }
     world = new THREE.Group();
@@ -3057,6 +3056,15 @@ export function mountOffice(root, callbacks, options) {
     rafId = 0;
   const animating = () =>
     active && !document.hidden && (fly || links.length > 0 || lifeBusy() || (!reduced && (playing || agents3d.some((a) => a.status !== "idle"))));
+  // Old materials are disposed only after the new world has drawn once. Disposing first releases their shader programs,
+  // so three.js compiled every shader again on each rebuild (seconds of blocked main thread with many agents).
+  function disposeStale() {
+    for (const x of stale.splice(0)) {
+      x.map?.dispose();
+      x.dispose();
+    }
+  }
+  cleanups.push(disposeStale);
   function invalidate() {
     needs = true;
     if (active && !rafId) rafId = requestAnimationFrame(loop);
@@ -3083,6 +3091,7 @@ export function mountOffice(root, callbacks, options) {
     if (lifeBusy()) stepLife(dt);
     if (needs || anim) {
       renderer.render(scene, camera);
+      if (stale.length) disposeStale();
       labelR.render(scene, camera);
       labelsEl.dataset.zoom = camera.zoom < 0.9 ? "far" : camera.zoom < 1.6 ? "mid" : "near";
       frames++;
