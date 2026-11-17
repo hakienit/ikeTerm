@@ -2552,7 +2552,7 @@ export function mountOffice(root, callbacks, options) {
   }
   const v3 = new THREE.Vector3();
   function placePins() {
-    const r = canvas.getBoundingClientRect();
+    const r = viewSize; // cached by resize(): reading layout here would force a layout every frame, after the label writes
     for (const [it, el] of pins) {
       it.bang.getWorldPosition(v3);
       v3.y += 0.35;
@@ -3045,6 +3045,7 @@ export function mountOffice(root, callbacks, options) {
 
   // ---------- render loop: on demand, 30 fps cap only while something animates ----------
   let frames = 0,
+    viewSize = { width: 0, height: 0 },
     needs = true,
     last = 0,
     rafId = 0;
@@ -3079,20 +3080,26 @@ export function mountOffice(root, callbacks, options) {
       if (t >= 0) stopPlay();
       applyStatus();
     }
+    // Labels hang off desks and walkers, not the bobbing bodies: redraw them only when the camera or a walker moves.
+    // Read before stepping, so the step that ends a walk or a camera flight still places the labels.
+    const life = lifeBusy(),
+      moved = fly || life;
     if (fly) stepFly(dt);
     if (anim && !reduced) tick(now / 1000);
     if (links.length) stepLinks(now / 1000);
-    if (lifeBusy()) stepLife(dt);
+    if (life) stepLife(dt);
     if (needs || anim) {
       renderer.render(scene, camera);
       if (stale.length) disposeStale();
-      labelR.render(scene, camera);
+      if (moved || needs) labelR.render(scene, camera); // needs: a step above may have changed a label
       labelsEl.dataset.zoom = camera.zoom < 0.9 ? "far" : camera.zoom < 1.6 ? "mid" : "near";
       frames++;
       needs = false;
       placePins();
     }
-    if (animating()) rafId = requestAnimationFrame(loop);
+    // invalidate() may have queued a frame during this one; a second request would start a second loop that never ends,
+    // and the loops pile up over a long session (each one re-runs every frame).
+    if (animating() && !rafId) rafId = requestAnimationFrame(loop);
   }
   function tick(s) {
     for (const f of flames) f.scale.y = 0.07 * (0.85 + Math.sin(s * 11 + f.userData.k) * 0.15);
@@ -3129,6 +3136,7 @@ export function mountOffice(root, callbacks, options) {
   function resize() {
     const r = canvas.parentElement.getBoundingClientRect();
     if (!r.width || !r.height) return;
+    viewSize = r;
     const asp = r.width / r.height;
     camera.left = -VIEW * asp;
     camera.right = VIEW * asp;

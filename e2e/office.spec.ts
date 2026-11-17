@@ -132,3 +132,29 @@ test("a hidden Office does not redraw for new tabs, and shows them when it opens
   await toggle.getByRole("button", { name: "Office" }).click();
   await expect(page.locator(".lbl-agent")).toHaveCount(2);
 });
+
+test("a busy Office keeps one render loop, not one more per redraw request", async ({ page }) => {
+  // Count frame requests: one loop asks once per frame; leaked loops each ask again, so the count climbs over time.
+  await page.addInitScript(() => {
+    const raf = window.requestAnimationFrame.bind(window);
+    (window as any).__rafs = 0;
+    window.requestAnimationFrame = (cb) => ((window as any).__rafs++, raf(cb));
+  });
+  const agents = Object.fromEntries([0, 1, 2, 3].map((i) => [4000 + i, { status: "busy", sessionId: `s${i}`, name: null }]));
+  await boot(page, { agents });
+  for (let i = 0; i < 4; i++) await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await expect(page.locator(".lbl-agent")).toHaveCount(4, { timeout: 20000 });
+  await page.waitForTimeout(8000); // idle chatter and walks ask for redraws while the loop runs
+  const perFrame = await page.evaluate(
+    () =>
+      new Promise<number>((done) => {
+        const w = window as any,
+          r0 = w.__rafs;
+        let frames = 0;
+        const count = () => (frames++, frames < 60 ? requestAnimationFrame(count) : done((w.__rafs - r0) / frames));
+        requestAnimationFrame(count);
+      }),
+  );
+  expect(perFrame).toBeLessThan(3); // this counter plus the Office loop, with room for the odd one-off request
+});
