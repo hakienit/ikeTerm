@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { confirmDialog } from "@/components/ConfirmHost";
 import { ArrowDown, ArrowUp, Check, ChevronDown, CopyPlus, GitBranch, GitMerge, MessageSquarePlus, Minus, Plus, RefreshCw, Send, Undo2, X } from "lucide-react";
 import { basename } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
@@ -81,7 +81,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
     if (!path || !repo || !current) return;
     const name = w.branch ?? basename(w.path);
     if (
-      !(await ask(tr("Áp thay đổi của {file} vào worktree {name}?\nKhông commit. Worktree này giữ nguyên.", { file: current.path, name }), {
+      !(await confirmDialog(tr("Áp thay đổi của {file} vào worktree {name}?\nKhông commit. Worktree này giữ nguyên.", { file: current.path, name }), {
         title: tr("Áp sang worktree khác"),
         kind: "warning",
       }))
@@ -117,7 +117,12 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
     const what =
       c.status === "?" ? tr("Xóa file chưa theo dõi {file}?", { file: c.path }) : tr("Bỏ mọi thay đổi của {file} và trả về bản ở HEAD?", { file: c.path });
     if (
-      !(await ask(`${what}\n${tr("Không hoàn tác được.")}`, { title: tr("Bỏ thay đổi"), kind: "warning", okLabel: tr("Bỏ thay đổi"), cancelLabel: tr("Hủy") }))
+      !(await confirmDialog(`${what}\n${tr("Không hoàn tác được.")}`, {
+        title: tr("Bỏ thay đổi"),
+        kind: "warning",
+        okLabel: tr("Bỏ thay đổi"),
+        cancelLabel: tr("Hủy"),
+      }))
     )
       return;
     await act("discard", "git_discard", { file: c.path, untracked: c.status === "?" });
@@ -126,7 +131,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
   const unstaged = changes?.filter((c) => c.unstaged) ?? [];
   async function abortMerge() {
     if (
-      !(await ask(tr("Hủy merge và trả worktree về trước khi merge? Thay đổi đã sửa trong lúc merge sẽ mất."), {
+      !(await confirmDialog(tr("Hủy merge và trả worktree về trước khi merge? Thay đổi đã sửa trong lúc merge sẽ mất."), {
         title: tr("Hủy merge"),
         kind: "warning",
         okLabel: tr("Hủy merge"),

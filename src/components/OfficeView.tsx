@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ask as confirmDialog } from "@tauri-apps/plugin-dialog";
+import { confirmDialog } from "@/components/ConfirmHost";
 import { basename, branchOf, tabDir } from "@/components/Sidebar";
 import { tr, useLang } from "@/lib/i18n";
 import { officeMode } from "@/lib/officeMode";

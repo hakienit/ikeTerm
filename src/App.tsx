@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ask as confirmDialog, open } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
+import { ConfirmHost, confirmDialog } from "@/components/ConfirmHost";
 import { Activity, BellOff, Cpu, FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { KIND_META, MonitorPanel, clock, everyText, monitorSummary } from "@/components/MonitorPanel";
@@ -308,16 +309,16 @@ export default function App() {
   useEffect(() => {
     const unlisten = getCurrentWindow().onCloseRequested(async (e) => {
       const count = queuedCount.current;
-      // The first button is the default one, so it is the safe one: Enter keeps the window and the prompts.
-      const stay =
-        count > 0 &&
+      // Cancel takes focus, so Enter or Esc keeps the window and the prompts.
+      const quit =
+        count === 0 ||
         (await confirmDialog(tr("Còn {count} prompt xếp hàng chưa gửi. Thoát sẽ mất chúng.", { count }), {
           title: tr("Thoát ikeTerm"),
           kind: "warning",
-          okLabel: tr("Ở lại"),
-          cancelLabel: tr("Thoát"),
+          okLabel: tr("Thoát"),
+          cancelLabel: tr("Ở lại"),
         }));
-      if (stay) e.preventDefault();
+      if (!quit) e.preventDefault();
     });
     return () => void unlisten.then((off) => off());
   }, []);
@@ -820,20 +821,21 @@ export default function App() {
     try {
       // A worktree whose directory is gone has nothing to lose: git only drops its record.
       const state = wt.prunable ? { dirty: true, unpushed: false } : await invoke<WorktreeState>("worktree_check", { path: wt.path });
+      // A detached worktree has no branch to keep.
+      const kept = wt.branch ? "\n" + tr("Branch {branch} được giữ lại.", { branch: wt.branch }) : "";
       const risks = [state.dirty && tr("có thay đổi chưa commit"), state.unpushed && tr("có commit chưa push")].filter(Boolean);
       const ok = await confirmDialog(
         wt.prunable
-          ? tr("Thư mục worktree {path} đã mất. Bỏ bản ghi của nó trong git?\nBranch {branch} được giữ lại.", { path: wt.path, branch: wt.branch ?? "" })
-          : tr("Xóa thư mục worktree {path}?\n{warning}Branch {branch} được giữ lại.", {
+          ? tr("Thư mục worktree {path} đã mất. Bỏ bản ghi của nó trong git?", { path: wt.path }) + kept
+          : tr("Xóa thư mục worktree {path}?\n{warning}", {
               path: wt.path,
               warning: risks.length
                 ? tr("Cảnh báo: {risks}.", { risks: risks.join(tr(" và ")) }) +
                   (state.dirty ? " " + tr("Thay đổi chưa commit được cất vào git stash.") : "") +
                   "\n"
                 : "",
-              branch: wt.branch ?? "",
-            }),
-        { title: tr("Xóa worktree"), kind: "warning" },
+            }) + kept.trimStart(),
+        { title: tr("Xóa worktree"), kind: "warning", okLabel: tr("Xóa"), cancelLabel: tr("Hủy") },
       );
       if (!ok) return;
       // Kill the tabs' processes first: Windows will not delete a directory that is some process's cwd.
@@ -1587,6 +1589,7 @@ export default function App() {
           }}
         />
       )}
+      <ConfirmHost />
     </>
   );
 }

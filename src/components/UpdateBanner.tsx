@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ask as confirmDialog } from "@tauri-apps/plugin-dialog";
+import { confirmDialog } from "@/components/ConfirmHost";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { Download } from "lucide-react";

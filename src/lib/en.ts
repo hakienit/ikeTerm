@@ -158,9 +158,9 @@ export const en: Record<string, string> = {
   "Giải thích đoạn này.": "Explain this.",
   "có thay đổi chưa commit": "it has uncommitted changes",
   "có commit chưa push": "it has unpushed commits",
-  "Thư mục worktree {path} đã mất. Bỏ bản ghi của nó trong git?\nBranch {branch} được giữ lại.":
-    "The worktree folder {path} is gone. Drop its record in git?\nBranch {branch} is kept.",
-  "Xóa thư mục worktree {path}?\n{warning}Branch {branch} được giữ lại.": "Delete the worktree folder {path}?\n{warning}Branch {branch} is kept.",
+  "Thư mục worktree {path} đã mất. Bỏ bản ghi của nó trong git?": "The worktree folder {path} is gone. Drop its record in git?",
+  "Xóa thư mục worktree {path}?\n{warning}": "Delete the worktree folder {path}?\n{warning}",
+  "Branch {branch} được giữ lại.": "Branch {branch} is kept.",
   "Cảnh báo: {risks}.": "Warning: {risks}.",
   "Thay đổi chưa commit được cất vào git stash.": "Uncommitted changes are saved to git stash.",
   " và ": " and ",
@@ -297,6 +297,7 @@ export const en: Record<string, string> = {
     "{count} queued prompt is not sent yet. Quitting loses it.|{count} queued prompts are not sent yet. Quitting loses them.",
   "Thoát ikeTerm": "Quit ikeTerm",
   "Ở lại": "Stay",
+  Xóa: "Delete",
   Thoát: "Quit",
   "Claude Code {version} chưa được kiểm với ikeTerm. Trạng thái agent và hàng đợi prompt có thể sai.":
     "Claude Code {version} has not been checked with ikeTerm. Agent status and the prompt queue may be wrong.",

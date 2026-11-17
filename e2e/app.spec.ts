@@ -22,6 +22,19 @@ async function openClaudeTab(page: Page) {
   await page.getByRole("option", { name: "Claude" }).first().click();
 }
 
+/** Answers the in-app confirm dialog (cancel is the first button, OK the second) and returns its text. */
+async function answer(page: Page, ok: boolean) {
+  const dialog = page.locator("[data-confirm]");
+  await expect(dialog).toBeVisible();
+  const text = await dialog.innerText();
+  await dialog
+    .getByRole("button")
+    .nth(ok ? 1 : 0)
+    .click();
+  await expect(dialog).toHaveCount(0);
+  return text;
+}
+
 /** Position of the active tab among the sidebar's agent rows. */
 const activeRow = (page: Page) =>
   page
@@ -105,30 +118,29 @@ test("warns when more agents are busy than maxBusyAgents", async ({ page }) => {
 });
 
 test("closing a busy Claude tab asks first and keeps the tab on No", async ({ page }) => {
-  await boot(page, { confirm: false, agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
   await openClaudeTab(page);
   await expect(page.getByLabel("Đang chạy").first()).toBeVisible();
   await page.keyboard.press(`${mod}+w`);
-  await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
+  await answer(page, false);
   await expect(page.locator("aside").getByRole("button", { name: /^Claude/ })).toBeVisible();
-  await setFake(page, { confirm: true });
   await page.keyboard.press(`${mod}+w`);
+  await answer(page, true);
   await expect(page.locator("aside").getByRole("button", { name: /^Claude/ })).toHaveCount(0);
 });
 
 test("closing a Shell tab that runs a command asks first; an idle shell closes at once", async ({ page }) => {
-  await boot(page, { confirm: false, shellInfo: { 9000: { cwd: "/r/app", command: "npm run dev" } } });
+  await boot(page, { shellInfo: { 9000: { cwd: "/r/app", command: "npm run dev" } } });
   const header = page.locator("main section:visible [data-pane-header]");
   await expect(header).toContainText("npm run dev", { timeout: 8000 });
   await page.keyboard.press(`${mod}+w`);
-  await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
-  expect((await callsTo(page, "plugin:dialog|message"))[0].args.message).toContain("npm run dev");
+  expect(await answer(page, false)).toContain("npm run dev");
   await expect(header).toHaveCount(1);
   await setFake(page, { shellInfo: { 9000: { cwd: "/r/app", command: null } } });
   await expect(header).not.toContainText("npm run dev", { timeout: 8000 });
   await page.keyboard.press(`${mod}+w`);
   await expect(header).toHaveCount(0);
-  expect((await callsTo(page, "plugin:dialog|message")).length).toBe(1);
+  await expect(page.locator("[data-confirm]")).toHaveCount(0);
 });
 
 test("React warns about no duplicate keys, also on the Settings page", async ({ page }) => {
@@ -270,7 +282,6 @@ test("switching the Claude account restarts every Claude tab on its session, wit
   const other = "/Users/me/.iketerm/claude-profiles/abc/home";
   await boot(page, {
     claudeAccounts: true,
-    confirm: true,
     agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
     accounts: [
       { id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true },
@@ -286,6 +297,8 @@ test("switching the Claude account restarts every Claude tab on its session, wit
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Tài khoản" }).click();
   await expect(settings.getByRole("listitem").filter({ hasText: "me@work.example" })).toContainText("Đang dùng");
   await settings.getByRole("button", { name: "Dùng me@side.example" }).click();
+  // One confirmation first, with the count.
+  expect(await answer(page, true)).toContain("1 phiên Claude");
   // No dialog to pick sessions: the setting is saved, the page closes, a notice says what happened.
   await expect(settings).toHaveCount(0);
   expect((await callsTo(page, "save_config")).at(-1)!.args.patch).toEqual({ claudeAccount: other });
@@ -297,10 +310,7 @@ test("switching the Claude account restarts every Claude tab on its session, wit
   // The tab belongs to the system account, so on another account it starts a new session, not --resume.
   expect([respawn.id, respawn.command]).toEqual([claudeId, ["claude"]]);
   expect((await callsTo(page, "pty_kill")).map((c) => c.args.id)).toContain(claudeId);
-  // One confirmation first, with the count; no other dialog.
-  const asked = await callsTo(page, "plugin:dialog|message");
-  expect(asked).toHaveLength(1);
-  expect(asked[0].args.message).toContain("1 phiên Claude");
+  await expect(page.locator("[data-confirm]")).toHaveCount(0);
 });
 
 test("Settings > Accounts adds an account: a new empty profile and a tab that signs it in", async ({ page }) => {
@@ -579,10 +589,11 @@ test("removing a dirty worktree warns, forces, and kills its tabs", async ({ pag
   await page.getByRole("button", { name: /Tạo workspace/ }).click();
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(2);
   await page.getByRole("button", { name: /Xóa worktree t3/ }).click({ force: true });
+  const ask = await answer(page, true);
+  expect(ask).toContain("có thay đổi chưa commit");
+  expect(ask).toContain("git stash");
+  expect(ask).toContain("Branch t3 được giữ lại.");
   await expect.poll(async () => (await callsTo(page, "worktree_remove")).length).toBe(1);
-  const ask = (await callsTo(page, "plugin:dialog|message"))[0].args;
-  expect(ask.message).toContain("có thay đổi chưa commit");
-  expect(ask.message).toContain("git stash");
   expect((await callsTo(page, "worktree_remove"))[0].args).toMatchObject({ path: "/w/app/t3", force: true });
   // The tab's process is killed before git removes its directory, so Windows does not refuse the delete.
   const order = (await page.evaluate(() => (window as any).__fake.calls.map((c: any) => c.cmd))) as string[];
@@ -710,13 +721,13 @@ test("the Changes panel stages, unstages and commits files", async ({ page }) =>
 });
 
 test("discarding a file asks first, and push reports its result", async ({ page }) => {
-  await boot(page, { changes: [{ path: "src/a.ts", status: "M" }], confirm: false });
+  await boot(page, { changes: [{ path: "src/a.ts", status: "M" }] });
   await openChanges(page);
   await page.getByRole("button", { name: "Bỏ thay đổi src/a.ts" }).click();
-  await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
+  await answer(page, false);
   expect(await callsTo(page, "git_discard")).toEqual([]);
-  await setFake(page, { confirm: true });
   await page.getByRole("button", { name: "Bỏ thay đổi src/a.ts" }).click();
+  await answer(page, true);
   await expect.poll(async () => (await callsTo(page, "git_discard")).map((c) => c.args)).toEqual([{ path: "/r/app", file: "src/a.ts", untracked: false }]);
   await expect(page.getByText("Không có thay đổi.")).toBeVisible();
 
@@ -742,6 +753,7 @@ test("the Changes panel switches branch, merges, and offers an abort while a mer
   await expect(banner).toBeVisible();
   await expect(page.getByRole("button", { name: "Merge vào t1" })).toBeDisabled();
   await banner.getByRole("button", { name: "Hủy merge" }).click();
+  await answer(page, true);
   await expect(banner).toHaveCount(0);
   expect((await callsTo(page, "git_merge_abort")).length).toBe(1);
 });
@@ -845,7 +857,6 @@ test("a changed file is applied to another worktree only after a confirmation, a
       { path: "moved.ts", status: "R" },
     ],
     diffs: { "src/a.ts": "@@ -1 +1 @@\n-old\n+new line", "new.txt": "+++ b/new.txt\n@@ -0,0 +1 @@\n+hello", "moved.ts": "+x" },
-    confirm: false,
   });
   await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
   await page.keyboard.press(`${mod}+Shift+g`);
@@ -856,17 +867,18 @@ test("a changed file is applied to another worktree only after a confirmation, a
   // The worktree being shown is not offered as a target.
   await expect(page.getByRole("menuitem", { name: "main" })).toHaveCount(0);
   await page.getByRole("menuitem", { name: "t1" }).click();
-  await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
+  await answer(page, false);
   expect(await callsTo(page, "worktree_apply")).toHaveLength(0);
-  await page.evaluate(() => ((window as any).__fake.state.confirm = true));
   await page.getByRole("button", { name: "Áp sang worktree khác" }).click();
   await page.getByRole("menuitem", { name: "t1" }).click();
+  await answer(page, true);
   await expect.poll(async () => (await callsTo(page, "worktree_apply")).length).toBe(1);
   expect((await callsTo(page, "worktree_apply"))[0].args).toEqual({ repo: "/r/app", from: "/r/app", to: "/w/app/t1", file: "src/a.ts", untracked: false });
   await expect(page.getByRole("status")).toContainText("t1");
   await page.getByRole("button", { name: "new.txt", exact: true }).click();
   await page.getByRole("button", { name: "Áp sang worktree khác" }).click();
   await page.getByRole("menuitem", { name: "t1" }).click();
+  await answer(page, true);
   await expect.poll(async () => (await callsTo(page, "worktree_apply")).length).toBe(2);
   expect((await callsTo(page, "worktree_apply"))[1].args).toMatchObject({ file: "new.txt", untracked: true });
 });
@@ -982,8 +994,8 @@ test("a worktree whose directory is gone is marked, and removing it only asks gi
   });
   await expect(page.getByText("thư mục mất")).toBeVisible();
   await page.getByRole("button", { name: /Xóa worktree t9/ }).click({ force: true });
+  expect(await answer(page, true)).toContain("đã mất");
   await expect.poll(async () => (await callsTo(page, "worktree_remove")).length).toBe(1);
-  expect((await callsTo(page, "plugin:dialog|message"))[0].args.message).toContain("đã mất");
   expect((await callsTo(page, "worktree_remove"))[0].args).toMatchObject({ path: "/w/app/t9", force: true });
   expect(await callsTo(page, "worktree_check")).toHaveLength(0);
 });
@@ -1097,16 +1109,17 @@ test("the queued-prompt chip and row say why the prompt waits, also for a status
   expect(await callsTo(page, "pty_write")).toHaveLength(0);
 });
 
-test("closing the window with a queued prompt asks first, and the safe default button keeps the window open", async ({ page }) => {
+test("closing the window with a queued prompt asks first, and the focused button keeps the window open", async ({ page }) => {
   await queueForBusyAgent(page);
-  await setFake(page, { confirm: true }); // OK is the first, default button: "Ở lại"
   await emit(page, "tauri://close-requested");
-  await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
-  const dialog = (await callsTo(page, "plugin:dialog|message"))[0].args;
-  expect(dialog.buttons).toEqual({ OkCancelCustom: ["Ở lại", "Thoát"] });
+  const dialog = page.locator("[data-confirm]");
+  // Cancel is "Ở lại" and takes focus, so Enter keeps the window and the prompts.
+  await expect(dialog.getByRole("button", { name: "Ở lại" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
   expect(await callsTo(page, "plugin:window|destroy")).toHaveLength(0);
-  await setFake(page, { confirm: false }); // the user picks "Thoát"
   await emit(page, "tauri://close-requested");
+  await dialog.getByRole("button", { name: "Thoát" }).click();
   await expect.poll(async () => (await callsTo(page, "plugin:window|destroy")).length).toBe(1);
 });
 
@@ -1114,7 +1127,7 @@ test("closing the window with nothing queued asks nothing", async ({ page }) => 
   await boot(page);
   await emit(page, "tauri://close-requested");
   await expect.poll(async () => (await callsTo(page, "plugin:window|destroy")).length).toBe(1);
-  expect(await callsTo(page, "plugin:dialog|message")).toHaveLength(0);
+  await expect(page.locator("[data-confirm]")).toHaveCount(0);
 });
 
 test("a Claude Code release the app was not checked against shows a warning, a known one does not", async ({ page }) => {
@@ -1604,11 +1617,11 @@ test("one click downloads the update with progress, then restarts the app", asyn
 });
 
 test("updating while an agent is busy asks first and downloads nothing on No", async ({ page }) => {
-  await boot(page, { confirm: false, update: { version: "0.1.1" }, agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
+  await boot(page, { update: { version: "0.1.1" }, agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
   await openClaudeTab(page);
   await expect(page.getByLabel("Đang chạy").first()).toBeVisible();
   await page.getByTestId("update-banner").getByRole("button", { name: "Cập nhật" }).click();
-  await expect.poll(async () => (await callsTo(page, "plugin:dialog|message")).length).toBe(1);
+  await answer(page, false);
   expect(await callsTo(page, "plugin:updater|download_and_install")).toHaveLength(0);
 });
 
@@ -1972,6 +1985,7 @@ test("the quota popover shows only the account in use; other accounts live in Ma
   // Manage Accounts opens Settings › Accounts, where switching happens.
   await panel.getByRole("button", { name: /Manage Accounts/ }).click();
   await page.getByRole("button", { name: "Dùng me@side.example" }).click();
+  await answer(page, true);
   await expect.poll(async () => (await callsTo(page, "save_config")).at(-1)?.args.patch).toEqual({ claudeAccount: other });
 });
 
@@ -2170,6 +2184,7 @@ test("Settings › Accounts offers accounts found on this device and imports one
   await expect(page.getByText("Nhập từ thiết bị")).toBeVisible();
   await expect(page.getByText(/Orca/)).toHaveCount(0);
   await page.getByRole("button", { name: "Nhập vào ikeTerm" }).click();
+  await answer(page, true);
   await expect.poll(async () => (await callsTo(page, "device_import")).map((c) => c.args.id)).toEqual(["p1"]);
   await expect(page.getByText("Nhập từ thiết bị")).toHaveCount(0);
 });

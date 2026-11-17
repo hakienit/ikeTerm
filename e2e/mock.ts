@@ -24,8 +24,6 @@ export type Fake = {
   worktreeStatus?: Record<string, { changed: number; ahead: number | null; behind: number | null }>;
   usage?: Record<string, unknown>[];
   askAnswer?: string;
-  /** Answer of the native confirm dialog. */
-  confirm?: boolean;
   dirty?: boolean;
   snippets?: { name: string; text: string }[];
   /** JSON the app saved in the previous run. */
@@ -97,7 +95,6 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       tabUsage: {},
       usage: [],
       askAnswer: "answer",
-      confirm: true,
       dirty: false,
       session: null,
       sessionHits: [],
@@ -286,12 +283,6 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       save_clipboard_image: () => "/h/.iketerm/paste/clipboard-1.png",
       pty_resize: () => null,
       pty_kill: () => null,
-      // `ask` is a YesNo message dialog that answers "Yes" or "No".
-      "plugin:dialog|message": (a) => {
-        // `ask` with custom labels sends { OkCancelCustom: [ok, cancel] }, and the dialog answers the label that was pressed.
-        const custom = a.buttons?.OkCancelCustom;
-        return state.confirm ? (custom?.[0] ?? "Yes") : (custom?.[1] ?? "No");
-      },
       "plugin:dialog|open": () => state.pickFolder ?? state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
       "plugin:app|version": () => "0.1.7",

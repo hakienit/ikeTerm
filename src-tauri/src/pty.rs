@@ -109,6 +109,11 @@ pub fn pty_spawn(
         None => CommandBuilder::new(default_shell()),
     };
     cmd.env("TERM", "xterm-256color");
+    // An app opened from Finder gets no locale, so the shell runs in "C" and Backspace erases one byte of a
+    // Vietnamese letter, not the letter. Terminal.app sets a UTF-8 LANG the same way.
+    if ["LANG", "LC_ALL", "LC_CTYPE"].iter().all(|k| std::env::var_os(k).is_none()) {
+        cmd.env("LANG", "en_US.UTF-8");
+    }
     for (key, _) in std::env::vars() {
         if crate::claude::is_session_var(&key) {
             cmd.env_remove(key);
