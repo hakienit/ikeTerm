@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { History, Play, RefreshCw, X } from "lucide-react";
+import { History, Play, RefreshCw, Trash2, X } from "lucide-react";
+import { confirmDialog } from "@/components/ConfirmHost";
 import { AgentDot, elapsed, useNow } from "@/components/AgentStatus";
 import { basename, tabDir } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,23 @@ export function SessionsPanel({ repo, worktrees, tabs, agents, onOpen, onCloseTa
   const [query, setQuery] = useState("");
   const [past, setPast] = useState<Record<string, PastSession[]>>({});
   const [reload, setReload] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  async function trash(cwd: string, s: PastSession) {
+    const ok = await confirmDialog(tr('Xóa session "{name}"? Transcript được chuyển vào Thùng rác.', { name: s.title }), {
+      title: tr("Xóa session"),
+      kind: "warning",
+      okLabel: tr("Xóa"),
+      cancelLabel: tr("Hủy"),
+    });
+    if (!ok) return;
+    try {
+      await invoke("session_trash", { cwd, sessionId: s.sessionId });
+      setError(null);
+      setPast((p) => ({ ...p, [cwd]: (p[cwd] ?? []).filter((x) => x.sessionId !== s.sessionId) }));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
   const claudeTabs = tabs.filter((t) => isClaudeCommand(t.command));
   const openIds = claudeTabs.flatMap((t) => (agents[t.id]?.sessionId ? [agents[t.id].sessionId!] : []));
   const dirs = worktrees.filter((w) => !w.prunable).map((w) => w.path);
@@ -84,6 +102,11 @@ export function SessionsPanel({ repo, worktrees, tabs, agents, onOpen, onCloseTa
       <div className="px-3 pt-3">
         <Input aria-label={tr("Lọc sessions")} placeholder={tr("Lọc theo tên…")} value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
+      {error && (
+        <p role="alert" className="mx-3 mt-2 rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+          {error}
+        </p>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-4">
         {sections.length === 0 && (
           <div className="grid justify-items-center gap-3 px-4 py-10 text-center text-sm text-muted-foreground">
@@ -131,6 +154,16 @@ export function SessionsPanel({ repo, worktrees, tabs, agents, onOpen, onCloseTa
                     onClick={() => onResume(w.path, s)}
                   >
                     <Play />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-destructive"
+                    aria-label={tr("Xóa session {name}", { name: s.title })}
+                    title={tr("Xóa session")}
+                    onClick={() => void trash(w.path, s)}
+                  >
+                    <Trash2 />
                   </Button>
                 </li>
               ))}

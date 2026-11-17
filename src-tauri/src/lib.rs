@@ -49,6 +49,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             player::player_origin,
+            agents::session_trash,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,

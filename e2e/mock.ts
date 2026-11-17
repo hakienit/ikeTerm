@@ -162,6 +162,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       worktree_status: () => state.worktreeStatus,
       worktree_disk: () => state.worktreeDisk,
       past_sessions_in: (a) => state.pastSessions.filter((s: any) => !a.open.includes(s.sessionId)),
+      session_trash: (a) => {
+        state.pastSessions = state.pastSessions.filter((s: any) => s.sessionId !== a.sessionId);
+        return null;
+      },
       load_session: () => state.session,
       save_session: (a) => {
         state.saved = a.json;

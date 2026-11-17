@@ -231,6 +231,45 @@ pub fn past_sessions_in(app: AppHandle, cwd: String, open: Vec<String>) -> Resul
     Ok(past_sessions_all(&crate::accounts::projects_dirs(&app)?, &cwd, &open, 20))
 }
 
+/// Moves session `id` of folder `cwd` out of Claude's history: its transcript and its folder of subagent transcripts go
+/// to `trash`, each under a name no other file there has. Returns how many entries moved; 0 means it was not found.
+fn trash_session(projects: &[std::path::PathBuf], cwd: &str, id: &str, trash: &Path, stamp: u64) -> Result<usize, String> {
+    // A session id is a UUID; anything else could walk out of the projects folder.
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("bad session id".into());
+    }
+    let mut moved = 0;
+    for dir in projects.iter().map(|p| p.join(project_dir_name(cwd))) {
+        for name in [format!("{id}.jsonl"), id.to_owned()] {
+            let from = dir.join(&name);
+            if !from.exists() {
+                continue;
+            }
+            fs::create_dir_all(trash).map_err(|e| e.to_string())?;
+            let to = trash.join(format!("claude-session-{stamp}-{moved}-{name}"));
+            fs::rename(&from, &to).map_err(|e| e.to_string())?;
+            moved += 1;
+        }
+    }
+    Ok(moved)
+}
+
+/// Deletes a past session to the Trash (macOS), or to ikeTerm's own `trash` folder elsewhere, so it can be put back.
+#[tauri::command(async)]
+pub fn session_trash(app: AppHandle, cwd: String, session_id: String) -> Result<(), String> {
+    use tauri::Manager;
+    let trash = if cfg!(target_os = "macos") {
+        app.path().home_dir().map_err(|e| e.to_string())?.join(".Trash")
+    } else {
+        app.path().app_data_dir().map_err(|e| e.to_string())?.join("trash")
+    };
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    match trash_session(&crate::accounts::projects_dirs(&app)?, &cwd, &session_id, &trash, stamp)? {
+        0 => Err(crate::lang::tr("Không tìm thấy session này.", "This session was not found.")),
+        _ => Ok(()),
+    }
+}
+
 #[tauri::command(async)]
 pub fn session_search(app: AppHandle, session_ids: Vec<String>, query: String) -> Result<Vec<SessionHit>, String> {
     Ok(crate::accounts::projects_dirs(&app)?.iter().flat_map(|p| search_sessions(p, &session_ids, &query)).collect())
@@ -239,6 +278,26 @@ pub fn session_search(app: AppHandle, session_ids: Vec<String>, query: String) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trashed_session_moves_with_its_subagents_and_a_bad_id_is_refused() {
+        let root = std::env::temp_dir().join(format!("iketerm-trash-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let proj = root.join("projects").join(project_dir_name("/r/app"));
+        fs::create_dir_all(proj.join("s-1")).unwrap();
+        fs::write(proj.join("s-1.jsonl"), "{}").unwrap();
+        fs::write(proj.join("s-2.jsonl"), "{}").unwrap();
+        let trash = root.join("trash");
+        let projects = vec![root.join("projects")];
+        assert_eq!(trash_session(&projects, "/r/app", "s-1", &trash, 7).unwrap(), 2);
+        assert!(!proj.join("s-1.jsonl").exists() && !proj.join("s-1").exists());
+        assert!(proj.join("s-2.jsonl").exists(), "other sessions stay");
+        assert_eq!(fs::read_dir(&trash).unwrap().count(), 2);
+        assert_eq!(trash_session(&projects, "/r/app", "s-1", &trash, 8).unwrap(), 0);
+        assert!(trash_session(&projects, "/r/app", "../s-2", &trash, 9).is_err());
+        assert!(proj.join("s-2.jsonl").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
     use std::io::Read;
 
     #[test]

@@ -174,4 +174,33 @@
   html {
     @apply font-sans;
   }
+  /* Cursors like a desktop app. Labels and other static text show the arrow, not an I-beam; text fields show the I-beam.
+     Tailwind v4 dropped the pointer on buttons, so everything clickable gets it back here. The terminal keeps
+     xterm's own cursors. Utilities still win, for resize handles and drag areas. */
+  body {
+    cursor: default;
+  }
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]),
+  textarea,
+  [contenteditable="true"] {
+    cursor: text;
+  }
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled),
+  summary,
+  label[for],
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"],
+  [role="switch"],
+  [role="radio"],
+  [role="checkbox"],
+  [role="option"]:not([aria-disabled="true"]),
+  [role="menuitem"]:not([aria-disabled="true"]),
+  [role="menuitemcheckbox"],
+  [role="menuitemradio"] {
+    cursor: pointer;
+  }
 }

@@ -2373,3 +2373,28 @@ test("the Sessions panel lists the repo's open and past Claude sessions by workt
     .poll(async () => (await callsTo(page, "pty_spawn")).map((c) => [c.args.command, c.args.cwd]).at(-1))
     .toEqual([["claude", "--resume", "old-1"], "/w/app/t1"]);
 });
+
+test("a past session is deleted from the Sessions panel only after a confirmation", async ({ page }) => {
+  await boot(page, { pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() - 3600_000 }] });
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.getByRole("button", { name: "Sessions của repo" }).click();
+  const t1 = page.getByRole("complementary", { name: "Sessions" }).getByRole("region", { name: "t1" });
+  await t1.getByRole("button", { name: "Xóa session fix the login bug" }).click();
+  expect(await answer(page, false)).toContain("Thùng rác");
+  expect(await callsTo(page, "session_trash")).toHaveLength(0);
+  await t1.getByRole("button", { name: "Xóa session fix the login bug" }).click();
+  await answer(page, true);
+  expect((await callsTo(page, "session_trash"))[0].args).toEqual({ cwd: "/w/app/t1", sessionId: "old-1" });
+  await expect(t1).toHaveCount(0);
+});
+
+test("cursors: buttons and menu items point, static text shows the arrow, text fields the I-beam", async ({ page }) => {
+  await boot(page);
+  const cursor = (l: import("@playwright/test").Locator) => l.evaluate((el) => getComputedStyle(el).cursor);
+  expect(await cursor(page.getByRole("button", { name: "Cài đặt" }).first())).toBe("pointer");
+  expect(await cursor(page.locator("aside").getByText("app", { exact: true }).first())).toBe("pointer");
+  expect(await cursor(page.locator("header span").first())).toBe("default");
+  await page.keyboard.press(`${mod}+t`);
+  expect(await cursor(page.getByRole("option").first())).toBe("pointer");
+  expect(await cursor(page.getByRole("combobox").or(page.locator("[cmdk-input]")).first())).toBe("text");
+});
