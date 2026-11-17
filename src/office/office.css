@@ -2,6 +2,8 @@
    .office-root so nothing leaks into the rest of the app. */
 .office-root {
   & {
+    /* chat card: room for a terminal of about 80 columns */
+    --chatw: clamp(460px, 48vw, 720px);
     --bg: #0c0810;
     --side: #140d19;
     --card: #1b1222;
@@ -211,13 +213,20 @@
     position: absolute;
     top: 12px;
     left: 12px;
-    bottom: 12px;
+    max-height: calc(100% - 24px);
     width: 148px;
     display: flex;
     flex-direction: column;
     gap: 12px;
     overflow-y: auto;
     scrollbar-width: none;
+    /* solid panel so the rail reads apart from the 3D scene behind it */
+    padding: 10px 8px;
+    background: color-mix(in srgb, var(--card) 94%, transparent);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: 0 4px 16px #0006;
+    backdrop-filter: blur(6px);
   }
   #of-hud .grp {
     display: flex;
@@ -703,7 +712,7 @@
   }
   #of-card.chat {
     background: var(--side);
-    width: clamp(440px, 36vw, 600px);
+    width: var(--chatw);
     max-height: none;
     display: none;
     flex-direction: column;
@@ -793,20 +802,21 @@
     color: var(--mut);
     font-size: 12px;
   }
-  #of-card.chat .compose {
-    border-top: 1px solid var(--line);
-    padding: 10px 14px 12px;
-    display: grid;
-    gap: 6px;
+  /* the tab's own terminal, borrowed from its pane (see showCard) */
+  #of-card.chat .term {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    background: var(--terminal);
   }
-  #of-card.chat .compose .row {
-    display: flex;
-    gap: 6px;
-    align-items: flex-end;
+  #of-card.chat .term > div {
+    position: absolute;
+    inset: 8px 4px 8px 10px;
+    height: auto;
   }
-  #of-card.chat .compose textarea {
-    min-height: 38px;
-    max-height: 140px;
+  #of-card.chat .queued {
+    margin: 8px 14px 0;
+    align-self: flex-start;
   }
   footer {
     display: none;
@@ -845,7 +855,7 @@
     display: none;
   }
   main:has(#of-card.chat[style*="flex"]) #of-player:not([style*="left"]) {
-    right: calc(clamp(440px, 36vw, 600px) + 24px);
+    right: calc(var(--chatw) + 24px);
   }
   #of-player {
     position: absolute;

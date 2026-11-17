@@ -9,7 +9,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import "@xterm/xterm/css/xterm.css";
 import { terminalTrace } from "../lib/stackTrace";
-import { fontSize, searches, terminals } from "../lib/terminals";
+import { fontSize, hosts, searches, terminals } from "../lib/terminals";
 import { terminalTheme } from "../lib/themes";
 import { shellQuote } from "../lib/shellQuote";
 import { tr } from "@/lib/i18n";
@@ -58,6 +58,7 @@ export function TerminalView({ id, command, cwd, configDir = null, active, onSpa
     });
     termRef.current = term;
     terminals.set(id, term);
+    hosts.set(id, host);
     const fit = new FitAddon();
     term.loadAddon(fit);
     const search = new SearchAddon();
@@ -193,6 +194,7 @@ export function TerminalView({ id, command, cwd, configDir = null, active, onSpa
       listeningExit.then((unlisten) => unlisten());
       invoke("pty_kill", { id }).catch(() => {});
       terminals.delete(id);
+      hosts.delete(id);
       searches.delete(id);
       termRef.current = null;
       term.dispose();

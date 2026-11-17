@@ -154,3 +154,13 @@ Evidence: headless Chromium, no console errors; dropdown keyboard selection, act
 Every pane header carries its worktree chip, model and effort; Claude panes have the context footer. Evidence: headless Chromium, no page errors; drag, dialog and both modes exercised by script; no horizontal scroll at 390 px.
 
 Selection (user, 2026-11-17): A + S2 (count chip) + G1, plus a view menu at the top of the sidebar and collapsible projects. Implemented: sidebar view menu (fold worktrees without tabs, git numbers, subagent chip, sort by attention or name, collapse/expand every project), per-project collapse kept in localStorage, primary worktree pinned with ★ and a colour swatch per worktree, folding starts at three worktrees without tabs, more padding on rows and a 288 px default width. Grid: its own pane list saved with the session, tabs dragged from the sidebar (pointer events, since Tauri takes HTML5 drag and drop) replace a pane or add one, ⌘⇧D opens New pane (repo, worktree or a new one, preset, first prompt), ⌘D still splits with a shell, pane headers carry the worktree chip.
+
+## 2026-11-17: Sources + Diffs
+
+File: `2026-11-17-sources-diffs.html`. Request: turn the Changes panel into Sources + Diffs, so files can be read in an IDE-like view.
+
+| ID | Option | Status |
+| --- | --- | --- |
+| A | Left rail switches Sources (file tree with a filter; changed files carry M / A / D, folders a dot) and Changes (commit, push, changed files as today). Right side opens files in tabs; each file shows Source (whole file, change marks in the gutter) or Diff (unified or two columns). Read-only. Panel on the right or full screen | Draft |
+
+Sample data only. Evidence: headless Chromium, no page errors, tree, tabs, Source, Diff and two-column views exercised by script; no horizontal scroll at 390 px.

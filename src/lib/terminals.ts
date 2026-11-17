@@ -4,6 +4,9 @@ import type { SearchAddon } from "@xterm/addon-search";
 /** Live terminals by tab id, so the app can read a selection or paste into a tab. */
 export const terminals = new Map<string, Terminal>();
 
+/** Element each live terminal is drawn in, by tab id. The Office chat card borrows it and puts it back. */
+export const hosts = new Map<string, HTMLElement>();
+
 /** Search addon of each live terminal, by tab id. */
 export const searches = new Map<string, SearchAddon>();
 

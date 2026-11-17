@@ -72,6 +72,8 @@ pub fn run() {
             git::worktree_status,
             git::worktree_changes,
             git::file_diff,
+            git::file_read,
+            git::worktree_files,
             git::worktree_diffstat,
             git::worktree_run_check,
             git::repo_scripts,

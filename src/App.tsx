@@ -32,6 +32,7 @@ import { AgentsBoard } from "@/components/AgentsBoard";
 const OfficeView = lazy(() => import("@/components/OfficeView"));
 import { TerminalView } from "@/components/TerminalView";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { ErrorToast } from "@/components/ErrorToast";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -540,14 +541,6 @@ export default function App() {
     pendingPrompts.current[id] = prompt;
     stayInOffice.current = true; // the new desk appears in the office; the user stays there
   }
-  /** Office chat: submit now when the agent is idle, else queue it for when it turns idle. */
-  function officeSend(id: string, text: string) {
-    const status = agents[id]?.status;
-    // Only idle: on a waiting prompt the Enter after the paste would pick its default answer ("Yes").
-    if (status === "idle") submitPrompt(id, text).catch((e) => setError(String(e)));
-    else setQueued((q) => ({ ...q, [id]: text }));
-  }
-
   /** Esc interrupts the turn that Claude Code is on and keeps the tab and the session. ponytail: background commands it started keep running. Kill the process tree if people need that. */
   function stopAgent(id: string) {
     invoke("pty_write", { id, data: "\x1b" }).catch((e) => setError(String(e)));
@@ -1108,11 +1101,7 @@ export default function App() {
               busyCount={busyCount}
             />
             <UpdateBanner busyCount={busyCount} />
-            {error && (
-              <Alert variant="destructive" className="rounded-none">
-                <AlertDescription className="whitespace-pre-wrap">{error}</AlertDescription>
-              </Alert>
-            )}
+            <ErrorToast message={error} onClose={() => setError(null)} />
             {notice && (
               <Alert role="status" className="flex items-center gap-3 rounded-none">
                 <AlertDescription className="flex-1">{notice}</AlertDescription>
@@ -1167,24 +1156,25 @@ export default function App() {
                             onPointerDown={visible.length > 1 ? (e) => startPaneDrag(e, t.id) : undefined}
                             title={visible.length > 1 ? tr("Kéo thả lên pane khác để đổi chỗ") : undefined}
                             className={cn(
-                              "flex h-[42px] shrink-0 items-center gap-2.5 border-b bg-sidebar px-3.5 text-xs text-muted-foreground",
+                              // A size container: as the pane narrows, model, usage and monitor info leave first, so the title, status and buttons keep fitting inside the padding.
+                              "@container flex h-[42px] shrink-0 items-center gap-2.5 overflow-hidden border-b bg-sidebar px-3.5 text-xs text-muted-foreground",
                               visible.length > 1 && "cursor-grab",
                               drag && "cursor-grabbing",
                               t.id === activeId && "text-foreground",
                             )}
                           >
                             <TabIcon tab={t} className="size-3.5 shrink-0" />
-                            <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                            <span className="min-w-10 flex-1 truncate">{t.title}</span>
                             {grid && visible.length > 1 && t.repo && (
                               <PaneWorktree tab={t} list={worktrees[t.repo] ?? []} showRepo={visible.some((v) => v.repo !== t.repo)} />
                             )}
                             {infoOf(t)?.model && (
-                              <span className="shrink-0 truncate" title={tr("Model và effort của phiên Claude")}>
+                              <span className="shrink-0 truncate @max-[640px]:hidden" title={tr("Model và effort của phiên Claude")}>
                                 {[modelName(infoOf(t)!.model!), infoOf(t)!.effort].filter(Boolean).join(" · ")}
                               </span>
                             )}
                             {usage[t.id] && (
-                              <span title={tr("CPU và bộ nhớ của tab, gồm mọi tiến trình con")} className="shrink-0 tabular-nums">
+                              <span title={tr("CPU và bộ nhớ của tab, gồm mọi tiến trình con")} className="shrink-0 tabular-nums @max-[520px]:hidden">
                                 {usageText(usage[t.id])}
                               </span>
                             )}
@@ -1193,15 +1183,17 @@ export default function App() {
                               <button
                                 type="button"
                                 className="flex shrink-0 items-center gap-1 rounded-[5px] bg-state-busy/15 px-1.5 py-0.5 text-[11px] text-state-busy hover:bg-state-busy/25"
+                                aria-label={tr("{count} tác vụ nền", { count: runningTasks(t.id) })}
                                 title={tr("Lệnh nền và subagent đang chạy. Bấm để xem và dừng.")}
                                 onClick={() => setTasksOpen(true)}
                               >
                                 <Cpu className="size-3" />
-                                {tr("{count} tác vụ nền", { count: runningTasks(t.id) })}
+                                <span className="@max-[420px]:hidden">{tr("{count} tác vụ nền", { count: runningTasks(t.id) })}</span>
+                                <span className="@min-[420px]:hidden">{runningTasks(t.id)}</span>
                               </button>
                             )}
                             {monitorCounts[t.id] > 0 && (
-                              <span className="flex shrink-0 items-center gap-1 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-[11px] text-primary">
+                              <span className="flex shrink-0 items-center gap-1 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-[11px] text-primary @max-[560px]:hidden">
                                 <Activity className="size-3" />
                                 {tr("nhận từ {count} monitor", { count: monitorCounts[t.id] })}
                               </span>
@@ -1212,7 +1204,7 @@ export default function App() {
                               agents[t.id] && (
                                 <>
                                   <AgentDot agent={agents[t.id]} />
-                                  <StatusPill agent={agents[t.id]} />
+                                  <StatusPill agent={agents[t.id]} className="@max-[340px]:hidden" />
                                 </>
                               )
                             )}
@@ -1309,7 +1301,6 @@ export default function App() {
                     worktrees={worktrees}
                     usage={usage}
                     queued={queued}
-                    onSend={officeSend}
                     onOpen={selectTab}
                     onAssign={assignTask}
                     onError={setError}

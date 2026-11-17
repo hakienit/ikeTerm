@@ -240,6 +240,34 @@ fn inside_worktree(file: &str) -> bool {
     !file.is_empty() && p.is_relative() && p.components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
+const MAX_SOURCE_BYTES: u64 = 1_000_000;
+
+/// Text of one file of the worktree, for the Sources view. Nothing outside the worktree is read, also not through a symlink.
+fn read_source(path: &str, file: &str) -> Result<String, String> {
+    let invalid = || tr(format!("Đường dẫn không hợp lệ: {file}"), format!("Invalid path: {file}"));
+    if !inside_worktree(file) {
+        return Err(invalid());
+    }
+    let root = fs::canonicalize(path).map_err(|e| e.to_string())?;
+    let real = fs::canonicalize(root.join(file)).map_err(|_| tr("File không còn trên đĩa.", "The file is no longer on disk."))?;
+    if !real.starts_with(&root) {
+        return Err(invalid());
+    }
+    let meta = fs::metadata(&real).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err(invalid());
+    }
+    if meta.len() > MAX_SOURCE_BYTES {
+        let kb = meta.len() / 1000;
+        return Err(tr(format!("File quá lớn để xem ({kb} KB)."), format!("The file is too large to show ({kb} KB).")));
+    }
+    let bytes = fs::read(&real).map_err(|e| e.to_string())?;
+    if bytes.contains(&0) {
+        return Err(tr("File nhị phân, không xem được.", "A binary file cannot be shown."));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// `git diff --no-index <flag> /dev/null file`: an untracked file against nothing.
 fn diff_untracked(path: &str, flag: &str, file: &str) -> Result<String, String> {
     diff_untracked_bytes(path, flag, file).map(|out| String::from_utf8_lossy(&out).into_owned())
@@ -320,6 +348,40 @@ fn file_diff_side(path: &str, file: &str, untracked: bool, ignore_ws: bool, side
     })
 }
 
+/// Pid of the Claude Code session that locked a worktree, from git's lock reason:
+/// "claude session <name> (pid 3600 start Tue Nov 17 01:39:53 2026)". None for any other lock.
+fn claude_lock_pid(reason: &str) -> Option<u32> {
+    reason.strip_prefix("claude session ")?.rsplit_once("(pid ")?.1.split(' ').next()?.parse().ok()
+}
+
+/// ponytail: the pid alone, so a pid reused by another process reads as a running session; compare the lock's start time if that ever bites.
+fn pid_alive(pid: u32) -> bool {
+    let mut cmd = Command::new(if cfg!(windows) { "tasklist" } else { "kill" });
+    crate::platform::hide_window(&mut cmd);
+    if cfg!(windows) {
+        let out = cmd.args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]).output();
+        out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")))
+    } else {
+        cmd.args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+    }
+}
+
+/// Claude Code locks a worktree while a session works in it, and a session that was killed leaves its lock behind.
+/// That stale lock is dropped. A running session keeps its worktree, and a lock from anyone else is left to git.
+fn drop_stale_lock(repo: &str, path: &str) -> Result<(), String> {
+    let list = git(repo, &["worktree", "list", "--porcelain"])?;
+    let entry = format!("worktree {path}");
+    let reason = list.split("\n\n").find(|b| b.lines().next() == Some(&entry)).and_then(|b| b.lines().find_map(|l| l.strip_prefix("locked ")));
+    match reason.and_then(claude_lock_pid) {
+        Some(pid) if pid_alive(pid) => Err(tr(
+            format!("Một phiên Claude đang chạy trong worktree này (pid {pid}). Thoát phiên đó rồi xóa lại."),
+            format!("A Claude session is running in this worktree (pid {pid}). Exit it, then delete again."),
+        )),
+        Some(_) => git(repo, &["worktree", "unlock", "--", path]).map(|_| ()),
+        None => Ok(()),
+    }
+}
+
 /// Removes the worktree directory. The branch stays. Without `force`, git refuses a dirty tree.
 /// With `force`, uncommitted work (untracked files included) is stashed first, so it survives in `git stash list`.
 /// If the stash fails, nothing is removed.
@@ -329,6 +391,7 @@ fn remove_worktree(repo: &str, path: &str, force: bool) -> Result<(), String> {
         Some(w) if w.is_main => return Err(tr("Không xóa được worktree chính của repo.", "The main worktree of the repo cannot be deleted.")),
         Some(w) => w.branch.clone().unwrap_or_else(|| path.to_owned()),
     };
+    drop_stale_lock(repo, path)?;
     let mut args = vec!["worktree", "remove"];
     if force {
         args.push("--force");
@@ -639,6 +702,18 @@ pub fn worktree_status(paths: Vec<String>) -> HashMap<String, WorktreeStatus> {
 #[tauri::command(async)]
 pub fn worktree_changes(path: String) -> Result<Vec<Change>, String> {
     Ok(parse_changes(&git(&path, &["--no-optional-locks", "status", "--porcelain=v1", "-uall", "-z"])?))
+}
+
+/// Tracked and untracked files of the worktree, relative to it. Ignored files are left out.
+#[tauri::command(async)]
+pub fn worktree_files(path: String) -> Result<Vec<String>, String> {
+    let out = git(&path, &["--no-optional-locks", "ls-files", "--cached", "--others", "--exclude-standard", "-z"])?;
+    Ok(out.split('\0').filter(|f| !f.is_empty()).map(str::to_owned).collect())
+}
+
+#[tauri::command(async)]
+pub fn file_read(path: String, file: String) -> Result<String, String> {
+    read_source(&path, &file)
 }
 
 #[tauri::command(async)]
@@ -1198,6 +1273,76 @@ mod tests {
         assert!(apply_change(repo_str, &from, &from, "a.txt", false).is_err(), "same worktree");
         assert!(apply_change(repo_str, &from, "/tmp", "a.txt", false).is_err(), "not a worktree of the repo");
         assert!(apply_change(repo_str, &from, &to, "../a.txt", false).is_err(), "path escapes the worktree");
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn sources_list_files_and_read_only_text_inside_the_worktree() {
+        let base = std::env::temp_dir().join(format!("iketerm-src-{}", std::process::id()));
+        let repo = base.join("repo");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        run(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("src/a.ts"), "let a = 1;\n").unwrap();
+        fs::write(repo.join(".gitignore"), "secret.env\n").unwrap();
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", "init"]);
+        fs::write(repo.join("new.txt"), "new").unwrap();
+        fs::write(repo.join("secret.env"), "KEY=1").unwrap();
+        fs::write(repo.join("bin.dat"), [1u8, 0, 2]).unwrap();
+        fs::write(base.join("outside.txt"), "outside").unwrap();
+        let repo_str = repo.to_str().unwrap();
+
+        let mut files = worktree_files(repo_str.to_owned()).unwrap();
+        files.sort();
+        assert_eq!(files, [".gitignore", "bin.dat", "new.txt", "src/a.ts"], "tracked and untracked, not ignored");
+        assert_eq!(read_source(repo_str, "src/a.ts").unwrap(), "let a = 1;\n");
+        assert!(read_source(repo_str, "../outside.txt").is_err(), "a path out of the worktree");
+        assert!(read_source(repo_str, "src").is_err(), "a folder");
+        assert!(read_source(repo_str, "gone.txt").is_err(), "a missing file");
+        assert!(read_source(repo_str, "bin.dat").is_err(), "a binary file");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(base.join("outside.txt"), repo.join("link.txt")).unwrap();
+            assert!(read_source(repo_str, "link.txt").is_err(), "a symlink out of the worktree");
+        }
+        fs::write(repo.join("big.txt"), vec![b'x'; MAX_SOURCE_BYTES as usize + 1]).unwrap();
+        assert!(read_source(repo_str, "big.txt").is_err(), "a file over the size limit");
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn removal_drops_a_lock_left_by_a_dead_claude_session_only() {
+        assert_eq!(claude_lock_pid("claude session fix-x (pid 3600 start Tue Nov 17 01:39:53 2026)"), Some(3600));
+        assert_eq!(claude_lock_pid("on a USB drive (pid 12 start now)"), None, "someone else's lock");
+        let base = std::env::temp_dir().join(format!("iketerm-lock-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let base = fs::canonicalize(&base).unwrap();
+        let base = std::path::PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+        let repo = base.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        run(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("a.txt"), "a").unwrap();
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", "init"]);
+        let repo_str = repo.to_str().unwrap();
+        let wt = add_worktree(repo_str, &base.join("wts"), "locked", "locked").unwrap();
+        let lock = |reason: &str| run(&repo, &["worktree", "lock", "--reason", reason, &wt.path]);
+
+        lock(&format!("claude session live (pid {} start now)", std::process::id()));
+        let err = remove_worktree(repo_str, &wt.path, false).unwrap_err();
+        assert!(err.contains(&std::process::id().to_string()), "a running session keeps its worktree: {err}");
+        run(&repo, &["worktree", "unlock", &wt.path]);
+
+        lock("kept by hand");
+        assert!(remove_worktree(repo_str, &wt.path, false).is_err(), "a lock that is not Claude's stays");
+        run(&repo, &["worktree", "unlock", &wt.path]);
+
+        let mut child = Command::new(if cfg!(windows) { "cmd" } else { "true" }).args(if cfg!(windows) { &["/c", "exit"][..] } else { &[] }).spawn().unwrap();
+        let dead = child.id();
+        child.wait().unwrap();
+        lock(&format!("claude session done (pid {dead} start now)"));
+        remove_worktree(repo_str, &wt.path, false).unwrap();
+        assert!(!Path::new(&wt.path).exists());
         fs::remove_dir_all(&base).unwrap();
     }
 

@@ -80,7 +80,11 @@ export function SessionsPanel({ repo, worktrees, tabs, agents, onOpen, onCloseTa
     .filter((s) => s.open.length > 0 || s.past.length > 0);
 
   return (
-    <aside style={{ width }} aria-label={tr("Sessions")} className="relative flex min-h-0 shrink-0 flex-col border-l bg-sidebar text-sidebar-foreground">
+    <aside
+      style={{ width, maxWidth: "max(280px, 100vw - 640px)" }}
+      aria-label={tr("Sessions")}
+      className="relative flex min-h-0 shrink-0 flex-col border-l bg-sidebar text-sidebar-foreground"
+    >
       <div
         role="separator"
         aria-orientation="vertical"

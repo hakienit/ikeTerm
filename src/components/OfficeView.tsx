@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { basename, branchOf, tabDir } from "@/components/Sidebar";
+import { hosts } from "@/lib/terminals";
 import { tr, useLang } from "@/lib/i18n";
 import { officeMode } from "@/lib/officeMode";
 import { currentThemeId } from "@/lib/themes";
@@ -47,7 +48,6 @@ type Props = {
   usage: Record<string, TabUsage>;
   queued: Record<string, string>;
   /** Pastes and submits now when the agent is idle or waiting, else queues it. */
-  onSend: (id: string, text: string) => void;
   onOpen: (tab: Tab) => void;
   /** Opens an agent tab in a worktree and pastes `prompt` once the agent is up. */
   onAssign: (repo: string | null, cwd: string | null, kind: string, prompt: string) => void;
@@ -78,7 +78,6 @@ export default function OfficeView({
   worktrees,
   usage,
   queued,
-  onSend,
   onOpen,
   onAssign,
   onError,
@@ -96,7 +95,6 @@ export default function OfficeView({
   const live = useRef({
     tabs,
     agents,
-    onSend,
     onOpen,
     onAssign,
     onError,
@@ -104,7 +102,7 @@ export default function OfficeView({
     onStopTask,
     keys: new Map<string, { repo: string | null; cwd: string | null }>(),
   });
-  live.current = { ...live.current, tabs, agents, onSend, onOpen, onAssign, onError, onMonitor, onStopTask };
+  live.current = { ...live.current, tabs, agents, onOpen, onAssign, onError, onMonitor, onStopTask };
 
   const ports = useListeningPorts(
     tabs.flatMap((t) => (t.pid ? [t.pid] : [])),
@@ -182,7 +180,7 @@ export default function OfficeView({
       s = mountOffice(
         el,
         {
-          send: (id, text) => live.current.onSend(id, text),
+          terminal: (id) => hosts.get(id) ?? null,
           // Status is polled, so the prompt may have closed since the pin was drawn; then the key would land in the input box.
           answer: (id, index) => {
             if (live.current.agents[id]?.status === "waiting") void write(id, ["1", "2", "\x1b"][index] ?? "\x1b").catch(fail);

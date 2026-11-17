@@ -65,8 +65,8 @@ export type OfficeSession = {
 export type OfficeAction = "compact" | "handoff" | "stop" | "clear" | "exit" | "open";
 
 export type OfficeCallbacks = {
-  /** Send now when the agent is idle or waiting, else queue it until idle. */
-  send(agentId: string, text: string): void;
+  /** Element holding the tab's live terminal, for the chat card to borrow. Null when the agent has no tab. */
+  terminal?(agentId: string): HTMLElement | null;
   /** Answer the agent's `ask` with option `index`. */
   answer(agentId: string, index: number): void;
   act(agentId: string, action: OfficeAction): void;

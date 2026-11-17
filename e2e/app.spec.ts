@@ -684,6 +684,43 @@ async function openChanges(page: Page) {
   await page.keyboard.press(`${mod}+Shift+g`);
 }
 
+test("Sources lists the worktree's files, opens one read-only with change marks, and switches it to its diff", async ({ page }) => {
+  await boot(page, {
+    changes: [{ path: "src/a.ts", status: "M" }],
+    diffs: { "src/a.ts": "@@ -1,2 +1,3 @@\n keep\n-old\n+new\n+added" },
+    sources: { "src/a.ts": "keep\nnew\nadded", "README.md": "# app" },
+  });
+  await openChanges(page);
+  await page.getByRole("button", { name: "Sources", exact: true }).click();
+  const tree = page.getByRole("list", { name: "Cây file" });
+  await expect(tree.getByRole("button")).toHaveText(["src", "README.md"]);
+  await tree.getByRole("button", { name: "src" }).click();
+  await tree.getByRole("button", { name: /^a\.ts/ }).click();
+  const source = page.getByLabel("Source src/a.ts");
+  await expect(source).toContainText("keep");
+  await expect(source.locator("[data-mark=mod]")).toHaveText("2");
+  await expect(source.locator("[data-mark=add]")).toHaveText("3");
+  await expect.poll(async () => (await callsTo(page, "file_read")).at(-1)?.args).toEqual({ path: "/r/app", file: "src/a.ts" });
+  // The same file as a diff, in the same tab.
+  await page.getByRole("button", { name: "Diff", exact: true }).click();
+  await expect(page.getByLabel("Diff src/a.ts")).toContainText("+added");
+  // An unchanged file opens in a second tab and has no diff.
+  await tree.getByRole("button", { name: "README.md" }).click();
+  await expect(page.getByLabel("Source README.md")).toContainText("# app");
+  await expect(page.getByRole("tab")).toHaveText(["Ma.ts", "README.md"]);
+  await expect(page.getByRole("button", { name: "Diff", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Đóng README.md" }).click();
+  await expect(page.getByLabel("Diff src/a.ts")).toBeVisible();
+  // The filter lists matches flat; full screen covers the window and goes back.
+  await page.getByRole("textbox", { name: "Tìm file" }).fill("read");
+  await expect(tree.getByRole("button")).toHaveText(["README.md"]);
+  await page.getByRole("button", { name: "Toàn màn hình" }).click();
+  const panel = page.getByRole("complementary", { name: "Panel thay đổi" });
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(page.viewportSize()!.width);
+  await page.getByRole("button", { name: "Thu panel về bên phải" }).click();
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeLessThan(page.viewportSize()!.width);
+});
+
 test("the Changes panel stages, unstages and commits files", async ({ page }) => {
   await boot(page, {
     changes: [
@@ -802,6 +839,8 @@ test("the diff can show old and new side by side", async ({ page }) => {
 
 test("the diff starts at its first hunk, wraps long lines, and the panel resizes", async ({ page }) => {
   const long = "x".repeat(300);
+  // Wide enough that the panel is not held at its cap (the window less 640 px for the terminal and top bar).
+  await page.setViewportSize({ width: 1600, height: 900 });
   await boot(page, {
     changes: [{ path: "src/a.ts", status: "M" }],
     diffs: { "src/a.ts": `diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+${long}` },
@@ -2195,17 +2234,53 @@ test("the background work panel lists a tab's running command and stops only tha
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "s1", name: null } } });
   await page.evaluate(() => {
     const s = (window as any).__fake.state;
-    s.activity = { s1: { subagents: [], tasks: [{ id: "b7", running: true, lastActivity: null, tail: "VITE ready\nLocal: http://localhost:5173/" }] } };
+    s.activity = {
+      s1: { subagents: [], tasks: [{ id: "b7", running: true, lastActivity: null, tail: "VITE ready\nLocal: http://localhost:5173/ " + "x".repeat(300) }] },
+    };
   });
   await openClaudeTab(page);
   const pane = page.locator("[data-pane-header]");
   await expect(pane.getByRole("button", { name: "1 tác vụ nền" })).toBeVisible({ timeout: 15000 });
   await pane.getByRole("button", { name: "1 tác vụ nền" }).click();
   const panel = page.getByRole("complementary", { name: "Tác vụ nền" });
-  await expect(panel.getByText("Local: http://localhost:5173/")).toBeVisible();
+  await expect(panel.getByText(/^Local: http:\/\/localhost:5173\//)).toBeVisible();
+  // A long output line is cut with an ellipsis, so the stop button stays inside the card.
+  const card = (await panel.getByRole("region", { name: "Claude" }).boundingBox())!;
+  const stopBox = (await panel.getByRole("button", { name: "Dừng lệnh nền b7" }).boundingBox())!;
+  expect(stopBox.x + stopBox.width).toBeLessThanOrEqual(card.x + card.width);
   await panel.getByRole("button", { name: "Dừng lệnh nền b7" }).click();
   await expect.poll(async () => (await callsTo(page, "task_stop")).map((c) => c.args)).toEqual([{ pid: 4000, task: "b7" }]);
   await expect(page.getByText("Đã dừng lệnh nền b7.")).toBeVisible();
+});
+
+test("a narrow pane header keeps its title, status and close button inside the pane", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 600 });
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "s1", name: null } }, tabUsage: { 4000: { cpu: 15, rssKb: 407552 } } });
+  await page.evaluate(() => {
+    (window as any).__fake.state.activity = { s1: { subagents: [], tasks: [{ id: "b7", running: true, lastActivity: null, tail: "x" }] } };
+  });
+  await openClaudeTab(page);
+  const header = page.locator("[data-pane-header]").filter({ has: page.getByRole("button", { name: "Đóng Claude" }) });
+  await expect(header.getByRole("button", { name: /tác vụ nền/ })).toBeAttached({ timeout: 15000 });
+  const box = (await header.boundingBox())!;
+  const close = (await header.getByRole("button", { name: "Đóng Claude" }).boundingBox())!;
+  expect(close.x + close.width).toBeLessThanOrEqual(box.x + box.width);
+  expect((await header.getByText("Claude", { exact: true }).boundingBox())!.width).toBeGreaterThan(30);
+  expect(await header.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test("in a narrow window the empty background work panel stays inside the window", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await boot(page);
+  await page
+    .getByRole("button", { name: /^Tác vụ nền/ })
+    .first()
+    .click();
+  const panel = page.getByRole("complementary", { name: "Tác vụ nền" });
+  await expect(panel.getByText(/Không có lệnh nền/)).toBeVisible();
+  const box = (await panel.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(800);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(800);
 });
 
 test("the Changes panel picks up a new file by itself, and window focus or show never starts a second poll loop", async ({ page }) => {
@@ -2397,4 +2472,22 @@ test("cursors: buttons and menu items point, static text shows the arrow, text f
   await page.keyboard.press(`${mod}+t`);
   expect(await cursor(page.getByRole("option").first())).toBe("pointer");
   expect(await cursor(page.getByRole("combobox").or(page.locator("[cmdk-input]")).first())).toBe("text");
+});
+
+test("an error shows as a toast in the bottom-right corner that does not move the panel, and closes", async ({ page }) => {
+  await boot(page, { mergeConflict: true });
+  await openChanges(page);
+  const branch = page.getByRole("button", { name: "Branch hiện tại: main" });
+  const before = (await branch.boundingBox())!.y;
+  await page.getByRole("button", { name: "Merge vào main" }).click();
+  await page.getByRole("menuitem", { name: "t1" }).click();
+  const toast = page.locator("#toasts [role=alert]");
+  await expect(toast).toContainText("CONFLICT");
+  const box = (await toast.boundingBox())!;
+  const view = page.viewportSize()!;
+  expect(box.x + box.width).toBeGreaterThan(view.width - 40);
+  expect(box.y + box.height).toBeGreaterThan(view.height - 40);
+  expect((await branch.boundingBox())!.y).toBe(before);
+  await toast.getByRole("button", { name: "Đóng" }).click();
+  await expect(toast).toHaveCount(0);
 });

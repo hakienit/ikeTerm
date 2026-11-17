@@ -46,6 +46,10 @@ export type Fake = {
   sessionHits?: { sessionId: string; snippet: string }[];
   changes?: { path: string; status: string; staged?: boolean; unstaged?: boolean }[];
   diffs?: Record<string, string>;
+  /** What `worktree_files` lists. Defaults to the changed files and those in `sources`. */
+  files?: string[];
+  /** File text that `file_read` returns, by path. */
+  sources?: Record<string, string>;
   /** The release `plugin:updater|check` finds. Null means the app is current. */
   update?: { version: string; body?: string } | null;
   /** Makes `plugin:updater|check` reject, as when offline. */
@@ -249,6 +253,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       claude_accounts: () => state.accounts ?? [{ id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true }],
       file_diff: (a) => state.diffs[a.file] ?? "",
+      worktree_files: () => state.files ?? [...new Set([...state.changes.map((c: any) => c.path), ...Object.keys(state.sources ?? {})])],
+      file_read: (a) => {
+        if (state.sources?.[a.file] === undefined) throw "The file is no longer on disk.";
+        return state.sources[a.file];
+      },
       agent_status: (a) => Object.fromEntries(a.pids.filter((p: number) => state.agents[p]).map((p: number) => [p, state.agents[p]])),
       keep_awake: () => null,
       session_activity: (a) => Object.fromEntries(Object.keys(a.sessions).map((id) => [id, state.activity?.[id] ?? { subagents: [], tasks: [] }])),

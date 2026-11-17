@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sources and Diffs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+/* Midnight Indigo, from src/index.css (.dark) */
+:root { --bg:#0e0e13; --side:#0a0a0e; --panel:#08080b; --sel:#1a1a22; --card:#17171e; --line:#ffffff17; --line2:#ffffff26; --text:#ececf1; --mut:#9a9aa8; --acc:#7c7cf5;
+  --add:#3ecf8e; --del:#f2617a; --mod:#f5a524; --kw:#c4a7ff; --str:#9ddba0; --com:#6f6f80; --num:#f2b36b; --fn:#7fc4ff; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--acc); }
+svg.i { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mono { font-family: "Geist Mono", ui-monospace, Menlo, monospace; }
+.mut { color: var(--mut); }
+body { display: flex; flex-direction: column; }
+.top { display: flex; gap: 10px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--side); flex-wrap: wrap; }
+.top h1 { font-size: 14px; margin: 0 8px 0 0; }
+.top .lbl { color: var(--mut); font-size: 12px; }
+.seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 2px; }
+.seg button { border: 0; background: none; padding: 4px 10px; border-radius: 7px; color: var(--mut); font-size: 12.5px; display: inline-flex; gap: 6px; align-items: center; }
+.seg button[aria-pressed="true"] { background: var(--sel); color: var(--text); }
+.seg button:disabled { opacity: .4; cursor: default; }
+.note { padding: 8px 16px; color: var(--mut); font-size: 12.5px; border-bottom: 1px solid var(--line); }
+.note b { color: var(--text); font-weight: 500; }
+
+/* stage: the app behind, the panel on the right */
+.stage { flex: 1; min-height: 0; display: flex; }
+.behind { flex: 1; min-width: 0; background: var(--panel); padding: 14px 16px; color: #5d5d6c; overflow: hidden; white-space: pre; }
+.stage[data-size="full"] .behind { display: none; }
+.panel { width: min(1080px, 78vw); display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line2); min-width: 0; }
+.stage[data-size="full"] .panel { width: 100%; border-left: 0; }
+
+.head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.head h2 { margin: 0; font-size: 13.5px; font-weight: 600; }
+.ghost { border: 0; background: none; padding: 4px 8px; border-radius: 7px; color: var(--mut); display: inline-flex; gap: 6px; align-items: center; }
+.ghost:hover { background: var(--sel); color: var(--text); }
+.sp { flex: 1; }
+.body { flex: 1; min-height: 0; display: grid; grid-template-columns: 264px 1fr; }
+
+/* left: Sources | Changes */
+.left { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--side); }
+.left .tabs { padding: 8px 8px 6px; }
+.left .seg { width: 100%; }
+.left .seg button { flex: 1; justify-content: center; }
+.count { font-size: 11px; padding: 0 6px; border-radius: 99px; background: color-mix(in srgb, var(--mod) 22%, transparent); color: var(--mod); font-variant-numeric: tabular-nums; }
+.find { margin: 0 8px 6px; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); width: calc(100% - 16px); }
+.find::placeholder { color: var(--mut); }
+.list { flex: 1; overflow: auto; padding: 2px 4px 12px; }
+.row { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; background: none; text-align: left; padding: 3px 8px; border-radius: 7px; white-space: nowrap; }
+.row:hover { background: var(--sel); }
+.row[aria-current="true"] { background: color-mix(in srgb, var(--acc) 22%, transparent); }
+.row .nm { overflow: hidden; text-overflow: ellipsis; }
+.row .dir { color: var(--mut); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.row .st { margin-left: auto; font: 600 11px "Geist Mono", monospace; }
+.row .chev { color: var(--mut); transition: transform .12s; }
+.row[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.st.M, .nm.M { color: var(--mod); } .st.A, .nm.A { color: var(--add); } .st.D, .nm.D { color: var(--del); }
+.dot { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; background: var(--mod); }
+.sec { margin: 8px 8px 2px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); font-weight: 600; }
+.commit { padding: 0 8px 8px; display: grid; gap: 6px; border-bottom: 1px solid var(--line); }
+.commit input { padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); }
+.commit .go { display: flex; gap: 6px; }
+.btn { border: 1px solid var(--line2); background: var(--card); border-radius: 8px; padding: 4px 10px; display: inline-flex; gap: 6px; align-items: center; }
+.btn.primary { background: var(--acc); border-color: var(--acc); color: #fff; flex: 1; justify-content: center; }
+
+/* right: open files, then Source or Diff */
+.right { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.ftabs { display: flex; overflow-x: auto; border-bottom: 1px solid var(--line); background: var(--side); scrollbar-width: none; }
+.ftab { display: flex; align-items: center; gap: 6px; padding: 7px 8px 7px 12px; border: 0; border-right: 1px solid var(--line); background: none; color: var(--mut); white-space: nowrap; }
+.ftab[aria-selected="true"] { background: var(--bg); color: var(--text); box-shadow: inset 0 2px 0 var(--acc); }
+.ftab .x { border: 0; background: none; color: var(--mut); border-radius: 5px; padding: 0 4px; line-height: 1.2; }
+.ftab .x:hover { background: var(--sel); color: var(--text); }
+.bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.crumb { color: var(--mut); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumb b { color: var(--text); font-weight: 500; }
+.stat { font: 12px "Geist Mono", monospace; }
+.stat .a { color: var(--add); } .stat .d { color: var(--del); }
+.code { flex: 1; overflow: auto; background: var(--panel); font: 12.5px/1.6 "Geist Mono", ui-monospace, Menlo, monospace; }
+.code table { border-collapse: collapse; min-width: 100%; }
+.code td { padding: 0 10px; white-space: pre; vertical-align: top; }
+.code td.n { color: #55556a; text-align: right; user-select: none; width: 1%; padding: 0 8px 0 12px; }
+/* change marks in the gutter of Source: added, modified, and a notch where lines were removed */
+.code tr.add td.n { box-shadow: inset 3px 0 0 var(--add); } .code tr.mod td.n { box-shadow: inset 3px 0 0 var(--fn); }
+.code tr.del-mark td.n { box-shadow: inset 8px 2px 0 -1px var(--del); }
+.code table.split { table-layout: fixed; width: 100%; }
+.code table.split td.n { width: 46px; }
+.code table.split td.half { width: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code tr.plus { background: color-mix(in srgb, var(--add) 13%, transparent); }
+.code tr.minus { background: color-mix(in srgb, var(--del) 13%, transparent); }
+.code tr.hunk td { color: var(--mut); background: color-mix(in srgb, var(--acc) 10%, transparent); padding: 2px 12px; }
+.code tr.line:hover td.t { background: #ffffff08; }
+.code td.sg { width: 1%; padding: 0 2px 0 8px; color: var(--mut); user-select: none; }
+.code td.half { width: 50%; border-right: 1px solid var(--line); }
+.code td.void { background: #ffffff05; }
+.k { color: var(--kw); } .s { color: var(--str); } .c { color: var(--com); font-style: italic; } .d { color: var(--num); } .f { color: var(--fn); }
+.empty { flex: 1; display: grid; place-items: center; color: var(--mut); background: var(--panel); text-align: center; padding: 24px; }
+.foot { display: flex; gap: 14px; padding: 4px 12px; border-top: 1px solid var(--line); color: var(--mut); font-size: 11.5px; background: var(--side); }
+@media (max-width: 760px) { .body { grid-template-columns: 1fr; grid-template-rows: 240px 1fr; } .left { border-right: 0; border-bottom: 1px solid var(--line); } .behind { display: none; } .panel { width: 100%; } }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Sources + Diffs</h1>
+  <span class="lbl">Cỡ panel</span>
+  <div class="seg" id="size"><button data-v="side" aria-pressed="true">Bên phải</button><button data-v="full" aria-pressed="false">Toàn màn hình</button></div>
+  <span class="lbl">Bản xem trước, dữ liệu mẫu. Chỉ đọc file, không sửa.</span>
+</div>
+<div class="note"><b>Sources</b>: cây file của worktree, file đã đổi có nhãn M / A / D và thư mục có chấm. Bấm file để mở trong tab. Mỗi file có hai cách xem: <b>Source</b> (cả file, vạch màu ở lề cho dòng đã đổi) và <b>Diff</b> (gộp hoặc hai cột). <b>Changes</b>: danh sách file đã đổi, commit, push như hiện tại. Stage từng hunk, nhận xét dòng và gửi cho Claude giữ nguyên trong Diff.</div>
+<div class="stage" id="stage" data-size="side">
+  <div class="behind mono">⏺ Terminal của tab đang mở nằm ở đây
+
+  ~/iketerm/workspaces/ikeTerm/sekoh  task-dang-do
+  ❯ </div>
+  <section class="panel" aria-label="Sources và Diffs">
+    <div class="head">
+      <h2>sekoh</h2>
+      <button class="ghost"><svg class="i" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>task-dang-do</button>
+      <button class="ghost">Merge</button>
+      <span class="sp"></span>
+      <button class="ghost" title="Tải lại"><svg class="i" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>
+      <button class="ghost" title="Pull"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button>
+      <button class="ghost" title="Đóng">✕</button>
+    </div>
+    <div class="body">
+      <aside class="left">
+        <div class="tabs"><div class="seg" id="mode"><button data-v="sources" aria-pressed="true">Sources</button><button data-v="changes" aria-pressed="false">Changes <span class="count" id="nChanged"></span></button></div></div>
+        <div id="leftBody" style="display:contents"></div>
+      </aside>
+      <div class="right">
+        <div class="ftabs" id="ftabs" role="tablist"></div>
+        <div id="view" style="display:contents"></div>
+        <div class="foot"><span id="fLang"></span><span id="fLines"></span><span class="sp"></span><span>Chỉ đọc</span></div>
+      </div>
+    </div>
+  </section>
+</div>
+<script>
+// A changed file is one list of lines: " " unchanged, "+" added, "-" removed. Source shows all but "-"; Diff shows all.
+const D = (text) => text.split("\n").map((l) => ({ t: "+- ".includes(l[0]) ? l[0] : " ", s: l.slice(1) }));
+const FILES = {
+  "src/lib/terminals.ts": { st: "M", lines: D(` import type { Terminal } from "@xterm/xterm";
+ import type { SearchAddon } from "@xterm/addon-search";
+
+ /** Live terminals by tab id, so the app can read a selection or paste into a tab. */
+ export const terminals = new Map<string, Terminal>();
+
++/** Element each live terminal is drawn in, by tab id. The Office chat card borrows it and puts it back. */
++export const hosts = new Map<string, HTMLElement>();
++
+ /** Search addon of each live terminal, by tab id. */
+ export const searches = new Map<string, SearchAddon>();
+
+ /** Last \`n\` non-empty lines of a tab's screen and scrollback. */
+ export function tail(id: string, n: number): string[] {
+   const buf = terminals.get(id)?.buffer.active;
+   if (!buf) return [];
+   const lines: string[] = [];
+   for (let i = buf.length - 1; i >= 0 && lines.length < n; i--) {
+     const text = buf.getLine(i)?.translateToString(true).trimEnd();
+     if (text) lines.push(text);
+   }
+   return lines.reverse();
+ }`) },
+  "src/office/office.css": { st: "M", lines: D(` /* left rail: actions, rooms, settings stacked, so the scene keeps its full width */
+ #of-hud {
+   position: absolute;
+   top: 12px;
+   left: 12px;
+-  bottom: 12px;
++  max-height: calc(100% - 24px);
+   width: 148px;
+   display: flex;
+   flex-direction: column;
+   gap: 12px;
+   overflow-y: auto;
+   scrollbar-width: none;
++  /* solid panel so the rail reads apart from the 3D scene behind it */
++  padding: 10px 8px;
++  background: color-mix(in srgb, var(--card) 94%, transparent);
++  border: 1px solid var(--line);
++  border-radius: 12px;
++  box-shadow: 0 4px 16px #0006;
++  backdrop-filter: blur(6px);
+ }
+ #of-hud .grp {
+   display: flex;
+   flex-direction: column;
+   gap: 4px;
+ }`) },
+  "src-tauri/src/git.rs": { st: "M", lines: D(` fn remove_worktree(repo: &str, path: &str, force: bool) -> Result<(), String> {
+     let name = match list_worktrees(repo)?.iter().find(|w| w.path == path) {
+         None => return Err(tr("Không phải worktree của repo này.", "Not a worktree of this repo.")),
+         Some(w) => w.branch.clone().unwrap_or_else(|| path.to_owned()),
+     };
++    drop_stale_lock(repo, path)?;
+     let mut args = vec!["worktree", "remove"];
+     if force {
+         args.push("--force");
+     }
+     args.extend(["--", path]);
+     git(repo, &args).map(|_| ())
+ }`) },
+  "src/components/TerminalView.tsx": { st: "M", lines: D(` import { terminalTrace } from "../lib/stackTrace";
+-import { fontSize, searches, terminals } from "../lib/terminals";
++import { fontSize, hosts, searches, terminals } from "../lib/terminals";
+ import { terminalTheme } from "../lib/themes";
+
+ export function TerminalView({ id, command, cwd, active }: Props) {
+   const hostRef = useRef<HTMLDivElement>(null);
+   useEffect(() => {
+     const host = hostRef.current!;
+     const term = new Terminal({ fontSize: fontSize(), scrollback: 10000 });
+     terminals.set(id, term);
++    hosts.set(id, host);
+     term.open(host);
+     return () => {
+       terminals.delete(id);
++      hosts.delete(id);
+       term.dispose();
+     };
+   }, []);
+   return <div ref={hostRef} className="h-full" />;
+ }`) },
+  "docs/ui-sandbox/2026-11-17-sources-diffs.html": { st: "A", lines: D(`+<!doctype html>
++<html lang="vi">
++<title>Sources and Diffs</title>
++<!-- bản xem trước này -->`) },
+  "src/lib/paste.ts": { lines: D(` import { invoke } from "@tauri-apps/api/core";
+
+ /** Wraps text in a bracketed paste, so newlines in it are not run as Enter. */
+ export function bracketedPaste(text: string): string {
+   return "\\x1b[200~" + text.replaceAll("\\x1b", "") + "\\x1b[201~";
+ }
+
+ /** Pastes the prompt, then Enter in its own write. */
+ export async function submitPrompt(id: string, prompt: string) {
+   await invoke("pty_write", { id, data: bracketedPaste(prompt) });
+   await new Promise((r) => setTimeout(r, 200));
+   await invoke("pty_write", { id, data: "\\r" });
+ }`) },
+};
+// Files of the sample worktree. Those without sample text above open with a placeholder.
+const TREE = ["README.md", "package.json", "docs/ui-sandbox/2026-11-17-sources-diffs.html", "e2e/app.spec.ts", "e2e/mock.ts", "e2e/office.spec.ts",
+  "src/App.tsx", "src/index.css", "src/main.tsx", "src/components/ChangesPanel.tsx", "src/components/OfficeView.tsx", "src/components/Sidebar.tsx", "src/components/TerminalView.tsx",
+  "src/lib/i18n.ts", "src/lib/paste.ts", "src/lib/terminals.ts", "src/office/chibi.js", "src/office/office.css", "src/office/scene.d.ts", "src/office/scene.js",
+  "src-tauri/src/git.rs", "src-tauri/src/pty.rs"];
+for (const p of ["e2e/office.spec.ts", "src/App.tsx", "src/components/OfficeView.tsx", "src/office/scene.d.ts", "src/office/scene.js"])
+  FILES[p] = { st: "M", lines: D(` // ${p}\n // Dữ liệu mẫu: bản thật đọc file từ worktree.\n-const before = 1;\n+const after = 2;\n export {};`) };
+const fileOf = (p) => (FILES[p] ??= { lines: D(` // ${p}\n // Dữ liệu mẫu: bản thật đọc file từ worktree.\n export {};`) });
+const base = (p) => p.split("/").pop(), dirOf = (p) => p.slice(0, p.length - base(p).length);
+const changed = TREE.filter((p) => FILES[p]?.st);
+
+const S = { mode: "sources", open: ["src/lib/terminals.ts"], cur: "src/lib/terminals.ts", view: {}, split: false, q: "", closed: new Set(["docs", "e2e", "src-tauri"]) };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+// ponytail: a regex tint for the preview; the real panel should use a highlighter library, loaded on first open.
+const tint = (s) => esc(s).replace(/(\/\/.*|\/\*.*?\*\/|&lt;!--.*?--&gt;)|("(?:[^"\\]|\\.)*"|`[^`]*`)|\b(import|export|from|const|let|function|return|if|for|type|async|await|new|fn|match|pub|mut|use)\b|\b(\d[\d.]*(?:px|%)?)\b/g,
+  (m, c, str, k, d) => `<span class="${c ? "c" : str ? "s" : k ? "k" : "d"}">${m}</span>`);
+
+function drawLeft() {
+  $("nChanged").textContent = changed.length;
+  for (const b of $("mode").children) b.setAttribute("aria-pressed", b.dataset.v === S.mode);
+  const row = (p, depth, flat) => {
+    const st = FILES[p]?.st ?? "";
+    return `<button class="row" data-file="${p}" aria-current="${p === S.cur}" style="padding-left:${8 + depth * 14}px" title="${p}">
+      ${flat ? `<span class="st ${st}" style="margin:0">${st}</span>` : ""}<span class="nm ${flat ? "" : st}">${base(p)}</span>${flat ? `<span class="dir">${dirOf(p)}</span>` : `<span class="st ${st}">${st}</span>`}</button>`;
+  };
+  if (S.mode === "changes") {
+    $("leftBody").innerHTML = `<div class="commit"><input placeholder="Commit message · ⌘Enter" aria-label="Commit message"><div class="go"><button class="btn primary">✓ Commit 0 files</button><button class="btn">↑ Push</button></div></div>
+      <div class="list"><div class="sec">Changes ${changed.length}</div>${changed.map((p) => row(p, 0, true)).join("")}</div>`;
+  } else {
+    const q = S.q.toLowerCase();
+    let html = "";
+    if (q) html = TREE.filter((p) => p.toLowerCase().includes(q)).map((p) => row(p, 0, true)).join("") || `<div class="sec">Không thấy file</div>`;
+    else {
+      const seen = new Set();
+      for (const p of TREE) {
+        const parts = p.split("/");
+        let hidden = false;
+        for (let i = 1; i < parts.length; i++) {
+          const dir = parts.slice(0, i).join("/");
+          if (!hidden && !seen.has(dir)) {
+            seen.add(dir);
+            const dirty = changed.some((c) => c.startsWith(dir + "/"));
+            html += `<button class="row" data-dir="${dir}" aria-expanded="${!S.closed.has(dir)}" style="padding-left:${8 + (i - 1) * 14}px"><svg class="i chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg><span class="nm">${parts[i - 1]}</span>${dirty ? '<span class="dot" title="Có file đã đổi"></span>' : ""}</button>`;
+          }
+          if (S.closed.has(dir)) hidden = true;
+        }
+        if (!hidden) html += row(p, parts.length - 1 + (parts.length > 1 ? 0.4 : 0), false);
+      }
+    }
+    $("leftBody").innerHTML = `<input class="find" id="find" placeholder="Tìm file…" aria-label="Tìm file" value="${esc(S.q)}"><div class="list">${html}</div>`;
+    $("find").oninput = (e) => { S.q = e.target.value; drawLeft(); const f = $("find"); f.focus(); f.setSelectionRange(f.value.length, f.value.length); };
+  }
+  $("leftBody").querySelectorAll("[data-file]").forEach((b) => (b.onclick = () => openFile(b.dataset.file, S.mode === "changes" ? "diff" : undefined)));
+  $("leftBody").querySelectorAll("[data-dir]").forEach((b) => (b.onclick = () => { S.closed.has(b.dataset.dir) ? S.closed.delete(b.dataset.dir) : S.closed.add(b.dataset.dir); drawLeft(); }));
+}
+function openFile(p, view) {
+  if (!S.open.includes(p)) S.open.push(p);
+  S.cur = p;
+  if (view) S.view[p] = view;
+  draw();
+}
+function drawRight() {
+  $("ftabs").innerHTML = S.open.map((p) => `<button class="ftab" role="tab" aria-selected="${p === S.cur}" data-file="${p}" title="${p}"><span class="st ${FILES[p]?.st ?? ""}">${FILES[p]?.st ?? ""}</span>${base(p)}<span class="x" data-x="${p}" role="button" aria-label="Đóng ${base(p)}">×</span></button>`).join("");
+  $("ftabs").querySelectorAll(".ftab").forEach((b) => (b.onclick = (e) => {
+    if (e.target.dataset.x) { S.open = S.open.filter((p) => p !== e.target.dataset.x); if (S.cur === e.target.dataset.x) S.cur = S.open.at(-1) ?? null; draw(); }
+    else openFile(b.dataset.file);
+  }));
+  if (!S.cur) { $("view").innerHTML = `<div class="empty">Chọn một file ở Sources hoặc Changes để xem.</div>`; $("fLang").textContent = $("fLines").textContent = ""; return; }
+  const f = fileOf(S.cur), isChanged = !!f.st;
+  const view = isChanged ? (S.view[S.cur] ?? "source") : "source";
+  const add = f.lines.filter((l) => l.t === "+").length, del = f.lines.filter((l) => l.t === "-").length;
+  let rows = "";
+  if (view === "source") {
+    let n = 0, pendingDel = false;
+    for (const l of f.lines) {
+      if (l.t === "-") { pendingDel = true; continue; }
+      n++;
+      // A removed line followed by an added one reads as a modified line; a removal alone marks the line after it.
+      rows += `<tr class="line ${l.t === "+" ? (pendingDel ? "mod" : "add") : pendingDel ? "del-mark" : ""}"><td class="n">${n}</td><td class="t">${tint(l.s) || " "}</td></tr>`;
+      pendingDel = false;
+    }
+  } else if (!S.split) {
+    let a = 0, b = 0;
+    rows = `<tr class="hunk"><td colspan="4">@@ ${del + f.lines.filter((l) => l.t === " ").length} dòng trước, ${add + f.lines.filter((l) => l.t === " ").length} dòng sau @@</td></tr>`;
+    for (const l of f.lines) {
+      if (l.t !== "+") a++;
+      if (l.t !== "-") b++;
+      rows += `<tr class="line ${l.t === "+" ? "plus" : l.t === "-" ? "minus" : ""}"><td class="n">${l.t === "+" ? "" : a}</td><td class="n">${l.t === "-" ? "" : b}</td><td class="sg">${l.t.trim()}</td><td class="t">${tint(l.s) || " "}</td></tr>`;
+    }
+  } else {
+    // Two columns: runs of removed and added lines sit side by side.
+    let a = 0, b = 0, i = 0;
+    const cell = (l, n, cls) => (l ? `<td class="n">${n}</td><td class="t half ${cls}">${tint(l.s) || " "}</td>` : `<td class="n"></td><td class="half void"></td>`);
+    while (i < f.lines.length) {
+      if (f.lines[i].t === " ") { a++; b++; rows += `<tr class="line">${cell(f.lines[i], a, "")}${cell(f.lines[i], b, "")}</tr>`; i++; continue; }
+      const dels = [], adds = [];
+      while (f.lines[i]?.t === "-") dels.push(f.lines[i++]);
+      while (f.lines[i]?.t === "+") adds.push(f.lines[i++]);
+      for (let k = 0; k < Math.max(dels.length, adds.length); k++)
+        rows += `<tr class="line">${dels[k] ? cell(dels[k], ++a, "").replace('class="t half "', 'class="t half" style="background:color-mix(in srgb,var(--del) 13%,transparent)"') : cell(null)}${adds[k] ? cell(adds[k], ++b, "").replace('class="t half "', 'class="t half" style="background:color-mix(in srgb,var(--add) 13%,transparent)"') : cell(null)}</tr>`;
+    }
+  }
+  $("view").innerHTML = `<div class="bar">
+      <span class="crumb mono">${dirOf(S.cur)}<b>${base(S.cur)}</b></span>
+      ${isChanged ? `<span class="stat"><span class="a">+${add}</span> <span class="d">−${del}</span></span>` : `<span class="mut" style="font-size:12px">Không đổi</span>`}
+      <span class="sp"></span>
+      <div class="seg" id="vw"><button data-v="source" aria-pressed="${view === "source"}">Source</button><button data-v="diff" aria-pressed="${view === "diff"}" ${isChanged ? "" : "disabled title='File chưa đổi'"}>Diff</button></div>
+      ${view === "diff" ? `<div class="seg" id="sp"><button data-v="0" aria-pressed="${!S.split}">Gộp</button><button data-v="1" aria-pressed="${S.split}">Hai cột</button></div>` : ""}
+    </div>
+    <div class="code" tabindex="0" aria-label="${S.cur}"><table class="${view === "diff" && S.split ? "split" : ""}">${rows}</table></div>`;
+  $("vw").querySelectorAll("button").forEach((b) => (b.onclick = () => { S.view[S.cur] = b.dataset.v; draw(); }));
+  $("sp")?.querySelectorAll("button").forEach((b) => (b.onclick = () => { S.split = b.dataset.v === "1"; draw(); }));
+  $("fLang").textContent = { ts: "TypeScript", tsx: "TypeScript JSX", js: "JavaScript", css: "CSS", rs: "Rust", html: "HTML", md: "Markdown", json: "JSON" }[S.cur.split(".").pop()] ?? "";
+  $("fLines").textContent = f.lines.filter((l) => l.t !== "-").length + " dòng";
+}
+function draw() { drawLeft(); drawRight(); }
+$("mode").querySelectorAll("button").forEach((b) => (b.onclick = () => { S.mode = b.dataset.v; drawLeft(); }));
+$("size").querySelectorAll("button").forEach((b) => (b.onclick = () => {
+  $("stage").dataset.size = b.dataset.v;
+  for (const x of $("size").children) x.setAttribute("aria-pressed", x === b);
+}));
+draw();
+</script>
+</body>
+</html>

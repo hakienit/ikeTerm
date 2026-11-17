@@ -61,42 +61,39 @@ test("the Office view shows agents as chibis, answers a permission prompt in pla
   await expect(pin).toHaveCount(1, { timeout: 10000 });
   await pin.getByRole("button", { name: "Cho phép", exact: true }).click();
   await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id: waitingId, data: "1" });
-  // The idle agent's name tag opens its chat, filled from the transcript digest; Send pastes and submits.
+  // The idle agent's name tag opens its chat: the tab's own terminal, moved into the card, so typing reaches Claude Code.
   const idleTab = (await page.locator(".lbl-agent").allTextContents())[1];
   await page.locator(".lbl-agent").getByText(idleTab, { exact: true }).click();
-  await expect(page.locator(".msg.agent")).toHaveText("Done.");
+  await expect(page.locator("#of-card .term .xterm")).toBeVisible();
   await expect(page.locator(".info")).toContainText("claude-opus-5-5");
-  await page.getByRole("textbox", { name: /^Nhắn cho/ }).fill("Run them again");
-  await page.getByRole("button", { name: "Gửi", exact: true }).click();
-  await expect.poll(async () => (await callsTo(page, "pty_write")).filter((c) => c.args.id === idleId).map((c) => c.args.data)).toContain("\r");
-  expect(
-    (await callsTo(page, "pty_write"))
-      .filter((c) => c.args.id === idleId)
-      .map((c) => c.args.data)
-      .join(""),
-  ).toContain("Run them again");
-  // A message to the waiting agent is queued, never pasted with Enter: that Enter would approve its prompt.
-  // Esc in the composer keeps typing safe, so leave it before closing the card.
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("Escape");
-  const waitingTab = (await page.locator(".lbl-agent").allTextContents())[0];
-  await page.locator(".lbl-agent").getByText(waitingTab, { exact: true }).click();
-  await page.getByRole("textbox", { name: /^Nhắn cho/ }).fill("no, do not run that");
-  await page.getByRole("button", { name: "Xếp hàng", exact: true }).click();
-  await page.waitForTimeout(500);
-  expect((await callsTo(page, "pty_write")).filter((c) => c.args.id === waitingId).map((c) => c.args.data)).toEqual(["1"]);
+  await page.keyboard.type("hi");
+  await expect
+    .poll(async () =>
+      (await callsTo(page, "pty_write"))
+        .filter((c) => c.args.id === idleId)
+        .map((c) => c.args.data)
+        .join(""),
+    )
+    .toContain("hi");
+  // The Details tab hands the terminal back; the Chat tab takes it again.
+  await page.getByRole("tab", { name: /^Chi tiết/ }).click();
+  await expect(page.locator("#of-card .xterm")).toHaveCount(0);
+  await page.getByRole("tab", { name: "Chat" }).click();
+  await expect(page.locator("#of-card .term .xterm")).toBeVisible();
   // ikeTerm supports Claude Code only, so "Giao việc" offers no other agent.
   await expect(page.locator("#of-aAgent [role=option]")).toHaveText(["Claude Code"]);
   // Back to the terminal: the office stays mounted but hidden.
   await toggle.getByRole("button", { name: "Terminal" }).click();
   await expect(page.locator("[aria-hidden='true']:has(> .office-root)")).toHaveCount(1);
+  // The terminal is back in its pane.
+  await expect(page.locator("#of-card .xterm")).toHaveCount(0);
+  await expect(page.locator(".xterm")).toHaveCount(3);
   await expect(toggle.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("an agent reply in the Office chat is drawn as markdown, not raw text", async ({ page }) => {
-  await boot(page, {
-    agents: { 4000: { status: "idle", sessionId: "b", name: null } },
-  });
+  // A background session has no tab, so its chat is read from the transcript.
+  await boot(page, { background: [{ sessionId: "b", pid: 1, cwd: "/tmp/bg", name: "bg", status: "idle" }] } as any);
   await setFake(page, {
     digest: {
       b: {
@@ -109,7 +106,6 @@ test("an agent reply in the Office chat is drawn as markdown, not raw text", asy
       },
     },
   } as any);
-  await openClaudeTab(page);
   const toggle = page.getByRole("group", { name: "Chế độ xem" });
   await toggle.getByRole("button", { name: "Office" }).click();
   await page.locator(".lbl-agent").first().click();

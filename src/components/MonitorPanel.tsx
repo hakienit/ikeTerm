@@ -143,7 +143,11 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, tabsOf, onC
   const allOff = mon.monitors.length > 0 && mon.monitors.every((m) => !m.on);
 
   return (
-    <aside style={{ width }} className="relative flex min-h-0 shrink-0 flex-col border-l bg-sidebar text-sidebar-foreground" aria-label="Monitor">
+    <aside
+      style={{ width, maxWidth: "max(280px, 100vw - 640px)" }}
+      className="relative flex min-h-0 shrink-0 flex-col border-l bg-sidebar text-sidebar-foreground"
+      aria-label="Monitor"
+    >
       <div
         role="separator"
         aria-orientation="vertical"

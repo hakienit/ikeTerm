@@ -51,7 +51,11 @@ export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, 
   };
 
   return (
-    <aside style={{ width }} aria-label={tr("Tác vụ nền")} className="relative flex min-h-0 shrink-0 flex-col border-l bg-sidebar text-sidebar-foreground">
+    <aside
+      style={{ width, maxWidth: "max(280px, 100vw - 640px)" }}
+      aria-label={tr("Tác vụ nền")}
+      className="relative flex min-h-0 shrink-0 flex-col border-l bg-sidebar text-sidebar-foreground"
+    >
       <div
         role="separator"
         aria-orientation="vertical"
@@ -81,7 +85,7 @@ export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, 
               {tab.repo && <span className="shrink-0 text-xs text-muted-foreground">{basename(tab.repo)}</span>}
               {usage[tab.id] && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{usageText(usage[tab.id])}</span>}
             </div>
-            <ul className="mt-1.5 grid gap-1">
+            <ul className="mt-1.5 flex flex-col gap-1">
               {tasks.map((k) => {
                 const key = `${tab.id}:${k.id}`;
                 return (

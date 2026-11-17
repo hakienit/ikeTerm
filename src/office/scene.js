@@ -281,14 +281,8 @@ export function mountOffice(root, callbacks, options) {
     "Cần bạn:": "Needs you:",
     "{n} đang làm…": "{n} is working…",
     "1 prompt chờ:": "1 queued prompt:",
-    "Nhắn cho {n}": "Message {n}",
     "Trả lời agent…": "Answer the agent…",
-    "Nhắn cho agent…": "Message the agent…",
-    "Xếp hàng": "Queue",
     Gửi: "Send",
-    "Agent đang bận: tin nhắn xếp hàng, tự gửi khi agent rảnh.": "Agent is busy: the message waits and is sent when it turns idle.",
-    "Gửi thẳng vào terminal của session.": "Sent straight to the session's terminal.",
-    "⌘↵ gửi": "⌘↵ send",
     "Cho phép": "Allow",
     "Luôn cho phép": "Always allow",
     "Từ chối": "Deny",
@@ -3310,14 +3304,31 @@ export function mountOffice(root, callbacks, options) {
     if (info) info.outerHTML = infoHtml(a);
     const box = el.querySelector(".msgs");
     if (box) {
+      const html = msgsHtml(a, a.status !== "idle" && a.status !== "waiting" && !a.exited);
+      // Unchanged turns are left alone: redrawing them every poll lost the selection and stuttered on long chats.
+      if (html === box._html) return;
       const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
-      box.innerHTML = msgsHtml(a, a.status !== "idle" && a.status !== "waiting" && !a.exited);
+      box.innerHTML = box._html = html;
       box.querySelectorAll("[data-ans]").forEach((b) => (b.onclick = () => answer(it, b.dataset.ans)));
       if (atEnd) box.scrollTop = box.scrollHeight;
     }
   }
+  // A tab's chat is its own terminal, moved into the card while the chat shows and put back in its pane after.
+  let lent = null;
+  function returnTerm() {
+    lent?.home.append(lent.el);
+    lent = null;
+  }
   function showCard(it) {
     const el = $("card");
+    if (it && !it.data.helper) it.data.tab ??= "chat";
+    const termEl = (active && it && !it.data.helper && it.data.tab === "chat" && callbacks.terminal?.(it.data.id)) || null;
+    // Redrawing the card detaches the terminal for a moment, which drops its focus.
+    const typing = lent?.el !== termEl || lent.el.contains(document.activeElement);
+    if (lent?.el !== termEl) {
+      returnTerm();
+      if (termEl) lent = { el: termEl, home: termEl.parentNode };
+    }
     if (selected) selected.ring.scale.set(selected.ringK, selected.ringK, 1);
     selected = it;
     el.classList.remove("chat");
@@ -3342,8 +3353,7 @@ export function mountOffice(root, callbacks, options) {
     }
     // Main agent: session facts, session actions, then a chat with it (read from its transcript, written to its terminal).
     el.classList.add("chat");
-    a.tab ??= "chat";
-    // Only an idle agent takes typed input safely: on a prompt, the Enter that ends a paste would pick its default answer.
+    // A slash command only on an idle agent: on a prompt its Enter would pick the default answer.
     const busy = st !== "idle" && !a.exited,
       bg = isBg(a),
       idle = st === "idle" && !a.exited;
@@ -3373,16 +3383,9 @@ export function mountOffice(root, callbacks, options) {
         <ul>${subs.map(([ty, d, done]) => `<li>${done ? "✓" : "⟳"} <span>${esc(d)}</span> <code>${esc(ty)}</code></li>`).join("") || "<li>—</li>"}</ul>
         <div class="sec">${tr("Tác vụ nền ({n})", { n: tasks.length })}</div>
         <ul>${tasks.map(([k, d, run, id]) => `<li>${run ? "⟳" : "✓"} <code>${esc(k)}</code> <span>${esc(d)}</span>${run && id ? ` <button type="button" class="task-stop" data-task="${esc(id)}" title="${tr("Dừng lệnh nền này. Agent và các lệnh khác vẫn chạy.")}">${tr("Dừng")}</button>` : ""}</li>`).join("") || "<li>—</li>"}</ul></div>`
-          : `<div class="msgs" role="log" aria-live="polite" aria-label="${tr("Hội thoại với {n}", { n: esc(a.name) })}">${msgsHtml(a, busy)}</div>
-      ${
-        bg
-          ? ""
-          : `<div class="compose">
-        ${a.queued ? `<div class="queued">${tr("1 prompt chờ:")} ${esc(a.queued.slice(0, 40))}${a.queued.length > 40 ? "…" : ""}</div>` : ""}
-        <div class="row"><textarea id="of-pText" rows="1" aria-label="${tr("Nhắn cho {n}", { n: esc(a.name) })}" placeholder="${tr("Nhắn cho agent…")}" ${a.exited ? "disabled" : ""}></textarea><button class="primary" id="of-pSend" ${a.exited ? "disabled" : ""}>${tr(busy ? "Xếp hàng" : "Gửi")}</button></div>
-        <div class="hint">${tr(busy ? "Agent đang bận: tin nhắn xếp hàng, tự gửi khi agent rảnh." : "Gửi thẳng vào terminal của session.")} ${tr("⌘↵ gửi")}</div>
-      </div>`
-      }`
+          : termEl
+            ? `${a.queued ? `<div class="queued">${tr("1 prompt chờ:")} ${esc(a.queued.slice(0, 40))}${a.queued.length > 40 ? "…" : ""}</div>` : ""}<div class="term"></div>`
+            : `<div class="msgs" role="log" aria-live="polite" aria-label="${tr("Hội thoại với {n}", { n: esc(a.name) })}">${msgsHtml(a, busy)}</div>`
       }`;
     el.style.display = "flex";
     invalidate();
@@ -3399,23 +3402,10 @@ export function mountOffice(root, callbacks, options) {
     const box = el.querySelector(".msgs");
     if (box) box.scrollTop = box.scrollHeight;
     if (a.sess === undefined) refreshSession(it);
-    const ta = el.querySelector("#of-pText");
-    if (!ta) return;
-    const send = () => {
-      if (ta.value.trim()) sendPrompt(it, ta.value.trim());
-    };
-    el.querySelector("#of-pSend").onclick = send;
-    ta.onkeydown = (e) => {
-      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        send();
-      }
-    };
-    ta.oninput = () => {
-      ta.style.height = "auto";
-      ta.style.height = ta.scrollHeight + "px";
-    };
-    if (!a.exited) ta.focus({ preventScroll: true });
+    if (termEl) {
+      el.querySelector(".term").append(termEl);
+      if (typing) termEl.querySelector("textarea")?.focus({ preventScroll: true });
+    }
   }
   /** Session actions: the app writes Esc, `/compact`, `/clear` or `/exit` to the tab's terminal. Handoff opens Giao việc prefilled. */
   async function act(it, what) {
@@ -3437,18 +3427,6 @@ export function mountOffice(root, callbacks, options) {
     a.ask = null;
     syncPins();
     if (selected === it) refreshCard(it);
-  }
-  /** Sends now when idle or waiting, queues while busy; the app decides, the bubble shows it either way. */
-  function sendPrompt(it, text) {
-    const a = it.data;
-    callbacks.send(a.id, text);
-    if (a.status !== "idle" && a.status !== "waiting") a.queued = text;
-    say(it, text);
-    showCard(it);
-    later(() => refreshSession(it), 1500);
-  }
-  function say(it, text) {
-    talk(it, "“" + (text.length > 28 ? text.slice(0, 27) + "…" : text) + "”", 5000);
   }
   onDoc("keydown", (e) => {
     if (e.key === "Escape" && !(e.target instanceof HTMLTextAreaElement)) {
@@ -4118,13 +4096,16 @@ export function mountOffice(root, callbacks, options) {
       }
       resize();
       invalidate();
-    } else if (rafId) {
-      cancelAnimationFrame(rafId);
+      if (selected) showCard(selected);
+    } else {
+      returnTerm(); // the Terminal view shows it in its pane
+      if (rafId) cancelAnimationFrame(rafId);
       rafId = 0;
     }
   }
   function destroy() {
     active = false;
+    returnTerm();
     if (rafId) cancelAnimationFrame(rafId);
     for (const stop of timers) stop();
     for (const undo of cleanups) undo();
