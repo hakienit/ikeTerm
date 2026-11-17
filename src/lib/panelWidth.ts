@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { endDrag, startDrag } from "@/lib/terminals";
 
 /**
  * Width in px of a panel with a drag handle on one edge. Dragging changes it, double-click resets it, and it survives restarts.
@@ -9,15 +10,27 @@ export function usePanelWidth(key: string, side: "left" | "right", def: number, 
     const saved = Number(localStorage.getItem(key));
     return saved >= min && saved <= max ? saved : def;
   });
+  const clamp = (next: number) => Math.min(max, Math.max(min, Math.round(next)));
   const apply = (next: number) => {
-    const clamped = Math.min(max, Math.max(min, Math.round(next)));
-    localStorage.setItem(key, String(clamped));
-    setWidth(clamped);
+    localStorage.setItem(key, String(clamp(next)));
+    setWidth(clamp(next));
   };
   const handle = {
-    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => e.currentTarget.setPointerCapture(e.pointerId),
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault(); // no text selection starts from the handle
+      e.currentTarget.setPointerCapture(e.pointerId);
+      startDrag();
+    },
+    // The width is saved once, when the drag ends.
     onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) apply(side === "left" ? e.clientX : window.innerWidth - e.clientX);
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(clamp(side === "left" ? e.clientX : window.innerWidth - e.clientX));
+    },
+    onLostPointerCapture: () => {
+      setWidth((w) => {
+        localStorage.setItem(key, String(w));
+        return w;
+      });
+      endDrag();
     },
     onDoubleClick: () => apply(def),
   };

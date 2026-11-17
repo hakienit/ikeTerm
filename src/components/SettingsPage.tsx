@@ -77,6 +77,7 @@ function authSummary(tool: string, s: ToolStatus | null): ReactNode {
   );
 }
 import { autoRenameOn, setAutoRename } from "@/lib/workspaceName";
+import { toast } from "@/lib/toast";
 type DeviceProfile = { id: string; email: string | null; imported: boolean };
 
 type Props = {
@@ -426,6 +427,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
       const fresh = initial(next);
       setSaved(fresh);
       setForm(fresh);
+      toast.success(tr("Đã lưu cài đặt."));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -555,7 +557,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
               size="sm"
               onClick={() => {
                 setTestSent(true);
-                void notifyDone(tr("Thông báo thử từ ikeTerm.")).catch(console.error);
+                void notifyDone(tr("Thông báo thử từ ikeTerm.")).catch((e) => toast.error(tr("Không gửi được thông báo: {error}", { error: String(e) })));
               }}
             >
               {testSent ? <Check data-icon="inline-start" /> : <Bell data-icon="inline-start" />}

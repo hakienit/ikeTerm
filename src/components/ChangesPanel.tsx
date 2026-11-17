@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirmDialog } from "@/components/ConfirmHost";
-import { ErrorToast } from "@/components/ErrorToast";
+import { toast } from "@/lib/toast";
 import {
   ArrowDown,
   ArrowUp,
@@ -12,6 +12,17 @@ import {
   GitBranch,
   GitMerge,
   Maximize2,
+  FileCode,
+  FileCog,
+  FileImage,
+  FileJson,
+  FileText,
+  FileTerminal,
+  Folder,
+  FolderOpen,
+  Globe,
+  Palette,
+  WrapText,
   MessageSquarePlus,
   Minimize2,
   Minus,
@@ -30,7 +41,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";
 import { parseDiff, reviewPrompt, sideBySide, type DiffLine, type ReviewComment } from "@/lib/review";
-import { changeMarks, tokenize, treeRows, type Mark } from "@/lib/sources";
+import { changeMarks, fileType, tokenize, treeRows, type FileType, type Mark } from "@/lib/sources";
 import { usePoll } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
 import type { Branches, Change, Worktree } from "@/types";
@@ -49,7 +60,33 @@ const MARK: Record<Mark, string> = {
   mod: "shadow-[inset_3px_0_0_var(--color-blue-400)]",
   del: "shadow-[inset_6px_2px_0_-1px_var(--color-red-500)]",
 };
-const TOKEN: Record<string, string> = { com: "text-muted-foreground italic", str: "text-green-400", kw: "text-violet-300", num: "text-amber-400" };
+// One Dark colours, the usual IDE dark palette.
+const TOKEN: Record<string, string> = {
+  com: "text-[#7f848e] italic",
+  str: "text-[#98c379]",
+  kw: "text-[#c678dd]",
+  num: "text-[#d19a66]",
+  fn: "text-[#61afef]",
+  type: "text-[#e5c07b]",
+  head: "font-semibold text-[#e06c75]",
+};
+const ICON: Record<FileType["icon"], typeof FileCode> = {
+  code: FileCode,
+  json: FileJson,
+  text: FileText,
+  image: FileImage,
+  config: FileCog,
+  shell: FileTerminal,
+  style: Palette,
+  web: Globe,
+};
+/** Icon of a file in its language colour. */
+function FileIcon({ name, className }: { name: string; className?: string }) {
+  const type = fileType(name);
+  const Icon = ICON[type.icon];
+  return <Icon aria-hidden className={cn("size-3.5 shrink-0", className)} style={{ color: type.color }} />;
+}
+const WRAP_KEY = "iketerm.sourceWrap";
 const MODE_KEY = "iketerm.changesMode";
 
 /** Text of the open file with what changed at each line, or why it cannot be shown. */
@@ -78,8 +115,6 @@ export function diffBody(diff: string): DiffLine[] {
  * each as Source (the whole file, change marks in the gutter) or Diff. Click a diff line to comment, then send all comments to Claude as one prompt. */
 export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }: Props) {
   const [changes, setChanges] = useState<Change[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
   const [mode, setModeState] = useState<"sources" | "changes">(() => (localStorage.getItem(MODE_KEY) === "sources" ? "sources" : "changes"));
   const setMode = (m: "sources" | "changes") => {
@@ -98,13 +133,26 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
   // Which diff of the file is open: what is staged (index against HEAD) or what is not yet (working tree against index).
   const [side, setSide] = useState<"staged" | "unstaged">("unstaged");
   const [split, setSplit] = useState(false);
+  // Long lines wrap by default, so a Markdown paragraph reads without scrolling sideways. Kept across restarts.
+  const [wrap, setWrap] = useState(() => {
+    try {
+      return localStorage.getItem(WRAP_KEY) !== "off";
+    } catch {
+      return true;
+    }
+  });
+  const toggleWrap = () =>
+    setWrap((w) => {
+      try {
+        localStorage.setItem(WRAP_KEY, w ? "off" : "on");
+      } catch {}
+      return !w;
+    });
   const [branches, setBranches] = useState<Branches | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
   const [ignoreWs, setIgnoreWs] = useState(false);
   const [message, setMessage] = useState("");
   const [running, setRunning] = useState<string | null>(null);
-  // Kept apart from `error`, which every reload clears: a failed push stays on screen until the next action.
-  const [failed, setFailed] = useState<string | null>(null);
   // Bumped after a git action, so the list reloads at once instead of on the next 3 s tick.
   const [reload, setReload] = useState(0);
   const { width, handle } = usePanelWidth("iketerm.changesWidth", "right", 720, 320, 1800);
@@ -121,7 +169,6 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
   };
 
   function openFile(f: string, view: "source" | "diff", diffSide?: "staged" | "unstaged") {
-    setNotice(null);
     setOpened((o) => (o.includes(f) ? o : [...o, f]));
     setViews((v) => ({ ...v, [f]: view }));
     if (diffSide) setSide(diffSide);
@@ -148,25 +195,21 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
       return;
     try {
       await invoke("worktree_apply", { repo, from: path, to: w.path, file: current.path, untracked: current.status === "?" });
-      setError(null);
-      setNotice(tr("Đã áp {file} vào {name}. Chưa commit.", { file: current.path, name }));
+      toast.success(tr("Đã áp {file} vào {name}. Chưa commit.", { file: current.path, name }));
     } catch (e) {
-      setNotice(null);
-      setError(String(e));
+      toast.error(String(e));
     }
   }
-  /** Runs one git action. While it runs every action button is off, and its error shows above the list. */
+  /** Runs one git action. While it runs every action button is off; its error shows as a toast. */
   async function act(label: string, cmd: string, args: Record<string, unknown>, done?: (out: unknown) => void) {
     if (!path || running) return;
     setRunning(label);
-    setFailed(null);
     try {
       // Not `done?.(await invoke(…))`: an optional call skips its argument, so the command would never run without `done`.
       const out = await invoke(cmd, { path, ...args });
       done?.(out);
     } catch (e) {
-      setNotice(null);
-      setFailed(String(e));
+      toast.error(String(e));
     } finally {
       setRunning(null);
       setReload((n) => n + 1);
@@ -198,14 +241,14 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
       }))
     )
       return;
-    await act("abort", "git_merge_abort", {}, () => setNotice(tr("Đã hủy merge.")));
+    await act("abort", "git_merge_abort", {}, () => toast.success(tr("Đã hủy merge.")));
   }
   // A hunk can be staged or unstaged only from the diff git would split the same way: no `-w`, a tracked file, no conflict.
   const hunks = !ignoreWs && current !== undefined && current.status !== "?" && current.status !== "U";
   const commit = () =>
     act("commit", "git_commit", { message }, (hash) => {
       setMessage("");
-      setNotice(tr("Đã commit {hash}.", { hash: String(hash) }));
+      toast.success(tr("Đã commit {hash}.", { hash: String(hash) }));
     });
 
   // Reload the list every 3 s while the panel is open. The open diff reloads with it.
@@ -235,7 +278,6 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
       setDiff(text);
       setSource(src);
       setBranches(branches);
-      setError(null);
     },
     [path, file, side, ignoreWs, reload, viewOf(file)],
   );
@@ -251,7 +293,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
     let live = true;
     invoke<string[]>("worktree_files", { path }).then(
       (list) => live && setFiles(list),
-      (e) => live && setError(String(e)),
+      (e) => live && toast.error(String(e)),
     );
     return () => {
       live = false;
@@ -276,8 +318,10 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
   return (
     <aside
       aria-label={tr("Panel thay đổi")}
+      // Full screen takes the place of the terminal area and keeps the app sidebar (App hides [data-workspace]).
+      data-changes-full={full || undefined}
       style={full ? undefined : { width, maxWidth: "max(320px, 100vw - 640px)" }}
-      className={cn("@container relative flex min-h-0 shrink-0 flex-col border-l bg-sidebar text-sidebar-foreground", full && "fixed inset-0 z-40 border-l-0")}
+      className={cn("@container relative flex min-h-0 flex-col border-l bg-sidebar text-sidebar-foreground", full ? "min-w-0 flex-1" : "shrink-0")}
     >
       <div
         hidden={full}
@@ -308,18 +352,6 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
           <X />
         </Button>
       </div>
-      <ErrorToast
-        message={failed ?? error}
-        onClose={() => {
-          setFailed(null);
-          setError(null);
-        }}
-      />
-      {notice && (
-        <p role="status" className="px-4 py-3 text-xs text-muted-foreground">
-          {notice}
-        </p>
-      )}
       {!path && <p className="px-4 py-3 text-xs text-muted-foreground">{tr("Chọn một tab trong repo.")}</p>}
       {path && branches && (
         <div className="flex shrink-0 items-center gap-1 border-b px-3 py-2">
@@ -345,7 +377,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
                 .map((b) => (
                   <DropdownMenuItem
                     key={b}
-                    onSelect={() => void act("switch", "git_switch", { branch: b }, () => setNotice(tr("Đã đổi sang {branch}.", { branch: b })))}
+                    onSelect={() => void act("switch", "git_switch", { branch: b }, () => toast.success(tr("Đã đổi sang {branch}.", { branch: b })))}
                   >
                     {b}
                   </DropdownMenuItem>
@@ -373,7 +405,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
                   .map((b) => (
                     <DropdownMenuItem
                       key={b}
-                      onSelect={() => void act("merge", "git_merge", { branch: b }, () => setNotice(tr("Đã merge {branch}.", { branch: b })))}
+                      onSelect={() => void act("merge", "git_merge", { branch: b }, () => toast.success(tr("Đã merge {branch}.", { branch: b })))}
                     >
                       {b}
                     </DropdownMenuItem>
@@ -388,7 +420,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
             aria-label="Fetch"
             title={tr("Lấy branch mới từ remote, không đổi file")}
             disabled={running !== null}
-            onClick={() => void act("fetch", "git_fetch", {}, () => setNotice(tr("Đã fetch.")))}
+            onClick={() => void act("fetch", "git_fetch", {}, () => toast.success(tr("Đã fetch.")))}
           >
             <RefreshCw className={cn(running === "fetch" && "animate-spin")} />
           </Button>
@@ -398,7 +430,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
             aria-label="Pull"
             title={tr("Pull khi chỉ cần fast-forward, không tự merge")}
             disabled={running !== null}
-            onClick={() => void act("pull", "git_pull", {}, () => setNotice(tr("Đã pull.")))}
+            onClick={() => void act("pull", "git_pull", {}, () => toast.success(tr("Đã pull.")))}
           >
             <ArrowDown />
           </Button>
@@ -463,9 +495,19 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
                           }
                         >
                           {r.kind === "dir" ? (
-                            <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground transition-transform", expanded.has(r.path) && "rotate-90")} />
+                            <>
+                              <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground transition-transform", expanded.has(r.path) && "rotate-90")} />
+                              {expanded.has(r.path) ? (
+                                <FolderOpen aria-hidden className="size-3.5 shrink-0 text-sky-400/80" />
+                              ) : (
+                                <Folder aria-hidden className="size-3.5 shrink-0 text-sky-400/80" />
+                              )}
+                            </>
                           ) : (
-                            <span className="w-3 shrink-0" />
+                            <>
+                              <span className="w-3 shrink-0" />
+                              <FileIcon name={r.name} />
+                            </>
                           )}
                           <span className={cn("min-w-0 flex-1 truncate", r.kind === "file" && COLOR[status(r.path) ?? ""])}>{r.name}</span>
                           {r.kind === "dir" && dirty(r.path) && (
@@ -508,7 +550,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
                       size="xs"
                       disabled={running !== null}
                       title={tr("Push branch hiện tại lên remote. Branch chưa có upstream được push lên origin.")}
-                      onClick={() => void act("push", "git_push", {}, () => setNotice(tr("Đã push.")))}
+                      onClick={() => void act("push", "git_push", {}, () => toast.success(tr("Đã push.")))}
                     >
                       <ArrowUp data-icon="inline-start" />
                       {running === "push" ? tr("Đang push…") : "Push"}
@@ -670,8 +712,9 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
                       className="flex items-center gap-1.5 py-1.5 pr-1 pl-3"
                       onClick={() => setFile(f)}
                     >
+                      <FileIcon name={basename(f)} />
+                      <span className={cn(status(f) && COLOR[status(f)!])}>{basename(f)}</span>
                       {status(f) && <span className={cn("font-mono", COLOR[status(f)!])}>{status(f)}</span>}
-                      {basename(f)}
                     </button>
                     <button
                       type="button"
@@ -685,10 +728,19 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
                 ))}
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-1 border-b bg-sidebar px-3 py-1.5">
-                <span className="mr-auto min-w-0 truncate font-mono text-xs text-muted-foreground" title={file}>
-                  {file.slice(0, file.length - basename(file).length)}
-                  <span className="text-foreground">{basename(file)}</span>
+                <span className="mr-auto flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground" title={file}>
+                  <FileIcon name={basename(file)} />
+                  <span className="truncate">
+                    {file.slice(0, file.length - basename(file).length)}
+                    <span className="text-foreground">{basename(file)}</span>
+                  </span>
+                  <span className="shrink-0 rounded bg-muted px-1.5 font-sans text-[11px]">{fileType(basename(file)).name}</span>
                 </span>
+                {shown === "source" && (
+                  <Button variant="ghost" size="icon-xs" aria-pressed={wrap} aria-label={tr("Ngắt dòng")} title={tr("Ngắt dòng dài")} onClick={toggleWrap}>
+                    <WrapText />
+                  </Button>
+                )}
                 <div role="group" aria-label={tr("Cách xem file")} className="flex gap-0.5">
                   <Button
                     variant={shown === "source" ? "secondary" : "ghost"}
@@ -750,7 +802,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
                         >
                           {i + 1}
                         </span>
-                        <span className="pr-4 whitespace-pre">
+                        <span className={cn("pr-4", wrap ? "min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre")}>
                           {tokens.length === 0
                             ? " "
                             : tokens.map((t, j) => (

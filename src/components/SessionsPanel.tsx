@@ -7,6 +7,7 @@ import { basename, tabDir } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { tr } from "@/lib/i18n";
+import { toast } from "@/lib/toast";
 import { usePanelWidth } from "@/lib/panelWidth";
 import { isClaudeCommand } from "@/lib/session";
 import type { AgentInfo, PastSession, Tab, Worktree } from "@/types";
@@ -31,7 +32,6 @@ export function SessionsPanel({ repo, worktrees, tabs, agents, onOpen, onCloseTa
   const [query, setQuery] = useState("");
   const [past, setPast] = useState<Record<string, PastSession[]>>({});
   const [reload, setReload] = useState(0);
-  const [error, setError] = useState<string | null>(null);
   async function trash(cwd: string, s: PastSession) {
     const ok = await confirmDialog(tr('Xóa session "{name}"? Transcript được chuyển vào Thùng rác.', { name: s.title }), {
       title: tr("Xóa session"),
@@ -42,10 +42,10 @@ export function SessionsPanel({ repo, worktrees, tabs, agents, onOpen, onCloseTa
     if (!ok) return;
     try {
       await invoke("session_trash", { cwd, sessionId: s.sessionId });
-      setError(null);
       setPast((p) => ({ ...p, [cwd]: (p[cwd] ?? []).filter((x) => x.sessionId !== s.sessionId) }));
+      toast.success(tr('Đã chuyển session "{name}" vào Thùng rác.', { name: s.title }));
     } catch (e) {
-      setError(String(e));
+      toast.error(String(e));
     }
   }
   const claudeTabs = tabs.filter((t) => isClaudeCommand(t.command));
@@ -59,7 +59,11 @@ export function SessionsPanel({ repo, worktrees, tabs, agents, onOpen, onCloseTa
       dirs.map((cwd) =>
         invoke<PastSession[]>("past_sessions_in", { cwd, open: openIds }).then(
           (l) => [cwd, l] as const,
-          () => [cwd, []] as const,
+          (e) => {
+            // One worktree failing still lists the others; the toast says which one is missing.
+            toast.warning(tr("Không đọc được sessions của {dir}: {error}", { dir: basename(cwd), error: String(e) }));
+            return [cwd, []] as const;
+          },
         ),
       ),
     ).then((entries) => live && setPast(Object.fromEntries(entries)));
@@ -106,11 +110,6 @@ export function SessionsPanel({ repo, worktrees, tabs, agents, onOpen, onCloseTa
       <div className="px-3 pt-3">
         <Input aria-label={tr("Lọc sessions")} placeholder={tr("Lọc theo tên…")} value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
-      {error && (
-        <p role="alert" className="mx-3 mt-2 rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
-          {error}
-        </p>
-      )}
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-4">
         {sections.length === 0 && (
           <div className="grid justify-items-center gap-3 px-4 py-10 text-center text-sm text-muted-foreground">

@@ -41,3 +41,24 @@ export function zoomFont(delta: number) {
   // Each terminal refits its columns and rows to the new size (see TerminalView).
   window.dispatchEvent(new Event("iketerm:font-size"));
 }
+
+/**
+ * True while a pane divider or a panel edge is dragged. Terminals wait for the drag to end before they refit:
+ * every refit makes Claude Code repaint its whole screen, which flickered on each pause of the pointer.
+ */
+let dragging = false;
+export const isDragging = () => dragging;
+/** No text gets selected while the pointer drags: the selection highlight flashed across pane headers as it moved. */
+export function startDrag() {
+  dragging = true;
+  document.body.style.userSelect = "none";
+  document.body.style.setProperty("-webkit-user-select", "none");
+  window.getSelection()?.removeAllRanges();
+}
+export function endDrag() {
+  if (!dragging) return;
+  dragging = false;
+  document.body.style.userSelect = "";
+  document.body.style.removeProperty("-webkit-user-select");
+  window.dispatchEvent(new Event("iketerm:drag-end"));
+}

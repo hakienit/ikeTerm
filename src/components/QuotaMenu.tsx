@@ -6,6 +6,7 @@ import { tr, useLang } from "@/lib/i18n";
 import { usePoll } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
 import type { AccountQuota, ClaudeAccount, Quotas } from "@/types";
+import { toast } from "@/lib/toast";
 
 const REFRESH_MS = 5 * 60_000;
 
@@ -124,7 +125,11 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
                   : tr("Làm mới")
               }
               disabled={waitSecs > 0}
-              onClick={() => void invoke<Quotas>("account_quotas", { refresh: true }).then(apply)}
+              onClick={() =>
+                void invoke<Quotas>("account_quotas", { refresh: true }).then(apply, (e) =>
+                  toast.error(tr("Không làm mới được hạn mức: {error}", { error: String(e) })),
+                )
+              }
             >
               <RefreshCw />
             </Button>

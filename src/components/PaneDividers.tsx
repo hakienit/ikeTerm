@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { tr } from "@/lib/i18n";
+import { endDrag, startDrag } from "@/lib/terminals";
 
 const GAP = 14; // px, the grid's `gap-3.5`
 const MIN = 0.12; // smallest share of a track
@@ -27,6 +28,8 @@ type Props = {
 /** Drag handles on the boundaries between grid tracks. Must sit in an element that covers the grid's content box. */
 export function PaneDividers({ splits, onChange, rowsRightOnly }: Props) {
   const [axis, setAxis] = useState<"cols" | "rows" | null>(null);
+  const frame = useRef(0);
+  const latest = useRef<Splits | null>(null);
   const handle = (kind: "cols" | "rows", i: number) => {
     const f = splits[kind];
     const move = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -40,7 +43,12 @@ export function PaneDividers({ splits, onChange, rowsRightOnly }: Props) {
       const next = [...f];
       next[i - 1] = cum - lo;
       next[i] = hi - cum;
-      onChange({ ...splits, [kind]: next });
+      // One layout per frame, with the latest position: a pointer reports more moves than the screen draws, and each one re-renders the app.
+      latest.current = { ...splits, [kind]: next };
+      frame.current ||= requestAnimationFrame(() => {
+        frame.current = 0;
+        if (latest.current) onChange(latest.current);
+      });
     };
     const pos = `calc((100% - ${(f.length - 1) * GAP}px) * ${sum(f, i)} + ${(i - 1) * GAP}px)`;
     const style =
@@ -58,10 +66,16 @@ export function PaneDividers({ splits, onChange, rowsRightOnly }: Props) {
         style={style}
         className={`pointer-events-auto absolute z-10 touch-none transition-colors hover:bg-primary/40 data-[active]:bg-primary/60 ${kind === "cols" ? "cursor-col-resize" : "cursor-row-resize"}`}
         onPointerDown={(e) => {
+          e.preventDefault(); // no text selection starts from the handle
           e.currentTarget.setPointerCapture(e.pointerId);
           setAxis(kind);
+          startDrag();
         }}
         onPointerUp={() => setAxis(null)}
+        onLostPointerCapture={() => {
+          setAxis(null);
+          endDrag();
+        }}
         onPointerMove={move}
         onDoubleClick={() => onChange({ ...splits, [kind]: equal(f.length) })}
       />

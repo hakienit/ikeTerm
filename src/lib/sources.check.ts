@@ -1,6 +1,6 @@
 // Run: node --experimental-strip-types src/lib/sources.check.ts
 import { parseDiff } from "./review.ts";
-import { changeMarks, tokenize, treeRows } from "./sources.ts";
+import { changeMarks, fileType, tokenize, treeRows } from "./sources.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -28,7 +28,20 @@ const kinds = (text: string, ext: string) => tokenize(text, ext).map((line) => l
 eq(kinds('const a = "x//y"; // why', "ts"), [["kw:const", "-: a = ", 'str:"x//y"', "-:; ", "com:// why"]], "a // inside a string is not a comment");
 eq(kinds("/* a\nb */ let n = 12", "ts"), [["com:/* a"], ["com:b */", "-: ", "kw:let", "-: n = ", "num:12"]], "a block comment spans lines");
 eq(kinds("fn f<'a>(x: &'a str)", "rs"), [["kw:fn", "-: f<'a>(x: &'a str)"]], "a Rust lifetime is not a string");
-eq(kinds("# it's a title", "md"), [["-:# it's a title"]], "an unknown type stays plain");
+eq(kinds("it's plain", "txt"), [["-:it's plain"]], "an unknown type stays plain");
+eq(kinds("foo(Bar)", "ts"), [["fn:foo", "-:(", "type:Bar", "-:)"]], "a call and a type name");
+eq(
+  kinds("# Title\n1. **Start:** run `git fetch`, see [roles](a.md)", "md"),
+  [["head:# Title"], ["num:1.", "-: ", "kw:**Start:**", "-: run ", "str:`git fetch`", "-:, see ", "fn:[roles](a.md)"]],
+  "markdown heading, list, bold, code and link",
+);
+eq(
+  [fileType("App.tsx").name, fileType("git.rs").name, fileType("README.md").name, fileType(".gitignore").name],
+  ["TypeScript JSX", "Rust", "Markdown", "Git"],
+  "file types",
+);
+eq(fileType("Dockerfile").name, "Docker", "a type by file name");
+eq(fileType("noext").name, "Text", "unknown is plain text");
 eq(kinds("x = 1 # note", "py"), [["-:x = ", "num:1", "-: ", "com:# note"]], "hash comments");
 eq(tokenize("a\n\nb", "ts").length, 3, "empty lines are kept");
 console.log("sources ok");

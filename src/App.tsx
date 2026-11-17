@@ -32,7 +32,8 @@ import { AgentsBoard } from "@/components/AgentsBoard";
 const OfficeView = lazy(() => import("@/components/OfficeView"));
 import { TerminalView } from "@/components/TerminalView";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { ErrorToast } from "@/components/ErrorToast";
+import { Toaster } from "@/components/Toaster";
+import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -78,6 +79,9 @@ setTranslator(tr);
 setPlatform(navigator.platform.startsWith("Win"));
 const mod = isMac ? "⌘" : "Ctrl⇧";
 const MAX_PANES = 16;
+/** Smallest pane the grid lays out, in px: about 40 columns and 10 rows of a 13 px terminal. */
+const PANE_MIN_W = 320;
+const PANE_MIN_H = 200;
 // Cmd +/-/0 on macOS, Ctrl +/-/0 on Windows. Shift is allowed because "+" needs it on most layouts.
 const ZOOM_KEYS: Record<string, number> = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1, Digit0: 0, Numpad0: 0 };
 
@@ -94,9 +98,14 @@ export default function App() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [repo, setRepo] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  /** A short message about something the app did, such as restarting tabs. Not an error. */
-  const [notice, setNotice] = useState<string | null>(null);
+  // Errors and notices go to the toasts in the corner. Null used to clear a banner; a toast is closed by the person or by its timer.
+  const setError = (message: string | null) => void (message && toast.error(message));
+  /** A short message about something the app did. The progress one ("creating…") is closed when the work ends. */
+  const noticeId = useRef<number | null>(null);
+  const setNotice = (message: string | null, kind: "info" | "success" = "info") => {
+    if (noticeId.current !== null) toast.dismiss(noticeId.current);
+    noticeId.current = message ? toast[kind](message) : null;
+  };
   /** Set when the installed Claude Code is a release ikeTerm was not checked against. */
   const [untested, setUntested] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
@@ -194,7 +203,7 @@ export default function App() {
     if (!tab.pid) return;
     try {
       const n = await invoke<number>("task_stop", { pid: tab.pid, task: taskId });
-      setNotice(n > 0 ? tr("Đã dừng lệnh nền {id}.", { id: taskId }) : tr("Lệnh nền {id} đã kết thúc từ trước.", { id: taskId }));
+      setNotice(n > 0 ? tr("Đã dừng lệnh nền {id}.", { id: taskId }) : tr("Lệnh nền {id} đã kết thúc từ trước.", { id: taskId }), "success");
     } catch (e) {
       setError(String(e));
     }
@@ -626,7 +635,7 @@ export default function App() {
     setSettingsOpen(false);
     setView("terminal");
     removeTabs(closing.map((t) => t.id));
-    setNotice(tr("Đã chuyển tài khoản Claude sang {name}. Đã đóng {count} tab Claude.", { name, count: closing.length }));
+    setNotice(tr("Đã chuyển tài khoản Claude sang {name}. Đã đóng {count} tab Claude.", { name, count: closing.length }), "success");
   }
 
   /** Opens a past Claude session in a new tab of `target`, in folder `cwd`. */
@@ -781,7 +790,13 @@ export default function App() {
           return rest;
         });
       // Renamed, pushed or switched since: either way it is done, never tried again.
-      invoke<string>("branch_rename", { path, from: branch, to }).then(() => void refreshWorktrees(target).then(forget), forget);
+      invoke<string>("branch_rename", { path, from: branch, to }).then(
+        () => void refreshWorktrees(target).then(forget),
+        (e) => {
+          toast.warning(tr("Không đổi được tên branch {branch}: {error}", { branch, error: String(e) }));
+          forget();
+        },
+      );
     }
   }, [rawTabs, autoBranches]);
 
@@ -829,7 +844,7 @@ export default function App() {
       setTabs((prev) => prev.filter((t) => t.cwd !== wt.path));
       if (activeId && gone.includes(activeId)) setActiveId(null);
       await refreshWorktrees(target);
-      setError(null);
+      toast.success(tr("Đã xóa worktree {name}.", { name: wt.branch ?? basename(wt.path) }));
     } catch (e) {
       setError(String(e));
     }
@@ -985,6 +1000,21 @@ export default function App() {
   // Branch of the active tab's worktree, for the top bar.
   const activeWorktree = active && repo ? worktrees[repo]?.find((w) => w.path === (tabDir(active) ?? "")) : undefined;
   const branch = (activeWorktree ?? (repo ? worktrees[repo]?.find((w) => w.isMain) : undefined))?.branch ?? null;
+  // Size of the pane area, so the grid can drop columns before panes get too small.
+  const mainRef = useRef<HTMLElement>(null);
+  // Only how many columns and rows fit is kept, so dragging the window or a panel re-renders the app only when that changes.
+  const [fit, setFit] = useState({ cols: 0, rows: 0 });
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => {
+      const cols = Math.max(1, Math.floor((e.contentRect.width - 14) / (PANE_MIN_W + 14)));
+      const rows = Math.max(1, Math.floor((e.contentRect.height - 14) / (PANE_MIN_H + 14)));
+      setFit((f) => (f.cols === cols && f.rows === rows ? f : { cols, rows }));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const byId = new Map(tabs.map((t) => [t.id, t]));
   const chosen = panes.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
   const visible = grid ? (chosen.length ? chosen.slice(0, MAX_PANES) : shown.slice(0, MAX_PANES)) : active ? [active] : [];
@@ -997,8 +1027,13 @@ export default function App() {
   const n = visible.length;
   // 1 column for 1 pane, 2 up to 4 panes, then the nearest square, at most 4. Three panes use
   // the Deck layout: one tall pane on the left, two stacked on the right.
-  const cols = n <= 1 ? 1 : n <= 4 ? 2 : Math.min(4, Math.ceil(Math.sqrt(n)));
-  const rows = n === 3 ? 2 : Math.max(1, Math.ceil(n / cols));
+  const fullCols = n <= 1 ? 1 : n <= 4 ? 2 : Math.min(4, Math.ceil(Math.sqrt(n)));
+  // A small window takes fewer columns, so no pane is narrower than PANE_MIN_W. Rows that do not fit scroll.
+  const cols = Math.min(fullCols, fit.cols || fullCols);
+  const fitted = cols < fullCols;
+  const rows = n === 3 && !fitted ? 2 : Math.max(1, Math.ceil(n / cols));
+  const scrolls = fit.rows > 0 && rows > fit.rows;
+  const reflowed = fitted || scrolls;
   // Keep that swap: the grid's panes follow what is on screen.
   const visibleIds = visible.map((t) => t.id).join();
   useEffect(() => {
@@ -1010,12 +1045,15 @@ export default function App() {
   // Model, effort and context of the agent sessions on screen, for the pane headers and the status bar.
   const sessionInfo = useSessionInfo(visible.flatMap((t) => (agents[t.id]?.sessionId ? [agents[t.id].sessionId!] : [])));
   const infoOf = (t: Tab) => (agents[t.id]?.sessionId ? sessionInfo[agents[t.id].sessionId!] : undefined);
-  const gridStyle = { gridTemplateColumns: template(splits.cols), gridTemplateRows: template(splits.rows) };
+  // Split handles belong to the full grid; a reflowed grid has equal tracks and no handles.
+  const gridStyle = reflowed
+    ? { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(${PANE_MIN_H}px, 1fr))` }
+    : { gridTemplateColumns: template(splits.cols), gridTemplateRows: template(splits.rows) };
 
   return (
     <>
       <div className="flex h-full flex-col bg-background text-foreground" inert={settingsOpen}>
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 [&:has(>[data-changes-full])>[data-workspace]]:hidden">
           {/* The Office has its own room list, so the sidebar would only repeat it. */}
           {view !== "office" && (
             <Sidebar
@@ -1065,7 +1103,7 @@ export default function App() {
               onToggleCollapsed={toggleCollapsed}
             />
           )}
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div data-workspace className="flex min-w-0 flex-1 flex-col">
             <TopBar
               collapsed={collapsed && view !== "office"}
               windowInset={isMac && view === "office"}
@@ -1101,15 +1139,6 @@ export default function App() {
               busyCount={busyCount}
             />
             <UpdateBanner busyCount={busyCount} />
-            <ErrorToast message={error} onClose={() => setError(null)} />
-            {notice && (
-              <Alert role="status" className="flex items-center gap-3 rounded-none">
-                <AlertDescription className="flex-1">{notice}</AlertDescription>
-                <Button variant="ghost" size="sm" onClick={() => setNotice(null)}>
-                  {tr("Đóng")}
-                </Button>
-              </Alert>
-            )}
             {untested && (
               <Alert className="rounded-none">
                 <AlertDescription>
@@ -1118,13 +1147,14 @@ export default function App() {
               </Alert>
             )}
             {searchOpen && activeId && <SearchBar key={activeId} tabId={activeId} onClose={() => setSearchOpen(false)} />}
-            <main className="relative min-h-0 flex-1">
-              {n > 1 && <PaneDividers splits={splits} onChange={setSplits} rowsRightOnly={n === 3} />}
+            <main ref={mainRef} className="relative min-h-0 flex-1">
+              {n > 1 && !reflowed && <PaneDividers splits={splits} onChange={setSplits} rowsRightOnly={n === 3} />}
               {/* `isolate` keeps xterm's z-indexed layers (the WebGL link canvas) under the Agents board, which would otherwise eat its clicks. */}
               <div
                 data-pane-grid
                 className={cn(
                   "absolute inset-0 isolate grid gap-3.5 p-3.5",
+                  scrolls && "overflow-y-auto",
                   sideDrag?.grid && !sideDrag.over && "outline-2 -outline-offset-8 outline-primary outline-dashed",
                 )}
                 style={gridStyle}
@@ -1145,7 +1175,7 @@ export default function App() {
                             drag?.from === t.id && "opacity-60",
                             (drag?.over === t.id || sideDrag?.over === t.id) && "ring-2 ring-primary",
                             isShown ? "flex" : "hidden",
-                            isShown && visible.length === 3 && shownIndex === 0 && "row-span-2",
+                            isShown && visible.length === 3 && !fitted && shownIndex === 0 && "row-span-2",
                             t.id === activeId && visible.length > 1 && "border-ring shadow-[inset_0_2px_0_var(--primary)]",
                             needsYou(agents[t.id]) && t.id !== activeId && "border-amber-500 shadow-[0_0_0_1px_var(--color-amber-500)]",
                           )}
@@ -1164,7 +1194,7 @@ export default function App() {
                             )}
                           >
                             <TabIcon tab={t} className="size-3.5 shrink-0" />
-                            <span className="min-w-10 flex-1 truncate">{t.title}</span>
+                            <span className="min-w-16 flex-1 truncate">{t.title}</span>
                             {grid && visible.length > 1 && t.repo && (
                               <PaneWorktree tab={t} list={worktrees[t.repo] ?? []} showRepo={visible.some((v) => v.repo !== t.repo)} />
                             )}
@@ -1188,8 +1218,8 @@ export default function App() {
                                 onClick={() => setTasksOpen(true)}
                               >
                                 <Cpu className="size-3" />
-                                <span className="@max-[420px]:hidden">{tr("{count} tác vụ nền", { count: runningTasks(t.id) })}</span>
-                                <span className="@min-[420px]:hidden">{runningTasks(t.id)}</span>
+                                <span className="@max-[560px]:hidden">{tr("{count} tác vụ nền", { count: runningTasks(t.id) })}</span>
+                                <span className="@min-[560px]:hidden">{runningTasks(t.id)}</span>
                               </button>
                             )}
                             {monitorCounts[t.id] > 0 && (
@@ -1204,14 +1234,14 @@ export default function App() {
                               agents[t.id] && (
                                 <>
                                   <AgentDot agent={agents[t.id]} />
-                                  <StatusPill agent={agents[t.id]} className="@max-[340px]:hidden" />
+                                  <StatusPill agent={agents[t.id]} className="@max-[460px]:hidden" />
                                 </>
                               )
                             )}
                             {t.id in queued && (
                               <span
                                 title={agents[t.id] ? queueNote(agents[t.id].status) : undefined}
-                                className="shrink-0 rounded-full bg-state-shell/15 px-2 py-0.5 text-state-shell"
+                                className="shrink-0 rounded-full bg-state-shell/15 px-2 py-0.5 text-state-shell @max-[500px]:hidden"
                               >
                                 {tr("1 prompt chờ")}
                               </span>
@@ -1587,6 +1617,7 @@ export default function App() {
         />
       )}
       <ConfirmHost />
+      <Toaster />
     </>
   );
 }
@@ -1621,7 +1652,7 @@ function PaneWorktree({ tab, list, showRepo }: { tab: Tab; list: Worktree[]; sho
   const color = worktreeColor(wt.path, wt.isMain);
   return (
     <span
-      className="flex max-w-48 shrink-0 items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px]"
+      className="flex max-w-48 min-w-0 shrink items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] @max-[360px]:hidden"
       style={{ color, background: `color-mix(in srgb, ${color} 15%, transparent)` }}
       title={wt.path}
     >

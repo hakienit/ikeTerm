@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { basename } from "@/components/Sidebar";
 import { tr } from "@/lib/i18n";
+import { toast } from "@/lib/toast";
 import {
   addToBatch,
   buildPrompt,
@@ -82,7 +83,7 @@ export function useMonitors(cfg: Integrations, deliver: (m: Monitor, prompt: str
   }, []);
   const json = JSON.stringify(store);
   useEffect(() => {
-    if (loaded.current) invoke("monitors_save", { json }).catch(console.error);
+    if (loaded.current) invoke("monitors_save", { json }).catch((e) => toast.error(tr("Không lưu được monitor: {error}", { error: String(e) })));
   }, [json]);
 
   /** Sends lines as one prompt now: to the tab, or to the inbox when `deliver` holds them. */

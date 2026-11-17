@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { tr } from "@/lib/i18n";
 import { bracketedPaste } from "@/lib/paste";
+import { toast } from "@/lib/toast";
 
 type Props = {
   tabId: string;
@@ -39,11 +40,15 @@ export function AskPanel({ tabId, selection, cwd, question: initial, onClose }: 
   }
 
   function cancel() {
-    if (jobId.current) invoke("cancel_claude", { id: jobId.current }).catch(console.error);
+    if (jobId.current) invoke("cancel_claude", { id: jobId.current }).catch((e) => toast.error(String(e)));
   }
 
   function copy() {
-    if (answer !== null) navigator.clipboard.writeText(answer).catch((e) => setError(String(e)));
+    if (answer !== null)
+      navigator.clipboard.writeText(answer).then(
+        () => toast.success(tr("Đã chép câu trả lời.")),
+        (e) => setError(String(e)),
+      );
   }
 
   function insert() {

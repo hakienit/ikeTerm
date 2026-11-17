@@ -9,10 +9,11 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import "@xterm/xterm/css/xterm.css";
 import { terminalTrace } from "../lib/stackTrace";
-import { fontSize, hosts, searches, terminals } from "../lib/terminals";
+import { fontSize, hosts, isDragging, searches, terminals } from "../lib/terminals";
 import { terminalTheme } from "../lib/themes";
 import { shellQuote } from "../lib/shellQuote";
 import { tr } from "@/lib/i18n";
+import { toast } from "@/lib/toast";
 
 const isMac = navigator.platform.startsWith("Mac");
 
@@ -83,7 +84,8 @@ export function TerminalView({ id, command, cwd, configDir = null, active, onSpa
 
     // Copy on select: releasing the mouse over a selection copies it, as in most terminals.
     const copyOnSelect = () => {
-      if (term.hasSelection()) void navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+      if (term.hasSelection())
+        void navigator.clipboard.writeText(term.getSelection()).catch((e) => toast.error(tr("Không chép được: {error}", { error: String(e) })));
     };
     host.addEventListener("mouseup", copyOnSelect);
 
@@ -92,7 +94,7 @@ export function TerminalView({ id, command, cwd, configDir = null, active, onSpa
       const modifier = isMac ? e.metaKey : e.ctrlKey && e.shiftKey;
       if (e.type !== "keydown" || !modifier) return true;
       if (e.code === "KeyC" && term.hasSelection()) {
-        void navigator.clipboard.writeText(term.getSelection());
+        void navigator.clipboard.writeText(term.getSelection()).catch((e) => toast.error(tr("Không chép được: {error}", { error: String(e) })));
         return false;
       }
       // The browser's own paste event does the work (text in xterm, images below), with no permission prompt.
@@ -116,7 +118,9 @@ export function TerminalView({ id, command, cwd, configDir = null, active, onSpa
 
     let disposed = false;
     // Listen before spawning, so the shell's first output is not lost.
-    const listening = listen<string>(`pty-data:${id}`, (e) => term.write(e.payload));
+    // Output held back while the terminal waits for its repaint after a resize (see refitNow).
+    let held: string[] | null = null;
+    const listening = listen<string>(`pty-data:${id}`, (e) => (held ? held.push(e.payload) : term.write(e.payload)));
     const listeningExit = listen(`pty-exit:${id}`, () => {
       term.write(`\r\n\x1b[2m[${tr("Process đã thoát")}]\x1b[0m\r\n`);
       onExit();
@@ -172,22 +176,48 @@ export function TerminalView({ id, command, cwd, configDir = null, active, onSpa
             scan = setTimeout(() => onTrace(terminalTrace(term)), 500);
           })
         : null;
+    // While a window or panel is dragged, the size changes every frame. Each resize makes Claude Code repaint its whole
+    // screen, which flickered and lagged, so the terminal refits once the size has held for a moment, and only when the grid changed.
+    let fitTimer: ReturnType<typeof setTimeout> | undefined;
+    let holdTimer: ReturnType<typeof setTimeout> | undefined;
+    const refitNow = () => {
+      // A hidden tab (display: none) has no size to fit; it refits when it shows again.
+      if (host.clientWidth === 0 || host.clientHeight === 0) return;
+      const size = fit.proposeDimensions();
+      if (!size || (size.cols === term.cols && size.rows === term.rows)) return;
+      // Resized at once, xterm first rewraps the old screen, then Claude Code clears and repaints it over several
+      // writes: three different frames, seen as a flash. So the program learns the new size first, its repaint is
+      // held back, and the terminal resizes and draws the repaint together, in one frame.
+      held ??= [];
+      invoke("pty_resize", { id, cols: size.cols, rows: size.rows }).catch(() => {});
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => {
+        term.resize(size.cols, size.rows);
+        const out = (held ?? []).join("");
+        held = null;
+        if (out) term.write(out);
+      }, 80);
+    };
     const refit = () => {
-      fit.fit();
-      invoke("pty_resize", { id, cols: term.cols, rows: term.rows }).catch(() => {});
+      clearTimeout(fitTimer);
+      if (!isDragging()) fitTimer = setTimeout(refitNow, 120);
     };
     const observer = new ResizeObserver(refit);
     observer.observe(host);
     // A font size change alters how many columns and rows fit, so the terminal refits too.
     window.addEventListener("iketerm:font-size", refit);
+    window.addEventListener("iketerm:drag-end", refit);
 
     return () => {
       disposed = true;
       clearTimeout(scan);
+      clearTimeout(fitTimer);
+      clearTimeout(holdTimer);
       written?.dispose();
       titled?.dispose();
       observer.disconnect();
       window.removeEventListener("iketerm:font-size", refit);
+      window.removeEventListener("iketerm:drag-end", refit);
       host.removeEventListener("mouseup", copyOnSelect);
       input.dispose();
       listening.then((unlisten) => unlisten());

@@ -707,16 +707,19 @@ test("Sources lists the worktree's files, opens one read-only with change marks,
   // An unchanged file opens in a second tab and has no diff.
   await tree.getByRole("button", { name: "README.md" }).click();
   await expect(page.getByLabel("Source README.md")).toContainText("# app");
-  await expect(page.getByRole("tab")).toHaveText(["Ma.ts", "README.md"]);
+  await expect(page.getByRole("tab")).toHaveText(["a.tsM", "README.md"]);
   await expect(page.getByRole("button", { name: "Diff", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Đóng README.md" }).click();
   await expect(page.getByLabel("Diff src/a.ts")).toBeVisible();
-  // The filter lists matches flat; full screen covers the window and goes back.
+  // The filter lists matches flat; full screen fills the space right of the app sidebar, which stays, and goes back.
   await page.getByRole("textbox", { name: "Tìm file" }).fill("read");
   await expect(tree.getByRole("button")).toHaveText(["README.md"]);
   await page.getByRole("button", { name: "Toàn màn hình" }).click();
   const panel = page.getByRole("complementary", { name: "Panel thay đổi" });
-  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(page.viewportSize()!.width);
+  const sidebar = (await page.locator("[data-sidebar-root], aside").first().boundingBox())!;
+  await expect(page.locator("[data-workspace]")).toBeHidden();
+  await expect.poll(async () => Math.round((await panel.boundingBox())!.x)).toBe(Math.round(sidebar.x + sidebar.width));
+  await expect.poll(async () => Math.round((await panel.boundingBox())!.x + (await panel.boundingBox())!.width)).toBe(page.viewportSize()!.width);
   await page.getByRole("button", { name: "Thu panel về bên phải" }).click();
   await expect.poll(async () => (await panel.boundingBox())!.width).toBeLessThan(page.viewportSize()!.width);
 });
@@ -795,9 +798,11 @@ test("fetch and pull run on a click and say so", async ({ page }) => {
   await boot(page);
   await openChanges(page);
   await page.getByRole("button", { name: "Fetch" }).click();
-  await expect(page.getByRole("status")).toHaveText("Đã fetch.");
+  const toasts = page.locator("#toasts [data-kind=success]");
+  await expect(toasts).toHaveText(["Đã fetch."]);
   await page.getByRole("button", { name: "Pull" }).click();
-  await expect(page.getByRole("status")).toHaveText("Đã pull.");
+  // Toasts stack, newest last.
+  await expect(toasts).toHaveText(["Đã fetch.", "Đã pull."]);
   expect((await callsTo(page, "git_pull")).map((c) => c.args)).toEqual([{ path: "/r/app" }]);
 });
 
@@ -1385,8 +1390,8 @@ test("grid panes resize by dragging a divider, keep their ratio when the window 
   const [left1, right1] = await widths();
   expect(left1).toBeGreaterThan(left0 + 140);
   const ratio = left1 / (left1 + right1);
-  // A smaller window keeps the ratio.
-  await page.setViewportSize({ width: 900, height: 600 });
+  // A smaller window keeps the ratio while the panes still fit side by side.
+  await page.setViewportSize({ width: 1100, height: 700 });
   await expect
     .poll(async () => {
       const [l, r] = await widths();
@@ -2461,6 +2466,11 @@ test("a past session is deleted from the Sessions panel only after a confirmatio
   await answer(page, true);
   expect((await callsTo(page, "session_trash"))[0].args).toEqual({ cwd: "/w/app/t1", sessionId: "old-1" });
   await expect(t1).toHaveCount(0);
+  // A success toast says where it went, then leaves by itself.
+  const toast = page.locator("#toasts [role=status]");
+  await expect(toast).toContainText("fix the login bug");
+  await expect(toast).toHaveAttribute("data-kind", "success");
+  await expect(toast).toHaveCount(0, { timeout: 8000 });
 });
 
 test("cursors: buttons and menu items point, static text shows the arrow, text fields the I-beam", async ({ page }) => {
@@ -2490,4 +2500,52 @@ test("an error shows as a toast in the bottom-right corner that does not move th
   expect((await branch.boundingBox())!.y).toBe(before);
   await toast.getByRole("button", { name: "Đóng" }).click();
   await expect(toast).toHaveCount(0);
+});
+
+test("a narrow window stacks the panes in one column and scrolls, so no pane gets too small", async ({ page }) => {
+  await boot(page);
+  await openClaudeTab(page);
+  await page.keyboard.press(`${mod}+d`);
+  await page.keyboard.press(`${mod}+d`);
+  await page.keyboard.press(`${mod}+d`);
+  await expect(panes(page)).toHaveCount(4);
+  const widths = async () => (await panes(page).evaluateAll((els) => els.map((e) => e.getBoundingClientRect()))).map((r) => [r.width, r.height]);
+  // Wide: the usual 2x2 grid.
+  expect(new Set(await panes(page).evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().x)))).size).toBe(2);
+  await page.setViewportSize({ width: 700, height: 600 });
+  await expect.poll(async () => new Set(await panes(page).evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().x)))).size).toBe(1);
+  for (const [w, h] of await widths()) expect(w >= 300 && h >= 200, `${w}x${h}`).toBe(true);
+  const grid = page.locator("[data-pane-grid]");
+  expect(await grid.evaluate((g) => g.scrollHeight > g.clientHeight)).toBe(true);
+  // Split handles belong to the full grid, so they leave while the panes are stacked.
+  await expect(page.locator("main [role=separator]")).toHaveCount(0);
+});
+
+test("dragging a pane divider resizes the terminals once, when the drag ends", async ({ page }) => {
+  await boot(page);
+  await openClaudeTab(page);
+  await page.keyboard.press(`${mod}+d`);
+  await expect(panes(page)).toHaveCount(2);
+  await page.waitForTimeout(500);
+  const resizes = async () => (await callsTo(page, "pty_resize")).length;
+  const before = await resizes();
+  const box = (await page.getByRole("separator", { name: "Đổi độ rộng pane" }).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + 100);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) {
+    await page.mouse.move(box.x + box.width / 2 + i * 15, box.y + 100);
+    await page.waitForTimeout(200); // slower than any debounce: a pause mid-drag must not repaint Claude Code
+  }
+  expect(await resizes()).toBe(before);
+  // A drag selects no text: the selection highlight flashed across pane headers as the pointer moved.
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
+  expect(await page.evaluate(() => getComputedStyle(document.body).userSelect)).toBe("none");
+  await page.mouse.up();
+  await expect.poll(resizes).toBe(before + 2);
+  // The repaint that answers the resize is drawn after it, nothing lost.
+  const id = (await callsTo(page, "pty_resize")).at(-1)!.args.id as string;
+  await emit(page, `pty-data:${id}`, "repaint-after-resize\r\n");
+  await expect(page.locator(`[data-pane="${id}"] .xterm-rows`)).toContainText("repaint-after-resize");
+  await page.waitForTimeout(500);
+  expect(await resizes()).toBe(before + 2);
 });
