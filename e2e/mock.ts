@@ -266,7 +266,15 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         const out = hit ? hit[1] : [];
         return { code: 0, stdout: typeof out === "string" ? out : JSON.stringify(out), stderr: "" };
       },
-      tool_status: () => ({ installed: true, signedIn: true, detail: "Logged in" }),
+      tool_status: () => ({
+        installed: true,
+        signedIn: true,
+        detail: "Logged in",
+        hosts: [
+          { host: "gitlab.com", user: null, error: "API call failed: GET https://gitlab.com/api/v4/user: 401 {message: 401 Unauthorized}" },
+          { host: "gitlab.example.com", user: "ike", error: null },
+        ],
+      }),
       secret_exists: () => false,
       secret_set: () => null,
       secret_delete: () => null,

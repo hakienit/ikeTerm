@@ -46,7 +46,36 @@ import { cn } from "@/lib/utils";
 import type { ClaudeAccount, LoadedConfig, RepoScripts } from "@/types";
 import { jiraSecret, sentrySecret, type JiraConfig, type SentryConfig } from "@/lib/monitor";
 
-type ToolStatus = { installed: boolean; signedIn: boolean; detail: string };
+type AuthHost = { host: string; user: string | null; error: string | null };
+type ToolStatus = { installed: boolean; signedIn: boolean; detail: string; hosts?: AuthHost[] };
+
+/** One line per host: who is signed in, or why not. Falls back to the raw output when it could not be read. */
+function authSummary(tool: string, s: ToolStatus | null): ReactNode {
+  if (!s) return tr("Đang kiểm tra…");
+  if (!s.installed) return tr("Chưa cài {tool}.", { tool });
+  if (!s.hosts?.length) return s.detail || tr("Chưa đăng nhập.");
+  return (
+    <ul className="flex flex-col gap-0.5">
+      {s.hosts.map((h) => (
+        <li key={h.host} className="flex min-w-0 items-baseline gap-1.5" title={h.error ?? undefined}>
+          <span className={cn("shrink-0", h.user ? "text-state-busy" : "text-state-waiting")} aria-hidden>
+            {h.user ? "✓" : "✗"}
+          </span>
+          <span className="shrink-0 font-medium text-foreground">{h.host}</span>
+          <span className="min-w-0 truncate">
+            {h.user
+              ? h.user
+              : h.error === "no token"
+                ? tr("chưa có token")
+                : /\b401\b/.test(h.error ?? "")
+                  ? tr("token sai hoặc hết hạn (401)")
+                  : (h.error ?? tr("chưa đăng nhập"))}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 import { autoRenameOn, setAutoRename } from "@/lib/workspaceName";
 type DeviceProfile = { id: string; email: string | null; imported: boolean };
 
@@ -1149,22 +1178,12 @@ function Integrations({ config, onSaved }: { config: LoadedConfig; onSaved: (con
         </SettingRow>
       </Card>
       <SentrySettings config={config} onSaved={onSaved} />
-      <Card title={tr("GitLab và GitHub")}>
-        {(["glab", "gh"] as const).map((t) => {
+      <GitLabSettings status={tools.glab} onStatus={(s) => setTools((x) => ({ ...x, glab: s }))} />
+      <Card title="GitHub">
+        {(["gh"] as const).map((t) => {
           const s = tools[t];
           return (
-            <SettingRow
-              key={t}
-              title={t === "glab" ? "GitLab (glab)" : "GitHub (gh)"}
-              description={
-                !s
-                  ? tr("Đang kiểm tra…")
-                  : !s.installed
-                    ? tr("Chưa cài {tool}.", { tool: t })
-                    : s.detail || (s.signedIn ? tr("Đã đăng nhập.") : tr("Chưa đăng nhập."))
-              }
-              keywords={`${t} gitlab github auth`}
-            >
+            <SettingRow key={t} title="GitHub (gh)" description={authSummary(t, s)} keywords={`${t} gitlab github auth`}>
               <span className={cn("text-sm font-medium", s?.signedIn ? "text-state-busy" : "text-state-waiting")}>
                 {!s ? "…" : s.signedIn ? tr("Đã đăng nhập") : tr("Chạy {command} trong một tab", { command: `${t} auth login` })}
               </span>
@@ -1173,6 +1192,87 @@ function Integrations({ config, onSaved }: { config: LoadedConfig; onSaved: (con
         })}
       </Card>
     </>
+  );
+}
+
+/**
+ * Signs glab in to a GitLab host with a personal access token, like `glab auth login --stdin`. glab keeps the token
+ * in its own config, so monitors that run `glab api` use it; ikeTerm does not store it.
+ */
+function GitLabSettings({ status, onStatus }: { status: ToolStatus | null; onStatus: (s: ToolStatus) => void }) {
+  const [host, setHost] = useState("");
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const clean = host
+    .trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  async function connect() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const login = await invoke<{ code: number | null; stdout: string; stderr: string }>("monitor_exec", {
+        cwd: null,
+        argv: ["glab", "auth", "login", "--hostname", clean, "--stdin"],
+        stdin: token.trim(),
+        secret: null,
+        timeoutSecs: 30,
+      });
+      if (login.code !== 0) {
+        setMessage({ ok: false, text: tr("glab từ chối: {detail}", { detail: (login.stderr || login.stdout).trim().slice(0, 300) || `exit ${login.code}` }) });
+        return;
+      }
+      setToken("");
+      const me = await invoke<{ code: number | null; stdout: string }>("monitor_exec", {
+        cwd: null,
+        argv: ["glab", "api", "--hostname", clean, "user"],
+        stdin: null,
+        secret: null,
+        timeoutSecs: 20,
+      });
+      const user = me.code === 0 ? (JSON.parse(me.stdout) as { username?: string }) : null;
+      setMessage(
+        user
+          ? { ok: true, text: tr("Kết nối được {host}, đăng nhập là {name}.", { host: clean, name: user.username ?? "?" }) }
+          : { ok: false, text: tr("Đã lưu token nhưng {host} chưa trả về user. Kiểm tra quyền read_api của token.", { host: clean }) },
+      );
+      onStatus(await invoke<ToolStatus>("tool_status", { tool: "glab" }));
+    } catch (e) {
+      setMessage({ ok: false, text: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card title="GitLab">
+      <SettingRow title={tr("Trạng thái")} description={authSummary("glab", status)} keywords="glab gitlab auth status">
+        <span className={cn("text-sm font-medium", status?.signedIn ? "text-state-busy" : "text-state-waiting")}>
+          {!status ? "…" : status.signedIn ? tr("Đã đăng nhập") : tr("Chưa đăng nhập")}
+        </span>
+      </SettingRow>
+      <SettingRow htmlFor="set-gitlab-host" title="Host" description={tr("Ví dụ gitlab.com hoặc gitlab.company.com.")} keywords="gitlab host">
+        <Input id="set-gitlab-host" className="w-72" value={host} placeholder="gitlab.com" onChange={(e) => setHost(e.target.value)} />
+      </SettingRow>
+      <SettingRow
+        htmlFor="set-gitlab-token"
+        title="Personal Access Token"
+        description={tr("Cần quyền api và write_repository. glab giữ token, ikeTerm không lưu và không hiện lại.")}
+        keywords="gitlab token pat"
+      >
+        <Input id="set-gitlab-token" type="password" autoComplete="off" className="w-72" value={token} onChange={(e) => setToken(e.target.value)} />
+      </SettingRow>
+      <SettingRow
+        title={tr("Kết nối")}
+        description={message?.text ?? tr("Chạy glab auth login cho host này rồi gọi /user để kiểm tra.")}
+        keywords="gitlab connect test"
+      >
+        <Button type="button" size="sm" disabled={busy || !clean || !token.trim() || !status?.installed} onClick={connect}>
+          {busy ? <LoaderCircle className="animate-spin" /> : message?.ok ? <Check /> : null}
+          {tr("Kết nối")}
+        </Button>
+      </SettingRow>
+    </Card>
   );
 }
 

@@ -29,6 +29,8 @@ export type View = "terminal" | "agents" | "office";
 type Props = {
   /** Sidebar is folded: the bar then carries the logo and the unfold button, on the window-button row. */
   collapsed: boolean;
+  /** No sidebar on the left: leave room for the macOS window buttons. */
+  windowInset?: boolean;
   onExpand: () => void;
   view: View;
   onView: (view: View) => void;
@@ -65,6 +67,7 @@ const TOGGLE_ON = "bg-primary/20 text-primary hover:bg-primary/25";
 
 export function TopBar({
   collapsed,
+  windowInset,
   onExpand,
   view,
   onView,
@@ -91,7 +94,10 @@ export function TopBar({
   busyCount,
 }: Props) {
   return (
-    <header data-tauri-drag-region className="@container flex h-12 shrink-0 items-center justify-between gap-4 border-b bg-sidebar px-4">
+    <header
+      data-tauri-drag-region
+      className={cn("@container flex h-12 shrink-0 items-center justify-between gap-4 border-b bg-sidebar px-4", windowInset && "pl-[84px]")}
+    >
       <div className="flex min-w-0 items-center overflow-hidden">
         {collapsed && (
           <div className="flex shrink-0 items-center text-sm font-semibold tracking-tight">

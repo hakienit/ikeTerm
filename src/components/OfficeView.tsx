@@ -209,6 +209,7 @@ export default function OfficeView({
             return { ...d, contextLimit: (d.contextUsed ?? 0) > 200_000 ? 1_000_000 : 200_000 };
           },
           confirm: (message) => confirmDialog(message, { kind: "warning", title: "Office" }),
+          playerOrigin: () => invoke<string>("player_origin"),
           monitor: (id, action) => live.current.onMonitor?.(id, action),
           stopTask: (id, taskId) => {
             const tab = live.current.tabs.find((t) => t.id === id);

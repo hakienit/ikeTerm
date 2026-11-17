@@ -297,6 +297,18 @@ export const en: Record<string, string> = {
     "{count} queued prompt is not sent yet. Quitting loses it.|{count} queued prompts are not sent yet. Quitting loses them.",
   "Thoát ikeTerm": "Quit ikeTerm",
   "Ở lại": "Stay",
+  "chưa có token": "no token",
+  "token sai hoặc hết hạn (401)": "token wrong or expired (401)",
+  "glab từ chối: {detail}": "glab refused: {detail}",
+  "Kết nối được {host}, đăng nhập là {name}.": "Connected to {host}, signed in as {name}.",
+  "Đã lưu token nhưng {host} chưa trả về user. Kiểm tra quyền read_api của token.":
+    "The token is saved, but {host} returned no user. Check that the token has read_api.",
+  "Chưa đăng nhập": "Not signed in",
+  "Ví dụ gitlab.com hoặc gitlab.company.com.": "For example gitlab.com or gitlab.company.com.",
+  "Cần quyền api và write_repository. glab giữ token, ikeTerm không lưu và không hiện lại.":
+    "Needs the api and write_repository scopes. glab keeps the token; ikeTerm does not store or show it.",
+  "Kết nối": "Connect",
+  "Chạy glab auth login cho host này rồi gọi /user để kiểm tra.": "Runs glab auth login for this host, then calls /user to check it.",
   Xóa: "Delete",
   Thoát: "Quit",
   "Claude Code {version} chưa được kiểm với ikeTerm. Trạng thái agent và hàng đợi prompt có thể sai.":
@@ -536,7 +548,6 @@ export const en: Record<string, string> = {
   "GitLab và GitHub": "GitLab and GitHub",
   "Đang kiểm tra…": "Checking…",
   "Chưa cài {tool}.": "{tool} is not installed.",
-  "Đã đăng nhập.": "Signed in.",
   "Chưa đăng nhập.": "Not signed in.",
   "Đã đăng nhập": "Signed in",
   "Chạy {command} trong một tab": "Run {command} in a tab",

@@ -76,6 +76,8 @@ export type OfficeCallbacks = {
   assign(worktree: string, agent: "claude", prompt: string): void;
   session(agentId: string): Promise<OfficeSession | null>;
   confirm(message: string): Promise<boolean>;
+  /** Origin of the app's page that embeds the YouTube player, or null to embed it directly. */
+  playerOrigin?(): Promise<string | null>;
   monitor(id: string, action: "run" | "toggle" | "edit"): void;
 };
 

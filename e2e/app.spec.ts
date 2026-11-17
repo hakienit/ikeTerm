@@ -2330,3 +2330,28 @@ test("an unnamed workspace's branch takes the session title once the agent sets 
     .poll(async () => (await callsTo(page, "branch_rename")).map((c) => c.args))
     .toEqual([{ path: `/w/app/${name}`, from: name, to: "fix-login-redirect-loop" }]);
 });
+
+test("Settings › Integrations signs glab in to a GitLab host with a token, without a terminal tab", async ({ page }) => {
+  await boot(page, { exec: { "^glab api --hostname gitlab.example.com user$": { username: "ike" } } });
+  const tabs = (await callsTo(page, "pty_spawn")).length;
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.locator("#set-gitlab-host").fill("https://gitlab.example.com/");
+  await page.locator("#set-gitlab-token").fill("glpat-secret");
+  await page.getByRole("button", { name: "Kết nối", exact: true }).click();
+  await expect(page.getByText("Kết nối được gitlab.example.com, đăng nhập là ike.")).toBeVisible();
+  const login = (await callsTo(page, "monitor_exec")).find((c) => c.args.argv[1] === "auth")!.args;
+  // The token goes on stdin, never on the command line.
+  expect(login.argv).toEqual(["glab", "auth", "login", "--hostname", "gitlab.example.com", "--stdin"]);
+  expect(login.stdin).toBe("glpat-secret");
+  await expect(page.locator("#set-gitlab-token")).toHaveValue("");
+  expect((await callsTo(page, "pty_spawn")).length).toBe(tabs);
+});
+
+test("Settings › Integrations shows each GitLab host on its own line, with the user or a short reason", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  const rows = page.locator("[data-setting-row]").filter({ hasText: "Trạng thái" }).getByRole("listitem");
+  await expect(rows).toHaveText(["✗gitlab.comtoken sai hoặc hết hạn (401)", "✓gitlab.example.comike"]);
+});

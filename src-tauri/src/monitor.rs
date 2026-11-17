@@ -204,6 +204,48 @@ pub struct ToolStatus {
     signed_in: bool,
     /// What `<tool> auth status` printed, without lines that mention a token.
     detail: String,
+    /// One entry per configured host, read from `detail`'s layout.
+    hosts: Vec<AuthHost>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct AuthHost {
+    host: String,
+    /// Set when the host is signed in.
+    user: Option<String>,
+    /// "no token", or the first failed check without its "x host:" prefix.
+    error: Option<String>,
+}
+
+/// `<tool> auth status` prints each host unindented, then its checks indented: "✓ Logged in to H as U" (glab),
+/// "✓ Logged in to H account U (keyring)" (gh), "x H: API call failed …", "! No token found …".
+fn auth_hosts(text: &str) -> Vec<AuthHost> {
+    let mut out: Vec<AuthHost> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if !line.starts_with(' ') && !t.is_empty() && !t.contains(' ') && t.contains('.') {
+            out.push(AuthHost { host: t.to_owned(), user: None, error: None });
+            continue;
+        }
+        let Some(h) = out.last_mut() else { continue };
+        if let Some(rest) = t.strip_prefix("✓ Logged in to ") {
+            let user = rest.split_once(" as ").or_else(|| rest.split_once(" account ")).map(|(_, u)| u);
+            h.user = user.map(|u| u.split(" (").next().unwrap_or(u).trim().to_owned());
+        } else if t.contains("No token found") {
+            h.error = Some("no token".into());
+        } else if h.error.is_none() && (t.starts_with("x ") || t.starts_with("X ") || t.starts_with("✗ ")) && line.starts_with("  ") {
+            let msg = t[t.find(' ').unwrap_or(0)..].trim();
+            let msg = msg.strip_prefix(&format!("{}:", h.host)).unwrap_or(msg).trim();
+            h.error = Some(msg.to_owned());
+        }
+    }
+    // A host signed in has no error worth showing.
+    for h in &mut out {
+        if h.user.is_some() {
+            h.error = None;
+        }
+    }
+    out
 }
 
 /// Sign-in state of `glab` or `gh`, from `<tool> auth status`.
@@ -213,8 +255,13 @@ pub fn tool_status(tool: String) -> Result<ToolStatus, String> {
         return Err("unknown tool".into());
     }
     match monitor_exec(None, vec![tool, "auth".into(), "status".into()], None, None, Some(15)) {
-        Err(_) => Ok(ToolStatus { installed: false, signed_in: false, detail: String::new() }),
-        Ok(out) => Ok(ToolStatus { installed: true, signed_in: out.code == Some(0), detail: auth_detail(&format!("{}\n{}", out.stdout, out.stderr)) }),
+        Err(_) => Ok(ToolStatus { installed: false, signed_in: false, detail: String::new(), hosts: Vec::new() }),
+        Ok(out) => {
+            let text = format!("{}\n{}", out.stdout, out.stderr);
+            // glab exits 1 when any one host fails, even with another host signed in.
+            let hosts = auth_hosts(&text);
+            Ok(ToolStatus { installed: true, signed_in: out.code == Some(0) || hosts.iter().any(|h| h.user.is_some()), detail: auth_detail(&text), hosts })
+        }
     }
 }
 
@@ -245,6 +292,17 @@ mod tests {
         assert!(fill_secret("{{secret}}", None).is_err());
         assert!(fill_secret("{{secret}}", Some("a\"b")).is_err());
         assert!(fill_secret("{{secret}}", Some("a\nurl = \"evil\"")).is_err());
+    }
+
+    #[test]
+    fn auth_status_lists_each_host_with_its_user_or_error() {
+        let glab = "gitlab.com\n  x gitlab.com: API call failed: GET https://gitlab.com/api/v4/user: 401\n  ✓ REST API Endpoint: x\n  ! No token found (checked config file).\ngitlab.vinova.sg\n  ✓ Logged in to gitlab.vinova.sg as ike.hakien (keyring)\n  ✓ Token found: ****\n          \n   ERROR  \n  X could not authenticate to one or more of the configured GitLab instances.\n";
+        let host = |h: &str, u: Option<&str>, e: Option<&str>| AuthHost { host: h.into(), user: u.map(Into::into), error: e.map(Into::into) };
+        assert_eq!(auth_hosts(glab), vec![host("gitlab.com", None, Some("no token")), host("gitlab.vinova.sg", Some("ike.hakien"), None)]);
+        let bad = "gitlab.example.com\n  x gitlab.example.com: API call failed: 401 Unauthorized\n";
+        assert_eq!(auth_hosts(bad), vec![host("gitlab.example.com", None, Some("API call failed: 401 Unauthorized"))]);
+        let gh = "github.com\n  ✓ Logged in to github.com account hakienit (keyring)\n  - Active account: true\n";
+        assert_eq!(auth_hosts(gh), vec![host("github.com", Some("hakienit"), None)]);
     }
 
     #[test]

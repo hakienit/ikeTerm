@@ -1032,58 +1032,62 @@ export default function App() {
     <>
       <div className="flex h-full flex-col bg-background text-foreground" inert={settingsOpen}>
         <div className="flex min-h-0 flex-1">
-          <Sidebar
-            repos={recent}
-            repo={repo}
-            tabs={tabs}
-            subagents={runningSubagents}
-            activeId={activeId}
-            onSelectRepo={selectRepo}
-            onSelectTab={selectTab}
-            onCloseTab={(id) => void closeTab(id)}
-            worktrees={worktrees}
-            agents={agents}
-            queued={queued}
-            monitorCounts={monitorCounts}
-            onCancelQueued={dropQueued}
-            onStopTab={stopAgent}
-            worktreeStatus={worktreeStatus}
-            worktreeDisk={worktreeDisk}
-            onListSessions={(cwd) =>
-              invoke<PastSession[]>("past_sessions_in", { cwd, open: Object.values(agents).flatMap((a) => (a.sessionId ? [a.sessionId] : [])) })
-            }
-            onResumeSession={(target, cwd, s) => {
-              const claude = presets.find((p) => p.command[0]?.split(/[\\/]/).pop()?.startsWith("claude")) ?? { name: "Claude", command: ["claude"] };
-              addTab({ name: claude.name, command: [...freshCommand(claude.command), "--resume", s.sessionId] }, target, cwd);
-            }}
-            busyCount={busyCount}
-            onOpenRepo={openRepo}
-            onLaunch={() => setLaunchOpen(true)}
-            onNewTask={setNewTaskRepo}
-            onRemoveWorktree={removeWorktree}
-            onPinRepo={(path) =>
-              void invoke<string[]>("add_recent_repo", { path })
-                .then(setRecent)
-                .catch((e) => setError(String(e)))
-            }
-            onRemoveRepo={(path) =>
-              void invoke<string[]>("remove_recent_repo", { path })
-                .then((next) => {
-                  setRecent(next);
-                  if (repo === path) selectRepo(next[0] ?? null);
-                })
-                .catch((e) => setError(String(e)))
-            }
-            onOpenWorktree={openWorktree}
-            onJump={() => setJumpOpen(true)}
-            onRenameTab={setRenaming}
-            onDragTab={dragFromSidebar}
-            collapsed={collapsed}
-            onToggleCollapsed={toggleCollapsed}
-          />
+          {/* The Office has its own room list, so the sidebar would only repeat it. */}
+          {view !== "office" && (
+            <Sidebar
+              repos={recent}
+              repo={repo}
+              tabs={tabs}
+              subagents={runningSubagents}
+              activeId={activeId}
+              onSelectRepo={selectRepo}
+              onSelectTab={selectTab}
+              onCloseTab={(id) => void closeTab(id)}
+              worktrees={worktrees}
+              agents={agents}
+              queued={queued}
+              monitorCounts={monitorCounts}
+              onCancelQueued={dropQueued}
+              onStopTab={stopAgent}
+              worktreeStatus={worktreeStatus}
+              worktreeDisk={worktreeDisk}
+              onListSessions={(cwd) =>
+                invoke<PastSession[]>("past_sessions_in", { cwd, open: Object.values(agents).flatMap((a) => (a.sessionId ? [a.sessionId] : [])) })
+              }
+              onResumeSession={(target, cwd, s) => {
+                const claude = presets.find((p) => p.command[0]?.split(/[\\/]/).pop()?.startsWith("claude")) ?? { name: "Claude", command: ["claude"] };
+                addTab({ name: claude.name, command: [...freshCommand(claude.command), "--resume", s.sessionId] }, target, cwd);
+              }}
+              busyCount={busyCount}
+              onOpenRepo={openRepo}
+              onLaunch={() => setLaunchOpen(true)}
+              onNewTask={setNewTaskRepo}
+              onRemoveWorktree={removeWorktree}
+              onPinRepo={(path) =>
+                void invoke<string[]>("add_recent_repo", { path })
+                  .then(setRecent)
+                  .catch((e) => setError(String(e)))
+              }
+              onRemoveRepo={(path) =>
+                void invoke<string[]>("remove_recent_repo", { path })
+                  .then((next) => {
+                    setRecent(next);
+                    if (repo === path) selectRepo(next[0] ?? null);
+                  })
+                  .catch((e) => setError(String(e)))
+              }
+              onOpenWorktree={openWorktree}
+              onJump={() => setJumpOpen(true)}
+              onRenameTab={setRenaming}
+              onDragTab={dragFromSidebar}
+              collapsed={collapsed}
+              onToggleCollapsed={toggleCollapsed}
+            />
+          )}
           <div className="flex min-w-0 flex-1 flex-col">
             <TopBar
-              collapsed={collapsed}
+              collapsed={collapsed && view !== "office"}
+              windowInset={isMac && view === "office"}
               onExpand={toggleCollapsed}
               view={view}
               onView={(v) => {

@@ -9,6 +9,7 @@ mod lang;
 mod monitor;
 mod device_import;
 mod platform;
+mod player;
 mod pty;
 mod quota;
 mod shell;
@@ -47,6 +48,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            player::player_origin,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,

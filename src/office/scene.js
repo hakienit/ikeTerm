@@ -3518,7 +3518,7 @@ export function mountOffice(root, callbacks, options) {
     ytFrame = $("ytFrame"),
     ytMsg = $("ytMsg"),
     ytNow = $("ytNow");
-  function ytEmbed(link, { mix = false } = {}) {
+  function ytEmbed(link, { mix = false, origin = location.origin } = {}) {
     let u;
     try {
       u = new URL(link.trim());
@@ -3537,7 +3537,7 @@ export function mountOffice(root, callbacks, options) {
       rel: "0",
       enablejsapi: "1",
       ...(list || mixList ? { list: list ?? mixList } : {}),
-      ...(/^https?:/.test(location.origin) ? { origin: location.origin } : {}),
+      ...(/^https?:/.test(origin) ? { origin } : {}),
     });
     return `https://www.youtube-nocookie.com/embed/${id ?? "videoseries"}?${q}`;
   }
@@ -3644,7 +3644,10 @@ export function mountOffice(root, callbacks, options) {
     showAdd(false);
     renderList();
     played.add(link);
-    const src = ytEmbed(link, { mix: loadList().length === 1 });
+    // The app page sends YouTube no Referer (Error 153), so the app hosts a page on http://127.0.0.1 that embeds the player.
+    const host = await callbacks.playerOrigin?.().catch(() => null);
+    const embed = ytEmbed(link, { mix: loadList().length === 1, origin: host ?? location.origin });
+    const src = host ? `${host}/yt#${encodeURIComponent(embed)}` : embed;
     ytFrame.innerHTML = `<iframe id="of-ytIframe" src="${src}" title="YouTube" allow="autoplay; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>`;
     if (!known?.title) {
       const title = await fetchTitle(link);
@@ -3678,7 +3681,7 @@ export function mountOffice(root, callbacks, options) {
     playMusic(pool[Math.floor(Math.random() * pool.length)].link);
   }
   onWin("message", (e) => {
-    if (!/^https:\/\/www\.youtube(-nocookie)?\.com$/.test(e.origin)) return;
+    if (!/^https:\/\/www\.youtube(-nocookie)?\.com$|^http:\/\/127\.0\.0\.1:\d+$/.test(e.origin)) return;
     let d;
     try {
       d = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
@@ -3688,7 +3691,7 @@ export function mountOffice(root, callbacks, options) {
     const state = d?.event === "onStateChange" ? d.info : d?.event === "infoDelivery" ? d.info?.playerState : undefined;
     if (state !== 0) return; // 0 = ended
     const f = $("ytIframe"),
-      u = f && new URL(f.src);
+      u = f && new URL(f.src.includes("#") ? decodeURIComponent(new URL(f.src).hash.slice(1)) : f.src);
     // inside a playlist the player itself moves on; only the last item ending means the whole list is done
     if (u?.searchParams.get("list") && d.info?.playlistIndex !== undefined && d.info.playlistIndex < (d.info.playlist?.length ?? 0) - 1) return;
     nextSong();
@@ -3709,6 +3712,7 @@ export function mountOffice(root, callbacks, options) {
   $("ytNext").onclick = () => step(-1);
   function setMini(on) {
     player.classList.toggle("mini", on);
+    keepPlayerIn();
     $("ytMin").innerHTML = on ? ICON_MAX : ICON_MIN;
     $("ytMin").title = tr(on ? "Mở rộng" : "Thu nhỏ");
     $("ytMin").setAttribute("aria-label", tr(on ? "Mở rộng" : "Thu nhỏ"));
@@ -3786,6 +3790,19 @@ export function mountOffice(root, callbacks, options) {
     player.style.left = player.style.top = player.style.bottom = player.style.right = "";
     musicBtn.setAttribute("aria-expanded", false);
   };
+  // A dragged player keeps its top and left, so a size change (mini, a smaller view) could push it past the edge.
+  function keepPlayerIn() {
+    if (!player.style.top || player.style.top === "auto") return;
+    const m = player.parentElement;
+    player.style.left = Math.max(0, Math.min(m.clientWidth - player.offsetWidth, player.offsetLeft)) + "px";
+    player.style.top = Math.max(0, Math.min(m.clientHeight - player.offsetHeight, player.offsetTop)) + "px";
+  }
+  {
+    const pro = new ResizeObserver(keepPlayerIn);
+    pro.observe(player);
+    pro.observe(player.parentElement);
+    cleanups.push(() => pro.disconnect());
+  }
   // drag the player by its bar
   {
     let d = null;
