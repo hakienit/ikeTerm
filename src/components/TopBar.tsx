@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Ellipsis,
   GitCompare,
+  History,
   LayoutDashboard,
   LayoutGrid,
   PanelLeftOpen,
@@ -49,6 +50,9 @@ type Props = {
   onToggleChanges: () => void;
   monitor: boolean;
   tasks: boolean;
+  /** Null when no repo is selected: there are no sessions to list. */
+  sessions: boolean | null;
+  onToggleSessions: () => void;
   /** Running background commands, subagents and --bg sessions. */
   tasksCount: number;
   onToggleTasks: () => void;
@@ -85,6 +89,8 @@ export function TopBar({
   onToggleChanges,
   monitor,
   tasks,
+  sessions,
+  onToggleSessions,
   tasksCount,
   onToggleTasks,
   onToggleMonitor,
@@ -229,6 +235,18 @@ export function TopBar({
         <div className="flex items-center gap-2 @max-3xl:hidden">
           <Button
             variant="ghost"
+            className={cn(sessions && TOGGLE_ON)}
+            size="icon-sm"
+            aria-pressed={!!sessions}
+            aria-label={tr("Sessions của repo")}
+            title={tr("Sessions của repo")}
+            disabled={sessions === null}
+            onClick={onToggleSessions}
+          >
+            <History />
+          </Button>
+          <Button
+            variant="ghost"
             size="icon-sm"
             aria-label={tr("Gửi prompt tới nhiều agent")}
             title={tr("Gửi một prompt tới nhiều tab Claude")}
@@ -248,6 +266,12 @@ export function TopBar({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-max">
+            {sessions !== null && (
+              <DropdownMenuItem onSelect={onToggleSessions}>
+                <History />
+                {tr("Sessions của repo")}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={onFanOut}>
               <Send />
               {tr("Gửi prompt tới nhiều agent")}

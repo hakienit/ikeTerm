@@ -9,6 +9,7 @@ import { ChangesPanel } from "@/components/ChangesPanel";
 import { KIND_META, MonitorPanel, clock, everyText, monitorSummary } from "@/components/MonitorPanel";
 import { MonitorDialog } from "@/components/MonitorDialog";
 import { TasksPanel } from "@/components/TasksPanel";
+import { SessionsPanel } from "@/components/SessionsPanel";
 import { NewPaneDialog } from "@/components/NewPaneDialog";
 import { jiraSecret, sentrySecret, setPlatform, setTranslator, TOOL_NAME, type Monitor } from "@/lib/monitor";
 import { useMonitors, type InboxItem } from "@/lib/useMonitors";
@@ -179,6 +180,7 @@ export default function App() {
   const activity = useSessionActivity(sessions);
   // ---------- Background work: commands and subagents of each agent tab, and `--bg` sessions ----------
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
   const allBackground = useBackgroundSessions();
   const tabSessions = new Set(Object.values(agents).map((a) => a.sessionId));
   const background = allBackground.filter((b) => !tabSessions.has(b.sessionId));
@@ -570,13 +572,24 @@ export default function App() {
       );
       if (!ok) return;
     }
-    const siblings = tabs.filter((t) => t.repo === closing.repo);
-    const i = siblings.findIndex((t) => t.id === id);
-    setTabs((prev) => prev.filter((t) => t.id !== id));
-    dropQueued(id);
-    if (ask?.tabId === id) setAsk(null);
-    setTrace(id, null);
-    if (id === activeId) setActiveId(siblings[i + 1]?.id ?? siblings[i - 1]?.id ?? null);
+    removeTabs([id]);
+  }
+
+  /** Closes tabs without asking. The active tab passes to a neighbour in its repo. */
+  function removeTabs(ids: string[]) {
+    const active = tabs.find((t) => t.id === activeId);
+    if (active && ids.includes(active.id)) {
+      const siblings = tabs.filter((t) => t.repo === active.repo);
+      const i = siblings.indexOf(active);
+      const next = [...siblings.slice(i + 1), ...siblings.slice(0, i).reverse()].find((t) => !ids.includes(t.id));
+      setActiveId(next?.id ?? null);
+    }
+    setTabs((prev) => prev.filter((t) => !ids.includes(t.id)));
+    for (const id of ids) {
+      dropQueued(id);
+      setTrace(id, null);
+    }
+    if (ask && ids.includes(ask.tabId)) setAsk(null);
   }
 
   /** Selects the first tab in a worktree, or opens a Claude tab there when it has none. */
@@ -597,36 +610,19 @@ export default function App() {
   }
 
   /**
-   * Makes claude tabs run with another account, like Orca: saves the choice, then restarts every open
-   * Claude tab on its conversation (`--resume`). Transcripts are shared between accounts, so each resumes.
-   * No session picking, only a notice. A sign-in tab keeps its own account.
-   */
-  /** Claude tabs that turn idle after a switch, then restart on the new account (busy ones wait, as in Orca). */
-  const [pendingRestart, setPendingRestart] = useState<Record<string, { command: string[]; account: string | null }>>({});
-
-  useEffect(() => {
-    const ids = Object.keys(pendingRestart).filter((id) => agents[id]?.status === "idle" || !agents[id]);
-    if (ids.length === 0) return;
-    setTabs((prev) =>
-      prev.map((t) =>
-        ids.includes(t.id) ? { ...t, pid: null, command: pendingRestart[t.id].command, account: pendingRestart[t.id].account, run: t.run + 1 } : t,
-      ),
-    );
-    setPendingRestart((p) => Object.fromEntries(Object.entries(p).filter(([id]) => !ids.includes(id))));
-  }, [agents, pendingRestart]);
-
-  /**
-   * Makes claude tabs run with another account, like Orca. Asks first, with the count. Each conversation resumes only in
-   * the account that owns it; a tab of another account starts a new session (its old transcript stays in Claude's history).
-   * Busy tabs wait until they are idle, so no turn is cut off. Shell tabs keep running.
+   * Makes new Claude tabs run with another account. Open Claude tabs are closed, not restarted: the user reopens what
+   * they need. Asks first with the count, and says how many are still working. Shell and sign-in tabs stay.
    */
   async function switchAccount(configDir: string | null, name: string) {
-    const before = config?.claudeAccounts && config.claudeAccount ? config.claudeAccount : null;
-    const restart = tabs.filter((t) => !t.exited && !t.configDir && isClaudeCommand(t.command));
-    const ok = await confirmDialog(
-      tr("Khởi động lại {count} phiên Claude với {name}? Phiên đang bận sẽ chờ đến khi rảnh rồi mới khởi động lại.", { count: restart.length, name }),
-      { title: tr("Chuyển tài khoản Claude"), kind: "warning", okLabel: tr("Khởi động lại"), cancelLabel: tr("Hủy") },
-    ).catch(() => false);
+    const closing = tabs.filter((t) => !t.configDir && isClaudeCommand(t.command));
+    const working = closing.filter((t) => agents[t.id]?.status === "busy" || agents[t.id]?.status === "waiting").length;
+    const ok =
+      closing.length === 0 ||
+      (await confirmDialog(
+        tr("Chuyển tài khoản Claude sang {name} sẽ đóng {count} tab Claude. Mở lại tab mới khi cần.", { name, count: closing.length }) +
+          (working > 0 ? "\n" + tr("{count} tab đang chạy sẽ bị dừng.", { count: working }) : ""),
+        { title: tr("Chuyển tài khoản Claude"), kind: "warning", okLabel: tr("Chuyển và đóng"), cancelLabel: tr("Hủy") },
+      ).catch(() => false));
     if (!ok) return;
     try {
       applyConfig(await invoke<LoadedConfig>("save_config", { patch: { claudeAccount: configDir } }));
@@ -636,19 +632,14 @@ export default function App() {
     }
     setSettingsOpen(false);
     setView("terminal");
-    const owner = (t: Tab) => t.account ?? before;
-    const commandFor = (t: Tab) =>
-      owner(t) === configDir ? resumeCommand({ ...t, sessionId: agents[t.id]?.sessionId ?? null }) : freshCommand(resumeCommand({ ...t, sessionId: null }));
-    const idle = restart.filter((t) => agents[t.id]?.status !== "busy" && agents[t.id]?.status !== "waiting");
-    const busy = restart.filter((t) => !idle.includes(t));
-    setPendingRestart((p) => ({ ...p, ...Object.fromEntries(busy.map((t) => [t.id, { command: commandFor(t), account: configDir }])) }));
-    const idleIds = idle.map((t) => t.id);
-    setTabs((prev) => prev.map((t) => (idleIds.includes(t.id) ? { ...t, pid: null, command: commandFor(t), account: configDir, run: t.run + 1 } : t)));
-    setNotice(
-      busy.length > 0
-        ? tr("Đã chuyển sang {name}. {count} phiên đang bận sẽ khởi động lại khi rảnh.", { name, count: busy.length })
-        : tr("Đã chuyển tài khoản Claude sang {name}. Đã khởi động lại {count} phiên Claude.", { name, count: idle.length }),
-    );
+    removeTabs(closing.map((t) => t.id));
+    setNotice(tr("Đã chuyển tài khoản Claude sang {name}. Đã đóng {count} tab Claude.", { name, count: closing.length }));
+  }
+
+  /** Opens a past Claude session in a new tab of `target`, in folder `cwd`. */
+  function resumeSession(target: string, cwd: string, s: PastSession) {
+    const claude = presets.find((p) => p.command[0]?.split(/[\\/]/).pop()?.startsWith("claude")) ?? { name: "Claude", command: ["claude"] };
+    addTab({ name: claude.name, command: [...freshCommand(claude.command), "--resume", s.sessionId] }, target, cwd);
   }
 
   /** Swaps two panes of the grid, or puts `id` (from the sidebar) where `over` is. */
@@ -1054,10 +1045,7 @@ export default function App() {
               onListSessions={(cwd) =>
                 invoke<PastSession[]>("past_sessions_in", { cwd, open: Object.values(agents).flatMap((a) => (a.sessionId ? [a.sessionId] : [])) })
               }
-              onResumeSession={(target, cwd, s) => {
-                const claude = presets.find((p) => p.command[0]?.split(/[\\/]/).pop()?.startsWith("claude")) ?? { name: "Claude", command: ["claude"] };
-                addTab({ name: claude.name, command: [...freshCommand(claude.command), "--resume", s.sessionId] }, target, cwd);
-              }}
+              onResumeSession={resumeSession}
               busyCount={busyCount}
               onOpenRepo={openRepo}
               onLaunch={() => setLaunchOpen(true)}
@@ -1109,6 +1097,8 @@ export default function App() {
               onToggleChanges={() => setChangesOpen((o) => !o)}
               monitor={monitorOpen}
               tasks={tasksOpen}
+              sessions={repo ? sessionsOpen : null}
+              onToggleSessions={() => setSessionsOpen((o) => !o)}
               tasksCount={tasksCount}
               onToggleTasks={() => setTasksOpen((o) => !o)}
               onToggleMonitor={toggleMonitor}
@@ -1401,6 +1391,18 @@ export default function App() {
               target={reviewTarget ? { label: reviewTarget.title } : null}
               onSend={sendReview}
               onClose={() => setChangesOpen(false)}
+            />
+          )}
+          {sessionsOpen && repo && view !== "office" && (
+            <SessionsPanel
+              repo={repo}
+              worktrees={worktrees[repo] ?? []}
+              tabs={tabs.filter((t) => t.repo === repo)}
+              agents={agents}
+              onOpen={selectTab}
+              onCloseTab={(id) => void closeTab(id)}
+              onResume={(cwd, s) => resumeSession(repo, cwd, s)}
+              onClose={() => setSessionsOpen(false)}
             />
           )}
           {tasksOpen && view !== "office" && (

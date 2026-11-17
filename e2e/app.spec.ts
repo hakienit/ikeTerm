@@ -278,41 +278,37 @@ test("Settings > Accounts lists the system account and ikeTerm's profiles, never
   await expect(settings.getByRole("button", { name: /^Dùng / })).toHaveCount(0);
 });
 
-test("switching the Claude account restarts every Claude tab on its session, with only a notice", async ({ page }) => {
+test("switching the Claude account closes the Claude tabs after one confirmation; Shell tabs keep running", async ({ page }) => {
   const other = "/Users/me/.iketerm/claude-profiles/abc/home";
   await boot(page, {
     claudeAccounts: true,
-    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    agents: { 4000: { status: "busy", sessionId: "s1", name: null } },
     accounts: [
       { id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true },
       { id: "iketerm:abc", source: "iketerm", configDir: other, email: "me@side.example", active: false },
     ],
   } as any);
   await openClaudeTab(page); // pid 4000
-  await expect(page.getByRole("img", { name: "rảnh" }).first()).toBeVisible({ timeout: 8000 });
-  const claudeId = (await callsTo(page, "pty_spawn"))[1].args.id;
-  const spawnsBefore = (await callsTo(page, "pty_spawn")).length;
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
+  const [shellId, claudeId] = (await callsTo(page, "pty_spawn")).map((c) => c.args.id);
+  const spawns = (await callsTo(page, "pty_spawn")).length;
+  const killsBefore = (await callsTo(page, "pty_kill")).length;
   await page.getByRole("button", { name: "Cài đặt" }).click();
   const settings = page.getByRole("region", { name: "Cài đặt" });
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Tài khoản" }).click();
-  await expect(settings.getByRole("listitem").filter({ hasText: "me@work.example" })).toContainText("Đang dùng");
   await settings.getByRole("button", { name: "Dùng me@side.example" }).click();
-  // One confirmation first, with the count.
-  expect(await answer(page, true)).toContain("1 phiên Claude");
-  // No dialog to pick sessions: the setting is saved, the page closes, a notice says what happened.
+  const asked = await answer(page, true);
+  expect(asked).toContain("đóng 1 tab Claude");
+  expect(asked).toContain("1 tab đang chạy sẽ bị dừng");
   await expect(settings).toHaveCount(0);
   expect((await callsTo(page, "save_config")).at(-1)!.args.patch).toEqual({ claudeAccount: other });
-  await expect(page.getByRole("status")).toContainText("me@side.example");
-  await expect(page.getByRole("status")).toContainText("Đã khởi động lại 1 phiên Claude");
-  // Only the Claude tab restarts, on its conversation; the Shell tab keeps running.
-  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(spawnsBefore + 1);
-  const respawn = (await callsTo(page, "pty_spawn")).at(-1)!.args;
-  // The tab belongs to the system account, so on another account it starts a new session, not --resume.
-  expect([respawn.id, respawn.command]).toEqual([claudeId, ["claude"]]);
-  expect((await callsTo(page, "pty_kill")).map((c) => c.args.id)).toContain(claudeId);
-  await expect(page.locator("[data-confirm]")).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("Đã đóng 1 tab Claude");
+  // Closed, not restarted: nothing new is spawned, the Claude process is killed, the Shell tab stays.
+  await expect(page.locator("aside").getByRole("button", { name: /^Claude/ })).toHaveCount(0);
+  await expect.poll(async () => (await callsTo(page, "pty_kill")).map((c) => c.args.id)).toContain(claudeId);
+  expect((await callsTo(page, "pty_kill")).slice(killsBefore).map((c) => c.args.id)).not.toContain(shellId);
+  expect((await callsTo(page, "pty_spawn")).length).toBe(spawns);
 });
-
 test("Settings > Accounts adds an account: a new empty profile and a tab that signs it in", async ({ page }) => {
   await boot(page);
   await page.getByRole("button", { name: "Cài đặt" }).click();
@@ -1985,7 +1981,6 @@ test("the quota popover shows only the account in use; other accounts live in Ma
   // Manage Accounts opens Settings › Accounts, where switching happens.
   await panel.getByRole("button", { name: /Manage Accounts/ }).click();
   await page.getByRole("button", { name: "Dùng me@side.example" }).click();
-  await answer(page, true);
   await expect.poll(async () => (await callsTo(page, "save_config")).at(-1)?.args.patch).toEqual({ claudeAccount: other });
 });
 
@@ -2354,4 +2349,27 @@ test("Settings › Integrations shows each GitLab host on its own line, with the
   await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
   const rows = page.locator("[data-setting-row]").filter({ hasText: "Trạng thái" }).getByRole("listitem");
   await expect(rows).toHaveText(["✗gitlab.comtoken sai hoặc hết hạn (401)", "✓gitlab.example.comike"]);
+});
+
+test("the Sessions panel lists the repo's open and past Claude sessions by worktree, filters them, and resumes one", async ({ page }) => {
+  await boot(page, {
+    agents: { 4000: { status: "busy", sessionId: "s1", name: null } },
+    pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() - 2 * 3600_000 }],
+  });
+  await openClaudeTab(page); // pid 4000, in the main worktree
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
+  await page.getByRole("button", { name: "Sessions của repo" }).click();
+  const panel = page.getByRole("complementary", { name: "Sessions" });
+  const main = panel.getByRole("region", { name: "main" });
+  await expect(main.getByTitle("Mở tab")).toHaveCount(1);
+  await expect(main).toContainText("fix the login bug");
+  const t1 = panel.getByRole("region", { name: "t1" });
+  await expect(t1).toContainText("2 giờ");
+  await panel.getByLabel("Lọc sessions").fill("nothing like it");
+  await expect(panel).toContainText("Không có session nào khớp.");
+  await panel.getByLabel("Lọc sessions").fill("login");
+  await t1.getByRole("button", { name: "Resume fix the login bug" }).click();
+  await expect
+    .poll(async () => (await callsTo(page, "pty_spawn")).map((c) => [c.args.command, c.args.cwd]).at(-1))
+    .toEqual([["claude", "--resume", "old-1"], "/w/app/t1"]);
 });
