@@ -158,12 +158,15 @@ export const officeAsset = (url) =>
     };
     document.head.append(sc);
   }));
-/** Loads the people from `base`people/: one file per avatar and one per clip, each adding its part to window.WALK. */
 /** Loads the scenery from `base`env/. It is optional: a file that is missing only leaves its piece out. */
 export const officeEnv = (base) =>
   Promise.allSettled(Object.entries(OFFICE_ENV).flatMap(([kind, names]) => names.map((n) => officeAsset(`${base}env/${kind}/${n}.js`))));
-export const officePeople = (base) =>
-  Promise.all([...Object.keys(OFFICE_PEOPLE), ...OFFICE_CLIPS.map((c) => "clips/" + c)].map((f) => officeAsset(`${base}people/${f}.js`)));
+/**
+ * Loads people from `base`people/: every clip, and the avatars `ids` (all of them by default), one file each, each adding
+ * its part to window.WALK. A file already read is not read again.
+ */
+export const officePeople = (base, ids = Object.keys(OFFICE_PEOPLE)) =>
+  Promise.all([...ids, ...OFFICE_CLIPS.map((c) => "clips/" + c)].map((f) => officeAsset(`${base}people/${f}.js`)));
 
 // ---------- typing hands: shared by the Office and the Settings catalogue ----------
 const ik = {
@@ -3257,7 +3260,7 @@ export function mountOffice(root, callbacks, options) {
   const peopleLoad = () => whileAlive(peopleFiles());
   function peopleFiles() {
     return (PPL.ready ??= (async () => {
-      await officePeople(ASSETS);
+      await officePeople(ASSETS, []); // the clips; each avatar is read when somebody wears it (peopleApply, walkPlayer)
       const [fbx, su] = await Promise.all([import("three/addons/loaders/FBXLoader.js"), import("three/addons/utils/SkeletonUtils.js")]);
       PPL.FBXLoader = fbx.FBXLoader;
       PPL.clone = su.clone;
@@ -4345,22 +4348,27 @@ export function mountOffice(root, callbacks, options) {
       its = [...agents3d, ...extras()];
     PPL.total = its.length;
     peopleLoad().then(async () => {
-      const pool = Object.keys(PEOPLE).filter((id) => id !== WK.pm && window.WALK.fbx[id]),
+      const pool = Object.keys(PEOPLE).filter((id) => id !== WK.pm),
         taken = new Map(),
-        names = new Map();
-      for (const it of its) {
+        names = new Map(),
+        cast = its.map((it) => {
+          const name = (it.data.name ?? "") + (it.data.parent ?? "") + (it.data.monitor ? "m" : ""),
+            seen = names.get(name) ?? 0,
+            key = name + (seen || ""), // two couriers share a name: the second is "Culi1"
+            hash = (salt) => CH.hashOf(key + salt);
+          names.set(name, seen + 1);
+          let i = Math.floor(hash("") * pool.length) % pool.length,
+            n = 0;
+          while (taken.has(pool[i]) && n++ < pool.length) i = (i + 1) % pool.length;
+          const id = pool[i],
+            again = taken.get(id) ?? 0; // only when the characters outnumber the avatars
+          taken.set(id, again + 1);
+          return { it, id, again, hash };
+        });
+      // only the avatars somebody wears are read, all at once
+      await whileAlive(officePeople(ASSETS, [...taken.keys()]));
+      for (const { it, id, again, hash } of cast) {
         if (run !== PPL.run || !WK.people) return; // rebuilt or switched off meanwhile
-        const name = (it.data.name ?? "") + (it.data.parent ?? "") + (it.data.monitor ? "m" : ""),
-          seen = names.get(name) ?? 0,
-          key = name + (seen || ""), // two couriers share a name: the second is "Culi1"
-          hash = (salt) => CH.hashOf(key + salt);
-        names.set(name, seen + 1);
-        let i = Math.floor(hash("") * pool.length) % pool.length,
-          n = 0;
-        while (taken.has(pool[i]) && n++ < pool.length) i = (i + 1) % pool.length;
-        const id = pool[i],
-          again = taken.get(id) ?? 0; // only when the characters outnumber the avatars
-        taken.set(id, again + 1);
         // reading an avatar takes a while, and so does copying a few: one new avatar, or four copies, per timer turn
         if (!PPL.AV[id] || PPL.list.length % 4 === 3) await new Promise((r) => setTimeout(r));
         if (run !== PPL.run || !WK.people) return;
@@ -4561,12 +4569,14 @@ export function mountOffice(root, callbacks, options) {
     const shadow = M(G.disc, glow(0x000000, { transparent: true, opacity: 0.28, depthWrite: false }), [0, 0.02, 0], [0.55, 0.55, 1], [-Math.PI / 2, 0, 0]);
     const tag = label("Bạn · PM", { kind: "staff", size: 0.3, color: "#14110f", plate: "#ffd9a8", edge: "#ffd9a8" });
     if (WK.people) {
-      if (!PPL.loaded)
-        return void peopleLoad().then(
-          () => WK.on && WK.people && walkPlayer(),
-          () => {},
-        );
       WK.pm ??= PEOPLE[store("office.pm")] ? store("office.pm") : "Business_Male_07";
+      if (!PPL.loaded || !window.WALK?.fbx[WK.pm])
+        return void peopleLoad()
+          .then(() => whileAlive(officePeople(ASSETS, [WK.pm])))
+          .then(
+            () => WK.on && WK.people && walkPlayer(),
+            () => {},
+          );
       const p = person(WK.pm);
       for (const n of ["idle_neutral_01", "walk_neutral", "run_neutral"]) {
         p.act[n] = p.mixer.clipAction(personClip(n, p.restY));

@@ -30,6 +30,16 @@ test("with the people file, the Office seats a person for every agent and Settin
   await page.waitForTimeout(1500);
   await page.screenshot({ path: "test-results/office-people.png" });
   expect(errors).toEqual([]);
+  // only the avatars somebody wears are read, not all of them
+  const worn = () => page.evaluate(() => [...new Set<string>((window as any).__walk.PPL.list.map((it: any) => it.person.id))].sort());
+  const read = () =>
+    page.evaluate(() => [...new Set(performance.getEntriesByType("resource").flatMap((e) => /\/office\/people\/(\w+)\.js/.exec(e.name)?.[1] ?? []))].sort());
+  expect(await read()).toEqual(await worn());
+  // walk view reads the PM's own avatar when it needs it
+  await page.locator("#of-walkview").click();
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.rig?.human?.id)).toBe(await page.evaluate(() => (window as any).__walk.WK.pm));
+  expect((await read()).length).toBe((await worn()).length + 1);
+  await page.locator("#of-walkview").click();
 
   await page.getByRole("button", { name: "Cài đặt" }).click();
   const settings = page.getByRole("region", { name: "Cài đặt" });

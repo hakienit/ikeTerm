@@ -115,8 +115,8 @@ export const OFFICE_CLIPS: string[];
 export const OFFICE_ENV: Record<string, string[]>;
 /** Loads the scenery files under `base`env/ once per page; a missing one is left out. */
 export function officeEnv(base: string): Promise<unknown>;
-/** Loads the people files under `base`people/ once per page. */
-export function officePeople(base: string): Promise<unknown>;
+/** Loads the clips and the avatars `ids` (all by default) under `base`people/, each file once per page. */
+export function officePeople(base: string, ids?: string[]): Promise<unknown>;
 /**
  * Puts the hands of person `p` over the keys and taps the fingers; call it each frame after the mixer. `it.group` is
  * the sitter's frame in metres, facing +z; `p.type` (0..1) blends the reach in.

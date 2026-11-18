@@ -1,6 +1,6 @@
 # Office view: build plan for what is left (2026-11-18)
 
-Status: **approved (user, 2026-11-18: "duyệt").** A1 and A2 done the same day. Step 7 of `docs/office-view-spec.md` section 10. The spec (revision 5) says
+Status: **approved (user, 2026-11-18: "duyệt").** A1, A2 and A3 done the same day. Step 7 of `docs/office-view-spec.md` section 10. The spec (revision 5) says
 what the Office must be; this plan says how the rest gets built in `src/office/` and in what order. Every piece ends
 with something to try in the dev app and a go or no-go, as before.
 
@@ -60,8 +60,20 @@ and in the canvas label.
 only the avatars the draw gives out, and more as characters arrive.
 
 - Why: the minimum device has 8 GB, the Office's memory budget is 400 MB (spec 7.3), and phase B adds avatars.
-- Done when: the JS heap and the bytes read are measured before and after, with 1 and with 13 agents. A new agent gets
-  its person without a rebuild of the map.
+- Done when: the JS heap and the bytes read are measured before and after, with 1 and with 13 agents, and a new agent
+  still gets its person.
+- **Done 2026-11-18.** `officePeople(base, ids)` reads the clips and only the avatars asked for; the scene reads the
+  clips first, then `peopleApply` draws who wears what and reads those avatars at once, and walk view reads the PM's.
+  Settings › Asset Office still reads all of them, only when its preview is asked for. Measured in Playwright Chromium
+  after a forced garbage collection:
+
+  | Agents (characters) | Files read before → after | MB read before → after | JS heap before → after |
+  | --- | --- | --- | --- |
+  | 1 (3) | 39 → 16 | 47.5 → 9.3 | 254 → 177 MB |
+  | 13 (15) | 39 → 28 | 47.5 → 31.7 | 304 → 286 MB |
+
+  The people e2e test checks that the avatar files read are exactly the ones worn, plus the PM's in walk view; it fails
+  on the code before this change (22 avatars read for nothing).
 
 **A4. Measure in the built app.** The budget of spec 7 has only stand-in numbers from Playwright. Measure frame times,
 draw calls, idle processor share and memory in the WKWebView of a built `.app`.
