@@ -253,3 +253,38 @@ a solid) and hold 60 frames per second at 1440 × 900 with about 1,250 draw call
 Known gaps: sample data only; agents never leave their chairs; no normal or specular maps on the avatars; typing is a
 hand wiggle on a sitting clip, not a typing clip; pointer lock is not exercised by the checks (headless Chromium does
 not grant it); frame rate is not measured in the Tauri app.
+
+## Office walk view with chibis (2026-11-18)
+
+`2026-11-18-office-walk-chibi.html` is step 2 of `docs/office-view-spec.md`: walk view on the map the app uses today,
+with the chibi characters. Open it with `#walk` at the end of the address to start in walk view.
+
+It is generated, not written by hand: `2026-11-18-office-walk-chibi.build.mjs` reads `src/office/scene.js`,
+`chibi.js` and `office.css` as they are, inserts the blocks of `2026-11-18-office-walk-chibi.patch.js` at named lines,
+adds sample data and writes one page that opens from disk. The patch file is what a later port into `src/office/`
+starts from. Rebuild after any change to the Office or the patch (the build stops if a line it anchors on is gone):
+
+```sh
+node docs/ui-sandbox/2026-11-18-office-walk-chibi.build.mjs
+```
+
+- **Toggle:** `Shift` + `Tab` from the scene, or the "Đi bộ" chip. The world is not rebuilt; the overview keeps its
+  camera and comes back as it was.
+- **Player:** one chibi with a "Bạn · PM" tag. Walking is a bob, a waddle, a lean and an arm swing in code.
+- **PM room:** the glass room in the lobby, relabelled, with a door cut into its front pane. Walk view starts there.
+- **Floor plan:** read from the world itself: every mesh that stands on the floor becomes a rectangle, high ones also
+  stop the camera, characters are circles read each frame. No list is kept by hand.
+- **Talk:** `E` opens the card the overview opens on click (agents and monitor keepers); walking away closes it.
+- **Drawing:** every frame only while a movement key is held or the camera turns, and for a moment after; otherwise the
+  30 frames per second of the overview.
+
+Evidence, with real key events in Playwright, Chromium and WebKit, 1440 × 900: entering at the PM room, walking out of
+its door, running (7.5 units per second), `E` opening and closing a card, 80,000 random run-sized steps from the PM
+room that never end inside a solid and reach the far end of the map, no continuous drawing when standing still, and
+the return to the overview all pass. Running holds 60 frames per second in both engines; the worst single frame in WebKit was 19 ms in one run and 32 ms in
+another, against a limit of 33.
+
+Known gaps: about 1,000 draw calls in walk view, twice the spec's budget of 500 (measuring and cutting is step 4);
+labels have no depth, so far labels pile up and cover the left menu; entering and leaving cut instead of flying; the
+sky is the flat background colour; free fly, checkpoints, teleport and agents that go round the player are step 3;
+pointer capture is not exercised by the checks; frame rate is not measured in the Tauri app.
