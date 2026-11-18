@@ -105,8 +105,8 @@ export type OfficeScene = {
 
 export function mountOffice(root: HTMLElement, callbacks: OfficeCallbacks, options: OfficeOptions): OfficeScene;
 
-/** The people of the Office: avatar id and the name its menu shows. */
-export const OFFICE_PEOPLE: Record<string, string>;
+/** The people of the Office: avatar id and the name its menu shows, as [Vietnamese, English]. */
+export const OFFICE_PEOPLE: Record<string, [string, string]>;
 /** Loads one of the Office's asset files once per page. */
 export function officeAsset(url: string): Promise<unknown>;
 /**

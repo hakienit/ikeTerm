@@ -162,6 +162,24 @@ test("a busy Office keeps one render loop, not one more per redraw request", asy
   expect(perFrame).toBeLessThan(3); // this counter plus the Office loop, with room for the odd one-off request
 });
 
+test("in English the walk view, its maps and its checkpoints speak English", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
+  await boot(page);
+  await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Office" }).click();
+  const walk = page.locator("#of-walkview");
+  await expect(walk).toHaveText("Walk: off", { timeout: 20000 });
+  await expect(page.locator("#of-map [role=option]")).toHaveText(["Row of rooms", "Brick loft"]);
+  await walk.click();
+  await expect(walk).toHaveText("Walk: on");
+  await expect(page.locator("#of-walkhint")).toContainText("walk · Shift run");
+  await expect(page.locator("#of-walkhint")).toContainText("Shift+Tab overview");
+  await page.locator("canvas").first().focus();
+  await page.keyboard.press("t");
+  await expect(page.locator("#of-walklist button").first()).toHaveText("1 PM room");
+  await page.keyboard.press("n");
+  await expect(page.locator("#of-walktoast")).toHaveText("No agent is waiting for you");
+});
+
 test("an idle background session in the yard never stops the Office from drawing", async ({ page }) => {
   // Idle moments choose at random. Steer them: skip the yard stroll, then take the coffee walk, which the yard has no spot for.
   await page.addInitScript(() => {

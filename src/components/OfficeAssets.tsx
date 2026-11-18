@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { en } from "@/lib/en";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -58,6 +59,8 @@ async function kit() {
     import("three/addons/loaders/FBXLoader.js"),
     import("three/addons/loaders/GLTFLoader.js"),
   ]);
+  // The people's names live with the people in scene.js; tr() reads their English from en.
+  Object.assign(en, Object.fromEntries(Object.values(OFFICE_PEOPLE)));
   const w = window as unknown as { WALK?: Walk; WALKENV?: Env };
   if (!w.WALK) await officeAsset("/office/people.js");
   if (!w.WALKENV) await officeAsset("/office/env.js").catch(() => {});
@@ -229,7 +232,7 @@ async function load(on: (c: Catalog) => void) {
     return renderer.domElement.toDataURL("image/webp", 0.92);
   };
 
-  for (const [id, name] of Object.entries(OFFICE_PEOPLE)) {
+  for (const [id, [name]] of Object.entries(OFFICE_PEOPLE)) {
     if (!walk.fbx[id]) continue;
     const p = await person(tools, id);
     // The rest pose is arms out: stand the person as the idle clip starts.

@@ -143,10 +143,12 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
               </span>
               <Bar label="5h" win={currentQuota?.quota?.fiveHour ?? null} />
               <Bar label="7d" win={currentQuota?.quota?.sevenDay ?? null} />
-              {currentQuota?.quota?.scoped.map((s) => <Bar key={s.name} label={s.name} win={s.window} />)}
+              {currentQuota?.quota?.scoped.map((s) => (
+                <Bar key={s.name} label={s.name} win={s.window} />
+              ))}
               {currentQuota?.quota?.resets.map((g, i) => (
                 <span key={i} className="flex items-center gap-2 text-xs tabular-nums">
-                  <span className="text-muted-foreground">{g.label ?? tr("Reset bank")}</span>
+                  <span className="text-muted-foreground">{g.label ?? tr("Lượt reset")}</span>
                   <span className={cn(g.left > 0 && "text-primary")}>{tr("còn {left}/{total} lượt", { left: g.left, total: g.total })}</span>
                   {g.endsAt && <span className="text-muted-foreground">{tr("hết hạn {time}", { time: resetTime(g.endsAt, lang) })}</span>}
                 </span>

@@ -18,6 +18,7 @@ export const en: Record<string, string> = {
   "Làm mới được sau {min}:{sec}": "Refresh available in {min}:{sec}",
   "reset {time}": "resets {time}",
   "còn {left}/{total} lượt": "{left}/{total} left",
+  "Lượt reset": "Reset bank",
   "hết hạn {time}": "expires {time}",
   "Đang đọc quota…": "Reading quota…",
   "Token hết hạn. Claude Code sẽ tự làm mới khi bạn dùng tài khoản này.": "Token expired. Claude Code refreshes it when you use this account.",

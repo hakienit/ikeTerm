@@ -86,34 +86,34 @@ const FONTS =
   "https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=UnifrakturMaguntia&family=Nunito:wght@600;800&family=Orbitron:wght@600;700&family=Shippori+Mincho:wght@600;700&display=swap";
 let mounts = 0;
 
-/** The people of the Office: Microsoft Rocketbox avatar id and the name its menu shows. */
+/** The people of the Office: Microsoft Rocketbox avatar id and the name its menu shows, in Vietnamese and English. */
 export const OFFICE_PEOPLE = {
-  Business_Male_07: "Nam · sơ mi trắng, quần jean",
-  Business_Male_02: "Nam · vest xanh navy",
-  Business_Male_04: "Nam · áo khoác ô liu",
-  Business_Male_06: "Nam · sơ mi trắng, quần tây",
-  Male_Adult_02: "Nam · áo len be",
-  Male_Adult_03: "Nam · áo khoác xám",
-  Male_Adult_04: "Nam · hoodie",
-  Male_Adult_05: "Nam · áo gi-lê",
-  Male_Adult_06: "Nam · áo đỏ",
-  Male_Adult_08: "Nam · sơ mi xanh nhạt",
-  Male_Adult_09: "Nam · áo thun đen",
-  Male_Adult_10: "Nam · áo khoác đỏ",
-  Male_Adult_11: "Nam · áo thun ô liu",
-  Male_Adult_12: "Nam · áo khoác jean",
-  Business_Female_01: "Nữ · vest đen",
-  Business_Female_02: "Nữ · blazer đỏ",
-  Business_Female_03: "Nữ · vest be",
-  Female_Adult_01: "Nữ · áo hồng",
-  Female_Adult_02: "Nữ · sơ mi trắng",
-  Female_Adult_03: "Nữ · áo tím",
-  Female_Adult_04: "Nữ · áo khoác nâu",
-  Female_Adult_05: "Nữ · sơ mi hồng",
-  Female_Adult_07: "Nữ · áo khoác nâu, quần jean",
-  Female_Adult_08: "Nữ · áo xám",
-  Female_Adult_09: "Nữ · áo khoác be",
-  Female_Adult_11: "Nữ · váy nâu",
+  Business_Male_07: ["Nam · sơ mi trắng, quần jean", "Man · white shirt, jeans"],
+  Business_Male_02: ["Nam · vest xanh navy", "Man · navy suit"],
+  Business_Male_04: ["Nam · áo khoác ô liu", "Man · olive jacket"],
+  Business_Male_06: ["Nam · sơ mi trắng, quần tây", "Man · white shirt, trousers"],
+  Male_Adult_02: ["Nam · áo len be", "Man · beige sweater"],
+  Male_Adult_03: ["Nam · áo khoác xám", "Man · grey jacket"],
+  Male_Adult_04: ["Nam · hoodie", "Man · hoodie"],
+  Male_Adult_05: ["Nam · áo gi-lê", "Man · waistcoat"],
+  Male_Adult_06: ["Nam · áo đỏ", "Man · red top"],
+  Male_Adult_08: ["Nam · sơ mi xanh nhạt", "Man · light blue shirt"],
+  Male_Adult_09: ["Nam · áo thun đen", "Man · black T-shirt"],
+  Male_Adult_10: ["Nam · áo khoác đỏ", "Man · red jacket"],
+  Male_Adult_11: ["Nam · áo thun ô liu", "Man · olive T-shirt"],
+  Male_Adult_12: ["Nam · áo khoác jean", "Man · denim jacket"],
+  Business_Female_01: ["Nữ · vest đen", "Woman · black suit"],
+  Business_Female_02: ["Nữ · blazer đỏ", "Woman · red blazer"],
+  Business_Female_03: ["Nữ · vest be", "Woman · beige suit"],
+  Female_Adult_01: ["Nữ · áo hồng", "Woman · pink top"],
+  Female_Adult_02: ["Nữ · sơ mi trắng", "Woman · white shirt"],
+  Female_Adult_03: ["Nữ · áo tím", "Woman · purple top"],
+  Female_Adult_04: ["Nữ · áo khoác nâu", "Woman · brown jacket"],
+  Female_Adult_05: ["Nữ · sơ mi hồng", "Woman · pink shirt"],
+  Female_Adult_07: ["Nữ · áo khoác nâu, quần jean", "Woman · brown jacket, jeans"],
+  Female_Adult_08: ["Nữ · áo xám", "Woman · grey top"],
+  Female_Adult_09: ["Nữ · áo khoác be", "Woman · beige jacket"],
+  Female_Adult_11: ["Nữ · váy nâu", "Woman · brown dress"],
 };
 const assetFiles = {};
 /** Loads one of the Office's asset files (people.js sets window.WALK, env.js sets window.WALKENV) once per page. */
@@ -542,6 +542,41 @@ export function mountOffice(root, callbacks, options) {
     "chạy nền": "background",
     "{m} phút": "{m} min",
     "vừa xong": "just now",
+    // walk view, maps and people
+    ...Object.fromEntries(Object.values(OFFICE_PEOPLE)),
+    "Bạn · PM": "You · PM",
+    "Phòng PM": "PM room",
+    "Bản đồ": "Map",
+    "Dãy phòng": "Row of rooms",
+    "Loft gạch": "Brick loft",
+    "Hành lang": "Corridor",
+    "Lối đi": "Aisle",
+    Bếp: "Kitchen",
+    "Bếp · quầy bar": "Kitchen · bar",
+    "Góc sofa": "Sofa corner",
+    "Góc sofa · chạy nền": "Sofa corner · background",
+    "Đi bộ: bật": "Walk: on",
+    "Đi bộ: tắt": "Walk: off",
+    "Nói chuyện với": "Talk to",
+    Xem: "View",
+    "Không có agent nào đang chờ bạn": "No agent is waiting for you",
+    "Đang tải nhân vật người thật…": "Loading the people…",
+    "Thiếu bộ nhân vật (office/people.js)": "The people pack is missing (office/people.js)",
+    "bay tự do": "free fly",
+    "nét giảm": "lower detail",
+    "nét giảm, 30 fps": "lower detail, 30 fps",
+    đi: "walk",
+    chạy: "run",
+    chuột: "mouse",
+    "nhìn (bấm vào cảnh)": "look (click the scene)",
+    cuộn: "scroll",
+    "gần/xa": "zoom",
+    "nói chuyện": "talk",
+    bay: "fly",
+    "lên xuống": "up and down",
+    "agent đang chờ": "waiting agent",
+    "bản đồ": "map",
+    "toàn cảnh": "overview",
   };
   function tr(key, params) {
     let t = LANG === "en" ? (EN[key] ?? key) : key;
@@ -2829,7 +2864,7 @@ export function mountOffice(root, callbacks, options) {
       const el = document.createElement("div");
       el.className = "askpin";
       el.setAttribute("role", "group");
-      el.setAttribute("aria-label", `${it.data.name} hỏi`);
+      el.setAttribute("aria-label", tr("{n} hỏi", { n: it.data.name }));
       el.setAttribute("aria-label", tr("{n} hỏi", { n: it.data.name }));
       el.innerHTML = `<div class="top"><button class="q" title="${tr("Mở chat")}"><b>${esc(it.data.name)}:</b> ${esc(tr(it.data.ask.q))}</button><button class="open" aria-label="${tr("Mở chat")}" title="${tr("Mở chat")}"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></button></div><div class="btns">${askButtons(it.data)}<button data-chat>${tr("Chat…")}</button></div>`;
       el.querySelectorAll("[data-ans]").forEach((b) => (b.onclick = () => answer(it, b.dataset.ans)));
@@ -5264,7 +5299,7 @@ export function mountOffice(root, callbacks, options) {
       if (WK.on) walkPlayer();
     };
     if (!on) return go();
-    walkToast("Đang tải nhân vật người thật…");
+    walkToast(tr("Đang tải nhân vật người thật…"));
     peopleLoad().then(go, () => {
       PPL.ready = null;
       walkToast(tr("Thiếu bộ nhân vật (office/people.js)"));
@@ -5757,7 +5792,7 @@ export function mountOffice(root, callbacks, options) {
         name = a ? (a.data?.name ?? "") : (hit.userData.monitor.data?.name ?? hit.userData.monitor.name ?? "monitor");
       if (walkPrompt.dataset.for !== name) {
         walkPrompt.dataset.for = name;
-        walkPrompt.innerHTML = `<kbd>E</kbd> ${a ? "Nói chuyện với" : "Xem"} <b>${esc(name)}</b>`;
+        walkPrompt.innerHTML = `<kbd>E</kbd> ${tr(a ? "Nói chuyện với" : "Xem")} <b>${esc(name)}</b>`;
       }
     }
     if (selected?.ch?.g && !selected.inYard) {
@@ -5782,7 +5817,7 @@ export function mountOffice(root, callbacks, options) {
   function walkCheckpoints() {
     WK.pmRoom.updateMatrixWorld(true);
     const pm = WK.pmRoom.localToWorld((WK.pmSpawn ?? new THREE.Vector3(0.1, 0, 1.35)).clone());
-    return [{ name: "Phòng PM", x: pm.x, z: pm.z }, ...roomCenters.map((r) => ({ name: tr(r.name), x: r.pos.x, z: r.pos.z }))];
+    return [{ name: tr("Phòng PM"), x: pm.x, z: pm.z }, ...roomCenters.map((r) => ({ name: tr(r.name), x: r.pos.x, z: r.pos.z }))];
   }
   function walkNearestCheckpoint(x, z) {
     let best = null,
@@ -5842,7 +5877,7 @@ export function mountOffice(root, callbacks, options) {
   /** The next agent that needs the user (waiting or stuck), in the order the scene lists them. */
   function walkNext() {
     const need = agents3d.filter((it) => !it.data.helper && (it.status === "waiting" || it.status === "stuck"));
-    if (!need.length) return walkToast("Không có agent nào đang chờ bạn");
+    if (!need.length) return walkToast(tr("Không có agent nào đang chờ bạn"));
     WK.next = (WK.next + 1) % need.length;
     walkToAgent(need[WK.next]);
     walkToast(`${need[WK.next].data.name} · ${WK.next + 1}/${need.length}`);
@@ -5890,9 +5925,9 @@ export function mountOffice(root, callbacks, options) {
     #of-walklist button { display: block; width: 100%; text-align: left; margin: 2px 0; padding: 5px 6px; color: inherit; background: none; border: 0; border-radius: 6px; font: inherit; cursor: pointer; }
     #of-walklist button:hover, #of-walklist button:focus-visible { background: color-mix(in srgb, var(--acc, #88f) 25%, transparent); }
     #of-walkfade { position: absolute; inset: 0; background: #000; opacity: 0; transition: opacity 0.12s linear; }
-    #of-walkui[data-fly="on"] #of-walkzone::after { content: " · bay tự do"; color: var(--acc, #9af); }
-    #of-walkui[data-q="1"] #of-walkzone::before { content: "nét giảm · "; opacity: 0.7; }
-    #of-walkui[data-q="2"] #of-walkzone::before { content: "nét giảm, 30 fps · "; opacity: 0.7; }
+    #of-walkui[data-fly="on"] #of-walkzone::after { content: " · ${tr("bay tự do")}"; color: var(--acc, #9af); }
+    #of-walkui[data-q="1"] #of-walkzone::before { content: "${tr("nét giảm")} · "; opacity: 0.7; }
+    #of-walkui[data-q="2"] #of-walkzone::before { content: "${tr("nét giảm, 30 fps")} · "; opacity: 0.7; }
     #of-walkmap { display: block; width: 440px; height: 106px; }
     #of-walkzone { margin-top: 3px; font-size: 12px; opacity: 0.85; }
   </style>
@@ -5901,7 +5936,7 @@ export function mountOffice(root, callbacks, options) {
   <div class="plate" id="of-walkprompt"></div>
   <div class="plate" id="of-walktoast" role="status"></div>
   <div class="plate" id="of-walklist" style="display:none"></div>
-  <div class="plate" id="of-walkhint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> đi · <kbd>Shift</kbd> chạy · <kbd>chuột</kbd> nhìn (bấm vào cảnh) · <kbd>cuộn</kbd> gần/xa · <kbd>E</kbd> nói chuyện · <kbd>F</kbd> bay (<kbd>Space</kbd>/<kbd>C</kbd> lên xuống) · <kbd>T</kbd> <kbd>1</kbd>–<kbd>9</kbd> checkpoint · <kbd>N</kbd> agent đang chờ · <kbd>M</kbd> bản đồ · <kbd>Shift</kbd>+<kbd>Tab</kbd> toàn cảnh</div>`;
+  <div class="plate" id="of-walkhint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ${tr("đi")} · <kbd>Shift</kbd> ${tr("chạy")} · <kbd>${tr("chuột")}</kbd> ${tr("nhìn (bấm vào cảnh)")} · <kbd>${tr("cuộn")}</kbd> ${tr("gần/xa")} · <kbd>E</kbd> ${tr("nói chuyện")} · <kbd>F</kbd> ${tr("bay")} (<kbd>Space</kbd>/<kbd>C</kbd> ${tr("lên xuống")}) · <kbd>T</kbd> <kbd>1</kbd>–<kbd>9</kbd> checkpoint · <kbd>N</kbd> ${tr("agent đang chờ")} · <kbd>M</kbd> ${tr("bản đồ")} · <kbd>Shift</kbd>+<kbd>Tab</kbd> ${tr("toàn cảnh")}</div>`;
   canvas.parentElement.append(walkUi);
   cleanups.push(() => walkUi.remove());
   const walkFadeEl = walkUi.querySelector("#of-walkfade"),
@@ -6042,7 +6077,7 @@ export function mountOffice(root, callbacks, options) {
     controls.enabled = !on;
     walkUi.style.display = on ? "block" : "none";
     wvBtn.setAttribute("aria-pressed", on);
-    wvBtn.textContent = on ? "Đi bộ: bật" : "Đi bộ: tắt";
+    wvBtn.textContent = tr(on ? "Đi bộ: bật" : "Đi bộ: tắt");
     if (on) {
       const r = canvas.parentElement.getBoundingClientRect();
       WK.cam ??= new THREE.PerspectiveCamera(52, r.width / r.height, 0.15, 112); // the scene fog ends at 110: nothing beyond it shows
@@ -6067,7 +6102,7 @@ export function mountOffice(root, callbacks, options) {
   wvBtn.id = "of-walkview";
   wvBtn.setAttribute("aria-pressed", "false");
   wvBtn.title = "Shift+Tab";
-  wvBtn.textContent = "Đi bộ: tắt";
+  wvBtn.textContent = tr("Đi bộ: tắt");
   wvBtn.onclick = () => setWalk(!WK.on);
   $("fit").before(wvBtn);
   // Rooms: the chips are toggles. The overview frames every chosen room together; none chosen is the whole map.
@@ -6122,7 +6157,7 @@ export function mountOffice(root, callbacks, options) {
       el.className = "dd";
       el.id = "of-map";
       $("theme").before(el);
-      mapSel = dropdown(el, "Bản đồ", [{ items: Object.entries(MAPS).map(([id, m]) => [id, m.name]) }]);
+      mapSel = dropdown(el, tr("Bản đồ"), [{ items: Object.entries(MAPS).map(([id, m]) => [id, tr(m.name)]) }]);
       mapSel.onchange = () => setMap(mapSel.value);
     }
     mapSel.value = WK.map;
@@ -6132,7 +6167,7 @@ export function mountOffice(root, callbacks, options) {
       el2.className = "dd";
       el2.id = "of-pm";
       $("ctype").after(el2);
-      pmSel = dropdown(el2, "PM", [{ items: Object.entries(PEOPLE) }]);
+      pmSel = dropdown(el2, "PM", [{ items: Object.entries(PEOPLE).map(([id, [vi]]) => [id, tr(vi)]) }]);
       pmSel.onchange = () => setPm(pmSel.value);
     }
     WK.pm ??= PEOPLE[store("office.pm")] ? store("office.pm") : "Business_Male_07";
