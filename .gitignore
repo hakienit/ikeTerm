@@ -6,6 +6,3 @@ src-tauri/gen
 .DS_Store
 test-results
 playwright-report
-
-# Walk demo with realistic people: rebuilt by docs/ui-sandbox/2026-11-18-office-walk-pack.mjs
-docs/ui-sandbox/2026-11-18-office-walk-assets.js
