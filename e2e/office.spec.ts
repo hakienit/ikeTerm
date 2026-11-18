@@ -158,3 +158,24 @@ test("a busy Office keeps one render loop, not one more per redraw request", asy
   );
   expect(perFrame).toBeLessThan(3); // this counter plus the Office loop, with room for the odd one-off request
 });
+
+test("an idle background session in the yard never stops the Office from drawing", async ({ page }) => {
+  // Idle moments choose at random. Steer them: skip the yard stroll, then take the coffee walk, which the yard has no spot for.
+  await page.addInitScript(() => {
+    const real = Math.random.bind(Math);
+    let n = 0;
+    Math.random = () => {
+      const stack = new Error().stack ?? "";
+      if (!stack.includes("idleMoment")) return real();
+      return /at pick\b/.test(stack) ? 0 : [0.9, 0.1][n++ % 2];
+    };
+  });
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await boot(page, { background: [{ sessionId: "bg1", pid: 5000, cwd: "/repo/app", name: "nightly", status: "idle" }] });
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await expect(page.locator(".lbl-agent")).toHaveCount(1, { timeout: 20000 });
+  await page.waitForTimeout(5000); // an idle moment comes every 3.5 s
+  // A walk to a missing spot throws inside the render loop on every frame, and the Office never draws again.
+  expect(errors).toEqual([]);
+});

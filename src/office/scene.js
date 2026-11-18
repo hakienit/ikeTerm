@@ -2967,7 +2967,8 @@ export function mountOffice(root, callbacks, options) {
   const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
   function idleMoment() {
     if (document.hidden || t < 0) return;
-    const free = agents3d.filter((it) => !it.data.helper && it.status === "idle" && !onTrip(it) && selected !== it && !it.data.exited);
+    // Yard sessions stroll in the yard only (below): the yard has no coffee bar, cat or sofa to walk to.
+    const free = agents3d.filter((it) => !it.data.helper && !it.inYard && it.status === "idle" && !onTrip(it) && selected !== it && !it.data.exited);
     const yardFree = agents3d.filter((it) => it.inYard && !onTrip(it) && selected !== it);
     const ys = spots.get("yard");
     if (walkOn && ys && yardFree.length && Math.random() < 0.5) {
