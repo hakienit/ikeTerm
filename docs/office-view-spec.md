@@ -477,9 +477,8 @@ Built into the app on 2026-11-18 (`src/office/ambience.js` decides the values, `
 `src/office/ambience.check.ts` checks "Auto"):
 
 - Four dropdowns in the "Giao diện" group (Mùa, Thời tiết, Giờ, Lễ hội), each with "Tự động" first and the value it
-  stands for as a hint; the choices are kept in `localStorage` `office.ambience`. The theme menu is hidden and the world
-  follows the ikeTerm theme; the five costume themes stay in `THEMES` unused until the Halloween festival takes props
-  from them.
+  stands for as a hint; the choices are kept in `localStorage` `office.ambience`. The theme menu is gone and the world
+  follows the ikeTerm theme; the five costume themes were deleted (build plan A2).
 - "Auto": morning 05:00–10:00, noon to 15:00, late afternoon to 18:30, night after; spring February–April, summer
   May–July, autumn August–October, winter November–January; Tết from two weeks before to a week after, Trung thu from
   ten days before to the day after (lunar dates from a table, 2025–2032), Halloween 20–31 October, Christmas 10–26
@@ -543,8 +542,8 @@ stand after round 6:
 
 1. **Mixed styles.** No longer applies: people replaced the chibi styles.
 2. **Stable, not re-rolled.** Built: a character keeps its avatar across redraws and app starts (section 9).
-3. **Themes.** The theme menu is hidden and ambience replaced it (section 8). The five costume themes are still in the
-   code; the build plan proposes deleting them.
+3. **Themes.** Removed: ambience replaced the theme menu (section 8), and the five costume themes were deleted from the
+   code (build plan A2).
 
 Not yet measurable from this machine: Windows (WebView2) and Linux (WebKitGTK) frame times, and a real 8 GB device. The
 sandbox pages are measured in Playwright WebKit and Chromium as stand-ins until those builds exist.

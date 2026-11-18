@@ -17,7 +17,7 @@ const MARKUP = `<div id="of-app">
     <canvas id="of-c" tabindex="0" aria-label="Văn phòng chibi của các agent. Bấm vào một nhân vật để xem chi tiết."></canvas>
     <nav id="of-hud" aria-label="Office">
       <div class="grp" role="group" aria-labelledby="of-hLook"><span class="h" id="of-hLook">Giao diện</span>
-        <div class="dd" id="of-theme"></div><div class="dd" id="of-ctype"></div>
+        <div class="dd" id="of-ctype"></div>
         <div class="dd" id="of-aSeason"></div><div class="dd" id="of-aWeather"></div><div class="dd" id="of-aTime"></div><div class="dd" id="of-aFest"></div></div>
       <button class="chip" id="of-assign" style="color:var(--acc);border-color:var(--acc)">+ Giao việc</button>
       <div class="grp" role="group" aria-labelledby="of-hRooms"><span class="h" id="of-hRooms">Phòng</span>
@@ -444,7 +444,6 @@ export function mountOffice(root, callbacks, options) {
     "Cài đặt": "Settings",
     "? Chú thích": "? Legend",
     "Giao diện": "Appearance",
-    "Theo ikeTerm": "Follow ikeTerm",
     "Đang tải…": "Loading…",
     "Chưa có hội thoại.": "No conversation yet.",
     "Session chạy nền: mở bằng claude attach.": "Background session: open it with claude attach.",
@@ -514,7 +513,6 @@ export function mountOffice(root, callbacks, options) {
     "{n} phút trước": "{n} min ago",
     "Thời điểm (30 phút qua)": "Time (last 30 minutes)",
     "Theo theme ikeTerm": "Follow ikeTerm theme",
-    "Chủ đề riêng": "Themed sets",
     "app đang dùng": "current",
     Office: "Office",
     Chibi: "Chibi",
@@ -659,229 +657,7 @@ export function mountOffice(root, callbacks, options) {
   localize(root);
 
   // ---------- themes ----------
-  const THEMES = {
-    gothic: {
-      kit: "gothic",
-      name: "Gothic",
-      font: "Cinzel",
-      brand: "UnifrakturMaguntia",
-      window: "arch",
-      glassStyle: "stained",
-      lamp: "candles",
-      familiar: "bat",
-      famLabel: "dơi",
-      decor: "candelabra",
-      ui: {
-        "--bg": "#0c0810",
-        "--side": "#140d19",
-        "--card": "#1b1222",
-        "--line": "#3a2443",
-        "--text": "#efe6f2",
-        "--mut": "#a993b3",
-        "--acc": "#c2185b",
-        "--gold": "#d9b26a",
-      },
-      sky: 0x0c0810,
-      hemi: [0xb79ae0, 0x2a1a33],
-      light: 0xffb36b,
-      flame: 0xffb347,
-      floor: ["#2e2335", "#3d2f48", "checker"],
-      wall: [0x8a70a0, "brick"],
-      trim: 0xd9b26a,
-      rug: ["#4a1430", "#d9b26a"],
-      plant: 0x3b2a4a,
-      glass: ["#c2185b", "#7a1040", "#d9b26a", "#5a1a6e", "#26a69a"],
-      ground: ["#1f2a22", "#26332a"],
-      wood: [0x3a2418, 0x24160f],
-      skin: 0xf6e4e9,
-      iris: 0xc2185b,
-      looks: [
-        { hair: 0xd8d4e8, outfit: 0x15111c, accent: 0xc2185b, hat: "witch", tails: false },
-        { hair: 0x1a1420, outfit: 0x3b1f4a, accent: 0xe0e0e0, hat: "bow", tails: true },
-        { hair: 0xf2eef7, outfit: 0x1b2340, accent: 0x7e57c2, hat: "cat", tails: false },
-        { hair: 0x9e1b32, outfit: 0x120c12, accent: 0xd9b26a, hat: "crown", tails: true },
-        { hair: 0xb9a6e0, outfit: 0x1a1a22, accent: 0xc2185b, hat: "bow", tails: false },
-        { hair: 0x2b2233, outfit: 0x2a2730, accent: 0x9a8aa8, hat: "none", tails: false },
-      ],
-    },
-    sweet: {
-      kit: "sweet",
-      name: "Sweet Lolita",
-      exposure: 0.85,
-      font: "Nunito",
-      window: "round",
-      glassStyle: "stained",
-      lamp: "pendant",
-      familiar: "bunny",
-      famLabel: "thỏ",
-      decor: "cake",
-      ui: {
-        "--bg": "#1e1520",
-        "--side": "#2a1d2c",
-        "--card": "#342437",
-        "--line": "#5a3f5e",
-        "--text": "#fff3f8",
-        "--mut": "#d4b5cc",
-        "--acc": "#ff6fa3",
-        "--gold": "#ffc8dd",
-      },
-      sky: 0x3a2a40,
-      hemi: [0xfff0f7, 0x6a4a6a],
-      light: 0xfff0f5,
-      flame: 0xffd27a,
-      floor: ["#f5d7e5", "#fcecf3", "checker"],
-      wall: [0xffe3ee, "panel"],
-      trim: 0xffffff,
-      rug: ["#bde0fe", "#ffffff"],
-      plant: 0x9bd8b4,
-      glass: ["#ffc8dd", "#bde0fe", "#cdb4db", "#fff1a8", "#caffbf"],
-      ground: ["#bfe8c9", "#d3f2da"],
-      wood: [0xf3d9c6, 0xe8c4ad],
-      skin: 0xfff0ea,
-      iris: 0x6a4cff,
-      looks: [
-        { hair: 0xffb6d3, outfit: 0xffe0ee, accent: 0xff6fa3, hat: "bunny", tails: true },
-        { hair: 0xfff1b8, outfit: 0xd6ecff, accent: 0x7aa7ff, hat: "bow", tails: false },
-        { hair: 0xc8b6ff, outfit: 0xf3e8ff, accent: 0xa78bfa, hat: "crown", tails: true },
-        { hair: 0xa8e6cf, outfit: 0xfff5e6, accent: 0x5fb89a, hat: "bow", tails: false },
-        { hair: 0x8a5a44, outfit: 0xffd6e0, accent: 0xff6fa3, hat: "cat", tails: true },
-        { hair: 0xffffff, outfit: 0xe8f4ff, accent: 0xff9ec4, hat: "halo", tails: false },
-      ],
-    },
-    vampire: {
-      kit: "vampire",
-      name: "Vampire Night",
-      font: "Cinzel",
-      brand: "UnifrakturMaguntia",
-      window: "arch",
-      glassStyle: "stained",
-      lamp: "candles",
-      familiar: "bat",
-      famLabel: "dơi",
-      decor: "coffin",
-      ui: {
-        "--bg": "#08040a",
-        "--side": "#120709",
-        "--card": "#1c0b10",
-        "--line": "#4a1a24",
-        "--text": "#f5e6e8",
-        "--mut": "#b38c94",
-        "--acc": "#d4143c",
-        "--gold": "#e8b04a",
-      },
-      sky: 0x08040a,
-      hemi: [0xd08aa0, 0x200a10],
-      light: 0xff6b5b,
-      flame: 0xff6040,
-      floor: ["#22100f", "#331816", "checker"],
-      wall: [0x8a4a55, "brick"],
-      trim: 0x9e1b32,
-      rug: ["#5c0a1c", "#e8b04a"],
-      plant: 0x2a0a12,
-      glass: ["#9e1b32", "#3a0a12", "#e8b04a", "#5c0a1c", "#1a0a0e"],
-      ground: ["#1a1414", "#221a1a"],
-      wood: [0x2a1010, 0x1a0808],
-      skin: 0xf4e6e8,
-      iris: 0xff1f3d,
-      looks: [
-        { hair: 0x0e0a10, outfit: 0x1a0508, accent: 0xd4143c, hat: "horns", tails: false, cape: true },
-        { hair: 0xeeeeee, outfit: 0x2a0a14, accent: 0xe8b04a, hat: "crown", tails: true, cape: true },
-        { hair: 0x6a0a1c, outfit: 0x120608, accent: 0xd4143c, hat: "bow", tails: true },
-        { hair: 0x2a1a2a, outfit: 0x30101c, accent: 0xe8b04a, hat: "horns", tails: false, cape: true },
-        { hair: 0xd8c8b0, outfit: 0x1a0a0e, accent: 0x9e1b32, hat: "none", tails: true },
-        { hair: 0x3a0a14, outfit: 0x0e0608, accent: 0xd4143c, hat: "witch", tails: false },
-      ],
-    },
-    cyber: {
-      kit: "cyber",
-      name: "Cyber-goth",
-      font: "Orbitron",
-      window: "rect",
-      glassStyle: "screen",
-      lamp: "neon",
-      familiar: "drone",
-      famLabel: "drone",
-      decor: "neon",
-      ui: {
-        "--bg": "#05060c",
-        "--side": "#0a0c18",
-        "--card": "#101428",
-        "--line": "#23305a",
-        "--text": "#e6f6ff",
-        "--mut": "#8aa0c8",
-        "--acc": "#ff2bd6",
-        "--gold": "#00f0ff",
-      },
-      sky: 0x05060c,
-      hemi: [0x8a9cff, 0x10101e],
-      light: 0x9a7cff,
-      flame: 0x00f0ff,
-      floor: ["#0f1326", "#151b34", "grid"],
-      wall: [0x4a5590, "panel"],
-      trim: 0x00f0ff,
-      rug: ["#1a0a2e", "#ff2bd6"],
-      plant: 0x00c8a0,
-      glass: ["#00f0ff", "#ff2bd6", "#7b2bff", "#0a0a1a", "#2bff88"],
-      ground: ["#0a0e1a", "#0f1424"],
-      wood: [0x1a1e30, 0x101424],
-      skin: 0xf0e8ff,
-      iris: 0x00f0ff,
-      looks: [
-        { hair: 0x00f0ff, outfit: 0x0a0a12, accent: 0xff2bd6, hat: "headset", tails: true },
-        { hair: 0xff2bd6, outfit: 0x12101e, accent: 0x00f0ff, hat: "cat", tails: false },
-        { hair: 0x101018, outfit: 0x1a1030, accent: 0x2bff88, hat: "horns", tails: true },
-        { hair: 0xeeeeff, outfit: 0x0a0a12, accent: 0x7b2bff, hat: "headset", tails: false },
-        { hair: 0x7b2bff, outfit: 0x101020, accent: 0x00f0ff, hat: "none", tails: true },
-        { hair: 0x2bff88, outfit: 0x0e0e18, accent: 0xff2bd6, hat: "cat", tails: false },
-      ],
-    },
-    miko: {
-      kit: "miko",
-      name: "Miko Shrine",
-      exposure: 1.2,
-      font: "Shippori Mincho",
-      window: "rect",
-      glassStyle: "shoji",
-      lamp: "lanterns",
-      familiar: "fox",
-      famLabel: "hồ ly",
-      decor: "lantern",
-      ui: {
-        "--bg": "#120a0a",
-        "--side": "#1a0f0e",
-        "--card": "#241614",
-        "--line": "#4a2a24",
-        "--text": "#fbf0e6",
-        "--mut": "#c8a898",
-        "--acc": "#c62828",
-        "--gold": "#f0c674",
-      },
-      sky: 0x1a0f12,
-      hemi: [0xffe0c0, 0x3a2018],
-      light: 0xffcf8a,
-      flame: 0xffb050,
-      floor: ["#b9ab72", "#c6b880", "tatami"],
-      wall: [0xf3e8d4, "shoji"],
-      trim: 0xc62828,
-      rug: ["#7a1010", "#f0c674"],
-      plant: 0x4a7a3a,
-      glass: ["#fff5e0", "#f5e6c8", "#ffe7c0", "#fff0d8"],
-      ground: ["#5a6a3a", "#667845"],
-      wood: [0x6a3a20, 0x4a2814],
-      skin: 0xfbe9df,
-      iris: 0x8b1a1a,
-      looks: [
-        { hair: 0x141014, outfit: 0xffffff, accent: 0xc62828, hat: "bow", tails: true, hakama: true },
-        { hair: 0xeeeeee, outfit: 0xffffff, accent: 0xc62828, hat: "cat", tails: false, hakama: true },
-        { hair: 0x8a3a1a, outfit: 0xfff5f0, accent: 0xc62828, hat: "bow", tails: false, hakama: true },
-        { hair: 0x2a1a30, outfit: 0xffffff, accent: 0x7a1010, hat: "none", tails: true, hakama: true },
-        { hair: 0xf0b070, outfit: 0xffffff, accent: 0xc62828, hat: "cat", tails: true, hakama: true },
-        { hair: 0x1a1a1a, outfit: 0xf8f0ff, accent: 0x6a3aa0, hat: "halo", tails: false, hakama: true },
-      ],
-    },
-  };
-
-  // The default: follow ikeTerm's own theme (src/lib/themes.ts palettes), in a plain modern studio.
+  // The world follows ikeTerm's own theme (src/lib/themes.ts palettes), in a plain modern studio; ambience sets the mood.
   const APP = {
     midnight: [
       "Midnight Indigo",
@@ -986,15 +762,7 @@ export function mountOffice(root, callbacks, options) {
     const [name, p, dark] = APP[id];
     return {
       name,
-      app: true,
-      kit: "modern",
       font: "Nunito",
-      window: "rect",
-      glassStyle: "sky",
-      lamp: "pendant",
-      familiar: "bird",
-      famLabel: "chim",
-      decor: "whiteboard",
       exposure: dark ? 0.95 : 0.9,
       ui: {
         "--bg": p.bg,
@@ -1338,44 +1106,17 @@ export function mountOffice(root, callbacks, options) {
     if (extra) g.add(extra);
     return g;
   }
-  function tree(T, kit) {
+  function tree(T) {
     if (WK.people) return realTree();
     const g = new THREE.Group(),
       trunk = toon(T.wood[1]);
-    if (kit === "gothic" || kit === "vampire") {
-      g.add(M(G.cyl, toon(0x2a2026), [0, 0.8, 0], [0.09, 1.6, 0.09], [0, 0, 0], 0.1));
-      for (const [y, r, l] of [
-        [1.2, 0.8, 0.6],
-        [1.5, -0.9, 0.5],
-        [1.75, 0.5, 0.4],
-      ])
-        g.add(M(G.cyl, toon(0x2a2026), [(Math.sin(r) * l) / 2, y + 0.15, 0], [0.035, l, 0.035], [0, 0, r], 0.15));
-      if (kit === "vampire") g.add(M(G.sph, glow(0xff2244), [0.2, 1.62, 0.04], 0.03));
-    } else if (kit === "sweet") {
-      g.add(M(G.cyl, toon(0xffffff), [0, 0.7, 0], [0.05, 1.4, 0.05]), M(G.sph, toon(0xff9ac8), [0, 1.6, 0], [0.5, 0.5, 0.16], [0, 0, 0], 0.04));
-      g.add(M(G.tor, toon(0xffffff), [0, 1.6, 0.1], [0.3, 0.3, 0.6]));
-    } else if (kit === "cyber") {
-      g.add(M(G.cyl, toon(0x1a1e30), [0, 1.0, 0], [0.08, 2.0, 0.08]));
-      for (const y of [0.6, 1.1, 1.6])
-        g.add(M(G.tor, glow(y > 1 ? 0xff2bd6 : 0x00f0ff), [0, y, 0], [0.35 - y * 0.1, 0.35 - y * 0.1, 0.3], [Math.PI / 2, 0, 0]));
-    } else if (kit === "miko") {
-      g.add(M(G.cyl, trunk, [0, 0.6, 0], [0.09, 1.2, 0.09], [0, 0, 0.1], 0.1));
-      for (const [x, y, z, r] of [
-        [0, 1.5, 0, 0.6],
-        [0.4, 1.3, 0.2, 0.4],
-        [-0.35, 1.35, -0.1, 0.42],
-        [0.1, 1.8, -0.2, 0.35],
-      ])
-        g.add(M(G.sph, toon(0xffb7d0), [x, y, z], r, [0, 0, 0], 0.04));
-    } else {
-      g.add(M(G.cyl, trunk, [0, 0.5, 0], [0.1, 1.0, 0.1], [0, 0, 0], 0.1));
-      for (const [y, r] of [
-        [1.2, 0.7],
-        [1.7, 0.5],
-        [2.1, 0.3],
-      ])
-        g.add(M(G.cone, toon(T.plant), [0, y, 0], [r, 0.7, r], [0, 0, 0], 0.04));
-    }
+    g.add(M(G.cyl, trunk, [0, 0.5, 0], [0.1, 1.0, 0.1], [0, 0, 0], 0.1));
+    for (const [y, r] of [
+      [1.2, 0.7],
+      [1.7, 0.5],
+      [2.1, 0.3],
+    ])
+      g.add(M(G.cone, toon(T.plant), [0, y, 0], [r, 0.7, r], [0, 0, 0], 0.04));
     return g;
   }
   function kitProp(T, slot) {
@@ -1383,322 +1124,65 @@ export function mountOffice(root, callbacks, options) {
       const real = realProp(slot);
       if (real) return real;
     }
-    const kit = T.kit ?? "modern",
-      g = new THREE.Group(),
+    const g = new THREE.Group(),
       W1 = toon(T.wood[0]),
-      W2 = toon(T.wood[1]),
-      dark = toon(0x1a1420);
+      W2 = toon(T.wood[1]);
     const add = (...o) => o.forEach((x) => g.add(x));
-    switch (`${slot}:${kit}`) {
-      // ----- bar: where idle agents get a drink
-      case "bar:gothic":
-        add(M(G.sph, dark, [0, 0.5, 0], [0.5, 0.42, 0.5], [0, 0, 0], 0.04), M(G.cyl, glow(0x6aff6a), [0, 0.8, 0], [0.42, 0.02, 0.42]));
-        for (let k = 0; k < 3; k++)
-          add(
-            M(G.cyl, dark, [Math.cos(k * 2.1) * 0.4, 0.25, Math.sin(k * 2.1) * 0.4], [0.03, 0.5, 0.03], [Math.sin(k * 2.1) * 0.3, 0, -Math.cos(k * 2.1) * 0.3]),
-          );
-        for (let k = 0; k < 4; k++)
-          add(M(G.sph, glow([0x6aff6a, 0xb48aff][k % 2], { transparent: true, opacity: 0.8 }), [-0.2 + k * 0.13, 0.95 + (k % 2) * 0.1, 0], 0.035));
-        break;
-      case "bar:vampire":
-        add(M(G.box, toon(0x3a0a14), [0, 0.45, 0], [1.6, 0.9, 0.5], [0, 0, 0], 0.03), M(G.box, toon(0xe8b04a), [0, 0.92, 0], [1.7, 0.04, 0.6]));
-        for (let k = 0; k < 4; k++) add(M(G.cyl, toon(k % 2 ? 0x5c0a1c : 0x1a0a0e), [-0.6 + k * 0.22, 1.12, -0.1], [0.05, 0.36, 0.05], [0, 0, 0], 0.12));
-        for (const x of [0.35, 0.6]) add(M(G.cone, glow(0xd4143c), [x, 1.02, 0.1], [0.06, 0.12, 0.06], [Math.PI, 0, 0]));
-        break;
-      case "bar:sweet":
-        add(M(G.box, toon(0xffd6e7), [0, 0.45, 0], [1.6, 0.9, 0.5], [0, 0, 0], 0.03), M(G.box, toon(0xffffff), [0, 0.92, 0], [1.7, 0.05, 0.6]));
-        [
-          [0.32, 0xffc8dd],
-          [0.24, 0xffffff],
-          [0.16, 0xbde0fe],
-        ].forEach(([r, c], i) => add(M(G.cyl, toon(c), [-0.35, 1.02 + i * 0.13, 0], [r, 0.12, r], [0, 0, 0], 0.05)));
-        for (const x of [0.25, 0.5])
-          add(M(G.cyl, toon(0xffb3c7), [x, 1.0, 0], [0.07, 0.08, 0.07], [0, 0, 0], 0.1), M(G.sph, toon(0xffffff), [x, 1.08, 0], 0.07));
-        break;
-      case "bar:cyber":
-        add(
-          M(G.box, toon(0x101424), [0, 0.9, 0], [1.2, 1.8, 0.5], [0, 0, 0], 0.03),
-          M(G.box, glow(0x00f0ff), [0, 1.2, 0.26], [0.9, 0.6, 0.01]),
-          M(G.box, glow(0xff2bd6), [0, 0.5, 0.26], [1.0, 0.04, 0.01]),
-        );
-        break;
-      case "bar:miko":
-        add(M(G.cyl, W1, [0, 0.25, 0], [0.6, 0.05, 0.6], [0, 0, 0], 0.05), M(G.cyl, W2, [0, 0.12, 0], [0.08, 0.24, 0.08]));
-        add(M(G.sph, toon(0x3a5a3a), [0, 0.36, 0], [0.12, 0.1, 0.12], [0, 0, 0], 0.1));
-        for (const a of [0, 2, 4]) add(M(G.cyl, toon(0xf0e6d0), [Math.cos(a) * 0.35, 0.31, Math.sin(a) * 0.35], [0.05, 0.06, 0.05], [0, 0, 0], 0.15));
-        break;
-      case "bar:modern":
-      default:
-        if (slot === "bar") {
-          add(M(G.box, W1, [0, 0.45, 0], [1.6, 0.9, 0.5], [0, 0, 0], 0.03), M(G.box, toon(0xf4f1ea), [0, 0.92, 0], [1.7, 0.05, 0.6]));
-          add(
-            M(G.box, toon(0x3a3a44), [-0.4, 1.17, -0.05], [0.36, 0.45, 0.32], [0, 0, 0], 0.05),
-            M(G.box, glow(0xff6a3a), [-0.4, 1.25, 0.115], [0.08, 0.05, 0.01]),
-          );
-          for (const [mx, c] of [
-            [0.2, 0xff8a8a],
-            [0.45, 0x8ad0ff],
-            [0.65, 0xffd34f],
-          ])
-            add(M(G.cyl, toon(c), [mx, 1.0, 0.05], [0.06, 0.1, 0.06], [0, 0, 0], 0.15));
-          break;
-        }
-    }
-    if (slot === "pet")
-      return pet(
-        T,
-        {
-          gothic: { fur: 0x15121a, eye: 0xffd34f },
-          vampire: { fur: 0x1a0a10, eye: 0xff2244, ears: "fox" },
-          sweet: { fur: 0xffffff, ears: "bunny", eye: 0xff6fa3, tail: false },
-          cyber: { fur: 0x9aa4b8, eye: 0x00f0ff, extra: M(G.cyl, glow(0x00f0ff), [0.24, 0.33, 0], [0.008, 0.12, 0.008]) },
-          miko: { fur: 0xfff4e4, ears: "fox", eye: 0xc62828 },
-          modern: { fur: 0xf0a050 },
-        }[kit] ?? { fur: 0xf0a050 },
+    // bar: where idle agents get a drink
+    if (slot === "bar") {
+      add(M(G.box, W1, [0, 0.45, 0], [1.6, 0.9, 0.5], [0, 0, 0], 0.03), M(G.box, toon(0xf4f1ea), [0, 0.92, 0], [1.7, 0.05, 0.6]));
+      add(
+        M(G.box, toon(0x3a3a44), [-0.4, 1.17, -0.05], [0.36, 0.45, 0.32], [0, 0, 0], 0.05),
+        M(G.box, glow(0xff6a3a), [-0.4, 1.25, 0.115], [0.08, 0.05, 0.01]),
       );
-    if (slot === "seat") {
-      if (kit === "gothic" || kit === "vampire") {
-        const c = kit === "vampire" ? 0x7a0a1c : 0x4a2a6a;
-        add(
-          M(G.cyl, toon(c), [0, 0.2, 0], [0.32, 0.4, 0.32], [0, 0, 0], 0.04),
-          M(G.tor, toon(0xe8b04a), [0, 0.38, 0], [0.32, 0.32, 0.25], [Math.PI / 2, 0, 0]),
-        );
-      } else if (kit === "sweet") {
-        for (const [y, c] of [
-          [0.1, 0xff9ac8],
-          [0.22, 0xfff4e4],
-          [0.34, 0xff9ac8],
-        ])
-          add(M(G.cyl, toon(c), [0, y, 0], [0.34, 0.12, 0.34], [0, 0, 0], 0.04));
-      } else if (kit === "cyber")
-        add(M(G.box, toon(0x101424), [0, 0.22, 0], [0.5, 0.44, 0.5], [0, 0, 0], 0.04), M(G.box, glow(0xff2bd6), [0, 0.45, 0], [0.52, 0.02, 0.52]));
-      else if (kit === "miko") add(M(G.box, toon(0x7a1010), [0, 0.04, 0], [0.6, 0.08, 0.6], [0, 0, 0], 0.05));
-      else add(M(G.sph, toon(new THREE.Color(T.ui["--acc"]).getHex()), [0, 0.22, 0], [0.42, 0.26, 0.42], [0, 0, 0], 0.04));
+      for (const [mx, c] of [
+        [0.2, 0xff8a8a],
+        [0.45, 0x8ad0ff],
+        [0.65, 0xffd34f],
+      ])
+        add(M(G.cyl, toon(c), [mx, 1.0, 0.05], [0.06, 0.1, 0.06], [0, 0, 0], 0.15));
     }
-    if (slot === "corner") {
-      if (kit === "gothic") {
-        add(
-          M(G.box, W2, [0, 0.55, 0], [0.4, 1.1, 0.4], [0, 0, 0], 0.04),
-          M(G.box, toon(0xf1e6cf), [0, 1.15, 0.05], [0.6, 0.05, 0.42], [-0.4, 0, 0], 0.06),
-          M(G.box, glow(0xb48aff, { transparent: true, opacity: 0.5 }), [0, 1.2, 0.08], [0.5, 0.01, 0.34], [-0.4, 0, 0]),
-        );
-      } else if (kit === "vampire") add(decor(T, "coffin", []));
-      else if (kit === "sweet") {
-        [
-          [0, 0.2, 0.5, 0xbde0fe],
-          [0.05, 0.55, 0.38, 0xffc8dd],
-          [-0.02, 0.82, 0.26, 0xfff1a8],
-        ].forEach(([x, y, s2, c]) =>
-          add(M(G.box, toon(c), [x, y, 0], [s2, s2 * 0.7, s2], [0, x * 4, 0], 0.05), M(G.box, toon(0xff6fa3), [x, y, 0], [s2 + 0.01, s2 * 0.72, 0.06])),
-        );
-      } else if (kit === "cyber") {
-        add(M(G.box, toon(0x101424), [0, 0.9, 0], [0.6, 1.8, 0.5], [0, 0, 0], 0.03));
-        for (let k = 0; k < 8; k++)
-          add(M(G.box, glow(k % 3 ? 0x2bff88 : 0x00f0ff), [-0.18 + (k % 2) * 0.36, 0.3 + Math.floor(k / 2) * 0.38, 0.26], [0.08, 0.03, 0.01]));
-      } else if (kit === "miko") {
-        add(M(G.box, W1, [0, 0.3, 0], [0.7, 0.6, 0.45], [0, 0, 0], 0.04));
-        for (let k = 0; k < 6; k++) add(M(G.box, dark, [-0.3 + k * 0.12, 0.61, 0], [0.03, 0.02, 0.45]));
-        add(M(G.cyl, toon(0xe8c070), [0, 2.0, 0.1], [0.12, 0.14, 0.12], [0, 0, 0], 0.1), M(G.cyl, toon(0xc62828), [0, 1.3, 0.1], [0.03, 1.3, 0.03]));
-      } else
-        add(
-          M(G.box, W2, [0, 0.35, 0], [0.8, 0.7, 0.5], [0, 0, 0], 0.03),
-          M(G.box, toon(0xe8e8ee), [0, 0.86, 0], [0.62, 0.3, 0.42], [0, 0, 0], 0.04),
-          M(G.box, toon(0xffffff), [0, 0.99, 0.12], [0.36, 0.01, 0.22]),
-        );
-    }
-    if (slot === "tall") {
-      if (kit === "gothic") {
-        const st = toon(0x8a8a96);
-        add(
-          M(G.box, st, [0, 0.55, 0], [0.34, 0.6, 0.22], [0, 0, 0], 0.04),
-          M(G.sph, st, [0, 1.05, 0], 0.17, [0, 0, 0], 0.06),
-          M(G.box, dark, [0, 1.05, 0.15], [0.18, 0.03, 0.04]),
-          M(G.cyl, st, [0.25, 0.8, 0], [0.02, 1.6, 0.02]),
-          M(G.cone, st, [0.25, 1.65, 0], [0.05, 0.12, 0.05]),
-        );
-        for (const x of [-0.08, 0.08]) add(M(G.box, st, [x, 0.13, 0], [0.1, 0.26, 0.12]));
-      } else if (kit === "vampire") add(decor(T, "candelabra", flames));
-      else if (kit === "sweet")
-        add(
-          M(G.cyl, toon(0xff4f7a), [0, 0.3, 0], [0.2, 0.6, 0.2], [0, 0, 0], 0.05),
-          M(G.sph, glow(0xffffff, { transparent: true, opacity: 0.6 }), [0, 0.85, 0], 0.27),
-          ...[0xff6a8a, 0xffd34f, 0x8ad0ff, 0xb48aff].map((c, k) =>
-            M(G.sph, toon(c), [Math.cos(k * 1.6) * 0.12, 0.78 + (k % 2) * 0.1, Math.sin(k * 1.6) * 0.12], 0.06),
-          ),
-        );
-      else if (kit === "cyber")
-        add(
-          M(G.cyl, toon(0x101424), [0, 0.05, 0], [0.35, 0.1, 0.35], [0, 0, 0], 0.05),
-          M(G.cone, glow(0x00f0ff, { transparent: true, opacity: 0.35, depthWrite: false }), [0, 0.7, 0], [0.32, 1.2, 0.32], [Math.PI, 0, 0]),
-          M(G.sph, glow(0xff2bd6), [0, 1.0, 0], 0.1),
-        );
-      else if (kit === "miko") add(decor(T, "lantern", flames));
-      else
-        add(
-          M(G.box, toon(0xeeeeee), [0, 0.5, 0], [0.4, 1.0, 0.4], [0, 0, 0], 0.04),
-          M(G.cyl, glow(0x8fd3ff, { transparent: true, opacity: 0.75 }), [0, 1.25, 0], [0.17, 0.5, 0.17]),
-        );
-    }
-    if (slot === "stand") {
-      if (kit === "gothic" || kit === "vampire") {
-        const st = toon(0x6a6a74);
-        for (const [x, h] of [
-          [-0.6, 0.7],
-          [0, 0.9],
-          [0.6, 0.6],
-        ])
-          add(M(G.box, st, [x, h / 2, 0], [0.4, h, 0.14], [0, 0, 0], 0.05), M(G.cyl, st, [x, h, 0], [0.2, 0.14, 0.2], [Math.PI / 2, 0, 0]));
-      } else if (kit === "sweet") {
-        add(M(G.box, toon(0xbde0fe), [0, 0.45, 0], [1.0, 0.5, 0.55], [0, 0, 0], 0.04));
-        for (const x of [-0.35, 0.35]) add(M(G.cyl, toon(0x666666), [x, 0.15, 0.3], [0.12, 0.05, 0.12], [Math.PI / 2, 0, 0]));
-        add(
-          M(G.cone, toon(0xe8b880), [0, 0.95, 0], [0.12, 0.3, 0.12], [Math.PI, 0, 0]),
-          M(G.sph, toon(0xffc8dd), [0, 1.15, 0], 0.13),
-          M(G.cyl, toon(0xff9ac8), [0, 1.7, 0], [0.02, 1.0, 0.02]),
-          M(G.cone, toon(0xff6fa3), [0, 2.2, 0], [0.6, 0.3, 0.6]),
-        );
-      } else if (kit === "cyber") {
-        for (const [x, c, h] of [
-          [-0.6, 0xff2bd6, 2.4],
-          [0.6, 0x00f0ff, 1.8],
-        ])
-          add(M(G.cyl, toon(0x1a1e30), [x, h / 2, 0], [0.04, h, 0.04]), M(G.box, glow(c), [x, h, 0.05], [0.8, 0.35, 0.03]));
-      } else if (kit === "miko") {
-        const red = toon(0xc62828);
-        for (const x of [-1, 1]) add(M(G.cyl, red, [x, 1.1, 0], [0.09, 2.2, 0.09], [0, 0, 0], 0.06));
-        add(M(G.box, dark, [0, 2.25, 0], [2.8, 0.14, 0.24], [0, 0, 0], 0.04), M(G.box, red, [0, 1.85, 0], [2.4, 0.1, 0.16], [0, 0, 0], 0.05));
-      } else
-        add(
-          M(G.box, toon(0xd63a4a), [0, 0.9, 0], [0.9, 1.8, 0.6], [0, 0, 0], 0.03),
-          M(G.box, glow(0xbfe6ff, { transparent: true, opacity: 0.8 }), [-0.1, 1.05, 0.31], [0.55, 1.0, 0.01]),
-        );
-    }
+    if (slot === "pet") return pet(T, { fur: 0xf0a050 });
+    if (slot === "seat") add(M(G.sph, toon(new THREE.Color(T.ui["--acc"]).getHex()), [0, 0.22, 0], [0.42, 0.26, 0.42], [0, 0, 0], 0.04));
+    if (slot === "corner")
+      add(
+        M(G.box, W2, [0, 0.35, 0], [0.8, 0.7, 0.5], [0, 0, 0], 0.03),
+        M(G.box, toon(0xe8e8ee), [0, 0.86, 0], [0.62, 0.3, 0.42], [0, 0, 0], 0.04),
+        M(G.box, toon(0xffffff), [0, 0.99, 0.12], [0.36, 0.01, 0.22]),
+      );
+    if (slot === "tall")
+      add(
+        M(G.box, toon(0xeeeeee), [0, 0.5, 0], [0.4, 1.0, 0.4], [0, 0, 0], 0.04),
+        M(G.cyl, glow(0x8fd3ff, { transparent: true, opacity: 0.75 }), [0, 1.25, 0], [0.17, 0.5, 0.17]),
+      );
+    if (slot === "stand")
+      add(
+        M(G.box, toon(0xd63a4a), [0, 0.9, 0], [0.9, 1.8, 0.6], [0, 0, 0], 0.03),
+        M(G.box, glow(0xbfe6ff, { transparent: true, opacity: 0.8 }), [-0.1, 1.05, 0.31], [0.55, 1.0, 0.01]),
+      );
     if (slot === "yardA") {
-      if (kit === "miko") {
-        add(M(G.cyl, glow(0x3a8ac0, { transparent: true, opacity: 0.85 }), [0, 0.03, 0], [1.4, 0.06, 1.0]));
-        for (let k = 0; k < 6; k++) add(M(G.sph, toon(0x8a8478), [Math.cos(k) * 1.45, 0.1, Math.sin(k) * 1.05], 0.16));
-        for (const [x, z, c] of [
-          [0.3, 0.2, 0xff7a2a],
-          [-0.4, -0.2, 0xffffff],
-        ])
-          add(M(G.sph, toon(c), [x, 0.08, z], [0.18, 0.05, 0.08]));
-      } else if (kit === "sweet") {
-        add(
-          M(G.cyl, toon(0xffffff), [0, 0.1, 0], [1.2, 0.2, 1.2], [0, 0, 0], 0.03),
-          M(G.cone, toon(0xff9ac8), [0, 2.3, 0], [1.3, 0.6, 1.3], [0, 0, 0], 0.03),
-          M(G.cyl, toon(0xfff1a8), [0, 1.1, 0], [0.08, 2.0, 0.08]),
-        );
-        for (let k = 0; k < 4; k++) {
-          const a2 = (k * Math.PI) / 2;
-          add(
-            M(G.cyl, toon(0xe8c070), [Math.cos(a2) * 0.85, 1.1, Math.sin(a2) * 0.85], [0.02, 2.0, 0.02]),
-            M(
-              G.sph,
-              toon([0xbde0fe, 0xffffff, 0xcdb4db, 0xfff1a8][k]),
-              [Math.cos(a2) * 0.85, 0.75, Math.sin(a2) * 0.85],
-              [0.12, 0.14, 0.26],
-              [0, -a2, 0],
-              0.08,
-            ),
-          );
-        }
-      } else if (kit === "cyber") {
-        for (const x of [-0.8, 0.8])
-          add(
-            M(G.cyl, toon(0x101424), [x, 0.05, 0], [0.55, 0.1, 0.55], [0, 0, 0], 0.04),
-            M(G.tor, glow(0x00f0ff), [x, 0.12, 0], [0.45, 0.45, 0.2], [Math.PI / 2, 0, 0]),
-          );
-      } else if (kit === "gothic" || kit === "vampire") {
-        const ir = toon(0x15101a);
-        for (const x of [-1.2, 1.2]) add(M(G.box, toon(0x5a5a64), [x, 1.0, 0], [0.4, 2.0, 0.4], [0, 0, 0], 0.03));
-        add(M(G.tor, ir, [0, 2.0, 0], [1.2, 0.7, 0.2], [0, 0, 0]));
-        for (let x = -0.9; x <= 0.9; x += 0.3) add(M(G.cyl, ir, [x, 1.0, 0], [0.02, 2.0, 0.02]));
-      } else {
-        add(M(G.box, W1, [0, 0.5, 0], [1.4, 0.06, 0.8], [0, 0, 0], 0.04));
-        for (const z of [-0.65, 0.65]) add(M(G.box, W1, [0, 0.28, z], [1.4, 0.05, 0.25], [0, 0, 0], 0.04));
-        add(M(G.cyl, toon(0xdddddd), [0, 1.1, 0], [0.025, 1.3, 0.025]), M(G.cone, toon(0xff7a6a), [0, 1.85, 0], [1.1, 0.4, 1.1], [0, 0, 0], 0.03));
-      }
+      add(M(G.box, W1, [0, 0.5, 0], [1.4, 0.06, 0.8], [0, 0, 0], 0.04));
+      for (const z of [-0.65, 0.65]) add(M(G.box, W1, [0, 0.28, z], [1.4, 0.05, 0.25], [0, 0, 0], 0.04));
+      add(M(G.cyl, toon(0xdddddd), [0, 1.1, 0], [0.025, 1.3, 0.025]), M(G.cone, toon(0xff7a6a), [0, 1.85, 0], [1.1, 0.4, 1.1], [0, 0, 0], 0.03));
     }
     if (slot === "yardB") {
-      if (kit === "miko") {
-        for (let k = 0; k < 7; k++)
-          add(
-            M(
-              G.cyl,
-              toon(0x6aa84a),
-              [Math.cos(k * 2.4) * 0.4, 1.2 + (k % 3) * 0.2, Math.sin(k * 2.4) * 0.3],
-              [0.05, 2.4 + (k % 3) * 0.4, 0.05],
-              [0, 0, 0],
-              0.15,
-            ),
-          );
-      } else if (kit === "cyber") {
-        add(M(G.cyl, toon(0x2a2e40), [0, 1.6, 0], [0.06, 3.2, 0.06]));
-        for (const y of [1.2, 2.2, 3.1]) add(M(G.box, toon(0x2a2e40), [0, y, 0], [0.6, 0.04, 0.04]));
-        add(M(G.sph, glow(0xff2244), [0, 3.25, 0], 0.08));
-      } else if (kit === "gothic" || kit === "vampire") {
-        for (const [x, z] of [
-          [-0.5, 0],
-          [0.3, 0.4],
-          [0.6, -0.3],
-        ])
-          add(
-            M(G.box, toon(0x6a6a74), [x, 0.3, z], [0.3, 0.6, 0.1], [0, x, 0], 0.05),
-            M(G.cyl, toon(0x6a6a74), [x, 0.6, z], [0.15, 0.1, 0.15], [Math.PI / 2, 0, x]),
-          );
-      } else {
-        const c = kit === "sweet" ? 0xff9ac8 : 0x3a6aa8;
-        for (const x of [-0.7, 0.7]) add(M(G.box, toon(c), [x, 0.9, 0], [0.08, 1.8, 0.08], [0, 0, 0], 0.08));
-        add(M(G.box, toon(c), [0, 1.8, 0], [1.5, 0.08, 0.08], [0, 0, 0], 0.08));
-        for (const x of [-0.2, 0.2]) add(M(G.cyl, toon(0x888888), [x, 1.2, 0], [0.01, 1.2, 0.01]));
-        add(M(G.box, toon(0xffd34f), [0, 0.6, 0], [0.5, 0.05, 0.25], [0, 0, 0], 0.08));
-      }
+      const c = 0x3a6aa8;
+      for (const x of [-0.7, 0.7]) add(M(G.box, toon(c), [x, 0.9, 0], [0.08, 1.8, 0.08], [0, 0, 0], 0.08));
+      add(M(G.box, toon(c), [0, 1.8, 0], [1.5, 0.08, 0.08], [0, 0, 0], 0.08));
+      for (const x of [-0.2, 0.2]) add(M(G.cyl, toon(0x888888), [x, 1.2, 0], [0.01, 1.2, 0.01]));
+      add(M(G.box, toon(0xffd34f), [0, 0.6, 0], [0.5, 0.05, 0.25], [0, 0, 0], 0.08));
     }
-    if (slot === "yardC") {
-      if (kit === "modern")
-        add(
-          M(G.cyl, toon(0x444444), [0, 1.3, 0], [0.05, 2.6, 0.05]),
-          M(G.box, toon(0xffffff), [0, 2.6, 0.12], [0.9, 0.6, 0.04], [0, 0, 0], 0.05),
-          M(G.tor, toon(0xff6a2a), [0, 2.35, 0.35], [0.2, 0.2, 0.3], [Math.PI / 2, 0, 0]),
-        );
-      else return tree(T, kit);
-    }
+    if (slot === "yardC")
+      add(
+        M(G.cyl, toon(0x444444), [0, 1.3, 0], [0.05, 2.6, 0.05]),
+        M(G.box, toon(0xffffff), [0, 2.6, 0.12], [0.9, 0.6, 0.04], [0, 0, 0], 0.05),
+        M(G.tor, toon(0xff6a2a), [0, 2.35, 0.35], [0.2, 0.2, 0.3], [Math.PI / 2, 0, 0]),
+      );
     return g;
   }
-  /** What an agent rides to another room: a scooter, a broom, a hoverboard or a little cloud. `userData.lift` raises the rider. */
+  /** What an agent rides to another room: a scooter in the theme's accent colour. `userData.lift` raises the rider. */
   function vehicle(T) {
-    const kit = T.kit ?? "modern";
-    if (kit === "gothic" || kit === "vampire") {
-      const v = new THREE.Group();
-      v.add(
-        M(G.cyl, toon(0x6a4a2a), [0, 0, 0.1], [0.025, 1.2, 0.025], [Math.PI / 2, 0, 0], 0.15),
-        M(G.cone, toon(0xc8a050), [0, 0, -0.6], [0.12, 0.35, 0.12], [-Math.PI / 2, 0, 0], 0.08),
-      );
-      v.position.y = 0.25;
-      v.userData.lift = 0.35;
-      return v;
-    }
-    if (kit === "cyber") {
-      const v = new THREE.Group();
-      v.add(M(G.rbox ?? G.box, toon(0x101424), [0, 0, 0], [0.32, 0.05, 0.8], [0, 0, 0], 0.08), M(G.box, glow(0x00f0ff), [0, -0.03, 0], [0.3, 0.01, 0.78]));
-      v.position.y = 0.05;
-      v.userData.lift = 0.25;
-      return v;
-    }
-    if (kit === "miko") {
-      const v = new THREE.Group();
-      for (const [x, z, r] of [
-        [0, 0, 0.32],
-        [0.25, 0.15, 0.22],
-        [-0.25, -0.1, 0.24],
-        [0.1, -0.3, 0.2],
-      ])
-        v.add(M(G.sph, toon(0xfff8f0), [x, 0, z], [r, r * 0.55, r]));
-      v.position.y = 0.02;
-      v.userData.lift = 0.22;
-      return v;
-    }
-    return scooter(kit === "sweet" ? 0xff9ac8 : new THREE.Color(T.ui["--acc"]).getHex());
+    return scooter(new THREE.Color(T.ui["--acc"]).getHex());
   }
 
   // ---------- props ----------
@@ -1712,106 +1196,32 @@ export function mountOffice(root, callbacks, options) {
     flames.push(f);
     return g;
   }
-  function glassTex(T) {
-    const colors = T.glass;
-    if (T.glassStyle === "sky")
-      return tex(128, 192, (c, w, h) => {
-        const g2 = c.createLinearGradient(0, 0, 0, h);
-        g2.addColorStop(0, "#7ec8ff");
-        g2.addColorStop(1, "#dff1ff");
-        c.fillStyle = g2;
-        c.fillRect(0, 0, w, h);
-        c.fillStyle = "#fff";
-        for (const [x, y, r] of [
-          [30, 50, 16],
-          [50, 46, 20],
-          [72, 52, 14],
-          [90, 120, 12],
-          [106, 116, 16],
-        ]) {
-          c.beginPath();
-          c.arc(x, y, r, 0, Math.PI * 2);
-          c.fill();
-        }
-      });
-    if (T.glassStyle === "screen")
-      return tex(128, 192, (c, w, h) => {
-        c.fillStyle = "#06081a";
-        c.fillRect(0, 0, w, h);
-        for (let y = 10; y < h; y += 12) {
-          c.fillStyle = colors[Math.floor(rnd() * colors.length)];
-          c.fillRect(10 + rnd() * 20, y, 30 + rnd() * 70, 4);
-        }
-      });
-    if (T.glassStyle === "shoji")
-      return tex(128, 192, (c, w, h) => {
-        c.fillStyle = "#fff6e4";
-        c.fillRect(0, 0, w, h);
-        c.strokeStyle = "#6a3a20";
-        c.lineWidth = 5;
-        for (let x = 0; x <= w; x += 32) {
-          c.beginPath();
-          c.moveTo(x, 0);
-          c.lineTo(x, h);
-          c.stroke();
-        }
-        for (let y = 0; y <= h; y += 48) {
-          c.beginPath();
-          c.moveTo(0, y);
-          c.lineTo(w, y);
-          c.stroke();
-        }
-      });
+  /** The sky behind a window pane. */
+  function glassTex() {
     return tex(128, 192, (c, w, h) => {
-      c.fillStyle = "#120a16";
+      const g2 = c.createLinearGradient(0, 0, 0, h);
+      g2.addColorStop(0, "#7ec8ff");
+      g2.addColorStop(1, "#dff1ff");
+      c.fillStyle = g2;
       c.fillRect(0, 0, w, h);
-      for (let y = 0; y < h; y += 24)
-        for (let x = 0; x < w; x += 22) {
-          c.fillStyle = colors[Math.floor(rnd() * colors.length)];
-          c.beginPath();
-          c.moveTo(x + rnd() * 6, y + rnd() * 6);
-          c.lineTo(x + 22, y + rnd() * 6);
-          c.lineTo(x + 22 - rnd() * 6, y + 24);
-          c.lineTo(x, y + 24 - rnd() * 6);
-          c.fill();
-        }
-      c.strokeStyle = "#0a050c";
-      c.lineWidth = 4;
-      for (let x = 0; x <= w; x += 22) {
+      c.fillStyle = "#fff";
+      for (const [x, y, r] of [
+        [30, 50, 16],
+        [50, 46, 20],
+        [72, 52, 14],
+        [90, 120, 12],
+        [106, 116, 16],
+      ]) {
         c.beginPath();
-        c.moveTo(x, 0);
-        c.lineTo(x, h);
-        c.stroke();
+        c.arc(x, y, r, 0, Math.PI * 2);
+        c.fill();
       }
-      for (let y = 0; y <= h; y += 24) {
-        c.beginPath();
-        c.moveTo(0, y);
-        c.lineTo(w, y);
-        c.stroke();
-      }
-      c.beginPath();
-      c.arc(w / 2, 52, 26, 0, Math.PI * 2);
-      c.fillStyle = "#fff3";
-      c.fill();
-      c.lineWidth = 5;
-      c.stroke();
     });
   }
   function windowMesh(T, map) {
     if (WK.people) return realWindow();
-
-    // People mode: the chibi plant (five balls with outlines) gives way to the walk demo's plant.
-    // The Monitor room's server racks stand where a map says (the loft keeps them off its stair landing).
-    if (T.window === "arch") return archWindow(T, map);
     const g = new THREE.Group(),
       frame = toon(T.trim);
-    if (T.window === "round") {
-      g.add(M(G.disc, new THREE.MeshBasicMaterial({ map }), [0, 1.0, 0], [0.7, 0.7, 1]));
-      g.add(M(G.tor, frame, [0, 1.0, 0.02], [0.72, 0.72, 0.3]));
-      g.add(M(G.box, frame, [0, 1.0, 0.02], [1.4, 0.05, 0.04]));
-      g.add(M(G.box, frame, [0, 1.0, 0.02], [0.05, 1.4, 0.04]));
-      return g;
-    }
     const w = 1.5,
       h = 1.8;
     g.add(M(G.plane, new THREE.MeshBasicMaterial({ map }), [0, h / 2 + 0.1, 0], [w, h, 1]));
@@ -1823,27 +1233,6 @@ export function mountOffice(root, callbacks, options) {
       [0, h / 2 + 0.1, 0.05, h],
     ])
       g.add(M(G.box, frame, [x, y, 0.03], [sx, sy, 0.06]));
-    return g;
-  }
-  function archWindow(T, map) {
-    const w = 1.2,
-      h = 1.4,
-      s = new THREE.Shape();
-    s.moveTo(-w / 2, 0);
-    s.lineTo(-w / 2, h);
-    s.absarc(0, h, w / 2, Math.PI, 0, true);
-    s.lineTo(w / 2, 0);
-    s.lineTo(-w / 2, 0);
-    const geo = new THREE.ShapeGeometry(s, 16);
-    const pos = geo.attributes.position,
-      uv = geo.attributes.uv;
-    for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + w / 2) / w, pos.getY(i) / (h + w / 2));
-    const g = new THREE.Group();
-    g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide })));
-    const frame = new THREE.Mesh(new THREE.ShapeGeometry(s, 16), toon(T.trim));
-    frame.scale.set(1.12, 1.06, 1);
-    frame.position.set(0, -0.04, -0.01);
-    g.add(frame);
     return g;
   }
   function rugTex([a, b]) {
@@ -1869,83 +1258,26 @@ export function mountOffice(root, callbacks, options) {
     });
   }
   /** Floor lamp beside the sofa. A ceiling light projects onto the desks in this camera angle and hides the chibis. */
-  function lamp(T, flames) {
+  function lamp(T) {
     if (WK.people) return realFloorLamp();
     const g = new THREE.Group();
     g.position.set(2.7, 0, 3.7);
     const pole = toon(0x222222);
     g.add(M(G.cyl, pole, [0, 0.04, 0], [0.22, 0.08, 0.22], [0, 0, 0], 0.08));
-    if (T.lamp === "candles") {
-      g.add(M(G.cyl, pole, [0, 0.7, 0], [0.04, 1.4, 0.04], [0, 0, 0], 0.2));
-      g.add(M(G.box, pole, [0, 1.4, 0], [0.6, 0.04, 0.04]));
-      for (const x of [-0.28, 0, 0.28]) g.add(candle(T, [x, 1.42, 0], flames));
-    } else if (T.lamp === "neon") {
-      g.add(M(G.box, glow(hexN(T.ui["--acc"])), [0, 0.9, 0], [0.06, 1.6, 0.06]));
-      g.add(M(G.tor, glow(hexN(T.ui["--gold"])), [0, 1.75, 0], [0.18, 0.18, 0.3]));
-    } else if (T.lamp === "lanterns") {
-      g.add(M(G.cyl, toon(0x4a2814), [0, 0.6, 0], [0.04, 1.2, 0.04]));
-      g.add(M(G.sph, glow(0xff6a50), [0, 1.45, 0], [0.24, 0.32, 0.24]));
-      for (const y of [1.15, 1.75]) g.add(M(G.cyl, toon(0x1a1a1a), [0, y, 0], [0.12, 0.05, 0.12]));
-    } else {
-      g.add(M(G.cyl, pole, [0, 0.8, 0], [0.025, 1.6, 0.025]));
-      g.add(M(G.cyl, toon(hexN(T.ui["--acc"]), { side: THREE.DoubleSide }), [0, 1.62, 0], [0.24, 0.3, 0.24], [0, 0, 0], 0.06));
-      g.add(M(G.sph, glow(0xfff2c8), [0, 1.5, 0], [0.08, 0.08, 0.08]));
-    }
+    g.add(M(G.cyl, pole, [0, 0.8, 0], [0.025, 1.6, 0.025]));
+    g.add(M(G.cyl, toon(hexN(T.ui["--acc"]), { side: THREE.DoubleSide }), [0, 1.62, 0], [0.24, 0.3, 0.24], [0, 0, 0], 0.06));
+    g.add(M(G.sph, glow(0xfff2c8), [0, 1.5, 0], [0.08, 0.08, 0.08]));
     return g;
   }
-  function decor(T, kind, flames) {
+  /** A whiteboard with sticky notes; a plant in people mode. */
+  function decor() {
     if (WK.people) return realPlant();
-    const g = new THREE.Group(),
-      [W1, W2] = T.wood.map((c) => toon(c));
-    if (kind === "candelabra") {
-      g.add(M(G.cyl, toon(0x15101a), [0, 0.7, 0], [0.04, 1.4, 0.04], [0, 0, 0], 0.2));
-      g.add(M(G.cone, toon(0x15101a), [0, 0.08, 0], [0.2, 0.16, 0.2]));
-      g.add(M(G.box, toon(0x15101a), [0, 1.4, 0], [0.6, 0.04, 0.04]));
-      for (const x of [-0.28, 0, 0.28]) g.add(candle(T, [x, 1.42, 0], flames));
-    } else if (kind === "whiteboard") {
-      for (const x of [-0.55, 0.55]) g.add(M(G.cyl, toon(0x777777), [x, 0.75, 0], [0.025, 1.5, 0.025]));
-      g.add(M(G.box, toon(0xfafafa), [0, 1.15, 0], [1.3, 0.8, 0.04], [0, 0, 0], 0.03));
-      [0xffd54f, 0x81d4fa, 0xf48fb1, 0xa5d6a7, 0xffd54f].forEach((c, i) =>
-        g.add(M(G.box, toon(c), [-0.45 + (i % 3) * 0.3, 1.3 - Math.floor(i / 3) * 0.28, 0.025], [0.2, 0.2, 0.01])),
-      );
-    } else if (kind === "cake") {
-      g.add(M(G.cyl, W1, [0, 0.4, 0], [0.45, 0.04, 0.45], [0, 0, 0], 0.05));
-      g.add(M(G.cyl, W2, [0, 0.2, 0], [0.05, 0.4, 0.05]));
-      [
-        [0.3, 0xffc8dd],
-        [0.22, 0xffffff],
-        [0.14, 0xbde0fe],
-      ].forEach(([r, c], i) => g.add(M(G.cyl, toon(c), [0, 0.5 + i * 0.14, 0], [r, 0.13, r], [0, 0, 0], 0.06)));
-      g.add(M(G.sph, toon(0xff3355), [0, 0.95, 0], [0.05, 0.05, 0.05]));
-    } else if (kind === "coffin") {
-      const cs = new THREE.Shape();
-      cs.moveTo(0, 0);
-      cs.lineTo(0.22, 0.1);
-      cs.lineTo(0.28, 1.0);
-      cs.lineTo(0, 1.35);
-      cs.lineTo(-0.28, 1.0);
-      cs.lineTo(-0.22, 0.1);
-      cs.lineTo(0, 0);
-      const geo = new THREE.ExtrudeGeometry(cs, { depth: 0.25, bevelEnabled: false });
-      const cf = new THREE.Mesh(geo, toon(0x2a0a10));
-      cf.position.set(0, 0.02, -0.12);
-      cf.rotation.x = -0.12;
-      g.add(cf);
-      g.add(M(G.box, toon(0xe8b04a), [0, 0.8, 0.12], [0.05, 0.4, 0.03], [-0.12, 0, 0]));
-      g.add(M(G.box, toon(0xe8b04a), [0, 0.88, 0.13], [0.22, 0.05, 0.03], [-0.12, 0, 0]));
-    } else if (kind === "neon") {
-      g.add(M(G.box, toon(0x101424), [0, 0.9, 0], [0.5, 1.8, 0.12], [0, 0, 0], 0.03));
-      [0xff2bd6, 0x00f0ff, 0x7b2bff].forEach((c, i) => g.add(M(G.box, glow(c), [0, 0.4 + i * 0.5, 0.07], [0.38, 0.06, 0.02])));
-      g.add(M(G.tor, glow(0x00f0ff), [0, 1.55, 0.08], [0.14, 0.14, 0.14]));
-    } else {
-      // stone lantern
-      const S = toon(0x8a8478);
-      g.add(M(G.cyl, S, [0, 0.1, 0], [0.22, 0.2, 0.22], [0, 0, 0], 0.05));
-      g.add(M(G.cyl, S, [0, 0.45, 0], [0.08, 0.5, 0.08]));
-      g.add(M(G.box, S, [0, 0.82, 0], [0.34, 0.26, 0.34], [0, 0, 0], 0.05));
-      g.add(M(G.box, glow(0xffcf8a), [0, 0.82, 0.171], [0.16, 0.14, 0.01]));
-      g.add(M(G.cone, S, [0, 1.08, 0], [0.32, 0.22, 0.32], [0, Math.PI / 4, 0], 0.05));
-    }
+    const g = new THREE.Group();
+    for (const x of [-0.55, 0.55]) g.add(M(G.cyl, toon(0x777777), [x, 0.75, 0], [0.025, 1.5, 0.025]));
+    g.add(M(G.box, toon(0xfafafa), [0, 1.15, 0], [1.3, 0.8, 0.04], [0, 0, 0], 0.03));
+    [0xffd54f, 0x81d4fa, 0xf48fb1, 0xa5d6a7, 0xffd54f].forEach((c, i) =>
+      g.add(M(G.box, toon(c), [-0.45 + (i % 3) * 0.3, 1.3 - Math.floor(i / 3) * 0.28, 0.025], [0.2, 0.2, 0.01])),
+    );
     return g;
   }
   function plant(T) {
@@ -2013,7 +1345,7 @@ export function mountOffice(root, callbacks, options) {
     seed = 11;
     scene.background = new THREE.Color(T.sky);
     scene.fog = new THREE.Fog(T.sky, 60, 110);
-    renderer.toneMappingExposure = T.app ? T.exposure : (T.exposure ?? 1.5) * 0.82;
+    renderer.toneMappingExposure = T.exposure;
     hemi.color.setHex(T.hemi[0]);
     hemi.groundColor.setHex(T.hemi[1]);
     for (const [k, v] of Object.entries(T.ui)) root.style.setProperty(k, v);
@@ -2026,10 +1358,10 @@ export function mountOffice(root, callbacks, options) {
     FONT = T.font;
     Object.assign(C, T.status ?? C0);
     root.style.setProperty("--font-display", `"${T.font}", system-ui, sans-serif`);
-    root.style.setProperty("--font-brand", `"${T.brand ?? T.font}", system-ui, sans-serif`);
+    root.style.setProperty("--font-brand", `"${T.font}", system-ui, sans-serif`);
     for (const [k, v] of Object.entries({ "--busy": C.busy, "--waiting": C.waiting, "--shell": C.shell, "--error": C.stuck, "--idle": C.idle }))
       root.style.setProperty(k, "#" + v.toString(16).padStart(6, "0"));
-    const glassMap = glassTex(T),
+    const glassMap = glassTex(),
       wallMap = wallTex(T.wall[1]),
       rugMap = rugTex(T.rug);
     // Office: one big room per project, one corner per worktree, one desk per agent session in that corner.
@@ -2099,7 +1431,7 @@ export function mountOffice(root, callbacks, options) {
         for (let k = 0; k < nWin; k++) {
           const wx = -W / 2 + ((k + 0.5) * W) / nWin;
           const w = windowMesh(T, glassMap);
-          w.position.set(wx, T.window === "arch" ? 1.2 : 0.9, -D / 2 + 0.14);
+          w.position.set(wx, 0.9, -D / 2 + 0.14);
           R.add(w);
         }
         for (let k = 0; k <= nWin; k++)
@@ -2139,10 +1471,10 @@ export function mountOffice(root, callbacks, options) {
       sofa.add(M(G.box, toon(new THREE.Color(T.rug[0]).getHex()), [0, 0.5, 0.25], [2.0, 0.5, 0.15], [0, 0, 0], 0.03));
       R.add(M(G.cyl, toon(T.wood[0]), [0, 0.25, lz], [0.4, 0.05, 0.4], [0, 0, 0], 0.06));
       R.add(M(G.cyl, toon(T.wood[1]), [0, 0.12, lz], [0.06, 0.25, 0.06]));
-      const lp = lamp(T, flames);
+      const lp = lamp(T);
       lp.position.set(1.6, 0, lz + 1.0);
       R.add(lp);
-      const d1 = decor(T, T.decor, flames);
+      const d1 = decor();
       d1.position.set(-W / 2 + 0.8, 0, lz);
       R.add(d1);
       for (const px of [-2.4, 2.6, W / 2 - 0.7]) {
@@ -2314,7 +1646,7 @@ export function mountOffice(root, callbacks, options) {
       [-9, -1],
       [9, 1],
     ]) {
-      const tr2 = tree(T, T.kit ?? "modern");
+      const tr2 = tree(T);
       tr2.position.set(tx, 0, tz);
       R.add(tr2);
     }
@@ -2810,6 +2142,7 @@ export function mountOffice(root, callbacks, options) {
     }
     it.bang = bubble("!", "#e08a00");
     it.bang.position.set(0.5 * k, 2.35 * k, 0);
+    it.bang.userData.y0 = 2.35 * k; // its height at rest: the question pin stays there while the mark bobs
     it.hud.add(it.bang);
     it.zz = spriteLabel("Zz", { color: "#b9a6e0", plate: null, size: 0.4 * k, font: `italic 700 40px "${FONT}", sans-serif` });
     it.zz.position.set(0.5 * k, 2.0 * k, 0);
@@ -2943,7 +2276,7 @@ export function mountOffice(root, callbacks, options) {
     const r = viewSize; // cached by resize(): reading layout here would force a layout every frame, after the label writes
     for (const [it, el] of pins) {
       it.bang.getWorldPosition(v3);
-      v3.y += 0.35;
+      v3.y += 0.35 - (it.bang.position.y - it.bang.userData.y0); // a button that bobs is hard to click
       v3.project(WK.on ? WK.cam : camera);
       const off = v3.z > 1 || Math.abs(v3.x) > 1.05 || Math.abs(v3.y) > 1.05 || selected === it;
       el.style.display = off ? "none" : "";
@@ -5976,7 +5309,7 @@ export function mountOffice(root, callbacks, options) {
     menu.style.left = h.right + 6 + "px";
     menu.style.top = Math.max(8, Math.min(b.top, innerHeight - menu.offsetHeight - 8)) + "px";
   }
-  // the map menu: a dropdown at the top of the "Giao diện" group, like the theme and the chibi style
+  // the map menu: a dropdown at the top of the "Giao diện" group, above the PM and the ambience menus
   let mapSel = null,
     whoSel = null,
     pmSel = null;
@@ -5985,7 +5318,7 @@ export function mountOffice(root, callbacks, options) {
       const el = document.createElement("div");
       el.className = "dd";
       el.id = "of-map";
-      $("theme").before(el);
+      $("ctype").before(el);
       mapSel = dropdown(el, tr("Bản đồ"), [{ items: Object.entries(MAPS).map(([id, m]) => [id, tr(m.name)]) }]);
       mapSel.onchange = () => setMap(mapSel.value);
     }
@@ -6745,7 +6078,7 @@ export function mountOffice(root, callbacks, options) {
   // Theme ids: "app:<ikeTerm theme id>" or a themed set. In the app, "app" follows the current ikeTerm theme;
   // here a sub-list stands in for that setting.
   let appThemeId = options.appTheme;
-  const themeOf = (id) => THEMES[id] ?? appTheme(APP[appThemeId] ? appThemeId : "midnight");
+  const curTheme = () => appTheme(APP[appThemeId] ? appThemeId : "midnight");
   // Listbox dropdown in the app's design system (stands in for DropdownMenu + RadioGroup in the React build).
   const CHECK =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
@@ -6842,15 +6175,8 @@ export function mountOffice(root, callbacks, options) {
     document.addEventListener("pointerdown", el._outside);
     return api;
   }
-  const sel = dropdown($("theme"), tr("Office"), [
-    { items: [["app", tr("Theo ikeTerm"), ""]] },
-    { label: tr("Chủ đề riêng"), items: ["gothic", "sweet", "vampire", "cyber", "miko"].map((id) => [id, THEMES[id].name]) },
-  ]);
   const ctype = dropdown($("ctype"), tr("Chibi"), [{ items: CH.STYLES.map((st, i) => [String(i), st.name, String(i + 1).padStart(2, "0")]) }]);
-  // Ambience replaces the theme menu (spec section 8): the world follows ikeTerm's theme, the mood is the four menus below.
-  // ponytail: the five costume themes stay in THEMES unused until the Halloween festival takes its props from them.
-  sel.value = "app";
-  $("theme").style.display = "none";
+  // Ambience replaced the theme menu (spec section 8): the world follows ikeTerm's theme, the mood is the four menus below.
   try {
     Object.assign(AMB.pick, JSON.parse(store("office.ambience") ?? "{}"));
   } catch {}
@@ -6879,18 +6205,13 @@ export function mountOffice(root, callbacks, options) {
   ambMenus();
   const okStyle = (v) => (v !== null && CH.STYLES[+v] ? v : null);
   ctype.value = okStyle(store("office.chibi")) ?? "0";
-  sel.onchange = () => {
-    store("office.theme", sel.value);
-    showCard(null);
-    build(themeOf(sel.value), false);
-  };
   ctype.onchange = () => {
     store("office.chibi", ctype.value);
     showCard(null);
-    build(themeOf(sel.value), false);
+    build(curTheme(), false);
   };
 
-  build(themeOf(sel.value));
+  build(curTheme());
 
   const dlg = $("assignDlg");
   let aWt = null;
@@ -7001,7 +6322,7 @@ export function mountOffice(root, callbacks, options) {
     if (next !== shape) {
       shape = next;
       const keep = selected?.data.id;
-      build(themeOf(sel.value), false);
+      build(curTheme(), false);
       if (keep) {
         const it = agents3d.find((x) => x.data.id === keep);
         showCard(it ?? null);
@@ -7035,7 +6356,7 @@ export function mountOffice(root, callbacks, options) {
     if (o.mode && o.mode !== mode) setMode(o.mode);
     if (o.appTheme && o.appTheme !== appThemeId) {
       appThemeId = o.appTheme;
-      if (!THEMES[sel.value]) build(themeOf(sel.value), false);
+      build(curTheme(), false);
     }
     // ponytail: a language change remounts the scene from React; the strings are set once here.
   }
@@ -7065,7 +6386,7 @@ export function mountOffice(root, callbacks, options) {
     if (rafId) cancelAnimationFrame(rafId);
     for (const stop of timers) stop();
     for (const undo of cleanups) undo();
-    for (const el of [$("theme"), $("ctype"), $("aWt"), $("aAgent"), $("aSeason"), $("aWeather"), $("aTime"), $("aFest")])
+    for (const el of [$("ctype"), $("aWt"), $("aAgent"), $("aSeason"), $("aWeather"), $("aTime"), $("aFest")])
       if (el?._outside) document.removeEventListener("pointerdown", el._outside);
     controls.dispose();
     if (world)

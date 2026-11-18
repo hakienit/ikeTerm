@@ -1,6 +1,6 @@
 # Office view: build plan for what is left (2026-11-18)
 
-Status: **approved (user, 2026-11-18: "duyệt").** A1 done the same day. Step 7 of `docs/office-view-spec.md` section 10. The spec (revision 5) says
+Status: **approved (user, 2026-11-18: "duyệt").** A1 and A2 done the same day. Step 7 of `docs/office-view-spec.md` section 10. The spec (revision 5) says
 what the Office must be; this plan says how the rest gets built in `src/office/` and in what order. Every piece ends
 with something to try in the dev app and a go or no-go, as before.
 
@@ -50,6 +50,11 @@ and in the canvas label.
 - Why: several hundred lines that every reader of `scene.js` has to step over. Halloween already has its own pumpkins,
   so it does not need the gothic props the spec once planned to reuse.
 - Done when: both Office specs pass and the scene looks the same.
+- **Done 2026-11-18.** `THEMES`, the costume branches of the kit, trees, vehicles, windows, lamps and decor, the hidden
+  menu and its two English entries are gone; `scene.js` is about 6,400 lines. Both maps measured identical to before.
+  On the way: the question pin rode on the bobbing "!" mark, so the button moved all the time; the e2e test that clicks
+  it failed about one run in three, before and after this change. The pin now stays at the mark's resting height
+  (12 of 12 runs pass).
 
 **A3. Load only the avatars in use.** Today every open reads all 26 avatar files. Load the clips, the PM, and then
 only the avatars the draw gives out, and more as characters arrive.
