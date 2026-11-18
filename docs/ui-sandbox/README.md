@@ -164,3 +164,92 @@ File: `2026-11-17-sources-diffs.html`. Request: turn the Changes panel into Sour
 | A | Left rail switches Sources (file tree with a filter; changed files carry M / A / D, folders a dot) and Changes (commit, push, changed files as today). Right side opens files in tabs; each file shows Source (whole file, change marks in the gutter) or Diff (unified or two columns). Read-only. Panel on the right or full screen | Draft |
 
 Sample data only. Evidence: headless Chromium, no page errors, tree, tabs, Source, Diff and two-column views exercised by script; no horizontal scroll at 390 px.
+
+## Office layouts (2026-11-17)
+
+User: the current Office "is not pretty and does not look like an office (room layout, scenery)"; asked for five previews that differ from each other by more than half.
+
+- `2026-11-17-office-layouts.html`: forty layouts (five, then five, ten, ten and ten more on the user's requests) of the same sample data (3 repos, 5 worktrees, 9 agents, 3 subagents, 3 monitors, 2 background sessions), switched with the tabs, the left and right arrow keys, or keys 1 to 9 and 0 for the first ten. Click the card title to fold the card. Standalone Three.js page (three@0.170.0 from CDN) that reuses `chibi.js`. Each layout has a card that says what a repo, worktree, agent, subagent, lobby, Monitor and background session become, with gains and costs.
+
+| ID | Layout | Repo is | Camera, light | Status |
+| --- | --- | --- | --- | --- |
+| A | Tower cut open at the front (doll's house), city at dusk | one floor | orthographic, near front | Draft |
+| B | Outdoor campus on a floating island, glass pavilions round a plaza | one pavilion | orthographic, isometric, day | Draft |
+| C | Open brick loft, no walls, mezzanine, kitchen, glass meeting room | a desk cluster on its own rug | perspective, late sun | Draft |
+| D | Architect's floor plan: corridor spine, glass rooms, names painted on the floor | one room along the corridor | orthographic, from above, light theme | Draft |
+| E | Round glasshouse at night, terraces round one tall tree | one sector, worktrees on tiers | orthographic, front, lanterns | Draft |
+| F | Space station over a planet: command hub, habitat modules on spokes, solar wings | one module | orthographic, isometric, space | Draft |
+| G | Japanese courtyard house: tatami rooms and a veranda round a garden with cherry trees | one wing of the house | orthographic, isometric, morning | Draft |
+| H | Train stopped at a snowy station: the engine is the Monitor room | one carriage | orthographic, three-quarter, snow | Draft |
+| I | Vietnamese tube-house street cut open at the front, pavement tea stall, lanterns | one house, worktrees on storeys | orthographic, near front, morning | Draft |
+| J | Neon graph: floating hex tiles joined by light bridges, no building | a cluster of tiles | orthographic, isometric, dark | Draft |
+| K | Wooden sailing ship moored at a pier, decks step up from bow to stern | one deck (or the tender) | orthographic, isometric, sea by day | Draft |
+| L | Treehouse village: decks at different heights on giant trees, rope bridges | one tree, worktrees on decks | orthographic, low angle, forest | Draft |
+| M | Burrow cut open like an ant farm: chambers, tunnels, ladders, block soil | a level of chambers | orthographic, front on | Draft |
+| N | Mekong floating market at sunrise: boats moored at one pier, stilt house | one boat | orthographic, isometric, water | Draft |
+| O | Castle with a moat: great hall, library, smithy round a courtyard | one hall | orthographic, isometric, golden hour | Draft |
+| P | Airport apron: aircraft with the roof cut away, control tower | one aircraft | orthographic, isometric, day | Draft |
+| Q | Farm: fenced fields, a different crop per worktree, barn and windmill | one field | orthographic, isometric, afternoon | Draft |
+| R | Step pyramid with hanging gardens at sunset, a stair down the middle | one tier, worktrees left and right of the stair | orthographic, front, sunset | Draft |
+| S | Tiny office on a giant desk: open book, spiral notebook, coaster, huge laptop | one object on the desk | orthographic, isometric, lamp light | Draft |
+| T | Transit map: a coloured line per repo, a station per worktree, trains running | one line | orthographic, from above, flat and light | Draft |
+
+User after A to T: "none of them looks like an IT office". The IT set (first tab row, opened by default) uses a shared kit: workstations with two or three monitors showing code (`rig`), server racks with blinking lights, wall screens (CI, kanban, burn-down, network map), glass rooms, phone booths, and `pod()`, a team bench whose near side sits with its back to the camera so the screens show.
+
+| ID | Layout | Repo is | Look | Status |
+| --- | --- | --- | --- | --- |
+| IT1 | Open floor: team benches, glass meeting rooms, NOC by the racks, pantry | one pod | daylight, grey carpet | Draft |
+| IT2 | NOC: curved rows of consoles facing a video wall, seen over the operators' shoulders | one curved row or half of it | dark blue | Draft |
+| IT3 | Data centre: rack rows on a raised floor, cages, cooling units, security gate | one row of racks | cold white and blue | Draft |
+| IT4 | Start-up in a garage: mismatched tables, home-made server shelf, roll-up door | a table cluster with a pennant | warm bulbs | Draft |
+| IT5 | 1990s cubicle farm: grey partitions, beige CRTs, vending machine, lifts | a block of cubicles | beige, fluorescent | Draft |
+| IT6 | Scrum room: a sprint board on the back wall with one card per agent in the column of its state | a taped team zone | bright, light wood | Draft |
+| IT7 | One floor of an office tower: lift core in the middle, desks by the glass, city outside | one side of the floor | daylight, sky | Draft |
+| IT8 | Remote team: a video-call grid, each agent in a room at home, subagents as picture-in-picture | a group of tiles with one frame colour | front on, dark app background | Draft |
+| IT9 | RGB studio: triple monitors, gaming chairs, arcade machines, glowing server closet | a pod inside a glowing hexagon | dark, LED colours | Draft |
+| IT10 | Playful two-level tech HQ: slide, ping-pong, micro-kitchen, glass war room on the mezzanine | a pod on the ground floor or the mezzanine | white with primary colours | Draft |
+
+User after the IT set: "keep every design; I need ten more that are more creative and impressive at a grand scale". The macro set (first tab row, opened by default) keeps the IT workstations and racks but puts them in very large scenes, 100 units or more across. A column of light in the status colour stands over every agent (`beam`), so a state reads at the whole-scene zoom; `holo()` screens float in the air; fog gives depth.
+
+| ID | Layout | Repo is | Look | Status |
+| --- | --- | --- | --- | --- |
+| M1 | Motherboard city: chips are buildings, gold traces carry lights to the CPU | one chip, people on its roof | dark green and gold | Draft |
+| M2 | Megatower rising out of a sea of clouds, ring decks round the core, lifts of light | one ring deck | dawn above the clouds | Draft |
+| M3 | Launch complex: a rocket in every repo's bay, the release on the pad, mission control | one assembly bay | dawn, sea behind | Draft |
+| M4 | Arch dam in the mountains: data halls on cliff terraces, spillways, pylons | one terrace | alpine day | Draft |
+| M5 | Git world-tree of light above night clouds: trunk is main, boughs are repos, commits are dots | one bough, worktrees on branches | night, aurora | Draft |
+| M6 | Megacity canyon in the rain: sky-bridges between towers, hologram billboards, flying traffic | one sky-bridge | dark neon | Draft |
+| M7 | Cloud citadels: floating marble islands whose temple columns are server racks, bridges of light | one island | golden hour | Draft |
+| M8 | Pipeline megafactory: a line per repo, packages ride BUILD, TEST, PACK, DEPLOY | one production line | industrial hall | Draft |
+| M9 | Undersea data city: glass domes, fibre cables to the horizon, a whale overhead | one dome | deep blue | Draft |
+| M10 | Little planet: towns on a small globe, links arc over the atmosphere, moon and satellites | a group of towns | space | Draft |
+
+Known gaps: sample data only, no walking, links, pins or chat; all forty use a shadow map, which the app's Office does not use today (GPU cost not measured in WebKit); labels overlap when subagents sit close; in the macro set an agent is about 30 px tall at the default zoom, so faces need a zoom in; K to T draw many small meshes (crops in Q, soil blocks in M, keys in S) and would need instancing in the app. Evidence: headless Chromium (Metal), no page errors in any of the forty; screenshots checked by eye. No selection yet.
+
+## Office walk mode (2026-11-18)
+
+Direction after review (user, 2026-11-18): the controls, camera and collision are the approved feel, but walk view will
+use the chibi characters and enter whichever map the Office is showing, so the realistic avatars here are a reference
+only. The spec is `docs/office-view-spec.md`.
+
+`2026-11-18-office-walk.html` is a playable spike of a third-person Office: the user is one fixed character (the PM)
+who walks through layout C (the brick loft) and talks to agents at their desks. It answers one question: can the
+Office look like a real place with realistic people and still run smoothly.
+
+- **Controls:** `W` `A` `S` `D` or the arrow keys walk, `Shift` runs, the mouse turns the camera (click the page to
+  lock the pointer, or drag), the wheel zooms, `E` opens the card of the nearest agent or monitor, `M` toggles the map.
+- **People:** seven avatars and eight animation clips from Microsoft Rocketbox (MIT, Copyright (c) 2020 Microsoft).
+  `2026-11-18-office-walk-assets.js` (12.8 MB) holds the FBX files as they are, the colour textures at 1024 px and the
+  clips resampled to 15 keys per second. The page needs this file next to it, and the network for three.js.
+  The file is ignored by git; `2026-11-18-office-walk-pack.mjs` rebuilds it from the Rocketbox downloads.
+- **Scene:** a 36 × 22 m loft, 6.4 m high. Each repo is a rug with benches under a hanging sign, a worktree is one row
+  of desks, subagents sit at laptops at the end of the bench. The PM room is the glass room in the front right corner.
+- **Collision:** the player is a circle against floor-plan rectangles; tall rectangles also pull the camera in.
+
+Evidence: with real key and mouse events in Playwright, Chromium and WebKit both pass the same checks (prompt and card
+with `E`, walking, running, the wall stop, the camera staying inside, 80,000 random run-sized steps never ending inside
+a solid) and hold 60 frames per second at 1440 × 900 with about 1,250 draw calls.
+
+Known gaps: sample data only; agents never leave their chairs; no normal or specular maps on the avatars; typing is a
+hand wiggle on a sitting clip, not a typing clip; pointer lock is not exercised by the checks (headless Chromium does
+not grant it); frame rate is not measured in the Tauri app.

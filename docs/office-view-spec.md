@@ -1,0 +1,426 @@
+# ikeTerm Office view: design spec (2026-11-18)
+
+Status: **approved (user, 2026-11-18).** Revision 4, written from the user's decisions of 2026-11-17 and 2026-11-18
+(four rounds of answers). Nothing in this spec is built into the app yet: the work follows section 10, one piece at a
+time. Section 11 lists what the user said will be adjusted later.
+
+Preview record: `docs/ui-sandbox/README.md`, sections "Office layouts (2026-11-17)" and "Office walk mode (2026-11-18)".
+
+## 1. Direction
+
+The Office is the 3D view where each agent is a chibi character at a desk. The user finds the map in use today "không
+đẹp và ra dáng office". Three things change:
+
+1. **Many maps.** The Office becomes a set of maps (floor plans with their own scenery), chosen from a map menu. At
+   least 20 of them are real-world settings.
+2. **Walk view.** The user turns walk view on and their own character, the PM, moves into the map they were looking at,
+   steered with the keyboard like a third-person game. Free fly lets them leave the ground.
+3. **Ambience instead of themes.** The look of a map is set by season, weather, time of day and festival, not by the
+   five costume themes of today.
+
+Walk view is a mode of the Office, on whichever map is showing, with the same chibi characters and the same live data.
+It is not a separate scene.
+
+## 2. Decisions so far
+
+| Date       | Decision                                                                                   | Source (user's words)                                                                                    |
+| ---------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| 2026-11-17 | Keep every layout draft.                                                                   | "giữ tất cả bản thiết kế"                                                                                |
+| 2026-11-18 | The user is the main character and can move.                                               | "tôi là nhân vật chính có thể di chuyển"                                                                 |
+| 2026-11-18 | Keyboard movement in the style of large third-person games.                                | "di chuyển bằng phím như các thể loại game AAA"                                                          |
+| 2026-11-18 | The player is one fixed person with a private PM room.                                     | "nhân vật là 1 người cố định có room PM riêng"                                                           |
+| 2026-11-18 | Walk view sits beside the top-down view, with a key to switch.                             | "đặt cạnh và có phím đổi"                                                                                |
+| 2026-11-18 | Walk view uses the existing chibi characters, which stay in git.                           | "sử dụng lại bộ chibi characters chứ không cần người thật nữa"; "dùng bộ chibi và để trong git"          |
+| 2026-11-18 | Walk view enters the map the chibi 3D view is showing.                                     | "nó đồng bộ với office chibi 3d view → turn on walk view thì sẽ di chuyển vào map đó"                    |
+| 2026-11-18 | A heavier app is acceptable. Lag and getting stuck are not.                                | "chấp nhận app nặng, nhưng không được lag"; "đảm bảo performance, không được lag hay stuck"              |
+| 2026-11-18 | All drafts stay in the UI sandbox for now. This stage is design and spec.                  | "tạm lưu các bản này trong UI sandbox chưa build vào app vội"                                            |
+| 2026-11-18 | The work is large and is done one piece at a time.                                         | "khá lớn nhưng chúng ta làm từng cái 1"                                                                  |
+| 2026-11-18 | At least 20 maps have a real-world setting, not too fantastical.                           | "min 20 bản đồ được dựng bối cảnh thực không quá viễn tưởng"                                             |
+| 2026-11-18 | Maps that are not flat get free fly, turned on with a key, to look around or to travel.    | "Không phẳng thì tích hợp khả năng free fly (kích hoạt bằng phím) để xem overview hay di chuyển đến từng nơi" |
+| 2026-11-18 | `Shift` + `Tab` switches between overview and walk view.                                   | "dùng Shift + Tab"                                                                                       |
+| 2026-11-18 | The PM room goes wherever it fits the map.                                                 | "Phòng PM đặt ở đâu cũng được chỉ cần phù hợp"                                                           |
+| 2026-11-18 | Maps have checkpoints, and the player can teleport to them.                                | "thêm checkpoints và teleport"                                                                           |
+| 2026-11-18 | Nobody walks through objects or characters, except in free fly.                            | "không đi xuyên vật thể trừ trường hợp bật chế độ free fly"                                              |
+| 2026-11-18 | A map menu; themes reduced to season, weather, time of day, or festival.                   | "menu bản đồ, tối giản theme thành các mùa trong năm, thời tiết, giờ giấc ban ngày ban đêm, hoặc lễ hội" |
+| 2026-11-18 | Realistic avatars stay out of git for now; switching to them later remains possible.       | "file asset người thật tạm để ngoài sau này nếu cần có thể chuyển thành người thật"                      |
+
+The walk demo of 2026-11-18 (`2026-11-18-office-walk.html`, brick loft, Microsoft Rocketbox people) was approved for
+its feel: controls, camera, collision, talking with `E`, the minimap. Its realistic avatars are not carried forward
+now.
+
+Third round, 2026-11-18:
+
+| Decision | Source (user's words) |
+| --- | --- |
+| The first 20 maps, their order, and whether L and R count as real: by this spec's own judgement. | "theo đề xuất và đánh giá của em" |
+| The old themes go; parts of them survive as festivals. | "theo đề xuất" |
+| Skins are random. There are more of them. No two characters on a map share a skin. | "random skin → thêm nhiều skin hơn và cùng map không trùng skin giữa các nhân vật" |
+| "Auto" ambience is the default. | "có" |
+| The proposed keys are approved. | "ok duyệt" |
+| The Office must run well on this machine or on a VM with 8 GB of RAM. | "chính máy này hoặc VM 8GB RAM" |
+
+Fourth round, 2026-11-18:
+
+| Decision | Source (user's words) |
+| --- | --- |
+| Mixed chibi styles, stable random skins and the removal of the five themes stand as proposed, to be adjusted after later rounds. | "Q1,2,3 theo em đề xuất sẽ điều chỉnh sau các đợt enhancements" |
+| Long term, ikeTerm runs on macOS, Windows and Linux. | "về longterm thì ikeTerm sẽ dùng cho cả macos, window, linux" |
+| The minimum device has 8 GB of RAM. | "cấu hình tối thiểu của thiết bị là 8GB RAM" |
+| The Office must stay smooth while the user's machine runs many other processes. | "tiến trình phải trơn tru trong lúc dùng chung với nhiều tiến trình trên máy của user" |
+
+## 3. Scope
+
+In (design stage):
+
+- This spec.
+- Sandbox prototypes that answer open design questions, one at a time (section 10).
+
+Out, until the user approves the spec and asks for the build:
+
+- Any change under `src/`.
+- New dependencies. The walk demo needed none beyond three.js; the chibi version needs none either.
+- Realistic avatars. Their asset file (12.8 MB) is ignored by git; `2026-11-18-office-walk-pack.mjs` rebuilds it.
+
+Unchanged by this spec: the data contract in `src/office/scene.d.ts` (`OfficeData`, `OfficeCallbacks`), the agent card,
+chat, monitors, the music player.
+
+## 4. Terms
+
+- **Map:** one floor plan with its scenery. It decides where repos, worktrees, agents, subagents, monitors and
+  background sessions sit.
+- **Ambience:** season, weather, time of day and festival. It changes light, sky, what is outside the windows and a
+  small set of decorations. It replaces today's themes (section 8).
+- **View:** how the user looks at a map. **Overview** is today's view from above. **Walk view** is the third-person
+  view. **Free fly** is a state of walk view in which the camera leaves the player's body.
+- **Player:** the user's own chibi, the PM. It exists only in walk view.
+- **PM room:** the player's private room. Every walkable map has one. Walk view starts there.
+- **Checkpoint:** a named point on a map the player can teleport to.
+
+## 5. Maps
+
+### 5.1 Audit of the 41 maps
+
+There are 41 maps: the one in the app and 40 drafts. The brick loft walk demo is draft C made walkable. The audit
+below is a judgement from the drafts and their catalogue, not a build estimate.
+
+Result:
+
+- **39 of 41 can be rebuilt** as a place the player can move in. The two that cannot (T, IT8) are diagrams, not places.
+- **26 have a real-world setting.** 20 of those are one flat floor and need only walking. 6 have several levels and need
+  checkpoints or free fly between levels.
+- 2 are borderline (real in history or in parks, but dressed as fantasy in the draft). They are **not** counted as
+  real settings; they come after groups 1 and 2.
+- 11 are fantasy or science fiction. They can be built, but they do not count toward the 20.
+
+No draft can be reused as it is. Each is a static picture with sample data, drawn for the overview camera; a rebuild
+keeps the idea and redraws it at walking scale with live placement, a floor plan, a PM room and checkpoints.
+
+**Group 1: real setting, one flat floor (20 maps, the first 20).** They are built in the order of the first column:
+office interiors first, because they share one furniture kit, then the other real places.
+
+| # | ID | Map | Note |
+| --- | --- | --- | --- |
+| 1 | current | Office in the app: rooms, lobby, Monitor room | already built; needs a PM room and a floor plan |
+| 2 | C | Brick loft | walkable in the demo; mezzanine becomes group 2 work |
+| 3 | IT1 | Open floor with team benches |  |
+| 4 | IT7 | One floor of an office tower |  |
+| 5 | IT4 | Start-up in a garage |  |
+| 6 | IT6 | Scrum room |  |
+| 7 | D | Corridor office with glass rooms | the "blueprint" look stays an overview style |
+| 8 | IT5 | 1990s cubicle farm |  |
+| 9 | IT2 | NOC with a video wall |  |
+| 10 | IT3 | Data centre |  |
+| 11 | IT9 | RGB studio |  |
+| 12 | B | Outdoor campus with glass pavilions | the floating island is dropped; the campus sits on the ground |
+| 13 | G | Japanese courtyard house |  |
+| 14 | Q | Farm |  |
+| 15 | O | Castle with a courtyard | ground level only |
+| 16 | N | Mekong floating market | walk on the pier and gangways; water is not walkable |
+| 17 | M8 | Pipeline factory | many moving parts; the performance budget decides how many |
+| 18 | H | Train at a snowy station | carriages are narrow; the camera needs a tight-space rule |
+| 19 | P | Airport apron | aircraft cabins are narrow, as with H |
+| 20 | M3 | Launch complex | very large; relies on checkpoints |
+
+**Group 2: real setting, several levels (6 maps).** They need level-to-level checkpoints (lift, stairs) or free fly.
+They follow group 1, in this order: IT10, A, I, E, K, M4.
+
+| ID   | Map                                    | Levels                              |
+| ---- | -------------------------------------- | ----------------------------------- |
+| A    | Office tower cut open                  | one floor per repo                  |
+| IT10 | Two-level tech HQ                      | ground floor and mezzanine          |
+| E    | Round glasshouse with terraces         | tiers round the tree                |
+| I    | Vietnamese tube-house street           | storeys per house                   |
+| K    | Sailing ship at a pier                 | decks from bow to stern             |
+| M4   | Dam with data halls on cliff terraces  | terraces                            |
+
+**Group 3: borderline (2 maps).** Buildable, not counted as real settings, built after group 2.
+
+| ID | Map                               | Why borderline                              |
+| -- | --------------------------------- | ------------------------------------------- |
+| L  | Treehouse village                 | real idea, but on giant fantasy trees       |
+| R  | Step pyramid with hanging gardens | historical, drawn as a legend               |
+
+**Group 4: fantasy, science fiction or abstract (13 maps).** Not counted toward the 20.
+
+| ID                           | Map                                                                                   | Can the player move in it?                 |
+| ---------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------ |
+| F, M2, M6, M9                | Space station, megatower above the clouds, megacity canyon, undersea city             | yes, mostly with free fly                  |
+| M1, M5, M7, M10              | Motherboard city, Git world-tree, cloud citadels, little planet                       | yes, mostly with free fly                  |
+| J, M, S                      | Neon hex graph, burrow, tiny office on a giant desk                                   | yes, after a redesign in three dimensions  |
+| T, IT8                       | Transit map, video-call grid                                                          | no: diagrams; overview only                |
+
+### 5.2 What every map must provide
+
+Walk view can only "enter the map on screen" if each map describes itself the same way. A map provides:
+
+1. **Placement:** for the current `OfficeData`, a spot and facing for every agent, subagent, monitor and background
+   session. Today `build` does this for the one map.
+2. **Floor plan:** per level, the walkable area as rectangles that block the player. Rectangles marked tall also block
+   the camera. The walk demo uses exactly this: a circle against rectangles, no physics library.
+3. **PM room:** its rectangle, the spawn point and the spawn facing, placed wherever it suits the map.
+4. **Checkpoints:** the PM room, one per repo area, the lobby, the Monitor area, and one per level connector (lift,
+   stair).
+5. **Zones:** named rectangles for the "where am I" label and the minimap.
+6. **Fly bounds:** the box free fly may not leave, and the ceiling height for the walking camera (or none outdoors).
+7. **Capacity rule:** what the map does when there are more repos or agents than it has room for.
+
+A map without items 2 to 4 can ship as overview-only, with walk view disabled on it (T and IT8 are such maps).
+
+### 5.3 Map menu
+
+One menu lists the maps with a small picture and a name. Choosing a map rebuilds the scene once. The choice is
+remembered. Maps that are overview-only say so in the menu.
+
+## 6. Walk view
+
+### 6.1 Entering and leaving
+
+- `Shift` + `Tab` and a button toggle between overview and walk view. The shortcut acts only while the Office scene has
+  focus, so `Shift` + `Tab` still moves focus backwards inside cards, the chat box and menus.
+- Entering: the overview camera flies down to the PM room and becomes the third-person camera behind the player. The
+  map is not rebuilt: same meshes, same characters, same ambience.
+- Leaving: the camera flies back up to the overview position it had before. The player character is removed.
+- The view the user was in is remembered across app restarts.
+- With "reduce motion" on, both transitions cut instead of flying.
+
+### 6.2 Controls
+
+| Input                       | Action                                                            |
+| --------------------------- | ----------------------------------------------------------------- |
+| `W` `A` `S` `D`, arrow keys | move, relative to the camera                                      |
+| `Shift`                     | run (fly faster in free fly)                                      |
+| mouse                       | turn the camera (click the scene to capture the pointer, or drag) |
+| wheel                       | camera distance                                                   |
+| `E`                         | open or close the card of the nearest agent or monitor            |
+| `F`                         | free fly on or off                                                |
+| `Space`, `C`                | in free fly: up, down                                             |
+| `T`                         | checkpoint list; `1`–`9` teleport to checkpoint 1 to 9            |
+| `N`                         | teleport to the next agent that needs the user                    |
+| `M`                         | show or hide the minimap                                          |
+| `Esc`                       | release the pointer; close an open card or list                   |
+
+All keys in this table are approved (user, 2026-11-18). Movement keys act only while the scene
+has focus. Typing in the chat box, a card or any other input never moves the player. Opening a card releases the
+pointer so the user can type at once.
+
+### 6.3 Camera
+
+Third person, over the right shoulder. Walls and the ceiling pull the camera in instead of letting it leave the room.
+When the camera is closer than about 0.75 of a character height, the player is hidden so the camera never shows the
+inside of the model. In narrow places (a train carriage, an aircraft cabin) the camera moves to a closer, higher
+position instead of fighting the walls.
+
+### 6.4 Player
+
+- One fixed chibi from `chibi.js`, with its own look so it is never confused with an agent.
+- Chibis have a head, a body and arms, and no legs. Walking and running are a body bob, a lean and an arm swing, drawn
+  in code. There is no animation file and no skinned mesh.
+- Walk speed and run speed are set per map scale so that crossing a map takes a similar time on every map.
+
+### 6.5 Solid world
+
+- The player cannot pass through walls, furniture, agents, subagents or anything else with a floor-plan rectangle.
+- An agent that is walking cannot pass through the player either. It stops, then goes round.
+- **Never stuck:** a step that would end inside a solid is undone, so the player stays at the last free spot (the demo
+  proves this over 80,000 random steps). If the player has not been able to move for one second while a movement key is
+  held, an agent blocking the way yields. `T` and `N` always work, so a teleport is always a way out.
+- Free fly is the one exception: in free fly the camera passes through everything inside the fly bounds.
+
+### 6.6 Free fly
+
+- `F` lifts the camera off the player. The player's body stays where it was.
+- The camera moves where it looks: `W` `S` forward and back, `A` `D` sideways, `Space` and `C` up and down, `Shift`
+  faster. It cannot leave the map's fly bounds.
+- `E`, the name tags and the minimap keep working, so the user can talk to an agent from the air.
+- `F` again lands: the player appears on the walkable floor under the camera. Where there is no floor under it, the
+  player appears at the nearest checkpoint. This is how the user reaches other levels of a map that is not flat.
+- Free fly is available on every walkable map, not only on maps with several levels.
+
+### 6.7 Checkpoints and teleport
+
+- `T` lists the map's checkpoints by name; `1`–`9` go to the first nine without opening the list.
+- Clicking a checkpoint or an agent on the minimap teleports next to it.
+- `N` goes to the next agent in state waiting or stuck, in the order the sidebar's "Cần bạn" section uses.
+- A teleport is a short fade, or a cut with "reduce motion" on. It never animates a long flight.
+
+### 6.8 Talking to agents
+
+- Within reach of an agent, subagent, background session or monitor, a prompt names it: "`E` Nói chuyện với
+  office-lag".
+- `E` opens the same card the overview opens on click. All actions go through the existing `OfficeCallbacks`.
+- Walking away from the character closes its card.
+- Clicking a character still works in walk view when the pointer is not captured.
+
+### 6.9 Finding things
+
+Inside a room the user cannot see the whole office, so walk view always offers:
+
+- a minimap with zones, checkpoints, every agent as a dot in its status colour, monitors, and the player's position and
+  facing;
+- the name of the zone the player stands in;
+- name tags above characters that fade with distance and keep a bounded size on screen;
+- waiting and stuck agents marked on the minimap, so an agent that needs the user is never hidden by a wall.
+
+## 7. Performance
+
+The user's rule: the app may grow, but the Office must never lag and the player must never get stuck. This section
+turns that into numbers that can fail.
+
+Known facts:
+
+- Overview today renders on demand and caps animation at 30 frames per second. It draws about 2,145 meshes in about
+  464 draw calls per frame (HANDOFF, 2026-11-17).
+- A render-loop bug caused the lag reported on 2026-11-17 and is fixed (`9c50304`). The user has not yet confirmed the
+  fix in the built app.
+- The walk demo held 60 frames per second in Playwright Chromium and WebKit at 1440 × 900 with about 1,250 draw calls
+  and 15 skinned avatars. That is not the app's WKWebView and not chibi geometry, so it proves only that the approach is
+  not hopeless.
+- WKWebView caps `requestAnimationFrame` at 60 frames per second.
+
+### 7.1 Where it must run
+
+- **Platforms, long term:** macOS (WKWebView), Windows (WebView2, which is Chromium) and Linux (WebKitGTK). `PLAN.md`
+  names macOS and Windows today; Linux is new with this decision. The Office may not depend on a feature only one of
+  the three web views has. Pointer capture is the known risk, so dragging the mouse must always work as a way to turn
+  the camera.
+- **Minimum device:** 8 GB of RAM, no assumption of a fast graphics card.
+- **A shared machine:** the user runs agents, builds, browsers and editors next to ikeTerm. The Office is a view of that
+  work, so it must never take the machine from it.
+
+The budget below must hold on the user's own machine (Apple M2, 16 GB RAM, macOS 27.2, 1920 × 1080 display) and on a
+device at the minimum, in the built app.
+
+### 7.2 Budget
+
+| Measure                                        | Target                                                |
+| ---------------------------------------------- | ----------------------------------------------------- |
+| Walk view or free fly, moving, 13 agents       | 60 frames per second, no frame over 33 ms             |
+| Walk view, standing still, nothing moving      | no continuous rendering (render on demand, as today)  |
+| Overview                                       | no slower than today                                  |
+| Entering or leaving walk view, teleport        | no rebuild of the map; under 100 ms before the fade or flight starts |
+| Changing ambience                              | no rebuild of the map; under 100 ms                   |
+| Changing map                                   | the app stays responsive; a progress state if over 300 ms |
+| Draw calls per frame, any map, any ambience    | at most 500                                           |
+
+### 7.3 Being a good neighbour
+
+These limits exist because of the minimum device and the shared machine. The numbers are proposals until the first
+sandbox page is measured.
+
+| Measure | Target |
+| --- | --- |
+| Office not on screen (another view, window hidden or minimised) | no rendering, no animation timers |
+| Office on screen, window not focused | on-demand rendering only; no continuous animation |
+| Office on screen, nothing moving | under 2% of one CPU core |
+| Script work per frame while moving, on the M2 | at most 8 ms, half of a 60 frames-per-second frame |
+| Longest single block of the main thread, at any time | 50 ms, including a map change (built in slices) |
+| Memory the Office adds to the app's web process | at most 400 MB, with one map in memory at a time |
+| Textures | at most 1024 px on a side |
+
+**Quality steps down by itself.** The Office watches its own frame time. When frames run long for more than a second,
+whatever the cause (a slow device, software graphics, a build running beside it), it drops quality in this order:
+shadows off, device pixel ratio 1, weather particles off, far characters static, animation at 30 frames per second.
+It steps back up after frames have been short for a while. It must never drop below 30 frames per second while moving,
+and it never asks the user to change a setting to stop lag.
+
+Rules that follow:
+
+- Walk view renders every frame only while the player, the camera or a character is moving.
+- Repeated props (desks, chairs, monitors, plants) are instanced or merged per map.
+- At most one light casts shadows. Other lights do not.
+- Characters far from the player animate at a lower rate.
+- Weather uses a fixed, capped number of particles in one draw call.
+- Every map, in walk view and free fly, under its heaviest ambience, is measured in WebKit with the existing `PERF=1`
+  Playwright spec before it is called done. A map that misses the budget is cut down until it passes, or ships
+  overview-only, or does not ship.
+
+## 8. Ambience
+
+Ambience replaces the theme menu. The five costume themes (Gothic, Sweet Lolita, Vampire Night, Cyber-goth, Miko Shrine)
+are removed as themes. The Halloween festival reuses the props and night mood of Gothic and Vampire Night. Outfits that
+came with a theme move into the skin pool (section 9). Panels, cards and menus always follow the app's own theme.
+
+Ambience has four settings, each independent of the map:
+
+| Setting     | Values (proposal)                                     | What it changes                                                    |
+| ----------- | ----------------------------------------------------- | ------------------------------------------------------------------ |
+| Season      | spring, summer, autumn, winter                        | plants and trees, what is outside, a few seasonal props            |
+| Weather     | clear, cloudy, rain, snow, fog                        | sky, light softness, particles outside, wet or snowy ground outdoors |
+| Time of day | morning, noon, late afternoon, night                  | sun angle and colour, lamps and screens on or off, window glow     |
+| Festival    | none, Tết, Trung thu, Halloween, Giáng sinh           | one overlay of decorations (lanterns, a tree, banners)             |
+
+- **"Auto" is the default.** It follows the machine's clock and calendar for time of day, season and festival. Weather
+  in "Auto" is clear, because the app has no weather source.
+- Ambience changes lights, sky, materials and one overlay group. It never moves desks, people or the floor plan.
+- Invalid pairs are not offered (snow in summer).
+
+## 9. Characters and skins
+
+All characters are chibis from `chibi.js`, which stays in git.
+
+Today every character has the same chibi style (the user picks 1 of 12 in the "Chibi" menu), one of 9 outfits chosen by
+a hash of its name, and a hue shift. Two agents can look the same. That changes:
+
+- **Skin:** one chibi style, one outfit and one colour set. A skin is what makes a character recognisable.
+- **Random:** each character draws its skin at random from the pool. The draw is seeded by the character's identity,
+  so an agent keeps its skin for as long as it lives and across redraws of the map.
+- **No duplicates on a map:** no two characters on the same map (agents, subagents, background sessions, monitor
+  keepers, the player) have the same style and outfit pair. A draw that hits a taken skin takes the next free one.
+- **More skins:** 12 styles and 9 outfits exist today. The pool grows with new outfits, starting with office wear
+  (hoodie, shirt and tie, cardigan, headphones, lanyard) and the outfits of the removed themes. The pool must always
+  hold more skins than the largest number of characters a map can seat.
+- **The player** has one reserved skin that the random draw never gives to anyone else.
+- Season and festival may add an accessory (a scarf in winter, a red envelope at Tết). They never change a skin.
+
+Realistic avatars are parked. The demo, its pack script and the README keep the path open; the 12.8 MB asset file is
+ignored by git and can be rebuilt.
+
+## 10. Order of work
+
+One piece at a time. Each piece ends with something the user can look at and a go or no-go.
+
+1. **This spec:** the user reviews and approves.
+2. **Sandbox: walk view on the current map with chibis.** A copy of today's Office in `docs/ui-sandbox`, plus the
+   player chibi, a PM room, and the demo's controls, camera and collision. Answers: does chibi walking look right, and
+   does the current map work at eye level.
+3. **Sandbox: free fly, checkpoints, teleport, solid agents** on the same page.
+4. **Measure.** Frame times of steps 2 and 3 in WebKit against section 7. Fix or cut until it passes.
+5. **Map contract.** Write the contract of section 5.2 against two maps (the current one and the brick loft, both with
+   chibis) to prove it fits more than one.
+6. **Sandbox: ambience** on one map: the four settings and "Auto".
+7. **Spec update and build plan.** Only then: a plan for `src/office/`, for the user to approve.
+8. **Skins.** The random draw without duplicates, then new outfits, in the sandbox chibi gallery.
+9. **Maps, one by one,** in the order of section 5.1: group 1, then group 2, then group 3.
+
+## 11. To adjust after later rounds
+
+No question is open. The user accepted these three readings as proposed and said they will be adjusted after the
+enhancement rounds (2026-11-18), so they are the first things to look at again when a round ends:
+
+1. **Mixed styles.** Random skins are drawn across all 12 chibi styles, so one map shows several styles side by side,
+   and the "Chibi" style menu goes away.
+2. **Stable, not re-rolled.** A character keeps its random skin. It is not drawn again on every redraw or app start.
+3. **Themes.** The five themes are removed, and only Halloween keeps parts of them.
+
+Not yet measurable from this machine: Windows (WebView2) and Linux (WebKitGTK) frame times, and a real 8 GB device. The
+sandbox pages are measured in Playwright WebKit and Chromium as stand-ins until those builds exist.
