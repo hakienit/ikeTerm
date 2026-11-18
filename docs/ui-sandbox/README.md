@@ -256,7 +256,7 @@ not grant it); frame rate is not measured in the Tauri app.
 
 ## Office walk view with chibis (2026-11-18)
 
-`2026-11-18-office-walk-chibi.html` is steps 2 and 3 of `docs/office-view-spec.md`: walk view on the map the app uses today,
+`2026-11-18-office-walk-chibi.html` is steps 2 to 4 of `docs/office-view-spec.md`: walk view on the map the app uses today,
 with the chibi characters. Open it with `#walk` at the end of the address to start in walk view.
 
 It is generated, not written by hand: `2026-11-18-office-walk-chibi.build.mjs` reads `src/office/scene.js`,
@@ -303,8 +303,23 @@ seven checkpoints by number without landing in a solid, the list, `N` reaching a
 a minimap click on an agent, the player stopping at a seated agent, and an agent placed on the player being moved off
 all pass. Free fly holds 60 frames per second (worst frame 18 ms in WebKit). The step 2 checks still pass.
 
-Known gaps: 1,000 to 1,400 draw calls in walk view and free fly, against the spec's budget of 500 (measuring and
-cutting is step 4); labels have no depth, so far labels pile up and cover the left menu; entering and leaving cut
-instead of flying; the sky is the flat background colour; an agent going round the player is checked by placing one
-on the player, not by watching a real walk; pointer capture is not exercised by the checks; frame rate is not measured
-in the Tauri app.
+Step 4 (the performance budget of the spec's section 7) adds, in the same patch:
+
+- **Merged meshes (`officeBatch`):** after each build, every mesh that never changes is merged with the others whose
+  material differs only in colour; the colour moves into the vertices. Characters are merged per moving part. The
+  originals stay in the graph on a layer the cameras skip, so the floor plan, picking and disposal are unchanged. The
+  work runs in slices of a few milliseconds. Add `nobatch` to the address hash to see the page without it.
+- **Focus:** while the window is not focused nothing animates; a change still draws one frame.
+- **Quality levels:** the walk view watches its own frame time. Level 1 draws at device pixel ratio 1, level 2 also
+  caps walk view at 30 frames per second. It goes down after a second of long frames and comes back after a wait that
+  doubles when a step up does not hold.
+
+Evidence for step 4 (numbers in the spec, section 7.4): draw calls fall from 1,340–2,300 to 244–336 in four fixed
+scenarios in both engines, with the same picture; five rebuilds in a row merge again and do not pile up geometry;
+entering walk view costs 19–26 ms; an unfocused window draws 1 frame per second instead of 30; with the processor
+slowed 20 times the level goes 0, 1, 2 and returns to 0 at normal speed. All step 2 and step 3 checks still pass.
+
+Known gaps: one 47 ms frame was seen in WebKit free fly; labels have no depth, so far labels pile up and cover the left
+menu; entering and leaving cut instead of flying; the sky is the flat background colour; an agent going round the
+player is checked by placing one on the player, not by watching a real walk; pointer capture is not exercised by the
+checks; nothing is measured in the Tauri app, on Windows or Linux, or on an 8 GB device.

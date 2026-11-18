@@ -1,11 +1,12 @@
 // Walk view for today's Office, as blocks the build script inserts into a copy of src/office/scene.js.
 // Each block: `//@ <before|after|replace> <text of one line of scene.js>`; the text must match exactly once.
 // Spec: docs/office-view-spec.md, section 10 steps 2 and 3: walk, camera, collision, PM room, talk with E, minimap,
-// free fly, checkpoints, teleport, agents that go round the player.
+// free fly, checkpoints, teleport, agents that go round the player; and step 4 (section 7): static meshes merged
+// (officeBatch), no animation while the window is not focused (hasFocus() in animating()), quality that steps down by itself.
 
 //@ after const controls = new OrbitControls(camera, canvas);
   /** Walk view state. `cam` is the third-person camera; the overview keeps its own orthographic camera. */
-  const WK = { on: false, cam: null, pmRoom: null, dirty: true, live: () => false };
+  const WK = { on: false, cam: null, pmRoom: null, dirty: true, live: () => false, q: { level: 0 } };
 
 //@ replace [0, 1.8, 3.0, 0.05],
 [-0.95, 1.8, 1.1, 0.05],
@@ -19,12 +20,19 @@ const ml = label("Phòng PM",
 
 //@ after if (sized && refit) fit();
     WK.dirty = true; // the floor plan is read again from the new world
+    if (!location.hash.includes("nobatch")) officeBatch();
 
 //@ replace active && !document.hidden && (fly ||
-active && !document.hidden && (WK.live() || fly ||
+active && !document.hidden && document.hasFocus() && (WK.live() || fly ||
+
+//@ after function loop(now) {
+    const wkT0 = performance.now();
+
+//@ before if (animating() && !rafId) rafId = requestAnimationFrame(loop);
+    if (WK.on) walkQuality(now, performance.now() - wkT0);
 
 //@ replace if (anim && now - last < 33) {
-if (anim && now - last < (WK.live() ? 0 : 33)) { // walking draws every frame; everything else stays at 30
+if (anim && now - last < (WK.live() && WK.q.level < 2 ? 0 : 33)) { // walking draws every frame; everything else stays at 30
 
 //@ before if (needs || anim) {
     if (WK.on) stepWalk(dt, now);
@@ -54,6 +62,181 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
       if (WK.on) walkYield(it, ch);
 
 //@ before // ---------- picking + detail card ----------
+  // ---------- draw calls: merge what never changes (sandbox patch, spec section 7) ----------
+  // The world is built from about 2,300 small meshes, each with its own material object, so each is one draw call.
+  // After a build, everything that never changes is merged: meshes whose materials differ only in colour become one
+  // mesh, with the colour moved into the vertices. A wall, a fence post and a desk leg end up in the same draw call.
+  // The originals stay in the graph (the floor plan, picking and disposal still read them) but move to a layer the
+  // cameras do not draw. Characters are merged per moving part (body, head, each arm), so they still bob, nod and type.
+  // The work is cut into slices of a few milliseconds, so a build never adds one long block to the main thread.
+  const matKey = (m) =>
+    [m.type, m.map?.uuid, m.gradientMap?.uuid, m.side, m.transparent && m.opacity, m.depthWrite, m.depthTest, m.blending, m.alphaTest, m.emissive?.getHex(), m.toneMapped, m.fog, m.flatShading].join("|");
+  const batchM4 = new THREE.Matrix4(),
+    batchM4b = new THREE.Matrix4(),
+    batchN3 = new THREE.Matrix3(),
+    batchBox = new THREE.Box3();
+  /**
+   * Merges `list` (meshes whose materials differ only in colour) into one mesh in the space of `parent`.
+   * It writes straight into the final arrays: no clone per mesh, so a build leaves no pile of garbage to collect later.
+   */
+  function batchInto(parent, list) {
+    if (list.length < 2) return 0;
+    let nv = 0,
+      ni = 0,
+      noNormal = false;
+    for (const o of list) {
+      const g = o.geometry;
+      nv += g.attributes.position.count;
+      ni += g.index ? g.index.count : g.attributes.position.count;
+    }
+    const pos = new Float32Array(nv * 3),
+      nor = new Float32Array(nv * 3),
+      uv = new Float32Array(nv * 2),
+      col = new Float32Array(nv * 3),
+      idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    const inv = batchM4.copy(parent.matrixWorld).invert(),
+      m = batchM4b,
+      e = m.elements,
+      f = batchN3.elements;
+    let v0 = 0,
+      i0 = 0;
+    for (const o of list) {
+      const g = o.geometry,
+        P = g.attributes.position,
+        N = g.attributes.normal,
+        U = g.attributes.uv,
+        I = g.index,
+        n = P.count,
+        c = o.material.color;
+      m.multiplyMatrices(inv, o.matrixWorld);
+      batchN3.getNormalMatrix(m);
+      if (!N) noNormal = true;
+      for (let i = 0; i < n; i++) {
+        const k = (v0 + i) * 3,
+          x = P.getX(i),
+          y = P.getY(i),
+          z = P.getZ(i);
+        pos[k] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        pos[k + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        pos[k + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+        if (N) {
+          const a = N.getX(i),
+            b = N.getY(i),
+            d = N.getZ(i),
+            nx = f[0] * a + f[3] * b + f[6] * d,
+            ny = f[1] * a + f[4] * b + f[7] * d,
+            nz = f[2] * a + f[5] * b + f[8] * d,
+            l = Math.hypot(nx, ny, nz) || 1;
+          nor[k] = nx / l;
+          nor[k + 1] = ny / l;
+          nor[k + 2] = nz / l;
+        }
+        if (U) {
+          uv[(v0 + i) * 2] = U.getX(i);
+          uv[(v0 + i) * 2 + 1] = U.getY(i);
+        }
+        col[k] = c ? c.r : 1;
+        col[k + 1] = c ? c.g : 1;
+        col[k + 2] = c ? c.b : 1;
+      }
+      const count = I ? I.count : n,
+        flip = m.determinant() < 0; // a mirrored part: its triangles are written the other way round
+      for (let t = 0; t < count; t += 3) {
+        const a = I ? I.getX(t) : t,
+          b = I ? I.getX(t + 1) : t + 1,
+          d = I ? I.getX(t + 2) : t + 2;
+        idx[i0 + t] = v0 + a;
+        idx[i0 + t + 1] = v0 + (flip ? d : b);
+        idx[i0 + t + 2] = v0 + (flip ? b : d);
+      }
+      v0 += n;
+      i0 += count;
+    }
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    merged.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+    merged.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    merged.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    merged.setIndex(new THREE.BufferAttribute(idx, 1));
+    if (noNormal) merged.computeVertexNormals();
+    const mat = list[0].material.clone();
+    mat.color?.set(0xffffff);
+    mat.vertexColors = true;
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.userData.batch = true;
+    parent.add(mesh);
+    for (const o of list) o.layers.set(1);
+    return list.length - 1;
+  }
+  /** Opaque meshes always; see-through ones only when they lie flat on the floor (zone tints and lines), where draw order cannot show. */
+  const batchable = (o) => {
+    if (!o.isMesh || o.userData.batch || o.layers.mask !== 1 || Array.isArray(o.material) || !o.geometry.attributes.position) return false;
+    if (!o.material.transparent) return true;
+    batchBox.setFromObject(o);
+    return batchBox.max.y - batchBox.min.y < 0.12;
+  };
+  /** A character's groups to merge: per joint (the groups the scene rotates) and per kind of material. */
+  function batchChibiGroups(rig, out) {
+    const joints = new Set([rig.g, rig.body, rig.head, ...rig.arms]),
+      groups = new Map();
+    (function walk(o, joint) {
+      if (!o.visible) return;
+      if (joints.has(o)) joint = o;
+      // a face is a painted texture that blink() swaps: it stays its own mesh
+      if (batchable(o) && !o.material.map) {
+        const k = joint.uuid + matKey(o.material);
+        (groups.get(k) ?? groups.set(k, { parent: joint, list: [] }).get(k)).list.push(o);
+      }
+      for (const c of o.children) walk(c, joint);
+    })(rig.g, rig.g);
+    out.push(...groups.values());
+  }
+  let batchRun = 0;
+  function officeBatch() {
+    const run = ++batchRun,
+      t0 = performance.now(),
+      queue = [];
+    world.updateMatrixWorld(true);
+    const skip = new Set(pickable);
+    for (const it of [...agents3d, ...extras()]) {
+      for (const o of [it.hud, it.ch?.g, it.glow, it.rune, it.lamp, it.aura]) if (o) skip.add(o);
+      if (it.ch?.g) batchChibiGroups(it.ch, queue);
+    }
+    for (const f of flames) skip.add(f);
+    for (const sp of spots.values()) if (sp.catObj) skip.add(sp.catObj);
+    const groups = new Map();
+    (function walk(o) {
+      if (skip.has(o) || !o.visible) return;
+      if (batchable(o)) {
+        const k = matKey(o.material);
+        (groups.get(k) ?? groups.set(k, { parent: world, list: [] }).get(k)).list.push(o);
+      }
+      for (const c of o.children) walk(c);
+    })(world);
+    queue.push(...groups.values());
+    WK.batch = { saved: 0, ms: performance.now() - t0, longest: performance.now() - t0, slices: 1, done: false };
+    // big groups are cut so that no single merge takes long
+    const jobs = [];
+    for (const g of queue) for (let i = 0; i < g.list.length; i += 250) jobs.push({ parent: g.parent, list: g.list.slice(i, i + 250) });
+    const step = () => {
+      if (run !== batchRun) return; // the world was rebuilt meanwhile: this queue is stale
+      const t = performance.now();
+      while (jobs.length && performance.now() - t < 6) {
+        const j = jobs.pop();
+        WK.batch.saved += batchInto(j.parent, j.list);
+      }
+      const d = performance.now() - t;
+      WK.batch.ms += d;
+      WK.batch.longest = Math.max(WK.batch.longest, d);
+      invalidate();
+      if (jobs.length) {
+        WK.batch.slices++;
+        later(step, 0);
+      } else WK.batch.done = true;
+    };
+    later(step, 0);
+  }
+
   // ---------- walk view (sandbox patch) ----------
   const WALK_V = 3.2,
     RUN_V = 7.5,
@@ -88,6 +271,37 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     invalidate();
   };
 
+  // Quality steps down by itself (spec 7.3). Level 1 draws at device pixel ratio 1; level 2 also draws walk view at 30
+  // frames per second. Down after one second of long frames; up again after `wait` of short work, and the wait doubles
+  // each time a step up is undone at once, so a slow machine settles instead of flickering between levels.
+  Object.assign(WK.q, { ema: 16, work: 2, slow: 0, calm: 0, last: 0, wait: 20000, upAt: -1e9 });
+  function walkSetQuality(level) {
+    const q = WK.q;
+    if (level < q.level) q.upAt = performance.now();
+    else if (performance.now() - q.upAt < 10000) q.wait = Math.min(q.wait * 2, 300000); // the step up did not hold
+    q.level = level;
+    q.slow = q.calm = 0;
+    q.ema = 16;
+    q.work = Math.min(q.work, 6);
+    renderer.setPixelRatio(level >= 1 ? 1 : Math.min(devicePixelRatio, 2));
+    resize();
+    walkUi.dataset.q = level || "";
+  }
+  /** Once per drawn frame in walk view: `work` is the time this frame's script took. */
+  function walkQuality(now, work) {
+    const q = WK.q,
+      gap = now - q.last;
+    q.last = now;
+    if (!WK.live() || gap > 250) return; // not drawing continuously, or the tab was away
+    q.ema += (gap - q.ema) * 0.1;
+    q.work += (work - q.work) * 0.1; // averaged: one long frame (a collection, a label layout) is not a slow machine
+    // long frames while uncapped, or script that alone eats most of a frame
+    q.slow = (q.level < 2 && q.ema > 24) || q.work > 14 ? q.slow + gap : 0;
+    q.calm = q.work < 6 && (q.level === 2 || q.ema < 19) ? q.calm + gap : 0;
+    if (q.slow > 1000 && q.level < 2) walkSetQuality(q.level + 1);
+    else if (q.calm > q.wait && q.level > 0) walkSetQuality(q.level - 1);
+  }
+
   // The player: one fixed chibi, never an agent's look. ponytail: reuses the scene's chibi style; a reserved skin comes with the skin work.
   const walkHolder = new THREE.Group();
   let walkRig = null;
@@ -100,6 +314,12 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     const tag = label("Bạn · PM", { kind: "staff", size: 0.3, color: "#14110f", plate: "#ffd9a8", edge: "#ffd9a8" });
     tag.position.set(0, 2.25, 0);
     walkHolder.add(walkRig.g, shadow, tag);
+    walkHolder.updateMatrixWorld(true);
+    if (!location.hash.includes("nobatch")) {
+      const groups = [];
+      batchChibiGroups(walkRig, groups);
+      for (const g of groups) batchInto(g.parent, g.list);
+    }
   }
 
   /** Floor plan from the world itself: every mesh that stands on the floor is a rectangle; high ones also stop the camera. */
@@ -120,7 +340,7 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
           m = o.material;
         const faint = m && m.transparent && m.opacity < 0.3 && h < 1.5; // light cones and glows; glass walls are high and stay solid
         const floor = w > 6 && d > 3 && h < 0.6;
-        if (h >= 0.25 && b.min.y < 1.3 && b.max.y > 0.12 && !faint && !floor) out.push({ x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z, tall: b.max.y > 2 });
+        if (!o.userData.batch && h >= 0.25 && b.min.y < 1.3 && b.max.y > 0.12 && !faint && !floor) out.push({ x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z, tall: b.max.y > 2 });
       }
       for (const c of o.children) walk(c);
     })(world);
@@ -497,6 +717,8 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     #of-walklist button:hover, #of-walklist button:focus-visible { background: color-mix(in srgb, var(--acc, #88f) 25%, transparent); }
     #of-walkfade { position: absolute; inset: 0; background: #000; opacity: 0; transition: opacity 0.12s linear; }
     #of-walkui[data-fly="on"] #of-walkzone::after { content: " · bay tự do"; color: var(--acc, #9af); }
+    #of-walkui[data-q="1"] #of-walkzone::before { content: "nét giảm · "; opacity: 0.7; }
+    #of-walkui[data-q="2"] #of-walkzone::before { content: "nét giảm, 30 fps · "; opacity: 0.7; }
     #of-walkmap { display: block; width: 440px; height: 106px; }
     #of-walkzone { margin-top: 3px; font-size: 12px; opacity: 0.85; }
   </style>
@@ -696,7 +918,8 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     for (const k in WK.keys) WK.keys[k] = false;
   };
   window.addEventListener("blur", walkBlur);
-  cleanups.push(() => window.removeEventListener("blur", walkBlur));
+  window.addEventListener("focus", invalidate); // animation stops while the window is not focused: start it again
+  cleanups.push(() => (window.removeEventListener("blur", walkBlur), window.removeEventListener("focus", invalidate)));
   let walkDrag = false;
   canvas.addEventListener("pointerdown", () => (walkDrag = true));
   onDoc("pointerup", () => (walkDrag = false));

@@ -354,6 +354,35 @@ Rules that follow:
   Playwright spec before it is called done. A map that misses the budget is cut down until it passes, or ships
   overview-only, or does not ship.
 
+### 7.4 Measured on the sandbox page (2026-11-18)
+
+`docs/ui-sandbox/2026-11-18-office-walk-chibi.html`, the current map with 15 characters, sample data, 1440 × 900,
+Playwright Chromium and WebKit on the Apple M2. The page is not the Tauri app, so these are stand-ins.
+
+| Measure | Target | Before | After the step 4 work |
+| --- | --- | --- | --- |
+| Draw calls, walking in a room | 500 | 1,660–1,740 | 250–290 |
+| Draw calls, running down the corridor | 500 | 2,230 | 336 |
+| Draw calls, free fly over the whole map | 500 | 1,340 | 244–248 |
+| Draw calls, overview of the whole map | 500 | 2,300 | 330 |
+| Frames per second while moving | 60 | 60 | 60 |
+| Worst single frame while moving | 33 ms | 17–32 ms | 17–20 ms; one 47 ms frame in WebKit free fly |
+| Script work per frame | 8 ms | 1.8–2.5 ms | 0.9–1.5 ms |
+| Standing still | no continuous drawing | | passes |
+| Window not focused | on demand only | 30 frames per second | 1 frame per second |
+| Entering walk view | under 100 ms, no rebuild | | 19–26 ms the first time, under 1 ms after |
+| Longest block of the merge pass | 50 ms | | 7–15 ms (35–105 ms of work in 5–15 slices) |
+| Largest texture | 1024 px | 1024 px | 1024 px |
+| JS heap (Chromium) | part of 400 MB | | 50–60 MB |
+
+What made the difference: after each build, meshes that never change are merged, with their colours moved into the
+vertices (2,272 meshes become 290 draws). Quality levels were checked with the processor slowed 20 times in Chromium:
+the Office went from level 0 to 2 by itself and back to 0 at normal speed. At that slowdown it drew 26 frames per
+second, so "never below 30" does not hold on a machine that slow.
+
+Not measured: the Tauri app's WKWebView, Windows and Linux, a real 8 GB device, graphics memory, processor share when
+idle. Today's rebuild of the world takes 30–43 ms in one block on the M2; that is the app's own code and is not sliced.
+
 ## 8. Ambience
 
 Ambience replaces the theme menu. The five costume themes (Gothic, Sweet Lolita, Vampire Night, Cyber-goth, Miko Shrine)
@@ -399,12 +428,13 @@ ignored by git and can be rebuilt.
 
 One piece at a time. Each piece ends with something the user can look at and a go or no-go.
 
-1. **This spec:** the user reviews and approves.
-2. **Sandbox: walk view on the current map with chibis.** A copy of today's Office in `docs/ui-sandbox`, plus the
+1. **This spec:** the user reviews and approves. Done 2026-11-18.
+2. **Sandbox: walk view on the current map with chibis.** Done 2026-11-18. A copy of today's Office in `docs/ui-sandbox`, plus the
    player chibi, a PM room, and the demo's controls, camera and collision. Answers: does chibi walking look right, and
    does the current map work at eye level.
-3. **Sandbox: free fly, checkpoints, teleport, solid agents** on the same page.
-4. **Measure.** Frame times of steps 2 and 3 in WebKit against section 7. Fix or cut until it passes.
+3. **Sandbox: free fly, checkpoints, teleport, solid agents** on the same page. Done 2026-11-18.
+4. **Measure.** Frame times of steps 2 and 3 in WebKit against section 7. Fix or cut until it passes. Done 2026-11-18
+   in the sandbox (section 7.4); the app and the other platforms are still to measure.
 5. **Map contract.** Write the contract of section 5.2 against two maps (the current one and the brick loft, both with
    chibis) to prove it fits more than one.
 6. **Sandbox: ambience** on one map: the four settings and "Auto".
