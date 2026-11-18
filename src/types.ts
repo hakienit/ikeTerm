@@ -59,7 +59,13 @@ export type Quotas = { accounts: AccountQuota[]; refreshInSecs: number };
 export type AccountQuota = {
   configDir: string;
   status: "ok" | "expired" | "unreadable" | "error";
-  quota: { fiveHour: QuotaWindow | null; sevenDay: QuotaWindow | null } | null;
+  quota: {
+    fiveHour: QuotaWindow | null;
+    sevenDay: QuotaWindow | null;
+    scoped: { name: string; window: QuotaWindow }[];
+    /** Reset bank grants; empty when the account has no resets. */
+    resets: { label: string | null; left: number; total: number; endsAt: string | null }[];
+  } | null;
 };
 
 export type ClaudeAccount = { id: string; source: "system" | "iketerm"; configDir: string; email: string | null; active: boolean };

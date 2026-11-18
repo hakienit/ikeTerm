@@ -26,7 +26,7 @@ function Bar({ label, win }: { label: string; win: { usedPercent: number; resets
   const hot = win.usedPercent >= 80;
   return (
     <span className="flex items-center gap-2 text-xs tabular-nums">
-      <span className="w-6 text-muted-foreground">{label}</span>
+      <span className="w-10 text-muted-foreground">{label}</span>
       <span className="h-1.5 w-20 overflow-hidden rounded-full bg-muted">
         <span className={cn("block h-full rounded-full", hot ? "bg-destructive" : "bg-primary")} style={{ width: `${win.usedPercent}%` }} />
       </span>
@@ -59,6 +59,7 @@ type Props = {
  */
 export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
   const [open, setOpen] = useState(false);
+  const lang = useLang();
   const [quotas, setQuotas] = useState<Record<string, AccountQuota>>({});
   /** When the refresh button may be used again (ms). Rust allows one refresh per 5 minutes. */
   const [refreshAt, setRefreshAt] = useState(0);
@@ -142,6 +143,14 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
               </span>
               <Bar label="5h" win={currentQuota?.quota?.fiveHour ?? null} />
               <Bar label="7d" win={currentQuota?.quota?.sevenDay ?? null} />
+              {currentQuota?.quota?.scoped.map((s) => <Bar key={s.name} label={s.name} win={s.window} />)}
+              {currentQuota?.quota?.resets.map((g, i) => (
+                <span key={i} className="flex items-center gap-2 text-xs tabular-nums">
+                  <span className="text-muted-foreground">{g.label ?? tr("Reset bank")}</span>
+                  <span className={cn(g.left > 0 && "text-primary")}>{tr("còn {left}/{total} lượt", { left: g.left, total: g.total })}</span>
+                  {g.endsAt && <span className="text-muted-foreground">{tr("hết hạn {time}", { time: resetTime(g.endsAt, lang) })}</span>}
+                </span>
+              ))}
               {statusText(currentQuota) && <span className="text-xs text-muted-foreground">{statusText(currentQuota)}</span>}
             </div>
           )}

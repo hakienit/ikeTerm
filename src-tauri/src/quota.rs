@@ -10,7 +10,8 @@ use std::process::Command;
 
 use serde::Serialize;
 
-const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
+/// `cedar_ember=1` adds the reset bank (Claude Code /usage reads it the same way); the windows stay in the response.
+const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1";
 const CACHE_FOR: Duration = Duration::from_secs(5 * 60);
 const USER_AGENT: &str = concat!("ikeTerm/", env!("CARGO_PKG_VERSION"));
 
@@ -28,6 +29,27 @@ pub struct Window {
 pub struct Quota {
     pub five_hour: Option<Window>,
     pub seven_day: Option<Window>,
+    /// Weekly limits scoped to one model (Fable on plans that have it), named by the model.
+    pub scoped: Vec<ScopedWindow>,
+    /// Reset bank: grants that can reset the limits, with uses left. Empty when the account has none.
+    pub resets: Vec<ResetGrant>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetGrant {
+    pub label: Option<String>,
+    pub left: u64,
+    pub total: u64,
+    /// When the unused resets expire (RFC 3339).
+    pub ends_at: Option<String>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopedWindow {
+    pub name: String,
+    pub window: Window,
 }
 
 /// `status` is "ok", "expired" (wait for Claude Code to refresh), "unreadable" (no token or Keychain refused) or "error".
@@ -44,10 +66,34 @@ fn window(v: &serde_json::Value) -> Option<Window> {
     Some(Window { used_percent: used.clamp(0.0, 100.0), resets_at: v["resets_at"].as_str().map(String::from) })
 }
 
-/// The usage response: `five_hour` and `seven_day` windows. Missing or odd fields give None, never a panic.
+/// A `weekly_scoped` entry of `limits`: the model's display name and its window.
+fn scoped(v: &serde_json::Value) -> Option<ScopedWindow> {
+    if v["kind"] != "weekly_scoped" {
+        return None;
+    }
+    let name = v["scope"]["model"]["display_name"].as_str()?.to_string();
+    let used = v["percent"].as_f64()?;
+    Some(ScopedWindow { name, window: Window { used_percent: used.clamp(0.0, 100.0), resets_at: v["resets_at"].as_str().map(String::from) } })
+}
+
+/// A grant of `cedar_ember.grants`; one without `resets_left` is skipped.
+fn reset_grant(v: &serde_json::Value) -> Option<ResetGrant> {
+    let left = v["resets_left"].as_u64()?;
+    Some(ResetGrant {
+        label: v["label"].as_str().map(String::from),
+        left,
+        total: v["resets_total"].as_u64().unwrap_or(left),
+        ends_at: v["ends_at"].as_str().map(String::from),
+    })
+}
+
+/// The usage response: `five_hour` and `seven_day` windows, plus per-model weekly limits from `limits`.
+/// Missing or odd fields give None or are skipped, never a panic.
 pub fn parse_usage(text: &str) -> Option<Quota> {
     let v: serde_json::Value = serde_json::from_str(text).ok()?;
-    Some(Quota { five_hour: window(&v["five_hour"]), seven_day: window(&v["seven_day"]) })
+    let scoped = v["limits"].as_array().map_or(vec![], |l| l.iter().filter_map(scoped).collect());
+    let resets = v["cedar_ember"]["grants"].as_array().map_or(vec![], |g| g.iter().filter_map(reset_grant).collect());
+    Some(Quota { five_hour: window(&v["five_hour"]), seven_day: window(&v["seven_day"]), scoped, resets })
 }
 
 /// The Keychain item name Claude Code uses: the plain name for ~/.claude, else a suffix from the config dir path.
@@ -194,6 +240,28 @@ mod tests {
         assert_eq!((only.five_hour, only.seven_day), (None, None));
         assert!(parse_usage("not json").is_none());
         assert_eq!(parse_usage(r#"{"five_hour":{"utilization":250}}"#).unwrap().five_hour.unwrap().used_percent, 100.0);
+    }
+
+    #[test]
+    fn model_scoped_weekly_limits_are_read_from_limits() {
+        let q = parse_usage(r#"{"limits":[
+            {"kind":"session","percent":39,"scope":null},
+            {"kind":"weekly_scoped","percent":30,"resets_at":"2026-11-22T23:00:00Z","scope":{"model":{"id":null,"display_name":"Fable"}}},
+            {"kind":"weekly_scoped","percent":"x","scope":{"model":{"display_name":"Odd"}}}
+        ]}"#).unwrap();
+        assert_eq!(q.scoped, vec![ScopedWindow { name: "Fable".into(), window: Window { used_percent: 30.0, resets_at: Some("2026-11-22T23:00:00Z".into()) } }]);
+        assert!(parse_usage("{}").unwrap().scoped.is_empty());
+    }
+
+    #[test]
+    fn reset_bank_grants_are_read_from_cedar_ember() {
+        let q = parse_usage(r#"{"cedar_ember":{"eligible":true,"grants":[
+            {"id":"g1","label":"Weekly reset","resets_total":3,"resets_left":2,"ends_at":"2026-12-01T00:00:00Z"},
+            {"id":"g2","resets_left":"x"}
+        ]}}"#).unwrap();
+        assert_eq!(q.resets, vec![ResetGrant { label: Some("Weekly reset".into()), left: 2, total: 3, ends_at: Some("2026-12-01T00:00:00Z".into()) }]);
+        assert!(parse_usage(r#"{"cedar_ember":{"eligible":false,"grants":[]}}"#).unwrap().resets.is_empty());
+        assert!(parse_usage(r#"{"cedar_ember":null}"#).unwrap().resets.is_empty());
     }
 
     #[test]

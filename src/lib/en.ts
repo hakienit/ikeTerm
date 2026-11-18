@@ -17,6 +17,8 @@ export const en: Record<string, string> = {
   "Chuyển tài khoản Claude": "Switch Claude account",
   "Làm mới được sau {min}:{sec}": "Refresh available in {min}:{sec}",
   "reset {time}": "resets {time}",
+  "còn {left}/{total} lượt": "{left}/{total} left",
+  "hết hạn {time}": "expires {time}",
   "Đang đọc quota…": "Reading quota…",
   "Token hết hạn. Claude Code sẽ tự làm mới khi bạn dùng tài khoản này.": "Token expired. Claude Code refreshes it when you use this account.",
   "Không đọc được token của tài khoản này.": "Could not read this account's token.",
