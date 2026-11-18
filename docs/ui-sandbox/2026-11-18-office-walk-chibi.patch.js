@@ -1446,7 +1446,7 @@ roomPressed(i);
     /* the left rail gets a panel of its own: over a bright scene (walk view, a light map) bare chips cannot be read */
     .office-root #of-hud { box-sizing: content-box; top: 8px; left: 8px; bottom: auto; max-height: calc(100% - 38px); padding: 10px; z-index: 4;
       background: color-mix(in srgb, var(--card, #16131c) 95%, transparent); border: 1px solid color-mix(in srgb, var(--text, #fff) 12%, transparent);
-      border-radius: 12px; } /* no backdrop-filter here: it would turn the rail into the frame of its fixed menus and clip them */
+      border-radius: 12px; backdrop-filter: none; -webkit-backdrop-filter: none; } /* a backdrop-filter (the app's rail has one) would turn the rail into the frame of its fixed menus and clip them */
     /* a menu of the rail flies out beside it (dropFly places it): inside the rail it was clipped, and in place it made
        the rail long. The rail must not shrink its own items, or a long rail squeezes its buttons flat. */
     .office-root #of-hud { overflow-x: hidden; }

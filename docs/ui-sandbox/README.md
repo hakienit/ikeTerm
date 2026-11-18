@@ -350,6 +350,9 @@ Step 5 (the map contract of the spec's section 5.2) adds, in the same patch:
 - **Room chips choose several rooms** (user, 2026-11-18): each chip is a toggle, and the overview frames every chosen
   room together, from their zones. "Toàn cảnh" clears the choice and is pressed when none is chosen. On opening, the
   lobby is the one room chosen, as before. In walk view a room chip takes the player to that room.
+- **After the sync with origin on 2026-11-18:** the app's own rail gained a solid panel with a backdrop filter in the
+  same days. The page is rebuilt from that source, and the patch turns the filter off on the rail, because a filtered
+  rail becomes the frame of its fixed menus and clips the fly-out again.
 - **Clicking a character** works again in both views: the merge pass of step 4 had moved a character's meshes to a
   layer the pick ray did not look at.
 - **Zones** now come from the rooms and the layout, not from numbers tied to one map.
