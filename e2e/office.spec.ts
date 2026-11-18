@@ -10,7 +10,10 @@ test.describe.configure({ timeout: 60_000 });
 
 async function boot(page: Page, fake: Fake = {}) {
   await installTauri(page, fake);
-  await page.goto("/");
+  // "?chibi": the plain rigs that people ride on, without the people. Each page would otherwise read 76 MB and draw
+  // skinned people in software WebGL, which is too slow for the timings these tests check; office-people.spec.ts
+  // covers people on the real GPU.
+  await page.goto("/?chibi");
   // The app opens one Shell tab at startup.
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
 }

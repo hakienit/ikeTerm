@@ -1,0 +1,491 @@
+import { useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { tr } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+/** What each clip in people.js is for (see sitClip and stepPeople in src/office/scene.js). */
+const CLIPS: Record<string, string> = {
+  sit_table_breathe_01: "Đang chạy: ngồi gõ phím, tay đặt lên bàn phím",
+  sit_table_idle_waiting_01: "Chờ bạn: ngồi chờ",
+  sit_table_idle_scratch_head: "Kẹt: gãi đầu",
+  sit_table_gestic_thoughtful: "Kẹt: suy nghĩ",
+  sit_table_idle_look_around: "Chờ lệnh nền: nhìn quanh",
+  sit_table_idle_relaxed_01: "Rảnh: ngồi thoải mái",
+  sit_table_idle_roll_head: "Rảnh: xoay cổ",
+  sit_table_idle_yawn: "Rảnh: ngáp",
+  work_table: "Đang chạy khi đứng",
+  idle_look_around_01: "Đứng chờ, nhìn quanh",
+  idle_neutral_01: "Nhân vật PM đứng yên",
+  walk_neutral: "Đi bộ",
+  run_neutral: "Chạy (giữ Shift)",
+};
+/** Where each Poly Haven asset in env.js stands in the Office. */
+const USES: Record<string, string> = {
+  brick: "Tường gạch",
+  floor: "Sàn gỗ",
+  sofa_03: "Sofa góc nghỉ",
+  modern_arm_chair_01: "Ghế bành",
+  potted_plant_04: "Cây chậu",
+  steel_frame_shelves_03: "Kệ thép",
+  hanging_industrial_lamp: "Đèn thả trần",
+  modern_coffee_table_01: "Bàn cà phê",
+  metal_stool_01: "Ghế quầy bar",
+  CoffeeCart_01: "Xe cà phê",
+};
+
+type Item = { id: string; name: string; src: string };
+type Catalog = { people: Item[]; clips: Item[]; textures: Item[]; models: Item[]; mb: [number, number]; done: boolean };
+type Walk = {
+  fbx: Record<string, string>;
+  tex: Record<string, string>;
+  clips: Record<string, { d: number; rest: number; tracks: { n: string; t: number[]; v: number[] }[] }>;
+};
+type Env = { tex: Record<string, { id: string; map: string }>; models: Record<string, string> };
+type Three = typeof import("three");
+type Obj = import("three").Object3D;
+
+/** The finished catalogue, kept for the life of the page: drawing 26 people takes a few seconds. */
+let kept: Catalog | null = null;
+
+/** three.js, its loaders and both asset files, read once. */
+async function kit() {
+  const [{ OFFICE_PEOPLE, officeAsset, personType }, THREE, { FBXLoader }, { GLTFLoader }] = await Promise.all([
+    import("@/office/scene.js"),
+    import("three"),
+    import("three/addons/loaders/FBXLoader.js"),
+    import("three/addons/loaders/GLTFLoader.js"),
+  ]);
+  const w = window as unknown as { WALK?: Walk; WALKENV?: Env };
+  if (!w.WALK) await officeAsset("/office/people.js");
+  if (!w.WALKENV) await officeAsset("/office/env.js").catch(() => {});
+  return { OFFICE_PEOPLE, personType, THREE, FBXLoader, GLTFLoader, walk: w.WALK!, env: w.WALKENV };
+}
+type Kit = Awaited<ReturnType<typeof kit>>;
+
+/** A scene with the catalogue's light. */
+function stage(THREE: Three) {
+  const scene = new THREE.Scene(),
+    sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  sun.position.set(1, 2, 3);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8478, 2.4), sun);
+  return scene;
+}
+/** A camera that frames `box` from `dir`, for a picture of the given aspect. */
+function frame(THREE: Three, box: import("three").Box3, dir: [number, number, number], aspect: number) {
+  const size = box.getSize(new THREE.Vector3()),
+    mid = box.getCenter(new THREE.Vector3()),
+    far = (Math.max(size.y, size.x / aspect, size.z / aspect) / 2 / Math.tan((12 * Math.PI) / 180)) * 1.25,
+    // near and far hug the subject: with a wide range the depth buffer cannot tell a tie from the shirt under it, or
+    // lashes from the eye, and they tear into each other
+    cam = new THREE.PerspectiveCamera(24, aspect, far * 0.2, far * 3);
+  cam.position.copy(mid).add(new THREE.Vector3(...dir).normalize().multiplyScalar(far));
+  cam.lookAt(mid);
+  return cam;
+}
+/** Frees what `o` holds on the graphics card. */
+function scrap(o: Obj) {
+  o.traverse((n) => {
+    const m = n as import("three").Mesh;
+    if (!m.isMesh) return;
+    m.geometry.dispose();
+    for (const mat of [m.material].flat() as import("three").MeshStandardMaterial[]) {
+      mat.map?.dispose();
+      mat.dispose();
+    }
+  });
+}
+/** Avatar `id` with its textures, in the file's own units (centimetres). `k` is its height against the reference avatar. */
+async function person({ THREE, FBXLoader, walk }: Kit, id: string) {
+  const warn = console.warn;
+  console.warn = () => {}; // the FBX names TGA files that are not shipped; the maps are set just below
+  const root = new FBXLoader(new THREE.LoadingManager()).parse(Uint8Array.from(atob(walk.fbx[id]), (c) => c.charCodeAt(0)).buffer, "");
+  console.warn = warn;
+  for (const c of root.children.slice()) if ((c as import("three").Light).isLight) root.remove(c);
+  const meshes: import("three").SkinnedMesh[] = [];
+  root.traverse((n) => (n as import("three").SkinnedMesh).isSkinnedMesh && meshes.push(n as import("three").SkinnedMesh));
+  const texL = new THREE.TextureLoader();
+  for (const m of meshes) {
+    m.frustumCulled = false;
+    m.material = await Promise.all(
+      [m.material].flat().map(async (mat) => {
+        const url = walk.tex[mat.name];
+        if (!url) return new THREE.MeshLambertMaterial({ color: 0x8a8a8a });
+        const map = await texL.loadAsync(url);
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.anisotropy = 8; // cloth and faces stay sharp at a slant
+        // lashes, brows and hair ends are cards with a soft edge. The Office cuts them hard (cheap, and far away); this
+        // close, a hard cut shows as dark broken patches, so they are blended here.
+        return new THREE.MeshLambertMaterial(
+          mat.name.endsWith("opacity") ? { map, transparent: true, alphaTest: 0.02, depthWrite: false, side: THREE.DoubleSide } : { map },
+        );
+      }),
+    );
+  }
+  const k = root.getObjectByName("Bip01")!.position.y / walk.clips.walk_neutral.rest;
+  const box = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(0, 88 * k, 0), new THREE.Vector3(70, 182 * k, 40));
+  return { root, k, box, mixer: new THREE.AnimationMixer(root) };
+}
+/** Clip `name` for an avatar of height `k` (same rule as personClip in src/office/scene.js). */
+function clipOf({ THREE, walk }: Kit, name: string, k: number) {
+  const c = walk.clips[name];
+  return new THREE.AnimationClip(
+    name,
+    c.d,
+    c.tracks
+      .filter((t) => !t.n.startsWith("MotionExtractionHelper")) // a helper node the avatars do not have
+      .map((t) =>
+        t.n.endsWith(".position")
+          ? new THREE.VectorKeyframeTrack(
+              t.n,
+              t.t,
+              t.v.map((v, i) => (i % 3 === 1 ? v * k : v)),
+            )
+          : new THREE.QuaternionKeyframeTrack(t.n, t.t, t.v),
+      ),
+  );
+}
+/** The avatar that shows the clips: the default PM. A seated clip gets what it is played at in the Office: a seat, a desk, keys, a screen. */
+async function actor(tools: Kit) {
+  const { THREE, walk, personType } = tools,
+    id = walk.fbx.Business_Male_07 ? "Business_Male_07" : Object.keys(walk.fbx)[0],
+    p = await person(tools, id),
+    group = new THREE.Group(),
+    seat = new THREE.Group(),
+    paint = (color: number) => new THREE.MeshLambertMaterial({ color }),
+    grey = paint(0x6b6f7a),
+    wood = paint(0xb08a5e),
+    dark = paint(0x23252b);
+  /** A box of w by h by d centimetres with its centre at x, y, z. */
+  const box = (m: import("three").Material, w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    b.position.set(x, y, z);
+    return b;
+  };
+  // sizes from the Office's own desk: seated hips at 59 cm, desk top at 71.5, wrists at 76.5 and 25 forward, keys under the fingers
+  seat.add(
+    box(grey, 40, 5, 40, 0, 43.5, -6), // stool: seat and post
+    box(grey, 7, 41, 7, 0, 20.5, -6),
+    box(wood, 124, 3.5, 62, 0, 69.75, 48), // desk: top at 71.5 and four legs
+    ...[-58, 58].flatMap((x) => [21, 75].map((z) => box(grey, 4, 68, 4, x, 34, z))),
+    box(dark, 46, 1.2, 15, 0, 72.1, 34), // keys under the fingers, then the screen on its foot
+    box(dark, 6, 14, 6, 0, 78.5, 66),
+    box(dark, 54, 32, 3, 0, 99.5, 66),
+  );
+  group.add(p.root, seat);
+  // personType works in the sitter's frame in metres; the avatar here is in centimetres
+  const metres = new THREE.Group();
+  metres.scale.setScalar(100);
+  metres.updateMatrixWorld(true);
+  const typist = { root: p.root, type: 1 };
+  let typing = false;
+  /** Starts clip `name` alone. */
+  const play = (name: string) => {
+    p.mixer.stopAllAction();
+    p.mixer.clipAction(clipOf(tools, name, p.k)).play();
+    seat.visible = name.startsWith("sit_");
+    typing = name === "sit_table_breathe_01"; // the busy clip: the Office lays the hands on the keys, and so does this
+  };
+  /** After the mixer has moved: the typing hands, at time `t` seconds. */
+  const hands = (t: number) => {
+    if (!typing) return;
+    group.updateMatrixWorld(true);
+    personType({ data: {}, group: metres }, typist, t);
+  };
+  /** What to frame and from where: a seated clip from the side, so the desk does not hide the hands. */
+  const view = (): { box: import("three").Box3; dir: [number, number, number] } =>
+    seat.visible
+      ? { box: new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(0, 70, 24), new THREE.Vector3(120, 150, 120)), dir: [1, 0.3, 0.28] }
+      : { box: p.box, dir: [0.55, 0.12, 1] };
+  return { ...p, group, play, hands, view };
+}
+
+/** Reads both asset files and draws one picture of every person, clip and model, calling `on` after each. */
+async function load(on: (c: Catalog) => void) {
+  const tools = await kit(),
+    { OFFICE_PEOPLE, THREE, GLTFLoader, walk, env } = tools;
+  const chars = (o: Record<string, string>) => Object.values(o).reduce((n, s) => n + s.length, 0) / 1e6;
+  const cat: Catalog = {
+    people: [],
+    clips: [],
+    textures: Object.entries(env?.tex ?? {}).map(([k, t]) => ({ id: t.id, name: USES[k] ?? k, src: t.map })),
+    models: [],
+    mb: [chars(walk.fbx) + chars(walk.tex) + JSON.stringify(walk.clips).length / 1e6, env ? chars(env.models) + JSON.stringify(env.tex).length / 1e6 : 0],
+    done: false,
+  };
+  const step = () => (on({ ...cat }), new Promise((r) => setTimeout(r)));
+  await step();
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }),
+    scene = stage(THREE);
+  /** Draws `o` seen from `dir`, framed on `box`, into a picture of w by h pixels. */
+  const shot = (o: Obj, wpx: number, hpx: number, box: import("three").Box3, dir: [number, number, number]) => {
+    renderer.setSize(wpx, hpx, false);
+    scene.add(o);
+    renderer.render(scene, frame(THREE, box, dir, wpx / hpx));
+    scene.remove(o);
+    return renderer.domElement.toDataURL("image/webp", 0.92);
+  };
+
+  for (const [id, name] of Object.entries(OFFICE_PEOPLE)) {
+    if (!walk.fbx[id]) continue;
+    const p = await person(tools, id);
+    // The rest pose is arms out: stand the person as the idle clip starts.
+    p.mixer.clipAction(clipOf(tools, "idle_neutral_01", p.k)).play();
+    p.mixer.setTime(0);
+    cat.people.push({ id, name, src: shot(p.root, 720, 1080, p.box, [0.25, 0.05, 1]) });
+    scrap(p.root);
+    await step();
+  }
+  // every clip, as one pose from its middle
+  const a = await actor(tools);
+  for (const id of Object.keys(walk.clips)) {
+    a.play(id);
+    a.mixer.setTime(walk.clips[id].d * 0.4);
+    a.hands(1.3);
+    const v = a.view();
+    cat.clips.push({ id, name: CLIPS[id] ?? "Chưa dùng", src: shot(a.group, 720, 1080, v.box, v.dir) });
+    await step();
+  }
+  scrap(a.group);
+  for (const [id, text] of Object.entries(env?.models ?? {})) {
+    const g = await new Promise<{ scene: Obj } | null>((ok) => new GLTFLoader().parse(text, "", ok, () => ok(null)));
+    if (!g) continue;
+    cat.models.push({ id, name: USES[id] ?? id, src: shot(g.scene, 960, 720, new THREE.Box3().setFromObject(g.scene), [0.8, 0.45, 1]) });
+    scrap(g.scene);
+    await step();
+  }
+  renderer.dispose();
+  renderer.forceContextLoss();
+  cat.done = true;
+  on((kept = { ...cat }));
+}
+
+/** Clip `clip` playing on the default PM, for as long as this is on screen. */
+function ClipPlayer({ clip, label }: { clip: string; label: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    let gone = false,
+      stop = () => {};
+    void (async () => {
+      const tools = await kit(),
+        { THREE } = tools,
+        a = await actor(tools);
+      if (gone || !canvas.current) return scrap(a.group);
+      const renderer = new THREE.WebGLRenderer({ canvas: canvas.current, antialias: true, alpha: true }),
+        scene = stage(THREE);
+      // as many pixels as the canvas takes on this screen: a fixed size is stretched, and soft, on a dense display
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 3));
+      renderer.setSize(canvas.current.clientWidth, canvas.current.clientHeight, false);
+      scene.add(a.group);
+      a.play(clip);
+      const v = a.view(),
+        cam = frame(THREE, v.box, v.dir, 2 / 3);
+      let raf = 0,
+        last = performance.now();
+      const tick = (now: number) => {
+        a.mixer.update(Math.min(0.1, (now - last) / 1000));
+        a.hands(now / 1000);
+        last = now;
+        renderer.render(scene, cam);
+        raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+      canvas.current.dataset.playing = "";
+      stop = () => {
+        cancelAnimationFrame(raf);
+        scrap(a.group);
+        renderer.dispose();
+        renderer.forceContextLoss(); // browsers cap live WebGL contexts
+      };
+    })();
+    return () => {
+      gone = true;
+      stop();
+    };
+  }, [clip]);
+  return <canvas ref={canvas} role="img" aria-label={label} className="mx-auto aspect-[2/3] w-full max-w-[46vh] rounded-lg bg-muted/40" />;
+}
+
+type Kind = "people" | "clips" | "textures" | "models";
+const KINDS: [Kind, string][] = [
+  ["people", "Nhân vật"],
+  ["clips", "Hoạt cảnh"],
+  ["textures", "Vật liệu"],
+  ["models", "Nội thất"],
+];
+/** Where each kind comes from, shown under the large picture. */
+const SOURCE: Record<Kind, string> = {
+  people: "Microsoft Rocketbox · MIT",
+  clips: "Microsoft Rocketbox · MIT",
+  textures: "Poly Haven · CC0",
+  models: "Poly Haven · CC0",
+};
+const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").toLowerCase();
+
+function Grid({ items, wide, onOpen }: { items: Item[]; wide?: boolean; onOpen: (it: Item) => void }) {
+  return (
+    <ul className={cn("grid gap-2", wide ? "grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))]")}>
+      {items.map((it) => (
+        <li key={it.id}>
+          <button
+            type="button"
+            onClick={() => onOpen(it)}
+            aria-label={tr(it.name)}
+            title={`${tr(it.name)} · ${it.id}`}
+            className="flex w-full flex-col overflow-hidden rounded-lg border bg-muted/40 text-left outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <img src={it.src} alt="" loading="lazy" className={cn("w-full object-cover", wide ? "aspect-[4/3]" : "aspect-[2/3]")} />
+            <span className="flex flex-col gap-0.5 px-2 py-1.5">
+              <span className="line-clamp-2 min-h-8 text-xs leading-4 font-medium">{tr(it.name)}</span>
+              <code className="truncate text-[11px] text-muted-foreground">{it.id}</code>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** How many of each kind one page shows: two rows of people at full width, two of the wider pictures. */
+const PER: Record<Kind, number> = { people: 16, clips: 16, textures: 12, models: 12 };
+
+/** One kind of asset: its heading with the count, one page of its items, and a pager when there is more than a page. */
+function Paged({
+  label,
+  items,
+  per,
+  note,
+  children,
+}: {
+  label: string;
+  items: Item[];
+  per: number;
+  note: string;
+  children: (page: Item[]) => React.ReactNode;
+}) {
+  const [at, setAt] = useState(0);
+  const pages = Math.ceil(items.length / per),
+    page = Math.min(at, pages - 1); // a filter can leave fewer pages than the one that was open
+  return (
+    <section aria-label={tr(label)} className="flex flex-col gap-2">
+      <div className="flex min-h-7 items-center justify-between gap-3">
+        <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          {tr(label)} · {items.length}
+          {note && ` · ${note}`}
+        </h3>
+        {pages > 1 && (
+          <div className="flex items-center gap-1">
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={tr("Trang trước")} disabled={page === 0} onClick={() => setAt(page - 1)}>
+              <ChevronLeft />
+            </Button>
+            <span aria-live="polite" className="min-w-10 text-center text-xs text-muted-foreground tabular-nums">
+              {page + 1} / {pages}
+            </span>
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={tr("Trang sau")} disabled={page === pages - 1} onClick={() => setAt(page + 1)}>
+              <ChevronRight />
+            </Button>
+          </div>
+        )}
+      </div>
+      {children(items.slice(page * per, (page + 1) * per))}
+    </section>
+  );
+}
+
+/** Settings → Asset Office: every person, clip, material and piece of furniture the Office view draws, with a picture. */
+export function OfficeAssets() {
+  const [cat, setCat] = useState<Catalog | null>(kept);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const [kind, setKind] = useState<Kind | "all">("all");
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState<(Item & { kind: Kind }) | null>(null);
+  const start = () => {
+    setBusy(true);
+    setError(false);
+    load(setCat)
+      .catch(() => setError(true))
+      .finally(() => setBusy(false));
+  };
+  if (!cat)
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={start} disabled={busy}>
+          {busy ? tr("Đang đọc…") : tr("Tải bản xem trước")}
+        </Button>
+        {error && (
+          <p role="alert" className="text-xs text-destructive">
+            {tr("Thiếu file public/office/people.js.")}
+          </p>
+        )}
+      </div>
+    );
+  // every word of the query, without accents, in the name or the id
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  const hit = (it: Item) => {
+    const text = fold(`${tr(it.name)} ${it.id}`);
+    return words.every((w) => text.includes(w));
+  };
+  const lists: Record<Kind, Item[]> = {
+    people: cat.people.filter(hit),
+    clips: cat.clips.filter(hit),
+    textures: cat.textures.filter(hit),
+    models: cat.models.filter(hit),
+  };
+  const total = KINDS.reduce((n, [k]) => n + lists[k].length, 0);
+  const shown = KINDS.filter(([k]) => (kind === "all" || kind === k) && lists[k].length > 0);
+  const size: Partial<Record<Kind, number>> = { people: cat.mb[0], models: cat.mb[1] };
+  const chip = (id: Kind | "all", label: string, n: number) => (
+    <Button key={id} type="button" variant={kind === id ? "secondary" : "outline"} size="sm" aria-pressed={kind === id} onClick={() => setKind(id)}>
+      {tr(label)} <span className="text-muted-foreground tabular-nums">{n}</span>
+    </Button>
+  );
+  return (
+    <div className="flex flex-col gap-5" aria-busy={!cat.done}>
+      <div className="sticky top-0 z-10 -mx-1 flex flex-wrap items-center gap-2 bg-card px-1 py-2">
+        <Input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          // Settings is one form: Enter here must not save it
+          onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+          aria-label={tr("Lọc asset")}
+          placeholder={tr("Tìm theo tên hoặc mã…")}
+          className="h-8 w-56"
+        />
+        <div role="group" aria-label={tr("Loại asset")} className="flex flex-wrap gap-1.5">
+          {chip("all", "Tất cả", total)}
+          {KINDS.map(([k, label]) => chip(k, label, lists[k].length))}
+        </div>
+      </div>
+      {shown.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có asset nào khớp.")}</p>}
+      {shown.map(([k, label]) => (
+        <Paged key={k} label={label} items={lists[k]} per={PER[k]} note={size[k] ? `${size[k]!.toFixed(1)} MB` : ""}>
+          {(page) => <Grid items={page} wide={k === "textures" || k === "models"} onOpen={(it) => setOpen({ ...it, kind: k })} />}
+        </Paged>
+      ))}
+      <Dialog open={!!open} onOpenChange={(on) => !on && setOpen(null)}>
+        <DialogContent className="sm:max-w-md">
+          {open && (
+            <>
+              <DialogHeader className="pr-8">
+                <DialogTitle>{tr(open.name)}</DialogTitle>
+                <DialogDescription>
+                  <code>{open.id}</code> · {SOURCE[open.kind]}
+                </DialogDescription>
+              </DialogHeader>
+              {open.kind === "clips" ? (
+                <ClipPlayer clip={open.id} label={tr(open.name)} />
+              ) : (
+                <img src={open.src} alt={tr(open.name)} className="max-h-[70vh] w-full rounded-lg bg-muted/40 object-contain" />
+              )}
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

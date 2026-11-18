@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { chibiLib } from "./chibi.js";
 import "./office.css";
 
@@ -85,6 +86,225 @@ const FONTS =
   "https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=UnifrakturMaguntia&family=Nunito:wght@600;800&family=Orbitron:wght@600;700&family=Shippori+Mincho:wght@600;700&display=swap";
 let mounts = 0;
 
+/** The people of the Office: Microsoft Rocketbox avatar id and the name its menu shows. */
+export const OFFICE_PEOPLE = {
+  Business_Male_07: "Nam · sơ mi trắng, quần jean",
+  Business_Male_02: "Nam · vest xanh navy",
+  Business_Male_04: "Nam · áo khoác ô liu",
+  Business_Male_06: "Nam · sơ mi trắng, quần tây",
+  Male_Adult_02: "Nam · áo len be",
+  Male_Adult_03: "Nam · áo khoác xám",
+  Male_Adult_04: "Nam · hoodie",
+  Male_Adult_05: "Nam · áo gi-lê",
+  Male_Adult_06: "Nam · áo đỏ",
+  Male_Adult_08: "Nam · sơ mi xanh nhạt",
+  Male_Adult_09: "Nam · áo thun đen",
+  Male_Adult_10: "Nam · áo khoác đỏ",
+  Male_Adult_11: "Nam · áo thun ô liu",
+  Male_Adult_12: "Nam · áo khoác jean",
+  Business_Female_01: "Nữ · vest đen",
+  Business_Female_02: "Nữ · blazer đỏ",
+  Business_Female_03: "Nữ · vest be",
+  Female_Adult_01: "Nữ · áo hồng",
+  Female_Adult_02: "Nữ · sơ mi trắng",
+  Female_Adult_03: "Nữ · áo tím",
+  Female_Adult_04: "Nữ · áo khoác nâu",
+  Female_Adult_05: "Nữ · sơ mi hồng",
+  Female_Adult_07: "Nữ · áo khoác nâu, quần jean",
+  Female_Adult_08: "Nữ · áo xám",
+  Female_Adult_09: "Nữ · áo khoác be",
+  Female_Adult_11: "Nữ · váy nâu",
+};
+const assetFiles = {};
+/** Loads one of the Office's asset files (people.js sets window.WALK, env.js sets window.WALKENV) once per page. */
+export const officeAsset = (url) =>
+  (assetFiles[url] ??= new Promise((ok, no) => {
+    const sc = document.createElement("script");
+    sc.src = url;
+    sc.onload = ok;
+    sc.onerror = () => {
+      delete assetFiles[url];
+      no(new Error("missing " + url));
+    };
+    document.head.append(sc);
+  }));
+
+// ---------- typing hands: shared by the Office and the Settings catalogue ----------
+const ik = {
+  a: new THREE.Vector3(),
+  b: new THREE.Vector3(),
+  c: new THREE.Vector3(),
+  t: new THREE.Vector3(),
+  v1: new THREE.Vector3(),
+  v2: new THREE.Vector3(),
+  ax0: new THREE.Vector3(),
+  ax1: new THREE.Vector3(),
+  qa: new THREE.Quaternion(),
+  qb: new THREE.Quaternion(),
+  r0: new THREE.Quaternion(),
+  r1: new THREE.Quaternion(),
+  r2: new THREE.Quaternion(),
+  tgt: new THREE.Vector3(),
+  goal: new THREE.Vector3(),
+};
+const acosC = (v) => Math.acos(Math.max(-1, Math.min(1, v)));
+/** Two-bone reach: turns the upper arm and bends the elbow so that the wrist comes to `target` (world). */
+function armReach(upper, fore, hand, target) {
+  const { a, b, c, v1, v2, ax0, ax1, qa, qb, r0, r1, r2 } = ik;
+  upper.getWorldPosition(a);
+  fore.getWorldPosition(b);
+  hand.getWorldPosition(c);
+  const lab = a.distanceTo(b),
+    lcb = b.distanceTo(c),
+    lat = Math.max(0.05, Math.min(lab + lcb - 0.004, a.distanceTo(target)));
+  const ac = v1.copy(c).sub(a).normalize(),
+    ab = v2.copy(b).sub(a).normalize(),
+    acab0 = acosC(ac.dot(ab)),
+    acab1 = acosC((lcb * lcb - lab * lab - lat * lat) / (-2 * lab * lat));
+  ax0.copy(ac).cross(ab);
+  if (ax0.lengthSq() < 1e-8) ax0.set(1, 0, 0);
+  ax0.normalize();
+  const babc0 = acosC(ik.t.copy(a).sub(b).normalize().dot(ax1.copy(c).sub(b).normalize())),
+    babc1 = acosC((lat * lat - lab * lab - lcb * lcb) / (-2 * lab * lcb));
+  const at = ik.t.copy(target).sub(a).normalize(),
+    acat = acosC(ac.dot(at));
+  ax1.copy(ac).cross(at);
+  if (ax1.lengthSq() < 1e-10) ax1.copy(ax0);
+  ax1.normalize();
+  upper.getWorldQuaternion(qa).invert();
+  fore.getWorldQuaternion(qb).invert();
+  r0.setFromAxisAngle(v1.copy(ax0).applyQuaternion(qa).normalize(), acab1 - acab0);
+  r1.setFromAxisAngle(v2.copy(ax0).applyQuaternion(qb).normalize(), babc1 - babc0);
+  r2.setFromAxisAngle(v1.copy(ax1).applyQuaternion(qa).normalize(), acat);
+  upper.quaternion.multiply(r0.multiply(r2));
+  fore.quaternion.multiply(r1);
+}
+/** Scratch for the hand: its directions, the frame it has and the frame it should have, and turns. */
+const hb = {
+  x: new THREE.Vector3(),
+  s: new THREE.Vector3(),
+  n: new THREE.Vector3(),
+  palm: new THREE.Vector3(),
+  f: new THREE.Vector3(),
+  d: new THREE.Vector3(),
+  m0: new THREE.Matrix4(),
+  m1: new THREE.Matrix4(),
+  q0: new THREE.Quaternion(),
+  q1: new THREE.Quaternion(),
+  gq: new THREE.Quaternion(),
+};
+/** A hand's frame from two directions: along the fingers, and across the knuckles from the little finger to the index. */
+function handBasis(m, along, across) {
+  hb.x.copy(along).normalize();
+  hb.n.copy(hb.x).cross(across).normalize(); // through the hand
+  hb.s.copy(hb.n).cross(hb.x);
+  return m.makeBasis(hb.x, hb.s, hb.n);
+}
+/** The rotation each finger bone has in the bind pose, where the hand lies flat: bone name to quaternion. */
+function fingerRest(root) {
+  const out = {},
+    m = new THREE.Matrix4(),
+    inv = new THREE.Matrix4();
+  root.traverse((o) => {
+    if (!o.isSkinnedMesh) return;
+    const { bones, boneInverses } = o.skeleton,
+      at = new Map(bones.map((b, i) => [b, i]));
+    for (const b of bones) {
+      const pi = at.get(b.parent);
+      if (pi === undefined || out[b.name] || !b.name.includes("Finger")) continue;
+      // the bone's own matrix in the bind pose: its parent's inverse bind matrix times its bind matrix
+      out[b.name] = new THREE.Quaternion().setFromRotationMatrix(m.copy(boneInverses[pi]).multiply(inv.copy(boneInverses[at.get(b)]).invert()));
+    }
+  });
+  return out;
+}
+/** Which way a finger curls on this skeleton: the turn of the middle finger that takes its tip towards `palm` (world). Found once per hand. */
+function fingerAxis(p, arm, palm) {
+  const f = arm.fingers[1],
+    tip = p.root.getObjectByName(`Bip01_${arm.side}_Finger21`);
+  if (!f || !tip) return null;
+  let best = null,
+    most = 0.002 * p.root.getWorldScale(ik.c).x * 100; // the avatar may be in centimetres or in metres
+  for (const axis of ["x", "y", "z"])
+    for (const sign of [1, -1]) {
+      const was = f.rotation[axis];
+      tip.getWorldPosition(ik.b);
+      f.rotation[axis] = was + sign * 0.3;
+      const moved = tip.getWorldPosition(ik.c).sub(ik.b).dot(palm);
+      f.rotation[axis] = was;
+      if (moved > most) {
+        most = moved;
+        best = { axis, sign };
+      }
+    }
+  return best;
+}
+/**
+ * Typing: wrists a little above the keys, hands palm down with the fingers along the keys, fingers tapping. The clip
+ * under it only breathes, with the hands as they rest on the table's edge. `p.type` (0..1) blends in and out of the clip.
+ */
+export function personType(it, p, t) {
+  p.rest ??= fingerRest(p.root);
+  p.arm ??= ["L", "R"].map((side) => {
+    const bone = (n) => p.root.getObjectByName(`Bip01_${side}_${n}`);
+    return {
+      side,
+      upper: bone("UpperArm"),
+      fore: bone("Forearm"),
+      hand: bone("Hand"),
+      fingers: [1, 2, 3, 4].map((k) => bone(`Finger${k}`)), // index, middle, ring, little
+      joints: [1, 2, 3, 4].map((k) => bone(`Finger${k}1`)).filter(Boolean), // their second knuckles
+      digits: [0, 1, 2, 3, 4]
+        .flatMap((k) => ["", "1", "2"].map((j) => bone(`Finger${k}${j}`)))
+        .filter((b) => b && p.rest[b.name])
+        .map((b) => ({ bone: b, rest: p.rest[b.name] })),
+      curl: undefined,
+    };
+  });
+  const laptop = !!it.data.helper;
+  for (const arm of p.arm) {
+    if (!arm.upper || !arm.fore || !arm.hand) continue;
+    const sd = arm.side === "L" ? 1 : -1; // the sitter faces +z: its left is +x
+    // the wrist's place over the keyboard, in the agent's own frame; the hands drift along the keys as they type
+    ik.t.set(sd * (laptop ? 0.09 : 0.12) + Math.sin(t * 1.7 + sd) * 0.012, 0.765 + Math.max(0, Math.sin(t * 13 + sd * 2)) * 0.005, laptop ? 0.37 : 0.25);
+    it.group.localToWorld(ik.t);
+    ik.tgt.copy(ik.t); // armReach uses the other scratch vectors: the goal keeps its own
+    arm.upper.parent.updateWorldMatrix(true, false); // the chain down to the shoulder, once
+    for (let pass = 0; pass < 2; pass++) {
+      arm.upper.updateMatrixWorld(true); // then only the arm
+      arm.hand.getWorldPosition(ik.goal).lerp(ik.tgt, p.type);
+      armReach(arm.upper, arm.fore, arm.hand, ik.goal);
+    }
+    // fingers: out of the clip's loose fist, towards the flat hand of the bind pose
+    for (const d of arm.digits) d.bone.quaternion.slerp(d.rest, 0.85 * p.type);
+    const [index, middle, , little] = arm.fingers;
+    if (index && middle && little) {
+      // the hand as it is now, read from where its bones are
+      arm.fore.updateMatrixWorld(true);
+      arm.hand.getWorldPosition(ik.a);
+      handBasis(hb.m0, middle.getWorldPosition(ik.b).sub(ik.a), index.getWorldPosition(ik.c).sub(little.getWorldPosition(ik.v1)));
+      // "through the hand" comes out of the palm on the left hand and out of its back on the right
+      if (arm.curl === undefined) arm.curl = fingerAxis(p, arm, hb.palm.copy(hb.n).multiplyScalar(sd));
+      // the hand as it types: fingers forward and a little inwards, the index on the body's side, so palm down. The
+      // knuckles sit a little above the wrist; the curl below brings the fingertips down onto the keys, not through them
+      it.group.getWorldQuaternion(hb.gq);
+      handBasis(hb.m1, hb.f.set(-sd * 0.22, 0.08, 1).applyQuaternion(hb.gq), hb.d.set(-sd, 0, 0).applyQuaternion(hb.gq));
+      hb.q0.setFromRotationMatrix(hb.m1).multiply(hb.q1.setFromRotationMatrix(hb.m0).invert()); // the turn between the two, in the world
+      hb.q0.multiply(arm.hand.getWorldQuaternion(hb.q1)); // the hand's new rotation in the world
+      hb.q0.premultiply(arm.hand.parent.getWorldQuaternion(hb.q1).invert()); // and in its forearm's frame
+      arm.hand.quaternion.slerp(hb.q0, p.type);
+    }
+    if (arm.curl) {
+      const { axis, sign } = arm.curl;
+      // a relaxed curl over the keys, and each finger tapping in its own time
+      arm.fingers.forEach((f, k) => {
+        if (f) f.rotation[axis] += sign * (0.12 + Math.max(0, Math.sin(t * (8 + k * 1.9) + k * 1.3 + sd * 0.7)) * 0.15) * p.type;
+      });
+      for (const j of arm.joints) j.rotation[axis] += sign * 0.25 * p.type;
+    }
+  }
+}
+
 export function mountOffice(root, callbacks, options) {
   const uid = ++mounts;
   if (!document.querySelector(`link[href="${FONTS}"]`)) document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: FONTS }));
@@ -122,6 +342,8 @@ export function mountOffice(root, callbacks, options) {
   // ---------- i18n: same scheme as src/lib/translate.ts (the key is the Vietnamese text, English falls back to it) ----------
   // Language is set once in ikeTerm's Settings (localStorage "iketerm.lang"); the preview also takes ?lang=en.
   let LANG = options.lang === "en" ? "en" : "vi";
+  /** Where the people and scenery files are served from (public/office in the app). */
+  const ASSETS = options.assets ?? "/office/";
   const EN = {
     "Một tầng văn phòng: sảnh · phòng các project · phòng Monitor, nối bằng một hành lang; sân sau chạy dọc phía trước":
       "One office floor: lobby · project rooms · Monitor room, joined by a corridor; the yard runs along the front",
@@ -759,6 +981,8 @@ export function mountOffice(root, callbacks, options) {
   const VIEW = 10,
     DIR = new THREE.Vector3(1, 0.95, 1.1).normalize();
   const controls = new OrbitControls(camera, canvas);
+  /** Walk view state. `cam` is the third-person camera; the overview keeps its own orthographic camera. */
+  const WK = { on: false, cam: null, pmRoom: null, dirty: true, live: () => false, q: { level: 0 } };
   controls.enableDamping = false;
   controls.maxPolarAngle = Math.PI * 0.42;
   controls.minZoom = 0.35;
@@ -1020,6 +1244,7 @@ export function mountOffice(root, callbacks, options) {
     return g;
   }
   function tree(T, kit) {
+    if (WK.people) return realTree();
     const g = new THREE.Group(),
       trunk = toon(T.wood[1]);
     if (kit === "gothic" || kit === "vampire") {
@@ -1059,6 +1284,10 @@ export function mountOffice(root, callbacks, options) {
     return g;
   }
   function kitProp(T, slot) {
+    if (WK.people) {
+      const real = realProp(slot);
+      if (real) return real;
+    }
     const kit = T.kit ?? "modern",
       g = new THREE.Group(),
       W1 = toon(T.wood[0]),
@@ -1474,6 +1703,10 @@ export function mountOffice(root, callbacks, options) {
     });
   }
   function windowMesh(T, map) {
+    if (WK.people) return realWindow();
+
+    // People mode: the chibi plant (five balls with outlines) gives way to the walk demo's plant.
+    // The Monitor room's server racks stand where a map says (the loft keeps them off its stair landing).
     if (T.window === "arch") return archWindow(T, map);
     const g = new THREE.Group(),
       frame = toon(T.trim);
@@ -1542,6 +1775,7 @@ export function mountOffice(root, callbacks, options) {
   }
   /** Floor lamp beside the sofa. A ceiling light projects onto the desks in this camera angle and hides the chibis. */
   function lamp(T, flames) {
+    if (WK.people) return realFloorLamp();
     const g = new THREE.Group();
     g.position.set(2.7, 0, 3.7);
     const pole = toon(0x222222);
@@ -1565,6 +1799,7 @@ export function mountOffice(root, callbacks, options) {
     return g;
   }
   function decor(T, kind, flames) {
+    if (WK.people) return realPlant();
     const g = new THREE.Group(),
       [W1, W2] = T.wood.map((c) => toon(c));
     if (kind === "candelabra") {
@@ -1619,6 +1854,7 @@ export function mountOffice(root, callbacks, options) {
     return g;
   }
   function plant(T) {
+    if (WK.people) return realPlant();
     const g = new THREE.Group();
     g.add(M(G.cyl, toon(0x6a4a3a), [0, 0.18, 0], [0.18, 0.36, 0.18], [0, 0, 0], 0.08));
     for (let k = 0; k < 5; k++)
@@ -1626,6 +1862,7 @@ export function mountOffice(root, callbacks, options) {
     return g;
   }
   function bookshelf(T) {
+    if (WK.people) return realShelf();
     const g = new THREE.Group(),
       cols = T.glass.concat([T.wood[0]]);
     g.add(M(G.box, toon(T.wood[1]), [0, 1.0, 0], [1.4, 2.0, 0.4], [0, 0, 0], 0.03));
@@ -1727,50 +1964,62 @@ export function mountOffice(root, callbacks, options) {
       maxD = Math.max(LD, st.SD, ...plans.map((p) => p.D));
     const rowW = LW + plans.reduce((a, p) => a + p.W, 0) + st.SW + GAP * (plans.length + 1),
       YD = 6;
-    world.add(M(G.box, toon(new THREE.Color(T.wall[0]).multiplyScalar(0.55).getHex()), [0, -0.16, -maxD / 2 + GAP / 2], [rowW + 1.2, 0.2, maxD + GAP + 0.6]));
-    world.add(M(G.box, toon(new THREE.Color(T.rug[0]).multiplyScalar(0.7).getHex()), [0, -0.05, GAP / 2], [rowW, 0.1, GAP - 0.2]));
-    world.add(M(G.box, glow(new THREE.Color(T.ui["--acc"]).getHex(), { transparent: true, opacity: 0.5 }), [0, 0.006, GAP / 2], [rowW, 0.01, 0.06]));
+    // The map contract (spec 5.2): the map decides where things stand and draws its own shell; the code below draws what
+    // every map shares (lobby, project rooms with their worktree corners, Monitor room, yard) at the places it returns.
+    WK.map ??= new URLSearchParams(location.hash.slice(1)).get("map") || store("office.map") || "strip";
+    if (!MAPS[WK.map]) WK.map = "strip";
+    WK.zones = [];
+    WK.pmSpawn = null;
+    const LAY = (WK.lay = MAPS[WK.map].layout({ T, plans, LW, LD, st, GAP, YD, maxD, rowW, glassMap }));
+    if (!LAY.open) {
+      world.add(M(G.box, toon(new THREE.Color(T.wall[0]).multiplyScalar(0.55).getHex()), [0, -0.16, -maxD / 2 + GAP / 2], [rowW + 1.2, 0.2, maxD + GAP + 0.6]));
+      world.add(M(G.box, toon(new THREE.Color(T.rug[0]).multiplyScalar(0.7).getHex()), [0, -0.05, GAP / 2], [rowW, 0.1, GAP - 0.2]));
+      world.add(M(G.box, glow(new THREE.Color(T.ui["--acc"]).getHex(), { transparent: true, opacity: 0.5 }), [0, 0.006, GAP / 2], [rowW, 0.01, 0.06]));
+    }
     let cx = -rowW / 2,
       look = 0;
-    buildLobby(T, cx, LW, LD);
+    (LAY.lobby ?? buildLobby)(T, LAY.lobbyX, LW, LAY.lobbyD ?? LD);
     cx += LW + GAP;
-    for (const plan of plans) {
+    for (const plan of LAY.rooms ? [] : plans) {
       const { proj, W, D } = plan;
       const R = new THREE.Group();
-      R.position.set(cx + W / 2, 0, -D / 2);
+      R.position.set(LAY.room(plan).x, 0, LAY.room(plan).z);
       world.add(R);
       cx += W + GAP;
       roomCenters.push({ name: proj.name, pos: R.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: Math.min(1.5, 30 / Math.max(W, D)) });
-      R.add(M(G.box, toon(0xffffff, { map: floorTex(T.floor, [W / 2, D / 2]) }), [0, -0.1, 0], [W, 0.2, D]));
+      WK.zones.push({ name: proj.name, x0: R.position.x - W / 2, z0: R.position.z - D / 2, x1: R.position.x + W / 2, z1: R.position.z + D / 2 });
+      if (!WK.lay.open) R.add(M(G.box, toon(0xffffff, { map: floorTex(T.floor, [W / 2, D / 2]) }), [0, -0.1, 0], [W, 0.2, D]));
       for (const [x, z, sx, sz] of [
         [0, D / 2, W, 0.12],
         [W / 2, 0, 0.12, D],
       ])
         R.add(M(G.box, toon(T.trim), [x, 0.03, z], [sx, 0.1, sz]));
-      // back wall full height, left wall low so the room stays open to the camera
-      R.add(M(G.box, toon(T.wall[0], { map: wallMap }), [0, 1.7, -D / 2], [W, 3.6, 0.25]));
-      R.add(M(G.box, toon(T.wall[0], { map: wallMap }), [-W / 2, 0.45, 0], [0.25, 0.9, D]));
-      R.add(M(G.box, toon(T.trim), [0, 3.55, -D / 2 + 0.05], [W, 0.12, 0.35]));
-      R.add(M(G.box, toon(T.trim), [-W / 2, 0.92, 0], [0.35, 0.06, D]));
-      const nWin = Math.max(2, Math.floor(W / 4.2));
-      for (let k = 0; k < nWin; k++) {
-        const wx = -W / 2 + ((k + 0.5) * W) / nWin;
-        const w = windowMesh(T, glassMap);
-        w.position.set(wx, T.window === "arch" ? 1.2 : 0.9, -D / 2 + 0.14);
-        R.add(w);
+      if (!LAY.open) {
+        // back wall full height, left wall low so the room stays open to the camera
+        R.add(M(G.box, toon(T.wall[0], { map: wallMap }), [0, 1.7, -D / 2], [W, 3.6, 0.25]));
+        R.add(M(G.box, toon(T.wall[0], { map: wallMap }), [-W / 2, 0.45, 0], [0.25, 0.9, D]));
+        R.add(M(G.box, toon(T.trim), [0, 3.55, -D / 2 + 0.05], [W, 0.12, 0.35]));
+        R.add(M(G.box, toon(T.trim), [-W / 2, 0.92, 0], [0.35, 0.06, D]));
+        const nWin = Math.max(2, Math.floor(W / 4.2));
+        for (let k = 0; k < nWin; k++) {
+          const wx = -W / 2 + ((k + 0.5) * W) / nWin;
+          const w = windowMesh(T, glassMap);
+          w.position.set(wx, T.window === "arch" ? 1.2 : 0.9, -D / 2 + 0.14);
+          R.add(w);
+        }
+        for (let k = 0; k <= nWin; k++)
+          R.add(
+            M(
+              G.cyl,
+              toon(T.wall[0]),
+              [Math.min(W / 2 - 0.25, Math.max(-W / 2 + 0.25, -W / 2 + (k * W) / nWin)), 1.7, -D / 2 + 0.25],
+              [0.18, 3.4, 0.18],
+              [0, 0, 0],
+              0.04,
+            ),
+          );
+        for (let pz = -D / 2 + 2.5; pz < D / 2; pz += 4) R.add(M(G.cyl, toon(T.wall[0]), [-W / 2, 0.75, pz], [0.2, 1.5, 0.2], [0, 0, 0], 0.04));
       }
-      for (let k = 0; k <= nWin; k++)
-        R.add(
-          M(
-            G.cyl,
-            toon(T.wall[0]),
-            [Math.min(W / 2 - 0.25, Math.max(-W / 2 + 0.25, -W / 2 + (k * W) / nWin)), 1.7, -D / 2 + 0.25],
-            [0.18, 3.4, 0.18],
-            [0, 0, 0],
-            0.04,
-          ),
-        );
-      for (let pz = -D / 2 + 2.5; pz < D / 2; pz += 4) R.add(M(G.cyl, toon(T.wall[0]), [-W / 2, 0.75, pz], [0.2, 1.5, 0.2], [0, 0, 0], 0.04));
       const pl = new THREE.PointLight(T.light, 14, Math.max(W, D) * 0.9, 1.4);
       pl.position.set(0, 3.2, 0);
       R.add(pl);
@@ -1818,33 +2067,35 @@ export function mountOffice(root, callbacks, options) {
         st.position.set(bx, 0, lz + 0.6);
         R.add(st);
       }
-      const wb = whiteboard(look);
-      wb.position.set(W / 4, 1.9, -D / 2 + 0.16);
-      R.add(wb);
-      const clock = new THREE.Group();
-      clock.position.set(-W / 4, 2.7, -D / 2 + 0.14);
-      R.add(clock);
-      clock.add(
-        M(G.cyl, toon(0xffffff), [0, 0, 0], [0.32, 0.05, 0.32], [Math.PI / 2, 0, 0], 0.08),
-        M(G.box, toon(0x222222), [0, 0.09, 0.03], [0.03, 0.2, 0.01]),
-        M(G.box, toon(0x222222), [0.06, 0, 0.03], [0.14, 0.03, 0.01]),
-      );
-      // along the back wall: bookshelves and a printer; by the side wall: a water cooler and a tall plant
-      for (const bx of [-W / 2 + 1.4, W / 2 - 1.4]) {
-        const bs = bookshelf(T);
-        bs.position.set(bx, 0, -D / 2 + 0.4);
-        R.add(bs);
+      if (!LAY.open) {
+        const wb = whiteboard(look);
+        wb.position.set(W / 4, 1.9, -D / 2 + 0.16);
+        R.add(wb);
+        const clock = new THREE.Group();
+        clock.position.set(-W / 4, 2.7, -D / 2 + 0.14);
+        R.add(clock);
+        clock.add(
+          M(G.cyl, toon(0xffffff), [0, 0, 0], [0.32, 0.05, 0.32], [Math.PI / 2, 0, 0], 0.08),
+          M(G.box, toon(0x222222), [0, 0.09, 0.03], [0.03, 0.2, 0.01]),
+          M(G.box, toon(0x222222), [0.06, 0, 0.03], [0.14, 0.03, 0.01]),
+        );
+        // along the back wall: bookshelves and a printer; by the side wall: a water cooler and a tall plant
+        for (const bx of [-W / 2 + 1.4, W / 2 - 1.4]) {
+          const bs = bookshelf(T);
+          bs.position.set(bx, 0, -D / 2 + 0.4);
+          R.add(bs);
+        }
+        const pr = kitProp(T, "corner");
+        pr.position.set(W / 2 - 3.2, 0, -D / 2 + 0.5);
+        R.add(pr);
+        const wc = kitProp(T, "tall");
+        wc.position.set(-W / 2 + 0.6, 0, lz - 1.6);
+        R.add(wc);
+        const tall = plant(T);
+        tall.scale.setScalar(1.8);
+        tall.position.set(W / 2 - 0.6, 0, -D / 2 + 0.7);
+        R.add(tall);
       }
-      const pr = kitProp(T, "corner");
-      pr.position.set(W / 2 - 3.2, 0, -D / 2 + 0.5);
-      R.add(pr);
-      const wc = kitProp(T, "tall");
-      wc.position.set(-W / 2 + 0.6, 0, lz - 1.6);
-      R.add(wc);
-      const tall = plant(T);
-      tall.scale.setScalar(1.8);
-      tall.position.set(W / 2 - 0.6, 0, -D / 2 + 0.7);
-      R.add(tall);
       const at = (x, z) => R.position.clone().add(new THREE.Vector3(x, 0, z));
       spots.set(proj.name, { coffee: at(W / 2 - 2.4, lz + 0.3), cat: at(-0.9, lz - 0.05), catObj: cat, sofa: [at(-0.7, lz + 0.4), at(0.7, lz + 0.4)] });
       for (const c of plan.corners) {
@@ -1853,16 +2104,47 @@ export function mountOffice(root, callbacks, options) {
         look += 3;
       }
     }
-    buildStation(T, cx, st);
+    LAY.rooms?.(); // a map with rooms of its own kind draws them here, instead of the loop above
+    buildStation(T, LAY.stationX, { ...st, SD: LAY.stationD ?? st.SD });
     // yard for detached sessions along the front of all rooms
     const Y = new THREE.Group();
-    Y.position.set(0, 0, GAP + YD / 2);
+    Y.position.set(LAY.yardX ?? 0, 0, LAY.yardZ);
     world.add(Y);
-    roomCenters.push({ name: "sân sau", pos: Y.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: 1.4 });
-    buildYard(T, Y, rowW, YD);
+    roomCenters.push({ name: LAY.yardName ?? "sân sau", pos: Y.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: 1.4 });
+    WK.zones.push({
+      name: LAY.yardName ?? "sân sau",
+      x0: Y.position.x - LAY.yardW / 2,
+      z0: Y.position.z - (LAY.yardD ?? YD) / 2,
+      x1: Y.position.x + LAY.yardW / 2,
+      z1: Y.position.z + (LAY.yardD ?? YD) / 2,
+    });
+
+    // In an open map the shell has the walls and the floor: the lobby, the rooms and the Monitor room draw none of their own.
+    (LAY.yard ?? buildYard)(T, Y, LAY.yardW, LAY.yardD ?? YD);
     applyStatus();
     renderRoomChips();
     if (sized && refit) fit();
+    WK.lay.done?.();
+    WK.dirty = true; // the floor plan is read again from the new world
+    WK.people ??= !/[?#&]chibi\b/.test(location.href); // people are the Office now (user, 2026-11-18); ?chibi shows the old look for the mechanics checks
+    PPL.list = [];
+    const wait = WK.people && !PPL.loaded; // the avatars and the scenery are still being read: build again when they are in
+    if (wait) peopleLoad().then(() => WK.people && build(T_CUR, false), peopleFail);
+    if (WK.people && !wait) {
+      peopleDesks(); // before the merge pass: it reads the desks as they will stay
+      peopleReal();
+    } else realOff();
+    if (!location.hash.includes("nobatch")) officeBatch();
+    if (WK.people && !wait) peopleApply();
+    if (WK.respawn) {
+      // another map: the player starts again in its PM room
+      WK.respawn = false;
+      WK.placed = false;
+      WK.fly = false;
+      if (WK.on) walkPlace();
+    }
+    walkMapChips?.();
+    roomShow(); // the room chips are new after a build: mark the chosen ones again
   }
   /** One worktree's corner of a project room: a tinted zone, its name, its agents and their helpers, its ports. */
   function buildCorner(T, R, { wt, x, z, w }, lookIdx) {
@@ -2016,11 +2298,12 @@ export function mountOffice(root, callbacks, options) {
     R.position.set(x0 + W / 2, 0, -D / 2);
     world.add(R);
     roomCenters.push({ name: "Sảnh", pos: R.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: Math.min(1.5, 30 / Math.max(W, D)) });
+    WK.zones.push({ name: "Sảnh", x0: R.position.x - W / 2, z0: R.position.z - D / 2, x1: R.position.x + W / 2, z1: R.position.z + D / 2 });
     const acc = new THREE.Color(T.ui["--acc"]).getHex();
-    R.add(M(G.box, toon(0xffffff, { map: floorTex(T.floor, [W / 2, D / 2]) }), [0, -0.1, 0], [W, 0.2, D]));
-    R.add(M(G.box, toon(T.wall[0]), [0, 1.8, -D / 2], [W, 3.8, 0.25]));
-    R.add(M(G.box, toon(T.wall[0]), [-W / 2, 0.45, 0], [0.25, 0.9, D]));
-    R.add(M(G.box, toon(T.trim), [0, 3.75, -D / 2 + 0.05], [W, 0.12, 0.35]));
+    if (!WK.lay.open) R.add(M(G.box, toon(0xffffff, { map: floorTex(T.floor, [W / 2, D / 2]) }), [0, -0.1, 0], [W, 0.2, D]));
+    if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [0, 1.8, -D / 2], [W, 3.8, 0.25]));
+    if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [-W / 2, 0.45, 0], [0.25, 0.9, D]));
+    if (!WK.lay.open) R.add(M(G.box, toon(T.trim), [0, 3.75, -D / 2 + 0.05], [W, 0.12, 0.35]));
     const logo = tex(512, 160, (g, w, h) => {
       g.fillStyle = T.ui["--card"];
       g.fillRect(0, 0, w, h);
@@ -2070,7 +2353,8 @@ export function mountOffice(root, callbacks, options) {
     const glass = new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
     for (const [x, z, sx, sz] of [
       [-1.5, 0, 0.05, 3.6],
-      [0, 1.8, 3.0, 0.05],
+      [-0.95, 1.8, 1.1, 0.05],
+      [1.05, 1.8, 0.9, 0.05], // walk view: the gap between the two panes is the door of the PM room
     ]) {
       mr.add(M(G.box, glass, [x, 1.2, z], [sx, 2.4, sz]));
       mr.add(M(G.box, toon(0x2a2d36), [x, 2.42, z], [Math.max(sx, 0.06), 0.06, Math.max(sz, 0.06)]));
@@ -2084,9 +2368,10 @@ export function mountOffice(root, callbacks, options) {
     ])
       mr.add(M(G.box, toon(0x3a3d48), [x, 0.3, z], [0.4, 0.06, 0.4], [0, 0, 0], 0.08));
     mr.add(M(G.box, toon(0xffffff), [0, 1.5, -1.7], [1.8, 1.0, 0.04]));
-    const ml = label(tr("Phòng họp"), { kind: "sign", size: 0.26, color: T.ui["--text"], plate: T.ui["--card"] + "ee", edge: T.ui["--gold"] + "88" });
+    const ml = label("Phòng PM", { kind: "sign", size: 0.26, color: T.ui["--text"], plate: T.ui["--card"] + "ee", edge: T.ui["--gold"] + "88" });
     ml.position.set(0, 2.7, 1.8);
     mr.add(ml);
+    WK.pmRoom = mr;
     const rl = label(tr("Sảnh · lễ tân"), {
       kind: "room",
       color: T.ui["--gold"],
@@ -2134,16 +2419,19 @@ export function mountOffice(root, callbacks, options) {
   function buildStation(T, x0, { per, SW, SD }) {
     watchers = [];
     const R = new THREE.Group();
-    R.position.set(x0 + SW / 2, 0, -SD / 2);
+    R.position.set(x0 + SW / 2, WK.lay.stationY ?? 0, WK.lay.stationZ ?? -SD / 2);
     world.add(R);
     roomCenters.push({ name: "Phòng Monitor", pos: R.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: Math.min(1.5, 30 / Math.max(SW, SD)) });
+    WK.zones.push({ name: "Phòng Monitor", x0: R.position.x - SW / 2, z0: R.position.z - SD / 2, x1: R.position.x + SW / 2, z1: R.position.z + SD / 2 });
     const acc = new THREE.Color(T.ui["--acc"]).getHex();
-    R.add(M(G.box, toon(new THREE.Color(T.ui["--card"]).getHex()), [0, -0.1, 0], [SW, 0.2, SD]));
-    for (let gx = -SW / 2 + 1; gx < SW / 2; gx += 1.2) R.add(M(G.box, glow(acc, { transparent: true, opacity: 0.14 }), [gx, 0.005, 0], [0.025, 0.01, SD]));
-    for (let gz = -SD / 2 + 1; gz < SD / 2; gz += 1.2) R.add(M(G.box, glow(acc, { transparent: true, opacity: 0.14 }), [0, 0.005, gz], [SW, 0.01, 0.025]));
-    R.add(M(G.box, toon(T.wall[0]), [0, 1.8, -SD / 2], [SW, 3.8, 0.25]));
-    R.add(M(G.box, toon(T.wall[0]), [SW / 2, 0.45, 0], [0.25, 0.9, SD]));
-    R.add(M(G.box, toon(T.trim), [0, 3.75, -SD / 2 + 0.05], [SW, 0.12, 0.35]));
+    R.add(M(G.box, WK.people ? realMat("floor", SW, SD) : toon(new THREE.Color(T.ui["--card"]).getHex()), [0, -0.1, 0], [SW, 0.2, SD]));
+    if (!WK.people)
+      for (let gx = -SW / 2 + 1; gx < SW / 2; gx += 1.2) R.add(M(G.box, glow(acc, { transparent: true, opacity: 0.14 }), [gx, 0.005, 0], [0.025, 0.01, SD]));
+    if (!WK.people)
+      for (let gz = -SD / 2 + 1; gz < SD / 2; gz += 1.2) R.add(M(G.box, glow(acc, { transparent: true, opacity: 0.14 }), [0, 0.005, gz], [SW, 0.01, 0.025]));
+    if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [0, 1.8, -SD / 2], [SW, 3.8, 0.25]));
+    if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [SW / 2, 0.45, 0], [0.25, 0.9, SD]));
+    if (!WK.lay.open) R.add(M(G.box, toon(T.trim), [0, 3.75, -SD / 2 + 0.05], [SW, 0.12, 0.35]));
     // video wall: recent events from every monitor
     wallCanvas = document.createElement("canvas");
     wallCanvas.width = 1024;
@@ -2172,7 +2460,7 @@ export function mountOffice(root, callbacks, options) {
     rl.position.set(0, 4.5, -SD / 2);
     R.add(rl);
     // server racks by the side wall
-    for (const rz of [-SD / 2 + 1.2, -SD / 2 + 2.2]) {
+    for (const rz of WK.lay.rackZ?.(SD) ?? [-SD / 2 + 1.2, -SD / 2 + 2.2]) {
       const rk = new THREE.Group();
       rk.position.set(SW / 2 - 0.6, 0, rz);
       R.add(rk);
@@ -2556,7 +2844,7 @@ export function mountOffice(root, callbacks, options) {
     for (const [it, el] of pins) {
       it.bang.getWorldPosition(v3);
       v3.y += 0.35;
-      v3.project(camera);
+      v3.project(WK.on ? WK.cam : camera);
       const off = v3.z > 1 || Math.abs(v3.x) > 1.05 || Math.abs(v3.y) > 1.05 || selected === it;
       el.style.display = off ? "none" : "";
       el.style.left = ((v3.x + 1) / 2) * r.width + "px";
@@ -2744,7 +3032,7 @@ export function mountOffice(root, callbacks, options) {
         ch.add(it.vehicle);
       }
       if (it.vehicle && !it.data.courier) ch.position.y = it.vehicle.userData.lift ?? 0.09;
-      let step = reduced ? 1e9 : (tp.ride ? SPEED * 4 : SPEED) * dt;
+      let step = reduced ? 1e9 : (tp.ride ? SPEED * 4 : SPEED) * (WK.people && !tp.ride ? 0.36 : 1) * dt;
       while (tp.pts.length && step > 0) {
         const target = it.group.worldToLocal(tp.pts[0].clone());
         target.y = 0;
@@ -2761,6 +3049,9 @@ export function mountOffice(root, callbacks, options) {
           step = 0;
         }
       }
+      if (WK.on) walkYield(it, ch);
+
+      // Rooms: several can be chosen at once, and the overview frames them together.
       ch.position.y = it.vehicle ? (it.vehicle.userData.lift ?? 0.09) : tp.pts.length && !reduced ? Math.abs(Math.sin(t2 * 12)) * 0.06 : 0;
       it.hud.position.set(ch.position.x, 0, ch.position.z);
       if (tp.pts.length) continue;
@@ -3051,7 +3342,10 @@ export function mountOffice(root, callbacks, options) {
     last = 0,
     rafId = 0;
   const animating = () =>
-    active && !document.hidden && (fly || links.length > 0 || lifeBusy() || (!reduced && (playing || agents3d.some((a) => a.status !== "idle"))));
+    active &&
+    !document.hidden &&
+    document.hasFocus() &&
+    (WK.live() || fly || links.length > 0 || lifeBusy() || (!reduced && (playing || agents3d.some((a) => a.status !== "idle"))));
   // Old materials are disposed only after the new world has drawn once. Disposing first releases their shader programs,
   // so three.js compiled every shader again on each rebuild (seconds of blocked main thread with many agents).
   function disposeStale() {
@@ -3066,9 +3360,11 @@ export function mountOffice(root, callbacks, options) {
     if (active && !rafId) rafId = requestAnimationFrame(loop);
   }
   function loop(now) {
+    const wkT0 = performance.now();
     rafId = 0;
     const anim = animating();
-    if (anim && now - last < 33) {
+    if (anim && now - last < (WK.live() && WK.q.level < 2 ? 0 : 33)) {
+      // walking draws every frame; everything else stays at 30
       rafId = requestAnimationFrame(loop);
       return;
     }
@@ -3089,17 +3385,20 @@ export function mountOffice(root, callbacks, options) {
     if (anim && !reduced) tick(now / 1000);
     if (links.length) stepLinks(now / 1000);
     if (life) stepLife(dt);
+    if (WK.people) stepPeople(dt, now);
+    if (WK.on) stepWalk(dt, now);
     if (needs || anim) {
-      renderer.render(scene, camera);
+      renderer.render(scene, WK.on ? WK.cam : camera);
       if (stale.length) disposeStale();
-      if (moved || needs) labelR.render(scene, camera); // needs: a step above may have changed a label
-      labelsEl.dataset.zoom = camera.zoom < 0.9 ? "far" : camera.zoom < 1.6 ? "mid" : "near";
+      if (moved || needs) labelR.render(scene, WK.on ? WK.cam : camera); // needs: a step above may have changed a label
+      labelsEl.dataset.zoom = WK.on ? "near" : camera.zoom < 0.9 ? "far" : camera.zoom < 1.6 ? "mid" : "near";
       frames++;
       needs = false;
       placePins();
     }
     // invalidate() may have queued a frame during this one; a second request would start a second loop that never ends,
     // and the loops pile up over a long session (each one re-runs every frame).
+    if (WK.on) walkQuality(now, performance.now() - wkT0);
     if (animating() && !rafId) rafId = requestAnimationFrame(loop);
   }
   function tick(s) {
@@ -3145,6 +3444,10 @@ export function mountOffice(root, callbacks, options) {
     camera.bottom = -VIEW;
     camera.updateProjectionMatrix();
     renderer.setSize(r.width, r.height, false);
+    if (WK.cam) {
+      WK.cam.aspect = asp;
+      WK.cam.updateProjectionMatrix();
+    }
     labelR.setSize(r.width, r.height);
     invalidate();
     if (!sized && world) {
@@ -3194,14 +3497,14 @@ export function mountOffice(root, callbacks, options) {
       b.className = "chip";
       b.textContent = tr(r.name);
       b.onclick = () => {
-        flyTo(roomCenters[i].pos, roomCenters[i].zoom);
-        setRoomPressed(i);
+        roomToggle(i);
+        // roomToggle marks the chips itself
       };
       box.append(b);
     });
   }
   function setRoomPressed(i) {
-    document.querySelectorAll("#of-roomChips button").forEach((b, k) => b.setAttribute("aria-pressed", k === i));
+    roomPressed(i);
   }
   $("fit").onclick = fit;
   camera.position.copy(DIR).multiplyScalar(60);
@@ -3209,16 +3512,2763 @@ export function mountOffice(root, callbacks, options) {
   camera.zoom = 0.72;
   camera.updateProjectionMatrix();
 
+  // ---------- maps (sandbox patch, spec 5.2) ----------
+  /**
+   * A map is a name and a `layout`. The layout gets the sizes of what has to be placed (one plan per project room,
+   * the lobby, the Monitor room, the yard) and the theme; it adds its own shell to `world` and returns where things go:
+   *   lobbyX, stationX   left edge of the lobby and of the Monitor room (both sit with their front on z = 0)
+   *   room(plan)         centre { x, z } of a project room
+   *   yardZ, yardW       centre line and width of the yard; optional yardX, yardD, yardName
+   *   yard(T, R, W, D)   optional: the map draws the yard itself (and seats the background sessions in it)
+   *   rooms(), lobby()   optional: the map draws the project rooms and the lobby itself. It then seats the agents
+   *                      (addAgent), names the rooms (roomCenters, WK.zones), sets the PM room (WK.pmRoom, WK.pmSpawn)
+   *                      and the lobby courier
+   *   stationY, stationZ optional: height and centre line of the Monitor room (a mezzanine)
+   *   done()             optional: runs once everything is built
+   *   deck, stairs       optional: a second floor { x0, z0, x1, z1, y } and the ramp up to it { x0, z0, x1, z1, y0, y1 }
+   *                      (y0 at x0, y1 at x1). Meshes one walks on carry userData.walk, so they are not obstacles.
+   *   lobbyD, stationD   optional: depth of the lobby and of the Monitor room, to line them up with a wall
+   *   open               true when the shell has the walls and the floor: rooms, lobby and Monitor room draw none
+   *   ceiling            height the walking camera stays under, or nothing outdoors
+   * The floor plan, the fly bounds and the checkpoints are read from what was built, and the zones from the rooms; a
+   * layout may add zones of its own to WK.zones. The aisle agents walk along is the strip 0 < z < GAP on every map.
+   */
+  const MAPS = {
+    // Today's Office: lobby, project rooms and Monitor room in one row, a corridor in front, the yard beyond it.
+    strip: {
+      name: "Dãy phòng",
+      layout({ plans, LW, GAP, YD, rowW }) {
+        const at = new Map();
+        let cx = -rowW / 2 + LW + GAP;
+        for (const p of plans) {
+          at.set(p, { x: cx + p.W / 2, z: -p.D / 2 });
+          cx += p.W + GAP;
+        }
+        WK.zones.push({ name: "Hành lang", x0: -rowW / 2, z0: 0, x1: rowW / 2, z1: GAP });
+        return { lobbyX: -rowW / 2, stationX: cx, room: (p) => at.get(p), yardZ: GAP + YD / 2, yardW: rowW };
+      },
+    },
+    // Draft C (docs/ui-sandbox/2026-11-17-office-layouts.html, "Loft gạch mở"), with live data: one brick hall at the end
+    // of the afternoon. A project is a cluster of desks on its own rug, a worktree is a row in the cluster (a row facing
+    // the room, and the second worktree as a column along the left edge), an agent is a desk under a pendant lamp. The
+    // Monitor room is a mezzanine in the back left corner, background sessions sit in the sofa corner in front of it, the
+    // lobby is by the door on the left wall, the bar kitchen is at the back right, and the glass room at the front right
+    // is the PM room. The draft was drawn for smaller characters, so its measures are scaled up here.
+    loft: {
+      name: "Loft gạch",
+      layout({ T, plans, st, GAP }) {
+        const P = WK.people, // people are smaller than chibis and sit closer: the same plan, at a person's scale
+          STEP = P ? 2.0 : 3.7, // desk to desk
+          SUB = 1.3, // people only: a subagent's desk, beside its parent's
+          COL = P ? 3.2 : 4.6, // the room a column takes left of the row
+          ROWD = P ? 3.4 : 5.0, // the depth a row takes with its chairs
+          LEAD = P ? 1.0 : 1.4,
+          GAPH = P ? 2.6 : 3.6, // between two clusters
+          H = 9.2,
+          TOP = 3.8, // mezzanine deck
+          HUE = [0x7c7cf5, 0x2bb7a3, 0xf59e42, 0xe5669a, 0x4f8cff, 0xb8c24a];
+        /** Where each agent of a worktree sits along its row, and the row's length as the last entry. */
+        const slots = (wt) => {
+          let x = 0;
+          const at = wt.agents.map((a) => {
+            const here = x;
+            x += STEP + (P ? (a.subs?.length ?? 0) * SUB : 0);
+            return here;
+          });
+          return [...at, Math.max(STEP, x)];
+        };
+        // size of each cluster, from its worktrees: pairs of (row, column)
+        const hoods = plans.map((p, i) => {
+          const rows = [],
+            wts = p.proj.worktrees;
+          let z = 0,
+            w = 0;
+          for (let j = 0; j < wts.length; j += 2) {
+            const h = wts[j],
+              nx = wts[j + 1],
+              hs = slots(h),
+              vs = nx ? slots(nx) : null,
+              v = nx && nx.agents.length <= 3 ? nx : null,
+              off = v ? COL : 0; // the column stands left of the row, and in front of it
+            rows.push({ wt: h, x: off + STEP / 2, z: z + LEAD, col: false, at: hs });
+            w = Math.max(w, off + hs.at(-1));
+            let depth = ROWD;
+            if (v) {
+              rows.push({ wt: v, x: P ? 0.8 : 1.0, z: z + ROWD, col: true, at: vs });
+              depth = Math.max(depth, ROWD + vs.at(-1) - (P ? 0.6 : 1.4));
+            } else if (nx) {
+              rows.push({ wt: nx, x: STEP / 2, z: z + ROWD + LEAD, col: false, at: vs });
+              w = Math.max(w, vs.at(-1));
+              depth = 2 * ROWD;
+            }
+            z += depth;
+          }
+          return { p, hue: HUE[i % HUE.length], rows, w, d: z };
+        });
+        const back = hoods.filter((_, i) => i % 2 === 0),
+          front = hoods.filter((_, i) => i % 2 === 1),
+          rowW = (l) => l.reduce((a, h) => a + h.w + GAPH, 0),
+          LBW = Math.max(st.SW + 1.4, 14), // left band: mezzanine, sofa corner, lobby
+          RBW = P ? 11 : 13, // right band: kitchen, PM room
+          CW = Math.max(rowW(back), rowW(front), P ? 10 : 16) + 2,
+          W = LBW + CW + RBW,
+          dBack = Math.max(st.SD + 0.6, 8.5, ...back.map((h) => h.d + 3)),
+          dFront = Math.max(17.5, ...front.map((h) => h.d + 3)), // sofa corner, then the lobby by the door
+          x0 = -W / 2,
+          x1 = W / 2,
+          zB = -dBack,
+          zF = GAP + dFront,
+          D = zF - zB,
+          zc = (zB + zF) / 2;
+        let cx = x0 + LBW + (CW - rowW(back)) / 2 + GAPH / 2;
+        for (const h of back) {
+          h.x = cx;
+          h.z = zB + Math.max(2.2, (dBack - h.d) / 2);
+          cx += h.w + GAPH;
+        }
+        cx = x0 + LBW + (CW - rowW(front)) / 2 + GAPH / 2;
+        for (const h of front) {
+          h.x = cx;
+          h.z = GAP + 2.0;
+          cx += h.w + GAPH;
+        }
+        // ── helpers, in the draft's own terms ──
+        const add = (...m) => world.add(...m);
+        const mt = (c) => (typeof c === "number" ? toon(c) : c);
+        /** A box with its bottom at y. */
+        const B = (w, h, d, x, y, z, c, ink = 0) => M(G.box, mt(c), [x, y + h / 2, z], [w, h, d], [0, 0, 0], ink);
+        const steel = toon(0x24201f),
+          wood = toon(0x8f6238);
+        /** A rug with round corners. */
+        const rug = (w, d, x, z, c, y) => {
+          const r = Math.min(1, w / 2, d / 2),
+            sh = new THREE.Shape();
+          sh.moveTo(-w / 2 + r, -d / 2);
+          sh.lineTo(w / 2 - r, -d / 2);
+          sh.quadraticCurveTo(w / 2, -d / 2, w / 2, -d / 2 + r);
+          sh.lineTo(w / 2, d / 2 - r);
+          sh.quadraticCurveTo(w / 2, d / 2, w / 2 - r, d / 2);
+          sh.lineTo(-w / 2 + r, d / 2);
+          sh.quadraticCurveTo(-w / 2, d / 2, -w / 2, d / 2 - r);
+          sh.lineTo(-w / 2, -d / 2 + r);
+          sh.quadraticCurveTo(-w / 2, -d / 2, -w / 2 + r, -d / 2);
+          const m = new THREE.Mesh(new THREE.ShapeGeometry(sh, 6), toon(c));
+          m.rotation.x = -Math.PI / 2;
+          m.position.set(x, y, z);
+          return m;
+        };
+        const pendant = (x, z, y = TOP + 0.2, c = 0x24201f) => {
+          const real = WK.people && envModel("hanging_industrial_lamp", { h: 0.5 });
+          if (!real) return pendantDraft(x, z, y, c);
+          real.position.set(x, y - 0.35, z);
+          add(real, B(0.02, H - y - 0.15, 0.02, x, y + 0.15, z, steel));
+        };
+        const pendantDraft = (x, z, y, c) =>
+          add(B(0.025, H - y, 0.025, x, y, z, steel), M(G.cone, toon(c), [x, y - 0.1, z], [0.48, 0.36, 0.48]), M(G.sph, glow(0xffe2b0), [x, y - 0.32, z], 0.1));
+        const sign = (text, x, y, z, color) => {
+          const l = label(text, {
+            kind: "sign",
+            size: 0.3,
+            color: color ?? T.ui["--text"],
+            plate: T.ui["--card"] + "ee",
+            edge: (color ?? T.ui["--gold"]) + "88",
+          });
+          l.position.set(x, y, z);
+          add(l);
+        };
+        const palm = (x, z, k = 1.8) => {
+          const pl = plant(T);
+          pl.scale.setScalar(WK.people ? 0.75 + k * 0.2 : k); // the demo's plant is already a person's size
+          pl.position.set(x, 0, z);
+          add(pl);
+        };
+        const sofa = (x, z, ry, len, c = 0x556b5d) => {
+          const g = new THREE.Group();
+          g.position.set(x, 0, z);
+          g.rotation.y = ry;
+          const real = WK.people && envModel("sofa_03", { w: len });
+          if (real) {
+            g.add(real);
+            add(g);
+            return;
+          }
+          g.add(B(len, 0.34, 0.9, 0, 0.12, 0, c, 0.03), B(len, 0.55, 0.2, 0, 0.4, -0.38, c, 0.03));
+          for (const sd of [-1, 1]) g.add(B(0.22, 0.5, 0.9, sd * (len / 2 - 0.11), 0.2, 0, c, 0.03));
+          add(g);
+        };
+        // ── the mood and the shell ──
+        scene.background = new THREE.Color(0x1c1411);
+        scene.fog = new THREE.Fog(0x1c1411, 70, 130);
+        hemi.color.setHex(0xffe6cc);
+        hemi.groundColor.setHex(0x6a5040);
+        const brick = (len) =>
+          WK.people
+            ? realMat("brick", len, H)
+            : toon(0xffffff, {
+                map: tex(
+                  256,
+                  256,
+                  (g, w, h) => {
+                    let sd = 7;
+                    const r = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
+                    g.fillStyle = "#927f6c";
+                    g.fillRect(0, 0, w, h);
+                    for (let row = 0; row < 8; row++)
+                      for (let c = -1; c < 4; c++) {
+                        const k = r();
+                        g.fillStyle = `hsl(${12 + r() * 10},${k > 0.93 ? 16 : 40 + r() * 16}%,${k < 0.12 ? 26 : 34 + r() * 11}%)`;
+                        g.fillRect(c * 64 + (row % 2 ? 32 : 0) + 2, row * 32 + 2, 60, 28);
+                      }
+                  },
+                  [len / 2.4, H / 2.4],
+                ),
+              });
+        add(
+          B(W + 1.2, 0.9, D + 1.2, 0, -1.02, zc, 0x2a211c),
+          M(
+            G.box,
+            WK.people ? realMat("floor", W, D) : toon(0xffffff, { map: floorTex(["#a9743f", "#9c6936", "planks"], [W / 3, D / 3]) }),
+            [0, -0.05, zc],
+            [W, 0.1, D],
+          ),
+        );
+        add(
+          B(W + 1.2, H, 0.6, 0, 0, zB - 0.3, brick(W)),
+          B(0.6, H, D + 0.6, x0 - 0.3, 0, zc, brick(D)),
+          B(W + 1.2, 0.3, 0.8, 0, H, zB - 0.3, steel),
+          B(0.8, 0.3, D + 0.6, x0 - 0.3, H, zc, steel),
+        );
+        // the two walls and the ceiling the draft leaves out are planes that face inwards: the overview and free fly see
+        // through them from outside, walk view is inside a closed hall
+        add(
+          M(G.plane, brick(D), [x1, H / 2, zc], [D, H, 1], [0, -Math.PI / 2, 0]),
+          M(G.plane, brick(W), [0, H / 2, zF], [W, H, 1], [0, Math.PI, 0]),
+          M(G.plane, toon(0x241a15), [0, H, zc], [W, D, 1], [Math.PI / 2, 0, 0]),
+        );
+        // tall steel windows with late sun, and the light they throw on the floor
+        const winM = new THREE.MeshBasicMaterial({
+          map: tex(64, 128, (g) => {
+            const gr = g.createLinearGradient(0, 0, 0, 128);
+            gr.addColorStop(0, "#ffd9a0");
+            gr.addColorStop(0.55, "#ffb777");
+            gr.addColorStop(1, "#ff9a6b");
+            g.fillStyle = gr;
+            g.fillRect(0, 0, 64, 128);
+            if (!WK.people) return;
+            // people mode: the city in front of the low sun
+            let sd = 5;
+            const r = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
+            for (let x = 0; x < 64;) {
+              const bw = 4 + r() * 8,
+                bh = 14 + r() * 40;
+              g.fillStyle = `hsl(${18 + r() * 14},${16 + r() * 10}%,${14 + r() * 10}%)`;
+              g.fillRect(x, 128 - bh, bw, bh);
+              g.fillStyle = "rgba(255,214,150,0.8)";
+              for (let y = 128 - bh + 3; y < 126; y += 4) if (r() < 0.35) g.fillRect(x + 1 + Math.floor(r() * (bw - 2)), y, 1, 2);
+              x += bw;
+            }
+          }),
+        });
+        const patchM = glow(0xffb060, { transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false });
+        const halfDisc = new THREE.CircleGeometry(1, 32, 0, Math.PI),
+          archM = WK.people ? glow(0xffd9a0) : winM; // above the skyline there is only sky
+        const win = (x, z, side, w = 4.6, y0 = 3.6, h = 3.4) => {
+          const g = new THREE.Group();
+          g.position.set(x, 0, z);
+          g.rotation.y = side ? Math.PI / 2 : 0;
+          // the arch is a half disc that starts where the pane ends: a whole disc lay in the pane's own plane and flickered
+          g.add(B(w, h, 0.06, 0, y0, 0, winM), M(halfDisc, archM, [0, y0 + h, 0.03], [w / 2, w / 2, 1]));
+          for (let k = 0; k <= 4; k++) g.add(B(0.08, h + (k === 2 ? w / 2 : k % 4 ? w * 0.43 : 0), 0.1, -w / 2 + (k * w) / 4, y0, 0.05, steel));
+          for (let k = 0; k <= 3; k++) g.add(B(w, 0.08, 0.1, 0, y0 + (k * h) / 3, 0.05, steel));
+          g.add(B(w + 0.5, 0.16, 0.4, 0, y0 - 0.16, 0.1, 0x3a2f28));
+          add(g);
+          if (side) return;
+          const a = y0 / 34,
+            b = (y0 + h + w / 2) / 34,
+            q = new THREE.BufferGeometry();
+          q.setAttribute(
+            "position",
+            new THREE.Float32BufferAttribute(
+              [
+                x - w / 2 + 12 * a,
+                0.02,
+                z + 20 * a,
+                x + w / 2 + 12 * a,
+                0.02,
+                z + 20 * a,
+                x + w / 2 + 12 * b,
+                0.02,
+                z + 20 * b,
+                x - w / 2 + 12 * b,
+                0.02,
+                z + 20 * b,
+              ],
+              3,
+            ),
+          );
+          q.setIndex([0, 2, 1, 0, 3, 2]);
+          add(new THREE.Mesh(q, patchM));
+        };
+        const mzX = x0 + 0.4 + st.SW / 2, // mezzanine centre
+          mzZ = zB + st.SD / 2;
+        for (let x = x0 + st.SW + 5; x < x1 - 3; x += 7.5) win(x, zB + 0.02, 0);
+        win(x0 + 0.02, zB + st.SD + 3.5, 1, 4.4);
+        for (const k of [0.3, 0.68]) {
+          const z = zB + D * k;
+          add(B(W, 0.3, 0.22, 0, H - 0.5, z, steel), B(W, 0.1, 0.16, 0, H - 1.0, z, steel));
+          for (let x = x0 + 1.5; x < x1; x += 3.1) add(B(0.08, 0.5, 0.08, x, H - 1.0, z, steel));
+        }
+        {
+          const neon = new THREE.Mesh(
+            G.plane,
+            new THREE.MeshBasicMaterial({
+              transparent: true,
+              map: tex(512, 128, (g) => {
+                g.font = "700 84px system-ui, sans-serif";
+                g.textAlign = "center";
+                g.textBaseline = "middle";
+                g.shadowColor = "#ff7ab8";
+                g.shadowBlur = 18;
+                g.fillStyle = "#ff7ab8";
+                g.fillText("ship it ✦", 256, 66);
+              }),
+            }),
+          );
+          neon.scale.set(3.4, 0.85, 1);
+          neon.position.set(x1 - RBW - 3.5, 5.6, zB + 0.03);
+          add(neon);
+        }
+        // ── mezzanine: the Monitor room on top (the shared Monitor room, lifted), a library below ──
+        add(B(st.SW, 0.3, st.SD, mzX, TOP - 0.42, mzZ, 0x3a2f28));
+        for (const x of [mzX + st.SW / 2 - 0.2, mzX]) add(B(0.22, TOP - 0.4, 0.22, x, 0, zB + st.SD - 0.15, steel));
+        for (let k = 0; k <= Math.round(st.SW / 1.2); k++)
+          add(B(0.06, 1.0, 0.06, mzX - st.SW / 2 + 0.1 + (k * (st.SW - 0.2)) / Math.round(st.SW / 1.2), TOP, zB + st.SD - 0.05, steel));
+        add(
+          B(st.SW, 0.07, 0.09, mzX, TOP + 1.0, zB + st.SD - 0.05, steel),
+          B(st.SW - 0.2, 0.8, 0.03, mzX, TOP + 0.1, zB + st.SD - 0.05, glow(0xffe8cf, { transparent: true, opacity: 0.14, depthWrite: false })),
+        );
+        for (let k = 0; k <= 5; k++) add(B(0.06, 1.0, 0.06, mzX + st.SW / 2 - 0.05, TOP, zB + st.SD - 0.05 - k * ((st.SD - 2.2) / 5), steel));
+        add(B(0.09, 0.07, st.SD - 2.2, mzX + st.SW / 2 - 0.05, TOP + 1.0, zB + st.SD / 2 + 1.1, steel));
+        for (let k = 0; k < 10; k++) {
+          const step = B(0.7, 0.1, 1.6, mzX + st.SW / 2 + 0.35 + k * 0.7, TOP - 0.38 - k * 0.38, zB + 1.0, wood); // stairs along the back wall
+          step.userData.walk = true; // walked on, not walked into
+          add(step);
+        }
+        add(
+          B(7.0, 0.06, 0.06, mzX + st.SW / 2 + 3.5, TOP / 2 + 0.95, zB + 1.84, steel).rotateZ(-Math.atan2(TOP, 7.0)),
+          B(0.06, 1.0, 0.06, mzX + st.SW / 2 + 6.9, 0, zB + 1.84, steel),
+        ); // handrail
+        for (let k = 0; k < 3; k++) {
+          const bs = bookshelf(T);
+          bs.position.set(mzX - st.SW / 2 + 2.2 + k * 3.4, 0, zB + 0.45);
+          add(bs);
+        }
+        {
+          const bb = kitProp(T, "seat");
+          bb.position.set(mzX + 2.5, 0, zB + 3.6);
+          add(bb);
+        }
+        // ── kitchen along the back wall on the right, with its bar ──
+        const kX = x1 - RBW / 2 - 0.3,
+          kL = RBW - 2;
+        add(
+          B(kL, 1.05, 1, kX, 0, zB + 0.6, 0x2f4a43, 0.02),
+          B(kL + 0.2, 0.09, 1.1, kX, 1.05, zB + 0.6, 0xc79a66),
+          B(1.4, 2.7, 1.2, x1 - 1.1, 0, zB + 0.7, 0xdfe3e6, 0.02),
+          B(0.06, 1.1, 0.05, x1 - 1.65, 1.1, zB + 1.32, 0x9aa3ad),
+        );
+        add(
+          B(0.8, 0.75, 0.6, kX - kL / 2 + 0.9, 1.14, zB + 0.6, 0x23232b),
+          B(0.3, 0.08, 0.02, kX - kL / 2 + 0.9, 1.6, zB + 0.92, glow(0x3ecf8e)),
+          B(kL - 2, 0.08, 0.5, kX - 0.6, 3.0, zB + 0.3, wood),
+        );
+        for (let k = 0; k < 8; k++)
+          add(M(G.cyl, toon([0xf5f3ee, 0xd9534f, 0x4f8cff, 0xf2c14e, 0x3ecf8e][k % 5]), [kX - kL / 2 + 0.8 + k * 1.05, 3.18, zB + 0.3], [0.1, 0.2, 0.1]));
+        const iZ = zB + 4.0;
+        add(B(kL - 3.6, 1.05, 1.2, kX - 0.4, 0, iZ, 0xf1ece4, 0.02), B(kL - 3.3, 0.1, 1.4, kX - 0.4, 1.05, iZ, wood));
+        for (let k = 0; k < 4; k++) {
+          const stool = WK.people && envModel("metal_stool_01", { h: 0.74 });
+          if (stool) {
+            stool.position.set(kX - 2.8 + k * 1.6, 0, iZ + 1.25);
+            add(stool);
+          } else
+            add(
+              M(G.cyl, toon(0xc79a66), [kX - 2.8 + k * 1.6, 0.76, iZ + 1.25], [0.27, 0.08, 0.27], [0, 0, 0], 0.04),
+              M(G.cyl, steel, [kX - 2.8 + k * 1.6, 0.37, iZ + 1.25], [0.04, 0.74, 0.04]),
+            );
+        }
+        add(
+          M(G.sph, toon(0xf5a524), [kX + 0.5, 1.3, iZ], 0.16),
+          M(G.sph, toon(0xd9534f), [kX + 0.8, 1.3, iZ + 0.2], 0.16),
+          M(G.cyl, toon(0xf5f3ee), [kX + 0.6, 1.18, iZ + 0.1], [0.3, 0.06, 0.3]),
+        );
+        for (const dx of [-2.4, -0.4, 1.6]) pendant(kX + dx, iZ, 3.4, 0x2f4a43);
+        sign("Bếp · quầy bar", kX - 0.4, 3.9, iZ);
+        WK.zones.push({ name: "Bếp", x0: x1 - RBW, z0: zB, x1, z1: Math.min(-0.3, iZ + 3) });
+        // ── the glass room at the front right: the PM room ──
+        {
+          const gx0 = x1 - RBW + 1.6,
+            gx1 = x1 - 0.5,
+            gz0 = zF - 8.6,
+            gz1 = zF - 0.6,
+            GH = 3.5,
+            mx = (gx0 + gx1) / 2,
+            mz = (gz0 + gz1) / 2,
+            gl = glow(0xd6ecff, { transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }),
+            door = [gx0 + 2.2, gx0 + 3.6]; // the gap in the pane that faces the hall
+          add(
+            B(gx1 - gx0, 0.03, gz1 - gz0, mx, 0.0, mz, 0x3f4d5a),
+            B(0.06, GH, gz1 - gz0, gx0, 0, mz, gl),
+            B(door[0] - gx0, GH, 0.06, (gx0 + door[0]) / 2, 0, gz0, gl),
+            B(gx1 - door[1], GH, 0.06, (door[1] + gx1) / 2, 0, gz0, gl),
+          );
+          for (const [x, z] of [
+            [gx0, gz0],
+            [gx1, gz0],
+            [gx0, gz1],
+            [gx1, gz1],
+            [gx0, mz],
+            [door[0], gz0],
+            [door[1], gz0],
+          ])
+            add(B(0.14, GH, 0.14, x, 0, z, steel));
+          add(
+            B(gx1 - gx0, 0.14, 0.14, mx, GH, gz0, steel),
+            B(0.14, 0.14, gz1 - gz0, gx0, GH, mz, steel),
+            B(0.14, 0.14, gz1 - gz0, gx1, GH, mz, steel),
+            B(gx1 - gx0, 0.14, 0.14, mx, GH, gz1, steel),
+          );
+          add(B(4.2, 0.1, 1.7, mx + 0.6, 0.72, mz + 0.9, 0xd9a05b, 0.03), B(3.4, 0.72, 0.12, mx + 0.6, 0, mz + 0.9, wood));
+          for (const dx of [-1.4, 0, 1.4])
+            for (const sd of [-1, 1])
+              add(
+                B(0.5, 0.08, 0.5, mx + 0.6 + dx, 0.42, mz + 0.9 + sd * 1.35, 0x8f6238, 0.06),
+                B(0.07, 0.42, 0.07, mx + 0.6 + dx, 0, mz + 0.9 + sd * 1.35, steel),
+              );
+          add(B(3.2, 1.5, 0.05, mx + 0.6, 1.0, gz1 - 0.1, 0xf4f1ea, 0.02));
+          pendant(mx + 0.6, mz + 0.9, 2.9, 0xf2c14e);
+          sign("Phòng PM", mx, GH + 0.7, gz0);
+          const g = new THREE.Group();
+          g.position.set(mx, 0, mz);
+          add(g);
+          WK.pmRoom = g;
+          WK.pmSpawn = new THREE.Vector3((door[0] + door[1]) / 2 - mx, 0, gz0 + 1.3 - mz); // just inside the door
+          WK.zones.push({ name: "Phòng PM", x0: gx0, z0: gz0, x1: gx1, z1: gz1 });
+        }
+        return {
+          lobbyX: x0,
+          stationX: mzX - st.SW / 2,
+          stationY: TOP,
+          stationZ: mzZ,
+          room: () => null,
+          yardX: x0 + LBW / 2 - 0.4,
+          yardZ: GAP + 3.9,
+          yardW: 12,
+          yardD: 7.4,
+          yardName: "Góc sofa",
+          open: true,
+          ceiling: H,
+          pmFace: Math.PI,
+          // the mezzanine can be walked: its deck, and the stairs along the back wall as a ramp down to the floor
+          deck: { x0: mzX - st.SW / 2, z0: zB, x1: mzX + st.SW / 2, z1: zB + st.SD, y: TOP },
+          stairs: { x0: mzX + st.SW / 2, z0: zB + 0.2, x1: mzX + st.SW / 2 + 7.0, z1: zB + 1.8, y0: TOP, y1: 0 },
+          rackZ: (SD) => [-SD / 2 + 3.4, -SD / 2 + 4.4],
+          // the clusters: a rug in two tones, rows of desks under pendant lamps, a hanging name
+          rooms() {
+            let look = 0;
+            const cat = kitProp(T, "pet");
+            cat.position.set(x0 + LBW + 1.2, 0, GAP / 2 + 3.2);
+            add(cat);
+            for (const h of hoods) {
+              const rw = h.w + (P ? 1.4 : 2.2),
+                rd = h.d + (P ? 0.8 : 1.6),
+                rx = h.x + h.w / 2 - (P ? 0 : 0.3),
+                rz = h.z + h.d / 2,
+                hx = "#" + new THREE.Color(h.hue).lerp(new THREE.Color(0xffffff), 0.35).getHexString();
+              // people mode: woven rugs in muted tones, as in the walk demo; chibis: the draft's bright felt
+              const [outer, inner] = WK.people
+                ? [
+                    [0x2c2623, 0.8],
+                    [0x3a322d, 0.86],
+                  ]
+                : [
+                    [0x3a2a22, 0.35],
+                    [0xf1e6d6, 0.55],
+                  ];
+              add(
+                rug(rw, rd, rx, rz, new THREE.Color(h.hue).lerp(new THREE.Color(outer[0]), outer[1]).getHex(), 0.004),
+                rug(rw - 0.7, rd - 0.7, rx, rz, new THREE.Color(h.hue).lerp(new THREE.Color(inner[0]), inner[1]).getHex(), 0.008),
+              );
+              roomCenters.push({ name: h.p.proj.name, pos: new THREE.Vector3(rx, 0.6, rz), zoom: Math.min(1.5, 30 / Math.max(rw, rd)) });
+              WK.zones.push({ name: h.p.proj.name, x0: rx - rw / 2, z0: rz - rd / 2, x1: rx + rw / 2, z1: rz + rd / 2 });
+              const rl = label(h.p.proj.name, {
+                kind: "room",
+                color: hx,
+                size: 0.7,
+                plate: T.ui["--card"] + "dd",
+                edge: hx + "88",
+                font: `800 44px "${FONT}", sans-serif`,
+              });
+              rl.position.set(rx, P ? 3.4 : 4.9, rz - rd / 2 + 0.5);
+              add(rl);
+              for (const r of h.rows) {
+                const C2 = new THREE.Group(),
+                  n = r.wt.agents.length;
+                C2.position.set(h.x + r.x, 0, h.z + r.z);
+                C2.rotation.y = r.col ? Math.PI / 2 : 0; // a column faces the room
+                add(C2);
+                C2.userData.wt = r.wt.name;
+                anchors.set(r.wt.name, C2);
+                r.wt.agents.forEach((a) => ((a.branch = r.wt.branch), (a.room = h.p.proj.name)));
+                r.wt.agents.forEach((a, k) => {
+                  const at = r.at[k],
+                    dir = r.col ? -1 : 1; // a column runs towards the front: that is -x in its own turned frame
+                  addAgent(T, a, C2, dir * at, 0, false, look + k * 5);
+                  // people: the subagents sit in the same line, right beside their parent, not in a huddle before its desk
+                  if (P)
+                    agents3d.filter((x) => x.data.helper && x.data.parentId === a.id).forEach((hp, j) => hp.group.position.set(dir * (1.65 + j * SUB), 0, 0));
+                  const dk = P ? 0.52 : 0.8, // the desk is this far in front of the sitter
+                    wx = h.x + r.x + (r.col ? dk : at),
+                    wz = h.z + r.z + (r.col ? at : dk);
+                  pendant(wx, wz, P ? 2.9 : TOP + 0.2);
+                });
+                look += 4;
+                const span = r.at.at(-1) - STEP;
+                sign(`${r.wt.name}  ·  ${r.wt.branch}`, h.x + r.x + (r.col ? -0.2 : span / 2), P ? 2.5 : 3.5, h.z + r.z + (r.col ? span / 2 : -0.5));
+                r.wt.ports.forEach(([port, cmd], pi) => {
+                  const l = label(`:${port} ${cmd}`, { kind: "port", color: "#7cf0b9", size: 0.3 });
+                  l.position.set(h.x + r.x + (r.col ? -0.9 : -1.3), 1.6 - pi * 0.5, h.z + r.z + (r.col ? -1.2 : -0.6));
+                  add(l);
+                });
+              }
+              palm(rx + rw / 2 + 0.7, rz + rd / 2 - 0.6, 1.7);
+              // idle agents walk to the bar for coffee, to the cat, and to the sofas
+              spots.set(h.p.proj.name, {
+                coffee: new THREE.Vector3(kX - 0.4, 0, iZ + 2.1),
+                cat: cat.position.clone().add(new THREE.Vector3(0, 0, 0.6)),
+                catObj: cat,
+                sofa: [new THREE.Vector3(x0 + LBW / 2 - 1.2, 0, GAP + 2.9), new THREE.Vector3(x0 + LBW / 2 + 0.6, 0, GAP + 2.9)],
+              });
+            }
+            const bs = bookshelf(T);
+            bs.position.set(x0 + LBW + 0.6, 0, GAP + 6.5);
+            bs.rotation.y = Math.PI / 2;
+            add(bs);
+            palm(x0 + LBW + 0.9, -1.2, 2);
+            palm(x1 - RBW - 0.6, GAP + 1.2, 1.9);
+            palm(x1 - 1.2, -1.4, 2);
+            WK.zones.push({ name: "Lối đi", x0, z0: 0, x1, z1: GAP });
+          },
+          // the sofa corner in front of the mezzanine: background sessions sit here
+          yard(T2, R, LWd, LDp) {
+            const at = (x, z) => [R.position.x + x, R.position.z + z];
+            add(rug(LWd - 0.6, LDp - 1.0, ...at(0, 0), 0x7a3b3b, 0.004));
+            sofa(...at(0, -LDp / 2 + 1.1), 0, 4.2);
+            sofa(...at(-LWd / 2 + 1.0, 0.6), Math.PI / 2, 3.0);
+            const table = WK.people && envModel("modern_coffee_table_01", { w: 1.3 });
+            if (table) {
+              table.position.set(R.position.x + 0.2, 0, R.position.z + 0.6);
+              add(table);
+            } else
+              add(
+                M(G.cyl, wood, [R.position.x + 0.2, 0.3, R.position.z + 0.6], [0.8, 0.06, 0.8], [0, 0, 0], 0.04),
+                M(G.cyl, toon(0x6a4526), [R.position.x + 0.2, 0.14, R.position.z + 0.6], [0.08, 0.28, 0.08]),
+              );
+            add(
+              B(0.06, 2.6, 0.06, ...[R.position.x - LWd / 2 + 0.7, 0, R.position.z - LDp / 2 + 0.9], steel),
+              M(G.cone, toon(0xf2c14e), [R.position.x - LWd / 2 + 0.7, 2.75, R.position.z - LDp / 2 + 0.9], [0.42, 0.42, 0.42]),
+            );
+            palm(R.position.x + LWd / 2 + 0.2, R.position.z - LDp / 2 + 0.6, 2);
+            const l = label("Góc sofa · chạy nền", {
+              kind: "sign",
+              size: 0.3,
+              color: T2.ui["--text"],
+              plate: T2.ui["--card"] + "ee",
+              edge: T2.ui["--gold"] + "88",
+            });
+            l.position.set(0, 3.0, 0);
+            R.add(l);
+            yard.forEach((a) => (a.room = "yard"));
+            yard.forEach((a, i) => addAgent(T2, a, R, i % 2 ? -1.0 : 3.0, i % 2 ? 2.4 : 0.6 + Math.floor(i / 2) * 1.6, true, 40 + i));
+          },
+          // the lobby by the door on the left wall: logo, reception, the courier waiting
+          lobby(T2) {
+            const dz = zF - 3.2, // door
+              lz = zF - 6.2;
+            add(
+              B(0.12, 3.5, 2.2, x0 + 0.06, 0, dz, 0x2f4a43),
+              B(0.14, 0.9, 2.2, x0 + 0.07, 3.5, dz, winM),
+              B(0.2, 4.5, 0.16, x0 + 0.1, 0, dz - 1.2, steel),
+              B(0.2, 4.5, 0.16, x0 + 0.1, 0, dz + 1.2, steel),
+              M(G.sph, toon(0xd9b26a), [x0 + 0.2, 1.7, dz - 0.8], 0.08),
+              B(2.4, 0.03, 1.6, x0 + 1.4, 0.0, dz, 0x4a4038),
+            );
+            const logo = new THREE.Mesh(
+              G.plane,
+              new THREE.MeshBasicMaterial({
+                map: tex(512, 160, (g, w, h) => {
+                  g.fillStyle = T2.ui["--card"];
+                  g.fillRect(0, 0, w, h);
+                  g.fillStyle = T2.ui["--acc"];
+                  g.fillRect(28, 44, 72, 72);
+                  g.fillStyle = "#fff";
+                  g.font = `800 30px ui-monospace, monospace`;
+                  g.fillText(">_", 42, 92);
+                  g.font = `800 52px "${FONT}", sans-serif`;
+                  g.fillText("ikeTerm", 124, 84);
+                  g.fillStyle = "#ffffffaa";
+                  g.font = `500 22px "${FONT}", sans-serif`;
+                  g.fillText("agents at work", 126, 120);
+                }),
+              }),
+            );
+            logo.scale.set(5.2, 1.6, 1);
+            logo.position.set(x0 + 0.04, 4.4, lz);
+            logo.rotation.y = Math.PI / 2;
+            add(logo, B(0.1, 1.8, 5.5, x0 + 0.02, 3.5, lz, 0x14131a));
+            add(
+              B(0.9, 1.05, 3.2, x0 + 3.4, 0, lz, wood, 0.02),
+              B(1.05, 0.08, 3.4, x0 + 3.4, 1.05, lz, 0x2f4a43),
+              B(0.04, 0.5, 3.2, x0 + 3.87, 0.4, lz, 0xf5a524),
+            );
+            add(B(0.06, 2.0, 0.06, x0 + 0.9, 0, zF - 1.0, steel)); // coat rack
+            {
+              const bk = new THREE.Group(); // a bicycle against the front wall
+              bk.position.set(x0 + 7.2, 0, zF - 0.7);
+              bk.rotation.y = 0.2;
+              for (const sd of [-1, 1]) bk.add(M(G.tor, toon(0x1c1c22), [sd * 0.62, 0.48, 0], [0.46, 0.46, 0.46]));
+              bk.add(
+                M(G.box, toon(0xd9534f), [0, 0.82, 0], [1.1, 0.06, 0.06], [0, 0, 0.12]),
+                M(G.box, toon(0xd9534f), [-0.25, 0.62, 0], [0.75, 0.06, 0.06], [0, 0, -0.75]),
+                M(G.box, toon(0xd9534f), [0.25, 0.62, 0], [0.75, 0.06, 0.06], [0, 0, 0.85]),
+                M(G.box, toon(0x23232b), [-0.3, 0.98, 0], [0.3, 0.07, 0.14]),
+                M(G.box, toon(0x23232b), [0.52, 1.02, 0], [0.06, 0.06, 0.5]),
+              );
+              add(bk);
+            }
+            palm(x0 + 1.0, zF - 8.4, 1.9);
+            const rl = label("Sảnh · lễ tân", {
+              kind: "room",
+              color: T2.ui["--gold"],
+              size: 0.7,
+              plate: T2.ui["--card"] + "dd",
+              edge: T2.ui["--gold"] + "88",
+              font: `800 44px "${FONT}", sans-serif`,
+            });
+            rl.position.set(x0 + 3.6, 3.6, lz + 1.4);
+            add(rl);
+            roomCenters.push({ name: "Sảnh", pos: new THREE.Vector3(x0 + 5.5, 0.6, zF - 4.4), zoom: 1.5 });
+            WK.zones.push({ name: "Sảnh", x0, z0: zF - 8.8, x1: x0 + LBW - 0.5, z1: zF });
+            const hub = new THREE.Group();
+            add(hub);
+            courier = makeCourier(T2, hub, x0 + 6.4, zF - 3.4);
+          },
+          // the Monitor room's courier waits at the foot of the stairs, not on the mezzanine
+          done() {
+            if (!mcourier) return;
+            world.updateMatrixWorld(true);
+            const hub = new THREE.Group();
+            add(hub);
+            hub.attach(mcourier.group);
+            mcourier.group.position.set(mzX + st.SW / 2 + 3.2, 0, zB + 3.4);
+            mcourier.group.rotation.set(0, 0, 0);
+            mcourier.home = mcourier.group.localToWorld(new THREE.Vector3());
+          },
+        };
+      },
+    },
+  };
+  let walkMapChips = null;
+
+  // ---------- draw calls: merge what never changes (sandbox patch, spec section 7) ----------
+  // The world is built from about 2,300 small meshes, each with its own material object, so each is one draw call.
+  // After a build, everything that never changes is merged: meshes whose materials differ only in colour become one
+  // mesh, with the colour moved into the vertices. A wall, a fence post and a desk leg end up in the same draw call.
+  // The originals stay in the graph (the floor plan, picking and disposal still read them) but move to a layer the
+  // cameras do not draw. Characters are merged per moving part (body, head, each arm), so they still bob, nod and type.
+  // The work is cut into slices of a few milliseconds, so a build never adds one long block to the main thread.
+  const matKey = (m) =>
+    [
+      m.type,
+      m.roughness,
+      m.metalness,
+      m.bumpMap?.uuid,
+      m.normalMap?.uuid,
+      m.roughnessMap?.uuid,
+      m.metalnessMap?.uuid,
+      m.aoMap?.uuid,
+      m.map?.uuid,
+      m.gradientMap?.uuid,
+      m.side,
+      m.transparent && m.opacity,
+      m.depthWrite,
+      m.depthTest,
+      m.blending,
+      m.alphaTest,
+      m.emissive?.getHex(),
+      m.toneMapped,
+      m.fog,
+      m.flatShading,
+    ].join("|");
+  const batchM4 = new THREE.Matrix4(),
+    batchM4b = new THREE.Matrix4(),
+    batchN3 = new THREE.Matrix3(),
+    batchBox = new THREE.Box3();
+  /**
+   * Merges `list` (meshes whose materials differ only in colour) into one mesh in the space of `parent`.
+   * It writes straight into the final arrays: no clone per mesh, so a build leaves no pile of garbage to collect later.
+   */
+  function batchInto(parent, list) {
+    if (list.length < 2) return 0;
+    let nv = 0,
+      ni = 0,
+      noNormal = false;
+    for (const o of list) {
+      const g = o.geometry;
+      nv += g.attributes.position.count;
+      ni += g.index ? g.index.count : g.attributes.position.count;
+    }
+    const pos = new Float32Array(nv * 3),
+      nor = new Float32Array(nv * 3),
+      uv = new Float32Array(nv * 2),
+      col = new Float32Array(nv * 3),
+      idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    const inv = batchM4.copy(parent.matrixWorld).invert(),
+      m = batchM4b,
+      e = m.elements,
+      f = batchN3.elements;
+    let v0 = 0,
+      i0 = 0;
+    for (const o of list) {
+      const g = o.geometry,
+        P = g.attributes.position,
+        N = g.attributes.normal,
+        U = g.attributes.uv,
+        I = g.index,
+        n = P.count,
+        c = o.material.color;
+      m.multiplyMatrices(inv, o.matrixWorld);
+      batchN3.getNormalMatrix(m);
+      if (!N) noNormal = true;
+      for (let i = 0; i < n; i++) {
+        const k = (v0 + i) * 3,
+          x = P.getX(i),
+          y = P.getY(i),
+          z = P.getZ(i);
+        pos[k] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        pos[k + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        pos[k + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+        if (N) {
+          const a = N.getX(i),
+            b = N.getY(i),
+            d = N.getZ(i),
+            nx = f[0] * a + f[3] * b + f[6] * d,
+            ny = f[1] * a + f[4] * b + f[7] * d,
+            nz = f[2] * a + f[5] * b + f[8] * d,
+            l = Math.hypot(nx, ny, nz) || 1;
+          nor[k] = nx / l;
+          nor[k + 1] = ny / l;
+          nor[k + 2] = nz / l;
+        }
+        if (U) {
+          uv[(v0 + i) * 2] = U.getX(i);
+          uv[(v0 + i) * 2 + 1] = U.getY(i);
+        }
+        col[k] = c ? c.r : 1;
+        col[k + 1] = c ? c.g : 1;
+        col[k + 2] = c ? c.b : 1;
+      }
+      const count = I ? I.count : n,
+        flip = m.determinant() < 0; // a mirrored part: its triangles are written the other way round
+      for (let t = 0; t < count; t += 3) {
+        const a = I ? I.getX(t) : t,
+          b = I ? I.getX(t + 1) : t + 1,
+          d = I ? I.getX(t + 2) : t + 2;
+        idx[i0 + t] = v0 + a;
+        idx[i0 + t + 1] = v0 + (flip ? d : b);
+        idx[i0 + t + 2] = v0 + (flip ? b : d);
+      }
+      v0 += n;
+      i0 += count;
+    }
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    merged.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+    merged.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    merged.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    merged.setIndex(new THREE.BufferAttribute(idx, 1));
+    if (noNormal) merged.computeVertexNormals();
+    // one material kept for the page's life (a piece of furniture): its copies merge under it as it is
+    const one = SHARED.has(list[0].material) && list.every((o) => o.material === list[0].material),
+      mat = one ? list[0].material : list[0].material.clone();
+    if (!one) {
+      mat.color?.set(0xffffff);
+      mat.vertexColors = true;
+    }
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.userData.batch = true;
+    mesh.castShadow = mesh.receiveShadow = renderer.shadowMap.enabled && !mat.transparent;
+    parent.add(mesh);
+    for (const o of list) o.layers.set(1);
+    return list.length - 1;
+  }
+  /** Opaque meshes always; see-through ones only when they lie flat on the floor (zone tints and lines), where draw order cannot show. */
+  const batchable = (o) => {
+    if (
+      !o.isMesh ||
+      o.isSkinnedMesh ||
+      o.userData.batch ||
+      o.userData.noBatch ||
+      o.layers.mask !== 1 ||
+      Array.isArray(o.material) ||
+      !o.geometry.attributes.position
+    )
+      return false;
+    if (!o.material.transparent) return true;
+    batchBox.setFromObject(o);
+    return batchBox.max.y - batchBox.min.y < 0.12;
+  };
+  /** A character's groups to merge: per joint (the groups the scene rotates) and per kind of material. */
+  function batchChibiGroups(rig, out) {
+    const joints = new Set([rig.g, rig.body, rig.head, ...rig.arms]),
+      groups = new Map();
+    (function walk(o, joint) {
+      if (!o.visible) return;
+      if (joints.has(o)) joint = o;
+      // a face is a painted texture that blink() swaps: it stays its own mesh
+      if (batchable(o) && !o.material.map) {
+        const k = joint.uuid + matKey(o.material);
+        (groups.get(k) ?? groups.set(k, { parent: joint, list: [] }).get(k)).list.push(o);
+      }
+      for (const c of o.children) walk(c, joint);
+    })(rig.g, rig.g);
+    out.push(...groups.values());
+  }
+  let batchRun = 0;
+  function officeBatch() {
+    const run = ++batchRun,
+      t0 = performance.now(),
+      queue = [];
+    world.updateMatrixWorld(true);
+    const skip = new Set(pickable);
+    for (const it of [...agents3d, ...extras()]) {
+      for (const o of [it.hud, it.ch?.g, it.glow, it.rune, it.lamp, it.aura]) if (o) skip.add(o);
+      if (it.ch?.g && !WK.people) batchChibiGroups(it.ch, queue); // in people mode the chibis are hidden: nothing to merge
+    }
+    for (const f of flames) skip.add(f);
+    for (const sp of spots.values()) if (sp.catObj) skip.add(sp.catObj);
+    const groups = new Map();
+    (function walk(o) {
+      if (skip.has(o) || !o.visible) return;
+      if (batchable(o)) {
+        const k = matKey(o.material);
+        (groups.get(k) ?? groups.set(k, { parent: world, list: [] }).get(k)).list.push(o);
+      }
+      for (const c of o.children) walk(c);
+    })(world);
+    queue.push(...groups.values());
+    WK.batch = { saved: 0, ms: performance.now() - t0, longest: performance.now() - t0, slices: 1, done: false };
+    // big groups are cut so that no single merge takes long
+    const jobs = [];
+    for (const g of queue) for (let i = 0; i < g.list.length; i += 250) jobs.push({ parent: g.parent, list: g.list.slice(i, i + 250) });
+    const step = () => {
+      if (run !== batchRun) return; // the world was rebuilt meanwhile: this queue is stale
+      const t = performance.now();
+      while (jobs.length && performance.now() - t < 6) {
+        const j = jobs.pop();
+        WK.batch.saved += batchInto(j.parent, j.list);
+      }
+      const d = performance.now() - t;
+      WK.batch.ms += d;
+      WK.batch.longest = Math.max(WK.batch.longest, d);
+      invalidate();
+      if (jobs.length) {
+        WK.batch.slices++;
+        later(step, 0);
+      } else WK.batch.done = true;
+    };
+    later(step, 0);
+  }
+
+  // ---------- people: realistic avatars instead of chibis ----------
+  // The avatars are Microsoft Rocketbox (MIT), in public/office/people.js (rebuilt by docs/ui-sandbox/2026-11-18-office-walk-pack.mjs). The
+  // scene keeps every chibi rig, because its code moves and poses them; in people mode the rig is hidden and a person
+  // rides on it, so walks, bobbing, status marks and cards all still work. Desks are raised to a person's height.
+  const PEOPLE = OFFICE_PEOPLE;
+  let gone = false; // set by destroy()
+  const PPL = { ready: null, loaded: false, AV: {}, CLIP: {}, TEX: {}, list: [], run: 0 };
+  /** What a seated person does, by the agent's state: at ease when idle, typing when busy (see personType). */
+  const sitClip = (st, turn) =>
+    st === "busy"
+      ? "sit_table_breathe_01"
+      : st === "waiting"
+        ? "sit_table_idle_waiting_01"
+        : st === "stuck"
+          ? ["sit_table_idle_scratch_head", "sit_table_gestic_thoughtful"][turn % 2]
+          : st === "shell"
+            ? "sit_table_idle_look_around"
+            : ["sit_table_idle_relaxed_01", "sit_table_idle_roll_head", "sit_table_idle_relaxed_01", "sit_table_idle_yawn"][turn % 4];
+  /** Never settles once the scene is destroyed: a scene that went away while its files were read must not build or draw again. */
+  const whileAlive = (p) => {
+    const stop = () => new Promise(() => {});
+    return p.then(
+      (v) => (gone ? stop() : v),
+      (e) => (gone ? stop() : Promise.reject(e)),
+    );
+  };
+  const peopleLoad = () => whileAlive(peopleFiles());
+  function peopleFiles() {
+    return (PPL.ready ??= (async () => {
+      if (!window.WALK) await officeAsset(ASSETS + "people.js");
+      const [fbx, su] = await Promise.all([import("three/addons/loaders/FBXLoader.js"), import("three/addons/utils/SkeletonUtils.js")]);
+      PPL.FBXLoader = fbx.FBXLoader;
+      PPL.clone = su.clone;
+      PPL.texL = new THREE.TextureLoader();
+      // scenery: real textures and furniture from Poly Haven, when its file is beside the page (people mode works without)
+      if (!window.WALKENV) await officeAsset(ASSETS + "env.js").catch(() => {});
+      PPL.env = {};
+      if (window.WALKENV) {
+        const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js"),
+          loader = new GLTFLoader();
+        await Promise.all(
+          Object.entries(window.WALKENV.models).map(
+            ([id, text]) =>
+              new Promise((ok) =>
+                loader.parse(
+                  text,
+                  "",
+                  (g) => {
+                    const box = new THREE.Box3().setFromObject(g.scene);
+                    PPL.env[id] = { scene: g.scene, min: box.min, size: box.getSize(new THREE.Vector3()), mid: box.getCenter(new THREE.Vector3()) };
+                    // kept for the life of the page: a rebuild must not dispose what every copy shares
+                    g.scene.traverse((o) => {
+                      if (!o.isMesh) return;
+                      SHARED.add(o.geometry).add(o.material);
+                      for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap"]) if (o.material[k]) warm(o.material[k]);
+                    });
+                    ok();
+                  },
+                  () => ok(),
+                ),
+              ),
+          ),
+        );
+      }
+      PPL.loaded = true;
+    })());
+  }
+  /** The same geometry with its triangles sorted by material, so that each material is drawn once instead of once per group. */
+  function byMaterial(geo) {
+    if (geo.index || geo.groups.length < 2) return geo;
+    const groups = [...geo.groups].sort((a, b) => a.materialIndex - b.materialIndex),
+      out = new THREE.BufferGeometry();
+    for (const [name, at] of Object.entries(geo.attributes)) {
+      const arr = new at.array.constructor(at.array.length);
+      let w = 0;
+      for (const g of groups) {
+        arr.set(at.array.subarray(g.start * at.itemSize, (g.start + g.count) * at.itemSize), w);
+        w += g.count * at.itemSize;
+      }
+      out.setAttribute(name, new THREE.BufferAttribute(arr, at.itemSize, at.normalized));
+    }
+    let start = 0;
+    for (const g of groups) {
+      const last = out.groups.at(-1);
+      if (last && last.materialIndex === g.materialIndex) last.count += g.count;
+      else out.addGroup(start, g.count, g.materialIndex);
+      start += g.count;
+    }
+    return out;
+  }
+  // A texture goes to the graphics card as soon as it is read, not the first time its owner comes into view: that
+  // upload, in the middle of a walk, was a frame of 37 ms.
+  const warm = (t) => renderer.initTexture(t);
+  const personTex = (k) =>
+    (PPL.TEX[k] ??= window.WALK.tex[k] ? Object.assign(PPL.texL.load(window.WALK.tex[k], warm), { colorSpace: THREE.SRGBColorSpace }) : null);
+  /** A fresh copy of avatar `id`, 1.75 units tall times `k`, with its mixer. */
+  function person(id, k = 1) {
+    if (!PPL.AV[id]) {
+      const warn = console.warn;
+      console.warn = () => {}; // the FBX names TGA files that are not shipped; the maps are set just below
+      const root = new PPL.FBXLoader(new THREE.LoadingManager()).parse(Uint8Array.from(atob(window.WALK.fbx[id]), (c) => c.charCodeAt(0)).buffer, "");
+      console.warn = warn;
+      for (const c of [...root.children]) if (c.isLight) root.remove(c);
+      root.traverse((n) => {
+        if (!n.isSkinnedMesh) return;
+        n.frustumCulled = false;
+        n.castShadow = true;
+        n.geometry = byMaterial(n.geometry);
+        n.material = [].concat(n.material).map((m) => {
+          const map = personTex(m.name);
+          return new THREE.MeshLambertMaterial(
+            !map ? { color: 0x8a8a8a } : m.name.endsWith("opacity") ? { map, alphaTest: 0.4, side: THREE.DoubleSide } : { map },
+          );
+        });
+      });
+      root.userData.restY = root.getObjectByName("Bip01").position.y;
+      PPL.AV[id] = root;
+    }
+    const root = PPL.clone(PPL.AV[id]);
+    root.scale.setScalar(0.01 * k);
+    return { id, root, k, mixer: new THREE.AnimationMixer(root), act: {}, cur: "", restY: root.userData.restY };
+  }
+  /** Rocketbox clips also move a helper node that the avatars do not have. */
+  const boneTrack = (t) => !t.n.startsWith("MotionExtractionHelper");
+  function personClip(name, restY) {
+    const c = window.WALK.clips[name],
+      k = restY / window.WALK.clips.walk_neutral.rest; // the standing skeleton: a sitting clip's own rest pose is already seated
+    return (PPL.CLIP[name + k.toFixed(3)] ??= new THREE.AnimationClip(
+      name,
+      c.d,
+      c.tracks.filter(boneTrack).map((t) =>
+        t.n.endsWith(".position")
+          ? new THREE.VectorKeyframeTrack(
+              t.n,
+              t.t,
+              t.v.map((v, i) => (i % 3 === 1 ? v * k : v)),
+            )
+          : new THREE.QuaternionKeyframeTrack(t.n, t.t, t.v),
+      ),
+    ));
+  }
+  /** Cross-fades a person to clip `name`. */
+  function personPlay(p, name, fade = 0.25) {
+    if (p.cur === name) return p.act[name];
+    const a = (p.act[name] ??= p.mixer.clipAction(personClip(name, p.restY)));
+    a.reset().play();
+    if (p.cur) p.act[p.cur].crossFadeTo(a, fade, false);
+    p.cur = name;
+    return a;
+  }
+  /** Chibi desks are low: in people mode every seated character gets a desk of a person's height and a chair. */
+  /** People sit at real desks: the chibi desk of each seated agent is hidden and a desk of the walk demo takes its place. */
+  function peopleDesks() {
+    const all = [...agents3d, ...extras()],
+      groups = new Set(all.map((it) => it.group));
+    for (const it of all) {
+      if (it.inYard || it.data.courier) continue;
+      for (const c of it.group.children) {
+        if (c === it.hud || c === it.ch.g || groups.has(c)) continue;
+        c.visible = false; // the chibi desk, its stool, a keeper's lamp post (the lamp stays clickable)
+      }
+      realDesk(it);
+    }
+  }
+
+  // ---------- realism: in people mode the scene is drawn like 2026-11-18-office-walk.html ----------
+  // Same map, same data. Physical materials instead of toon shading, no ink outlines, one sun that casts shadows, a room
+  // environment for reflections, brick and planks painted at 1024 px with relief, and real desks: steel legs, two
+  // screens that show the agent's state, a keyboard, a mug, an office chair.
+  const REAL = {};
+  const realCanvas = (w, h, draw) => {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    draw(c.getContext("2d"), w, h);
+    return c;
+  };
+  let rs = 11;
+  const rr = () => (rs = (rs * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const brickDraw = (bump) => (g, w, h) => {
+    rs = 11;
+    g.fillStyle = bump ? "#3a3a3a" : "#8f8477";
+    g.fillRect(0, 0, w, h);
+    const rows = 16,
+      cols = 5,
+      bh = h / rows,
+      bw = w / cols;
+    for (let r = 0; r < rows; r++)
+      for (let c = -1; c <= cols; c++) {
+        const x = c * bw + (r % 2 ? bw / 2 : 0),
+          k = rr(),
+          l = k < 0.12 ? 20 : k > 0.95 ? 46 : 27 + rr() * 11;
+        g.fillStyle = bump ? `hsl(0,0%,${62 + rr() * 22}%)` : `hsl(${10 + rr() * 12},${k > 0.95 ? 14 : 28 + rr() * 16}%,${l}%)`;
+        g.fillRect(x + 3, r * bh + 3, bw - 6, bh - 6);
+        if (!bump) {
+          g.fillStyle = `rgba(${rr() < 0.5 ? "255,240,220" : "30,10,5"},${0.05 + rr() * 0.1})`;
+          g.fillRect(x + 3 + rr() * bw * 0.5, r * bh + 3, bw * (0.2 + rr() * 0.3), bh - 6);
+        }
+      }
+    for (let i = 0; i < 14000; i++) {
+      g.fillStyle = `rgba(${rr() < 0.5 ? 0 : 255},${rr() < 0.5 ? 0 : 255},${rr() < 0.5 ? 0 : 255},0.045)`;
+      g.fillRect(rr() * w, rr() * h, 2, 2);
+    }
+  };
+  const planksDraw = (base, vary) => (g, w, h) => {
+    rs = 23;
+    const n = 8,
+      bw = w / n;
+    for (let i = 0; i < n; i++) {
+      let y = -rr() * 500;
+      while (y < h) {
+        const len = 380 + rr() * 420;
+        g.fillStyle = `hsl(${base[0] + rr() * 4},${base[1] + rr() * 5}%,${base[2] + rr() * vary}%)`;
+        g.fillRect(i * bw, y, bw, len);
+        g.strokeStyle = "rgba(20,10,4,0.55)";
+        g.lineWidth = 2;
+        g.strokeRect(i * bw + 1, y + 1, bw - 2, len - 2);
+        for (let k = 0; k < 9; k++) {
+          g.strokeStyle = `rgba(30,14,4,${0.05 + rr() * 0.09})`;
+          g.lineWidth = 1;
+          const gx = i * bw + rr() * bw;
+          g.beginPath();
+          g.moveTo(gx, y);
+          g.bezierCurveTo(gx + 6, y + len * 0.3, gx - 6, y + len * 0.7, gx + 2, y + len);
+          g.stroke();
+        }
+        y += len;
+      }
+    }
+  };
+  /** Canvas `key` as a texture repeated (rx, ry). The canvases are painted once per page. */
+  function realTex(key, rx, ry, srgb = true) {
+    const DRAW = { brick: brickDraw(false), brickB: brickDraw(true), floor: planksDraw([26, 40, 30], 6), desk: planksDraw([30, 46, 46], 7) };
+    REAL.c ??= {};
+    const t = new THREE.CanvasTexture((REAL.c[key] ??= realCanvas(1024, 1024, DRAW[key])));
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(rx, ry);
+    t.anisotropy = 8;
+    return t;
+  }
+  /** A physical material kept for the life of the page (in SHARED, so rebuilds do not dispose it). */
+  const keep = (key, make) => {
+    if (!REAL[key]) SHARED.add((REAL[key] = make()));
+    return REAL[key];
+  };
+  /** Brick (with relief) or planks, repeated to fit a surface of w × h units. */
+  const realMat = (kind, w, h) =>
+    keep(
+      kind + Math.round(w) + "x" + Math.round(h),
+      () =>
+        envTex(kind, w, h) ??
+        (kind === "brick"
+          ? new THREE.MeshStandardMaterial({
+              map: realTex("brick", w / 1.15, h / 1.2),
+              bumpMap: realTex("brickB", w / 1.15, h / 1.2, false),
+              bumpScale: 2.2,
+              roughness: 0.93,
+            })
+          : new THREE.MeshStandardMaterial({ map: realTex(kind, w / 1.6, h / 1.6), roughness: kind === "floor" ? 0.58 : 0.6 })),
+    );
+  /** Brick or floor from the scenery file (colour, relief and roughness photographs), repeated to its real size; null without the file. */
+  function envTex(kind, w, h) {
+    const e = window.WALKENV?.tex[kind];
+    if (!e) return null;
+    const load = (url, srgb) => {
+      const t = PPL.texL.load(url, warm);
+      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(w / e.size, h / e.size);
+      t.anisotropy = 8;
+      return t;
+    };
+    return new THREE.MeshStandardMaterial({ map: load(e.map, true), normalMap: load(e.nor), roughnessMap: load(e.rough), roughness: 1 });
+  }
+  const stdMat = (c, r = 0.8, m = 0) => keep(`m${c}|${r}|${m}`, () => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m }));
+  const stHex = (st) => "#" + (C[st] ?? C.idle).toString(16).padStart(6, "0");
+  /** A screen of code with a bar in the state's colour; kind 1 is a terminal. */
+  const realScreen = (st, kind) =>
+    keep(`s${stHex(st)}${kind}`, () => {
+      rs = kind * 7 + 3;
+      const t = new THREE.CanvasTexture(
+        realCanvas(512, 320, (g, w, h) => {
+          g.fillStyle = "#12141c";
+          g.fillRect(0, 0, w, h);
+          g.fillStyle = stHex(st);
+          g.fillRect(0, 0, w, 22);
+          g.fillStyle = "#1b1e29";
+          g.fillRect(0, 22, kind ? w : 96, h);
+          const cols = ["#7aa2f7", "#9ece6a", "#e0af68", "#bb9af7", "#c0caf5", "#565f89"];
+          for (let y = 36; y < h - 8; y += 13) {
+            if (kind) {
+              g.fillStyle = y % 39 < 13 ? "#9ece6a" : "#c0caf5";
+              g.fillRect(12, y, 6, 6);
+              g.fillStyle = "#a9b1d6";
+              g.fillRect(26, y, 60 + rr() * 380, 6);
+              continue;
+            }
+            let x = 108 + ((rr() * 4) | 0) * 14;
+            for (let k = 0; k < 2 + rr() * 4 && x < w - 40; k++) {
+              const len = 18 + rr() * 80;
+              g.fillStyle = cols[(rr() * cols.length) | 0];
+              g.fillRect(x, y, len, 6);
+              x += len + 8;
+            }
+            g.fillStyle = "#3b4261";
+            g.fillRect(12, y, 40 + rr() * 40, 5);
+          }
+        }),
+      );
+      t.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
+    });
+  const realLamp = (st) => keep(`l${stHex(st)}`, () => new THREE.MeshBasicMaterial({ color: C[st] ?? C.idle, toneMapped: false }));
+  /** The walk demo's desk and chair in front of a seated agent; a subagent gets a small desk with a laptop. */
+  function realDesk(it) {
+    const helper = !!it.data.helper,
+      w = helper ? 1.1 : 1.6,
+      g = new THREE.Group(),
+      steel = stdMat(0x1b1c1f, 0.55, 0.7),
+      chrome = stdMat(0xb9bec4, 0.3, 0.9),
+      dark = stdMat(0x1c1d21, 0.6),
+      wood = realMat("desk", 1.6, 0.8);
+    const bx = (p, sx, sy, sz, x, y, z, m) => {
+      const o = new THREE.Mesh(G.box, m);
+      o.scale.set(sx, sy, sz);
+      o.position.set(x, y + sy / 2, z);
+      p.add(o);
+      return o;
+    };
+    // The sitter is at the group's origin facing +z; the demo's desk has its sitter on its own +z side. Measured on the
+    // sitting clips: the wrists are 0.21 in front of the origin and 0.765 up, the hips 0.1 behind it and 0.575 up. So
+    // the desk's near edge is at 0.12, the keys under the fingers at 0.3, the seat under the thighs. The top is at
+    // 0.715: the clips that rest the forearms on the table have the elbow's underside there, and a higher top (it was
+    // 0.75) had wrists, elbows and fingertips 2 to 4 cm inside the wood.
+    const top = 0.715;
+    g.position.set(0, 0, 0.52);
+    g.rotation.y = Math.PI;
+    bx(g, w, 0.035, 0.8, 0, top - 0.035, 0, wood);
+    for (const sd of [-1, 1]) {
+      bx(g, 0.05, top - 0.035, 0.05, sd * (w / 2 - 0.07), 0, -0.33, steel);
+      bx(g, 0.05, top - 0.035, 0.05, sd * (w / 2 - 0.07), 0, 0.33, steel);
+      bx(g, 0.05, 0.04, 0.7, sd * (w / 2 - 0.07), top - 0.075, 0, steel);
+    }
+    bx(g, w - 0.14, 0.04, 0.04, 0, top - 0.075, -0.33, steel);
+    it.realScreens = [];
+    const screen = (p, sx, sy, x, y, z, kind) => {
+      const o = new THREE.Mesh(G.plane, realScreen(it.status, kind));
+      o.scale.set(sx, sy, 1);
+      o.position.set(x, y, z);
+      o.userData.noBatch = true; // its picture follows the agent's state
+      p.add(o);
+      it.realScreens.push([o, kind]);
+      return o;
+    };
+    if (helper) {
+      // further from the sitter than the keys of the big desk: a hand stretched out on the table stops short of the lid
+      bx(g, 0.34, 0.012, 0.24, 0, top, 0.04, stdMat(0x9aa0a8, 0.4, 0.6));
+      const lid = new THREE.Group();
+      lid.position.set(0, top + 0.012, -0.08);
+      lid.rotation.x = -0.45; // open wide: a hand stretched out on the table stops short of it
+      g.add(lid);
+      bx(lid, 0.34, 0.22, 0.012, 0, 0, 0, stdMat(0x9aa0a8, 0.4, 0.6));
+      screen(lid, 0.31, 0.19, 0, 0.11, 0.008, 1);
+    } else
+      for (const sd of [-1, 1]) {
+        const m = new THREE.Group();
+        m.position.set(sd * 0.31, top, -0.2);
+        m.rotation.y = -sd * 0.2;
+        g.add(m);
+        bx(m, 0.2, 0.012, 0.16, 0, 0, 0, steel);
+        bx(m, 0.04, 0.16, 0.03, 0, 0, -0.02, steel);
+        bx(m, 0.6, 0.36, 0.025, 0, 0.12, 0, stdMat(0x101114, 0.5));
+        screen(m, 0.57, 0.33, 0, 0.3, 0.014, sd > 0 ? 1 : 0);
+        if (sd > 0) {
+          const l = new THREE.Mesh(G.cyl, realLamp(it.status));
+          l.scale.set(0.032, 0.08, 0.032);
+          l.position.set(0.22, 0.56, 0);
+          l.userData.noBatch = true;
+          m.add(l);
+          it.realLamp = l;
+        }
+      }
+    if (!helper) {
+      bx(g, 0.42, 0.012, 0.14, 0, top, 0.2, dark); // keyboard, under the fingers; thin, because resting forearms lie across it
+      bx(g, 0.06, 0.025, 0.1, -0.34, top, 0.2, dark); // mouse, by the right hand
+    }
+    const mug = new THREE.Mesh(G.cyl, stdMat([0xe8e2d6, 0xc94f3d, 0x2f4a43, 0xf2c14e][(CH.hashOf(it.data.name ?? "") * 4) | 0], 0.5));
+    mug.scale.set(0.04, 0.09, 0.04);
+    mug.position.set(w / 2 - 0.2, top + 0.045, 0.05);
+    g.add(mug);
+    // office chair under the sitter
+    const c = new THREE.Group(),
+      cm = stdMat(0x26282c, 0.9);
+    c.position.set(0, 0, 0.5);
+    g.add(c);
+    bx(c, 0.48, 0.07, 0.46, 0, 0.385, 0, cm); // the seat's top is under the knees' underside
+    // the back stands behind the seat and leans away: a sitter who leans back (yawn, at ease) had the chest 12 cm inside it
+    bx(c, 0.44, 0.52, 0.06, 0, 0.54, 0.33, cm).rotation.x = 0.2;
+    const pole = new THREE.Mesh(G.cyl, chrome);
+    pole.scale.set(0.028, 0.33, 0.028);
+    pole.position.set(0, 0.245, 0);
+    c.add(pole);
+    // five feet, turned so that one points straight ahead between the sitter's shoes and none lies under them
+    for (let i = 0; i < 5; i++) {
+      const a = (i + 0.5) * 1.2566;
+      bx(c, 0.05, 0.035, 0.3, Math.sin(a) * 0.15, 0.05, Math.cos(a) * 0.15, steel).rotation.y = a;
+    }
+    for (const sd of [-1, 1]) bx(c, 0.04, 0.03, 0.26, sd * 0.25, 0.6, 0.05, steel);
+    it.realSt = it.status;
+    it.group.add(g);
+  }
+  /** Physical materials, no outlines, shadows from one sun, a room environment. Runs after each build in people mode. */
+  function peopleReal() {
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    REAL.env ??= new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = REAL.env;
+    scene.environmentIntensity = 0.42;
+    renderer.toneMappingExposure = 1.12;
+    hemi.intensity = 0.95;
+    world.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(world),
+      c = box.getCenter(new THREE.Vector3()),
+      r = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / 2 + 2;
+    moon.intensity = 2.8;
+    moon.color.setHex(0xffd3a0);
+    moon.position.copy(c).add(new THREE.Vector3(-18, 34, 22));
+    moon.target.position.copy(c);
+    scene.add(moon.target);
+    moon.castShadow = (WK.q.level ?? 0) < 1;
+    Object.assign(moon.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 140 });
+    moon.shadow.camera.updateProjectionMatrix();
+    moon.shadow.mapSize.set(2048, 2048);
+    moon.shadow.bias = -0.0006;
+    moon.shadow.normalBias = 0.04;
+    const conv = new Map(),
+      ink = [],
+      b = new THREE.Box3();
+    world.traverse((o) => {
+      if (!o.isMesh || o.isSkinnedMesh) return;
+      if (o.material === INK) return void ink.push(o); // the outline is a cartoon device
+      const m = o.material;
+      if (m?.isMeshToonMaterial) {
+        let n = conv.get(m);
+        if (!n) {
+          const l = 0.3 * m.color.r + 0.59 * m.color.g + 0.11 * m.color.b,
+            metal = l < 0.06; // the near-black parts are steel
+          n = new THREE.MeshStandardMaterial({
+            color: m.color,
+            map: m.map,
+            roughness: metal ? 0.5 : 0.82,
+            metalness: metal ? 0.55 : 0,
+            transparent: m.transparent,
+            opacity: m.opacity,
+            side: m.side,
+            depthWrite: m.depthWrite,
+          });
+          conv.set(m, n);
+          m.dispose(); // not its map: the new material keeps it
+        }
+        o.material = n;
+      }
+      b.setFromObject(o);
+      o.receiveShadow = true;
+      o.castShadow = !o.material.transparent && b.max.y - b.min.y > 0.15 && !o.material.isMeshBasicMaterial;
+    });
+    for (const o of ink) o.removeFromParent();
+  }
+  /** The walk demo's plant: a pale pot and many thin leaves. Replaces the chibi plant in people mode. */
+  function realPlant() {
+    const real = envModel("potted_plant_04", { h: 1.45 });
+    if (real) return real;
+    const g = new THREE.Group(),
+      pot = new THREE.Mesh(G.cyl, stdMat(0xcfc6ba, 0.7));
+    pot.scale.set(0.24, 0.42, 0.24);
+    pot.position.y = 0.21;
+    g.add(pot);
+    const stem = new THREE.Mesh(G.cyl, stdMat(0x4a3524, 0.9));
+    stem.scale.set(0.025, 0.8, 0.025);
+    stem.position.y = 0.8;
+    g.add(stem);
+    const leaves = [0x35592f, 0x436b3a, 0x2a4a2c, 0x4d7440].map((c) => stdMat(c, 0.75));
+    rs = 31;
+    for (let i = 0; i < 22; i++) {
+      const a = rr() * 7,
+        r = 0.08 + rr() * 0.34,
+        l = new THREE.Mesh(G.sph, leaves[i % 4]);
+      l.scale.set(0.09 + rr() * 0.05, 0.17 + rr() * 0.08, 0.02);
+      l.position.set(Math.cos(a) * r, 0.7 + rr() * 0.85, Math.sin(a) * r);
+      l.rotation.set((rr() - 0.5) * 1.6, a, (rr() - 0.5) * 1.6);
+      g.add(l);
+    }
+    return g;
+  }
+  // Real-looking versions of the props every map shares. Each stands on the floor at its group's origin, like the
+  // chibi prop it replaces, and is built from the shared boxes, cylinders and spheres with physical materials.
+  const rBox = (p, sx, sy, sz, x, y, z, m) => {
+    const o = new THREE.Mesh(G.box, m);
+    o.scale.set(sx, sy, sz);
+    o.position.set(x, y + sy / 2, z);
+    p.add(o);
+    return o;
+  };
+  const rCyl = (p, r, h, x, y, z, m) => {
+    const o = new THREE.Mesh(G.cyl, m);
+    o.scale.set(r, h, r);
+    o.position.set(x, y + h / 2, z);
+    p.add(o);
+    return o;
+  };
+  const rSph = (p, sx, sy, sz, x, y, z, m) => {
+    const o = new THREE.Mesh(G.sph, m);
+    o.scale.set(sx, sy, sz);
+    o.position.set(x, y, z);
+    p.add(o);
+    return o;
+  };
+  /**
+   * A copy of furniture `id` from the scenery file, standing on the floor at its group's origin, or null without the
+   * file. `fit.h` or `fit.w` scales it to a height or a width; otherwise it keeps its real size.
+   */
+  function envModel(id, fit = {}) {
+    const e = PPL.env?.[id];
+    if (!e) return null;
+    const g = new THREE.Group(),
+      m = e.scene.clone(true),
+      k = fit.h ? fit.h / e.size.y : fit.w ? fit.w / e.size.x : 1;
+    m.scale.multiplyScalar(k);
+    m.position.set(-e.mid.x * k, -e.min.y * k, -e.mid.z * k);
+    g.add(m);
+    return g;
+  }
+  /** A floor lamp: steel foot and pole, a linen shade that glows. */
+  function realFloorLamp() {
+    const g = new THREE.Group(),
+      steel = stdMat(0x1b1c1f, 0.5, 0.7);
+    rCyl(g, 0.17, 0.025, 0, 0, 0, steel);
+    rCyl(g, 0.013, 1.5, 0, 0.02, 0, steel);
+    rCyl(
+      g,
+      0.21,
+      0.3,
+      0,
+      1.42,
+      0,
+      keep("shade", () => new THREE.MeshStandardMaterial({ color: 0xf1e3c8, emissive: 0xffc98a, emissiveIntensity: 0.55, roughness: 0.9 })),
+    );
+    return g;
+  }
+  /** A steel and wood shelf unit full of books. */
+  function realShelf() {
+    const real = envModel("steel_frame_shelves_03", { h: 2.0 });
+    if (real) return real;
+    const g = new THREE.Group(),
+      steel = stdMat(0x1b1c1f, 0.55, 0.7),
+      wood = realMat("desk", 1.6, 0.8),
+      BOOK = [0x8c3b2e, 0x2f4a43, 0xd9b26a, 0x34495e, 0xe8e2d6, 0x6b4a7a, 0xc96b3b, 0x4a6b8a];
+    rBox(g, 1.44, 2.0, 0.02, 0, 0, -0.17, steel);
+    for (const sd of [-1, 1]) rBox(g, 0.035, 2.0, 0.36, sd * 0.72, 0, 0, steel);
+    rs = 41;
+    for (let r = 0; r < 5; r++) {
+      const y = 0.06 + r * 0.39;
+      rBox(g, 1.44, 0.03, 0.36, 0, y, 0, wood);
+      for (let x = -0.66; x < 0.62;) {
+        const bw = 0.03 + rr() * 0.05,
+          bh = 0.2 + rr() * 0.13;
+        if (rr() < 0.82) rBox(g, bw, bh, 0.22, x + bw / 2, y + 0.03, 0, stdMat(BOOK[(rr() * BOOK.length) | 0], 0.85));
+        x += bw + 0.006 + (rr() < 0.12 ? 0.22 : 0);
+      }
+    }
+    return g;
+  }
+  /** A tree for the yard: a trunk and a crown of leaves in several greens. */
+  function realTree() {
+    const g = new THREE.Group(),
+      leaves = [0x35592f, 0x436b3a, 0x2a4a2c, 0x4d7440].map((c) => stdMat(c, 0.85));
+    rCyl(g, 0.11, 1.7, 0, 0, 0, stdMat(0x4a3524, 0.95));
+    rs = 53;
+    for (let i = 0; i < 11; i++) {
+      const a = rr() * 6.28,
+        r = rr() * 0.55,
+        k = 0.42 + rr() * 0.3;
+      rSph(g, k, k * 0.85, k, Math.cos(a) * r, 1.9 + rr() * 0.95, Math.sin(a) * r, leaves[i % 4]);
+    }
+    return g;
+  }
+  /** A window with a white frame and the afternoon sky behind the glass. Its middle is 1 above the group's origin. */
+  function realWindow() {
+    const g = new THREE.Group(),
+      frame = stdMat(0xe9e6df, 0.6),
+      sky = keep("sky", () => {
+        const t = new THREE.CanvasTexture(
+          realCanvas(64, 128, (c) => {
+            const gr = c.createLinearGradient(0, 0, 0, 128);
+            gr.addColorStop(0, "#8fb6e0");
+            gr.addColorStop(0.6, "#f2d6a8");
+            gr.addColorStop(1, "#f0b47c");
+            c.fillStyle = gr;
+            c.fillRect(0, 0, 64, 128);
+          }),
+        );
+        t.colorSpace = THREE.SRGBColorSpace;
+        return new THREE.MeshBasicMaterial({ map: t });
+      });
+    const pane = new THREE.Mesh(G.plane, sky);
+    pane.scale.set(1.4, 1.6, 1);
+    pane.position.set(0, 1.0, 0.01);
+    g.add(pane);
+    for (const x of [-0.72, 0, 0.72]) rBox(g, 0.06, 1.7, 0.08, x, 0.15, 0.03, frame);
+    for (const y of [0.15, 0.97, 1.79]) rBox(g, 1.5, 0.06, 0.08, 0, y, 0.03, frame);
+    rBox(g, 1.7, 0.05, 0.22, 0, 0.1, 0.08, frame);
+    return g;
+  }
+  /** The kit slots: coffee bar, cat, armchair, printer, water cooler, vending machine. Other slots keep their own shape. */
+  function realProp(slot) {
+    const g = new THREE.Group(),
+      steel = stdMat(0x1b1c1f, 0.55, 0.7),
+      chrome = stdMat(0xb9bec4, 0.3, 0.9);
+    if (slot === "bar") {
+      const real = envModel("CoffeeCart_01");
+      if (real) return real;
+      rBox(g, 1.6, 0.9, 0.6, 0, 0, 0, stdMat(0x27433c, 0.7));
+      rBox(g, 1.7, 0.04, 0.68, 0, 0.9, 0, realMat("desk", 1.6, 0.8));
+      rBox(g, 0.38, 0.36, 0.32, -0.45, 0.94, -0.05, chrome);
+      rBox(g, 0.3, 0.14, 0.02, -0.45, 1.1, 0.12, stdMat(0x101114, 0.4));
+      rCyl(g, 0.012, 0.1, -0.45, 0.98, 0.18, steel);
+      for (const [x, c] of [
+        [0.05, 0xe8e2d6],
+        [0.22, 0xc94f3d],
+        [0.39, 0xe8e2d6],
+        [0.56, 0xf2c14e],
+      ])
+        rCyl(g, 0.038, 0.085, x, 0.94, 0.08, stdMat(c, 0.5));
+      rCyl(g, 0.06, 0.2, 0.62, 0.94, -0.14, stdMat(0x6a4526, 0.6));
+      return g;
+    }
+    if (slot === "pet") {
+      // a tabby, lying with its head up; it faces +x like the chibi cat
+      const fur = stdMat(0x8a7560, 0.95),
+        dark = stdMat(0x5e4e40, 0.95);
+      rSph(g, 0.25, 0.115, 0.13, 0, 0.12, 0, fur);
+      rSph(g, 0.09, 0.085, 0.085, 0.25, 0.2, 0, fur);
+      for (const sd of [-1, 1]) {
+        const ear = new THREE.Mesh(G.cone, dark);
+        ear.scale.set(0.028, 0.06, 0.02);
+        ear.position.set(0.25, 0.3, sd * 0.05);
+        g.add(ear);
+        rSph(g, 0.07, 0.03, 0.035, 0.2, 0.035, sd * 0.07, fur);
+        rSph(g, 0.012, 0.014, 0.008, 0.325, 0.215, sd * 0.035, stdMat(0x1a1a14, 0.3));
+      }
+      rSph(g, 0.012, 0.01, 0.014, 0.335, 0.185, 0, stdMat(0x3a2a2a, 0.6));
+      const tail = new THREE.Mesh(G.cyl, dark);
+      tail.scale.set(0.02, 0.3, 0.02);
+      tail.position.set(-0.3, 0.07, 0.08);
+      tail.rotation.set(Math.PI / 2, 0, 0.9);
+      g.add(tail);
+      for (const x of [-0.1, 0.02, 0.13]) rBox(g, 0.03, 0.012, 0.2, x, 0.222, 0, dark);
+      return g;
+    }
+    if (slot === "seat") {
+      const real = envModel("modern_arm_chair_01");
+      if (real) return real;
+      const fab = stdMat(0x6b5a4a, 0.95);
+      rBox(g, 0.72, 0.2, 0.7, 0, 0.18, 0, fab);
+      rBox(g, 0.72, 0.5, 0.16, 0, 0.3, -0.3, fab);
+      for (const sd of [-1, 1]) rBox(g, 0.14, 0.34, 0.7, sd * 0.36, 0.2, 0, fab);
+      rBox(g, 0.5, 0.1, 0.5, 0, 0.36, 0.05, stdMat(0x7a6857, 1));
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) rBox(g, 0.045, 0.18, 0.045, sx * 0.34, 0, sz * 0.3, steel);
+      return g;
+    }
+    if (slot === "corner") {
+      const body = stdMat(0xe4e2dc, 0.6);
+      rBox(g, 0.72, 0.6, 0.52, 0, 0, 0, stdMat(0xb9bec4, 0.6, 0.2));
+      rBox(g, 0.56, 0.3, 0.44, 0, 0.6, 0, body);
+      rBox(g, 0.5, 0.012, 0.4, 0, 0.9, 0, stdMat(0x2a2c30, 0.4));
+      rBox(g, 0.14, 0.05, 0.012, 0.16, 0.78, 0.222, stdMat(0x101114, 0.3));
+      rBox(g, 0.34, 0.012, 0.2, 0, 0.66, 0.3, stdMat(0xf7f7f4, 0.8));
+      rBox(g, 0.32, 0.03, 0.22, 0, 0.9, -0.02, stdMat(0xf7f7f4, 0.8));
+      return g;
+    }
+    if (slot === "tall") {
+      rBox(g, 0.32, 1.0, 0.32, 0, 0, 0, stdMat(0xeeeeea, 0.5));
+      rBox(g, 0.2, 0.16, 0.02, 0, 0.62, 0.165, stdMat(0x2a2c30, 0.4));
+      for (const [x, c] of [
+        [-0.05, 0x3f7fd0],
+        [0.05, 0xd0503f],
+      ])
+        rBox(g, 0.03, 0.04, 0.03, x, 0.68, 0.18, stdMat(c, 0.4));
+      rCyl(
+        g,
+        0.13,
+        0.34,
+        0,
+        1.0,
+        0,
+        keep("water", () => new THREE.MeshStandardMaterial({ color: 0x8fc8ee, transparent: true, opacity: 0.55, roughness: 0.1 })),
+      );
+      rCyl(g, 0.05, 0.05, 0, 1.34, 0, stdMat(0x8fc8ee, 0.2));
+      return g;
+    }
+    if (slot === "stand") {
+      rBox(g, 0.95, 1.9, 0.78, 0, 0, 0, stdMat(0x1d2026, 0.5, 0.3));
+      const front = new THREE.Mesh(
+        G.plane,
+        keep("vend", () => {
+          const t = new THREE.CanvasTexture(
+            realCanvas(256, 512, (c, w, h) => {
+              c.fillStyle = "#0f1217";
+              c.fillRect(0, 0, w, h);
+              rs = 61;
+              const cols = ["#d94f3d", "#f2c14e", "#3f9d6a", "#4f8cff", "#e8e2d6", "#b46ad9"];
+              for (let r = 0; r < 6; r++) {
+                c.fillStyle = "#e9eef5";
+                c.fillRect(10, 22 + r * 78, w - 20, 66);
+                for (let k = 0; k < 6; k++) {
+                  c.fillStyle = cols[(rr() * cols.length) | 0];
+                  c.fillRect(18 + k * 37, 30 + r * 78, 26, 50);
+                }
+              }
+            }),
+          );
+          t.colorSpace = THREE.SRGBColorSpace;
+          return new THREE.MeshBasicMaterial({ map: t });
+        }),
+      );
+      front.scale.set(0.62, 1.5, 1);
+      front.position.set(-0.12, 1.02, 0.392);
+      g.add(front);
+      rBox(g, 0.18, 0.5, 0.02, 0.33, 0.95, 0.392, stdMat(0x2c3038, 0.4, 0.5));
+      rBox(g, 0.6, 0.14, 0.03, -0.12, 0.1, 0.392, stdMat(0x0c0d10, 0.4));
+      return g;
+    }
+    return null;
+  }
+  /** Back to the chibi look. */
+  function realOff() {
+    renderer.shadowMap.enabled = false;
+    scene.environment = null;
+    hemi.intensity = 2.1;
+    moon.intensity = 1.6;
+    moon.color.setHex(0xffffff);
+    moon.position.set(10, 18, 14);
+    moon.target.position.set(0, 0, 0);
+    moon.castShadow = false;
+  }
+
+  /**
+   * Hides every chibi and puts a person on its rig. Runs after each build, once the avatars are loaded.
+   * Nobody looks like anybody else: each character gets an avatar of its own (26 of them: skin, hair, clothes and build
+   * all differ), never the PM's, and its own height and width. Only when there are more characters than avatars does
+   * one come back, and then with another build and a tint. An avatar is read the first time it is needed, one per
+   * timer turn, so a rebuild never blocks on reading many at once.
+   */
+  function peopleApply() {
+    const run = ++PPL.run,
+      its = [...agents3d, ...extras()];
+    PPL.total = its.length;
+    peopleLoad().then(async () => {
+      const pool = Object.keys(PEOPLE).filter((id) => id !== WK.pm && window.WALK.fbx[id]),
+        taken = new Map(),
+        names = new Map();
+      for (const it of its) {
+        if (run !== PPL.run || !WK.people) return; // rebuilt or switched off meanwhile
+        const name = (it.data.name ?? "") + (it.data.parent ?? "") + (it.data.monitor ? "m" : ""),
+          seen = names.get(name) ?? 0,
+          key = name + (seen || ""), // two couriers share a name: the second is "Culi1"
+          hash = (salt) => CH.hashOf(key + salt);
+        names.set(name, seen + 1);
+        let i = Math.floor(hash("") * pool.length) % pool.length,
+          n = 0;
+        while (taken.has(pool[i]) && n++ < pool.length) i = (i + 1) % pool.length;
+        const id = pool[i],
+          again = taken.get(id) ?? 0; // only when the characters outnumber the avatars
+        taken.set(id, again + 1);
+        // reading an avatar takes a while, and so does copying a few: one new avatar, or four copies, per timer turn
+        if (!PPL.AV[id] || PPL.list.length % 4 === 3) await new Promise((r) => setTimeout(r));
+        if (run !== PPL.run || !WK.people) return;
+        const g = it.ch.g;
+        for (const c of g.children) if (c !== it.vehicle) c.visible = false;
+        const k = it.data.helper ? 0.94 : 1,
+          p = person(id, k),
+          tall = 0.95 + hash("h") * 0.1,
+          wide = 0.93 + hash("w") * 0.16;
+        p.sit = !it.inYard && !it.data.courier;
+        p.seatY = (1 - k * tall) * 0.765; // a shorter or taller sitter is raised or lowered so the wrists stay on the desk
+        for (const o of [it.ring, it.ring2]) if (o) o.visible = false; // the status ring on the floor is a chibi mark; a person's screens carry the state
+        p.root.scale.set((0.01 * k * wide) / g.scale.x, (0.01 * k * tall) / g.scale.x, (0.01 * k * wide) / g.scale.x); // the rig is scaled; the person is not
+        if (again) {
+          const tint = new THREE.Color().setHSL(hash("t"), 0.25, 0.72);
+          p.root.traverse((o) => {
+            if (o.isSkinnedMesh) o.material = o.material.map((m) => Object.assign(m.clone(), { color: tint }));
+          });
+        }
+        p.build = [tall, wide];
+        g.add(p.root);
+        g.getWorldPosition(v3p);
+        p.x = v3p.x;
+        p.z = v3p.z;
+        p.late = 0;
+        it.person = p;
+        PPL.list.push(it);
+        invalidate();
+      }
+    }, peopleFail);
+  }
+  /** The avatar file is missing: say so and go back to chibis. */
+  function peopleFail() {
+    PPL.ready = null;
+    WK.people = false;
+    store("office.people", "");
+    walkToast(tr("Thiếu bộ nhân vật (office/people.js)"));
+    walkMapChips?.();
+    build(T_CUR, false);
+  }
+  const v3p = new THREE.Vector3();
+  /** Once per drawn frame: each person sits, walks or stands by what its rig is doing. Far people move at a third of the rate. */
+  function stepPeople(dt, now) {
+    const cam = WK.on ? WK.cam : camera;
+    let i = 0;
+    for (const it of PPL.list) {
+      const p = it.person;
+      if (!p) continue;
+      if (it.realScreens && it.realSt !== it.status) {
+        it.realSt = it.status;
+        for (const [o, kind] of it.realScreens) o.material = realScreen(it.status, kind);
+        if (it.realLamp) it.realLamp.material = realLamp(it.status);
+      }
+      i++;
+      p.late += dt;
+      it.ch.g.getWorldPosition(v3p);
+      // The scene makes a chibi hop while it works, sway while it waits, and bob as it walks. A person does none of
+      // that, on every frame, also the ones its own animation skips.
+      if (!it.vehicle) it.ch.g.position.y = 0;
+      it.ch.g.rotation.z = 0;
+      // nearby people move every frame, the middle distance every second frame, far ones every third
+      const d2 = WK.on ? v3p.distanceToSquared(cam.position) : 1e9,
+        every = d2 < 64 ? 1 : d2 < 900 ? 2 : 3;
+      if ((frames + i) % every) continue;
+      const moved = Math.hypot(v3p.x - p.x, v3p.z - p.z) / Math.max(p.late, 1e-3);
+      p.x = v3p.x;
+      p.z = v3p.z;
+      const walking = moved > 0.4 && !it.vehicle, // on a scooter a person stands
+        sit = p.sit && moved <= 0.4 && !onTrip(it),
+        turn = Math.floor(now / 15000) + i; // a seated person changes what it does every quarter of a minute
+      const a = personPlay(
+        p,
+        walking ? "walk_neutral" : sit ? sitClip(it.status, turn) : it.status === "busy" && !it.vehicle ? "work_table" : "idle_look_around_01",
+        0.6,
+      );
+      a.timeScale = walking ? Math.min(1.8, Math.max(0.6, moved / (1.4 * p.k))) : 1;
+      const g = it.ch.g;
+      p.root.position.z = sit ? -0.1 / g.scale.x : 0;
+      p.root.position.y = sit ? p.seatY / g.scale.x : 0;
+      p.mixer.update(p.late);
+      // typing: the hands go to the keys (in over a moment, out again when the work stops) and the fingers tap
+      p.type = (p.type ?? 0) + ((sit && it.status === "busy" ? 1 : 0) - (p.type ?? 0)) * Math.min(1, p.late * 3);
+      p.late = 0;
+      if (p.type > 0.02) personType(it, p, now / 1000 + i * 1.7);
+    }
+  }
+  /** Chibis or people: the same data and map, built again. */
+  function setPeople(on) {
+    if (on === !!WK.people) return;
+    const go = () => {
+      WK.people = on;
+      store("office.people", on ? "1" : "");
+      PPL.list = [];
+      walkRig = null;
+      walkHolder.clear();
+      build(T_CUR, false);
+      if (WK.on) walkPlayer();
+    };
+    if (!on) return go();
+    walkToast("Đang tải nhân vật người thật…");
+    peopleLoad().then(go, () => {
+      PPL.ready = null;
+      walkToast(tr("Thiếu bộ nhân vật (office/people.js)"));
+      walkMapChips?.();
+    });
+  }
+  /** The PM's own character in people mode. */
+  function setPm(id) {
+    if (!PEOPLE[id] || id === WK.pm) return;
+    WK.pm = id;
+    store("office.pm", id);
+    walkRig = null;
+    walkHolder.clear();
+    build(T_CUR, false); // nobody else may wear the PM's character
+    if (WK.on) walkPlayer();
+  }
+
+  // ---------- walk view ----------
+  const WALK_V = 3.2,
+    RUN_V = 7.5,
+    PR = 0.38, // player radius
+    REACH = 2.6;
+  Object.assign(WK, {
+    pos: new THREE.Vector3(),
+    vel: new THREE.Vector3(),
+    yaw: 0, // where the body faces
+    camYaw: Math.PI, // where the camera looks: 0 is -z
+    pitch: 0.3,
+    dist: 6.2,
+    cur: 6.2,
+    speed: 0,
+    phase: 0,
+    keys: {},
+    until: 0, // keep drawing every frame until this time (mouse look, coasting to a stop)
+    solids: [],
+    bounds: null,
+    near: null,
+    placed: false,
+    fly: false, // free fly: the camera leaves the body and passes through everything
+    flyPos: new THREE.Vector3(),
+    y: 0, // the height of the floor under the player: 0, a deck, or part of the way up the stairs
+    pinned: 0, // seconds a movement key has been held without moving
+    next: -1,
+  });
+  const walkMoving = () =>
+    WK.keys.w ||
+    WK.keys.a ||
+    WK.keys.s ||
+    WK.keys.d ||
+    WK.keys.arrowup ||
+    WK.keys.arrowdown ||
+    WK.keys.arrowleft ||
+    WK.keys.arrowright ||
+    (WK.fly && (WK.keys[" "] || WK.keys.c));
+  WK.live = () => WK.on && (walkMoving() || performance.now() < WK.until);
+  const walkWake = (ms = 400) => {
+    WK.until = performance.now() + ms;
+    invalidate();
+  };
+
+  // Quality steps down by itself (spec 7.3). Level 1 draws at device pixel ratio 1; level 2 also draws walk view at 30
+  // frames per second. Down after one second of long frames; up again after `wait` of short work, and the wait doubles
+  // each time a step up is undone at once, so a slow machine settles instead of flickering between levels.
+  Object.assign(WK.q, { ema: 16, work: 2, slow: 0, calm: 0, last: 0, wait: 20000, upAt: -1e9 });
+  function walkSetQuality(level) {
+    const q = WK.q;
+    if (level < q.level) q.upAt = performance.now();
+    else if (performance.now() - q.upAt < 10000) q.wait = Math.min(q.wait * 2, 300000); // the step up did not hold
+    q.level = level;
+    q.slow = q.calm = 0;
+    q.ema = 16;
+    q.work = Math.min(q.work, 6);
+    renderer.setPixelRatio(level >= 1 ? 1 : Math.min(devicePixelRatio, 2));
+    if (WK.people) moon.castShadow = level < 1;
+    resize();
+    walkUi.dataset.q = level || "";
+  }
+  /** Once per drawn frame in walk view: `work` is the time this frame's script took. */
+  function walkQuality(now, work) {
+    const q = WK.q,
+      gap = now - q.last;
+    q.last = now;
+    if (!WK.live() || gap > 250) return; // not drawing continuously, or the tab was away
+    q.ema += (gap - q.ema) * 0.1;
+    q.work += (work - q.work) * 0.1; // averaged: one long frame (a collection, a label layout) is not a slow machine
+    // long frames while uncapped, or script that alone eats most of a frame
+    q.slow = (q.level < 2 && q.ema > 24) || q.work > 14 ? q.slow + gap : 0;
+    q.calm = q.work < 6 && (q.level === 2 || q.ema < 19) ? q.calm + gap : 0;
+    if (q.slow > 1000 && q.level < 2) walkSetQuality(q.level + 1);
+    else if (q.calm > q.wait && q.level > 0) walkSetQuality(q.level - 1);
+  }
+
+  // The player: one fixed chibi, never an agent's look. ponytail: reuses the scene's chibi style; a reserved skin comes with the skin work.
+  const walkHolder = new THREE.Group();
+  let walkRig = null;
+  function walkPlayer() {
+    if (walkRig) return;
+    const shadow = M(G.disc, glow(0x000000, { transparent: true, opacity: 0.28, depthWrite: false }), [0, 0.02, 0], [0.55, 0.55, 1], [-Math.PI / 2, 0, 0]);
+    const tag = label("Bạn · PM", { kind: "staff", size: 0.3, color: "#14110f", plate: "#ffd9a8", edge: "#ffd9a8" });
+    if (WK.people) {
+      if (!PPL.loaded)
+        return void peopleLoad().then(
+          () => WK.on && WK.people && walkPlayer(),
+          () => {},
+        );
+      WK.pm ??= PEOPLE[store("office.pm")] ? store("office.pm") : "Business_Male_07";
+      const p = person(WK.pm);
+      for (const n of ["idle_neutral_01", "walk_neutral", "run_neutral"]) {
+        p.act[n] = p.mixer.clipAction(personClip(n, p.restY));
+        p.act[n].play();
+        p.act[n].setEffectiveWeight(n === "idle_neutral_01" ? 1 : 0);
+      }
+      p.cur = "idle_neutral_01";
+      walkRig = { g: p.root, human: p };
+      shadow.scale.set(0.4, 0.4, 1);
+      tag.position.set(0, 2.05, 0);
+      walkHolder.add(p.root, shadow, tag);
+      return;
+    }
+    walkRig = CH.makeChibi(+ctype.value || 0, "school", 0.58);
+    walkRig.g.scale.setScalar(1.15);
+    walkRig.rest = walkRig.arms.map((a) => a.rotation.x);
+    tag.position.set(0, 2.25, 0);
+    walkHolder.add(walkRig.g, shadow, tag);
+    walkHolder.updateMatrixWorld(true);
+    if (!location.hash.includes("nobatch")) {
+      const groups = [];
+      batchChibiGroups(walkRig, groups);
+      for (const g of groups) batchInto(g.parent, g.list);
+    }
+  }
+
+  /** Floor plan from the world itself: every mesh that stands on the floor is a rectangle; high ones also stop the camera. */
+  function walkSolids() {
+    WK.dirty = false;
+    world.updateMatrixWorld(true);
+    const skip = new Set();
+    for (const it of [...agents3d, ...extras()]) skip.add(it.hud).add(it.ch?.g); // characters move: they are circles, read each frame
+    const out = [],
+      outUp = [],
+      up = WK.lay?.deck?.y ?? null,
+      b = new THREE.Box3();
+    (function walk(o) {
+      if (skip.has(o) || !o.visible) return;
+      if (o.isMesh) {
+        b.setFromObject(o);
+        const h = b.max.y - b.min.y,
+          w = b.max.x - b.min.x,
+          d = b.max.z - b.min.z,
+          m = o.material;
+        const faint = m && m.transparent && m.opacity < 0.3 && h < 1.5; // light cones and glows; glass walls are high and stay solid
+        const floor = w > 6 && d > 3 && h < 0.6;
+        if (!o.userData.batch && !o.userData.walk && h >= 0.25 && !faint && !floor) {
+          if (b.min.y < 1.3 && b.max.y > 0.12) out.push({ x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z, tall: b.max.y > 2 });
+          // the same test one floor up, for a map with a deck
+          if (up !== null && b.min.y < up + 1.3 && b.max.y > up + 0.12)
+            outUp.push({ x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z, tall: b.max.y > up + 2 });
+        }
+      }
+      for (const c of o.children) walk(c);
+    })(world);
+    WK.solids = out;
+    WK.solidsUp = outUp;
+    b.setFromObject(world);
+    WK.bounds = { x0: b.min.x + 0.5, z0: b.min.z + 0.5, x1: b.max.x - 0.5, z1: b.max.z - 0.5 };
+    walkMapStatic();
+  }
+  /** The obstacles of the floor the player is on (or of the given one). */
+  const walkFloor = (upstairs = WK.lay?.deck && WK.y > WK.lay.deck.y / 2) => (upstairs ? WK.solidsUp : WK.solids);
+  /**
+   * The height of the floor at (x, z) for someone now at height `cur`, or null where there is nothing to stand on within
+   * a step up or down: the edge of a deck, the side of the stairs. Under the low end of the stairs there is no headroom.
+   */
+  function walkHeight(x, z, cur) {
+    const L = WK.lay ?? {},
+      inside = (r) => r && x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1,
+      ramp = inside(L.stairs) ? L.stairs.y0 + ((L.stairs.y1 - L.stairs.y0) * (x - L.stairs.x0)) / (L.stairs.x1 - L.stairs.x0) : null;
+    let best = null;
+    for (const h of [0, inside(L.deck) ? L.deck.y : null, ramp]) if (h !== null && Math.abs(h - cur) <= 0.5 && (best === null || h > best)) best = h;
+    if (best === 0 && ramp !== null && ramp > 0.5 && ramp < 2.0) return null;
+    return best;
+  }
+  const walkHits = (p, s, r) => {
+    const cx = Math.max(s.x0, Math.min(p.x, s.x1)),
+      cz = Math.max(s.z0, Math.min(p.z, s.z1));
+    return (p.x - cx) ** 2 + (p.z - cz) ** 2 < (r - 0.01) ** 2;
+  };
+  const walkPeople = []; // {x, z, r} of every other character, refreshed each step
+  const v3w = new THREE.Vector3();
+  function walkReadPeople() {
+    walkPeople.length = 0;
+    for (const it of [...agents3d, ...extras()]) {
+      if (!it.ch?.g) continue;
+      it.ch.g.getWorldPosition(v3w);
+      walkPeople.push({ x: v3w.x, y: v3w.y, z: v3w.z, r: 0.32 * (it.ch.g.scale.x / 1.15) });
+    }
+  }
+  /** Pushes the player's circle out of every solid and every character. A step that would end inside one is undone. */
+  function walkCollide(p, from) {
+    const solids = walkFloor();
+    for (let k = 0; k < 4; k++) {
+      for (const s of solids) {
+        const cx = Math.max(s.x0, Math.min(p.x, s.x1)),
+          cz = Math.max(s.z0, Math.min(p.z, s.z1));
+        const dx = p.x - cx,
+          dz = p.z - cz,
+          d2 = dx * dx + dz * dz;
+        if (d2 >= PR * PR) continue;
+        if (d2 > 1e-8) {
+          const d = Math.sqrt(d2);
+          p.x = cx + (dx / d) * PR;
+          p.z = cz + (dz / d) * PR;
+        } else {
+          const l = p.x - s.x0,
+            r = s.x1 - p.x,
+            t = p.z - s.z0,
+            bt = s.z1 - p.z,
+            m = Math.min(l, r, t, bt);
+          if (m === l) p.x = s.x0 - PR;
+          else if (m === r) p.x = s.x1 + PR;
+          else if (m === t) p.z = s.z0 - PR;
+          else p.z = s.z1 + PR;
+        }
+      }
+      for (const c of walkPeople) {
+        if (Math.abs(c.y - WK.y) > 1.2) continue; // on another floor
+        const dx = p.x - c.x,
+          dz = p.z - c.z,
+          d = Math.hypot(dx, dz),
+          min = PR + c.r;
+        if (d >= min) continue;
+        if (d > 1e-4) {
+          p.x = c.x + (dx / d) * min;
+          p.z = c.z + (dz / d) * min;
+        } else p.x += min;
+      }
+    }
+    const B = WK.bounds;
+    p.x = Math.max(B.x0, Math.min(B.x1, p.x));
+    p.z = Math.max(B.z0, Math.min(B.z1, p.z));
+    if (from && solids.some((s) => walkHits(p, s, PR))) {
+      p.x = from.x;
+      p.z = from.z;
+    }
+  }
+  /** How far along a→b (0..1) the camera can go before a high solid. */
+  function walkSight(ax, az, bx, bz) {
+    let best = 1;
+    const dx = bx - ax,
+      dz = bz - az,
+      pad = 0.25;
+    for (const s of walkFloor()) {
+      if (!s.tall) continue;
+      const x0 = s.x0 - pad,
+        x1 = s.x1 + pad,
+        z0 = s.z0 - pad,
+        z1 = s.z1 + pad;
+      if (ax > x0 && ax < x1 && az > z0 && az < z1) continue;
+      let t0 = 0,
+        t1 = 1;
+      if (Math.abs(dx) < 1e-9) {
+        if (ax < x0 || ax > x1) continue;
+      } else {
+        const a = (x0 - ax) / dx,
+          c = (x1 - ax) / dx;
+        t0 = Math.max(t0, Math.min(a, c));
+        t1 = Math.min(t1, Math.max(a, c));
+      }
+      if (Math.abs(dz) < 1e-9) {
+        if (az < z0 || az > z1) continue;
+      } else {
+        const a = (z0 - az) / dz,
+          c = (z1 - az) / dz;
+        t0 = Math.max(t0, Math.min(a, c));
+        t1 = Math.min(t1, Math.max(a, c));
+      }
+      if (t0 <= t1 && t0 < best) best = t0;
+    }
+    return best;
+  }
+
+  /** The free spot nearest to (x, z) where the player's circle fits, or null when there is none within 6 units. */
+  function walkFree(x, z, upstairs = false) {
+    const B = WK.bounds,
+      p = { x, z },
+      solids = walkFloor(upstairs),
+      y = upstairs ? WK.lay.deck.y : 0;
+    const ok = () =>
+      p.x >= B.x0 &&
+      p.x <= B.x1 &&
+      p.z >= B.z0 &&
+      p.z <= B.z1 &&
+      walkHeight(p.x, p.z, y) === y &&
+      !solids.some((s) => walkHits(p, s, PR + 0.03)) &&
+      !walkPeople.some((c) => Math.abs(c.y - y) < 1.2 && Math.hypot(p.x - c.x, p.z - c.z) < PR + c.r);
+    if (ok()) return p;
+    for (let r = 0.4; r <= 6; r += 0.4)
+      for (let a = 0; a < 16; a++) {
+        p.x = x + Math.cos(a * 0.3927) * r;
+        p.z = z + Math.sin(a * 0.3927) * r;
+        if (ok()) return p;
+      }
+    return null;
+  }
+  const v3y = new THREE.Vector3();
+  /** A walking agent never ends a step inside the player: it is put back on the player's edge, so it slides round. */
+  function walkYield(it, ch) {
+    if (WK.fly || WK.y > 1.2) return;
+    ch.getWorldPosition(v3y);
+    const dx = v3y.x - WK.pos.x,
+      dz = v3y.z - WK.pos.z,
+      d = Math.hypot(dx, dz),
+      min = (PR + 0.34) * (WK.pinned > 1 ? 1.8 : 1); // a player held in place for a second gets more room
+    if (d >= min) return;
+    const nx = d > 1e-3 ? dx / d : 1,
+      nz = d > 1e-3 ? dz / d : 0;
+    v3y.x = WK.pos.x + nx * min - nz * 0.02; // the small sideways part gets a head-on agent moving round
+    v3y.z = WK.pos.z + nz * min + nx * 0.02;
+    it.group.worldToLocal(v3y);
+    ch.position.x = v3y.x;
+    ch.position.z = v3y.z;
+  }
+  /** Free fly: the camera moves where it looks, through everything, inside the map's fly bounds. The body stays put. */
+  function walkFlyStep(dt) {
+    const K = WK.keys,
+      cp = Math.cos(WK.pitch),
+      sp = Math.sin(WK.pitch),
+      B = WK.bounds;
+    wFwd.set(-Math.sin(WK.camYaw) * cp, -sp, -Math.cos(WK.camYaw) * cp);
+    wRight.set(Math.cos(WK.camYaw), 0, -Math.sin(WK.camYaw));
+    const ix = (K.d || K.arrowright ? 1 : 0) - (K.a || K.arrowleft ? 1 : 0),
+      iz = (K.w || K.arrowup ? 1 : 0) - (K.s || K.arrowdown ? 1 : 0),
+      iy = (K[" "] ? 1 : 0) - (K.c ? 1 : 0);
+    wWant.set(0, iy, 0).addScaledVector(wFwd, iz).addScaledVector(wRight, ix);
+    if (wWant.lengthSq() > 0) wWant.normalize().multiplyScalar(K.shift ? 26 : 10);
+    WK.vel.lerp(wWant, 1 - Math.exp(-dt * 8));
+    WK.flyPos.addScaledVector(WK.vel, dt);
+    WK.flyPos.x = Math.max(B.x0 - 8, Math.min(B.x1 + 8, WK.flyPos.x));
+    WK.flyPos.z = Math.max(B.z0 - 8, Math.min(B.z1 + 8, WK.flyPos.z));
+    WK.flyPos.y = Math.max(0.8, Math.min(32, WK.flyPos.y));
+    if (WK.vel.lengthSq() > 0.01) WK.until = Math.max(WK.until, performance.now() + 250);
+    WK.cam.position.copy(WK.flyPos);
+    WK.cam.lookAt(WK.flyPos.x + wFwd.x, WK.flyPos.y + wFwd.y, WK.flyPos.z + wFwd.z);
+    needs = true;
+    walkNear();
+    walkMap();
+  }
+  function walkFly(on) {
+    if (on === WK.fly || !WK.on) return;
+    WK.vel.set(0, 0, 0);
+    if (on) {
+      WK.fly = true;
+      WK.flyPos.copy(WK.cam.position); // take off from where the camera is: no jump
+      if (walkRig) walkRig.g.visible = true;
+    } else {
+      // land on the floor under the camera; where there is none, at the nearest checkpoint
+      const D = WK.lay?.deck,
+        upstairs = !!D && WK.flyPos.y > D.y && WK.flyPos.x >= D.x0 && WK.flyPos.x <= D.x1 && WK.flyPos.z >= D.z0 && WK.flyPos.z <= D.z1,
+        to = walkFree(WK.flyPos.x, WK.flyPos.z, upstairs);
+      if (to) walkGo(to.x, to.z, null, upstairs ? D.y : 0);
+      else {
+        const c = walkNearestCheckpoint(WK.flyPos.x, WK.flyPos.z);
+        walkGo(c.x, c.z);
+      }
+    }
+    walkUi.dataset.fly = WK.fly ? "on" : "";
+    walkWake();
+  }
+
+  const wFwd = new THREE.Vector3(),
+    wRight = new THREE.Vector3(),
+    wWant = new THREE.Vector3(),
+    wPivot = new THREE.Vector3(),
+    wFrom = { x: 0, z: 0 };
+  function stepWalk(dt, now) {
+    const rebuilt = WK.dirty;
+    if (rebuilt) walkSolids();
+    walkReadPeople();
+    if (rebuilt && (walkFloor().some((s) => walkHits(WK.pos, s, PR)) || walkHeight(WK.pos.x, WK.pos.z, WK.y) === null)) {
+      // the world was rebuilt under the player (an agent came or went): step to the nearest free spot, on the ground
+      const to = walkFree(WK.pos.x, WK.pos.z) ?? walkNearestCheckpoint(WK.pos.x, WK.pos.z);
+      WK.pos.set(to.x, 0, to.z);
+      WK.y = 0;
+    }
+    if (WK.fly) return walkFlyStep(dt);
+    const K = WK.keys;
+    wFwd.set(-Math.sin(WK.camYaw), 0, -Math.cos(WK.camYaw));
+    wRight.set(Math.cos(WK.camYaw), 0, -Math.sin(WK.camYaw));
+    const ix = (K.d || K.arrowright ? 1 : 0) - (K.a || K.arrowleft ? 1 : 0),
+      iz = (K.w || K.arrowup ? 1 : 0) - (K.s || K.arrowdown ? 1 : 0);
+    const moving = ix || iz,
+      run = moving && K.shift;
+    wWant.set(0, 0, 0);
+    if (moving)
+      wWant
+        .addScaledVector(wFwd, iz)
+        .addScaledVector(wRight, ix)
+        .normalize()
+        .multiplyScalar((run ? RUN_V : WALK_V) * (WK.people ? 0.58 : 1)); // a person's stride, not a chibi's
+    WK.vel.lerp(wWant, 1 - Math.exp(-dt * (moving ? 9 : 13)));
+    wFrom.x = WK.pos.x;
+    wFrom.z = WK.pos.z;
+    WK.pos.addScaledVector(WK.vel, dt);
+    walkCollide(WK.pos, wFrom);
+    const floorY = walkHeight(WK.pos.x, WK.pos.z, WK.y);
+    if (floorY === null) {
+      // nothing to stand on there (the edge of the deck, the side of the stairs): stay
+      WK.pos.x = wFrom.x;
+      WK.pos.z = wFrom.z;
+    } else WK.y += (floorY - WK.y) * Math.min(1, dt * 16);
+    WK.speed = Math.hypot(WK.pos.x - wFrom.x, WK.pos.z - wFrom.z) / Math.max(dt, 1e-4);
+    WK.pinned = moving && WK.speed < 0.2 ? WK.pinned + dt : 0;
+    if (moving) {
+      let d = Math.atan2(wWant.x, wWant.z) - WK.yaw;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      WK.yaw += d * (1 - Math.exp(-dt * 12));
+    }
+    if (moving || WK.speed > 0.05) WK.until = Math.max(WK.until, performance.now() + 250); // coast to a stop, then rest
+    walkHolder.position.set(WK.pos.x, WK.y, WK.pos.z);
+    walkHolder.rotation.y = WK.yaw;
+    const rig = walkRig;
+    if (rig?.human) {
+      // a person: idle, walk and run clips, cross-faded by speed, played at the speed the feet really move
+      const p = rig.human,
+        want = WK.speed < 0.25 ? "idle_neutral_01" : WK.speed > 3.1 ? "run_neutral" : "walk_neutral";
+      if (want !== p.cur) {
+        p.act[want].enabled = true;
+        p.act[want].setEffectiveWeight(1);
+        p.act[want].time = want === "idle_neutral_01" ? 0 : p.act[p.cur].time;
+        p.act[p.cur].crossFadeTo(p.act[want], 0.22, false);
+        p.cur = want;
+      }
+      p.act.walk_neutral.timeScale = Math.min(1.5, Math.max(0.55, WK.speed / window.WALK.clips.walk_neutral.speed));
+      p.act.run_neutral.timeScale = Math.min(1.5, Math.max(0.7, WK.speed / window.WALK.clips.run_neutral.speed));
+      p.mixer.update(dt);
+    } else if (rig) {
+      // chibis have no legs: a walk is a bob, a waddle, a lean and an arm swing
+      const k = Math.min(1, WK.speed / RUN_V),
+        go = WK.speed > 0.25 ? 1 : 0;
+      WK.phase += dt * (7 + 9 * k) * go;
+      const sw = go ? Math.sin(WK.phase) : 0;
+      rig.g.position.y = go ? Math.abs(Math.sin(WK.phase)) * (0.05 + 0.08 * k) : Math.sin(now / 600) * 0.008;
+      rig.g.rotation.z = sw * 0.05;
+      rig.body.rotation.x += ((go ? 0.07 + 0.2 * k : 0) - rig.body.rotation.x) * Math.min(1, dt * 10);
+      rig.head.rotation.z = -sw * 0.04;
+      rig.arms.forEach((a, i) => (a.rotation.x = rig.rest[i] + (i ? -1 : 1) * sw * (0.55 + 0.5 * k)));
+    }
+    // camera: over the right shoulder, pulled in by high solids
+    const sh = WK.people ? 0.45 : 0.8,
+      side = sh * walkSight(WK.pos.x, WK.pos.z, WK.pos.x + wRight.x * sh, WK.pos.z + wRight.z * sh);
+    wPivot.copy(WK.pos).addScaledVector(wRight, side);
+    wPivot.y = WK.y + (WK.people ? 1.55 : 2.0);
+    const cp = Math.cos(WK.pitch),
+      sp = Math.sin(WK.pitch);
+    const far = WK.dist * (WK.people ? 0.62 : 1); // a person is smaller on screen than a chibi: the camera sits closer
+    let allow = far * walkSight(wPivot.x, wPivot.z, wPivot.x - wFwd.x * cp * far, wPivot.z - wFwd.z * cp * far) - 0.05;
+    if (sp < 0) allow = Math.min(allow, (wPivot.y - WK.y - 0.3) / -sp);
+    else if (sp > 0 && WK.lay?.ceiling) allow = Math.min(allow, (WK.lay.ceiling - 0.4 - wPivot.y) / sp);
+    allow = Math.max(0.4, allow);
+    WK.cur = WK.cur > allow ? allow : WK.cur + (allow - WK.cur) * (1 - Math.exp(-dt * 5));
+    WK.cam.position.set(wPivot.x - wFwd.x * cp * WK.cur, wPivot.y + sp * WK.cur, wPivot.z - wFwd.z * cp * WK.cur);
+    WK.cam.lookAt(wPivot.x + wFwd.x * 4, wPivot.y - sp * 4, wPivot.z + wFwd.z * 4);
+    if (walkRig) walkRig.g.visible = WK.cur > (WK.people ? 0.8 : 1.4);
+    needs = true; // labels and pins follow the camera
+    walkNear();
+    walkMap();
+  }
+
+  // Talking: the nearest agent or monitor within reach, opened with E through the cards the overview already has.
+  function walkNear() {
+    const me = WK.fly ? WK.flyPos : WK.pos;
+    let best = WK.fly ? REACH * 2 : REACH, // from the air the reach is wider
+      hit = null;
+    for (const o of pickable) {
+      const d = o.userData.agent ?? o.userData.monitor;
+      if (!d) continue;
+      o.getWorldPosition(v3w);
+      if (!WK.fly && Math.abs(v3w.y - 1 - WK.y) > 1.8) continue; // someone on another floor: go up the stairs first
+      const dist = Math.hypot(v3w.x - me.x, v3w.z - me.z);
+      if (dist < best) {
+        best = dist;
+        hit = o;
+      }
+    }
+    WK.near = hit;
+    const open = selected || monOpen;
+    walkPrompt.style.display = hit && !open ? "block" : "none";
+    if (hit && !open) {
+      const a = hit.userData.agent,
+        name = a ? (a.data?.name ?? "") : (hit.userData.monitor.data?.name ?? hit.userData.monitor.name ?? "monitor");
+      if (walkPrompt.dataset.for !== name) {
+        walkPrompt.dataset.for = name;
+        walkPrompt.innerHTML = `<kbd>E</kbd> ${a ? "Nói chuyện với" : "Xem"} <b>${esc(name)}</b>`;
+      }
+    }
+    if (selected?.ch?.g && !selected.inYard) {
+      selected.ch.g.getWorldPosition(v3w);
+      if (Math.hypot(v3w.x - me.x, v3w.z - me.z) > (WK.fly ? REACH * 2 : REACH) + 2.5) showCard(null); // walked away
+    }
+  }
+  function walkTalk() {
+    if (selected || monOpen) {
+      showCard(null);
+      showMon(null);
+      return;
+    }
+    const o = WK.near;
+    if (!o) return;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    if (o.userData.monitor) showMon(o.userData.monitor);
+    else showCard(o.userData.agent);
+  }
+
+  /** The map's checkpoints: the PM room first, then every room the overview already lists. */
+  function walkCheckpoints() {
+    WK.pmRoom.updateMatrixWorld(true);
+    const pm = WK.pmRoom.localToWorld((WK.pmSpawn ?? new THREE.Vector3(0.1, 0, 1.35)).clone());
+    return [{ name: "Phòng PM", x: pm.x, z: pm.z }, ...roomCenters.map((r) => ({ name: tr(r.name), x: r.pos.x, z: r.pos.z }))];
+  }
+  function walkNearestCheckpoint(x, z) {
+    let best = null,
+      bd = 1e9;
+    for (const c of walkCheckpoints()) {
+      const d = Math.hypot(c.x - x, c.z - z);
+      if (d < bd) {
+        bd = d;
+        best = c;
+      }
+    }
+    return walkFree(best.x, best.z) ?? best;
+  }
+  /** Teleports the player to (x, z), facing `look` when given. A short fade, or a cut with reduced motion. Ends free fly. */
+  function walkGo(x, z, look, y = 0) {
+    const land = () => {
+      WK.fly = false;
+      walkUi.dataset.fly = "";
+      WK.pos.set(x, 0, z);
+      WK.y = y;
+      WK.vel.set(0, 0, 0);
+      if (look) {
+        WK.yaw = Math.atan2(look.x - x, look.z - z);
+        WK.camYaw = Math.atan2(-(look.x - x), -(look.z - z));
+      }
+      WK.pitch = Math.max(-0.35, Math.min(1.2, WK.pitch)); // back inside the walking range after a flight
+      WK.cur = WK.dist;
+      walkFadeEl.style.opacity = 0;
+      walkWake(600);
+    };
+    if (reduced) return land();
+    walkFadeEl.style.opacity = 1;
+    later(land, 130);
+  }
+  function walkToCheckpoint(i) {
+    const c = walkCheckpoints()[i];
+    if (!c) return;
+    // a checkpoint on a deck (the loft's Monitor mezzanine) is reached upstairs
+    const D = WK.lay?.deck,
+      upstairs = !!D && c.x >= D.x0 && c.x <= D.x1 && c.z >= D.z0 && c.z <= D.z1,
+      to = walkFree(c.x, c.z, upstairs) ?? (upstairs ? null : c);
+    if (to) walkGo(to.x, to.z, null, upstairs ? D.y : 0);
+    else {
+      const g = walkFree(c.x, c.z) ?? c;
+      walkGo(g.x, g.z);
+    }
+    walkList(false);
+  }
+  /** Next to an agent, facing it. */
+  function walkToAgent(it) {
+    it.ch.g.getWorldPosition(v3w);
+    const a = { x: v3w.x, z: v3w.z },
+      upstairs = !!WK.lay?.deck && v3w.y > WK.lay.deck.y - 0.5,
+      to = walkFree(a.x + 1.5, a.z + 0.4, upstairs) ?? walkFree(a.x, a.z + 1.8, upstairs) ?? walkFree(a.x, a.z) ?? a;
+    walkGo(to.x, to.z, a, upstairs && walkHeight(to.x, to.z, WK.lay.deck.y) === WK.lay.deck.y ? WK.lay.deck.y : 0);
+  }
+  /** The next agent that needs the user (waiting or stuck), in the order the scene lists them. */
+  function walkNext() {
+    const need = agents3d.filter((it) => !it.data.helper && (it.status === "waiting" || it.status === "stuck"));
+    if (!need.length) return walkToast("Không có agent nào đang chờ bạn");
+    WK.next = (WK.next + 1) % need.length;
+    walkToAgent(need[WK.next]);
+    walkToast(`${need[WK.next].data.name} · ${WK.next + 1}/${need.length}`);
+  }
+  function walkToast(text) {
+    walkToastEl.textContent = text;
+    walkToastEl.style.display = "block";
+    clearTimeout(walkToastEl._t);
+    walkToastEl._t = setTimeout(() => (walkToastEl.style.display = "none"), 1800);
+  }
+  function walkList(on = walkListEl.style.display === "none") {
+    walkListEl.style.display = on ? "block" : "none";
+    if (!on) return;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    walkListEl.innerHTML =
+      "<b>Checkpoint</b>" +
+      walkCheckpoints()
+        .map((c, i) => `<button data-i="${i}"><kbd>${i + 1}</kbd> ${esc(c.name)}</button>`)
+        .join("");
+    walkListEl.querySelectorAll("button").forEach((b) => (b.onclick = () => walkToCheckpoint(+b.dataset.i)));
+  }
+
+  // HUD of walk view: prompt, hint, minimap. Built once, shown only in walk view.
+  const walkUi = document.createElement("div");
+  walkUi.id = "of-walkui";
+  walkUi.innerHTML = `<style>
+    /* the left rail gets a panel of its own: over a bright scene (walk view, a light map) bare chips cannot be read */
+    .office-root #of-hud { box-sizing: content-box; top: 8px; left: 8px; bottom: auto; max-height: calc(100% - 38px); padding: 10px; z-index: 4;
+      background: color-mix(in srgb, var(--card, #16131c) 95%, transparent); border: 1px solid color-mix(in srgb, var(--text, #fff) 12%, transparent);
+      border-radius: 12px; backdrop-filter: none; -webkit-backdrop-filter: none; } /* a backdrop-filter (the app's rail has one) would turn the rail into the frame of its fixed menus and clip them */
+    /* a menu of the rail flies out beside it (dropFly places it): inside the rail it was clipped, and in place it made
+       the rail long. The rail must not shrink its own items, or a long rail squeezes its buttons flat. */
+    .office-root #of-hud { overflow-x: hidden; }
+    .office-root #of-hud > * { flex-shrink: 0; }
+    .office-root #of-hud .dd-menu { position: fixed; min-width: 220px; }
+    #of-walkui { position: absolute; inset: 0; pointer-events: none; display: none; font: 13px/1.4 system-ui, sans-serif; color: var(--text, #eee); z-index: 3; }
+    #of-walkui .plate { position: absolute; background: color-mix(in srgb, var(--card, #16131c) 86%, transparent); border: 1px solid color-mix(in srgb, var(--text, #fff) 16%, transparent); border-radius: 10px; padding: 7px 12px; }
+    #of-walkui kbd { display: inline-block; min-width: 16px; padding: 0 5px; margin: 0 1px; text-align: center; font: 600 11px/18px ui-monospace, Menlo, monospace; color: #1a1512; background: #e9dfd2; border-radius: 4px; }
+    #of-walkprompt { left: 50%; bottom: 17%; transform: translateX(-50%); font-size: 14px; white-space: nowrap; display: none; }
+    #of-walkhint { left: 50%; bottom: 12px; transform: translateX(-50%); white-space: nowrap; }
+    #of-walkmapbox { right: 12px; top: 12px; padding: 6px; pointer-events: auto; cursor: pointer; }
+    #of-walktoast { left: 50%; top: 14px; transform: translateX(-50%); display: none; white-space: nowrap; }
+    #of-walklist { left: 50%; top: 22%; transform: translateX(-50%); pointer-events: auto; padding: 10px 12px; min-width: 190px; }
+    #of-walklist b { display: block; margin-bottom: 6px; }
+    #of-walklist button { display: block; width: 100%; text-align: left; margin: 2px 0; padding: 5px 6px; color: inherit; background: none; border: 0; border-radius: 6px; font: inherit; cursor: pointer; }
+    #of-walklist button:hover, #of-walklist button:focus-visible { background: color-mix(in srgb, var(--acc, #88f) 25%, transparent); }
+    #of-walkfade { position: absolute; inset: 0; background: #000; opacity: 0; transition: opacity 0.12s linear; }
+    #of-walkui[data-fly="on"] #of-walkzone::after { content: " · bay tự do"; color: var(--acc, #9af); }
+    #of-walkui[data-q="1"] #of-walkzone::before { content: "nét giảm · "; opacity: 0.7; }
+    #of-walkui[data-q="2"] #of-walkzone::before { content: "nét giảm, 30 fps · "; opacity: 0.7; }
+    #of-walkmap { display: block; width: 440px; height: 106px; }
+    #of-walkzone { margin-top: 3px; font-size: 12px; opacity: 0.85; }
+  </style>
+  <div class="plate" id="of-walkmapbox"><canvas id="of-walkmap" width="880" height="212"></canvas><div id="of-walkzone"></div></div>
+  <div id="of-walkfade"></div>
+  <div class="plate" id="of-walkprompt"></div>
+  <div class="plate" id="of-walktoast" role="status"></div>
+  <div class="plate" id="of-walklist" style="display:none"></div>
+  <div class="plate" id="of-walkhint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> đi · <kbd>Shift</kbd> chạy · <kbd>chuột</kbd> nhìn (bấm vào cảnh) · <kbd>cuộn</kbd> gần/xa · <kbd>E</kbd> nói chuyện · <kbd>F</kbd> bay (<kbd>Space</kbd>/<kbd>C</kbd> lên xuống) · <kbd>T</kbd> <kbd>1</kbd>–<kbd>9</kbd> checkpoint · <kbd>N</kbd> agent đang chờ · <kbd>M</kbd> bản đồ · <kbd>Shift</kbd>+<kbd>Tab</kbd> toàn cảnh</div>`;
+  canvas.parentElement.append(walkUi);
+  cleanups.push(() => walkUi.remove());
+  const walkFadeEl = walkUi.querySelector("#of-walkfade"),
+    walkToastEl = walkUi.querySelector("#of-walktoast"),
+    walkListEl = walkUi.querySelector("#of-walklist"),
+    walkPrompt = walkUi.querySelector("#of-walkprompt"),
+    walkMapEl = walkUi.querySelector("#of-walkmap"),
+    walkZone = walkUi.querySelector("#of-walkzone"),
+    mapCtx = walkMapEl.getContext("2d"),
+    mapBase = document.createElement("canvas");
+  let mapK = 1,
+    mapFrame = 0;
+  /** The part of the minimap that only changes with the world: floor, solids, room names. */
+  function walkMapStatic() {
+    const B = WK.bounds,
+      w = (mapBase.width = walkMapEl.width),
+      h = (mapBase.height = walkMapEl.height),
+      g = mapBase.getContext("2d");
+    mapK = Math.min(w / (B.x1 - B.x0 + 1), h / (B.z1 - B.z0 + 1));
+    g.fillStyle = "#1b1722";
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = "#3a3346";
+    for (const s of WK.solids)
+      g.fillRect((s.x0 - B.x0 + 0.5) * mapK, (s.z0 - B.z0 + 0.5) * mapK, Math.max(1, (s.x1 - s.x0) * mapK), Math.max(1, (s.z1 - s.z0) * mapK));
+    g.font = "600 17px system-ui, sans-serif";
+    g.textAlign = "center";
+    g.fillStyle = "#ffffffb0";
+    for (const r of roomCenters) g.fillText(tr(r.name), (r.pos.x - B.x0 + 0.5) * mapK, (r.pos.z - B.z0 + 0.5) * mapK + 6);
+    g.font = "700 13px system-ui, sans-serif";
+    walkCheckpoints().forEach((c, i) => {
+      const x = (c.x - B.x0 + 0.5) * mapK,
+        y = (c.z - B.z0 + 0.5) * mapK - 16;
+      g.fillStyle = "#ffd9a8";
+      g.fillRect(x - 8, y - 8, 16, 16);
+      g.fillStyle = "#14110f";
+      g.fillText(String(i + 1), x, y + 5);
+    });
+  }
+  walkUi.querySelector("#of-walkmapbox").addEventListener("click", (e) => {
+    // A click on the minimap teleports next to the nearest agent or checkpoint, whichever is closer to the click.
+    const r = walkMapEl.getBoundingClientRect(),
+      B = WK.bounds,
+      x = (((e.clientX - r.left) / r.width) * walkMapEl.width) / mapK + B.x0 - 0.5,
+      z = (((e.clientY - r.top) / r.height) * walkMapEl.height) / mapK + B.z0 - 0.5;
+    let best = 6,
+      go = null;
+    for (const it of agents3d) {
+      it.ch.g.getWorldPosition(v3w);
+      const d = Math.hypot(v3w.x - x, v3w.z - z);
+      if (d < best) {
+        best = d;
+        go = () => walkToAgent(it);
+      }
+    }
+    walkCheckpoints().forEach((c, i) => {
+      const d = Math.hypot(c.x - x, c.z - z);
+      if (d < best) {
+        best = d;
+        go = () => walkToCheckpoint(i);
+      }
+    });
+    go?.();
+  });
+  function walkMap() {
+    if (walkUi.dataset.map === "off" || mapFrame++ % 2) return;
+    const B = WK.bounds,
+      X = (x) => (x - B.x0 + 0.5) * mapK,
+      Z = (z) => (z - B.z0 + 0.5) * mapK,
+      g = mapCtx;
+    g.drawImage(mapBase, 0, 0);
+    for (const it of agents3d) {
+      it.ch.g.getWorldPosition(v3w);
+      g.fillStyle = "#" + (C[it.status] ?? C.idle).toString(16).padStart(6, "0");
+      g.beginPath();
+      g.arc(X(v3w.x), Z(v3w.z), it.ch.g.scale.x < 1 ? 4 : 6.5, 0, 7);
+      g.fill();
+    }
+    const me = WK.fly ? WK.flyPos : WK.pos;
+    g.save();
+    g.translate(X(me.x), Z(me.z));
+    g.rotate(-WK.camYaw);
+    g.fillStyle = "#ffffff26";
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.arc(0, 0, 46, -Math.PI / 2 - 0.5, -Math.PI / 2 + 0.5);
+    g.fill();
+    g.restore();
+    g.save();
+    g.translate(X(me.x), Z(me.z));
+    g.rotate(WK.fly ? -WK.camYaw : Math.PI - WK.yaw);
+    g.fillStyle = "#fff";
+    g.strokeStyle = "#000";
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(0, -11);
+    g.lineTo(7, 8);
+    g.lineTo(0, 4);
+    g.lineTo(-7, 8);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.restore();
+    let zone = "Lối đi";
+    for (const zn of WK.zones)
+      if (me.x >= zn.x0 && me.x <= zn.x1 && me.z >= zn.z0 && me.z <= zn.z1) {
+        zone = zn.name;
+        break;
+      }
+    if (walkZone.textContent !== tr(zone)) walkZone.textContent = tr(zone);
+  }
+
+  /** Puts the player just inside the door of the map's PM room, facing out. */
+  function walkPlace() {
+    WK.pmRoom.updateMatrixWorld(true);
+    WK.pos.copy(WK.pmRoom.localToWorld((WK.pmSpawn ?? new THREE.Vector3(0.1, 0, 1.35)).clone()));
+    WK.pos.y = 0;
+    WK.y = 0;
+    WK.vel.set(0, 0, 0);
+    WK.yaw = WK.lay.pmFace ?? 0; // the way out of the PM room
+    WK.camYaw = WK.yaw + Math.PI;
+    WK.pitch = 0.3;
+    WK.cur = WK.dist;
+    WK.placed = true;
+    walkWake(600);
+  }
+  /** Another map: the same data and theme, built again by the other layout. */
+  function setMap(id) {
+    if (id === WK.map || !MAPS[id]) return;
+    WK.map = id;
+    WK.respawn = true;
+    store("office.map", id);
+    build(T_CUR);
+  }
+  /** Enters or leaves walk view. The world is not rebuilt: only the camera, the player and the controls change. */
+  function setWalk(on) {
+    if (on === WK.on || (on && !WK.pmRoom)) return;
+    WK.on = on;
+    controls.enabled = !on;
+    walkUi.style.display = on ? "block" : "none";
+    wvBtn.setAttribute("aria-pressed", on);
+    wvBtn.textContent = on ? "Đi bộ: bật" : "Đi bộ: tắt";
+    if (on) {
+      const r = canvas.parentElement.getBoundingClientRect();
+      WK.cam ??= new THREE.PerspectiveCamera(52, r.width / r.height, 0.15, 112); // the scene fog ends at 110: nothing beyond it shows
+      walkPlayer();
+      if (WK.dirty) walkSolids();
+      if (!WK.placed) walkPlace();
+      scene.add(walkHolder);
+      canvas.focus();
+    } else {
+      scene.remove(walkHolder);
+      WK.fly = false;
+      walkUi.dataset.fly = "";
+      walkList(false);
+      for (const k in WK.keys) WK.keys[k] = false;
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+    }
+    store("office.view", on ? "walk" : "over");
+    walkWake();
+  }
+  const wvBtn = document.createElement("button");
+  wvBtn.className = "chip";
+  wvBtn.id = "of-walkview";
+  wvBtn.setAttribute("aria-pressed", "false");
+  wvBtn.title = "Shift+Tab";
+  wvBtn.textContent = "Đi bộ: tắt";
+  wvBtn.onclick = () => setWalk(!WK.on);
+  $("fit").before(wvBtn);
+  // Rooms: the chips are toggles. The overview frames every chosen room together; none chosen is the whole map.
+  WK.rooms = new Set();
+  function roomShow() {
+    document.querySelectorAll("#of-roomChips button").forEach((b, k) => b.setAttribute("aria-pressed", WK.rooms.has(k)));
+    $("fit").setAttribute("aria-pressed", WK.rooms.size === 0);
+  }
+  /** Called by the scene's own code: -1 after "Toàn cảnh" (nothing chosen), or one room. */
+  function roomPressed(i) {
+    WK.rooms = new Set(i < 0 ? [] : [i]);
+    roomShow();
+  }
+  function roomToggle(i) {
+    if (WK.on) return walkToCheckpoint(i + 1); // in walk view a room chip takes the player there (checkpoint 0 is the PM room)
+    if (WK.rooms.has(i)) WK.rooms.delete(i);
+    else WK.rooms.add(i);
+    if (!WK.rooms.size) return fit();
+    roomShow();
+    // the box of the chosen rooms, from their zones, fitted the way fit() fits the world
+    const box = new THREE.Box3();
+    for (const k of WK.rooms) {
+      const r = roomCenters[k],
+        zn = WK.zones.find((z) => z.name === r.name);
+      if (zn) box.expandByPoint(new THREE.Vector3(zn.x0, 0, zn.z0)).expandByPoint(new THREE.Vector3(zn.x1, 3, zn.z1));
+      else box.expandByPoint(r.pos.clone().addScalar(-5)).expandByPoint(r.pos.clone().addScalar(5));
+    }
+    const view = new THREE.Matrix4().lookAt(DIR, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)).invert(),
+      p = new THREE.Box3();
+    for (const x of [box.min.x, box.max.x])
+      for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) p.expandByPoint(new THREE.Vector3(x, y, z).applyMatrix4(view));
+    const zoom = Math.min(1.5, 0.86 * Math.min((camera.right - camera.left) / (p.max.x - p.min.x), (camera.top - camera.bottom) / (p.max.y - p.min.y)));
+    flyTo(box.getCenter(new THREE.Vector3()), zoom);
+  }
+  /** A menu of the left rail opens beside the rail, level with its button, and stays inside the window. */
+  function dropFly(el, menu) {
+    const hud = $("hud");
+    if (!hud.contains(el)) return; // menus elsewhere (the assign dialog) keep opening under their button
+    const h = hud.getBoundingClientRect(),
+      b = el.getBoundingClientRect();
+    menu.style.maxHeight = innerHeight - 16 + "px";
+    menu.style.left = h.right + 6 + "px";
+    menu.style.top = Math.max(8, Math.min(b.top, innerHeight - menu.offsetHeight - 8)) + "px";
+  }
+  // the map menu: a dropdown at the top of the "Giao diện" group, like the theme and the chibi style
+  let mapSel = null,
+    whoSel = null,
+    pmSel = null;
+  walkMapChips = () => {
+    if (!mapSel) {
+      const el = document.createElement("div");
+      el.className = "dd";
+      el.id = "of-map";
+      $("theme").before(el);
+      mapSel = dropdown(el, "Bản đồ", [{ items: Object.entries(MAPS).map(([id, m]) => [id, m.name]) }]);
+      mapSel.onchange = () => setMap(mapSel.value);
+    }
+    mapSel.value = WK.map;
+    if (!pmSel) {
+      // people only: no "Nhân vật" menu any more, and the chibi style menu shows only under ?chibi
+      const el2 = document.createElement("div");
+      el2.className = "dd";
+      el2.id = "of-pm";
+      $("ctype").after(el2);
+      pmSel = dropdown(el2, "PM", [{ items: Object.entries(PEOPLE) }]);
+      pmSel.onchange = () => setPm(pmSel.value);
+    }
+    WK.pm ??= PEOPLE[store("office.pm")] ? store("office.pm") : "Business_Male_07";
+    pmSel.value = WK.pm;
+    $("ctype").style.display = WK.people ? "none" : "";
+    $("pm").style.display = WK.people ? "" : "none";
+  };
+
+  const walkTyping = (e) =>
+    e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || e.target.isContentEditable;
+  onDoc("keydown", (e) => {
+    if (!active || walkTyping(e)) return;
+    // Shift+Tab switches the view only from the scene itself; inside cards and menus it still moves focus backwards.
+    if (e.key === "Tab" && e.shiftKey && (document.activeElement === canvas || document.activeElement === document.body || document.activeElement === wvBtn)) {
+      e.preventDefault();
+      setWalk(!WK.on);
+      return;
+    }
+    if (!WK.on || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    WK.keys[k] = true;
+    if (k === "e" && !e.repeat) walkTalk();
+    if (k === "f" && !e.repeat) walkFly(!WK.fly);
+    if (k === "t" && !e.repeat) walkList();
+    if (k === "n" && !e.repeat) walkNext();
+    if (k >= "1" && k <= "9" && !e.repeat) walkToCheckpoint(+k - 1);
+    if (k === "escape") walkList(false);
+    if (k === "m" && !e.repeat) {
+      walkUi.dataset.map = walkUi.dataset.map === "off" ? "" : "off";
+      walkUi.querySelector("#of-walkmapbox").style.display = walkUi.dataset.map === "off" ? "none" : "";
+    }
+    if (k.startsWith("arrow") || k === " ") e.preventDefault();
+    walkWake();
+  });
+  onDoc("keyup", (e) => {
+    WK.keys[e.key.toLowerCase()] = false;
+    if (e.key === "Shift") WK.keys.shift = false;
+  });
+  const walkBlur = () => {
+    for (const k in WK.keys) WK.keys[k] = false;
+  };
+  window.addEventListener("blur", walkBlur);
+  window.addEventListener("focus", invalidate); // animation stops while the window is not focused: start it again
+  cleanups.push(() => (window.removeEventListener("blur", walkBlur), window.removeEventListener("focus", invalidate)));
+  let walkDrag = false;
+  canvas.addEventListener("pointerdown", () => (walkDrag = true));
+  onDoc("pointerup", () => (walkDrag = false));
+  onDoc("mousemove", (e) => {
+    if (!WK.on || !(document.pointerLockElement === canvas || walkDrag)) return;
+    WK.camYaw -= e.movementX * 0.0028;
+    WK.pitch = Math.max(WK.fly ? -1.2 : -0.35, Math.min(WK.fly ? 1.5 : 1.2, WK.pitch + e.movementY * 0.0024));
+    walkWake();
+  });
+  canvas.addEventListener("click", () => {
+    // A click on a character opens its card (the handler below); a click on anything else captures the pointer.
+    if (WK.on && !selected && !monOpen && document.pointerLockElement !== canvas) canvas.requestPointerLock?.()?.catch?.(() => {}); // refused (no user gesture, or not supported): dragging still turns the camera
+  });
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      if (!WK.on) return;
+      WK.dist = Math.max(2.2, Math.min(11, WK.dist * Math.exp(e.deltaY * 0.0012)));
+      walkWake();
+    },
+    { passive: true },
+  );
+  // Sandbox hooks: `#walk` starts in walk view; x, z, yaw, pitch, dist, keys place a fixed shot for checks.
+  {
+    const q = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+    const start = () => {
+      if (!WK.pmRoom || !sized) return setTimeout(start, 100);
+      setWalk(true);
+      if (q.x) WK.pos.set(+q.x, 0, +q.z);
+      for (const k of ["pitch", "dist"]) if (q[k]) WK[k] = +q[k];
+      if (q.yaw) WK.camYaw = +q.yaw;
+      for (const k of (q.keys ?? "").split(",").filter(Boolean)) WK.keys[k] = true;
+      walkWake(1000);
+    };
+    if (options.debug && "walk" in q) start();
+    if (options.debug)
+      window.__walk = {
+        WK,
+        MAPS,
+        personClip,
+        personType,
+        PPL,
+        PEOPLE,
+        camera0: camera,
+        setMap,
+        setPeople,
+        setPm,
+        setWalk,
+        get rig() {
+          return walkRig;
+        },
+        walkCollide,
+        walkSolids,
+        walkFree,
+        walkCheckpoints,
+        walkPeople,
+        walkYield,
+        PR,
+        THREE,
+        renderer,
+        controls,
+        get world() {
+          return world;
+        },
+        get agents3d() {
+          return agents3d;
+        },
+        get pickable() {
+          return pickable;
+        },
+        get selected() {
+          return selected;
+        },
+        get monOpen() {
+          return monOpen;
+        },
+        get frames() {
+          return frames;
+        },
+      };
+  }
   // ---------- picking + detail card ----------
   const ray = new THREE.Raycaster(),
     ptr = new THREE.Vector2();
   let downAt = null;
   canvas.addEventListener("pointerdown", (e) => (downAt = [e.clientX, e.clientY]));
+  ray.layers.enable(1); // the merge pass moves a character's own meshes to layer 1: a click must still find them
   canvas.addEventListener("pointerup", (e) => {
     if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) return;
     const r = canvas.getBoundingClientRect();
     ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-    ray.setFromCamera(ptr, camera);
+    ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     const hit = ray.intersectObjects(pickable, false).find((h) => h.object.userData.agent || h.object.userData.monitor);
     if (hit?.object.userData.monitor) return showMon(hit.object.userData.monitor);
     showMon(null);
@@ -3887,6 +6937,7 @@ export function mountOffice(root, callbacks, options) {
     };
     const open = () => {
       menu.hidden = false;
+      dropFly(el, menu);
       btn.setAttribute("aria-expanded", "true");
       activate(opts.find((o) => o.dataset.value === value));
       menu.focus();
@@ -4114,6 +7165,7 @@ export function mountOffice(root, callbacks, options) {
   }
   function destroy() {
     active = false;
+    gone = true;
     returnTerm();
     if (rafId) cancelAnimationFrame(rafId);
     for (const stop of timers) stop();

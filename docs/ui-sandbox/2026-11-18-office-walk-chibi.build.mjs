@@ -1,34 +1,14 @@
-// Builds 2026-11-18-office-walk-chibi.html: today's Office (src/office, unchanged) with sample data, plus the walk-view
-// patch (2026-11-18-office-walk-chibi.patch.js) applied at named anchors. One self-contained page that opens from disk.
-// The app's files are read, never written. An anchor that no longer matches stops the build.
-// Run from the repo root: node docs/ui-sandbox/2026-11-18-office-walk-chibi.build.mjs [--plain]
+// Builds 2026-11-18-office-walk-chibi.html: the app's Office (src/office, read and never written) with sample data, as
+// one page that opens from disk. The walk view, maps and people were a patch here until 2026-11-18; they now live in
+// src/office/scene.js, and this page is the harness the check scripts drive.
+// Run from the repo root: node docs/ui-sandbox/2026-11-18-office-walk-chibi.build.mjs
 import fs from "node:fs";
 const here = "docs/ui-sandbox/";
 const read = (f) => fs.readFileSync(f, "utf8");
-const plain = process.argv.includes("--plain"); // the Office as it is, without the patch
 const stripImports = (s) => s.replace(/^import [^;]+;\n/gm, "");
 
-let scene = stripImports(read("src/office/scene.js")).replace("export function mountOffice", "function mountOffice");
+const scene = stripImports(read("src/office/scene.js")).replace(/^export /gm, "");
 const chibi = stripImports(read("src/office/chibi.js")).replace("export function chibiLib", "function chibiLib");
-
-// The patch is a list of blocks: `//@ <mode> <anchor>` then the code. Modes: before, after, replace. The anchor is one
-// exact line (trimmed) of scene.js, or exact text for replace-all when it ends with " *".
-if (!plain) {
-  const blocks = read(here + "2026-11-18-office-walk-chibi.patch.js").split(/^\/\/@ /m).slice(1);
-  for (const b of blocks) {
-    const nl = b.indexOf("\n"), head = b.slice(0, nl), code = b.slice(nl + 1).replace(/\n+$/, "\n");
-    const [, mode, rawAnchor] = /^(before|after|replace) (.+)$/.exec(head) ?? [];
-    if (!mode) throw new Error("bad patch head: " + head);
-    const all = rawAnchor.endsWith(" *"), anchor = all ? rawAnchor.slice(0, -2) : rawAnchor;
-    const count = scene.split(anchor).length - 1;
-    if (count === 0 || (!all && count !== 1)) throw new Error(`anchor matches ${count} times: ${anchor}`);
-    if (mode === "replace") scene = scene.split(anchor).join(code.replace(/\n$/, ""));
-    else {
-      const at = scene.indexOf(anchor), ls = scene.lastIndexOf("\n", at) + 1, le = scene.indexOf("\n", at) + 1;
-      scene = mode === "before" ? scene.slice(0, ls) + code + scene.slice(ls) : scene.slice(0, le) + code + scene.slice(le);
-    }
-  }
-}
 
 const html = `<!doctype html>
 <html lang="vi">
@@ -51,13 +31,14 @@ ${read("src/office/office.css")}
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
-import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js"; // chibi.js
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 // ── src/office/chibi.js ──
 const { chibiLib } = (() => {
 ${chibi}
 return { chibiLib };
 })();
-// ── src/office/scene.js${plain ? "" : " + walk patch"} ──
+// ── src/office/scene.js ──
 ${scene}
 // ── sample data: 3 repos, 5 worktrees, 9 agents, 3 subagents, 3 monitors, 2 background sessions ──
 const agent = (id, name, status, topic, branch, o = {}) => ({ id, name, status, topic, branch, cpu: null, subs: [], tasks: [], waitingFor: null, ask: null, queued: null, ...o });
@@ -94,13 +75,13 @@ const office = mountOffice(document.getElementById("host"), {
   stopTask: (id, t) => log("stopTask", id, t), assign: (wt, a, p) => log("assign", wt, a, p),
   session: async () => ({ model: "claude-fable-5-2", effort: "high", contextUsed: 82000, contextLimit: 200000, started: Date.now() - 36e5, lastActivity: Date.now() - 4e4, messages: [{ role: "user", text: "Dữ liệu mẫu của sandbox." }, { role: "agent", text: "Đây là trang thử, chưa nối với agent thật." }] }),
   confirm: async (m) => confirm(m), playerOrigin: async () => null, monitor: (id, a) => log("monitor", id, a),
-}, { lang: "vi", mode: "3d", appTheme: "midnight" });
+}, { lang: "vi", mode: "3d", appTheme: "midnight", assets: "../../public/office/", debug: true });
 office.update(DATA);
 window.__office = office;
 </script>
 </body>
 </html>
 `;
-const out = here + (plain ? "2026-11-18-office-plain.html" : "2026-11-18-office-walk-chibi.html");
+const out = here + "2026-11-18-office-walk-chibi.html";
 fs.writeFileSync(out, html);
 console.log(out, (html.length / 1024) | 0, "KB");

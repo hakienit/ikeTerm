@@ -353,6 +353,40 @@ Step 5 (the map contract of the spec's section 5.2) adds, in the same patch:
 - **After the sync with origin on 2026-11-18:** the app's own rail gained a solid panel with a backdrop filter in the
   same days. The page is rebuilt from that source, and the patch turns the filter off on the rail, because a filtered
   rail becomes the frame of its fixed menus and clips the fly-out again.
+- **People mode is drawn like the walk demo** (user, 2026-11-18: switching to people must reach the realism of
+  `2026-11-18-office-walk.html`, scene and objects too): physical materials instead of toon shading, no ink outlines,
+  one sun that casts soft shadows, a room environment for reflections, the demo's brick (with relief) and plank
+  textures on the loft, muted rugs, the demo's plants, and the demo's desks (steel legs, two screens whose bar follows
+  the agent's state, keyboard, mug, office chair) in place of the chibi desks. Subagents are full-size people. Quality
+  level 1 also turns the shadows off. Chibi mode is unchanged. People mode walks at 216–293 draw calls and 60 frames
+  per second in Chromium and WebKit; the props of the shared kit (lamps, bookshelves, the cat, sofas) are still the
+  chibi shapes with physical materials, and the strip map keeps its painted windows.
+- **People mode, second pass** (user, 2026-11-18: real versions of the shared props, and no two characters alike):
+  the floor lamp, bookshelf, coffee bar, cat, armchair, printer, water cooler, vending machine, yard trees and the
+  strip's windows are rebuilt in people mode from boxes, cylinders and spheres with physical materials (`realProp`,
+  `realFloorLamp`, `realShelf`, `realTree`, `realWindow`); the theme decor becomes a plant. The asset file now holds 26
+  Rocketbox avatars (about 45 MB, still out of git). Each character gets an avatar of its own, never the PM's, and its
+  own height (0.94–1.06) and width (0.93–1.09); skin, hair, clothes and build therefore all differ. Only when the
+  characters outnumber the avatars does one return, with another build and a tint. Avatars are read one per timer turn.
+  A check asserts 20 people, 20 avatars, 20 builds. Still chibi shapes: sofas and tables drawn inside the room, lobby
+  and yard code, the scooters, the worktree lamp posts. JS heap in people mode is about 180 MB.
+- **People mode, third pass** (user, 2026-11-18: people floated above their chairs, hands missed the keys, desks and
+  areas were untidy, and the map must stay draft C in both modes):
+  - *Sitting.* The hip height of a clip was scaled by that clip's own rest pose, which for the sitting clips is already
+    seated, so seated people stood 0.35 too high with bent legs. Every clip is now scaled by the standing skeleton. The
+    first walk demo had the same slip and is fixed too.
+  - *Desk, keys, chair.* They are placed from the pose measured on the sitting clip: wrists 0.21 in front of the seat
+    line and 0.78 up, hips 0.59 up. The desk's near edge is at 0.12, the keyboard under the fingers, the seat under the
+    thighs. A shorter or taller sitter is raised or lowered so the wrists stay on the desk. A check measures every
+    seated person on both maps (hips, wrists, reach, feet).
+  - *Layout.* In people mode the loft keeps draft C's plan at a person's scale: desks 2.0 apart instead of 3.7, each
+    subagent in the same line right beside its parent instead of a huddle in front of its desk, tighter rugs and bands,
+    pendants at 2.9. Chibi mode keeps the draft's own measures.
+  - *Also.* Monitor keepers sit at real desks on a plank mezzanine; characters walk at 1.8 units a second (a chibi's 5
+    is a sprint for a person) and stand on scooters; the status ring on the floor is hidden, the screens carry the
+    state; the loft's windows show a skyline against the low sun.
+  - The build script now takes only the first paragraph of a replacement block: a comment written before the next
+    block had been pasted into the replaced line and commented out the rest of it.
 - **Clicking a character** works again in both views: the merge pass of step 4 had moved a character's meshes to a
   layer the pick ray did not look at.
 - **Zones** now come from the rooms and the layout, not from numbers tied to one map.
@@ -370,3 +404,22 @@ collide with anything; one 47 ms frame was seen in WebKit free fly; labels have 
 cover the left menu; entering and leaving cut instead of flying; the sky is the flat background colour; pointer
 capture is not exercised by the checks; nothing is measured in the Tauri app, on Windows or Linux, or on an 8 GB
 device.
+- **People mode, fourth pass** (user, 2026-11-18: a window flickered, hands were wrong, people bobbed on their chairs,
+  the stairs could not be climbed): the arched window is a half disc with its own sky material; a busy person types
+  with both hands placed on the keys by two-bone IK, and other states play their own seated clip; the chibi hop and
+  sway are reset every frame; the loft's stairs and mezzanine are walkable (`walkHeight`, a second list of solids for
+  the upper level). Sofa, armchair, plant, shelves, pendant lamp, coffee table, bar stool and coffee cart are Poly Haven
+  models, and brick and floor are Poly Haven textures (`2026-11-18-office-env-pack.mjs`).
+- **Moved into the app** (user, 2026-11-18: "tích hợp luôn office views people mode vào app và test trên app luôn"):
+  the patch file is gone. Its code is in `src/office/scene.js`, the two asset files are `public/office/people.js` and
+  `public/office/env.js` (in git since the user dropped chibi mode for good; rebuilt by the two pack scripts), and Settings has an "Asset Office" section
+  with a picture of every person, material and model. `2026-11-18-office-walk-chibi.html` is rebuilt from the app's
+  scene by the build script and is the page the check scripts drive; `?chibi` shows the fallback look.
+- **Nothing through anything at the desk** (user, 2026-11-18: "tay đang xuyên qua bàn phím", "kiểm tra các tương tác
+  khác xem có bị xuyên vật thể không"): the typing hand is turned palm down and its fingers taken out of the clip's
+  loose fist towards the bind pose (`personType`, now at module scope and shared with the clip preview in Settings).
+  Bone positions of all eight seated clips were measured against the boxes of desk, keys, screens, laptop and chair:
+  the chest was 6 to 12 cm inside the chair's back and wrists, elbows and fingertips 2 to 4 cm inside the desk. The
+  desk top went from 0.75 to 0.715, the chair's back moved behind the seat and leans away, the seat is lower, the
+  chair's feet are turned away from the shoes, the laptop stands further off. What is left is 1 cm or less (contact).
+  Not measured: people on the move, on sofas, at the bar, in the yard.

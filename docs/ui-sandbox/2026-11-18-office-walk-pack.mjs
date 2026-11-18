@@ -1,13 +1,15 @@
-// Rebuilds 2026-11-18-office-walk-assets.js (ignored by git, 12.8 MB) for the walk demo with realistic people.
+// Rebuilds public/office/people.js (in git, 47.5 MB with 26 avatars; GitHub warns at 50 MB and refuses at 100 MB a file, so split it per avatar before adding more): the people of the Office view.
 // Source: https://github.com/microsoft/Microsoft-Rocketbox (MIT). Download into <dl>:
 //   <dl>/av/<Avatar>/<Avatar>.fbx      from Assets/Avatars/{Adults,Professions}/<Avatar>/Export/
 //   <dl>/anim/m_*.max.fbx              from Assets/Animations/all_animations_max_motextr_{static,xy}/
-// Avatars used: Business_Male_07 (player), Male_Adult_04, _06, _09, _12, Female_Adult_01, _08.
+// Avatars used (26; the first walk demo needs only the first seven): Business_Male_07, Male_Adult_04, _06, _09, _12,
+//   Female_Adult_01, _08; then Business_Male_02, _04, _06, Business_Female_01, _02, _03, Male_Adult_02, _03, _05, _08,
+//   _10, _11, Female_Adult_02, _03, _04, _05, _07, _09, _11. With all 26 the file is about 45 MB.
 // Clips used: m_idle_neutral_01, m_idle_look_around_01, m_walk_neutral (xy), m_run_neutral (xy), m_work_table,
 //   m_sit_table_breathe_01, m_sit_table_idle_look_around, m_sit_table_idle_scratch_head.
 // Textures: each avatar's Textures/*_color.tga converted with sips into <tex>/ as <id>_body_color.jpg and
 //   <id>_head_color.jpg (1024 px) and <id>_opacity_color.png (512 px).
-// Run: node docs/ui-sandbox/2026-11-18-office-walk-pack.mjs <dl> <tex> docs/ui-sandbox/2026-11-18-office-walk-assets.js
+// Run: node docs/ui-sandbox/2026-11-18-office-walk-pack.mjs <dl> <tex> public/office/people.js
 import fs from "node:fs";
 import path from "node:path";
 const NM = process.cwd() + "/node_modules/three/"; // run from the repo root

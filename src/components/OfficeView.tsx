@@ -214,7 +214,7 @@ export default function OfficeView({
             if (tab) live.current.onStopTask?.(tab, taskId);
           },
         },
-        { lang, mode: officeMode(), appTheme: currentThemeId() },
+        { lang, mode: officeMode(), appTheme: currentThemeId(), debug: import.meta.env.DEV },
       );
     } catch (e) {
       el.innerHTML = "";

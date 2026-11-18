@@ -8,6 +8,7 @@ import {
   ArrowUp,
   Bell,
   Bot,
+  Boxes,
   ChartColumn,
   Check,
   FolderGit2,
@@ -28,6 +29,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { basename } from "@/components/Sidebar";
+import { OfficeAssets } from "@/components/OfficeAssets";
 import { UsagePanel } from "@/components/UsageView";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -97,7 +99,19 @@ type Props = {
 
 type ListRow = { name: string; text: string };
 export type Section =
-  "appearance" | "terminal" | "notifications" | "shortcuts" | "agent" | "accounts" | "usage" | "worktree" | "presets" | "snippets" | "integrations" | "about";
+  | "appearance"
+  | "terminal"
+  | "notifications"
+  | "shortcuts"
+  | "agent"
+  | "accounts"
+  | "usage"
+  | "worktree"
+  | "presets"
+  | "snippets"
+  | "integrations"
+  | "assets"
+  | "about";
 
 const GROUPS: { label: string; sections: { id: Section; label: string; icon: LucideIcon; description: string }[] }[] = [
   {
@@ -137,7 +151,18 @@ const GROUPS: { label: string; sections: { id: Section; label: string; icon: Luc
       },
     ],
   },
-  { label: "Khác", sections: [{ id: "about", label: "Giới thiệu", icon: Info, description: "Phiên bản và nơi ikeTerm lưu dữ liệu." }] },
+  {
+    label: "Khác",
+    sections: [
+      {
+        id: "assets",
+        label: "Asset Office",
+        icon: Boxes,
+        description: "Nhân vật, hoạt cảnh, vật liệu và nội thất mà Office view vẽ, kèm nguồn và giấy phép.",
+      },
+      { id: "about", label: "Giới thiệu", icon: Info, description: "Phiên bản và nơi ikeTerm lưu dữ liệu." },
+    ],
+  },
 ];
 const SECTIONS = GROUPS.flatMap((g) => g.sections);
 
@@ -888,6 +913,28 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
         </SettingRow>
       </Card>
     ),
+    assets: (
+      <Card title={tr("Nguồn")}>
+        <SettingRow
+          title={tr("Nhân vật và hoạt cảnh")}
+          description={tr("Microsoft Rocketbox, giấy phép MIT.")}
+          keywords="office asset people avatar rocketbox clip animation"
+        >
+          <code className="text-xs">public/office/people.js</code>
+        </SettingRow>
+        <SettingRow title={tr("Vật liệu và nội thất")} description={tr("Poly Haven, giấy phép CC0.")} keywords="office asset texture model furniture polyhaven">
+          <code className="text-xs">public/office/env.js</code>
+        </SettingRow>
+        <SettingRow
+          title={tr("Xem trước")}
+          description={tr("Đọc cả hai file (khoảng 76 MB) và vẽ từng nhân vật, từng món đồ.")}
+          keywords="office asset preview catalog"
+          stacked
+        >
+          <OfficeAssets />
+        </SettingRow>
+      </Card>
+    ),
     about: (
       <Card>
         <SettingRow title="ikeTerm" description={tr("Phiên bản đang chạy.")} keywords="version about">
@@ -974,7 +1021,13 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
           <div className="min-h-0 flex-1 overflow-y-auto">
             <Query.Provider value={query.trim()}>
               {/* While searching every section is drawn and rows that do not match drop out; the note shows when none is left. */}
-              <div className="mx-auto flex max-w-3xl flex-col gap-10 px-8 py-8 [&:not(:has([data-setting-row]))_[data-empty]]:block">
+              <div
+                className={cn(
+                  "mx-auto flex flex-col gap-10 px-8 py-8 [&:not(:has([data-setting-row]))_[data-empty]]:block",
+                  // the asset catalogue is a wall of pictures: it takes the width the other sections leave empty
+                  !searching && section === "assets" ? "max-w-6xl" : "max-w-3xl",
+                )}
+              >
                 {searching ? SECTIONS.map((s) => sectionView(s.id)) : sectionView(section)}
                 <p data-empty className="hidden text-sm text-muted-foreground">
                   {tr("Không có cài đặt nào khớp.")}

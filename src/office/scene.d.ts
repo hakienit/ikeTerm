@@ -87,6 +87,10 @@ export type OfficeOptions = {
   mode: "3d" | "4d";
   /** ikeTerm theme id (midnight, amber, frost, paper, dusk, ink), followed by default. */
   appTheme: string;
+  /** Where people.js and env.js are served from. Default "/office/" (the app's public/office folder). */
+  assets?: string;
+  /** Exposes `window.__walk` and the `#walk` start for checks. */
+  debug?: boolean;
 };
 
 export type OfficeScene = {
@@ -100,3 +104,17 @@ export type OfficeScene = {
 };
 
 export function mountOffice(root: HTMLElement, callbacks: OfficeCallbacks, options: OfficeOptions): OfficeScene;
+
+/** The people of the Office: avatar id and the name its menu shows. */
+export const OFFICE_PEOPLE: Record<string, string>;
+/** Loads one of the Office's asset files once per page. */
+export function officeAsset(url: string): Promise<unknown>;
+/**
+ * Puts the hands of person `p` over the keys and taps the fingers; call it each frame after the mixer. `it.group` is
+ * the sitter's frame in metres, facing +z; `p.type` (0..1) blends the reach in.
+ */
+export function personType(
+  it: { data: { helper?: unknown }; group: import("three").Object3D },
+  p: { root: import("three").Object3D; type: number; arm?: unknown },
+  t: number,
+): void;

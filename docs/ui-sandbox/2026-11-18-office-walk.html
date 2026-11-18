@@ -34,7 +34,7 @@
       #load { position: fixed; inset: 0; display: grid; place-items: center; background: #0f0d0c; font-size: 15px; z-index: 5; }
       #fps { right: 16px; bottom: 14px; padding: 5px 10px; font: 11px ui-monospace, Menlo, monospace; opacity: 0.8; }
     </style>
-    <script src="2026-11-18-office-walk-assets.js"></script>
+    <script src="../../public/office/people.js"></script>
     <script type="importmap">
       { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
     </script>
@@ -60,7 +60,7 @@
 
       const $ = (id) => document.getElementById(id);
       const WALK = window.WALK;
-      if (!WALK) $("load").textContent = "Thiếu file 2026-11-18-office-walk-assets.js (đặt cạnh trang này).";
+      if (!WALK) $("load").textContent = "Thiếu file public/office/people.js.";
       const Q = Object.fromEntries(new URLSearchParams(location.hash.slice(1))); // #x=&z=&yaw=&pitch=&dist=&keys=w,shift : fixed shots for checks
       const PI = Math.PI;
       let seed = 7;
@@ -429,7 +429,7 @@
       const CLIP = {};
       /** A packed clip as an AnimationClip, with the hip height scaled to this avatar's skeleton. */
       const clip = (name, restY) => {
-        const c = WALK.clips[name], k = restY / c.rest;
+        const c = WALK.clips[name], k = restY / WALK.clips.walk_neutral.rest; // the standing skeleton: a sitting clip's own rest pose is already seated
         return (CLIP[name + k.toFixed(3)] ??= new THREE.AnimationClip(name, c.d, c.tracks.map((t) => (t.n.endsWith(".position") ? new THREE.VectorKeyframeTrack(t.n, t.t, t.v.map((v, i) => (i % 3 === 1 ? v * k : v))) : new THREE.QuaternionKeyframeTrack(t.n, t.t, t.v)))));
       };
       const NPC_MODELS = ["Male_Adult_09", "Female_Adult_01", "Male_Adult_04", "Female_Adult_08", "Male_Adult_06", "Male_Adult_12"];

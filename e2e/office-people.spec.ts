@@ -1,0 +1,87 @@
+import { expect, test } from "@playwright/test";
+import { callsTo, installTauri } from "./mock";
+
+// People mode reads public/office/people.js (47 MB) and draws skinned avatars: it needs the real GPU.
+test.use({ launchOptions: { args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] } });
+test.use({ deviceScaleFactor: 2, viewport: { width: 1440, height: 1000 } }); // a dense display, where a preview of too few pixels shows
+test.describe.configure({ timeout: 180_000 });
+
+test("with the people file, the Office seats a person for every agent and Settings shows a picture of every asset", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await installTauri(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "idle", sessionId: "b", name: null } } });
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press("Meta+t");
+    await page.getByRole("option", { name: "Claude" }).first().click();
+  }
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await expect(page.locator(".lbl-agent")).toHaveCount(2, { timeout: 30_000 });
+  // every character of the map has its person: the two agents, the runners, the watchers
+  await page.waitForFunction(
+    () => {
+      const w = (window as any).__walk;
+      return w?.WK.people && w.PPL.total >= 2 && w.PPL.list.length === w.PPL.total;
+    },
+    null,
+    { timeout: 120_000 },
+  );
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: "test-results/office-people.png" });
+  expect(errors).toEqual([]);
+
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Asset Office" }).click();
+  await settings.getByRole("button", { name: "Tải bản xem trước" }).click();
+  await expect(settings.locator("[aria-busy=false]")).toBeVisible({ timeout: 120_000 });
+  // one page of the 26 people is 16; then 13 clips, 2 materials and 8 pieces of furniture
+  await expect(settings.locator("img")).toHaveCount(39);
+  const people = settings.getByRole("region", { name: "Nhân vật" });
+  await people.getByRole("button", { name: "Trang sau" }).click();
+  await expect(people.locator("img")).toHaveCount(10);
+  await expect(people.getByRole("button", { name: "Trang sau" })).toBeDisabled();
+  await people.getByRole("button", { name: "Trang trước" }).click();
+  // a clip has a picture of its pose, and opens as a moving preview
+  const clips = settings.getByRole("region", { name: "Hoạt cảnh" });
+  await expect(clips.locator("img")).toHaveCount(13);
+  await clips.screenshot({ path: "test-results/office-assets-clips.png" });
+  await clips.getByRole("button", { name: "Đi bộ" }).click();
+  const player = page.getByRole("dialog").getByRole("img", { name: "Đi bộ" });
+  await expect(player).toHaveAttribute("data-playing", "", { timeout: 30_000 });
+  // drawn at the screen's own pixels, not stretched
+  expect(await player.evaluate((c: HTMLCanvasElement) => c.width / c.clientWidth)).toBeCloseTo(2, 1);
+  // what is on screen changes from one moment to the next: it moves
+  const frameOf = async () => (await player.screenshot()).toString("base64");
+  const first = await frameOf();
+  await expect.poll(frameOf).not.toBe(first);
+  await page.screenshot({ path: "test-results/office-assets-clip.png" });
+  await page.keyboard.press("Escape");
+  // the busy clip is shown as the Office plays it: at a desk, hands on the keys
+  await clips.getByRole("button", { name: /Đang chạy: ngồi gõ phím/ }).click();
+  await expect(page.getByRole("dialog").getByRole("img")).toHaveAttribute("data-playing", "", { timeout: 30_000 });
+  // the preview stays inside its dialog, whatever the window's height
+  const [dlg, cv] = await Promise.all([page.getByRole("dialog").boundingBox(), page.getByRole("dialog").getByRole("img").boundingBox()]);
+  expect(cv!.x).toBeGreaterThanOrEqual(dlg!.x);
+  expect(cv!.x + cv!.width).toBeLessThanOrEqual(dlg!.x + dlg!.width);
+  expect(cv!.y + cv!.height).toBeLessThanOrEqual(dlg!.y + dlg!.height);
+  await page.waitForTimeout(500);
+  await page.getByRole("dialog").screenshot({ path: "test-results/office-assets-typing.png" });
+  await page.keyboard.press("Escape");
+  await settings.screenshot({ path: "test-results/office-assets.png" });
+  // the filter: by kind, then by text without accents; a picture opens large
+  const kinds = settings.getByRole("group", { name: "Loại asset" });
+  await kinds.getByRole("button", { name: /Nội thất/ }).click();
+  await expect(settings.locator("img")).toHaveCount(8);
+  await kinds.getByRole("button", { name: /Tất cả/ }).click();
+  await settings.getByLabel("Lọc asset").fill("nu vest");
+  await expect(settings.locator("img")).toHaveCount(2);
+  await settings.getByLabel("Lọc asset").press("Enter");
+  // Settings is one form: the catalogue's buttons and its search box must not save it
+  await expect(page.getByText("Đã lưu cài đặt.")).toHaveCount(0);
+  await settings.locator("li button").first().click();
+  await expect(page.getByRole("dialog").getByRole("img", { name: /Nữ · vest/ })).toBeVisible();
+  await page.screenshot({ path: "test-results/office-assets-open.png" });
+  expect(errors).toEqual([]);
+});

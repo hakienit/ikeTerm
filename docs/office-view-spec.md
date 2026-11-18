@@ -80,6 +80,26 @@ Fifth round, 2026-11-18, on the sandbox page:
 This round brings realistic people back as a mode beside the chibis; the earlier decision only said the walk view did
 not need them.
 
+Round 6, 2026-11-18. These replace the earlier rows about chibis as the main look and about staying in the sandbox:
+
+| Decision | Source (user's words) |
+| --- | --- |
+| People are the only look. Chibi mode is dropped to keep the app light; the size of the people files is accepted. | "tôi thấy office people đẹp hơn, bỏ hẵn chibi mode đi cho nhẹ, nhưng dung lượng cho people" |
+| A map with stairs lets the player walk up them. | "có cầu thang mà sao không di chuyển lên tầng được" |
+| A seated person does not bob. What the person does follows the agent's state: at ease when idle, typing when running. | "bỏ cử chỉ nhún nhún trên ghế, nên hành động theo trạng thái như idle thì tay cử động thoải mái. running thì typing" |
+| Scenery comes from Poly Haven's collections where they fit. | "https://polyhaven.com/collections có nhiều thứ có thể dùng cho iketerm office view mode ở đây" |
+| The walk view, the maps and people mode are built into the app now and tested there, not in a preview page first. | "tích hợp luôn office views people mode vào app và test trên app luôn đi thay vì tốn time làm preview xong mới làm vào app" |
+| The asset collections are listed in the Settings page. | "tích hợp cả phần assets collections vào settings page" |
+| The people and scenery files are in git. | "đưa vào git đi, vì bây giờ chúng ta bỏ hẵn chibi mode, chỉ còn people mode real-life" |
+
+State after round 6: the sandbox patch is folded into `src/office/scene.js`. The people (`public/office/people.js`,
+Microsoft Rocketbox, MIT, 47.5 MB) and the scenery (`public/office/env.js`, Poly Haven, CC0, 28.7 MB) are in git as
+plain files. `people.js` is close to the 50 MB at which GitHub warns (it refuses a file over 100 MB): split it per
+avatar, or move it to Git LFS, before adding skins. People still ride on the chibi rigs, which the scene moves and
+poses; the rigs are hidden. Taking the rig drawing code out is a later piece. Settings has an "Asset Office" section
+(`src/components/OfficeAssets.tsx`). The page `docs/ui-sandbox/2026-11-18-office-walk-chibi.html` is now only a
+harness: the app's scene with sample data.
+
 ## 3. Scope
 
 In (design stage):
