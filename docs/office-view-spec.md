@@ -68,6 +68,18 @@ Fourth round, 2026-11-18:
 | The minimum device has 8 GB of RAM. | "cấu hình tối thiểu của thiết bị là 8GB RAM" |
 | The Office must stay smooth while the user's machine runs many other processes. | "tiến trình phải trơn tru trong lúc dùng chung với nhiều tiến trình trên máy của user" |
 
+Fifth round, 2026-11-18, on the sandbox page:
+
+| Decision | Source (user's words) |
+| --- | --- |
+| The map menu is a dropdown in the "Giao diện" group. | "phần bản đồ chuyển thành dropdown và đưa lên cụm giao diện" |
+| A map built from a draft follows the draft's own layout, not the room layout of the map in use. | "đang dùng lại layout room của bản đang dùng, bản draft C khác với layout này. check lại bản nháp làm theo bản nháp" |
+| A menu chooses between chibis and realistic people. With people, the chibi style menu is hidden. | "thêm option dropdown để chọn việc xem chibi hay xem người thật. nếu xem người thì ẩn ô chọn loại chibi" |
+| In people mode the user chooses the PM's own character. | "cho user chọn nhân vật làm PM khi chuyển thành người thật mode" |
+
+This round brings realistic people back as a mode beside the chibis; the earlier decision only said the walk view did
+not need them.
+
 ## 3. Scope
 
 In (design stage):
@@ -79,7 +91,8 @@ Out, until the user approves the spec and asks for the build:
 
 - Any change under `src/`.
 - New dependencies. The walk demo needed none beyond three.js; the chibi version needs none either.
-- Realistic avatars. Their asset file (12.8 MB) is ignored by git; `2026-11-18-office-walk-pack.mjs` rebuilds it.
+- Shipping realistic avatars. They are a mode of the sandbox page; their asset file (12.8 MB) is ignored by git and
+  `2026-11-18-office-walk-pack.mjs` rebuilds it. How the app would carry them is not decided.
 
 Unchanged by this spec: the data contract in `src/office/scene.d.ts` (`OfficeData`, `OfficeCallbacks`), the agent card,
 chat, monitors, the music player.
@@ -171,24 +184,63 @@ They follow group 1, in this order: IT10, A, I, E, K, M4.
 
 ### 5.2 What every map must provide
 
-Walk view can only "enter the map on screen" if each map describes itself the same way. A map provides:
+The contract below is the one built and checked in the sandbox on two maps (step 5, 2026-11-18): the strip of rooms
+the app uses today, and a brick loft. Both are drawn from the same data by the same code; only the layout differs.
 
-1. **Placement:** for the current `OfficeData`, a spot and facing for every agent, subagent, monitor and background
-   session. Today `build` does this for the one map.
-2. **Floor plan:** per level, the walkable area as rectangles that block the player. Rectangles marked tall also block
-   the camera. The walk demo uses exactly this: a circle against rectangles, no physics library.
-3. **PM room:** its rectangle, the spawn point and the spawn facing, placed wherever it suits the map.
-4. **Checkpoints:** the PM room, one per repo area, the lobby, the Monitor area, and one per level connector (lift,
-   stair).
-5. **Zones:** named rectangles for the "where am I" label and the minimap.
-6. **Fly bounds:** the box free fly may not leave, and the ceiling height for the walking camera (or none outdoors).
-7. **Capacity rule:** what the map does when there are more repos or agents than it has room for.
+**A map is a name and a layout.** The layout is given the sizes of what has to be placed (one plan per project room
+with its worktree corners, the lobby, the Monitor room, the yard) and the theme. It draws its own shell (floor, outer
+walls, anything decorative) and returns:
 
-A map without items 2 to 4 can ship as overview-only, with walk view disabled on it (T and IT8 are such maps).
+| It returns             | Meaning                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------- |
+| `lobbyX`, `stationX`   | where the lobby and the Monitor room stand                                      |
+| `room(plan)`           | the centre of each project room                                                 |
+| `yardZ`, `yardW`       | where the yard is and how wide                                                  |
+| `open`                 | true when the shell has the walls and the floor, so the shared pieces draw none |
+| `yard(...)`, `yardName` | optional: the map draws the yard itself (the loft's sofa corner) and names it  |
+| `lobbyD`, `stationD`   | optional: depths of the lobby and the Monitor room, to line them up with a wall |
+| `rooms()`, `lobby()`   | optional: the map draws the project rooms and the lobby itself (see below)      |
+| `stationY`, `stationZ` | optional: height and centre line of the Monitor room (the loft's mezzanine)     |
+| `done()`               | optional: runs once everything is built                                         |
+| `ceiling`              | the height the walking camera stays under; nothing outdoors                     |
+| extra zones            | named rectangles for places only this map has (the loft's kitchen and aisle)    |
+
+**What every map shares (the kit).** The contents of a project room (worktree corners, desks, agents, subagents,
+ports, lounge), the lobby with the PM room, the Monitor room and the yard are drawn by shared code at the places the
+layout returns. So agents, cards, couriers, idle moments and monitors work on a new map without new code.
+
+**A map with rooms of its own kind.** The loft follows draft C, whose layout is not rooms: a project is a cluster of
+desks on its own rug, a worktree is a row in the cluster (the second one a column along the left edge), an agent is a
+desk under a pendant lamp. Such a map gives `rooms()` and `lobby()`. It then does itself what the shared room code
+does: seats each agent (the shared desk and character), names each room and its zone, sets the PM room and its spawn
+point, places the lobby courier, and tells idle agents where the coffee, the cat and the sofas are.
+
+**What is read from the built world, not written by hand.**
+
+1. **Floor plan:** every mesh that stands on the floor is a rectangle that blocks the player; high ones block the
+   camera. Characters are circles.
+2. **PM room and spawn:** the glass room of the lobby, just inside its door; a map with a lobby of its own names both.
+3. **Checkpoints:** the PM room and every room the overview lists.
+4. **Zones:** one per room, plus the layout's extra zones.
+5. **Fly bounds:** the box of the world plus a margin.
+6. **Capacity:** the layout is computed from the plans, so a map grows with the number of projects and agents.
+
+**The checks every map must pass** (the sandbox runs them on both maps, in Chromium and WebKit): the player starts on
+free floor in a named zone; every checkpoint has a free spot that can be walked to from the PM room; every character
+can be walked up to; every agent stands in the zone of its own room; every teleport lands on free floor; `N` reaches
+every agent that needs the user; the camera stays under the ceiling; walking stays inside the performance budget;
+switching map keeps the people and restarts in the new map's PM room; no page errors.
+
+**What this does not cover yet.** Both maps use one aisle that agents walk along (the strip in front of the back row),
+and on the loft agents cross furniture on the way, because they collide with nothing. The loft's mezzanine is drawn
+and its monitor keepers can be talked to from below, but nobody can walk up: there are no levels yet. A map with
+rooms that are not on one floor, or with a path rule of its own, needs more. Those parts of the contract are still to be written when the first such map is built. A map that cannot provide
+a floor plan can still ship as overview-only (T and IT8 are such maps).
 
 ### 5.3 Map menu
 
-One menu lists the maps with a small picture and a name. Choosing a map rebuilds the scene once. The choice is
+The map menu is a dropdown at the top of the "Giao diện" group, above the theme and the chibi style (user, 2026-11-18).
+It lists the maps with a small picture and a name. Choosing a map rebuilds the scene once. The choice is
 remembered. Maps that are overview-only say so in the menu.
 
 ## 6. Walk view
@@ -405,6 +457,11 @@ Ambience has four settings, each independent of the map:
 
 ## 9. Characters and skins
 
+A "Nhân vật" menu in the "Giao diện" group chooses **Chibi** or **Người thật** (user, 2026-11-18). With people, the
+chibi style menu is hidden and a "PM" menu chooses the user's own character; nobody else wears it. In the sandbox the
+people are Microsoft Rocketbox avatars riding on the chibi rigs, so walks, status marks and cards are unchanged, and
+desks are raised to a person's height. The rest of this section is about chibis.
+
 All characters are chibis from `chibi.js`, which stays in git.
 
 Today every character has the same chibi style (the user picks 1 of 12 in the "Chibi" menu), one of 9 outfits chosen by
@@ -436,7 +493,7 @@ One piece at a time. Each piece ends with something the user can look at and a g
 4. **Measure.** Frame times of steps 2 and 3 in WebKit against section 7. Fix or cut until it passes. Done 2026-11-18
    in the sandbox (section 7.4); the app and the other platforms are still to measure.
 5. **Map contract.** Write the contract of section 5.2 against two maps (the current one and the brick loft, both with
-   chibis) to prove it fits more than one.
+   chibis) to prove it fits more than one. Done 2026-11-18 in the sandbox.
 6. **Sandbox: ambience** on one map: the four settings and "Auto".
 7. **Spec update and build plan.** Only then: a plan for `src/office/`, for the user to approve.
 8. **Skins.** The random draw without duplicates, then new outfits, in the sandbox chibi gallery.

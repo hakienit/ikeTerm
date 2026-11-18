@@ -256,7 +256,7 @@ not grant it); frame rate is not measured in the Tauri app.
 
 ## Office walk view with chibis (2026-11-18)
 
-`2026-11-18-office-walk-chibi.html` is steps 2 to 4 of `docs/office-view-spec.md`: walk view on the map the app uses today,
+`2026-11-18-office-walk-chibi.html` is steps 2 to 5 of `docs/office-view-spec.md`: walk view on the map the app uses today,
 with the chibi characters. Open it with `#walk` at the end of the address to start in walk view.
 
 It is generated, not written by hand: `2026-11-18-office-walk-chibi.build.mjs` reads `src/office/scene.js`,
@@ -319,7 +319,51 @@ scenarios in both engines, with the same picture; five rebuilds in a row merge a
 entering walk view costs 19–26 ms; an unfocused window draws 1 frame per second instead of 30; with the processor
 slowed 20 times the level goes 0, 1, 2 and returns to 0 at normal speed. All step 2 and step 3 checks still pass.
 
-Known gaps: one 47 ms frame was seen in WebKit free fly; labels have no depth, so far labels pile up and cover the left
-menu; entering and leaving cut instead of flying; the sky is the flat background colour; an agent going round the
-player is checked by placing one on the player, not by watching a real walk; pointer capture is not exercised by the
-checks; nothing is measured in the Tauri app, on Windows or Linux, or on an 8 GB device.
+Step 5 (the map contract of the spec's section 5.2) adds, in the same patch:
+
+- **`MAPS`:** a map is a name and a `layout()`. The layout gets the sizes of the lobby, the project rooms, the Monitor
+  room and the yard, draws its own shell and returns where each goes. The scene's own code then draws the contents.
+  The patch changes `build()` and the shared builders at about twenty named lines so that every position comes from the layout.
+- **Two maps:** "Dãy phòng" is today's Office expressed as a layout. "Loft gạch" follows draft C, and not the room
+  layout of the strip (user, 2026-11-18): one brick hall in a warm afternoon mood, with tall arched steel windows that
+  throw light on the floor, two steel trusses and a neon sign. A project is a cluster of desks on a round-cornered rug
+  in two tones of its own colour; a worktree is a row in the cluster, the second one a column along the left edge; each
+  desk has a pendant lamp. The Monitor room is a mezzanine in the back left corner (the shared Monitor room, lifted 3.8
+  units, with stairs, a railing and a library below); background sessions sit in the sofa corner in front of it; the
+  lobby is by the door on the left wall with the logo and the reception; the bar kitchen is at the back right; the
+  glass room in black steel at the front right is the PM room. The right wall, the front wall and the ceiling are
+  planes that face inwards, so the overview and free fly see through them from outside. Nobody can walk up to the
+  mezzanine yet; its keepers can be talked to from below.
+- **Map dropdown** at the top of the "Giao diện" group switches map without reloading; `#map=loft` in the address
+  starts on the loft. A switch rebuilds the world from the same data and restarts walk view in the new PM room.
+- **"Nhân vật" dropdown:** Chibi or Người thật. In people mode every character is a Rocketbox avatar that rides on its
+  hidden chibi rig (so walks, status marks, cards and picking are unchanged), seated characters get a desk of a
+  person's height and a chair, the chibi style menu is hidden, and a "PM" dropdown chooses the user's own character,
+  which nobody else then wears. It needs `2026-11-18-office-walk-assets.js` next to the page; without it the page says
+  so and stays on chibis. `#people` in the address starts in people mode.
+- **The left rail** has a panel of its own (background, border, blur) and sits above the labels, so its menus can be
+  read over a bright scene (user, 2026-11-18). A menu of the rail flies out beside it, level with its button and
+  kept inside the window (user, 2026-11-18): under its button it was wider than the rail, which clipped it and scrolled
+  the whole rail sideways, and opened in place it made the rail long. The rail no longer shrinks its own items, which
+  had squeezed the "Giao việc" button flat. A check opens every menu at two window sizes and asserts that every option
+  is beside the rail, inside the window, on top and whole, that the rail keeps its height and the button its size.
+- **Room chips choose several rooms** (user, 2026-11-18): each chip is a toggle, and the overview frames every chosen
+  room together, from their zones. "Toàn cảnh" clears the choice and is pressed when none is chosen. On opening, the
+  lobby is the one room chosen, as before. In walk view a room chip takes the player to that room.
+- **Clicking a character** works again in both views: the merge pass of step 4 had moved a character's meshes to a
+  layer the pick ray did not look at.
+- **Zones** now come from the rooms and the layout, not from numbers tied to one map.
+
+Evidence for step 5: one suite of eleven checks (listed in the spec, section 5.2) passes on both maps in Chromium and
+WebKit, with chibis and with people; eleven more checks cover the character menus (everyone becomes a person, the chibi
+style menu hides, the PM menu changes the player and takes that character from everyone else, a person walks at 1.9
+and runs at 4.3 units per second, a click opens a card, and back to chibis); a flood of the floor from the PM room reaches every checkpoint and every one of the 15 characters on both;
+walking costs 267 draw calls on the strip and 214 on the loft at 60 frames per second; 90 seconds of walking on the
+loft draw 60 frames per second with no page error. The earlier step 2, 3 and 4 checks still pass.
+
+Known gaps: the loft reuses the kit of the strip, so it proves the layout part of the contract, not maps with their own
+kind of rooms or several levels; on the loft agents walk along the aisle and may cross furniture, as they do not
+collide with anything; one 47 ms frame was seen in WebKit free fly; labels have no depth, so far labels pile up and
+cover the left menu; entering and leaving cut instead of flying; the sky is the flat background colour; pointer
+capture is not exercised by the checks; nothing is measured in the Tauri app, on Windows or Linux, or on an 8 GB
+device.
