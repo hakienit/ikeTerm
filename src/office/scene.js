@@ -10,6 +10,7 @@ import { chibiLib } from "./chibi.js";
 import { AMBIENCE, resolveAmbience, weatherChoices } from "./ambience.js";
 import mapStrip from "./maps/strip.js";
 import mapLoft from "./maps/loft.js";
+import mapPods from "./maps/pods.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -151,15 +152,54 @@ export const OFFICE_CLIPS = [
   "work_table",
 ];
 /** The Poly Haven scenery, one file each under public/office/env/<kind of object>/; "materials" are textures, the rest models. */
+// Collected for the 20 maps of group 1 (spec 5.1) on 2026-11-18; a map lists in its `env` the ones it draws.
 export const OFFICE_ENV = {
   materials: ["brick", "floor"],
-  seating: ["sofa_03", "modern_arm_chair_01", "metal_stool_01"],
-  tables: ["modern_coffee_table_01"],
-  plants: ["potted_plant_04"],
-  storage: ["steel_frame_shelves_03"],
-  lighting: ["hanging_industrial_lamp"],
+  seating: ["sofa_03", "modern_arm_chair_01", "metal_stool_01", "mid_century_lounge_chair", "Ottoman_01", "chinese_stool"],
+  tables: ["modern_coffee_table_01", "coffee_table_round_01", "side_table_01", "chinese_tea_table"],
+  plants: ["potted_plant_04", "potted_plant_02", "shrub_02", "fern_02"],
+  storage: ["steel_frame_shelves_03", "drawer_cabinet", "modern_wooden_cabinet", "steel_frame_shelves_01", "steel_frame_shelves_02"],
+  lighting: [
+    "hanging_industrial_lamp",
+    "modern_ceiling_lamp_01",
+    "mounted_fluorescent_lights",
+    "desk_lamp_arm_01",
+    "caged_hanging_light",
+    "street_lamp_01",
+    "street_lamp_02",
+    "security_light",
+    "flood_lights",
+    "Lantern_01",
+    "wooden_lantern_01",
+  ],
   kitchen: ["CoffeeCart_01"],
+  office: ["projector_screen", "wall_clock", "standing_chalkboard_01", "classic_laptop"],
+  electronics: ["television_02", "security_camera_01", "vintage_spacecraft_instrument"],
+  decor: ["hanging_picture_frame_01", "ceramic_pot", "chinese_screen_panels", "cannon_01"],
+  industrial: [
+    "modular_airduct_rectangular_01",
+    "modular_industrial_pipes_01",
+    "overhead_crane",
+    "hand_truck",
+    "tool_cart",
+    "power_box_01",
+    "utility_box_01",
+    "propane_tank",
+    "concrete_road_barrier",
+    "fire_alarm",
+    "korean_fire_extinguisher_01",
+    "old_tyre",
+  ],
+  containers: ["cardboard_box_01", "wooden_crate_01", "wooden_crate_02", "wicker_basket_01", "planter_box_01", "Barrel_01", "Barrel_02"],
+  tools: ["rusted_spade_01", "watering_can_metal_01", "wooden_ladder", "wooden_bucket_01"],
+  outdoor: ["outdoor_table_chair_set_01", "planter_box_02"],
+  structures: ["modular_wooden_pier", "large_castle_door", "large_iron_gate"],
+  nature: ["rock_moss_set_01"],
+  props: ["vintage_suitcase"],
+  food: ["bananas"],
 };
+/** The scenery the shared code draws on every map (the kit's real props); a map's own pieces are in its `env` list. */
+export const ENV_SHARED = ["CoffeeCart_01", "modern_arm_chair_01", "potted_plant_04", "steel_frame_shelves_03"];
 const assetFiles = {};
 /** Loads one of the Office's asset files (the env files fill window.WALKENV, the people files window.WALK) once per page. */
 export const officeAsset = (url) =>
@@ -173,9 +213,13 @@ export const officeAsset = (url) =>
     };
     document.head.append(sc);
   }));
-/** Loads the scenery from `base`env/. It is optional: a file that is missing only leaves its piece out. */
-export const officeEnv = (base) =>
-  Promise.allSettled(Object.entries(OFFICE_ENV).flatMap(([kind, names]) => names.map((n) => officeAsset(`${base}env/${kind}/${n}.js`))));
+/** Loads the scenery from `base`env/: the materials and the models `ids` (all by default). Optional: a missing file only leaves its piece out. */
+export const officeEnv = (base, ids) =>
+  Promise.allSettled(
+    Object.entries(OFFICE_ENV).flatMap(([kind, names]) =>
+      names.filter((n) => !ids || kind === "materials" || ids.includes(n)).map((n) => officeAsset(`${base}env/${kind}/${n}.js`)),
+    ),
+  );
 /**
  * Loads people from `base`people/: every clip, and the avatars `ids` (all of them by default), one file each, each adding
  * its part to window.WALK. A file already read is not read again.
@@ -601,6 +645,8 @@ export function mountOffice(root, callbacks, options) {
     "Bản đồ": "Map",
     "Dãy phòng": "Row of rooms",
     "Loft gạch": "Brick loft",
+    "Sàn mở": "Open floor",
+    "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
     "Lối đi": "Aisle",
     Bếp: "Kitchen",
@@ -1573,8 +1619,12 @@ export function mountOffice(root, callbacks, options) {
     WK.dirty = true; // the floor plan is read again from the new world
     WK.people ??= !/[?#&]chibi\b/.test(location.href); // people are the Office now (user, 2026-11-18); ?chibi shows the old look for the mechanics checks
     PPL.list = [];
-    const wait = WK.people && !PPL.loaded; // the avatars and the scenery are still being read: build again when they are in
-    if (wait) peopleLoad().then(() => WK.people && build(T_CUR, false), peopleFail);
+    // the clips, or this map's scenery, are still being read: build again when they are in
+    const wait = WK.people && (!PPL.loaded || envNeeded().some((id) => !PPL.envDone.has(id)));
+    if (wait)
+      peopleLoad()
+        .then(() => whileAlive(envLoad(envNeeded())))
+        .then(() => WK.people && build(T_CUR, false), peopleFail);
     if (WK.people && !wait) {
       peopleDesks(); // before the merge pass: it reads the desks as they will stay
       peopleReal();
@@ -3033,7 +3083,7 @@ export function mountOffice(root, callbacks, options) {
       courier = v;
     },
   };
-  const MAPS = { strip: mapStrip(kit), loft: mapLoft(kit) };
+  const MAPS = { strip: mapStrip(kit), loft: mapLoft(kit), pods: mapPods(kit) };
   let walkMapChips = null;
 
   // ---------- draw calls: merge what never changes (sandbox patch, spec section 7) ----------
@@ -3252,7 +3302,19 @@ export function mountOffice(root, callbacks, options) {
   // rides on it, so walks, bobbing, status marks and cards all still work. Desks are raised to a person's height.
   const PEOPLE = OFFICE_PEOPLE;
   let gone = false; // set by destroy()
-  const PPL = { ready: null, loaded: false, AV: {}, CLIP: {}, TEX: {}, list: [], run: 0 };
+  const PPL = {
+    ready: null,
+    loaded: false,
+    AV: {},
+    CLIP: {},
+    TEX: {},
+    list: [],
+    run: 0,
+    env: {},
+    envAsked: new Set(),
+    envDone: new Set(),
+    envChain: Promise.resolve(),
+  };
   /** What a seated person does, by the agent's state: at ease when idle, typing when busy (see personType). */
   const sitClip = (st, turn) =>
     st === "busy"
@@ -3280,18 +3342,29 @@ export function mountOffice(root, callbacks, options) {
       PPL.FBXLoader = fbx.FBXLoader;
       PPL.clone = su.clone;
       PPL.texL = new THREE.TextureLoader();
-      // scenery: real textures and furniture from Poly Haven, when its file is beside the page (people mode works without)
-      await officeEnv(ASSETS);
-      PPL.env = {};
-      if (window.WALKENV) {
-        const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js"),
-          loader = new GLTFLoader();
-        await Promise.all(
-          Object.entries(window.WALKENV.models).map(
-            ([id, text]) =>
+      PPL.loaded = true;
+    })());
+  }
+  /**
+   * Reads and parses the scenery `ids` not asked for yet, with the materials the first time: only what the map on screen
+   * draws. Reads queue behind each other, so whoever waits on one also waits on the reads before it.
+   */
+  function envLoad(ids) {
+    const todo = ids.filter((id) => !PPL.envAsked.has(id));
+    for (const id of todo) PPL.envAsked.add(id); // a missing file is not asked for again
+    return (PPL.envChain = PPL.envChain.then(async () => {
+      if (!todo.length && PPL.envDone.has("materials")) return;
+      await officeEnv(ASSETS, todo);
+      const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js"),
+        loader = new GLTFLoader();
+      await Promise.all(
+        todo
+          .filter((id) => window.WALKENV?.models[id])
+          .map(
+            (id) =>
               new Promise((ok) =>
                 loader.parse(
-                  text,
+                  window.WALKENV.models[id],
                   "",
                   (g) => {
                     const box = new THREE.Box3().setFromObject(g.scene);
@@ -3308,11 +3381,12 @@ export function mountOffice(root, callbacks, options) {
                 ),
               ),
           ),
-        );
-      }
-      PPL.loaded = true;
-    })());
+      );
+      for (const id of [...todo, "materials"]) PPL.envDone.add(id);
+    }));
   }
+  /** The scenery the map on screen needs: the materials, the shared pieces and its own. */
+  const envNeeded = () => ["materials", ...ENV_SHARED, ...(MAPS[WK.map]?.env ?? [])];
   /** The same geometry with its triangles sorted by material, so that each material is drawn once instead of once per group. */
   function byMaterial(geo) {
     if (geo.index || geo.groups.length < 2) return geo;

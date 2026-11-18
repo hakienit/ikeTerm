@@ -46,8 +46,11 @@ test("with the people file, the Office seats a person for every agent and Settin
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Asset Office" }).click();
   await settings.getByRole("button", { name: "Tải bản xem trước" }).click();
   await expect(settings.locator("[aria-busy=false]")).toBeVisible({ timeout: 120_000 });
-  // one page of the 40 people is 16; then 13 clips, 2 materials and 8 pieces of furniture
-  await expect(settings.locator("img")).toHaveCount(39);
+  // one page each: 16 of the 40 people, the 13 clips, the 2 materials, and 12 of the scenery models
+  await expect(settings.locator("img")).toHaveCount(43);
+  await expect(settings.getByRole("region", { name: "Nội thất" })).toContainText(
+    `Nội thất · ${await page.evaluate(async () => Object.values((await import("/src/office/scene.js")).OFFICE_ENV).flat().length - 2)}`,
+  );
   const people = settings.getByRole("region", { name: "Nhân vật" });
   await expect(people).toContainText("Nhân vật · 40");
   await people.getByRole("button", { name: "Trang sau" }).click();
@@ -86,7 +89,7 @@ test("with the people file, the Office seats a person for every agent and Settin
   // the filter: by kind, then by text without accents; a picture opens large
   const kinds = settings.getByRole("group", { name: "Loại asset" });
   await kinds.getByRole("button", { name: /Nội thất/ }).click();
-  await expect(settings.locator("img")).toHaveCount(8);
+  await expect(settings.locator("img")).toHaveCount(12); // the first page
   await kinds.getByRole("button", { name: /Tất cả/ }).click();
   await settings.getByLabel("Lọc asset").fill("nu vest");
   await expect(settings.locator("img")).toHaveCount(3);
@@ -149,5 +152,90 @@ test("ambience: four menus change the light, the yard and the decorations withou
   });
   await page.waitForTimeout(500);
   await page.screenshot({ path: "test-results/office-ambience.png" });
+  expect(errors).toEqual([]);
+});
+
+test("every map keeps the spec's contract: a free start, checkpoints the player can walk to, agents in their own rooms", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await installTauri(page, {
+    agents: {
+      4000: { status: "busy", sessionId: "a", name: null },
+      4001: { status: "idle", sessionId: "b", name: null },
+      4002: { status: "waiting", waitingFor: "permission prompt", sessionId: "c", name: null },
+    },
+    background: [{ sessionId: "bg1", pid: 5000, cwd: "/repo/app", name: "nightly", status: "idle" }],
+  } as any);
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press("Meta+t");
+    await page.getByRole("option", { name: "Claude" }).first().click();
+  }
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk, null, { timeout: 60_000 });
+  for (const map of ["strip", "loft", "pods"]) {
+    await page.evaluate((m) => (window as any).__walk.setMap(m), map);
+    await page.waitForFunction(
+      (m) => {
+        const w = (window as any).__walk;
+        return w?.WK.map === m && w.WK.people && w.PPL.total >= 3 && w.PPL.list.length === w.PPL.total;
+      },
+      map,
+      { timeout: 120_000 },
+    );
+    const r = await page.evaluate(() => {
+      const w = (window as any).__walk,
+        WK = w.WK;
+      w.walkSolids();
+      // the floor plan as the player meets it: a circle of radius 0.38 against every solid rectangle
+      const PR = 0.38,
+        B = WK.bounds,
+        free = (x: number, z: number) =>
+          x > B.x0 &&
+          x < B.x1 &&
+          z > B.z0 &&
+          z < B.z1 &&
+          !WK.solids.some((s: any) => (x - Math.max(s.x0, Math.min(x, s.x1))) ** 2 + (z - Math.max(s.z0, Math.min(z, s.z1))) ** 2 < PR * PR),
+        zoneAt = (x: number, z: number) => WK.zones.find((zn: any) => x >= zn.x0 && x <= zn.x1 && z >= zn.z0 && z <= zn.z1)?.name;
+      WK.pmRoom.updateMatrixWorld(true);
+      const start = WK.pmRoom.localToWorld((WK.pmSpawn ?? new w.THREE.Vector3(0.1, 0, 1.35)).clone());
+      // every cell the player can walk to from the start, on a 0.25 grid
+      const step = 0.25,
+        seen = new Set<string>(),
+        queue: [number, number][] = [[Math.round(start.x / step), Math.round(start.z / step)]];
+      seen.add(queue[0].join());
+      while (queue.length) {
+        const [i, j] = queue.pop()!;
+        for (const [di, dj] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const k = [i + di, j + dj].join();
+          if (!seen.has(k) && free((i + di) * step, (j + dj) * step)) (seen.add(k), queue.push([i + di, j + dj]));
+        }
+      }
+      const reached = (x: number, z: number) =>
+        [-1, 0, 1].some((a) => [-1, 0, 1].some((b) => seen.has([Math.round(x / step) + a, Math.round(z / step) + b].join())));
+      return {
+        start: { free: free(start.x, start.z), zone: zoneAt(start.x, start.z) },
+        unreached: w.walkCheckpoints().flatMap((c: any) => {
+          const f = w.walkFree(c.x, c.z);
+          return f && reached(f.x, f.z) ? [] : [c.name];
+        }),
+        astray: w.PPL.list
+          .filter((it: any) => !it.data.helper && !it.inYard && !it.data.courier && !it.data.monitor && it.room)
+          .flatMap((it: any) => {
+            const p = it.ch.g.getWorldPosition(new w.THREE.Vector3());
+            return zoneAt(p.x, p.z) === it.room ? [] : [`${it.data.name} in ${zoneAt(p.x, p.z)}, not ${it.room}`];
+          }),
+      };
+    });
+    expect(r.start, map).toEqual({ free: true, zone: expect.any(String) }); // a named zone (the row of rooms keeps its PM room in the lobby)
+    expect(r.unreached, map).toEqual([]);
+    expect(r.astray, map).toEqual([]);
+  }
   expect(errors).toEqual([]);
 });

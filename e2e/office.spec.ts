@@ -168,7 +168,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Office" }).click();
   const walk = page.locator("#of-walkview");
   await expect(walk).toHaveText("Walk: off", { timeout: 20000 });
-  await expect(page.locator("#of-map [role=option]")).toHaveText(["Row of rooms", "Brick loft"]);
+  await expect(page.locator("#of-map [role=option]")).toHaveText(["Row of rooms", "Brick loft", "Open floor"]);
   await walk.click();
   await expect(walk).toHaveText("Walk: on");
   await expect(page.locator("#of-walkhint")).toContainText("walk · Shift run");

@@ -151,7 +151,7 @@ office interiors first, because they share one furniture kit, then the other rea
 | --- | --- | --- | --- |
 | 1 | current | Office in the app: rooms, lobby, Monitor room | already built; needs a PM room and a floor plan |
 | 2 | C | Brick loft | walkable in the demo; mezzanine becomes group 2 work |
-| 3 | IT1 | Open floor with team benches |  |
+| 3 | IT1 | Open floor with team benches | built 2026-11-18 (`maps/pods.js`) |
 | 4 | IT7 | One floor of an office tower |  |
 | 5 | IT4 | Start-up in a garage |  |
 | 6 | IT6 | Scrum room |  |
@@ -243,7 +243,8 @@ point, places the lobby courier, and tells idle agents where the coffee, the cat
 5. **Fly bounds:** the box of the world plus a margin.
 6. **Capacity:** the layout is computed from the plans, so a map grows with the number of projects and agents.
 
-**The checks every map must pass** (the sandbox runs them on both maps, in Chromium and WebKit): the player starts on
+**The checks every map must pass** (the e2e test "every map keeps the spec's contract" runs the first three on every
+map; the rest are checked by hand per map): the player starts on
 free floor in a named zone; every checkpoint has a free spot that can be walked to from the PM room; every character
 can be walked up to; every agent stands in the zone of its own room; every teleport lands on free floor; `N` reaches
 every agent that needs the user; the camera stays under the ceiling; walking stays inside the performance budget;

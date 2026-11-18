@@ -12,6 +12,7 @@ export default (kit) => {
     kit;
   return {
     name: "Loft gạch",
+    env: ["hanging_industrial_lamp", "metal_stool_01", "modern_coffee_table_01", "sofa_03"], // its own scenery (OFFICE_ENV)
     layout({ T, plans, st, GAP }) {
       const P = WK.people, // people are smaller than chibis and sit closer: the same plan, at a person's scale
         STEP = P ? 2.0 : 3.7, // desk to desk

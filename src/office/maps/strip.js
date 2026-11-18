@@ -5,6 +5,7 @@ export default (kit) => {
   const { WK } = kit;
   return {
     name: "Dãy phòng",
+    env: [], // only the shared scenery
     layout({ plans, LW, GAP, YD, rowW }) {
       const at = new Map();
       let cx = -rowW / 2 + LW + GAP;

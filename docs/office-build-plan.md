@@ -1,6 +1,6 @@
 # Office view: build plan for what is left (2026-11-18)
 
-Status: **approved (user, 2026-11-18: "duyệt").** A1, A2, A3 and B1 done the same day. Step 7 of `docs/office-view-spec.md` section 10. The spec (revision 5) says
+Status: **approved (user, 2026-11-18: "duyệt").** A1, A2, A3, B1 and the first map of C (IT1) done the same day; A4 skipped for now (user). Step 7 of `docs/office-view-spec.md` section 10. The spec (revision 5) says
 what the Office must be; this plan says how the rest gets built in `src/office/` and in what order. Every piece ends
 with something to try in the dev app and a go or no-go, as before.
 
@@ -114,6 +114,33 @@ Each map piece delivers:
 4. Scenery from Poly Haven where it fits, added under `public/office/env/<kind>/` and to `OFFICE_ENV`.
 5. The checks of spec 5.2 and the budget of spec 7, measured in WebKit with the map's heaviest ambience. A map that
    misses the budget is cut down, ships overview-only, or does not ship.
+
+**IT1, done 2026-11-18:** `src/office/maps/pods.js`, "Sàn mở" / "Open floor". Pods of bench desks (two worktrees face
+each other across a bench with a low divider, a second bench behind when a repo has more), glass meeting room and PM
+room on the left, the lobby by the door, the NOC (the shared Monitor room in glass) at the back right, the pantry for
+background sessions at the front right, grey carpet, light panels, ribbon windows tagged for ambience. Measured with
+rain, Christmas and night on the harness's 20 characters: walking holds 60 frames per second in WebKit and Chromium
+(worst frame 18 ms, at most 129 draw calls); the overview draws 43 to 50. The contract of spec 5.2 is now an e2e test
+over every map (`office-people.spec.ts`, "every map keeps the spec's contract"): a free start in a named zone, every
+checkpoint reachable on foot from the PM room, every agent in its own room's zone. It fails when the PM room's door
+is sealed.
+
+**Scenery for all 20 maps, collected 2026-11-18** (user: "dựa vào các bản draft (min 20 bản) sẽ làm, hãy thu thập đủ
+các model assets cần thiết và phù hợp"; "có thể dùng chung nhưng không nên giống hoàn toàn"). 65 Poly Haven models
+(CC0) were added to `OFFICE_ENV` and `public/office/env/<kind>/`, picked against the settings of the group 1 drafts:
+office kit (fluorescent and desk lamps, steel shelves, chalkboard, projector screen, TV, security camera, fire
+safety), outdoor (street lamps, floodlights, table set, planters, shrubs, fern, mossy rocks), East Asian house (tea
+table, stool, folding screen, ceramic pot, wooden lantern), farm (crates, baskets, barrels, spade, watering can,
+ladder, bucket), castle (castle door, iron gate, cannon, iron lantern), market (wooden pier, bananas), factory and
+apron (pipes, air duct, overhead crane, hand truck, tool cart, power and utility boxes, propane tank, barriers, tyre,
+suitcase) and a spacecraft panel. `env/` is now 231 MB; the largest file is 10.4 MB. Poly Haven's trees were left out
+(215 to 958 MB each at 1k); trees stay drawn in code. Nothing realistic exists there for trains, aircraft, boats of
+the right kind or rockets: those are drawn from shapes. Every model has a Vietnamese and English name in Settings.
+
+Each map now lists the scenery it draws (`env` in its file; `ENV_SHARED` in `scene.js` for what the shared code
+draws), and the scene reads only those files before building a map (`envLoad`), as A3 does for avatars: with 1 agent
+the JS heap went from 177 to 157 MB. Git LFS was considered and left out: no file is near GitHub's 50 MB warning, the
+user accepts a heavy repo, and LFS's free quota (1 GB of transfer a month) would run out after a few clones.
 
 Group 2 maps (several levels) start after group 1. They need the level contract that spec 5.2 leaves open: walkable
 floors above the ground, stairs or lifts as links between levels, and checkpoints per level. The loft's mezzanine is
