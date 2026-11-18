@@ -7,7 +7,7 @@ import { en } from "@/lib/en";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-/** What each clip in people.js is for (see sitClip and stepPeople in src/office/scene.js). */
+/** What each clip in people/clips/ is for (see sitClip and stepPeople in src/office/scene.js). */
 const CLIPS: Record<string, string> = {
   sit_table_breathe_01: "Đang chạy: ngồi gõ phím, tay đặt lên bàn phím",
   sit_table_idle_waiting_01: "Chờ bạn: ngồi chờ",
@@ -23,7 +23,7 @@ const CLIPS: Record<string, string> = {
   walk_neutral: "Đi bộ",
   run_neutral: "Chạy (giữ Shift)",
 };
-/** Where each Poly Haven asset in env.js stands in the Office. */
+/** Where each Poly Haven asset in env/ stands in the Office. */
 const USES: Record<string, string> = {
   brick: "Tường gạch",
   floor: "Sàn gỗ",
@@ -53,7 +53,7 @@ let kept: Catalog | null = null;
 
 /** three.js, its loaders and both asset files, read once. */
 async function kit() {
-  const [{ OFFICE_PEOPLE, officeAsset, personType }, THREE, { FBXLoader }, { GLTFLoader }] = await Promise.all([
+  const [{ OFFICE_PEOPLE, officeEnv, officePeople, personType }, THREE, { FBXLoader }, { GLTFLoader }] = await Promise.all([
     import("@/office/scene.js"),
     import("three"),
     import("three/addons/loaders/FBXLoader.js"),
@@ -62,8 +62,8 @@ async function kit() {
   // The people's names live with the people in scene.js; tr() reads their English from en.
   Object.assign(en, Object.fromEntries(Object.values(OFFICE_PEOPLE)));
   const w = window as unknown as { WALK?: Walk; WALKENV?: Env };
-  if (!w.WALK) await officeAsset("/office/people.js");
-  if (!w.WALKENV) await officeAsset("/office/env.js").catch(() => {});
+  await officePeople("/office/");
+  await officeEnv("/office/");
   return { OFFICE_PEOPLE, personType, THREE, FBXLoader, GLTFLoader, walk: w.WALK!, env: w.WALKENV };
 }
 type Kit = Awaited<ReturnType<typeof kit>>;
@@ -421,7 +421,7 @@ export function OfficeAssets() {
         </Button>
         {error && (
           <p role="alert" className="text-xs text-destructive">
-            {tr("Thiếu file public/office/people.js.")}
+            {tr("Thiếu thư mục public/office/people/.")}
           </p>
         )}
       </div>

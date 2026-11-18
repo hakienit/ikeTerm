@@ -34,7 +34,45 @@
       #load { position: fixed; inset: 0; display: grid; place-items: center; background: #0f0d0c; font-size: 15px; z-index: 5; }
       #fps { right: 16px; bottom: 14px; padding: 5px 10px; font: 11px ui-monospace, Menlo, monospace; opacity: 0.8; }
     </style>
-    <script src="../../public/office/people.js"></script>
+    <script src="../../public/office/people/clips/idle_look_around_01.js"></script>
+    <script src="../../public/office/people/clips/idle_neutral_01.js"></script>
+    <script src="../../public/office/people/clips/run_neutral.js"></script>
+    <script src="../../public/office/people/clips/sit_table_breathe_01.js"></script>
+    <script src="../../public/office/people/clips/sit_table_gestic_thoughtful.js"></script>
+    <script src="../../public/office/people/clips/sit_table_idle_look_around.js"></script>
+    <script src="../../public/office/people/clips/sit_table_idle_relaxed_01.js"></script>
+    <script src="../../public/office/people/clips/sit_table_idle_roll_head.js"></script>
+    <script src="../../public/office/people/clips/sit_table_idle_scratch_head.js"></script>
+    <script src="../../public/office/people/clips/sit_table_idle_waiting_01.js"></script>
+    <script src="../../public/office/people/clips/sit_table_idle_yawn.js"></script>
+    <script src="../../public/office/people/clips/walk_neutral.js"></script>
+    <script src="../../public/office/people/clips/work_table.js"></script>
+    <script src="../../public/office/people/Business_Female_01.js"></script>
+    <script src="../../public/office/people/Business_Female_02.js"></script>
+    <script src="../../public/office/people/Business_Female_03.js"></script>
+    <script src="../../public/office/people/Business_Male_02.js"></script>
+    <script src="../../public/office/people/Business_Male_04.js"></script>
+    <script src="../../public/office/people/Business_Male_06.js"></script>
+    <script src="../../public/office/people/Business_Male_07.js"></script>
+    <script src="../../public/office/people/Female_Adult_01.js"></script>
+    <script src="../../public/office/people/Female_Adult_02.js"></script>
+    <script src="../../public/office/people/Female_Adult_03.js"></script>
+    <script src="../../public/office/people/Female_Adult_04.js"></script>
+    <script src="../../public/office/people/Female_Adult_05.js"></script>
+    <script src="../../public/office/people/Female_Adult_07.js"></script>
+    <script src="../../public/office/people/Female_Adult_08.js"></script>
+    <script src="../../public/office/people/Female_Adult_09.js"></script>
+    <script src="../../public/office/people/Female_Adult_11.js"></script>
+    <script src="../../public/office/people/Male_Adult_02.js"></script>
+    <script src="../../public/office/people/Male_Adult_03.js"></script>
+    <script src="../../public/office/people/Male_Adult_04.js"></script>
+    <script src="../../public/office/people/Male_Adult_05.js"></script>
+    <script src="../../public/office/people/Male_Adult_06.js"></script>
+    <script src="../../public/office/people/Male_Adult_08.js"></script>
+    <script src="../../public/office/people/Male_Adult_09.js"></script>
+    <script src="../../public/office/people/Male_Adult_10.js"></script>
+    <script src="../../public/office/people/Male_Adult_11.js"></script>
+    <script src="../../public/office/people/Male_Adult_12.js"></script>
     <script type="importmap">
       { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
     </script>
@@ -60,7 +98,7 @@
 
       const $ = (id) => document.getElementById(id);
       const WALK = window.WALK;
-      if (!WALK) $("load").textContent = "Thiếu file public/office/people.js.";
+      if (!WALK) $("load").textContent = "Thiếu file public/office/people/.";
       const Q = Object.fromEntries(new URLSearchParams(location.hash.slice(1))); // #x=&z=&yaw=&pitch=&dist=&keys=w,shift : fixed shots for checks
       const PI = Math.PI;
       let seed = 7;

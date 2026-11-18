@@ -92,10 +92,12 @@ Round 6, 2026-11-18. These replace the earlier rows about chibis as the main loo
 | The asset collections are listed in the Settings page. | "tích hợp cả phần assets collections vào settings page" |
 | The people and scenery files are in git. | "đưa vào git đi, vì bây giờ chúng ta bỏ hẵn chibi mode, chỉ còn people mode real-life" |
 
-State after round 6: the sandbox patch is folded into `src/office/scene.js`. The people (`public/office/people.js`,
-Microsoft Rocketbox, MIT, 47.5 MB) and the scenery (`public/office/env.js`, Poly Haven, CC0, 28.7 MB) are in git as
-plain files. `people.js` is close to the 50 MB at which GitHub warns (it refuses a file over 100 MB): split it per
-avatar, or move it to Git LFS, before adding skins. People still ride on the chibi rigs, which the scene moves and
+State after round 6: the sandbox patch is folded into `src/office/scene.js`. The people (`public/office/people/`,
+Microsoft Rocketbox, MIT, 47.5 MB) and the scenery (`public/office/env/`, Poly Haven, CC0, 28.7 MB) are in git as
+plain files. The scenery has one file per texture or model (up to 4.7 MB) in a folder per kind of object
+(`materials`, `seating`, `tables`, `plants`, `storage`, `lighting`, `kitchen`), listed by `OFFICE_ENV`. The people are split into one file per avatar (up to 2.3 MB) and one per clip under `people/clips/` (up to
+1 MB), so a new skin adds a small file instead of growing one near GitHub's 50 MB warning. `OFFICE_PEOPLE` and
+`OFFICE_CLIPS` in `scene.js` list the files to load. People still ride on the chibi rigs, which the scene moves and
 poses; the rigs are hidden. Taking the rig drawing code out is a later piece. Settings has an "Asset Office" section
 (`src/components/OfficeAssets.tsx`). The page `docs/ui-sandbox/2026-11-18-office-walk-chibi.html` is now only a
 harness: the app's scene with sample data.

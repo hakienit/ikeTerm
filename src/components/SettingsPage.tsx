@@ -920,10 +920,10 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
           description={tr("Microsoft Rocketbox, giấy phép MIT.")}
           keywords="office asset people avatar rocketbox clip animation"
         >
-          <code className="text-xs">public/office/people.js</code>
+          <code className="text-xs">public/office/people/</code>
         </SettingRow>
         <SettingRow title={tr("Vật liệu và nội thất")} description={tr("Poly Haven, giấy phép CC0.")} keywords="office asset texture model furniture polyhaven">
-          <code className="text-xs">public/office/env.js</code>
+          <code className="text-xs">public/office/env/</code>
         </SettingRow>
         <SettingRow
           title={tr("Xem trước")}

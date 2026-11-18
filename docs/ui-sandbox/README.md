@@ -411,8 +411,9 @@ device.
   the upper level). Sofa, armchair, plant, shelves, pendant lamp, coffee table, bar stool and coffee cart are Poly Haven
   models, and brick and floor are Poly Haven textures (`2026-11-18-office-env-pack.mjs`).
 - **Moved into the app** (user, 2026-11-18: "tích hợp luôn office views people mode vào app và test trên app luôn"):
-  the patch file is gone. Its code is in `src/office/scene.js`, the two asset files are `public/office/people.js` and
-  `public/office/env.js` (in git since the user dropped chibi mode for good; rebuilt by the two pack scripts), and Settings has an "Asset Office" section
+  the patch file is gone. Its code is in `src/office/scene.js`, the asset files are `public/office/people/` (one file per avatar
+  and per clip, split 2026-11-18) and `public/office/env/` (one file per texture or model, in a
+  folder per kind of object; in git since the user dropped chibi mode for good; rebuilt by the two pack scripts), and Settings has an "Asset Office" section
   with a picture of every person, material and model. `2026-11-18-office-walk-chibi.html` is rebuilt from the app's
   scene by the build script and is the page the check scripts drive; `?chibi` shows the fallback look.
 - **Nothing through anything at the desk** (user, 2026-11-18: "tay đang xuyên qua bàn phím", "kiểm tra các tương tác

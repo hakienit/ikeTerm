@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { callsTo, installTauri } from "./mock";
 
-// People mode reads public/office/people.js (47 MB) and draws skinned avatars: it needs the real GPU.
+// People mode reads public/office/people/ (47 MB in 39 files) and draws skinned avatars: it needs the real GPU.
 test.use({ launchOptions: { args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] } });
 test.use({ deviceScaleFactor: 2, viewport: { width: 1440, height: 1000 } }); // a dense display, where a preview of too few pixels shows
 test.describe.configure({ timeout: 180_000 });

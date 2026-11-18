@@ -115,8 +115,34 @@ export const OFFICE_PEOPLE = {
   Female_Adult_09: ["Nữ · áo khoác be", "Woman · beige jacket"],
   Female_Adult_11: ["Nữ · váy nâu", "Woman · brown dress"],
 };
+/** The clips the people play, one file each under public/office/people/clips/. */
+export const OFFICE_CLIPS = [
+  "idle_look_around_01",
+  "idle_neutral_01",
+  "run_neutral",
+  "sit_table_breathe_01",
+  "sit_table_gestic_thoughtful",
+  "sit_table_idle_look_around",
+  "sit_table_idle_relaxed_01",
+  "sit_table_idle_roll_head",
+  "sit_table_idle_scratch_head",
+  "sit_table_idle_waiting_01",
+  "sit_table_idle_yawn",
+  "walk_neutral",
+  "work_table",
+];
+/** The Poly Haven scenery, one file each under public/office/env/<kind of object>/; "materials" are textures, the rest models. */
+export const OFFICE_ENV = {
+  materials: ["brick", "floor"],
+  seating: ["sofa_03", "modern_arm_chair_01", "metal_stool_01"],
+  tables: ["modern_coffee_table_01"],
+  plants: ["potted_plant_04"],
+  storage: ["steel_frame_shelves_03"],
+  lighting: ["hanging_industrial_lamp"],
+  kitchen: ["CoffeeCart_01"],
+};
 const assetFiles = {};
-/** Loads one of the Office's asset files (people.js sets window.WALK, env.js sets window.WALKENV) once per page. */
+/** Loads one of the Office's asset files (the env files fill window.WALKENV, the people files window.WALK) once per page. */
 export const officeAsset = (url) =>
   (assetFiles[url] ??= new Promise((ok, no) => {
     const sc = document.createElement("script");
@@ -128,6 +154,12 @@ export const officeAsset = (url) =>
     };
     document.head.append(sc);
   }));
+/** Loads the people from `base`people/: one file per avatar and one per clip, each adding its part to window.WALK. */
+/** Loads the scenery from `base`env/. It is optional: a file that is missing only leaves its piece out. */
+export const officeEnv = (base) =>
+  Promise.allSettled(Object.entries(OFFICE_ENV).flatMap(([kind, names]) => names.map((n) => officeAsset(`${base}env/${kind}/${n}.js`))));
+export const officePeople = (base) =>
+  Promise.all([...Object.keys(OFFICE_PEOPLE), ...OFFICE_CLIPS.map((c) => "clips/" + c)].map((f) => officeAsset(`${base}people/${f}.js`)));
 
 // ---------- typing hands: shared by the Office and the Settings catalogue ----------
 const ik = {
@@ -561,7 +593,7 @@ export function mountOffice(root, callbacks, options) {
     Xem: "View",
     "Không có agent nào đang chờ bạn": "No agent is waiting for you",
     "Đang tải nhân vật người thật…": "Loading the people…",
-    "Thiếu bộ nhân vật (office/people.js)": "The people pack is missing (office/people.js)",
+    "Thiếu bộ nhân vật (office/people/)": "The people pack is missing (office/people/)",
     "bay tự do": "free fly",
     "nét giảm": "lower detail",
     "nét giảm, 30 fps": "lower detail, 30 fps",
@@ -4426,7 +4458,7 @@ export function mountOffice(root, callbacks, options) {
   }
 
   // ---------- people: realistic avatars instead of chibis ----------
-  // The avatars are Microsoft Rocketbox (MIT), in public/office/people.js (rebuilt by docs/ui-sandbox/2026-11-18-office-walk-pack.mjs). The
+  // The avatars are Microsoft Rocketbox (MIT), in public/office/people/ (rebuilt by docs/ui-sandbox/2026-11-18-office-walk-pack.mjs). The
   // scene keeps every chibi rig, because its code moves and poses them; in people mode the rig is hidden and a person
   // rides on it, so walks, bobbing, status marks and cards all still work. Desks are raised to a person's height.
   const PEOPLE = OFFICE_PEOPLE;
@@ -4454,13 +4486,13 @@ export function mountOffice(root, callbacks, options) {
   const peopleLoad = () => whileAlive(peopleFiles());
   function peopleFiles() {
     return (PPL.ready ??= (async () => {
-      if (!window.WALK) await officeAsset(ASSETS + "people.js");
+      await officePeople(ASSETS);
       const [fbx, su] = await Promise.all([import("three/addons/loaders/FBXLoader.js"), import("three/addons/utils/SkeletonUtils.js")]);
       PPL.FBXLoader = fbx.FBXLoader;
       PPL.clone = su.clone;
       PPL.texL = new THREE.TextureLoader();
       // scenery: real textures and furniture from Poly Haven, when its file is beside the page (people mode works without)
-      if (!window.WALKENV) await officeAsset(ASSETS + "env.js").catch(() => {});
+      await officeEnv(ASSETS);
       PPL.env = {};
       if (window.WALKENV) {
         const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js"),
@@ -5236,7 +5268,7 @@ export function mountOffice(root, callbacks, options) {
     PPL.ready = null;
     WK.people = false;
     store("office.people", "");
-    walkToast(tr("Thiếu bộ nhân vật (office/people.js)"));
+    walkToast(tr("Thiếu bộ nhân vật (office/people/)"));
     walkMapChips?.();
     build(T_CUR, false);
   }
@@ -5302,7 +5334,7 @@ export function mountOffice(root, callbacks, options) {
     walkToast(tr("Đang tải nhân vật người thật…"));
     peopleLoad().then(go, () => {
       PPL.ready = null;
-      walkToast(tr("Thiếu bộ nhân vật (office/people.js)"));
+      walkToast(tr("Thiếu bộ nhân vật (office/people/)"));
       walkMapChips?.();
     });
   }

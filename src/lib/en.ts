@@ -807,7 +807,7 @@ export const en: Record<string, string> = {
   "Đọc cả hai file (khoảng 76 MB) và vẽ từng nhân vật, từng món đồ.": "Reads both files (about 76 MB) and draws every person and every piece.",
   "Tải bản xem trước": "Load the preview",
   "Đang đọc…": "Reading…",
-  "Thiếu file public/office/people.js.": "The file public/office/people.js is missing.",
+  "Thiếu thư mục public/office/people/.": "The folder public/office/people/ is missing.",
   "Nhân vật": "People",
   "Hoạt cảnh": "Clips",
   "Vật liệu": "Materials",
