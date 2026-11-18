@@ -503,14 +503,14 @@ player) is a Microsoft Rocketbox avatar riding on a hidden chibi rig, so walks, 
 Desks are raised to a person's height. A seated person acts by the agent's state (typing when running, at ease when
 idle, scratching the head when stuck); the clips are listed in Settings › Asset Office.
 
-- **Skin:** one avatar. 26 are in `public/office/people/` today (`OFFICE_PEOPLE`, named in Vietnamese and English).
+- **Skin:** one avatar. 40 are in `public/office/people/` (`OFFICE_PEOPLE`, named in Vietnamese and English).
 - **Random and stable (built):** each character's avatar is drawn from a hash of its identity, so it keeps it across
   redraws and restarts.
 - **No duplicates on a map (built):** a draw that hits a taken avatar takes the next free one. Only when the characters
   outnumber the avatars does an avatar appear twice.
 - **The player** wears the avatar chosen in the PM menu, which the draw never gives to anyone else.
-- **More skins (to do):** the pool must hold more avatars than the largest number of characters a map seats. The
-  Rocketbox library has many more adult and professional avatars; each costs about 1.7 MB in git. See the build plan.
+- **More skins:** the pool must hold more avatars than the largest number of characters a map seats. 14 were added
+  on 2026-11-18 (build plan B1); the Rocketbox library has more, each about 1.7 MB in git.
 - Season and festival may later add an accessory (a scarf in winter). They never change a skin.
 
 The chibi styles, outfits and the `?chibi` look stay only as the rigs people ride on and as a quick look for the

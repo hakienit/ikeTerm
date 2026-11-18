@@ -46,12 +46,15 @@ test("with the people file, the Office seats a person for every agent and Settin
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Asset Office" }).click();
   await settings.getByRole("button", { name: "Tải bản xem trước" }).click();
   await expect(settings.locator("[aria-busy=false]")).toBeVisible({ timeout: 120_000 });
-  // one page of the 26 people is 16; then 13 clips, 2 materials and 8 pieces of furniture
+  // one page of the 40 people is 16; then 13 clips, 2 materials and 8 pieces of furniture
   await expect(settings.locator("img")).toHaveCount(39);
   const people = settings.getByRole("region", { name: "Nhân vật" });
+  await expect(people).toContainText("Nhân vật · 40");
   await people.getByRole("button", { name: "Trang sau" }).click();
-  await expect(people.locator("img")).toHaveCount(10);
+  await people.getByRole("button", { name: "Trang sau" }).click();
+  await expect(people.locator("img")).toHaveCount(8);
   await expect(people.getByRole("button", { name: "Trang sau" })).toBeDisabled();
+  await people.getByRole("button", { name: "Trang trước" }).click();
   await people.getByRole("button", { name: "Trang trước" }).click();
   // a clip has a picture of its pose, and opens as a moving preview
   const clips = settings.getByRole("region", { name: "Hoạt cảnh" });
@@ -86,7 +89,7 @@ test("with the people file, the Office seats a person for every agent and Settin
   await expect(settings.locator("img")).toHaveCount(8);
   await kinds.getByRole("button", { name: /Tất cả/ }).click();
   await settings.getByLabel("Lọc asset").fill("nu vest");
-  await expect(settings.locator("img")).toHaveCount(2);
+  await expect(settings.locator("img")).toHaveCount(3);
   await settings.getByLabel("Lọc asset").press("Enter");
   // Settings is one form: the catalogue's buttons and its search box must not save it
   await expect(page.getByText("Đã lưu cài đặt.")).toHaveCount(0);

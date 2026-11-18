@@ -1,6 +1,6 @@
 # Office view: build plan for what is left (2026-11-18)
 
-Status: **approved (user, 2026-11-18: "duyệt").** A1, A2 and A3 done the same day. Step 7 of `docs/office-view-spec.md` section 10. The spec (revision 5) says
+Status: **approved (user, 2026-11-18: "duyệt").** A1, A2, A3 and B1 done the same day. Step 7 of `docs/office-view-spec.md` section 10. The spec (revision 5) says
 what the Office must be; this plan says how the rest gets built in `src/office/` and in what order. Every piece ends
 with something to try in the dev app and a go or no-go, as before.
 
@@ -91,6 +91,12 @@ one map seats. Each avatar costs about 1.7 MB in git. It is one small file throu
 - Needs A3 first, so that a larger pool does not grow what every open loads.
 - Done when: a map with 30 characters shows no avatar twice. Settings › Asset Office lists every avatar.
 - Open choice for the user: how many. The proposal is 40 in all (14 more, about 24 MB more in git).
+- **Done 2026-11-18** (user: "làm B1", the proposal of 40). 14 Rocketbox avatars in everyday office and casual wear,
+  balanced to 22 men and 18 women: Business_Female_04, Business_Male_01, 03, 05, Female_Adult_12, 13, 14, 15, 17,
+  Male_Adult_07, 13, 14, 17, 20 (1.3 to 2.1 MB each, 23 MB in all), named in Vietnamese and English from their
+  previews. The pack script now writes only avatars when the download has no clips. A map with 30 characters showed
+  no avatar twice (JS heap 386 MB at that size). Because the pool grew, the hash draw now gives most characters a
+  different avatar than before; it stays stable from here on.
 
 ## Phase C: maps (spec step 9)
 

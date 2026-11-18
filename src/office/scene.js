@@ -106,6 +106,15 @@ export const OFFICE_PEOPLE = {
   Male_Adult_10: ["Nam · áo khoác đỏ", "Man · red jacket"],
   Male_Adult_11: ["Nam · áo thun ô liu", "Man · olive T-shirt"],
   Male_Adult_12: ["Nam · áo khoác jean", "Man · denim jacket"],
+  // build plan B1 (2026-11-18): everyday office and casual wear
+  Business_Male_01: ["Nam · vest đen, cà vạt đỏ", "Man · black suit, red tie"],
+  Business_Male_03: ["Nam · vest đen, cà vạt xanh ngọc", "Man · black suit, teal tie"],
+  Business_Male_05: ["Nam · vest kẻ ô, sơ mi tím", "Man · check suit, purple shirt"],
+  Male_Adult_07: ["Nam · blazer xám, sơ mi nâu", "Man · grey blazer, brown shirt"],
+  Male_Adult_13: ["Nam · áo len trám", "Man · argyle sweater"],
+  Male_Adult_14: ["Nam · sơ mi xám, quần kaki", "Man · grey shirt, chinos"],
+  Male_Adult_17: ["Nam · áo khoác xanh trắng, mũ lưỡi trai", "Man · blue and white jacket, cap"],
+  Male_Adult_20: ["Nam · hoodie nâu", "Man · brown hoodie"],
   Business_Female_01: ["Nữ · vest đen", "Woman · black suit"],
   Business_Female_02: ["Nữ · blazer đỏ", "Woman · red blazer"],
   Business_Female_03: ["Nữ · vest be", "Woman · beige suit"],
@@ -118,6 +127,12 @@ export const OFFICE_PEOPLE = {
   Female_Adult_08: ["Nữ · áo xám", "Woman · grey top"],
   Female_Adult_09: ["Nữ · áo khoác be", "Woman · beige jacket"],
   Female_Adult_11: ["Nữ · váy nâu", "Woman · brown dress"],
+  Business_Female_04: ["Nữ · vest sọc tối", "Woman · dark pinstripe suit"],
+  Female_Adult_12: ["Nữ · hoodie đen, quần short", "Woman · black hoodie, shorts"],
+  Female_Adult_13: ["Nữ · gi-lê xám, quần jean", "Woman · grey waistcoat, jeans"],
+  Female_Adult_14: ["Nữ · cardigan be, quần jean", "Woman · beige cardigan, jeans"],
+  Female_Adult_15: ["Nữ · sơ mi tím, chân váy đen", "Woman · purple shirt, black skirt"],
+  Female_Adult_17: ["Nữ · áo thun xanh lá, quần jean", "Woman · green T-shirt, jeans"],
 };
 /** The clips the people play, one file each under public/office/people/clips/. */
 export const OFFICE_CLIPS = [
