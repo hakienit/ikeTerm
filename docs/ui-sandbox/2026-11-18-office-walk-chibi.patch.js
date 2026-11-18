@@ -1,7 +1,7 @@
 // Walk view for today's Office, as blocks the build script inserts into a copy of src/office/scene.js.
 // Each block: `//@ <before|after|replace> <text of one line of scene.js>`; the text must match exactly once.
-// Spec: docs/office-view-spec.md, section 10 step 2 (walk, camera, collision, PM room, talk with E, minimap).
-// Not here yet (step 3): free fly, checkpoints, teleport, agents that go round the player.
+// Spec: docs/office-view-spec.md, section 10 steps 2 and 3: walk, camera, collision, PM room, talk with E, minimap,
+// free fly, checkpoints, teleport, agents that go round the player.
 
 //@ after const controls = new OrbitControls(camera, canvas);
   /** Walk view state. `cam` is the third-person camera; the overview keeps its own orthographic camera. */
@@ -50,6 +50,9 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
       WK.cam.updateProjectionMatrix();
     }
 
+//@ before ch.position.y = it.vehicle ? (it.vehicle.userData.lift ?? 0.09) : tp.pts.length
+      if (WK.on) walkYield(it, ch);
+
 //@ before // ---------- picking + detail card ----------
   // ---------- walk view (sandbox patch) ----------
   const WALK_V = 3.2,
@@ -72,8 +75,13 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     bounds: null,
     near: null,
     placed: false,
+    fly: false, // free fly: the camera leaves the body and passes through everything
+    flyPos: new THREE.Vector3(),
+    pinned: 0, // seconds a movement key has been held without moving
+    next: -1,
   });
-  const walkMoving = () => WK.keys.w || WK.keys.a || WK.keys.s || WK.keys.d || WK.keys.arrowup || WK.keys.arrowdown || WK.keys.arrowleft || WK.keys.arrowright;
+  const walkMoving = () =>
+    WK.keys.w || WK.keys.a || WK.keys.s || WK.keys.d || WK.keys.arrowup || WK.keys.arrowdown || WK.keys.arrowleft || WK.keys.arrowright || (WK.fly && (WK.keys[" "] || WK.keys.c));
   WK.live = () => WK.on && (walkMoving() || performance.now() < WK.until);
   const walkWake = (ms = 400) => {
     WK.until = performance.now() + ms;
@@ -218,6 +226,80 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     return best;
   }
 
+  /** The free spot nearest to (x, z) where the player's circle fits, or null when there is none within 6 units. */
+  function walkFree(x, z) {
+    const B = WK.bounds,
+      p = { x, z };
+    const ok = () =>
+      p.x >= B.x0 && p.x <= B.x1 && p.z >= B.z0 && p.z <= B.z1 && !WK.solids.some((s) => walkHits(p, s, PR + 0.03)) && !walkPeople.some((c) => Math.hypot(p.x - c.x, p.z - c.z) < PR + c.r);
+    if (ok()) return p;
+    for (let r = 0.4; r <= 6; r += 0.4)
+      for (let a = 0; a < 16; a++) {
+        p.x = x + Math.cos(a * 0.3927) * r;
+        p.z = z + Math.sin(a * 0.3927) * r;
+        if (ok()) return p;
+      }
+    return null;
+  }
+  const v3y = new THREE.Vector3();
+  /** A walking agent never ends a step inside the player: it is put back on the player's edge, so it slides round. */
+  function walkYield(it, ch) {
+    if (WK.fly) return;
+    ch.getWorldPosition(v3y);
+    const dx = v3y.x - WK.pos.x,
+      dz = v3y.z - WK.pos.z,
+      d = Math.hypot(dx, dz),
+      min = (PR + 0.34) * (WK.pinned > 1 ? 1.8 : 1); // a player held in place for a second gets more room
+    if (d >= min) return;
+    const nx = d > 1e-3 ? dx / d : 1,
+      nz = d > 1e-3 ? dz / d : 0;
+    v3y.x = WK.pos.x + nx * min - nz * 0.02; // the small sideways part gets a head-on agent moving round
+    v3y.z = WK.pos.z + nz * min + nx * 0.02;
+    it.group.worldToLocal(v3y);
+    ch.position.x = v3y.x;
+    ch.position.z = v3y.z;
+  }
+  /** Free fly: the camera moves where it looks, through everything, inside the map's fly bounds. The body stays put. */
+  function walkFlyStep(dt) {
+    const K = WK.keys,
+      cp = Math.cos(WK.pitch),
+      sp = Math.sin(WK.pitch),
+      B = WK.bounds;
+    wFwd.set(-Math.sin(WK.camYaw) * cp, -sp, -Math.cos(WK.camYaw) * cp);
+    wRight.set(Math.cos(WK.camYaw), 0, -Math.sin(WK.camYaw));
+    const ix = (K.d || K.arrowright ? 1 : 0) - (K.a || K.arrowleft ? 1 : 0),
+      iz = (K.w || K.arrowup ? 1 : 0) - (K.s || K.arrowdown ? 1 : 0),
+      iy = (K[" "] ? 1 : 0) - (K.c ? 1 : 0);
+    wWant.set(0, iy, 0).addScaledVector(wFwd, iz).addScaledVector(wRight, ix);
+    if (wWant.lengthSq() > 0) wWant.normalize().multiplyScalar(K.shift ? 26 : 10);
+    WK.vel.lerp(wWant, 1 - Math.exp(-dt * 8));
+    WK.flyPos.addScaledVector(WK.vel, dt);
+    WK.flyPos.x = Math.max(B.x0 - 8, Math.min(B.x1 + 8, WK.flyPos.x));
+    WK.flyPos.z = Math.max(B.z0 - 8, Math.min(B.z1 + 8, WK.flyPos.z));
+    WK.flyPos.y = Math.max(0.8, Math.min(32, WK.flyPos.y));
+    if (WK.vel.lengthSq() > 0.01) WK.until = Math.max(WK.until, performance.now() + 250);
+    WK.cam.position.copy(WK.flyPos);
+    WK.cam.lookAt(WK.flyPos.x + wFwd.x, WK.flyPos.y + wFwd.y, WK.flyPos.z + wFwd.z);
+    needs = true;
+    walkNear();
+    walkMap();
+  }
+  function walkFly(on) {
+    if (on === WK.fly || !WK.on) return;
+    WK.vel.set(0, 0, 0);
+    if (on) {
+      WK.fly = true;
+      WK.flyPos.copy(WK.cam.position); // take off from where the camera is: no jump
+      walkRig.g.visible = true;
+    } else {
+      // land on the floor under the camera; where there is none, at the nearest checkpoint
+      const to = walkFree(WK.flyPos.x, WK.flyPos.z) ?? walkNearestCheckpoint(WK.flyPos.x, WK.flyPos.z);
+      walkGo(to.x, to.z);
+    }
+    walkUi.dataset.fly = WK.fly ? "on" : "";
+    walkWake();
+  }
+
   const wFwd = new THREE.Vector3(),
     wRight = new THREE.Vector3(),
     wWant = new THREE.Vector3(),
@@ -226,6 +308,7 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
   function stepWalk(dt, now) {
     if (WK.dirty) walkSolids();
     walkReadPeople();
+    if (WK.fly) return walkFlyStep(dt);
     const K = WK.keys;
     wFwd.set(-Math.sin(WK.camYaw), 0, -Math.cos(WK.camYaw));
     wRight.set(Math.cos(WK.camYaw), 0, -Math.sin(WK.camYaw));
@@ -241,6 +324,7 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     WK.pos.addScaledVector(WK.vel, dt);
     walkCollide(WK.pos, wFrom);
     WK.speed = Math.hypot(WK.pos.x - wFrom.x, WK.pos.z - wFrom.z) / Math.max(dt, 1e-4);
+    WK.pinned = moving && WK.speed < 0.2 ? WK.pinned + dt : 0;
     if (moving) {
       let d = Math.atan2(wWant.x, wWant.z) - WK.yaw;
       d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -280,13 +364,14 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
 
   // Talking: the nearest agent or monitor within reach, opened with E through the cards the overview already has.
   function walkNear() {
-    let best = REACH,
+    const me = WK.fly ? WK.flyPos : WK.pos;
+    let best = WK.fly ? REACH * 2 : REACH, // from the air the reach is wider
       hit = null;
     for (const o of pickable) {
       const d = o.userData.agent ?? o.userData.monitor;
       if (!d) continue;
       o.getWorldPosition(v3w);
-      const dist = Math.hypot(v3w.x - WK.pos.x, v3w.z - WK.pos.z);
+      const dist = Math.hypot(v3w.x - me.x, v3w.z - me.z);
       if (dist < best) {
         best = dist;
         hit = o;
@@ -305,7 +390,7 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     }
     if (selected?.ch?.g && !selected.inYard) {
       selected.ch.g.getWorldPosition(v3w);
-      if (Math.hypot(v3w.x - WK.pos.x, v3w.z - WK.pos.z) > REACH + 2.5) showCard(null); // walked away
+      if (Math.hypot(v3w.x - me.x, v3w.z - me.z) > (WK.fly ? REACH * 2 : REACH) + 2.5) showCard(null); // walked away
     }
   }
   function walkTalk() {
@@ -321,6 +406,80 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     else showCard(o.userData.agent);
   }
 
+  /** The map's checkpoints: the PM room first, then every room the overview already lists. */
+  function walkCheckpoints() {
+    WK.pmRoom.updateMatrixWorld(true);
+    const pm = WK.pmRoom.localToWorld(new THREE.Vector3(0.1, 0, 1.35));
+    return [{ name: "Phòng PM", x: pm.x, z: pm.z }, ...roomCenters.map((r) => ({ name: tr(r.name), x: r.pos.x, z: r.pos.z }))];
+  }
+  function walkNearestCheckpoint(x, z) {
+    let best = null,
+      bd = 1e9;
+    for (const c of walkCheckpoints()) {
+      const d = Math.hypot(c.x - x, c.z - z);
+      if (d < bd) {
+        bd = d;
+        best = c;
+      }
+    }
+    return walkFree(best.x, best.z) ?? best;
+  }
+  /** Teleports the player to (x, z), facing `look` when given. A short fade, or a cut with reduced motion. Ends free fly. */
+  function walkGo(x, z, look) {
+    const land = () => {
+      WK.fly = false;
+      walkUi.dataset.fly = "";
+      WK.pos.set(x, 0, z);
+      WK.vel.set(0, 0, 0);
+      if (look) {
+        WK.yaw = Math.atan2(look.x - x, look.z - z);
+        WK.camYaw = Math.atan2(-(look.x - x), -(look.z - z));
+      }
+      WK.pitch = Math.max(-0.35, Math.min(1.2, WK.pitch)); // back inside the walking range after a flight
+      WK.cur = WK.dist;
+      walkFadeEl.style.opacity = 0;
+      walkWake(600);
+    };
+    if (reduced) return land();
+    walkFadeEl.style.opacity = 1;
+    later(land, 130);
+  }
+  function walkToCheckpoint(i) {
+    const c = walkCheckpoints()[i];
+    if (!c) return;
+    const to = walkFree(c.x, c.z) ?? c;
+    walkGo(to.x, to.z);
+    walkList(false);
+  }
+  /** Next to an agent, facing it. */
+  function walkToAgent(it) {
+    it.ch.g.getWorldPosition(v3w);
+    const a = { x: v3w.x, z: v3w.z },
+      to = walkFree(a.x + 1.5, a.z + 0.4) ?? walkFree(a.x, a.z + 1.8) ?? a;
+    walkGo(to.x, to.z, a);
+  }
+  /** The next agent that needs the user (waiting or stuck), in the order the scene lists them. */
+  function walkNext() {
+    const need = agents3d.filter((it) => !it.data.helper && (it.status === "waiting" || it.status === "stuck"));
+    if (!need.length) return walkToast("Không có agent nào đang chờ bạn");
+    WK.next = (WK.next + 1) % need.length;
+    walkToAgent(need[WK.next]);
+    walkToast(`${need[WK.next].data.name} · ${WK.next + 1}/${need.length}`);
+  }
+  function walkToast(text) {
+    walkToastEl.textContent = text;
+    walkToastEl.style.display = "block";
+    clearTimeout(walkToastEl._t);
+    walkToastEl._t = setTimeout(() => (walkToastEl.style.display = "none"), 1800);
+  }
+  function walkList(on = walkListEl.style.display === "none") {
+    walkListEl.style.display = on ? "block" : "none";
+    if (!on) return;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    walkListEl.innerHTML = "<b>Checkpoint</b>" + walkCheckpoints().map((c, i) => `<button data-i="${i}"><kbd>${i + 1}</kbd> ${esc(c.name)}</button>`).join("");
+    walkListEl.querySelectorAll("button").forEach((b) => (b.onclick = () => walkToCheckpoint(+b.dataset.i)));
+  }
+
   // HUD of walk view: prompt, hint, minimap. Built once, shown only in walk view.
   const walkUi = document.createElement("div");
   walkUi.id = "of-walkui";
@@ -330,16 +489,29 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     #of-walkui kbd { display: inline-block; min-width: 16px; padding: 0 5px; margin: 0 1px; text-align: center; font: 600 11px/18px ui-monospace, Menlo, monospace; color: #1a1512; background: #e9dfd2; border-radius: 4px; }
     #of-walkprompt { left: 50%; bottom: 17%; transform: translateX(-50%); font-size: 14px; white-space: nowrap; display: none; }
     #of-walkhint { left: 50%; bottom: 12px; transform: translateX(-50%); white-space: nowrap; }
-    #of-walkmapbox { right: 12px; top: 12px; padding: 6px; }
+    #of-walkmapbox { right: 12px; top: 12px; padding: 6px; pointer-events: auto; cursor: pointer; }
+    #of-walktoast { left: 50%; top: 14px; transform: translateX(-50%); display: none; white-space: nowrap; }
+    #of-walklist { left: 50%; top: 22%; transform: translateX(-50%); pointer-events: auto; padding: 10px 12px; min-width: 190px; }
+    #of-walklist b { display: block; margin-bottom: 6px; }
+    #of-walklist button { display: block; width: 100%; text-align: left; margin: 2px 0; padding: 5px 6px; color: inherit; background: none; border: 0; border-radius: 6px; font: inherit; cursor: pointer; }
+    #of-walklist button:hover, #of-walklist button:focus-visible { background: color-mix(in srgb, var(--acc, #88f) 25%, transparent); }
+    #of-walkfade { position: absolute; inset: 0; background: #000; opacity: 0; transition: opacity 0.12s linear; }
+    #of-walkui[data-fly="on"] #of-walkzone::after { content: " · bay tự do"; color: var(--acc, #9af); }
     #of-walkmap { display: block; width: 440px; height: 106px; }
     #of-walkzone { margin-top: 3px; font-size: 12px; opacity: 0.85; }
   </style>
   <div class="plate" id="of-walkmapbox"><canvas id="of-walkmap" width="880" height="212"></canvas><div id="of-walkzone"></div></div>
+  <div id="of-walkfade"></div>
   <div class="plate" id="of-walkprompt"></div>
-  <div class="plate" id="of-walkhint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> đi · <kbd>Shift</kbd> chạy · <kbd>chuột</kbd> nhìn (bấm vào cảnh) · <kbd>cuộn</kbd> gần/xa · <kbd>E</kbd> nói chuyện · <kbd>M</kbd> bản đồ · <kbd>Shift</kbd>+<kbd>Tab</kbd> về toàn cảnh</div>`;
+  <div class="plate" id="of-walktoast" role="status"></div>
+  <div class="plate" id="of-walklist" style="display:none"></div>
+  <div class="plate" id="of-walkhint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> đi · <kbd>Shift</kbd> chạy · <kbd>chuột</kbd> nhìn (bấm vào cảnh) · <kbd>cuộn</kbd> gần/xa · <kbd>E</kbd> nói chuyện · <kbd>F</kbd> bay (<kbd>Space</kbd>/<kbd>C</kbd> lên xuống) · <kbd>T</kbd> <kbd>1</kbd>–<kbd>9</kbd> checkpoint · <kbd>N</kbd> agent đang chờ · <kbd>M</kbd> bản đồ · <kbd>Shift</kbd>+<kbd>Tab</kbd> toàn cảnh</div>`;
   canvas.parentElement.append(walkUi);
   cleanups.push(() => walkUi.remove());
-  const walkPrompt = walkUi.querySelector("#of-walkprompt"),
+  const walkFadeEl = walkUi.querySelector("#of-walkfade"),
+    walkToastEl = walkUi.querySelector("#of-walktoast"),
+    walkListEl = walkUi.querySelector("#of-walklist"),
+    walkPrompt = walkUi.querySelector("#of-walkprompt"),
     walkMapEl = walkUi.querySelector("#of-walkmap"),
     walkZone = walkUi.querySelector("#of-walkzone"),
     mapCtx = walkMapEl.getContext("2d"),
@@ -361,7 +533,41 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     g.textAlign = "center";
     g.fillStyle = "#ffffffb0";
     for (const r of roomCenters) g.fillText(tr(r.name), (r.pos.x - B.x0 + 0.5) * mapK, (r.pos.z - B.z0 + 0.5) * mapK + 6);
+    g.font = "700 13px system-ui, sans-serif";
+    walkCheckpoints().forEach((c, i) => {
+      const x = (c.x - B.x0 + 0.5) * mapK,
+        y = (c.z - B.z0 + 0.5) * mapK - 16;
+      g.fillStyle = "#ffd9a8";
+      g.fillRect(x - 8, y - 8, 16, 16);
+      g.fillStyle = "#14110f";
+      g.fillText(String(i + 1), x, y + 5);
+    });
   }
+  walkUi.querySelector("#of-walkmapbox").addEventListener("click", (e) => {
+    // A click on the minimap teleports next to the nearest agent or checkpoint, whichever is closer to the click.
+    const r = walkMapEl.getBoundingClientRect(),
+      B = WK.bounds,
+      x = (((e.clientX - r.left) / r.width) * walkMapEl.width) / mapK + B.x0 - 0.5,
+      z = (((e.clientY - r.top) / r.height) * walkMapEl.height) / mapK + B.z0 - 0.5;
+    let best = 6,
+      go = null;
+    for (const it of agents3d) {
+      it.ch.g.getWorldPosition(v3w);
+      const d = Math.hypot(v3w.x - x, v3w.z - z);
+      if (d < best) {
+        best = d;
+        go = () => walkToAgent(it);
+      }
+    }
+    walkCheckpoints().forEach((c, i) => {
+      const d = Math.hypot(c.x - x, c.z - z);
+      if (d < best) {
+        best = d;
+        go = () => walkToCheckpoint(i);
+      }
+    });
+    go?.();
+  });
   function walkMap() {
     if (walkUi.dataset.map === "off" || mapFrame++ % 2) return;
     const B = WK.bounds,
@@ -376,8 +582,9 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
       g.arc(X(v3w.x), Z(v3w.z), it.ch.g.scale.x < 1 ? 4 : 6.5, 0, 7);
       g.fill();
     }
+    const me = WK.fly ? WK.flyPos : WK.pos;
     g.save();
-    g.translate(X(WK.pos.x), Z(WK.pos.z));
+    g.translate(X(me.x), Z(me.z));
     g.rotate(-WK.camYaw);
     g.fillStyle = "#ffffff26";
     g.beginPath();
@@ -386,8 +593,8 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     g.fill();
     g.restore();
     g.save();
-    g.translate(X(WK.pos.x), Z(WK.pos.z));
-    g.rotate(Math.PI - WK.yaw);
+    g.translate(X(me.x), Z(me.z));
+    g.rotate(WK.fly ? -WK.camYaw : Math.PI - WK.yaw);
     g.fillStyle = "#fff";
     g.strokeStyle = "#000";
     g.lineWidth = 2;
@@ -400,11 +607,11 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     g.fill();
     g.stroke();
     g.restore();
-    let zone = WK.pos.z > 2.4 ? "sân sau" : WK.pos.z > 0.1 ? "Hành lang" : "";
+    let zone = me.z > 2.4 ? "sân sau" : me.z > 0.1 ? "Hành lang" : "";
     if (!zone) {
       let best = 1e9;
       for (const r of roomCenters) {
-        const d = Math.abs(r.pos.x - WK.pos.x);
+        const d = Math.abs(r.pos.x - me.x);
         if (r.pos.z < 0 && d < best) {
           best = d;
           zone = r.name;
@@ -438,6 +645,9 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
       canvas.focus();
     } else {
       scene.remove(walkHolder);
+      WK.fly = false;
+      walkUi.dataset.fly = "";
+      walkList(false);
       for (const k in WK.keys) WK.keys[k] = false;
       if (document.pointerLockElement === canvas) document.exitPointerLock();
     }
@@ -466,6 +676,11 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
     const k = e.key.toLowerCase();
     WK.keys[k] = true;
     if (k === "e" && !e.repeat) walkTalk();
+    if (k === "f" && !e.repeat) walkFly(!WK.fly);
+    if (k === "t" && !e.repeat) walkList();
+    if (k === "n" && !e.repeat) walkNext();
+    if (k >= "1" && k <= "9" && !e.repeat) walkToCheckpoint(+k - 1);
+    if (k === "escape") walkList(false);
     if (k === "m" && !e.repeat) {
       walkUi.dataset.map = walkUi.dataset.map === "off" ? "" : "off";
       walkUi.querySelector("#of-walkmapbox").style.display = walkUi.dataset.map === "off" ? "none" : "";
@@ -488,7 +703,7 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
   onDoc("mousemove", (e) => {
     if (!WK.on || !(document.pointerLockElement === canvas || walkDrag)) return;
     WK.camYaw -= e.movementX * 0.0028;
-    WK.pitch = Math.max(-0.35, Math.min(1.2, WK.pitch + e.movementY * 0.0024));
+    WK.pitch = Math.max(WK.fly ? -1.2 : -0.35, Math.min(WK.fly ? 1.5 : 1.2, WK.pitch + e.movementY * 0.0024));
     walkWake();
   });
   canvas.addEventListener("click", () => {
@@ -517,5 +732,5 @@ ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
       walkWake(1000);
     };
     if ("walk" in q) start();
-    window.__walk = { WK, setWalk, walkCollide, walkSolids, PR, THREE, renderer, controls, get world() { return world; }, get agents3d() { return agents3d; }, get selected() { return selected; }, get monOpen() { return monOpen; }, get frames() { return frames; } };
+    window.__walk = { WK, setWalk, walkCollide, walkSolids, walkFree, walkCheckpoints, walkPeople, walkYield, PR, THREE, renderer, controls, get world() { return world; }, get agents3d() { return agents3d; }, get selected() { return selected; }, get monOpen() { return monOpen; }, get frames() { return frames; } };
   }

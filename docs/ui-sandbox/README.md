@@ -256,7 +256,7 @@ not grant it); frame rate is not measured in the Tauri app.
 
 ## Office walk view with chibis (2026-11-18)
 
-`2026-11-18-office-walk-chibi.html` is step 2 of `docs/office-view-spec.md`: walk view on the map the app uses today,
+`2026-11-18-office-walk-chibi.html` is steps 2 and 3 of `docs/office-view-spec.md`: walk view on the map the app uses today,
 with the chibi characters. Open it with `#walk` at the end of the address to start in walk view.
 
 It is generated, not written by hand: `2026-11-18-office-walk-chibi.build.mjs` reads `src/office/scene.js`,
@@ -284,7 +284,27 @@ room that never end inside a solid and reach the far end of the map, no continuo
 the return to the overview all pass. Running holds 60 frames per second in both engines; the worst single frame in WebKit was 19 ms in one run and 32 ms in
 another, against a limit of 33.
 
-Known gaps: about 1,000 draw calls in walk view, twice the spec's budget of 500 (measuring and cutting is step 4);
-labels have no depth, so far labels pile up and cover the left menu; entering and leaving cut instead of flying; the
-sky is the flat background colour; free fly, checkpoints, teleport and agents that go round the player are step 3;
-pointer capture is not exercised by the checks; frame rate is not measured in the Tauri app.
+Step 3 adds, in the same patch:
+
+- **Free fly:** `F` lifts the camera off the body. It moves where it looks (`Space` and `C` up and down, `Shift` faster),
+  passes through everything and stops 8 units outside the map. `F` again lands on the free floor under the camera, or at
+  the nearest checkpoint when there is none. `E` and the minimap keep working from the air.
+- **Checkpoints:** the PM room and every room the overview lists (seven on the sample data). `T` opens the list, `1`–`9`
+  go straight there, and a click on the minimap goes to the nearest agent or checkpoint. A teleport looks for the free
+  spot nearest to its target, so it never lands inside furniture; it is a 130 ms fade, or a cut with reduced motion.
+- **Next agent that needs you:** `N` goes round the agents in state waiting or stuck and faces each one.
+- **Solid people:** the player cannot run through a character, and a walking agent that would end a step inside the
+  player is put back on the player's edge, so it slides round. After one second of being held in place the player gets
+  more room.
+
+Evidence for step 3, same set-up, Chromium and WebKit: climbing in free fly while the body stays, flying through the
+back wall to the fly bounds, landing at a checkpoint from outside the map and on the floor from above a room, all
+seven checkpoints by number without landing in a solid, the list, `N` reaching all three agents that need the user,
+a minimap click on an agent, the player stopping at a seated agent, and an agent placed on the player being moved off
+all pass. Free fly holds 60 frames per second (worst frame 18 ms in WebKit). The step 2 checks still pass.
+
+Known gaps: 1,000 to 1,400 draw calls in walk view and free fly, against the spec's budget of 500 (measuring and
+cutting is step 4); labels have no depth, so far labels pile up and cover the left menu; entering and leaving cut
+instead of flying; the sky is the flat background colour; an agent going round the player is checked by placing one
+on the player, not by watching a real walk; pointer capture is not exercised by the checks; frame rate is not measured
+in the Tauri app.
