@@ -1,0 +1,112 @@
+# Office view: build plan for what is left (2026-11-18)
+
+Status: **waiting for the user's approval.** Step 7 of `docs/office-view-spec.md` section 10. The spec (revision 5) says
+what the Office must be; this plan says how the rest gets built in `src/office/` and in what order. Every piece ends
+with something to try in the dev app and a go or no-go, as before.
+
+## Where it stands
+
+Built and in the app (`src/office/`, `public/office/`), steps 1 to 6 of the spec:
+
+- Walk view, free fly, checkpoints, teleport, solid world, the minimap, talking with `E`, English text.
+- Two maps: the row of rooms (`strip`) and the brick loft (`loft`), on one map contract (spec 5.2).
+- People as the only look: 26 Rocketbox avatars, a random, stable draw with no duplicates, the PM menu, clips by state.
+- Ambience: season, weather, time of day, festival, "Auto" (spec 8).
+- Assets split per avatar, per clip and per piece of scenery; Settings › Asset Office lists them.
+
+Facts that shape the plan:
+
+| Fact | Number |
+| --- | --- |
+| `src/office/scene.js` | 7,689 lines, one closure (`mountOffice`) |
+| The loft's layout alone | about 630 lines inside `scene.js` |
+| Maps still to build in groups 1 to 3 | 26 |
+| Avatars loaded on every open | all 26 (about 43 MB of files), whatever the map seats |
+| Draw calls per frame, both maps, any ambience | 67 to 81 (budget 500) |
+| Measured in the built app (WKWebView) | not yet: only Playwright Chromium and WebKit |
+
+## Phase A: groundwork before more maps
+
+**A1. One file per map.** Move each layout out of `scene.js` into `src/office/maps/<id>.js`. A map file exports
+`(kit) => ({ name, layout })`; `kit` is the set of helpers the layouts already use (boxes and meshes, labels, signs,
+real materials, `envModel`, `WK.zones`, the shared room and desk code). `scene.js` keeps the kit, the shared pieces and
+a list of maps.
+
+- Why: at the loft's size, 18 more group 1 maps would add about 10,000 lines to one closure. Map work would also keep
+  touching the file every other piece touches.
+- Done when: both maps look and behave as before. `office.spec.ts` and `office-people.spec.ts` pass. The sandbox
+  harness build inlines the map files. No new draw calls.
+- Risk: R2, wide but mechanical. The rollback is one revert.
+
+**A2. Delete what nothing shows any more.** The five costume themes (`THEMES` gothic, sweet, vampire, cyber, miko),
+their kit branches (trees, props, decor, lamps, windows) and the hidden theme menu. Also the chibi words in the legend
+and in the canvas label.
+
+- Keep: the ikeTerm themes (`APP`), the chibi rigs people ride on, and `?chibi` for the software-rendered e2e tests.
+- Why: several hundred lines that every reader of `scene.js` has to step over. Halloween already has its own pumpkins,
+  so it does not need the gothic props the spec once planned to reuse.
+- Done when: both Office specs pass and the scene looks the same.
+
+**A3. Load only the avatars in use.** Today every open reads all 26 avatar files. Load the clips, the PM, and then
+only the avatars the draw gives out, and more as characters arrive.
+
+- Why: the minimum device has 8 GB, the Office's memory budget is 400 MB (spec 7.3), and phase B adds avatars.
+- Done when: the JS heap and the bytes read are measured before and after, with 1 and with 13 agents. A new agent gets
+  its person without a rebuild of the map.
+
+**A4. Measure in the built app.** The budget of spec 7 has only stand-in numbers from Playwright. Measure frame times,
+draw calls, idle processor share and memory in the WKWebView of a built `.app`.
+
+- Needs the user's word: it means `tauri build`, then installing the build in `/Applications`.
+
+## Phase B: more skins (spec step 8)
+
+The random draw without duplicates is already built (`peopleApply`). What is left is the pool.
+
+**B1. More avatars.** Add Rocketbox adult and professional avatars until the pool is larger than the most characters
+one map seats. Each avatar costs about 1.7 MB in git. It is one small file through the pack script, plus a name in
+`OFFICE_PEOPLE` (Vietnamese and English).
+
+- Needs A3 first, so that a larger pool does not grow what every open loads.
+- Done when: a map with 30 characters shows no avatar twice. Settings › Asset Office lists every avatar.
+- Open choice for the user: how many. The proposal is 40 in all (14 more, about 24 MB more in git).
+
+## Phase C: maps (spec step 9)
+
+One map per piece, in the order of spec 5.1. Next is group 1's number 3 (IT1, open floor with team benches), then IT7,
+IT4, IT6, D, and so on.
+
+Each map piece delivers:
+
+1. `src/office/maps/<id>.js`, following its draft in `docs/ui-sandbox/` (the user asked that a map follow its own
+   draft's layout).
+2. A PM room with a spawn point, checkpoints, named zones, and a lobby zone named "Sảnh", so festivals have somewhere
+   to stand.
+3. Outdoor areas for rain and snow, when the map has open sky. Today `buildYard` adds them; a map that draws its own
+   outdoors adds its own to `world.userData.outdoor`.
+4. Scenery from Poly Haven where it fits, added under `public/office/env/<kind>/` and to `OFFICE_ENV`.
+5. The checks of spec 5.2 and the budget of spec 7, measured in WebKit with the map's heaviest ambience. A map that
+   misses the budget is cut down, ships overview-only, or does not ship.
+
+Group 2 maps (several levels) start after group 1. They need the level contract that spec 5.2 leaves open: walkable
+floors above the ground, stairs or lifts as links between levels, and checkpoints per level. The loft's mezzanine is
+the first case to settle it on.
+
+## Not in this plan
+
+- Windows and Linux builds. The user deferred them on 2026-11-09. The Office keeps away from features only one web
+  view has (spec 7.1).
+- Seasonal props beyond trees and grass, rain behind the loft's windows, Halloween's night mood. Small ambience
+  follow-ups, to be done when a map gives them a place.
+- Accessories by season or festival (spec 9).
+
+## Proposed order and what each needs from the user
+
+| # | Piece | Needs from the user |
+| --- | --- | --- |
+| 1 | A1 one file per map | go |
+| 2 | A2 delete the costume themes | go |
+| 3 | A3 load only avatars in use | go |
+| 4 | A4 measure in the built app | "build" and permission to replace the app in `/Applications` |
+| 5 | B1 more avatars | go, and how many (proposal: 40 in all) |
+| 6 | C, map IT1, then the rest of group 1 | go per map, after trying each in the dev app |

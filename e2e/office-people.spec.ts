@@ -85,3 +85,56 @@ test("with the people file, the Office seats a person for every agent and Settin
   await page.screenshot({ path: "test-results/office-assets-open.png" });
   expect(errors).toEqual([]);
 });
+
+test("ambience: four menus change the light, the yard and the decorations without a rebuild", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    localStorage.setItem("office.map", "strip");
+    localStorage.setItem("office.ambience", JSON.stringify({ season: "summer", weather: "auto", time: "noon", festival: "auto" }));
+  });
+  await installTauri(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  await page.keyboard.press("Meta+t");
+  await page.getByRole("option", { name: "Claude" }).first().click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.AMB.now, null, { timeout: 120_000 });
+  const amb = () => page.evaluate(() => (window as any).__walk.AMB.now);
+  const world = () => page.evaluate(() => (window as any).__walk.world.uuid);
+  const pick = async (menu: string, option: string) => {
+    await page.locator(`#of-${menu} .dd-btn`).click();
+    await page.locator(`#of-${menu}`).getByRole("option", { name: option, exact: true }).click(); // "Tự động" carries the same word as a hint
+  };
+  // the stored choices come back; the menus offer "Auto" first, and no snow in summer
+  expect(await amb()).toMatchObject({ season: "summer", time: "noon" });
+  await expect(page.locator("#of-aSeason .dd-btn .v")).toHaveText("Hạ");
+  await expect(page.locator("#of-aWeather [role=option]")).toHaveText([/^Tự động/, "Quang", "Nhiều mây", "Mưa", "Sương mù"]);
+  const built = await world();
+  // rain falls over the yard; a festival puts solid decorations in the lobby
+  await pick("aWeather", "Mưa");
+  await pick("aFest", "Giáng sinh");
+  await pick("aTime", "Tối");
+  expect(await amb()).toMatchObject({ weather: "rain", festival: "christmas", time: "night" });
+  expect(await page.evaluate(() => (window as any).__walk.AMB.fx?.userData.kind)).toBe("rain");
+  expect(await page.evaluate(() => (window as any).__walk.AMB.deco?.userData.festival)).toBe("christmas");
+  // winter offers snow, and the yard trees lose their leaves
+  await pick("aSeason", "Đông");
+  await pick("aWeather", "Tuyết");
+  expect(await amb()).toMatchObject({ season: "winter", weather: "snow" });
+  expect(await page.evaluate(() => (window as any).__walk.AMB.fx?.userData.kind)).toBe("snow");
+  // back to summer: snow is not offered and falls back to clear
+  await pick("aSeason", "Hạ");
+  expect((await amb()).weather).toBe("clear");
+  expect(await page.evaluate(() => (window as any).__walk.AMB.fx)).toBeNull();
+  // none of it rebuilt the map, and the choices are kept
+  expect(await world()).toBe(built);
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("office.ambience")))!)).toMatchObject({
+    season: "summer",
+    festival: "christmas",
+    time: "night",
+  });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: "test-results/office-ambience.png" });
+  expect(errors).toEqual([]);
+});

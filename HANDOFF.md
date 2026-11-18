@@ -2,7 +2,14 @@
 
 Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi tới mục 2026-11-09 đến 2026-11-16.
 
-## Mới nhất (2026-11-17)
+## Mới nhất (2026-11-18)
+
+- **Bước 7 của spec Office, chưa commit:** spec lên bản 5, khớp với những gì đã dựng. Kế hoạch cho phần còn lại ở `docs/office-build-plan.md`, **chờ người dùng duyệt**: A1 mỗi bản đồ một file `src/office/maps/<id>.js`, A2 xóa năm theme trang phục, A3 chỉ tải avatar đang dùng, A4 đo trong bản build (cần "build"), B1 thêm avatar (đề xuất tổng 40), C từng bản đồ bắt đầu từ IT1.
+- **Ambience (bước 6 của spec Office), chưa commit:** bốn menu Mùa, Thời tiết, Giờ, Lễ hội trong nhóm "Giao diện" thay menu theme (đã ẩn; năm theme trang phục vẫn nằm trong `THEMES`, chưa dùng). `src/office/ambience.js` tính giá trị và "Tự động" (đồng hồ, lịch, bảng ngày âm lịch 2025–2032), có check `ambience.check.ts` trong `npm run check`. `applyAmbience` trong `scene.js` đổi đèn, trời, sương, phơi sáng, cửa sổ, lá cây và cỏ ở sân, mưa hoặc tuyết chỉ ở vùng ngoài trời (`world.userData.outdoor`, sân của "Dãy phòng"), và một nhóm trang trí lễ hội ở sảnh, không dựng lại bản đồ. Vật liệu đổi theo ambience phải là vật liệu `keep()` có `userData.amb`, vì lượt gộp mesh nướng màu vào đỉnh. Đo WebKit: đổi 2–24 ms, tối đa 81 draw call, frame khi mưa 17 ms. E2e: `office-people.spec.ts` "ambience". Chưa có: đồ theo mùa ngoài cây và cỏ, mưa nhìn qua cửa sổ loft, không khí đêm của Halloween. Chi tiết trong spec mục 8.
+- **Asset Office đã tách (`f682ef3`):** `public/office/people/` (mỗi avatar một file, `clips/` mỗi clip một file) và `public/office/env/<loại vật thể>/`. Danh sách file là `OFFICE_PEOPLE`, `OFFICE_CLIPS`, `OFFICE_ENV` trong `scene.js`.
+- **Chữ tiếng Anh cho walk view (`7b55db0`).**
+
+## 2026-11-17
 
 Mọi việc dưới đây đã commit và push lên `main` (`9bd7852` đến `e5face1`). Bản `e5face1` đã build và cài vào `/Applications/ikeTerm.app`; bản cũ ở `~/.Trash/ikeTerm-old-20261117-120307.app`. Working tree sạch, không có tiến trình dev nào chạy.
 

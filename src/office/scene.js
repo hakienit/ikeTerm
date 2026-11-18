@@ -7,6 +7,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { chibiLib } from "./chibi.js";
+import { AMBIENCE, resolveAmbience, weatherChoices } from "./ambience.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -14,7 +15,8 @@ const MARKUP = `<div id="of-app">
     <canvas id="of-c" tabindex="0" aria-label="Văn phòng chibi của các agent. Bấm vào một nhân vật để xem chi tiết."></canvas>
     <nav id="of-hud" aria-label="Office">
       <div class="grp" role="group" aria-labelledby="of-hLook"><span class="h" id="of-hLook">Giao diện</span>
-        <div class="dd" id="of-theme"></div><div class="dd" id="of-ctype"></div></div>
+        <div class="dd" id="of-theme"></div><div class="dd" id="of-ctype"></div>
+        <div class="dd" id="of-aSeason"></div><div class="dd" id="of-aWeather"></div><div class="dd" id="of-aTime"></div><div class="dd" id="of-aFest"></div></div>
       <button class="chip" id="of-assign" style="color:var(--acc);border-color:var(--acc)">+ Giao việc</button>
       <div class="grp" role="group" aria-labelledby="of-hRooms"><span class="h" id="of-hRooms">Phòng</span>
         <button class="chip" id="of-fit">Toàn cảnh</button>
@@ -609,6 +611,30 @@ export function mountOffice(root, callbacks, options) {
     "agent đang chờ": "waiting agent",
     "bản đồ": "map",
     "toàn cảnh": "overview",
+    // ambience
+    Mùa: "Season",
+    "Thời tiết": "Weather",
+    Giờ: "Time of day",
+    "Lễ hội": "Festival",
+    "Tự động": "Auto",
+    Xuân: "Spring",
+    Hạ: "Summer",
+    Thu: "Autumn",
+    Đông: "Winter",
+    Quang: "Clear",
+    "Nhiều mây": "Cloudy",
+    Mưa: "Rain",
+    Tuyết: "Snow",
+    "Sương mù": "Fog",
+    Sáng: "Morning",
+    Trưa: "Noon",
+    Chiều: "Late afternoon",
+    Tối: "Night",
+    Không: "None",
+    Tết: "Tết",
+    "Trung thu": "Mid-Autumn",
+    Halloween: "Halloween",
+    "Giáng sinh": "Christmas",
   };
   function tr(key, params) {
     let t = LANG === "en" ? (EN[key] ?? key) : key;
@@ -2203,6 +2229,7 @@ export function mountOffice(root, callbacks, options) {
     } else realOff();
     if (!location.hash.includes("nobatch")) officeBatch();
     if (WK.people && !wait) peopleApply();
+    if (WK.people && !wait) applyAmbience();
     if (WK.respawn) {
       // another map: the player starts again in its PM room
       WK.respawn = false;
@@ -2261,7 +2288,11 @@ export function mountOffice(root, callbacks, options) {
   }
   const CD_ = 7.4;
   function buildYard(T, R, W, D) {
-    R.add(M(G.box, toon(0xffffff, { map: floorTex([T.ground[0], T.ground[1], "grass"], [W / 3, D / 3]) }), [0, -0.12, 0], [W, 0.16, D]));
+    const grass = M(G.box, toon(0xffffff, { map: floorTex([T.ground[0], T.ground[1], "grass"], [W / 3, D / 3]) }), [0, -0.12, 0], [W, 0.16, D]);
+    grass.userData = { amb: "grass", noBatch: true }; // the season and the weather recolour it
+    R.add(grass);
+    // the yard is open sky: where rain and snow fall
+    (world.userData.outdoor ??= []).push({ x0: R.position.x - W / 2, z0: R.position.z - D / 2, x1: R.position.x + W / 2, z1: R.position.z + D / 2 });
     R.add(M(G.box, toon(0x8a8478), [0, -0.02, 0], [W, 0.04, 1.6]));
     // fountain
     R.add(M(G.cyl, toon(0x8a8478), [0, 0.2, 0], [1.3, 0.4, 1.3], [0, 0, 0], 0.03));
@@ -3412,7 +3443,7 @@ export function mountOffice(root, callbacks, options) {
     active &&
     !document.hidden &&
     document.hasFocus() &&
-    (WK.live() || fly || links.length > 0 || lifeBusy() || (!reduced && (playing || agents3d.some((a) => a.status !== "idle"))));
+    (WK.live() || fly || links.length > 0 || lifeBusy() || (!reduced && (playing || !!AMB.fx || agents3d.some((a) => a.status !== "idle"))));
   // Old materials are disposed only after the new world has drawn once. Disposing first releases their shader programs,
   // so three.js compiled every shader again on each rebuild (seconds of blocked main thread with many agents).
   function disposeStale() {
@@ -3454,6 +3485,7 @@ export function mountOffice(root, callbacks, options) {
     if (life) stepLife(dt);
     if (WK.people) stepPeople(dt, now);
     if (WK.on) stepWalk(dt, now);
+    if (AMB.fx && !reduced) stepWeather(dt);
     if (needs || anim) {
       renderer.render(scene, WK.on ? WK.cam : camera);
       if (stale.length) disposeStale();
@@ -3470,7 +3502,7 @@ export function mountOffice(root, callbacks, options) {
   }
   function tick(s) {
     for (const f of flames) f.scale.y = 0.07 * (0.85 + Math.sin(s * 11 + f.userData.k) * 0.15);
-    lights.forEach((l, i) => (l.intensity = 12 + Math.sin(s * 7 + i * 2) * 0.8));
+    lights.forEach((l, i) => (l.intensity = ((l.userData.base ?? 12) + Math.sin(s * 7 + i * 2) * 0.8) * AMB.lamp));
     for (const it of agents3d) {
       const st = it.status,
         ch = it.ch;
@@ -3813,32 +3845,40 @@ export function mountOffice(root, callbacks, options) {
           M(G.plane, toon(0x241a15), [0, H, zc], [W, D, 1], [Math.PI / 2, 0, 0]),
         );
         // tall steel windows with late sun, and the light they throw on the floor
-        const winM = new THREE.MeshBasicMaterial({
-          map: tex(64, 128, (g) => {
-            const gr = g.createLinearGradient(0, 0, 0, 128);
-            gr.addColorStop(0, "#ffd9a0");
-            gr.addColorStop(0.55, "#ffb777");
-            gr.addColorStop(1, "#ff9a6b");
-            g.fillStyle = gr;
-            g.fillRect(0, 0, 64, 128);
-            if (!WK.people) return;
-            // people mode: the city in front of the low sun
-            let sd = 5;
-            const r = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
-            for (let x = 0; x < 64;) {
-              const bw = 4 + r() * 8,
-                bh = 14 + r() * 40;
-              g.fillStyle = `hsl(${18 + r() * 14},${16 + r() * 10}%,${14 + r() * 10}%)`;
-              g.fillRect(x, 128 - bh, bw, bh);
-              g.fillStyle = "rgba(255,214,150,0.8)";
-              for (let y = 128 - bh + 3; y < 126; y += 4) if (r() < 0.35) g.fillRect(x + 1 + Math.floor(r() * (bw - 2)), y, 1, 2);
-              x += bw;
-            }
-          }),
-        });
-        const patchM = glow(0xffb060, { transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false });
+        // kept and tagged: the time of day and the weather tint the sky behind the glass
+        const winM = keep(
+          "loftWin" + !!WK.people,
+          () =>
+            new THREE.MeshBasicMaterial({
+              userData: { amb: "window" },
+              map: tex(64, 128, (g) => {
+                const gr = g.createLinearGradient(0, 0, 0, 128);
+                gr.addColorStop(0, "#ffd9a0");
+                gr.addColorStop(0.55, "#ffb777");
+                gr.addColorStop(1, "#ff9a6b");
+                g.fillStyle = gr;
+                g.fillRect(0, 0, 64, 128);
+                if (!WK.people) return;
+                // people mode: the city in front of the low sun
+                let sd = 5;
+                const r = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
+                for (let x = 0; x < 64;) {
+                  const bw = 4 + r() * 8,
+                    bh = 14 + r() * 40;
+                  g.fillStyle = `hsl(${18 + r() * 14},${16 + r() * 10}%,${14 + r() * 10}%)`;
+                  g.fillRect(x, 128 - bh, bw, bh);
+                  g.fillStyle = "rgba(255,214,150,0.8)";
+                  for (let y = 128 - bh + 3; y < 126; y += 4) if (r() < 0.35) g.fillRect(x + 1 + Math.floor(r() * (bw - 2)), y, 1, 2);
+                  x += bw;
+                }
+              }),
+            }),
+        );
+        const patchM = keep("loftPatch", () =>
+          glow(0xffb060, { transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false, userData: { amb: "sunpatch" } }),
+        );
         const halfDisc = new THREE.CircleGeometry(1, 32, 0, Math.PI),
-          archM = WK.people ? glow(0xffd9a0) : winM; // above the skyline there is only sky
+          archM = WK.people ? keep("loftArch", () => glow(0xffd9a0, { userData: { amb: "window" } })) : winM; // above the skyline there is only sky
         const win = (x, z, side, w = 4.6, y0 = 3.6, h = 3.4) => {
           const g = new THREE.Group();
           g.position.set(x, 0, z);
@@ -4882,6 +4922,7 @@ export function mountOffice(root, callbacks, options) {
     const box = new THREE.Box3().setFromObject(world),
       c = box.getCenter(new THREE.Vector3()),
       r = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / 2 + 2;
+    REAL.center = c; // ambience moves the sun around it
     moon.intensity = 2.8;
     moon.color.setHex(0xffd3a0);
     moon.position.copy(c).add(new THREE.Vector3(-18, 34, 22));
@@ -5033,14 +5074,14 @@ export function mountOffice(root, callbacks, options) {
   /** A tree for the yard: a trunk and a crown of leaves in several greens. */
   function realTree() {
     const g = new THREE.Group(),
-      leaves = [0x35592f, 0x436b3a, 0x2a4a2c, 0x4d7440].map((c) => stdMat(c, 0.85));
+      leaves = [leafMat(0), leafMat(1)]; // kept and tagged: the season recolours them
     rCyl(g, 0.11, 1.7, 0, 0, 0, stdMat(0x4a3524, 0.95));
     rs = 53;
     for (let i = 0; i < 11; i++) {
       const a = rr() * 6.28,
         r = rr() * 0.55,
         k = 0.42 + rr() * 0.3;
-      rSph(g, k, k * 0.85, k, Math.cos(a) * r, 1.9 + rr() * 0.95, Math.sin(a) * r, leaves[i % 4]);
+      rSph(g, k, k * 0.85, k, Math.cos(a) * r, 1.9 + rr() * 0.95, Math.sin(a) * r, leaves[i % 2]);
     }
     return g;
   }
@@ -5060,7 +5101,7 @@ export function mountOffice(root, callbacks, options) {
           }),
         );
         t.colorSpace = THREE.SRGBColorSpace;
-        return new THREE.MeshBasicMaterial({ map: t });
+        return new THREE.MeshBasicMaterial({ map: t, userData: { amb: "window" } });
       });
     const pane = new THREE.Mesh(G.plane, sky);
     pane.scale.set(1.4, 1.6, 1);
@@ -5203,6 +5244,363 @@ export function mountOffice(root, callbacks, options) {
     moon.target.position.set(0, 0, 0);
     moon.castShadow = false;
   }
+
+  // ---------- ambience: season, weather, time of day, festival (spec section 8) ----------
+  // Changing it never rebuilds the map: it sets lights, sky and fog, recolours the materials tagged `userData.amb`
+  // (kept ones, so the merge pass leaves them as they are), swaps one weather group and one decoration group.
+  const AMB = { pick: { season: "auto", weather: "auto", time: "auto", festival: "auto" }, now: null, lamp: 1, fx: null, deco: null };
+  const AMB_NAME = {
+    auto: "Tự động",
+    spring: "Xuân",
+    summer: "Hạ",
+    autumn: "Thu",
+    winter: "Đông",
+    clear: "Quang",
+    cloudy: "Nhiều mây",
+    rain: "Mưa",
+    snow: "Tuyết",
+    fog: "Sương mù",
+    morning: "Sáng",
+    noon: "Trưa",
+    afternoon: "Chiều",
+    night: "Tối",
+    none: "Không",
+    tet: "Tết",
+    midautumn: "Trung thu",
+    halloween: "Halloween",
+    christmas: "Giáng sinh",
+  };
+  // sun: colour, strength and where it stands from the middle of the map; hemi: sky, ground, strength; win: what the windows show
+  const AMB_TIME = {
+    morning: { sun: [0xffe2bf, 2.4], dir: [22, 16, 12], hemi: [0xd6e6ff, 0x8a7a66, 1.0], sky: 0x9fc3e6, exp: 1.08, lamp: 0.35, win: 0xcfe0ff, patch: 0.12 },
+    noon: { sun: [0xfff8ee, 3.0], dir: [-4, 40, 10], hemi: [0xeaf2ff, 0x8c8070, 1.1], sky: 0x8dbbe8, exp: 1.05, lamp: 0.25, win: 0xeef4ff, patch: 0.08 },
+    afternoon: { sun: [0xffd3a0, 2.8], dir: [-18, 34, 22], hemi: [0xffe6cc, 0x6a5040, 0.95], sky: 0xd9a27c, exp: 1.12, lamp: 0.7, win: 0xffffff, patch: 0.2 },
+    night: { sun: [0x8ea6ff, 0.5], dir: [-12, 30, -16], hemi: [0x2b3552, 0x15110e, 0.5], sky: 0x0c1222, exp: 1.2, lamp: 1.2, win: 0x2a3454, patch: 0 },
+  };
+  // grey: how far the sky and the windows go to overcast grey; fog: the map's fog distances times this
+  const AMB_WEATHER = {
+    clear: { sun: 1, hemi: 1, grey: 0, fog: 1 },
+    cloudy: { sun: 0.4, hemi: 1.25, grey: 0.55, fog: 1 },
+    rain: { sun: 0.25, hemi: 1.1, grey: 0.75, fog: 0.75, fx: "rain" },
+    snow: { sun: 0.35, hemi: 1.3, grey: 0.5, fog: 0.8, fx: "snow" },
+    fog: { sun: 0.3, hemi: 1.2, grey: 0.7, fog: 0.3 },
+  };
+  const AMB_LEAVES = { spring: [0x7fb24f, 0xf0a8c4], summer: [0x3f6534, 0x2f5230], autumn: [0xc8662a, 0xd9a03a], winter: null }; // winter: bare
+  const AMB_GRASS = { spring: 0xffffff, summer: 0xe9f2dc, autumn: 0xe0c98f, winter: 0xc9c2a6 };
+  const AMB_GREY = new THREE.Color(0x8e959c),
+    ambV = new THREE.Vector3();
+  /** Kept, tagged materials of the things ambience recolours: the two leaf colours of every yard tree. */
+  const leafMat = (i) =>
+    keep("leaf" + i, () => Object.assign(new THREE.MeshStandardMaterial({ color: AMB_LEAVES.summer[i], roughness: 0.85 }), { userData: { amb: "leaf", i } }));
+
+  /** Draws the current ambience on the current world. Runs after each people-mode build and on every change. */
+  function applyAmbience() {
+    if (!WK.people || !world) return;
+    const A = (AMB.now = resolveAmbience(AMB.pick)),
+      Tm = AMB_TIME[A.time],
+      Wt = AMB_WEATHER[A.weather],
+      night = A.time === "night",
+      grey = AMB_GREY.clone().multiplyScalar(night ? 0.22 : 1);
+    // the map's own fog distances, read once per build
+    if (world.userData.fog === undefined) world.userData.fog = scene.fog ? [scene.fog.near, scene.fog.far] : [60, 110];
+    const sky = new THREE.Color(Tm.sky).lerp(grey, Wt.grey);
+    scene.background = sky;
+    scene.fog = new THREE.Fog(sky);
+    ambFog();
+    const c = REAL.center ?? new THREE.Vector3();
+    moon.color.setHex(Tm.sun[0]);
+    moon.intensity = Tm.sun[1] * Wt.sun;
+    moon.position.copy(c).add(ambV.set(...Tm.dir));
+    moon.target.position.copy(c);
+    hemi.color.setHex(Tm.hemi[0]).lerp(grey, Wt.grey * 0.5);
+    hemi.groundColor.setHex(Tm.hemi[1]);
+    hemi.intensity = Tm.hemi[2] * Wt.hemi;
+    renderer.toneMappingExposure = Tm.exp;
+    scene.environmentIntensity = 0.42 * (night ? 0.35 : 1);
+    AMB.lamp = Tm.lamp * (Wt.grey > 0.5 && !night ? 1.6 : 1); // a dark day turns the lamps up
+    for (const l of lights) l.intensity = (l.userData.base ??= l.intensity) * AMB.lamp;
+    if (REAL.shade) REAL.shade.emissiveIntensity = 0.55 * Math.min(1.2, AMB.lamp + 0.2);
+    // tagged materials: windows, the sun on the floor, leaves, grass
+    const seen = new Set();
+    world.traverse((o) => {
+      const m = o.material;
+      if (!m || Array.isArray(m) || seen.has(m)) return;
+      const tag = m.userData.amb ?? o.userData.amb;
+      if (!tag) return;
+      seen.add(m);
+      if (tag === "window") m.color.setHex(Tm.win).lerp(grey, Wt.grey * 0.6);
+      else if (tag === "sunpatch") m.visible = (m.opacity = Tm.patch * Wt.sun) > 0.01;
+      else if (tag === "leaf") {
+        const p = AMB_LEAVES[A.season];
+        m.visible = !!p;
+        if (p) m.color.setHex(p[m.userData.i]).lerp(new THREE.Color(0xffffff), A.weather === "snow" ? 0.45 : 0);
+      } else if (tag === "grass") {
+        const snow = A.weather === "snow",
+          map0 = (o.userData.map0 ??= m.map);
+        if ((m.map === null) !== snow) {
+          m.map = snow ? null : map0;
+          m.needsUpdate = true;
+        }
+        m.color.setHex(snow ? 0xeef2f6 : AMB_GRASS[A.season]);
+        if (A.weather === "rain") m.color.multiplyScalar(0.72); // wet ground is darker and shines
+        m.roughness = A.weather === "rain" ? 0.35 : 0.82;
+      }
+    });
+    ambWeather(Wt.fx);
+    ambDeco(A.festival);
+    invalidate();
+  }
+
+  /** Fog distances for the view in use: a foggy day is thick at eye level, a haze from the overview's 60 units away. */
+  function ambFog() {
+    if (!AMB.now || !scene.fog || world?.userData.fog === undefined) return;
+    const [near, far] = world.userData.fog,
+      k = AMB_WEATHER[AMB.now.weather].fog;
+    // a closed hall (no outdoor area) keeps clear air inside: there a foggy day shows only in the windows
+    if (AMB.now.weather === "fog") [scene.fog.near, scene.fog.far] = world.userData.outdoor?.length ? (WK.on ? [1, 22] : [30, 110]) : [near, far];
+    else [scene.fog.near, scene.fog.far] = [near * k, k < 1 ? far * (k + 0.25) : far];
+  }
+  // Rain or snow, over the map's outdoor areas only (the yard of the row of rooms; the loft has none), in one draw call.
+  function ambWeather(kind) {
+    if (AMB.fx && (AMB.fx.parent !== world || AMB.fx.userData.kind !== kind)) {
+      AMB.fx.removeFromParent();
+      AMB.fx.geometry.dispose();
+      AMB.fx.material.dispose();
+      AMB.fx = null;
+    }
+    const areas = world.userData.outdoor ?? [];
+    if (!kind || AMB.fx || !areas.length) return;
+    // both are short line segments: a point's size is in pixels under the overview's orthographic camera
+    const rain = kind === "rain",
+      N = rain ? 1400 : 1100,
+      H = 7,
+      seed = new Float32Array(N * 4);
+    let s = 97;
+    const r = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
+    for (let i = 0; i < N; i++) {
+      const a = areas[(r() * areas.length) | 0];
+      seed.set([a.x0 + r() * (a.x1 - a.x0), r() * H, a.z0 + r() * (a.z1 - a.z0), r() * 6.28], i * 4);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 6), 3).setUsage(THREE.DynamicDrawUsage));
+    const fx = new THREE.LineSegments(
+      geo,
+      new THREE.LineBasicMaterial({ color: rain ? 0xb6c4d4 : 0xffffff, transparent: true, opacity: rain ? 0.5 : 0.95, depthWrite: false }),
+    );
+    fx.frustumCulled = false;
+    fx.userData = { kind, seed, H, t: 0 };
+    world.add(fx);
+    AMB.fx = fx;
+    stepWeather(0);
+  }
+  /** Moves the rain or snow on. Called by the render loop while it falls. */
+  function stepWeather(dt) {
+    const fx = AMB.fx,
+      { kind, seed, H } = fx.userData,
+      p = fx.geometry.attributes.position.array,
+      rain = kind === "rain",
+      t = (fx.userData.t += dt),
+      len = rain ? 0.38 : 0.05;
+    for (let i = 0, n = seed.length / 4; i < n; i++) {
+      const k = seed[i * 4 + 3],
+        y = (((seed[i * 4 + 1] - t * (rain ? 13 : 0.9 + (k % 1) * 0.5)) % H) + H) % H,
+        x = seed[i * 4] + (rain ? 0 : Math.sin(t * 0.8 + k) * 0.25),
+        z = seed[i * 4 + 2] + (rain ? 0 : Math.cos(t * 0.6 + k) * 0.2),
+        j = i * 6;
+      p[j] = x;
+      p[j + 1] = y;
+      p[j + 2] = z;
+      p[j + 3] = x + (rain ? 0.03 : 0.02);
+      p[j + 4] = y + len;
+      p[j + 5] = z + 0.02;
+    }
+    fx.geometry.attributes.position.needsUpdate = true;
+  }
+
+  // One group of decorations for the festival, in free floor near the lobby. Built from shared shapes, then merged.
+  function ambDeco(festival) {
+    if (AMB.deco && AMB.deco.parent === world && AMB.deco.userData.festival === festival) return;
+    if (AMB.deco) {
+      AMB.deco.removeFromParent();
+      AMB.deco.traverse((o) => {
+        if (!o.userData.batch) return;
+        o.geometry.dispose();
+        if (!SHARED.has(o.material)) o.material.dispose(); // a merge's own copy of a material
+      });
+      WK.dirty = true; // the floor plan loses the old decorations
+    }
+    AMB.deco = null;
+    if (festival === "none") return;
+    const lobby = WK.zones.find((z) => z.name === "Sảnh");
+    if (!lobby) return;
+    const spots = ambSpots(lobby, 2);
+    if (!spots.length) return;
+    const deco = new THREE.Group();
+    deco.userData.festival = festival;
+    const make = { tet: decoTet, midautumn: decoMidAutumn, halloween: decoHalloween, christmas: decoChristmas }[festival];
+    spots.forEach((p, i) => {
+      const g = make(i);
+      g.position.set(p.x, 0, p.z);
+      g.rotation.y = Math.atan2(lobby.x0 + lobby.x1 - 2 * p.x, lobby.z0 + lobby.z1 - 2 * p.z); // facing into the lobby
+      deco.add(g);
+    });
+    world.add(deco);
+    deco.updateMatrixWorld(true);
+    const groups = new Map();
+    deco.traverse((o) => {
+      if (!batchable(o)) return;
+      const k = matKey(o.material);
+      (groups.get(k) ?? groups.set(k, []).get(k)).push(o);
+    });
+    for (const list of groups.values()) batchInto(deco, list);
+    AMB.deco = deco;
+    WK.dirty = true; // the decorations are solid
+  }
+  /** Up to `n` points of free floor in `zone`: 1.4 inside its edges, 1.3 from furniture (a decoration is about 1.6 wide), 2.5 apart. */
+  function ambSpots(zone, n) {
+    if (WK.dirty) walkSolids();
+    const out = [],
+      clear = (x, z) =>
+        x > zone.x0 + 1.4 &&
+        x < zone.x1 - 1.4 &&
+        z > zone.z0 + 1.4 &&
+        z < zone.z1 - 1.4 &&
+        !WK.solids.some((s) => x > s.x0 - 1.3 && x < s.x1 + 1.3 && z > s.z0 - 1.3 && z < s.z1 + 1.3) &&
+        out.every((p) => Math.hypot(p.x - x, p.z - z) > 2.5);
+    // nearest the front edge (the corridor or the door side) first, from both ends
+    for (const end of [0, 1]) {
+      let best = null;
+      for (let z = zone.z1; z > zone.z0; z -= 0.25)
+        for (let k = 0; k <= (zone.x1 - zone.x0) / 0.25; k++) {
+          const x = end ? zone.x1 - k * 0.25 : zone.x0 + k * 0.25;
+          if (!best && clear(x, z)) best = { x, z };
+        }
+      if (best) out.push(best);
+      if (out.length >= n) break;
+    }
+    return out;
+  }
+  const glowMat = (key, color, emissive, k = 1) => keep(key, () => new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: k, roughness: 0.6 }));
+  /** A tree in a pot with blossom: pink peach for one spot, yellow apricot for the other. */
+  function decoTet(i) {
+    const g = new THREE.Group(),
+      flower = glowMat(i ? "mai" : "dao", i ? 0xf5c518 : 0xf4a3c0, i ? 0x6a5000 : 0x5a2034, 0.35);
+    rCyl(g, 0.3, 0.42, 0, 0, 0, stdMat(0x8a4a2e, 0.7));
+    rCyl(g, 0.045, 1.2, 0, 0.42, 0, stdMat(0x3b2a20, 0.95));
+    let s = 7 + i;
+    const r = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
+    for (let k = 0; k < 12; k++) {
+      const a = r() * 6.28,
+        d = 0.15 + r() * 0.45;
+      rSph(g, 0.13, 0.13, 0.13, Math.cos(a) * d, 1.35 + r() * 0.6, Math.sin(a) * d, flower);
+    }
+    // a red lantern on a stand beside the pot, and a red envelope's worth of gold
+    rCyl(g, 0.02, 1.9, 0.75, 0, 0, stdMat(0x1b1c1f, 0.5, 0.6));
+    rBox(g, 0.4, 0.03, 0.03, 0.6, 1.88, 0, stdMat(0x1b1c1f, 0.5, 0.6));
+    rSph(g, 0.2, 0.24, 0.2, 0.45, 1.55, 0, glowMat("lanternRed", 0xc8202a, 0xff3a2a, 0.7));
+    for (const y of [1.29, 1.81]) rCyl(g, 0.09, 0.04, 0.45, y, 0, stdMat(0xd9a72e, 0.4, 0.6));
+    rCyl(g, 0.012, 0.22, 0.45, 1.07, 0, stdMat(0xd9a72e, 0.4, 0.6));
+    return g;
+  }
+  /** A star lantern on a pole and a string of round lanterns. */
+  function decoMidAutumn(i) {
+    const g = new THREE.Group(),
+      pole = stdMat(0x5a4632, 0.9);
+    if (!i) {
+      rCyl(g, 0.02, 1.7, 0, 0, 0, pole);
+      const star = new THREE.Shape();
+      for (let k = 0; k < 10; k++) {
+        const a = (k / 10) * Math.PI * 2 + Math.PI / 2,
+          d = k % 2 ? 0.14 : 0.34;
+        star[k ? "lineTo" : "moveTo"](Math.cos(a) * d, Math.sin(a) * d);
+      }
+      const geo = keep("starGeo", () => new THREE.ExtrudeGeometry(star, { depth: 0.12, bevelEnabled: false }).translate(0, 0, -0.06));
+      const m = new THREE.Mesh(geo, glowMat("lanternStar", 0xd8262a, 0xff4a2a, 0.8));
+      m.position.set(0, 1.95, 0);
+      g.add(m);
+      return g;
+    }
+    for (const x of [-0.9, 0.9]) rCyl(g, 0.025, 2.2, x, 0, 0, pole);
+    rBox(g, 1.8, 0.015, 0.015, 0, 2.1, 0, stdMat(0x1b1c1f, 0.6));
+    [0xff7a1a, 0xd8262a, 0xf5c518, 0xff7a1a, 0xd8262a].forEach((col, k) => {
+      const x = -0.64 + k * 0.32;
+      rCyl(g, 0.006, 0.18, x, 1.92, 0, stdMat(0x1b1c1f, 0.6));
+      rSph(g, 0.1, 0.13, 0.1, x, 1.8, 0, glowMat("lanternRound" + col, col, col, 0.55));
+    });
+    return g;
+  }
+  /** Pumpkins that glow from inside, smallest in front. */
+  function decoHalloween(i) {
+    const g = new THREE.Group(),
+      skin = glowMat("pumpkin", 0xe2701c, 0x5a1e00, 0.5),
+      face = glowMat("pumpkinFace", 0x2a1200, 0xffb040, 1.4),
+      stem = stdMat(0x3f5a2a, 0.8);
+    for (const [x, z, k] of i
+      ? [[0, 0, 0.9]]
+      : [
+          [0, 0, 1],
+          [0.55, 0.25, 0.7],
+          [-0.45, 0.35, 0.6],
+        ]) {
+      rSph(g, 0.32 * k, 0.24 * k, 0.32 * k, x, 0.24 * k, z, skin);
+      rCyl(g, 0.03 * k, 0.12 * k, x, 0.46 * k, z, stem);
+      // two eyes and a mouth, on the side that faces the room
+      for (const sd of [-1, 1]) rBox(g, 0.07 * k, 0.07 * k, 0.04 * k, x + sd * 0.1 * k, 0.28 * k, z + 0.3 * k, face);
+      rBox(g, 0.2 * k, 0.05 * k, 0.04 * k, x, 0.15 * k, z + 0.3 * k, face);
+    }
+    return g;
+  }
+  /** A decorated fir with a star for one spot, presents for the other. */
+  function decoChristmas(i) {
+    const g = new THREE.Group();
+    if (i) {
+      [
+        [0, 0, 0.45, 0xb3202a],
+        [0.5, 0.15, 0.32, 0x2f6b3a],
+        [-0.35, 0.3, 0.28, 0xd9a72e],
+      ].forEach(([x, z, k, col]) => {
+        rBox(g, k, k * 0.8, k, x, 0, z, stdMat(col, 0.6));
+        rBox(g, k + 0.01, 0.05, k * 0.2, x, k * 0.8 - 0.02, z, stdMat(0xf2efe8, 0.5));
+      });
+      return g;
+    }
+    rCyl(g, 0.08, 0.4, 0, 0, 0, stdMat(0x3b2a20, 0.95));
+    const fir = stdMat(0x1f5a32, 0.85);
+    for (const [y, rad, h] of [
+      [0.35, 0.75, 0.9],
+      [0.9, 0.58, 0.8],
+      [1.4, 0.4, 0.7],
+    ]) {
+      const c = new THREE.Mesh(G.cone, fir);
+      c.scale.set(rad, h, rad);
+      c.position.set(0, y + h / 2, 0);
+      g.add(c);
+    }
+    rSph(g, 0.1, 0.1, 0.1, 0, 2.15, 0, glowMat("xmasStar", 0xf5c518, 0xffd24a, 1.2));
+    let s = 3;
+    const r = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
+    for (let k = 0; k < 16; k++) {
+      const y = 0.45 + r() * 1.45,
+        rad = 0.75 * (1 - (y - 0.35) / 1.9) + 0.02,
+        a = r() * 6.28,
+        col = [0xff3030, 0xffd24a, 0x4aa8ff][k % 3];
+      rSph(g, 0.045, 0.045, 0.045, Math.cos(a) * rad, y, Math.sin(a) * rad, glowMat("bulb" + col, col, col, 1.2));
+    }
+    return g;
+  }
+
+  // the clock and the calendar move "Auto" on: look once a minute
+  {
+    const iv = setInterval(() => {
+      if (!AMB.now) return;
+      const next = resolveAmbience(AMB.pick);
+      if (JSON.stringify(next) === JSON.stringify(AMB.now)) return;
+      applyAmbience();
+      ambMenus?.();
+    }, 60_000);
+    cleanups.push(() => clearInterval(iv));
+  }
+  let ambMenus = null;
 
   /**
    * Hides every chibi and puts a person on its rig. Runs after each build, once the avatars are loaded.
@@ -6127,6 +6525,7 @@ export function mountOffice(root, callbacks, options) {
       if (document.pointerLockElement === canvas) document.exitPointerLock();
     }
     store("office.view", on ? "walk" : "over");
+    ambFog();
     walkWake();
   }
   const wvBtn = document.createElement("button");
@@ -6287,6 +6686,8 @@ export function mountOffice(root, callbacks, options) {
         personType,
         PPL,
         PEOPLE,
+        AMB,
+        applyAmbience,
         camera0: camera,
         setMap,
         setPeople,
@@ -7048,7 +7449,36 @@ export function mountOffice(root, callbacks, options) {
     { label: tr("Chủ đề riêng"), items: ["gothic", "sweet", "vampire", "cyber", "miko"].map((id) => [id, THEMES[id].name]) },
   ]);
   const ctype = dropdown($("ctype"), tr("Chibi"), [{ items: CH.STYLES.map((st, i) => [String(i), st.name, String(i + 1).padStart(2, "0")]) }]);
-  sel.value = THEMES[store("office.theme")] ? store("office.theme") : "app";
+  // Ambience replaces the theme menu (spec section 8): the world follows ikeTerm's theme, the mood is the four menus below.
+  // ponytail: the five costume themes stay in THEMES unused until the Halloween festival takes its props from them.
+  sel.value = "app";
+  $("theme").style.display = "none";
+  try {
+    Object.assign(AMB.pick, JSON.parse(store("office.ambience") ?? "{}"));
+  } catch {}
+  ambMenus = () => {
+    const A = AMB.now ?? resolveAmbience(AMB.pick),
+      auto = resolveAmbience({}),
+      menu = (id, key, label, values) => {
+        if (!values.includes(AMB.pick[key])) AMB.pick[key] = "auto";
+        const dd = dropdown($(id), tr(label), [
+          { items: [["auto", tr("Tự động"), tr(AMB_NAME[auto[key]])]] },
+          { items: values.map((v) => [v, tr(AMB_NAME[v])]) },
+        ]);
+        dd.value = AMB.pick[key];
+        dd.onchange = () => {
+          AMB.pick[key] = dd.value;
+          store("office.ambience", JSON.stringify(AMB.pick));
+          applyAmbience();
+          ambMenus(); // the weather menu offers snow only in winter
+        };
+      };
+    menu("aSeason", "season", "Mùa", AMBIENCE.season);
+    menu("aWeather", "weather", "Thời tiết", weatherChoices(A.season));
+    menu("aTime", "time", "Giờ", AMBIENCE.time);
+    menu("aFest", "festival", "Lễ hội", AMBIENCE.festival);
+  };
+  ambMenus();
   const okStyle = (v) => (v !== null && CH.STYLES[+v] ? v : null);
   ctype.value = okStyle(store("office.chibi")) ?? "0";
   sel.onchange = () => {
@@ -7237,7 +7667,8 @@ export function mountOffice(root, callbacks, options) {
     if (rafId) cancelAnimationFrame(rafId);
     for (const stop of timers) stop();
     for (const undo of cleanups) undo();
-    for (const el of [$("theme"), $("ctype"), $("aWt"), $("aAgent")]) if (el?._outside) document.removeEventListener("pointerdown", el._outside);
+    for (const el of [$("theme"), $("ctype"), $("aWt"), $("aAgent"), $("aSeason"), $("aWeather"), $("aTime"), $("aFest")])
+      if (el?._outside) document.removeEventListener("pointerdown", el._outside);
     controls.dispose();
     if (world)
       world.traverse((o) => {

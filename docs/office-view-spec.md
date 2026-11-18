@@ -1,14 +1,14 @@
 # ikeTerm Office view: design spec (2026-11-18)
 
-Status: **approved (user, 2026-11-18).** Revision 4, written from the user's decisions of 2026-11-17 and 2026-11-18
-(four rounds of answers). Nothing in this spec is built into the app yet: the work follows section 10, one piece at a
-time. Section 11 lists what the user said will be adjusted later.
+Status: **approved (user, 2026-11-18).** Revision 5 (step 7, 2026-11-18): updated to what is built. Steps 1 to 6 of
+section 10 are done and live in `src/office/`; what is left is planned in `docs/office-build-plan.md`, which waits for
+the user's approval. Section 11 lists what the user said will be adjusted later.
 
 Preview record: `docs/ui-sandbox/README.md`, sections "Office layouts (2026-11-17)" and "Office walk mode (2026-11-18)".
 
 ## 1. Direction
 
-The Office is the 3D view where each agent is a chibi character at a desk. The user finds the map in use today "không
+The Office is the 3D view where each agent is a person at a desk (a chibi until round 6, section 2). The user finds the map in use today "không
 đẹp và ra dáng office". Three things change:
 
 1. **Many maps.** The Office becomes a set of maps (floor plans with their own scenery), chosen from a map menu. At
@@ -18,8 +18,8 @@ The Office is the 3D view where each agent is a chibi character at a desk. The u
 3. **Ambience instead of themes.** The look of a map is set by season, weather, time of day and festival, not by the
    five costume themes of today.
 
-Walk view is a mode of the Office, on whichever map is showing, with the same chibi characters and the same live data.
-It is not a separate scene.
+Walk view is a mode of the Office, on whichever map is showing, with the same characters and the same live data. It
+is not a separate scene.
 
 ## 2. Decisions so far
 
@@ -104,17 +104,11 @@ harness: the app's scene with sample data.
 
 ## 3. Scope
 
-In (design stage):
+Since round 6 the work is built straight into the app (`src/office/`, `public/office/`) and tested there; the sandbox
+page is only a harness built from the app's scene. Each piece still ends with something the user can try and a go or
+no-go.
 
-- This spec.
-- Sandbox prototypes that answer open design questions, one at a time (section 10).
-
-Out, until the user approves the spec and asks for the build:
-
-- Any change under `src/`.
-- New dependencies. The walk demo needed none beyond three.js; the chibi version needs none either.
-- Shipping realistic avatars. They are a mode of the sandbox page; their asset file (12.8 MB) is ignored by git and
-  `2026-11-18-office-walk-pack.mjs` rebuilds it. How the app would carry them is not decided.
+Out: new dependencies (three.js is enough so far), and anything outside the Office view.
 
 Unchanged by this spec: the data contract in `src/office/scene.d.ts` (`OfficeData`, `OfficeCallbacks`), the agent card,
 chat, monitors, the music player.
@@ -127,7 +121,7 @@ chat, monitors, the music player.
   small set of decorations. It replaces today's themes (section 8).
 - **View:** how the user looks at a map. **Overview** is today's view from above. **Walk view** is the third-person
   view. **Free fly** is a state of walk view in which the camera leaves the player's body.
-- **Player:** the user's own chibi, the PM. It exists only in walk view.
+- **Player:** the user's own person, the PM, chosen in the "PM" menu. It exists only in walk view.
 - **PM room:** the player's private room. Every walkable map has one. Walk view starts there.
 - **Checkpoint:** a named point on a map the player can teleport to.
 
@@ -261,9 +255,9 @@ a floor plan can still ship as overview-only (T and IT8 are such maps).
 
 ### 5.3 Map menu
 
-The map menu is a dropdown at the top of the "Giao diện" group, above the theme and the chibi style (user, 2026-11-18).
-It lists the maps with a small picture and a name. Choosing a map rebuilds the scene once. The choice is
-remembered. Maps that are overview-only say so in the menu.
+The map menu is a dropdown at the top of the "Giao diện" group (user, 2026-11-18), followed by the PM menu and the four
+ambience menus. It lists the maps by name. Choosing a map rebuilds the scene once. The choice is remembered. Still to
+come: a small picture per map, and an "overview only" note for maps without a floor plan.
 
 ## 6. Walk view
 
@@ -306,9 +300,9 @@ position instead of fighting the walls.
 
 ### 6.4 Player
 
-- One fixed chibi from `chibi.js`, with its own look so it is never confused with an agent.
-- Chibis have a head, a body and arms, and no legs. Walking and running are a body bob, a lean and an arm swing, drawn
-  in code. There is no animation file and no skinned mesh.
+- The person chosen in the "PM" menu; nobody else on the map wears that avatar.
+- Walking and running play the Rocketbox walk and run clips, timed to the speed. Like every person, the player rides on
+  a hidden chibi rig that the scene moves.
 - Walk speed and run speed are set per map scale so that crossing a map takes a similar time on every map.
 
 ### 6.5 Solid world
@@ -362,8 +356,8 @@ turns that into numbers that can fail.
 
 Known facts:
 
-- Overview today renders on demand and caps animation at 30 frames per second. It draws about 2,145 meshes in about
-  464 draw calls per frame (HANDOFF, 2026-11-17).
+- Overview renders on demand and caps animation at 30 frames per second. Since the merge pass of step 4 and people
+  mode, the two maps draw 67 to 81 draw calls per frame with any ambience (Playwright, 2026-11-18, section 8).
 - A render-loop bug caused the lag reported on 2026-11-17 and is fixed (`9c50304`). The user has not yet confirmed the
   fix in the built app.
 - The walk demo held 60 frames per second in Playwright Chromium and WebKit at 1440 × 900 with about 1,250 draw calls
@@ -477,31 +471,49 @@ Ambience has four settings, each independent of the map:
 - Ambience changes lights, sky, materials and one overlay group. It never moves desks, people or the floor plan.
 - Invalid pairs are not offered (snow in summer).
 
+Built into the app on 2026-11-18 (`src/office/ambience.js` decides the values, `applyAmbience` in `scene.js` draws them;
+`src/office/ambience.check.ts` checks "Auto"):
+
+- Four dropdowns in the "Giao diện" group (Mùa, Thời tiết, Giờ, Lễ hội), each with "Tự động" first and the value it
+  stands for as a hint; the choices are kept in `localStorage` `office.ambience`. The theme menu is hidden and the world
+  follows the ikeTerm theme; the five costume themes stay in `THEMES` unused until the Halloween festival takes props
+  from them.
+- "Auto": morning 05:00–10:00, noon to 15:00, late afternoon to 18:30, night after; spring February–April, summer
+  May–July, autumn August–October, winter November–January; Tết from two weeks before to a week after, Trung thu from
+  ten days before to the day after (lunar dates from a table, 2025–2032), Halloween 20–31 October, Christmas 10–26
+  December. The clock is read again every minute.
+- Time of day sets the sun (colour, strength, direction), the sky light, the exposure, the room lamps, the sky behind
+  the windows and the sun patches on the loft floor. Weather greys the sky and the windows, softens the sun, and on a
+  map with an outdoor area (the yard of the row of rooms) drops rain or snow there, wets or covers the grass, and thickens
+  the fog at eye level. A closed hall (the loft) keeps clear air inside. Season recolours the yard trees (blossom in
+  spring, orange in autumn, bare in winter) and the grass.
+- Each festival puts two pieces in free floor of the lobby, solid to the player: peach and apricot blossom with a red
+  lantern (Tết), a star lantern and a string of round lanterns (Trung thu), glowing pumpkins (Halloween), a decorated
+  fir and presents (Christmas).
+- Measured in Playwright WebKit and Chromium on this machine: a change takes 2 to 24 ms, at most 81 draw calls with
+  rain and a festival, and frames stay at 17 ms while rain falls.
+- Not yet: seasonal props beyond trees and grass, what is outside the loft's windows by season, Halloween's night mood,
+  rain seen through the loft's windows.
+
 ## 9. Characters and skins
 
-A "Nhân vật" menu in the "Giao diện" group chooses **Chibi** or **Người thật** (user, 2026-11-18). With people, the
-chibi style menu is hidden and a "PM" menu chooses the user's own character; nobody else wears it. In the sandbox the
-people are Microsoft Rocketbox avatars riding on the chibi rigs, so walks, status marks and cards are unchanged, and
-desks are raised to a person's height. The rest of this section is about chibis.
+People are the only look (round 6). Every character (agent, subagent, background session, courier, monitor keeper, the
+player) is a Microsoft Rocketbox avatar riding on a hidden chibi rig, so walks, status marks and cards are unchanged.
+Desks are raised to a person's height. A seated person acts by the agent's state (typing when running, at ease when
+idle, scratching the head when stuck); the clips are listed in Settings › Asset Office.
 
-All characters are chibis from `chibi.js`, which stays in git.
+- **Skin:** one avatar. 26 are in `public/office/people/` today (`OFFICE_PEOPLE`, named in Vietnamese and English).
+- **Random and stable (built):** each character's avatar is drawn from a hash of its identity, so it keeps it across
+  redraws and restarts.
+- **No duplicates on a map (built):** a draw that hits a taken avatar takes the next free one. Only when the characters
+  outnumber the avatars does an avatar appear twice.
+- **The player** wears the avatar chosen in the PM menu, which the draw never gives to anyone else.
+- **More skins (to do):** the pool must hold more avatars than the largest number of characters a map seats. The
+  Rocketbox library has many more adult and professional avatars; each costs about 1.7 MB in git. See the build plan.
+- Season and festival may later add an accessory (a scarf in winter). They never change a skin.
 
-Today every character has the same chibi style (the user picks 1 of 12 in the "Chibi" menu), one of 9 outfits chosen by
-a hash of its name, and a hue shift. Two agents can look the same. That changes:
-
-- **Skin:** one chibi style, one outfit and one colour set. A skin is what makes a character recognisable.
-- **Random:** each character draws its skin at random from the pool. The draw is seeded by the character's identity,
-  so an agent keeps its skin for as long as it lives and across redraws of the map.
-- **No duplicates on a map:** no two characters on the same map (agents, subagents, background sessions, monitor
-  keepers, the player) have the same style and outfit pair. A draw that hits a taken skin takes the next free one.
-- **More skins:** 12 styles and 9 outfits exist today. The pool grows with new outfits, starting with office wear
-  (hoodie, shirt and tie, cardigan, headphones, lanyard) and the outfits of the removed themes. The pool must always
-  hold more skins than the largest number of characters a map can seat.
-- **The player** has one reserved skin that the random draw never gives to anyone else.
-- Season and festival may add an accessory (a scarf in winter, a red envelope at Tết). They never change a skin.
-
-Realistic avatars are parked. The demo, its pack script and the README keep the path open; the 12.8 MB asset file is
-ignored by git and can be rebuilt.
+The chibi styles, outfits and the `?chibi` look stay only as the rigs people ride on and as a quick look for the
+software-rendered e2e tests; they are not offered as a choice.
 
 ## 10. Order of work
 
@@ -516,20 +528,21 @@ One piece at a time. Each piece ends with something the user can look at and a g
    in the sandbox (section 7.4); the app and the other platforms are still to measure.
 5. **Map contract.** Write the contract of section 5.2 against two maps (the current one and the brick loft, both with
    chibis) to prove it fits more than one. Done 2026-11-18 in the sandbox.
-6. **Sandbox: ambience** on one map: the four settings and "Auto".
-7. **Spec update and build plan.** Only then: a plan for `src/office/`, for the user to approve.
-8. **Skins.** The random draw without duplicates, then new outfits, in the sandbox chibi gallery.
-9. **Maps, one by one,** in the order of section 5.1: group 1, then group 2, then group 3.
+6. **Ambience:** the four settings and "Auto". Done 2026-11-18, built straight into the app on both maps (section 8).
+7. **Spec update and build plan.** Done 2026-11-18: this revision, and `docs/office-build-plan.md` for the user to
+   approve.
+8. **Skins.** The random draw without duplicates is built; more avatars are planned (build plan, phase B).
+9. **Maps, one by one,** in the order of section 5.1: group 1, then group 2, then group 3 (build plan, phase C).
 
 ## 11. To adjust after later rounds
 
-No question is open. The user accepted these three readings as proposed and said they will be adjusted after the
-enhancement rounds (2026-11-18), so they are the first things to look at again when a round ends:
+The user accepted three readings and said they will be adjusted after the enhancement rounds (2026-11-18). Where they
+stand after round 6:
 
-1. **Mixed styles.** Random skins are drawn across all 12 chibi styles, so one map shows several styles side by side,
-   and the "Chibi" style menu goes away.
-2. **Stable, not re-rolled.** A character keeps its random skin. It is not drawn again on every redraw or app start.
-3. **Themes.** The five themes are removed, and only Halloween keeps parts of them.
+1. **Mixed styles.** No longer applies: people replaced the chibi styles.
+2. **Stable, not re-rolled.** Built: a character keeps its avatar across redraws and app starts (section 9).
+3. **Themes.** The theme menu is hidden and ambience replaced it (section 8). The five costume themes are still in the
+   code; the build plan proposes deleting them.
 
 Not yet measurable from this machine: Windows (WebView2) and Linux (WebKitGTK) frame times, and a real 8 GB device. The
 sandbox pages are measured in Playwright WebKit and Chromium as stand-ins until those builds exist.

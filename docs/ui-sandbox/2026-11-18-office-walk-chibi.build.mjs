@@ -9,6 +9,7 @@ const stripImports = (s) => s.replace(/^import [^;]+;\n/gm, "");
 
 const scene = stripImports(read("src/office/scene.js")).replace(/^export /gm, "");
 const chibi = stripImports(read("src/office/chibi.js")).replace("export function chibiLib", "function chibiLib");
+const ambience = read("src/office/ambience.js").replace(/^export /gm, "");
 
 const html = `<!doctype html>
 <html lang="vi">
@@ -38,6 +39,8 @@ const { chibiLib } = (() => {
 ${chibi}
 return { chibiLib };
 })();
+// ── src/office/ambience.js ──
+${ambience}
 // ── src/office/scene.js ──
 ${scene}
 // ── sample data: 3 repos, 5 worktrees, 9 agents, 3 subagents, 3 monitors, 2 background sessions ──
