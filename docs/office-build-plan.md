@@ -1,6 +1,6 @@
 # Office view: build plan for what is left (2026-11-18)
 
-Status: **waiting for the user's approval.** Step 7 of `docs/office-view-spec.md` section 10. The spec (revision 5) says
+Status: **approved (user, 2026-11-18: "duyệt").** A1 done the same day. Step 7 of `docs/office-view-spec.md` section 10. The spec (revision 5) says
 what the Office must be; this plan says how the rest gets built in `src/office/` and in what order. Every piece ends
 with something to try in the dev app and a go or no-go, as before.
 
@@ -37,6 +37,10 @@ a list of maps.
 - Done when: both maps look and behave as before. `office.spec.ts` and `office-people.spec.ts` pass. The sandbox
   harness build inlines the map files. No new draw calls.
 - Risk: R2, wide but mechanical. The rollback is one revert.
+- **Done 2026-11-18.** `src/office/maps/strip.js` and `loft.js`; `kit` and `MAPS` sit together in `scene.js` (now
+  about 7,090 lines). The move was made by a script on the Babel parser, so every outside name was found, not guessed. Both maps
+  were compared before and after in Playwright (zones, solids, checkpoints, meshes, triangles, fly bounds, layout keys,
+  decorations): identical. Office specs pass; switching maps at run time works; the harness inlines the map files.
 
 **A2. Delete what nothing shows any more.** The five costume themes (`THEMES` gothic, sweet, vampire, cyber, miko),
 their kit branches (trees, props, decor, lamps, windows) and the hidden theme menu. Also the chibi words in the legend

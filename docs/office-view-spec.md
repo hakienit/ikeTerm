@@ -203,7 +203,9 @@ They follow group 1, in this order: IT10, A, I, E, K, M4.
 The contract below is the one built and checked in the sandbox on two maps (step 5, 2026-11-18): the strip of rooms
 the app uses today, and a brick loft. Both are drawn from the same data by the same code; only the layout differs.
 
-**A map is a name and a layout.** The layout is given the sizes of what has to be placed (one plan per project room
+**A map is a file** under `src/office/maps/`, `export default (kit) => ({ name, layout })`; `kit` (in `scene.js`, next
+to `MAPS`) lends it the scene's helpers and, as getters, what the scene sets again on every build (the world, the
+agents, the couriers). **A map is a name and a layout.** The layout is given the sizes of what has to be placed (one plan per project room
 with its worktree corners, the lobby, the Monitor room, the yard) and the theme. It draws its own shell (floor, outer
 walls, anything decorative) and returns:
 

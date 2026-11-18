@@ -10,6 +10,11 @@ const stripImports = (s) => s.replace(/^import [^;]+;\n/gm, "");
 const scene = stripImports(read("src/office/scene.js")).replace(/^export /gm, "");
 const chibi = stripImports(read("src/office/chibi.js")).replace("export function chibiLib", "function chibiLib");
 const ambience = read("src/office/ambience.js").replace(/^export /gm, "");
+// each map file's default export becomes mapStrip, mapLoft, ... as scene.js imports it
+const maps = fs
+  .readdirSync("src/office/maps")
+  .map((f) => stripImports(read("src/office/maps/" + f)).replace("export default", `const map${f[0].toUpperCase()}${f.slice(1, -3)} =`))
+  .join("\n");
 
 const html = `<!doctype html>
 <html lang="vi">
@@ -41,6 +46,8 @@ return { chibiLib };
 })();
 // ── src/office/ambience.js ──
 ${ambience}
+// ── src/office/maps/ ──
+${maps}
 // ── src/office/scene.js ──
 ${scene}
 // ── sample data: 3 repos, 5 worktrees, 9 agents, 3 subagents, 3 monitors, 2 background sessions ──
