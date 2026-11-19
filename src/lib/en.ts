@@ -860,6 +860,7 @@ export const en: Record<string, string> = {
   "Thành phố bo mạch": "Circuit-board city",
   "Cây Git khổng lồ": "Giant Git tree",
   "Thành trì trên mây": "Citadel in the clouds",
+  "Hành tinh tí hon": "Tiny planet",
   "Ghế băng gỗ sơn": "Painted wooden bench",
   "Ghế bành nỉ": "Fabric armchair",
   "Ghế bar tròn": "Round bar stool",
