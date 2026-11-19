@@ -252,7 +252,7 @@ async function contract(page: Page, map: string) {
       start: { free: free(start.x, start.z), zone: zoneAt(start.x, start.z) },
       unreached: w.walkCheckpoints().flatMap((c: any) => {
         const f = w.walkFree(c.x, c.z);
-        return f && reached(f.x, f.z) ? [] : [c.name];
+        return f && reached(f.x, f.z) ? [] : [`${c.name} (free spot ${f ? `${f.x.toFixed(1)}, ${f.z.toFixed(1)}` : "none"})`];
       }),
       astray: w.PPL.list
         .filter((it: any) => !it.inYard && !it.data.courier && !it.data.monitor && it.room)
@@ -271,7 +271,8 @@ async function contract(page: Page, map: string) {
   expect.soft(r.astray, map).toEqual([]);
   expect.soft(r.offFloor, map).toEqual([]);
 }
-const MAP_IDS = ["strip", "loft", "pods", "tower", "garage", "corridor", "cubicles"];
+// MAPS=corridor,garage checks only those maps (a map being worked on), every map otherwise
+const MAP_IDS = process.env.MAPS?.split(",") ?? ["strip", "loft", "pods", "tower", "garage", "corridor", "cubicles"];
 
 test("every map keeps the spec's contract: a free start, checkpoints the player can walk to, agents in their own rooms", async ({ page }) => {
   const errors: string[] = [];

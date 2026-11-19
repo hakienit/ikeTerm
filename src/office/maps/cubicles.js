@@ -1,92 +1,67 @@
 // A map of the Office (docs/office-view-spec.md section 5.2). `kit` is what scene.js lends a layout; see MAPS there.
 import * as THREE from "three";
 
-// Draft IT5 (docs/ui-sandbox/2026-11-17-office-layouts.html, "Mê cung cubicle"), with live data: a 1990s corporate IT
-// floor. Beige carpet, a dropped ceiling of fluorescent panels, grey fabric partitions with a strip in the team's
-// colour. A project is a block of cubicles, a worktree one row of it, an agent one cubicle (its subagents' small desks
-// share it). The plan is the open floor's (pods.js), so any number of projects fit. Drywall rooms stand at the edges:
-// the meeting room at the back left, the PM office at the front left by the lobby and its lifts, the IT helpdesk (the
-// Monitor room) at the back right, the break room with the water cooler and the vending machine at the front right.
+// Draft IT5 (docs/ui-sandbox/2026-11-17-office-layouts.html, "Mê cung cubicle"), with live data: an IT floor of the
+// 1990s. A project is a block of cubicles edged in its team's colour; a worktree is one row of cells in the block, an
+// agent one cell with its beige CRT, its subagents in the cell beside and in the walkway behind. Grey fabric partitions
+// 1.25 m high close each cell on three sides; it is open on the walkway. The IT helpdesk, a glass corner office with
+// vertical blinds, is the Monitor room at the back left; the lifts and reception, the lobby, are at the back right.
+// The break room with the vending machine and the water cooler is at the front right, behind a low partition, where
+// background sessions stand; the PM's office is at the front left. Filing cabinets line the left wall, the copier
+// stands by the aisle, ficus trees in the corners, a low ceiling of fluorescent panels. Blocks sit in two rows, behind
+// and in front of the aisle; the floor grows to hold them.
 export default (kit) => {
-  const { G, M, WK, addAgent, anchors, envModel, glow, hemi, keep, kitProp, label, makeCourier, plant, scene, spots, tex, toon } = kit;
+  const { G, M, WK, addAgent, anchors, envModel, glow, hemi, keep, kitProp, label, makeCourier, realMat, scene, spots, tex, toon } = kit;
   return {
     name: "Mê cung cubicle",
-    env: [
-      "potted_plant_02",
-      "drawer_cabinet",
-      "projector_screen",
-      "wall_clock",
-      "mounted_fluorescent_lights",
-      "steel_frame_shelves_02",
-      "television_02",
-      "sofa_03",
-      "Ottoman_01",
-    ],
+    env: ["potted_plant_02", "drawer_cabinet", "wall_clock", "steel_frame_shelves_02"],
     layout({ T, plans, st, GAP }) {
-      const STEP = 2.0, // seat to seat along a bench
-        SUB = 1.3, // a subagent's desk, beside its parent's
-        LEAD = 1.0, // from a pod's edge to the first row of sitters
-        BENCH = 1.9, // from one side's sitters to the other's: two desks back to back
-        PAIRD = LEAD + BENCH + LEAD + 1.0, // a bench with its chairs and the walkway behind it
-        GAPH = 2.6, // between two pods
-        H = 3.2, // the dropped ceiling
+      const CELL = 3.6, // an agent's cell: its desk and a seat beside it for a subagent
+        PITCH = 6.4, // from one row of cells to the next: the cell, the subagents behind it, the walkway
+        SIT = 3.3, // from a block's walkway edge to its first row of sitters
+        GAPH = 2.2, // between two blocks
+        H = 2.7, // a 1990s drop ceiling
+        PH = 1.25, // partitions
         HUE = [0x7c7cf5, 0x2bb7a3, 0xf59e42, 0xe5669a, 0x4f8cff, 0xb8c24a];
-      /** Where each agent of a worktree sits along its side of a bench, and the side's length as the last entry. */
-      const slots = (wt) => {
-        let x = 0;
-        const at = wt.agents.map(() => {
-          const here = x;
-          x += STEP + 2 * SUB; // two seats beside every agent, whether its helpers are there or not: no rebuild for them
-          return here;
-        });
-        return [...at, Math.max(STEP, x)];
-      };
-      // each pod: worktrees in pairs, one bench per pair; the first of a pair faces the front, the second the back
-      const pods = plans.map((p, i) => {
+      // a block in its own frame: rows of cells along x from 0, the first row's sitters at z = SIT, each row further in +z
+      const blocks = plans.map((p, i) => {
         const wts = p.proj.worktrees,
-          sides = wts.map((wt, j) => ({ wt, at: slots(wt), back: j % 2 === 1, z: Math.floor(j / 2) * PAIRD + LEAD + (j % 2 ? BENCH : 0) })),
-          w = Math.max(...sides.map((s) => s.at.at(-1)));
-        return { p, hue: HUE[i % HUE.length], sides, w, d: Math.ceil(wts.length / 2) * PAIRD - 1.0 };
+          w = Math.max(...wts.map((wt) => Math.max(1, wt.agents.length))) * CELL + 0.2;
+        return { p, hue: HUE[i % HUE.length], wts, w, fw: w + 0.8, fd: wts.length * PITCH - 1.4, row: i % 2 ? "front" : "back" };
       });
-      const back = pods.filter((_, i) => i % 2 === 0),
-        front = pods.filter((_, i) => i % 2 === 1),
-        rowW = (l) => l.reduce((a, h) => a + h.w + GAPH, 0),
-        LBW = 10, // left band: meeting room, PM room, lobby
-        RBW = Math.max(st.SW + 1.6, 12), // right band: NOC, pantry
-        CW = Math.max(rowW(back), rowW(front), 14) + 2,
-        W = LBW + CW + RBW,
-        dBack = Math.max(st.SD + 1.0, 9, ...back.map((h) => h.d + 3)),
-        dFront = Math.max(16, ...front.map((h) => h.d + 3)),
+      const back = blocks.filter((b) => b.row === "back"),
+        front = blocks.filter((b) => b.row === "front"),
+        rowW = (l) => l.reduce((a, b) => a + b.fw, 0) + GAPH * Math.max(0, l.length - 1),
+        deep = (l) => Math.max(0, ...l.map((b) => b.fd)),
+        HDW = st.SW + 1.2, // the helpdesk at the back left
+        LOBW = 11, // the lobby at the back right
+        PMW = 6.6, // the PM's office at the front left
+        BRW = 9.4, // the break room at the front right
+        W = Math.max(HDW + rowW(back) + LOBW + 3, PMW + rowW(front) + BRW + 5, 30),
         x0 = -W / 2,
         x1 = W / 2,
-        zB = -dBack,
-        zF = GAP + dFront,
+        Db = Math.max(st.SD + 3.0, deep(back) + 2.6, 8.4),
+        Df = Math.max(deep(front) + 2.2, 8.4),
+        zB = -Db,
+        zF = GAP + Df,
         D = zF - zB,
         zc = (zB + zF) / 2;
-      let cx = x0 + LBW + (CW - rowW(back)) / 2 + GAPH / 2;
-      for (const h of back) {
-        h.x = cx;
-        h.z = -1.4 - h.d; // the pods behind the aisle end just short of it
-        cx += h.w + GAPH;
-      }
-      cx = x0 + LBW + (CW - rowW(front)) / 2 + GAPH / 2;
-      for (const h of front) {
-        h.x = cx;
-        h.z = GAP + 1.4;
-        cx += h.w + GAPH;
+      {
+        let x = x0 + HDW + 1.2 + (W - HDW - LOBW - 2.4 - rowW(back)) / 2;
+        for (const b of back) (Object.assign(b, { ox: x, oz: -1.2 - b.fd }), (x += b.fw + GAPH));
+        x = x0 + PMW + 1.6 + (W - PMW - BRW - 3.2 - rowW(front)) / 2;
+        for (const b of front) (Object.assign(b, { ox: x, oz: GAP + 1.0 }), (x += b.fw + GAPH));
       }
       // ── helpers ──
       const add = (...m) => kit.world.add(...m);
       const mt = (c) => (typeof c === "number" ? toon(c) : c);
-      /** A box with its bottom at y. */
       const B = (w, h, d, x, y, z, c, ink = 0) => M(G.box, mt(c), [x, y + h / 2, z], [w, h, d], [0, 0, 0], ink);
-      const steel = toon(0x2b2e33),
-        plaster = toon(0xe8e0cc),
-        drywall = toon(0xd9d2bf),
-        fabric = toon(0x9aa3ad),
-        oak = toon(0xc9a77c),
-        gl = glow(0xd6ecff, { transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide });
-      const sign = (text, x, y, z, color) => {
+      const steel = toon(0x3a3d46),
+        part = toon(0xb9b4a6),
+        beige = toon(0xd9d2bf),
+        gl = glow(0xcfe6ff, { transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }),
+        wallM = (len) => realMat("plaster", len, H);
+      const sign = (p, text, x, y, z, color) => {
         const l = label(text, {
           kind: "sign",
           size: 0.3,
@@ -95,14 +70,13 @@ export default (kit) => {
           edge: (color ?? T.ui["--gold"]) + "88",
         });
         l.position.set(x, y, z);
-        add(l);
+        p.add(l);
       };
-      const roomName = (text, x, y, z, color = T.ui["--gold"]) => {
+      const roomName = (p, text, x, y, z, color = T.ui["--gold"]) => {
         const l = label(text, { kind: "room", color, size: 0.7, plate: T.ui["--card"] + "dd", edge: color + "88", font: `800 44px "${kit.FONT}", sans-serif` });
         l.position.set(x, y, z);
-        add(l);
+        p.add(l);
       };
-      /** A model of this floor's scenery at (x, y, z) turned by ry, or false without it (the caller draws a stand-in). */
       const real = (id, fit, x, z, ry = 0, y = 0) => {
         const m = envModel(id, fit);
         if (!m) return false;
@@ -111,285 +85,223 @@ export default (kit) => {
         add(m);
         return true;
       };
-      const palm = (x, z, k = 1.6) => {
-        if (real("potted_plant_02", { h: 0.7 + k * 0.3 }, x, z, x + z)) return; // this floor's plant, not the loft's
-        const pl = plant(T);
-        pl.scale.setScalar(0.75 + k * 0.2);
-        pl.position.set(x, 0, z);
-        add(pl);
+      /** A ficus in a terracotta pot. */
+      const ficus = (x, z) => {
+        if (real("potted_plant_02", { h: 1.6 }, x, z, x)) return;
+        add(M(G.cyl, toon(0x8a5f3c), [x, 0.3, z], [0.35, 0.6, 0.35]), M(G.sph, toon(0x3f9b5a), [x, 1.3, z], [0.6, 0.8, 0.6]));
       };
-      const sofa = (x, z, ry, len, c = 0x5f6b7a) => {
-        const g = new THREE.Group();
-        g.position.set(x, 0, z);
-        g.rotation.y = ry;
-        const real = envModel("sofa_03", { w: len });
-        if (real) g.add(real);
-        else {
-          g.add(B(len, 0.34, 0.9, 0, 0.12, 0, c, 0.03), B(len, 0.55, 0.2, 0, 0.4, -0.38, c, 0.03));
-          for (const sd of [-1, 1]) g.add(B(0.22, 0.5, 0.9, sd * (len / 2 - 0.11), 0.2, 0, c, 0.03));
-        }
-        add(g);
+      /** A partition with its cap in `cap`, from (ax, az) to (bx, bz). */
+      const panel = (p, ax, az, bx, bz, cap, h = PH) => {
+        const alongX = az === bz,
+          len = Math.hypot(bx - ax, bz - az),
+          mx = (ax + bx) / 2,
+          mz = (az + bz) / 2;
+        p.add(B(alongX ? len : 0.06, h, alongX ? 0.06 : len, mx, 0, mz, part));
+        p.add(B(alongX ? len : 0.1, 0.05, alongX ? 0.1 : len, mx, h, mz, cap));
       };
-      /** A glass room on the floor from (ax, az) to (bx, bz), with a door gap in one side ("n", "s", "e", "w") at `at`. */
-      const glassRoom = (ax, az, bx, bz, h, door, at, floor = 0x4a5568, wall = gl) => {
-        const mx = (ax + bx) / 2,
-          mz = (az + bz) / 2,
-          dw = 1.4;
-        add(B(bx - ax, 0.02, bz - az, mx, 0, mz, floor));
-        const pane = (x0p, z0p, x1p, z1p) => {
-          const along = Math.hypot(x1p - x0p, z1p - z0p);
-          if (along < 0.05) return;
-          add(B(x1p === x0p ? 0.1 : along, h, z1p === z0p ? 0.1 : along, (x0p + x1p) / 2, 0, (z0p + z1p) / 2, wall));
-          add(B(x1p === x0p ? 0.1 : along, 0.1, z1p === z0p ? 0.1 : along, (x0p + x1p) / 2, h, (z0p + z1p) / 2, steel));
-        };
-        const side = (s, x0p, z0p, x1p, z1p) => {
-          if (door !== s) return pane(x0p, z0p, x1p, z1p);
-          if (x0p === x1p) {
-            pane(x0p, z0p, x1p, at - dw / 2);
-            pane(x0p, at + dw / 2, x1p, z1p);
-          } else {
-            pane(x0p, z0p, at - dw / 2, z1p);
-            pane(at + dw / 2, z0p, x1p, z1p);
-          }
-        };
-        side("n", ax, az, bx, az);
-        side("s", ax, bz, bx, bz);
-        side("w", ax, az, ax, bz);
-        side("e", bx, az, bx, bz);
-        for (const [x, z] of [
-          [ax, az],
-          [bx, az],
-          [ax, bz],
-          [bx, bz],
-        ])
-          add(B(0.1, h, 0.1, x, 0, z, steel));
+      /** Glass from (ax, az) to (bx, bz), a door gap at `at`. */
+      const glass = (ax, az, bx, bz, at = null) => {
+        const alongX = az === bz,
+          a0 = alongX ? ax : az,
+          a1 = alongX ? bx : bz,
+          seg = (s0, s1) => {
+            if (s1 - s0 < 0.05) return;
+            const m = (s0 + s1) / 2;
+            add(B(alongX ? s1 - s0 : 0.05, H - 0.2, alongX ? 0.05 : s1 - s0, alongX ? m : ax, 0, alongX ? az : m, gl));
+            add(B(alongX ? s1 - s0 : 0.08, 0.08, alongX ? 0.08 : s1 - s0, alongX ? m : ax, H - 0.2, alongX ? az : m, steel));
+          };
+        if (at === null) seg(a0, a1);
+        else (seg(a0, at - 0.7), seg(at + 0.7, a1));
       };
-      // ── the mood and the shell: plaster walls, grey carpet, a low white ceiling with light panels ──
-      scene.background = new THREE.Color(0x1d2029);
-      scene.fog = new THREE.Fog(0x1d2029, 70, 130);
-      hemi.color.setHex(0xf4f7ff);
-      hemi.groundColor.setHex(0x8a8f99);
-      const carpet = toon(0xffffff, {
-        map: tex(
-          256,
-          256,
-          (g, w, h) => {
-            let sd = 9;
-            const r = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
-            for (let ty = 0; ty < 2; ty++)
-              for (let tx = 0; tx < 2; tx++) {
-                g.fillStyle = (tx + ty) % 2 ? "#9a9384" : "#a39c8c"; // beige carpet tiles
-                g.fillRect(tx * 128, ty * 128, 128, 128);
-              }
-            for (let k = 0; k < 2600; k++) {
-              g.fillStyle = r() < 0.5 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.07)";
-              g.fillRect(r() * w, r() * h, 2, 2);
-            }
-          },
-          [W / 2, D / 2],
-        ),
-      });
-      add(B(W + 1.2, 0.9, D + 1.2, 0, -1.02, zc, 0x2a2c33), M(G.box, carpet, [0, -0.05, zc], [W, 0.1, D]));
-      add(B(W + 1.2, H, 0.4, 0, 0, zB - 0.2, plaster), B(0.4, H, D + 0.4, x0 - 0.2, 0, zc, plaster), B(W + 1.2, 0.25, 0.4, 0, H, zB - 0.2, steel));
-      // the walls the overview looks through, and the ceiling, are planes that face inwards
-      add(
-        M(G.plane, plaster, [x1, H / 2, zc], [D, H, 1], [0, -Math.PI / 2, 0]),
-        M(G.plane, plaster, [0, H / 2, zF], [W, H, 1], [0, Math.PI, 0]),
-        M(G.plane, toon(0xf4f1e8), [0, H, zc], [W, D, 1], [Math.PI / 2, 0, 0]),
-      );
-      // ribbon windows along the back wall: daylight over the city, tinted by the time of day (kept and tagged)
+      // ── the mood and the shell: blue-grey carpet tiles, beige plaster, a low ceiling of fluorescent panels ──
+      scene.background = new THREE.Color(0x2a2824);
+      scene.fog = new THREE.Fog(0x2a2824, 70, 140);
+      hemi.color.setHex(0xfffbe8);
+      hemi.groundColor.setHex(0xc9c2b0);
+      add(M(G.box, realMat("carpet", W, D), [0, -0.05, zc], [W, 0.1, D]), B(W + 0.6, 0.15, D + 0.6, 0, -0.25, zc, 0x8d8a84));
+      add(B(W + 0.4, H, 0.3, 0, 0, zB - 0.15, wallM(W)), B(0.3, H, D + 0.3, x0 - 0.15, 0, zc, wallM(D)));
+      add(M(G.plane, wallM(D), [x1, H / 2, zc], [D, H, 1], [0, -Math.PI / 2, 0]), M(G.plane, wallM(W), [0, H / 2, zF], [W, H, 1], [0, Math.PI, 0]));
+      add(M(G.plane, realMat("ceiling", W, D), [0, H, zc], [W, D, 1], [Math.PI / 2, 0, 0]));
+      const tube = glow(0xf6f8ff);
+      for (let x = x0 + 3; x < x1 - 2; x += 4.8)
+        for (let z = zB + 2.4; z < zF - 1; z += 3.6) add(M(G.plane, tube, [x, H - 0.02, z], [1.2, 0.6, 1], [Math.PI / 2, 0, 0]));
+      // windows along the middle of the back wall, between the helpdesk and the lifts
       const winM = keep(
-        "cubesWin",
+        "cubeWin",
         () =>
           new THREE.MeshBasicMaterial({
             userData: { amb: "window" },
-            map: tex(128, 64, (g) => {
+            map: tex(8, 64, (g) => {
               const gr = g.createLinearGradient(0, 0, 0, 64);
-              gr.addColorStop(0, "#8fc4ff");
-              gr.addColorStop(1, "#e6f4ff");
+              gr.addColorStop(0, "#bcd6ee");
+              gr.addColorStop(1, "#eef5fa");
               g.fillStyle = gr;
-              g.fillRect(0, 0, 128, 64);
-              let sd = 3;
-              const r = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
-              for (let x = 0; x < 128;) {
-                const bw = 6 + r() * 12,
-                  bh = 10 + r() * 30;
-                g.fillStyle = `hsl(${205 + r() * 20},${10 + r() * 12}%,${52 + r() * 16}%)`;
-                g.fillRect(x, 64 - bh, bw, bh);
-                x += bw + 1;
-              }
+              g.fillRect(0, 0, 8, 64);
             }),
           }),
       );
-      for (let x = x0 + LBW + 1; x < x1 - RBW - 3; x += 6.2)
-        add(B(5.2, 1.7, 0.06, x + 2.6, 1.2, zB + 0.03, winM), B(5.4, 0.08, 0.16, x + 2.6, 1.15, zB + 0.06, steel));
-      // ── NOC: the shared Monitor room inside glass at the back right ──
-      const sx = x1 - RBW + 0.8; // the Monitor room's left edge
-      glassRoom(sx - 0.3, -st.SD - 0.6, sx + st.SW + 0.3, -0.2, 2.6, "s", sx + st.SW / 2, 0x5f6b7a, drywall);
-      real("steel_frame_shelves_02", { w: 1.8 }, sx + st.SW - 0.8, -st.SD - 0.2);
-      sign("IT helpdesk", sx + st.SW / 2, 2.9, -0.2, "#5ad1ff");
-      // ── meeting room at the back left ──
-      let meeting;
+      for (let x = x0 + HDW + 1.5; x < x1 - LOBW - 2.5; x += 3.2)
+        add(B(2.4, 1.3, 0.05, x + 1.2, 0.95, zB + 0.03, winM), B(2.6, 0.06, 0.18, x + 1.2, 0.9, zB + 0.1, 0xe8e0cc));
+      // ── the IT helpdesk at the back left: glass with vertical blinds on its front, a rack, CRT desks (buildStation) ──
       {
-        const ax = x0 + 0.5,
-          bx = x0 + LBW - 0.8,
-          az = zB + 0.5,
-          bz = -1.6;
-        glassRoom(ax, az, bx, bz, 2.6, "e", (az + bz) / 2, 0x7a7466, drywall);
-        const mx = (ax + bx) / 2,
-          mz = (az + bz) / 2;
-        add(B(1.6, 0.06, Math.min(4.2, bz - az - 2), mx, 0.72, mz, oak), B(0.9, 0.72, Math.min(3.2, bz - az - 3), mx, 0, mz, steel));
-        for (let k = 0; k < 3; k++) for (const sd of [-1, 1]) add(B(0.48, 0.46, 0.48, mx + sd * 1.15, 0, mz - 1.1 + k * 1.1, 0x5f6b7a, 0.04));
-        if (!real("projector_screen", { h: 2.0 }, ax + 0.6, mz, Math.PI / 2))
-          add(B(0.06, 1.4, 2.6, ax + 0.06, 1.0, mz, 0x14161c), B(0.04, 1.2, 2.4, ax + 0.1, 1.1, mz, glow(0x2a3a5a)));
-        roomName("Phòng họp", mx, 2.8, bz - 0.5, "#bdb7cc");
-        meeting = { name: "Phòng họp", pos: new THREE.Vector3(mx, 0.6, mz), zoom: 1.5 }; // listed after the pods (rooms())
-        WK.zones.push({ name: "Phòng họp", x0: ax, z0: az, x1: bx, z1: bz });
+        const ax = x0 + 0.4,
+          bx = ax + HDW,
+          bz = zB + st.SD + 1.9, // a walkway between the desks and the glass
+          door = (ax + bx) / 2;
+        glass(ax, bz, bx, bz, door);
+        glass(bx, zB, bx, bz);
+        for (let x = ax + 0.3; x < bx - 0.2; x += 0.45)
+          if (Math.abs(x - door) > 0.8) {
+            const s = B(0.32, 2.2, 0.02, x, 0.2, bz - 0.08, 0xf1ece4);
+            s.rotation.y = 0.5;
+            add(s);
+          }
+        add(B(0.8, 2.0, 0.9, bx - 0.6, 0, zB + 0.7, 0x1a1c22), B(0.02, 1.6, 0.6, bx - 1.01, 0.2, zB + 0.7, glow(0x5ad1ff)));
       }
-      // ── the PM room: the glass focus room at the front left, door on the aisle ──
+      // ── filing cabinets down the left wall, a notice board above them ──
       {
-        const ax = x0 + 0.5,
-          bx = x0 + LBW - 0.8,
+        const z0 = zB + st.SD + 2.6;
+        for (let k = 0; k < 5 && z0 + k * 1.05 < -0.6; k++) {
+          add(B(0.9, 1.6, 1.0, x0 + 0.5, 0, z0 + k * 1.05, 0x9aa3ad, 0.02));
+          for (let r = 0; r < 3; r++) add(B(0.02, 0.06, 0.4, x0 + 0.96, 0.5 + r * 0.5, z0 + k * 1.05, 0x2b2b33));
+        }
+        add(B(0.05, 1.0, 2.4, x0 + 0.03, 1.7, GAP / 2, 0xc9a67a));
+        for (let k = 0; k < 6; k++)
+          add(B(0.02, 0.22, 0.22, x0 + 0.06, 1.95 - (k % 2) * 0.4, GAP / 2 - 0.9 + Math.floor(k / 2) * 0.8, [0xffd34f, 0xff9ab0, 0x9be7c4, 0xf7f7f4][k % 4]));
+      }
+      // ── the PM's office at the front left, glass on the aisle ──
+      {
+        const ax = x0 + 0.4,
+          bx = ax + PMW,
           az = GAP + 0.8,
-          bz = GAP + 7.0,
+          bz = Math.min(zF - 0.6, GAP + 6.8),
           mx = (ax + bx) / 2,
           mz = (az + bz) / 2,
-          door = bx - 1.6;
-        glassRoom(ax, az, bx, bz, 2.6, "n", door, 0x6f6a5e, drywall);
-        real("drawer_cabinet", { h: 1.3 }, ax + 0.5, mz - 1.0, Math.PI / 2);
-        add(B(2.4, 1.3, 0.05, mx + 0.6, 0.9, bz - 0.1, 0xf4f1ea, 0.02), B(1.6, 0.72, 0.8, bx - 1.2, 0, bz - 1.2, oak, 0.02));
-        sign("Phòng PM", mx, 2.9, az);
+          door = bx - 1.2;
+        add(B(bx - ax, 0.012, bz - az, mx, 0, mz, 0x6f6a60));
+        glass(ax, az, bx, az, door);
+        glass(bx, az, bx, bz);
+        add(B(1.8, 0.75, 0.9, mx, 0, bz - 1.2, toon(0x8a5f3c), 0.02));
+        real("drawer_cabinet", { h: 1.1 }, ax + 0.5, bz - 0.6, Math.PI / 2);
+        sign(kit.world, "Phòng PM", mx, 2.5, az);
         const g = new THREE.Group();
         g.position.set(mx, 0, mz);
         add(g);
         WK.pmRoom = g;
-        WK.pmSpawn = new THREE.Vector3(door - mx, 0, az + 1.1 - mz); // just inside the door
+        WK.pmSpawn = new THREE.Vector3(door - mx, 0, az + 1.1 - mz);
         WK.zones.push({ name: "Phòng PM", x0: ax, z0: az, x1: bx, z1: bz });
       }
-      const pantry = { x: x1 - RBW / 2, z: GAP + 4.6, w: RBW - 1.2, d: 7.4 };
+      // ── the copier by the aisle ──
+      {
+        const cx = x1 - BRW - 2.2,
+          cz = GAP + 1.0;
+        add(B(1.8, 1.3, 1.1, cx, 0, cz, beige, 0.02), B(1.8, 0.1, 1.1, cx, 1.3, cz, part), B(0.8, 0.06, 0.6, cx + 1.2, 0.9, cz, 0xf7f7fa));
+      }
+      for (const [x, z] of [
+        [x0 + HDW + 1.0, zB + 0.8],
+        [x1 - LOBW - 0.6, zB + 0.8],
+        [x1 - 0.8, -0.8],
+        [x0 + PMW + 1.0, zF - 0.8],
+      ])
+        ficus(x, z);
+      const brk = { x: x1 - 0.4 - BRW / 2, z: GAP + 0.8 + (Df - 1.2) / 2, w: BRW, d: Df - 1.2 };
       return {
-        lobbyX: x0,
-        stationX: sx,
-        stationZ: -st.SD / 2 - 0.4, // inside the glass, its front just behind the aisle
+        lobbyX: x1 - LOBW,
+        stationX: x0 + 0.8,
+        stationZ: zB + 0.4 + st.SD / 2,
         room: () => null,
-        yardX: pantry.x,
-        yardZ: pantry.z,
-        yardW: pantry.w,
-        yardD: pantry.d,
+        yardX: brk.x,
+        yardZ: brk.z,
+        yardW: brk.w,
+        yardD: brk.d,
         yardName: "Phòng nghỉ",
         open: true,
         ceiling: H,
-        pmFace: Math.PI, // out of the PM room's door, towards the aisle
-        // the pods: a carpet in the team's colour, benches of two-screen seats with a low divider, the team's name above
+        pmFace: Math.PI,
+        desk: "crt", // a beige CRT on every desk (realDesk in scene.js)
+        // the blocks of cubicles: cells of grey partitions capped in the team's colour, open on the walkway
         rooms() {
           let look = 0;
           const cat = kitProp(T, "pet");
-          cat.position.set(x0 + LBW + 1.0, 0, GAP / 2 + 0.2);
+          cat.position.set(x0 + PMW + 2.0, 0, GAP / 2 + 0.2);
           add(cat);
-          for (const h of pods) {
-            const rw = h.w + 1.2,
-              rd = h.d + 0.8,
-              rx = h.x + h.w / 2 - STEP / 2 + STEP / 2,
-              rz = h.z + h.d / 2,
-              hx = "#" + new THREE.Color(h.hue).lerp(new THREE.Color(0xffffff), 0.35).getHexString();
-            add(B(rw, 0.012, rd, rx, 0, rz, new THREE.Color(h.hue).lerp(new THREE.Color(0x6c7079), 0.78).getHex()));
-            kit.roomCenters.push({ name: h.p.proj.name, pos: new THREE.Vector3(rx, 0.6, rz), zoom: Math.min(1.5, 30 / Math.max(rw, rd)) });
-            WK.zones.push({ name: h.p.proj.name, x0: rx - rw / 2, z0: rz - rd / 2, x1: rx + rw / 2, z1: rz + rd / 2 });
-            roomName(h.p.proj.name, rx, 2.8, rz, hx);
-            // a fluorescent fitting over each block of cubicles (a lit panel without the model)
-            for (let j = 0; j < Math.ceil(h.sides.length / 2); j++) {
-              const lz = h.z + j * PAIRD + LEAD + BENCH / 2;
-              if (!real("mounted_fluorescent_lights", { w: 1.4 }, rx, lz, 0, H - 0.25))
-                add(M(G.plane, glow(0xf6f8ff), [rx, H - 0.04, lz], [rw - 1.0, 1.2, 1], [Math.PI / 2, 0, 0]));
-            }
-            const cap = toon(new THREE.Color(h.hue).lerp(new THREE.Color(0x9aa3ad), 0.25).getHex());
-            for (const s of h.sides) {
-              const C2 = new THREE.Group(),
-                span = s.at.at(-1) - STEP;
-              // the front side's seats run left to right; the back side is turned round, so its first seat is on the right
-              C2.position.set(h.x + STEP / 2 + (s.back ? span : 0), 0, h.z + s.z);
-              C2.rotation.y = s.back ? Math.PI : 0;
-              add(C2);
-              C2.userData.wt = s.wt.name;
-              anchors.set(s.wt.name, C2);
-              s.wt.agents.forEach((a) => ((a.branch = s.wt.branch), (a.room = h.p.proj.name)));
-              s.wt.agents.forEach((a, k) => {
-                // the subagents sit in the same cubicle, right beside their parent (in its own frame: it stands at s.at[k])
-                a.helperAt = (j) => [1.65 + (j % 2) * SUB, j < 2 ? 0 : -1.25 * Math.floor(j / 2)]; // two beside, more in lines behind them
-                addAgent(T, a, C2, s.at[k], 0, false, look + k * 5);
+          for (const b of blocks) {
+            const pg = new THREE.Group();
+            pg.position.set(b.ox, 0, b.oz);
+            add(pg);
+            const cap = toon(b.hue),
+              hx = "#" + new THREE.Color(b.hue).lerp(new THREE.Color(0xffffff), 0.35).getHexString();
+            pg.add(B(b.fw, 0.012, b.fd, b.fw / 2, 0, b.fd / 2, new THREE.Color(b.hue).lerp(new THREE.Color(0x7f8a96), 0.82).getHex()));
+            roomName(pg, b.p.proj.name, -0.2, 2.6, b.fd / 2, hx);
+            kit.roomCenters.push({
+              name: b.p.proj.name,
+              pos: new THREE.Vector3(b.ox + b.fw / 2, 0.6, b.oz + b.fd / 2),
+              zoom: Math.min(1.5, 30 / Math.max(b.fw, b.fd)),
+            });
+            WK.zones.push({ name: b.p.proj.name, x0: b.ox, z0: b.oz, x1: b.ox + b.fw, z1: b.oz + b.fd });
+            b.wts.forEach((wt, r) => {
+              const sz = SIT + r * PITCH, // the row's sitters
+                n = Math.max(1, wt.agents.length),
+                cx0 = 0.5; // the row's first cell
+              // the back partition across the row, the side partitions between cells, capped in the team's colour
+              panel(pg, cx0, sz + 1.55, cx0 + n * CELL, sz + 1.55, cap);
+              for (let k = 0; k <= n; k++) panel(pg, cx0 + k * CELL, sz - 1.4, cx0 + k * CELL, sz + 1.55, cap);
+              const C2 = new THREE.Group();
+              C2.position.set(cx0 + 1.1, 0, sz);
+              pg.add(C2);
+              C2.userData.wt = wt.name;
+              anchors.set(wt.name, C2);
+              wt.agents.forEach((a) => ((a.branch = wt.branch), (a.room = b.p.proj.name)));
+              wt.agents.forEach((a, k) => {
+                // one in the cell beside the desk, more in lines in the walkway behind the cell
+                a.helperAt = (j) => (j === 0 ? [1.35, 0] : [((j - 1) % 3) * 1.1 - 0.6, -1.5 - 1.25 * Math.floor((j - 1) / 3)]);
+                addAgent(T, a, C2, k * CELL, 0, false, look + k * 5);
               });
-              // a fabric partition between two cubicles and at the row's ends, from the desk line back past the chair
-              for (const px of [...s.wt.agents.map((_, k) => s.at[k] - 1.0), s.at.at(-1) - 1.0])
-                C2.add(B(0.08, 1.25, 1.85, px, 0, 0.02, fabric, 0.02), B(0.1, 0.05, 1.9, px, 1.25, 0.02, cap));
               look += 4;
-              sign(`${s.wt.name}  ·  ${s.wt.branch}`, h.x + h.w / 2, 2.4, h.z + s.z + (s.back ? 0.6 : -0.6));
-              s.wt.ports.forEach(([port, cmd], pi) => {
+              sign(pg, `${wt.name}  ·  ${wt.branch}`, cx0 + (n * CELL) / 2, 1.7, sz + 1.6);
+              wt.ports.forEach(([port, cmd], pi) => {
                 const l = label(`:${port} ${cmd}`, { kind: "port", color: "#7cf0b9", size: 0.3 });
-                l.position.set(h.x - 0.9, 1.6 - pi * 0.5, h.z + s.z);
-                add(l);
+                l.position.set(0.1, 1.5 - pi * 0.5, sz);
+                pg.add(l);
               });
-            }
-            // the tall partition between the two rows of a block, behind the desks
-            for (let j = 0; j < Math.ceil(h.sides.length / 2); j++) {
-              const pz = h.z + j * PAIRD + LEAD + BENCH / 2;
-              add(B(h.w + 0.1, 1.25, 0.08, h.x + h.w / 2 - 0.05, 0, pz, fabric, 0.02), B(h.w + 0.1, 0.05, 0.1, h.x + h.w / 2 - 0.05, 1.25, pz, cap));
-            }
-            palm(rx + rw / 2 + 0.6, rz + rd / 2 - 0.4, 1.4);
-            // idle agents walk to the pantry for coffee, to the cat, and to the pantry's sofa
-            spots.set(h.p.proj.name, {
-              coffee: new THREE.Vector3(pantry.x + pantry.w / 2 - 1.6, 0, pantry.z - 1.0),
+            });
+            spots.set(b.p.proj.name, {
+              coffee: new THREE.Vector3(x1 - 1.2, 0, brk.z - 1.0),
               cat: cat.position.clone().add(new THREE.Vector3(0, 0, 0.6)),
               catObj: cat,
-              sofa: [new THREE.Vector3(pantry.x - 1.4, 0, pantry.z + pantry.d / 2 - 1.6), new THREE.Vector3(pantry.x + 0.2, 0, pantry.z + pantry.d / 2 - 1.6)],
+              sofa: [new THREE.Vector3(brk.x - 1.0, 0, brk.z + 0.6), new THREE.Vector3(brk.x + 0.6, 0, brk.z + 0.6)],
             });
           }
-          palm(x0 + LBW + 0.6, -1.8, 1.6);
-          palm(x1 - RBW - 0.8, GAP + 1.0, 1.6);
           WK.zones.push({ name: "Lối đi", x0, z0: 0, x1, z1: GAP });
-          kit.roomCenters.push(meeting);
         },
-        // the pantry at the front right: background sessions on a coffee break
+        // the break room at the front right: a low partition, the vending machine, the water cooler, a round table
         yard(T2, R, LWd, LDp) {
           const px = R.position.x,
             pz = R.position.z;
-          add(B(LWd, 0.012, LDp, px, 0, pz, 0x8a8f7a));
-          // the vending machine with its rows of cans, the water cooler, a counter with the coffee cart
-          add(B(1.2, 2.2, 0.9, x1 - 0.6, 0, pz - LDp / 2 + 0.7, 0x2a3142, 0.02));
-          const cans = new THREE.Mesh(
-            G.plane,
-            new THREE.MeshBasicMaterial({
-              map: tex(64, 128, (g) => {
-                g.fillStyle = "#101626";
-                g.fillRect(0, 0, 64, 128);
-                for (let r = 0; r < 6; r++)
-                  for (let c = 0; c < 4; c++) {
-                    g.fillStyle = ["#ef4444", "#3ecf8e", "#f5a524", "#5ad1ff", "#ff8fe0"][(r + c * 2) % 5];
-                    g.fillRect(6 + c * 14, 8 + r * 18, 10, 13);
-                  }
+          add(B(LWd, 0.012, LDp, px, 0, pz, 0x8f8a7a));
+          panel(kit.world, px - LWd / 2, pz - LDp / 2 + 1.6, px - LWd / 2, pz + LDp / 2, toon(0x9aa3ad));
+          const vend = keep(
+            "cubeVend",
+            () =>
+              new THREE.MeshBasicMaterial({
+                map: tex(64, 128, (g) => {
+                  g.fillStyle = "#101626";
+                  g.fillRect(0, 0, 64, 128);
+                  for (let r = 0; r < 6; r++)
+                    for (let c = 0; c < 4; c++) {
+                      g.fillStyle = ["#ef4444", "#3ecf8e", "#f5a524", "#5ad1ff", "#ff8fe0"][(r + c * 2) % 5];
+                      g.fillRect(6 + c * 14, 8 + r * 18, 10, 13);
+                    }
+                }),
               }),
-            }),
           );
-          cans.scale.set(0.8, 1.6, 1);
-          cans.position.set(x1 - 1.22, 1.3, pz - LDp / 2 + 0.7);
-          cans.rotation.y = -Math.PI / 2;
-          add(cans);
+          add(B(1.2, 1.9, 0.9, x1 - 0.55, 0, pz - 0.8, 0x2a3142, 0.02), M(G.plane, vend, [x1 - 1.16, 1.0, pz - 0.8], [0.7, 1.5, 1], [0, -Math.PI / 2, 0]));
           add(
-            B(0.5, 1.0, 0.5, x1 - 0.5, 0, pz + 0.6, 0xeef1f3, 0.02),
-            M(G.cyl, glow(0x9fd4ef, { transparent: true, opacity: 0.6 }), [x1 - 0.5, 1.25, pz + 0.6], [0.22, 0.5, 0.22]),
+            B(0.5, 1.0, 0.5, px - LWd / 2 + 1.0, 0, pz - LDp / 2 + 2.4, 0xeef1f3),
+            M(G.cyl, glow(0x9fd4ef, { transparent: true, opacity: 0.6 }), [px - LWd / 2 + 1.0, 1.25, pz - LDp / 2 + 2.4], [0.2, 0.5, 0.2]),
           );
-          add(B(0.8, 1.0, 2.4, x1 - 0.5, 0, pz + 2.4, 0xf1ece4, 0.02), B(0.9, 0.06, 2.6, x1 - 0.5, 1.0, pz + 2.4, oak));
-          const cart = kitProp(T2, "bar");
-          cart.position.set(px + LWd / 2 - 1.8, 0, pz - LDp / 2 + 0.9);
-          add(cart);
-          sofa(px - 0.6, pz + LDp / 2 - 0.7, Math.PI, 3.2, 0x3e7a6a);
-          add(M(G.cyl, oak, [px - 2.6, 0.72, pz], [0.6, 0.05, 0.6], [0, 0, 0], 0.04), M(G.cyl, steel, [px - 2.6, 0.36, pz], [0.06, 0.72, 0.06]));
-          for (const [x, z, c] of [
-            [px - 3.8, pz - 2.2, 0x7c7cf5],
-            [px - 2.4, pz - 2.6, 0xf5a524],
-          ])
-            if (!real("Ottoman_01", { w: 0.75 }, x, z, x)) add(M(G.sph, toon(c), [x, 0.3, z], [0.45, 0.3, 0.45], [0, 0, 0], 0.03));
-          real("mounted_fluorescent_lights", { w: 1.4 }, px - 2.6, pz, 0, H - 0.25);
-          palm(px - LWd / 2 + 0.6, pz + LDp / 2 - 0.6, 1.6);
+          add(M(G.cyl, toon(0xdcc7a3), [px + 0.6, 0.74, pz + 0.8], [0.7, 0.05, 0.7]), M(G.cyl, steel, [px + 0.6, 0.37, pz + 0.8], [0.06, 0.74, 0.06]));
+          real("wall_clock", { w: 0.45 }, px, pz + LDp / 2 - 0.05, Math.PI, 2.0);
           const l = label("Phòng nghỉ · chạy nền", {
             kind: "sign",
             size: 0.3,
@@ -397,23 +309,23 @@ export default (kit) => {
             plate: T2.ui["--card"] + "ee",
             edge: T2.ui["--gold"] + "88",
           });
-          l.position.set(0, 2.6, 0);
+          l.position.set(0, 2.4, 0);
           R.add(l);
           kit.yard.forEach((a) => (a.room = "yard"));
-          kit.yard.forEach((a, i) => addAgent(T2, a, R, -1.6 + (i % 3) * 1.6, -0.6 + Math.floor(i / 3) * 1.6, true, 40 + i));
+          kit.yard.forEach((a, i) => addAgent(T2, a, R, -2.2 + (i % 3) * 1.5, -0.6 + Math.floor(i / 3) * 1.3, true, 40 + i));
         },
-        // the lobby at the front left: the door in the left wall, the logo, reception, the courier waiting
+        // the lifts and reception at the back right
         lobby(T2) {
-          const lz0 = GAP + 7.6,
-            dz = zF - 3.0, // door
-            lz = (lz0 + zF) / 2;
-          add(
-            B(0.12, 2.6, 2.0, x0 + 0.06, 0, dz, glow(0xcfe6ff, { transparent: true, opacity: 0.35, depthWrite: false })),
-            B(0.2, 2.8, 0.14, x0 + 0.1, 0, dz - 1.1, steel),
-            B(0.2, 2.8, 0.14, x0 + 0.1, 0, dz + 1.1, steel),
-            B(0.2, 0.14, 2.3, x0 + 0.1, 2.7, dz, steel),
-            B(2.4, 0.02, 1.8, x0 + 1.4, 0, dz, 0x3a3d46),
-          );
+          const ax = x1 - LOBW,
+            mx = (ax + x1) / 2,
+            lz1 = Math.min(-1.0, zB + 7.2),
+            lz = (zB + lz1) / 2;
+          add(B(LOBW - 0.4, 0.012, lz1 - zB - 0.4, mx, 0, lz, 0xcfc6b2));
+          for (const s of [-1, 1]) {
+            add(B(2.4, 2.4, 0.1, mx + 1.4 + s * 1.7, 0, zB + 0.05, 0x8d95a6));
+            for (const t of [-1, 1]) add(B(1.0, 2.3, 0.05, mx + 1.4 + s * 1.7 + t * 0.55, 0, zB + 0.12, 0xcfd6dc));
+            add(B(0.4, 0.14, 0.05, mx + 1.4 + s * 1.7, 2.45, zB + 0.12, glow(0xf5a524)));
+          }
           const logo = new THREE.Mesh(
             G.plane,
             new THREE.MeshBasicMaterial({
@@ -433,30 +345,17 @@ export default (kit) => {
               }),
             }),
           );
-          logo.scale.set(3.8, 1.2, 1);
-          logo.position.set(x0 + 0.04, 2.2, lz - 1.4);
-          logo.rotation.y = Math.PI / 2;
+          logo.scale.set(2.6, 0.8, 1);
+          logo.position.set(ax + 2.0, 1.6, zB + 0.04);
           add(logo);
-          add(
-            B(0.8, 1.05, 2.6, x0 + 3.6, 0, lz - 1.4, oak, 0.02),
-            B(0.95, 0.06, 2.8, x0 + 3.6, 1.05, lz - 1.4, 0xfbfaf7),
-            B(0.04, 0.4, 2.6, x0 + 4.02, 0.45, lz - 1.4, toon(new THREE.Color(T2.ui["--acc"]).getHex())),
-          );
-          palm(x0 + LBW - 1.4, zF - 1.0, 1.6);
-          // a drawer cabinet behind reception, and the clock above the logo
-          real("drawer_cabinet", { h: 1.6 }, x0 + 0.5, lz + 1.4, Math.PI / 2);
-          real("wall_clock", { w: 0.5 }, x0 + 0.05, lz - 1.4, Math.PI / 2, 2.7);
-          // the lifts in the left wall beside the door
-          for (const dzl of [-3.4, 3.4]) {
-            add(B(0.1, 2.9, 2.0, x0 + 0.05, 0, dz + dzl * 0.6 - 1.4, 0x8d95a6));
-            add(B(0.04, 0.16, 0.5, x0 + 0.12, 3.1, dz + dzl * 0.6 - 1.4, glow(0xf5a524)));
-          }
-          roomName("Sảnh · thang máy", x0 + 4.2, 2.8, lz);
-          kit.roomCenters.push({ name: "Sảnh", pos: new THREE.Vector3(x0 + LBW / 2, 0.6, lz), zoom: 1.5 });
-          WK.zones.push({ name: "Sảnh", x0, z0: lz0, x1: x0 + LBW, z1: zF });
+          add(B(3.0, 1.05, 0.8, mx + 1.0, 0, lz + 1.2, toon(0xb9824f), 0.02), B(3.2, 0.06, 0.95, mx + 1.0, 1.05, lz + 1.2, 0xe8e0cc));
+          add(B(3.0, 0.04, 0.04, mx + 1.0, 0.45, lz + 1.62, toon(new THREE.Color(T2.ui["--acc"]).getHex())));
+          roomName(kit.world, "Thang máy · lễ tân", mx, 2.5, lz);
+          kit.roomCenters.push({ name: "Sảnh", pos: new THREE.Vector3(mx, 0.6, lz + 2.4), zoom: 1.5 });
+          WK.zones.push({ name: "Sảnh", x0: ax, z0: zB, x1, z1: lz1 });
           const hub = new THREE.Group();
           add(hub);
-          kit.courier = makeCourier(T2, hub, x0 + 6.2, lz + 0.6);
+          kit.courier = makeCourier(T2, hub, mx - 2.4, lz + 2.0);
         },
       };
     },

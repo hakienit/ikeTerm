@@ -1903,7 +1903,7 @@ export function mountOffice(root, callbacks, options) {
     roomCenters.push({ name: "Phòng Monitor", pos: R.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: Math.min(1.5, 30 / Math.max(SW, SD)) });
     WK.zones.push({ name: "Phòng Monitor", x0: R.position.x - SW / 2, z0: R.position.z - SD / 2, x1: R.position.x + SW / 2, z1: R.position.z + SD / 2 });
     const acc = new THREE.Color(T.ui["--acc"]).getHex();
-    R.add(M(G.box, realMat("floor", SW, SD), [0, -0.1, 0], [SW, 0.2, SD]));
+    R.add(M(G.box, realMat("floor", SW, SD), [0, -0.09, 0], [SW, 0.2, SD])); // its top 1 cm over the floor it stands on: level tops flickered
     if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [0, 1.8, -SD / 2], [SW, 3.8, 0.25]));
     if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [SW / 2, 0.45, 0], [0.25, 0.9, SD]));
     if (!WK.lay.open) R.add(M(G.box, toon(T.trim), [0, 3.75, -SD / 2 + 0.05], [SW, 0.12, 0.35]));
@@ -3516,8 +3516,30 @@ export function mountOffice(root, callbacks, options) {
       g.fillRect(0, (k * h) / 3 - 3, w, 6);
     }
   };
+  /** A poured concrete floor: grey, mottled, a few oil stains and a saw-cut joint every 3 m (one canvas). */
+  const concreteDraw = (g, w, h) => {
+    rs = 71;
+    g.fillStyle = "#9a9894";
+    g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 500; i++) {
+      g.fillStyle = `rgba(${rr() < 0.5 ? "255,255,250" : "60,55,50"},0.05)`;
+      g.beginPath();
+      g.arc(rr() * w, rr() * h, 8 + rr() * 40, 0, 7);
+      g.fill();
+    }
+    for (let i = 0; i < 3; i++) {
+      g.fillStyle = "rgba(40,36,32,0.18)";
+      g.beginPath();
+      g.ellipse(rr() * w, rr() * h, 20 + rr() * 40, 12 + rr() * 25, rr() * 3, 0, 7);
+      g.fill();
+    }
+    g.fillStyle = "rgba(50,48,45,0.6)";
+    g.fillRect(0, 0, w, 2);
+    g.fillRect(0, 0, 2, h);
+    grain(g, w, h, 18, 73);
+  };
   /** Drawn textures, the size of one canvas in metres, and their roughness. */
-  const DRAWN = { carpet: [2, 0.95], ceiling: [1.8, 0.9] };
+  const DRAWN = { carpet: [2, 0.95], ceiling: [1.8, 0.9], concrete: [3, 0.8] };
   /** Photographed surfaces (Poly Haven) and the plain colour that stands in until their file is read. */
   const PLAIN = { plaster: 0xe6e3dc, asphalt: 0x3b3d40, pavement: 0xa8a49c };
   /** Canvas `key` as a texture repeated (rx, ry). The canvases are painted once per page. */
@@ -3530,6 +3552,7 @@ export function mountOffice(root, callbacks, options) {
       carpet: carpetDraw(false),
       carpetB: carpetDraw(true),
       ceiling: ceilingDraw,
+      concrete: concreteDraw,
     };
     REAL.c ??= {};
     const px = key in DRAW && !/^(brick|floor|desk)/.test(key) ? 512 : 1024; // the drawn surfaces are plain enough for 512
@@ -3653,12 +3676,22 @@ export function mountOffice(root, callbacks, options) {
     g.position.set(0, 0, 0.52);
     g.rotation.y = Math.PI;
     bx(g, w, 0.035, 0.8, 0, top - 0.035, 0, wood);
-    for (const sd of [-1, 1]) {
-      bx(g, 0.05, top - 0.035, 0.05, sd * (w / 2 - 0.07), 0, -0.33, steel);
-      bx(g, 0.05, top - 0.035, 0.05, sd * (w / 2 - 0.07), 0, 0.33, steel);
-      bx(g, 0.05, 0.04, 0.7, sd * (w / 2 - 0.07), top - 0.075, 0, steel);
+    // a map may set its own kind of desk (layout `desk`): "trestle" is a board on two wooden A-frames, as in a garage
+    const trestle = WK.lay?.desk === "trestle";
+    if (trestle) {
+      const pine = stdMat(0xb08a5e, 0.85);
+      for (const sd of [-1, 1]) {
+        for (const t of [-1, 1]) bx(g, 0.05, top - 0.01, 0.05, sd * (w / 2 - 0.18), 0, t * 0.16, pine).rotation.x = t * 0.32;
+        bx(g, 0.05, 0.05, 0.55, sd * (w / 2 - 0.18), top - 0.09, 0, pine);
+      }
+    } else {
+      for (const sd of [-1, 1]) {
+        bx(g, 0.05, top - 0.035, 0.05, sd * (w / 2 - 0.07), 0, -0.33, steel);
+        bx(g, 0.05, top - 0.035, 0.05, sd * (w / 2 - 0.07), 0, 0.33, steel);
+        bx(g, 0.05, 0.04, 0.7, sd * (w / 2 - 0.07), top - 0.075, 0, steel);
+      }
+      bx(g, w - 0.14, 0.04, 0.04, 0, top - 0.075, -0.33, steel);
     }
-    bx(g, w - 0.14, 0.04, 0.04, 0, top - 0.075, -0.33, steel);
     it.realScreens = [];
     const screen = (p, sx, sy, x, y, z, kind) => {
       const o = new THREE.Mesh(G.plane, realScreen(it.status, kind));
@@ -3678,6 +3711,23 @@ export function mountOffice(root, callbacks, options) {
       g.add(lid);
       bx(lid, 0.34, 0.22, 0.012, 0, 0, 0, stdMat(0x9aa0a8, 0.4, 0.6));
       screen(lid, 0.31, 0.19, 0, 0.11, 0.008, 1);
+    } else if (WK.lay?.desk === "crt") {
+      // the 1990s: one deep beige CRT on the desk, its screen a little sunk in the bezel, the status lamp on its foot
+      const beige = stdMat(0xd8d0bc, 0.7),
+        m = new THREE.Group();
+      m.position.set(0, top, -0.16);
+      g.add(m);
+      bx(m, 0.3, 0.04, 0.26, 0, 0, -0.02, beige); // the swivel foot
+      bx(m, 0.46, 0.4, 0.42, 0, 0.04, -0.06, beige); // the tube's case
+      bx(m, 0.32, 0.26, 0.2, 0, 0.1, -0.33, beige); // the back of the tube
+      screen(m, 0.36, 0.27, 0, 0.245, 0.152, 0);
+      const l = new THREE.Mesh(G.cyl, realLamp(it.status));
+      l.scale.set(0.02, 0.012, 0.02);
+      l.rotation.x = Math.PI / 2;
+      l.position.set(0.18, 0.08, 0.152);
+      l.userData.noBatch = true;
+      m.add(l);
+      it.realLamp = l;
     } else
       for (const sd of [-1, 1]) {
         const m = new THREE.Group();
@@ -3698,7 +3748,7 @@ export function mountOffice(root, callbacks, options) {
         }
       }
     if (!helper) {
-      bx(g, 0.42, 0.012, 0.14, 0, top, 0.2, dark); // keyboard, under the fingers; thin, because resting forearms lie across it
+      bx(g, 0.42, 0.012, 0.14, 0, top, 0.2, WK.lay?.desk === "crt" ? stdMat(0xd8d0bc, 0.7) : dark); // keyboard, under the fingers; thin, because resting forearms lie across it
       bx(g, 0.06, 0.025, 0.1, -0.34, top, 0.2, dark); // mouse, by the right hand
     }
     const mug = new THREE.Mesh(G.cyl, stdMat([0xe8e2d6, 0xc94f3d, 0x2f4a43, 0xf2c14e][(hashOf(it.data.name ?? "") * 4) | 0], 0.5));
@@ -3707,7 +3757,8 @@ export function mountOffice(root, callbacks, options) {
     g.add(mug);
     // office chair under the sitter
     const c = new THREE.Group(),
-      cm = stdMat(0x26282c, 0.9);
+      // the chairs of a garage start-up were bought one at a time: each its own colour
+      cm = stdMat(trestle ? [0x26282c, 0x6b2f2f, 0x2f4a6b, 0x4a5a3a, 0x7a6a4a][(hashOf((it.data.name ?? "") + "chair") * 5) | 0] : 0x26282c, 0.9);
     c.position.set(0, 0, 0.5);
     g.add(c);
     bx(c, 0.48, 0.07, 0.46, 0, 0.385, 0, cm); // the seat's top is under the knees' underside
