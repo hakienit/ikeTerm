@@ -22,6 +22,7 @@ import mapZen from "./maps/zen.js";
 import mapFarm from "./maps/farm.js";
 import mapCastle from "./maps/castle.js";
 import mapMarket from "./maps/market.js";
+import mapFactory from "./maps/factory.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -259,6 +260,7 @@ export const OFFICE_MAPS = [
   ["market", "N", "Chợ nổi", "Bộ 2 · K–T"],
   ["castle", "O", "Lâu đài", "Bộ 2 · K–T"],
   ["farm", "Q", "Nông trại", "Bộ 2 · K–T"],
+  ["factory", "M8", "Đại xưởng pipeline", "Vĩ mô"],
 ];
 /**
  * What lies outside each map, so that no two look alike (the user: "phải khác biệt mỗi map"). The ground, the street,
@@ -357,6 +359,17 @@ export const OUTSIDE = {
   castle: { ground: "grass", road: 0, props: [], build: null, trees: 45, hills: true, seed: 61 },
   // the floating market: the river, houses on stilts along it, palms on the far bank
   market: { ground: "grass", road: 0, props: [], build: "stilts", h: [3.5, 5], river: true, seed: 67 },
+  // the pipeline factory: an industrial park, sheds, a car park
+  factory: {
+    ground: "pavement",
+    road: 14,
+    parking: true,
+    lamp: "street_lamp_01",
+    props: ["concrete_road_barrier", "propane_tank"],
+    build: "sheds",
+    h: [6, 10],
+    seed: 73,
+  },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -384,6 +397,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     farm: mapFarm,
     castle: mapCastle,
     market: mapMarket,
+    factory: mapFactory,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -851,6 +865,8 @@ export function mountOffice(root, callbacks, options) {
     "Nông trại": "Farm",
     "Lâu đài": "Castle",
     "Chợ nổi": "Floating market",
+    "Đại xưởng pipeline": "Pipeline factory",
+    "Vĩ mô": "Macro",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
     "Lối đi": "Aisle",
@@ -3149,6 +3165,7 @@ export function mountOffice(root, callbacks, options) {
     farm: mapFarm(kit),
     castle: mapCastle(kit),
     market: mapMarket(kit),
+    factory: mapFactory(kit),
   };
   let walkMapChips = null;
 
