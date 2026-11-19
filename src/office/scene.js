@@ -28,6 +28,7 @@ import mapAirport from "./maps/airport.js";
 import mapLaunch from "./maps/launch.js";
 import mapHq from "./maps/hq.js";
 import mapAtrium from "./maps/atrium.js";
+import mapCutaway from "./maps/cutaway.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -259,6 +260,7 @@ export const OFFICE_MAPS = [
   ["tower", "IT7", "Tầng cao ốc", "Văn phòng IT"],
   ["rgb", "IT9", "Studio RGB", "Văn phòng IT"],
   ["hq", "IT10", "Trụ sở hai tầng", "Văn phòng IT"],
+  ["cutaway", "A", "Cao ốc cắt lớp", "Bộ 1 · A–J"],
   ["loft", "C", "Loft gạch", "Bộ 1 · A–J"],
   ["campus", "B", "Khuôn viên", "Bộ 1 · A–J"],
   ["corridor", "D", "Hành lang phòng kính", "Bộ 1 · A–J"],
@@ -388,6 +390,8 @@ export const OUTSIDE = {
   launch: { ground: "sand", road: 0, props: [], build: null, sea: true, trees: 14, seed: 89 },
   // the tech HQ: a campus of glass office blocks along a tree-lined street
   hq: { ground: "pavement", road: 11, lamp: "street_lamp_01", props: ["planter_box_02", "shrub_02"], build: "glass", h: [10, 18], streetTrees: true, seed: 97 },
+  // the cutaway tower: downtown at sunset, towers of glass and concrete across a wide avenue
+  cutaway: { ground: "pavement", road: 14, lamp: "street_lamp_01", props: ["planter_box_02", "power_box_01"], build: "glass", h: [18, 34], streetTrees: true, seed: 101 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -421,6 +425,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     launch: mapLaunch,
     hq: mapHq,
     atrium: mapAtrium,
+    cutaway: mapCutaway,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -894,6 +899,10 @@ export function mountOffice(root, callbacks, options) {
     "Bãi phóng": "Launch site",
     "Trụ sở hai tầng": "Two-storey HQ",
     "Nhà kính bậc thang": "Terraced greenhouse",
+    "Cao ốc cắt lớp": "Cutaway tower",
+    "Vườn sân thượng": "Roof garden",
+    "Vườn sân thượng · chạy nền": "Roof garden · background",
+    "Cầu thang": "Stairs",
     "Vĩ mô": "Macro",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
@@ -1619,6 +1628,7 @@ export function mountOffice(root, callbacks, options) {
     WK.zones = [];
     WK.pmSpawn = null;
     const LAY = (WK.lay = MAPS[WK.map].layout({ T, plans, LW, LD, st, GAP, YD, maxD, rowW, glassMap }));
+    DIR.set(...(LAY.dir ?? [1, 0.95, 1.1])).normalize(); // a tall map looks from lower down, into its floors
     if (!LAY.open) {
       world.add(M(G.box, toon(new THREE.Color(T.wall[0]).multiplyScalar(0.55).getHex()), [0, -0.16, -maxD / 2 + GAP / 2], [rowW + 1.2, 0.2, maxD + GAP + 0.6]));
       world.add(M(G.box, toon(new THREE.Color(T.rug[0]).multiplyScalar(0.7).getHex()), [0, -0.05, GAP / 2], [rowW, 0.1, GAP - 0.2]));
@@ -1756,7 +1766,7 @@ export function mountOffice(root, callbacks, options) {
     buildStation(T, LAY.stationX, { ...st, SD: LAY.stationD ?? st.SD });
     // yard for detached sessions along the front of all rooms
     const Y = new THREE.Group();
-    Y.position.set(LAY.yardX ?? 0, 0, LAY.yardZ);
+    Y.position.set(LAY.yardX ?? 0, LAY.yardY ?? 0, LAY.yardZ);
     world.add(Y);
     roomCenters.push({ name: LAY.yardName ?? "sân sau", pos: Y.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: 1.4 });
     WK.zones.push({
@@ -1765,6 +1775,7 @@ export function mountOffice(root, callbacks, options) {
       z0: Y.position.z - (LAY.yardD ?? YD) / 2,
       x1: Y.position.x + LAY.yardW / 2,
       z1: Y.position.z + (LAY.yardD ?? YD) / 2,
+      y: LAY.yardY,
     });
 
     // In an open map the shell has the walls and the floor: the lobby, the rooms and the Monitor room draw none of their own.
@@ -2077,7 +2088,7 @@ export function mountOffice(root, callbacks, options) {
     R.position.set(x0 + SW / 2, WK.lay.stationY ?? 0, WK.lay.stationZ ?? -SD / 2);
     world.add(R);
     roomCenters.push({ name: "Phòng Monitor", pos: R.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: Math.min(1.5, 30 / Math.max(SW, SD)) });
-    WK.zones.push({ name: "Phòng Monitor", x0: R.position.x - SW / 2, z0: R.position.z - SD / 2, x1: R.position.x + SW / 2, z1: R.position.z + SD / 2 });
+    WK.zones.push({ name: "Phòng Monitor", x0: R.position.x - SW / 2, z0: R.position.z - SD / 2, x1: R.position.x + SW / 2, z1: R.position.z + SD / 2, y: WK.lay.stationY });
     const acc = new THREE.Color(T.ui["--acc"]).getHex();
     R.add(M(G.box, WK.lay.stationFloor?.(SW, SD) ?? realMat("floor", SW, SD), [0, -0.09, 0], [SW, 0.2, SD])); // its top 1 cm over the floor it stands on: level tops flickered
     if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [0, 1.8, -SD / 2], [SW, 3.8, 0.25]));
@@ -3121,10 +3132,14 @@ export function mountOffice(root, callbacks, options) {
    *   desk               optional: the kind of desk realDesk draws ("trestle", "crt", "rgb"), the office desk otherwise
    *   deskHue(room)      optional, with desk "rgb": the colour of a project's desk lights
    *   deck, stairs       optional: a second floor { x0, z0, x1, z1, y } and the ramp up to it { x0, z0, x1, z1, y0, y1 }
-   *                      (y0 at x0, y1 at x1). Meshes one walks on carry userData.walk, so they are not obstacles.
+   *                      (y0 at x0, y1 at x1; y0 at z0, y1 at z1 with alongZ). Meshes one walks on carry userData.walk,
+   *                      so they are not obstacles. A taller map gives `decks`, a list of floors (several rectangles may
+   *                      share a height), and `stairs` as a list; a zone on a floor carries its height `y`.
    *   lobbyD, stationD   optional: depth of the lobby and of the Monitor room, to line them up with a wall
    *   open               true when the shell has the walls and the floor: rooms, lobby and Monitor room draw none
-   *   ceiling            height the walking camera stays under, or nothing outdoors
+   *   ceiling            height the walking camera stays under, or nothing outdoors; ceilingAt(y) on a map of many floors
+   *   dir                optional: the overview's direction [x, y, z], [1, 0.95, 1.1] otherwise
+   *   yardY              optional: the height of the yard (a roof garden)
    * The floor plan, the fly bounds and the checkpoints are read from what was built, and the zones from the rooms; a
    * layout may add zones of its own to WK.zones. The aisle agents walk along is the strip 0 < z < GAP on every map.
    */
@@ -3199,6 +3214,7 @@ export function mountOffice(root, callbacks, options) {
     launch: mapLaunch(kit),
     hq: mapHq(kit),
     atrium: mapAtrium(kit),
+    cutaway: mapCutaway(kit),
   };
   let walkMapChips = null;
 
@@ -5272,9 +5288,8 @@ export function mountOffice(root, callbacks, options) {
     world.updateMatrixWorld(true);
     const skip = new Set();
     for (const it of [...agents3d, ...extras()]) skip.add(it.hud).add(it.ch?.g); // characters move: they are circles, read each frame
-    const out = [],
-      outUp = [],
-      up = WK.lay?.deck?.y ?? null,
+    const levels = walkLevels(),
+      per = levels.map(() => []),
       b = new THREE.Box3();
     const backdrop = world.userData.backdrop; // scenery outside, beyond the walls: never walked, not part of the bounds
     (function walk(o) {
@@ -5288,37 +5303,50 @@ export function mountOffice(root, callbacks, options) {
         const faint = m && m.transparent && m.opacity < 0.3 && h < 1.5; // light cones and glows; glass walls are high and stay solid
         const floor = w > 6 && d > 3 && h < 0.6;
         if (!o.userData.batch && !o.userData.walk && h >= 0.25 && !faint && !floor) {
-          if (b.min.y < 1.3 && b.max.y > 0.12) out.push({ x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z, tall: b.max.y > 2 });
-          // the same test one floor up, for a map with a deck
-          if (up !== null && b.min.y < up + 1.3 && b.max.y > up + 0.12)
-            outUp.push({ x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z, tall: b.max.y > up + 2 });
+          // the same test on every floor of a map with decks
+          levels.forEach((y, i) => {
+            if (b.min.y < y + 1.3 && b.max.y > y + 0.12) per[i].push({ x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z, tall: b.max.y > y + 2 });
+          });
         }
       }
       for (const c of o.children) walk(c);
     })(world);
     // what a map marks as not walkable without drawing it: water between the boats of a floating market
-    for (const r of WK.lay?.blocked?.() ?? []) out.push({ ...r, tall: false });
-    WK.solids = out;
-    WK.solidsUp = outUp;
+    for (const r of WK.lay?.blocked?.() ?? []) per[0].push({ ...r, tall: false });
+    WK.solidsAt = per;
+    WK.solids = per[0];
     backdrop?.removeFromParent();
     b.setFromObject(world);
     if (backdrop) world.add(backdrop);
-    WK.bounds = { x0: b.min.x + 0.5, z0: b.min.z + 0.5, x1: b.max.x - 0.5, z1: b.max.z - 0.5 };
+    WK.bounds = { x0: b.min.x + 0.5, z0: b.min.z + 0.5, x1: b.max.x - 0.5, z1: b.max.z - 0.5, y1: b.max.y };
     walkMapStatic();
   }
-  /** The obstacles of the floor the player is on (or of the given one). */
-  const walkFloor = (upstairs = WK.lay?.deck && WK.y > WK.lay.deck.y / 2) => (upstairs ? WK.solidsUp : WK.solids);
+  /** The floors above the ground (a layout's `decks`, or its one `deck`) and the ramps between them. */
+  const walkDecks = () => WK.lay?.decks ?? (WK.lay?.deck ? [WK.lay.deck] : []);
+  const walkRamps = () => [].concat(WK.lay?.stairs ?? []);
+  /** The heights one stands at: the ground, then every deck. */
+  const walkLevels = () => [...new Set([0, ...walkDecks().map((d) => d.y)])].sort((a, b) => a - b);
+  /** The level nearest to height y. */
+  const walkLevel = (y) => walkLevels().reduce((a, b) => (Math.abs(b - y) < Math.abs(a - y) ? b : a), 0);
+  /** The highest floor under (x, z) no higher than `top`: a deck, or the ground. */
+  const walkLevelUnder = (x, z, top) =>
+    walkDecks().reduce((a, d) => (d.y <= top + 0.1 && d.y > a && x >= d.x0 && x <= d.x1 && z >= d.z0 && z <= d.z1 ? d.y : a), 0);
+  /** The obstacles of the floor the player is on (or of the one nearest to height y). */
+  const walkFloor = (y = WK.y) => WK.solidsAt?.[walkLevels().indexOf(walkLevel(y))] ?? WK.solids;
   /**
    * The height of the floor at (x, z) for someone now at height `cur`, or null where there is nothing to stand on within
    * a step up or down: the edge of a deck, the side of the stairs. Under the low end of the stairs there is no headroom.
    */
   function walkHeight(x, z, cur) {
-    const L = WK.lay ?? {},
-      inside = (r) => r && x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1,
-      ramp = inside(L.stairs) ? L.stairs.y0 + ((L.stairs.y1 - L.stairs.y0) * (x - L.stairs.x0)) / (L.stairs.x1 - L.stairs.x0) : null;
+    const inside = (r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1,
+      // a ramp rises along x (y0 at x0, y1 at x1), or along z with `alongZ`
+      ramps = walkRamps()
+        .filter(inside)
+        .map((s) => (s.alongZ ? s.y0 + ((s.y1 - s.y0) * (z - s.z0)) / (s.z1 - s.z0) : s.y0 + ((s.y1 - s.y0) * (x - s.x0)) / (s.x1 - s.x0)));
     let best = null;
-    for (const h of [0, inside(L.deck) ? L.deck.y : null, ramp]) if (h !== null && Math.abs(h - cur) <= 0.5 && (best === null || h > best)) best = h;
-    if (best === 0 && ramp !== null && ramp > 0.5 && ramp < 2.0) return null;
+    for (const h of [0, ...walkDecks().filter(inside).map((d) => d.y), ...ramps])
+      if (Math.abs(h - cur) <= 0.5 && (best === null || h > best)) best = h;
+    if (best !== null && ramps.some((r) => r - best > 0.5 && r - best < 2.0)) return null; // no headroom under the low end of a ramp
     return best;
   }
   const walkHits = (p, s, r) => {
@@ -5421,11 +5449,10 @@ export function mountOffice(root, callbacks, options) {
   }
 
   /** The free spot nearest to (x, z) where the player's circle fits, or null when there is none within 6 units. */
-  function walkFree(x, z, upstairs = false) {
+  function walkFree(x, z, y = 0) {
     const B = WK.bounds,
-      p = { x, z },
-      solids = walkFloor(upstairs),
-      y = upstairs ? WK.lay.deck.y : 0;
+      p = { x, z, y },
+      solids = walkFloor(y);
     const ok = () =>
       p.x >= B.x0 &&
       p.x <= B.x1 &&
@@ -5478,7 +5505,7 @@ export function mountOffice(root, callbacks, options) {
     WK.flyPos.addScaledVector(WK.vel, dt);
     WK.flyPos.x = Math.max(B.x0 - 8, Math.min(B.x1 + 8, WK.flyPos.x));
     WK.flyPos.z = Math.max(B.z0 - 8, Math.min(B.z1 + 8, WK.flyPos.z));
-    WK.flyPos.y = Math.max(0.8, Math.min(32, WK.flyPos.y));
+    WK.flyPos.y = Math.max(0.8, Math.min(Math.max(32, B.y1 + 4), WK.flyPos.y));
     if (WK.vel.lengthSq() > 0.01) WK.until = Math.max(WK.until, performance.now() + 250);
     WK.cam.position.copy(WK.flyPos);
     WK.cam.lookAt(WK.flyPos.x + wFwd.x, WK.flyPos.y + wFwd.y, WK.flyPos.z + wFwd.z);
@@ -5495,13 +5522,12 @@ export function mountOffice(root, callbacks, options) {
       if (walkRig) walkRig.g.visible = true;
     } else {
       // land on the floor under the camera; where there is none, at the nearest checkpoint
-      const D = WK.lay?.deck,
-        upstairs = !!D && WK.flyPos.y > D.y && WK.flyPos.x >= D.x0 && WK.flyPos.x <= D.x1 && WK.flyPos.z >= D.z0 && WK.flyPos.z <= D.z1,
-        to = walkFree(WK.flyPos.x, WK.flyPos.z, upstairs);
-      if (to) walkGo(to.x, to.z, null, upstairs ? D.y : 0);
+      const y = walkLevelUnder(WK.flyPos.x, WK.flyPos.z, WK.flyPos.y),
+        to = walkFree(WK.flyPos.x, WK.flyPos.z, y);
+      if (to) walkGo(to.x, to.z, null, y);
       else {
         const c = walkNearestCheckpoint(WK.flyPos.x, WK.flyPos.z);
-        walkGo(c.x, c.z);
+        walkGo(c.x, c.z, null, c.y ?? 0);
       }
     }
     walkUi.dataset.fly = WK.fly ? "on" : "";
@@ -5534,9 +5560,10 @@ export function mountOffice(root, callbacks, options) {
     walkReadPeople();
     if (rebuilt && (walkFloor().some((s) => walkHits(WK.pos, s, PR)) || walkHeight(WK.pos.x, WK.pos.z, WK.y) === null)) {
       // the world was rebuilt under the player (an agent came or went): step to the nearest free spot, on the ground
-      const to = walkFree(WK.pos.x, WK.pos.z) ?? walkNearestCheckpoint(WK.pos.x, WK.pos.z);
+      const up = walkFree(WK.pos.x, WK.pos.z, walkLevel(WK.y)),
+        to = up ?? walkFree(WK.pos.x, WK.pos.z) ?? walkNearestCheckpoint(WK.pos.x, WK.pos.z);
       WK.pos.set(to.x, 0, to.z);
-      WK.y = 0;
+      WK.y = up ? walkLevel(WK.y) : (to.y ?? 0);
     }
     if (WK.fly) return walkFlyStep(dt);
     const K = WK.keys;
@@ -5602,7 +5629,7 @@ export function mountOffice(root, callbacks, options) {
     const far = WK.dist * 0.62; // a person is small on screen: the camera sits closer
     let allow = far * walkSight(wPivot.x, wPivot.z, wPivot.x - wFwd.x * cp * far, wPivot.z - wFwd.z * cp * far) - 0.05;
     if (sp < 0) allow = Math.min(allow, (wPivot.y - WK.y - 0.3) / -sp);
-    else if (sp > 0 && WK.lay?.ceiling) allow = Math.min(allow, (WK.lay.ceiling - 0.4 - wPivot.y) / sp);
+    else if (sp > 0 && WK.lay?.ceiling) allow = Math.min(allow, ((WK.lay.ceilingAt?.(WK.y) ?? WK.lay.ceiling) - 0.4 - wPivot.y) / sp);
     allow = Math.max(0.4, allow);
     WK.cur = WK.cur > allow ? allow : WK.cur + (allow - WK.cur) * (1 - Math.exp(-dt * 5));
     WK.cam.position.set(wPivot.x - wFwd.x * cp * WK.cur, wPivot.y + sp * WK.cur, wPivot.z - wFwd.z * cp * WK.cur);
@@ -5662,7 +5689,8 @@ export function mountOffice(root, callbacks, options) {
   function walkCheckpoints() {
     WK.pmRoom.updateMatrixWorld(true);
     const pm = WK.pmRoom.localToWorld((WK.pmSpawn ?? new THREE.Vector3(0.1, 0, 1.35)).clone());
-    return [{ name: tr("Phòng PM"), x: pm.x, z: pm.z }, ...roomCenters.map((r) => ({ name: tr(r.name), x: r.pos.x, z: r.pos.z }))];
+    // each on the floor under its room's centre (a room on a deck is reached upstairs)
+    return [{ name: tr("Phòng PM"), x: pm.x, z: pm.z, y: walkLevelUnder(pm.x, pm.z, pm.y) }, ...roomCenters.map((r) => ({ name: tr(r.name), x: r.pos.x, z: r.pos.z, y: walkLevelUnder(r.pos.x, r.pos.z, r.pos.y - 0.6) }))];
   }
   function walkNearestCheckpoint(x, z) {
     let best = null,
@@ -5674,7 +5702,7 @@ export function mountOffice(root, callbacks, options) {
         best = c;
       }
     }
-    return walkFree(best.x, best.z) ?? best;
+    return walkFree(best.x, best.z, best.y) ?? best;
   }
   /** Teleports the player to (x, z), facing `look` when given. A short fade, or a cut with reduced motion. Ends free fly. */
   function walkGo(x, z, look, y = 0) {
@@ -5700,11 +5728,9 @@ export function mountOffice(root, callbacks, options) {
   function walkToCheckpoint(i) {
     const c = walkCheckpoints()[i];
     if (!c) return;
-    // a checkpoint on a deck (the loft's Monitor mezzanine) is reached upstairs
-    const D = WK.lay?.deck,
-      upstairs = !!D && c.x >= D.x0 && c.x <= D.x1 && c.z >= D.z0 && c.z <= D.z1,
-      to = walkFree(c.x, c.z, upstairs) ?? (upstairs ? null : c);
-    if (to) walkGo(to.x, to.z, null, upstairs ? D.y : 0);
+    // a checkpoint on a deck (the loft's Monitor mezzanine, a floor of a tower) is reached upstairs
+    const to = walkFree(c.x, c.z, c.y) ?? (c.y ? null : c);
+    if (to) walkGo(to.x, to.z, null, c.y);
     else {
       const g = walkFree(c.x, c.z) ?? c;
       walkGo(g.x, g.z);
@@ -5715,9 +5741,9 @@ export function mountOffice(root, callbacks, options) {
   function walkToAgent(it) {
     it.ch.g.getWorldPosition(v3w);
     const a = { x: v3w.x, z: v3w.z },
-      upstairs = !!WK.lay?.deck && v3w.y > WK.lay.deck.y - 0.5,
-      to = walkFree(a.x + 1.5, a.z + 0.4, upstairs) ?? walkFree(a.x, a.z + 1.8, upstairs) ?? walkFree(a.x, a.z) ?? a;
-    walkGo(to.x, to.z, a, upstairs && walkHeight(to.x, to.z, WK.lay.deck.y) === WK.lay.deck.y ? WK.lay.deck.y : 0);
+      y = walkLevelUnder(a.x, a.z, v3w.y + 0.5),
+      to = walkFree(a.x + 1.5, a.z + 0.4, y) ?? walkFree(a.x, a.z + 1.8, y) ?? walkFree(a.x, a.z) ?? { ...a, y: 0 };
+    walkGo(to.x, to.z, a, to.y);
   }
   /** The next agent that needs the user (waiting or stuck), in the order the scene lists them. */
   function walkNext() {
@@ -5891,7 +5917,7 @@ export function mountOffice(root, callbacks, options) {
     g.restore();
     let zone = "Lối đi";
     for (const zn of WK.zones)
-      if (me.x >= zn.x0 && me.x <= zn.x1 && me.z >= zn.z0 && me.z <= zn.z1) {
+      if (me.x >= zn.x0 && me.x <= zn.x1 && me.z >= zn.z0 && me.z <= zn.z1 && (zn.y === undefined || Math.abs((WK.fly ? me.y : WK.y) - zn.y) < 2)) {
         zone = zn.name;
         break;
       }
@@ -6002,7 +6028,7 @@ export function mountOffice(root, callbacks, options) {
     for (const k of WK.rooms) {
       const r = roomCenters[k],
         zn = WK.zones.find((z) => z.name === r.name);
-      if (zn) box.expandByPoint(new THREE.Vector3(zn.x0, 0, zn.z0)).expandByPoint(new THREE.Vector3(zn.x1, 3, zn.z1));
+      if (zn) box.expandByPoint(new THREE.Vector3(zn.x0, zn.y ?? 0, zn.z0)).expandByPoint(new THREE.Vector3(zn.x1, (zn.y ?? 0) + 3, zn.z1));
       else box.expandByPoint(r.pos.clone().addScalar(-5)).expandByPoint(r.pos.clone().addScalar(5));
     }
     const view = new THREE.Matrix4().lookAt(DIR, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)).invert(),
@@ -6260,6 +6286,9 @@ export function mountOffice(root, callbacks, options) {
         walkCollide,
         walkSolids,
         walkFree,
+        walkFloor,
+        walkHeight,
+        walkLevels,
         walkCheckpoints,
         walkPeople,
         walkYield,

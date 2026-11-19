@@ -847,6 +847,7 @@ export const en: Record<string, string> = {
   "Bãi phóng": "Launch site",
   "Trụ sở hai tầng": "Two-storey HQ",
   "Nhà kính bậc thang": "Terraced greenhouse",
+  "Cao ốc cắt lớp": "Cutaway tower",
   "Ghế băng gỗ sơn": "Painted wooden bench",
   "Ghế bành nỉ": "Fabric armchair",
   "Ghế bar tròn": "Round bar stool",

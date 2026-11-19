@@ -218,48 +218,53 @@ async function contract(page: Page, map: string) {
     const w = (window as any).__walk,
       WK = w.WK;
     w.walkSolids();
-    // the floor plan as the player meets it: a circle of radius 0.38 against every solid rectangle
+    // the floor plan as the player meets it: a circle of radius 0.38 against every solid rectangle of its floor
     const PR = 0.38,
       B = WK.bounds,
-      free = (x: number, z: number) =>
+      free = (x: number, z: number, y = 0) =>
         x > B.x0 &&
         x < B.x1 &&
         z > B.z0 &&
         z < B.z1 &&
-        !WK.solids.some((s: any) => (x - Math.max(s.x0, Math.min(x, s.x1))) ** 2 + (z - Math.max(s.z0, Math.min(z, s.z1))) ** 2 < PR * PR),
-      zoneAt = (x: number, z: number) => WK.zones.find((zn: any) => x >= zn.x0 && x <= zn.x1 && z >= zn.z0 && z <= zn.z1)?.name;
+        !w.walkFloor(y).some((s: any) => (x - Math.max(s.x0, Math.min(x, s.x1))) ** 2 + (z - Math.max(s.z0, Math.min(z, s.z1))) ** 2 < PR * PR),
+      // a zone on a floor of a tall map carries its height
+      zoneAt = (x: number, z: number, y = 0) =>
+        WK.zones.find((zn: any) => x >= zn.x0 && x <= zn.x1 && z >= zn.z0 && z <= zn.z1 && (zn.y === undefined || Math.abs(y - zn.y) < 2))?.name;
     WK.pmRoom.updateMatrixWorld(true);
     const start = WK.pmRoom.localToWorld((WK.pmSpawn ?? new w.THREE.Vector3(0.1, 0, 1.35)).clone());
-    // every cell the player can walk to from the start, on a 0.25 grid
+    // every cell the player can walk to from the start, on a 0.25 grid, up and down decks and stairs
     const step = 0.25,
       seen = new Set<string>(),
-      queue: [number, number][] = [[Math.round(start.x / step), Math.round(start.z / step)]];
-    seen.add(queue[0].join());
+      key = (i: number, j: number, y: number) => `${i},${j},${Math.round(y * 4)}`,
+      queue: [number, number, number][] = [[Math.round(start.x / step), Math.round(start.z / step), start.y]];
+    seen.add(key(...queue[0]));
     while (queue.length) {
-      const [i, j] = queue.pop()!;
+      const [i, j, y] = queue.pop()!;
       for (const [di, dj] of [
         [1, 0],
         [-1, 0],
         [0, 1],
         [0, -1],
       ]) {
-        const k = [i + di, j + dj].join();
-        if (!seen.has(k) && free((i + di) * step, (j + dj) * step)) (seen.add(k), queue.push([i + di, j + dj]));
+        const h = w.walkHeight((i + di) * step, (j + dj) * step, y);
+        if (h === null) continue;
+        const k = key(i + di, j + dj, h);
+        if (!seen.has(k) && free((i + di) * step, (j + dj) * step, h)) (seen.add(k), queue.push([i + di, j + dj, h]));
       }
     }
-    const reached = (x: number, z: number) =>
-      [-1, 0, 1].some((a) => [-1, 0, 1].some((b) => seen.has([Math.round(x / step) + a, Math.round(z / step) + b].join())));
+    const reached = (x: number, z: number, y: number) =>
+      [-1, 0, 1].some((a) => [-1, 0, 1].some((b) => seen.has(key(Math.round(x / step) + a, Math.round(z / step) + b, y))));
     return {
-      start: { free: free(start.x, start.z), zone: zoneAt(start.x, start.z) },
+      start: { free: free(start.x, start.z, start.y), zone: zoneAt(start.x, start.z, start.y) },
       unreached: w.walkCheckpoints().flatMap((c: any) => {
-        const f = w.walkFree(c.x, c.z);
-        return f && reached(f.x, f.z) ? [] : [`${c.name} (free spot ${f ? `${f.x.toFixed(1)}, ${f.z.toFixed(1)}` : "none"})`];
+        const f = w.walkFree(c.x, c.z, c.y);
+        return f && reached(f.x, f.z, c.y) ? [] : [`${c.name} (free spot ${f ? `${f.x.toFixed(1)}, ${f.z.toFixed(1)}, ${c.y}` : "none"})`];
       }),
       astray: w.PPL.list
         .filter((it: any) => !it.inYard && !it.data.courier && !it.data.monitor && it.room)
         .flatMap((it: any) => {
           const p = it.ch.g.getWorldPosition(new w.THREE.Vector3());
-          return zoneAt(p.x, p.z) === it.room ? [] : [`${it.data.name} in ${zoneAt(p.x, p.z)}, not ${it.room}`];
+          return zoneAt(p.x, p.z, p.y) === it.room ? [] : [`${it.data.name} in ${zoneAt(p.x, p.z, p.y)}, not ${it.room}`];
         }),
       offFloor: w.PPL.list.flatMap((it: any) => {
         const p = it.ch.g.getWorldPosition(new w.THREE.Vector3());
@@ -296,6 +301,7 @@ const MAP_IDS = process.env.MAPS?.split(",") ?? [
   "launch",
   "hq",
   "atrium",
+  "cutaway",
 ];
 
 test("every map keeps the spec's contract: a free start, checkpoints the player can walk to, agents in their own rooms", async ({ page }) => {

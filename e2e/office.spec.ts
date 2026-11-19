@@ -479,6 +479,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "IT7 · Tower floor",
     "IT9 · RGB studio",
     "IT10 · Two-storey HQ",
+    "A · Cutaway tower",
     "C · Brick loft",
     "B · Campus",
     "D · Glass corridor",
