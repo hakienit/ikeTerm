@@ -190,6 +190,57 @@ over every map (`office-people.spec.ts`, "every map keeps the spec's contract"):
 checkpoint reachable on foot from the PM room, every agent in its own room's zone. It fails when the PM room's door
 is sealed.
 
+**IT7, IT4, D and IT5, built 2026-11-19, waiting for the user's go:** `maps/tower.js` ("Tầng cao ốc": glass curtain walls
+over a city, the lift core in the middle of the back half, the lobby in front of it, pods left and right),
+`maps/garage.js` ("Gara khởi nghiệp": concrete, plank walls, a half-open roll-up door, pennants, the server shelf, the
+sofa and beer fridge), `maps/corridor.js` ("Hành lang phòng kính": a glass room per project off the shared corridor,
+the dark Monitor room and an open-air terrace at the far end) and `maps/cubicles.js` ("Mê cung cubicle": grey fabric
+partitions round every agent, drywall rooms, the break room with water cooler and vending machine). All four use the
+open floor's plan, so any number of projects fit. A new e2e test seats a big team (5 projects, up to 3 worktrees, up
+to 4 agents a worktree, subagents and tasks) on every map and checks spec 5.2 on each ("every map seats a big team");
+it found that the first agent-built drafts of three of these maps did not hold more than three projects or failed the
+contract, and they were rewritten. Local Playwright runs use `playwright.local.config.ts` (port 1431): another
+worktree's dev server on 1420 had been answering the tests.
+
+**Review of 2026-11-19: follow the draft, and look real.** The user accepted only the row of rooms (strip) and the
+brick loft (C). IT1 was "not as in its draft", and IT7, IT4, D and IT5 "do not seem right": they had been built on
+the open floor's frame and looked alike. This holds for every map from here on (user: "note chung cho các map khác
+nhé"):
+
+1. **Follow the map's own draft.** Before a map is called done, screenshot its draft (the draft page takes `#<id>`,
+   for example `#it-open`) and the app's overview (the big-team e2e test with `MAP_SHOTS=1` writes
+   `public/office/maps/<map>.webp`), put them side by side and list what differs.
+2. **Look real** ("bối cảnh chưa được thực"; the user asked for all four):
+   - surroundings: no empty coloured void round the floor. The floor stands in a building, with sky, ground or a
+     street and a real view through the windows;
+   - materials: real textures (Poly Haven, CC0) for carpet, walls, ceiling and glass instead of flat colours, with
+     softer light and shadow;
+   - furniture: desks, office chairs, monitors and racks drawn in detail like the real objects (in code where Poly
+     Haven has no model: it has no office chair, monitor or rack), with small things on the desks such as
+     notebooks, mugs, cables and keyboards;
+   - scale and density: the proportions of a real office (aisles, desk spacing, ceiling height), with no wide empty
+     floor.
+
+IT1 was brought nearer its draft on 2026-11-19 (rounded pod rugs, the team sign on a post, a lit strip on the bench
+divider, racks in the NOC, two phone booths, the CI board, the printer, the kanban stand, the pantry's counter and
+beanbags, the green focus room as the PM room). The realism pass comes next, starting with IT1.
+
+**Realism, shared by every map (2026-11-19).** The user: these changes are "rule của tất cả map", not one map's fix,
+and the outsides "phải khác biệt mỗi map". So they live in `scene.js`, not in a map file:
+
+- `realMat` draws office carpet tiles and acoustic ceiling tiles (Poly Haven has none that fit) and reads painted
+  plaster, asphalt and pavement from Poly Haven (`env/materials/`, read for every map).
+- `realDesk` gives every desk a notebook and pen, a sticky note on the screen, cables down the back, a phone or
+  headphones on some, and every office chair castors, a gas-lift shroud, a mesh back and armrest posts.
+- `surroundings()` puts every map without an outside of its own on a street: the pavement round the building, a
+  street in front and on the right, lamps and things on the pavement, buildings behind and on the left. Its style is
+  per map in `OUTSIDE` (exported, so Settings counts its scenery under the map): shops for the row of rooms, brick
+  warehouses with sawtooth roofs for the loft, glass-banded office blocks for IT1, pitched-roof houses and gardens for
+  the garage, lawns and glass pavilions for the corridor, a car park and 1990s concrete blocks for the cubicles. The
+  tower keeps its own city. Nothing stands across the front street: the overview looks from there.
+- The ceiling is 3 m on IT1 (glass rooms 2.8, racks 2.2, booths 2.3); the other maps get real proportions as each is
+  redone against its draft.
+
 **Scenery for all 20 maps, collected 2026-11-18** (user: "dựa vào các bản draft (min 20 bản) sẽ làm, hãy thu thập đủ
 các model assets cần thiết và phù hợp"; "có thể dùng chung nhưng không nên giống hoàn toàn"). 65 Poly Haven models
 (CC0) were added to `OFFICE_ENV` and `public/office/env/<kind>/`, picked against the settings of the group 1 drafts:

@@ -130,3 +130,10 @@ export function personType(
   p: { root: import("three").Object3D; type: number; arm?: unknown },
   t: number,
 ): void;
+
+/** Every map in menu order: its id, its id in the layout drafts ("" for none), its name and its draft set. */
+export const OFFICE_MAPS: [id: string, code: string, name: string, set: string][];
+/** The scenery each map draws of its own, by map id. */
+export const OFFICE_MAP_ENV: Record<string, string[]>;
+/** The scenery the shared code draws on every map. */
+export const ENV_SHARED: string[];

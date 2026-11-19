@@ -351,6 +351,41 @@ test("with nobody at the Office for a minute, idle agents stop their walks and c
   expect(await page.evaluate(() => performance.now() - (window as any).__walk.WK.input)).toBeLessThan(5000);
 });
 
+test("the Office opens again in the view it was left in, walk view where the player stood", async ({ page }) => {
+  const open = async () => {
+    await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0); // the app is up
+    await openClaudeTab(page);
+    await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+    await page.waitForFunction(() => (window as any).__walk?.PPL.total > 0, null, { timeout: 60000 });
+  };
+  const on = () => page.evaluate(() => (window as any).__walk.WK.on as boolean);
+  const pos = () => page.evaluate(() => ({ x: (window as any).__walk.WK.pos.x as number, z: (window as any).__walk.WK.pos.z as number }));
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await open();
+  await page.locator("#of-walkview").click();
+  await expect.poll(on).toBe(true);
+  const start = await pos();
+  await page.keyboard.down("w");
+  await page.waitForTimeout(1200);
+  await page.keyboard.up("w");
+  await page.waitForTimeout(800); // comes to rest, which keeps the spot
+  const left = await pos();
+  expect(Math.hypot(left.x - start.x, left.z - start.z)).toBeGreaterThan(1);
+  await page.goto("/");
+  await open();
+  await expect.poll(on).toBe(true);
+  const back = await pos();
+  expect(Math.hypot(back.x - left.x, back.z - left.z)).toBeLessThan(0.3);
+  // left in the overview: the next open is the overview
+  await page.keyboard.press("Escape");
+  await page.locator("#of-walkview").click();
+  await expect.poll(on).toBe(false);
+  await page.goto("/");
+  await open();
+  await page.waitForTimeout(500);
+  expect(await on()).toBe(false);
+});
+
 test("walk view holds the pointer at once: no cursor, the mouse looks; Esc gives the cursor back; the hint fits", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 700 });
   await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
@@ -433,7 +468,26 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Office" }).click();
   const walk = page.locator("#of-walkview");
   await expect(walk).toHaveText("Walk: off", { timeout: 20000 });
-  await expect(page.locator("#of-map [role=option]")).toHaveText(["Row of rooms", "Brick loft", "Open floor"]);
+  await expect(page.locator("#of-map [role=option]")).toHaveText([
+    "Row of rooms",
+    "IT1 · Open floor",
+    "IT4 · Garage start-up",
+    "IT5 · Cubicle farm",
+    "IT7 · Tower floor",
+    "C · Brick loft",
+    "D · Glass corridor",
+  ]);
+  // grouped by the draft set each map comes from
+  await expect(page.locator("#of-map-menu .dd-label")).toHaveText(["Original", "IT offices", "Set 1 · A–J"]);
+  // hovering a map in the open menu shows its overview beside the menu, and closing the menu hides it
+  await page.locator("#of-map .dd-btn").click();
+  await page.locator("#of-map-menu [role=option]", { hasText: "IT7" }).hover();
+  const pv = page.locator("#of-mappv");
+  await expect(pv).toBeVisible();
+  await expect(pv).toHaveAttribute("src", /maps\/tower\.webp$/);
+  await expect.poll(() => pv.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(960);
+  await page.keyboard.press("Escape");
+  await expect(pv).toBeHidden();
   await walk.click();
   await expect(walk).toHaveText("Walk: on");
   await expect(page.locator("#of-walkhint")).toContainText("walk · Shift run");

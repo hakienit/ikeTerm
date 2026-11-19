@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { en } from "@/lib/en";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { ENV_SHARED, OFFICE_MAP_ENV, OFFICE_MAPS } from "@/office/scene.js";
 
 /** What each clip in people/clips/ is for (see sitClip and stepPeople in src/office/scene.js). */
 const CLIPS: Record<string, string> = {
@@ -27,6 +28,9 @@ const CLIPS: Record<string, string> = {
 const USES: Record<string, string> = {
   brick: "Tường gạch",
   floor: "Sàn gỗ",
+  plaster: "Sơn tường",
+  asphalt: "Nhựa đường",
+  pavement: "Vỉa hè",
   sofa_03: "Sofa góc nghỉ",
   modern_arm_chair_01: "Ghế bành",
   potted_plant_04: "Cây chậu",
@@ -102,7 +106,7 @@ const USES: Record<string, string> = {
   bananas: "Nải chuối",
 };
 
-type Item = { id: string; name: string; src: string };
+type Item = { id: string; name: string; src: string; key?: string; set?: string };
 type Catalog = { people: Item[]; clips: Item[]; textures: Item[]; models: Item[]; mb: [number, number]; done: boolean };
 type Walk = {
   fbx: Record<string, string>;
@@ -278,7 +282,7 @@ async function load(on: (c: Catalog) => void) {
   const cat: Catalog = {
     people: [],
     clips: [],
-    textures: Object.entries(env?.tex ?? {}).map(([k, t]) => ({ id: t.id, name: USES[k] ?? k, src: t.map })),
+    textures: Object.entries(env?.tex ?? {}).map(([k, t]) => ({ id: t.id, key: k, name: USES[k] ?? k, src: t.map })),
     models: [],
     mb: [chars(walk.fbx) + chars(walk.tex) + JSON.stringify(walk.clips).length / 1e6, env ? chars(env.models) + JSON.stringify(env.tex).length / 1e6 : 0],
     done: false,
@@ -377,8 +381,9 @@ function ClipPlayer({ clip, label }: { clip: string; label: string }) {
   return <canvas ref={canvas} role="img" aria-label={label} className="mx-auto aspect-[2/3] w-full max-w-[46vh] rounded-lg bg-muted/40" />;
 }
 
-type Kind = "people" | "clips" | "textures" | "models";
+type Kind = "maps" | "people" | "clips" | "textures" | "models";
 const KINDS: [Kind, string][] = [
+  ["maps", "Bản đồ"],
   ["people", "Nhân vật"],
   ["clips", "Hoạt cảnh"],
   ["textures", "Vật liệu"],
@@ -386,11 +391,30 @@ const KINDS: [Kind, string][] = [
 ];
 /** Where each kind comes from, shown under the large picture. */
 const SOURCE: Record<Kind, string> = {
+  maps: "ikeTerm · vẽ bằng code",
   people: "Microsoft Rocketbox · MIT",
   clips: "Microsoft Rocketbox · MIT",
   textures: "Poly Haven · CC0",
   models: "Poly Haven · CC0",
 };
+/** Each map's overview without people, taken by e2e/office-people.spec.ts with MAP_SHOTS=1. */
+const MAP_ITEMS: Item[] = OFFICE_MAPS.map(([id, code, name, set]) => ({ id: code || id, name, set, src: `/office/maps/${id}.webp` }));
+/**
+ * The sub-groups of a kind, or null for one flat list: maps by the draft set they come from (as in the drafts page),
+ * scenery by where it is drawn: shared by several maps, one map's own, or no map yet.
+ */
+function groupsOf(kind: Kind, items: Item[]): [string, Item[]][] | null {
+  if (kind === "maps") return [...new Set(items.map((it) => it.set!))].map((set) => [tr(set), items.filter((it) => it.set === set)]);
+  if (kind !== "models" && kind !== "textures") return null;
+  const users = (id: string) => Object.keys(OFFICE_MAP_ENV).filter((m) => OFFICE_MAP_ENV[m].includes(id)),
+    shared = (id: string) => kind === "textures" || ENV_SHARED.includes(id) || users(id).length > 1, // every material is read for every map
+    idOf = (it: Item) => it.key ?? it.id,
+    out: [string, Item[]][] = [[tr("Dùng chung nhiều bản đồ"), items.filter((it) => shared(idOf(it)))]];
+  for (const [id, code, name] of OFFICE_MAPS)
+    out.push([(code ? code + " · " : "") + tr(name), items.filter((it) => !shared(idOf(it)) && users(idOf(it))[0] === id)]);
+  out.push([tr("Chưa dùng ở bản đồ nào"), items.filter((it) => !shared(idOf(it)) && !users(idOf(it)).length)]);
+  return out.filter(([, l]) => l.length);
+}
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").toLowerCase();
 
 function Grid({ items, wide, onOpen }: { items: Item[]; wide?: boolean; onOpen: (it: Item) => void }) {
@@ -418,7 +442,7 @@ function Grid({ items, wide, onOpen }: { items: Item[]; wide?: boolean; onOpen: 
 }
 
 /** How many of each kind one page shows: two rows of people at full width, two of the wider pictures. */
-const PER: Record<Kind, number> = { people: 16, clips: 16, textures: 12, models: 12 };
+const PER: Record<Kind, number> = { maps: 12, people: 16, clips: 16, textures: 12, models: 12 };
 
 /** One kind of asset: its heading with the count, one page of its items, and a pager when there is more than a page. */
 function Paged({
@@ -498,6 +522,7 @@ export function OfficeAssets() {
     return words.every((w) => text.includes(w));
   };
   const lists: Record<Kind, Item[]> = {
+    maps: MAP_ITEMS.filter(hit),
     people: cat.people.filter(hit),
     clips: cat.clips.filter(hit),
     textures: cat.textures.filter(hit),
@@ -530,11 +555,28 @@ export function OfficeAssets() {
         </div>
       </div>
       {shown.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có asset nào khớp.")}</p>}
-      {shown.map(([k, label]) => (
-        <Paged key={k} label={label} items={lists[k]} per={PER[k]} note={size[k] ? `${size[k]!.toFixed(1)} MB` : ""}>
-          {(page) => <Grid items={page} wide={k === "textures" || k === "models"} onOpen={(it) => setOpen({ ...it, kind: k })} />}
-        </Paged>
-      ))}
+      {shown.map(([k, label]) =>
+        groupsOf(k, lists[k]) ? (
+          <section key={k} aria-label={tr(label)} className="flex flex-col gap-3">
+            <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+              {tr(label)} · {lists[k].length}
+              {size[k] ? ` · ${size[k]!.toFixed(1)} MB` : ""}
+            </h3>
+            {groupsOf(k, lists[k])!.map(([name, items]) => (
+              <div key={name} role="group" aria-label={name} className="flex flex-col gap-1.5">
+                <h4 className="text-xs font-medium">
+                  {name} <span className="text-muted-foreground tabular-nums">{items.length}</span>
+                </h4>
+                <Grid items={items} wide onOpen={(it) => setOpen({ ...it, kind: k })} />
+              </div>
+            ))}
+          </section>
+        ) : (
+          <Paged key={k} label={label} items={lists[k]} per={PER[k]} note={size[k] ? `${size[k]!.toFixed(1)} MB` : ""}>
+            {(page) => <Grid items={page} wide={k === "maps" || k === "textures" || k === "models"} onOpen={(it) => setOpen({ ...it, kind: k })} />}
+          </Paged>
+        ),
+      )}
       <Dialog open={!!open} onOpenChange={(on) => !on && setOpen(null)}>
         <DialogContent className="sm:max-w-md">
           {open && (

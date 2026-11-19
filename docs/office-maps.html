@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Office maps plan</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --text: #1d1b19; --mut: #6b665f; --line: #e3e0da;
+    --acc: #4f6bed; --done: #1f9d68; --doing: #d9822b; --veh: #7a5af5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #15161a; --card: #1e2026; --text: #ecebe8; --mut: #9a978f; --line: #2e3038; --acc: #8aa0ff; --done: #3ecf8e; --doing: #f5a524; --veh: #b39bff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--mut); margin: 0 0 20px; }
+  .total { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+  .bar { flex: 1; height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--done); width: 0; transition: width .2s; }
+  .count { font-variant-numeric: tabular-nums; color: var(--mut); white-space: nowrap; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+  section header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+  section h2 { font-size: 16px; margin: 0; }
+  section header .bar { min-width: 120px; }
+  .note { color: var(--mut); font-size: 13px; margin: 0 0 8px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: grid; grid-template-columns: 22px 44px 1fr auto; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); }
+  li:first-child { border-top: 0; }
+  li input { width: 18px; height: 18px; accent-color: var(--done); cursor: pointer; margin: 0; }
+  .id { font: 600 12px ui-monospace, Menlo, monospace; color: var(--mut); }
+  .name { min-width: 0; }
+  .name small { display: block; color: var(--mut); font-size: 12px; }
+  li.done .name > span { text-decoration: line-through; color: var(--mut); }
+  .name a { color: inherit; text-decoration-color: color-mix(in srgb, var(--acc) 55%, transparent); text-underline-offset: 3px; }
+  .name a:hover { color: var(--acc); }
+  .tags { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .tag { font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
+  .t-done { color: var(--done); } .t-doing { color: var(--doing); } .t-veh { color: var(--veh); }
+  footer { color: var(--mut); font-size: 12px; margin-top: 8px; }
+  button { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+  @media (max-width: 560px) { li { grid-template-columns: 22px 1fr; } li .id { display: none; } li .tags { grid-column: 2; justify-content: flex-start; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Office: kế hoạch bản đồ</h1>
+  <p class="sub">Theo <code>docs/office-view-spec.md</code> mục 5.1 và <code>docs/office-build-plan.md</code> phase C. Làm theo thứ tự từ trên xuống; mỗi bản đồ người dùng thử trong bản dev rồi duyệt. Bấm tên bản đồ để mở bản draft của nó trong <a href="ui-sandbox/2026-11-17-office-layouts.html" target="_blank" rel="noopener">bộ 40 layout</a>.</p>
+  <div class="total"><div class="bar"><i id="totalBar"></i></div><span class="count" id="totalCount"></span><button id="reset" type="button">Về trạng thái gốc</button></div>
+  <div id="groups"></div>
+  <footer>Ô tick được lưu trong trình duyệt này (localStorage). "Về trạng thái gốc" bỏ các ô bạn tick, giữ trạng thái ghi trong file. Tag <span class="tag t-veh">phương tiện</span>: bản đồ có đường phố hoặc làn đường, nơi duy nhất được dùng phương tiện.</footer>
+</main>
+<script>
+// status: "done" | "doing" | "" — updated in this file as maps are finished.
+const GROUPS = [
+  { name: "Nhóm 1: bối cảnh thật, một mặt sàn", note: "20 bản đồ đầu tiên. Văn phòng trước (dùng chung bộ nội thất), rồi tới các nơi thật khác.", maps: [
+    ["strip", "Dãy phòng", "Bản đồ gốc của app: phòng, sảnh, phòng Monitor", "done"],
+    ["C", "Loft gạch", "Tầng lửng để sang nhóm 2", "done"],
+    ["IT1", "Sàn mở", "Pod bàn đôi, phòng họp và phòng PM kính", "doing"],
+    ["IT7", "Tầng cao ốc lõi giữa", "Lõi thang máy giữa, bàn dọc vách kính, thành phố bên ngoài", "doing"],
+    ["IT4", "Start-up trong garage", "", "doing"],
+    ["IT6", "Phòng scrum", ""],
+    ["D", "Văn phòng hành lang, phòng kính", "Kiểu \"blueprint\" chỉ là kiểu nhìn tổng quan", "doing"],
+    ["IT5", "Văn phòng vách ngăn thập niên 1990", "", "doing"],
+    ["IT2", "Phòng NOC có tường video", ""],
+    ["IT3", "Trung tâm dữ liệu", ""],
+    ["IT9", "Studio RGB", ""],
+    ["B", "Khuôn viên ngoài trời, nhà kính", "Bỏ đảo nổi; khuôn viên trên mặt đất", "", true],
+    ["G", "Nhà sân trong kiểu Nhật", ""],
+    ["Q", "Nông trại", "", "", true],
+    ["O", "Lâu đài có sân trong", "Chỉ tầng trệt"],
+    ["N", "Chợ nổi miền Tây", "Đi trên cầu tàu và cầu ván; nước không đi được", "", true],
+    ["M8", "Nhà máy dây chuyền", "Nhiều bộ phận chuyển động: ngân sách hiệu năng quyết định bao nhiêu"],
+    ["H", "Tàu hỏa ở ga tuyết", "Toa hẹp: camera cần luật cho chỗ chật", "", true],
+    ["P", "Sân đỗ máy bay", "Khoang máy bay hẹp, như H", "", true],
+    ["M3", "Bệ phóng tên lửa", "Rất rộng, dựa vào checkpoint", "", true],
+  ]},
+  { name: "Nhóm 2: bối cảnh thật, nhiều tầng", note: "Cần hợp đồng nhiều tầng (sàn trên cao, cầu thang hoặc thang máy, checkpoint mỗi tầng); chốt trên tầng lửng của loft trước.", maps: [
+    ["IT10", "Trụ sở big-tech hai tầng", "Tầng trệt và gác lửng"],
+    ["A", "Cao ốc cắt ngang", "Mỗi tầng một repo"],
+    ["I", "Phố nhà ống Việt Nam", "Mỗi nhà nhiều tầng"],
+    ["E", "Nhà kính tròn có bậc thang", "Các bậc quanh cây"],
+    ["K", "Thuyền buồm cập bến", "Các boong từ mũi tới đuôi"],
+    ["M4", "Đập nước, data hall trên vách đá", "Các bậc thềm"],
+  ]},
+  { name: "Nhóm 3: nửa thật nửa huyền thoại", note: "Làm được, không tính là bối cảnh thật; làm sau nhóm 2.", maps: [
+    ["L", "Làng nhà trên cây", "Ý tưởng thật, nhưng trên cây khổng lồ"],
+    ["R", "Kim tự tháp bậc có vườn treo", "Có thật trong lịch sử, vẽ như truyền thuyết"],
+  ]},
+  { name: "Nhóm 4: giả tưởng, viễn tưởng, trừu tượng", note: "Không tính vào 20 bản đồ thật.", maps: [
+    ["F", "Trạm không gian", "Chủ yếu bay tự do"],
+    ["M2", "Siêu tháp trên mây", "Chủ yếu bay tự do"],
+    ["M6", "Hẻm núi siêu đô thị", "Chủ yếu bay tự do"],
+    ["M9", "Thành phố dưới biển", "Chủ yếu bay tự do"],
+    ["M1", "Thành phố bo mạch", "Chủ yếu bay tự do"],
+    ["M5", "Cây thế giới Git", "Chủ yếu bay tự do"],
+    ["M7", "Thành trì trên mây", "Chủ yếu bay tự do"],
+    ["M10", "Hành tinh tí hon", "Chủ yếu bay tự do"],
+    ["J", "Đồ thị lục giác neon", "Cần thiết kế lại thành 3D"],
+    ["M", "Hang ngầm", "Cần thiết kế lại thành 3D"],
+    ["S", "Văn phòng tí hon trên bàn khổng lồ", "Cần thiết kế lại thành 3D"],
+    ["T", "Bản đồ tuyến tàu", "Sơ đồ: chỉ xem tổng quan"],
+    ["IT8", "Lưới gọi video", "Sơ đồ: chỉ xem tổng quan"],
+  ]},
+];
+// Each draft opens at its own scene in the 40 layouts page.
+const DRAFT = { A: "tower", B: "campus", C: "loft", D: "plan", E: "atrium", F: "orbit", G: "zen", H: "train", I: "street", J: "neon", K: "ship", L: "trees", M: "burrow", N: "market", O: "castle", P: "airport", Q: "farm", R: "pyramid", S: "desk", T: "metro",
+  IT1: "it-open", IT2: "it-noc", IT3: "it-dc", IT4: "it-garage", IT5: "it-cubes", IT6: "it-scrum", IT7: "it-tower", IT8: "it-remote", IT9: "it-rgb", IT10: "it-hq",
+  M1: "m-board", M2: "m-tower", M3: "m-launch", M4: "m-dam", M5: "m-git", M6: "m-city", M7: "m-cloud", M8: "m-factory", M9: "m-sea", M10: "m-planet" };
+const LAYOUTS = "ui-sandbox/2026-11-17-office-layouts.html";
+const KEY = "office-maps-checks";
+let checks = {};
+try { checks = JSON.parse(localStorage.getItem(KEY) ?? "{}"); } catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(checks)); } catch {} };
+const isDone = ([id, , , st]) => (id in checks ? checks[id] : st === "done");
+function render() {
+  const root = document.getElementById("groups");
+  root.innerHTML = "";
+  let all = 0, doneAll = 0;
+  for (const g of GROUPS) {
+    const done = g.maps.filter(isDone).length;
+    all += g.maps.length; doneAll += done;
+    const s = document.createElement("section");
+    s.innerHTML = `<header><h2>${g.name}</h2><div class="bar"><i style="width:${(done / g.maps.length) * 100}%"></i></div><span class="count">${done} / ${g.maps.length}</span></header><p class="note">${g.note}</p>`;
+    const ul = document.createElement("ul");
+    for (const m of g.maps) {
+      const [id, name, hint, st, veh] = m, d = isDone(m);
+      const li = document.createElement("li");
+      if (d) li.className = "done";
+      const tags = [st === "doing" && !d ? '<span class="tag t-doing">đang làm</span>' : "", d ? '<span class="tag t-done">xong</span>' : "", veh ? '<span class="tag t-veh">phương tiện</span>' : ""].join("");
+      li.innerHTML = `<input type="checkbox" aria-label="${name} xong" ${d ? "checked" : ""}><span class="id">${id}</span><span class="name"><span>${DRAFT[id] ? `<a href="${LAYOUTS}#${DRAFT[id]}" target="_blank" rel="noopener">${name}</a>` : name}</span>${hint ? `<small>${hint}</small>` : ""}</span><span class="tags">${tags}</span>`;
+      li.querySelector("input").onchange = (e) => { checks[id] = e.target.checked; save(); render(); };
+      ul.append(li);
+    }
+    s.append(ul);
+    root.append(s);
+  }
+  document.getElementById("totalBar").style.width = (doneAll / all) * 100 + "%";
+  document.getElementById("totalCount").textContent = `${doneAll} / ${all} bản đồ`;
+}
+document.getElementById("reset").onclick = () => { checks = {}; save(); render(); };
+render();
+</script>
+</body>
+</html>

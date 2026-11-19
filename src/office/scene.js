@@ -9,6 +9,10 @@ import { AMBIENCE, resolveAmbience, weatherChoices } from "./ambience.js";
 import mapStrip from "./maps/strip.js";
 import mapLoft from "./maps/loft.js";
 import mapPods from "./maps/pods.js";
+import mapTower from "./maps/tower.js";
+import mapGarage from "./maps/garage.js";
+import mapCorridor from "./maps/corridor.js";
+import mapCubicles from "./maps/cubicles.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -151,7 +155,7 @@ export const OFFICE_CLIPS = [
 /** The Poly Haven scenery, one file each under public/office/env/<kind of object>/; "materials" are textures, the rest models. */
 // Collected for the 20 maps of group 1 (spec 5.1) on 2026-11-18; a map lists in its `env` the ones it draws.
 export const OFFICE_ENV = {
-  materials: ["brick", "floor"],
+  materials: ["brick", "floor", "plaster", "asphalt", "pavement"], // read for every map: the street round each one uses the last three
   seating: ["sofa_03", "modern_arm_chair_01", "metal_stool_01", "mid_century_lounge_chair", "Ottoman_01", "chinese_stool"],
   tables: ["modern_coffee_table_01", "coffee_table_round_01", "side_table_01", "chinese_tea_table"],
   plants: ["potted_plant_04", "potted_plant_02", "shrub_02", "fern_02"],
@@ -196,6 +200,72 @@ export const OFFICE_ENV = {
   food: ["bananas"],
 };
 /** The scenery the shared code draws on every map (the kit's real props); a map's own pieces are in its `env` list. */
+/** Every map in menu order, grouped by the draft set it comes from: its id, its id in docs/office-maps.html and the
+ * layout drafts (docs/ui-sandbox/2026-11-17-office-layouts.html), its name and its set. */
+export const OFFICE_MAPS = [
+  ["strip", "", "Dãy phòng", "Gốc"],
+  ["pods", "IT1", "Sàn mở", "Văn phòng IT"],
+  ["garage", "IT4", "Gara khởi nghiệp", "Văn phòng IT"],
+  ["cubicles", "IT5", "Mê cung cubicle", "Văn phòng IT"],
+  ["tower", "IT7", "Tầng cao ốc", "Văn phòng IT"],
+  ["loft", "C", "Loft gạch", "Bộ 1 · A–J"],
+  ["corridor", "D", "Hành lang phòng kính", "Bộ 1 · A–J"],
+];
+/**
+ * What lies outside each map, so that no two look alike (the user: "phải khác biệt mỗi map"). The ground, the street,
+ * the lamps, what stands on the pavement, and the buildings across the street and behind.
+ */
+export const OUTSIDE = {
+  // the row of rooms: a high street of small shops, grass verges
+  strip: { ground: "grass", road: 8, lamp: "street_lamp_01", props: ["planter_box_02", "shrub_02"], build: "shops", h: [4, 7], seed: 3 },
+  // the brick loft: an old warehouse district, wider lots, barrels and crates by the walls
+  loft: {
+    ground: "pavement",
+    road: 10,
+    lamp: "street_lamp_02",
+    props: ["Barrel_02", "wooden_crate_01", "old_tyre"],
+    build: "warehouse",
+    h: [6, 10],
+    seed: 5,
+  },
+  // the open floor: the business district, glass-banded office blocks
+  pods: { ground: "pavement", road: 11, lamp: "street_lamp_01", props: ["shrub_02", "planter_box_02"], build: "offices", h: [8, 16], seed: 7 },
+  // the garage: a quiet residential street, houses with pitched roofs and gardens
+  garage: { ground: "grass", road: 6, lamp: "street_lamp_02", props: ["shrub_02", "fern_02", "wooden_crate_02"], build: "houses", h: [3, 5], seed: 11 },
+  // the glass corridor: a business park, lawns, low glass pavilions
+  corridor: {
+    ground: "grass",
+    road: 7,
+    lamp: "street_lamp_01",
+    props: ["planter_box_02", "outdoor_table_chair_set_01", "shrub_02"],
+    build: "pavilions",
+    h: [3.5, 7],
+    seed: 13,
+  },
+  // the 1990s cubicles: an office park with its car park, beige concrete blocks, barriers and power boxes
+  cubicles: {
+    ground: "pavement",
+    road: 14,
+    parking: true,
+    lamp: "street_lamp_01",
+    props: ["concrete_road_barrier", "power_box_01"],
+    build: "concrete",
+    h: [7, 11],
+    seed: 17,
+  },
+};
+OUTSIDE.default = OUTSIDE.pods;
+/** The scenery the outside of map `id` draws. */
+export const outsideEnv = (id) => {
+  const o = OUTSIDE[id] ?? OUTSIDE.default;
+  return [o.lamp, ...o.props];
+};
+/** The scenery each map draws of its own (its `env` list), by map id: Settings groups the assets by it. */
+export const OFFICE_MAP_ENV = Object.fromEntries(
+  Object.entries({ strip: mapStrip, loft: mapLoft, pods: mapPods, tower: mapTower, garage: mapGarage, corridor: mapCorridor, cubicles: mapCubicles }).map(
+    ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
+  ),
+);
 export const ENV_SHARED = ["CoffeeCart_01", "modern_arm_chair_01", "potted_plant_04", "steel_frame_shelves_03"];
 const assetFiles = {};
 /** Loads one of the Office's asset files (the env files fill window.WALKENV, the people files window.WALK) once per page. */
@@ -635,10 +705,20 @@ export function mountOffice(root, callbacks, options) {
     ...Object.fromEntries(Object.values(OFFICE_PEOPLE)),
     "Bạn · PM": "You · PM",
     "Phòng PM": "PM room",
+    "Cửa gara": "Garage door",
+    "Kệ server": "Server shelf",
+    "Sofa · chạy nền": "Sofa · background",
     "Bản đồ": "Map",
+    Gốc: "Original",
+    "Văn phòng IT": "IT offices",
+    "Bộ 1 · A–J": "Set 1 · A–J",
     "Dãy phòng": "Row of rooms",
     "Loft gạch": "Brick loft",
     "Sàn mở": "Open floor",
+    "Hành lang phòng kính": "Glass corridor",
+    "Mê cung cubicle": "Cubicle farm",
+    "Tầng cao ốc": "Tower floor",
+    "Gara khởi nghiệp": "Garage start-up",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
     "Lối đi": "Aisle",
@@ -1515,6 +1595,7 @@ export function mountOffice(root, callbacks, options) {
     (LAY.yard ?? buildYard)(T, Y, LAY.yardW, LAY.yardD ?? YD);
     applyStatus();
     renderRoomChips();
+    if (!world.userData.backdrop && LAY.street !== false) surroundings();
     if (sized && refit) fit();
     WK.lay.done?.();
     WK.dirty = true; // the floor plan is read again from the new world
@@ -2805,8 +2886,12 @@ export function mountOffice(root, callbacks, options) {
   }
   // Zoom that fits the whole world in the view, from its bounding box corners in camera space.
   function fit() {
+    // a map's backdrop (a city below a tower floor) is scenery, not the office: the overview frames the office
+    const backdrop = world.userData.backdrop;
+    backdrop?.removeFromParent();
     const box = new THREE.Box3().setFromObject(world),
       c = box.getCenter(new THREE.Vector3());
+    if (backdrop) world.add(backdrop);
     const view = new THREE.Matrix4().lookAt(DIR, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)).invert();
     const p = new THREE.Box3();
     for (const x of [box.min.x, box.max.x])
@@ -2908,7 +2993,15 @@ export function mountOffice(root, callbacks, options) {
       courier = v;
     },
   };
-  const MAPS = { strip: mapStrip(kit), loft: mapLoft(kit), pods: mapPods(kit) };
+  const MAPS = {
+    strip: mapStrip(kit),
+    loft: mapLoft(kit),
+    pods: mapPods(kit),
+    tower: mapTower(kit),
+    garage: mapGarage(kit),
+    corridor: mapCorridor(kit),
+    cubicles: mapCubicles(kit),
+  };
   let walkMapChips = null;
 
   // ---------- draw calls: merge what never changes (sandbox patch, spec section 7) ----------
@@ -3071,14 +3164,17 @@ export function mountOffice(root, callbacks, options) {
     }
     for (const sp of spots.values()) if (sp.catObj) skip.add(sp.catObj);
     const groups = new Map();
-    (function walk(o) {
+    // a map's backdrop merges into itself, so the overview can still leave it out of its frame (fit)
+    const backdrop = world.userData.backdrop;
+    (function walk(o, parent) {
       if (skip.has(o) || !o.visible) return;
+      if (o === backdrop) parent = o;
       if (batchable(o)) {
-        const k = matKey(o.material);
-        (groups.get(k) ?? groups.set(k, { parent: world, list: [] }).get(k)).list.push(o);
+        const k = (parent === world ? "" : "backdrop ") + matKey(o.material);
+        (groups.get(k) ?? groups.set(k, { parent, list: [] }).get(k)).list.push(o);
       }
-      for (const c of o.children) walk(c);
-    })(world);
+      for (const c of o.children) walk(c, parent);
+    })(world, world);
     queue.push(...groups.values());
     WK.batch = { saved: 0, ms: performance.now() - t0, longest: performance.now() - t0, slices: 1, done: false };
     // big groups are cut so that no single merge takes long
@@ -3195,7 +3291,7 @@ export function mountOffice(root, callbacks, options) {
     }));
   }
   /** The scenery the map on screen needs: the materials, the shared pieces and its own. */
-  const envNeeded = () => ["materials", ...ENV_SHARED, ...(MAPS[WK.map]?.env ?? [])];
+  const envNeeded = () => ["materials", ...ENV_SHARED, ...(MAPS[WK.map]?.env ?? []), ...(WK.map === "tower" ? [] : outsideEnv(WK.map))];
   /** The same geometry with its triangles sorted by material, so that each material is drawn once instead of once per group. */
   function byMaterial(geo) {
     if (geo.index || geo.groups.length < 2) return geo;
@@ -3373,11 +3469,71 @@ export function mountOffice(root, callbacks, options) {
       }
     }
   };
+  /** Grain over the whole canvas: each pixel lighter or darker by up to amp / 2. */
+  const grain = (g, w, h, amp, seed) => {
+    rs = seed;
+    const im = g.getImageData(0, 0, w, h),
+      d = im.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const n = (rr() - 0.5) * amp;
+      d[i] += n;
+      d[i + 1] += n;
+      d[i + 2] += n;
+    }
+    g.putImageData(im, 0, 0);
+  };
+  // Drawn where Poly Haven has nothing that fits (the user: draw a texture when none is found).
+  /** Office carpet tiles of 50 cm, laid quarter-turned, 4 × 4 to a canvas; with `bump`, their relief. */
+  const carpetDraw = (bump) => (g, w, h) => {
+    rs = 31;
+    const n = 4,
+      t = w / n;
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++) {
+        g.fillStyle = bump ? "#808080" : `hsl(218,7%,${37 + rr() * 3}%)`;
+        g.fillRect(x * t, y * t, t, t);
+        // the rows of the pile, across or along by turns
+        g.fillStyle = bump ? "rgba(0,0,0,0.3)" : "rgba(0,0,0,0.07)";
+        for (let k = 2; k < t; k += 4)
+          if ((x + y) % 2) g.fillRect(x * t + k, y * t, 1.5, t);
+          else g.fillRect(x * t, y * t + k, t, 1.5);
+        g.fillStyle = bump ? "rgba(0,0,0,0.6)" : "rgba(0,0,0,0.14)"; // the seams
+        g.fillRect(x * t, y * t, t, 1);
+        g.fillRect(x * t, y * t, 1, t);
+      }
+    grain(g, w, h, bump ? 90 : 24, 37);
+  };
+  /** Acoustic ceiling tiles of 60 cm in a light grid, 3 × 3 to a canvas. */
+  const ceilingDraw = (g, w, h) => {
+    rs = 41;
+    g.fillStyle = "#eeede9";
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = "rgba(90,90,85,0.35)";
+    for (let i = 0; i < 9000; i++) g.fillRect(rr() * w, rr() * h, 1.4, 1.4);
+    g.fillStyle = "#cfd0cc";
+    for (let k = 0; k <= 3; k++) {
+      g.fillRect((k * w) / 3 - 3, 0, 6, h);
+      g.fillRect(0, (k * h) / 3 - 3, w, 6);
+    }
+  };
+  /** Drawn textures, the size of one canvas in metres, and their roughness. */
+  const DRAWN = { carpet: [2, 0.95], ceiling: [1.8, 0.9] };
+  /** Photographed surfaces (Poly Haven) and the plain colour that stands in until their file is read. */
+  const PLAIN = { plaster: 0xe6e3dc, asphalt: 0x3b3d40, pavement: 0xa8a49c };
   /** Canvas `key` as a texture repeated (rx, ry). The canvases are painted once per page. */
   function realTex(key, rx, ry, srgb = true) {
-    const DRAW = { brick: brickDraw(false), brickB: brickDraw(true), floor: planksDraw([26, 40, 30], 6), desk: planksDraw([30, 46, 46], 7) };
+    const DRAW = {
+      brick: brickDraw(false),
+      brickB: brickDraw(true),
+      floor: planksDraw([26, 40, 30], 6),
+      desk: planksDraw([30, 46, 46], 7),
+      carpet: carpetDraw(false),
+      carpetB: carpetDraw(true),
+      ceiling: ceilingDraw,
+    };
     REAL.c ??= {};
-    const t = new THREE.CanvasTexture((REAL.c[key] ??= realCanvas(1024, 1024, DRAW[key])));
+    const px = key in DRAW && !/^(brick|floor|desk)/.test(key) ? 512 : 1024; // the drawn surfaces are plain enough for 512
+    const t = new THREE.CanvasTexture((REAL.c[key] ??= realCanvas(px, px, DRAW[key])));
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(rx, ry);
@@ -3395,14 +3551,22 @@ export function mountOffice(root, callbacks, options) {
       kind + Math.round(w) + "x" + Math.round(h),
       () =>
         envTex(kind, w, h) ??
-        (kind === "brick"
-          ? new THREE.MeshStandardMaterial({
-              map: realTex("brick", w / 1.15, h / 1.2),
-              bumpMap: realTex("brickB", w / 1.15, h / 1.2, false),
-              bumpScale: 2.2,
-              roughness: 0.93,
-            })
-          : new THREE.MeshStandardMaterial({ map: realTex(kind, w / 1.6, h / 1.6), roughness: kind === "floor" ? 0.58 : 0.6 })),
+        (PLAIN[kind]
+          ? new THREE.MeshStandardMaterial({ color: PLAIN[kind], roughness: 0.9 }) // the photographs are not loaded
+          : DRAWN[kind]
+            ? new THREE.MeshStandardMaterial({
+                map: realTex(kind, w / DRAWN[kind][0], h / DRAWN[kind][0]),
+                ...(kind === "carpet" && { bumpMap: realTex("carpetB", w / 2, h / 2, false), bumpScale: 1.2 }),
+                roughness: DRAWN[kind][1],
+              })
+            : kind === "brick"
+              ? new THREE.MeshStandardMaterial({
+                  map: realTex("brick", w / 1.15, h / 1.2),
+                  bumpMap: realTex("brickB", w / 1.15, h / 1.2, false),
+                  bumpScale: 2.2,
+                  roughness: 0.93,
+                })
+              : new THREE.MeshStandardMaterial({ map: realTex(kind, w / 1.6, h / 1.6), roughness: kind === "floor" ? 0.58 : 0.6 })),
     );
   /** Brick or floor from the scenery file (colour, relief and roughness photographs), repeated to its real size; null without the file. */
   function envTex(kind, w, h) {
@@ -3417,7 +3581,13 @@ export function mountOffice(root, callbacks, options) {
       t.anisotropy = 8;
       return t;
     };
-    return new THREE.MeshStandardMaterial({ map: load(e.map, true), normalMap: load(e.nor), roughnessMap: load(e.rough), roughness: 1 });
+    return new THREE.MeshStandardMaterial({
+      map: load(e.map, true),
+      normalMap: load(e.nor),
+      roughnessMap: load(e.rough),
+      roughness: 1,
+      color: kind === "asphalt" ? 0x6e6e6e : 0xffffff, // the photograph is a worn mid grey: under daylight a street read as pavement
+    });
   }
   const stdMat = (c, r = 0.8, m = 0) => keep(`m${c}|${r}|${m}`, () => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m }));
   const stHex = (st) => "#" + (C[st] ?? C.idle).toString(16).padStart(6, "0");
@@ -3552,7 +3722,45 @@ export function mountOffice(root, callbacks, options) {
       const a = (i + 0.5) * 1.2566;
       bx(c, 0.05, 0.035, 0.3, Math.sin(a) * 0.15, 0.05, Math.cos(a) * 0.15, steel).rotation.y = a;
     }
-    for (const sd of [-1, 1]) bx(c, 0.04, 0.03, 0.26, sd * 0.25, 0.6, 0.05, steel);
+    for (const sd of [-1, 1]) {
+      bx(c, 0.04, 0.03, 0.26, sd * 0.25, 0.6, 0.05, steel);
+      bx(c, 0.03, 0.2, 0.03, sd * 0.25, 0.42, 0.1, steel); // the armrest's post
+    }
+    // a castor at the end of each foot, the gas lift's shroud, and the back's mesh in a frame
+    for (let i = 0; i < 5; i++) {
+      const a = (i + 0.5) * 1.2566,
+        w = new THREE.Mesh(G.sph, cm);
+      w.scale.setScalar(0.035);
+      w.position.set(Math.sin(a) * 0.29, 0.035, Math.cos(a) * 0.29);
+      c.add(w);
+    }
+    const shroud = new THREE.Mesh(G.cyl, cm);
+    shroud.scale.set(0.045, 0.12, 0.045);
+    shroud.position.set(0, 0.14, 0);
+    c.add(shroud);
+    const back = bx(c, 0.36, 0.42, 0.012, 0, 0.6, 0.37, stdMat(0x3a3d44, 0.95));
+    back.rotation.x = 0.2;
+    // what lies on a desk: a notebook and a pen, a sticky note on the screen, the cables down the back; a phone or
+    // headphones on some
+    const h = hashOf((it.data.name ?? "") + "desk");
+    if (!helper) {
+      const book = bx(g, 0.18, 0.015, 0.24, 0.42, top, 0.14, stdMat([0x2f4a43, 0x8a2f2f, 0x23364f, 0x4a4a4a][(h * 4) | 0], 0.7));
+      book.rotation.y = (h - 0.5) * 0.5;
+      bx(g, 0.01, 0.01, 0.13, 0.28, top, -0.06, stdMat(0x1f3f8f, 0.4)).rotation.y = 0.3;
+      bx(g, 0.07, 0.07, 0.005, 0.12, top + 0.4, -0.16, stdMat(0xf5e27a, 0.8)); // the sticky note on the screen's bezel
+      bx(g, 0.04, 0.01, 0.4, 0.05, top - 0.4, -0.38, dark); // the cable tray under the top
+      bx(g, 0.02, top - 0.05, 0.02, 0.02, 0, -0.37, dark); // the cables down to the floor
+      if (h > 0.66) {
+        bx(g, 0.18, 0.04, 0.2, -0.55, top, -0.05, dark); // a desk phone
+        bx(g, 0.05, 0.03, 0.18, -0.6, top + 0.04, -0.05, dark);
+      } else if (h > 0.33) {
+        const band = new THREE.Mesh(G.tor, dark); // headphones lying flat
+        band.scale.setScalar(0.08);
+        band.rotation.x = Math.PI / 2;
+        band.position.set(-0.55, top + 0.02, -0.05);
+        g.add(band);
+      }
+    }
     it.realSt = it.status;
     it.group.add(g);
   }
@@ -4481,7 +4689,13 @@ export function mountOffice(root, callbacks, options) {
   let walkRig = null;
   function walkPlayer() {
     if (walkRig) return;
-    const shadow = M(G.disc, glow(0x000000, { transparent: true, opacity: 0.28, depthWrite: false }), [0, 0.02, 0], [0.55, 0.55, 1], [-Math.PI / 2, 0, 0]);
+    const shadow = M(
+      G.disc,
+      glow(0x000000, { transparent: true, opacity: 0.28, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
+      [0, 0.03, 0],
+      [0.55, 0.55, 1],
+      [-Math.PI / 2, 0, 0],
+    );
     const tag = label("Bạn · PM", { kind: "staff", size: 0.3, color: "#14110f", plate: "#ffd9a8", edge: "#ffd9a8" });
     WK.pm ??= PEOPLE[store("office.pm")] ? store("office.pm") : "Business_Male_07";
     if (!PPL.loaded || !window.WALK?.fbx[WK.pm])
@@ -4505,6 +4719,130 @@ export function mountOffice(root, callbacks, options) {
   }
 
   /** Floor plan from the world itself: every mesh that stands on the floor is a rectangle; high ones also stop the camera. */
+  let prism = null; // a pitched roof: a cylinder of three sides, lying down
+  /**
+   * The outside round a building, for every map (the user: realism is a rule of all maps, not one map's fix), in the
+   * map's own style (OUTSIDE): the ground under and round the building, a street in front and on the right with kerbs
+   * and markings, lamps and things on the pavement, and buildings across the streets and behind, where the overview
+   * looks past them. It is the world's backdrop: the overview frames the office without it, and nobody walks there. A
+   * map with an outside of its own (a tower floor over a city) sets world.userData.backdrop itself.
+   */
+  function surroundings() {
+    const o = OUTSIDE[WK.map] ?? OUTSIDE.default;
+    world.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(world),
+      out = new THREE.Group();
+    world.userData.backdrop = out;
+    world.add(out);
+    const x0 = bb.min.x,
+      x1 = bb.max.x,
+      zB = bb.min.z,
+      zF = bb.max.z,
+      xc = (x0 + x1) / 2,
+      zc = (zB + zF) / 2,
+      PW = 4,
+      RW = o.road,
+      far = 90 + Math.max(x1 - x0, zF - zB) / 2,
+      G0 = -0.15; // the ground, one step below the office floor
+    let sd = o.seed;
+    const r = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296,
+      span = (a) => a[0] + r() * (a[1] - a[0]);
+    const box = (m, w, h, d, x, y, z) => out.add(M(G.box, m, [x, y + h / 2, z], [w, h, d]));
+    const flat = (m, w, d, x, z, y) => box(m, w, 0.1, d, x, y - 0.1, z);
+    const grass = toon(0xffffff, { map: floorTex(["#5f8a4a", "#557e42", "grass"], [far / 2, far / 2]) });
+    flat(o.ground === "grass" ? grass : realMat("pavement", far * 2, far * 2), far * 2, far * 2, xc, zc, G0 - 0.02);
+    flat(realMat("pavement", x1 - x0 + 2 * PW, zF - zB + 2 * PW), x1 - x0 + 2 * PW, zF - zB + 2 * PW, xc, zc, G0 - 0.01); // the pavement round the building
+    const sx0 = x1 + PW,
+      sz0 = zF + PW;
+    flat(realMat("asphalt", far * 2, RW), far * 2, RW, xc, sz0 + RW / 2, G0 + 0.01); // the street in front
+    flat(realMat("asphalt", RW, far * 2), RW, far * 2, sx0 + RW / 2, zc, G0 + 0.011); // and on the right
+    const kerb = stdMat(0xc9c6bf, 0.9),
+      paint = glow(0xf2f0e6);
+    box(kerb, far * 2, 0.15, 0.25, xc, G0 - 0.1, sz0);
+    box(kerb, 0.25, 0.15, far * 2, sx0, G0 - 0.1, zc);
+    if (o.parking)
+      // a car park in front: white bays across its whole width, no line down the middle
+      for (let x = xc - far; x < xc + far; x += 2.6) box(paint, 0.18, 0.02, RW / 2 - 1, x, G0 + 0.012, sz0 + RW / 4);
+    else {
+      for (let x = xc - far; x < xc + far; x += 6) box(paint, 3, 0.02, 0.22, x, G0 + 0.012, sz0 + RW / 2);
+      for (let z = zc - far; z < zc + far; z += 6) box(paint, 0.22, 0.02, 3, sx0 + RW / 2, G0 + 0.012, z);
+    }
+    const at = (id, fit, x, z, ry) => {
+      const m = envModel(id, fit);
+      if (!m) return false;
+      m.position.set(x, G0 - 0.1, z);
+      m.rotation.y = ry;
+      out.add(m);
+      return true;
+    };
+    const lampH = 5.5;
+    for (let x = x0 + 4; x < x1; x += 12)
+      if (!at(o.lamp, { h: lampH }, x, sz0 - 0.6, Math.PI)) box(stdMat(0x2b2e33, 0.5, 0.6), 0.12, lampH, 0.12, x, G0, sz0 - 0.6);
+    for (let z = zB + 4; z < zF; z += 12) at(o.lamp, { h: lampH }, sx0 - 0.6, z, -Math.PI / 2);
+    // what stands on the pavement, by turns, between the lamps
+    o.props.forEach((id, k) => {
+      for (let x = x0 + 8 + k * 3; x < x1 - 2; x += 12 + k * 4)
+        at(id, id.includes("shrub") || id.includes("fern") ? { h: 1.2 } : { h: 0.9 }, x, zF + PW / 2, r() * 6);
+    });
+    // the buildings behind and on the left, where the overview looks past them
+    const glassBand = stdMat(0x4f6d8a, 0.15, 0.4),
+      darkBand = stdMat(0x2c3138, 0.4),
+      roofM = stdMat(0x4a3b36, 0.8),
+      pastel = [0xe9dcc9, 0xd8e2e6, 0xe8d0c0, 0xdfe6d2, 0xf0e6c8];
+    prism ??= keep("prism", () => new THREE.CylinderGeometry(1, 1, 1, 3));
+    const building = (x, z, w, d, h) => {
+      switch (o.build) {
+        case "offices": // plaster with a glass band to every floor
+          box(realMat("plaster", w, h), w, h, d, x, G0 - 0.1, z);
+          for (let f = 1.1; f < h - 1; f += 3.4) box(glassBand, w + 0.05, 2.0, d + 0.05, x, G0 + f, z);
+          break;
+        case "warehouse": // brick sheds with a sawtooth roof and a chimney here and there
+          box(realMat("brick", w, h), w, h, d, x, G0 - 0.1, z);
+          for (let k = 0; k < Math.floor(w / 3); k++) {
+            const t = new THREE.Mesh(G.box, roofM);
+            t.scale.set(0.1, 2.2, d);
+            t.position.set(x - w / 2 + 1.5 + k * 3, G0 + h + 0.7, z);
+            t.rotation.z = 0.5;
+            out.add(t);
+          }
+          if (r() < 0.4) out.add(M(G.cyl, realMat("brick", 2, 8), [x + w / 3, G0 + h + 3, z], [0.5, 6, 0.5]));
+          for (let k = 0; k < Math.floor(w / 4); k++) box(darkBand, 1.6, 2.2, d + 0.05, x - w / 2 + 2 + k * 4, G0 + h - 3.2, z);
+          break;
+        case "houses": // a pastel house with a pitched roof and two windows
+          box(toon(pastel[(r() * pastel.length) | 0]), w, h, d, x, G0 - 0.1, z);
+          out.add(M(prism, roofM, [x, G0 + h + 0.9, z], [d * 0.62, w + 0.4, d * 0.62], [0, 0, Math.PI / 2]));
+          for (const s of [-1, 1]) box(darkBand, 1.0, 1.2, d + 0.05, x + (s * w) / 4, G0 + h / 2, z);
+          break;
+        case "pavilions": // one or two floors of glass between white slabs
+          for (let f = 0; f < h; f += 3.5) {
+            box(stdMat(0xf2f2ef, 0.6), w, 0.35, d, x, G0 + f - 0.1, z);
+            box(glassBand, w - 0.3, 3.1, d - 0.3, x, G0 + f + 0.25, z);
+          }
+          box(stdMat(0xf2f2ef, 0.6), w + 0.6, 0.4, d + 0.6, x, G0 + Math.ceil(h / 3.5) * 3.5 - 0.1, z);
+          break;
+        case "concrete": // beige precast concrete with thin dark strip windows
+          box(toon(0xcdbfa6), w, h, d, x, G0 - 0.1, z);
+          for (let f = 1.4; f < h - 1; f += 3.0) box(darkBand, w + 0.05, 0.9, d + 0.05, x, G0 + f, z);
+          break;
+        default: // shops: a coloured front, a dark shop window, an awning
+          box(toon(pastel[(r() * pastel.length) | 0]), w, h, d, x, G0 - 0.1, z);
+          box(darkBand, w - 1, 2.2, d + 0.05, x, G0 + 0.3, z);
+          box(toon([0xb5473a, 0x2f6f5a, 0x3a5a9a][(r() * 3) | 0]), w - 0.6, 0.15, 1.4, x, G0 + 2.7, z + d / 2 + 0.6);
+      }
+    };
+    const W0 = o.build === "houses" ? [7, 9] : o.build === "warehouse" ? [16, 22] : o.build === "shops" ? [6, 9] : [10, 14];
+    for (let x = x0 - 8; x < x1 + 24;) {
+      const w = span(W0);
+      building(x + w / 2, zB - 8 - r() * 3, w, o.build === "houses" ? 7 : 9, span(o.h));
+      x += w + (o.build === "houses" ? 4 : o.build === "pavilions" ? 7 : 2);
+    }
+    for (let z = zc - 12; z < zF + 6;) {
+      const w = span(W0);
+      building(x0 - 9 - r() * 3, z + w / 2, 9, w, span(o.h));
+      z += w + 3;
+    }
+    // nothing across the front street: the overview looks from there, and a row of buildings hid the office
+  }
   function walkSolids() {
     WK.dirty = false;
     world.updateMatrixWorld(true);
@@ -4514,8 +4852,9 @@ export function mountOffice(root, callbacks, options) {
       outUp = [],
       up = WK.lay?.deck?.y ?? null,
       b = new THREE.Box3();
+    const backdrop = world.userData.backdrop; // scenery outside, beyond the walls: never walked, not part of the bounds
     (function walk(o) {
-      if (skip.has(o) || !o.visible) return;
+      if (skip.has(o) || !o.visible || o === backdrop) return;
       if (o.isMesh) {
         b.setFromObject(o);
         const h = b.max.y - b.min.y,
@@ -4535,7 +4874,9 @@ export function mountOffice(root, callbacks, options) {
     })(world);
     WK.solids = out;
     WK.solidsUp = outUp;
+    backdrop?.removeFromParent();
     b.setFromObject(world);
+    if (backdrop) world.add(backdrop);
     WK.bounds = { x0: b.min.x + 0.5, z0: b.min.z + 0.5, x1: b.max.x - 0.5, z1: b.max.z - 0.5 };
     walkMapStatic();
   }
@@ -4804,6 +5145,8 @@ export function mountOffice(root, callbacks, options) {
       d = Math.atan2(Math.sin(d), Math.cos(d));
       WK.yaw += d * (1 - Math.exp(-dt * 12));
     }
+    if (WK.speed > 0.05) WK.moved = true;
+    else if (WK.moved) ((WK.moved = false), walkSave()); // came to rest: the next open starts here
     if (moving || WK.speed > 0.05) WK.until = Math.max(WK.until, performance.now() + 250); // coast to a stop, then rest
     walkHolder.position.set(WK.pos.x, WK.y, WK.pos.z);
     walkHolder.rotation.y = WK.yaw;
@@ -4989,6 +5332,7 @@ export function mountOffice(root, callbacks, options) {
     .office-root #of-hud { overflow-x: hidden; }
     .office-root #of-hud > * { flex-shrink: 0; }
     .office-root .dd-menu.dd-fly { position: fixed; min-width: 220px; z-index: 30; }
+    .office-root #of-mappv { position: fixed; z-index: 31; width: 240px; height: 150px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line, #0003); box-shadow: 0 8px 24px #0005; background: #0002; pointer-events: none; }
     #of-walkui { position: absolute; inset: 0; pointer-events: none; display: none; font: 13px/1.4 system-ui, sans-serif; color: var(--text, #eee); z-index: 3; }
     #of-walkui .plate { position: absolute; background: color-mix(in srgb, var(--card, #16131c) 86%, transparent); border: 1px solid color-mix(in srgb, var(--text, #fff) 16%, transparent); border-radius: 10px; padding: 7px 12px; }
     #of-walkui kbd { display: inline-block; min-width: 16px; padding: 0 5px; margin: 0 1px; text-align: center; font: 600 11px/18px ui-monospace, Menlo, monospace; color: #1a1512; background: #e9dfd2; border-radius: 4px; }
@@ -5138,10 +5482,30 @@ export function mountOffice(root, callbacks, options) {
     WK.yaw = WK.lay.pmFace ?? 0; // the way out of the PM room
     WK.camYaw = WK.yaw + Math.PI;
     WK.pitch = 0.3;
+    // where the player stood last time on this map, when that spot is still free floor
+    let s = null;
+    try {
+      s = JSON.parse(store(`office.pose.${WK.map}`) ?? "null");
+    } catch {}
+    if (WK.dirty) walkSolids();
+    const f = s && walkFree(s.x, s.z);
+    if (f) {
+      WK.pos.set(f.x, 0, f.z);
+      WK.yaw = s.yaw;
+      WK.camYaw = s.camYaw;
+      WK.pitch = s.pitch;
+    }
     WK.cur = WK.dist;
     WK.placed = true;
     walkWake(600);
   }
+  /** Keeps where the player stands on this map, so the next open starts there. */
+  function walkSave() {
+    if (!WK.placed) return;
+    const r = (v) => Math.round(v * 100) / 100;
+    store(`office.pose.${WK.map}`, JSON.stringify({ x: r(WK.pos.x), z: r(WK.pos.z), yaw: r(WK.yaw), camYaw: r(WK.camYaw), pitch: r(WK.pitch) }));
+  }
+  addEventListener("pagehide", () => WK.on && walkSave());
   /** Another map: the same data and theme, built again by the other layout. */
   function setMap(id) {
     if (id === WK.map || !MAPS[id]) return;
@@ -5170,6 +5534,7 @@ export function mountOffice(root, callbacks, options) {
       WK.free = false;
       lockPointer(true);
     } else {
+      walkSave();
       scene.remove(walkHolder);
       WK.fly = false;
       walkUi.dataset.fly = "";
@@ -5260,8 +5625,34 @@ export function mountOffice(root, callbacks, options) {
       el.className = "dd";
       el.id = "of-map";
       $("aSeason").before(el);
-      mapSel = dropdown(el, tr("Bản đồ"), [{ items: Object.entries(MAPS).map(([id, m]) => [id, tr(m.name)]) }]);
+      const sets = [...new Set(OFFICE_MAPS.map((m) => m[3]))];
+      mapSel = dropdown(
+        el,
+        tr("Bản đồ"),
+        sets.map((set) => ({
+          label: tr(set),
+          items: OFFICE_MAPS.filter((m) => m[3] === set && MAPS[m[0]]).map(([id, code]) => [id, (code ? code + " · " : "") + tr(MAPS[id].name)]),
+        })),
+      );
       mapSel.onchange = () => setMap(mapSel.value);
+      // hovering an option shows that map's overview beside the menu (pictures from Settings → Asset Office → Bản đồ)
+      const menu = $("map-menu"),
+        pv = Object.assign(document.createElement("img"), { id: "of-mappv", alt: "", hidden: true });
+      pv.onerror = () => (pv.hidden = true);
+      root.append(pv);
+      new MutationObserver(() => menu.hidden && (pv.hidden = true)).observe(menu, { attributes: true, attributeFilter: ["hidden"] });
+      menu.addEventListener("pointerleave", () => (pv.hidden = true));
+      for (const o of menu.querySelectorAll("[role=option]"))
+        o.addEventListener("pointerenter", () => {
+          pv.src = `${ASSETS}maps/${o.dataset.value}.webp`;
+          pv.hidden = false;
+          const m = menu.getBoundingClientRect(),
+            r = o.getBoundingClientRect(),
+            W = 240,
+            H = 150;
+          pv.style.left = `${m.right + 8 + W > innerWidth ? m.left - W - 8 : m.right + 8}px`;
+          pv.style.top = `${Math.max(8, Math.min(innerHeight - H - 8, r.top + r.height / 2 - H / 2))}px`;
+        });
     }
     mapSel.value = WK.map;
     if (!pmSel) {
@@ -5400,6 +5791,7 @@ export function mountOffice(root, callbacks, options) {
       walkWake(1000);
     };
     if (options.debug && "walk" in q) start();
+    else if (store("office.view") === "walk") start(); // the view the Office was left in
     if (options.debug)
       window.__walk = {
         WK,
@@ -5412,8 +5804,30 @@ export function mountOffice(root, callbacks, options) {
         applyAmbience,
         camera0: camera,
         setMap,
+        feed(d) {
+          fed = d;
+          update(d);
+        },
         setPm,
         setWalk,
+        /** The rooms and furniture alone: every person and their tags hidden (the map pictures in Settings). */
+        noPeople() {
+          for (const it of PPL.list) {
+            if (it.person) it.person.root.visible = false;
+            if (it.hud) it.hud.visible = false;
+          }
+          invalidate();
+        },
+        /** The overview of this map without people, 960 px wide, as a WebP data URL (e2e MAP_SHOTS). */
+        shot() {
+          this.noPeople();
+          fit();
+          while (fly) stepFly(1);
+          renderer.render(scene, camera);
+          const c = Object.assign(document.createElement("canvas"), { width: 960, height: Math.round((960 * canvas.height) / canvas.width) });
+          c.getContext("2d").drawImage(canvas, 0, 0, c.width, c.height);
+          return c.toDataURL("image/webp", 0.85);
+        },
         get rig() {
           return walkRig;
         },
@@ -5712,12 +6126,12 @@ export function mountOffice(root, callbacks, options) {
     $("play").textContent = "❚❚";
     invalidate();
   };
-  const store = (k, v) => {
+  function store(k, v) {
     try {
       if (v === undefined) return localStorage.getItem(k);
       localStorage.setItem(k, v);
     } catch {}
-  };
+  }
   const walkBtn = $("walk");
   const showWalk = () => {
     walkBtn.setAttribute("aria-pressed", walkOn);
@@ -6281,7 +6695,10 @@ export function mountOffice(root, callbacks, options) {
   // While the view is hidden only the newest data is kept; it is applied when the view shows again. A rebuild behind
   // the terminal cost the terminal view its frames, and nobody sees the scene then.
   let hiddenData = null;
+  // checks only (options.debug): a team fed by hand stands in for the app's data, which polls would replace
+  let fed = null;
   function update(data) {
+    if (fed && data !== fed) return;
     if (!active) {
       hiddenData = data;
       return;

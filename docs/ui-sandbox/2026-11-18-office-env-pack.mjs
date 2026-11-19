@@ -9,7 +9,8 @@
 import fs from "node:fs";
 const API = "https://api.polyhaven.com",
   UA = { "User-Agent": "office-env-pack" };
-const TEXTURES = { brick: "red_brick_03", floor: "wood_floor" }; // written to env/materials/
+// written to env/materials/. Carpet tiles and ceiling tiles are drawn in code (scene.js): Poly Haven has none that fit.
+const TEXTURES = { brick: "red_brick_03", floor: "wood_floor", plaster: "beige_wall_001", asphalt: "asphalt_02", pavement: "concrete_pavement" };
 // the folder each model goes in, by kind of object: OFFICE_ENV without its materials
 const src = fs.readFileSync("src/office/scene.js", "utf8"),
   at = src.indexOf("export const OFFICE_ENV = {"),
