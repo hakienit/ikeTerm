@@ -1,5 +1,5 @@
-// Contract between the React app and the Office scene (src/office/scene.js, plain JS ported from
-// docs/ui-sandbox/2026-11-13-office-chibi-themes.html, with the Monitor room of 2026-11-16-office-monitor.html). The scene owns its DOM inside `root`; the app owns the data.
+// Contract between the React app and the Office scene (src/office/scene.js, plain JS started
+// from the previews in docs/ui-sandbox). The scene owns its DOM inside `root`; the app owns the data.
 
 export type OfficeSub = { id: string; type: string; description: string; done: boolean };
 /** A background command (Bash or Monitor) the agent started. */

@@ -97,10 +97,10 @@ Microsoft Rocketbox, MIT, 47.5 MB) and the scenery (`public/office/env/`, Poly H
 plain files. The scenery has one file per texture or model (up to 4.7 MB) in a folder per kind of object
 (`materials`, `seating`, `tables`, `plants`, `storage`, `lighting`, `kitchen`), listed by `OFFICE_ENV`. The people are split into one file per avatar (up to 2.3 MB) and one per clip under `people/clips/` (up to
 1 MB), so a new skin adds a small file instead of growing one near GitHub's 50 MB warning. `OFFICE_PEOPLE` and
-`OFFICE_CLIPS` in `scene.js` list the files to load. People still ride on the chibi rigs, which the scene moves and
-poses; the rigs are hidden. Taking the rig drawing code out is a later piece. Settings has an "Asset Office" section
-(`src/components/OfficeAssets.tsx`). The page `docs/ui-sandbox/2026-11-18-office-walk-chibi.html` is now only a
-harness: the app's scene with sample data.
+`OFFICE_CLIPS` in `scene.js` list the files to load. Each person rides on its character's carrier: an empty group
+the scene moves, with an unseen box that takes clicks. The chibi code was removed on 2026-11-19 (user: remove
+everything about chibis). Settings has an "Asset Office" section (`src/components/OfficeAssets.tsx`). The page
+`docs/ui-sandbox/2026-11-18-office-sandbox.html` is only a harness: the app's scene with sample data.
 
 ## 3. Scope
 
@@ -304,8 +304,8 @@ position instead of fighting the walls.
 ### 6.4 Player
 
 - The person chosen in the "PM" menu; nobody else on the map wears that avatar.
-- Walking and running play the Rocketbox walk and run clips, timed to the speed. Like every person, the player rides on
-  a hidden chibi rig that the scene moves.
+- Walking and running play the Rocketbox walk and run clips, timed to the speed. The scene moves the player's
+  person directly.
 - Walk speed and run speed are set per map scale so that crossing a map takes a similar time on every map.
 
 ### 6.5 Solid world
@@ -427,7 +427,7 @@ Rules that follow:
 
 ### 7.4 Measured on the sandbox page (2026-11-18)
 
-`docs/ui-sandbox/2026-11-18-office-walk-chibi.html`, the current map with 15 characters, sample data, 1440 × 900,
+`docs/ui-sandbox/2026-11-18-office-sandbox.html` (then named `office-walk-chibi`), the current map with 15 characters, sample data, 1440 × 900,
 Playwright Chromium and WebKit on the Apple M2. The page is not the Tauri app, so these are stand-ins.
 
 | Measure | Target | Before | After the step 4 work |
@@ -500,8 +500,8 @@ Built into the app on 2026-11-18 (`src/office/ambience.js` decides the values, `
 ## 9. Characters and skins
 
 People are the only look (round 6). Every character (agent, subagent, background session, courier, monitor keeper, the
-player) is a Microsoft Rocketbox avatar riding on a hidden chibi rig, so walks, status marks and cards are unchanged.
-Desks are raised to a person's height. A seated person acts by the agent's state (typing when running, at ease when
+player) is a Microsoft Rocketbox avatar. Each one rides on its character's carrier, which walks, takes clicks and
+holds the status marks. Desks are a person's height. A seated person acts by the agent's state (typing when running, at ease when
 idle, scratching the head when stuck); the clips are listed in Settings › Asset Office.
 
 - **Skin:** one avatar. 40 are in `public/office/people/` (`OFFICE_PEOPLE`, named in Vietnamese and English).
@@ -513,9 +513,6 @@ idle, scratching the head when stuck); the clips are listed in Settings › Asse
 - **More skins:** the pool must hold more avatars than the largest number of characters a map seats. 14 were added
   on 2026-11-18 (build plan B1); the Rocketbox library has more, each about 1.7 MB in git.
 - Season and festival may later add an accessory (a scarf in winter). They never change a skin.
-
-The chibi styles, outfits and the `?chibi` look stay only as the rigs people ride on and as a quick look for the
-software-rendered e2e tests; they are not offered as a choice.
 
 ## 10. Order of work
 

@@ -46,7 +46,8 @@ a list of maps.
 their kit branches (trees, props, decor, lamps, windows) and the hidden theme menu. Also the chibi words in the legend
 and in the canvas label.
 
-- Keep: the ikeTerm themes (`APP`), the chibi rigs people ride on, and `?chibi` for the software-rendered e2e tests.
+- Keep: the ikeTerm themes (`APP`). (The chibi rigs and `?chibi` were kept here too; they were removed on 2026-11-19,
+  see below.)
 - Why: several hundred lines that every reader of `scene.js` has to step over. Halloween already has its own pumpkins,
   so it does not need the gothic props the spec once planned to reuse.
 - Done when: both Office specs pass and the scene looks the same.
@@ -79,6 +80,43 @@ only the avatars the draw gives out, and more as characters arrive.
 draw calls, idle processor share and memory in the WKWebView of a built `.app`.
 
 - Needs the user's word: it means `tauri build`, then installing the build in `/Applications`.
+- **First pass 2026-11-19, on the installed `1bad0b9`.** The release build has no debug hook and no Web Inspector, so
+  frame times and draw calls could not be read; only processor share (`top`, 2 s samples over 20 s) and memory
+  (`footprint`) of the app's three processes. The user did each step on cue; the map and agent count were the app's
+  own at the time, not noted.
+
+  | Step | WebContent CPU | GPU process CPU | WebContent memory | Budget |
+  | --- | --- | --- | --- | --- |
+  | Terminal view, before the Office | 1.7% | 0.5% | 148 MB | |
+  | Office overview, nothing touched | 24% | 8% | 890 MB | under 2% of a core; Office adds at most 400 MB |
+  | Office on screen, window not focused | 2% | 1.6% | 898 MB | on demand only |
+  | Walk view, walking | 21% | 16% | 984 MB | |
+  | Walk view, standing still | 22% | 7% | 920 MB | no continuous rendering |
+  | Back to the terminal view | 1.3% | 0.6% | 891 MB | no rendering when hidden |
+
+  Fails: the overview and walk view keep drawing when nothing is touched (about a quarter of a core), and the Office
+  adds about 740 to 840 MB to the web process, twice the budget, and keeps it after the view is left. Passes: no
+  rendering when hidden, on demand when not focused.
+
+  Fixes the same day, measured in Playwright WebKit (`footprint` of its GPU and WebContent processes):
+  - Drawing while idle: the idle moments (coffee, chatter, stretching, every 3.5 s) kept the loop at 30 fps. They now
+    stop a minute after the last input in the window; busy agents still animate. With idle agents and no input, no
+    frame is drawn (e2e `office.spec.ts` "nobody at the Office").
+  - Memory: WebKit's GPU process holds about 25 MB per 1024 px texture. Scenery textures are drawn down to 512 px when
+    read (`shrink`): with 1 agent on the row of rooms the GPU process went from 597 to 386 MB, and the Office adds
+    about 580 MB instead of about 810. Still over the 400 MB budget. Tried and left: avatars' textures at 512 (35 MB
+    less with 8 agents, blurry faces), one shared upload per floor photograph (no change measured), no MSAA (74 MB
+    less, jagged edges at 1×), shadow map 1024 (24 MB less).
+  - Not yet: measuring both fixes in the built app; what makes up the remaining GPU memory.
+
+**Chibi code removed, 2026-11-19** (user: "loại bỏ hoàn toàn những gì liên quan đến chibi"). `src/office/chibi.js`, the
+chibi style menu, `?chibi`, the people/chibi switch (`WK.people`, `setPeople`) and every chibi-only branch (toon props,
+toon desks, status rings, candles, the chibi walk animation, the chibi scale in the loft) are gone. Each character rides
+on a carrier: an empty group with an unseen box that takes clicks. `office.spec.ts` now runs on the real GPU with
+people, and checks that a click on a person opens its card (it fails without the box). The sandbox harness is now
+`docs/ui-sandbox/2026-11-18-office-sandbox.build.mjs`. The chibi gallery, the themes and gothic drafts and the
+Monitor-room draft were deleted. Only the 40 map layouts (`2026-11-17-office-layouts.html`) still draw chibis, with
+`docs/ui-sandbox/chibi.js`: the user keeps them as the references the maps follow.
 
 ## Phase B: more skins (spec step 8)
 

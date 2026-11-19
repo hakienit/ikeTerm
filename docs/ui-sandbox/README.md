@@ -65,8 +65,8 @@ Mapping: one room per worktree, one desk per agent tab, subagents on small stool
 Evidence: headless Chromium (SwiftShader) shows no console errors, 30 rendered frames per second while agents animate, 0 when reduced motion is on. Not verified: the GPU and CPU cost inside a real Tauri webview.
 
 Round 2 (user: "simple graphics, want gothic chibi", then "add several chibi themes", "the office is ugly and cramped"):
-- `2026-11-13-office-gothic-chibi.html`: gothic chibi characters (toon shading, outlines), bats as subagents, stained glass, candles. Superseded by the next file.
-- `2026-11-13-office-chibi-themes.html`: the current draft. Rooms are 12.5 x 9 and laid out in one row so no wall hides another room; the background-session yard runs along the front. Five themes (Gothic, Sweet Lolita, Vampire Night, Cyber-goth, Miko Shrine) change the characters, the familiar that stands for a subagent (bat, bunny, drone, fox), the props, the light and the UI colors. "Toàn cảnh" fits the whole world; room chips fly the camera to one room. Evidence: headless Chromium, no console errors in any theme, no horizontal scroll at 390 px.
+- `2026-11-13-office-gothic-chibi.html` (deleted 2026-11-19: no chibis): gothic chibi characters (toon shading, outlines), bats as subagents, stained glass, candles. Superseded by the next file.
+- `2026-11-13-office-chibi-themes.html` (deleted 2026-11-19: no chibis): the current draft. Rooms are 12.5 x 9 and laid out in one row so no wall hides another room; the background-session yard runs along the front. Five themes (Gothic, Sweet Lolita, Vampire Night, Cyber-goth, Miko Shrine) change the characters, the familiar that stands for a subagent (bat, bunny, drone, fox), the props, the light and the UI colors. "Toàn cảnh" fits the whole world; room chips fly the camera to one room. Evidence: headless Chromium, no console errors in any theme, no horizontal scroll at 390 px.
 
 Round 3 (2026-11-13, same file `2026-11-13-office-chibi-themes.html`):
 - Office theme defaults to the current ikeTerm theme (the six palettes of `src/lib/themes.ts`, in a plain modern studio). The gothic and other sets are opt-in.
@@ -78,7 +78,7 @@ Evidence: headless Chromium, no console errors; keyboard selection and Escape/ou
 
 ## Chibi gallery (2026-11-13)
 
-`2026-11-13-chibi-gallery.html`: twelve kawaii chibi styles built in code (no model files) so the user can pick the ones Office should offer: pastel clay, vinyl blind-box, Nendoroid, anime fantasy, jelly bean, plush animal, 3D avatar, handmade clay, spooky cute, mochi blob, kemono plush, mini robot. Faces are painted on a canvas (gradient iris, layered highlights, lashes, blush) and wrapped on the head, with a blink texture. A rim light separates each silhouette. "Thấp" is toon shading without shadows (the planned default in the app); "Cao" is PBR clay, glossy vinyl and plush sheen with environment reflections and soft shadows. All cards share one WebGL context with scissored viewports and draw only when visible.
+`2026-11-13-chibi-gallery.html` (deleted 2026-11-19: no chibis): twelve kawaii chibi styles built in code (no model files) so the user can pick the ones Office should offer: pastel clay, vinyl blind-box, Nendoroid, anime fantasy, jelly bean, plush animal, 3D avatar, handmade clay, spooky cute, mochi blob, kemono plush, mini robot. Faces are painted on a canvas (gradient iris, layered highlights, lashes, blush) and wrapped on the head, with a blink texture. A rim light separates each silhouette. "Thấp" is toon shading without shadows (the planned default in the app); "Cao" is PBR clay, glossy vinyl and plush sheen with environment reflections and soft shadows. All cards share one WebGL context with scissored viewports and draw only when visible.
 
 Sources for the style traits: Dribbble and Pinterest search pages (both block automated reading, so traits come from general style descriptions), Pixabay chibi 3D models, vmake.ai's chibi article. No specific character or brand is reproduced.
 
@@ -122,7 +122,7 @@ Evidence: `tsc` clean, `npm run check` ok, `cargo test` 50 passed, clippy clean,
 Preview gate for the Monitor feature: watch Jira, GitLab, GitHub, schedules, local logs, custom commands and other agents per project, and send each event to one Claude tab. Nothing is implemented before the user selects.
 
 - `2026-11-16-monitor-panel.html`: right panel in the Terminal and Agents views (Monitor button in the top bar, with a badge). Tabs: Monitor (grouped by project, on/off switch, menu), Sự kiện (what was sent where, queued or held), Hộp thư (events waiting for approval). "+ Monitor" opens a six-step dialog: Project, Loại, Tool (only signed-in tools; guessed from the git remote), Params (per tool: JQL with presets, MR/PR scope and target branch, cron, log command, custom JSON command, agent chain), Đích & cách gửi (target tab, what to do when it is closed, auto-send or inbox, prompt template, batching, author filter), Chạy thử (first run only records a baseline and sends nothing). Tabs that receive monitor events carry a "◉" chip in the sidebar, pane header and board cards.
-- `2026-11-16-office-monitor.html`: copy of the approved Office preview with a Monitor station: its own area right of the project rooms, joined by the corridor. One watcher per monitor at a three-screen desk with a tool-coloured stripe and a status lamp (green running, amber event, red error, grey paused), a video wall of recent events, and its own courier ("Culi tin", blue cap) who carries each event to the target session and brings the answer back. Clicking a watcher opens a monitor card (params, interval, target, recent events, Chạy ngay, Tạm dừng, Sửa…).
+- `2026-11-16-office-monitor.html` (deleted 2026-11-19: no chibis): copy of the approved Office preview with a Monitor station: its own area right of the project rooms, joined by the corridor. One watcher per monitor at a three-screen desk with a tool-coloured stripe and a status lamp (green running, amber event, red error, grey paused), a video wall of recent events, and its own courier ("Culi tin", blue cap) who carries each event to the target session and brings the answer back. Clicking a watcher opens a monitor card (params, interval, target, recent events, Chạy ngay, Tạm dừng, Sửa…).
 
 Design rules carried into both: every monitor is a command run on an interval that prints `{id, state, title, url}` items, diffed against the last run; tools are templates over that. External text reaches the agent inside a `<monitor-event>` block marked as data, not instructions (Agentjacking, 2026-06); a target tab running `--dangerously-skip-permissions` defaults to the inbox. No webhooks.
 
@@ -254,18 +254,17 @@ Known gaps: sample data only; agents never leave their chairs; no normal or spec
 hand wiggle on a sitting clip, not a typing clip; pointer lock is not exercised by the checks (headless Chromium does
 not grant it); frame rate is not measured in the Tauri app.
 
-## Office walk view with chibis (2026-11-18)
+## Office sandbox (2026-11-18, without chibis since 2026-11-19)
 
-`2026-11-18-office-walk-chibi.html` is steps 2 to 5 of `docs/office-view-spec.md`: walk view on the map the app uses today,
-with the chibi characters. Open it with `#walk` at the end of the address to start in walk view.
+`2026-11-18-office-sandbox.html` is the app's Office with sample data: walk view, maps, people. Open it with `#walk` at
+the end of the address to start in walk view.
 
-It is generated, not written by hand: `2026-11-18-office-walk-chibi.build.mjs` reads `src/office/scene.js`,
-`chibi.js` and `office.css` as they are, inserts the blocks of `2026-11-18-office-walk-chibi.patch.js` at named lines,
-adds sample data and writes one page that opens from disk. The patch file is what a later port into `src/office/`
-starts from. Rebuild after any change to the Office or the patch (the build stops if a line it anchors on is gone):
+It is generated, not written by hand: `2026-11-18-office-sandbox.build.mjs` reads `src/office/scene.js`, the maps,
+`ambience.js` and `office.css` as they are, adds sample data and writes one page. Rebuild after any change to the
+Office:
 
 ```sh
-node docs/ui-sandbox/2026-11-18-office-walk-chibi.build.mjs
+node docs/ui-sandbox/2026-11-18-office-sandbox.build.mjs
 ```
 
 - **Toggle:** `Shift` + `Tab` from the scene, or the "Đi bộ" chip. The world is not rebuilt; the overview keeps its
@@ -414,7 +413,7 @@ device.
   the patch file is gone. Its code is in `src/office/scene.js`, the asset files are `public/office/people/` (one file per avatar
   and per clip, split 2026-11-18) and `public/office/env/` (one file per texture or model, in a
   folder per kind of object; in git since the user dropped chibi mode for good; rebuilt by the two pack scripts), and Settings has an "Asset Office" section
-  with a picture of every person, material and model. `2026-11-18-office-walk-chibi.html` is rebuilt from the app's
+  with a picture of every person, material and model. `2026-11-18-office-sandbox.html` is rebuilt from the app's
   scene by the build script and is the page the check scripts drive; `?chibi` shows the fallback look.
 - **Nothing through anything at the desk** (user, 2026-11-18: "tay đang xuyên qua bàn phím", "kiểm tra các tương tác
   khác xem có bị xuyên vật thể không"): the typing hand is turned palm down and its fingers taken out of the clip's

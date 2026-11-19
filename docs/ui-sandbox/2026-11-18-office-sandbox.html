@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8" />
-<title>Office · đi bộ bằng chibi (sandbox)</title>
+<title>Office (sandbox)</title>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>
 html, body { margin: 0; height: 100%; background: #0b0a10; overflow: hidden; }
@@ -1271,1127 +1271,7 @@ html, body { margin: 0; height: 100%; background: #0b0a10; overflow: hidden; }
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
-import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js"; // chibi.js
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-// ── src/office/chibi.js ──
-const { chibiLib } = (() => {
-// Chibi characters for the Office view: twelve styles approved in docs/ui-sandbox/2026-11-13-chibi-gallery.html.
-// Every model is built in code (spheres, capsules, canvas-painted faces), no asset files.
-
-/** The chibi toolkit: styles, outfits and builders. One per Office scene, so each scene owns its geometry. */
-function chibiLib() {
-  /** Low quality uses toon shading; high uses physical materials (needs an environment map in the scene). */
-  let HIGH = false;
-  const setHigh = (h) => {
-    HIGH = h;
-  };
-  const grad = new THREE.DataTexture(new Uint8Array([90, 170, 255]), 3, 1, THREE.RedFormat);
-  grad.minFilter = grad.magFilter = THREE.NearestFilter;
-  grad.needsUpdate = true;
-
-  // Finishes: what a material looks like in High quality. Low quality maps all of them to toon.
-  const FIN = {
-    clay: { roughness: 0.9, sheen: 0.4, sheenRoughness: 0.8, sheenColor: 0xffffff },
-    vinyl: { roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.12 },
-    plush: { roughness: 1, sheen: 1, sheenRoughness: 0.45, sheenColor: 0xffffff },
-    skin: { roughness: 0.55, clearcoat: 0.25, clearcoatRoughness: 0.5 },
-    glossy: { roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05 },
-    metal: { roughness: 0.28, metalness: 0.7 },
-    matte: { roughness: 0.75 },
-  };
-  function mat(color, fin = "matte", o = {}) {
-    return HIGH
-      ? new THREE.MeshPhysicalMaterial({ color, envMapIntensity: 0.9, ...FIN[fin], ...o })
-      : new THREE.MeshToonMaterial({ color, gradientMap: grad, ...o });
-  }
-  const INK = new THREE.MeshBasicMaterial({ color: 0x15101a, side: THREE.BackSide });
-  const G = {
-    sph: new THREE.SphereGeometry(1, 40, 28),
-    cyl: new THREE.CylinderGeometry(1, 1, 1, 28),
-    cone: new THREE.ConeGeometry(1, 1, 28),
-    cap: new THREE.CapsuleGeometry(1, 1, 8, 20),
-    tor: new THREE.TorusGeometry(1, 0.2, 12, 40),
-    box: new THREE.BoxGeometry(1, 1, 1),
-    rbox: new RoundedBoxGeometry(1, 1, 1, 5, 0.22),
-    hair: new THREE.SphereGeometry(1, 40, 28, 0, Math.PI * 2, 0, Math.PI * 0.6),
-  };
-  function M(geo, m, p = [0, 0, 0], s = [1, 1, 1], r = [0, 0, 0], ink = 0) {
-    const o = new THREE.Mesh(geo, m);
-    o.position.set(...p);
-    o.scale.set(...(typeof s === "number" ? [s, s, s] : s));
-    o.rotation.set(...r);
-    o.castShadow = true;
-    if (ink) {
-      const e = new THREE.Mesh(geo, INK);
-      e.scale.setScalar(1 + ink);
-      o.add(e);
-    }
-    return o;
-  }
-  /** A strand: a tapered tube along a curve, for ahoge, lashes of hair and tails. */
-  function strand(points, r, m) {
-    const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
-    const geo = new THREE.TubeGeometry(curve, 24, r, 10, false);
-    const pos = geo.attributes.position,
-      n = 25,
-      ring = 11;
-    for (let i = 0; i < n; i++) {
-      const k = 1 - (i / (n - 1)) * 0.85,
-        c = curve.getPoint(i / (n - 1));
-      for (let j = 0; j < ring; j++) {
-        const v = i * ring + j;
-        pos.setXYZ(v, c.x + (pos.getX(v) - c.x) * k, c.y + (pos.getY(v) - c.y) * k, c.z + (pos.getZ(v) - c.z) * k);
-      }
-    }
-    geo.computeVertexNormals();
-    const o = new THREE.Mesh(geo, m);
-    o.castShadow = true;
-    return o;
-  }
-  /** Hand-made clay look: a sphere with low-frequency bumps baked into its vertices. */
-  function lumpy(seed, amount = 0.04) {
-    const g = new THREE.SphereGeometry(1, 48, 32),
-      p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i),
-        y = p.getY(i),
-        z = p.getZ(i);
-      const d = 1 + amount * (Math.sin(x * 5 + seed) * Math.sin(y * 4.3 + seed * 2) + 0.5 * Math.sin(z * 7 + seed * 3));
-      p.setXYZ(i, x * d, y * d, z * d);
-    }
-    g.computeVertexNormals();
-    return g;
-  }
-
-  // ---------- faces: painted on a canvas, wrapped on a cap over the front of the head ----------
-  const faceCache = new Map();
-  function faceTex(f, closed = false) {
-    const key = JSON.stringify(f) + closed;
-    if (!faceCache.has(key)) faceCache.set(key, paintFace(f, closed));
-    return faceCache.get(key);
-  }
-  function paintFace(f, closed) {
-    const W = 512,
-      H = 384,
-      cv = document.createElement("canvas");
-    cv.width = W;
-    cv.height = H;
-    const c = cv.getContext("2d");
-    const ey = (f.eyeY ?? 0.52) * H,
-      gap = (f.gap ?? 0.17) * W,
-      es = (f.size ?? 1) * 46;
-    if (f.blush !== false)
-      for (const s of [-1, 1]) {
-        const bx = W / 2 + s * (gap + es * 0.9),
-          by = ey + es * 1.25,
-          g = c.createRadialGradient(bx, by, 2, bx, by, es * 0.9);
-        g.addColorStop(0, f.blushColor ?? "rgba(255,120,150,.75)");
-        g.addColorStop(1, "rgba(255,120,150,0)");
-        c.fillStyle = g;
-        c.fillRect(bx - es, by - es, es * 2, es * 2);
-        if (f.blushLines) {
-          c.strokeStyle = "rgba(230,90,120,.8)";
-          c.lineWidth = 3;
-          for (let k = -1; k <= 1; k++) {
-            c.beginPath();
-            c.moveTo(bx + k * 12 - 4, by + 6);
-            c.lineTo(bx + k * 12 + 4, by - 6);
-            c.stroke();
-          }
-        }
-      }
-    for (const s of [-1, 1]) {
-      const x = W / 2 + s * gap;
-      if (closed) {
-        c.strokeStyle = "#2a1620";
-        c.lineWidth = 7;
-        c.lineCap = "round";
-        c.beginPath();
-        c.arc(x, ey - es * 0.1, es * 0.75, 0.15 * Math.PI, 0.85 * Math.PI);
-        c.stroke();
-        continue;
-      }
-      if (f.eye === "bean") {
-        c.fillStyle = "#fff";
-        c.beginPath();
-        c.ellipse(x, ey, es * 0.95, es * 0.95, 0, 0, 7);
-        c.fill();
-        c.fillStyle = "#111";
-        c.beginPath();
-        c.arc(x + s * 4, ey + 4, es * 0.32, 0, 7);
-        c.fill();
-        continue;
-      }
-      if (f.eye === "dot" || f.eye === "button") {
-        const rx = es * (f.eye === "button" ? 0.55 : 0.42),
-          ry = es * (f.eye === "button" ? 0.6 : 0.62);
-        c.fillStyle = "#1a1016";
-        c.beginPath();
-        c.ellipse(x, ey, rx, ry, 0, 0, 7);
-        c.fill();
-        c.fillStyle = "#fff";
-        c.beginPath();
-        c.ellipse(x - rx * 0.35, ey - ry * 0.4, rx * 0.32, ry * 0.28, 0, 0, 7);
-        c.fill();
-        if (f.eye === "button") {
-          c.beginPath();
-          c.arc(x + rx * 0.35, ey + ry * 0.35, rx * 0.14, 0, 7);
-          c.fill();
-        }
-        continue;
-      }
-      // anime / star: dark rim, iris gradient (dark top, light bottom), pupil, layered highlights, lid and lashes
-      const rx = es * 0.78,
-        ry = es * 1.05;
-      c.fillStyle = "#1b1020";
-      c.beginPath();
-      c.ellipse(x, ey, rx, ry, 0, 0, 7);
-      c.fill();
-      const g = c.createLinearGradient(0, ey - ry, 0, ey + ry);
-      g.addColorStop(0, f.iris2 ?? "#2a1a5a");
-      g.addColorStop(0.55, f.iris ?? "#7c5cff");
-      g.addColorStop(1, f.iris3 ?? "#d8c8ff");
-      c.fillStyle = g;
-      c.beginPath();
-      c.ellipse(x, ey + 3, rx * 0.84, ry * 0.88, 0, 0, 7);
-      c.fill();
-      c.fillStyle = "rgba(20,8,30,.85)";
-      c.beginPath();
-      c.ellipse(x, ey + 2, rx * 0.36, ry * 0.42, 0, 0, 7);
-      c.fill();
-      c.fillStyle = "#fff";
-      c.beginPath();
-      c.ellipse(x - rx * 0.32, ey - ry * 0.38, rx * 0.34, ry * 0.26, -0.4, 0, 7);
-      c.fill();
-      c.beginPath();
-      c.arc(x + rx * 0.36, ey + ry * 0.42, rx * 0.13, 0, 7);
-      c.fill();
-      c.fillStyle = "rgba(255,255,255,.55)";
-      c.beginPath();
-      c.arc(x + rx * 0.05, ey - ry * 0.05, rx * 0.08, 0, 7);
-      c.fill();
-      if (f.eye === "star") {
-        c.fillStyle = "#fff";
-        c.beginPath();
-        const sx = x - rx * 0.3,
-          sy = ey - ry * 0.35,
-          R = rx * 0.38,
-          r2 = R * 0.3;
-        for (let k = 0; k < 8; k++) {
-          const a = (k * Math.PI) / 4 - Math.PI / 2,
-            rr = k % 2 ? r2 : R;
-          c.lineTo(sx + Math.cos(a) * rr, sy + Math.sin(a) * rr);
-        }
-        c.fill();
-      }
-      if (f.lashes) {
-        c.strokeStyle = "#1b1020";
-        c.lineCap = "round";
-        c.lineWidth = 9;
-        c.beginPath();
-        c.ellipse(x, ey + 4, rx * 1.05, ry * 1.02, 0, 1.12 * Math.PI, 1.88 * Math.PI);
-        c.stroke();
-        c.lineWidth = 5;
-        for (let k = 0; k < f.lashes; k++) {
-          const a = (s > 0 ? 1.8 : 1.2) * Math.PI + s * k * 0.13;
-          const bx = x + Math.cos(a) * rx * 1.05,
-            by = ey + 4 + Math.sin(a) * ry;
-          c.beginPath();
-          c.moveTo(bx, by);
-          c.lineTo(bx + s * 14, by - 10 - k * 2);
-          c.stroke();
-        }
-      }
-    }
-    if (f.brows) {
-      c.strokeStyle = "#3a2420";
-      c.lineWidth = 6;
-      c.lineCap = "round";
-      for (const s of [-1, 1]) {
-        c.beginPath();
-        c.moveTo(W / 2 + s * (gap - es * 0.5), ey - es * 1.55);
-        c.lineTo(W / 2 + s * (gap + es * 0.4), ey - es * 1.7);
-        c.stroke();
-      }
-    }
-    // mouth
-    const my = ey + es * 1.35;
-    c.strokeStyle = "#3a1a24";
-    c.fillStyle = "#c2405a";
-    c.lineWidth = 5;
-    c.lineCap = "round";
-    c.lineJoin = "round";
-    switch (f.mouth) {
-      case "w":
-        c.beginPath();
-        c.moveTo(W / 2 - 18, my - 4);
-        c.quadraticCurveTo(W / 2 - 9, my + 8, W / 2, my - 2);
-        c.quadraticCurveTo(W / 2 + 9, my + 8, W / 2 + 18, my - 4);
-        c.stroke();
-        break;
-      case "open":
-        c.beginPath();
-        c.moveTo(W / 2 - 16, my - 6);
-        c.quadraticCurveTo(W / 2, my + 22, W / 2 + 16, my - 6);
-        c.closePath();
-        c.fill();
-        c.stroke();
-        c.fillStyle = "#ff8fa8";
-        c.beginPath();
-        c.ellipse(W / 2, my + 6, 7, 4, 0, 0, 7);
-        c.fill();
-        break;
-      case "teeth":
-        c.fillStyle = "#2a1018";
-        c.beginPath();
-        c.moveTo(W / 2 - 34, my - 8);
-        c.quadraticCurveTo(W / 2, my + 26, W / 2 + 34, my - 8);
-        c.closePath();
-        c.fill();
-        c.fillStyle = "#fff";
-        for (let k = -3; k <= 3; k++) {
-          c.beginPath();
-          c.moveTo(W / 2 + k * 9 - 4, my - 6 + Math.abs(k) * 1.5);
-          c.lineTo(W / 2 + k * 9 + 4, my - 6 + Math.abs(k) * 1.5);
-          c.lineTo(W / 2 + k * 9, my + 3 + Math.abs(k));
-          c.fill();
-        }
-        break;
-      case "o":
-        c.beginPath();
-        c.ellipse(W / 2, my, 7, 9, 0, 0, 7);
-        c.fill();
-        c.stroke();
-        break;
-      case "cat":
-        c.beginPath();
-        c.moveTo(W / 2 - 16, my);
-        c.quadraticCurveTo(W / 2 - 8, my + 9, W / 2, my);
-        c.quadraticCurveTo(W / 2 + 8, my + 9, W / 2 + 16, my);
-        c.stroke();
-        c.fillStyle = "#3a1a24";
-        c.beginPath();
-        c.moveTo(W / 2 - 6, my - 12);
-        c.lineTo(W / 2 + 6, my - 12);
-        c.lineTo(W / 2, my - 5);
-        c.fill();
-        break;
-      case "none":
-        break;
-      default:
-        c.beginPath();
-        c.arc(W / 2, my - 8, 12, 0.2 * Math.PI, 0.8 * Math.PI);
-        c.stroke();
-    }
-    const t = new THREE.CanvasTexture(cv);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 8;
-    return t;
-  }
-  /** Adds a face cap to `head` (a unit sphere scaled by `r`) and returns a blink toggle. */
-  function face(head, r, f) {
-    const open = faceTex(f),
-      shut = faceTex(f, true);
-    const geo = new THREE.SphereGeometry(1.004, 48, 32, Math.PI / 2 - 0.95, 1.9, 0.82, 1.45);
-    const m = new THREE.MeshBasicMaterial({ map: open, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
-    const cap = new THREE.Mesh(geo, m);
-    cap.scale.set(...(Array.isArray(r) ? r : [r, r, r]));
-    cap.renderOrder = 2;
-    head.add(cap);
-    return (closed) => {
-      m.map = closed ? shut : open;
-    };
-  }
-
-  // ---------- body parts ----------
-  const SKIN = 0xffe3d6;
-  function arms(body, m, y, x, len = 0.13, hand = null) {
-    return [-1, 1].map((s) => {
-      const a = new THREE.Group();
-      a.position.set(s * x, y, 0);
-      a.add(M(G.cap, m, [0, -len, 0], [0.065, len, 0.065]));
-      a.add(M(G.sph, hand ?? m, [0, -len * 2 - 0.04, 0], 0.07));
-      a.rotation.z = s * 0.35;
-      body.add(a);
-      return a;
-    });
-  }
-  function bubble() {
-    const cv = document.createElement("canvas");
-    cv.width = 120;
-    cv.height = 110;
-    const c = cv.getContext("2d");
-    c.fillStyle = "#fff";
-    c.strokeStyle = "#1a1020";
-    c.lineWidth = 6;
-    c.beginPath();
-    c.roundRect(8, 6, 104, 74, 26);
-    c.moveTo(42, 78);
-    c.lineTo(54, 102);
-    c.lineTo(66, 78);
-    c.fill();
-    c.stroke();
-    c.fillRect(44, 72, 20, 10);
-    c.fillStyle = "#e08a00";
-    c.font = "900 56px Geist, sans-serif";
-    c.textAlign = "center";
-    c.textBaseline = "middle";
-    c.fillText("!", 60, 46);
-    const t = new THREE.CanvasTexture(cv);
-    t.colorSpace = THREE.SRGBColorSpace;
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false }));
-    s.scale.set(0.42, 0.38, 1);
-    return s;
-  }
-  function zz() {
-    const cv = document.createElement("canvas");
-    cv.width = 128;
-    cv.height = 64;
-    const c = cv.getContext("2d");
-    c.fillStyle = "#b9a6ff";
-    c.font = "italic 800 44px Geist, sans-serif";
-    c.fillText("Zz", 10, 48);
-    const t = new THREE.CanvasTexture(cv);
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false }));
-    s.scale.set(0.4, 0.2, 1);
-    return s;
-  }
-
-  // ---------- outfits (vmake.ai role types) and emotion marks ----------
-  // Oversized, few pieces, one or two signature props, as the article advises. Each is added on top of any style.
-  const OUTFITS = {
-    none: "Không",
-    school: "Học sinh",
-    magical: "Phép thuật",
-    princess: "Công chúa",
-    warrior: "Chiến binh",
-    ninja: "Ninja",
-    mage: "Pháp sư",
-    strawberry: "Dâu tây",
-    dragon: "Rồng con",
-  };
-  function sparkle(color) {
-    const o = new THREE.Mesh(new THREE.OctahedronGeometry(0.035), new THREE.MeshBasicMaterial({ color }));
-    o.userData.sparkle = true;
-    return o;
-  }
-  function dress(rig, kind) {
-    const g = rig.g,
-      head = rig.head,
-      hr = Math.max(0.3, rig.top - rig.headY - 0.08),
-      hand = new THREE.Group();
-    hand.position.set(0, -0.3, 0.02);
-    rig.arms[1]?.add(hand);
-    const add = (parent, ...o) => o.forEach((x) => parent.add(x));
-    const gold = mat(0xf5c542, "metal"),
-      steel = mat(0xc9d2e0, "metal");
-    switch (kind) {
-      case "school": {
-        add(g, M(G.cone, mat(0x24345e, "matte"), [0, 0.5, 0.06], [0.2, 0.08, 0.16], [Math.PI, 0, 0]));
-        for (const s2 of [-1, 1]) add(g, M(G.cone, mat(0xe53956, "glossy"), [s2 * 0.06, 0.46, 0.2], [0.05, 0.1, 0.03], [0, 0, (s2 * Math.PI) / 2]));
-        add(g, M(G.rbox, mat(0xe8a23a, "vinyl"), [0, 0.38, -0.24], [0.3, 0.32, 0.14]), M(G.rbox, mat(0xd08a2a, "vinyl"), [0, 0.46, -0.31], [0.26, 0.14, 0.03]));
-        break;
-      }
-      case "magical": {
-        for (const s2 of [-1, 1]) add(head, M(G.cone, mat(0xff5aa8, "glossy"), [s2 * 0.15, hr * 0.85, -0.05], [0.12, 0.22, 0.07], [0, 0, (s2 * -Math.PI) / 2]));
-        add(head, M(G.sph, mat(0xffd34f, "glossy"), [0, hr * 0.85, -0.05], 0.07));
-        add(
-          hand,
-          M(G.cyl, mat(0xffffff, "glossy"), [0, 0.12, 0], [0.015, 0.3, 0.015]),
-          M(new THREE.OctahedronGeometry(0.08), mat(0xffd34f, "glossy", { emissive: 0xffa000, emissiveIntensity: 0.6 }), [0, 0.3, 0]),
-        );
-        for (let k = 0; k < 6; k++) {
-          const sp = sparkle([0xffd34f, 0xff9ad5, 0x9ad8ff][k % 3]);
-          sp.position.set(Math.cos(k) * 0.55, 0.4 + (k % 3) * 0.35, Math.sin(k) * 0.3);
-          g.add(sp);
-        }
-        break;
-      }
-      case "princess": {
-        for (let k = -2; k <= 2; k++) add(head, M(G.cone, gold, [k * 0.08, hr * 0.92 + 0.06 - Math.abs(k) * 0.02, 0.05], [0.04, 0.16, 0.04]));
-        add(head, M(G.cyl, gold, [0, hr * 0.88, 0.05], [0.22, 0.05, 0.22]), M(G.sph, mat(0xff4f7a, "glossy"), [0, hr * 0.9 + 0.02, 0.27], 0.035));
-        add(g, M(G.cone, mat(0xffd6ec, "vinyl"), [0, 0.2, 0], [0.34, 0.4, 0.34]));
-        add(hand, M(G.cyl, gold, [0, 0.12, 0], [0.015, 0.28, 0.015]), M(G.sph, mat(0xb0e0ff, "glossy"), [0, 0.28, 0], 0.05));
-        break;
-      }
-      case "warrior": {
-        add(g, M(G.cone, mat(0xc0392b, "matte", { side: THREE.DoubleSide }), [0, 0.32, -0.12], [0.32, 0.5, 0.2], [0.18, 0, 0]));
-        for (const s2 of [-1, 1]) add(g, M(G.sph, steel, [s2 * 0.2, 0.5, 0], [0.1, 0.07, 0.1]));
-        add(g, M(G.cyl, steel, [0, 0.36, 0], [0.22, 0.18, 0.2]));
-        add(
-          hand,
-          M(G.box, steel, [0, 0.2, 0], [0.04, 0.36, 0.015]),
-          M(G.box, gold, [0, 0.03, 0], [0.14, 0.03, 0.03]),
-          M(G.cyl, mat(0x5a3a20, "matte"), [0, -0.03, 0], [0.018, 0.08, 0.018]),
-        );
-        break;
-      }
-      case "ninja": {
-        add(head, M(G.tor, mat(0x2b2b3a, "matte"), [0, hr * 0.45, 0], [hr * 0.98, hr * 0.98, 0.25], [Math.PI / 2 - 0.15, 0, 0]));
-        add(head, M(G.box, steel, [0, hr * 0.52, hr * 0.9], [0.14, 0.07, 0.01], [-0.3, 0, 0]));
-        for (const s2 of [-1, 1])
-          add(
-            head,
-            strand(
-              [
-                [0, hr * 0.45, -hr * 0.95],
-                [s2 * 0.12, hr * 0.3, -hr * 1.3],
-                [s2 * 0.2, hr * 0.15, -hr * 1.5],
-              ],
-              0.03,
-              mat(0x2b2b3a, "matte"),
-            ),
-          );
-        add(
-          g,
-          M(G.tor, mat(0xd63a3a, "matte"), [0, 0.54, 0], [0.16, 0.16, 0.6], [Math.PI / 2, 0, 0]),
-          strand(
-            [
-              [0.1, 0.54, -0.1],
-              [0.3, 0.5, -0.3],
-              [0.5, 0.6, -0.4],
-            ],
-            0.05,
-            mat(0xd63a3a, "matte"),
-          ),
-        );
-        break;
-      }
-      case "mage": {
-        add(head, M(G.cyl, mat(0x3b2a7a, "matte"), [0, hr * 0.78, 0], [0.55, 0.03, 0.55], [-0.12, 0, 0]));
-        add(head, M(G.cone, mat(0x3b2a7a, "matte"), [0.02, hr * 0.78 + 0.32, -0.05], [0.26, 0.62, 0.26], [-0.3, 0, 0.18]));
-        add(head, M(G.cyl, gold, [0, hr * 0.8 + 0.04, 0], [0.27, 0.05, 0.27], [-0.12, 0, 0]));
-        add(g, M(G.cone, mat(0x3b2a7a, "matte"), [0, 0.22, 0], [0.32, 0.46, 0.32]));
-        add(
-          hand,
-          M(G.cyl, mat(0x7a4a2a, "matte"), [0, 0.15, 0], [0.02, 0.62, 0.02]),
-          M(G.sph, mat(0x7ad8ff, "glossy", { emissive: 0x2a8ac0, emissiveIntensity: 0.8 }), [0, 0.5, 0], 0.07),
-        );
-        break;
-      }
-      case "strawberry": {
-        const hat = new THREE.Group();
-        hat.position.set(0, hr * 0.7, 0);
-        head.add(hat);
-        hat.add(M(G.sph, mat(0xe8304a, "glossy"), [0, 0.04, 0], [hr * 1.05, hr * 0.55, hr * 1.02]));
-        for (let k = 0; k < 14; k++) {
-          const a = k * 2.4,
-            y = 0.04 + Math.sin(k * 1.7) * hr * 0.3;
-          hat.add(M(G.sph, mat(0xfff1a8, "glossy"), [Math.cos(a) * hr * 0.98, y, Math.sin(a) * hr * 0.98], 0.018));
-        }
-        for (let k = 0; k < 5; k++)
-          hat.add(
-            M(
-              G.cone,
-              mat(0x3fae4a, "matte"),
-              [Math.cos(k * 1.26) * 0.06, hr * 0.5, Math.sin(k * 1.26) * 0.06],
-              [0.05, 0.12, 0.02],
-              [Math.sin(k * 1.26) * 1.2, 0, -Math.cos(k * 1.26) * 1.2],
-            ),
-          );
-        add(g, M(G.cone, mat(0xffc2d0, "vinyl"), [0, 0.2, 0], [0.3, 0.36, 0.3]));
-        break;
-      }
-      case "dragon": {
-        for (const s2 of [-1, 1]) add(head, M(G.cone, mat(0xffe08a, "glossy"), [s2 * hr * 0.42, hr * 0.85, -0.04], [0.05, 0.15, 0.05], [-0.3, 0, s2 * -0.35]));
-        const wing = new THREE.Shape();
-        wing.moveTo(0, 0);
-        wing.quadraticCurveTo(0.2, 0.32, 0.42, 0.26);
-        wing.lineTo(0.34, 0.14);
-        wing.lineTo(0.38, 0.04);
-        wing.lineTo(0.26, 0.02);
-        wing.lineTo(0.24, -0.08);
-        wing.quadraticCurveTo(0.1, -0.04, 0, 0);
-        for (const s2 of [-1, 1]) {
-          const w = new THREE.Mesh(new THREE.ShapeGeometry(wing, 12), mat(0x4fc08a, "vinyl", { side: THREE.DoubleSide }));
-          w.scale.set(s2, 1, 1);
-          w.position.set(s2 * 0.08, 0.48, -0.18);
-          w.rotation.y = s2 * -0.6;
-          w.castShadow = true;
-          g.add(w);
-        }
-        add(
-          g,
-          strand(
-            [
-              [0, 0.18, -0.2],
-              [0, 0.08, -0.42],
-              [0.15, 0.12, -0.58],
-              [0.26, 0.26, -0.55],
-            ],
-            0.07,
-            mat(0x4fc08a, "vinyl"),
-          ),
-        );
-        break;
-      }
-    }
-  }
-  function markSprite(draw, w = 0.22) {
-    const cv = document.createElement("canvas");
-    cv.width = cv.height = 96;
-    draw(cv.getContext("2d"));
-    const t = new THREE.CanvasTexture(cv);
-    t.colorSpace = THREE.SRGBColorSpace;
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false }));
-    sp.scale.set(w, w, 1);
-    return sp;
-  }
-  // Manga marks: a sweat drop while busy, an anger mark and tears when stuck.
-  const sweat = () =>
-    markSprite((c) => {
-      c.fillStyle = "#8fd3ff";
-      c.strokeStyle = "#2a6a9a";
-      c.lineWidth = 5;
-      c.beginPath();
-      c.moveTo(48, 10);
-      c.bezierCurveTo(80, 50, 76, 86, 48, 86);
-      c.bezierCurveTo(20, 86, 16, 50, 48, 10);
-      c.fill();
-      c.stroke();
-      c.fillStyle = "#fff";
-      c.beginPath();
-      c.ellipse(38, 58, 6, 10, 0.3, 0, 7);
-      c.fill();
-    });
-  const anger = () =>
-    markSprite((c) => {
-      c.strokeStyle = "#ff3a4a";
-      c.lineWidth = 10;
-      c.lineCap = "round";
-      for (const [dx, dy] of [
-        [-1, -1],
-        [1, -1],
-        [1, 1],
-        [-1, 1],
-      ]) {
-        const m = Math.atan2(-dy, -dx);
-        c.beginPath();
-        c.arc(48 + dx * 30, 48 + dy * 30, 22, m - 0.75, m + 0.75);
-        c.stroke();
-      }
-    });
-  const tears = () =>
-    markSprite((c) => {
-      c.fillStyle = "#8fd3ff";
-      for (const x of [22, 74]) {
-        c.beginPath();
-        c.moveTo(x, 20);
-        c.bezierCurveTo(x + 14, 50, x + 12, 80, x, 84);
-        c.bezierCurveTo(x - 12, 80, x - 14, 50, x, 20);
-        c.fill();
-      }
-    }, 0.34);
-
-  // ---------- the twelve styles ----------
-  // Each build returns { head, body, arms, blink, top } where `top` is the head's top in y, for the bubble.
-  const STYLES = [
-    {
-      name: "Pastel clay",
-      ratio: "1.1 : 1",
-      fin: "clay",
-      tags: ["clay mờ", "tay mitten", "pastel"],
-      desc: "Đầu tròn to, thân trụ ngắn, tay hình găng. Bề mặt đất sét mịn, màu phấn. Kiểu phổ biến nhất trên Dribbble và Pixabay.",
-      bg: 0xf6d6e4,
-      build(g) {
-        const body = new THREE.Group();
-        g.add(body);
-        body.add(M(G.cap, mat(0x9ad0ff, "clay"), [0, 0.32, 0], [0.24, 0.12, 0.22]));
-        body.add(M(G.sph, mat(0xffffff, "clay"), [0, 0.5, 0.05], [0.18, 0.06, 0.16]));
-        for (const s of [-1, 1]) body.add(M(G.sph, mat(0xffc6d9, "clay"), [s * 0.1, 0.05, 0.03], [0.09, 0.06, 0.12]));
-        const a = arms(body, mat(0x9ad0ff, "clay"), 0.46, 0.24, 0.08, mat(SKIN, "clay"));
-        const head = new THREE.Group();
-        head.position.y = 0.92;
-        g.add(head);
-        head.add(M(G.sph, mat(SKIN, "clay"), [0, 0, 0], [0.42, 0.39, 0.4]));
-        head.add(M(G.hair, mat(0xffb3c7, "clay"), [0, 0.03, -0.02], [0.45, 0.45, 0.44], [-0.4, 0, 0]));
-        head.add(M(G.sph, mat(0xffb3c7, "clay"), [0, -0.05, -0.12], [0.43, 0.38, 0.34]));
-        for (const s of [-1, 1]) head.add(M(G.sph, mat(0xffb3c7, "clay"), [s * 0.3, 0.32, -0.05], 0.13));
-        head.add(M(G.cyl, mat(0xfff2a8, "clay"), [0.18, 0.42, 0.08], [0.06, 0.03, 0.06], [0.3, 0, -0.4]));
-        return {
-          head,
-          body,
-          arms: a,
-          blink: face(head, [0.42, 0.39, 0.4], { eye: "anime", iris: "#5ab0ff", iris2: "#1a3a7a", iris3: "#c8ecff", size: 1.15, mouth: "w" }),
-          top: 1.4,
-        };
-      },
-    },
-    {
-      name: "Vinyl blind-box",
-      ratio: "1.2 : 1",
-      fin: "vinyl",
-      tags: ["vinyl bóng", "tai dài", "cười răng"],
-      desc: "Phong cách đồ chơi designer dạng hộp mù: tai dài, nụ cười lộ răng tinh nghịch, bề mặt vinyl bóng có lớp clearcoat.",
-      bg: 0xd9e4f2,
-      build(g) {
-        const body = new THREE.Group();
-        g.add(body);
-        const fur = mat(0xc8b29a, "vinyl"),
-          suit = mat(0xf2efe8, "vinyl");
-        body.add(M(G.cap, suit, [0, 0.3, 0], [0.2, 0.12, 0.18]));
-        for (const s of [-1, 1]) body.add(M(G.cap, fur, [s * 0.09, 0.06, 0], [0.07, 0.04, 0.07]));
-        const a = arms(body, fur, 0.44, 0.21, 0.08);
-        const head = new THREE.Group();
-        head.position.y = 0.88;
-        g.add(head);
-        head.add(M(G.sph, fur, [0, 0, 0], [0.42, 0.4, 0.38]));
-        head.add(M(G.sph, mat(0xf6e8dc, "vinyl"), [0, -0.05, 0.06], [0.33, 0.3, 0.33]));
-        for (const s of [-1, 1]) {
-          const e = M(G.cap, fur, [s * 0.16, 0.48, -0.02], [0.08, 0.2, 0.06], [0, 0, s * -0.18]);
-          head.add(e);
-          e.add(M(G.cap, mat(0xffb6c1, "vinyl"), [0, 0, 0.5], [0.55, 0.8, 0.3]));
-        }
-        const plate = new THREE.Group();
-        plate.position.set(0, -0.05, 0.06);
-        head.add(plate); // the face sits on the cream face plate
-        return { head, body, arms: a, blink: face(plate, [0.335, 0.305, 0.335], { eye: "dot", size: 0.95, gap: 0.2, mouth: "teeth", blush: false }), top: 1.6 };
-      },
-    },
-    {
-      name: "Nendoroid",
-      ratio: "1.3 : 1",
-      fin: "skin",
-      tags: ["đầu cực to", "mắt sao", "tóc khối"],
-      desc: "Đầu gần gấp rưỡi thân, mắt anime lớn có highlight hình sao, tóc chia khối rõ, ahoge dựng trên đỉnh, viền đen nhẹ.",
-      bg: 0xdfe7ff,
-      build(g) {
-        const body = new THREE.Group();
-        g.add(body);
-        const hair = mat(0x2a2f4a, "skin"),
-          uni = mat(0x2d3a6e, "skin");
-        body.add(M(G.cone, uni, [0, 0.24, 0], [0.22, 0.36, 0.22], [0, 0, 0], 0.05));
-        body.add(M(G.cone, mat(0xffffff, "skin"), [0, 0.36, 0.07], [0.08, 0.12, 0.04], [Math.PI, 0, 0]));
-        body.add(M(G.box, mat(0xd6304a, "skin"), [0, 0.38, 0.13], [0.07, 0.04, 0.02]));
-        const a = arms(body, uni, 0.38, 0.17, 0.07, mat(SKIN, "skin"));
-        const head = new THREE.Group();
-        head.position.y = 0.84;
-        g.add(head);
-        head.add(M(G.sph, mat(SKIN, "skin"), [0, 0, 0], [0.46, 0.42, 0.42], [0, 0, 0], 0.025));
-        head.add(M(G.hair, hair, [0, 0.03, -0.02], [0.5, 0.5, 0.48], [-0.42, 0, 0], 0.025));
-        head.add(M(G.sph, hair, [0, -0.08, -0.14], [0.48, 0.42, 0.36], [0, 0, 0], 0.025));
-        for (let k = -2; k <= 2; k++) head.add(M(G.cone, hair, [k * 0.1, 0.18, 0.33], [0.08, 0.2, 0.06], [-2.6, 0, k * 0.15], 0.06));
-        for (const s of [-1, 1]) head.add(M(G.cap, hair, [s * 0.42, -0.2, 0.02], [0.08, 0.18, 0.07], [0, 0, s * 0.15], 0.06));
-        head.add(
-          strand(
-            [
-              [0, 0.42, 0],
-              [0.03, 0.58, 0.04],
-              [0.12, 0.66, 0.02],
-              [0.18, 0.6, -0.02],
-            ],
-            0.035,
-            hair,
-          ),
-        );
-        return {
-          head,
-          body,
-          arms: a,
-          blink: face(head, [0.46, 0.42, 0.42], {
-            eye: "star",
-            iris: "#ff5a7a",
-            iris2: "#5a0a2a",
-            iris3: "#ffd0dc",
-            lashes: 2,
-            size: 1.2,
-            gap: 0.18,
-            mouth: "open",
-            blushLines: true,
-          }),
-          top: 1.5,
-        };
-      },
-    },
-    {
-      name: "Anime fantasy",
-      ratio: "1.2 : 1",
-      fin: "skin",
-      tags: ["twin tail", "mắt nhiều lớp", "áo choàng"],
-      desc: "Chibi anime cổ điển: mắt gradient nhiều lớp highlight và mi cong, tóc hai bím dài, áo choàng và nơ, viền mảnh.",
-      bg: 0xeadcff,
-      build(g) {
-        const body = new THREE.Group();
-        g.add(body);
-        const hair = mat(0x9fe3ff, "skin"),
-          dress = mat(0x2a2050, "skin");
-        body.add(M(G.cone, dress, [0, 0.27, 0], [0.26, 0.42, 0.26], [0, 0, 0], 0.04));
-        body.add(M(G.tor, mat(0xffffff, "skin"), [0, 0.08, 0], [0.26, 0.26, 0.4], [Math.PI / 2, 0, 0]));
-        body.add(M(G.cone, mat(0x6a3cff, "skin", { side: THREE.DoubleSide }), [0, 0.3, -0.07], [0.3, 0.46, 0.24], [0.15, 0, 0]));
-        for (const s of [-1, 1]) body.add(M(G.cone, mat(0xff5a9a, "skin"), [s * 0.07, 0.45, 0.13], [0.05, 0.1, 0.03], [0, 0, (s * Math.PI) / 2]));
-        const a = arms(body, dress, 0.42, 0.19, 0.08, mat(SKIN, "skin"));
-        const head = new THREE.Group();
-        head.position.y = 0.88;
-        head.rotation.z = 0.08;
-        g.add(head);
-        head.add(M(G.sph, mat(SKIN, "skin"), [0, 0, 0], [0.42, 0.39, 0.39], [0, 0, 0], 0.025));
-        head.add(M(G.hair, hair, [0, 0.03, -0.02], [0.46, 0.46, 0.45], [-0.38, 0, 0], 0.025));
-        head.add(M(G.sph, hair, [0, -0.06, -0.13], [0.44, 0.38, 0.34], [0, 0, 0], 0.025));
-        for (let k = -3; k <= 3; k++) head.add(M(G.cone, hair, [k * 0.075, 0.16, 0.31], [0.06, 0.2, 0.05], [-2.55, 0, k * 0.12], 0.06));
-        for (const s of [-1, 1]) {
-          head.add(M(G.sph, mat(0xff5a9a, "skin"), [s * 0.36, 0.22, -0.08], 0.07));
-          head.add(
-            strand(
-              [
-                [s * 0.4, 0.2, -0.1],
-                [s * 0.62, 0.0, -0.15],
-                [s * 0.6, -0.4, -0.1],
-                [s * 0.5, -0.7, -0.05],
-              ],
-              0.1,
-              hair,
-            ),
-          );
-        }
-        return {
-          head,
-          body,
-          arms: a,
-          blink: face(head, [0.42, 0.39, 0.39], { eye: "anime", iris: "#3fd0c0", iris2: "#0a3a4a", iris3: "#c8fff4", lashes: 3, size: 1.12, mouth: "smile" }),
-          top: 1.45,
-        };
-      },
-    },
-    {
-      name: "Jelly bean",
-      ratio: "1 : 0.8",
-      fin: "matte",
-      tags: ["thân hạt đậu", "mắt tròn trắng", "màu đặc"],
-      desc: "Một khối hạt đậu liền, mắt trắng tròn đồng tử nhỏ không highlight, tay chân ngắn. Đọc rõ ở kích thước nhỏ, hợp làm subagent.",
-      bg: 0xfff0b8,
-      build(g) {
-        const body = new THREE.Group();
-        g.add(body);
-        const m = mat(0xff6a8a, "glossy");
-        body.add(M(G.cap, m, [0, 0.5, 0], [0.3, 0.26, 0.27]));
-        for (const s of [-1, 1]) body.add(M(G.cap, m, [s * 0.12, 0.08, 0], [0.08, 0.06, 0.08]));
-        const a = arms(body, m, 0.5, 0.3, 0.06);
-        const head = new THREE.Group();
-        head.position.y = 0.66;
-        g.add(head);
-        head.add(M(G.cyl, mat(0x2a2a2a, "matte"), [0, 0.24, 0], [0.12, 0.03, 0.12]));
-        head.add(M(G.cyl, mat(0x2a2a2a, "matte"), [0, 0.31, 0], [0.08, 0.12, 0.08]));
-        return {
-          head,
-          body,
-          arms: a,
-          blink: face(head, [0.305, 0.3, 0.29], { eye: "bean", size: 0.85, gap: 0.14, eyeY: 0.42, mouth: "smile", blush: false }),
-          top: 1.2,
-        };
-      },
-    },
-    {
-      name: "Plush animal",
-      ratio: "1.4 : 1",
-      fin: "plush",
-      tags: ["vải nhung", "mắt nút", "nơ"],
-      desc: "Thú bông kiểu nhân vật dễ thương Nhật: đầu bầu dục rất to, mắt nút đen hai chấm sáng, mũi nhỏ, nơ trên tai, chất vải có sheen.",
-      bg: 0xffe2ec,
-      build(g) {
-        const body = new THREE.Group();
-        g.add(body);
-        const fur = mat(0xffffff, "plush");
-        body.add(M(G.sph, fur, [0, 0.27, 0], [0.24, 0.26, 0.22]));
-        for (const s of [-1, 1]) body.add(M(G.sph, fur, [s * 0.1, 0.04, 0.06], [0.08, 0.05, 0.1]));
-        body.add(M(G.sph, mat(0xff9ab8, "plush"), [0, 0.3, 0.18], [0.1, 0.1, 0.05]));
-        const a = arms(body, fur, 0.38, 0.2, 0.06);
-        const head = new THREE.Group();
-        head.position.y = 0.8;
-        g.add(head);
-        head.add(M(G.sph, fur, [0, 0, 0], [0.5, 0.4, 0.42]));
-        for (const s of [-1, 1]) head.add(M(G.sph, fur, [s * 0.3, 0.32, 0], [0.13, 0.14, 0.09]));
-        for (const s of [-1, 1]) head.add(M(G.cone, mat(0xff4f7a, "plush"), [0.28 + s * 0.09, 0.42, 0.06], [0.08, 0.14, 0.05], [0, 0, (s * Math.PI) / 2]));
-        head.add(M(G.sph, mat(0xffd34f, "plush"), [0, -0.08, 0.41], [0.05, 0.035, 0.03]));
-        return { head, body, arms: a, blink: face(head, [0.5, 0.4, 0.42], { eye: "button", size: 0.75, gap: 0.2, mouth: "none" }), top: 1.3 };
-      },
-    },
-    {
-      name: "Avatar 3D",
-      ratio: "1 : 1.1",
-      fin: "skin",
-      tags: ["kiểu emoji avatar", "hoodie", "da bóng nhẹ"],
-      desc: "Avatar 3D kiểu emoji: đầu cầu tỉ lệ cân, tóc phủ đầy, mắt đơn giản, áo hoodie. Gần người thật nhất, dễ đọc với người dùng phổ thông.",
-      bg: 0xd6f0e4,
-      build(g) {
-        const body = new THREE.Group();
-        g.add(body);
-        const hood = mat(0x3fb27f, "matte");
-        body.add(M(G.cap, hood, [0, 0.36, 0], [0.24, 0.16, 0.2]));
-        body.add(M(G.tor, hood, [0, 0.58, -0.04], [0.18, 0.18, 0.5], [1.3, 0, 0]));
-        for (const s of [-1, 1]) {
-          body.add(M(G.cyl, mat(0x2a3448, "matte"), [s * 0.1, 0.1, 0], [0.08, 0.2, 0.08]));
-          body.add(
-            strand(
-              [
-                [s * 0.06, 0.56, 0.17],
-                [s * 0.065, 0.46, 0.2],
-                [s * 0.07, 0.38, 0.2],
-              ],
-              0.012,
-              mat(0xffffff, "matte"),
-            ),
-          );
-        }
-        const a = arms(body, hood, 0.5, 0.25, 0.1, mat(SKIN, "skin"));
-        const head = new THREE.Group();
-        head.position.y = 0.98;
-        g.add(head);
-        head.add(M(G.sph, mat(0xf2c4a4, "skin"), [0, 0, 0], [0.36, 0.38, 0.35]));
-        for (const s of [-1, 1]) head.add(M(G.sph, mat(0xf2c4a4, "skin"), [s * 0.35, -0.02, 0], [0.06, 0.08, 0.05]));
-        head.add(M(G.hair, mat(0x3a2418, "skin"), [0, 0.06, -0.02], [0.39, 0.4, 0.38], [-0.25, 0, 0]));
-        head.add(M(G.sph, mat(0xf2c4a4, "skin"), [0, -0.05, 0.35], [0.05, 0.04, 0.04]));
-        return {
-          head,
-          body,
-          arms: a,
-          blink: face(head, [0.36, 0.38, 0.35], { eye: "dot", size: 0.8, gap: 0.15, brows: true, mouth: "smile", blush: false }),
-          top: 1.45,
-        };
-      },
-    },
-    {
-      name: "Handmade clay",
-      ratio: "1.2 : 1",
-      fin: "clay",
-      tags: ["nặn tay", "bề mặt gồ", "màu đất"],
-      desc: "Như nặn bằng đất sét thật: khối hơi méo, bề mặt gồ ghề, màu đất ấm, mắt chấm đơn giản, mũi bầu.",
-      bg: 0xf0e2cc,
-      build(g) {
-        const body = new THREE.Group();
-        g.add(body);
-        const clay = mat(0xd9824a, "clay");
-        body.add(M(lumpy(1, 0.05), clay, [0, 0.3, 0], [0.24, 0.27, 0.22]));
-        for (const s of [-1, 1]) body.add(M(lumpy(2 + s, 0.06), mat(0x7a5a3a, "clay"), [s * 0.1, 0.05, 0.03], [0.08, 0.06, 0.1]));
-        const a = arms(body, clay, 0.42, 0.22, 0.07);
-        const head = new THREE.Group();
-        head.position.y = 0.86;
-        head.rotation.z = -0.07;
-        g.add(head);
-        head.add(M(lumpy(4, 0.035), mat(0xf0c8a0, "clay"), [0, 0, 0], [0.4, 0.37, 0.37]));
-        head.add(M(lumpy(5, 0.08), mat(0x5a3a2a, "clay"), [0, 0.15, -0.04], [0.42, 0.3, 0.4]));
-        head.add(M(G.sph, mat(0xe8a080, "clay"), [0, -0.06, 0.37], [0.07, 0.055, 0.05]));
-        return { head, body, arms: a, blink: face(head, [0.405, 0.375, 0.375], { eye: "dot", size: 0.7, gap: 0.16, eyeY: 0.5, mouth: "smile" }), top: 1.4 };
-      },
-    },
-    {
-      name: "Spooky cute",
-      ratio: "1.2 : 1",
-      fin: "matte",
-      tags: ["Halloween", "mũ trùm", "tím đen"],
-      desc: "Dễ thương kiểu ma quái: áo choàng trùm đầu dài, sừng nhỏ, đuôi nhọn, đôi cánh dơi tí hon. Tông đen tím kem.",
-      bg: 0x2a2140,
-      build(g) {
-        const body = new THREE.Group();
-        g.add(body);
-        const cloak = mat(0x2a2236, "matte");
-        body.add(M(G.cone, cloak, [0, 0.3, 0], [0.3, 0.6, 0.28]));
-        const wing = new THREE.Shape();
-        wing.moveTo(0, 0);
-        wing.lineTo(0.3, 0.14);
-        wing.lineTo(0.28, -0.02);
-        wing.lineTo(0.2, 0.03);
-        wing.lineTo(0.14, -0.05);
-        wing.lineTo(0.07, 0);
-        wing.lineTo(0, -0.08);
-        for (const s of [-1, 1]) {
-          const w = new THREE.Mesh(new THREE.ShapeGeometry(wing), mat(0x5a3a8a, "matte", { side: THREE.DoubleSide }));
-          w.scale.set(s, 1, 1);
-          w.position.set(s * 0.08, 0.5, -0.2);
-          w.rotation.y = s * -0.5;
-          body.add(w);
-        }
-        body.add(
-          strand(
-            [
-              [0, 0.15, -0.22],
-              [0, 0.1, -0.4],
-              [0.1, 0.2, -0.5],
-              [0.14, 0.3, -0.45],
-            ],
-            0.03,
-            cloak,
-          ),
-        );
-        const a = arms(body, cloak, 0.42, 0.24, 0.08, mat(0xfff2e4, "matte"));
-        const head = new THREE.Group();
-        head.position.y = 0.86;
-        g.add(head);
-        head.add(M(G.sph, mat(0xfff2e4, "matte"), [0, 0, 0], [0.4, 0.37, 0.37]));
-        const hood = M(G.sph, cloak, [0, 0.03, -0.05], [0.47, 0.45, 0.44]);
-        head.add(hood);
-        hood.material.side = THREE.DoubleSide;
-        hood.geometry = new THREE.SphereGeometry(1, 40, 28, Math.PI * 0.85, Math.PI * 1.3);
-        for (const s of [-1, 1]) head.add(M(G.cone, mat(0xffe08a, "matte"), [s * 0.17, 0.43, 0.08], [0.05, 0.14, 0.05], [0, 0, s * -0.3]));
-        return {
-          head,
-          body,
-          arms: a,
-          blink: face(head, [0.4, 0.37, 0.37], { eye: "anime", iris: "#ffb03a", iris2: "#6a2a0a", iris3: "#fff0c0", size: 1.05, mouth: "cat" }),
-          top: 1.4,
-        };
-      },
-    },
-    {
-      name: "Mochi blob",
-      ratio: "1 : 0",
-      fin: "clay",
-      tags: ["một khối", "mặt nhỏ", "hình đồ ăn"],
-      desc: "Nhân vật một khối đáy phẳng kiểu bánh mochi hay nắm cơm: không cổ, tay là hai chấm, mặt nhỏ ở giữa. Rất dễ thương khi xếp đông.",
-      bg: 0xe4f6dc,
-      build(g) {
-        const body = new THREE.Group();
-        g.add(body);
-        const dough = mat(0xfffaf0, "clay");
-        const head = new THREE.Group();
-        head.position.y = 0.36;
-        g.add(head);
-        head.add(M(G.sph, dough, [0, 0, 0], [0.5, 0.38, 0.45]));
-        head.add(M(G.sph, mat(0xff8fb1, "clay"), [0, -0.18, 0.4], [0.04, 0.04, 0.02]));
-        const a = [-1, 1].map((s) => {
-          const o = new THREE.Group();
-          o.position.set(s * 0.46, 0.22, 0.12);
-          o.add(M(G.sph, dough, [0, 0, 0], [0.07, 0.06, 0.07]));
-          body.add(o);
-          return o;
-        });
-        return { head, body, arms: a, blink: face(head, [0.5, 0.38, 0.45], { eye: "dot", size: 0.65, gap: 0.12, eyeY: 0.45, mouth: "w" }), top: 0.85 };
-      },
-    },
-    {
-      name: "Kemono plush",
-      ratio: "1.3 : 1",
-      fin: "plush",
-      tags: ["tai cáo", "đuôi bông", "nhung"],
-      desc: "Người tai thú: tai cáo trong hồng, đuôi to bông xù, má hồng có vạch. Chất nhung mềm, màu cam kem.",
-      bg: 0xffe8d0,
-      build(g) {
-        const body = new THREE.Group();
-        g.add(body);
-        const fur = mat(0xff9a4a, "plush"),
-          cream = mat(0xfff4e4, "plush");
-        body.add(M(G.cap, cream, [0, 0.3, 0], [0.2, 0.12, 0.18]));
-        body.add(M(G.tor, mat(0xd6304a, "plush"), [0, 0.47, 0], [0.13, 0.13, 0.5], [Math.PI / 2, 0, 0]));
-        for (const s of [-1, 1]) body.add(M(G.sph, fur, [s * 0.09, 0.05, 0.03], [0.08, 0.06, 0.1]));
-        const tail = M(G.sph, fur, [0.18, 0.28, -0.3], [0.14, 0.28, 0.14], [-0.6, 0, -0.5]);
-        tail.add(M(G.sph, cream, [0, 0.75, 0], [0.7, 0.4, 0.7]));
-        body.add(tail);
-        const a = arms(body, cream, 0.44, 0.2, 0.08, fur);
-        const head = new THREE.Group();
-        head.position.y = 0.86;
-        head.rotation.z = 0.06;
-        g.add(head);
-        head.add(M(G.sph, mat(SKIN, "plush"), [0, 0, 0], [0.42, 0.39, 0.39]));
-        head.add(M(G.hair, fur, [0, 0.03, -0.02], [0.46, 0.46, 0.45], [-0.38, 0, 0]));
-        head.add(M(G.sph, fur, [0, -0.08, -0.12], [0.44, 0.36, 0.33]));
-        for (const s of [-1, 1]) {
-          head.add(M(G.cone, fur, [s * 0.24, 0.42, -0.02], [0.13, 0.26, 0.09], [0, 0, s * -0.3]));
-          head.add(M(G.cone, mat(0xffc0cc, "plush"), [s * 0.235, 0.4, 0.04], [0.07, 0.16, 0.03], [0, 0, s * -0.3]));
-        }
-        return {
-          head,
-          body,
-          arms: a,
-          blink: face(head, [0.42, 0.39, 0.39], {
-            eye: "anime",
-            iris: "#ffcc33",
-            iris2: "#7a3a00",
-            iris3: "#fff4c0",
-            size: 1.05,
-            mouth: "cat",
-            blushLines: true,
-          }),
-          top: 1.5,
-        };
-      },
-    },
-    {
-      name: "Mini robot",
-      ratio: "1.1 : 1",
-      fin: "glossy",
-      tags: ["nhựa bóng", "mắt màn hình", "ăng-ten"],
-      desc: "Robot mini nhựa bóng bo góc, mặt là màn hình đen với mắt phát sáng, ăng-ten có bóng đèn. Hợp làm task nền hoặc workflow.",
-      bg: 0xdce8f6,
-      build(g) {
-        const body = new THREE.Group();
-        g.add(body);
-        const shell = mat(0xf4f6fa, "glossy"),
-          acc = mat(0xff7a4a, "glossy");
-        body.add(M(G.rbox, shell, [0, 0.32, 0], [0.4, 0.36, 0.3]));
-        body.add(M(G.cyl, mat(0x64d2ff, "glossy", { emissive: 0x2a8ac0, emissiveIntensity: 0.6 }), [0, 0.36, 0.155], [0.06, 0.02, 0.06], [Math.PI / 2, 0, 0]));
-        for (const s of [-1, 1]) body.add(M(G.rbox, acc, [s * 0.1, 0.07, 0], [0.13, 0.14, 0.18]));
-        const a = arms(body, acc, 0.44, 0.26, 0.07, shell);
-        const head = new THREE.Group();
-        head.position.y = 0.86;
-        g.add(head);
-        head.add(M(G.rbox, shell, [0, 0, 0], [0.7, 0.56, 0.56]));
-        head.add(M(G.rbox, mat(0x101420, "glossy"), [0, -0.01, 0.2], [0.56, 0.38, 0.2]));
-        const eyesM = new THREE.MeshBasicMaterial({ color: 0x64d2ff }),
-          eyes = new THREE.Group();
-        head.add(eyes);
-        for (const s of [-1, 1]) eyes.add(M(G.cap, eyesM, [s * 0.12, 0.0, 0.305], [0.04, 0.035, 0.01]));
-        const shut = new THREE.Group();
-        head.add(shut);
-        for (const s of [-1, 1]) shut.add(M(G.box, eyesM, [s * 0.12, -0.01, 0.305], [0.1, 0.02, 0.01]));
-        shut.visible = false;
-        for (const s of [-1, 1]) head.add(M(G.cyl, acc, [s * 0.36, 0, 0], [0.1, 0.05, 0.1], [0, 0, Math.PI / 2]));
-        head.add(M(G.cyl, mat(0x444444, "metal"), [0, 0.36, 0], [0.012, 0.16, 0.012]));
-        head.add(M(G.sph, mat(0xff7a4a, "glossy", { emissive: 0xff5a2a, emissiveIntensity: 0.8 }), [0, 0.46, 0], 0.05));
-        return {
-          head,
-          body,
-          arms: a,
-          blink: (c) => {
-            eyes.visible = !c;
-            shut.visible = c;
-          },
-          top: 1.5,
-        };
-      },
-    },
-  ];
-
-  /** Outfit for a stable key (an agent name): random-looking but the same every time. */
-  function outfitFor(key) {
-    const ids = Object.keys(OUTFITS);
-    let h = 0;
-    for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    return ids[h % ids.length];
-  }
-  /** One chibi of style `i` wearing `outfit`, as a rig: { g, head, body, arms, blink(closed), top, headY, tilt }. */
-  /** Skin tones and near-whites stay as they are when a chibi is recoloured. */
-  const KEEP = new Set([0xffe3d6, 0xf2c4a4, 0xf0c8a0, 0xfff2e4, 0xfff4e4, 0xfffaf0, 0xffffff, 0xf6e8dc, 0xf6e4e9, 0xffe8d0]);
-  /** Shifts the hue of every coloured part (hair, clothes, outfit) by `hue` turns, so each agent gets its own colours. */
-  function reskin(g, hue) {
-    const hsl = {};
-    g.traverse((o) => {
-      const m = o.isMesh && o.material;
-      if (!m || m === INK || m.map || !m.color || KEEP.has(m.color.getHex())) return;
-      m.color.getHSL(hsl);
-      if (hsl.s < 0.18) return;
-      m.color.setHSL((hsl.h + hue) % 1, hsl.s, hsl.l);
-    });
-  }
-  /** One chibi of style `i` wearing `outfit`, recoloured by `hue` (0 to 1, 0 keeps the style's own colours), as a rig:
-   * { g, head, body, arms, blink(closed), top, headY, tilt }. */
-  function makeChibi(i, outfit = "none", hue = 0) {
-    const g = new THREE.Group(),
-      rig = STYLES[i].build(g);
-    Object.assign(rig, { g, headY: rig.head.position.y, tilt: rig.head.rotation.z });
-    dress(rig, outfit);
-    if (hue) reskin(g, hue);
-    return rig;
-  }
-  /** A stable 0..1 number from a key, for picking skins. */
-  function hashOf(key) {
-    let h = 2166136261;
-    for (const ch of key) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
-    return h / 4294967296;
-  }
-  return { setHigh, G, INK, STYLES, OUTFITS, dress, sweat, anger, tears, bubble, zz, outfitFor, makeChibi, hashOf };
-}
-
-return { chibiLib };
-})();
 // ── src/office/ambience.js ──
 // The Office's ambience (docs/office-view-spec.md section 8): season, weather, time of day and festival, each chosen
 // or "auto". This file only decides the values; scene.js turns them into light, sky, materials and decorations.
@@ -2458,19 +1338,18 @@ function resolveAmbience(pick, d = new Date()) {
 // lobby is by the door on the left wall, the bar kitchen is at the back right, and the glass room at the front right
 // is the PM room. The draft was drawn for smaller characters, so its measures are scaled up here.
 const mapLoft = (kit) => {
-  const { G, M, WK, addAgent, anchors, bookshelf, envModel, floorTex, glow, hemi, keep, kitProp, label, makeCourier, plant, realMat, scene, spots, tex, toon } =
+  const { G, M, WK, addAgent, anchors, bookshelf, envModel, glow, hemi, keep, kitProp, label, makeCourier, plant, realMat, scene, spots, tex, toon } =
     kit;
   return {
     name: "Loft gạch",
     env: ["hanging_industrial_lamp", "metal_stool_01", "modern_coffee_table_01", "sofa_03"], // its own scenery (OFFICE_ENV)
     layout({ T, plans, st, GAP }) {
-      const P = WK.people, // people are smaller than chibis and sit closer: the same plan, at a person's scale
-        STEP = P ? 2.0 : 3.7, // desk to desk
-        SUB = 1.3, // people only: a subagent's desk, beside its parent's
-        COL = P ? 3.2 : 4.6, // the room a column takes left of the row
-        ROWD = P ? 3.4 : 5.0, // the depth a row takes with its chairs
-        LEAD = P ? 1.0 : 1.4,
-        GAPH = P ? 2.6 : 3.6, // between two clusters
+      const STEP = 2.0, // desk to desk
+        SUB = 1.3, // a subagent's desk, beside its parent's
+        COL = 3.2, // the room a column takes left of the row
+        ROWD = 3.4, // the depth a row takes with its chairs
+        LEAD = 1.0,
+        GAPH = 2.6, // between two clusters
         H = 9.2,
         TOP = 3.8, // mezzanine deck
         HUE = [0x7c7cf5, 0x2bb7a3, 0xf59e42, 0xe5669a, 0x4f8cff, 0xb8c24a];
@@ -2479,7 +1358,7 @@ const mapLoft = (kit) => {
         let x = 0;
         const at = wt.agents.map((a) => {
           const here = x;
-          x += STEP + (P ? (a.subs?.length ?? 0) * SUB : 0);
+          x += STEP + (a.subs?.length ?? 0) * SUB;
           return here;
         });
         return [...at, Math.max(STEP, x)];
@@ -2501,8 +1380,8 @@ const mapLoft = (kit) => {
           w = Math.max(w, off + hs.at(-1));
           let depth = ROWD;
           if (v) {
-            rows.push({ wt: v, x: P ? 0.8 : 1.0, z: z + ROWD, col: true, at: vs });
-            depth = Math.max(depth, ROWD + vs.at(-1) - (P ? 0.6 : 1.4));
+            rows.push({ wt: v, x: 0.8, z: z + ROWD, col: true, at: vs });
+            depth = Math.max(depth, ROWD + vs.at(-1) - 0.6);
           } else if (nx) {
             rows.push({ wt: nx, x: STEP / 2, z: z + ROWD + LEAD, col: false, at: vs });
             w = Math.max(w, vs.at(-1));
@@ -2516,8 +1395,8 @@ const mapLoft = (kit) => {
         front = hoods.filter((_, i) => i % 2 === 1),
         rowW = (l) => l.reduce((a, h) => a + h.w + GAPH, 0),
         LBW = Math.max(st.SW + 1.4, 14), // left band: mezzanine, sofa corner, lobby
-        RBW = P ? 11 : 13, // right band: kitchen, PM room
-        CW = Math.max(rowW(back), rowW(front), P ? 10 : 16) + 2,
+        RBW = 11, // right band: kitchen, PM room
+        CW = Math.max(rowW(back), rowW(front), 10) + 2,
         W = LBW + CW + RBW,
         dBack = Math.max(st.SD + 0.6, 8.5, ...back.map((h) => h.d + 3)),
         dFront = Math.max(17.5, ...front.map((h) => h.d + 3)), // sofa corner, then the lobby by the door
@@ -2565,7 +1444,7 @@ const mapLoft = (kit) => {
         return m;
       };
       const pendant = (x, z, y = TOP + 0.2, c = 0x24201f) => {
-        const real = WK.people && envModel("hanging_industrial_lamp", { h: 0.5 });
+        const real = envModel("hanging_industrial_lamp", { h: 0.5 });
         if (!real) return pendantDraft(x, z, y, c);
         real.position.set(x, y - 0.35, z);
         add(real, B(0.02, H - y - 0.15, 0.02, x, y + 0.15, z, steel));
@@ -2585,7 +1464,7 @@ const mapLoft = (kit) => {
       };
       const palm = (x, z, k = 1.8) => {
         const pl = plant(T);
-        pl.scale.setScalar(WK.people ? 0.75 + k * 0.2 : k); // the demo's plant is already a person's size
+        pl.scale.setScalar(0.75 + k * 0.2); // the demo's plant is already a person's size
         pl.position.set(x, 0, z);
         add(pl);
       };
@@ -2593,7 +1472,7 @@ const mapLoft = (kit) => {
         const g = new THREE.Group();
         g.position.set(x, 0, z);
         g.rotation.y = ry;
-        const real = WK.people && envModel("sofa_03", { w: len });
+        const real = envModel("sofa_03", { w: len });
         if (real) {
           g.add(real);
           add(g);
@@ -2608,33 +1487,12 @@ const mapLoft = (kit) => {
       scene.fog = new THREE.Fog(0x1c1411, 70, 130);
       hemi.color.setHex(0xffe6cc);
       hemi.groundColor.setHex(0x6a5040);
-      const brick = (len) =>
-        WK.people
-          ? realMat("brick", len, H)
-          : toon(0xffffff, {
-              map: tex(
-                256,
-                256,
-                (g, w, h) => {
-                  let sd = 7;
-                  const r = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
-                  g.fillStyle = "#927f6c";
-                  g.fillRect(0, 0, w, h);
-                  for (let row = 0; row < 8; row++)
-                    for (let c = -1; c < 4; c++) {
-                      const k = r();
-                      g.fillStyle = `hsl(${12 + r() * 10},${k > 0.93 ? 16 : 40 + r() * 16}%,${k < 0.12 ? 26 : 34 + r() * 11}%)`;
-                      g.fillRect(c * 64 + (row % 2 ? 32 : 0) + 2, row * 32 + 2, 60, 28);
-                    }
-                },
-                [len / 2.4, H / 2.4],
-              ),
-            });
+      const brick = (len) => realMat("brick", len, H);
       add(
         B(W + 1.2, 0.9, D + 1.2, 0, -1.02, zc, 0x2a211c),
         M(
           G.box,
-          WK.people ? realMat("floor", W, D) : toon(0xffffff, { map: floorTex(["#a9743f", "#9c6936", "planks"], [W / 3, D / 3]) }),
+          realMat("floor", W, D),
           [0, -0.05, zc],
           [W, 0.1, D],
         ),
@@ -2655,7 +1513,7 @@ const mapLoft = (kit) => {
       // tall steel windows with late sun, and the light they throw on the floor
       // kept and tagged: the time of day and the weather tint the sky behind the glass
       const winM = keep(
-        "loftWin" + !!WK.people,
+        "loftWin",
         () =>
           new THREE.MeshBasicMaterial({
             userData: { amb: "window" },
@@ -2666,8 +1524,7 @@ const mapLoft = (kit) => {
               gr.addColorStop(1, "#ff9a6b");
               g.fillStyle = gr;
               g.fillRect(0, 0, 64, 128);
-              if (!WK.people) return;
-              // people mode: the city in front of the low sun
+              // the city in front of the low sun
               let sd = 5;
               const r = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
               for (let x = 0; x < 64;) {
@@ -2686,7 +1543,7 @@ const mapLoft = (kit) => {
         glow(0xffb060, { transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false, userData: { amb: "sunpatch" } }),
       );
       const halfDisc = new THREE.CircleGeometry(1, 32, 0, Math.PI),
-        archM = WK.people ? keep("loftArch", () => glow(0xffd9a0, { userData: { amb: "window" } })) : winM; // above the skyline there is only sky
+        archM = keep("loftArch", () => glow(0xffd9a0, { userData: { amb: "window" } })); // above the skyline there is only sky
       const win = (x, z, side, w = 4.6, y0 = 3.6, h = 3.4) => {
         const g = new THREE.Group();
         g.position.set(x, 0, z);
@@ -2802,7 +1659,7 @@ const mapLoft = (kit) => {
       const iZ = zB + 4.0;
       add(B(kL - 3.6, 1.05, 1.2, kX - 0.4, 0, iZ, 0xf1ece4, 0.02), B(kL - 3.3, 0.1, 1.4, kX - 0.4, 1.05, iZ, wood));
       for (let k = 0; k < 4; k++) {
-        const stool = WK.people && envModel("metal_stool_01", { h: 0.74 });
+        const stool = envModel("metal_stool_01", { h: 0.74 });
         if (stool) {
           stool.position.set(kX - 2.8 + k * 1.6, 0, iZ + 1.25);
           add(stool);
@@ -2895,21 +1752,14 @@ const mapLoft = (kit) => {
           cat.position.set(x0 + LBW + 1.2, 0, GAP / 2 + 3.2);
           add(cat);
           for (const h of hoods) {
-            const rw = h.w + (P ? 1.4 : 2.2),
-              rd = h.d + (P ? 0.8 : 1.6),
-              rx = h.x + h.w / 2 - (P ? 0 : 0.3),
+            const rw = h.w + 1.4,
+              rd = h.d + 0.8,
+              rx = h.x + h.w / 2,
               rz = h.z + h.d / 2,
               hx = "#" + new THREE.Color(h.hue).lerp(new THREE.Color(0xffffff), 0.35).getHexString();
-            // people mode: woven rugs in muted tones, as in the walk demo; chibis: the draft's bright felt
-            const [outer, inner] = WK.people
-              ? [
-                  [0x2c2623, 0.8],
-                  [0x3a322d, 0.86],
-                ]
-              : [
-                  [0x3a2a22, 0.35],
-                  [0xf1e6d6, 0.55],
-                ];
+            // woven rugs in muted tones, as in the walk demo
+            const outer = [0x2c2623, 0.8],
+              inner = [0x3a322d, 0.86];
             add(
               rug(rw, rd, rx, rz, new THREE.Color(h.hue).lerp(new THREE.Color(outer[0]), outer[1]).getHex(), 0.004),
               rug(rw - 0.7, rd - 0.7, rx, rz, new THREE.Color(h.hue).lerp(new THREE.Color(inner[0]), inner[1]).getHex(), 0.008),
@@ -2924,7 +1774,7 @@ const mapLoft = (kit) => {
               edge: hx + "88",
               font: `800 44px "${kit.FONT}", sans-serif`,
             });
-            rl.position.set(rx, P ? 3.4 : 4.9, rz - rd / 2 + 0.5);
+            rl.position.set(rx, 3.4, rz - rd / 2 + 0.5);
             add(rl);
             for (const r of h.rows) {
               const C2 = new THREE.Group(),
@@ -2939,17 +1789,16 @@ const mapLoft = (kit) => {
                 const at = r.at[k],
                   dir = r.col ? -1 : 1; // a column runs towards the front: that is -x in its own turned frame
                 addAgent(T, a, C2, dir * at, 0, false, look + k * 5);
-                // people: the subagents sit in the same line, right beside their parent, not in a huddle before its desk
-                if (P)
-                  kit.agents3d.filter((x) => x.data.helper && x.data.parentId === a.id).forEach((hp, j) => hp.group.position.set(dir * (1.65 + j * SUB), 0, 0));
-                const dk = P ? 0.52 : 0.8, // the desk is this far in front of the sitter
+                // the subagents sit in the same line, right beside their parent, not in a huddle before its desk
+                kit.agents3d.filter((x) => x.data.helper && x.data.parentId === a.id).forEach((hp, j) => hp.group.position.set(dir * (1.65 + j * SUB), 0, 0));
+                const dk = 0.52, // the desk is this far in front of the sitter
                   wx = h.x + r.x + (r.col ? dk : at),
                   wz = h.z + r.z + (r.col ? at : dk);
-                pendant(wx, wz, P ? 2.9 : TOP + 0.2);
+                pendant(wx, wz, 2.9);
               });
               look += 4;
               const span = r.at.at(-1) - STEP;
-              sign(`${r.wt.name}  ·  ${r.wt.branch}`, h.x + r.x + (r.col ? -0.2 : span / 2), P ? 2.5 : 3.5, h.z + r.z + (r.col ? span / 2 : -0.5));
+              sign(`${r.wt.name}  ·  ${r.wt.branch}`, h.x + r.x + (r.col ? -0.2 : span / 2), 2.5, h.z + r.z + (r.col ? span / 2 : -0.5));
               r.wt.ports.forEach(([port, cmd], pi) => {
                 const l = label(`:${port} ${cmd}`, { kind: "port", color: "#7cf0b9", size: 0.3 });
                 l.position.set(h.x + r.x + (r.col ? -0.9 : -1.3), 1.6 - pi * 0.5, h.z + r.z + (r.col ? -1.2 : -0.6));
@@ -2980,7 +1829,7 @@ const mapLoft = (kit) => {
           add(rug(LWd - 0.6, LDp - 1.0, ...at(0, 0), 0x7a3b3b, 0.004));
           sofa(...at(0, -LDp / 2 + 1.1), 0, 4.2);
           sofa(...at(-LWd / 2 + 1.0, 0.6), Math.PI / 2, 3.0);
-          const table = WK.people && envModel("modern_coffee_table_01", { w: 1.3 });
+          const table = envModel("modern_coffee_table_01", { w: 1.3 });
           if (table) {
             table.position.set(R.position.x + 0.2, 0, R.position.z + 0.6);
             add(table);
@@ -3198,7 +2047,7 @@ const mapPods = (kit) => {
       };
       /** A model of this floor's scenery at (x, y, z) turned by ry, or false without it (the caller draws a stand-in). */
       const real = (id, fit, x, z, ry = 0, y = 0) => {
-        const m = WK.people && envModel(id, fit);
+        const m = envModel(id, fit);
         if (!m) return false;
         m.position.set(x, y, z);
         m.rotation.y = ry;
@@ -3208,7 +2057,7 @@ const mapPods = (kit) => {
       const palm = (x, z, k = 1.6) => {
         if (real("potted_plant_02", { h: 0.7 + k * 0.3 }, x, z, x + z)) return; // this floor's plant, not the loft's
         const pl = plant(T);
-        pl.scale.setScalar(WK.people ? 0.75 + k * 0.2 : k);
+        pl.scale.setScalar(0.75 + k * 0.2);
         pl.position.set(x, 0, z);
         add(pl);
       };
@@ -3216,7 +2065,7 @@ const mapPods = (kit) => {
         const g = new THREE.Group();
         g.position.set(x, 0, z);
         g.rotation.y = ry;
-        const real = WK.people && envModel("sofa_03", { w: len });
+        const real = envModel("sofa_03", { w: len });
         if (real) g.add(real);
         else {
           g.add(B(len, 0.34, 0.9, 0, 0.12, 0, c, 0.03), B(len, 0.55, 0.2, 0, 0.4, -0.38, c, 0.03));
@@ -3567,7 +2416,6 @@ const MARKUP = `<div id="of-app">
     <div id="of-loading" role="status" hidden>Đang tải văn phòng…</div>
     <nav id="of-hud" aria-label="Office">
       <div class="grp" role="group" aria-labelledby="of-hLook"><span class="h" id="of-hLook">Giao diện</span>
-        <div class="dd" id="of-ctype"></div>
         <div class="dd" id="of-aSeason"></div><div class="dd" id="of-aWeather"></div><div class="dd" id="of-aTime"></div><div class="dd" id="of-aFest"></div></div>
       <button class="chip" id="of-assign" style="color:var(--acc);border-color:var(--acc)">+ Giao việc</button>
       <div class="grp" role="group" aria-labelledby="of-hRooms"><span class="h" id="of-hRooms">Phòng</span>
@@ -3957,7 +2805,12 @@ function mountOffice(root, callbacks, options) {
   root.classList.add("office-root");
   root.innerHTML = MARKUP;
   const $ = (id) => root.querySelector(`[id="of-${id}"]`);
-  const CH = chibiLib();
+  /** A stable 0..1 number from a key: who wears which avatar, and the colour of a mug. */
+  const hashOf = (key) => {
+    let h = 2166136261;
+    for (const ch of key) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+    return h / 4294967296;
+  };
   // Everything that outlives a call is tracked here, so destroy() can undo it.
   let active = true;
   const cleanups = [],
@@ -4389,7 +3242,6 @@ function mountOffice(root, callbacks, options) {
       sky: hexN(p.bg),
       hemi: [0xfff4e6, hexN(mix(p.bg, "#3a3428", 0.5))],
       light: 0xffe2b0,
-      flame: 0xffd27a,
       floor: dark ? [mix(p.sel, "#6a4a32", 0.45), mix(p.sel, "#5a3e2a", 0.45), "planks"] : [mix("#c9a27a", p.bg, 0.3), mix("#b8916a", p.bg, 0.3), "planks"],
       wall: [hexN(dark ? mix(p.side, p.text, 0.22) : mix("#fbf8f2", p.acc, 0.06)), "plaster"],
       trim: hexN(mix(p.acc, dark ? p.side : "#ffffff", 0.45)),
@@ -4717,24 +3569,9 @@ function mountOffice(root, callbacks, options) {
     if (extra) g.add(extra);
     return g;
   }
-  function tree(T) {
-    if (WK.people) return realTree();
-    const g = new THREE.Group(),
-      trunk = toon(T.wood[1]);
-    g.add(M(G.cyl, trunk, [0, 0.5, 0], [0.1, 1.0, 0.1], [0, 0, 0], 0.1));
-    for (const [y, r] of [
-      [1.2, 0.7],
-      [1.7, 0.5],
-      [2.1, 0.3],
-    ])
-      g.add(M(G.cone, toon(T.plant), [0, y, 0], [r, 0.7, r], [0, 0, 0], 0.04));
-    return g;
-  }
   function kitProp(T, slot) {
-    if (WK.people) {
-      const real = realProp(slot);
-      if (real) return real;
-    }
+    const real = realProp(slot);
+    if (real) return real;
     const g = new THREE.Group(),
       W1 = toon(T.wood[0]),
       W2 = toon(T.wood[1]);
@@ -4797,16 +3634,6 @@ function mountOffice(root, callbacks, options) {
   }
 
   // ---------- props ----------
-  function candle(T, p, flames) {
-    const g = new THREE.Group();
-    g.position.set(...p);
-    g.add(M(G.cyl, toon(0xefe6d6), [0, 0.09, 0], [0.035, 0.18, 0.035], [0, 0, 0], 0.15));
-    const f = M(G.cone, glow(T.flame), [0, 0.22, 0], [0.025, 0.07, 0.025]);
-    f.userData.k = flames.length;
-    g.add(f);
-    flames.push(f);
-    return g;
-  }
   /** The sky behind a window pane. */
   function glassTex() {
     return tex(128, 192, (c, w, h) => {
@@ -4828,23 +3655,6 @@ function mountOffice(root, callbacks, options) {
         c.fill();
       }
     });
-  }
-  function windowMesh(T, map) {
-    if (WK.people) return realWindow();
-    const g = new THREE.Group(),
-      frame = toon(T.trim);
-    const w = 1.5,
-      h = 1.8;
-    g.add(M(G.plane, new THREE.MeshBasicMaterial({ map }), [0, h / 2 + 0.1, 0], [w, h, 1]));
-    for (const [x, y, sx, sy] of [
-      [0, 0.1, w + 0.1, 0.08],
-      [0, h + 0.1, w + 0.1, 0.08],
-      [-w / 2, h / 2 + 0.1, 0.08, h],
-      [w / 2, h / 2 + 0.1, 0.08, h],
-      [0, h / 2 + 0.1, 0.05, h],
-    ])
-      g.add(M(G.box, frame, [x, y, 0.03], [sx, sy, 0.06]));
-    return g;
   }
   function rugTex([a, b]) {
     return tex(256, 256, (c, w) => {
@@ -4868,61 +3678,12 @@ function mountOffice(root, callbacks, options) {
       }
     });
   }
-  /** Floor lamp beside the sofa. A ceiling light projects onto the desks in this camera angle and hides the chibis. */
-  function lamp(T) {
-    if (WK.people) return realFloorLamp();
-    const g = new THREE.Group();
-    g.position.set(2.7, 0, 3.7);
-    const pole = toon(0x222222);
-    g.add(M(G.cyl, pole, [0, 0.04, 0], [0.22, 0.08, 0.22], [0, 0, 0], 0.08));
-    g.add(M(G.cyl, pole, [0, 0.8, 0], [0.025, 1.6, 0.025]));
-    g.add(M(G.cyl, toon(hexN(T.ui["--acc"]), { side: THREE.DoubleSide }), [0, 1.62, 0], [0.24, 0.3, 0.24], [0, 0, 0], 0.06));
-    g.add(M(G.sph, glow(0xfff2c8), [0, 1.5, 0], [0.08, 0.08, 0.08]));
-    return g;
-  }
-  /** A whiteboard with sticky notes; a plant in people mode. */
-  function decor() {
-    if (WK.people) return realPlant();
-    const g = new THREE.Group();
-    for (const x of [-0.55, 0.55]) g.add(M(G.cyl, toon(0x777777), [x, 0.75, 0], [0.025, 1.5, 0.025]));
-    g.add(M(G.box, toon(0xfafafa), [0, 1.15, 0], [1.3, 0.8, 0.04], [0, 0, 0], 0.03));
-    [0xffd54f, 0x81d4fa, 0xf48fb1, 0xa5d6a7, 0xffd54f].forEach((c, i) =>
-      g.add(M(G.box, toon(c), [-0.45 + (i % 3) * 0.3, 1.3 - Math.floor(i / 3) * 0.28, 0.025], [0.2, 0.2, 0.01])),
-    );
-    return g;
-  }
-  function plant(T) {
-    if (WK.people) return realPlant();
-    const g = new THREE.Group();
-    g.add(M(G.cyl, toon(0x6a4a3a), [0, 0.18, 0], [0.18, 0.36, 0.18], [0, 0, 0], 0.08));
-    for (let k = 0; k < 5; k++)
-      g.add(M(G.sph, toon(T.plant), [Math.cos(k * 1.3) * 0.13, 0.5 + (k % 2) * 0.15, Math.sin(k * 1.3) * 0.13], [0.16, 0.16, 0.16], [0, 0, 0], 0.08));
-    return g;
-  }
-  function bookshelf(T) {
-    if (WK.people) return realShelf();
-    const g = new THREE.Group(),
-      cols = T.glass.concat([T.wood[0]]);
-    g.add(M(G.box, toon(T.wood[1]), [0, 1.0, 0], [1.4, 2.0, 0.4], [0, 0, 0], 0.03));
-    for (let sy = 0; sy < 4; sy++)
-      for (let b = 0; b < 9; b++)
-        g.add(
-          M(
-            G.box,
-            toon(new THREE.Color(cols[Math.floor(rnd() * cols.length)]).getHex()),
-            [-0.56 + b * 0.14, 0.32 + sy * 0.45, 0.12],
-            [0.11, 0.3 + rnd() * 0.08, 0.15],
-          ),
-        );
-    return g;
-  }
 
   // ---------- world (rebuilt on theme change) ----------
   let sized = false,
     world = null,
     agents3d = [],
     pickable = [],
-    flames = [],
     lights = [],
     roomCenters = [];
   let T_CUR = null;
@@ -4950,7 +3711,6 @@ function mountOffice(root, callbacks, options) {
     balls.length = 0;
     agents3d = [];
     pickable = [];
-    flames = [];
     lights = [];
     roomCenters = [];
     seed = 11;
@@ -5041,7 +3801,7 @@ function mountOffice(root, callbacks, options) {
         const nWin = Math.max(2, Math.floor(W / 4.2));
         for (let k = 0; k < nWin; k++) {
           const wx = -W / 2 + ((k + 0.5) * W) / nWin;
-          const w = windowMesh(T, glassMap);
+          const w = realWindow();
           w.position.set(wx, 0.9, -D / 2 + 0.14);
           R.add(w);
         }
@@ -5082,14 +3842,14 @@ function mountOffice(root, callbacks, options) {
       sofa.add(M(G.box, toon(new THREE.Color(T.rug[0]).getHex()), [0, 0.5, 0.25], [2.0, 0.5, 0.15], [0, 0, 0], 0.03));
       R.add(M(G.cyl, toon(T.wood[0]), [0, 0.25, lz], [0.4, 0.05, 0.4], [0, 0, 0], 0.06));
       R.add(M(G.cyl, toon(T.wood[1]), [0, 0.12, lz], [0.06, 0.25, 0.06]));
-      const lp = lamp(T);
+      const lp = realFloorLamp();
       lp.position.set(1.6, 0, lz + 1.0);
       R.add(lp);
-      const d1 = decor();
+      const d1 = realPlant();
       d1.position.set(-W / 2 + 0.8, 0, lz);
       R.add(d1);
       for (const px of [-2.4, 2.6, W / 2 - 0.7]) {
-        const p = plant(T);
+        const p = realPlant();
         p.position.set(px, 0, lz + 0.6);
         R.add(p);
       }
@@ -5119,7 +3879,7 @@ function mountOffice(root, callbacks, options) {
         );
         // along the back wall: bookshelves and a printer; by the side wall: a water cooler and a tall plant
         for (const bx of [-W / 2 + 1.4, W / 2 - 1.4]) {
-          const bs = bookshelf(T);
+          const bs = realShelf();
           bs.position.set(bx, 0, -D / 2 + 0.4);
           R.add(bs);
         }
@@ -5129,7 +3889,7 @@ function mountOffice(root, callbacks, options) {
         const wc = kitProp(T, "tall");
         wc.position.set(-W / 2 + 0.6, 0, lz - 1.6);
         R.add(wc);
-        const tall = plant(T);
+        const tall = realPlant();
         tall.scale.setScalar(1.8);
         tall.position.set(W / 2 - 0.6, 0, -D / 2 + 0.7);
         R.add(tall);
@@ -5164,27 +3924,26 @@ function mountOffice(root, callbacks, options) {
     if (sized && refit) fit();
     WK.lay.done?.();
     WK.dirty = true; // the floor plan is read again from the new world
-    WK.people ??= !/[?#&]chibi\b/.test(location.href); // people are the Office now (user, 2026-11-18); ?chibi shows the old look for the mechanics checks
     PPL.list = [];
     // the clips, or this map's scenery, are still being read: build again when they are in
-    const wait = WK.people && (!PPL.loaded || envNeeded().some((id) => !PPL.envDone.has(id)));
-    // people are the only look: while the files are read the scene stays hidden, and a person's rig never shows its
-    // chibi, also in the moment before that person's avatar is in (peopleApply)
+    const wait = !PPL.loaded || envNeeded().some((id) => !PPL.envDone.has(id));
+    // while the files are read the scene stays hidden
     canvas.style.visibility = labelsEl.style.visibility = wait ? "hidden" : "";
     $("loading").hidden = !wait;
     $("loading").textContent = tr("Đang tải văn phòng…");
-    if (WK.people) for (const it of [...agents3d, ...extras()]) for (const c of it.ch?.g.children ?? []) if (c !== it.vehicle) c.visible = false;
     if (wait)
       peopleLoad()
         .then(() => whileAlive(envLoad(envNeeded())))
-        .then(() => WK.people && build(T_CUR, false), peopleFail);
-    if (WK.people && !wait) {
+        .then(() => build(T_CUR, false), peopleFail);
+    if (!wait) {
       peopleDesks(); // before the merge pass: it reads the desks as they will stay
       peopleReal();
-    } else realOff();
+    }
     if (!location.hash.includes("nobatch")) officeBatch();
-    if (WK.people && !wait) peopleApply();
-    if (WK.people && !wait) applyAmbience();
+    if (!wait) {
+      peopleApply();
+      applyAmbience();
+    }
     if (WK.respawn) {
       // another map: the player starts again in its PM room
       WK.respawn = false;
@@ -5267,7 +4026,7 @@ function mountOffice(root, callbacks, options) {
       [-9, -1],
       [9, 1],
     ]) {
-      const tr2 = tree(T);
+      const tr2 = realTree();
       tr2.position.set(tx, 0, tz);
       R.add(tr2);
     }
@@ -5395,7 +4154,7 @@ function mountOffice(root, callbacks, options) {
       [W / 2 - 3.6, -D / 2 + 0.7],
       [-W / 2 + 0.6, D / 2 - 0.5],
     ]) {
-      const pt = plant(T);
+      const pt = realPlant();
       pt.scale.setScalar(1.4);
       pt.position.set(px, 0, pz);
       R.add(pt);
@@ -5477,11 +4236,7 @@ function mountOffice(root, callbacks, options) {
     roomCenters.push({ name: "Phòng Monitor", pos: R.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: Math.min(1.5, 30 / Math.max(SW, SD)) });
     WK.zones.push({ name: "Phòng Monitor", x0: R.position.x - SW / 2, z0: R.position.z - SD / 2, x1: R.position.x + SW / 2, z1: R.position.z + SD / 2 });
     const acc = new THREE.Color(T.ui["--acc"]).getHex();
-    R.add(M(G.box, WK.people ? realMat("floor", SW, SD) : toon(new THREE.Color(T.ui["--card"]).getHex()), [0, -0.1, 0], [SW, 0.2, SD]));
-    if (!WK.people)
-      for (let gx = -SW / 2 + 1; gx < SW / 2; gx += 1.2) R.add(M(G.box, glow(acc, { transparent: true, opacity: 0.14 }), [gx, 0.005, 0], [0.025, 0.01, SD]));
-    if (!WK.people)
-      for (let gz = -SD / 2 + 1; gz < SD / 2; gz += 1.2) R.add(M(G.box, glow(acc, { transparent: true, opacity: 0.14 }), [0, 0.005, gz], [SW, 0.01, 0.025]));
+    R.add(M(G.box, realMat("floor", SW, SD), [0, -0.1, 0], [SW, 0.2, SD]));
     if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [0, 1.8, -SD / 2], [SW, 3.8, 0.25]));
     if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [SW / 2, 0.45, 0], [0.25, 0.9, SD]));
     if (!WK.lay.open) R.add(M(G.box, toon(T.trim), [0, 3.75, -SD / 2 + 0.05], [SW, 0.12, 0.35]));
@@ -5523,11 +4278,11 @@ function mountOffice(root, callbacks, options) {
     }
     monitors.forEach((m, i) => addWatcher(T, m, R, ((i % per) - (per - 1) / 2) * 4.6, -SD / 2 + 3.4 + Math.floor(i / per) * 4.4));
     for (const px of [-SW / 2 + 0.7, SW / 2 - 0.7]) {
-      const pt = plant(T);
+      const pt = realPlant();
       pt.position.set(px, 0, SD / 2 - 0.7);
       R.add(pt);
     }
-    mcourier = makeCourier(T, R, -SW / 2 + 1.4, SD / 2 - 1.0, { cap: 0x4fc3f7, plate: "rgba(79,195,247,.95)", hash: 0.2 });
+    mcourier = makeCourier(T, R, -SW / 2 + 1.4, SD / 2 - 1.0, { plate: "rgba(79,195,247,.95)" });
     drawWall();
   }
   function addWatcher(T, m, R, x, z) {
@@ -5536,28 +4291,12 @@ function mountOffice(root, callbacks, options) {
     R.add(g);
     const it = { data: { name: m.name, helper: false, monitor: true, mon: m }, group: g, hud: new THREE.Group(), k: 1 };
     g.add(it.hud);
-    const tc = TOOL_C[m.tool] ?? 0xffffff,
-      desk = new THREE.Group();
-    desk.position.set(0, 0, 0.8);
-    g.add(desk);
-    desk.add(M(G.box, toon(T.wood[0]), [0, 0.4, 0], [1.9, 0.08, 0.62], [0, 0, 0], 0.04));
-    for (const sx of [-0.85, 0.85]) desk.add(M(G.box, toon(T.wood[1]), [sx, 0.19, 0], [0.08, 0.38, 0.5]));
-    desk.add(M(G.box, toon(T.wood[1]), [0, 0.25, 0.27], [1.7, 0.3, 0.04]), M(G.box, glow(tc), [0, 0.3, 0.295], [1.7, 0.06, 0.01]));
-    // three low screens facing the watcher, so the face stays visible over them
-    for (const sx of [-0.55, 0, 0.55]) {
-      desk.add(M(G.box, toon(0x1d1f27), [sx, 0.6, 0.12], [0.48, 0.32, 0.03], [0, sx * -0.6, 0], 0.08));
-      desk.add(M(G.box, glow(tc, { transparent: true, opacity: 0.85 }), [sx, 0.6, 0.1], [0.42, 0.26, 0.005], [0, sx * -0.6, 0]));
-    }
-    g.add(M(G.box, toon(T.wood[1]), [0, 0.62, -0.42], [0.62, 0.7, 0.08], [0, 0, 0], 0.05));
-    g.add(M(G.cyl, toon(0x15101a), [1.15, 0.6, 0.8], [0.04, 1.2, 0.04]));
     it.lamp = new THREE.Mesh(G.sph, new THREE.MeshBasicMaterial({ color: MON_C[m.state] ?? MON_C.ok }));
     it.lamp.position.set(1.15, 1.25, 0.8);
     it.lamp.scale.setScalar(0.14);
     g.add(it.lamp);
-    it.ch = CH.makeChibi(+ctype.value || 0, CH.outfitFor("mon " + m.id), CH.hashOf("mon " + m.id));
-    it.ch.g.scale.setScalar(1.15);
+    it.ch = carrier(1.15);
     g.add(it.ch.g);
-    it.ch.body.add(heldProp("monitor"));
     const nl = label(`${m.tool} · ${m.name}`, { kind: "staff", size: 0.3, color: T.ui["--text"], plate: T.ui["--card"] + "e6", edge: toolHex(m.tool) });
     nl.position.set(0, 2.1, 0);
     it.hud.add(nl);
@@ -5669,98 +4408,29 @@ function mountOffice(root, callbacks, options) {
     el.querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => callbacks.monitor(m.id, b.dataset.a)));
   }
 
-  /** What a helper chibi holds: a clipboard for a subagent, a laptop for a bash command, a magnifier for Monitor, books for a workflow. */
-  function heldProp(kind) {
-    const g = new THREE.Group();
-    g.position.set(0, 0.42, 0.24);
-    if (kind === "bash") {
-      g.add(M(G.box, toon(0x2a2f3a), [0, 0, 0], [0.3, 0.02, 0.2], [0, 0, 0], 0.1));
-      g.add(M(G.box, glow(0x3ecf8e), [0, 0.1, -0.09], [0.28, 0.18, 0.01], [-0.3, 0, 0]));
-    } else if (kind === "monitor") {
-      g.add(M(G.tor, toon(0xd9b26a), [0.05, 0.12, 0], [0.09, 0.09, 0.4]));
-      g.add(M(G.disc, glow(0xbfe6ff, { transparent: true, opacity: 0.6 }), [0.05, 0.12, 0], [0.08, 0.08, 1]));
-      g.add(M(G.cyl, toon(0x5a3a20), [0.12, 0.0, 0], [0.02, 0.14, 0.02], [0, 0, 0.6]));
-    } else if (kind === "workflow")
-      [0xc2185b, 0x4f8cff, 0x26a69a].forEach((c, k) => g.add(M(G.box, toon(c), [0, k * 0.06, 0], [0.24 - k * 0.02, 0.05, 0.17], [0, k * 0.25, 0], 0.1)));
-    else {
-      g.add(M(G.box, toon(0x8a5a3a), [0, 0.04, 0], [0.2, 0.26, 0.02], [-0.5, 0, 0], 0.1));
-      g.add(M(G.box, toon(0xffffff), [0, 0.04, 0.012], [0.16, 0.2, 0.01], [-0.5, 0, 0]));
-    }
-    return g;
+  const HIT = new THREE.MeshBasicMaterial();
+  /** What a character's person rides on: a group the scene moves, turns and scales, with an unseen box that takes clicks. */
+  function carrier(scale) {
+    const g = new THREE.Group(),
+      hit = M(G.box, HIT, [0, 0.75, 0], [0.6, 1.5, 0.5]);
+    hit.visible = false;
+    g.add(hit);
+    g.scale.setScalar(scale);
+    return { g };
   }
-  /** One agent at its desk, or (helper) one subagent or background task as a smaller chibi in front of its parent's desk. */
+  /** One agent at its desk, or (helper) one subagent or background task as a smaller person in front of its parent's desk. */
   function addAgent(T, a, parent, x, z, inYard, lookIdx, helper = false) {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     parent.add(g);
-    const look = T.looks[lookIdx % T.looks.length],
-      k = helper ? 0.62 : 1;
+    const k = helper ? 0.62 : 1;
     const it = { data: a, group: g, inYard, room: a.room, hud: new THREE.Group(), k };
-    // Everything that marks the chibi (status ring, history column, labels) lives in `hud`, which follows it when it walks.
+    // Everything that marks the character (labels, marks) lives in `hud`, which follows it when it walks.
     g.add(it.hud);
-    if (!inYard && !helper) {
-      const desk = new THREE.Group();
-      desk.position.set(0, 0, 0.78);
-      g.add(desk);
-      const W1 = toon(T.wood[0]),
-        W2 = toon(T.wood[1]);
-      desk.add(M(G.box, W1, [0, 0.4, 0], [1.5, 0.08, 0.6], [0, 0, 0], 0.04));
-      for (const sx of [-0.65, 0.65]) desk.add(M(G.box, W2, [sx, 0.19, 0], [0.08, 0.38, 0.5]));
-      desk.add(M(G.box, W2, [0, 0.25, 0.27], [1.3, 0.3, 0.04]));
-      for (const s of [-1, 1]) desk.add(M(G.box, toon(0xf1e6cf), [s * 0.13, 0.46, -0.02], [0.25, 0.02, 0.3], [0, 0, s * -0.12], 0.08));
-      desk.add(M(G.box, toon(new THREE.Color(T.rug[0]).getHex()), [0, 0.445, -0.02], [0.56, 0.015, 0.34]));
-      it.glow = new THREE.Mesh(
-        G.plane,
-        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
-      );
-      it.glow.scale.set(0.6, 0.6, 1);
-      it.glow.rotation.x = -Math.PI / 2;
-      it.glow.position.set(0, 0.5, -0.02);
-      desk.add(it.glow);
-      it.rune = M(
-        G.ring,
-        glow(0xffffff, { transparent: true, opacity: 0.8, side: THREE.DoubleSide }),
-        [0, 0.75, -0.02],
-        [0.32, 0.32, 0.32],
-        [-Math.PI / 2, 0, 0],
-      );
-      desk.add(it.rune);
-      desk.add(candle(T, [0.58, 0.44, -0.15], flames));
-      g.add(M(G.box, W2, [0, 0.62, -0.42], [0.62, 0.7, 0.08], [0, 0, 0], 0.05)); // chair
-    }
-    it.ring = M(G.ring, glow(0xffffff, { transparent: true, opacity: 0.9, side: THREE.DoubleSide }), [0, 0.02, 0], [1.1 * k, 1.1 * k, 1], [-Math.PI / 2, 0, 0]);
-    it.ring2 = M(
-      G.hex,
-      glow(0xffffff, { transparent: true, opacity: 0.6, side: THREE.DoubleSide }),
-      [0, 0.021, 0],
-      [1.1 * k, 1.1 * k, 1],
-      [-Math.PI / 2, 0, 0],
-    );
-    it.ringK = 1.1 * k;
-    it.hud.add(it.ring, it.ring2);
     it.aura = M(G.sph, glow(0xff2244, { transparent: true, opacity: 0.18, depthWrite: false }), [0, 0.85 * k, 0], [0.85 * k, 1.05 * k, 0.85 * k]);
     it.hud.add(it.aura);
-    // Style from the dropdown; outfit picked from the agent's name, so it is random-looking but stable.
-    // Skin colours come from the name too: every agent looks different, and the same on every visit.
-    it.ch = CH.makeChibi(+ctype.value || 0, CH.outfitFor(a.name), CH.hashOf(a.name + (a.parent ?? "")));
-    it.ch.g.scale.setScalar(1.15 * k);
+    it.ch = carrier(1.15 * k);
     g.add(it.ch.g);
-    if (helper) it.ch.body.add(heldProp(a.kind));
-    if (helper && !inYard) {
-      // a small desk and stool of its own, so a subagent works like its parent does
-      const W1 = toon(T.wood[0]),
-        W2 = toon(T.wood[1]),
-        d = new THREE.Group();
-      d.position.set(0, 0, 0.42);
-      g.add(d);
-      d.add(M(G.box, W1, [0, 0.3, 0], [0.62, 0.05, 0.34], [0, 0, 0], 0.05));
-      for (const lx of [-0.27, 0.27]) d.add(M(G.box, W2, [lx, 0.14, 0], [0.04, 0.28, 0.28]));
-      d.add(
-        M(G.box, toon(0x2a2f3a), [0, 0.42, -0.08], [0.3, 0.2, 0.02], [-0.15, 0, 0], 0.08),
-        M(G.box, glow(C[a.done ? "idle" : "busy"]), [0, 0.42, -0.068], [0.26, 0.16, 0.005], [-0.15, 0, 0]),
-      );
-      g.add(M(G.cyl, W2, [0, 0.12, -0.22], [0.13, 0.24, 0.13], [0, 0, 0], 0.08));
-    }
     it.bang = bubble("!", "#e08a00");
     it.bang.position.set(0.5 * k, 2.35 * k, 0);
     it.bang.userData.y0 = 2.35 * k; // its height at rest: the question pin stays there while the mark bobs
@@ -5847,22 +4517,9 @@ function mountOffice(root, callbacks, options) {
         if (st === "waiting") wait++;
         if (st === "busy" || st === "shell") busy++;
       }
-      const col = C[st] ?? C.idle;
-      it.ring.material.color.setHex(col);
-      it.ring2.material.color.setHex(col);
-      if (it.glow) {
-        it.glow.material.color.setHex(st === "idle" ? 0x2a1f31 : col);
-        it.rune.material.color.setHex(col);
-        it.rune.visible = st !== "idle";
-      }
       it.bang.visible = st === "waiting";
       it.zz.visible = st === "idle";
       it.aura.visible = st === "stuck";
-      it.ch.blink(st === "idle");
-      it.ch.head.rotation.set(st === "idle" ? 0.3 : 0, 0, it.ch.tilt + (st === "waiting" ? 0.15 : 0));
-      it.ch.arms.forEach((a) => (a.rotation.x = st === "busy" ? -1.0 : 0));
-      it.ch.g.rotation.z = 0;
-      it.ch.body.rotation.z = 0;
     }
     syncPins();
     invalidate();
@@ -6086,7 +4743,7 @@ function mountOffice(root, callbacks, options) {
         ch.add(it.vehicle);
       }
       if (it.vehicle && !it.data.courier) ch.position.y = it.vehicle.userData.lift ?? 0.09;
-      let step = reduced ? 1e9 : (tp.ride ? SPEED * 4 : SPEED) * (WK.people && !tp.ride ? 0.36 : 1) * dt;
+      let step = reduced ? 1e9 : (tp.ride ? SPEED * 4 : SPEED) * (tp.ride ? 1 : 0.36) * dt;
       while (tp.pts.length && step > 0) {
         const target = it.group.worldToLocal(tp.pts[0].clone());
         target.y = 0;
@@ -6135,13 +4792,6 @@ function mountOffice(root, callbacks, options) {
         it.face = null;
         if (!onTrip(it)) it.ch.g.rotation.y = 0;
       }
-      if (it.stretchUntil) {
-        const on = t2 < it.stretchUntil;
-        it.ch.arms.forEach((a, k) => {
-          a.rotation.x = on ? -2.6 : 0;
-        });
-        if (!on) it.stretchUntil = 0;
-      }
     }
     for (const b of [...balls]) {
       const k = (t2 - b.born) / 0.7,
@@ -6156,7 +4806,7 @@ function mountOffice(root, callbacks, options) {
       }
     }
   }
-  const lifeBusy = () => trips.length > 0 || balls.length > 0 || [...agents3d, ...extras()].some((it) => it.talkS || it.face || it.stretchUntil);
+  const lifeBusy = () => trips.length > 0 || balls.length > 0 || [...agents3d, ...extras()].some((it) => it.talkS || it.face);
   const L = (k) => tr(k);
   /** One agent talks to another: walk over if they sit in different rooms and walking is on, else turn and talk in place. */
   /** One agent talks to another. Same worktree: they turn and talk in place. Same room (project), other worktree: the main
@@ -6194,26 +4844,13 @@ function mountOffice(root, callbacks, options) {
   const extras = () => [courier, mcourier, ...watchers].filter(Boolean);
   /** A runner: orange cap in the lobby, blue cap in the Monitor room. Both are named Culi; their tags (like the watchers') are "staff", not "agent". */
   function makeCourier(T, R, x, z, o = {}) {
-    const CAP = o.cap ?? 0xf5a524;
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     R.add(g);
     const it = { data: { name: tr("Culi"), helper: false, courier: true }, group: g, hud: new THREE.Group(), k: 0.9, status: "idle", jobs: [] };
     g.add(it.hud);
-    it.ch = CH.makeChibi(6, "none", o.hash ?? 0.55);
-    it.ch.g.scale.setScalar(1.0);
-    g.add(it.ch.g); // the hoodie avatar style
-    const cap = new THREE.Group();
-    cap.position.y = it.ch.top - 0.18;
-    it.ch.head.parent.add(cap);
-    cap.add(
-      M(G.hairCap, toon(CAP), [0, 0, 0], [0.4, 0.3, 0.4], [-0.1, 0, 0], 0.04),
-      M(G.cyl, toon(CAP), [0, -0.02, 0.32], [0.2, 0.02, 0.16], [0.2, 0, 0], 0.1),
-    );
-    it.ch.body.add(
-      M(G.box, toon(0x7a4a2a), [0.2, 0.32, -0.08], [0.12, 0.2, 0.26], [0, 0, 0.15], 0.08),
-      M(G.box, toon(CAP), [0.27, 0.36, -0.08], [0.01, 0.06, 0.18]),
-    );
+    it.ch = carrier(1);
+    g.add(it.ch.g);
     const nl = label(tr("Culi"), { kind: "staff", size: 0.26, color: "#1a1020", plate: o.plate ?? "rgba(245,165,36,.95)", edge: "rgba(0,0,0,.3)" });
     nl.position.set(0, 1.9, 0);
     it.hud.add(nl);
@@ -6310,8 +4947,12 @@ function mountOffice(root, callbacks, options) {
     idle: ["☕ Cà phê thôi", "Mèo ơi ♥", "Duỗi người~", "Hết việc rồi!"],
   };
   const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  // Idle life is for someone watching: a minute after the last input it stops, so an Office left open does not draw
+  // at 30 fps for nothing (a quarter of a core in the built app). Busy agents still animate; any input brings life back.
+  WK.input = performance.now();
+  for (const type of ["pointermove", "pointerdown", "wheel", "keydown"]) onDoc(type, () => (WK.input = performance.now()), { passive: true });
   function idleMoment() {
-    if (document.hidden || t < 0) return;
+    if (document.hidden || t < 0 || performance.now() - WK.input > 60_000) return;
     // Yard sessions stroll in the yard only (below): the yard has no coffee bar, cat or sofa to walk to.
     const free = agents3d.filter((it) => !it.data.helper && !it.inYard && it.status === "idle" && !onTrip(it) && selected !== it && !it.data.exited);
     const yardFree = agents3d.filter((it) => it.inYard && !onTrip(it) && selected !== it);
@@ -6328,7 +4969,6 @@ function mountOffice(root, callbacks, options) {
       sp = spots.get(it.room),
       r = Math.random();
     if (!walkOn || !sp) {
-      it.stretchUntil = now() + 1.6;
       talk(it, L(pick(LINES.idle)), 1800);
       return;
     }
@@ -6383,7 +5023,6 @@ function mountOffice(root, callbacks, options) {
       walk(it, pathA, go, { via: pathA.slice(0, 2), ride: true });
       walk(m, pathB, go, { via: pathB.slice(0, 2), ride: true });
     } else {
-      it.stretchUntil = now() + 1.6;
       talk(it, L("Duỗi người~"), 1800);
     }
   }
@@ -6439,8 +5078,8 @@ function mountOffice(root, callbacks, options) {
     if (anim && !reduced) tick(now / 1000);
     if (links.length) stepLinks(now / 1000);
     if (life) stepLife(dt);
-    if (WK.people) stepPeople(dt, now);
-    if (WK.on) stepWalk(dt, now);
+    stepPeople(dt, now);
+    if (WK.on) stepWalk(dt);
     if (AMB.fx && !reduced) stepWeather(dt);
     if (needs || anim) {
       renderer.render(scene, WK.on ? WK.cam : camera);
@@ -6457,25 +5096,12 @@ function mountOffice(root, callbacks, options) {
     if (animating() && !rafId) rafId = requestAnimationFrame(loop);
   }
   function tick(s) {
-    for (const f of flames) f.scale.y = 0.07 * (0.85 + Math.sin(s * 11 + f.userData.k) * 0.15);
     lights.forEach((l, i) => (l.intensity = ((l.userData.base ?? 12) + Math.sin(s * 7 + i * 2) * 0.8) * AMB.lamp));
     for (const it of agents3d) {
-      const st = it.status,
-        ch = it.ch;
-      ch.g.position.y = st === "busy" ? Math.abs(Math.sin(s * 9)) * 0.03 : 0;
-      if (st === "busy") ch.arms.forEach((a, k) => (a.rotation.x = -1.0 + Math.sin(s * 22 + k * Math.PI) * 0.18));
-      if (st === "shell") ch.head.rotation.y = 0.6 + Math.sin(s * 1.5) * 0.25;
-      if (st === "waiting") {
-        it.bang.position.y = 2.35 + Math.sin(s * 4) * 0.08;
-        ch.body.rotation.z = Math.sin(s * 3) * 0.05;
-      }
-      if (st === "stuck") {
-        it.aura.material.opacity = 0.12 + Math.abs(Math.sin(s * 3)) * 0.18;
-        ch.g.rotation.z = Math.sin(s * 2) * 0.06;
-      }
+      const st = it.status;
+      if (st === "waiting") it.bang.position.y = 2.35 + Math.sin(s * 4) * 0.08;
+      if (st === "stuck") it.aura.material.opacity = 0.12 + Math.abs(Math.sin(s * 3)) * 0.18;
       if (st === "idle") it.zz.position.y = it.zzY + ((s * 0.3) % 0.3);
-      it.ring2.rotation.z = s * 0.6;
-      if (it.rune) it.rune.rotation.z = -s * 1.2;
     }
   }
   // ponytail: frame counter only with ?debug, to measure cost; no on-screen setting for it.
@@ -6600,8 +5226,8 @@ function mountOffice(root, callbacks, options) {
     floorTex,
     label,
     kitProp,
-    plant,
-    bookshelf,
+    plant: realPlant,
+    bookshelf: realShelf,
     makeCourier,
     addAgent,
     envModel,
@@ -6787,22 +5413,6 @@ function mountOffice(root, callbacks, options) {
     batchBox.setFromObject(o);
     return batchBox.max.y - batchBox.min.y < 0.12;
   };
-  /** A character's groups to merge: per joint (the groups the scene rotates) and per kind of material. */
-  function batchChibiGroups(rig, out) {
-    const joints = new Set([rig.g, rig.body, rig.head, ...rig.arms]),
-      groups = new Map();
-    (function walk(o, joint) {
-      if (!o.visible) return;
-      if (joints.has(o)) joint = o;
-      // a face is a painted texture that blink() swaps: it stays its own mesh
-      if (batchable(o) && !o.material.map) {
-        const k = joint.uuid + matKey(o.material);
-        (groups.get(k) ?? groups.set(k, { parent: joint, list: [] }).get(k)).list.push(o);
-      }
-      for (const c of o.children) walk(c, joint);
-    })(rig.g, rig.g);
-    out.push(...groups.values());
-  }
   let batchRun = 0;
   function officeBatch() {
     const run = ++batchRun,
@@ -6811,10 +5421,8 @@ function mountOffice(root, callbacks, options) {
     world.updateMatrixWorld(true);
     const skip = new Set(pickable);
     for (const it of [...agents3d, ...extras()]) {
-      for (const o of [it.hud, it.ch?.g, it.glow, it.rune, it.lamp, it.aura]) if (o) skip.add(o);
-      if (it.ch?.g && !WK.people) batchChibiGroups(it.ch, queue); // in people mode the chibis are hidden: nothing to merge
+      for (const o of [it.hud, it.ch?.g, it.lamp, it.aura]) if (o) skip.add(o);
     }
-    for (const f of flames) skip.add(f);
     for (const sp of spots.values()) if (sp.catObj) skip.add(sp.catObj);
     const groups = new Map();
     (function walk(o) {
@@ -6849,10 +5457,9 @@ function mountOffice(root, callbacks, options) {
     later(step, 0);
   }
 
-  // ---------- people: realistic avatars instead of chibis ----------
-  // The avatars are Microsoft Rocketbox (MIT), in public/office/people/ (rebuilt by docs/ui-sandbox/2026-11-18-office-walk-pack.mjs). The
-  // scene keeps every chibi rig, because its code moves and poses them; in people mode the rig is hidden and a person
-  // rides on it, so walks, bobbing, status marks and cards all still work. Desks are raised to a person's height.
+  // ---------- people: realistic avatars ----------
+  // The avatars are Microsoft Rocketbox (MIT), in public/office/people/ (rebuilt by docs/ui-sandbox/2026-11-18-office-walk-pack.mjs).
+  // Each person rides on its character's carrier, so walks, status marks and cards all work on the carrier.
   const PEOPLE = OFFICE_PEOPLE;
   let gone = false; // set by destroy()
   const PPL = {
@@ -6926,7 +5533,7 @@ function mountOffice(root, callbacks, options) {
                     g.scene.traverse((o) => {
                       if (!o.isMesh) return;
                       SHARED.add(o.geometry).add(o.material);
-                      for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap"]) if (o.material[k]) warm(o.material[k]);
+                      for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap"]) if (o.material[k]) warm(shrink(o.material[k]));
                     });
                     ok();
                   },
@@ -6966,6 +5573,21 @@ function mountOffice(root, callbacks, options) {
   // A texture goes to the graphics card as soon as it is read, not the first time its owner comes into view: that
   // upload, in the middle of a walk, was a frame of 37 ms.
   const warm = (t) => renderer.initTexture(t);
+  /**
+   * Texture `t` drawn down to `size` px a side. WebKit's GPU process holds about 25 MB per 1024 px texture (measured
+   * 2026-11-19): at 512 the four shared props alone took 212 MB less, and the Office must stay under 400 MB.
+   */
+  function shrink(t, size = 512) {
+    const im = t.image;
+    if (!im || Math.max(im.width, im.height) <= size) return t;
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    c.getContext("2d").drawImage(im, 0, 0, size, size);
+    im.close?.();
+    t.image = c;
+    t.needsUpdate = true;
+    return t;
+  }
   const personTex = (k) =>
     (PPL.TEX[k] ??= window.WALK.tex[k] ? Object.assign(PPL.texL.load(window.WALK.tex[k], warm), { colorSpace: THREE.SRGBColorSpace }) : null);
   /** A fresh copy of avatar `id`, 1.75 units tall times `k`, with its mixer. */
@@ -7023,8 +5645,7 @@ function mountOffice(root, callbacks, options) {
     p.cur = name;
     return a;
   }
-  /** Chibi desks are low: in people mode every seated character gets a desk of a person's height and a chair. */
-  /** People sit at real desks: the chibi desk of each seated agent is hidden and a desk of the walk demo takes its place. */
+  /** Every seated character gets a real desk of a person's height and a chair. */
   function peopleDesks() {
     const all = [...agents3d, ...extras()],
       groups = new Set(all.map((it) => it.group));
@@ -7032,7 +5653,7 @@ function mountOffice(root, callbacks, options) {
       if (it.inYard || it.data.courier) continue;
       for (const c of it.group.children) {
         if (c === it.hud || c === it.ch.g || groups.has(c)) continue;
-        c.visible = false; // the chibi desk, its stool, a keeper's lamp post (the lamp stays clickable)
+        c.visible = false; // a keeper's lamp (it stays clickable)
       }
       realDesk(it);
     }
@@ -7260,7 +5881,7 @@ function mountOffice(root, callbacks, options) {
       bx(g, 0.42, 0.012, 0.14, 0, top, 0.2, dark); // keyboard, under the fingers; thin, because resting forearms lie across it
       bx(g, 0.06, 0.025, 0.1, -0.34, top, 0.2, dark); // mouse, by the right hand
     }
-    const mug = new THREE.Mesh(G.cyl, stdMat([0xe8e2d6, 0xc94f3d, 0x2f4a43, 0xf2c14e][(CH.hashOf(it.data.name ?? "") * 4) | 0], 0.5));
+    const mug = new THREE.Mesh(G.cyl, stdMat([0xe8e2d6, 0xc94f3d, 0x2f4a43, 0xf2c14e][(hashOf(it.data.name ?? "") * 4) | 0], 0.5));
     mug.scale.set(0.04, 0.09, 0.04);
     mug.position.set(w / 2 - 0.2, top + 0.045, 0.05);
     g.add(mug);
@@ -7609,17 +6230,6 @@ function mountOffice(root, callbacks, options) {
     }
     return null;
   }
-  /** Back to the chibi look. */
-  function realOff() {
-    renderer.shadowMap.enabled = false;
-    scene.environment = null;
-    hemi.intensity = 2.1;
-    moon.intensity = 1.6;
-    moon.color.setHex(0xffffff);
-    moon.position.set(10, 18, 14);
-    moon.target.position.set(0, 0, 0);
-    moon.castShadow = false;
-  }
 
   // ---------- ambience: season, weather, time of day, festival (spec section 8) ----------
   // Changing it never rebuilds the map: it sets lights, sky and fog, recolours the materials tagged `userData.amb`
@@ -7669,9 +6279,9 @@ function mountOffice(root, callbacks, options) {
   const leafMat = (i) =>
     keep("leaf" + i, () => Object.assign(new THREE.MeshStandardMaterial({ color: AMB_LEAVES.summer[i], roughness: 0.85 }), { userData: { amb: "leaf", i } }));
 
-  /** Draws the current ambience on the current world. Runs after each people-mode build and on every change. */
+  /** Draws the current ambience on the current world. Runs after each build and on every change. */
   function applyAmbience() {
-    if (!WK.people || !world) return;
+    if (!world) return;
     const A = (AMB.now = resolveAmbience(AMB.pick)),
       Tm = AMB_TIME[A.time],
       Wt = AMB_WEATHER[A.weather],
@@ -7979,7 +6589,7 @@ function mountOffice(root, callbacks, options) {
   let ambMenus = null;
 
   /**
-   * Hides every chibi and puts a person on its rig. Runs after each build, once the avatars are loaded.
+   * Puts a person on every character. Runs after each build, once the avatars are loaded.
    * Nobody looks like anybody else: each character gets an avatar of its own (26 of them: skin, hair, clothes and build
    * all differ), never the PM's, and its own height and width. Only when there are more characters than avatars does
    * one come back, and then with another build and a tint. An avatar is read the first time it is needed, one per
@@ -7997,7 +6607,7 @@ function mountOffice(root, callbacks, options) {
           const name = (it.data.name ?? "") + (it.data.parent ?? "") + (it.data.monitor ? "m" : ""),
             seen = names.get(name) ?? 0,
             key = name + (seen || ""), // two couriers share a name: the second is "Culi1"
-            hash = (salt) => CH.hashOf(key + salt);
+            hash = (salt) => hashOf(key + salt);
           names.set(name, seen + 1);
           let i = Math.floor(hash("") * pool.length) % pool.length,
             n = 0;
@@ -8010,19 +6620,17 @@ function mountOffice(root, callbacks, options) {
       // only the avatars somebody wears are read, all at once
       await whileAlive(officePeople(ASSETS, [...taken.keys()]));
       for (const { it, id, again, hash } of cast) {
-        if (run !== PPL.run || !WK.people) return; // rebuilt or switched off meanwhile
+        if (run !== PPL.run) return; // rebuilt meanwhile
         // reading an avatar takes a while, and so does copying a few: one new avatar, or four copies, per timer turn
         if (!PPL.AV[id] || PPL.list.length % 4 === 3) await new Promise((r) => setTimeout(r));
-        if (run !== PPL.run || !WK.people) return;
+        if (run !== PPL.run) return;
         const g = it.ch.g;
-        for (const c of g.children) if (c !== it.vehicle) c.visible = false;
         const k = it.data.helper ? 0.94 : 1,
           p = person(id, k),
           tall = 0.95 + hash("h") * 0.1,
           wide = 0.93 + hash("w") * 0.16;
         p.sit = !it.inYard && !it.data.courier;
         p.seatY = (1 - k * tall) * 0.765; // a shorter or taller sitter is raised or lowered so the wrists stay on the desk
-        for (const o of [it.ring, it.ring2]) if (o) o.visible = false; // the status ring on the floor is a chibi mark; a person's screens carry the state
         p.root.scale.set((0.01 * k * wide) / g.scale.x, (0.01 * k * tall) / g.scale.x, (0.01 * k * wide) / g.scale.x); // the rig is scaled; the person is not
         if (again) {
           const tint = new THREE.Color().setHSL(hash("t"), 0.25, 0.72);
@@ -8042,9 +6650,8 @@ function mountOffice(root, callbacks, options) {
       }
     }, peopleFail);
   }
-  /** The avatar file is missing: say so and go back to chibis. */
+  /** The avatar file is missing: the scene stays hidden and says what is missing. */
   function peopleFail() {
-    // people are the only look: no fallback to chibis, the scene stays hidden and says what is missing
     PPL.ready = null;
     $("loading").textContent = tr("Thiếu bộ nhân vật (office/people/)");
     $("loading").hidden = false;
@@ -8065,10 +6672,6 @@ function mountOffice(root, callbacks, options) {
       i++;
       p.late += dt;
       it.ch.g.getWorldPosition(v3p);
-      // The scene makes a chibi hop while it works, sway while it waits, and bob as it walks. A person does none of
-      // that, on every frame, also the ones its own animation skips.
-      if (!it.vehicle) it.ch.g.position.y = 0;
-      it.ch.g.rotation.z = 0;
       // nearby people move every frame, the middle distance every second frame, far ones every third
       const d2 = WK.on ? v3p.distanceToSquared(cam.position) : 1e9,
         every = d2 < 64 ? 1 : d2 < 900 ? 2 : 3;
@@ -8095,26 +6698,6 @@ function mountOffice(root, callbacks, options) {
       if (p.type > 0.02) personType(it, p, now / 1000 + i * 1.7);
     }
   }
-  /** Chibis or people: the same data and map, built again. */
-  function setPeople(on) {
-    if (on === !!WK.people) return;
-    const go = () => {
-      WK.people = on;
-      store("office.people", on ? "1" : "");
-      PPL.list = [];
-      walkRig = null;
-      walkHolder.clear();
-      build(T_CUR, false);
-      if (WK.on) walkPlayer();
-    };
-    if (!on) return go();
-    walkToast(tr("Đang tải nhân vật người thật…"));
-    peopleLoad().then(go, () => {
-      PPL.ready = null;
-      walkToast(tr("Thiếu bộ nhân vật (office/people/)"));
-      walkMapChips?.();
-    });
-  }
   /** The PM's own character in people mode. */
   function setPm(id) {
     if (!PEOPLE[id] || id === WK.pm) return;
@@ -8140,7 +6723,6 @@ function mountOffice(root, callbacks, options) {
     dist: 6.2,
     cur: 6.2,
     speed: 0,
-    phase: 0,
     keys: {},
     until: 0, // keep drawing every frame until this time (mouse look, coasting to a stop)
     solids: [],
@@ -8182,7 +6764,7 @@ function mountOffice(root, callbacks, options) {
     q.ema = 16;
     q.work = Math.min(q.work, 6);
     renderer.setPixelRatio(level >= 1 ? 1 : Math.min(devicePixelRatio, 2));
-    if (WK.people) moon.castShadow = level < 1;
+    moon.castShadow = level < 1;
     resize();
     walkUi.dataset.q = level || "";
   }
@@ -8201,46 +6783,32 @@ function mountOffice(root, callbacks, options) {
     else if (q.calm > q.wait && q.level > 0) walkSetQuality(q.level - 1);
   }
 
-  // The player: one fixed chibi, never an agent's look. ponytail: reuses the scene's chibi style; a reserved skin comes with the skin work.
+  // The player: the PM's own person, never an agent's look.
   const walkHolder = new THREE.Group();
   let walkRig = null;
   function walkPlayer() {
     if (walkRig) return;
     const shadow = M(G.disc, glow(0x000000, { transparent: true, opacity: 0.28, depthWrite: false }), [0, 0.02, 0], [0.55, 0.55, 1], [-Math.PI / 2, 0, 0]);
     const tag = label("Bạn · PM", { kind: "staff", size: 0.3, color: "#14110f", plate: "#ffd9a8", edge: "#ffd9a8" });
-    if (WK.people) {
-      WK.pm ??= PEOPLE[store("office.pm")] ? store("office.pm") : "Business_Male_07";
-      if (!PPL.loaded || !window.WALK?.fbx[WK.pm])
-        return void peopleLoad()
-          .then(() => whileAlive(officePeople(ASSETS, [WK.pm])))
-          .then(
-            () => WK.on && WK.people && walkPlayer(),
-            () => {},
-          );
-      const p = person(WK.pm);
-      for (const n of ["idle_neutral_01", "walk_neutral", "run_neutral"]) {
-        p.act[n] = p.mixer.clipAction(personClip(n, p.restY));
-        p.act[n].play();
-        p.act[n].setEffectiveWeight(n === "idle_neutral_01" ? 1 : 0);
-      }
-      p.cur = "idle_neutral_01";
-      walkRig = { g: p.root, human: p };
-      shadow.scale.set(0.4, 0.4, 1);
-      tag.position.set(0, 2.05, 0);
-      walkHolder.add(p.root, shadow, tag);
-      return;
+    WK.pm ??= PEOPLE[store("office.pm")] ? store("office.pm") : "Business_Male_07";
+    if (!PPL.loaded || !window.WALK?.fbx[WK.pm])
+      return void peopleLoad()
+        .then(() => whileAlive(officePeople(ASSETS, [WK.pm])))
+        .then(
+          () => WK.on && walkPlayer(),
+          () => {},
+        );
+    const p = person(WK.pm);
+    for (const n of ["idle_neutral_01", "walk_neutral", "run_neutral"]) {
+      p.act[n] = p.mixer.clipAction(personClip(n, p.restY));
+      p.act[n].play();
+      p.act[n].setEffectiveWeight(n === "idle_neutral_01" ? 1 : 0);
     }
-    walkRig = CH.makeChibi(+ctype.value || 0, "school", 0.58);
-    walkRig.g.scale.setScalar(1.15);
-    walkRig.rest = walkRig.arms.map((a) => a.rotation.x);
-    tag.position.set(0, 2.25, 0);
-    walkHolder.add(walkRig.g, shadow, tag);
-    walkHolder.updateMatrixWorld(true);
-    if (!location.hash.includes("nobatch")) {
-      const groups = [];
-      batchChibiGroups(walkRig, groups);
-      for (const g of groups) batchInto(g.parent, g.list);
-    }
+    p.cur = "idle_neutral_01";
+    walkRig = { g: p.root, human: p };
+    shadow.scale.set(0.4, 0.4, 1);
+    tag.position.set(0, 2.05, 0);
+    walkHolder.add(p.root, shadow, tag);
   }
 
   /** Floor plan from the world itself: every mesh that stands on the floor is a rectangle; high ones also stop the camera. */
@@ -8485,7 +7053,7 @@ function mountOffice(root, callbacks, options) {
     wWant = new THREE.Vector3(),
     wPivot = new THREE.Vector3(),
     wFrom = { x: 0, z: 0 };
-  function stepWalk(dt, now) {
+  function stepWalk(dt) {
     const rebuilt = WK.dirty;
     if (rebuilt) walkSolids();
     walkReadPeople();
@@ -8509,7 +7077,7 @@ function mountOffice(root, callbacks, options) {
         .addScaledVector(wFwd, iz)
         .addScaledVector(wRight, ix)
         .normalize()
-        .multiplyScalar((run ? RUN_V : WALK_V) * (WK.people ? 0.58 : 1)); // a person's stride, not a chibi's
+        .multiplyScalar((run ? RUN_V : WALK_V) * 0.58); // a person's stride
     WK.vel.lerp(wWant, 1 - Math.exp(-dt * (moving ? 9 : 13)));
     wFrom.x = WK.pos.x;
     wFrom.z = WK.pos.z;
@@ -8546,26 +7114,15 @@ function mountOffice(root, callbacks, options) {
       p.act.walk_neutral.timeScale = Math.min(1.5, Math.max(0.55, WK.speed / window.WALK.clips.walk_neutral.speed));
       p.act.run_neutral.timeScale = Math.min(1.5, Math.max(0.7, WK.speed / window.WALK.clips.run_neutral.speed));
       p.mixer.update(dt);
-    } else if (rig) {
-      // chibis have no legs: a walk is a bob, a waddle, a lean and an arm swing
-      const k = Math.min(1, WK.speed / RUN_V),
-        go = WK.speed > 0.25 ? 1 : 0;
-      WK.phase += dt * (7 + 9 * k) * go;
-      const sw = go ? Math.sin(WK.phase) : 0;
-      rig.g.position.y = go ? Math.abs(Math.sin(WK.phase)) * (0.05 + 0.08 * k) : Math.sin(now / 600) * 0.008;
-      rig.g.rotation.z = sw * 0.05;
-      rig.body.rotation.x += ((go ? 0.07 + 0.2 * k : 0) - rig.body.rotation.x) * Math.min(1, dt * 10);
-      rig.head.rotation.z = -sw * 0.04;
-      rig.arms.forEach((a, i) => (a.rotation.x = rig.rest[i] + (i ? -1 : 1) * sw * (0.55 + 0.5 * k)));
     }
     // camera: over the right shoulder, pulled in by high solids
-    const sh = WK.people ? 0.45 : 0.8,
+    const sh = 0.45,
       side = sh * walkSight(WK.pos.x, WK.pos.z, WK.pos.x + wRight.x * sh, WK.pos.z + wRight.z * sh);
     wPivot.copy(WK.pos).addScaledVector(wRight, side);
-    wPivot.y = WK.y + (WK.people ? 1.55 : 2.0);
+    wPivot.y = WK.y + 1.55;
     const cp = Math.cos(WK.pitch),
       sp = Math.sin(WK.pitch);
-    const far = WK.dist * (WK.people ? 0.62 : 1); // a person is smaller on screen than a chibi: the camera sits closer
+    const far = WK.dist * 0.62; // a person is small on screen: the camera sits closer
     let allow = far * walkSight(wPivot.x, wPivot.z, wPivot.x - wFwd.x * cp * far, wPivot.z - wFwd.z * cp * far) - 0.05;
     if (sp < 0) allow = Math.min(allow, (wPivot.y - WK.y - 0.3) / -sp);
     else if (sp > 0 && WK.lay?.ceiling) allow = Math.min(allow, (WK.lay.ceiling - 0.4 - wPivot.y) / sp);
@@ -8573,7 +7130,7 @@ function mountOffice(root, callbacks, options) {
     WK.cur = WK.cur > allow ? allow : WK.cur + (allow - WK.cur) * (1 - Math.exp(-dt * 5));
     WK.cam.position.set(wPivot.x - wFwd.x * cp * WK.cur, wPivot.y + sp * WK.cur, wPivot.z - wFwd.z * cp * WK.cur);
     WK.cam.lookAt(wPivot.x + wFwd.x * 4, wPivot.y - sp * 4, wPivot.z + wFwd.z * 4);
-    if (walkRig) walkRig.g.visible = WK.cur > (WK.people ? 0.8 : 1.4);
+    if (walkRig) walkRig.g.visible = WK.cur > 0.8;
     needs = true; // labels and pins follow the camera
     walkNear();
     walkMap();
@@ -8987,24 +7544,21 @@ function mountOffice(root, callbacks, options) {
       const el = document.createElement("div");
       el.className = "dd";
       el.id = "of-map";
-      $("ctype").before(el);
+      $("aSeason").before(el);
       mapSel = dropdown(el, tr("Bản đồ"), [{ items: Object.entries(MAPS).map(([id, m]) => [id, tr(m.name)]) }]);
       mapSel.onchange = () => setMap(mapSel.value);
     }
     mapSel.value = WK.map;
     if (!pmSel) {
-      // people only: no "Nhân vật" menu any more, and the chibi style menu shows only under ?chibi
       const el2 = document.createElement("div");
       el2.className = "dd";
       el2.id = "of-pm";
-      $("ctype").after(el2);
+      $("map").after(el2);
       pmSel = dropdown(el2, "PM", [{ items: Object.entries(PEOPLE).map(([id, [vi]]) => [id, tr(vi)]) }]);
       pmSel.onchange = () => setPm(pmSel.value);
     }
     WK.pm ??= PEOPLE[store("office.pm")] ? store("office.pm") : "Business_Male_07";
     pmSel.value = WK.pm;
-    $("ctype").style.display = WK.people ? "none" : "";
-    $("pm").style.display = WK.people ? "" : "none";
   };
 
   const walkTyping = (e) =>
@@ -9090,7 +7644,6 @@ function mountOffice(root, callbacks, options) {
         applyAmbience,
         camera0: camera,
         setMap,
-        setPeople,
         setPm,
         setWalk,
         get rig() {
@@ -9256,7 +7809,6 @@ function mountOffice(root, callbacks, options) {
       returnTerm();
       if (termEl) lent = { el: termEl, home: termEl.parentNode };
     }
-    if (selected) selected.ring.scale.set(selected.ringK, selected.ringK, 1);
     selected = it;
     el.classList.remove("chat");
     if (!it) {
@@ -9264,7 +7816,6 @@ function mountOffice(root, callbacks, options) {
       invalidate();
       return;
     }
-    it.ring.scale.set(it.ringK * 1.4, it.ringK * 1.4, 1);
     const a = it.data,
       st = it.status;
     if (a.helper) {
@@ -9857,7 +8408,6 @@ function mountOffice(root, callbacks, options) {
     document.addEventListener("pointerdown", el._outside);
     return api;
   }
-  const ctype = dropdown($("ctype"), tr("Chibi"), [{ items: CH.STYLES.map((st, i) => [String(i), st.name, String(i + 1).padStart(2, "0")]) }]);
   // Ambience replaced the theme menu (spec section 8): the world follows ikeTerm's theme, the mood is the four menus below.
   try {
     Object.assign(AMB.pick, JSON.parse(store("office.ambience") ?? "{}"));
@@ -9885,13 +8435,6 @@ function mountOffice(root, callbacks, options) {
     menu("aFest", "festival", "Lễ hội", AMBIENCE.festival);
   };
   ambMenus();
-  const okStyle = (v) => (v !== null && CH.STYLES[+v] ? v : null);
-  ctype.value = okStyle(store("office.chibi")) ?? "0";
-  ctype.onchange = () => {
-    store("office.chibi", ctype.value);
-    showCard(null);
-    build(curTheme(), false);
-  };
 
   build(curTheme());
 
@@ -10068,7 +8611,7 @@ function mountOffice(root, callbacks, options) {
     if (rafId) cancelAnimationFrame(rafId);
     for (const stop of timers) stop();
     for (const undo of cleanups) undo();
-    for (const el of [$("ctype"), $("aWt"), $("aAgent"), $("aSeason"), $("aWeather"), $("aTime"), $("aFest")])
+    for (const el of [$("map"), $("pm"), $("aWt"), $("aAgent"), $("aSeason"), $("aWeather"), $("aTime"), $("aFest")])
       if (el?._outside) document.removeEventListener("pointerdown", el._outside);
     controls.dispose();
     if (world)
@@ -10099,7 +8642,7 @@ const DATA = {
         agent("t1", "office-lag", "busy", "Vòng render Office bị nhân đôi", "main", { cpu: "12% · 340 MB" }),
         agent("t2", "sessions-panel", "waiting", "Cho phép chạy cargo test?", "main", { waitingFor: "permission", ask: { q: "Chạy cargo test?", options: ["Yes", "Yes, don't ask again", "No"] } }) ] },
       { name: "ikeTerm-walk", branch: "office-walk", ports: [], agents: [
-        agent("t3", "walk-demo", "busy", "Dựng chế độ đi bộ bằng chibi", "office-walk", { subs: [sub("s1", "Explore", "tìm chỗ đặt phòng PM"), sub("s2", "Plan", "bộ va chạm 2D")] }),
+        agent("t3", "walk-demo", "busy", "Dựng chế độ đi bộ", "office-walk", { subs: [sub("s1", "Explore", "tìm chỗ đặt phòng PM"), sub("s2", "Plan", "bộ va chạm 2D")] }),
         agent("t4", "review", "idle", "Xong: review PR #212", "office-walk") ] } ] },
     { name: "hba-fe", worktrees: [
       { name: "hba-fe", branch: "main", ports: [{ port: 3000, command: "next dev" }], agents: [

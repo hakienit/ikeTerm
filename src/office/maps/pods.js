@@ -103,7 +103,7 @@ export default (kit) => {
       };
       /** A model of this floor's scenery at (x, y, z) turned by ry, or false without it (the caller draws a stand-in). */
       const real = (id, fit, x, z, ry = 0, y = 0) => {
-        const m = WK.people && envModel(id, fit);
+        const m = envModel(id, fit);
         if (!m) return false;
         m.position.set(x, y, z);
         m.rotation.y = ry;
@@ -113,7 +113,7 @@ export default (kit) => {
       const palm = (x, z, k = 1.6) => {
         if (real("potted_plant_02", { h: 0.7 + k * 0.3 }, x, z, x + z)) return; // this floor's plant, not the loft's
         const pl = plant(T);
-        pl.scale.setScalar(WK.people ? 0.75 + k * 0.2 : k);
+        pl.scale.setScalar(0.75 + k * 0.2);
         pl.position.set(x, 0, z);
         add(pl);
       };
@@ -121,7 +121,7 @@ export default (kit) => {
         const g = new THREE.Group();
         g.position.set(x, 0, z);
         g.rotation.y = ry;
-        const real = WK.people && envModel("sofa_03", { w: len });
+        const real = envModel("sofa_03", { w: len });
         if (real) g.add(real);
         else {
           g.add(B(len, 0.34, 0.9, 0, 0.12, 0, c, 0.03), B(len, 0.55, 0.2, 0, 0.4, -0.38, c, 0.03));

@@ -1,12 +1,10 @@
-// Office view: agents as chibis in a 3D office. Ported from the approved previews
-// docs/ui-sandbox/2026-11-13-office-chibi-themes.html and 2026-11-16-office-monitor.html (lobby, Monitor room);
+// Office view: agents as people in a 3D office. Started from the approved previews in docs/ui-sandbox;
 // src/components/OfficeView.tsx feeds it data.
 // Plain JS like the preview; its types live in scene.d.ts.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { chibiLib } from "./chibi.js";
 import { AMBIENCE, resolveAmbience, weatherChoices } from "./ambience.js";
 import mapStrip from "./maps/strip.js";
 import mapLoft from "./maps/loft.js";
@@ -19,7 +17,6 @@ const MARKUP = `<div id="of-app">
     <div id="of-loading" role="status" hidden>Đang tải văn phòng…</div>
     <nav id="of-hud" aria-label="Office">
       <div class="grp" role="group" aria-labelledby="of-hLook"><span class="h" id="of-hLook">Giao diện</span>
-        <div class="dd" id="of-ctype"></div>
         <div class="dd" id="of-aSeason"></div><div class="dd" id="of-aWeather"></div><div class="dd" id="of-aTime"></div><div class="dd" id="of-aFest"></div></div>
       <button class="chip" id="of-assign" style="color:var(--acc);border-color:var(--acc)">+ Giao việc</button>
       <div class="grp" role="group" aria-labelledby="of-hRooms"><span class="h" id="of-hRooms">Phòng</span>
@@ -409,7 +406,12 @@ export function mountOffice(root, callbacks, options) {
   root.classList.add("office-root");
   root.innerHTML = MARKUP;
   const $ = (id) => root.querySelector(`[id="of-${id}"]`);
-  const CH = chibiLib();
+  /** A stable 0..1 number from a key: who wears which avatar, and the colour of a mug. */
+  const hashOf = (key) => {
+    let h = 2166136261;
+    for (const ch of key) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+    return h / 4294967296;
+  };
   // Everything that outlives a call is tracked here, so destroy() can undo it.
   let active = true;
   const cleanups = [],
@@ -576,15 +578,6 @@ export function mountOffice(root, callbacks, options) {
     "Theo theme ikeTerm": "Follow ikeTerm theme",
     "app đang dùng": "current",
     Office: "Office",
-    Chibi: "Chibi",
-    "SD cổ điển": "Classic SD",
-    "2 đầu": "2 heads tall",
-    "đầu to, mắt chấm": "big head, dot eyes",
-    "tai + đuôi thú": "animal ears + tail",
-    "tròn như bánh nếp": "round rice cake",
-    "Thú bông": "Plush animal",
-    "khối vuông": "blocky",
-    "Robot mini": "Mini robot",
     "Sân sau": "Yard",
     "đang animate (≤30)": "animating (≤30)",
     "đứng yên": "still",
@@ -841,7 +834,6 @@ export function mountOffice(root, callbacks, options) {
       sky: hexN(p.bg),
       hemi: [0xfff4e6, hexN(mix(p.bg, "#3a3428", 0.5))],
       light: 0xffe2b0,
-      flame: 0xffd27a,
       floor: dark ? [mix(p.sel, "#6a4a32", 0.45), mix(p.sel, "#5a3e2a", 0.45), "planks"] : [mix("#c9a27a", p.bg, 0.3), mix("#b8916a", p.bg, 0.3), "planks"],
       wall: [hexN(dark ? mix(p.side, p.text, 0.22) : mix("#fbf8f2", p.acc, 0.06)), "plaster"],
       trim: hexN(mix(p.acc, dark ? p.side : "#ffffff", 0.45)),
@@ -1169,24 +1161,9 @@ export function mountOffice(root, callbacks, options) {
     if (extra) g.add(extra);
     return g;
   }
-  function tree(T) {
-    if (WK.people) return realTree();
-    const g = new THREE.Group(),
-      trunk = toon(T.wood[1]);
-    g.add(M(G.cyl, trunk, [0, 0.5, 0], [0.1, 1.0, 0.1], [0, 0, 0], 0.1));
-    for (const [y, r] of [
-      [1.2, 0.7],
-      [1.7, 0.5],
-      [2.1, 0.3],
-    ])
-      g.add(M(G.cone, toon(T.plant), [0, y, 0], [r, 0.7, r], [0, 0, 0], 0.04));
-    return g;
-  }
   function kitProp(T, slot) {
-    if (WK.people) {
-      const real = realProp(slot);
-      if (real) return real;
-    }
+    const real = realProp(slot);
+    if (real) return real;
     const g = new THREE.Group(),
       W1 = toon(T.wood[0]),
       W2 = toon(T.wood[1]);
@@ -1249,16 +1226,6 @@ export function mountOffice(root, callbacks, options) {
   }
 
   // ---------- props ----------
-  function candle(T, p, flames) {
-    const g = new THREE.Group();
-    g.position.set(...p);
-    g.add(M(G.cyl, toon(0xefe6d6), [0, 0.09, 0], [0.035, 0.18, 0.035], [0, 0, 0], 0.15));
-    const f = M(G.cone, glow(T.flame), [0, 0.22, 0], [0.025, 0.07, 0.025]);
-    f.userData.k = flames.length;
-    g.add(f);
-    flames.push(f);
-    return g;
-  }
   /** The sky behind a window pane. */
   function glassTex() {
     return tex(128, 192, (c, w, h) => {
@@ -1280,23 +1247,6 @@ export function mountOffice(root, callbacks, options) {
         c.fill();
       }
     });
-  }
-  function windowMesh(T, map) {
-    if (WK.people) return realWindow();
-    const g = new THREE.Group(),
-      frame = toon(T.trim);
-    const w = 1.5,
-      h = 1.8;
-    g.add(M(G.plane, new THREE.MeshBasicMaterial({ map }), [0, h / 2 + 0.1, 0], [w, h, 1]));
-    for (const [x, y, sx, sy] of [
-      [0, 0.1, w + 0.1, 0.08],
-      [0, h + 0.1, w + 0.1, 0.08],
-      [-w / 2, h / 2 + 0.1, 0.08, h],
-      [w / 2, h / 2 + 0.1, 0.08, h],
-      [0, h / 2 + 0.1, 0.05, h],
-    ])
-      g.add(M(G.box, frame, [x, y, 0.03], [sx, sy, 0.06]));
-    return g;
   }
   function rugTex([a, b]) {
     return tex(256, 256, (c, w) => {
@@ -1320,61 +1270,12 @@ export function mountOffice(root, callbacks, options) {
       }
     });
   }
-  /** Floor lamp beside the sofa. A ceiling light projects onto the desks in this camera angle and hides the chibis. */
-  function lamp(T) {
-    if (WK.people) return realFloorLamp();
-    const g = new THREE.Group();
-    g.position.set(2.7, 0, 3.7);
-    const pole = toon(0x222222);
-    g.add(M(G.cyl, pole, [0, 0.04, 0], [0.22, 0.08, 0.22], [0, 0, 0], 0.08));
-    g.add(M(G.cyl, pole, [0, 0.8, 0], [0.025, 1.6, 0.025]));
-    g.add(M(G.cyl, toon(hexN(T.ui["--acc"]), { side: THREE.DoubleSide }), [0, 1.62, 0], [0.24, 0.3, 0.24], [0, 0, 0], 0.06));
-    g.add(M(G.sph, glow(0xfff2c8), [0, 1.5, 0], [0.08, 0.08, 0.08]));
-    return g;
-  }
-  /** A whiteboard with sticky notes; a plant in people mode. */
-  function decor() {
-    if (WK.people) return realPlant();
-    const g = new THREE.Group();
-    for (const x of [-0.55, 0.55]) g.add(M(G.cyl, toon(0x777777), [x, 0.75, 0], [0.025, 1.5, 0.025]));
-    g.add(M(G.box, toon(0xfafafa), [0, 1.15, 0], [1.3, 0.8, 0.04], [0, 0, 0], 0.03));
-    [0xffd54f, 0x81d4fa, 0xf48fb1, 0xa5d6a7, 0xffd54f].forEach((c, i) =>
-      g.add(M(G.box, toon(c), [-0.45 + (i % 3) * 0.3, 1.3 - Math.floor(i / 3) * 0.28, 0.025], [0.2, 0.2, 0.01])),
-    );
-    return g;
-  }
-  function plant(T) {
-    if (WK.people) return realPlant();
-    const g = new THREE.Group();
-    g.add(M(G.cyl, toon(0x6a4a3a), [0, 0.18, 0], [0.18, 0.36, 0.18], [0, 0, 0], 0.08));
-    for (let k = 0; k < 5; k++)
-      g.add(M(G.sph, toon(T.plant), [Math.cos(k * 1.3) * 0.13, 0.5 + (k % 2) * 0.15, Math.sin(k * 1.3) * 0.13], [0.16, 0.16, 0.16], [0, 0, 0], 0.08));
-    return g;
-  }
-  function bookshelf(T) {
-    if (WK.people) return realShelf();
-    const g = new THREE.Group(),
-      cols = T.glass.concat([T.wood[0]]);
-    g.add(M(G.box, toon(T.wood[1]), [0, 1.0, 0], [1.4, 2.0, 0.4], [0, 0, 0], 0.03));
-    for (let sy = 0; sy < 4; sy++)
-      for (let b = 0; b < 9; b++)
-        g.add(
-          M(
-            G.box,
-            toon(new THREE.Color(cols[Math.floor(rnd() * cols.length)]).getHex()),
-            [-0.56 + b * 0.14, 0.32 + sy * 0.45, 0.12],
-            [0.11, 0.3 + rnd() * 0.08, 0.15],
-          ),
-        );
-    return g;
-  }
 
   // ---------- world (rebuilt on theme change) ----------
   let sized = false,
     world = null,
     agents3d = [],
     pickable = [],
-    flames = [],
     lights = [],
     roomCenters = [];
   let T_CUR = null;
@@ -1402,7 +1303,6 @@ export function mountOffice(root, callbacks, options) {
     balls.length = 0;
     agents3d = [];
     pickable = [];
-    flames = [];
     lights = [];
     roomCenters = [];
     seed = 11;
@@ -1493,7 +1393,7 @@ export function mountOffice(root, callbacks, options) {
         const nWin = Math.max(2, Math.floor(W / 4.2));
         for (let k = 0; k < nWin; k++) {
           const wx = -W / 2 + ((k + 0.5) * W) / nWin;
-          const w = windowMesh(T, glassMap);
+          const w = realWindow();
           w.position.set(wx, 0.9, -D / 2 + 0.14);
           R.add(w);
         }
@@ -1534,14 +1434,14 @@ export function mountOffice(root, callbacks, options) {
       sofa.add(M(G.box, toon(new THREE.Color(T.rug[0]).getHex()), [0, 0.5, 0.25], [2.0, 0.5, 0.15], [0, 0, 0], 0.03));
       R.add(M(G.cyl, toon(T.wood[0]), [0, 0.25, lz], [0.4, 0.05, 0.4], [0, 0, 0], 0.06));
       R.add(M(G.cyl, toon(T.wood[1]), [0, 0.12, lz], [0.06, 0.25, 0.06]));
-      const lp = lamp(T);
+      const lp = realFloorLamp();
       lp.position.set(1.6, 0, lz + 1.0);
       R.add(lp);
-      const d1 = decor();
+      const d1 = realPlant();
       d1.position.set(-W / 2 + 0.8, 0, lz);
       R.add(d1);
       for (const px of [-2.4, 2.6, W / 2 - 0.7]) {
-        const p = plant(T);
+        const p = realPlant();
         p.position.set(px, 0, lz + 0.6);
         R.add(p);
       }
@@ -1571,7 +1471,7 @@ export function mountOffice(root, callbacks, options) {
         );
         // along the back wall: bookshelves and a printer; by the side wall: a water cooler and a tall plant
         for (const bx of [-W / 2 + 1.4, W / 2 - 1.4]) {
-          const bs = bookshelf(T);
+          const bs = realShelf();
           bs.position.set(bx, 0, -D / 2 + 0.4);
           R.add(bs);
         }
@@ -1581,7 +1481,7 @@ export function mountOffice(root, callbacks, options) {
         const wc = kitProp(T, "tall");
         wc.position.set(-W / 2 + 0.6, 0, lz - 1.6);
         R.add(wc);
-        const tall = plant(T);
+        const tall = realPlant();
         tall.scale.setScalar(1.8);
         tall.position.set(W / 2 - 0.6, 0, -D / 2 + 0.7);
         R.add(tall);
@@ -1616,27 +1516,26 @@ export function mountOffice(root, callbacks, options) {
     if (sized && refit) fit();
     WK.lay.done?.();
     WK.dirty = true; // the floor plan is read again from the new world
-    WK.people ??= !/[?#&]chibi\b/.test(location.href); // people are the Office now (user, 2026-11-18); ?chibi shows the old look for the mechanics checks
     PPL.list = [];
     // the clips, or this map's scenery, are still being read: build again when they are in
-    const wait = WK.people && (!PPL.loaded || envNeeded().some((id) => !PPL.envDone.has(id)));
-    // people are the only look: while the files are read the scene stays hidden, and a person's rig never shows its
-    // chibi, also in the moment before that person's avatar is in (peopleApply)
+    const wait = !PPL.loaded || envNeeded().some((id) => !PPL.envDone.has(id));
+    // while the files are read the scene stays hidden
     canvas.style.visibility = labelsEl.style.visibility = wait ? "hidden" : "";
     $("loading").hidden = !wait;
     $("loading").textContent = tr("Đang tải văn phòng…");
-    if (WK.people) for (const it of [...agents3d, ...extras()]) for (const c of it.ch?.g.children ?? []) if (c !== it.vehicle) c.visible = false;
     if (wait)
       peopleLoad()
         .then(() => whileAlive(envLoad(envNeeded())))
-        .then(() => WK.people && build(T_CUR, false), peopleFail);
-    if (WK.people && !wait) {
+        .then(() => build(T_CUR, false), peopleFail);
+    if (!wait) {
       peopleDesks(); // before the merge pass: it reads the desks as they will stay
       peopleReal();
-    } else realOff();
+    }
     if (!location.hash.includes("nobatch")) officeBatch();
-    if (WK.people && !wait) peopleApply();
-    if (WK.people && !wait) applyAmbience();
+    if (!wait) {
+      peopleApply();
+      applyAmbience();
+    }
     if (WK.respawn) {
       // another map: the player starts again in its PM room
       WK.respawn = false;
@@ -1672,7 +1571,7 @@ export function mountOffice(root, callbacks, options) {
     });
     sign.center.set(0, 0.5);
     sign.position.set(-w / 2 + 0.3, 0.3, CD_ / 2 - 0.35);
-    C2.add(sign); // front edge, where no chibi covers it
+    C2.add(sign); // front edge, where nobody covers it
     const n = wt.agents.length;
     wt.agents.forEach((a) => (a.branch = wt.branch));
     wt.agents.forEach((a, i) => addAgent(T, a, C2, (i - (n - 1) / 2) * 4.4, -1.9, false, lookIdx + i * 5));
@@ -1719,7 +1618,7 @@ export function mountOffice(root, callbacks, options) {
       [-9, -1],
       [9, 1],
     ]) {
-      const tr2 = tree(T);
+      const tr2 = realTree();
       tr2.position.set(tx, 0, tz);
       R.add(tr2);
     }
@@ -1847,7 +1746,7 @@ export function mountOffice(root, callbacks, options) {
       [W / 2 - 3.6, -D / 2 + 0.7],
       [-W / 2 + 0.6, D / 2 - 0.5],
     ]) {
-      const pt = plant(T);
+      const pt = realPlant();
       pt.scale.setScalar(1.4);
       pt.position.set(px, 0, pz);
       R.add(pt);
@@ -1929,11 +1828,7 @@ export function mountOffice(root, callbacks, options) {
     roomCenters.push({ name: "Phòng Monitor", pos: R.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: Math.min(1.5, 30 / Math.max(SW, SD)) });
     WK.zones.push({ name: "Phòng Monitor", x0: R.position.x - SW / 2, z0: R.position.z - SD / 2, x1: R.position.x + SW / 2, z1: R.position.z + SD / 2 });
     const acc = new THREE.Color(T.ui["--acc"]).getHex();
-    R.add(M(G.box, WK.people ? realMat("floor", SW, SD) : toon(new THREE.Color(T.ui["--card"]).getHex()), [0, -0.1, 0], [SW, 0.2, SD]));
-    if (!WK.people)
-      for (let gx = -SW / 2 + 1; gx < SW / 2; gx += 1.2) R.add(M(G.box, glow(acc, { transparent: true, opacity: 0.14 }), [gx, 0.005, 0], [0.025, 0.01, SD]));
-    if (!WK.people)
-      for (let gz = -SD / 2 + 1; gz < SD / 2; gz += 1.2) R.add(M(G.box, glow(acc, { transparent: true, opacity: 0.14 }), [0, 0.005, gz], [SW, 0.01, 0.025]));
+    R.add(M(G.box, realMat("floor", SW, SD), [0, -0.1, 0], [SW, 0.2, SD]));
     if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [0, 1.8, -SD / 2], [SW, 3.8, 0.25]));
     if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [SW / 2, 0.45, 0], [0.25, 0.9, SD]));
     if (!WK.lay.open) R.add(M(G.box, toon(T.trim), [0, 3.75, -SD / 2 + 0.05], [SW, 0.12, 0.35]));
@@ -1975,11 +1870,11 @@ export function mountOffice(root, callbacks, options) {
     }
     monitors.forEach((m, i) => addWatcher(T, m, R, ((i % per) - (per - 1) / 2) * 4.6, -SD / 2 + 3.4 + Math.floor(i / per) * 4.4));
     for (const px of [-SW / 2 + 0.7, SW / 2 - 0.7]) {
-      const pt = plant(T);
+      const pt = realPlant();
       pt.position.set(px, 0, SD / 2 - 0.7);
       R.add(pt);
     }
-    mcourier = makeCourier(T, R, -SW / 2 + 1.4, SD / 2 - 1.0, { cap: 0x4fc3f7, plate: "rgba(79,195,247,.95)", hash: 0.2 });
+    mcourier = makeCourier(T, R, -SW / 2 + 1.4, SD / 2 - 1.0, { plate: "rgba(79,195,247,.95)" });
     drawWall();
   }
   function addWatcher(T, m, R, x, z) {
@@ -1988,28 +1883,12 @@ export function mountOffice(root, callbacks, options) {
     R.add(g);
     const it = { data: { name: m.name, helper: false, monitor: true, mon: m }, group: g, hud: new THREE.Group(), k: 1 };
     g.add(it.hud);
-    const tc = TOOL_C[m.tool] ?? 0xffffff,
-      desk = new THREE.Group();
-    desk.position.set(0, 0, 0.8);
-    g.add(desk);
-    desk.add(M(G.box, toon(T.wood[0]), [0, 0.4, 0], [1.9, 0.08, 0.62], [0, 0, 0], 0.04));
-    for (const sx of [-0.85, 0.85]) desk.add(M(G.box, toon(T.wood[1]), [sx, 0.19, 0], [0.08, 0.38, 0.5]));
-    desk.add(M(G.box, toon(T.wood[1]), [0, 0.25, 0.27], [1.7, 0.3, 0.04]), M(G.box, glow(tc), [0, 0.3, 0.295], [1.7, 0.06, 0.01]));
-    // three low screens facing the watcher, so the face stays visible over them
-    for (const sx of [-0.55, 0, 0.55]) {
-      desk.add(M(G.box, toon(0x1d1f27), [sx, 0.6, 0.12], [0.48, 0.32, 0.03], [0, sx * -0.6, 0], 0.08));
-      desk.add(M(G.box, glow(tc, { transparent: true, opacity: 0.85 }), [sx, 0.6, 0.1], [0.42, 0.26, 0.005], [0, sx * -0.6, 0]));
-    }
-    g.add(M(G.box, toon(T.wood[1]), [0, 0.62, -0.42], [0.62, 0.7, 0.08], [0, 0, 0], 0.05));
-    g.add(M(G.cyl, toon(0x15101a), [1.15, 0.6, 0.8], [0.04, 1.2, 0.04]));
     it.lamp = new THREE.Mesh(G.sph, new THREE.MeshBasicMaterial({ color: MON_C[m.state] ?? MON_C.ok }));
     it.lamp.position.set(1.15, 1.25, 0.8);
     it.lamp.scale.setScalar(0.14);
     g.add(it.lamp);
-    it.ch = CH.makeChibi(+ctype.value || 0, CH.outfitFor("mon " + m.id), CH.hashOf("mon " + m.id));
-    it.ch.g.scale.setScalar(1.15);
+    it.ch = carrier(1.15);
     g.add(it.ch.g);
-    it.ch.body.add(heldProp("monitor"));
     const nl = label(`${m.tool} · ${m.name}`, { kind: "staff", size: 0.3, color: T.ui["--text"], plate: T.ui["--card"] + "e6", edge: toolHex(m.tool) });
     nl.position.set(0, 2.1, 0);
     it.hud.add(nl);
@@ -2121,98 +2000,29 @@ export function mountOffice(root, callbacks, options) {
     el.querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => callbacks.monitor(m.id, b.dataset.a)));
   }
 
-  /** What a helper chibi holds: a clipboard for a subagent, a laptop for a bash command, a magnifier for Monitor, books for a workflow. */
-  function heldProp(kind) {
-    const g = new THREE.Group();
-    g.position.set(0, 0.42, 0.24);
-    if (kind === "bash") {
-      g.add(M(G.box, toon(0x2a2f3a), [0, 0, 0], [0.3, 0.02, 0.2], [0, 0, 0], 0.1));
-      g.add(M(G.box, glow(0x3ecf8e), [0, 0.1, -0.09], [0.28, 0.18, 0.01], [-0.3, 0, 0]));
-    } else if (kind === "monitor") {
-      g.add(M(G.tor, toon(0xd9b26a), [0.05, 0.12, 0], [0.09, 0.09, 0.4]));
-      g.add(M(G.disc, glow(0xbfe6ff, { transparent: true, opacity: 0.6 }), [0.05, 0.12, 0], [0.08, 0.08, 1]));
-      g.add(M(G.cyl, toon(0x5a3a20), [0.12, 0.0, 0], [0.02, 0.14, 0.02], [0, 0, 0.6]));
-    } else if (kind === "workflow")
-      [0xc2185b, 0x4f8cff, 0x26a69a].forEach((c, k) => g.add(M(G.box, toon(c), [0, k * 0.06, 0], [0.24 - k * 0.02, 0.05, 0.17], [0, k * 0.25, 0], 0.1)));
-    else {
-      g.add(M(G.box, toon(0x8a5a3a), [0, 0.04, 0], [0.2, 0.26, 0.02], [-0.5, 0, 0], 0.1));
-      g.add(M(G.box, toon(0xffffff), [0, 0.04, 0.012], [0.16, 0.2, 0.01], [-0.5, 0, 0]));
-    }
-    return g;
+  const HIT = new THREE.MeshBasicMaterial();
+  /** What a character's person rides on: a group the scene moves, turns and scales, with an unseen box that takes clicks. */
+  function carrier(scale) {
+    const g = new THREE.Group(),
+      hit = M(G.box, HIT, [0, 0.75, 0], [0.6, 1.5, 0.5]);
+    hit.visible = false;
+    g.add(hit);
+    g.scale.setScalar(scale);
+    return { g };
   }
-  /** One agent at its desk, or (helper) one subagent or background task as a smaller chibi in front of its parent's desk. */
+  /** One agent at its desk, or (helper) one subagent or background task as a smaller person in front of its parent's desk. */
   function addAgent(T, a, parent, x, z, inYard, lookIdx, helper = false) {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     parent.add(g);
-    const look = T.looks[lookIdx % T.looks.length],
-      k = helper ? 0.62 : 1;
+    const k = helper ? 0.62 : 1;
     const it = { data: a, group: g, inYard, room: a.room, hud: new THREE.Group(), k };
-    // Everything that marks the chibi (status ring, history column, labels) lives in `hud`, which follows it when it walks.
+    // Everything that marks the character (labels, marks) lives in `hud`, which follows it when it walks.
     g.add(it.hud);
-    if (!inYard && !helper) {
-      const desk = new THREE.Group();
-      desk.position.set(0, 0, 0.78);
-      g.add(desk);
-      const W1 = toon(T.wood[0]),
-        W2 = toon(T.wood[1]);
-      desk.add(M(G.box, W1, [0, 0.4, 0], [1.5, 0.08, 0.6], [0, 0, 0], 0.04));
-      for (const sx of [-0.65, 0.65]) desk.add(M(G.box, W2, [sx, 0.19, 0], [0.08, 0.38, 0.5]));
-      desk.add(M(G.box, W2, [0, 0.25, 0.27], [1.3, 0.3, 0.04]));
-      for (const s of [-1, 1]) desk.add(M(G.box, toon(0xf1e6cf), [s * 0.13, 0.46, -0.02], [0.25, 0.02, 0.3], [0, 0, s * -0.12], 0.08));
-      desk.add(M(G.box, toon(new THREE.Color(T.rug[0]).getHex()), [0, 0.445, -0.02], [0.56, 0.015, 0.34]));
-      it.glow = new THREE.Mesh(
-        G.plane,
-        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
-      );
-      it.glow.scale.set(0.6, 0.6, 1);
-      it.glow.rotation.x = -Math.PI / 2;
-      it.glow.position.set(0, 0.5, -0.02);
-      desk.add(it.glow);
-      it.rune = M(
-        G.ring,
-        glow(0xffffff, { transparent: true, opacity: 0.8, side: THREE.DoubleSide }),
-        [0, 0.75, -0.02],
-        [0.32, 0.32, 0.32],
-        [-Math.PI / 2, 0, 0],
-      );
-      desk.add(it.rune);
-      desk.add(candle(T, [0.58, 0.44, -0.15], flames));
-      g.add(M(G.box, W2, [0, 0.62, -0.42], [0.62, 0.7, 0.08], [0, 0, 0], 0.05)); // chair
-    }
-    it.ring = M(G.ring, glow(0xffffff, { transparent: true, opacity: 0.9, side: THREE.DoubleSide }), [0, 0.02, 0], [1.1 * k, 1.1 * k, 1], [-Math.PI / 2, 0, 0]);
-    it.ring2 = M(
-      G.hex,
-      glow(0xffffff, { transparent: true, opacity: 0.6, side: THREE.DoubleSide }),
-      [0, 0.021, 0],
-      [1.1 * k, 1.1 * k, 1],
-      [-Math.PI / 2, 0, 0],
-    );
-    it.ringK = 1.1 * k;
-    it.hud.add(it.ring, it.ring2);
     it.aura = M(G.sph, glow(0xff2244, { transparent: true, opacity: 0.18, depthWrite: false }), [0, 0.85 * k, 0], [0.85 * k, 1.05 * k, 0.85 * k]);
     it.hud.add(it.aura);
-    // Style from the dropdown; outfit picked from the agent's name, so it is random-looking but stable.
-    // Skin colours come from the name too: every agent looks different, and the same on every visit.
-    it.ch = CH.makeChibi(+ctype.value || 0, CH.outfitFor(a.name), CH.hashOf(a.name + (a.parent ?? "")));
-    it.ch.g.scale.setScalar(1.15 * k);
+    it.ch = carrier(1.15 * k);
     g.add(it.ch.g);
-    if (helper) it.ch.body.add(heldProp(a.kind));
-    if (helper && !inYard) {
-      // a small desk and stool of its own, so a subagent works like its parent does
-      const W1 = toon(T.wood[0]),
-        W2 = toon(T.wood[1]),
-        d = new THREE.Group();
-      d.position.set(0, 0, 0.42);
-      g.add(d);
-      d.add(M(G.box, W1, [0, 0.3, 0], [0.62, 0.05, 0.34], [0, 0, 0], 0.05));
-      for (const lx of [-0.27, 0.27]) d.add(M(G.box, W2, [lx, 0.14, 0], [0.04, 0.28, 0.28]));
-      d.add(
-        M(G.box, toon(0x2a2f3a), [0, 0.42, -0.08], [0.3, 0.2, 0.02], [-0.15, 0, 0], 0.08),
-        M(G.box, glow(C[a.done ? "idle" : "busy"]), [0, 0.42, -0.068], [0.26, 0.16, 0.005], [-0.15, 0, 0]),
-      );
-      g.add(M(G.cyl, W2, [0, 0.12, -0.22], [0.13, 0.24, 0.13], [0, 0, 0], 0.08));
-    }
     it.bang = bubble("!", "#e08a00");
     it.bang.position.set(0.5 * k, 2.35 * k, 0);
     it.bang.userData.y0 = 2.35 * k; // its height at rest: the question pin stays there while the mark bobs
@@ -2299,22 +2109,9 @@ export function mountOffice(root, callbacks, options) {
         if (st === "waiting") wait++;
         if (st === "busy" || st === "shell") busy++;
       }
-      const col = C[st] ?? C.idle;
-      it.ring.material.color.setHex(col);
-      it.ring2.material.color.setHex(col);
-      if (it.glow) {
-        it.glow.material.color.setHex(st === "idle" ? 0x2a1f31 : col);
-        it.rune.material.color.setHex(col);
-        it.rune.visible = st !== "idle";
-      }
       it.bang.visible = st === "waiting";
       it.zz.visible = st === "idle";
       it.aura.visible = st === "stuck";
-      it.ch.blink(st === "idle");
-      it.ch.head.rotation.set(st === "idle" ? 0.3 : 0, 0, it.ch.tilt + (st === "waiting" ? 0.15 : 0));
-      it.ch.arms.forEach((a) => (a.rotation.x = st === "busy" ? -1.0 : 0));
-      it.ch.g.rotation.z = 0;
-      it.ch.body.rotation.z = 0;
     }
     syncPins();
     invalidate();
@@ -2538,7 +2335,7 @@ export function mountOffice(root, callbacks, options) {
         ch.add(it.vehicle);
       }
       if (it.vehicle && !it.data.courier) ch.position.y = it.vehicle.userData.lift ?? 0.09;
-      let step = reduced ? 1e9 : (tp.ride ? SPEED * 4 : SPEED) * (WK.people && !tp.ride ? 0.36 : 1) * dt;
+      let step = reduced ? 1e9 : (tp.ride ? SPEED * 4 : SPEED) * (tp.ride ? 1 : 0.36) * dt;
       while (tp.pts.length && step > 0) {
         const target = it.group.worldToLocal(tp.pts[0].clone());
         target.y = 0;
@@ -2587,13 +2384,6 @@ export function mountOffice(root, callbacks, options) {
         it.face = null;
         if (!onTrip(it)) it.ch.g.rotation.y = 0;
       }
-      if (it.stretchUntil) {
-        const on = t2 < it.stretchUntil;
-        it.ch.arms.forEach((a, k) => {
-          a.rotation.x = on ? -2.6 : 0;
-        });
-        if (!on) it.stretchUntil = 0;
-      }
     }
     for (const b of [...balls]) {
       const k = (t2 - b.born) / 0.7,
@@ -2608,7 +2398,7 @@ export function mountOffice(root, callbacks, options) {
       }
     }
   }
-  const lifeBusy = () => trips.length > 0 || balls.length > 0 || [...agents3d, ...extras()].some((it) => it.talkS || it.face || it.stretchUntil);
+  const lifeBusy = () => trips.length > 0 || balls.length > 0 || [...agents3d, ...extras()].some((it) => it.talkS || it.face);
   const L = (k) => tr(k);
   /** One agent talks to another: walk over if they sit in different rooms and walking is on, else turn and talk in place. */
   /** One agent talks to another. Same worktree: they turn and talk in place. Same room (project), other worktree: the main
@@ -2646,26 +2436,13 @@ export function mountOffice(root, callbacks, options) {
   const extras = () => [courier, mcourier, ...watchers].filter(Boolean);
   /** A runner: orange cap in the lobby, blue cap in the Monitor room. Both are named Culi; their tags (like the watchers') are "staff", not "agent". */
   function makeCourier(T, R, x, z, o = {}) {
-    const CAP = o.cap ?? 0xf5a524;
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     R.add(g);
     const it = { data: { name: tr("Culi"), helper: false, courier: true }, group: g, hud: new THREE.Group(), k: 0.9, status: "idle", jobs: [] };
     g.add(it.hud);
-    it.ch = CH.makeChibi(6, "none", o.hash ?? 0.55);
-    it.ch.g.scale.setScalar(1.0);
-    g.add(it.ch.g); // the hoodie avatar style
-    const cap = new THREE.Group();
-    cap.position.y = it.ch.top - 0.18;
-    it.ch.head.parent.add(cap);
-    cap.add(
-      M(G.hairCap, toon(CAP), [0, 0, 0], [0.4, 0.3, 0.4], [-0.1, 0, 0], 0.04),
-      M(G.cyl, toon(CAP), [0, -0.02, 0.32], [0.2, 0.02, 0.16], [0.2, 0, 0], 0.1),
-    );
-    it.ch.body.add(
-      M(G.box, toon(0x7a4a2a), [0.2, 0.32, -0.08], [0.12, 0.2, 0.26], [0, 0, 0.15], 0.08),
-      M(G.box, toon(CAP), [0.27, 0.36, -0.08], [0.01, 0.06, 0.18]),
-    );
+    it.ch = carrier(1);
+    g.add(it.ch.g);
     const nl = label(tr("Culi"), { kind: "staff", size: 0.26, color: "#1a1020", plate: o.plate ?? "rgba(245,165,36,.95)", edge: "rgba(0,0,0,.3)" });
     nl.position.set(0, 1.9, 0);
     it.hud.add(nl);
@@ -2762,8 +2539,12 @@ export function mountOffice(root, callbacks, options) {
     idle: ["☕ Cà phê thôi", "Mèo ơi ♥", "Duỗi người~", "Hết việc rồi!"],
   };
   const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  // Idle life is for someone watching: a minute after the last input it stops, so an Office left open does not draw
+  // at 30 fps for nothing (a quarter of a core in the built app). Busy agents still animate; any input brings life back.
+  WK.input = performance.now();
+  for (const type of ["pointermove", "pointerdown", "wheel", "keydown"]) onDoc(type, () => (WK.input = performance.now()), { passive: true });
   function idleMoment() {
-    if (document.hidden || t < 0) return;
+    if (document.hidden || t < 0 || performance.now() - WK.input > 60_000) return;
     // Yard sessions stroll in the yard only (below): the yard has no coffee bar, cat or sofa to walk to.
     const free = agents3d.filter((it) => !it.data.helper && !it.inYard && it.status === "idle" && !onTrip(it) && selected !== it && !it.data.exited);
     const yardFree = agents3d.filter((it) => it.inYard && !onTrip(it) && selected !== it);
@@ -2780,7 +2561,6 @@ export function mountOffice(root, callbacks, options) {
       sp = spots.get(it.room),
       r = Math.random();
     if (!walkOn || !sp) {
-      it.stretchUntil = now() + 1.6;
       talk(it, L(pick(LINES.idle)), 1800);
       return;
     }
@@ -2835,7 +2615,6 @@ export function mountOffice(root, callbacks, options) {
       walk(it, pathA, go, { via: pathA.slice(0, 2), ride: true });
       walk(m, pathB, go, { via: pathB.slice(0, 2), ride: true });
     } else {
-      it.stretchUntil = now() + 1.6;
       talk(it, L("Duỗi người~"), 1800);
     }
   }
@@ -2891,8 +2670,8 @@ export function mountOffice(root, callbacks, options) {
     if (anim && !reduced) tick(now / 1000);
     if (links.length) stepLinks(now / 1000);
     if (life) stepLife(dt);
-    if (WK.people) stepPeople(dt, now);
-    if (WK.on) stepWalk(dt, now);
+    stepPeople(dt, now);
+    if (WK.on) stepWalk(dt);
     if (AMB.fx && !reduced) stepWeather(dt);
     if (needs || anim) {
       renderer.render(scene, WK.on ? WK.cam : camera);
@@ -2909,25 +2688,12 @@ export function mountOffice(root, callbacks, options) {
     if (animating() && !rafId) rafId = requestAnimationFrame(loop);
   }
   function tick(s) {
-    for (const f of flames) f.scale.y = 0.07 * (0.85 + Math.sin(s * 11 + f.userData.k) * 0.15);
     lights.forEach((l, i) => (l.intensity = ((l.userData.base ?? 12) + Math.sin(s * 7 + i * 2) * 0.8) * AMB.lamp));
     for (const it of agents3d) {
-      const st = it.status,
-        ch = it.ch;
-      ch.g.position.y = st === "busy" ? Math.abs(Math.sin(s * 9)) * 0.03 : 0;
-      if (st === "busy") ch.arms.forEach((a, k) => (a.rotation.x = -1.0 + Math.sin(s * 22 + k * Math.PI) * 0.18));
-      if (st === "shell") ch.head.rotation.y = 0.6 + Math.sin(s * 1.5) * 0.25;
-      if (st === "waiting") {
-        it.bang.position.y = 2.35 + Math.sin(s * 4) * 0.08;
-        ch.body.rotation.z = Math.sin(s * 3) * 0.05;
-      }
-      if (st === "stuck") {
-        it.aura.material.opacity = 0.12 + Math.abs(Math.sin(s * 3)) * 0.18;
-        ch.g.rotation.z = Math.sin(s * 2) * 0.06;
-      }
+      const st = it.status;
+      if (st === "waiting") it.bang.position.y = 2.35 + Math.sin(s * 4) * 0.08;
+      if (st === "stuck") it.aura.material.opacity = 0.12 + Math.abs(Math.sin(s * 3)) * 0.18;
       if (st === "idle") it.zz.position.y = it.zzY + ((s * 0.3) % 0.3);
-      it.ring2.rotation.z = s * 0.6;
-      if (it.rune) it.rune.rotation.z = -s * 1.2;
     }
   }
   // ponytail: frame counter only with ?debug, to measure cost; no on-screen setting for it.
@@ -3052,8 +2818,8 @@ export function mountOffice(root, callbacks, options) {
     floorTex,
     label,
     kitProp,
-    plant,
-    bookshelf,
+    plant: realPlant,
+    bookshelf: realShelf,
     makeCourier,
     addAgent,
     envModel,
@@ -3239,22 +3005,6 @@ export function mountOffice(root, callbacks, options) {
     batchBox.setFromObject(o);
     return batchBox.max.y - batchBox.min.y < 0.12;
   };
-  /** A character's groups to merge: per joint (the groups the scene rotates) and per kind of material. */
-  function batchChibiGroups(rig, out) {
-    const joints = new Set([rig.g, rig.body, rig.head, ...rig.arms]),
-      groups = new Map();
-    (function walk(o, joint) {
-      if (!o.visible) return;
-      if (joints.has(o)) joint = o;
-      // a face is a painted texture that blink() swaps: it stays its own mesh
-      if (batchable(o) && !o.material.map) {
-        const k = joint.uuid + matKey(o.material);
-        (groups.get(k) ?? groups.set(k, { parent: joint, list: [] }).get(k)).list.push(o);
-      }
-      for (const c of o.children) walk(c, joint);
-    })(rig.g, rig.g);
-    out.push(...groups.values());
-  }
   let batchRun = 0;
   function officeBatch() {
     const run = ++batchRun,
@@ -3263,10 +3013,8 @@ export function mountOffice(root, callbacks, options) {
     world.updateMatrixWorld(true);
     const skip = new Set(pickable);
     for (const it of [...agents3d, ...extras()]) {
-      for (const o of [it.hud, it.ch?.g, it.glow, it.rune, it.lamp, it.aura]) if (o) skip.add(o);
-      if (it.ch?.g && !WK.people) batchChibiGroups(it.ch, queue); // in people mode the chibis are hidden: nothing to merge
+      for (const o of [it.hud, it.ch?.g, it.lamp, it.aura]) if (o) skip.add(o);
     }
-    for (const f of flames) skip.add(f);
     for (const sp of spots.values()) if (sp.catObj) skip.add(sp.catObj);
     const groups = new Map();
     (function walk(o) {
@@ -3301,10 +3049,9 @@ export function mountOffice(root, callbacks, options) {
     later(step, 0);
   }
 
-  // ---------- people: realistic avatars instead of chibis ----------
-  // The avatars are Microsoft Rocketbox (MIT), in public/office/people/ (rebuilt by docs/ui-sandbox/2026-11-18-office-walk-pack.mjs). The
-  // scene keeps every chibi rig, because its code moves and poses them; in people mode the rig is hidden and a person
-  // rides on it, so walks, bobbing, status marks and cards all still work. Desks are raised to a person's height.
+  // ---------- people: realistic avatars ----------
+  // The avatars are Microsoft Rocketbox (MIT), in public/office/people/ (rebuilt by docs/ui-sandbox/2026-11-18-office-walk-pack.mjs).
+  // Each person rides on its character's carrier, so walks, status marks and cards all work on the carrier.
   const PEOPLE = OFFICE_PEOPLE;
   let gone = false; // set by destroy()
   const PPL = {
@@ -3378,7 +3125,7 @@ export function mountOffice(root, callbacks, options) {
                     g.scene.traverse((o) => {
                       if (!o.isMesh) return;
                       SHARED.add(o.geometry).add(o.material);
-                      for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap"]) if (o.material[k]) warm(o.material[k]);
+                      for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap"]) if (o.material[k]) warm(shrink(o.material[k]));
                     });
                     ok();
                   },
@@ -3418,6 +3165,21 @@ export function mountOffice(root, callbacks, options) {
   // A texture goes to the graphics card as soon as it is read, not the first time its owner comes into view: that
   // upload, in the middle of a walk, was a frame of 37 ms.
   const warm = (t) => renderer.initTexture(t);
+  /**
+   * Texture `t` drawn down to `size` px a side. WebKit's GPU process holds about 25 MB per 1024 px texture (measured
+   * 2026-11-19): at 512 the four shared props alone took 212 MB less, and the Office must stay under 400 MB.
+   */
+  function shrink(t, size = 512) {
+    const im = t.image;
+    if (!im || Math.max(im.width, im.height) <= size) return t;
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    c.getContext("2d").drawImage(im, 0, 0, size, size);
+    im.close?.();
+    t.image = c;
+    t.needsUpdate = true;
+    return t;
+  }
   const personTex = (k) =>
     (PPL.TEX[k] ??= window.WALK.tex[k] ? Object.assign(PPL.texL.load(window.WALK.tex[k], warm), { colorSpace: THREE.SRGBColorSpace }) : null);
   /** A fresh copy of avatar `id`, 1.75 units tall times `k`, with its mixer. */
@@ -3475,8 +3237,7 @@ export function mountOffice(root, callbacks, options) {
     p.cur = name;
     return a;
   }
-  /** Chibi desks are low: in people mode every seated character gets a desk of a person's height and a chair. */
-  /** People sit at real desks: the chibi desk of each seated agent is hidden and a desk of the walk demo takes its place. */
+  /** Every seated character gets a real desk of a person's height and a chair. */
   function peopleDesks() {
     const all = [...agents3d, ...extras()],
       groups = new Set(all.map((it) => it.group));
@@ -3484,7 +3245,7 @@ export function mountOffice(root, callbacks, options) {
       if (it.inYard || it.data.courier) continue;
       for (const c of it.group.children) {
         if (c === it.hud || c === it.ch.g || groups.has(c)) continue;
-        c.visible = false; // the chibi desk, its stool, a keeper's lamp post (the lamp stays clickable)
+        c.visible = false; // a keeper's lamp (it stays clickable)
       }
       realDesk(it);
     }
@@ -3712,7 +3473,7 @@ export function mountOffice(root, callbacks, options) {
       bx(g, 0.42, 0.012, 0.14, 0, top, 0.2, dark); // keyboard, under the fingers; thin, because resting forearms lie across it
       bx(g, 0.06, 0.025, 0.1, -0.34, top, 0.2, dark); // mouse, by the right hand
     }
-    const mug = new THREE.Mesh(G.cyl, stdMat([0xe8e2d6, 0xc94f3d, 0x2f4a43, 0xf2c14e][(CH.hashOf(it.data.name ?? "") * 4) | 0], 0.5));
+    const mug = new THREE.Mesh(G.cyl, stdMat([0xe8e2d6, 0xc94f3d, 0x2f4a43, 0xf2c14e][(hashOf(it.data.name ?? "") * 4) | 0], 0.5));
     mug.scale.set(0.04, 0.09, 0.04);
     mug.position.set(w / 2 - 0.2, top + 0.045, 0.05);
     g.add(mug);
@@ -3795,7 +3556,7 @@ export function mountOffice(root, callbacks, options) {
     });
     for (const o of ink) o.removeFromParent();
   }
-  /** The walk demo's plant: a pale pot and many thin leaves. Replaces the chibi plant in people mode. */
+  /** The walk demo's plant: a pale pot and many thin leaves. */
   function realPlant() {
     const real = envModel("potted_plant_04", { h: 1.45 });
     if (real) return real;
@@ -3821,8 +3582,8 @@ export function mountOffice(root, callbacks, options) {
     }
     return g;
   }
-  // Real-looking versions of the props every map shares. Each stands on the floor at its group's origin, like the
-  // chibi prop it replaces, and is built from the shared boxes, cylinders and spheres with physical materials.
+  // Real-looking props every map shares. Each stands on the floor at its group's origin and is built from the shared
+  // boxes, cylinders and spheres with physical materials.
   const rBox = (p, sx, sy, sz, x, y, z, m) => {
     const o = new THREE.Mesh(G.box, m);
     o.scale.set(sx, sy, sz);
@@ -3964,7 +3725,7 @@ export function mountOffice(root, callbacks, options) {
       return g;
     }
     if (slot === "pet") {
-      // a tabby, lying with its head up; it faces +x like the chibi cat
+      // a tabby, lying with its head up; it faces +x
       const fur = stdMat(0x8a7560, 0.95),
         dark = stdMat(0x5e4e40, 0.95);
       rSph(g, 0.25, 0.115, 0.13, 0, 0.12, 0, fur);
@@ -4061,17 +3822,6 @@ export function mountOffice(root, callbacks, options) {
     }
     return null;
   }
-  /** Back to the chibi look. */
-  function realOff() {
-    renderer.shadowMap.enabled = false;
-    scene.environment = null;
-    hemi.intensity = 2.1;
-    moon.intensity = 1.6;
-    moon.color.setHex(0xffffff);
-    moon.position.set(10, 18, 14);
-    moon.target.position.set(0, 0, 0);
-    moon.castShadow = false;
-  }
 
   // ---------- ambience: season, weather, time of day, festival (spec section 8) ----------
   // Changing it never rebuilds the map: it sets lights, sky and fog, recolours the materials tagged `userData.amb`
@@ -4121,9 +3871,9 @@ export function mountOffice(root, callbacks, options) {
   const leafMat = (i) =>
     keep("leaf" + i, () => Object.assign(new THREE.MeshStandardMaterial({ color: AMB_LEAVES.summer[i], roughness: 0.85 }), { userData: { amb: "leaf", i } }));
 
-  /** Draws the current ambience on the current world. Runs after each people-mode build and on every change. */
+  /** Draws the current ambience on the current world. Runs after each build and on every change. */
   function applyAmbience() {
-    if (!WK.people || !world) return;
+    if (!world) return;
     const A = (AMB.now = resolveAmbience(AMB.pick)),
       Tm = AMB_TIME[A.time],
       Wt = AMB_WEATHER[A.weather],
@@ -4431,7 +4181,7 @@ export function mountOffice(root, callbacks, options) {
   let ambMenus = null;
 
   /**
-   * Hides every chibi and puts a person on its rig. Runs after each build, once the avatars are loaded.
+   * Puts a person on every character. Runs after each build, once the avatars are loaded.
    * Nobody looks like anybody else: each character gets an avatar of its own (26 of them: skin, hair, clothes and build
    * all differ), never the PM's, and its own height and width. Only when there are more characters than avatars does
    * one come back, and then with another build and a tint. An avatar is read the first time it is needed, one per
@@ -4449,7 +4199,7 @@ export function mountOffice(root, callbacks, options) {
           const name = (it.data.name ?? "") + (it.data.parent ?? "") + (it.data.monitor ? "m" : ""),
             seen = names.get(name) ?? 0,
             key = name + (seen || ""), // two couriers share a name: the second is "Culi1"
-            hash = (salt) => CH.hashOf(key + salt);
+            hash = (salt) => hashOf(key + salt);
           names.set(name, seen + 1);
           let i = Math.floor(hash("") * pool.length) % pool.length,
             n = 0;
@@ -4462,19 +4212,17 @@ export function mountOffice(root, callbacks, options) {
       // only the avatars somebody wears are read, all at once
       await whileAlive(officePeople(ASSETS, [...taken.keys()]));
       for (const { it, id, again, hash } of cast) {
-        if (run !== PPL.run || !WK.people) return; // rebuilt or switched off meanwhile
+        if (run !== PPL.run) return; // rebuilt meanwhile
         // reading an avatar takes a while, and so does copying a few: one new avatar, or four copies, per timer turn
         if (!PPL.AV[id] || PPL.list.length % 4 === 3) await new Promise((r) => setTimeout(r));
-        if (run !== PPL.run || !WK.people) return;
+        if (run !== PPL.run) return;
         const g = it.ch.g;
-        for (const c of g.children) if (c !== it.vehicle) c.visible = false;
         const k = it.data.helper ? 0.94 : 1,
           p = person(id, k),
           tall = 0.95 + hash("h") * 0.1,
           wide = 0.93 + hash("w") * 0.16;
         p.sit = !it.inYard && !it.data.courier;
         p.seatY = (1 - k * tall) * 0.765; // a shorter or taller sitter is raised or lowered so the wrists stay on the desk
-        for (const o of [it.ring, it.ring2]) if (o) o.visible = false; // the status ring on the floor is a chibi mark; a person's screens carry the state
         p.root.scale.set((0.01 * k * wide) / g.scale.x, (0.01 * k * tall) / g.scale.x, (0.01 * k * wide) / g.scale.x); // the rig is scaled; the person is not
         if (again) {
           const tint = new THREE.Color().setHSL(hash("t"), 0.25, 0.72);
@@ -4494,9 +4242,8 @@ export function mountOffice(root, callbacks, options) {
       }
     }, peopleFail);
   }
-  /** The avatar file is missing: say so and go back to chibis. */
+  /** The avatar file is missing: the scene stays hidden and says what is missing. */
   function peopleFail() {
-    // people are the only look: no fallback to chibis, the scene stays hidden and says what is missing
     PPL.ready = null;
     $("loading").textContent = tr("Thiếu bộ nhân vật (office/people/)");
     $("loading").hidden = false;
@@ -4517,10 +4264,6 @@ export function mountOffice(root, callbacks, options) {
       i++;
       p.late += dt;
       it.ch.g.getWorldPosition(v3p);
-      // The scene makes a chibi hop while it works, sway while it waits, and bob as it walks. A person does none of
-      // that, on every frame, also the ones its own animation skips.
-      if (!it.vehicle) it.ch.g.position.y = 0;
-      it.ch.g.rotation.z = 0;
       // nearby people move every frame, the middle distance every second frame, far ones every third
       const d2 = WK.on ? v3p.distanceToSquared(cam.position) : 1e9,
         every = d2 < 64 ? 1 : d2 < 900 ? 2 : 3;
@@ -4547,26 +4290,6 @@ export function mountOffice(root, callbacks, options) {
       if (p.type > 0.02) personType(it, p, now / 1000 + i * 1.7);
     }
   }
-  /** Chibis or people: the same data and map, built again. */
-  function setPeople(on) {
-    if (on === !!WK.people) return;
-    const go = () => {
-      WK.people = on;
-      store("office.people", on ? "1" : "");
-      PPL.list = [];
-      walkRig = null;
-      walkHolder.clear();
-      build(T_CUR, false);
-      if (WK.on) walkPlayer();
-    };
-    if (!on) return go();
-    walkToast(tr("Đang tải nhân vật người thật…"));
-    peopleLoad().then(go, () => {
-      PPL.ready = null;
-      walkToast(tr("Thiếu bộ nhân vật (office/people/)"));
-      walkMapChips?.();
-    });
-  }
   /** The PM's own character in people mode. */
   function setPm(id) {
     if (!PEOPLE[id] || id === WK.pm) return;
@@ -4592,7 +4315,6 @@ export function mountOffice(root, callbacks, options) {
     dist: 6.2,
     cur: 6.2,
     speed: 0,
-    phase: 0,
     keys: {},
     until: 0, // keep drawing every frame until this time (mouse look, coasting to a stop)
     solids: [],
@@ -4634,7 +4356,7 @@ export function mountOffice(root, callbacks, options) {
     q.ema = 16;
     q.work = Math.min(q.work, 6);
     renderer.setPixelRatio(level >= 1 ? 1 : Math.min(devicePixelRatio, 2));
-    if (WK.people) moon.castShadow = level < 1;
+    moon.castShadow = level < 1;
     resize();
     walkUi.dataset.q = level || "";
   }
@@ -4653,46 +4375,32 @@ export function mountOffice(root, callbacks, options) {
     else if (q.calm > q.wait && q.level > 0) walkSetQuality(q.level - 1);
   }
 
-  // The player: one fixed chibi, never an agent's look. ponytail: reuses the scene's chibi style; a reserved skin comes with the skin work.
+  // The player: the PM's own person, never an agent's look.
   const walkHolder = new THREE.Group();
   let walkRig = null;
   function walkPlayer() {
     if (walkRig) return;
     const shadow = M(G.disc, glow(0x000000, { transparent: true, opacity: 0.28, depthWrite: false }), [0, 0.02, 0], [0.55, 0.55, 1], [-Math.PI / 2, 0, 0]);
     const tag = label("Bạn · PM", { kind: "staff", size: 0.3, color: "#14110f", plate: "#ffd9a8", edge: "#ffd9a8" });
-    if (WK.people) {
-      WK.pm ??= PEOPLE[store("office.pm")] ? store("office.pm") : "Business_Male_07";
-      if (!PPL.loaded || !window.WALK?.fbx[WK.pm])
-        return void peopleLoad()
-          .then(() => whileAlive(officePeople(ASSETS, [WK.pm])))
-          .then(
-            () => WK.on && WK.people && walkPlayer(),
-            () => {},
-          );
-      const p = person(WK.pm);
-      for (const n of ["idle_neutral_01", "walk_neutral", "run_neutral"]) {
-        p.act[n] = p.mixer.clipAction(personClip(n, p.restY));
-        p.act[n].play();
-        p.act[n].setEffectiveWeight(n === "idle_neutral_01" ? 1 : 0);
-      }
-      p.cur = "idle_neutral_01";
-      walkRig = { g: p.root, human: p };
-      shadow.scale.set(0.4, 0.4, 1);
-      tag.position.set(0, 2.05, 0);
-      walkHolder.add(p.root, shadow, tag);
-      return;
+    WK.pm ??= PEOPLE[store("office.pm")] ? store("office.pm") : "Business_Male_07";
+    if (!PPL.loaded || !window.WALK?.fbx[WK.pm])
+      return void peopleLoad()
+        .then(() => whileAlive(officePeople(ASSETS, [WK.pm])))
+        .then(
+          () => WK.on && walkPlayer(),
+          () => {},
+        );
+    const p = person(WK.pm);
+    for (const n of ["idle_neutral_01", "walk_neutral", "run_neutral"]) {
+      p.act[n] = p.mixer.clipAction(personClip(n, p.restY));
+      p.act[n].play();
+      p.act[n].setEffectiveWeight(n === "idle_neutral_01" ? 1 : 0);
     }
-    walkRig = CH.makeChibi(+ctype.value || 0, "school", 0.58);
-    walkRig.g.scale.setScalar(1.15);
-    walkRig.rest = walkRig.arms.map((a) => a.rotation.x);
-    tag.position.set(0, 2.25, 0);
-    walkHolder.add(walkRig.g, shadow, tag);
-    walkHolder.updateMatrixWorld(true);
-    if (!location.hash.includes("nobatch")) {
-      const groups = [];
-      batchChibiGroups(walkRig, groups);
-      for (const g of groups) batchInto(g.parent, g.list);
-    }
+    p.cur = "idle_neutral_01";
+    walkRig = { g: p.root, human: p };
+    shadow.scale.set(0.4, 0.4, 1);
+    tag.position.set(0, 2.05, 0);
+    walkHolder.add(p.root, shadow, tag);
   }
 
   /** Floor plan from the world itself: every mesh that stands on the floor is a rectangle; high ones also stop the camera. */
@@ -4937,7 +4645,7 @@ export function mountOffice(root, callbacks, options) {
     wWant = new THREE.Vector3(),
     wPivot = new THREE.Vector3(),
     wFrom = { x: 0, z: 0 };
-  function stepWalk(dt, now) {
+  function stepWalk(dt) {
     const rebuilt = WK.dirty;
     if (rebuilt) walkSolids();
     walkReadPeople();
@@ -4961,7 +4669,7 @@ export function mountOffice(root, callbacks, options) {
         .addScaledVector(wFwd, iz)
         .addScaledVector(wRight, ix)
         .normalize()
-        .multiplyScalar((run ? RUN_V : WALK_V) * (WK.people ? 0.58 : 1)); // a person's stride, not a chibi's
+        .multiplyScalar((run ? RUN_V : WALK_V) * 0.58); // a person's stride
     WK.vel.lerp(wWant, 1 - Math.exp(-dt * (moving ? 9 : 13)));
     wFrom.x = WK.pos.x;
     wFrom.z = WK.pos.z;
@@ -4998,26 +4706,15 @@ export function mountOffice(root, callbacks, options) {
       p.act.walk_neutral.timeScale = Math.min(1.5, Math.max(0.55, WK.speed / window.WALK.clips.walk_neutral.speed));
       p.act.run_neutral.timeScale = Math.min(1.5, Math.max(0.7, WK.speed / window.WALK.clips.run_neutral.speed));
       p.mixer.update(dt);
-    } else if (rig) {
-      // chibis have no legs: a walk is a bob, a waddle, a lean and an arm swing
-      const k = Math.min(1, WK.speed / RUN_V),
-        go = WK.speed > 0.25 ? 1 : 0;
-      WK.phase += dt * (7 + 9 * k) * go;
-      const sw = go ? Math.sin(WK.phase) : 0;
-      rig.g.position.y = go ? Math.abs(Math.sin(WK.phase)) * (0.05 + 0.08 * k) : Math.sin(now / 600) * 0.008;
-      rig.g.rotation.z = sw * 0.05;
-      rig.body.rotation.x += ((go ? 0.07 + 0.2 * k : 0) - rig.body.rotation.x) * Math.min(1, dt * 10);
-      rig.head.rotation.z = -sw * 0.04;
-      rig.arms.forEach((a, i) => (a.rotation.x = rig.rest[i] + (i ? -1 : 1) * sw * (0.55 + 0.5 * k)));
     }
     // camera: over the right shoulder, pulled in by high solids
-    const sh = WK.people ? 0.45 : 0.8,
+    const sh = 0.45,
       side = sh * walkSight(WK.pos.x, WK.pos.z, WK.pos.x + wRight.x * sh, WK.pos.z + wRight.z * sh);
     wPivot.copy(WK.pos).addScaledVector(wRight, side);
-    wPivot.y = WK.y + (WK.people ? 1.55 : 2.0);
+    wPivot.y = WK.y + 1.55;
     const cp = Math.cos(WK.pitch),
       sp = Math.sin(WK.pitch);
-    const far = WK.dist * (WK.people ? 0.62 : 1); // a person is smaller on screen than a chibi: the camera sits closer
+    const far = WK.dist * 0.62; // a person is small on screen: the camera sits closer
     let allow = far * walkSight(wPivot.x, wPivot.z, wPivot.x - wFwd.x * cp * far, wPivot.z - wFwd.z * cp * far) - 0.05;
     if (sp < 0) allow = Math.min(allow, (wPivot.y - WK.y - 0.3) / -sp);
     else if (sp > 0 && WK.lay?.ceiling) allow = Math.min(allow, (WK.lay.ceiling - 0.4 - wPivot.y) / sp);
@@ -5025,7 +4722,7 @@ export function mountOffice(root, callbacks, options) {
     WK.cur = WK.cur > allow ? allow : WK.cur + (allow - WK.cur) * (1 - Math.exp(-dt * 5));
     WK.cam.position.set(wPivot.x - wFwd.x * cp * WK.cur, wPivot.y + sp * WK.cur, wPivot.z - wFwd.z * cp * WK.cur);
     WK.cam.lookAt(wPivot.x + wFwd.x * 4, wPivot.y - sp * 4, wPivot.z + wFwd.z * 4);
-    if (walkRig) walkRig.g.visible = WK.cur > (WK.people ? 0.8 : 1.4);
+    if (walkRig) walkRig.g.visible = WK.cur > 0.8;
     needs = true; // labels and pins follow the camera
     walkNear();
     walkMap();
@@ -5439,24 +5136,21 @@ export function mountOffice(root, callbacks, options) {
       const el = document.createElement("div");
       el.className = "dd";
       el.id = "of-map";
-      $("ctype").before(el);
+      $("aSeason").before(el);
       mapSel = dropdown(el, tr("Bản đồ"), [{ items: Object.entries(MAPS).map(([id, m]) => [id, tr(m.name)]) }]);
       mapSel.onchange = () => setMap(mapSel.value);
     }
     mapSel.value = WK.map;
     if (!pmSel) {
-      // people only: no "Nhân vật" menu any more, and the chibi style menu shows only under ?chibi
       const el2 = document.createElement("div");
       el2.className = "dd";
       el2.id = "of-pm";
-      $("ctype").after(el2);
+      $("map").after(el2);
       pmSel = dropdown(el2, "PM", [{ items: Object.entries(PEOPLE).map(([id, [vi]]) => [id, tr(vi)]) }]);
       pmSel.onchange = () => setPm(pmSel.value);
     }
     WK.pm ??= PEOPLE[store("office.pm")] ? store("office.pm") : "Business_Male_07";
     pmSel.value = WK.pm;
-    $("ctype").style.display = WK.people ? "none" : "";
-    $("pm").style.display = WK.people ? "" : "none";
   };
 
   const walkTyping = (e) =>
@@ -5542,7 +5236,6 @@ export function mountOffice(root, callbacks, options) {
         applyAmbience,
         camera0: camera,
         setMap,
-        setPeople,
         setPm,
         setWalk,
         get rig() {
@@ -5708,7 +5401,6 @@ export function mountOffice(root, callbacks, options) {
       returnTerm();
       if (termEl) lent = { el: termEl, home: termEl.parentNode };
     }
-    if (selected) selected.ring.scale.set(selected.ringK, selected.ringK, 1);
     selected = it;
     el.classList.remove("chat");
     if (!it) {
@@ -5716,7 +5408,6 @@ export function mountOffice(root, callbacks, options) {
       invalidate();
       return;
     }
-    it.ring.scale.set(it.ringK * 1.4, it.ringK * 1.4, 1);
     const a = it.data,
       st = it.status;
     if (a.helper) {
@@ -6309,7 +6000,6 @@ export function mountOffice(root, callbacks, options) {
     document.addEventListener("pointerdown", el._outside);
     return api;
   }
-  const ctype = dropdown($("ctype"), tr("Chibi"), [{ items: CH.STYLES.map((st, i) => [String(i), st.name, String(i + 1).padStart(2, "0")]) }]);
   // Ambience replaced the theme menu (spec section 8): the world follows ikeTerm's theme, the mood is the four menus below.
   try {
     Object.assign(AMB.pick, JSON.parse(store("office.ambience") ?? "{}"));
@@ -6337,13 +6027,6 @@ export function mountOffice(root, callbacks, options) {
     menu("aFest", "festival", "Lễ hội", AMBIENCE.festival);
   };
   ambMenus();
-  const okStyle = (v) => (v !== null && CH.STYLES[+v] ? v : null);
-  ctype.value = okStyle(store("office.chibi")) ?? "0";
-  ctype.onchange = () => {
-    store("office.chibi", ctype.value);
-    showCard(null);
-    build(curTheme(), false);
-  };
 
   build(curTheme());
 
@@ -6520,7 +6203,7 @@ export function mountOffice(root, callbacks, options) {
     if (rafId) cancelAnimationFrame(rafId);
     for (const stop of timers) stop();
     for (const undo of cleanups) undo();
-    for (const el of [$("ctype"), $("aWt"), $("aAgent"), $("aSeason"), $("aWeather"), $("aTime"), $("aFest")])
+    for (const el of [$("map"), $("pm"), $("aWt"), $("aAgent"), $("aSeason"), $("aWeather"), $("aTime"), $("aFest")])
       if (el?._outside) document.removeEventListener("pointerdown", el._outside);
     controls.dispose();
     if (world)

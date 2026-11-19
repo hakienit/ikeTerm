@@ -8,19 +8,17 @@ import * as THREE from "three";
 // lobby is by the door on the left wall, the bar kitchen is at the back right, and the glass room at the front right
 // is the PM room. The draft was drawn for smaller characters, so its measures are scaled up here.
 export default (kit) => {
-  const { G, M, WK, addAgent, anchors, bookshelf, envModel, floorTex, glow, hemi, keep, kitProp, label, makeCourier, plant, realMat, scene, spots, tex, toon } =
-    kit;
+  const { G, M, WK, addAgent, anchors, bookshelf, envModel, glow, hemi, keep, kitProp, label, makeCourier, plant, realMat, scene, spots, tex, toon } = kit;
   return {
     name: "Loft gạch",
     env: ["hanging_industrial_lamp", "metal_stool_01", "modern_coffee_table_01", "sofa_03"], // its own scenery (OFFICE_ENV)
     layout({ T, plans, st, GAP }) {
-      const P = WK.people, // people are smaller than chibis and sit closer: the same plan, at a person's scale
-        STEP = P ? 2.0 : 3.7, // desk to desk
-        SUB = 1.3, // people only: a subagent's desk, beside its parent's
-        COL = P ? 3.2 : 4.6, // the room a column takes left of the row
-        ROWD = P ? 3.4 : 5.0, // the depth a row takes with its chairs
-        LEAD = P ? 1.0 : 1.4,
-        GAPH = P ? 2.6 : 3.6, // between two clusters
+      const STEP = 2.0, // desk to desk
+        SUB = 1.3, // a subagent's desk, beside its parent's
+        COL = 3.2, // the room a column takes left of the row
+        ROWD = 3.4, // the depth a row takes with its chairs
+        LEAD = 1.0,
+        GAPH = 2.6, // between two clusters
         H = 9.2,
         TOP = 3.8, // mezzanine deck
         HUE = [0x7c7cf5, 0x2bb7a3, 0xf59e42, 0xe5669a, 0x4f8cff, 0xb8c24a];
@@ -29,7 +27,7 @@ export default (kit) => {
         let x = 0;
         const at = wt.agents.map((a) => {
           const here = x;
-          x += STEP + (P ? (a.subs?.length ?? 0) * SUB : 0);
+          x += STEP + (a.subs?.length ?? 0) * SUB;
           return here;
         });
         return [...at, Math.max(STEP, x)];
@@ -51,8 +49,8 @@ export default (kit) => {
           w = Math.max(w, off + hs.at(-1));
           let depth = ROWD;
           if (v) {
-            rows.push({ wt: v, x: P ? 0.8 : 1.0, z: z + ROWD, col: true, at: vs });
-            depth = Math.max(depth, ROWD + vs.at(-1) - (P ? 0.6 : 1.4));
+            rows.push({ wt: v, x: 0.8, z: z + ROWD, col: true, at: vs });
+            depth = Math.max(depth, ROWD + vs.at(-1) - 0.6);
           } else if (nx) {
             rows.push({ wt: nx, x: STEP / 2, z: z + ROWD + LEAD, col: false, at: vs });
             w = Math.max(w, vs.at(-1));
@@ -66,8 +64,8 @@ export default (kit) => {
         front = hoods.filter((_, i) => i % 2 === 1),
         rowW = (l) => l.reduce((a, h) => a + h.w + GAPH, 0),
         LBW = Math.max(st.SW + 1.4, 14), // left band: mezzanine, sofa corner, lobby
-        RBW = P ? 11 : 13, // right band: kitchen, PM room
-        CW = Math.max(rowW(back), rowW(front), P ? 10 : 16) + 2,
+        RBW = 11, // right band: kitchen, PM room
+        CW = Math.max(rowW(back), rowW(front), 10) + 2,
         W = LBW + CW + RBW,
         dBack = Math.max(st.SD + 0.6, 8.5, ...back.map((h) => h.d + 3)),
         dFront = Math.max(17.5, ...front.map((h) => h.d + 3)), // sofa corner, then the lobby by the door
@@ -115,7 +113,7 @@ export default (kit) => {
         return m;
       };
       const pendant = (x, z, y = TOP + 0.2, c = 0x24201f) => {
-        const real = WK.people && envModel("hanging_industrial_lamp", { h: 0.5 });
+        const real = envModel("hanging_industrial_lamp", { h: 0.5 });
         if (!real) return pendantDraft(x, z, y, c);
         real.position.set(x, y - 0.35, z);
         add(real, B(0.02, H - y - 0.15, 0.02, x, y + 0.15, z, steel));
@@ -135,7 +133,7 @@ export default (kit) => {
       };
       const palm = (x, z, k = 1.8) => {
         const pl = plant(T);
-        pl.scale.setScalar(WK.people ? 0.75 + k * 0.2 : k); // the demo's plant is already a person's size
+        pl.scale.setScalar(0.75 + k * 0.2); // the demo's plant is already a person's size
         pl.position.set(x, 0, z);
         add(pl);
       };
@@ -143,7 +141,7 @@ export default (kit) => {
         const g = new THREE.Group();
         g.position.set(x, 0, z);
         g.rotation.y = ry;
-        const real = WK.people && envModel("sofa_03", { w: len });
+        const real = envModel("sofa_03", { w: len });
         if (real) {
           g.add(real);
           add(g);
@@ -158,37 +156,8 @@ export default (kit) => {
       scene.fog = new THREE.Fog(0x1c1411, 70, 130);
       hemi.color.setHex(0xffe6cc);
       hemi.groundColor.setHex(0x6a5040);
-      const brick = (len) =>
-        WK.people
-          ? realMat("brick", len, H)
-          : toon(0xffffff, {
-              map: tex(
-                256,
-                256,
-                (g, w, h) => {
-                  let sd = 7;
-                  const r = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
-                  g.fillStyle = "#927f6c";
-                  g.fillRect(0, 0, w, h);
-                  for (let row = 0; row < 8; row++)
-                    for (let c = -1; c < 4; c++) {
-                      const k = r();
-                      g.fillStyle = `hsl(${12 + r() * 10},${k > 0.93 ? 16 : 40 + r() * 16}%,${k < 0.12 ? 26 : 34 + r() * 11}%)`;
-                      g.fillRect(c * 64 + (row % 2 ? 32 : 0) + 2, row * 32 + 2, 60, 28);
-                    }
-                },
-                [len / 2.4, H / 2.4],
-              ),
-            });
-      add(
-        B(W + 1.2, 0.9, D + 1.2, 0, -1.02, zc, 0x2a211c),
-        M(
-          G.box,
-          WK.people ? realMat("floor", W, D) : toon(0xffffff, { map: floorTex(["#a9743f", "#9c6936", "planks"], [W / 3, D / 3]) }),
-          [0, -0.05, zc],
-          [W, 0.1, D],
-        ),
-      );
+      const brick = (len) => realMat("brick", len, H);
+      add(B(W + 1.2, 0.9, D + 1.2, 0, -1.02, zc, 0x2a211c), M(G.box, realMat("floor", W, D), [0, -0.05, zc], [W, 0.1, D]));
       add(
         B(W + 1.2, H, 0.6, 0, 0, zB - 0.3, brick(W)),
         B(0.6, H, D + 0.6, x0 - 0.3, 0, zc, brick(D)),
@@ -205,7 +174,7 @@ export default (kit) => {
       // tall steel windows with late sun, and the light they throw on the floor
       // kept and tagged: the time of day and the weather tint the sky behind the glass
       const winM = keep(
-        "loftWin" + !!WK.people,
+        "loftWin",
         () =>
           new THREE.MeshBasicMaterial({
             userData: { amb: "window" },
@@ -216,8 +185,7 @@ export default (kit) => {
               gr.addColorStop(1, "#ff9a6b");
               g.fillStyle = gr;
               g.fillRect(0, 0, 64, 128);
-              if (!WK.people) return;
-              // people mode: the city in front of the low sun
+              // the city in front of the low sun
               let sd = 5;
               const r = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
               for (let x = 0; x < 64;) {
@@ -236,7 +204,7 @@ export default (kit) => {
         glow(0xffb060, { transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false, userData: { amb: "sunpatch" } }),
       );
       const halfDisc = new THREE.CircleGeometry(1, 32, 0, Math.PI),
-        archM = WK.people ? keep("loftArch", () => glow(0xffd9a0, { userData: { amb: "window" } })) : winM; // above the skyline there is only sky
+        archM = keep("loftArch", () => glow(0xffd9a0, { userData: { amb: "window" } })); // above the skyline there is only sky
       const win = (x, z, side, w = 4.6, y0 = 3.6, h = 3.4) => {
         const g = new THREE.Group();
         g.position.set(x, 0, z);
@@ -352,7 +320,7 @@ export default (kit) => {
       const iZ = zB + 4.0;
       add(B(kL - 3.6, 1.05, 1.2, kX - 0.4, 0, iZ, 0xf1ece4, 0.02), B(kL - 3.3, 0.1, 1.4, kX - 0.4, 1.05, iZ, wood));
       for (let k = 0; k < 4; k++) {
-        const stool = WK.people && envModel("metal_stool_01", { h: 0.74 });
+        const stool = envModel("metal_stool_01", { h: 0.74 });
         if (stool) {
           stool.position.set(kX - 2.8 + k * 1.6, 0, iZ + 1.25);
           add(stool);
@@ -445,21 +413,14 @@ export default (kit) => {
           cat.position.set(x0 + LBW + 1.2, 0, GAP / 2 + 3.2);
           add(cat);
           for (const h of hoods) {
-            const rw = h.w + (P ? 1.4 : 2.2),
-              rd = h.d + (P ? 0.8 : 1.6),
-              rx = h.x + h.w / 2 - (P ? 0 : 0.3),
+            const rw = h.w + 1.4,
+              rd = h.d + 0.8,
+              rx = h.x + h.w / 2,
               rz = h.z + h.d / 2,
               hx = "#" + new THREE.Color(h.hue).lerp(new THREE.Color(0xffffff), 0.35).getHexString();
-            // people mode: woven rugs in muted tones, as in the walk demo; chibis: the draft's bright felt
-            const [outer, inner] = WK.people
-              ? [
-                  [0x2c2623, 0.8],
-                  [0x3a322d, 0.86],
-                ]
-              : [
-                  [0x3a2a22, 0.35],
-                  [0xf1e6d6, 0.55],
-                ];
+            // woven rugs in muted tones, as in the walk demo
+            const outer = [0x2c2623, 0.8],
+              inner = [0x3a322d, 0.86];
             add(
               rug(rw, rd, rx, rz, new THREE.Color(h.hue).lerp(new THREE.Color(outer[0]), outer[1]).getHex(), 0.004),
               rug(rw - 0.7, rd - 0.7, rx, rz, new THREE.Color(h.hue).lerp(new THREE.Color(inner[0]), inner[1]).getHex(), 0.008),
@@ -474,7 +435,7 @@ export default (kit) => {
               edge: hx + "88",
               font: `800 44px "${kit.FONT}", sans-serif`,
             });
-            rl.position.set(rx, P ? 3.4 : 4.9, rz - rd / 2 + 0.5);
+            rl.position.set(rx, 3.4, rz - rd / 2 + 0.5);
             add(rl);
             for (const r of h.rows) {
               const C2 = new THREE.Group(),
@@ -489,17 +450,16 @@ export default (kit) => {
                 const at = r.at[k],
                   dir = r.col ? -1 : 1; // a column runs towards the front: that is -x in its own turned frame
                 addAgent(T, a, C2, dir * at, 0, false, look + k * 5);
-                // people: the subagents sit in the same line, right beside their parent, not in a huddle before its desk
-                if (P)
-                  kit.agents3d.filter((x) => x.data.helper && x.data.parentId === a.id).forEach((hp, j) => hp.group.position.set(dir * (1.65 + j * SUB), 0, 0));
-                const dk = P ? 0.52 : 0.8, // the desk is this far in front of the sitter
+                // the subagents sit in the same line, right beside their parent, not in a huddle before its desk
+                kit.agents3d.filter((x) => x.data.helper && x.data.parentId === a.id).forEach((hp, j) => hp.group.position.set(dir * (1.65 + j * SUB), 0, 0));
+                const dk = 0.52, // the desk is this far in front of the sitter
                   wx = h.x + r.x + (r.col ? dk : at),
                   wz = h.z + r.z + (r.col ? at : dk);
-                pendant(wx, wz, P ? 2.9 : TOP + 0.2);
+                pendant(wx, wz, 2.9);
               });
               look += 4;
               const span = r.at.at(-1) - STEP;
-              sign(`${r.wt.name}  ·  ${r.wt.branch}`, h.x + r.x + (r.col ? -0.2 : span / 2), P ? 2.5 : 3.5, h.z + r.z + (r.col ? span / 2 : -0.5));
+              sign(`${r.wt.name}  ·  ${r.wt.branch}`, h.x + r.x + (r.col ? -0.2 : span / 2), 2.5, h.z + r.z + (r.col ? span / 2 : -0.5));
               r.wt.ports.forEach(([port, cmd], pi) => {
                 const l = label(`:${port} ${cmd}`, { kind: "port", color: "#7cf0b9", size: 0.3 });
                 l.position.set(h.x + r.x + (r.col ? -0.9 : -1.3), 1.6 - pi * 0.5, h.z + r.z + (r.col ? -1.2 : -0.6));
@@ -530,7 +490,7 @@ export default (kit) => {
           add(rug(LWd - 0.6, LDp - 1.0, ...at(0, 0), 0x7a3b3b, 0.004));
           sofa(...at(0, -LDp / 2 + 1.1), 0, 4.2);
           sofa(...at(-LWd / 2 + 1.0, 0.6), Math.PI / 2, 3.0);
-          const table = WK.people && envModel("modern_coffee_table_01", { w: 1.3 });
+          const table = envModel("modern_coffee_table_01", { w: 1.3 });
           if (table) {
             table.position.set(R.position.x + 0.2, 0, R.position.z + 0.6);
             add(table);

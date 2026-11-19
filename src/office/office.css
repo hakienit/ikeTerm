@@ -1,4 +1,4 @@
-/* Office view, ported from docs/ui-sandbox/2026-11-13-office-chibi-themes.html. Every rule is nested under
+/* Office view, started from the previews in docs/ui-sandbox. Every rule is nested under
    .office-root so nothing leaks into the rest of the app. */
 .office-root {
   & {

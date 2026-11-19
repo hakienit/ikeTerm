@@ -27,7 +27,7 @@ test("with the people file, the Office seats a person for every agent and Settin
   await page.waitForFunction(
     () => {
       const w = (window as any).__walk;
-      return w?.WK.people && w.PPL.total >= 2 && w.PPL.list.length === w.PPL.total;
+      return w && w.PPL.total >= 2 && w.PPL.list.length === w.PPL.total;
     },
     null,
     { timeout: 120_000 },
@@ -36,13 +36,24 @@ test("with the people file, the Office seats a person for every agent and Settin
   await page.screenshot({ path: "test-results/office-people.png" });
   expect(errors).toEqual([]);
   await expect(page.locator("#of-loading")).toBeHidden();
-  // no part of any chibi rig is drawn: only the person riding it (and a scooter)
+  // a character's carrier shows nothing but its person (and a scooter)
   expect(
     await page.evaluate(() => {
       const w = (window as any).__walk;
       let shown = 0;
       for (const it of w.PPL.list) for (const c of it.ch.g.children) if (c.visible && c !== it.person?.root && c !== it.vehicle) shown++;
       return shown;
+    }),
+  ).toBe(0);
+  // scenery textures go to the GPU at 512 px: WebKit holds about 25 MB per 1024 px texture
+  expect(
+    await page.evaluate(() => {
+      let big = 0;
+      for (const e of Object.values<any>((window as any).__walk.PPL.env))
+        e.scene.traverse((o: any) => {
+          for (const k of ["map", "normalMap", "roughnessMap"]) if (o.material?.[k]?.image?.width > 512) big++;
+        });
+      return big;
     }),
   ).toBe(0);
   // only the avatars somebody wears are read, not all of them
@@ -194,7 +205,7 @@ test("every map keeps the spec's contract: a free start, checkpoints the player 
     await page.waitForFunction(
       (m) => {
         const w = (window as any).__walk;
-        return w?.WK.map === m && w.WK.people && w.PPL.total >= 3 && w.PPL.list.length === w.PPL.total;
+        return w?.WK.map === m && w.PPL.total >= 3 && w.PPL.list.length === w.PPL.total;
       },
       map,
       { timeout: 120_000 },

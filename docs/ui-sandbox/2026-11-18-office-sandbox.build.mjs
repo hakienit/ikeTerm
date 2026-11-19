@@ -1,14 +1,13 @@
-// Builds 2026-11-18-office-walk-chibi.html: the app's Office (src/office, read and never written) with sample data, as
+// Builds 2026-11-18-office-sandbox.html: the app's Office (src/office, read and never written) with sample data, as
 // one page that opens from disk. The walk view, maps and people were a patch here until 2026-11-18; they now live in
 // src/office/scene.js, and this page is the harness the check scripts drive.
-// Run from the repo root: node docs/ui-sandbox/2026-11-18-office-walk-chibi.build.mjs
+// Run from the repo root: node docs/ui-sandbox/2026-11-18-office-sandbox.build.mjs
 import fs from "node:fs";
 const here = "docs/ui-sandbox/";
 const read = (f) => fs.readFileSync(f, "utf8");
 const stripImports = (s) => s.replace(/^import [^;]+;\n/gm, "");
 
 const scene = stripImports(read("src/office/scene.js")).replace(/^export /gm, "");
-const chibi = stripImports(read("src/office/chibi.js")).replace("export function chibiLib", "function chibiLib");
 const ambience = read("src/office/ambience.js").replace(/^export /gm, "");
 // each map file's default export becomes mapStrip, mapLoft, ... as scene.js imports it
 const maps = fs
@@ -20,7 +19,7 @@ const html = `<!doctype html>
 <html lang="vi">
 <head>
 <meta charset="utf-8" />
-<title>Office · đi bộ bằng chibi (sandbox)</title>
+<title>Office (sandbox)</title>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>
 html, body { margin: 0; height: 100%; background: #0b0a10; overflow: hidden; }
@@ -37,13 +36,7 @@ ${read("src/office/office.css")}
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
-import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js"; // chibi.js
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-// ── src/office/chibi.js ──
-const { chibiLib } = (() => {
-${chibi}
-return { chibiLib };
-})();
 // ── src/office/ambience.js ──
 ${ambience}
 // ── src/office/maps/ ──
@@ -60,7 +53,7 @@ const DATA = {
         agent("t1", "office-lag", "busy", "Vòng render Office bị nhân đôi", "main", { cpu: "12% · 340 MB" }),
         agent("t2", "sessions-panel", "waiting", "Cho phép chạy cargo test?", "main", { waitingFor: "permission", ask: { q: "Chạy cargo test?", options: ["Yes", "Yes, don't ask again", "No"] } }) ] },
       { name: "ikeTerm-walk", branch: "office-walk", ports: [], agents: [
-        agent("t3", "walk-demo", "busy", "Dựng chế độ đi bộ bằng chibi", "office-walk", { subs: [sub("s1", "Explore", "tìm chỗ đặt phòng PM"), sub("s2", "Plan", "bộ va chạm 2D")] }),
+        agent("t3", "walk-demo", "busy", "Dựng chế độ đi bộ", "office-walk", { subs: [sub("s1", "Explore", "tìm chỗ đặt phòng PM"), sub("s2", "Plan", "bộ va chạm 2D")] }),
         agent("t4", "review", "idle", "Xong: review PR #212", "office-walk") ] } ] },
     { name: "hba-fe", worktrees: [
       { name: "hba-fe", branch: "main", ports: [{ port: 3000, command: "next dev" }], agents: [
@@ -92,6 +85,6 @@ window.__office = office;
 </body>
 </html>
 `;
-const out = here + "2026-11-18-office-walk-chibi.html";
+const out = here + "2026-11-18-office-sandbox.html";
 fs.writeFileSync(out, html);
 console.log(out, (html.length / 1024) | 0, "KB");

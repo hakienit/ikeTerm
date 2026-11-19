@@ -1,19 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
 import { callsTo, installTauri, setFake, type Fake } from "./mock";
 
-// The Office view draws with three.js, so this spec turns WebGL on like webgl.spec.ts.
+// The Office draws skinned people with three.js: like office-people.spec.ts, this spec needs the real GPU.
 const mod = "Meta";
 
-test.use({ launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } });
-// WebGL scenes take ~20 s alone and longer when the whole suite runs in parallel.
-test.describe.configure({ timeout: 60_000 });
+test.use({ launchOptions: { args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] } });
+// The people and the scenery are read before the scene shows: allow for that, and more when specs run in parallel.
+test.describe.configure({ timeout: 120_000 });
 
 async function boot(page: Page, fake: Fake = {}) {
   await installTauri(page, fake);
-  // "?chibi": the plain rigs that people ride on, without the people. Each page would otherwise read 76 MB and draw
-  // skinned people in software WebGL, which is too slow for the timings these tests check; office-people.spec.ts
-  // covers people on the real GPU.
-  await page.goto("/?chibi");
+  await page.goto("/");
   // The app opens one Shell tab at startup.
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
 }
@@ -30,7 +27,7 @@ async function openClaudeTab(page: Page) {
   await page.getByRole("option", { name: "Claude" }).first().click();
 }
 
-test("the Office view shows agents as chibis, answers a permission prompt in place, and chats with an agent", async ({ page }) => {
+test("the Office view shows agents as people, answers a permission prompt in place, and chats with an agent", async ({ page }) => {
   await boot(page, {
     agents: {
       4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null },
@@ -64,6 +61,23 @@ test("the Office view shows agents as chibis, answers a permission prompt in pla
   await expect(pin).toHaveCount(1, { timeout: 10000 });
   await pin.getByRole("button", { name: "Cho phép", exact: true }).click();
   await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id: waitingId, data: "1" });
+  // A click on a person in the scene opens that agent's card: each character carries an unseen box that takes clicks.
+  await expect(page.locator("#of-loading")).toBeHidden({ timeout: 60000 });
+  const at = await page.evaluate(() => {
+    const w = (window as any).__walk,
+      canvas = document.querySelector("#of-c")!,
+      r = canvas.getBoundingClientRect();
+    for (const it of w.agents3d) {
+      const v = it.ch.g.getWorldPosition(new w.THREE.Vector3()).setY(1).project(w.camera0),
+        x = r.left + ((v.x + 1) / 2) * r.width,
+        y = r.top + ((1 - v.y) / 2) * r.height;
+      if (document.elementFromPoint(x, y) === canvas) return { x, y, name: it.data.name };
+    }
+    return null;
+  });
+  expect(at).not.toBeNull();
+  await page.mouse.click(at!.x, at!.y);
+  await expect(page.locator("#of-card h3")).toContainText(at!.name);
   // The idle agent's name tag opens its chat: the tab's own terminal, moved into the card, so typing reaches Claude Code.
   const idleTab = (await page.locator(".lbl-agent").allTextContents())[1];
   await page.locator(".lbl-agent").getByText(idleTab, { exact: true }).click();
@@ -160,6 +174,31 @@ test("a busy Office keeps one render loop, not one more per redraw request", asy
       }),
   );
   expect(perFrame).toBeLessThan(3); // this counter plus the Office loop, with room for the odd one-off request
+});
+
+test("with nobody at the Office for a minute, idle agents stop their walks and chatter and the scene stops drawing", async ({ page }) => {
+  // Measured in the built app (2026-11-19): idle moments every 3.5 s kept the overview drawing at 30 fps, a quarter of a core.
+  const agents = Object.fromEntries([0, 1].map((i) => [4000 + i, { status: "idle", sessionId: `s${i}`, name: null }]));
+  await boot(page, { agents });
+  for (let i = 0; i < 2; i++) await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await expect(page.locator(".lbl-agent")).toHaveCount(2, { timeout: 20000 });
+  const frames = () => page.evaluate(() => (window as any).__walk.frames as number);
+  await page.evaluate(() => ((window as any).__walk.WK.input = -1e9)); // the last input was long ago
+  // walks under way finish, then nothing new starts: no frame across several idle-moment intervals
+  await expect
+    .poll(
+      async () => {
+        const a = await frames();
+        await page.waitForTimeout(8000);
+        return (await frames()) - a;
+      },
+      { timeout: 40000, intervals: [0] },
+    )
+    .toBe(0);
+  // any input wakes the Office up again
+  await page.locator("#of-c").hover();
+  expect(await page.evaluate(() => performance.now() - (window as any).__walk.WK.input)).toBeLessThan(5000);
 });
 
 test("in English the walk view, its maps and its checkpoints speak English", async ({ page }) => {
