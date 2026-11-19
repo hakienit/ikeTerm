@@ -491,6 +491,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "J · Neon graph",
     "K · Sailing ship",
     "L · Treehouse village",
+    "M · Underground nest",
     "N · Floating market",
     "O · Castle",
     "P · Airport",

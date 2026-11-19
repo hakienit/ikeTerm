@@ -43,6 +43,7 @@ import mapGittree from "./maps/gittree.js";
 import mapCloudcity from "./maps/cloudcity.js";
 import mapPlanet from "./maps/planet.js";
 import mapNeon from "./maps/neon.js";
+import mapBurrow from "./maps/burrow.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -286,6 +287,7 @@ export const OFFICE_MAPS = [
   ["neon", "J", "Mạng neon", "Bộ 1 · A–J"],
   ["ship", "K", "Thuyền buồm", "Bộ 2 · K–T"],
   ["treehouse", "L", "Làng nhà cây", "Bộ 2 · K–T"],
+  ["burrow", "M", "Tổ kiến dưới đất", "Bộ 2 · K–T"],
   ["market", "N", "Chợ nổi", "Bộ 2 · K–T"],
   ["castle", "O", "Lâu đài", "Bộ 2 · K–T"],
   ["airport", "P", "Sân bay", "Bộ 2 · K–T"],
@@ -496,6 +498,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     cloudcity: mapCloudcity,
     planet: mapPlanet,
     neon: mapNeon,
+    burrow: mapBurrow,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -984,6 +987,13 @@ export function mountOffice(root, callbacks, options) {
     "Thành trì trên mây": "Citadel in the clouds",
     "Hành tinh tí hon": "Tiny planet",
     "Mạng neon": "Neon graph",
+    "Tổ kiến dưới đất": "Underground nest",
+    "Hầm nấm": "Mushroom store",
+    "Hầm nấm · chạy nền": "Mushroom store · background",
+    "Cửa hang · sảnh": "Burrow mouth · lobby",
+    "Cửa hang": "Burrow mouth",
+    "Hang đầu · Monitor": "First cave · Monitor",
+    "Giếng thang": "Stair shaft",
     "Ô rìa": "Edge tiles",
     "Ô rìa · chạy nền": "Edge tiles · background",
     "Cổng dịch chuyển · sảnh": "Teleport gate · lobby",
@@ -3286,6 +3296,7 @@ export function mountOffice(root, callbacks, options) {
    *                      status, room }); for what a map shows of the state itself, such as a sprint board
    *   stationFloor(w, d) optional: the material of the Monitor room's floor (wood planks otherwise)
    *   blocked()          optional: rectangles { x0, z0, x1, z1 } nobody walks on, drawn or not (water between boats)
+   *   holes()            optional: rectangles where the ground is not there to stand on (a shaft going down)
    *   desk               optional: the kind of desk realDesk draws ("trestle", "crt", "rgb"), the office desk otherwise
    *   deskHue(room)      optional, with desk "rgb": the colour of a project's desk lights
    *   deck, stairs       optional: a second floor { x0, z0, x1, z1, y } and the ramp up to it { x0, z0, x1, z1, y0, y1 }
@@ -3387,6 +3398,7 @@ export function mountOffice(root, callbacks, options) {
     cloudcity: mapCloudcity(kit),
     planet: mapPlanet(kit),
     neon: mapNeon(kit),
+    burrow: mapBurrow(kit),
   };
   let walkMapChips = null;
 
@@ -5502,8 +5514,14 @@ export function mountOffice(root, callbacks, options) {
   /** The level nearest to height y. */
   const walkLevel = (y) => walkLevels().reduce((a, b) => (Math.abs(b - y) < Math.abs(a - y) ? b : a), 0);
   /** The highest floor under (x, z) no higher than `top`: a deck, or the ground. */
-  const walkLevelUnder = (x, z, top) =>
-    walkDecks().reduce((a, d) => (d.y <= top + 0.1 && d.y > a && x >= d.x0 && x <= d.x1 && z >= d.z0 && z <= d.z1 ? d.y : a), 0);
+  const walkLevelUnder = (x, z, top) => {
+    // the ground counts only when it is not above `top`: a cave below it (a burrow) is reached down there
+    const y = walkDecks().reduce(
+      (a, d) => (d.y <= top + 0.1 && d.y > a && x >= d.x0 && x <= d.x1 && z >= d.z0 && z <= d.z1 ? d.y : a),
+      top >= -0.1 ? 0 : -Infinity,
+    );
+    return y === -Infinity ? 0 : y;
+  };
   /** The obstacles of the floor the player is on (or of the one nearest to height y). */
   const walkFloor = (y = WK.y) => WK.solidsAt?.[walkLevels().indexOf(walkLevel(y))] ?? WK.solids;
   /**
@@ -5517,8 +5535,10 @@ export function mountOffice(root, callbacks, options) {
         .filter(inside)
         .map((s) => (s.alongZ ? s.y0 + ((s.y1 - s.y0) * (z - s.z0)) / (s.z1 - s.z0) : s.y0 + ((s.y1 - s.y0) * (x - s.x0)) / (s.x1 - s.x0)));
     let best = null;
+    // the ground, except where a layout cuts a hole in it (a shaft going down from the surface)
+    const ground = (WK.lay?.holes?.() ?? []).some(inside) ? [] : [0];
     for (const h of [
-      0,
+      ...ground,
       ...walkDecks()
         .filter(inside)
         .map((d) => d.y),
