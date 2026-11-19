@@ -472,6 +472,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "Row of rooms",
     "IT1 · Open floor",
     "IT2 · NOC centre",
+    "IT3 · Server hall",
     "IT4 · Garage start-up",
     "IT5 · Cubicle farm",
     "IT6 · Scrum room",

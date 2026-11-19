@@ -834,6 +834,7 @@ export const en: Record<string, string> = {
   "Hành lang phòng kính": "Glass corridor",
   "Phòng Scrum": "Scrum room",
   "Trung tâm NOC": "NOC centre",
+  "Phòng máy chủ": "Server hall",
   "Chưa dùng": "Not used yet",
   "Đang chạy: ngồi gõ phím, tay đặt lên bàn phím": "Busy: seated, typing, hands on the keyboard",
   "Chờ bạn: ngồi chờ": "Waiting for you: seated, waiting",

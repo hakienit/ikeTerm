@@ -15,6 +15,7 @@ import mapCorridor from "./maps/corridor.js";
 import mapCubicles from "./maps/cubicles.js";
 import mapScrum from "./maps/scrum.js";
 import mapNoc from "./maps/noc.js";
+import mapDatacenter from "./maps/datacenter.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -208,6 +209,7 @@ export const OFFICE_MAPS = [
   ["strip", "", "Dãy phòng", "Gốc"],
   ["pods", "IT1", "Sàn mở", "Văn phòng IT"],
   ["noc", "IT2", "Trung tâm NOC", "Văn phòng IT"],
+  ["datacenter", "IT3", "Phòng máy chủ", "Văn phòng IT"],
   ["garage", "IT4", "Gara khởi nghiệp", "Văn phòng IT"],
   ["cubicles", "IT5", "Mê cung cubicle", "Văn phòng IT"],
   ["scrum", "IT6", "Phòng Scrum", "Văn phòng IT"],
@@ -258,6 +260,8 @@ export const OUTSIDE = {
     seed: 17,
   }, // the Scrum room: a creative district, painted brick lofts with big steel windows
   noc: { ground: "pavement", road: 10, lamp: "street_lamp_01", props: ["utility_box_01", "power_box_01"], build: "glass", h: [12, 22], seed: 29 },
+  // the data centre: an industrial estate, corrugated metal sheds, barriers and utility boxes
+  datacenter: { ground: "pavement", road: 12, lamp: "street_lamp_01", props: ["concrete_road_barrier", "utility_box_01"], build: "sheds", h: [5, 8], seed: 37 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -278,6 +282,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     cubicles: mapCubicles,
     scrum: mapScrum,
     noc: mapNoc,
+    datacenter: mapDatacenter,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -737,6 +742,7 @@ export function mountOffice(root, callbacks, options) {
     "Gara khởi nghiệp": "Garage start-up",
     "Phòng Scrum": "Scrum room",
     "Trung tâm NOC": "NOC centre",
+    "Phòng máy chủ": "Server hall",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
     "Lối đi": "Aisle",
@@ -3026,6 +3032,7 @@ export function mountOffice(root, callbacks, options) {
     cubicles: mapCubicles(kit),
     scrum: mapScrum(kit),
     noc: mapNoc(kit),
+    datacenter: mapDatacenter(kit),
   };
   let walkMapChips = null;
 
@@ -3563,8 +3570,26 @@ export function mountOffice(root, callbacks, options) {
     g.fillRect(0, 0, 2, h);
     grain(g, w, h, 18, 73);
   };
+  /** A data centre's raised floor: 60 cm tiles, every third perforated for the cold air (one canvas, 4 × 4 tiles). */
+  const raisedDraw = (g, w, h) => {
+    rs = 81;
+    const t = w / 4;
+    for (let y = 0; y < 4; y++)
+      for (let x = 0; x < 4; x++) {
+        g.fillStyle = `hsl(210,8%,${88 + rr() * 4}%)`;
+        g.fillRect(x * t, y * t, t, t);
+        if ((x + y * 4) % 3 === 0) {
+          g.fillStyle = "rgba(60,70,85,0.45)";
+          for (let i = 10; i < t - 6; i += 9) for (let j = 10; j < t - 6; j += 9) g.fillRect(x * t + i, y * t + j, 3, 3);
+        }
+        g.fillStyle = "rgba(40,48,60,0.55)";
+        g.fillRect(x * t, y * t, t, 2);
+        g.fillRect(x * t, y * t, 2, t);
+      }
+    grain(g, w, h, 8, 83);
+  };
   /** Drawn textures, the size of one canvas in metres, and their roughness. */
-  const DRAWN = { carpet: [2, 0.95], ceiling: [1.8, 0.9], concrete: [3, 0.8] };
+  const DRAWN = { carpet: [2, 0.95], ceiling: [1.8, 0.9], concrete: [3, 0.8], raised: [2.4, 0.55] };
   /** Photographed surfaces (Poly Haven) and the plain colour that stands in until their file is read. */
   const PLAIN = { plaster: 0xe6e3dc, asphalt: 0x3b3d40, pavement: 0xa8a49c };
   /** Canvas `key` as a texture repeated (rx, ry). The canvases are painted once per page. */
@@ -3578,6 +3603,7 @@ export function mountOffice(root, callbacks, options) {
       carpetB: carpetDraw(true),
       ceiling: ceilingDraw,
       concrete: concreteDraw,
+      raised: raisedDraw,
     };
     REAL.c ??= {};
     const px = key in DRAW && !/^(brick|floor|desk)/.test(key) ? 512 : 1024; // the drawn surfaces are plain enough for 512
@@ -4899,6 +4925,12 @@ export function mountOffice(root, callbacks, options) {
         case "glass": // dark glass towers, a thin mullion band to every floor
           box(stdMat(0x1f2a3d, 0.15, 0.6), w, h, d, x, G0 - 0.1, z);
           for (let f = 3.4; f < h; f += 3.4) box(stdMat(0x5a6a80, 0.4, 0.5), w + 0.05, 0.12, d + 0.05, x, G0 + f, z);
+          break;
+        case "sheds": // corrugated metal sheds: ribs down the walls, a low pitched roof, a roller door
+          box(stdMat(0xb9c0c8, 0.5, 0.5), w, h, d, x, G0 - 0.1, z);
+          for (let k = 0; k < Math.floor(w / 0.8); k++) box(stdMat(0x9aa2ab, 0.5, 0.5), 0.08, h - 0.2, d + 0.06, x - w / 2 + 0.4 + k * 0.8, G0 - 0.1, z);
+          out.add(M(prism, stdMat(0x8a939d, 0.6, 0.4), [x, G0 + h + 0.6, z], [d * 0.6, w + 0.3, d * 0.25], [0, 0, Math.PI / 2]));
+          box(stdMat(0x5a626b, 0.6, 0.4), Math.min(4, w / 2), 3.2, d + 0.08, x, G0 - 0.1, z);
           break;
         case "lofts": // painted brick, a tall steel window to every bay of every floor
           box(realMat("brick", w, h), w, h, d, x, G0 - 0.1, z);
