@@ -41,6 +41,14 @@
   .t-done { color: var(--done); } .t-doing { color: var(--doing); } .t-veh { color: var(--veh); }
   footer { color: var(--mut); font-size: 12px; margin-top: 8px; }
   button { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+  .view { font-size: 12px; padding: 1px 10px; border-radius: 99px; }
+  dialog#viewer { border: 0; padding: 0; background: transparent; max-width: 100vw; max-height: 100vh; width: 100vw; height: 100vh; }
+  dialog#viewer::backdrop { background: rgb(0 0 0 / .82); }
+  #viewer .wrap { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; }
+  #viewer img { width: min(96vw, calc((100vh - 110px) * 1.64)); height: auto; border-radius: 10px; background: #000; box-shadow: 0 12px 40px #0008; }
+  #viewer .bar2 { display: flex; align-items: center; gap: 10px; color: #fff; }
+  #viewer .bar2 button { background: #ffffff1a; color: #fff; border-color: #ffffff33; padding: 8px 16px; font-size: 15px; }
+  #viewer .cap { min-width: 220px; text-align: center; font-weight: 600; }
   @media (max-width: 560px) { li { grid-template-columns: 22px 1fr; } li .id { display: none; } li .tags { grid-column: 2; justify-content: flex-start; } }
 </style>
 </head>
@@ -50,6 +58,7 @@
   <p class="sub">Theo <code>docs/office-view-spec.md</code> mục 5.1 và <code>docs/office-build-plan.md</code> phase C. Làm theo thứ tự từ trên xuống; mỗi bản đồ người dùng thử trong bản dev rồi duyệt. Bấm tên bản đồ để mở bản draft của nó trong <a href="ui-sandbox/2026-11-17-office-layouts.html" target="_blank" rel="noopener">bộ 40 layout</a>.</p>
   <div class="total"><div class="bar"><i id="totalBar"></i></div><span class="count" id="totalCount"></span><button id="reset" type="button">Về trạng thái gốc</button></div>
   <div id="groups"></div>
+  <dialog id="viewer" aria-label="Ảnh bản đồ"><div class="wrap"><img alt=""><div class="bar2"><button type="button" data-go="-1" aria-label="Bản đồ trước">‹ Trước</button><span class="cap"></span><button type="button" data-go="1" aria-label="Bản đồ sau">Sau ›</button><button type="button" data-close aria-label="Đóng">Đóng ✕</button></div></div></dialog>
   <footer>Ô tick được lưu trong trình duyệt này (localStorage). "Về trạng thái gốc" bỏ các ô bạn tick, giữ trạng thái ghi trong file. Tag <span class="tag t-veh">phương tiện</span>: bản đồ có đường phố hoặc làn đường, nơi duy nhất được dùng phương tiện.</footer>
 </main>
 <script>
@@ -110,6 +119,9 @@ const DRAFT = { A: "tower", B: "campus", C: "loft", D: "plan", E: "atrium", F: "
   IT1: "it-open", IT2: "it-noc", IT3: "it-dc", IT4: "it-garage", IT5: "it-cubes", IT6: "it-scrum", IT7: "it-tower", IT8: "it-remote", IT9: "it-rgb", IT10: "it-hq",
   M1: "m-board", M2: "m-tower", M3: "m-launch", M4: "m-dam", M5: "m-git", M6: "m-city", M7: "m-cloud", M8: "m-factory", M9: "m-sea", M10: "m-planet" };
 const LAYOUTS = "ui-sandbox/2026-11-17-office-layouts.html";
+// The overview of each map built so far (taken by e2e/office-people.spec.ts with MAP_SHOTS=1), by its id here.
+const SHOT = { strip: "strip", C: "loft", IT1: "pods", IT7: "tower", IT4: "garage", D: "corridor", IT5: "cubicles", IT6: "scrum" };
+const shotOf = (id) => `../public/office/maps/${SHOT[id]}.webp`;
 const KEY = "office-maps-checks";
 let checks = {};
 try { checks = JSON.parse(localStorage.getItem(KEY) ?? "{}"); } catch {}
@@ -129,8 +141,9 @@ function render() {
       const [id, name, hint, st, veh] = m, d = isDone(m);
       const li = document.createElement("li");
       if (d) li.className = "done";
-      const tags = [st === "doing" && !d ? '<span class="tag t-doing">đang làm</span>' : "", d ? '<span class="tag t-done">xong</span>' : "", veh ? '<span class="tag t-veh">phương tiện</span>' : ""].join("");
+      const tags = [SHOT[id] ? `<button type="button" class="view" data-view="${id}">Xem</button>` : "",st === "doing" && !d ? '<span class="tag t-doing">đang làm</span>' : "", d ? '<span class="tag t-done">xong</span>' : "", veh ? '<span class="tag t-veh">phương tiện</span>' : ""].join("");
       li.innerHTML = `<input type="checkbox" aria-label="${name} xong" ${d ? "checked" : ""}><span class="id">${id}</span><span class="name"><span>${DRAFT[id] ? `<a href="${LAYOUTS}#${DRAFT[id]}" target="_blank" rel="noopener">${name}</a>` : name}</span>${hint ? `<small>${hint}</small>` : ""}</span><span class="tags">${tags}</span>`;
+      li.querySelector("[data-view]")?.addEventListener("click", () => view(id));
       li.querySelector("input").onchange = (e) => { checks[id] = e.target.checked; save(); render(); };
       ul.append(li);
     }
@@ -140,6 +153,35 @@ function render() {
   document.getElementById("totalBar").style.width = (doneAll / all) * 100 + "%";
   document.getElementById("totalCount").textContent = `${doneAll} / ${all} bản đồ`;
 }
+// the picture viewer: large, ← and → (or the buttons) go through every built map, Esc or a click outside closes it
+const viewer = document.getElementById("viewer"),
+  shown = () => GROUPS.flatMap((g) => g.maps).filter((m) => SHOT[m[0]]);
+let at = 0;
+function view(id) {
+  const list = shown();
+  at = Math.max(0, list.findIndex((m) => m[0] === id));
+  paint();
+  if (!viewer.open) viewer.showModal();
+}
+function paint() {
+  const list = shown(),
+    [id, name] = list[at];
+  viewer.querySelector("img").src = shotOf(id);
+  viewer.querySelector("img").alt = name;
+  viewer.querySelector(".cap").textContent = `${id} · ${name}  (${at + 1} / ${list.length})`;
+}
+const go = (d) => {
+  const n = shown().length;
+  at = (at + d + n) % n;
+  paint();
+};
+viewer.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => go(+b.dataset.go)));
+viewer.querySelector("[data-close]").onclick = () => viewer.close();
+viewer.addEventListener("click", (e) => e.target.closest("img, button") || viewer.close());
+viewer.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowLeft") go(-1);
+  if (e.key === "ArrowRight") go(1);
+});
 document.getElementById("reset").onclick = () => { checks = {}; save(); render(); };
 render();
 </script>

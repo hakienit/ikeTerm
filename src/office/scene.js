@@ -13,6 +13,7 @@ import mapTower from "./maps/tower.js";
 import mapGarage from "./maps/garage.js";
 import mapCorridor from "./maps/corridor.js";
 import mapCubicles from "./maps/cubicles.js";
+import mapScrum from "./maps/scrum.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -207,6 +208,7 @@ export const OFFICE_MAPS = [
   ["pods", "IT1", "Sàn mở", "Văn phòng IT"],
   ["garage", "IT4", "Gara khởi nghiệp", "Văn phòng IT"],
   ["cubicles", "IT5", "Mê cung cubicle", "Văn phòng IT"],
+  ["scrum", "IT6", "Phòng Scrum", "Văn phòng IT"],
   ["tower", "IT7", "Tầng cao ốc", "Văn phòng IT"],
   ["loft", "C", "Loft gạch", "Bộ 1 · A–J"],
   ["corridor", "D", "Hành lang phòng kính", "Bộ 1 · A–J"],
@@ -252,7 +254,8 @@ export const OUTSIDE = {
     build: "concrete",
     h: [7, 11],
     seed: 17,
-  },
+  }, // the Scrum room: a creative district, painted brick lofts with big steel windows
+  scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
 /** The scenery the outside of map `id` draws. */
@@ -262,7 +265,16 @@ export const outsideEnv = (id) => {
 };
 /** The scenery each map draws of its own (its `env` list), by map id: Settings groups the assets by it. */
 export const OFFICE_MAP_ENV = Object.fromEntries(
-  Object.entries({ strip: mapStrip, loft: mapLoft, pods: mapPods, tower: mapTower, garage: mapGarage, corridor: mapCorridor, cubicles: mapCubicles }).map(
+  Object.entries({
+    strip: mapStrip,
+    loft: mapLoft,
+    pods: mapPods,
+    tower: mapTower,
+    garage: mapGarage,
+    corridor: mapCorridor,
+    cubicles: mapCubicles,
+    scrum: mapScrum,
+  }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
 );
@@ -719,6 +731,7 @@ export function mountOffice(root, callbacks, options) {
     "Mê cung cubicle": "Cubicle farm",
     "Tầng cao ốc": "Tower floor",
     "Gara khởi nghiệp": "Garage start-up",
+    "Phòng Scrum": "Scrum room",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
     "Lối đi": "Aisle",
@@ -2253,6 +2266,7 @@ export function mountOffice(root, callbacks, options) {
       it.aura.visible = st === "stuck";
     }
     syncPins();
+    WK.lay?.status?.(agents3d); // a map that shows state of its own (a sprint board, a build light)
     invalidate();
   }
 
@@ -2937,6 +2951,9 @@ export function mountOffice(root, callbacks, options) {
    *                      and the lobby courier
    *   stationY, stationZ optional: height and centre line of the Monitor room (a mezzanine)
    *   done()             optional: runs once everything is built
+   *   status(list)       optional: runs whenever an agent's state may have changed, with every seated person ({ data,
+   *                      status, room }); for what a map shows of the state itself, such as a sprint board
+   *   desk               optional: the kind of desk realDesk draws ("trestle", "crt"), the office desk otherwise
    *   deck, stairs       optional: a second floor { x0, z0, x1, z1, y } and the ramp up to it { x0, z0, x1, z1, y0, y1 }
    *                      (y0 at x0, y1 at x1). Meshes one walks on carry userData.walk, so they are not obstacles.
    *   lobbyD, stationD   optional: depth of the lobby and of the Monitor room, to line them up with a wall
@@ -3001,6 +3018,7 @@ export function mountOffice(root, callbacks, options) {
     garage: mapGarage(kit),
     corridor: mapCorridor(kit),
     cubicles: mapCubicles(kit),
+    scrum: mapScrum(kit),
   };
   let walkMapChips = null;
 
@@ -4871,6 +4889,12 @@ export function mountOffice(root, callbacks, options) {
           }
           box(stdMat(0xf2f2ef, 0.6), w + 0.6, 0.4, d + 0.6, x, G0 + Math.ceil(h / 3.5) * 3.5 - 0.1, z);
           break;
+        case "lofts": // painted brick, a tall steel window to every bay of every floor
+          box(realMat("brick", w, h), w, h, d, x, G0 - 0.1, z);
+          box(toon([0xb5473a, 0x2f4a6b, 0x3a5a4a][(r() * 3) | 0]), w + 0.05, 0.5, d + 0.05, x, G0 + h - 0.6, z); // a painted cornice
+          for (let f = 0.8; f < h - 1.6; f += 3.2)
+            for (let k = 0; k < Math.floor(w / 2.4); k++) box(glassBand, 1.4, 2.0, d + 0.05, x - w / 2 + 1.2 + k * 2.4, G0 + f, z);
+          break;
         case "concrete": // beige precast concrete with thin dark strip windows
           box(toon(0xcdbfa6), w, h, d, x, G0 - 0.1, z);
           for (let f = 1.4; f < h - 1; f += 3.0) box(darkBand, w + 0.05, 0.9, d + 0.05, x, G0 + f, z);
@@ -5869,13 +5893,13 @@ export function mountOffice(root, callbacks, options) {
           }
           invalidate();
         },
-        /** The overview of this map without people, 960 px wide, as a WebP data URL (e2e MAP_SHOTS). */
+        /** The overview of this map without people, 1600 px wide (Settings, the map menu, docs/office-maps.html), as a WebP data URL (e2e MAP_SHOTS). */
         shot() {
           this.noPeople();
           fit();
           while (fly) stepFly(1);
           renderer.render(scene, camera);
-          const c = Object.assign(document.createElement("canvas"), { width: 960, height: Math.round((960 * canvas.height) / canvas.width) });
+          const c = Object.assign(document.createElement("canvas"), { width: 1600, height: Math.round((1600 * canvas.height) / canvas.width) });
           c.getContext("2d").drawImage(canvas, 0, 0, c.width, c.height);
           return c.toDataURL("image/webp", 0.85);
         },

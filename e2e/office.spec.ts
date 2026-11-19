@@ -473,6 +473,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "IT1 · Open floor",
     "IT4 · Garage start-up",
     "IT5 · Cubicle farm",
+    "IT6 · Scrum room",
     "IT7 · Tower floor",
     "C · Brick loft",
     "D · Glass corridor",
@@ -485,7 +486,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
   const pv = page.locator("#of-mappv");
   await expect(pv).toBeVisible();
   await expect(pv).toHaveAttribute("src", /maps\/tower\.webp$/);
-  await expect.poll(() => pv.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(960);
+  await expect.poll(() => pv.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
   await page.keyboard.press("Escape");
   await expect(pv).toBeHidden();
   await walk.click();
