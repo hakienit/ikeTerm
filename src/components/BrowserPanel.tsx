@@ -1,0 +1,279 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { ArrowLeft, ArrowRight, Bug, Globe, Plus, RotateCw, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { tr } from "@/lib/i18n";
+import { usePanelWidth } from "@/lib/panelWidth";
+import { useListeningPorts } from "@/lib/tracking";
+import { cn } from "@/lib/utils";
+
+const TABS_KEY = "iketerm.browserTabs";
+
+type BrowserTab = { id: string; url: string; title: string };
+type Saved = { tabs: BrowserTab[]; active: string };
+
+const newTab = (url = ""): BrowserTab => ({ id: Math.random().toString(36).slice(2, 10), url, title: "" });
+
+function load(): Saved {
+  try {
+    const s = JSON.parse(localStorage.getItem(TABS_KEY) ?? "") as Saved;
+    if (s.tabs.length > 0 && s.tabs.some((t) => t.id === s.active)) return s;
+  } catch {
+    /* nothing saved yet */
+  }
+  // The single URL an earlier version kept.
+  const t = newTab(localStorage.getItem("iketerm.browserUrl") ?? "");
+  return { tabs: [t], active: t.id };
+}
+
+/** Name of a tab: the page title, else the host or file name. */
+function tabName(t: BrowserTab) {
+  if (t.title) return t.title;
+  if (!t.url) return tr("Tab mới");
+  try {
+    const u = new URL(t.url);
+    return u.protocol === "file:" ? decodeURIComponent(u.pathname.split("/").pop() ?? "") : u.host;
+  } catch {
+    return t.url;
+  }
+}
+
+/** Ports from 49152 up are picked by the OS at random (Claude's IDE bridge, MCP servers), never a dev server. */
+const DEV_PORT_MAX = 49151;
+
+type Props = {
+  /** PIDs of the repo's tabs: the dev-server ports they listen on are offered as quick links. */
+  pids: number[];
+  onClose: () => void;
+};
+
+/** A native webview can only sit above the app's HTML, so it hides while a dialog or menu is open. */
+function useOverlayOpen() {
+  const query = () => !!document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]');
+  const [open, setOpen] = useState(query);
+  useEffect(() => {
+    const mo = new MutationObserver(() => setOpen(query()));
+    mo.observe(document.body, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, []);
+  return open;
+}
+
+/** Web pages beside the terminals: one native webview (Tauri child webview) per tab, laid over the panel body. */
+export function BrowserPanel({ pids, onClose }: Props) {
+  const { width, handle } = usePanelWidth("iketerm.browserWidth", "right", 520, 320, 1400);
+  const box = useRef<HTMLDivElement>(null);
+  const [saved, setSaved] = useState(load);
+  const { tabs, active: activeId } = saved;
+  const active = tabs.find((t) => t.id === activeId) ?? tabs[0];
+  /** What the user is typing in the address bar; null shows the tab's URL. */
+  const [draft, setDraft] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const covered = useOverlayOpen();
+  const ports = Object.values(useListeningPorts(pids))
+    .flat()
+    .filter((p, i, all) => p.port <= DEV_PORT_MAX && all.findIndex((q) => q.port === p.port) === i)
+    .sort((a, b) => a.port - b.port);
+
+  const update = (fn: (s: Saved) => Saved) =>
+    setSaved((s) => {
+      const next = fn(s);
+      if (next !== s) localStorage.setItem(TABS_KEY, JSON.stringify(next));
+      return next;
+    });
+  /** Changes a tab's fields; the same values keep the state as is, so polling renders nothing. */
+  const patch = (id: string, p: Partial<BrowserTab>) =>
+    update((s) => {
+      const t = s.tabs.find((x) => x.id === id);
+      if (!t || Object.entries(p).every(([k, v]) => t[k as keyof BrowserTab] === v)) return s;
+      return { ...s, tabs: s.tabs.map((x) => (x.id === id ? { ...x, ...p } : x)) };
+    });
+
+  useEffect(() => {
+    const un = listen<[string, string]>("browser-title", (e) => patch(e.payload[0], { title: e.payload[1] }));
+    return () => void un.then((f) => f());
+  }, []);
+
+  const shown = !!active.url && !covered;
+  useEffect(() => {
+    if (!shown || !box.current) return;
+    const el = box.current;
+    const id = active.id;
+    const bounds = () => {
+      const r = el.getBoundingClientRect();
+      return { id, x: r.left, y: r.top, width: r.width, height: r.height };
+    };
+    invoke("browser_show", { url: active.url, ...bounds() }).then(
+      () => setError(null),
+      (e) => setError(String(e)),
+    );
+    const sync = () => void invoke("browser_bounds", bounds()).catch(() => {});
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    window.addEventListener("resize", sync);
+    // A single-page app changes its URL with history.pushState, which fires no page load: poll it.
+    const poll = setInterval(() => {
+      invoke<string | null>("browser_url", { id }).then(
+        (u) => u && patch(id, { url: u }),
+        () => {},
+      );
+    }, 1000);
+    return () => {
+      clearInterval(poll);
+      ro.disconnect();
+      window.removeEventListener("resize", sync);
+      void invoke("browser_hide");
+    };
+    // The webview keeps its own page, so a URL change of the shown tab needs no new show.
+  }, [active.id, shown]);
+
+  const go = (input: string) => {
+    setDraft(null);
+    const id = active.id;
+    invoke<string>("browser_navigate", { id, url: input }).then(
+      (url) => {
+        setError(null);
+        patch(id, { url });
+      },
+      (e) => setError(String(e)),
+    );
+  };
+  const select = (id: string) => {
+    setDraft(null);
+    update((s) => ({ ...s, active: id }));
+  };
+  const add = () => {
+    const t = newTab();
+    setDraft(null);
+    update((s) => ({ tabs: [...s.tabs, t], active: t.id }));
+  };
+  const close = (id: string) => {
+    void invoke("browser_close", { id });
+    setDraft(null);
+    update((s) => {
+      const i = s.tabs.findIndex((t) => t.id === id);
+      const rest = s.tabs.filter((t) => t.id !== id);
+      if (rest.length === 0) {
+        const t = newTab();
+        return { tabs: [t], active: t.id };
+      }
+      return { tabs: rest, active: s.active === id ? rest[Math.min(i, rest.length - 1)].id : s.active };
+    });
+  };
+  const act = (action: string) => void invoke("browser_go", { id: active.id, action });
+
+  return (
+    <aside
+      style={{ width, maxWidth: "max(280px, 100vw - 640px)" }}
+      aria-label={tr("Trình duyệt")}
+      className="relative flex min-h-0 shrink-0 flex-col border-l bg-sidebar text-sidebar-foreground"
+    >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={tr("Đổi độ rộng panel trình duyệt")}
+        {...handle}
+        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none transition-colors hover:bg-primary/40 active:bg-primary/60"
+      />
+      <div data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
+        <Button variant="ghost" size="icon-xs" aria-label={tr("Lùi")} disabled={!active.url} onClick={() => act("back")}>
+          <ArrowLeft />
+        </Button>
+        <Button variant="ghost" size="icon-xs" aria-label={tr("Tiến")} disabled={!active.url} onClick={() => act("forward")}>
+          <ArrowRight />
+        </Button>
+        <Button variant="ghost" size="icon-xs" aria-label={tr("Tải lại")} disabled={!active.url} onClick={() => act("reload")}>
+          <RotateCw />
+        </Button>
+        <form
+          className="min-w-0 flex-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            go(draft ?? active.url);
+          }}
+        >
+          <input
+            aria-label={tr("Địa chỉ")}
+            className="h-7 w-full rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            placeholder="localhost:5173"
+            spellCheck={false}
+            value={draft ?? active.url}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setError(null);
+            }}
+            onFocus={(e) => e.target.select()}
+            onBlur={() => setDraft(null)}
+            onKeyDown={(e) => e.key === "Escape" && setDraft(null)}
+          />
+        </form>
+        <Button variant="ghost" size="icon-xs" aria-label="DevTools" title="DevTools" disabled={!active.url} onClick={() => act("devtools")}>
+          <Bug />
+        </Button>
+        <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng trình duyệt")} onClick={onClose}>
+          <X />
+        </Button>
+      </div>
+      <div role="tablist" aria-label={tr("Tab trình duyệt")} className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2 py-1">
+        {tabs.map((t) => (
+          <div
+            key={t.id}
+            className={cn(
+              "flex h-6 max-w-40 min-w-0 shrink-0 items-center rounded-md text-xs",
+              t.id === active.id ? "bg-primary/20 text-primary" : "text-muted-foreground hover:bg-muted",
+            )}
+          >
+            <button type="button" role="tab" aria-selected={t.id === active.id} title={t.url} className="min-w-0 truncate pl-2" onClick={() => select(t.id)}>
+              {tabName(t)}
+            </button>
+            <button
+              type="button"
+              aria-label={tr("Đóng tab {name}", { name: tabName(t) })}
+              className="mx-0.5 grid size-4 shrink-0 place-items-center rounded opacity-60 hover:bg-muted hover:opacity-100"
+              onClick={() => close(t.id)}
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        ))}
+        <Button variant="ghost" size="icon-xs" aria-label={tr("Tab trình duyệt mới")} onClick={add}>
+          <Plus />
+        </Button>
+      </div>
+      {ports.length > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1.5">
+          {ports.map((p) => (
+            <Button
+              key={p.port}
+              variant="outline"
+              size="xs"
+              aria-label={`:${p.port}`}
+              title={tr("Mở localhost:{port} ({command} trong tab của repo đang nghe cổng này)", { port: p.port, command: p.command })}
+              onClick={() => go(`http://localhost:${p.port}`)}
+            >
+              :{p.port} <span className="text-muted-foreground">{p.command}</span>
+            </Button>
+          ))}
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="flex shrink-0 items-center gap-2 border-b py-1 pr-2 pl-3 text-xs text-destructive">
+          <span className="min-w-0 flex-1">{error}</span>
+          <Button variant="ghost" size="icon-xs" aria-label={tr("Ẩn lỗi")} onClick={() => setError(null)}>
+            <X />
+          </Button>
+        </div>
+      )}
+      {/* The webview covers this box. Shown as is before the first page and while a dialog hides the webview. */}
+      <div ref={box} data-testid="browser-box" className="min-h-0 flex-1">
+        {!active.url && (
+          <div className="grid justify-items-center gap-3 px-4 py-10 text-center text-sm text-muted-foreground">
+            <Globe className="size-7 opacity-60" />
+            <span>{tr("Nhập địa chỉ, đường dẫn file, hoặc chọn một cổng mà tab của repo đang mở.")}</span>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}

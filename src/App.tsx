@@ -5,6 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ConfirmHost, confirmDialog } from "@/components/ConfirmHost";
 import { Activity, BellOff, Cpu, FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
+import { BrowserPanel } from "@/components/BrowserPanel";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { KIND_META, MonitorPanel, clock, everyText, monitorSummary } from "@/components/MonitorPanel";
 import { MonitorDialog } from "@/components/MonitorDialog";
@@ -860,6 +861,12 @@ export default function App() {
       localStorage.setItem("iketerm.monitorOpen", o ? "0" : "1");
       return !o;
     });
+  const [browserOpen, setBrowserOpen] = useState(() => localStorage.getItem("iketerm.browserOpen") === "1");
+  const toggleBrowser = () =>
+    setBrowserOpen((o) => {
+      localStorage.setItem("iketerm.browserOpen", o ? "0" : "1");
+      return !o;
+    });
   const [monitorEdit, setMonitorEdit] = useState<Monitor | "new" | null>(null);
   const [toolsReady, setToolsReady] = useState({ glab: false, gh: false, jira: false, sentry: false });
   // Checked again each time the dialog opens, so a sign-in done meanwhile counts.
@@ -1133,6 +1140,8 @@ export default function App() {
               tasksCount={tasksCount}
               onToggleTasks={() => setTasksOpen((o) => !o)}
               onToggleMonitor={toggleMonitor}
+              browser={browserOpen}
+              onToggleBrowser={toggleBrowser}
               monitorBadge={monitorBadge}
               onFanOut={() => setFanOpen(true)}
               needCount={needCount}
@@ -1449,6 +1458,9 @@ export default function App() {
               tabsOf={monitorTabsOf}
               onClose={toggleMonitor}
             />
+          )}
+          {browserOpen && view !== "office" && !settingsOpen && (
+            <BrowserPanel pids={shown.flatMap((t) => (t.pid ? [t.pid] : []))} onClose={toggleBrowser} />
           )}
         </div>
         <JumpDialog

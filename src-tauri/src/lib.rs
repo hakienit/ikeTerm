@@ -1,6 +1,7 @@
 mod accounts;
 mod activity;
 mod agents;
+mod browser;
 mod claude;
 mod config;
 mod dock;
@@ -105,6 +106,13 @@ pub fn run() {
             usage::usage_query,
             activity::session_activity,
             activity::listening_ports,
+            browser::browser_show,
+            browser::browser_navigate,
+            browser::browser_url,
+            browser::browser_bounds,
+            browser::browser_hide,
+            browser::browser_close,
+            browser::browser_go,
             activity::background_sessions,
             activity::session_digest,
             activity::task_stop,

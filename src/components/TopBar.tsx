@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Ellipsis,
   GitCompare,
+  Globe,
   History,
   LayoutDashboard,
   LayoutGrid,
@@ -57,6 +58,8 @@ type Props = {
   tasksCount: number;
   onToggleTasks: () => void;
   onToggleMonitor: () => void;
+  browser: boolean;
+  onToggleBrowser: () => void;
   /** Inbox items plus failing monitors: what the Monitor panel wants you to look at. */
   monitorBadge: number;
   onFanOut: () => void;
@@ -94,6 +97,8 @@ export function TopBar({
   tasksCount,
   onToggleTasks,
   onToggleMonitor,
+  browser,
+  onToggleBrowser,
   monitorBadge,
   onFanOut,
   needCount,
@@ -230,6 +235,17 @@ export function TopBar({
               {monitorBadge}
             </span>
           )}
+        </Button>
+        <Button
+          variant="ghost"
+          className={cn(browser && TOGGLE_ON)}
+          size="icon-sm"
+          aria-pressed={browser}
+          aria-label={tr("Trình duyệt")}
+          title={tr("Trình duyệt")}
+          onClick={onToggleBrowser}
+        >
+          <Globe />
         </Button>
         {/* Less used tools: inline on a wide bar, in a menu when a side panel narrows it. */}
         <div className="flex items-center gap-2 @max-3xl:hidden">

@@ -451,7 +451,7 @@ Làm sau, theo phase:
 Không lấy, giữ theo plan:
 
 - Deck hiện "Estimated API cost" bằng tiền: vẫn cấm. Orca hiện % quota 5 giờ và 7 ngày: từ 2026-11-16 ikeTerm làm trong dialog "Tài khoản & quota" (mục 1 của mục 6, xem dòng Usage).
-- Trình duyệt nhúng, design mode, editor, GitHub/Linear, SSH, app mobile, Orca CLI: ngoài phạm vi, xem mục 3.3.
+- Design mode, editor, GitHub/Linear, SSH, app mobile, Orca CLI: ngoài phạm vi, xem mục 3.3. Trình duyệt nhúng: làm từ 2026-11-19, xem mục 11.5.
 - Preset chạy agent với cờ bỏ qua xác nhận quyền (Deck có vài preset như vậy). Không làm mặc định.
 
 Lưu ý:
@@ -555,7 +555,9 @@ Từ top 5 của `docs/competitors/README.md`. Kiểm bằng e2e (Tauri giả), 
 
 ### 11.5 Không lấy
 
-Trình duyệt nhúng, design mode, editor tích hợp, GitHub hay Linear trong app, SSH và remote, app mobile, sandbox cloud, tự động hóa theo lịch, đổi tài khoản nóng, máy chủ MCP và socket điều khiển từ bên ngoài. Lý do: ngoài LOCAL_ONLY hoặc chưa có nhu cầu (mục 3.3). Điều khiển bằng lệnh (cmux, Orca, Superset) có thể xét lại sau đợt E nếu bạn muốn cho agent tự mở worktree.
+Design mode, editor tích hợp, GitHub hay Linear trong app, SSH và remote, app mobile, sandbox cloud, tự động hóa theo lịch, đổi tài khoản nóng, máy chủ MCP và socket điều khiển từ bên ngoài. Lý do: ngoài LOCAL_ONLY hoặc chưa có nhu cầu (mục 3.3). Điều khiển bằng lệnh (cmux, Orca, Superset) có thể xét lại sau đợt E nếu bạn muốn cho agent tự mở worktree.
+
+Ngoại lệ (người dùng quyết ngày 2026-11-19): trình duyệt nhúng như Orca. Panel Browser bên phải (nút quả địa cầu trên thanh trên), webview con native của Tauri (feature `unstable`) đặt chồng lên thân panel; mở http/https và file (gõ đường dẫn tuyệt đối hoặc `~/…` cũng được), `target=_blank` mở ngay trong tab, nút nhanh cho cổng dưới 49152 mà tab của repo đang nghe. Nhiều tab (mỗi tab một webview, chỉ tab đang chọn hiện), DevTools (feature `devtools` của Tauri, dùng API riêng của macOS), thanh URL theo `pushState` của SPA bằng cách đọc URL mỗi giây. Webview native luôn nằm trên HTML nên ẩn khi có dialog hoặc menu. Simulator iOS/Android: chưa làm, xét sau Browser.
 
 Ngoại lệ (người dùng quyết ngày 2026-11-16): Monitor đọc Jira, GitLab, GitHub, lịch và lệnh tuỳ chỉnh theo từng repo, rồi gửi thay đổi vào một tab Claude. Monitor tắt cho tới khi người dùng tự tạo; app chỉ gọi tới host mà monitor trỏ tới. Token Jira nằm trong Keychain macOS, GitLab và GitHub dùng đăng nhập của `glab` và `gh`. Preview đã duyệt: `docs/ui-sandbox/2026-11-16-monitor-panel.html` và `2026-11-16-office-monitor.html` (vòng 2). Có thêm: Sentry, log và health local, Agent → agent, lọc theo người tạo, gộp sự kiện qua nhiều lần chạy, token trên Windows (Credential Manager). Không làm: chạy monitor khi app tắt; tab đích chỉ sống trong app, và lần mở app kế tiếp so với snapshot đã lưu nên thay đổi lúc tắt vẫn được báo.
 
@@ -607,7 +609,7 @@ B. Chạy song song khoảng 1 tuần: ikeTerm dùng System default cho ikeTerm,
 
 C. Ngày chuyển (người dùng duyệt ngay trước khi làm): đóng mọi phiên claude trong Orca, thoát Orca và runtime của nó, kiểm không còn tiến trình dùng profile, chạy bước A5, bật `claudeAccounts`, mở lại phiên cũ bằng `--resume`.
 
-D. Sau khi chuyển hẳn: automation. Không làm: orchestration và CLI của Orca, trình duyệt nhúng, computer use, Codex/Gemini.
+D. Sau khi chuyển hẳn: automation. Không làm: orchestration và CLI của Orca, computer use, Codex/Gemini.
 
 ### 12.3 Trạng thái (2026-11-16, 15:17)
 

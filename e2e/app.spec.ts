@@ -2572,3 +2572,57 @@ test("dragging a pane divider resizes the terminals once, when the drag ends", a
   await page.waitForTimeout(500);
   expect(await resizes()).toBe(before + 2);
 });
+
+test("the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Trình duyệt" }).click();
+  const panel = page.getByRole("complementary", { name: "Trình duyệt" });
+  const address = panel.getByRole("textbox", { name: "Địa chỉ" });
+  await panel.getByRole("button", { name: ":5173" }).click();
+  // 50698 is an OS-picked port (Claude's IDE bridge, MCP), not a dev server: no button.
+  await expect(panel.getByRole("button", { name: ":50698" })).toHaveCount(0);
+  await expect.poll(async () => (await callsTo(page, "browser_show")).at(-1)?.args.url).toBe("http://localhost:5173/");
+  const first = (await callsTo(page, "browser_show")).at(-1)!.args;
+  const box = await panel.getByTestId("browser-box").boundingBox();
+  expect([first.x, first.y, first.width, first.height]).toEqual([box!.x, box!.y, box!.width, box!.height]);
+
+  // A pushState route change fires no page load; the bar follows it by polling.
+  await setFake(page, { browserUrls: { [first.id]: "http://localhost:5173/settings" } });
+  await expect(address).toHaveValue("http://localhost:5173/settings");
+  await emit(page, "browser-title", [first.id, "My App"]);
+  await expect(panel.getByRole("tab", { name: "My App" })).toBeVisible();
+
+  // Typing a bare host goes through Rust, which reloads when it is the page shown.
+  await address.fill("localhost:5173");
+  await address.press("Enter");
+  await expect.poll(async () => (await callsTo(page, "browser_navigate")).at(-1)?.args).toEqual({ id: first.id, url: "localhost:5173" });
+  await address.fill("javascript:alert(1)");
+  await address.press("Enter");
+  await expect(panel.getByText("only http, https and file")).toBeVisible();
+  await panel.getByRole("button", { name: "Ẩn lỗi" }).click();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+
+  await panel.getByRole("button", { name: "DevTools" }).click();
+  await expect.poll(async () => (await callsTo(page, "browser_go")).at(-1)?.args).toEqual({ id: first.id, action: "devtools" });
+
+  // A second tab starts empty; giving it a file path shows its own webview.
+  await panel.getByRole("button", { name: "Tab trình duyệt mới" }).click();
+  await expect(address).toHaveValue("");
+  await address.fill("file:///tmp/maps.html");
+  await address.press("Enter");
+  await expect.poll(async () => (await callsTo(page, "browser_show")).at(-1)?.args.url).toBe("file:///tmp/maps.html");
+  const second = (await callsTo(page, "browser_show")).at(-1)!.args.id;
+  expect(second).not.toBe(first.id);
+  await panel.getByRole("tab", { name: "My App" }).click();
+  await expect.poll(async () => (await callsTo(page, "browser_show")).at(-1)?.args.id).toBe(first.id);
+  await panel.getByRole("button", { name: "Đóng tab maps.html" }).click();
+  await expect.poll(async () => (await callsTo(page, "browser_close")).map((c) => c.args.id)).toEqual([second]);
+
+  // A dialog would sit under the native webview, so the webview hides while one is open.
+  const hides = (await callsTo(page, "browser_hide")).length;
+  await page.keyboard.press(`${mod}+j`);
+  await expect.poll(async () => (await callsTo(page, "browser_hide")).length).toBeGreaterThan(hides);
+  await page.keyboard.press("Escape");
+  await panel.getByRole("button", { name: "Đóng trình duyệt" }).click();
+  await expect(panel).toHaveCount(0);
+});

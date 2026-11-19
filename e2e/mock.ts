@@ -60,6 +60,8 @@ export type Fake = {
   exec?: Record<string, unknown>;
   /** What `monitors_load` returns. */
   monitorsJson?: string | null;
+  /** Browser tab id -> the URL its webview shows, for `browser_url`. */
+  browserUrls?: Record<string, string>;
 };
 
 export type Call = { cmd: string; args: Record<string, any> };
@@ -267,7 +269,25 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       agent_status: (a) => Object.fromEntries(a.pids.filter((p: number) => state.agents[p]).map((p: number) => [p, state.agents[p]])),
       keep_awake: () => null,
       session_activity: (a) => Object.fromEntries(Object.keys(a.sessions).map((id) => [id, state.activity?.[id] ?? { subagents: [], tasks: [] }])),
-      listening_ports: () => ({}),
+      listening_ports: (a: any) =>
+        a.pids.length
+          ? {
+              [a.pids[0]]: [
+                { port: 5173, pid: a.pids[0], command: "node" },
+                { port: 50698, pid: a.pids[0], command: "claude" },
+              ],
+            }
+          : {},
+      browser_show: () => null,
+      browser_navigate: (a: any) => {
+        if (/^(javascript|data):/.test(a.url)) throw `${a.url.split(":")[0]}: only http, https and file open in the browser panel`;
+        return new URL(a.url.includes("://") ? a.url : `http://${a.url}`).href;
+      },
+      browser_url: (a: any) => state.browserUrls?.[a.id] ?? null,
+      browser_bounds: () => null,
+      browser_hide: () => null,
+      browser_close: () => null,
+      browser_go: () => null,
       background_sessions: () => state.background ?? [],
       session_digest: (a) => state.digest?.[a.sessionId] ?? null,
       claude_version: () => state.claudeVersion,

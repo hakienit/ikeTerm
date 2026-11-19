@@ -1,0 +1,196 @@
+//! The Browser panel: one native child webview per browser tab, laid over a box the React panel
+//! reserves; only the active tab shows. It loads any http(s) or file page, including ones that refuse
+//! to sit in an iframe. Pages in it get no Tauri IPC: capabilities name only the `main` webview.
+
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
+
+const PREFIX: &str = "browser-";
+
+/// What the user typed, as a URL the panel may load. A bare host gets `http://` when it is local and
+/// `https://` otherwise; an absolute path (or `~/…`) becomes a `file:` URL. Only http, https and file
+/// pass: no `javascript:`, `data:` or app URLs.
+pub fn normalize(input: &str) -> Result<Url, String> {
+    let s = input.trim();
+    if s.is_empty() {
+        return Err("empty URL".into());
+    }
+    if let Some(rest) = s.strip_prefix("~/") {
+        let home = std::env::var("HOME").map_err(|_| "no HOME".to_string())?;
+        return Url::from_file_path(format!("{home}/{rest}")).map_err(|_| format!("{s}: not a file path"));
+    }
+    if s.starts_with('/') {
+        return Url::from_file_path(s).map_err(|_| format!("{s}: not a file path"));
+    }
+    let with_scheme = if s.contains("://") {
+        s.to_string()
+    } else {
+        let host = s.split(['/', ':']).next().unwrap_or("");
+        let local = host == "localhost" || host == "127.0.0.1" || host == "0.0.0.0" || host.ends_with(".localhost") || host.ends_with(".local");
+        format!("{}://{s}", if local { "http" } else { "https" })
+    };
+    let url = Url::parse(&with_scheme).map_err(|e| format!("{s}: {e}"))?;
+    match url.scheme() {
+        "http" | "https" | "file" => Ok(url),
+        other => Err(format!("{other}: only http, https and file open in the browser panel")),
+    }
+}
+
+/// Webview label of a browser tab. Ids come from the panel and must be letters, digits, `-` or `_`.
+fn label(id: &str) -> Result<String, String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(format!("bad browser tab id {id}"));
+    }
+    Ok(format!("{PREFIX}{id}"))
+}
+
+fn tab(app: &AppHandle, id: &str) -> Result<Option<tauri::Webview>, String> {
+    Ok(app.get_webview(&label(id)?))
+}
+
+fn place(w: &tauri::Webview, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
+    w.set_position(LogicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+    w.set_size(LogicalSize::new(width.max(1.0), height.max(1.0))).map_err(|e| e.to_string())
+}
+
+/// Hides every browser tab except `keep`.
+fn hide_others(app: &AppHandle, keep: Option<&str>) {
+    for (l, w) in app.webviews() {
+        if l.starts_with(PREFIX) && Some(l.as_str()) != keep {
+            let _ = w.hide();
+        }
+    }
+}
+
+/// Shows tab `id` at the given box (CSS pixels of the main window) and hides the others.
+/// The first call for a tab creates its webview with `url`; later calls keep the page it shows.
+#[tauri::command]
+pub fn browser_show(app: AppHandle, id: String, url: String, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
+    let l = label(&id)?;
+    hide_others(&app, Some(&l));
+    if let Some(w) = app.get_webview(&l) {
+        place(&w, x, y, width, height)?;
+        return w.show().map_err(|e| e.to_string());
+    }
+    let url = normalize(&url)?;
+    let window = app.get_window("main").ok_or("no main window")?;
+    let titles = app.clone();
+    let popups = app.clone();
+    let tab_id = id.clone();
+    let builder = WebviewBuilder::new(&l, WebviewUrl::External(url))
+        .on_document_title_changed(move |_, title| {
+            let _ = titles.emit("browser-title", (&tab_id, title));
+        })
+        // `target=_blank` and window.open stay in the tab instead of opening bare windows.
+        .on_new_window(move |to, _| {
+            if matches!(to.scheme(), "http" | "https" | "file") {
+                if let Some(w) = popups.get_webview(&format!("{PREFIX}{id}")) {
+                    let _ = w.navigate(to);
+                }
+            }
+            NewWindowResponse::Deny
+        });
+    window
+        .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(width.max(1.0), height.max(1.0)))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Loads what the user typed in tab `id` and returns it as a URL. The page it already shows reloads.
+/// A tab without a webview yet only gets the URL checked: `browser_show` creates it.
+#[tauri::command]
+pub fn browser_navigate(app: AppHandle, id: String, url: String) -> Result<String, String> {
+    let url = normalize(&url)?;
+    if let Some(w) = tab(&app, &id)? {
+        if w.url().map(|u| u == url).unwrap_or(false) {
+            w.reload()
+        } else {
+            w.navigate(url.clone())
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(url.to_string())
+}
+
+/// The URL tab `id` shows now. It follows `history.pushState`, which fires no page load, so the panel polls it.
+#[tauri::command]
+pub fn browser_url(app: AppHandle, id: String) -> Result<Option<String>, String> {
+    Ok(tab(&app, &id)?.and_then(|w| w.url().ok()).map(|u| u.to_string()))
+}
+
+/// Follows the panel when it moves or resizes.
+#[tauri::command]
+pub fn browser_bounds(app: AppHandle, id: String, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
+    match tab(&app, &id)? {
+        Some(w) => place(&w, x, y, width, height),
+        None => Ok(()),
+    }
+}
+
+/// Hides every tab but keeps their pages, so reopening the panel is instant.
+#[tauri::command]
+pub fn browser_hide(app: AppHandle) {
+    hide_others(&app, None);
+}
+
+/// Closes tab `id` and frees its page.
+#[tauri::command]
+pub fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
+    match tab(&app, &id)? {
+        Some(w) => w.close().map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+/// `back`, `forward`, `reload` or `devtools`.
+#[tauri::command]
+pub fn browser_go(app: AppHandle, id: String, action: String) -> Result<(), String> {
+    let Some(w) = tab(&app, &id)? else { return Ok(()) };
+    match action.as_str() {
+        "back" => w.eval("history.back()"),
+        "forward" => w.eval("history.forward()"),
+        "reload" => w.reload(),
+        "devtools" => {
+            w.open_devtools();
+            Ok(())
+        }
+        other => return Err(format!("unknown action {other}")),
+    }
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize;
+
+    #[test]
+    fn adds_a_scheme() {
+        assert_eq!(normalize("localhost:5173").unwrap().as_str(), "http://localhost:5173/");
+        assert_eq!(normalize("127.0.0.1:3000/a").unwrap().as_str(), "http://127.0.0.1:3000/a");
+        assert_eq!(normalize("app.localhost").unwrap().as_str(), "http://app.localhost/");
+        assert_eq!(normalize(" example.com ").unwrap().as_str(), "https://example.com/");
+        assert_eq!(normalize("http://example.com/x").unwrap().as_str(), "http://example.com/x");
+    }
+
+    #[test]
+    fn opens_local_files() {
+        assert_eq!(normalize("file:///Users/a/docs/x.html").unwrap().as_str(), "file:///Users/a/docs/x.html");
+        assert_eq!(normalize("/Users/a/docs/my map.html").unwrap().as_str(), "file:///Users/a/docs/my%20map.html");
+        assert!(normalize("~/x.html").unwrap().as_str().ends_with("/x.html"));
+    }
+
+    #[test]
+    fn tab_ids_are_plain() {
+        assert_eq!(super::label("a1-b_2").unwrap(), "browser-a1-b_2");
+        assert!(super::label("").is_err());
+        assert!(super::label("../main").is_err());
+    }
+
+    #[test]
+    fn refuses_other_schemes() {
+        assert!(normalize("data:text/html,hi").is_err());
+        assert!(normalize("").is_err());
+        assert!(normalize("tauri://localhost").is_err());
+        assert!(normalize("javascript://x%0aalert(1)").is_err());
+    }
+}
