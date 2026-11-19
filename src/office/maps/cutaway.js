@@ -1,5 +1,6 @@
 // A map of the Office (docs/office-view-spec.md section 5.2). `kit` is what scene.js lends a layout; see MAPS there.
 import * as THREE from "three";
+import { switchback } from "./stairs.js";
 
 // Draft A (docs/ui-sandbox/2026-11-17-office-layouts.html, "Tòa tháp cắt lớp"), with live data: an office tower at
 // sunset, its front cut away like a doll's house. The ground floor is the lobby (reception, the PM's glass office, a
@@ -169,44 +170,18 @@ export default (kit) => {
       ])
         add(B(b - a, 3.6, 0.06, (a + b) / 2, 0, zF - 0.05, shop), B(b - a, 0.1, 0.12, (a + b) / 2, 3.6, zF - 0.05, steel));
       add(B(3.6, 0.08, 2.4, lobMid, 3.5, zF + 1.1, gl), B(3.6, 0.1, 0.1, lobMid, 3.5, zF + 2.3, steel));
-      // ── the stair core: one flight a floor, switching back between two bands, a wall between them ──
-      const stairs = [];
-      const run = xs1 - xs0,
-        nStep = Math.round(FH / 0.2),
-        sw = run / nStep;
-      add(B(run, yR + 1.0, 0.25, (xs0 + xs1) / 2, 0, zB + 1.825, realMat("plaster", run, yR)));
-      for (let k = 0; k <= N + 1; k++) {
-        const [za, zb] = bands[k % 2],
-          bw = zb - za,
-          bz = (za + zb) / 2,
-          lo = level(k),
-          up = k % 2 === 0; // rises along +x on even flights, back along -x on odd ones
-        stairs.push({ x0: xs0, z0: za, x1: xs1, z1: zb, y0: up ? lo : lo + FH, y1: up ? lo + FH : lo });
-        for (let s = 0; s < nStep; s++) {
-          const top = lo + (s + 1) * 0.2,
-            x = up ? xs0 + (s + 0.5) * sw : xs1 - (s + 0.5) * sw;
-          add(walkOn(B(sw + 0.02, 0.2, bw, x, top - 0.2, bz, oak)));
-        }
-        // the stringer under the steps, a handrail on the open side
-        const len = Math.hypot(run, FH),
-          tilt = Math.atan2(FH, run) * (up ? 1 : -1);
-        const str = walkOn(M(G.box, conc, [(xs0 + xs1) / 2, lo + FH / 2 - 0.25, bz], [len, 0.25, bw]));
-        str.rotation.z = tilt;
-        add(str);
-        if (k % 2 === 1) {
-          const rail = walkOn(M(G.box, steel, [(xs0 + xs1) / 2, lo + FH / 2 + 0.95, zb + 0.05], [len, 0.06, 0.06]));
-          rail.rotation.z = tilt;
-          add(rail);
-        }
-      }
-      // a guard rail across the well where a flight leaves the floor below, and along the front of the open band
-      for (let k = 1; k <= N + 2; k++) {
-        const y = level(k),
-          [za, zb] = bands[(k - 1) % 2],
-          lowX = (k - 1) % 2 === 0 ? xs0 : xs1;
-        add(B(0.06, 1.0, zb - za, lowX + ((k - 1) % 2 === 0 ? -0.03 : 0.03), y, (za + zb) / 2, steel));
-        if ((k - 1) % 2 === 1) add(B(run, 1.0, 0.05, (xs0 + xs1) / 2, y, zCore + 0.03, gl), B(run, 0.06, 0.08, (xs0 + xs1) / 2, y + 1.0, zCore + 0.03, steel));
-      }
+      // ── the stair core: one flight a floor, switching back between two bands ──
+      const { stairs } = switchback(kit, add, {
+        x0,
+        x1: xo,
+        zB,
+        levels: Array.from({ length: N + 3 }, (_, k) => level(k)),
+        lnd: LND,
+        wall: realMat("plaster", xs1 - xs0, yR),
+        step: oak,
+        rail: steel,
+        glass: gl,
+      });
       for (let k = 0; k <= N + 1; k++) sign(`${k === 0 ? "G" : k}F`, x0 + 0.7, level(k) + 2.4, zCore + 0.6, "#ffd9a8");
       // ── the roof: a parapet round it, the stair house over the core, the name on top ──
       add(B(W + 0.6, 1.1, 0.3, 0, yR, zF + 0.1, conc));

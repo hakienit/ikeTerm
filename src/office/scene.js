@@ -29,6 +29,7 @@ import mapLaunch from "./maps/launch.js";
 import mapHq from "./maps/hq.js";
 import mapAtrium from "./maps/atrium.js";
 import mapCutaway from "./maps/cutaway.js";
+import mapStreet from "./maps/street.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -267,6 +268,7 @@ export const OFFICE_MAPS = [
   ["atrium", "E", "Nhà kính bậc thang", "Bộ 1 · A–J"],
   ["zen", "G", "Nhà vườn Nhật", "Bộ 1 · A–J"],
   ["train", "H", "Đoàn tàu tuyết", "Bộ 1 · A–J"],
+  ["street", "I", "Phố nhà ống", "Bộ 1 · A–J"],
   ["market", "N", "Chợ nổi", "Bộ 2 · K–T"],
   ["castle", "O", "Lâu đài", "Bộ 2 · K–T"],
   ["airport", "P", "Sân bay", "Bộ 2 · K–T"],
@@ -392,6 +394,8 @@ export const OUTSIDE = {
   hq: { ground: "pavement", road: 11, lamp: "street_lamp_01", props: ["planter_box_02", "shrub_02"], build: "glass", h: [10, 18], streetTrees: true, seed: 97 },
   // the cutaway tower: downtown at sunset, towers of glass and concrete across a wide avenue
   cutaway: { ground: "pavement", road: 14, lamp: "street_lamp_01", props: ["planter_box_02", "power_box_01"], build: "glass", h: [18, 34], streetTrees: true, seed: 101 },
+  // the tube-house street: a busy town street, more tube houses across it, trees along the kerb
+  street: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "Barrel_02"], build: "shops", h: [8, 15], streetTrees: true, seed: 103 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -426,6 +430,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     hq: mapHq,
     atrium: mapAtrium,
     cutaway: mapCutaway,
+    street: mapStreet,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -900,6 +905,11 @@ export function mountOffice(root, callbacks, options) {
     "Trụ sở hai tầng": "Two-storey HQ",
     "Nhà kính bậc thang": "Terraced greenhouse",
     "Cao ốc cắt lớp": "Cutaway tower",
+    "Phố nhà ống": "Tube-house street",
+    "Quán trà đá": "Iced-tea stall",
+    "Trà đá · chạy nền": "Iced tea · background",
+    "Cà phê · sảnh": "Café · lobby",
+    "Trạm Monitor": "Monitor station",
     "Vườn sân thượng": "Roof garden",
     "Vườn sân thượng · chạy nền": "Roof garden · background",
     "Cầu thang": "Stairs",
@@ -3215,6 +3225,7 @@ export function mountOffice(root, callbacks, options) {
     hq: mapHq(kit),
     atrium: mapAtrium(kit),
     cutaway: mapCutaway(kit),
+    street: mapStreet(kit),
   };
   let walkMapChips = null;
 
@@ -5928,8 +5939,8 @@ export function mountOffice(root, callbacks, options) {
   function walkPlace() {
     WK.pmRoom.updateMatrixWorld(true);
     WK.pos.copy(WK.pmRoom.localToWorld((WK.pmSpawn ?? new THREE.Vector3(0.1, 0, 1.35)).clone()));
+    WK.y = walkLevelUnder(WK.pos.x, WK.pos.z, WK.pos.y); // a PM room upstairs starts upstairs
     WK.pos.y = 0;
-    WK.y = 0;
     WK.vel.set(0, 0, 0);
     WK.yaw = WK.lay.pmFace ?? 0; // the way out of the PM room
     WK.camYaw = WK.yaw + Math.PI;
@@ -5940,9 +5951,10 @@ export function mountOffice(root, callbacks, options) {
       s = JSON.parse(store(`office.pose.${WK.map}`) ?? "null");
     } catch {}
     if (WK.dirty) walkSolids();
-    const f = s && walkFree(s.x, s.z);
+    const f = s && walkFree(s.x, s.z, s.y ?? 0);
     if (f) {
       WK.pos.set(f.x, 0, f.z);
+      WK.y = f.y;
       WK.yaw = s.yaw;
       WK.camYaw = s.camYaw;
       WK.pitch = s.pitch;
@@ -5955,7 +5967,7 @@ export function mountOffice(root, callbacks, options) {
   function walkSave() {
     if (!WK.placed) return;
     const r = (v) => Math.round(v * 100) / 100;
-    store(`office.pose.${WK.map}`, JSON.stringify({ x: r(WK.pos.x), z: r(WK.pos.z), yaw: r(WK.yaw), camYaw: r(WK.camYaw), pitch: r(WK.pitch) }));
+    store(`office.pose.${WK.map}`, JSON.stringify({ x: r(WK.pos.x), y: walkLevel(WK.y), z: r(WK.pos.z), yaw: r(WK.yaw), camYaw: r(WK.camYaw), pitch: r(WK.pitch) }));
   }
   addEventListener("pagehide", () => WK.on && walkSave());
   /** Another map: the same data and theme, built again by the other layout. */
