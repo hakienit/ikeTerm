@@ -31,6 +31,7 @@ import mapAtrium from "./maps/atrium.js";
 import mapCutaway from "./maps/cutaway.js";
 import mapStreet from "./maps/street.js";
 import mapShip from "./maps/ship.js";
+import mapDam from "./maps/dam.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -276,6 +277,7 @@ export const OFFICE_MAPS = [
   ["airport", "P", "Sân bay", "Bộ 2 · K–T"],
   ["farm", "Q", "Nông trại", "Bộ 2 · K–T"],
   ["launch", "M3", "Bãi phóng", "Vĩ mô"],
+  ["dam", "M4", "Đập thủy điện", "Vĩ mô"],
   ["factory", "M8", "Đại xưởng pipeline", "Vĩ mô"],
 ];
 /**
@@ -400,6 +402,8 @@ export const OUTSIDE = {
   street: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "Barrel_02"], build: "shops", h: [8, 15], streetTrees: true, seed: 103 },
   // the sailing ship: open water round the pier, a far shore of palms, hills beyond
   ship: { ground: "grass", road: 0, props: [], build: null, river: true, hills: true, seed: 107 },
+  // the dam: a mountain gorge, pine woods and hills round it
+  dam: { ground: "grass", groundY: -2.2, road: 0, props: [], build: null, trees: 50, hills: true, pines: true, seed: 109 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -436,6 +440,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     cutaway: mapCutaway,
     street: mapStreet,
     ship: mapShip,
+    dam: mapDam,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -912,6 +917,12 @@ export function mountOffice(root, callbacks, options) {
     "Cao ốc cắt lớp": "Cutaway tower",
     "Phố nhà ống": "Tube-house street",
     "Thuyền buồm": "Sailing ship",
+    "Đập thủy điện": "Hydro dam",
+    "Bến thuyền hồ chứa": "Reservoir dock",
+    "Bến thuyền · chạy nền": "Boat dock · background",
+    "Cầu · sảnh": "Bridge · lobby",
+    "Hành lang điều khiển · Monitor": "Control gallery · Monitor",
+    "Phòng PM · trạm gác": "PM room · guard post",
     "Câu cá": "Fishing",
     "Câu cá · chạy nền": "Fishing · background",
     "Mũi tàu": "Bow",
@@ -1194,7 +1205,7 @@ export function mountOffice(root, callbacks, options) {
   const WK = { on: false, cam: null, pmRoom: null, dirty: true, live: () => false, q: { level: 0 } };
   controls.enableDamping = false;
   controls.maxPolarAngle = Math.PI * 0.42;
-  controls.minZoom = 0.35;
+  controls.minZoom = 0.2; // the overview of the biggest maps (a gorge with its dam, a long ship) fits
   controls.maxZoom = 4;
   controls.screenSpacePanning = true;
   const hemi = new THREE.HemisphereLight(0xffffff, 0x000000, 2.1);
@@ -3239,6 +3250,7 @@ export function mountOffice(root, callbacks, options) {
     cutaway: mapCutaway(kit),
     street: mapStreet(kit),
     ship: mapShip(kit),
+    dam: mapDam(kit),
   };
   let walkMapChips = null;
 
