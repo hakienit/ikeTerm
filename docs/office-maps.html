@@ -70,11 +70,11 @@ const GROUPS = [
     ["IT1", "Sàn mở", "Pod bàn đôi, phòng họp và phòng PM kính", "done"],
     ["IT7", "Tầng cao ốc lõi giữa", "Lõi thang máy giữa, bàn dọc vách kính, thành phố bên ngoài", "done"],
     ["IT4", "Start-up trong garage", "", "done"],
-    ["IT6", "Phòng scrum", "", "doing"],
+    ["IT6", "Phòng scrum", "", "done"],
     ["D", "Văn phòng hành lang, phòng kính", "Kiểu \"blueprint\" chỉ là kiểu nhìn tổng quan", "done"],
     ["IT5", "Văn phòng vách ngăn thập niên 1990", "", "done"],
-    ["IT2", "Phòng NOC có tường video", ""],
-    ["IT3", "Trung tâm dữ liệu", ""],
+    ["IT2", "Phòng NOC có tường video", "", "done"],
+    ["IT3", "Trung tâm dữ liệu", "", "doing"],
     ["IT9", "Studio RGB", ""],
     ["B", "Khuôn viên ngoài trời, nhà kính", "Bỏ đảo nổi; khuôn viên trên mặt đất", "", true],
     ["G", "Nhà sân trong kiểu Nhật", ""],
@@ -120,7 +120,7 @@ const DRAFT = { A: "tower", B: "campus", C: "loft", D: "plan", E: "atrium", F: "
   M1: "m-board", M2: "m-tower", M3: "m-launch", M4: "m-dam", M5: "m-git", M6: "m-city", M7: "m-cloud", M8: "m-factory", M9: "m-sea", M10: "m-planet" };
 const LAYOUTS = "ui-sandbox/2026-11-17-office-layouts.html";
 // The overview of each map built so far (taken by e2e/office-people.spec.ts with MAP_SHOTS=1), by its id here.
-const SHOT = { strip: "strip", C: "loft", IT1: "pods", IT7: "tower", IT4: "garage", D: "corridor", IT5: "cubicles", IT6: "scrum" };
+const SHOT = { strip: "strip", C: "loft", IT1: "pods", IT7: "tower", IT4: "garage", D: "corridor", IT5: "cubicles", IT6: "scrum", IT2: "noc" };
 const shotOf = (id) => `../public/office/maps/${SHOT[id]}.webp`;
 const KEY = "office-maps-checks";
 let checks = {};

@@ -14,6 +14,7 @@ import mapGarage from "./maps/garage.js";
 import mapCorridor from "./maps/corridor.js";
 import mapCubicles from "./maps/cubicles.js";
 import mapScrum from "./maps/scrum.js";
+import mapNoc from "./maps/noc.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -206,6 +207,7 @@ export const OFFICE_ENV = {
 export const OFFICE_MAPS = [
   ["strip", "", "Dãy phòng", "Gốc"],
   ["pods", "IT1", "Sàn mở", "Văn phòng IT"],
+  ["noc", "IT2", "Trung tâm NOC", "Văn phòng IT"],
   ["garage", "IT4", "Gara khởi nghiệp", "Văn phòng IT"],
   ["cubicles", "IT5", "Mê cung cubicle", "Văn phòng IT"],
   ["scrum", "IT6", "Phòng Scrum", "Văn phòng IT"],
@@ -255,6 +257,7 @@ export const OUTSIDE = {
     h: [7, 11],
     seed: 17,
   }, // the Scrum room: a creative district, painted brick lofts with big steel windows
+  noc: { ground: "pavement", road: 10, lamp: "street_lamp_01", props: ["utility_box_01", "power_box_01"], build: "glass", h: [12, 22], seed: 29 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -274,6 +277,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     corridor: mapCorridor,
     cubicles: mapCubicles,
     scrum: mapScrum,
+    noc: mapNoc,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -732,6 +736,7 @@ export function mountOffice(root, callbacks, options) {
     "Tầng cao ốc": "Tower floor",
     "Gara khởi nghiệp": "Garage start-up",
     "Phòng Scrum": "Scrum room",
+    "Trung tâm NOC": "NOC centre",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
     "Lối đi": "Aisle",
@@ -1916,7 +1921,7 @@ export function mountOffice(root, callbacks, options) {
     roomCenters.push({ name: "Phòng Monitor", pos: R.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: Math.min(1.5, 30 / Math.max(SW, SD)) });
     WK.zones.push({ name: "Phòng Monitor", x0: R.position.x - SW / 2, z0: R.position.z - SD / 2, x1: R.position.x + SW / 2, z1: R.position.z + SD / 2 });
     const acc = new THREE.Color(T.ui["--acc"]).getHex();
-    R.add(M(G.box, realMat("floor", SW, SD), [0, -0.09, 0], [SW, 0.2, SD])); // its top 1 cm over the floor it stands on: level tops flickered
+    R.add(M(G.box, WK.lay.stationFloor?.(SW, SD) ?? realMat("floor", SW, SD), [0, -0.09, 0], [SW, 0.2, SD])); // its top 1 cm over the floor it stands on: level tops flickered
     if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [0, 1.8, -SD / 2], [SW, 3.8, 0.25]));
     if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [SW / 2, 0.45, 0], [0.25, 0.9, SD]));
     if (!WK.lay.open) R.add(M(G.box, toon(T.trim), [0, 3.75, -SD / 2 + 0.05], [SW, 0.12, 0.35]));
@@ -2953,6 +2958,7 @@ export function mountOffice(root, callbacks, options) {
    *   done()             optional: runs once everything is built
    *   status(list)       optional: runs whenever an agent's state may have changed, with every seated person ({ data,
    *                      status, room }); for what a map shows of the state itself, such as a sprint board
+   *   stationFloor(w, d) optional: the material of the Monitor room's floor (wood planks otherwise)
    *   desk               optional: the kind of desk realDesk draws ("trestle", "crt"), the office desk otherwise
    *   deck, stairs       optional: a second floor { x0, z0, x1, z1, y } and the ramp up to it { x0, z0, x1, z1, y0, y1 }
    *                      (y0 at x0, y1 at x1). Meshes one walks on carry userData.walk, so they are not obstacles.
@@ -3019,6 +3025,7 @@ export function mountOffice(root, callbacks, options) {
     corridor: mapCorridor(kit),
     cubicles: mapCubicles(kit),
     scrum: mapScrum(kit),
+    noc: mapNoc(kit),
   };
   let walkMapChips = null;
 
@@ -4888,6 +4895,10 @@ export function mountOffice(root, callbacks, options) {
             box(glassBand, w - 0.3, 3.1, d - 0.3, x, G0 + f + 0.25, z);
           }
           box(stdMat(0xf2f2ef, 0.6), w + 0.6, 0.4, d + 0.6, x, G0 + Math.ceil(h / 3.5) * 3.5 - 0.1, z);
+          break;
+        case "glass": // dark glass towers, a thin mullion band to every floor
+          box(stdMat(0x1f2a3d, 0.15, 0.6), w, h, d, x, G0 - 0.1, z);
+          for (let f = 3.4; f < h; f += 3.4) box(stdMat(0x5a6a80, 0.4, 0.5), w + 0.05, 0.12, d + 0.05, x, G0 + f, z);
           break;
         case "lofts": // painted brick, a tall steel window to every bay of every floor
           box(realMat("brick", w, h), w, h, d, x, G0 - 0.1, z);
