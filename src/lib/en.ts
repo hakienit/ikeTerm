@@ -849,6 +849,7 @@ export const en: Record<string, string> = {
   "Nhà kính bậc thang": "Terraced greenhouse",
   "Cao ốc cắt lớp": "Cutaway tower",
   "Phố nhà ống": "Tube-house street",
+  "Thuyền buồm": "Sailing ship",
   "Ghế băng gỗ sơn": "Painted wooden bench",
   "Ghế bành nỉ": "Fabric armchair",
   "Ghế bar tròn": "Round bar stool",

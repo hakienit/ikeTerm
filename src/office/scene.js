@@ -30,6 +30,7 @@ import mapHq from "./maps/hq.js";
 import mapAtrium from "./maps/atrium.js";
 import mapCutaway from "./maps/cutaway.js";
 import mapStreet from "./maps/street.js";
+import mapShip from "./maps/ship.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -269,6 +270,7 @@ export const OFFICE_MAPS = [
   ["zen", "G", "Nhà vườn Nhật", "Bộ 1 · A–J"],
   ["train", "H", "Đoàn tàu tuyết", "Bộ 1 · A–J"],
   ["street", "I", "Phố nhà ống", "Bộ 1 · A–J"],
+  ["ship", "K", "Thuyền buồm", "Bộ 2 · K–T"],
   ["market", "N", "Chợ nổi", "Bộ 2 · K–T"],
   ["castle", "O", "Lâu đài", "Bộ 2 · K–T"],
   ["airport", "P", "Sân bay", "Bộ 2 · K–T"],
@@ -396,6 +398,8 @@ export const OUTSIDE = {
   cutaway: { ground: "pavement", road: 14, lamp: "street_lamp_01", props: ["planter_box_02", "power_box_01"], build: "glass", h: [18, 34], streetTrees: true, seed: 101 },
   // the tube-house street: a busy town street, more tube houses across it, trees along the kerb
   street: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "Barrel_02"], build: "shops", h: [8, 15], streetTrees: true, seed: 103 },
+  // the sailing ship: open water round the pier, a far shore of palms, hills beyond
+  ship: { ground: "grass", road: 0, props: [], build: null, river: true, hills: true, seed: 107 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -431,6 +435,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     atrium: mapAtrium,
     cutaway: mapCutaway,
     street: mapStreet,
+    ship: mapShip,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -906,6 +911,13 @@ export function mountOffice(root, callbacks, options) {
     "Nhà kính bậc thang": "Terraced greenhouse",
     "Cao ốc cắt lớp": "Cutaway tower",
     "Phố nhà ống": "Tube-house street",
+    "Thuyền buồm": "Sailing ship",
+    "Câu cá": "Fishing",
+    "Câu cá · chạy nền": "Fishing · background",
+    "Mũi tàu": "Bow",
+    "Cầu cảng · sảnh": "Pier · lobby",
+    "Buồng lái · Monitor": "Helm · Monitor",
+    "Phòng PM · trạm cảng": "PM room · harbour office",
     "Quán trà đá": "Iced-tea stall",
     "Trà đá · chạy nền": "Iced tea · background",
     "Cà phê · sảnh": "Café · lobby",
@@ -3226,6 +3238,7 @@ export function mountOffice(root, callbacks, options) {
     atrium: mapAtrium(kit),
     cutaway: mapCutaway(kit),
     street: mapStreet(kit),
+    ship: mapShip(kit),
   };
   let walkMapChips = null;
 
