@@ -479,6 +479,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "IT7 · Tower floor",
     "IT9 · RGB studio",
     "C · Brick loft",
+    "B · Campus",
     "D · Glass corridor",
   ]);
   // grouped by the draft set each map comes from

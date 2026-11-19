@@ -17,6 +17,7 @@ import mapScrum from "./maps/scrum.js";
 import mapNoc from "./maps/noc.js";
 import mapDatacenter from "./maps/datacenter.js";
 import mapRgb from "./maps/rgb.js";
+import mapCampus from "./maps/campus.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -160,11 +161,22 @@ export const OFFICE_CLIPS = [
 // Collected for the 20 maps of group 1 (spec 5.1) on 2026-11-18; a map lists in its `env` the ones it draws.
 export const OFFICE_ENV = {
   materials: ["brick", "floor", "plaster", "asphalt", "pavement"], // read for every map: the street round each one uses the last three
-  seating: ["sofa_03", "modern_arm_chair_01", "metal_stool_01", "mid_century_lounge_chair", "Ottoman_01", "chinese_stool"],
-  tables: ["modern_coffee_table_01", "coffee_table_round_01", "side_table_01", "chinese_tea_table"],
-  plants: ["potted_plant_04", "potted_plant_02", "shrub_02", "fern_02"],
-  storage: ["steel_frame_shelves_03", "drawer_cabinet", "modern_wooden_cabinet", "steel_frame_shelves_01", "steel_frame_shelves_02"],
+  seating: [
+    "painted_wooden_bench",
+    "ArmChair_01",
+    "bar_chair_round_01",
+    "sofa_03",
+    "modern_arm_chair_01",
+    "metal_stool_01",
+    "mid_century_lounge_chair",
+    "Ottoman_01",
+    "chinese_stool",
+  ],
+  tables: ["round_wooden_table_01", "modern_coffee_table_01", "coffee_table_round_01", "side_table_01", "chinese_tea_table"],
+  plants: ["potted_plant_01", "potted_plant_04", "potted_plant_02", "shrub_02", "fern_02"],
+  storage: ["Shelf_01", "steel_frame_shelves_03", "drawer_cabinet", "modern_wooden_cabinet", "steel_frame_shelves_01", "steel_frame_shelves_02"],
   lighting: [
+    "industrial_wall_lamp",
     "hanging_industrial_lamp",
     "modern_ceiling_lamp_01",
     "mounted_fluorescent_lights",
@@ -178,7 +190,17 @@ export const OFFICE_ENV = {
     "wooden_lantern_01",
   ],
   kitchen: ["CoffeeCart_01"],
-  office: ["projector_screen", "wall_clock", "standing_chalkboard_01", "classic_laptop"],
+  office: [
+    "binder_notebook",
+    "office_notepads",
+    "clipboard",
+    "book_encyclopedia_set_01",
+    "WetFloorSign_01",
+    "projector_screen",
+    "wall_clock",
+    "standing_chalkboard_01",
+    "classic_laptop",
+  ],
   electronics: ["television_02", "security_camera_01", "vintage_spacecraft_instrument"],
   decor: ["hanging_picture_frame_01", "ceramic_pot", "chinese_screen_panels", "cannon_01"],
   industrial: [
@@ -195,7 +217,17 @@ export const OFFICE_ENV = {
     "korean_fire_extinguisher_01",
     "old_tyre",
   ],
-  containers: ["cardboard_box_01", "wooden_crate_01", "wooden_crate_02", "wicker_basket_01", "planter_box_01", "Barrel_01", "Barrel_02"],
+  containers: [
+    "planter_box_03",
+    "planter_pot_clay",
+    "cardboard_box_01",
+    "wooden_crate_01",
+    "wooden_crate_02",
+    "wicker_basket_01",
+    "planter_box_01",
+    "Barrel_01",
+    "Barrel_02",
+  ],
   tools: ["rusted_spade_01", "watering_can_metal_01", "wooden_ladder", "wooden_bucket_01"],
   outdoor: ["outdoor_table_chair_set_01", "planter_box_02"],
   structures: ["modular_wooden_pier", "large_castle_door", "large_iron_gate"],
@@ -217,6 +249,7 @@ export const OFFICE_MAPS = [
   ["tower", "IT7", "Tầng cao ốc", "Văn phòng IT"],
   ["rgb", "IT9", "Studio RGB", "Văn phòng IT"],
   ["loft", "C", "Loft gạch", "Bộ 1 · A–J"],
+  ["campus", "B", "Khuôn viên", "Bộ 1 · A–J"],
   ["corridor", "D", "Hành lang phòng kính", "Bộ 1 · A–J"],
 ];
 /**
@@ -225,7 +258,17 @@ export const OFFICE_MAPS = [
  */
 export const OUTSIDE = {
   // the row of rooms: a high street of small shops, grass verges
-  strip: { ground: "grass", road: 8, lamp: "street_lamp_01", props: ["planter_box_02", "shrub_02"], build: "shops", h: [4, 7], seed: 3 },
+  strip: {
+    ground: "grass",
+    road: 8,
+    lamp: "street_lamp_01",
+    props: ["planter_box_02", "shrub_02"],
+    build: "shops",
+    h: [4, 7],
+    streetTrees: true,
+    trees: 10,
+    seed: 3,
+  },
   // the brick loft: an old warehouse district, wider lots, barrels and crates by the walls
   loft: {
     ground: "pavement",
@@ -237,13 +280,34 @@ export const OUTSIDE = {
     seed: 5,
   },
   // the open floor: the business district, glass-banded office blocks
-  pods: { ground: "pavement", road: 11, lamp: "street_lamp_01", props: ["shrub_02", "planter_box_02"], build: "offices", h: [8, 16], seed: 7 },
+  pods: {
+    ground: "pavement",
+    road: 11,
+    lamp: "street_lamp_01",
+    props: ["shrub_02", "planter_box_02"],
+    build: "offices",
+    h: [8, 16],
+    streetTrees: true,
+    seed: 7,
+  },
   // the garage: a quiet residential street, houses with pitched roofs and gardens
-  garage: { ground: "grass", road: 6, lamp: "street_lamp_02", props: ["shrub_02", "fern_02", "wooden_crate_02"], build: "houses", h: [3, 5], seed: 11 },
+  garage: {
+    ground: "grass",
+    road: 6,
+    lamp: "street_lamp_02",
+    props: ["shrub_02", "fern_02", "wooden_crate_02"],
+    build: "houses",
+    h: [3, 5],
+    streetTrees: true,
+    trees: 12,
+    seed: 11,
+  },
   // the glass corridor: a business park, lawns, low glass pavilions
   corridor: {
     ground: "grass",
-    road: 7,
+    road: 0, // a business park among lawns and trees, by a lake: no street past it
+    trees: 34,
+    lake: true,
     lamp: "street_lamp_01",
     props: ["planter_box_02", "outdoor_table_chair_set_01", "shrub_02"],
     build: "pavilions",
@@ -263,16 +327,27 @@ export const OUTSIDE = {
   }, // the Scrum room: a creative district, painted brick lofts with big steel windows
   noc: { ground: "pavement", road: 10, lamp: "street_lamp_01", props: ["utility_box_01", "power_box_01"], build: "glass", h: [12, 22], seed: 29 },
   // the data centre: an industrial estate, corrugated metal sheds, barriers and utility boxes
-  datacenter: { ground: "pavement", road: 12, lamp: "street_lamp_01", props: ["concrete_road_barrier", "utility_box_01"], build: "sheds", h: [5, 8], seed: 37 },
+  datacenter: {
+    ground: "pavement",
+    road: 12,
+    lamp: "street_lamp_01",
+    props: ["concrete_road_barrier", "utility_box_01"],
+    build: "sheds",
+    h: [5, 8],
+    fence: true,
+    seed: 37,
+  },
   // the RGB studio: a night street of shops with neon over their windows
   rgb: { ground: "pavement", road: 8, lamp: "street_lamp_02", props: ["Barrel_02", "planter_box_01"], build: "neon", h: [4, 9], seed: 41 },
+  // the campus: a quiet suburban road beyond its hedge, low houses across the fields
+  campus: { ground: "grass", road: 0, props: [], build: null, trees: 60, hills: true, lake: true, seed: 43 }, // open country: meadows, woods, hills, a lake
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
 /** The scenery the outside of map `id` draws. */
 export const outsideEnv = (id) => {
   const o = OUTSIDE[id] ?? OUTSIDE.default;
-  return [o.lamp, ...o.props];
+  return [o.lamp, ...o.props].filter(Boolean);
 };
 /** The scenery each map draws of its own (its `env` list), by map id: Settings groups the assets by it. */
 export const OFFICE_MAP_ENV = Object.fromEntries(
@@ -288,6 +363,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     noc: mapNoc,
     datacenter: mapDatacenter,
     rgb: mapRgb,
+    campus: mapCampus,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -749,6 +825,7 @@ export function mountOffice(root, callbacks, options) {
     "Trung tâm NOC": "NOC centre",
     "Phòng máy chủ": "Server hall",
     "Studio RGB": "RGB studio",
+    "Khuôn viên": "Campus",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
     "Lối đi": "Aisle",
@@ -3041,6 +3118,7 @@ export function mountOffice(root, callbacks, options) {
     noc: mapNoc(kit),
     datacenter: mapDatacenter(kit),
     rgb: mapRgb(kit),
+    campus: mapCampus(kit),
   };
   let walkMapChips = null;
 
@@ -4838,7 +4916,11 @@ export function mountOffice(root, callbacks, options) {
   }
 
   /** Floor plan from the world itself: every mesh that stands on the floor is a rectangle; high ones also stop the camera. */
-  let prism = null; // a pitched roof: a cylinder of three sides, lying down
+  // A pitched roof: a prism along x with its ridge up, its triangle in the y-z plane (apex at y = 1, eaves at y = -0.5,
+  // z = ±0.866). It was a three-sided cylinder only laid on its side, so its ridge pointed sideways and roofs leaned.
+  let prism = null;
+  /** A pitched roof over a building w × d with walls `top` high, its ridge `rise` above them. */
+  const roof = (out, m, x, top, z, w, d, rise) => out.add(M(prism, m, [x, top + rise / 3, z], [w, rise / 1.5, d / 1.732]));
   /**
    * The outside round a building, for every map (the user: realism is a rule of all maps, not one map's fix), in the
    * map's own style (OUTSIDE): the ground under and round the building, a street in front and on the right with kerbs
@@ -4873,19 +4955,6 @@ export function mountOffice(root, callbacks, options) {
     flat(realMat("pavement", x1 - x0 + 2 * PW, zF - zB + 2 * PW), x1 - x0 + 2 * PW, zF - zB + 2 * PW, xc, zc, G0 - 0.01); // the pavement round the building
     const sx0 = x1 + PW,
       sz0 = zF + PW;
-    flat(realMat("asphalt", far * 2, RW), far * 2, RW, xc, sz0 + RW / 2, G0 + 0.01); // the street in front
-    flat(realMat("asphalt", RW, far * 2), RW, far * 2, sx0 + RW / 2, zc, G0 + 0.011); // and on the right
-    const kerb = stdMat(0xc9c6bf, 0.9),
-      paint = glow(0xf2f0e6);
-    box(kerb, far * 2, 0.15, 0.25, xc, G0 - 0.1, sz0);
-    box(kerb, 0.25, 0.15, far * 2, sx0, G0 - 0.1, zc);
-    if (o.parking)
-      // a car park in front: white bays across its whole width, no line down the middle
-      for (let x = xc - far; x < xc + far; x += 2.6) box(paint, 0.18, 0.02, RW / 2 - 1, x, G0 + 0.012, sz0 + RW / 4);
-    else {
-      for (let x = xc - far; x < xc + far; x += 6) box(paint, 3, 0.02, 0.22, x, G0 + 0.012, sz0 + RW / 2);
-      for (let z = zc - far; z < zc + far; z += 6) box(paint, 0.22, 0.02, 3, sx0 + RW / 2, G0 + 0.012, z);
-    }
     const at = (id, fit, x, z, ry) => {
       const m = envModel(id, fit);
       if (!m) return false;
@@ -4894,21 +4963,92 @@ export function mountOffice(root, callbacks, options) {
       out.add(m);
       return true;
     };
-    const lampH = 5.5;
-    for (let x = x0 + 4; x < x1; x += 12)
-      if (!at(o.lamp, { h: lampH }, x, sz0 - 0.6, Math.PI)) box(stdMat(0x2b2e33, 0.5, 0.6), 0.12, lampH, 0.12, x, G0, sz0 - 0.6);
-    for (let z = zB + 4; z < zF; z += 12) at(o.lamp, { h: lampH }, sx0 - 0.6, z, -Math.PI / 2);
-    // what stands on the pavement, by turns, between the lamps
-    o.props.forEach((id, k) => {
-      for (let x = x0 + 8 + k * 3; x < x1 - 2; x += 12 + k * 4)
-        at(id, id.includes("shrub") || id.includes("fern") ? { h: 1.2 } : { h: 0.9 }, x, zF + PW / 2, r() * 6);
-    });
+    // a tree: a trunk and a crown or two (Poly Haven's trees are too heavy); `k` its size
+    const bark = stdMat(0x6b4f36, 0.9),
+      leaf = [stdMat(0x4c8f4f, 0.85), stdMat(0x5fa05a, 0.85), stdMat(0x3f7a48, 0.85)];
+    const tree = (x, z, k) => {
+      out.add(M(G.cyl, bark, [x, G0 + 1.2 * k, z], [0.2 * k, 2.4 * k, 0.2 * k]));
+      out.add(M(G.sph, leaf[(r() * 3) | 0], [x, G0 + 3.1 * k, z], [1.6 * k, 1.4 * k, 1.6 * k]));
+      if (r() < 0.6) out.add(M(G.sph, leaf[(r() * 3) | 0], [x + 0.6 * k, G0 + 3.8 * k, z - 0.4 * k], [1.0 * k, 0.9 * k, 1.0 * k]));
+    };
+    /** True where something drawn outside would hide the office from the overview (in front and on the right, near). */
+    const hides = (x, z) => x > x1 - 2 && z > zB && x < x1 + 14 && z < zF + 14;
+    if (RW) {
+      flat(realMat("asphalt", far * 2, RW), far * 2, RW, xc, sz0 + RW / 2, G0 + 0.01); // the street in front
+      flat(realMat("asphalt", RW, far * 2), RW, far * 2, sx0 + RW / 2, zc, G0 + 0.011); // and on the right
+      const kerb = stdMat(0xc9c6bf, 0.9),
+        paint = glow(0xf2f0e6);
+      box(kerb, far * 2, 0.15, 0.25, xc, G0 - 0.1, sz0);
+      box(kerb, 0.25, 0.15, far * 2, sx0, G0 - 0.1, zc);
+      if (o.parking)
+        // a car park in front: white bays across its whole width, no line down the middle
+        for (let x = xc - far; x < xc + far; x += 2.6) box(paint, 0.18, 0.02, RW / 2 - 1, x, G0 + 0.012, sz0 + RW / 4);
+      else {
+        for (let x = xc - far; x < xc + far; x += 6) box(paint, 3, 0.02, 0.22, x, G0 + 0.012, sz0 + RW / 2);
+        for (let z = zc - far; z < zc + far; z += 6) box(paint, 0.22, 0.02, 3, sx0 + RW / 2, G0 + 0.012, z);
+      }
+      const lampH = 5.5;
+      for (let x = x0 + 4; x < x1; x += 12)
+        if (!at(o.lamp, { h: lampH }, x, sz0 - 0.6, Math.PI)) box(stdMat(0x2b2e33, 0.5, 0.6), 0.12, lampH, 0.12, x, G0, sz0 - 0.6);
+      for (let z = zB + 4; z < zF; z += 12) at(o.lamp, { h: lampH }, sx0 - 0.6, z, -Math.PI / 2);
+      // what stands on the pavement, by turns, between the lamps
+      o.props.forEach((id, k) => {
+        for (let x = x0 + 8 + k * 3; x < x1 - 2; x += 12 + k * 4)
+          at(id, id.includes("shrub") || id.includes("fern") ? { h: 1.2 } : { h: 0.9 }, x, zF + PW / 2, r() * 6);
+      });
+      if (o.streetTrees) for (let x = x0 + 10; x < x1 - 4; x += 12) tree(x, sz0 - 1.4, 0.8 + r() * 0.2); // trees along the kerb
+    }
+    // the land round the building, as the setting has it: woods, hills on the horizon, a lake, a fence
+    if (o.hills)
+      for (let k = 0; k < 9; k++) {
+        const a = Math.PI * (0.55 + (k / 8) * 1.1),
+          rad = far * (0.65 + r() * 0.25);
+        out.add(
+          M(
+            G.sph,
+            stdMat([0x5f8f52, 0x6a9a5a, 0x557e48][k % 3], 0.95),
+            [xc + Math.cos(a) * rad, G0 - 6, zc + Math.sin(a) * rad],
+            [26 + r() * 18, 14 + r() * 10, 22 + r() * 14],
+          ),
+        );
+      }
+    if (o.lake) {
+      const lx = x0 - 24,
+        lz = zB - 16;
+      out.add(M(G.cyl, stdMat(0xcfc6b4, 0.9), [lx, G0 - 0.06, lz], [22, 0.1, 13]), M(G.cyl, glow(0x67b8e0), [lx, G0 - 0.02, lz], [21, 0.06, 12]));
+    }
+    for (let k = 0; k < (o.trees ?? 0); k++) {
+      const a = r() * Math.PI * 2,
+        rad = Math.max(x1 - x0, zF - zB) / 2 + 4 + r() * 26,
+        x = xc + Math.cos(a) * rad,
+        z = zc + Math.sin(a) * rad;
+      if (!hides(x, z) && !(RW && (Math.abs(z - (sz0 + RW / 2)) < RW / 2 + 1 || Math.abs(x - (sx0 + RW / 2)) < RW / 2 + 1))) tree(x, z, 0.8 + r() * 0.6);
+    }
+    if (o.fence) {
+      // a security fence of wire mesh on posts, round the building on the pavement's edge
+      const fm = stdMat(0x8d95a6, 0.5, 0.6),
+        mesh = glow(0x9aa3ad, { transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide }),
+        fx0 = x0 - PW + 0.4,
+        fx1 = x1 + PW - 0.4,
+        fz0 = zB - PW + 0.4,
+        fz1 = zF + PW - 0.4;
+      for (const [ax, az, bx2, bz2] of [
+        [fx0, fz0, fx1, fz0],
+        [fx0, fz0, fx0, fz1],
+      ]) {
+        const alongX = az === bz2,
+          len = alongX ? bx2 - ax : bz2 - az;
+        box(mesh, alongX ? len : 0.02, 2.2, alongX ? 0.02 : len, (ax + bx2) / 2, G0, (az + bz2) / 2);
+        for (let t = 0; t <= len; t += 3) box(fm, 0.08, 2.3, 0.08, alongX ? ax + t : ax, G0, alongX ? az : az + t);
+      }
+    }
+    if (!o.build) return;
     // the buildings behind and on the left, where the overview looks past them
     const glassBand = stdMat(0x4f6d8a, 0.15, 0.4),
       darkBand = stdMat(0x2c3138, 0.4),
       roofM = stdMat(0x4a3b36, 0.8),
       pastel = [0xe9dcc9, 0xd8e2e6, 0xe8d0c0, 0xdfe6d2, 0xf0e6c8];
-    prism ??= keep("prism", () => new THREE.CylinderGeometry(1, 1, 1, 3));
+    prism ??= keep("prism2", () => new THREE.CylinderGeometry(1, 1, 1, 3).rotateY(Math.PI / 2).rotateZ(Math.PI / 2));
     const building = (x, z, w, d, h) => {
       switch (o.build) {
         case "offices": // plaster with a glass band to every floor
@@ -4917,19 +5057,21 @@ export function mountOffice(root, callbacks, options) {
           break;
         case "warehouse": // brick sheds with a sawtooth roof and a chimney here and there
           box(realMat("brick", w, h), w, h, d, x, G0 - 0.1, z);
+          // the sawtooth: each 3 m bay a roof sloping up to a glazed north light, standing on the shed's flat top
           for (let k = 0; k < Math.floor(w / 3); k++) {
-            const t = new THREE.Mesh(G.box, roofM);
-            t.scale.set(0.1, 2.2, d);
-            t.position.set(x - w / 2 + 1.5 + k * 3, G0 + h + 0.7, z);
-            t.rotation.z = 0.5;
+            const bx = x - w / 2 + k * 3,
+              top = G0 - 0.1 + h,
+              t = M(G.box, roofM, [bx + 1.5, top + 0.6, z], [3.23, 0.12, d]);
+            t.rotation.z = 0.38;
             out.add(t);
+            box(glassBand, 0.06, 1.2, d - 0.2, bx + 3, top, z);
           }
           if (r() < 0.4) out.add(M(G.cyl, realMat("brick", 2, 8), [x + w / 3, G0 + h + 3, z], [0.5, 6, 0.5]));
           for (let k = 0; k < Math.floor(w / 4); k++) box(darkBand, 1.6, 2.2, d + 0.05, x - w / 2 + 2 + k * 4, G0 + h - 3.2, z);
           break;
         case "houses": // a pastel house with a pitched roof and two windows
           box(toon(pastel[(r() * pastel.length) | 0]), w, h, d, x, G0 - 0.1, z);
-          out.add(M(prism, roofM, [x, G0 + h + 0.9, z], [d * 0.62, w + 0.4, d * 0.62], [0, 0, Math.PI / 2]));
+          roof(out, roofM, x, G0 - 0.1 + h, z, w + 0.5, d + 0.6, d * 0.45); // a gable, its ridge along the street
           for (const s of [-1, 1]) box(darkBand, 1.0, 1.2, d + 0.05, x + (s * w) / 4, G0 + h / 2, z);
           break;
         case "pavilions": // one or two floors of glass between white slabs
@@ -4946,7 +5088,7 @@ export function mountOffice(root, callbacks, options) {
         case "sheds": // corrugated metal sheds: ribs down the walls, a low pitched roof, a roller door
           box(stdMat(0xb9c0c8, 0.5, 0.5), w, h, d, x, G0 - 0.1, z);
           for (let k = 0; k < Math.floor(w / 0.8); k++) box(stdMat(0x9aa2ab, 0.5, 0.5), 0.08, h - 0.2, d + 0.06, x - w / 2 + 0.4 + k * 0.8, G0 - 0.1, z);
-          out.add(M(prism, stdMat(0x8a939d, 0.6, 0.4), [x, G0 + h + 0.6, z], [d * 0.6, w + 0.3, d * 0.25], [0, 0, Math.PI / 2]));
+          roof(out, stdMat(0x8a939d, 0.6, 0.4), x, G0 - 0.1 + h, z, w + 0.3, d + 0.3, d * 0.16); // a low pitch
           box(stdMat(0x5a626b, 0.6, 0.4), Math.min(4, w / 2), 3.2, d + 0.08, x, G0 - 0.1, z);
           break;
         case "neon": // dark shopfronts with a glowing sign over the window

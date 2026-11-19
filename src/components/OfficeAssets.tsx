@@ -104,6 +104,20 @@ const USES: Record<string, string> = {
   rock_moss_set_01: "Đá phủ rêu",
   vintage_suitcase: "Va li cổ",
   bananas: "Nải chuối",
+  painted_wooden_bench: "Ghế băng gỗ sơn",
+  ArmChair_01: "Ghế bành nỉ",
+  bar_chair_round_01: "Ghế bar tròn",
+  round_wooden_table_01: "Bàn gỗ tròn",
+  potted_plant_01: "Cây cảnh lá lớn",
+  Shelf_01: "Kệ gỗ treo tường",
+  binder_notebook: "Bìa hồ sơ",
+  office_notepads: "Tập giấy ghi chú",
+  clipboard: "Bìa kẹp giấy",
+  book_encyclopedia_set_01: "Bộ sách bách khoa",
+  WetFloorSign_01: "Biển sàn ướt",
+  planter_box_03: "Bồn cây dài",
+  planter_pot_clay: "Chậu đất nung",
+  industrial_wall_lamp: "Đèn tường công nghiệp",
 };
 
 type Item = { id: string; name: string; src: string; key?: string; set?: string };
