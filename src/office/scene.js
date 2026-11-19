@@ -32,6 +32,7 @@ import mapCutaway from "./maps/cutaway.js";
 import mapStreet from "./maps/street.js";
 import mapShip from "./maps/ship.js";
 import mapDam from "./maps/dam.js";
+import mapTreehouse from "./maps/treehouse.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -272,6 +273,7 @@ export const OFFICE_MAPS = [
   ["train", "H", "Đoàn tàu tuyết", "Bộ 1 · A–J"],
   ["street", "I", "Phố nhà ống", "Bộ 1 · A–J"],
   ["ship", "K", "Thuyền buồm", "Bộ 2 · K–T"],
+  ["treehouse", "L", "Làng nhà cây", "Bộ 2 · K–T"],
   ["market", "N", "Chợ nổi", "Bộ 2 · K–T"],
   ["castle", "O", "Lâu đài", "Bộ 2 · K–T"],
   ["airport", "P", "Sân bay", "Bộ 2 · K–T"],
@@ -404,6 +406,8 @@ export const OUTSIDE = {
   ship: { ground: "grass", road: 0, props: [], build: null, river: true, hills: true, seed: 107 },
   // the dam: a mountain gorge, pine woods and hills round it
   dam: { ground: "grass", groundY: -2.2, road: 0, props: [], build: null, trees: 50, hills: true, pines: true, seed: 109 },
+  // the treehouse village: deep forest all round, hills beyond
+  treehouse: { ground: "grass", road: 0, props: [], build: null, trees: 80, hills: true, seed: 113 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -441,6 +445,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     street: mapStreet,
     ship: mapShip,
     dam: mapDam,
+    treehouse: mapTreehouse,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -918,6 +923,12 @@ export function mountOffice(root, callbacks, options) {
     "Phố nhà ống": "Tube-house street",
     "Thuyền buồm": "Sailing ship",
     "Đập thủy điện": "Hydro dam",
+    "Làng nhà cây": "Treehouse village",
+    "Lửa trại": "Campfire",
+    "Lửa trại · chạy nền": "Campfire · background",
+    "Trại · sảnh": "Camp · lobby",
+    "Chòi quan sát · Monitor": "Lookout · Monitor",
+    "Phòng PM · nhà gỗ": "PM room · log cabin",
     "Bến thuyền hồ chứa": "Reservoir dock",
     "Bến thuyền · chạy nền": "Boat dock · background",
     "Cầu · sảnh": "Bridge · lobby",
@@ -3251,6 +3262,7 @@ export function mountOffice(root, callbacks, options) {
     street: mapStreet(kit),
     ship: mapShip(kit),
     dam: mapDam(kit),
+    treehouse: mapTreehouse(kit),
   };
   let walkMapChips = null;
 
@@ -5111,7 +5123,8 @@ export function mountOffice(root, callbacks, options) {
         zc,
         G0 - 0.02,
       );
-      flat(realMat("pavement", x1 - x0 + 2 * PW, zF - zB + 2 * PW), x1 - x0 + 2 * PW, zF - zB + 2 * PW, xc, zc, G0 - 0.01); // the pavement round the building
+      // the pavement round the building, where there is a street or a paved site; none in a forest, a field or the snow
+      if (RW || o.ground === "pavement") flat(realMat("pavement", x1 - x0 + 2 * PW, zF - zB + 2 * PW), x1 - x0 + 2 * PW, zF - zB + 2 * PW, xc, zc, G0 - 0.01);
     }
     const sx0 = x1 + PW,
       sz0 = zF + PW;
