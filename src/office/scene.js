@@ -21,6 +21,7 @@ import mapCampus from "./maps/campus.js";
 import mapZen from "./maps/zen.js";
 import mapFarm from "./maps/farm.js";
 import mapCastle from "./maps/castle.js";
+import mapMarket from "./maps/market.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -255,6 +256,7 @@ export const OFFICE_MAPS = [
   ["campus", "B", "Khuôn viên", "Bộ 1 · A–J"],
   ["corridor", "D", "Hành lang phòng kính", "Bộ 1 · A–J"],
   ["zen", "G", "Nhà vườn Nhật", "Bộ 1 · A–J"],
+  ["market", "N", "Chợ nổi", "Bộ 2 · K–T"],
   ["castle", "O", "Lâu đài", "Bộ 2 · K–T"],
   ["farm", "Q", "Nông trại", "Bộ 2 · K–T"],
 ];
@@ -353,6 +355,8 @@ export const OUTSIDE = {
   farm: { ground: "grass", road: 0, props: [], build: null, trees: 30, hills: true, fields: true, seed: 59 },
   // the castle: meadows and woods round its moat, hills beyond
   castle: { ground: "grass", road: 0, props: [], build: null, trees: 45, hills: true, seed: 61 },
+  // the floating market: the river, houses on stilts along it, palms on the far bank
+  market: { ground: "grass", road: 0, props: [], build: "stilts", h: [3.5, 5], river: true, seed: 67 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -379,6 +383,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     zen: mapZen,
     farm: mapFarm,
     castle: mapCastle,
+    market: mapMarket,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -845,6 +850,7 @@ export function mountOffice(root, callbacks, options) {
     "Nhà vườn Nhật": "Japanese garden house",
     "Nông trại": "Farm",
     "Lâu đài": "Castle",
+    "Chợ nổi": "Floating market",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
     "Lối đi": "Aisle",
@@ -3067,6 +3073,7 @@ export function mountOffice(root, callbacks, options) {
    *   status(list)       optional: runs whenever an agent's state may have changed, with every seated person ({ data,
    *                      status, room }); for what a map shows of the state itself, such as a sprint board
    *   stationFloor(w, d) optional: the material of the Monitor room's floor (wood planks otherwise)
+   *   blocked()          optional: rectangles { x0, z0, x1, z1 } nobody walks on, drawn or not (water between boats)
    *   desk               optional: the kind of desk realDesk draws ("trestle", "crt", "rgb"), the office desk otherwise
    *   deskHue(room)      optional, with desk "rgb": the colour of a project's desk lights
    *   deck, stairs       optional: a second floor { x0, z0, x1, z1, y } and the ramp up to it { x0, z0, x1, z1, y0, y1 }
@@ -3141,6 +3148,7 @@ export function mountOffice(root, callbacks, options) {
     zen: mapZen(kit),
     farm: mapFarm(kit),
     castle: mapCastle(kit),
+    market: mapMarket(kit),
   };
   let walkMapChips = null;
 
@@ -4973,8 +4981,24 @@ export function mountOffice(root, callbacks, options) {
     const box = (m, w, h, d, x, y, z) => out.add(M(G.box, m, [x, y + h / 2, z], [w, h, d]));
     const flat = (m, w, d, x, z, y) => box(m, w, 0.1, d, x, y - 0.1, z);
     const grass = toon(0xffffff, { map: floorTex(["#5f8a4a", "#557e42", "grass"], [far / 2, far / 2]) });
-    flat(o.ground === "grass" ? grass : realMat("pavement", far * 2, far * 2), far * 2, far * 2, xc, zc, G0 - 0.02);
-    flat(realMat("pavement", x1 - x0 + 2 * PW, zF - zB + 2 * PW), x1 - x0 + 2 * PW, zF - zB + 2 * PW, xc, zc, G0 - 0.01); // the pavement round the building
+    const bark = stdMat(0x6b4f36, 0.9),
+      leaf = [stdMat(0x4c8f4f, 0.85), stdMat(0x5fa05a, 0.85), stdMat(0x3f7a48, 0.85)];
+    if (o.river) {
+      // a wide river round the map: the water, the far bank behind with palms
+      flat(stdMat(0x5fae9d, 0.3, 0.05), far * 2, far * 2, xc, zc, G0 - 0.3);
+      flat(grass, far * 2, far, xc, zB - 24 - far / 2, G0 + 0.1);
+      for (let x = xc - far; x < xc + far; x += 5 + r() * 4) {
+        const k = 1 + r() * 0.5,
+          tx = x,
+          tz = zB - 25 - r() * 6;
+        out.add(M(G.cyl, bark, [tx, G0 + 2.5 * k, tz], [0.18 * k, 5 * k, 0.18 * k], [0, 0, 0.15]));
+        for (let f = 0; f < 6; f++)
+          out.add(M(G.sph, leaf[f % 3], [tx + Math.cos(f) * 1.1 * k, G0 + 5 * k, tz + Math.sin(f) * 1.1 * k], [1.3 * k, 0.25 * k, 0.5 * k], [0, -f, 0.3]));
+      }
+    } else {
+      flat(o.ground === "grass" ? grass : realMat("pavement", far * 2, far * 2), far * 2, far * 2, xc, zc, G0 - 0.02);
+      flat(realMat("pavement", x1 - x0 + 2 * PW, zF - zB + 2 * PW), x1 - x0 + 2 * PW, zF - zB + 2 * PW, xc, zc, G0 - 0.01); // the pavement round the building
+    }
     const sx0 = x1 + PW,
       sz0 = zF + PW;
     const at = (id, fit, x, z, ry) => {
@@ -4986,8 +5010,6 @@ export function mountOffice(root, callbacks, options) {
       return true;
     };
     // a tree: a trunk and a crown or two (Poly Haven's trees are too heavy); `k` its size
-    const bark = stdMat(0x6b4f36, 0.9),
-      leaf = [stdMat(0x4c8f4f, 0.85), stdMat(0x5fa05a, 0.85), stdMat(0x3f7a48, 0.85)];
     const tree = (x, z, k) => {
       out.add(M(G.cyl, bark, [x, G0 + 1.2 * k, z], [0.2 * k, 2.4 * k, 0.2 * k]));
       out.add(M(G.sph, leaf[(r() * 3) | 0], [x, G0 + 3.1 * k, z], [1.6 * k, 1.4 * k, 1.6 * k]));
@@ -5128,6 +5150,13 @@ export function mountOffice(root, callbacks, options) {
           box(glow([0xff5ad1, 0x5ad1ff, 0xf2e24e, 0x9b7fe0][(r() * 4) | 0]), w * 0.6, 0.35, d + 0.1, x, G0 + 2.8, z);
           for (let f = 3.6; f < h - 1; f += 3) box(stdMat(0x4a4560, 0.3, 0.3), w - 1.2, 1.2, d + 0.05, x, G0 + f, z);
           break;
+        case "stilts": // a wooden house on stilts over the water, a thatched roof
+          for (const sx of [-1, 1])
+            for (const sz of [-1, 1]) box(stdMat(0x5e4028, 0.9), 0.2, 1.6, 0.2, x + sx * (w / 2 - 0.3), G0 - 0.4, z + sz * (d / 2 - 0.3));
+          box(stdMat(0x8a5a34, 0.85), w, h - 1.2, d, x, G0 + 1.2, z);
+          box(darkBand, 1.2, 1.0, d + 0.05, x - w / 4, G0 + 2.0, z);
+          roof(out, stdMat(0xc9a45c, 0.95), x, G0 + h, z, w + 0.8, d + 0.8, d * 0.45);
+          break;
         case "lofts": // painted brick, a tall steel window to every bay of every floor
           box(realMat("brick", w, h), w, h, d, x, G0 - 0.1, z);
           box(toon([0xb5473a, 0x2f4a6b, 0x3a5a4a][(r() * 3) | 0]), w + 0.05, 0.5, d + 0.05, x, G0 + h - 0.6, z); // a painted cornice
@@ -5186,6 +5215,8 @@ export function mountOffice(root, callbacks, options) {
       }
       for (const c of o.children) walk(c);
     })(world);
+    // what a map marks as not walkable without drawing it: water between the boats of a floating market
+    for (const r of WK.lay?.blocked?.() ?? []) out.push({ ...r, tall: false });
     WK.solids = out;
     WK.solidsUp = outUp;
     backdrop?.removeFromParent();
