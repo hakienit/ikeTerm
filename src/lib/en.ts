@@ -839,6 +839,7 @@ export const en: Record<string, string> = {
   "Khuôn viên": "Campus",
   "Nhà vườn Nhật": "Japanese garden house",
   "Nông trại": "Farm",
+  "Lâu đài": "Castle",
   "Ghế băng gỗ sơn": "Painted wooden bench",
   "Ghế bành nỉ": "Fabric armchair",
   "Ghế bar tròn": "Round bar stool",

@@ -20,6 +20,7 @@ import mapRgb from "./maps/rgb.js";
 import mapCampus from "./maps/campus.js";
 import mapZen from "./maps/zen.js";
 import mapFarm from "./maps/farm.js";
+import mapCastle from "./maps/castle.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -254,6 +255,7 @@ export const OFFICE_MAPS = [
   ["campus", "B", "Khuôn viên", "Bộ 1 · A–J"],
   ["corridor", "D", "Hành lang phòng kính", "Bộ 1 · A–J"],
   ["zen", "G", "Nhà vườn Nhật", "Bộ 1 · A–J"],
+  ["castle", "O", "Lâu đài", "Bộ 2 · K–T"],
   ["farm", "Q", "Nông trại", "Bộ 2 · K–T"],
 ];
 /**
@@ -349,6 +351,8 @@ export const OUTSIDE = {
   zen: { ground: "grass", road: 0, props: [], build: null, trees: 50, hills: true, seed: 47 },
   // the farm: a patchwork of neighbours' fields, hedgerow trees, hills
   farm: { ground: "grass", road: 0, props: [], build: null, trees: 30, hills: true, fields: true, seed: 59 },
+  // the castle: meadows and woods round its moat, hills beyond
+  castle: { ground: "grass", road: 0, props: [], build: null, trees: 45, hills: true, seed: 61 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -374,6 +378,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     campus: mapCampus,
     zen: mapZen,
     farm: mapFarm,
+    castle: mapCastle,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -839,6 +844,7 @@ export function mountOffice(root, callbacks, options) {
     "Khuôn viên": "Campus",
     "Nhà vườn Nhật": "Japanese garden house",
     "Nông trại": "Farm",
+    "Lâu đài": "Castle",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
     "Lối đi": "Aisle",
@@ -3134,6 +3140,7 @@ export function mountOffice(root, callbacks, options) {
     campus: mapCampus(kit),
     zen: mapZen(kit),
     farm: mapFarm(kit),
+    castle: mapCastle(kit),
   };
   let walkMapChips = null;
 
