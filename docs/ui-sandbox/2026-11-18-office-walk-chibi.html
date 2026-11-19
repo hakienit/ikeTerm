@@ -1194,30 +1194,12 @@ html, body { margin: 0; height: 100%; background: #0b0a10; overflow: hidden; }
     color: var(--text);
   }
   @media (max-width: 900px) {
+    /* the rail stays a column that scrolls: laid out as a row it ran off the window and its menus could not be reached */
     #of-hud {
-      bottom: auto;
-      width: auto;
-      right: 12px;
-      flex-direction: row;
-      overflow-x: auto;
-    }
-    #of-hud .grp {
-      flex-direction: row;
-    }
-    #of-hud .h {
-      display: none;
-    }
-    #of-hud .chip {
-      width: auto;
+      width: 132px;
     }
     header {
       overflow-x: auto;
-    }
-    .dd-btn .k {
-      display: none;
-    }
-    #of-hud {
-      max-width: calc(100% - 24px);
     }
     #of-card,
     #of-card.chat {
@@ -1260,6 +1242,22 @@ html, body { margin: 0; height: 100%; background: #0b0a10; overflow: hidden; }
 .office-root .task-stop:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* shown instead of the scene while its people and scenery are read */
+.office-root #of-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font:
+    600 14px/1.4 system-ui,
+    sans-serif;
+  color: var(--mut, #9a9aa8);
+  pointer-events: none;
+}
+.office-root #of-loading[hidden] {
+  display: none;
 }
 
 </style>
@@ -3565,7 +3563,8 @@ const mapStrip = (kit) => {
 
 const MARKUP = `<div id="of-app">
   <main>
-    <canvas id="of-c" tabindex="0" aria-label="Văn phòng chibi của các agent. Bấm vào một nhân vật để xem chi tiết."></canvas>
+    <canvas id="of-c" tabindex="0" aria-label="Văn phòng của các agent. Bấm vào một nhân vật để xem chi tiết."></canvas>
+    <div id="of-loading" role="status" hidden>Đang tải văn phòng…</div>
     <nav id="of-hud" aria-label="Office">
       <div class="grp" role="group" aria-labelledby="of-hLook"><span class="h" id="of-hLook">Giao diện</span>
         <div class="dd" id="of-ctype"></div>
@@ -3583,11 +3582,10 @@ const MARKUP = `<div id="of-app">
     <div id="of-legend" hidden>
       <span class="chip"><span class="dot" style="background:var(--busy)"></span>busy: gõ phím</span>
       <span class="chip"><span class="dot" style="background:var(--waiting)"></span>waiting: bóng thoại !</span>
-      <span class="chip"><span class="dot" style="background:var(--shell)"></span>shell: canh lọ thuốc</span>
-      <span class="chip"><span class="dot" style="background:var(--error)"></span>stuck: hào quang đỏ</span>
-      <span class="chip"><span class="dot" style="background:var(--idle)"></span>idle: ngủ gật Zz</span>
-      <span class="chip">chibi nhỏ trước bàn = subagent / tác vụ nền của agent đó (mỗi cái 1 chibi)</span>
-      <span class="chip">cầm bảng = subagent · laptop = bash · kính lúp = monitor · sách = workflow</span>
+      <span class="chip"><span class="dot" style="background:var(--shell)"></span>shell: nhìn quanh, chờ lệnh nền</span>
+      <span class="chip"><span class="dot" style="background:var(--error)"></span>stuck: hào quang đỏ, gãi đầu</span>
+      <span class="chip"><span class="dot" style="background:var(--idle)"></span>idle: ngồi thoải mái, Zz</span>
+      <span class="chip">bàn nhỏ cạnh bàn agent = subagent / tác vụ nền của agent đó (mỗi cái một người)</span>
       <span class="chip">đèn lồng = port dev server</span>
       <span class="chip">cùng worktree: nói tại chỗ · cùng room: main đi bộ sang · khác room: culi chạy việc</span>
       <span class="chip"><span class="dot" style="background:#7c7cf5"></span>giao việc cho subagent</span>
@@ -4030,20 +4028,19 @@ function mountOffice(root, callbacks, options) {
     "cần bạn": "need you",
     "đang chạy": "running",
     "Ngôn ngữ": "Language",
-    "Văn phòng chibi của các agent. Bấm vào một nhân vật để xem chi tiết.": "Chibi office of your agents. Click a character for details.",
+    "Văn phòng của các agent. Bấm vào một nhân vật để xem chi tiết.": "Your agents' office. Click a character for details.",
+    "Đang tải văn phòng…": "Loading the office…",
     "+ Giao việc": "+ Assign task",
     "Toàn cảnh": "Overview",
     "giảm chuyển động": "reduce motion",
     "sân sau": "Yard",
     "busy: gõ phím": "busy: typing",
     "waiting: bóng thoại !": "waiting: speech bubble !",
-    "shell: canh lọ thuốc": "shell: watching a potion",
-    "stuck: hào quang đỏ": "stuck: red aura",
-    "idle: ngủ gật Zz": "idle: dozing Zz",
-    "chibi nhỏ trước bàn = subagent / tác vụ nền của agent đó (mỗi cái 1 chibi)":
-      "small chibis at a desk = that agent's subagents and background tasks (one each)",
-    "cầm bảng = subagent · laptop = bash · kính lúp = monitor · sách = workflow":
-      "clipboard = subagent · laptop = bash · magnifier = monitor · books = workflow",
+    "shell: nhìn quanh, chờ lệnh nền": "shell: looking around, waiting on a background command",
+    "stuck: hào quang đỏ, gãi đầu": "stuck: red aura, scratching the head",
+    "idle: ngồi thoải mái, Zz": "idle: at ease, Zz",
+    "bàn nhỏ cạnh bàn agent = subagent / tác vụ nền của agent đó (mỗi cái một người)":
+      "small desk beside an agent's = that agent's subagents and background tasks (one person each)",
     "đèn lồng = port dev server": "lantern = dev server port",
     "1 phòng = 1 project · 1 góc = 1 worktree · sân sau = session --bg": "1 room = 1 project · 1 corner = 1 worktree · yard = --bg sessions",
     "Agent đang hỏi": "Agents asking",
@@ -5171,6 +5168,12 @@ function mountOffice(root, callbacks, options) {
     PPL.list = [];
     // the clips, or this map's scenery, are still being read: build again when they are in
     const wait = WK.people && (!PPL.loaded || envNeeded().some((id) => !PPL.envDone.has(id)));
+    // people are the only look: while the files are read the scene stays hidden, and a person's rig never shows its
+    // chibi, also in the moment before that person's avatar is in (peopleApply)
+    canvas.style.visibility = labelsEl.style.visibility = wait ? "hidden" : "";
+    $("loading").hidden = !wait;
+    $("loading").textContent = tr("Đang tải văn phòng…");
+    if (WK.people) for (const it of [...agents3d, ...extras()]) for (const c of it.ch?.g.children ?? []) if (c !== it.vehicle) c.visible = false;
     if (wait)
       peopleLoad()
         .then(() => whileAlive(envLoad(envNeeded())))
@@ -8041,12 +8044,10 @@ function mountOffice(root, callbacks, options) {
   }
   /** The avatar file is missing: say so and go back to chibis. */
   function peopleFail() {
+    // people are the only look: no fallback to chibis, the scene stays hidden and says what is missing
     PPL.ready = null;
-    WK.people = false;
-    store("office.people", "");
-    walkToast(tr("Thiếu bộ nhân vật (office/people/)"));
-    walkMapChips?.();
-    build(T_CUR, false);
+    $("loading").textContent = tr("Thiếu bộ nhân vật (office/people/)");
+    $("loading").hidden = false;
   }
   const v3p = new THREE.Vector3();
   /** Once per drawn frame: each person sits, walks or stands by what its rig is doing. Far people move at a third of the rate. */
@@ -8722,7 +8723,7 @@ function mountOffice(root, callbacks, options) {
        the rail long. The rail must not shrink its own items, or a long rail squeezes its buttons flat. */
     .office-root #of-hud { overflow-x: hidden; }
     .office-root #of-hud > * { flex-shrink: 0; }
-    .office-root #of-hud .dd-menu { position: fixed; min-width: 220px; }
+    .office-root .dd-menu.dd-fly { position: fixed; min-width: 220px; z-index: 30; }
     #of-walkui { position: absolute; inset: 0; pointer-events: none; display: none; font: 13px/1.4 system-ui, sans-serif; color: var(--text, #eee); z-index: 3; }
     #of-walkui .plate { position: absolute; background: color-mix(in srgb, var(--card, #16131c) 86%, transparent); border: 1px solid color-mix(in srgb, var(--text, #fff) 16%, transparent); border-radius: 10px; padding: 7px 12px; }
     #of-walkui kbd { display: inline-block; min-width: 16px; padding: 0 5px; margin: 0 1px; text-align: center; font: 600 11px/18px ui-monospace, Menlo, monospace; color: #1a1512; background: #e9dfd2; border-radius: 4px; }
@@ -8951,12 +8952,31 @@ function mountOffice(root, callbacks, options) {
   /** A menu of the left rail opens beside the rail, level with its button, and stays inside the window. */
   function dropFly(el, menu) {
     const hud = $("hud");
-    if (!hud.contains(el)) return; // menus elsewhere (the assign dialog) keep opening under their button
-    const h = hud.getBoundingClientRect(),
-      b = el.getBoundingClientRect();
-    menu.style.maxHeight = innerHeight - 16 + "px";
-    menu.style.left = h.right + 6 + "px";
-    menu.style.top = Math.max(8, Math.min(b.top, innerHeight - menu.offsetHeight - 8)) + "px";
+    if (!menu.classList.contains("dd-fly")) return; // menus elsewhere (the assign dialog) keep opening under their button
+    // Kept inside the Office's own box, not the window: the Office sits below the app's top bar, and a fixed menu taller
+    // than that box ran off its top and bottom.
+    const r = root.getBoundingClientRect(),
+      h = hud.getBoundingClientRect(),
+      b = el.getBoundingClientRect(),
+      pad = 8;
+    menu.style.maxHeight = Math.max(120, Math.min(420, r.height - 2 * pad)) + "px";
+    const w = menu.offsetWidth,
+      mh = menu.offsetHeight,
+      side = h.right + 6 + w <= r.right - pad; // beside the rail when it fits; a narrow window opens it under the button
+    let x = side ? h.right + 6 : Math.min(b.left, r.right - pad - w),
+      y = side ? b.top : b.bottom + 4;
+    if (!side && y + mh > r.bottom - pad) y = b.top - 4 - mh; // no room below: above the button
+    x = Math.max(r.left + pad, x);
+    y = Math.max(r.top + pad, Math.min(y, r.bottom - pad - mh));
+    menu.style.left = x + "px";
+    menu.style.top = y + "px";
+    // position: fixed counts from the window, unless an ancestor makes itself the frame (a transform or a filter): correct
+    // by what was actually drawn
+    menu.style.animation = "none"; // its opening scale would skew the measure
+    const m = menu.getBoundingClientRect();
+    menu.style.animation = "";
+    menu.style.left = x + (x - m.left) + "px";
+    menu.style.top = y + (y - m.top) + "px";
   }
   // the map menu: a dropdown at the top of the "Giao diện" group, above the PM and the ambience menus
   let mapSel = null,
@@ -9734,10 +9754,12 @@ function mountOffice(root, callbacks, options) {
   const CHEVRON =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
   function dropdown(el, name, groups) {
+    root.querySelector(`#${el.id}-menu.dd-fly`)?.remove(); // built again while its menu was open outside it
     el.innerHTML = `<button type="button" class="dd-btn" aria-haspopup="listbox" aria-expanded="false"><span class="k">${name}</span><span class="v"></span>${CHEVRON}</button><div class="dd-menu" role="listbox" tabindex="-1" aria-label="${name}" hidden></div>`;
     const btn = el.firstChild,
       menu = el.lastChild,
       opts = [];
+    menu.id = el.id + "-menu";
     groups.forEach((g, gi) => {
       if (gi) menu.append(Object.assign(document.createElement("div"), { className: "dd-sep", role: "separator" }));
       if (g.label) menu.append(Object.assign(document.createElement("div"), { className: "dd-label", textContent: g.label }));
@@ -9784,6 +9806,12 @@ function mountOffice(root, callbacks, options) {
       }
     };
     const open = () => {
+      // A menu of the rail leaves the rail while it is open: WebKit clips a fixed child to the rail's scroll box once
+      // the rail scrolls (a low window), so the menu opened and nobody saw it.
+      if ($("hud").contains(el)) {
+        menu.classList.add("dd-fly");
+        root.querySelector("main").append(menu);
+      }
       menu.hidden = false;
       dropFly(el, menu);
       btn.setAttribute("aria-expanded", "true");
@@ -9792,6 +9820,11 @@ function mountOffice(root, callbacks, options) {
     };
     function close(focus) {
       menu.hidden = true;
+      // back into its dropdown; a dropdown built again meanwhile (the ambience menus) has a new menu, so this one goes
+      if (menu.parentNode !== el) {
+        if (el.querySelector(".dd-menu")) menu.remove();
+        else el.append(menu);
+      }
       btn.setAttribute("aria-expanded", "false");
       if (focus) btn.focus();
     }
@@ -9819,7 +9852,7 @@ function mountOffice(root, callbacks, options) {
     };
     if (el._outside) offDoc("pointerdown", el._outside);
     el._outside = (e) => {
-      if (!el.contains(e.target)) close(false);
+      if (!el.contains(e.target) && !menu.contains(e.target)) close(false);
     };
     document.addEventListener("pointerdown", el._outside);
     return api;

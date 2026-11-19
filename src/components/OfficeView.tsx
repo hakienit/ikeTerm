@@ -69,7 +69,7 @@ const command = async (id: string, text: string) => {
   await write(id, "\r");
 };
 
-/** Agents as chibis in a 3D office: one room per repo, one corner per worktree, one desk per agent tab. */
+/** Agents as people in a 3D office: one room per repo, one corner per worktree, one desk per agent tab. */
 export default function OfficeView({
   visible,
   tabs,

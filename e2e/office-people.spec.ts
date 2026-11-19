@@ -16,7 +16,12 @@ test("with the people file, the Office seats a person for every agent and Settin
     await page.keyboard.press("Meta+t");
     await page.getByRole("option", { name: "Claude" }).first().click();
   }
+  // the clips arrive late, so the moment before the people are in can be seen
+  await page.route("**/office/people/clips/**", async (r) => (await new Promise((ok) => setTimeout(ok, 1500)), r.continue()));
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  // people are the only look: while their files are read the scene is hidden behind a loading line, never chibis
+  await expect(page.locator("#of-loading")).toBeVisible();
+  await expect(page.locator("#of-c")).toHaveCSS("visibility", "hidden");
   await expect(page.locator(".lbl-agent")).toHaveCount(2, { timeout: 30_000 });
   // every character of the map has its person: the two agents, the runners, the watchers
   await page.waitForFunction(
@@ -30,6 +35,16 @@ test("with the people file, the Office seats a person for every agent and Settin
   await page.waitForTimeout(1500);
   await page.screenshot({ path: "test-results/office-people.png" });
   expect(errors).toEqual([]);
+  await expect(page.locator("#of-loading")).toBeHidden();
+  // no part of any chibi rig is drawn: only the person riding it (and a scooter)
+  expect(
+    await page.evaluate(() => {
+      const w = (window as any).__walk;
+      let shown = 0;
+      for (const it of w.PPL.list) for (const c of it.ch.g.children) if (c.visible && c !== it.person?.root && c !== it.vehicle) shown++;
+      return shown;
+    }),
+  ).toBe(0);
   // only the avatars somebody wears are read, not all of them
   const worn = () => page.evaluate(() => [...new Set<string>((window as any).__walk.PPL.list.map((it: any) => it.person.id))].sort());
   const read = () =>
@@ -120,7 +135,7 @@ test("ambience: four menus change the light, the yard and the decorations withou
   const world = () => page.evaluate(() => (window as any).__walk.world.uuid);
   const pick = async (menu: string, option: string) => {
     await page.locator(`#of-${menu} .dd-btn`).click();
-    await page.locator(`#of-${menu}`).getByRole("option", { name: option, exact: true }).click(); // "Tự động" carries the same word as a hint
+    await page.locator(`#of-${menu}-menu`).getByRole("option", { name: option, exact: true }).click(); // "Tự động" carries the same word as a hint
   };
   // the stored choices come back; the menus offer "Auto" first, and no snow in summer
   expect(await amb()).toMatchObject({ season: "summer", time: "noon" });

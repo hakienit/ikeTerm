@@ -1185,30 +1185,12 @@
     color: var(--text);
   }
   @media (max-width: 900px) {
+    /* the rail stays a column that scrolls: laid out as a row it ran off the window and its menus could not be reached */
     #of-hud {
-      bottom: auto;
-      width: auto;
-      right: 12px;
-      flex-direction: row;
-      overflow-x: auto;
-    }
-    #of-hud .grp {
-      flex-direction: row;
-    }
-    #of-hud .h {
-      display: none;
-    }
-    #of-hud .chip {
-      width: auto;
+      width: 132px;
     }
     header {
       overflow-x: auto;
-    }
-    .dd-btn .k {
-      display: none;
-    }
-    #of-hud {
-      max-width: calc(100% - 24px);
     }
     #of-card,
     #of-card.chat {
@@ -1251,4 +1233,20 @@
 .office-root .task-stop:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* shown instead of the scene while its people and scenery are read */
+.office-root #of-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font:
+    600 14px/1.4 system-ui,
+    sans-serif;
+  color: var(--mut, #9a9aa8);
+  pointer-events: none;
+}
+.office-root #of-loading[hidden] {
+  display: none;
 }

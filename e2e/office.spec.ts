@@ -200,3 +200,26 @@ test("an idle background session in the yard never stops the Office from drawing
   // A walk to a missing spot throws inside the render loop on every frame, and the Office never draws again.
   expect(errors).toEqual([]);
 });
+
+test("in a small window the rail scrolls and every menu opens inside the Office, clickable", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 560 });
+  await boot(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await expect(page.locator("#of-map .dd-btn")).toBeVisible({ timeout: 20000 });
+  const office = (await page.locator(".office-root").boundingBox())!;
+  for (const id of ["map", "aSeason", "aFest"]) {
+    await page.locator(`#of-${id} .dd-btn`).click();
+    const menu = page.locator(`#of-${id}-menu`);
+    const m = (await menu.boundingBox())!;
+    expect(m.y).toBeGreaterThanOrEqual(office.y);
+    expect(m.y + m.height).toBeLessThanOrEqual(office.y + office.height);
+    expect(m.x + m.width).toBeLessThanOrEqual(office.x + office.width);
+    await menu.getByRole("option").nth(1).click();
+    await expect(menu).toBeHidden();
+  }
+  // the last chip of the rail is reached by scrolling the rail, and takes a click
+  const last = page.locator("#of-help");
+  await last.scrollIntoViewIfNeeded();
+  await last.click();
+  await expect(last).toHaveAttribute("aria-expanded", "true");
+});
