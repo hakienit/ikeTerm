@@ -42,6 +42,7 @@ import mapBoard from "./maps/board.js";
 import mapGittree from "./maps/gittree.js";
 import mapCloudcity from "./maps/cloudcity.js";
 import mapPlanet from "./maps/planet.js";
+import mapNeon from "./maps/neon.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -282,6 +283,7 @@ export const OFFICE_MAPS = [
   ["zen", "G", "Nhà vườn Nhật", "Bộ 1 · A–J"],
   ["train", "H", "Đoàn tàu tuyết", "Bộ 1 · A–J"],
   ["street", "I", "Phố nhà ống", "Bộ 1 · A–J"],
+  ["neon", "J", "Mạng neon", "Bộ 1 · A–J"],
   ["ship", "K", "Thuyền buồm", "Bộ 2 · K–T"],
   ["treehouse", "L", "Làng nhà cây", "Bộ 2 · K–T"],
   ["market", "N", "Chợ nổi", "Bộ 2 · K–T"],
@@ -493,6 +495,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     gittree: mapGittree,
     cloudcity: mapCloudcity,
     planet: mapPlanet,
+    neon: mapNeon,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -980,6 +983,11 @@ export function mountOffice(root, callbacks, options) {
     "Cây Git khổng lồ": "Giant Git tree",
     "Thành trì trên mây": "Citadel in the clouds",
     "Hành tinh tí hon": "Tiny planet",
+    "Mạng neon": "Neon graph",
+    "Ô rìa": "Edge tiles",
+    "Ô rìa · chạy nền": "Edge tiles · background",
+    "Cổng dịch chuyển · sảnh": "Teleport gate · lobby",
+    "Lõi · Monitor": "Core · Monitor",
     "Bãi biển": "Beach",
     "Bãi biển · chạy nền": "Beach · background",
     "Sân bay vũ trụ · sảnh": "Spaceport · lobby",
@@ -3378,6 +3386,7 @@ export function mountOffice(root, callbacks, options) {
     gittree: mapGittree(kit),
     cloudcity: mapCloudcity(kit),
     planet: mapPlanet(kit),
+    neon: mapNeon(kit),
   };
   let walkMapChips = null;
 
