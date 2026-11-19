@@ -35,6 +35,7 @@ import mapDam from "./maps/dam.js";
 import mapTreehouse from "./maps/treehouse.js";
 import mapPyramid from "./maps/pyramid.js";
 import mapOrbit from "./maps/orbit.js";
+import mapSkytower from "./maps/skytower.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -282,6 +283,7 @@ export const OFFICE_MAPS = [
   ["airport", "P", "Sân bay", "Bộ 2 · K–T"],
   ["farm", "Q", "Nông trại", "Bộ 2 · K–T"],
   ["pyramid", "R", "Kim tự tháp bậc", "Bộ 2 · K–T"],
+  ["skytower", "M2", "Siêu tháp trên mây", "Vĩ mô"],
   ["launch", "M3", "Bãi phóng", "Vĩ mô"],
   ["dam", "M4", "Đập thủy điện", "Vĩ mô"],
   ["factory", "M8", "Đại xưởng pipeline", "Vĩ mô"],
@@ -472,6 +474,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     treehouse: mapTreehouse,
     pyramid: mapPyramid,
     orbit: mapOrbit,
+    skytower: mapSkytower,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -952,6 +955,11 @@ export function mountOffice(root, callbacks, options) {
     "Làng nhà cây": "Treehouse village",
     "Kim tự tháp bậc": "Step pyramid",
     "Trạm quỹ đạo": "Orbital station",
+    "Siêu tháp trên mây": "Tower above the clouds",
+    "Khinh khí cầu": "Hot-air balloon",
+    "Khinh khí cầu · chạy nền": "Hot-air balloon · background",
+    "Sàn đáp · sảnh": "Landing deck · lobby",
+    "Vương miện · Monitor": "Crown · Monitor",
     "Vườn thủy canh": "Hydroponic garden",
     "Vườn thủy canh · chạy nền": "Hydroponic garden · background",
     "Bến tàu con thoi · sảnh": "Shuttle dock · lobby",
@@ -1245,7 +1253,9 @@ export function mountOffice(root, callbacks, options) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.5;
   const scene = new THREE.Scene();
-  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
+  // near below zero: an orthographic view keeps what lies between it and the target's far side, and a wide ground (a
+  // sea of cloud, a desert) in front of the camera is drawn, not cut off at the bottom of the overview
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -300, 400);
   const VIEW = 10,
     DIR = new THREE.Vector3(1, 0.95, 1.1).normalize();
   const controls = new OrbitControls(camera, canvas);
@@ -3309,6 +3319,7 @@ export function mountOffice(root, callbacks, options) {
     treehouse: mapTreehouse(kit),
     pyramid: mapPyramid(kit),
     orbit: mapOrbit(kit),
+    skytower: mapSkytower(kit),
   };
   let walkMapChips = null;
 
