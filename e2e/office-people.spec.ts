@@ -293,6 +293,7 @@ const MAP_IDS = process.env.MAPS?.split(",") ?? [
   "factory",
   "train",
   "airport",
+  "launch",
 ];
 
 test("every map keeps the spec's contract: a free start, checkpoints the player can walk to, agents in their own rooms", async ({ page }) => {

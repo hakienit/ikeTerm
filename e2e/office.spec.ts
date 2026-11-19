@@ -487,6 +487,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "O · Castle",
     "P · Airport",
     "Q · Farm",
+    "M3 · Launch site",
     "M8 · Pipeline factory",
   ]);
   // grouped by the draft set each map comes from
