@@ -18,6 +18,7 @@ import mapNoc from "./maps/noc.js";
 import mapDatacenter from "./maps/datacenter.js";
 import mapRgb from "./maps/rgb.js";
 import mapCampus from "./maps/campus.js";
+import mapZen from "./maps/zen.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -251,6 +252,7 @@ export const OFFICE_MAPS = [
   ["loft", "C", "Loft gạch", "Bộ 1 · A–J"],
   ["campus", "B", "Khuôn viên", "Bộ 1 · A–J"],
   ["corridor", "D", "Hành lang phòng kính", "Bộ 1 · A–J"],
+  ["zen", "G", "Nhà vườn Nhật", "Bộ 1 · A–J"],
 ];
 /**
  * What lies outside each map, so that no two look alike (the user: "phải khác biệt mỗi map"). The ground, the street,
@@ -341,6 +343,8 @@ export const OUTSIDE = {
   rgb: { ground: "pavement", road: 8, lamp: "street_lamp_02", props: ["Barrel_02", "planter_box_01"], build: "neon", h: [4, 9], seed: 41 },
   // the campus: a quiet suburban road beyond its hedge, low houses across the fields
   campus: { ground: "grass", road: 0, props: [], build: null, trees: 60, hills: true, lake: true, seed: 43 }, // open country: meadows, woods, hills, a lake
+  // the Japanese house: a hillside garden, woods round it, hills beyond
+  zen: { ground: "grass", road: 0, props: [], build: null, trees: 50, hills: true, seed: 47 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -364,6 +368,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     datacenter: mapDatacenter,
     rgb: mapRgb,
     campus: mapCampus,
+    zen: mapZen,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -826,6 +831,7 @@ export function mountOffice(root, callbacks, options) {
     "Phòng máy chủ": "Server hall",
     "Studio RGB": "RGB studio",
     "Khuôn viên": "Campus",
+    "Nhà vườn Nhật": "Japanese garden house",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
     "Lối đi": "Aisle",
@@ -3119,6 +3125,7 @@ export function mountOffice(root, callbacks, options) {
     datacenter: mapDatacenter(kit),
     rgb: mapRgb(kit),
     campus: mapCampus(kit),
+    zen: mapZen(kit),
   };
   let walkMapChips = null;
 

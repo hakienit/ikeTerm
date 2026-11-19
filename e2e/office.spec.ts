@@ -481,6 +481,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "C · Brick loft",
     "B · Campus",
     "D · Glass corridor",
+    "G · Japanese garden house",
   ]);
   // grouped by the draft set each map comes from
   await expect(page.locator("#of-map-menu .dd-label")).toHaveText(["Original", "IT offices", "Set 1 · A–J"]);
