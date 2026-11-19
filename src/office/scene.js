@@ -23,6 +23,7 @@ import mapFarm from "./maps/farm.js";
 import mapCastle from "./maps/castle.js";
 import mapMarket from "./maps/market.js";
 import mapFactory from "./maps/factory.js";
+import mapTrain from "./maps/train.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -257,6 +258,7 @@ export const OFFICE_MAPS = [
   ["campus", "B", "Khuôn viên", "Bộ 1 · A–J"],
   ["corridor", "D", "Hành lang phòng kính", "Bộ 1 · A–J"],
   ["zen", "G", "Nhà vườn Nhật", "Bộ 1 · A–J"],
+  ["train", "H", "Đoàn tàu tuyết", "Bộ 1 · A–J"],
   ["market", "N", "Chợ nổi", "Bộ 2 · K–T"],
   ["castle", "O", "Lâu đài", "Bộ 2 · K–T"],
   ["farm", "Q", "Nông trại", "Bộ 2 · K–T"],
@@ -370,6 +372,8 @@ export const OUTSIDE = {
     h: [6, 10],
     seed: 73,
   },
+  // the snow train: snowfields, pines, mountains; the ground lies at the foot of the platform
+  train: { ground: "snow", groundY: -1.4, road: 0, props: [], build: null, trees: 60, hills: true, pines: true, seed: 79 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -398,6 +402,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     castle: mapCastle,
     market: mapMarket,
     factory: mapFactory,
+    train: mapTrain,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -866,6 +871,7 @@ export function mountOffice(root, callbacks, options) {
     "Lâu đài": "Castle",
     "Chợ nổi": "Floating market",
     "Đại xưởng pipeline": "Pipeline factory",
+    "Đoàn tàu tuyết": "Snow train",
     "Vĩ mô": "Macro",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
@@ -3166,6 +3172,7 @@ export function mountOffice(root, callbacks, options) {
     castle: mapCastle(kit),
     market: mapMarket(kit),
     factory: mapFactory(kit),
+    train: mapTrain(kit),
   };
   let walkMapChips = null;
 
@@ -4991,13 +4998,13 @@ export function mountOffice(root, callbacks, options) {
       PW = 4,
       RW = o.road,
       far = 90 + Math.max(x1 - x0, zF - zB) / 2,
-      G0 = -0.15; // the ground, one step below the office floor
+      G0 = o.groundY ?? -0.15; // the ground, one step below the office floor (lower round a station platform)
     let sd = o.seed;
     const r = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296,
       span = (a) => a[0] + r() * (a[1] - a[0]);
     const box = (m, w, h, d, x, y, z) => out.add(M(G.box, m, [x, y + h / 2, z], [w, h, d]));
     const flat = (m, w, d, x, z, y) => box(m, w, 0.1, d, x, y - 0.1, z);
-    const grass = toon(0xffffff, { map: floorTex(["#5f8a4a", "#557e42", "grass"], [far / 2, far / 2]) });
+    const grass = o.ground === "snow" ? stdMat(0xf2f6fa, 0.9) : toon(0xffffff, { map: floorTex(["#5f8a4a", "#557e42", "grass"], [far / 2, far / 2]) });
     const bark = stdMat(0x6b4f36, 0.9),
       leaf = [stdMat(0x4c8f4f, 0.85), stdMat(0x5fa05a, 0.85), stdMat(0x3f7a48, 0.85)];
     if (o.river) {
@@ -5013,7 +5020,7 @@ export function mountOffice(root, callbacks, options) {
           out.add(M(G.sph, leaf[f % 3], [tx + Math.cos(f) * 1.1 * k, G0 + 5 * k, tz + Math.sin(f) * 1.1 * k], [1.3 * k, 0.25 * k, 0.5 * k], [0, -f, 0.3]));
       }
     } else {
-      flat(o.ground === "grass" ? grass : realMat("pavement", far * 2, far * 2), far * 2, far * 2, xc, zc, G0 - 0.02);
+      flat(o.ground === "grass" || o.ground === "snow" ? grass : realMat("pavement", far * 2, far * 2), far * 2, far * 2, xc, zc, G0 - 0.02);
       flat(realMat("pavement", x1 - x0 + 2 * PW, zF - zB + 2 * PW), x1 - x0 + 2 * PW, zF - zB + 2 * PW, xc, zc, G0 - 0.01); // the pavement round the building
     }
     const sx0 = x1 + PW,
@@ -5028,6 +5035,12 @@ export function mountOffice(root, callbacks, options) {
     };
     // a tree: a trunk and a crown or two (Poly Haven's trees are too heavy); `k` its size
     const tree = (x, z, k) => {
+      if (o.pines) {
+        out.add(M(G.cyl, bark, [x, G0 + 0.6 * k, z], [0.18 * k, 1.2 * k, 0.18 * k]));
+        for (let t = 0; t < 3; t++) out.add(M(G.cone, leaf[2], [x, G0 + (1.6 + t * 1.1) * k, z], [(1.5 - t * 0.4) * k, 1.6 * k, (1.5 - t * 0.4) * k]));
+        out.add(M(G.cone, stdMat(0xf4f8fb, 0.9), [x, G0 + 4.1 * k, z], [0.45 * k, 0.5 * k, 0.45 * k]));
+        return;
+      }
       out.add(M(G.cyl, bark, [x, G0 + 1.2 * k, z], [0.2 * k, 2.4 * k, 0.2 * k]));
       out.add(M(G.sph, leaf[(r() * 3) | 0], [x, G0 + 3.1 * k, z], [1.6 * k, 1.4 * k, 1.6 * k]));
       if (r() < 0.6) out.add(M(G.sph, leaf[(r() * 3) | 0], [x + 0.6 * k, G0 + 3.8 * k, z - 0.4 * k], [1.0 * k, 0.9 * k, 1.0 * k]));
