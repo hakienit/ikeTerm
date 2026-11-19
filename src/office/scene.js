@@ -4884,7 +4884,7 @@ export function mountOffice(root, callbacks, options) {
     }
     const o = WK.near;
     if (!o) return;
-    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    lockPointer(false);
     if (o.userData.monitor) showMon(o.userData.monitor);
     else showCard(o.userData.agent);
   }
@@ -4967,7 +4967,7 @@ export function mountOffice(root, callbacks, options) {
   function walkList(on = walkListEl.style.display === "none") {
     walkListEl.style.display = on ? "block" : "none";
     if (!on) return;
-    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    lockPointer(false);
     walkListEl.innerHTML =
       "<b>Checkpoint</b>" +
       walkCheckpoints()
@@ -5166,17 +5166,16 @@ export function mountOffice(root, callbacks, options) {
       if (!WK.placed) walkPlace();
       scene.add(walkHolder);
       canvas.focus();
-      // the pointer is taken at once (the click or key that entered is the gesture it needs): the mouse looks, no
-      // cursor shows, Esc gives it back. Where that is refused, moving the mouse over the scene still looks.
+      // the pointer is taken at once: the mouse looks, no cursor shows, Esc gives it back
       WK.free = false;
-      canvas.requestPointerLock?.()?.catch?.(() => {});
+      lockPointer(true);
     } else {
       scene.remove(walkHolder);
       WK.fly = false;
       walkUi.dataset.fly = "";
       walkList(false);
       for (const k in WK.keys) WK.keys[k] = false;
-      if (document.pointerLockElement === canvas) document.exitPointerLock();
+      lockPointer(false);
     }
     store("office.view", on ? "walk" : "over");
     ambFog();
@@ -5309,6 +5308,7 @@ export function mountOffice(root, callbacks, options) {
   });
   const walkBlur = () => {
     for (const k in WK.keys) WK.keys[k] = false;
+    lockPointer(false); // another app is in front: it gets its cursor back
   };
   window.addEventListener("blur", walkBlur);
   window.addEventListener("focus", invalidate); // animation stops while the window is not focused: start it again
@@ -5333,17 +5333,42 @@ export function mountOffice(root, callbacks, options) {
   });
   // Esc (or a card, or the checkpoint list) gives the cursor back: the scene stops following the mouse, so the cursor
   // can reach the rail and the cards. A click on the scene takes the pointer again.
+  /**
+   * Takes or gives back the pointer. Tauri's web view has no Pointer Lock, so the app holds it natively
+   * (callbacks.pointer: the cursor stays put and hidden, the mouse still reports its moves); in a browser the Pointer
+   * Lock API does it. Where neither works, moving the mouse over the scene still looks (the edges keep turning).
+   */
+  function lockPointer(on) {
+    if (!!WK.locked === on) return;
+    WK.locked = on;
+    WK.free = !on;
+    canvas.style.cursor = on ? "none" : "";
+    const refused = () => {
+      // the cursor shows, and hovering looks
+      WK.locked = false;
+      canvas.style.cursor = "";
+    };
+    if (callbacks.pointer) return void callbacks.pointer(on).catch(() => on && refused());
+    if (!on) return void (document.pointerLockElement === canvas && document.exitPointerLock());
+    canvas.requestPointerLock?.()?.catch?.(refused);
+  }
+  cleanups.push(() => lockPointer(false));
+  // the browser's own Esc ends its lock without a key event: follow it
   onDoc("pointerlockchange", () => {
-    if (WK.on) WK.free = document.pointerLockElement !== canvas;
+    if (document.pointerLockElement === canvas) WK.granted = true;
+    else if (WK.granted && WK.locked) {
+      WK.granted = false;
+      lockPointer(false);
+    }
   });
   onDoc("mousemove", (e) => {
     const over = e.target === canvas && !WK.free;
-    if (WK.on && over && document.pointerLockElement !== canvas && viewSize.width) {
+    if (WK.on && over && !WK.locked && viewSize.width) {
       const f = (e.clientX - (viewSize.left ?? 0)) / viewSize.width;
       WK.edge = f < 0.05 ? -1 : f > 0.95 ? 1 : 0;
       if (WK.edge) walkWake();
     } else WK.edge = 0;
-    if (!WK.on || !(document.pointerLockElement === canvas || walkDrag || over)) return;
+    if (!WK.on || !(WK.locked || walkDrag || over)) return;
     WK.lookX = (WK.lookX ?? 0) + e.movementX;
     WK.lookY = (WK.lookY ?? 0) + e.movementY;
     walkWake();
@@ -5351,7 +5376,7 @@ export function mountOffice(root, callbacks, options) {
   canvas.addEventListener("mouseleave", () => (WK.edge = 0));
   canvas.addEventListener("click", () => {
     // A click on a character opens its card (the handler below); a click on anything else captures the pointer.
-    if (WK.on && !selected && !monOpen && document.pointerLockElement !== canvas) canvas.requestPointerLock?.()?.catch?.(() => {}); // refused (no user gesture, or not supported): dragging still turns the camera
+    if (WK.on && !selected && !monOpen && !WK.locked) lockPointer(true);
   });
   canvas.addEventListener(
     "wheel",
@@ -5650,6 +5675,7 @@ export function mountOffice(root, callbacks, options) {
     if (selected === it) refreshCard(it);
   }
   onDoc("keydown", (e) => {
+    if (e.key === "Escape" && WK.locked) return void lockPointer(false); // first Esc: the cursor back
     if (e.key === "Escape" && !(e.target instanceof HTMLTextAreaElement)) {
       showCard(null);
       showMon(null);

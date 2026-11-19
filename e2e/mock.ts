@@ -327,6 +327,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       "plugin:resources|close": () => null,
       "plugin:window|destroy": () => null,
+      "plugin:window|set_cursor_grab": () => {
+        if ((state as any).noGrab) throw new Error("cursor grab refused");
+        return null;
+      },
+      "plugin:window|set_cursor_visible": () => null,
       "plugin:process|restart": () => null,
       "plugin:event|listen": (a) => {
         (listeners[a.event] ??= []).push(a.handler);

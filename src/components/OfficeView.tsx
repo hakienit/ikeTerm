@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { basename, branchOf, tabDir } from "@/components/Sidebar";
 import { hosts } from "@/lib/terminals";
@@ -221,6 +222,12 @@ export default function OfficeView({
           },
           confirm: (message) => confirmDialog(message, { kind: "warning", title: "Office" }),
           playerOrigin: () => invoke<string>("player_origin"),
+          // the web view has no Pointer Lock: the window holds the cursor in place and hides it while walk view looks
+          pointer: async (on) => {
+            const w = getCurrentWindow();
+            await w.setCursorGrab(on);
+            await w.setCursorVisible(!on);
+          },
           monitor: (id, action) => live.current.onMonitor?.(id, action),
           stopTask: (id, taskId) => {
             const tab = live.current.tabs.find((t) => t.id === id);

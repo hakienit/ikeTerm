@@ -351,30 +351,26 @@ test("with nobody at the Office for a minute, idle agents stop their walks and c
   expect(await page.evaluate(() => performance.now() - (window as any).__walk.WK.input)).toBeLessThan(5000);
 });
 
-test("walk view takes the pointer at once: no cursor, the mouse looks; Esc gives the cursor back; the hint fits", async ({ page }) => {
+test("walk view holds the pointer at once: no cursor, the mouse looks; Esc gives the cursor back; the hint fits", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 700 });
-  // headless Chromium grants no pointer lock: count the requests, and play the lock and its release by hand
-  await page.addInitScript(() => {
-    (window as any).__locks = 0;
-    HTMLCanvasElement.prototype.requestPointerLock = function () {
-      (window as any).__locks++;
-      return Promise.resolve();
-    } as any;
-  });
   await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
   await openClaudeTab(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
   await expect(page.locator("#of-loading")).toBeHidden({ timeout: 60000 });
   await page.waitForFunction(() => (window as any).__walk?.PPL.total > 0, null, { timeout: 60000 });
   await page.locator("#of-walkview").click();
-  expect(await page.evaluate(() => (window as any).__locks)).toBe(1); // taken by the click that entered, no click on the scene
+  // the window holds the cursor (Tauri's web view has no Pointer Lock), from the click that entered: no click on the scene
+  const grabs = async () => (await callsTo(page, "plugin:window|set_cursor_grab")).map((c) => c.args.value);
+  await expect.poll(grabs).toEqual([true]);
+  expect((await callsTo(page, "plugin:window|set_cursor_visible")).map((c) => c.args.value)).toEqual([false]);
   // the key hint wraps inside the scene instead of running off it
   const hint = (await page.locator("#of-walkhint").boundingBox())!,
     scene = (await page.locator("#of-c").boundingBox())!;
   expect(hint.x).toBeGreaterThanOrEqual(scene.x);
   expect(hint.x + hint.width).toBeLessThanOrEqual(scene.x + scene.width);
   // Esc: the cursor is back and moving it no longer turns the view
-  await page.evaluate(() => document.dispatchEvent(new Event("pointerlockchange"))); // what Esc does: the lock is gone
+  await page.keyboard.press("Escape");
+  await expect.poll(grabs).toEqual([true, false]);
   const yaw = () => page.evaluate(() => (window as any).__walk.WK.camYaw as number);
   const y0 = await yaw();
   await page.mouse.move(scene.x + scene.width / 2, scene.y + scene.height / 2);
@@ -384,9 +380,8 @@ test("walk view takes the pointer at once: no cursor, the mouse looks; Esc gives
 });
 
 test("in walk view, moving the mouse over the scene looks around without a click, and the edges keep turning", async ({ page }) => {
-  // where the pointer cannot be taken, moving the mouse over the scene still looks
-  await page.addInitScript(() => (HTMLCanvasElement.prototype.requestPointerLock = () => Promise.reject(new Error("refused"))));
-  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  // where the pointer cannot be held, moving the mouse over the scene still looks
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } }, noGrab: true } as any);
   await openClaudeTab(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
   await expect(page.locator("#of-loading")).toBeHidden({ timeout: 60000 });

@@ -10,6 +10,8 @@
     "dialog:default",
     "core:window:allow-start-dragging",
     "core:window:allow-destroy",
+    "core:window:allow-set-cursor-grab",
+    "core:window:allow-set-cursor-visible",
     "opener:allow-open-url",
     "opener:allow-default-urls",
     "notification:allow-is-permission-granted",

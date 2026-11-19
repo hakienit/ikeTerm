@@ -78,6 +78,8 @@ export type OfficeCallbacks = {
   confirm(message: string): Promise<boolean>;
   /** Origin of the app's page that embeds the YouTube player, or null to embed it directly. */
   playerOrigin?(): Promise<string | null>;
+  /** Holds the cursor in place and hides it (true), or gives it back (false). Without it, the browser's Pointer Lock is used. */
+  pointer?(on: boolean): Promise<void>;
   monitor(id: string, action: "run" | "toggle" | "edit"): void;
 };
 
