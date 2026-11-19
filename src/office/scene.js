@@ -46,6 +46,7 @@ import mapNeon from "./maps/neon.js";
 import mapBurrow from "./maps/burrow.js";
 import mapTinydesk from "./maps/tinydesk.js";
 import mapMetro from "./maps/metro.js";
+import mapRemote from "./maps/remote.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -275,6 +276,7 @@ export const OFFICE_MAPS = [
   ["cubicles", "IT5", "Mê cung cubicle", "Văn phòng IT"],
   ["scrum", "IT6", "Phòng Scrum", "Văn phòng IT"],
   ["tower", "IT7", "Tầng cao ốc", "Văn phòng IT"],
+  ["remote", "IT8", "Team làm từ xa", "Văn phòng IT"],
   ["rgb", "IT9", "Studio RGB", "Văn phòng IT"],
   ["hq", "IT10", "Trụ sở hai tầng", "Văn phòng IT"],
   ["cutaway", "A", "Cao ốc cắt lớp", "Bộ 1 · A–J"],
@@ -505,6 +507,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     burrow: mapBurrow,
     tinydesk: mapTinydesk,
     metro: mapMetro,
+    remote: mapRemote,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -996,6 +999,11 @@ export function mountOffice(root, callbacks, options) {
     "Tổ kiến dưới đất": "Underground nest",
     "Văn phòng tí hon": "Tiny office",
     "Bản đồ metro": "Metro map",
+    "Team làm từ xa": "Remote team",
+    "Quán cà phê · ban công": "Café · balcony",
+    "Cà phê · ban công · chạy nền": "Café · balcony · background",
+    "Ô lễ tân · sảnh": "Reception tile · lobby",
+    "Tủ server ở nhà · Monitor": "Home server rack · Monitor",
     "Depot · chạy nền": "Depot · background",
     "Ga đầu tuyến · sảnh": "Terminus · lobby",
     "Ga trung chuyển · Monitor": "Interchange · Monitor",
@@ -3418,6 +3426,7 @@ export function mountOffice(root, callbacks, options) {
     burrow: mapBurrow(kit),
     tinydesk: mapTinydesk(kit),
     metro: mapMetro(kit),
+    remote: mapRemote(kit),
   };
   let walkMapChips = null;
 
