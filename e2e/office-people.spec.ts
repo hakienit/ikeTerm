@@ -36,12 +36,27 @@ test("with the people file, the Office seats a person for every agent and Settin
   await page.screenshot({ path: "test-results/office-people.png" });
   expect(errors).toEqual([]);
   await expect(page.locator("#of-loading")).toBeHidden();
-  // a character's carrier shows nothing but its person (and a scooter)
+  // the couriers wear only the plain, worn clothes, and nobody else does
+  const wear = await page.evaluate(() => {
+    const plain = ["Male_Adult_04", "Male_Adult_09", "Male_Adult_11", "Male_Adult_20", "Female_Adult_12", "Female_Adult_17"],
+      list = (window as any).__walk.PPL.list;
+    return {
+      couriers: list.filter((it: any) => it.data.courier).map((it: any) => [it.data.name, plain.includes(it.person.id)]),
+      others: list.filter((it: any) => !it.data.courier && plain.includes(it.person.id)).length,
+    };
+  });
+  expect(wear.couriers.length).toBeGreaterThan(0);
+  for (const [name, plain] of wear.couriers) {
+    expect(["Culi", "Nô lệ"]).toContain(name);
+    expect(plain).toBe(true);
+  }
+  expect(wear.others).toBe(0);
+  // a character's carrier shows nothing but its person
   expect(
     await page.evaluate(() => {
       const w = (window as any).__walk;
       let shown = 0;
-      for (const it of w.PPL.list) for (const c of it.ch.g.children) if (c.visible && c !== it.person?.root && c !== it.vehicle) shown++;
+      for (const it of w.PPL.list) for (const c of it.ch.g.children) if (c.visible && c !== it.person?.root) shown++;
       return shown;
     }),
   ).toBe(0);

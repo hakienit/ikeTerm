@@ -44,7 +44,7 @@ const MARKUP = `<div id="of-app">
       <span class="chip">1 phòng = 1 project · 1 góc = 1 worktree · sân sau = session --bg</span>
       <span class="chip">Một tầng văn phòng: sảnh · phòng các project · phòng Monitor, nối bằng một hành lang; sân sau chạy dọc phía trước</span>
       <span class="chip">Phòng Monitor: mỗi monitor 1 người canh, đèn = trạng thái (xanh chạy, vàng có sự kiện, đỏ lỗi, xám tạm dừng)</span>
-      <span class="chip">Culi mũ cam (ở sảnh) chạy tin giữa các phòng · culi mũ xanh (ở phòng Monitor) mang sự kiện tới session đích</span>
+      <span class="chip">Culi (ở sảnh) chạy tin giữa các phòng · Nô lệ (ở phòng Monitor) mang sự kiện tới session đích</span>
     </div>
     <div id="of-labels"></div>
     <section id="of-player" hidden aria-label="YouTube">
@@ -449,8 +449,8 @@ export function mountOffice(root, callbacks, options) {
       "One office floor: lobby · project rooms · Monitor room, joined by a corridor; the yard runs along the front",
     "Phòng Monitor: mỗi monitor 1 người canh, đèn = trạng thái (xanh chạy, vàng có sự kiện, đỏ lỗi, xám tạm dừng)":
       "Monitor room: one watcher per monitor, lamp = state (green running, amber event, red error, grey paused)",
-    "Culi mũ cam (ở sảnh) chạy tin giữa các phòng · culi mũ xanh (ở phòng Monitor) mang sự kiện tới session đích":
-      "Orange-cap runner (lobby) carries messages between rooms · blue-cap runner (Monitor room) takes events to the target session",
+    "Culi (ở sảnh) chạy tin giữa các phòng · Nô lệ (ở phòng Monitor) mang sự kiện tới session đích":
+      "The porter (lobby) carries messages between rooms · the slave (Monitor room) takes events to the target session",
     Sảnh: "Lobby",
     "Sảnh · lễ tân": "Lobby · reception",
     "Phòng họp": "Meeting room",
@@ -530,7 +530,8 @@ export function mountOffice(root, callbacks, options) {
       "YouTube will not play from a file:// page (error 153). Open it over http://localhost.",
     "Danh sách nhạc đã lưu": "Saved music",
     "Link YouTube không hợp lệ.": "Not a YouTube link.",
-    Culi: "Runner",
+    Culi: "Porter",
+    "Nô lệ": "Slave",
     "Viết test cho phần này nhé": "Write tests for this part",
     "Ok, làm ngay!": "On it!",
     "Đọc giúp tôi module auth": "Read the auth module for me",
@@ -658,7 +659,8 @@ export function mountOffice(root, callbacks, options) {
     đi: "walk",
     chạy: "run",
     chuột: "mouse",
-    "nhìn (bấm vào cảnh)": "look (click the scene)",
+    "nhìn · Esc hiện con trỏ · bấm cảnh để nhìn tiếp": "look · Esc shows the cursor · click the scene to look again",
+    "Độ nhạy chuột": "Mouse sensitivity",
     cuộn: "scroll",
     "gần/xa": "zoom",
     "nói chuyện": "talk",
@@ -888,7 +890,9 @@ export function mountOffice(root, callbacks, options) {
 
   // ---------- renderer ----------
   const canvas = $("c");
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power" });
+  // No multisampling on a dense display: its pixels already hide the jagged edges, and the samples cost about 220 MB
+  // at 2× (measured in WebKit, 2026-11-19).
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: devicePixelRatio < 2, powerPreference: "low-power" });
   const labelsEl = $("labels");
   const labelR = new CSS2DRenderer({ element: $("labels") });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); // full Retina for crisp edges; frames are drawn only on change
@@ -1135,7 +1139,7 @@ export function mountOffice(root, callbacks, options) {
       0.62,
     );
 
-  // ---------- theme kits: each theme furnishes its rooms and yard with its own props and vehicle ----------
+  // ---------- theme kits: each theme furnishes its rooms and yard with its own props ----------
   // Slots are the same in every kit (bar, pet, seat, corner, tall, tree, stand, yardA, yardB, yardC), so idle agents
   // visit the same spots whatever the theme; only what stands there changes.
   function pet(T, { fur, ears = "cat", eye = 0x1a1a1a, tail = true, extra = null }) {
@@ -1220,10 +1224,6 @@ export function mountOffice(root, callbacks, options) {
       );
     return g;
   }
-  /** What an agent rides to another room: a scooter in the theme's accent colour. `userData.lift` raises the rider. */
-  function vehicle(T) {
-    return scooter(new THREE.Color(T.ui["--acc"]).getHex());
-  }
 
   // ---------- props ----------
   /** The sky behind a window pane. */
@@ -1285,6 +1285,8 @@ export function mountOffice(root, callbacks, options) {
       // A world that was never drawn (the view is hidden) holds no shader the next one needs: free the older one now,
       // so hidden rebuilds cannot pile up.
       disposeStale();
+      // the people are kept for the next build (peopleApply): take them off before the old world is freed
+      for (const p of PPL.kept.values()) p.root.removeFromParent();
       scene.remove(world);
       world.traverse((o) => {
         if (o.isCSS2DObject) o.element.remove(); // removing a parent does not remove its labels
@@ -1667,7 +1669,7 @@ export function mountOffice(root, callbacks, options) {
     R.add(pp);
     pp.add(M(G.box, toon(0x2f7a52), [0, 0.55, 0], [1.8, 0.05, 1.0], [0, 0, 0], 0.03), M(G.box, toon(0xffffff), [0, 0.64, 0], [0.02, 0.14, 1.0]));
     for (const lx of [-0.75, 0.75]) pp.add(M(G.box, toon(0x2a2a2a), [lx, 0.27, 0], [0.06, 0.55, 0.8]));
-    // three theme props (a picnic table, a swing and a hoop in the modern kit) and parked vehicles
+    // three theme props (a picnic table, a swing and a hoop in the modern kit)
     for (const [slot, x, z] of [
       ["yardA", -W / 2 + 12, -0.6],
       ["yardB", W / 2 - 8, 1.6],
@@ -1676,14 +1678,6 @@ export function mountOffice(root, callbacks, options) {
       const o = kitProp(T, slot);
       o.position.set(x, 0, z);
       R.add(o);
-    }
-    for (let k = 0; k < 3; k++) {
-      const sc = vehicle(T);
-      sc.position.x = -W / 2 + 3 + k * 0.45;
-      sc.position.z = -D / 2 + 1.2;
-      sc.position.y += 0.08;
-      sc.rotation.y = 0.2;
-      R.add(sc);
     }
     const ya = (x, z) => R.position.clone().add(new THREE.Vector3(x, 0, z));
     spots.set("yard", {
@@ -1874,7 +1868,7 @@ export function mountOffice(root, callbacks, options) {
       pt.position.set(px, 0, SD / 2 - 0.7);
       R.add(pt);
     }
-    mcourier = makeCourier(T, R, -SW / 2 + 1.4, SD / 2 - 1.0, { plate: "rgba(79,195,247,.95)" });
+    mcourier = makeCourier(T, R, -SW / 2 + 1.4, SD / 2 - 1.0, { name: "Nô lệ", plate: "rgba(79,195,247,.95)" });
     drawWall();
   }
   function addWatcher(T, m, R, x, z) {
@@ -1956,7 +1950,7 @@ export function mountOffice(root, callbacks, options) {
     invalidate();
   }
   const hhmm = () => new Date().toTimeString().slice(0, 5);
-  /** One event: the watcher calls it out, the wall and the card log show it; on auto-send the Monitor-room Culi carries it to the target. `quiet` (history at mount) skips the call-out and the trip. */
+  /** One event: the watcher calls it out, the wall and the card log show it; on auto-send the Monitor room's courier (Nô lệ) carries it to the target. `quiet` (history at mount) skips the call-out and the trip. */
   function monitorEvent(e, quiet = false) {
     const w = watchers.find((x) => x.data.mon.id === e.monitorId),
       m = monitors.find((x) => x.id === e.monitorId);
@@ -2054,7 +2048,13 @@ export function mountOffice(root, callbacks, options) {
     nl.element.title = tr("Mở chat");
     agents3d.push(it);
     if (helper) return;
-    // helpers in rows of three in front of the desk, each with its own status
+    it.lookIdx = lookIdx;
+    it.helperAt = a.helperAt; // set by the map's layout for this build only
+    a.helperAt = undefined;
+    helpersOf(a).forEach((h, i) => addHelper(T, it, h, i));
+  }
+  /** The subagents and background tasks of agent `a`, as helper data, each with its own status. */
+  function helpersOf(a) {
     const helpers = [
       ...(a.subs || []).map(([type, desc, done, id]) => ({
         id: "sub:" + id,
@@ -2073,11 +2073,69 @@ export function mountOffice(root, callbacks, options) {
         done: !run,
       })),
     ];
-    helpers.forEach((h, i) => {
+    for (const h of helpers) {
       Object.assign(h, { helper: true, parent: a.name, parentId: a.id, room: a.room, status: h.done ? "idle" : "busy" });
       h.history = record(h.id, h.status);
-      addAgent(T, h, g, ((i % 4) - 1.5) * 1.05, 1.85 + Math.floor(i / 4) * 1.25, false, lookIdx + 2 + i, true);
+    }
+    return helpers;
+  }
+  /** Seats helper `h` in slot `i` of agent `p`: rows of four in front of the desk, unless the map seats them itself. */
+  function addHelper(T, p, h, i) {
+    const [x, z] = p.helperAt?.(i) ?? [((i % 4) - 1.5) * 1.05, 1.85 + Math.floor(i / 4) * 1.25];
+    addAgent(T, h, p.group, x, z, false, p.lookIdx + 2 + i, true);
+    const it = agents3d.at(-1);
+    it.slot = i;
+    return it;
+  }
+  /**
+   * A subagent or background task that starts or ends adds or removes only its own helper, its desk and its person;
+   * the world is not built again. A finished one only changes its state. No map sizes a room or a row by its helpers.
+   */
+  function syncHelpers() {
+    let changed = false;
+    for (const p of agents3d.filter((x) => !x.data.helper)) {
+      const want = helpersOf(p.data),
+        have = agents3d.filter((x) => x.data.helper && x.data.parentId === p.data.id);
+      for (const it of have) {
+        const h = want.find((w) => w.id === it.data.id);
+        if (h) Object.assign(it.data, { done: h.done, status: h.status, history: h.history, topic: h.topic });
+        else {
+          dropHelper(it);
+          changed = true;
+        }
+      }
+      for (const h of want) {
+        if (have.some((it) => it.data.id === h.id)) continue;
+        const used = new Set(agents3d.filter((x) => x.data.parentId === p.data.id).map((x) => x.slot));
+        let i = 0;
+        while (used.has(i)) i++;
+        const it = addHelper(T_CUR, p, h, i);
+        realDesk(it);
+        personFor(it, atDoor(it));
+        changed = true;
+      }
+    }
+    if (changed) {
+      WK.dirty = true; // the floor plan has a desk more or less
+      invalidate();
+    }
+  }
+  function dropHelper(it) {
+    if (selected === it) showCard(null);
+    if (it.person) {
+      it.person.root.removeFromParent(); // its materials are the avatar's own: never freed
+      for (const [k, p] of PPL.kept) if (p === it.person) PPL.kept.delete(k);
+    }
+    it.group.removeFromParent();
+    it.group.traverse((o) => {
+      if (o.isCSS2DObject) o.element.remove();
+      if (o.geometry && !SHARED.has(o.geometry)) stale.push(o.geometry);
+      for (const m of [o.material].flat().filter(Boolean)) if (!SHARED.has(m)) stale.push(m);
     });
+    agents3d.splice(agents3d.indexOf(it), 1);
+    pickable = pickable.filter((o) => o.userData.agent !== it);
+    if (PPL.list.includes(it)) PPL.list.splice(PPL.list.indexOf(it), 1);
+    PPL.total--;
   }
 
   // ---------- state ----------
@@ -2295,23 +2353,27 @@ export function mountOffice(root, callbacks, options) {
     it.faceUntil = now() + sec;
     invalidate();
   }
-  /** Walks `it` through world points; at the end `arrive()` returns how long to stay; then it walks home unless `stay`. */
-  function walk(it, pts, arrive, { stay = false, via, ride = false } = {}) {
+  /**
+   * Walks `it` through world points; at the end `arrive()` returns how long to stay; then it walks home unless `stay`.
+   * `hurry` jogs at twice the pace (the courier on an errand). Nobody rides anything: these maps are indoors, with no
+   * street or lane for a vehicle (user, 2026-11-19).
+   */
+  function walk(it, pts, arrive, { stay = false, via, hurry = false } = {}) {
     if (onTrip(it)) return;
-    trips.push({ it, pts: [...pts], arrive, stay, via, ride, phase: "go", until: 0 });
+    trips.push({ it, pts: [...pts], arrive, stay, via, hurry, phase: "go", until: 0 });
     invalidate();
   }
-  /** A kick scooter for trips to another room or the yard: three times faster than walking. */
-  function scooter(color) {
-    const v = new THREE.Group(),
-      body = toon(color),
-      dark = toon(0x222228);
-    v.add(M(G.box, body, [0, 0.06, 0.05], [0.2, 0.04, 0.78], [0, 0, 0], 0.08));
-    for (const z of [-0.32, 0.4]) v.add(M(G.cyl, dark, [0, 0.07, z], [0.07, 0.05, 0.07], [0, 0, Math.PI / 2], 0.12));
-    v.add(M(G.cyl, body, [0, 0.5, 0.42], [0.025, 0.9, 0.025], [-0.12, 0, 0], 0.15));
-    v.add(M(G.cyl, dark, [0, 0.93, 0.47], [0.02, 0.42, 0.02], [0, 0, Math.PI / 2]));
-    v.position.y = -0.08;
-    return v;
+  /**
+   * A newcomer (a new agent, subagent or task) starts at the lobby door, where the courier waits, and walks to its seat
+   * along the corridor instead of appearing there. `go` starts the walk; until then it waits at the door.
+   */
+  function atDoor(it) {
+    const door = courier?.home;
+    if (!door || !walkOn || reduced) return null;
+    it.ch.g.position.copy(it.group.worldToLocal(door.clone())).setY(0);
+    it.hud.position.set(it.ch.g.position.x, 0, it.ch.g.position.z);
+    invalidate();
+    return () => walk(it, corridorPath(door, home(it)), () => ((it.ch.g.rotation.y = 0), 0), { stay: true });
   }
   function corridorPath(from, to) {
     return [new THREE.Vector3(from.x, 0, CORRIDOR_Z), new THREE.Vector3(to.x, 0, CORRIDOR_Z), to];
@@ -2330,12 +2392,7 @@ export function mountOffice(root, callbacks, options) {
         tp.phase = "back";
         tp.pts = tp.back;
       }
-      if (tp.ride && !it.vehicle) {
-        it.vehicle = vehicle(T_CUR);
-        ch.add(it.vehicle);
-      }
-      if (it.vehicle && !it.data.courier) ch.position.y = it.vehicle.userData.lift ?? 0.09;
-      let step = reduced ? 1e9 : (tp.ride ? SPEED * 4 : SPEED) * (tp.ride ? 1 : 0.36) * dt;
+      let step = reduced ? 1e9 : SPEED * 0.36 * (tp.hurry ? 2 : 1) * dt; // 1.8 units a second walking, 3.6 jogging
       while (tp.pts.length && step > 0) {
         const target = it.group.worldToLocal(tp.pts[0].clone());
         target.y = 0;
@@ -2354,8 +2411,6 @@ export function mountOffice(root, callbacks, options) {
       }
       if (WK.on) walkYield(it, ch);
 
-      // Rooms: several can be chosen at once, and the overview frames them together.
-      ch.position.y = it.vehicle ? (it.vehicle.userData.lift ?? 0.09) : tp.pts.length && !reduced ? Math.abs(Math.sin(t2 * 12)) * 0.06 : 0;
       it.hud.position.set(ch.position.x, 0, ch.position.z);
       if (tp.pts.length) continue;
       if (tp.phase === "go") {
@@ -2364,11 +2419,6 @@ export function mountOffice(root, callbacks, options) {
         tp.back = [...(tp.via ?? []).slice().reverse(), home(it)];
       } else {
         ch.rotation.y = 0;
-        ch.position.y = 0;
-        if (it.vehicle) {
-          ch.remove(it.vehicle);
-          it.vehicle = null;
-        }
         trips.splice(trips.indexOf(tp), 1);
       }
     }
@@ -2439,20 +2489,17 @@ export function mountOffice(root, callbacks, options) {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     R.add(g);
-    const it = { data: { name: tr("Culi"), helper: false, courier: true }, group: g, hud: new THREE.Group(), k: 0.9, status: "idle", jobs: [] };
+    const it = { data: { name: tr(o.name ?? "Culi"), helper: false, courier: true }, group: g, hud: new THREE.Group(), k: 0.9, status: "idle", jobs: [] };
     g.add(it.hud);
     it.ch = carrier(1);
     g.add(it.ch.g);
-    const nl = label(tr("Culi"), { kind: "staff", size: 0.26, color: "#1a1020", plate: o.plate ?? "rgba(245,165,36,.95)", edge: "rgba(0,0,0,.3)" });
+    const nl = label(tr(o.name ?? "Culi"), { kind: "staff", size: 0.26, color: "#1a1020", plate: o.plate ?? "rgba(245,165,36,.95)", edge: "rgba(0,0,0,.3)" });
     nl.position.set(0, 1.9, 0);
     it.hud.add(nl);
-    it.vehicle = vehicle(T);
-    it.ch.g.add(it.vehicle);
-    it.ch.g.position.y = it.vehicle.userData.lift ?? 0.09;
     it.home = g.localToWorld(new THREE.Vector3());
     return it;
   }
-  /** Queues a delivery: ride to `from`, take the message, ride to `to`, hand it over, bring the answer back, ride home. */
+  /** Queues a delivery: jog to `from`, take the message, jog to `to`, hand it over, bring the answer back, jog home. */
   function courierJob(from, to, ask, answer, c = courier) {
     if (!c) return;
     c.jobs.push({ from, to, ask, answer });
@@ -2471,7 +2518,7 @@ export function mountOffice(root, callbacks, options) {
           later(next, d * 1000 + 60);
           return d;
         },
-        { stay: true, ride: true },
+        { stay: true, hurry: true },
       );
     const beside = (who) => feet(who).add(new THREE.Vector3(-1.0, 0, 0.5));
     leg(
@@ -2516,7 +2563,7 @@ export function mountOffice(root, callbacks, options) {
                     later(() => runCourier(c), 300);
                     return 0.1;
                   },
-                  { stay: true, ride: true },
+                  { stay: true, hurry: true },
                 ),
             ),
         ),
@@ -2612,8 +2659,8 @@ export function mountOffice(root, callbacks, options) {
       };
       const pathA = corridorPath(feet(it), pa),
         pathB = corridorPath(feet(m), pb);
-      walk(it, pathA, go, { via: pathA.slice(0, 2), ride: true });
-      walk(m, pathB, go, { via: pathB.slice(0, 2), ride: true });
+      walk(it, pathA, go, { via: pathA.slice(0, 2) });
+      walk(m, pathB, go, { via: pathB.slice(0, 2) });
     } else {
       talk(it, L("Duỗi người~"), 1800);
     }
@@ -2648,8 +2695,9 @@ export function mountOffice(root, callbacks, options) {
     const wkT0 = performance.now();
     rafId = 0;
     const anim = animating();
-    if (anim && now - last < (WK.live() && WK.q.level < 2 ? 0 : 33)) {
-      // walking draws every frame; everything else stays at 30
+    // walking draws every frame; everything else stays at 30, and at 10 a minute after the last input (busy agents
+    // still type, at a third of the cost: 30 fps was a quarter of a core in the built app)
+    if (anim && now - last < (WK.live() && WK.q.level < 2 ? 0 : performance.now() - WK.input > 60_000 ? 100 : 33)) {
       rafId = requestAnimationFrame(loop);
       return;
     }
@@ -2673,13 +2721,19 @@ export function mountOffice(root, callbacks, options) {
     stepPeople(dt, now);
     if (WK.on) stepWalk(dt);
     if (AMB.fx && !reduced) stepWeather(dt);
+    // After a rebuild the people go back on their carriers over a few timer turns: until they are all on, the canvas
+    // keeps the last frame instead of showing the office without them (a flash); the labels still follow. peopleApply
+    // asks for the frame.
+    const settling = PPL.list.length < PPL.total && performance.now() - PPL.at < 2000;
     if (needs || anim) {
-      renderer.render(scene, WK.on ? WK.cam : camera);
-      if (stale.length) disposeStale();
+      if (!settling) {
+        renderer.render(scene, WK.on ? WK.cam : camera);
+        if (stale.length) disposeStale();
+        frames++;
+      }
       if (moved || needs) labelR.render(scene, WK.on ? WK.cam : camera); // needs: a step above may have changed a label
       labelsEl.dataset.zoom = WK.on ? "near" : camera.zoom < 0.9 ? "far" : camera.zoom < 1.6 ? "mid" : "near";
-      frames++;
-      needs = false;
+      if (!settling) needs = false;
       placePins();
     }
     // invalidate() may have queued a frame during this one; a second request would start a second loop that never ends,
@@ -3053,6 +3107,8 @@ export function mountOffice(root, callbacks, options) {
   // The avatars are Microsoft Rocketbox (MIT), in public/office/people/ (rebuilt by docs/ui-sandbox/2026-11-18-office-walk-pack.mjs).
   // Each person rides on its character's carrier, so walks, status marks and cards all work on the carrier.
   const PEOPLE = OFFICE_PEOPLE;
+  /** The plainest clothes of the pool (hoodies, T-shirts, shorts): only the couriers wear them. */
+  const POOR = ["Male_Adult_04", "Male_Adult_09", "Male_Adult_11", "Male_Adult_20", "Female_Adult_12", "Female_Adult_17"];
   let gone = false; // set by destroy()
   const PPL = {
     ready: null,
@@ -3064,6 +3120,7 @@ export function mountOffice(root, callbacks, options) {
     run: 0,
     env: {},
     envAsked: new Set(),
+    kept: new Map(), // the people of the last build, by character and avatar, put back on by the next one
     envDone: new Set(),
     envChain: Promise.resolve(),
   };
@@ -3350,7 +3407,8 @@ export function mountOffice(root, callbacks, options) {
   /** Brick or floor from the scenery file (colour, relief and roughness photographs), repeated to its real size; null without the file. */
   function envTex(kind, w, h) {
     const e = window.WALKENV?.tex[kind];
-    if (!e) return null;
+    // the files may be in from an earlier mount (a language change, a scene given back) before this one's loader is
+    if (!e || !PPL.texL) return null;
     const load = (url, srgb) => {
       const t = PPL.texL.load(url, warm);
       if (srgb) t.colorSpace = THREE.SRGBColorSpace;
@@ -4191,8 +4249,13 @@ export function mountOffice(root, callbacks, options) {
     const run = ++PPL.run,
       its = [...agents3d, ...extras()];
     PPL.total = its.length;
+    PPL.at = performance.now();
+    setTimeout(invalidate, 2100); // the frame the hold above gives up on, if a person never arrives
+    const old = PPL.kept,
+      before = old.size > 0; // a first build seats everyone; later ones walk the newcomers in
+    PPL.kept = new Map();
     peopleLoad().then(async () => {
-      const pool = Object.keys(PEOPLE).filter((id) => id !== WK.pm),
+      const pool = Object.keys(PEOPLE).filter((id) => id !== WK.pm && !POOR.includes(id)),
         taken = new Map(),
         names = new Map(),
         cast = its.map((it) => {
@@ -4201,45 +4264,82 @@ export function mountOffice(root, callbacks, options) {
             key = name + (seen || ""), // two couriers share a name: the second is "Culi1"
             hash = (salt) => hashOf(key + salt);
           names.set(name, seen + 1);
-          let i = Math.floor(hash("") * pool.length) % pool.length,
+          const from = it.data.courier ? POOR : pool; // the couriers wear only the worn, plain clothes
+          let i = Math.floor(hash("") * from.length) % from.length,
             n = 0;
-          while (taken.has(pool[i]) && n++ < pool.length) i = (i + 1) % pool.length;
-          const id = pool[i],
+          while (taken.has(from[i]) && n++ < from.length) i = (i + 1) % from.length;
+          const id = from[i],
             again = taken.get(id) ?? 0; // only when the characters outnumber the avatars
           taken.set(id, again + 1);
-          return { it, id, again, hash };
+          return { it, id, again, hash, key: [key, id, again, it.data.helper ? 1 : 0].join("|") };
         });
       // only the avatars somebody wears are read, all at once
       await whileAlive(officePeople(ASSETS, [...taken.keys()]));
-      for (const { it, id, again, hash } of cast) {
+      let made = 0;
+      for (const { it, id, again, hash, key } of cast) {
         if (run !== PPL.run) return; // rebuilt meanwhile
-        // reading an avatar takes a while, and so does copying a few: one new avatar, or four copies, per timer turn
-        if (!PPL.AV[id] || PPL.list.length % 4 === 3) await new Promise((r) => setTimeout(r));
-        if (run !== PPL.run) return;
-        const g = it.ch.g;
-        const k = it.data.helper ? 0.94 : 1,
-          p = person(id, k),
-          tall = 0.95 + hash("h") * 0.1,
-          wide = 0.93 + hash("w") * 0.16;
-        p.sit = !it.inYard && !it.data.courier;
-        p.seatY = (1 - k * tall) * 0.765; // a shorter or taller sitter is raised or lowered so the wrists stay on the desk
-        p.root.scale.set((0.01 * k * wide) / g.scale.x, (0.01 * k * tall) / g.scale.x, (0.01 * k * wide) / g.scale.x); // the rig is scaled; the person is not
-        if (again) {
-          const tint = new THREE.Color().setHSL(hash("t"), 0.25, 0.72);
-          p.root.traverse((o) => {
-            if (o.isSkinnedMesh) o.material = o.material.map((m) => Object.assign(m.clone(), { color: tint }));
-          });
+        // The same character in the same avatar: the person drawn before goes back on, at once, with no copy and no
+        // new shaders. A rebuild then shows nobody missing, even for a frame.
+        if (!old.has(key)) {
+          // reading an avatar takes a while, and so does copying a few: one new avatar, or four copies, per timer turn
+          if (!PPL.AV[id] || made++ % 4 === 3) await new Promise((r) => setTimeout(r));
+          if (run !== PPL.run) return;
         }
-        p.build = [tall, wide];
-        g.add(p.root);
-        g.getWorldPosition(v3p);
-        p.x = v3p.x;
-        p.z = v3p.z;
-        p.late = 0;
-        it.person = p;
-        PPL.list.push(it);
-        invalidate();
+        const fresh = !old.has(key);
+        wear(it, id, again, hash, key, old);
+        if (fresh && before && !it.data.courier && !it.data.monitor) atDoor(it)?.();
       }
+    }, peopleFail);
+  }
+  /** Puts avatar `id` on character `it`: the person kept from the last build under `key`, or a new copy. */
+  function wear(it, id, again, hash, key, old) {
+    const g = it.ch.g;
+    let p = old.get(key);
+    old.delete(key);
+    if (!p) {
+      const k = it.data.helper ? 0.94 : 1,
+        tall = 0.95 + hash("h") * 0.1,
+        wide = 0.93 + hash("w") * 0.16;
+      p = person(id, k);
+      p.seatY = (1 - k * tall) * 0.765; // a shorter or taller sitter is raised or lowered so the wrists stay on the desk
+      p.root.scale.set((0.01 * k * wide) / g.scale.x, (0.01 * k * tall) / g.scale.x, (0.01 * k * wide) / g.scale.x); // the rig is scaled; the person is not
+      if (again || it.data.courier) {
+        // a courier's clothes are faded and grimy; a second wearer of an avatar gets a tint of its own
+        const tint = it.data.courier ? new THREE.Color(0x9c8f7a) : new THREE.Color().setHSL(hash("t"), 0.25, 0.72);
+        p.root.traverse((o) => {
+          if (o.isSkinnedMesh) o.material = o.material.map((m) => Object.assign(m.clone(), { color: tint }));
+        });
+      }
+      p.build = [tall, wide];
+    }
+    p.sit = !it.inYard && !it.data.courier; // the same agent may have moved to the yard
+    PPL.kept.set(key, p);
+    g.add(p.root);
+    g.getWorldPosition(v3p);
+    p.x = v3p.x;
+    p.z = v3p.z;
+    p.late = 0;
+    it.person = p;
+    PPL.list.push(it);
+    invalidate();
+  }
+  /** A person for a helper that joined without a rebuild: the same draw as peopleApply, against who is on the map now. */
+  function personFor(it, then) {
+    PPL.total++;
+    const key = (it.data.name ?? "") + (it.data.parent ?? ""),
+      hash = (salt) => hashOf(key + salt),
+      taken = new Set(PPL.list.map((x) => x.person.id)),
+      pool = Object.keys(PEOPLE).filter((id) => id !== WK.pm && !POOR.includes(id)),
+      run = PPL.run;
+    let i = Math.floor(hash("") * pool.length) % pool.length,
+      n = 0;
+    while (taken.has(pool[i]) && n++ < pool.length) i = (i + 1) % pool.length;
+    const id = pool[i],
+      again = taken.has(id) ? 1 : 0;
+    whileAlive(officePeople(ASSETS, [id])).then(() => {
+      if (run !== PPL.run || !agents3d.includes(it)) return;
+      wear(it, id, again, hash, [key, id, again, 1].join("|"), new Map());
+      then?.();
     }, peopleFail);
   }
   /** The avatar file is missing: the scene stays hidden and says what is missing. */
@@ -4271,15 +4371,16 @@ export function mountOffice(root, callbacks, options) {
       const moved = Math.hypot(v3p.x - p.x, v3p.z - p.z) / Math.max(p.late, 1e-3);
       p.x = v3p.x;
       p.z = v3p.z;
-      const walking = moved > 0.4 && !it.vehicle, // on a scooter a person stands
+      const walking = moved > 0.4,
+        jog = moved > 2.6, // the courier on an errand
         sit = p.sit && moved <= 0.4 && !onTrip(it),
         turn = Math.floor(now / 15000) + i; // a seated person changes what it does every quarter of a minute
       const a = personPlay(
         p,
-        walking ? "walk_neutral" : sit ? sitClip(it.status, turn) : it.status === "busy" && !it.vehicle ? "work_table" : "idle_look_around_01",
+        jog ? "run_neutral" : walking ? "walk_neutral" : sit ? sitClip(it.status, turn) : it.status === "busy" ? "work_table" : "idle_look_around_01",
         0.6,
       );
-      a.timeScale = walking ? Math.min(1.8, Math.max(0.6, moved / (1.4 * p.k))) : 1;
+      a.timeScale = walking ? Math.min(1.8, Math.max(0.6, moved / ((jog ? 3.4 : 1.4) * p.k))) : 1;
       const g = it.ch.g;
       p.root.position.z = sit ? -0.1 / g.scale.x : 0;
       p.root.position.y = sit ? p.seatY / g.scale.x : 0;
@@ -4646,6 +4747,21 @@ export function mountOffice(root, callbacks, options) {
     wPivot = new THREE.Vector3(),
     wFrom = { x: 0, z: 0 };
   function stepWalk(dt) {
+    if (WK.edge) {
+      WK.camYaw -= WK.edge * dt * 1.6 * WK.sens; // the pointer rests at an edge of the scene: keep turning that way
+      walkWake();
+    }
+    if (WK.lookX || WK.lookY) {
+      // most of the gathered mouse move this frame, the rest over the next few: smooth, and still quick
+      const k = 1 - Math.exp(-dt * 30),
+        dx = WK.lookX * k,
+        dy = WK.lookY * k;
+      WK.lookX = Math.abs(WK.lookX - dx) < 0.05 ? 0 : WK.lookX - dx;
+      WK.lookY = Math.abs(WK.lookY - dy) < 0.05 ? 0 : WK.lookY - dy;
+      WK.camYaw -= dx * 0.0028 * WK.sens;
+      WK.pitch = Math.max(WK.fly ? -1.2 : -0.35, Math.min(WK.fly ? 1.5 : 1.2, WK.pitch + dy * 0.0024 * WK.sens));
+      walkWake();
+    }
     const rebuilt = WK.dirty;
     if (rebuilt) walkSolids();
     walkReadPeople();
@@ -4877,8 +4993,11 @@ export function mountOffice(root, callbacks, options) {
     #of-walkui .plate { position: absolute; background: color-mix(in srgb, var(--card, #16131c) 86%, transparent); border: 1px solid color-mix(in srgb, var(--text, #fff) 16%, transparent); border-radius: 10px; padding: 7px 12px; }
     #of-walkui kbd { display: inline-block; min-width: 16px; padding: 0 5px; margin: 0 1px; text-align: center; font: 600 11px/18px ui-monospace, Menlo, monospace; color: #1a1512; background: #e9dfd2; border-radius: 4px; }
     #of-walkprompt { left: 50%; bottom: 17%; transform: translateX(-50%); font-size: 14px; white-space: nowrap; display: none; }
-    #of-walkhint { left: 50%; bottom: 12px; transform: translateX(-50%); white-space: nowrap; }
+    #of-walkhint { left: 50%; bottom: 12px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); text-align: center; line-height: 22px; }
+    #of-walkhint kbd { white-space: nowrap; }
     #of-walkmapbox { right: 12px; top: 12px; padding: 6px; pointer-events: auto; cursor: pointer; }
+    #of-walksens { right: 12px; top: 160px; pointer-events: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; }
+    #of-walksens input { width: 120px; accent-color: var(--acc, #88f); }
     #of-walktoast { left: 50%; top: 14px; transform: translateX(-50%); display: none; white-space: nowrap; }
     #of-walklist { left: 50%; top: 22%; transform: translateX(-50%); pointer-events: auto; padding: 10px 12px; min-width: 190px; }
     #of-walklist b { display: block; margin-bottom: 6px; }
@@ -4892,11 +5011,12 @@ export function mountOffice(root, callbacks, options) {
     #of-walkzone { margin-top: 3px; font-size: 12px; opacity: 0.85; }
   </style>
   <div class="plate" id="of-walkmapbox"><canvas id="of-walkmap" width="880" height="212"></canvas><div id="of-walkzone"></div></div>
+  <label class="plate" id="of-walksens">${tr("Độ nhạy chuột")} <input type="range" min="0.3" max="3" step="0.1" value="1" aria-label="${tr("Độ nhạy chuột")}"></label>
   <div id="of-walkfade"></div>
   <div class="plate" id="of-walkprompt"></div>
   <div class="plate" id="of-walktoast" role="status"></div>
   <div class="plate" id="of-walklist" style="display:none"></div>
-  <div class="plate" id="of-walkhint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ${tr("đi")} · <kbd>Shift</kbd> ${tr("chạy")} · <kbd>${tr("chuột")}</kbd> ${tr("nhìn (bấm vào cảnh)")} · <kbd>${tr("cuộn")}</kbd> ${tr("gần/xa")} · <kbd>E</kbd> ${tr("nói chuyện")} · <kbd>F</kbd> ${tr("bay")} (<kbd>Space</kbd>/<kbd>C</kbd> ${tr("lên xuống")}) · <kbd>T</kbd> <kbd>1</kbd>–<kbd>9</kbd> checkpoint · <kbd>N</kbd> ${tr("agent đang chờ")} · <kbd>M</kbd> ${tr("bản đồ")} · <kbd>Shift</kbd>+<kbd>Tab</kbd> ${tr("toàn cảnh")}</div>`;
+  <div class="plate" id="of-walkhint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ${tr("đi")} · <kbd>Shift</kbd> ${tr("chạy")} · <kbd>${tr("chuột")}</kbd> ${tr("nhìn · Esc hiện con trỏ · bấm cảnh để nhìn tiếp")} · <kbd>${tr("cuộn")}</kbd> ${tr("gần/xa")} · <kbd>E</kbd> ${tr("nói chuyện")} · <kbd>F</kbd> ${tr("bay")} (<kbd>Space</kbd>/<kbd>C</kbd> ${tr("lên xuống")}) · <kbd>T</kbd> <kbd>1</kbd>–<kbd>9</kbd> checkpoint · <kbd>N</kbd> ${tr("agent đang chờ")} · <kbd>M</kbd> ${tr("bản đồ")} · <kbd>Shift</kbd>+<kbd>Tab</kbd> ${tr("toàn cảnh")}</div>`;
   canvas.parentElement.append(walkUi);
   cleanups.push(() => walkUi.remove());
   const walkFadeEl = walkUi.querySelector("#of-walkfade"),
@@ -5046,6 +5166,10 @@ export function mountOffice(root, callbacks, options) {
       if (!WK.placed) walkPlace();
       scene.add(walkHolder);
       canvas.focus();
+      // the pointer is taken at once (the click or key that entered is the gesture it needs): the mouse looks, no
+      // cursor shows, Esc gives it back. Where that is refused, moving the mouse over the scene still looks.
+      WK.free = false;
+      canvas.requestPointerLock?.()?.catch?.(() => {});
     } else {
       scene.remove(walkHolder);
       WK.fly = false;
@@ -5192,12 +5316,39 @@ export function mountOffice(root, callbacks, options) {
   let walkDrag = false;
   canvas.addEventListener("pointerdown", () => (walkDrag = true));
   onDoc("pointerup", () => (walkDrag = false));
+  // Moving the mouse over the scene looks around, no click needed (user, 2026-11-19). The pointer stops at the edge of
+  // the screen, so resting it near the left or right edge keeps turning (stepWalk). A click still captures the pointer.
+  // The moves are gathered and eased in over a few frames (stepWalk): applied as they came, uneven event timing made the
+  // view stutter. The canvas box is the one resize() keeps: measuring it on every move forced a layout each time.
+  const sensIn = walkUi.querySelector("#of-walksens input");
+  try {
+    sensIn.value = localStorage.getItem("office.lookSens") ?? "1";
+  } catch {}
+  WK.sens = +sensIn.value || 1;
+  sensIn.addEventListener("input", () => {
+    WK.sens = +sensIn.value || 1;
+    try {
+      localStorage.setItem("office.lookSens", sensIn.value);
+    } catch {}
+  });
+  // Esc (or a card, or the checkpoint list) gives the cursor back: the scene stops following the mouse, so the cursor
+  // can reach the rail and the cards. A click on the scene takes the pointer again.
+  onDoc("pointerlockchange", () => {
+    if (WK.on) WK.free = document.pointerLockElement !== canvas;
+  });
   onDoc("mousemove", (e) => {
-    if (!WK.on || !(document.pointerLockElement === canvas || walkDrag)) return;
-    WK.camYaw -= e.movementX * 0.0028;
-    WK.pitch = Math.max(WK.fly ? -1.2 : -0.35, Math.min(WK.fly ? 1.5 : 1.2, WK.pitch + e.movementY * 0.0024));
+    const over = e.target === canvas && !WK.free;
+    if (WK.on && over && document.pointerLockElement !== canvas && viewSize.width) {
+      const f = (e.clientX - (viewSize.left ?? 0)) / viewSize.width;
+      WK.edge = f < 0.05 ? -1 : f > 0.95 ? 1 : 0;
+      if (WK.edge) walkWake();
+    } else WK.edge = 0;
+    if (!WK.on || !(document.pointerLockElement === canvas || walkDrag || over)) return;
+    WK.lookX = (WK.lookX ?? 0) + e.movementX;
+    WK.lookY = (WK.lookY ?? 0) + e.movementY;
     walkWake();
   });
+  canvas.addEventListener("mouseleave", () => (WK.edge = 0));
   canvas.addEventListener("click", () => {
     // A click on a character opens its card (the handler below); a click on anything else captures the pointer.
     if (WK.on && !selected && !monOpen && document.pointerLockElement !== canvas) canvas.requestPointerLock?.()?.catch?.(() => {}); // refused (no user gesture, or not supported): dragging still turns the camera
@@ -6094,7 +6245,8 @@ export function mountOffice(root, callbacks, options) {
           w.name,
           w.branch,
           w.ports.map((x) => x.port),
-          w.agents.map((a) => [a.id, a.name, a.subs.map((x) => [x.id, x.done]), a.tasks.map((x) => [x.id, x.running])]),
+          // helpers come and go without a rebuild (syncHelpers): no map sizes anything by them
+          w.agents.map((a) => [a.id, a.name]),
         ]),
       ]),
       d.yard.map((a) => a.id),
@@ -6151,6 +6303,7 @@ export function mountOffice(root, callbacks, options) {
         setRoomPressed(0);
       }
     } else {
+      syncHelpers();
       applyStatus();
       if (selected) refreshCard(selected);
       for (const w of watchers) {
@@ -6221,5 +6374,5 @@ export function mountOffice(root, callbacks, options) {
     root.innerHTML = "";
     root.classList.remove("office-root");
   }
-  return { update, setOptions, setActive, destroy, monitorEvent };
+  return { update, setOptions, setActive, destroy, monitorEvent, music: () => !!$("ytIframe") };
 }

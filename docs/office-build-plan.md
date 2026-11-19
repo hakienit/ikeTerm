@@ -107,7 +107,34 @@ draw calls, idle processor share and memory in the WKWebView of a built `.app`.
     about 580 MB instead of about 810. Still over the 400 MB budget. Tried and left: avatars' textures at 512 (35 MB
     less with 8 agents, blurry faces), one shared upload per floor photograph (no change measured), no MSAA (74 MB
     less, jagged edges at 1×), shadow map 1024 (24 MB less).
-  - Not yet: measuring both fixes in the built app; what makes up the remaining GPU memory.
+  - Second pass in the built app (`8123309`, 2026-11-19): the Office overview added about 680 MB to the web process
+    (796 MB, from 890 before) and still drew at 19–21% while two agents were busy, also after a minute without input:
+    busy agents type, so the scene animates. Fixed: a minute after the last input the scene draws at 10 frames per
+    second instead of 30, busy agents still typing (e2e "10 frames per second").
+  - A flash now and then: a subagent, a background task or a new tab changes the data's shape and rebuilds the scene,
+    and the people go back on their carriers over a few timer turns; 3 frames were drawn without them. The canvas
+    now keeps its last frame until they are all on (at most 2 s); the labels still follow (e2e "never draws a frame
+    without its people").
+  - Rebuilds cut at the root: a subagent or background task that starts, finishes or goes no longer rebuilds the
+    world. `syncHelpers` adds or removes only that helper, its desk and its person, in the next free seat
+    (`helperAt` from the map, rows of four by default); a finished one only changes its state. The loft and the open
+    floor seat helpers in the agent's row, so their rows keep room for the most helpers each agent ever had (`seats`)
+    and rebuild only when an agent needs one seat more. A rebuild puts back the people it already drew at once, with
+    no copy of the avatar and no shader compiled again. On the open floor, the helpers of every agent after the first
+    on a bench sat one bench-slot too far right; fixed. e2e "comes, finishes or goes".
+  - Helpers seat without a rebuild on every map: the loft and the open floor keep two seats beside each agent, more
+    helpers sit in lines behind them, so no row or room is sized by its helpers.
+  - The scene is given back two minutes after the view is left, unless a song is loaded in the player, and mounted
+    again when the view opens (e2e "gives its memory back"). A second mount used to throw (the scenery files were in
+    from the first, the texture loader was not), so a language change broke the Office too; fixed.
+  - No multisampling on a dense display (2×): about 220 MB in WebKit. The user's display is 1×, so it does not help
+    there. Other cuts measured within the noise (±50 MB a run): shadows about 40–50 MB, avatars at 512 px none.
+  - Newcomers (a new agent after a rebuild, a new subagent or task) come in at the lobby door and walk to their seat.
+  - No vehicles any more (user: only maps with streets or lanes get them, fitting the setting, at a real speed, never
+    indoors). The courier jogs on errands (twice the walking pace, the run clip); everyone else walks.
+  - The couriers wear only the plainest avatars (hoodies, T-shirts), faded and grimy; nobody else wears those. The
+    lobby's is named "Culi" (Porter), the Monitor room's "Nô lệ" (Slave).
+  - Not yet: what makes up the remaining GPU memory; the cost of a rebuild in milliseconds before and after.
 
 **Chibi code removed, 2026-11-19** (user: "loại bỏ hoàn toàn những gì liên quan đến chibi"). `src/office/chibi.js`, the
 chibi style menu, `?chibi`, the people/chibi switch (`WK.people`, `setPeople`) and every chibi-only branch (toon props,

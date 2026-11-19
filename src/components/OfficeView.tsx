@@ -19,6 +19,9 @@ import {
 } from "@/office/scene.js";
 import type { Activity, AgentInfo, Tab, TabUsage, Worktree } from "@/types";
 
+/** How long the Office keeps its scene after the view is left, unless music plays. */
+const RELEASE_MS = 120_000;
+
 /** A busy agent whose transcript has not moved for this long shows as stuck (same rule as the Agents board's note). */
 const STUCK_MS = 10 * 60_000;
 /** One stable empty list, so a missing prop does not rebuild the scene data on every render. */
@@ -169,10 +172,20 @@ export default function OfficeView({
     return { projects, yard, monitors };
   }, [tabs, agents, worktrees, usage, queued, activity, ports, background, monitors]);
 
-  // Mounted once (per language); the scene then lives behind the terminal so music keeps playing.
+  // The scene lives behind the terminal while music plays, or for two minutes after the view is left; then it is
+  // destroyed and gives its memory back (about 700 MB in the built app, 2026-11-19). Opening the view mounts it again.
+  const [alive, setAlive] = useState(visible);
+  if (visible && !alive) setAlive(true); // opening the view brings the scene back
+  useEffect(() => {
+    if (visible) return;
+    const t = setInterval(() => {
+      if (!scene.current?.music()) setAlive(false);
+    }, RELEASE_MS);
+    return () => clearInterval(t);
+  }, [visible]);
   useEffect(() => {
     const el = host.current;
-    if (!el) return;
+    if (!el || !alive) return;
     const tabOf = (id: string) => live.current.tabs.find((t) => t.id === id);
     const fail = (e: unknown) => live.current.onError(String(e));
     let s: OfficeScene;
@@ -225,11 +238,12 @@ export default function OfficeView({
     scene.current = s;
     return () => {
       s.destroy();
+      el.innerHTML = "";
       scene.current = null;
     };
-  }, [lang]);
+  }, [lang, alive]);
 
-  useEffect(() => scene.current?.update(data), [data, lang]);
+  useEffect(() => scene.current?.update(data), [data, lang, alive]);
   // Each event once per scene, oldest first. A new scene (first mount, language change) gets the existing ones as quiet history.
   const seen = useRef<{ scene: OfficeScene | null; ids: Set<string> }>({ scene: null, ids: new Set() });
   useEffect(() => {
@@ -239,13 +253,13 @@ export default function OfficeView({
     if (quiet) seen.current = { scene: s, ids: new Set() };
     for (const e of [...monitorEvents].reverse()) if (!seen.current.ids.has(e.id)) s.monitorEvent(e, quiet);
     seen.current.ids = new Set(monitorEvents.map((e) => e.id));
-  }, [monitorEvents, data, lang]);
+  }, [monitorEvents, data, lang, alive]);
   useEffect(() => {
     scene.current?.setActive(visible);
     if (visible) scene.current?.setOptions({ mode: officeMode() });
-  }, [visible, lang]);
+  }, [visible, lang, alive]);
   const theme = currentThemeId();
-  useEffect(() => scene.current?.setOptions({ appTheme: theme }), [theme]);
+  useEffect(() => scene.current?.setOptions({ appTheme: theme }), [theme, alive]);
 
   return (
     <div

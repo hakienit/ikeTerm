@@ -135,6 +135,27 @@ test("an agent reply in the Office chat is drawn as markdown, not raw text", asy
   await expect(msg.locator("b")).toHaveCount(0);
 });
 
+test("an Office left for two minutes gives its memory back, unless a song is loaded, and comes back when opened", async ({ page }) => {
+  // Measured in the built app (2026-11-19): the Office kept about 700 MB after the view was left.
+  await page.clock.install();
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await openClaudeTab(page);
+  const toggle = page.getByRole("group", { name: "Chế độ xem" });
+  await toggle.getByRole("button", { name: "Office" }).click();
+  await expect(page.locator(".lbl-agent")).toHaveCount(1, { timeout: 60000 });
+  // a song in the player: the scene stays, so the music keeps playing behind the terminal
+  await page.evaluate(() => (document.querySelector("#of-ytFrame")!.innerHTML = '<div id="of-ytIframe"></div>'));
+  await toggle.getByRole("button", { name: "Terminal" }).click();
+  await page.clock.fastForward("03:00");
+  await expect(page.locator("#of-c")).toHaveCount(1);
+  // no song: two minutes after the view is left, the scene is gone
+  await page.evaluate(() => (document.querySelector("#of-ytFrame")!.innerHTML = ""));
+  await page.clock.fastForward("03:00");
+  await expect(page.locator("#of-c")).toHaveCount(0);
+  await toggle.getByRole("button", { name: "Office" }).click();
+  await expect(page.locator(".lbl-agent")).toHaveCount(1, { timeout: 60000 });
+});
+
 test("a hidden Office does not redraw for new tabs, and shows them when it opens again", async ({ page }) => {
   await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } } });
   await openClaudeTab(page); // 4000
@@ -148,6 +169,135 @@ test("a hidden Office does not redraw for new tabs, and shows them when it opens
   await expect(page.locator(".lbl-agent")).toHaveCount(1);
   await toggle.getByRole("button", { name: "Office" }).click();
   await expect(page.locator(".lbl-agent")).toHaveCount(2);
+});
+
+test("with nobody at the Office for a minute, a busy agent still types, at 10 frames per second instead of 30", async ({ page }) => {
+  // Measured in the built app (2026-11-19): busy agents kept the Office at 30 fps, a quarter of a core, all day long.
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.PPL.total > 0 && (window as any).__walk.PPL.list.length === (window as any).__walk.PPL.total, null, {
+    timeout: 60000,
+  });
+  const rate = () =>
+    page.evaluate(async () => {
+      const w = (window as any).__walk,
+        f0 = w.frames;
+      await new Promise((ok) => setTimeout(ok, 3000));
+      return (w.frames - f0) / 3;
+    });
+  expect(await rate()).toBeGreaterThan(20);
+  await page.evaluate(() => ((window as any).__walk.WK.input = -1e9)); // the last input was long ago
+  const quiet = await rate();
+  expect(quiet).toBeGreaterThan(5); // still moving
+  expect(quiet).toBeLessThan(13);
+});
+
+test("a new subagent comes in at the lobby door and walks to its seat, instead of appearing there", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.PPL.total > 0 && (window as any).__walk.PPL.list.length === (window as any).__walk.PPL.total, null, {
+    timeout: 60000,
+  });
+  const sub = { id: "x1", agentType: "Explore", description: "look around", background: false, finished: false, lastActivity: Date.now() };
+  await setFake(page, { activity: { a: { subagents: [sub], tasks: [] } } } as any);
+  // how far the helper is from its seat
+  const away = () =>
+    page.evaluate(() => {
+      const it = (window as any).__walk.agents3d.find((a: any) => a.data.id === "sub:x1");
+      return it?.person ? Math.hypot(it.ch.g.position.x, it.ch.g.position.z) : null;
+    });
+  await expect.poll(away, { timeout: 20000 }).toBeGreaterThan(3); // it has its person, far from its seat: at the door
+  await expect.poll(away, { timeout: 60000 }).toBeLessThan(0.01); // and it sits down
+});
+
+test("a rebuild of the Office never draws a frame without its people", async ({ page }) => {
+  // A new tab or a renamed agent rebuilds the scene; a new character gets its person a few timer turns later.
+  // Drawing in between showed the office empty for a few frames: a flash the user saw now and then.
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await openClaudeTab(page); // 4000
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.PPL.total > 0 && (window as any).__walk.PPL.list.length === (window as any).__walk.PPL.total, null, {
+    timeout: 60000,
+  });
+  await page.evaluate(() => {
+    const w = (window as any).__walk,
+      r = w.renderer,
+      draw = r.render.bind(r);
+    w.empty = 0;
+    r.render = (...a: any[]) => (w.PPL.list.length < w.PPL.total && w.empty++, draw(...a));
+  });
+  // the agent gets a name while the Office is on screen: a rebuild
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "a", name: "fix login" } } });
+  await expect(page.locator(".lbl-agent")).toHaveText("fix login", { timeout: 20000 });
+  await page.waitForFunction(() => (window as any).__walk.PPL.list.length === (window as any).__walk.PPL.total);
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => (window as any).__walk.empty)).toBe(0);
+});
+
+test("a subagent or task that comes, finishes or goes changes only its own helper, not the world", async ({ page }) => {
+  // Each one used to rebuild the whole office: every avatar copied again, its shaders compiled again, a flash.
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await openClaudeTab(page); // 4000
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  const settled = () =>
+    page.waitForFunction(
+      () => {
+        const w = (window as any).__walk;
+        return w?.PPL.total > 0 && w.PPL.list.length === w.PPL.total && w.PPL.list.every((it: any) => it.person);
+      },
+      null,
+      { timeout: 60000 },
+    );
+  await settled();
+  const state = () =>
+    page.evaluate(() => {
+      const w = (window as any).__walk,
+        main = w.agents3d.find((a: any) => !a.data.helper),
+        help = (id: string) => w.agents3d.find((a: any) => a.data.id === "sub:" + id);
+      return {
+        world: w.world.uuid,
+        main: main?.person?.root.uuid,
+        x1: help("x1")?.person?.root.uuid,
+        x1st: help("x1")?.status,
+        helpers: w.agents3d.length - 1,
+      };
+    });
+  const sub = (id: string, finished: boolean) => ({ id, agentType: "Explore", description: id, background: false, finished, lastActivity: Date.now() });
+  const subs = (...list: any[]) => setFake(page, { activity: { a: { subagents: list, tasks: [] } } } as any);
+  const first = await state();
+  // one starts: a helper, a desk and a person join; the world and everyone else stay
+  await subs(sub("x1", false));
+  await expect(page.locator(".lbl-helper")).toHaveCount(1, { timeout: 20000 });
+  await settled();
+  const one = await state();
+  expect(one.world).toBe(first.world);
+  expect(one.main).toBe(first.main);
+  // it finishes: only its state changes
+  await subs(sub("x1", true));
+  await expect.poll(async () => (await state()).x1st, { timeout: 20000 }).toBe("idle");
+  // a second one starts, then the first one goes
+  await subs(sub("x1", true), sub("x2", false));
+  await expect(page.locator(".lbl-helper")).toHaveCount(2, { timeout: 20000 });
+  await settled();
+  expect((await state()).x1).toBe(one.x1);
+  await subs(sub("x2", false));
+  await expect(page.locator(".lbl-helper")).toHaveCount(1, { timeout: 20000 });
+  const end = await state();
+  expect(end.world).toBe(first.world);
+  expect(end.main).toBe(first.main);
+  expect(end.helpers).toBe(1);
+  // the same on a map that seats helpers beside their agent: two seats are kept free, more sit in a line behind
+  await page.evaluate(() => (window as any).__walk.setMap("loft"));
+  await settled();
+  const loft = await state();
+  await subs(sub("x2", false), sub("x3", false), sub("x4", false));
+  await expect(page.locator(".lbl-helper")).toHaveCount(3, { timeout: 20000 });
+  await settled();
+  const busy = await state();
+  expect(busy.world).toBe(loft.world);
+  expect(busy.main).toBe(loft.main);
 });
 
 test("a busy Office keeps one render loop, not one more per redraw request", async ({ page }) => {
@@ -199,6 +349,87 @@ test("with nobody at the Office for a minute, idle agents stop their walks and c
   // any input wakes the Office up again
   await page.locator("#of-c").hover();
   expect(await page.evaluate(() => performance.now() - (window as any).__walk.WK.input)).toBeLessThan(5000);
+});
+
+test("walk view takes the pointer at once: no cursor, the mouse looks; Esc gives the cursor back; the hint fits", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  // headless Chromium grants no pointer lock: count the requests, and play the lock and its release by hand
+  await page.addInitScript(() => {
+    (window as any).__locks = 0;
+    HTMLCanvasElement.prototype.requestPointerLock = function () {
+      (window as any).__locks++;
+      return Promise.resolve();
+    } as any;
+  });
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await expect(page.locator("#of-loading")).toBeHidden({ timeout: 60000 });
+  await page.waitForFunction(() => (window as any).__walk?.PPL.total > 0, null, { timeout: 60000 });
+  await page.locator("#of-walkview").click();
+  expect(await page.evaluate(() => (window as any).__locks)).toBe(1); // taken by the click that entered, no click on the scene
+  // the key hint wraps inside the scene instead of running off it
+  const hint = (await page.locator("#of-walkhint").boundingBox())!,
+    scene = (await page.locator("#of-c").boundingBox())!;
+  expect(hint.x).toBeGreaterThanOrEqual(scene.x);
+  expect(hint.x + hint.width).toBeLessThanOrEqual(scene.x + scene.width);
+  // Esc: the cursor is back and moving it no longer turns the view
+  await page.evaluate(() => document.dispatchEvent(new Event("pointerlockchange"))); // what Esc does: the lock is gone
+  const yaw = () => page.evaluate(() => (window as any).__walk.WK.camYaw as number);
+  const y0 = await yaw();
+  await page.mouse.move(scene.x + scene.width / 2, scene.y + scene.height / 2);
+  await page.mouse.move(scene.x + scene.width / 2 + 150, scene.y + scene.height / 2, { steps: 6 });
+  await page.waitForTimeout(300);
+  expect(await yaw()).toBe(y0);
+});
+
+test("in walk view, moving the mouse over the scene looks around without a click, and the edges keep turning", async ({ page }) => {
+  // where the pointer cannot be taken, moving the mouse over the scene still looks
+  await page.addInitScript(() => (HTMLCanvasElement.prototype.requestPointerLock = () => Promise.reject(new Error("refused"))));
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await expect(page.locator("#of-loading")).toBeHidden({ timeout: 60000 });
+  await page.waitForFunction(() => (window as any).__walk?.PPL.total > 0, null, { timeout: 60000 });
+  await page.locator("#of-walkview").click();
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.on)).toBe(true);
+  const yaw = () => page.evaluate(() => (window as any).__walk.WK.camYaw as number);
+  const box = (await page.locator("#of-c").boundingBox())!;
+  const mid = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(mid.x, mid.y);
+  const y0 = await yaw();
+  await page.mouse.move(mid.x + 120, mid.y, { steps: 6 }); // no button pressed
+  const y1 = await yaw();
+  expect(y1).toBeLessThan(y0 - 0.1);
+  // at the right edge the view keeps turning while the mouse rests there
+  await page.mouse.move(box.x + box.width - 4, mid.y, { steps: 6 });
+  const y2 = await yaw();
+  await page.waitForTimeout(600);
+  expect(await yaw()).toBeLessThan(y2 - 0.3);
+  // off the edge it stops
+  await page.mouse.move(mid.x, mid.y, { steps: 6 });
+  await page.waitForTimeout(300); // the look eases out over a few frames
+  const y3 = await yaw();
+  await page.waitForTimeout(400);
+  expect(Math.abs((await yaw()) - y3)).toBeLessThan(0.01);
+  // the sensitivity slider: twice as sensitive turns twice as far for the same move, and is remembered
+  const turn = async () => {
+    const a = await yaw();
+    await page.mouse.move(mid.x + 100, mid.y, { steps: 5 });
+    await page.waitForTimeout(400);
+    const b = await yaw();
+    await page.mouse.move(mid.x, mid.y, { steps: 5 });
+    await page.waitForTimeout(400);
+    return a - b;
+  };
+  const sens = page.getByRole("slider", { name: "Độ nhạy chuột" });
+  await sens.fill("1");
+  const one = await turn();
+  await sens.fill("2");
+  const two = await turn();
+  expect(two / one).toBeGreaterThan(1.6);
+  expect(two / one).toBeLessThan(2.4);
+  expect(await page.evaluate(() => localStorage.getItem("office.lookSens"))).toBe("2");
 });
 
 test("in English the walk view, its maps and its checkpoints speak English", async ({ page }) => {

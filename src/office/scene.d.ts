@@ -99,7 +99,9 @@ export type OfficeScene = {
   /** False pauses drawing and timers while the view is hidden; music keeps playing. */
   setActive(active: boolean): void;
   destroy(): void;
-  /** Watcher calls it out, the wall and card log show it; on auto-send the Monitor-room Culi carries it to the target. `quiet` (history) only logs it. */
+  /** True while a song is loaded in the player: destroying the scene would stop it. */
+  music(): boolean;
+  /** Watcher calls it out, the wall and card log show it; on auto-send the Monitor room's courier (Nô lệ) carries it to the target. `quiet` (history) only logs it. */
   monitorEvent(e: OfficeMonitorEvent, quiet?: boolean): void;
 };
 

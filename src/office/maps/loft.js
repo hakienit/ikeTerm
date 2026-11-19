@@ -25,9 +25,9 @@ export default (kit) => {
       /** Where each agent of a worktree sits along its row, and the row's length as the last entry. */
       const slots = (wt) => {
         let x = 0;
-        const at = wt.agents.map((a) => {
+        const at = wt.agents.map(() => {
           const here = x;
-          x += STEP + (a.subs?.length ?? 0) * SUB;
+          x += STEP + 2 * SUB; // two seats beside every agent, whether its helpers are there or not: no rebuild for them
           return here;
         });
         return [...at, Math.max(STEP, x)];
@@ -449,9 +449,9 @@ export default (kit) => {
               r.wt.agents.forEach((a, k) => {
                 const at = r.at[k],
                   dir = r.col ? -1 : 1; // a column runs towards the front: that is -x in its own turned frame
-                addAgent(T, a, C2, dir * at, 0, false, look + k * 5);
                 // the subagents sit in the same line, right beside their parent, not in a huddle before its desk
-                kit.agents3d.filter((x) => x.data.helper && x.data.parentId === a.id).forEach((hp, j) => hp.group.position.set(dir * (1.65 + j * SUB), 0, 0));
+                a.helperAt = (j) => [dir * (1.65 + (j % 2) * SUB), j < 2 ? 0 : -1.25 * Math.floor(j / 2)]; // two beside, more in lines behind them
+                addAgent(T, a, C2, dir * at, 0, false, look + k * 5);
                 const dk = 0.52, // the desk is this far in front of the sitter
                   wx = h.x + r.x + (r.col ? dk : at),
                   wz = h.z + r.z + (r.col ? at : dk);

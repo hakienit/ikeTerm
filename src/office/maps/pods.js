@@ -35,9 +35,9 @@ export default (kit) => {
       /** Where each agent of a worktree sits along its side of a bench, and the side's length as the last entry. */
       const slots = (wt) => {
         let x = 0;
-        const at = wt.agents.map((a) => {
+        const at = wt.agents.map(() => {
           const here = x;
-          x += STEP + (a.subs?.length ?? 0) * SUB;
+          x += STEP + 2 * SUB; // two seats beside every agent, whether its helpers are there or not: no rebuild for them
           return here;
         });
         return [...at, Math.max(STEP, x)];
@@ -312,9 +312,9 @@ export default (kit) => {
               anchors.set(s.wt.name, C2);
               s.wt.agents.forEach((a) => ((a.branch = s.wt.branch), (a.room = h.p.proj.name)));
               s.wt.agents.forEach((a, k) => {
+                // the subagents sit in the same line, right beside their parent (in its own frame: it stands at s.at[k])
+                a.helperAt = (j) => [1.65 + (j % 2) * SUB, j < 2 ? 0 : -1.25 * Math.floor(j / 2)]; // two beside, more in lines behind them
                 addAgent(T, a, C2, s.at[k], 0, false, look + k * 5);
-                // the subagents sit in the same line, right beside their parent
-                kit.agents3d.filter((x) => x.data.helper && x.data.parentId === a.id).forEach((hp, j) => hp.group.position.set(s.at[k] + 1.65 + j * SUB, 0, 0));
               });
               look += 4;
               sign(`${s.wt.name}  ·  ${s.wt.branch}`, h.x + h.w / 2, 2.4, h.z + s.z + (s.back ? 0.6 : -0.6));
