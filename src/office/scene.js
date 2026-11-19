@@ -34,6 +34,7 @@ import mapShip from "./maps/ship.js";
 import mapDam from "./maps/dam.js";
 import mapTreehouse from "./maps/treehouse.js";
 import mapPyramid from "./maps/pyramid.js";
+import mapOrbit from "./maps/orbit.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -270,6 +271,7 @@ export const OFFICE_MAPS = [
   ["campus", "B", "Khuôn viên", "Bộ 1 · A–J"],
   ["corridor", "D", "Hành lang phòng kính", "Bộ 1 · A–J"],
   ["atrium", "E", "Nhà kính bậc thang", "Bộ 1 · A–J"],
+  ["orbit", "F", "Trạm quỹ đạo", "Bộ 1 · A–J"],
   ["zen", "G", "Nhà vườn Nhật", "Bộ 1 · A–J"],
   ["train", "H", "Đoàn tàu tuyết", "Bộ 1 · A–J"],
   ["street", "I", "Phố nhà ống", "Bộ 1 · A–J"],
@@ -469,6 +471,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     dam: mapDam,
     treehouse: mapTreehouse,
     pyramid: mapPyramid,
+    orbit: mapOrbit,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -948,6 +951,11 @@ export function mountOffice(root, callbacks, options) {
     "Đập thủy điện": "Hydro dam",
     "Làng nhà cây": "Treehouse village",
     "Kim tự tháp bậc": "Step pyramid",
+    "Trạm quỹ đạo": "Orbital station",
+    "Vườn thủy canh": "Hydroponic garden",
+    "Vườn thủy canh · chạy nền": "Hydroponic garden · background",
+    "Bến tàu con thoi · sảnh": "Shuttle dock · lobby",
+    "Đài chỉ huy · Monitor": "Command hub · Monitor",
     "Ốc đảo": "Oasis",
     "Ốc đảo · chạy nền": "Oasis · background",
     "Quảng trường · sảnh": "Plaza · lobby",
@@ -3300,6 +3308,7 @@ export function mountOffice(root, callbacks, options) {
     dam: mapDam(kit),
     treehouse: mapTreehouse(kit),
     pyramid: mapPyramid(kit),
+    orbit: mapOrbit(kit),
   };
   let walkMapChips = null;
 

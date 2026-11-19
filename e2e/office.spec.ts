@@ -484,6 +484,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "B · Campus",
     "D · Glass corridor",
     "E · Terraced greenhouse",
+    "F · Orbital station",
     "G · Japanese garden house",
     "H · Snow train",
     "I · Tube-house street",
