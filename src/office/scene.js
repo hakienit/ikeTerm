@@ -24,6 +24,7 @@ import mapCastle from "./maps/castle.js";
 import mapMarket from "./maps/market.js";
 import mapFactory from "./maps/factory.js";
 import mapTrain from "./maps/train.js";
+import mapAirport from "./maps/airport.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -261,6 +262,7 @@ export const OFFICE_MAPS = [
   ["train", "H", "Đoàn tàu tuyết", "Bộ 1 · A–J"],
   ["market", "N", "Chợ nổi", "Bộ 2 · K–T"],
   ["castle", "O", "Lâu đài", "Bộ 2 · K–T"],
+  ["airport", "P", "Sân bay", "Bộ 2 · K–T"],
   ["farm", "Q", "Nông trại", "Bộ 2 · K–T"],
   ["factory", "M8", "Đại xưởng pipeline", "Vĩ mô"],
 ];
@@ -374,6 +376,8 @@ export const OUTSIDE = {
   },
   // the snow train: snowfields, pines, mountains; the ground lies at the foot of the platform
   train: { ground: "snow", groundY: -1.4, road: 0, props: [], build: null, trees: 60, hills: true, pines: true, seed: 79 },
+  // the airport: the apron round the terminal, a runway behind, grass and hills beyond
+  airport: { ground: "pavement", groundY: -3.0, road: 0, props: [], build: null, runway: true, hills: true, seed: 83 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -403,6 +407,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     market: mapMarket,
     factory: mapFactory,
     train: mapTrain,
+    airport: mapAirport,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -872,6 +877,7 @@ export function mountOffice(root, callbacks, options) {
     "Chợ nổi": "Floating market",
     "Đại xưởng pipeline": "Pipeline factory",
     "Đoàn tàu tuyết": "Snow train",
+    "Sân bay": "Airport",
     "Vĩ mô": "Macro",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
@@ -3173,6 +3179,7 @@ export function mountOffice(root, callbacks, options) {
     market: mapMarket(kit),
     factory: mapFactory(kit),
     train: mapTrain(kit),
+    airport: mapAirport(kit),
   };
   let walkMapChips = null;
 
@@ -5095,6 +5102,14 @@ export function mountOffice(root, callbacks, options) {
           z = zc + Math.sin(a) * rad;
         if (!hides(x, z)) box(stdMat([0xd9b85a, 0x8fbf5a, 0x9a7048, 0xc9d46a, 0x6fa84f][k % 5], 0.95), 14 + r() * 12, 0.05, 10 + r() * 10, x, G0 - 0.05, z);
       }
+    if (o.runway) {
+      // the runway behind the apron: asphalt, its centre line, edge lights; grass on both sides
+      const rz = zB - 26;
+      flat(realMat("asphalt", far * 2, 22), far * 2, 22, xc, rz, G0 + 0.01);
+      for (let x = xc - far; x < xc + far; x += 10) box(glow(0xf2f0e6), 5, 0.02, 0.4, x, G0 + 0.012, rz);
+      for (let x = xc - far; x < xc + far; x += 5) for (const s of [-1, 1]) box(glow(s > 0 ? 0xffd86b : 0x7fd3ff), 0.25, 0.2, 0.25, x, G0, rz + s * 10.5);
+      flat(grass, far * 2, 16, xc, rz + 19, G0 + 0.005);
+    }
     if (o.lake) {
       const lx = x0 - 24,
         lz = zB - 16;
