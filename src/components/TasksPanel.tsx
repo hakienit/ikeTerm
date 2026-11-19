@@ -92,7 +92,8 @@ export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, 
                   <li key={k.id} className="flex items-center gap-2 rounded-lg px-1.5 py-1 text-xs hover:bg-muted">
                     <TerminalSquare className="size-3.5 shrink-0 text-state-busy" />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-mono" title={k.tail}>
+                      {k.description && <span className="block truncate">{k.description}</span>}
+                      <span className={`block truncate font-mono${k.description ? " text-muted-foreground" : ""}`} title={k.tail}>
                         {lastLine(k.tail) || k.id}
                       </span>
                     </span>

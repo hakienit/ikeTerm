@@ -33,6 +33,8 @@ pub struct Task {
     pub running: bool,
     pub last_activity: Option<u64>,
     pub tail: String,
+    /// The `description` Claude gave the command, or its first line; empty when the transcript has neither.
+    pub description: String,
 }
 
 #[derive(Serialize, Debug, PartialEq, Default)]
@@ -143,20 +145,77 @@ fn subagents(session_dir: &Path) -> Vec<Subagent> {
 /// Background commands in `tasks_dir`. Subagents show up there too, as symlinks to their transcript;
 /// `subagents` already covers them, so they are skipped. A command is running while some process
 /// still has its output file open: the command's own stdout. `open` holds those file names.
-fn tasks(tasks_dir: &Path, open: &HashSet<String>) -> Vec<Task> {
+fn tasks(tasks_dir: &Path, open: &HashSet<String>, transcript: &Path) -> Vec<Task> {
+    let labels = task_labels(transcript);
     newest(tasks_dir, ".output")
         .into_iter()
         .filter(|p| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file()))
         .filter_map(|p| {
             let name = p.file_name()?.to_str()?.to_string();
+            let id = name.strip_suffix(".output")?.to_string();
             Some(Task {
-                id: name.strip_suffix(".output")?.to_string(),
+                description: labels.get(&id).cloned().unwrap_or_default(),
+                id,
                 running: open.contains(&name),
                 last_activity: modified_ms(&p),
                 tail: read_tail(&p, 3),
             })
         })
         .collect()
+}
+
+/// Labels read so far from one transcript: the byte offset reached, background tool calls by tool_use id,
+/// and the label of each task id.
+#[derive(Default)]
+struct Labels {
+    offset: u64,
+    calls: HashMap<String, String>,
+    tasks: HashMap<String, String>,
+}
+
+static LABELS: std::sync::Mutex<Option<HashMap<PathBuf, Labels>>> = std::sync::Mutex::new(None);
+
+/// Task id to label for one transcript. Only the bytes appended since the last call are read, so a
+/// 40 MB transcript costs one full read per app run. A background call's result carries
+/// `toolUseResult.backgroundTaskId` (Bash) or `taskId` (Monitor) and points back to the call by tool_use id.
+fn task_labels(transcript: &Path) -> HashMap<String, String> {
+    let mut guard = LABELS.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = guard.get_or_insert_with(HashMap::new).entry(transcript.to_path_buf()).or_default();
+    let Ok(mut file) = fs::File::open(transcript) else { return entry.tasks.clone() };
+    if file.metadata().map_or(0, |m| m.len()) < entry.offset {
+        *entry = Labels::default();
+    }
+    let _ = file.seek(SeekFrom::Start(entry.offset));
+    let mut buf = vec![];
+    let _ = file.read_to_end(&mut buf);
+    // A line still being written is read again next time.
+    let end = buf.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    entry.offset += end as u64;
+    for line in String::from_utf8_lossy(&buf[..end]).lines() {
+        let call = line.contains("\"run_in_background\":true") || line.contains("\"name\":\"Monitor\"");
+        let result = line.contains("\"backgroundTaskId\"") || line.contains("\"taskId\"");
+        if !call && !result {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let content = v["message"]["content"].as_array().cloned().unwrap_or_default();
+        for c in &content {
+            if c["type"] == "tool_use" {
+                let input = &c["input"];
+                let label = input["description"].as_str().filter(|d| !d.trim().is_empty()).or_else(|| input["command"].as_str()?.lines().next());
+                if let (Some(id), Some(label)) = (c["id"].as_str(), label) {
+                    entry.calls.insert(id.to_string(), label.trim().to_string());
+                }
+            }
+        }
+        let r = &v["toolUseResult"];
+        let Some(task) = r["backgroundTaskId"].as_str().or_else(|| r["taskId"].as_str()) else { continue };
+        let label = content.iter().find_map(|c| entry.calls.get(c["tool_use_id"].as_str()?));
+        if let Some(label) = label.cloned() {
+            entry.tasks.insert(task.to_string(), label);
+        }
+    }
+    entry.tasks.clone()
 }
 
 /// `(pid, parent pid, command)` from `ps -Ao pid=,ppid=,comm=`.
@@ -251,7 +310,7 @@ pub fn session_activity(app: AppHandle, sessions: HashMap<String, u32>) -> Resul
             let transcript = find_transcript(&dirs, &id)?;
             let project = transcript.parent()?;
             let tasks = match &root {
-                Some(r) => tasks(&r.join(project.file_name()?).join(&id).join("tasks"), &open),
+                Some(r) => tasks(&r.join(project.file_name()?).join(&id).join("tasks"), &open, &transcript),
                 None => vec![],
             };
             Some((id.clone(), Activity { subagents: subagents(&project.join(&id)), tasks }))
@@ -478,6 +537,7 @@ pub fn session_digest(app: AppHandle, session_id: String) -> Result<Option<Sessi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("iketerm-activity-{name}-{}", std::process::id()));
@@ -576,10 +636,25 @@ mod tests {
         fs::write(dir.join("b2.output"), "").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(dir.join("b1.output"), dir.join("a9.output")).unwrap();
-        let mut got = tasks(&dir, &HashSet::from(["b1.output".to_string()]));
+        let mut got = tasks(&dir, &HashSet::from(["b1.output".to_string()]), &dir.join("none.jsonl"));
         got.sort_by(|a, b| a.id.cmp(&b.id));
         assert_eq!(got.iter().map(|t| (t.id.as_str(), t.running)).collect::<Vec<_>>(), [("b1", true), ("b2", false)]);
         assert_eq!(got[0].tail, "two\nthree\nfour");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn task_labels_read_appended_lines_only() {
+        let dir = temp("labels");
+        let path = dir.join("s.jsonl");
+        let call = |id: &str, input: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{input}}}]}}}}"#);
+        let result = |id: &str, task: &str| format!(r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"{id}"}}]}},"toolUseResult":{{"backgroundTaskId":"{task}"}}}}"#);
+        let first = [call("t1", r#"{"command":"npm run dev","description":"Start the dev app","run_in_background":true}"#), result("t1", "b1")].join("\n");
+        fs::write(&path, first + "\n").unwrap();
+        assert_eq!(task_labels(&path), HashMap::from([("b1".to_string(), "Start the dev app".to_string())]));
+        let more = [call("t2", r#"{"command":"cargo test\nmore","run_in_background":true}"#), result("t2", "b2")].join("\n");
+        fs::OpenOptions::new().append(true).open(&path).unwrap().write_all((more + "\n").as_bytes()).unwrap();
+        assert_eq!(task_labels(&path)["b2"], "cargo test");
         fs::remove_dir_all(&dir).unwrap();
     }
 

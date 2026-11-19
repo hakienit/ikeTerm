@@ -145,6 +145,8 @@ export type BackgroundTask = {
   running: boolean;
   lastActivity: number | null;
   tail: string;
+  /** What Claude said the command does, or its first line. Empty when unknown. */
+  description: string;
 };
 
 export type Activity = {

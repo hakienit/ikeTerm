@@ -126,7 +126,7 @@ export default function OfficeView({
         branch: branchOf(t, worktrees) ?? "",
         cpu: usage[t.id] ? usageText(usage[t.id]) : null,
         subs: (act?.subagents ?? []).map((s) => ({ id: s.id, type: s.agentType, description: s.description, done: s.finished })),
-        tasks: (act?.tasks ?? []).map((k) => ({ id: k.id, description: k.tail.split("\n").pop() || k.id, running: k.running })),
+        tasks: (act?.tasks ?? []).map((k) => ({ id: k.id, description: k.description || k.tail.split("\n").pop() || k.id, running: k.running })),
         // Claude Code's permission prompt takes 1, 2 or Esc; other questions are answered in the chat.
         ask: permission ? { q: a?.waitingFor ?? "", options: ["Cho phép", "Luôn cho phép", "Từ chối"] } : null,
         queued: queued[t.id] ?? null,
