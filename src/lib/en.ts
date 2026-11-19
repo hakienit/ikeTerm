@@ -857,6 +857,7 @@ export const en: Record<string, string> = {
   "Siêu tháp trên mây": "Tower above the clouds",
   "Hẻm phố neon": "Neon canyon",
   "Thành phố dưới biển": "Undersea city",
+  "Thành phố bo mạch": "Circuit-board city",
   "Ghế băng gỗ sơn": "Painted wooden bench",
   "Ghế bành nỉ": "Fabric armchair",
   "Ghế bar tròn": "Round bar stool",

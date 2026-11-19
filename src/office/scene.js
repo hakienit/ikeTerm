@@ -38,6 +38,7 @@ import mapOrbit from "./maps/orbit.js";
 import mapSkytower from "./maps/skytower.js";
 import mapCity from "./maps/city.js";
 import mapSea from "./maps/sea.js";
+import mapBoard from "./maps/board.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -285,6 +286,7 @@ export const OFFICE_MAPS = [
   ["airport", "P", "Sân bay", "Bộ 2 · K–T"],
   ["farm", "Q", "Nông trại", "Bộ 2 · K–T"],
   ["pyramid", "R", "Kim tự tháp bậc", "Bộ 2 · K–T"],
+  ["board", "M1", "Thành phố bo mạch", "Vĩ mô"],
   ["skytower", "M2", "Siêu tháp trên mây", "Vĩ mô"],
   ["launch", "M3", "Bãi phóng", "Vĩ mô"],
   ["dam", "M4", "Đập thủy điện", "Vĩ mô"],
@@ -481,6 +483,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     skytower: mapSkytower,
     city: mapCity,
     sea: mapSea,
+    board: mapBoard,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -964,6 +967,12 @@ export function mountOffice(root, callbacks, options) {
     "Siêu tháp trên mây": "Tower above the clouds",
     "Hẻm phố neon": "Neon canyon",
     "Thành phố dưới biển": "Undersea city",
+    "Thành phố bo mạch": "Circuit-board city",
+    "Quạt tản nhiệt": "Cooling fan",
+    "Quạt tản nhiệt · chạy nền": "Cooling fan · background",
+    "Cổng I/O · sảnh": "I/O ports · lobby",
+    "CPU · Monitor": "CPU · Monitor",
+    "Phòng PM · BIOS": "PM room · BIOS",
     "Vòm quan sát": "Observation dome",
     "Vòm quan sát · chạy nền": "Observation dome · background",
     "Âu tàu ngầm · sảnh": "Submarine pen · lobby",
@@ -3341,6 +3350,7 @@ export function mountOffice(root, callbacks, options) {
     skytower: mapSkytower(kit),
     city: mapCity(kit),
     sea: mapSea(kit),
+    board: mapBoard(kit),
   };
   let walkMapChips = null;
 
