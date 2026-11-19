@@ -44,6 +44,7 @@ import mapCloudcity from "./maps/cloudcity.js";
 import mapPlanet from "./maps/planet.js";
 import mapNeon from "./maps/neon.js";
 import mapBurrow from "./maps/burrow.js";
+import mapTinydesk from "./maps/tinydesk.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -293,6 +294,7 @@ export const OFFICE_MAPS = [
   ["airport", "P", "Sân bay", "Bộ 2 · K–T"],
   ["farm", "Q", "Nông trại", "Bộ 2 · K–T"],
   ["pyramid", "R", "Kim tự tháp bậc", "Bộ 2 · K–T"],
+  ["tinydesk", "S", "Văn phòng tí hon", "Bộ 2 · K–T"],
   ["board", "M1", "Thành phố bo mạch", "Vĩ mô"],
   ["skytower", "M2", "Siêu tháp trên mây", "Vĩ mô"],
   ["launch", "M3", "Bãi phóng", "Vĩ mô"],
@@ -499,6 +501,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     planet: mapPlanet,
     neon: mapNeon,
     burrow: mapBurrow,
+    tinydesk: mapTinydesk,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -988,6 +991,12 @@ export function mountOffice(root, callbacks, options) {
     "Hành tinh tí hon": "Tiny planet",
     "Mạng neon": "Neon graph",
     "Tổ kiến dưới đất": "Underground nest",
+    "Văn phòng tí hon": "Tiny office",
+    "Xấp giấy nhớ": "Sticky notes",
+    "Giấy nhớ · chạy nền": "Sticky notes · background",
+    "Tấm lót chuột · sảnh": "Mouse pad · lobby",
+    "Laptop · Monitor": "Laptop · Monitor",
+    "Phòng PM · điện thoại": "PM room · phone",
     "Hầm nấm": "Mushroom store",
     "Hầm nấm · chạy nền": "Mushroom store · background",
     "Cửa hang · sảnh": "Burrow mouth · lobby",
@@ -3399,6 +3408,7 @@ export function mountOffice(root, callbacks, options) {
     planet: mapPlanet(kit),
     neon: mapNeon(kit),
     burrow: mapBurrow(kit),
+    tinydesk: mapTinydesk(kit),
   };
   let walkMapChips = null;
 

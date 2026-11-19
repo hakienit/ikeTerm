@@ -863,6 +863,7 @@ export const en: Record<string, string> = {
   "Hành tinh tí hon": "Tiny planet",
   "Mạng neon": "Neon graph",
   "Tổ kiến dưới đất": "Underground nest",
+  "Văn phòng tí hon": "Tiny office",
   "Ghế băng gỗ sơn": "Painted wooden bench",
   "Ghế bành nỉ": "Fabric armchair",
   "Ghế bar tròn": "Round bar stool",
