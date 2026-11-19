@@ -37,6 +37,7 @@ import mapPyramid from "./maps/pyramid.js";
 import mapOrbit from "./maps/orbit.js";
 import mapSkytower from "./maps/skytower.js";
 import mapCity from "./maps/city.js";
+import mapSea from "./maps/sea.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -289,6 +290,7 @@ export const OFFICE_MAPS = [
   ["dam", "M4", "Đập thủy điện", "Vĩ mô"],
   ["city", "M6", "Hẻm phố neon", "Vĩ mô"],
   ["factory", "M8", "Đại xưởng pipeline", "Vĩ mô"],
+  ["sea", "M9", "Thành phố dưới biển", "Vĩ mô"],
 ];
 /**
  * What lies outside each map, so that no two look alike (the user: "phải khác biệt mỗi map"). The ground, the street,
@@ -478,6 +480,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     orbit: mapOrbit,
     skytower: mapSkytower,
     city: mapCity,
+    sea: mapSea,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -960,6 +963,11 @@ export function mountOffice(root, callbacks, options) {
     "Trạm quỹ đạo": "Orbital station",
     "Siêu tháp trên mây": "Tower above the clouds",
     "Hẻm phố neon": "Neon canyon",
+    "Thành phố dưới biển": "Undersea city",
+    "Vòm quan sát": "Observation dome",
+    "Vòm quan sát · chạy nền": "Observation dome · background",
+    "Âu tàu ngầm · sảnh": "Submarine pen · lobby",
+    "Vòm trung tâm · Monitor": "Central dome · Monitor",
     "Quán mì đêm": "Night noodle stall",
     "Quán mì · chạy nền": "Noodle stall · background",
     "Cổng neon · sảnh": "Neon gate · lobby",
@@ -3332,6 +3340,7 @@ export function mountOffice(root, callbacks, options) {
     orbit: mapOrbit(kit),
     skytower: mapSkytower(kit),
     city: mapCity(kit),
+    sea: mapSea(kit),
   };
   let walkMapChips = null;
 

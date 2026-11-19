@@ -500,6 +500,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "M4 · Hydro dam",
     "M6 · Neon canyon",
     "M8 · Pipeline factory",
+    "M9 · Undersea city",
   ]);
   // grouped by the draft set each map comes from
   await expect(page.locator("#of-map-menu .dd-label")).toHaveText(["Original", "IT offices", "Set 1 · A–J", "Set 2 · K–T", "Macro"]);
