@@ -27,6 +27,7 @@ export const en: Record<string, string> = {
   "Tài khoản & quota": "Accounts & quota",
   Quota: "Quota",
   "Làm mới": "Refresh",
+  "{time} trước": "{time} ago",
   "Usage details & history": "Usage details & history",
   "Manage Accounts…": "Manage Accounts…",
   "Theo session": "By session",

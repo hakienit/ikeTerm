@@ -12,7 +12,7 @@ use serde::Serialize;
 
 /// `cedar_ember=1` adds the reset bank (Claude Code /usage reads it the same way); the windows stay in the response.
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1";
-const CACHE_FOR: Duration = Duration::from_secs(5 * 60);
+const CACHE_FOR: Duration = Duration::from_secs(2 * 60);
 const USER_AGENT: &str = concat!("ikeTerm/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -143,6 +143,8 @@ pub struct Quotas {
     pub accounts: Vec<AccountQuota>,
     /// Seconds until the refresh button may be used again; 0 when it may be used now.
     pub refresh_in_secs: u64,
+    /// Age of the oldest cached quota returned, so the panel can say when it was read.
+    pub age_secs: u64,
 }
 
 impl QuotaCache {
@@ -171,7 +173,9 @@ impl QuotaCache {
             }
         }
         let accounts = dirs.iter().map(|d| self.get_or_fetch(d, || fetch(d))).collect();
-        Quotas { accounts, refresh_in_secs: self.refresh_wait() }
+        let map = self.entries.lock().unwrap();
+        let age_secs = dirs.iter().filter_map(|d| map.get(d)).map(|(at, _)| at.elapsed().as_secs()).max().unwrap_or(0);
+        Quotas { accounts, refresh_in_secs: self.refresh_wait(), age_secs }
     }
 }
 
@@ -296,9 +300,10 @@ mod tests {
         assert_eq!(calls.get(), 2, "cached");
         let refreshed = cache.all(&dirs, true, fetch);
         assert_eq!(calls.get(), 4, "a refresh asks again");
-        assert!(refreshed.refresh_in_secs > 290);
+        assert!(refreshed.refresh_in_secs > 110);
+        assert_eq!(refreshed.age_secs, 0, "just read");
         cache.all(&dirs, true, fetch);
-        assert_eq!(calls.get(), 4, "a second refresh within 5 minutes is ignored");
+        assert_eq!(calls.get(), 4, "a second refresh within 2 minutes is ignored");
     }
 
     #[test]

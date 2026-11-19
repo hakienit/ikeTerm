@@ -2037,12 +2037,13 @@ test("the quota popover shows only the account in use; other accounts live in Ma
   // Other accounts are not listed here.
   await expect(panel).not.toContainText("me@side.example");
   await expect(panel).not.toContainText("38%");
-  // Refresh asks again once, then waits 5 minutes.
+  // Refresh asks again once, then waits 2 minutes.
   const refresh = panel.getByRole("button", { name: "Làm mới" });
   await expect(refresh).toBeEnabled();
   await refresh.click();
   await expect(refresh).toBeDisabled();
-  await expect(refresh).toHaveAttribute("title", /^Làm mới được sau [45]:\d\d$/);
+  await expect(refresh).toHaveAttribute("title", /^Làm mới được sau [12]:\d\d$/);
+  await expect(panel).toContainText("vừa xong");
   expect((await callsTo(page, "account_quotas")).filter((c) => c.args.refresh)).toHaveLength(1);
   // Manage Accounts opens Settings › Accounts, where switching happens.
   await panel.getByRole("button", { name: /Manage Accounts/ }).click();

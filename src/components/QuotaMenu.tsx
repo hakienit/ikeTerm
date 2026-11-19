@@ -7,8 +7,9 @@ import { usePoll } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
 import type { AccountQuota, ClaudeAccount, Quotas } from "@/types";
 import { toast } from "@/lib/toast";
+import { elapsed } from "@/components/AgentStatus";
 
-const REFRESH_MS = 5 * 60_000;
+const REFRESH_MS = 2 * 60_000;
 
 /** When a window resets: the time today, else the weekday and date too, so a 7-day reset says which day. */
 export function resetTime(iso: string, lang: string, now = new Date()): string {
@@ -74,20 +75,24 @@ type Props = {
 /**
  * Top bar quota: an icon; a click shows every account's quota,
  * a button to switch to another (restarts the Claude tabs), and links to Usage and Accounts in Settings.
- * The bar shows the in-use account's windows beside the icon, so quota is read every 5 minutes
+ * The bar shows the in-use account's windows beside the icon, so quota is read every 2 minutes
  * (Rust caches it as long, so the endpoint is asked at most once per window).
  */
 export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
   const [open, setOpen] = useState(false);
   const lang = useLang();
   const [quotas, setQuotas] = useState<Record<string, AccountQuota>>({});
-  /** When the refresh button may be used again (ms). Rust allows one refresh per 5 minutes. */
+  /** When the refresh button may be used again (ms). Rust allows one refresh per 2 minutes. */
   const [refreshAt, setRefreshAt] = useState(0);
+  /** When the shown quota was read from the endpoint (ms); Rust may answer from its cache. */
+  const [readAt, setReadAt] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const root = useRef<HTMLDivElement>(null);
   const apply = (q: Quotas) => {
     setQuotas(Object.fromEntries(q.accounts.map((a) => [a.configDir, a])));
     setRefreshAt(Date.now() + q.refreshInSecs * 1000);
+    setReadAt(Date.now() - q.ageSecs * 1000);
+    setNow(Date.now());
   };
 
   usePoll(() => invoke<Quotas>("account_quotas", { refresh: false }), apply, [], REFRESH_MS);
@@ -98,6 +103,7 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
     return () => window.clearInterval(timer);
   }, [open]);
   const waitSecs = Math.max(0, Math.ceil((refreshAt - now) / 1000));
+  const ago = elapsed(readAt, now);
 
   useEffect(() => {
     if (!open) return;
@@ -155,6 +161,11 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
         >
           <div className="flex items-center justify-between pb-2">
             <span className="text-sm font-medium">{tr("Quota")}</span>
+            {readAt > 0 && (
+              <span className="ml-auto mr-1 text-xs text-muted-foreground tabular-nums">
+                {ago ? tr("{time} trước", { time: ago }) : tr("vừa xong")}
+              </span>
+            )}
             <Button
               variant="ghost"
               size="icon-sm"

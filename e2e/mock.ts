@@ -253,7 +253,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
               quota: { fiveHour: { usedPercent: 38, resetsAt: null }, sevenDay: { usedPercent: 16, resetsAt: null }, scoped: [], resets: [] },
             },
           ],
-          refreshInSecs: state.refreshedAt ? 300 : 0,
+          refreshInSecs: state.refreshedAt ? 120 : 0,
+          ageSecs: 0,
         };
       },
       claude_accounts: () => state.accounts ?? [{ id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true }],
