@@ -19,6 +19,7 @@ import mapDatacenter from "./maps/datacenter.js";
 import mapRgb from "./maps/rgb.js";
 import mapCampus from "./maps/campus.js";
 import mapZen from "./maps/zen.js";
+import mapFarm from "./maps/farm.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -253,6 +254,7 @@ export const OFFICE_MAPS = [
   ["campus", "B", "Khuôn viên", "Bộ 1 · A–J"],
   ["corridor", "D", "Hành lang phòng kính", "Bộ 1 · A–J"],
   ["zen", "G", "Nhà vườn Nhật", "Bộ 1 · A–J"],
+  ["farm", "Q", "Nông trại", "Bộ 2 · K–T"],
 ];
 /**
  * What lies outside each map, so that no two look alike (the user: "phải khác biệt mỗi map"). The ground, the street,
@@ -345,6 +347,8 @@ export const OUTSIDE = {
   campus: { ground: "grass", road: 0, props: [], build: null, trees: 60, hills: true, lake: true, seed: 43 }, // open country: meadows, woods, hills, a lake
   // the Japanese house: a hillside garden, woods round it, hills beyond
   zen: { ground: "grass", road: 0, props: [], build: null, trees: 50, hills: true, seed: 47 },
+  // the farm: a patchwork of neighbours' fields, hedgerow trees, hills
+  farm: { ground: "grass", road: 0, props: [], build: null, trees: 30, hills: true, fields: true, seed: 59 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -369,6 +373,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     rgb: mapRgb,
     campus: mapCampus,
     zen: mapZen,
+    farm: mapFarm,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -819,6 +824,7 @@ export function mountOffice(root, callbacks, options) {
     Gốc: "Original",
     "Văn phòng IT": "IT offices",
     "Bộ 1 · A–J": "Set 1 · A–J",
+    "Bộ 2 · K–T": "Set 2 · K–T",
     "Dãy phòng": "Row of rooms",
     "Loft gạch": "Brick loft",
     "Sàn mở": "Open floor",
@@ -832,6 +838,7 @@ export function mountOffice(root, callbacks, options) {
     "Studio RGB": "RGB studio",
     "Khuôn viên": "Campus",
     "Nhà vườn Nhật": "Japanese garden house",
+    "Nông trại": "Farm",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
     "Lối đi": "Aisle",
@@ -3126,6 +3133,7 @@ export function mountOffice(root, callbacks, options) {
     rgb: mapRgb(kit),
     campus: mapCampus(kit),
     zen: mapZen(kit),
+    farm: mapFarm(kit),
   };
   let walkMapChips = null;
 
@@ -5018,6 +5026,15 @@ export function mountOffice(root, callbacks, options) {
             [26 + r() * 18, 14 + r() * 10, 22 + r() * 14],
           ),
         );
+      }
+    if (o.fields)
+      // the neighbours' fields: a patchwork of crops round the farm, never in front of it
+      for (let k = 0; k < 26; k++) {
+        const a = r() * Math.PI * 2,
+          rad = Math.max(x1 - x0, zF - zB) / 2 + 10 + r() * 45,
+          x = xc + Math.cos(a) * rad,
+          z = zc + Math.sin(a) * rad;
+        if (!hides(x, z)) box(stdMat([0xd9b85a, 0x8fbf5a, 0x9a7048, 0xc9d46a, 0x6fa84f][k % 5], 0.95), 14 + r() * 12, 0.05, 10 + r() * 10, x, G0 - 0.05, z);
       }
     if (o.lake) {
       const lx = x0 - 24,

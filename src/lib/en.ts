@@ -838,6 +838,7 @@ export const en: Record<string, string> = {
   "Studio RGB": "RGB studio",
   "Khuôn viên": "Campus",
   "Nhà vườn Nhật": "Japanese garden house",
+  "Nông trại": "Farm",
   "Ghế băng gỗ sơn": "Painted wooden bench",
   "Ghế bành nỉ": "Fabric armchair",
   "Ghế bar tròn": "Round bar stool",

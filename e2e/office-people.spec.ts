@@ -88,24 +88,24 @@ test("with the people file, the Office seats a person for every agent and Settin
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Asset Office" }).click();
   await settings.getByRole("button", { name: "Tải bản xem trước" }).click();
   await expect(settings.locator("[aria-busy=false]")).toBeVisible({ timeout: 120_000 });
-  // the 13 maps, one page of people (16 of 40) and the 13 clips, and every material and scenery model, grouped by map
+  // the 14 maps, one page of people (16 of 40) and the 13 clips, and every material and scenery model, grouped by map
   const env = await page.evaluate(async () => {
     const E = (await import("/src/office/scene.js")).OFFICE_ENV;
     return { all: Object.values(E).flat().length, materials: E.materials.length };
   });
-  await expect(settings.locator("img")).toHaveCount(13 + 16 + 13 + env.all);
+  await expect(settings.locator("img")).toHaveCount(14 + 16 + 13 + env.all);
   // each map is a picture of its overview, under its id in the drafts
   const maps = settings.getByRole("region", { name: "Bản đồ" });
-  await expect(maps.locator("code")).toHaveText(["strip", "IT1", "IT2", "IT3", "IT4", "IT5", "IT6", "IT7", "IT9", "C", "B", "D", "G"]);
+  await expect(maps.locator("code")).toHaveText(["strip", "IT1", "IT2", "IT3", "IT4", "IT5", "IT6", "IT7", "IT9", "C", "B", "D", "G", "Q"]);
   // grouped by draft set, as on the drafts page; scenery by the maps that draw it
-  await expect(maps.locator("h4")).toHaveText([/^Gốc/, /^Văn phòng IT/, /^Bộ 1 · A–J/]);
+  await expect(maps.locator("h4")).toHaveText([/^Gốc/, /^Văn phòng IT/, /^Bộ 1 · A–J/, /^Bộ 2 · K–T/]);
   const models = settings.getByRole("region", { name: "Nội thất" });
   await expect(models.getByRole("group", { name: "Dùng chung nhiều bản đồ" })).toBeVisible();
   // the street round every building is shared; the open floor's low wooden cabinet is its own
   await expect(models.getByRole("group", { name: "Dùng chung nhiều bản đồ" }).getByRole("button", { name: "Đèn đường", exact: true })).toBeVisible();
   await expect(models.getByRole("group", { name: "IT1 · Sàn mở" }).getByRole("button", { name: "Tủ gỗ thấp" })).toBeVisible();
   await expect(settings.getByRole("region", { name: "Vật liệu" }).getByRole("group", { name: "Dùng chung nhiều bản đồ" })).toContainText("Nhựa đường");
-  expect(await maps.locator("img").evaluateAll((l) => l.map((i) => (i as HTMLImageElement).naturalWidth))).toEqual(Array(13).fill(1600));
+  expect(await maps.locator("img").evaluateAll((l) => l.map((i) => (i as HTMLImageElement).naturalWidth))).toEqual(Array(14).fill(1600));
   await expect(settings.getByRole("region", { name: "Nội thất" })).toContainText(`Nội thất · ${env.all - env.materials}`);
   const people = settings.getByRole("region", { name: "Nhân vật" });
   await expect(people).toContainText("Nhân vật · 40");
@@ -286,6 +286,7 @@ const MAP_IDS = process.env.MAPS?.split(",") ?? [
   "rgb",
   "campus",
   "zen",
+  "farm",
 ];
 
 test("every map keeps the spec's contract: a free start, checkpoints the player can walk to, agents in their own rooms", async ({ page }) => {
