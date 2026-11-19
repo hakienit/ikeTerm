@@ -26,6 +26,7 @@ import mapFactory from "./maps/factory.js";
 import mapTrain from "./maps/train.js";
 import mapAirport from "./maps/airport.js";
 import mapLaunch from "./maps/launch.js";
+import mapHq from "./maps/hq.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -256,6 +257,7 @@ export const OFFICE_MAPS = [
   ["scrum", "IT6", "Phòng Scrum", "Văn phòng IT"],
   ["tower", "IT7", "Tầng cao ốc", "Văn phòng IT"],
   ["rgb", "IT9", "Studio RGB", "Văn phòng IT"],
+  ["hq", "IT10", "Trụ sở hai tầng", "Văn phòng IT"],
   ["loft", "C", "Loft gạch", "Bộ 1 · A–J"],
   ["campus", "B", "Khuôn viên", "Bộ 1 · A–J"],
   ["corridor", "D", "Hành lang phòng kính", "Bộ 1 · A–J"],
@@ -382,6 +384,8 @@ export const OUTSIDE = {
   airport: { ground: "pavement", groundY: -3.0, road: 0, props: [], build: null, runway: true, hills: true, seed: 83 },
   // the spaceport: sand and scrub by the sea
   launch: { ground: "sand", road: 0, props: [], build: null, sea: true, trees: 14, seed: 89 },
+  // the tech HQ: a campus of glass office blocks along a tree-lined street
+  hq: { ground: "pavement", road: 11, lamp: "street_lamp_01", props: ["planter_box_02", "shrub_02"], build: "glass", h: [10, 18], streetTrees: true, seed: 97 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -413,6 +417,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     train: mapTrain,
     airport: mapAirport,
     launch: mapLaunch,
+    hq: mapHq,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -884,6 +889,7 @@ export function mountOffice(root, callbacks, options) {
     "Đoàn tàu tuyết": "Snow train",
     "Sân bay": "Airport",
     "Bãi phóng": "Launch site",
+    "Trụ sở hai tầng": "Two-storey HQ",
     "Vĩ mô": "Macro",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
@@ -3187,6 +3193,7 @@ export function mountOffice(root, callbacks, options) {
     train: mapTrain(kit),
     airport: mapAirport(kit),
     launch: mapLaunch(kit),
+    hq: mapHq(kit),
   };
   let walkMapChips = null;
 

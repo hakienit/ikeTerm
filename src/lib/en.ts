@@ -845,6 +845,7 @@ export const en: Record<string, string> = {
   "Đoàn tàu tuyết": "Snow train",
   "Sân bay": "Airport",
   "Bãi phóng": "Launch site",
+  "Trụ sở hai tầng": "Two-storey HQ",
   "Ghế băng gỗ sơn": "Painted wooden bench",
   "Ghế bành nỉ": "Fabric armchair",
   "Ghế bar tròn": "Round bar stool",
