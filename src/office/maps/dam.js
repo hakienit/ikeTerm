@@ -29,7 +29,14 @@ export default (kit) => {
         HUE = [0x4f8cff, 0xf59e42, 0x2bb7a3, 0xe5669a, 0x8fb83a, 0x7c7cf5];
       const terr = plans.map((p, i) => {
         const wts = p.proj.worktrees.map((wt) => ({ wt, w: Math.max(1, wt.agents.length) * SLOT }));
-        return { p, i, s: i % 2 ? 1 : -1, hue: HUE[i % HUE.length], wts, len: Math.max(12, wts.reduce((a, g) => a + g.w, 0) + WG * Math.max(0, wts.length - 1) + 2 * EDGE) };
+        return {
+          p,
+          i,
+          s: i % 2 ? 1 : -1,
+          hue: HUE[i % HUE.length],
+          wts,
+          len: Math.max(12, wts.reduce((a, g) => a + g.w, 0) + WG * Math.max(0, wts.length - 1) + 2 * EDGE),
+        };
       });
       const banks = [-1, 1].map((s) => ({ s, ts: terr.filter((t) => t.s === s), xr: (s * RW) / 2, xo: s * (RW / 2 + TD) }));
       for (const b of banks) b.ts.forEach((t, j) => (t.y = Y1 + RISE * j));
@@ -52,7 +59,7 @@ export default (kit) => {
       const zC1 = Math.min(...banks.map((b) => b.end)); // the crest's downstream edge
       for (const b of banks) {
         const t = b.ts.at(-1);
-        if (t) (t.z0 -= b.end - zC1), (t.len = t.z1 - t.z0); // the shorter bank's top terrace runs on to the dam
+        if (t) ((t.z0 -= b.end - zC1), (t.len = t.z1 - t.z0)); // the shorter bank's top terrace runs on to the dam
         b.steps.push({ z1: t ? zC1 + (HC - b.top) * PER : ZF, z0: zC1, ylo: b.top, yhi: HC }); // a bank without terraces climbs all the way
         b.rx0 = Math.min(b.xr, b.xr + b.s * RS); // the strip on the bank's side of the river's edge
         b.rx1 = Math.max(b.xr, b.xr + b.s * RS);
@@ -69,7 +76,13 @@ export default (kit) => {
         conc = toon(0xc9c4ba),
         gl = glow(0xcfe6ff, { transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
       const sign = (text, x, y, z, color) => {
-        const l = label(text, { kind: "sign", size: 0.3, color: color ?? T.ui["--text"], plate: T.ui["--card"] + "ee", edge: (color ?? T.ui["--gold"]) + "88" });
+        const l = label(text, {
+          kind: "sign",
+          size: 0.3,
+          color: color ?? T.ui["--text"],
+          plate: T.ui["--card"] + "ee",
+          edge: (color ?? T.ui["--gold"]) + "88",
+        });
         l.position.set(x, y, z);
         add(l);
       };
@@ -148,10 +161,21 @@ export default (kit) => {
         XO = XW + 10; // the cliffs' outer edge
       // the river from the foot of the dam to the front, the lowlands either side of it at the front
       add(M(G.box, water(RW, zFront - zC1), [0, -1.5, (zC1 + zFront) / 2], [RW, 0.1, zFront - zC1]));
-      for (const s of [-1, 1]) add(walkOn(M(G.box, toon(0xffffff, { map: kit.floorTex(["#5f8a4a", "#6a9a52", "grass"], [4, 3]) }), [(s * (RW / 2 + XO)) / 2, -1.2, (ZF + zFront) / 2], [XO - RW / 2, 2.4, zFront - ZF])));
+      for (const s of [-1, 1])
+        add(
+          walkOn(
+            M(
+              G.box,
+              toon(0xffffff, { map: kit.floorTex(["#5f8a4a", "#6a9a52", "grass"], [4, 3]) }),
+              [(s * (RW / 2 + XO)) / 2, -1.2, (ZF + zFront) / 2],
+              [XO - RW / 2, 2.4, zFront - ZF],
+            ),
+          ),
+        );
       // the road along the front, across the bridge
       add(walkOn(M(G.box, realMat("asphalt", 2 * XO, GAP + 2), [0, -0.05, (ZF + GAP + 1) / 2], [2 * XO, 0.1, GAP + 2])));
-      for (const s of [-1, 1]) add(B(RW, 0.08, 0.15, 0, 0, s < 0 ? ZF + 0.08 : GAP + 0.92, steel), B(RW, 1.0, 0.04, 0, 0.08, s < 0 ? ZF + 0.08 : GAP + 0.92, gl));
+      for (const s of [-1, 1])
+        add(B(RW, 0.08, 0.15, 0, 0, s < 0 ? ZF + 0.08 : GAP + 0.92, steel), B(RW, 1.0, 0.04, 0, 0.08, s < 0 ? ZF + 0.08 : GAP + 0.92, gl));
       add(B(RW, 1.5, GAP + 2, 0, -1.6, (ZF + GAP + 1) / 2, conc));
       // ── each bank: the rock under its terraces, the cliff behind them, the stairs at the river's edge ──
       const decks = [],
@@ -162,7 +186,7 @@ export default (kit) => {
         // the cliff behind the halls, its top uneven
         for (let z = ZF, k = 0; z > zC0 - 2; z -= 9, k++) {
           const h = HC + 6 + ((k * 7) % 5) * 1.6;
-          add(B(XO - XW, h + 2, 9.2, s * (XW + XO) / 2, -2, z - 4.5, rock(9, h)));
+          add(B(XO - XW, h + 2, 9.2, (s * (XW + XO)) / 2, -2, z - 4.5, rock(9, h)));
         }
         for (const t of b.ts) {
           add(walkOn(B(TD, t.y + 2, t.len, bx, -2, (t.z0 + t.z1) / 2, rock(t.len, t.y))));
@@ -179,7 +203,8 @@ export default (kit) => {
             mz = (st2.z0 + st2.z1) / 2;
           // the rock under this stretch at the lower height, the stone steps on it in the strip by the river
           if (st2.ylo > 0) add(walkOn(B(TD, st2.ylo + 2, len, bx, -2, mz, rock(len, st2.ylo))));
-          for (let k = 0; k < n; k++) add(walkOn(B(RS, rise / n, run + 0.02, (b.rx0 + b.rx1) / 2, st2.ylo + k * (rise / n), st2.z1 - (k + 0.5) * run, toon(0xa39b8e))));
+          for (let k = 0; k < n; k++)
+            add(walkOn(B(RS, rise / n, run + 0.02, (b.rx0 + b.rx1) / 2, st2.ylo + k * (rise / n), st2.z1 - (k + 0.5) * run, toon(0xa39b8e))));
           add(walkOn(B(RS, Math.max(0.1, st2.ylo + 2), len, (b.rx0 + b.rx1) / 2, -2, mz, rock(len, 2))));
           stairs.push({ x0: b.rx0, z0: st2.z0, x1: b.rx1, z1: st2.z1, y0: st2.yhi, y1: st2.ylo, alongZ: true });
           // the cliff's face beside the stairs, so the stairs never open onto the drop
@@ -213,7 +238,8 @@ export default (kit) => {
           [RW * 0.6, HC, 1],
         ),
       );
-      for (let k = 0; k < 14; k++) add(M(G.sph, toon(0xf4fbff), [-RW * 0.28 + (k % 7) * RW * 0.093, -1.2, zC1 + 0.8 + Math.floor(k / 7) * 0.9], [0.8, 0.4, 0.7]));
+      for (let k = 0; k < 14; k++)
+        add(M(G.sph, toon(0xf4fbff), [-RW * 0.28 + (k % 7) * RW * 0.093, -1.2, zC1 + 0.8 + Math.floor(k / 7) * 0.9], [0.8, 0.4, 0.7]));
       // the crest's rails: on the downstream edge, open where the stairs arrive; on the reservoir's side, open at the dock
       {
         const gaps = banks.map((b) => [b.rx0 - 0.1, b.rx1 + 0.1]).sort((a, b) => a[0] - b[0]);
@@ -227,7 +253,8 @@ export default (kit) => {
           [3, XW],
         ])
           add(B(q - p, 1.1, 0.25, (p + q) / 2, HC, zC0 + 0.12, conc));
-        for (let x = -XW + 3; x < XW; x += 8) add(M(G.cyl, steel, [x, HC + 2.2, zC0 + 0.3], [0.08, 4.4, 0.08]), M(G.sph, glow(0xfff1d0), [x, HC + 4.4, zC0 + 0.3], [0.25, 0.25, 0.25]));
+        for (let x = -XW + 3; x < XW; x += 8)
+          add(M(G.cyl, steel, [x, HC + 2.2, zC0 + 0.3], [0.08, 4.4, 0.08]), M(G.sph, glow(0xfff1d0), [x, HC + 4.4, zC0 + 0.3], [0.25, 0.25, 0.25]));
         sign("Hành lang điều khiển · Monitor", 0, HC + 4.6, zC1 - 0.4, "#5ad1ff");
       }
       // the reservoir, its dock at the crest's height
@@ -249,11 +276,12 @@ export default (kit) => {
         ];
         for (const [x, z] of pts) {
           const top = HC + 18;
-          for (const dx of [-1, 1]) for (const dz of [-1, 1]) {
-            const leg = M(G.box, steel, [x + dx * 0.8, top / 2 + HC / 2 + 3, z + dz * 0.8], [0.12, top - HC - 6, 0.12]);
-            leg.rotation.set(dz * 0.06, 0, -dx * 0.06);
-            add(leg);
-          }
+          for (const dx of [-1, 1])
+            for (const dz of [-1, 1]) {
+              const leg = M(G.box, steel, [x + dx * 0.8, top / 2 + HC / 2 + 3, z + dz * 0.8], [0.12, top - HC - 6, 0.12]);
+              leg.rotation.set(dz * 0.06, 0, -dx * 0.06);
+              add(leg);
+            }
           add(B(5, 0.15, 0.15, x, top - 2, z, steel), B(3.4, 0.15, 0.15, x, top, z, steel));
         }
         for (const dx of [-2.4, 0, 2.4]) {
@@ -377,7 +405,11 @@ export default (kit) => {
               });
               look += 4;
               const lz = z - g.w / 2;
-              add(M(G.cyl, steel, [hf - s * 0.5, y + 3.5, lz], [0.09, 7, 0.09]), B(0.8, 0.2, 0.5, hf - s * 0.8, y + 7.0, lz, steel), B(0.7, 0.05, 0.4, hf - s * 0.8, y + 6.95, lz, glow(0xfff4d6)));
+              add(
+                M(G.cyl, steel, [hf - s * 0.5, y + 3.5, lz], [0.09, 7, 0.09]),
+                B(0.8, 0.2, 0.5, hf - s * 0.8, y + 7.0, lz, steel),
+                B(0.7, 0.05, 0.4, hf - s * 0.8, y + 6.95, lz, glow(0xfff4d6)),
+              );
               sign(`${wt.name}  ·  ${wt.branch}`, hf - s * 3.2, y + 3.0, lz);
               wt.ports.forEach(([port, cmd], pi) => {
                 const l = label(`:${port} ${cmd}`, { kind: "port", color: "#7cf0b9", size: 0.3 });
@@ -406,8 +438,15 @@ export default (kit) => {
         },
         // the boat dock on the reservoir: benches, a lantern; background sessions sit and watch the water
         yard(T2, R, LWd, LDp) {
-          if (!real("painted_wooden_bench", { w: 1.6 }, R.position.x - 1.8, R.position.z - LDp / 2 + 0.6, 0, HC)) R.add(B(1.6, 0.45, 0.5, -1.8, 0, -LDp / 2 + 0.6, toon(0x8a5f3c)));
-          const l = label("Bến thuyền · chạy nền", { kind: "sign", size: 0.3, color: T2.ui["--text"], plate: T2.ui["--card"] + "ee", edge: T2.ui["--gold"] + "88" });
+          if (!real("painted_wooden_bench", { w: 1.6 }, R.position.x - 1.8, R.position.z - LDp / 2 + 0.6, 0, HC))
+            R.add(B(1.6, 0.45, 0.5, -1.8, 0, -LDp / 2 + 0.6, toon(0x8a5f3c)));
+          const l = label("Bến thuyền · chạy nền", {
+            kind: "sign",
+            size: 0.3,
+            color: T2.ui["--text"],
+            plate: T2.ui["--card"] + "ee",
+            edge: T2.ui["--gold"] + "88",
+          });
           l.position.set(0, 2.6, 0);
           R.add(l);
           kit.yard.forEach((a) => (a.room = "yard"));

@@ -852,6 +852,7 @@ export const en: Record<string, string> = {
   "Thuyền buồm": "Sailing ship",
   "Đập thủy điện": "Hydro dam",
   "Làng nhà cây": "Treehouse village",
+  "Kim tự tháp bậc": "Step pyramid",
   "Ghế băng gỗ sơn": "Painted wooden bench",
   "Ghế bành nỉ": "Fabric armchair",
   "Ghế bar tròn": "Round bar stool",

@@ -96,7 +96,7 @@ const GROUPS = [
   ]},
   { name: "Nhóm 3: nửa thật nửa huyền thoại", note: "Làm được, không tính là bối cảnh thật; làm sau nhóm 2.", maps: [
     ["L", "Làng nhà trên cây", "Ý tưởng thật, nhưng trên cây khổng lồ", "done"],
-    ["R", "Kim tự tháp bậc có vườn treo", "Có thật trong lịch sử, vẽ như truyền thuyết"],
+    ["R", "Kim tự tháp bậc có vườn treo", "Có thật trong lịch sử, vẽ như truyền thuyết", "done"],
   ]},
   { name: "Nhóm 4: giả tưởng, viễn tưởng, trừu tượng", note: "Không tính vào 20 bản đồ thật.", maps: [
     ["F", "Trạm không gian", "Chủ yếu bay tự do"],
@@ -120,7 +120,7 @@ const DRAFT = { A: "tower", B: "campus", C: "loft", D: "plan", E: "atrium", F: "
   M1: "m-board", M2: "m-tower", M3: "m-launch", M4: "m-dam", M5: "m-git", M6: "m-city", M7: "m-cloud", M8: "m-factory", M9: "m-sea", M10: "m-planet" };
 const LAYOUTS = "ui-sandbox/2026-11-17-office-layouts.html";
 // The overview of each map built so far (taken by e2e/office-people.spec.ts with MAP_SHOTS=1), by its id here.
-const SHOT = { strip: "strip", C: "loft", IT1: "pods", IT7: "tower", IT4: "garage", D: "corridor", IT5: "cubicles", IT6: "scrum", IT2: "noc", IT3: "datacenter", IT9: "rgb", B: "campus", G: "zen", Q: "farm", O: "castle", N: "market", M8: "factory", H: "train", P: "airport", M3: "launch", IT10: "hq", E: "atrium", A: "cutaway", I: "street", K: "ship", M4: "dam", L: "treehouse" };
+const SHOT = { strip: "strip", C: "loft", IT1: "pods", IT7: "tower", IT4: "garage", D: "corridor", IT5: "cubicles", IT6: "scrum", IT2: "noc", IT3: "datacenter", IT9: "rgb", B: "campus", G: "zen", Q: "farm", O: "castle", N: "market", M8: "factory", H: "train", P: "airport", M3: "launch", IT10: "hq", E: "atrium", A: "cutaway", I: "street", K: "ship", M4: "dam", L: "treehouse", R: "pyramid" };
 const shotOf = (id) => `../public/office/maps/${SHOT[id]}.webp`;
 const KEY = "office-maps-checks";
 let checks = {};

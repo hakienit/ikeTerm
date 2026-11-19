@@ -28,10 +28,18 @@ export default (kit) => {
       const cafe = push({ kind: "cafe", w: 10, F: 2, paint: 0xf6eedd });
       const reps = plans.map((p, i) => {
         const most = Math.max(1, ...p.proj.worktrees.map((wt) => wt.agents.length));
-        return push({ kind: "repo", p, i, w: Math.max(10, most * SLOT + 3.2), F: Math.max(2, p.proj.worktrees.length), paint: PAINT[i % PAINT.length], hue: HUE[i % HUE.length] });
+        return push({
+          kind: "repo",
+          p,
+          i,
+          w: Math.max(10, most * SLOT + 3.2),
+          F: Math.max(2, p.proj.worktrees.length),
+          paint: PAINT[i % PAINT.length],
+          hue: HUE[i % HUE.length],
+        });
       });
       const sta = push({ kind: "station", w: Math.max(10, st.SW + 1.2), F: 2, paint: 0xdfe6ee });
-      for (const h of houses) (h.x0 -= at / 2), (h.x1 -= at / 2), (h.mid = (h.x0 + h.x1) / 2), (h.zb = h === sta ? Math.min(zB, -st.SD - 0.4) : zB);
+      for (const h of houses) ((h.x0 -= at / 2), (h.x1 -= at / 2), (h.mid = (h.x0 + h.x1) / 2), (h.zb = h === sta ? Math.min(zB, -st.SD - 0.4) : zB));
       const x0 = houses[0].x0,
         x1 = houses.at(-1).x1;
       // ── helpers ──
@@ -45,7 +53,13 @@ export default (kit) => {
         conc = toon(0xcfc8c0),
         gl = glow(0xcfe6ff, { transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
       const sign = (text, x, y, z, color) => {
-        const l = label(text, { kind: "sign", size: 0.3, color: color ?? T.ui["--text"], plate: T.ui["--card"] + "ee", edge: (color ?? T.ui["--gold"]) + "88" });
+        const l = label(text, {
+          kind: "sign",
+          size: 0.3,
+          color: color ?? T.ui["--text"],
+          plate: T.ui["--card"] + "ee",
+          edge: (color ?? T.ui["--gold"]) + "88",
+        });
         l.position.set(x, y, z);
         add(l);
       };
@@ -175,25 +189,54 @@ export default (kit) => {
         for (let k = 0; k < F; k++) {
           const y = k * FH;
           // the floor: cement tiles in the rooms; upstairs the slab under them, open over the flights
-          add(walkOn(M(G.box, tiles(w - 0.6, core ? -core.zCore : D, k + (h.i ?? 0)), [mid, y + 0.01, core ? core.zCore / 2 : zb / 2], [w - 0.6, 0.02, core ? -core.zCore : D])));
+          add(
+            walkOn(
+              M(
+                G.box,
+                tiles(w - 0.6, core ? -core.zCore : D, k + (h.i ?? 0)),
+                [mid, y + 0.01, core ? core.zCore / 2 : zb / 2],
+                [w - 0.6, 0.02, core ? -core.zCore : D],
+              ),
+            ),
+          );
           if (k > 0) {
             const rects = core
-              ? [{ x0: a, z0: core.zCore, x1: b, z1: BAL, y }, ...core.landings(y), ...(k === F - 1 ? [{ x0: core.xs0, z0: core.bands[k % 2][0] - 0.1, x1: core.xs1, z1: core.bands[k % 2][1] + 0.1, y }] : [])]
+              ? [
+                  { x0: a, z0: core.zCore, x1: b, z1: BAL, y },
+                  ...core.landings(y),
+                  ...(k === F - 1 ? [{ x0: core.xs0, z0: core.bands[k % 2][0] - 0.1, x1: core.xs1, z1: core.bands[k % 2][1] + 0.1, y }] : []),
+                ]
               : [{ x0: a, z0: zb, x1: b, z1: BAL, y }];
             if (core) decks.push(...rects);
-            for (const r of rects) add(Object.assign(walkOn(B(r.x1 - r.x0, SLAB, r.z1 - r.z0, (r.x0 + r.x1) / 2, y - SLAB, (r.z0 + r.z1) / 2, conc)), { castShadow: false }));
+            for (const r of rects)
+              add(Object.assign(walkOn(B(r.x1 - r.x0, SLAB, r.z1 - r.z0, (r.x0 + r.x1) / 2, y - SLAB, (r.z0 + r.z1) / 2, conc)), { castShadow: false }));
             // the balcony: tiles, a wrought-iron rail, pots of flowers at its ends
             add(walkOn(M(G.box, tiles(w - 0.6, BAL, 1), [mid, y + 0.01, BAL / 2], [w - 0.6, 0.02, BAL])));
-            add(B(w - 0.6, 0.95, 0.04, mid, y + 0.05, BAL - 0.05, bars), B(w - 0.6, 0.07, 0.1, mid, y + 1.0, BAL - 0.05, iron), B(w - 0.6, 0.06, 0.08, mid, y, BAL - 0.05, iron));
+            add(
+              B(w - 0.6, 0.95, 0.04, mid, y + 0.05, BAL - 0.05, bars),
+              B(w - 0.6, 0.07, 0.1, mid, y + 1.0, BAL - 0.05, iron),
+              B(w - 0.6, 0.06, 0.08, mid, y, BAL - 0.05, iron),
+            );
             for (const sx of [a + 0.8, b - 0.8])
-              add(B(0.45, 0.35, 0.35, sx, y + 0.02, BAL - 0.35, toon(0xb5573a)), M(G.sph, toon([0x4c9f6f, 0xff8fa3, 0x6dbb72][(k + h.x0) & 1 ? 0 : 2]), [sx, y + 0.6, BAL - 0.35], [0.32, 0.3, 0.32]));
+              add(
+                B(0.45, 0.35, 0.35, sx, y + 0.02, BAL - 0.35, toon(0xb5573a)),
+                M(G.sph, toon([0x4c9f6f, 0xff8fa3, 0x6dbb72][(k + h.x0) & 1 ? 0 : 2]), [sx, y + 0.6, BAL - 0.35], [0.32, 0.3, 0.32]),
+              );
           }
           // the ceiling under the next floor, a fan turning slowly in the morning heat
           const cd = core ? -core.zCore : D; // the ceiling stops at the stairwell, open over the flights
           add(M(G.plane, realMat("ceiling", w - 0.6, cd), [mid, y + FH - SLAB - 0.01, -cd / 2], [w - 0.6, cd, 1], [Math.PI / 2, 0, 0]));
           add(B(0.05, 0.5, 0.05, mid - 1.2, y + FH - SLAB - 0.5, -2.4, iron));
           for (let f = 0; f < 3; f++) {
-            const bl = B(1.3, 0.03, 0.22, mid - 1.2 + Math.cos((f * 2 * Math.PI) / 3) * 0.65, y + FH - SLAB - 0.55, -2.4 + Math.sin((f * 2 * Math.PI) / 3) * 0.65, wood);
+            const bl = B(
+              1.3,
+              0.03,
+              0.22,
+              mid - 1.2 + Math.cos((f * 2 * Math.PI) / 3) * 0.65,
+              y + FH - SLAB - 0.55,
+              -2.4 + Math.sin((f * 2 * Math.PI) / 3) * 0.65,
+              wood,
+            );
             bl.rotation.y = (-f * 2 * Math.PI) / 3;
             add(bl);
           }
@@ -204,13 +247,30 @@ export default (kit) => {
         // the roof: a flat slab with a parapet, a tiled eave over the top balcony, the water tank, the solar heater
         add(B(w, SLAB, D + BAL, mid, top - SLAB, (zb + BAL) / 2, conc), B(w, 0.9, 0.2, mid, top, BAL - 0.1, paint));
         {
-          const eave = B(w + 0.3, 0.12, 1.9, mid, top + 0.45, BAL - 0.2, keep("streetRoofTile", () => toon(0xffffff, { map: tex(32, 32, (g) => {
-            g.fillStyle = "#b5573a";
-            g.fillRect(0, 0, 32, 32);
-            g.fillStyle = "#8e3f28";
-            for (let i = 0; i < 32; i += 8) g.fillRect(0, i, 32, 2);
-            for (let i = 0; i < 32; i += 6) g.fillRect(i, 0, 1, 32);
-          }, [6, 2]) })));
+          const eave = B(
+            w + 0.3,
+            0.12,
+            1.9,
+            mid,
+            top + 0.45,
+            BAL - 0.2,
+            keep("streetRoofTile", () =>
+              toon(0xffffff, {
+                map: tex(
+                  32,
+                  32,
+                  (g) => {
+                    g.fillStyle = "#b5573a";
+                    g.fillRect(0, 0, 32, 32);
+                    g.fillStyle = "#8e3f28";
+                    for (let i = 0; i < 32; i += 8) g.fillRect(0, i, 32, 2);
+                    for (let i = 0; i < 32; i += 6) g.fillRect(i, 0, 1, 32);
+                  },
+                  [6, 2],
+                ),
+              }),
+            ),
+          );
           eave.rotation.x = 0.42;
           add(eave);
         }
@@ -300,7 +360,11 @@ export default (kit) => {
       const poles = [];
       for (let x = x0 + 3; x < x1 - 2; x += 14) poles.push(x);
       for (const px of poles) {
-        add(M(G.cyl, toon(0x9a9aa4), [px, 5, kerb], [0.14, 10, 0.14]), B(2.0, 0.1, 0.1, px, 8.6, kerb, toon(0x5a4636)), B(0.5, 0.7, 0.4, px, 6.6, kerb - 0.25, toon(0x8d8d99)));
+        add(
+          M(G.cyl, toon(0x9a9aa4), [px, 5, kerb], [0.14, 10, 0.14]),
+          B(2.0, 0.1, 0.1, px, 8.6, kerb, toon(0x5a4636)),
+          B(0.5, 0.7, 0.4, px, 6.6, kerb - 0.25, toon(0x8d8d99)),
+        );
       }
       for (let k = 0; k < poles.length - 1; k++) {
         const a = poles[k],
@@ -315,7 +379,14 @@ export default (kit) => {
         }
         for (let n = 1; n < 9; n++) {
           const u = n / 9;
-          add(M(G.sph, glow([0xff5a5a, 0xffc94a, 0xff8fb8, 0x4fd0c0, 0xff9a4a][(n + k) % 5]), [a + (b - a) * u, 7.4 - Math.sin(u * Math.PI) * 0.8, kerb - 0.6], [0.22, 0.3, 0.22]));
+          add(
+            M(
+              G.sph,
+              glow([0xff5a5a, 0xffc94a, 0xff8fb8, 0x4fd0c0, 0xff9a4a][(n + k) % 5]),
+              [a + (b - a) * u, 7.4 - Math.sin(u * Math.PI) * 0.8, kerb - 0.6],
+              [0.22, 0.3, 0.22],
+            ),
+          );
         }
       }
       const SC = [0xd9534f, 0x4f8cff, 0xf4f1ea, 0x3ecf8e, 0xf2c14e, 0x23232b];
@@ -418,7 +489,13 @@ export default (kit) => {
             [-2.6, 0.3, 0x3ecf8e],
           ])
             R.add(B(0.38, 0.3, 0.38, sx, 0, sz, toon(c)));
-          const l = label("Trà đá · chạy nền", { kind: "sign", size: 0.3, color: T2.ui["--text"], plate: T2.ui["--card"] + "ee", edge: T2.ui["--gold"] + "88" });
+          const l = label("Trà đá · chạy nền", {
+            kind: "sign",
+            size: 0.3,
+            color: T2.ui["--text"],
+            plate: T2.ui["--card"] + "ee",
+            edge: T2.ui["--gold"] + "88",
+          });
           l.position.set(0, 2.4, 0);
           R.add(l);
           kit.yard.forEach((a) => (a.room = "yard"));

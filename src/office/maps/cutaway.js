@@ -70,7 +70,13 @@ export default (kit) => {
         conc = toon(0xcfc8c0),
         gl = glow(0xcfe6ff, { transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide });
       const sign = (text, x, y, z, color, p = kit.world) => {
-        const l = label(text, { kind: "sign", size: 0.3, color: color ?? T.ui["--text"], plate: T.ui["--card"] + "ee", edge: (color ?? T.ui["--gold"]) + "88" });
+        const l = label(text, {
+          kind: "sign",
+          size: 0.3,
+          color: color ?? T.ui["--text"],
+          plate: T.ui["--card"] + "ee",
+          edge: (color ?? T.ui["--gold"]) + "88",
+        });
         l.position.set(x, y, z);
         p.add(l);
       };
@@ -141,7 +147,8 @@ export default (kit) => {
         if (k === N + 2) rects.push({ x0: xs0, z0: bands[k % 2][0] - 0.1, x1: xs1, z1: bands[k % 2][1] + 0.1, y }); // the roof covers the band no stair comes up
         decks.push(...rects);
         // the slabs throw no shadow: each floor is lit as by its own ceiling lights, not left dark under the one above
-        for (const r of rects) add(Object.assign(walkOn(B(r.x1 - r.x0, SLAB, r.z1 - r.z0, (r.x0 + r.x1) / 2, y - SLAB, (r.z0 + r.z1) / 2, conc)), { castShadow: false }));
+        for (const r of rects)
+          add(Object.assign(walkOn(B(r.x1 - r.x0, SLAB, r.z1 - r.z0, (r.x0 + r.x1) / 2, y - SLAB, (r.z0 + r.z1) / 2, conc)), { castShadow: false }));
       }
       const finish = (k) => (k === 0 ? realMat("floor", WO, D) : k <= N ? tint("floor", WO, D, floors[k - 1].hue, 0.12) : realMat("floor", WO, D));
       for (let k = 0; k <= N + 1; k++) {
@@ -232,7 +239,7 @@ export default (kit) => {
         for (let k = 0; k < 4; k++) add(B(1.8 - (k % 2) * 0.6, 0.07, 0.02, cmid - 0.3, 2.2 + k * 0.26, zB + 0.06, glow(0xf1ece4)));
         for (let x = cx0 + 1.4; x < x1 - 1.4; x += 3.2) {
           add(M(G.cyl, toon(0xc79a66), [x, 0.74, zF - 1.6], [0.6, 0.05, 0.6]), M(G.cyl, steel, [x, 0.37, zF - 1.6], [0.06, 0.74, 0.06]));
-          for (const s of [-1, 1]) real("bar_chair_round_01", { h: 0.75 }, x + s * 0.8, zF - 1.6, s * Math.PI / 2);
+          for (const s of [-1, 1]) real("bar_chair_round_01", { h: 0.75 }, x + s * 0.8, zF - 1.6, (s * Math.PI) / 2);
         }
         roomName("Café", cmid, 3.3, zc);
         WK.zones.push({ name: "Café", x0: cx0, z0: zB, x1, z1: zF, y: 0 });
@@ -345,8 +352,7 @@ export default (kit) => {
               add(B(b - a, 2.9, 0.05, (a + b) / 2, yM, bz, gl), B(b - a, 0.08, 0.08, (a + b) / 2, yM + 2.9, bz, steel));
             for (const x of [ax, bx]) add(B(0.05, 2.9, bz - az, x, yM, (az + bz) / 2, gl));
             add(B(5.6, 0.74, 1.6, mx, yM, (az + bz) / 2 + 0.2, oak, 0.02));
-            for (let k = 0; k < 4; k++)
-              for (const s of [-1, 1]) add(B(0.5, 0.45, 0.5, mx - 2.1 + k * 1.4, yM, (az + bz) / 2 + 0.2 + s * 1.3, toon(0x3a3d46)));
+            for (let k = 0; k < 4; k++) for (const s of [-1, 1]) add(B(0.5, 0.45, 0.5, mx - 2.1 + k * 1.4, yM, (az + bz) / 2 + 0.2 + s * 1.3, toon(0x3a3d46)));
             add(B(3.4, 1.2, 0.05, mx, yM + 1.1, zB + 0.04, white));
             sign("Phòng họp", mx, yM + 3.3, bz);
             WK.zones.push({ name: "Phòng họp", x0: ax, z0: az, x1: bx, z1: bz, y: yM });
@@ -362,16 +368,31 @@ export default (kit) => {
         yard(T2, R, LWd, LDp) {
           R.add(walkOn(M(G.box, realMat("floor", LWd, LDp), [0, 0.03, 0], [LWd, 0.06, LDp])));
           for (const s of [-1, 1]) {
-            R.add(M(G.box, toon(0xffffff, { map: kit.floorTex(["#4f9a5c", "#5fae6b", "grass"], [3, 1]) }), [s * (LWd / 2 - 2.2), 0.08, -LDp / 2 + 1.4], [3.6, 0.1, 2.0]));
+            R.add(
+              M(
+                G.box,
+                toon(0xffffff, { map: kit.floorTex(["#4f9a5c", "#5fae6b", "grass"], [3, 1]) }),
+                [s * (LWd / 2 - 2.2), 0.08, -LDp / 2 + 1.4],
+                [3.6, 0.1, 2.0],
+              ),
+            );
             real("planter_box_02", { w: 1.6 }, s * (LWd / 2 - 0.8), LDp / 2 - 0.8, Math.PI / 2, 0, R);
           }
           // the pergola over the middle, string lights between its posts
           for (const sx of [-1, 1]) for (const sz of [-1, 1]) R.add(B(0.18, 2.6, 0.18, sx * 3, 0, sz * 1.8, toon(0x8a5f3c)));
           for (let k = 0; k < 9; k++) R.add(B(0.1, 0.12, 4.0, -3 + k * 0.75, 2.6, 0, toon(0x8a5f3c)));
-          for (let k = 0; k < 14; k++) R.add(M(G.sph, glow([0xffd08a, 0xfff1d0][k % 2]), [-3 + k * 0.46, 2.35 - Math.sin((k / 13) * Math.PI) * 0.3, 1.8], [0.07, 0.07, 0.07]));
+          for (let k = 0; k < 14; k++)
+            R.add(M(G.sph, glow([0xffd08a, 0xfff1d0][k % 2]), [-3 + k * 0.46, 2.35 - Math.sin((k / 13) * Math.PI) * 0.3, 1.8], [0.07, 0.07, 0.07]));
           if (!real("outdoor_table_chair_set_01", { w: 2.0 }, 0, -0.2, 0, 0, R)) R.add(B(1.6, 0.74, 0.9, 0, 0, -0.2, oak));
-          for (const s of [-1, 1]) if (!real("painted_wooden_bench", { w: 1.8 }, s * 5.4, 0.6, s * Math.PI / 2, 0, R)) R.add(B(0.5, 0.45, 1.8, s * 5.4, 0, 0.6, oak));
-          const l = label("Vườn sân thượng · chạy nền", { kind: "sign", size: 0.3, color: T2.ui["--text"], plate: T2.ui["--card"] + "ee", edge: T2.ui["--gold"] + "88" });
+          for (const s of [-1, 1])
+            if (!real("painted_wooden_bench", { w: 1.8 }, s * 5.4, 0.6, (s * Math.PI) / 2, 0, R)) R.add(B(0.5, 0.45, 1.8, s * 5.4, 0, 0.6, oak));
+          const l = label("Vườn sân thượng · chạy nền", {
+            kind: "sign",
+            size: 0.3,
+            color: T2.ui["--text"],
+            plate: T2.ui["--card"] + "ee",
+            edge: T2.ui["--gold"] + "88",
+          });
           l.position.set(0, 3.4, 0);
           R.add(l);
           kit.yard.forEach((a) => (a.room = "yard"));

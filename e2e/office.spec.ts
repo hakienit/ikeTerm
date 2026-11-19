@@ -493,6 +493,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "O · Castle",
     "P · Airport",
     "Q · Farm",
+    "R · Step pyramid",
     "M3 · Launch site",
     "M4 · Hydro dam",
     "M8 · Pipeline factory",

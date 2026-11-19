@@ -25,7 +25,14 @@ export default (kit) => {
         HUE = [0xe5484d, 0x2bb7a3, 0xf2c14e, 0x7c7cf5, 0x4f8cff, 0x8fb83a];
       const segs = plans.map((p, i) => {
         const wts = p.proj.worktrees.map((wt) => ({ wt, w: Math.max(1, wt.agents.length) * SLOT }));
-        return { p, i, hue: HUE[i % HUE.length], wts, len: Math.max(10, wts.reduce((a, g) => a + g.w, 0) + WG * Math.max(0, wts.length - 1) + 2 * EDGE), y: Y0 + DY * (i + 1) };
+        return {
+          p,
+          i,
+          hue: HUE[i % HUE.length],
+          wts,
+          len: Math.max(10, wts.reduce((a, g) => a + g.w, 0) + WG * Math.max(0, wts.length - 1) + 2 * EDGE),
+          y: Y0 + DY * (i + 1),
+        };
       });
       const STERN = st.SW + 3.5,
         L = BOW + segs.reduce((a, s) => a + s.len, 0) + STERN,
@@ -56,7 +63,13 @@ export default (kit) => {
         sailM = toon(0xf4efe2),
         spar = toon(0x6b4a2f);
       const sign = (text, x, y, z, color) => {
-        const l = label(text, { kind: "sign", size: 0.3, color: color ?? T.ui["--text"], plate: T.ui["--card"] + "ee", edge: (color ?? T.ui["--gold"]) + "88" });
+        const l = label(text, {
+          kind: "sign",
+          size: 0.3,
+          color: color ?? T.ui["--text"],
+          plate: T.ui["--card"] + "ee",
+          edge: (color ?? T.ui["--gold"]) + "88",
+        });
         l.position.set(x, y, z);
         add(l);
       };
@@ -73,7 +86,8 @@ export default (kit) => {
         add(m);
         return true;
       };
-      const line = (pts, color = 0x3a3024) => add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p))), new THREE.LineBasicMaterial({ color })));
+      const line = (pts, color = 0x3a3024) =>
+        add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p))), new THREE.LineBasicMaterial({ color })));
       // planks: the hull's dark tarred strakes, the deck's pale scrubbed boards
       const planks = (key, bg, seam, rep) =>
         keep(`ship${key}`, () =>
@@ -101,8 +115,7 @@ export default (kit) => {
       hemi.groundColor.setHex(0x7fc4e8);
       // ── the pier: boards on piles, bollards along its edge, lamps, crates and barrels ──
       add(walkOn(M(G.box, realMat("floor", px1 - px0, PD + 0.4), [(px0 + px1) / 2, -0.15, (PD - 0.4) / 2], [px1 - px0, 0.3, PD + 0.4])));
-      for (let x = px0 + 0.5; x < px1; x += 3)
-        for (const z of [-0.3, PD - 0.2]) add(M(G.cyl, toon(0x4a3422), [x, -1.6, z], [0.22, 3.0, 0.22]));
+      for (let x = px0 + 0.5; x < px1; x += 3) for (const z of [-0.3, PD - 0.2]) add(M(G.cyl, toon(0x4a3422), [x, -1.6, z], [0.22, 3.0, 0.22]));
       const bollards = [];
       for (let x = sx0 + 4; x < sx0 + L - 2; x += 10) {
         add(M(G.cyl, iron, [x, 0.3, -0.15], [0.2, 0.6, 0.2]), M(G.cyl, iron, [x, 0.62, -0.15], [0.26, 0.08, 0.26]));
@@ -117,7 +130,8 @@ export default (kit) => {
         add(walkOn(M(G.box, hullM, [(x0 + x1) / 2, top - h / 2, zc], [x1 - x0, h, BEAM])));
         add(walkOn(M(G.box, deckM(x1 - x0, BEAM - 0.5), [(x0 + x1) / 2, top + 0.01, zc], [x1 - x0, 0.02, BEAM - 0.5])));
         // a white band under the rail, the dark bottom at the waterline
-        for (const z of [zH0 + 0.01, zH1 - 0.01]) add(B(x1 - x0, 0.28, 0.02, (x0 + x1) / 2, top - 0.5, z, toon(0xf4efe2)), B(x1 - x0, 0.6, 0.02, (x0 + x1) / 2, -0.9, z, toon(0x27406b)));
+        for (const z of [zH0 + 0.01, zH1 - 0.01])
+          add(B(x1 - x0, 0.28, 0.02, (x0 + x1) / 2, top - 0.5, z, toon(0xf4efe2)), B(x1 - x0, 0.6, 0.02, (x0 + x1) / 2, -0.9, z, toon(0x27406b)));
       };
       const bulwark = (x0, x1, top, gaps = []) => {
         for (const z of [zH0 - 0.12, zH1 + 0.12]) {
@@ -152,7 +166,10 @@ export default (kit) => {
         bs.rotation.z = Math.PI / 2 - 0.3;
         add(bs);
         // the forecastle's top, a step over the first stretch: the windlass and the bell on it
-        add(M(G.cyl, iron, [sx0 + BOW - 2.2, Y0 + 1.3, zc], [0.4, 0.8, 0.4], [Math.PI / 2, 0, 0]), M(G.tor, brass, [sx0 + BOW - 2.2, Y0 + 2.9, zc + 1.4], [0.25, 0.25, 0.25]));
+        add(
+          M(G.cyl, iron, [sx0 + BOW - 2.2, Y0 + 1.3, zc], [0.4, 0.8, 0.4], [Math.PI / 2, 0, 0]),
+          M(G.tor, brass, [sx0 + BOW - 2.2, Y0 + 2.9, zc + 1.4], [0.25, 0.25, 0.25]),
+        );
         add(B(0.1, 2.0, 0.1, sx0 + BOW - 2.2, Y0 + 0.93, zc + 1.4, spar));
         line([
           [sx0 - 5.4, Y0 + 3.2, zc],
@@ -184,11 +201,12 @@ export default (kit) => {
       segs.forEach((s, i) => bulwark(s.x0, s.x1, s.y, i === 0 ? [[gx - 0.8, gx + 0.8]] : []));
       bulwark(stX0, stX1, yS);
       // mooring lines from the bollards up to the rail
-      for (const x of bollards) line([
-        [x, 0.6, -0.15],
-        [x + 1.2, 1.0, -0.3],
-        [x + 2.0, Y0 + 1.0, zH0],
-      ]);
+      for (const x of bollards)
+        line([
+          [x, 0.6, -0.15],
+          [x + 1.2, 1.0, -0.3],
+          [x + 2.0, Y0 + 1.0, zH0],
+        ]);
       // ── the masts: one between two worktrees, its yards with the sails furled, its shrouds, a flag on top ──
       const mast = (x, y, hue, tall = 15) => {
         add(M(G.cyl, spar, [x, y + tall / 2, zc], [0.22, tall, 0.22]));
@@ -197,7 +215,10 @@ export default (kit) => {
           [tall * 0.66, BEAM * 0.68],
           [tall * 0.86, BEAM * 0.5],
         ]) {
-          add(M(G.cyl, spar, [x, y + h, zc], [0.09, w, 0.09], [Math.PI / 2, 0, 0]), M(G.cyl, sailM, [x + 0.12, y + h - 0.2, zc], [0.2, w * 0.92, 0.2], [Math.PI / 2, 0, 0]));
+          add(
+            M(G.cyl, spar, [x, y + h, zc], [0.09, w, 0.09], [Math.PI / 2, 0, 0]),
+            M(G.cyl, sailM, [x + 0.12, y + h - 0.2, zc], [0.2, w * 0.92, 0.2], [Math.PI / 2, 0, 0]),
+          );
         }
         add(M(G.cyl, spar, [x, y + tall * 0.55, zc], [0.9, 0.12, 0.9]));
         add(M(G.plane, toon(hue, { side: THREE.DoubleSide }), [x + 0.7, y + tall + 0.3, zc], [1.4, 0.8, 1]));
@@ -208,7 +229,14 @@ export default (kit) => {
               [x + dx, y + 0.9, z],
               [x, y + tall * 0.55, zc + (z > zc ? 0.4 : -0.4)],
             ]);
-        for (const dx of [-1, 1]) line([[x, y + tall * 0.95, zc], [x + dx * 7, y + 1, zc]], 0x5a4a36);
+        for (const dx of [-1, 1])
+          line(
+            [
+              [x, y + tall * 0.95, zc],
+              [x + dx * 7, y + 1, zc],
+            ],
+            0x5a4a36,
+          );
       };
       for (const s of segs) {
         let x = s.x0 + EDGE;
@@ -232,7 +260,10 @@ export default (kit) => {
           add(sp);
         }
         for (const z of [zH0 - 0.3, zH1 + 0.3]) real("wooden_lantern_01", { h: 0.9 }, stX1 - 0.4, z, 0, yS + 0.9);
-        add(M(G.cyl, spar, [stX1 + 0.2, yS + 2.5, zc], [0.06, 5, 0.06]), M(G.plane, toon(0x27406b, { side: THREE.DoubleSide }), [stX1 + 1.0, yS + 4.6, zc], [1.6, 1.0, 1]));
+        add(
+          M(G.cyl, spar, [stX1 + 0.2, yS + 2.5, zc], [0.06, 5, 0.06]),
+          M(G.plane, toon(0x27406b, { side: THREE.DoubleSide }), [stX1 + 1.0, yS + 4.6, zc], [1.6, 1.0, 1]),
+        );
         // the transom: the stern windows lit inside
         for (let k = 0; k < 4; k++) add(B(0.05, 0.7, 1.2, stX1 + 0.01, yS - 1.4, zc - 3 + k * 2, glow(0xffd08a)));
         sign("Buồng lái · Monitor", (stX0 + stX1) / 2, yS + 4.2, zD0, "#5ad1ff");
@@ -350,14 +381,25 @@ export default (kit) => {
             const rod = M(G.cyl, toon(0x3a3024), [x, 1.3, z + 1.2], [0.025, 3.2, 0.025]);
             rod.rotation.x = 0.9;
             R.add(rod);
-            R.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x, 2.3, z + 2.4), new THREE.Vector3(x, -0.4, z + 3.4)]), new THREE.LineBasicMaterial({ color: 0xf4f4f4 })));
+            R.add(
+              new THREE.Line(
+                new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x, 2.3, z + 2.4), new THREE.Vector3(x, -0.4, z + 3.4)]),
+                new THREE.LineBasicMaterial({ color: 0xf4f4f4 }),
+              ),
+            );
             const b = envModel("wooden_bucket_01", { h: 0.4 });
             if (b) {
               b.position.set(x + 0.6, 0, z - 0.2);
               R.add(b);
             }
           }
-          const l = label("Câu cá · chạy nền", { kind: "sign", size: 0.3, color: T2.ui["--text"], plate: T2.ui["--card"] + "ee", edge: T2.ui["--gold"] + "88" });
+          const l = label("Câu cá · chạy nền", {
+            kind: "sign",
+            size: 0.3,
+            color: T2.ui["--text"],
+            plate: T2.ui["--card"] + "ee",
+            edge: T2.ui["--gold"] + "88",
+          });
           l.position.set(0, 2.6, 0);
           R.add(l);
           kit.yard.forEach((a) => (a.room = "yard"));

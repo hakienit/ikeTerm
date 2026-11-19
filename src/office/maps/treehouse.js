@@ -25,7 +25,13 @@ export default (kit) => {
       const trees = plans.map((p, i) => {
         const wts = p.proj.worktrees,
           w = Math.max(10, Math.max(1, ...wts.map((wt) => wt.agents.length)) * SLOT + 5.2); // room to walk round the desks at both ends
-        return { p, i, hue: HUE[i % HUE.length], w, decks: wts.map((wt, k) => ({ wt, k, y: Y0 + RISE * k, z1: zf0 - k * (PD + RISE * PER), z0: zf0 - k * (PD + RISE * PER) - PD })) };
+        return {
+          p,
+          i,
+          hue: HUE[i % HUE.length],
+          w,
+          decks: wts.map((wt, k) => ({ wt, k, y: Y0 + RISE * k, z1: zf0 - k * (PD + RISE * PER), z0: zf0 - k * (PD + RISE * PER) - PD })),
+        };
       });
       const LOOK = { w: st.SW + 3, d: st.SD + 3, y: 3.4 },
         LG = LOOK.y * PER + 1.2; // the gap before the lookout: its stair
@@ -34,7 +40,7 @@ export default (kit) => {
       const lx0 = at - BG + LG;
       const total = lx0 + LOOK.w,
         sh = -total / 2;
-      for (const t of trees) (t.x0 += sh), (t.x1 += sh), (t.xc += sh);
+      for (const t of trees) ((t.x0 += sh), (t.x1 += sh), (t.xc += sh));
       const mx0 = lx0 + sh,
         mx1 = mx0 + LOOK.w,
         mz1 = zf0,
@@ -53,7 +59,13 @@ export default (kit) => {
         dark = toon(0x5a3a22),
         rope = toon(0xc9b38a);
       const sign = (text, x, y, z, color) => {
-        const l = label(text, { kind: "sign", size: 0.3, color: color ?? T.ui["--text"], plate: T.ui["--card"] + "ee", edge: (color ?? T.ui["--gold"]) + "88" });
+        const l = label(text, {
+          kind: "sign",
+          size: 0.3,
+          color: color ?? T.ui["--text"],
+          plate: T.ui["--card"] + "ee",
+          edge: (color ?? T.ui["--gold"]) + "88",
+        });
         l.position.set(x, y, z);
         add(l);
       };
@@ -111,7 +123,16 @@ export default (kit) => {
       hemi.color.setHex(0xe2ffd6);
       hemi.groundColor.setHex(0x2a3a22);
       // the forest floor, a dirt path along the front (the walkway)
-      add(walkOn(M(G.box, toon(0xffffff, { map: kit.floorTex(["#4f7f3e", "#5a8a46", "grass"], [(x1 - x0) / 4, (zFront - zBack) / 4]) }), [(x0 + x1) / 2, -0.05, (zBack + zFront) / 2], [x1 - x0, 0.1, zFront - zBack])));
+      add(
+        walkOn(
+          M(
+            G.box,
+            toon(0xffffff, { map: kit.floorTex(["#4f7f3e", "#5a8a46", "grass"], [(x1 - x0) / 4, (zFront - zBack) / 4]) }),
+            [(x0 + x1) / 2, -0.05, (zBack + zFront) / 2],
+            [x1 - x0, 0.1, zFront - zBack],
+          ),
+        ),
+      );
       add(M(G.box, toon(0x9a7a56), [(x0 + x1) / 2, 0.005, GAP / 2], [x1 - x0, 0.02, GAP + 0.4]));
       const decks = [],
         stairs = [];
@@ -123,7 +144,9 @@ export default (kit) => {
         const rail = (a, b, fixed, alongX) => {
           // posts and a rail between a and b, with the gaps in `open` left out
           let p = a;
-          for (const [g0, g1] of [...(open[alongX ? (fixed > (az + bz) / 2 ? "front" : "back") : fixed > (ax + bx) / 2 ? "right" : "left"] ?? []), [b, b]].sort((u, v) => u[0] - v[0])) {
+          for (const [g0, g1] of [...(open[alongX ? (fixed > (az + bz) / 2 ? "front" : "back") : fixed > (ax + bx) / 2 ? "right" : "left"] ?? []), [b, b]].sort(
+            (u, v) => u[0] - v[0],
+          )) {
             if (g0 > p + 0.1) {
               const len = g0 - p,
                 mid = (p + g0) / 2;
@@ -190,7 +213,8 @@ export default (kit) => {
               zA = d.z1,
               zB = lo.z0,
               n = Math.round(RISE / 0.2);
-            for (let s = 0; s < n; s++) add(walkOn(B(RS, RISE / n, (zB - zA) / n + 0.02, t.x1 - RS / 2, lo.y + s * (RISE / n), zB - (s + 0.5) * ((zB - zA) / n), wood)));
+            for (let s = 0; s < n; s++)
+              add(walkOn(B(RS, RISE / n, (zB - zA) / n + 0.02, t.x1 - RS / 2, lo.y + s * (RISE / n), zB - (s + 0.5) * ((zB - zA) / n), wood)));
             stairs.push({ x0: t.x1 - RS, z0: zA, x1: t.x1, z1: zB, y0: d.y, y1: lo.y, alongZ: true });
             for (const x of [t.x1 - RS - 0.05, t.x1 + 0.05]) {
               const r = walkOn(M(G.box, rope, [x, (lo.y + d.y) / 2 + 0.95, (zA + zB) / 2], [0.05, 0.05, Math.hypot(zB - zA, RISE)]));
@@ -219,7 +243,8 @@ export default (kit) => {
         const d = c.decks[0],
           xa = c.x0 - Y0 * PER,
           n = Math.round(Y0 / 0.2);
-        for (let s = 0; s < n; s++) add(walkOn(B((c.x0 - xa) / n + 0.02, Y0 / n, RS, xa + (s + 0.5) * ((c.x0 - xa) / n), s * (Y0 / n), d.z0 + 0.1 + RS / 2, wood)));
+        for (let s = 0; s < n; s++)
+          add(walkOn(B((c.x0 - xa) / n + 0.02, Y0 / n, RS, xa + (s + 0.5) * ((c.x0 - xa) / n), s * (Y0 / n), d.z0 + 0.1 + RS / 2, wood)));
         stairs.push({ x0: xa, z0: d.z0 + 0.1, x1: c.x0, z1: d.z0 + 0.1 + RS, y0: 0, y1: Y0 });
       }
       // ── the lookout on stilts beyond the last tree: the Monitor room, its stair up from the clearing ──
@@ -227,9 +252,13 @@ export default (kit) => {
         deck(mx0, mx1, mz0, mz1, LOOK.y, { left: [[mz1 - RS, mz1]] });
         const xa = mx0 - LOOK.y * PER,
           n = Math.round(LOOK.y / 0.2);
-        for (let s = 0; s < n; s++) add(walkOn(B((mx0 - xa) / n + 0.02, LOOK.y / n, RS, xa + (s + 0.5) * ((mx0 - xa) / n), s * (LOOK.y / n), mz1 - RS / 2, wood)));
+        for (let s = 0; s < n; s++)
+          add(walkOn(B((mx0 - xa) / n + 0.02, LOOK.y / n, RS, xa + (s + 0.5) * ((mx0 - xa) / n), s * (LOOK.y / n), mz1 - RS / 2, wood)));
         stairs.push({ x0: xa, z0: mz1 - RS, x1: mx0, z1: mz1, y0: 0, y1: LOOK.y });
-        add(M(G.cyl, dark, [mx1 - 0.5, LOOK.y + 3.5, mz0 + 0.5], [0.1, 7, 0.1]), M(G.plane, toon(0x5ad1ff, { side: THREE.DoubleSide }), [mx1, LOOK.y + 6.6, mz0 + 0.5], [1.2, 0.7, 1]));
+        add(
+          M(G.cyl, dark, [mx1 - 0.5, LOOK.y + 3.5, mz0 + 0.5], [0.1, 7, 0.1]),
+          M(G.plane, toon(0x5ad1ff, { side: THREE.DoubleSide }), [mx1, LOOK.y + 6.6, mz0 + 0.5], [1.2, 0.7, 1]),
+        );
         sign("Chòi quan sát · Monitor", (mx0 + mx1) / 2, LOOK.y + 4.0, mz1, "#5ad1ff");
       }
       // ferns, mossy rocks and mushrooms on the forest floor, clear of the path and the camp
@@ -239,7 +268,8 @@ export default (kit) => {
         if (c && Math.abs(x - c.xc) < 9) continue;
         if (k % 3 === 0) real("rock_moss_set_01", { w: 1.6 }, x, z, k);
         else if (!real("fern_02", { h: 1.0 }, x, z, k)) add(M(G.sph, leaf[1], [x, 0.4, z], [0.6, 0.4, 0.6]));
-        if (k % 4 === 1) add(M(G.cyl, toon(0xf4efe2), [x + 0.8, 0.15, z + 0.4], [0.06, 0.3, 0.06]), M(G.sph, toon(0xd9534f), [x + 0.8, 0.32, z + 0.4], [0.2, 0.1, 0.2]));
+        if (k % 4 === 1)
+          add(M(G.cyl, toon(0xf4efe2), [x + 0.8, 0.15, z + 0.4], [0.06, 0.3, 0.06]), M(G.sph, toon(0xd9534f), [x + 0.8, 0.32, z + 0.4], [0.2, 0.1, 0.2]));
       }
       // ── the PM's log cabin at the left of the clearing ──
       {
@@ -356,7 +386,13 @@ export default (kit) => {
             [0, 2.0, 0],
           ])
             R.add(M(G.cyl, bark, [x, 0.25, z], [0.25, 2.0, 0.25], [Math.PI / 2, ry, 0]));
-          const l = label("Lửa trại · chạy nền", { kind: "sign", size: 0.3, color: T2.ui["--text"], plate: T2.ui["--card"] + "ee", edge: T2.ui["--gold"] + "88" });
+          const l = label("Lửa trại · chạy nền", {
+            kind: "sign",
+            size: 0.3,
+            color: T2.ui["--text"],
+            plate: T2.ui["--card"] + "ee",
+            edge: T2.ui["--gold"] + "88",
+          });
           l.position.set(0, 2.4, 0);
           R.add(l);
           kit.yard.forEach((a) => (a.room = "yard"));
@@ -372,7 +408,8 @@ export default (kit) => {
           ])
             add(M(G.cone, toon(col), [cx + dx, 0.9, cz + 1.4], [1.4, 1.8, 1.6], [0, 0, 0], 0.02));
           add(B(0.12, 1.8, 0.12, cx, 0, cz - 0.8, dark), B(2.0, 1.0, 0.1, cx, 1.2, cz - 0.8, toon(0x8a5f3c)));
-          for (const dx of [-5.5, 5.5]) add(M(G.cyl, dark, [cx + dx, 1.4, cz - 1.2], [0.07, 2.8, 0.07]), M(G.sph, glow(0xffc46b), [cx + dx, 2.7, cz - 1.0], [0.2, 0.26, 0.2]));
+          for (const dx of [-5.5, 5.5])
+            add(M(G.cyl, dark, [cx + dx, 1.4, cz - 1.2], [0.07, 2.8, 0.07]), M(G.sph, glow(0xffc46b), [cx + dx, 2.7, cz - 1.0], [0.2, 0.26, 0.2]));
           real("wooden_crate_01", { h: 0.7 }, cx + 5.5, cz + 2.4, 0.4);
           roomName("Trại · sảnh", cx, 4.2, cz);
           kit.roomCenters.push({ name: "Sảnh", pos: new THREE.Vector3(cx, 0.6, GAP / 2 + 0.6), zoom: 1.5 });

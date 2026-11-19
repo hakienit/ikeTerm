@@ -33,6 +33,7 @@ import mapStreet from "./maps/street.js";
 import mapShip from "./maps/ship.js";
 import mapDam from "./maps/dam.js";
 import mapTreehouse from "./maps/treehouse.js";
+import mapPyramid from "./maps/pyramid.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -278,6 +279,7 @@ export const OFFICE_MAPS = [
   ["castle", "O", "Lâu đài", "Bộ 2 · K–T"],
   ["airport", "P", "Sân bay", "Bộ 2 · K–T"],
   ["farm", "Q", "Nông trại", "Bộ 2 · K–T"],
+  ["pyramid", "R", "Kim tự tháp bậc", "Bộ 2 · K–T"],
   ["launch", "M3", "Bãi phóng", "Vĩ mô"],
   ["dam", "M4", "Đập thủy điện", "Vĩ mô"],
   ["factory", "M8", "Đại xưởng pipeline", "Vĩ mô"],
@@ -399,15 +401,35 @@ export const OUTSIDE = {
   // the tech HQ: a campus of glass office blocks along a tree-lined street
   hq: { ground: "pavement", road: 11, lamp: "street_lamp_01", props: ["planter_box_02", "shrub_02"], build: "glass", h: [10, 18], streetTrees: true, seed: 97 },
   // the cutaway tower: downtown at sunset, towers of glass and concrete across a wide avenue
-  cutaway: { ground: "pavement", road: 14, lamp: "street_lamp_01", props: ["planter_box_02", "power_box_01"], build: "glass", h: [18, 34], streetTrees: true, seed: 101 },
+  cutaway: {
+    ground: "pavement",
+    road: 14,
+    lamp: "street_lamp_01",
+    props: ["planter_box_02", "power_box_01"],
+    build: "glass",
+    h: [18, 34],
+    streetTrees: true,
+    seed: 101,
+  },
   // the tube-house street: a busy town street, more tube houses across it, trees along the kerb
-  street: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "Barrel_02"], build: "shops", h: [8, 15], streetTrees: true, seed: 103 },
+  street: {
+    ground: "pavement",
+    road: 9,
+    lamp: "street_lamp_02",
+    props: ["planter_box_01", "Barrel_02"],
+    build: "shops",
+    h: [8, 15],
+    streetTrees: true,
+    seed: 103,
+  },
   // the sailing ship: open water round the pier, a far shore of palms, hills beyond
   ship: { ground: "grass", road: 0, props: [], build: null, river: true, hills: true, seed: 107 },
   // the dam: a mountain gorge, pine woods and hills round it
   dam: { ground: "grass", groundY: -2.2, road: 0, props: [], build: null, trees: 50, hills: true, pines: true, seed: 109 },
   // the treehouse village: deep forest all round, hills beyond
   treehouse: { ground: "grass", road: 0, props: [], build: null, trees: 80, hills: true, seed: 113 },
+  // the step pyramid: open desert, sand to the horizon
+  pyramid: { ground: "sand", road: 0, props: [], build: null, seed: 127 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
 OUTSIDE.default = OUTSIDE.pods;
@@ -446,6 +468,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     ship: mapShip,
     dam: mapDam,
     treehouse: mapTreehouse,
+    pyramid: mapPyramid,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -924,6 +947,12 @@ export function mountOffice(root, callbacks, options) {
     "Thuyền buồm": "Sailing ship",
     "Đập thủy điện": "Hydro dam",
     "Làng nhà cây": "Treehouse village",
+    "Kim tự tháp bậc": "Step pyramid",
+    "Ốc đảo": "Oasis",
+    "Ốc đảo · chạy nền": "Oasis · background",
+    "Quảng trường · sảnh": "Plaza · lobby",
+    "Đền · Monitor": "Temple · Monitor",
+    "Phòng PM · lều": "PM room · pavilion",
     "Lửa trại": "Campfire",
     "Lửa trại · chạy nền": "Campfire · background",
     "Trại · sảnh": "Camp · lobby",
@@ -2132,7 +2161,14 @@ export function mountOffice(root, callbacks, options) {
     R.position.set(x0 + SW / 2, WK.lay.stationY ?? 0, WK.lay.stationZ ?? -SD / 2);
     world.add(R);
     roomCenters.push({ name: "Phòng Monitor", pos: R.position.clone().add(new THREE.Vector3(0, 0.6, 0)), zoom: Math.min(1.5, 30 / Math.max(SW, SD)) });
-    WK.zones.push({ name: "Phòng Monitor", x0: R.position.x - SW / 2, z0: R.position.z - SD / 2, x1: R.position.x + SW / 2, z1: R.position.z + SD / 2, y: WK.lay.stationY });
+    WK.zones.push({
+      name: "Phòng Monitor",
+      x0: R.position.x - SW / 2,
+      z0: R.position.z - SD / 2,
+      x1: R.position.x + SW / 2,
+      z1: R.position.z + SD / 2,
+      y: WK.lay.stationY,
+    });
     const acc = new THREE.Color(T.ui["--acc"]).getHex();
     R.add(M(G.box, WK.lay.stationFloor?.(SW, SD) ?? realMat("floor", SW, SD), [0, -0.09, 0], [SW, 0.2, SD])); // its top 1 cm over the floor it stands on: level tops flickered
     if (!WK.lay.open) R.add(M(G.box, toon(T.wall[0]), [0, 1.8, -SD / 2], [SW, 3.8, 0.25]));
@@ -3263,6 +3299,7 @@ export function mountOffice(root, callbacks, options) {
     ship: mapShip(kit),
     dam: mapDam(kit),
     treehouse: mapTreehouse(kit),
+    pyramid: mapPyramid(kit),
   };
   let walkMapChips = null;
 
@@ -5098,7 +5135,7 @@ export function mountOffice(root, callbacks, options) {
       o.ground === "snow"
         ? stdMat(0xf2f6fa, 0.9)
         : o.ground === "sand"
-          ? stdMat(0xcfc3a6, 0.95)
+          ? stdMat(0xe0c493, 0.95) // warm sand: the paler tone read as grey in the evening light
           : toon(0xffffff, { map: floorTex(["#5f8a4a", "#557e42", "grass"], [far / 2, far / 2]) });
     const bark = stdMat(0x6b4f36, 0.9),
       leaf = [stdMat(0x4c8f4f, 0.85), stdMat(0x5fa05a, 0.85), stdMat(0x3f7a48, 0.85)];
@@ -5393,7 +5430,13 @@ export function mountOffice(root, callbacks, options) {
         .filter(inside)
         .map((s) => (s.alongZ ? s.y0 + ((s.y1 - s.y0) * (z - s.z0)) / (s.z1 - s.z0) : s.y0 + ((s.y1 - s.y0) * (x - s.x0)) / (s.x1 - s.x0)));
     let best = null;
-    for (const h of [0, ...walkDecks().filter(inside).map((d) => d.y), ...ramps])
+    for (const h of [
+      0,
+      ...walkDecks()
+        .filter(inside)
+        .map((d) => d.y),
+      ...ramps,
+    ])
       if (Math.abs(h - cur) <= 0.5 && (best === null || h > best)) best = h;
     if (best !== null && ramps.some((r) => r - best > 0.5 && r - best < 2.0)) return null; // no headroom under the low end of a ramp
     return best;
@@ -5739,7 +5782,10 @@ export function mountOffice(root, callbacks, options) {
     WK.pmRoom.updateMatrixWorld(true);
     const pm = WK.pmRoom.localToWorld((WK.pmSpawn ?? new THREE.Vector3(0.1, 0, 1.35)).clone());
     // each on the floor under its room's centre (a room on a deck is reached upstairs)
-    return [{ name: tr("Phòng PM"), x: pm.x, z: pm.z, y: walkLevelUnder(pm.x, pm.z, pm.y) }, ...roomCenters.map((r) => ({ name: tr(r.name), x: r.pos.x, z: r.pos.z, y: walkLevelUnder(r.pos.x, r.pos.z, r.pos.y - 0.6) }))];
+    return [
+      { name: tr("Phòng PM"), x: pm.x, z: pm.z, y: walkLevelUnder(pm.x, pm.z, pm.y) },
+      ...roomCenters.map((r) => ({ name: tr(r.name), x: r.pos.x, z: r.pos.z, y: walkLevelUnder(r.pos.x, r.pos.z, r.pos.y - 0.6) })),
+    ];
   }
   function walkNearestCheckpoint(x, z) {
     let best = null,
@@ -6005,7 +6051,10 @@ export function mountOffice(root, callbacks, options) {
   function walkSave() {
     if (!WK.placed) return;
     const r = (v) => Math.round(v * 100) / 100;
-    store(`office.pose.${WK.map}`, JSON.stringify({ x: r(WK.pos.x), y: walkLevel(WK.y), z: r(WK.pos.z), yaw: r(WK.yaw), camYaw: r(WK.camYaw), pitch: r(WK.pitch) }));
+    store(
+      `office.pose.${WK.map}`,
+      JSON.stringify({ x: r(WK.pos.x), y: walkLevel(WK.y), z: r(WK.pos.z), yaw: r(WK.yaw), camYaw: r(WK.camYaw), pitch: r(WK.pitch) }),
+    );
   }
   addEventListener("pagehide", () => WK.on && walkSave());
   /** Another map: the same data and theme, built again by the other layout. */
