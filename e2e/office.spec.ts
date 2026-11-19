@@ -477,6 +477,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "IT5 · Cubicle farm",
     "IT6 · Scrum room",
     "IT7 · Tower floor",
+    "IT9 · RGB studio",
     "C · Brick loft",
     "D · Glass corridor",
   ]);
