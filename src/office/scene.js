@@ -27,6 +27,7 @@ import mapTrain from "./maps/train.js";
 import mapAirport from "./maps/airport.js";
 import mapLaunch from "./maps/launch.js";
 import mapHq from "./maps/hq.js";
+import mapAtrium from "./maps/atrium.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -261,6 +262,7 @@ export const OFFICE_MAPS = [
   ["loft", "C", "Loft gạch", "Bộ 1 · A–J"],
   ["campus", "B", "Khuôn viên", "Bộ 1 · A–J"],
   ["corridor", "D", "Hành lang phòng kính", "Bộ 1 · A–J"],
+  ["atrium", "E", "Nhà kính bậc thang", "Bộ 1 · A–J"],
   ["zen", "G", "Nhà vườn Nhật", "Bộ 1 · A–J"],
   ["train", "H", "Đoàn tàu tuyết", "Bộ 1 · A–J"],
   ["market", "N", "Chợ nổi", "Bộ 2 · K–T"],
@@ -418,6 +420,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     airport: mapAirport,
     launch: mapLaunch,
     hq: mapHq,
+    atrium: mapAtrium,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -890,6 +893,7 @@ export function mountOffice(root, callbacks, options) {
     "Sân bay": "Airport",
     "Bãi phóng": "Launch site",
     "Trụ sở hai tầng": "Two-storey HQ",
+    "Nhà kính bậc thang": "Terraced greenhouse",
     "Vĩ mô": "Macro",
     "Pantry · chạy nền": "Pantry · background",
     "Hành lang": "Corridor",
@@ -3194,6 +3198,7 @@ export function mountOffice(root, callbacks, options) {
     airport: mapAirport(kit),
     launch: mapLaunch(kit),
     hq: mapHq(kit),
+    atrium: mapAtrium(kit),
   };
   let walkMapChips = null;
 
