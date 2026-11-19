@@ -240,12 +240,17 @@ export async function installTauri(page: Page, fake: Fake = {}) {
             {
               configDir: "/Users/me/.claude",
               status: "ok",
-              quota: { fiveHour: { usedPercent: 12, resetsAt: null }, sevenDay: { usedPercent: 40, resetsAt: "2026-11-22T23:00:00Z" } },
+              quota: {
+                fiveHour: { usedPercent: 12, resetsAt: null },
+                sevenDay: { usedPercent: 40, resetsAt: "2026-11-22T23:00:00Z" },
+                scoped: [{ name: "Fable", window: { usedPercent: 85, resetsAt: null } }],
+                resets: [],
+              },
             },
             {
               configDir: "/Users/me/.iketerm/claude-profiles/abc/home",
               status: "ok",
-              quota: { fiveHour: { usedPercent: 38, resetsAt: null }, sevenDay: { usedPercent: 16, resetsAt: null } },
+              quota: { fiveHour: { usedPercent: 38, resetsAt: null }, sevenDay: { usedPercent: 16, resetsAt: null }, scoped: [], resets: [] },
             },
           ],
           refreshInSecs: state.refreshedAt ? 300 : 0,

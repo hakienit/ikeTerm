@@ -2003,15 +2003,37 @@ test("the quota popover shows only the account in use; other accounts live in Ma
     ],
   } as any);
   const button = page.getByRole("button", { name: "Tài khoản & quota" });
+  // The bar shows the account in use's windows beside the icon, before the popover opens.
+  await expect(button).toContainText("5h 12%");
+  await expect(button).toContainText("7d 40%");
+  await expect(button).toContainText("Fable 85%");
+  await expect(button).not.toContainText("38%");
+  const style = (prop: "backgroundColor" | "borderTopColor" | "color") => button.evaluate((el, p) => getComputedStyle(el)[p], prop);
+  // A visible border, also before it is opened.
+  expect(await style("borderTopColor")).not.toBe("rgba(0, 0, 0, 0)");
+  const offColor = await style("color");
   await button.click();
   const panel = page.getByRole("dialog", { name: "Tài khoản & quota" });
+  // While open it shows the toggles' "on" colour.
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => style("color")).not.toBe(offColor);
+  // The icon takes the primary colour too, also while hovered.
+  const icon = button.locator("svg.lucide-chart-column");
+  const iconColor = () => icon.evaluate((el) => getComputedStyle(el).color);
+  await button.hover();
+  const primary = await page.evaluate(() => {
+    const probe = Object.assign(document.createElement("span"), { className: "text-primary" });
+    document.body.append(probe);
+    const c = getComputedStyle(probe).color;
+    probe.remove();
+    return c;
+  });
+  await expect.poll(iconColor).toBe(primary);
   await expect(panel).toContainText("me@work.example");
   await expect(panel).toContainText("Đang dùng");
   await expect(panel).toContainText("12%");
   // A reset on another day names the day; one later today shows only the time.
   await expect(panel).toContainText(/reset .+ \d\d\/11 \d\d:\d\d/);
-  // Only the icon shows on the bar, no percent.
-  await expect(button).not.toContainText("%");
   // Other accounts are not listed here.
   await expect(panel).not.toContainText("me@side.example");
   await expect(panel).not.toContainText("38%");

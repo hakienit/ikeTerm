@@ -36,6 +36,25 @@ function Bar({ label, win }: { label: string; win: { usedPercent: number; resets
   );
 }
 
+/** Small progress ring for one window; red from 80%, like the bars. */
+function Ring({ percent }: { percent: number }) {
+  const c = 2 * Math.PI * 6;
+  return (
+    <svg viewBox="0 0 16 16" className="size-4 -rotate-90" aria-hidden>
+      <circle cx="8" cy="8" r="6" fill="none" strokeWidth="2.5" className="stroke-muted" />
+      <circle
+        cx="8"
+        cy="8"
+        r="6"
+        fill="none"
+        strokeWidth="2.5"
+        strokeDasharray={`${(percent / 100) * c} ${c}`}
+        className={percent >= 80 ? "stroke-destructive" : "stroke-primary"}
+      />
+    </svg>
+  );
+}
+
 function statusText(q: AccountQuota | undefined): string | null {
   if (!q) return tr("Đang đọc quota…");
   if (q.status === "expired") return tr("Token hết hạn. Claude Code sẽ tự làm mới khi bạn dùng tài khoản này.");
@@ -55,7 +74,8 @@ type Props = {
 /**
  * Top bar quota: an icon; a click shows every account's quota,
  * a button to switch to another (restarts the Claude tabs), and links to Usage and Accounts in Settings.
- * Quota is read only while the panel is open, at most every 5 minutes.
+ * The bar shows the in-use account's windows beside the icon, so quota is read every 5 minutes
+ * (Rust caches it as long, so the endpoint is asked at most once per window).
  */
 export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
   const [open, setOpen] = useState(false);
@@ -70,7 +90,7 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
     setRefreshAt(Date.now() + q.refreshInSecs * 1000);
   };
 
-  usePoll(() => (open ? invoke<Quotas>("account_quotas", { refresh: false }) : null), apply, [open], REFRESH_MS);
+  usePoll(() => invoke<Quotas>("account_quotas", { refresh: false }), apply, [], REFRESH_MS);
   // A clock for the countdown, only while the panel is open.
   useEffect(() => {
     if (!open) return;
@@ -95,18 +115,37 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
 
   const current = accounts.find((a) => (inUse ? a.configDir === inUse : a.source === "system")) ?? accounts[0];
   const currentQuota = current ? quotas[current.configDir] : undefined;
+  const q = currentQuota?.quota;
+  const chips = q
+    ? [["5h", q.fiveHour], ["7d", q.sevenDay], ...q.scoped.map((s) => [s.name, s.window] as const)].filter(
+        (c): c is [string, NonNullable<typeof q.fiveHour>] => !!c[1],
+      )
+    : [];
 
   return (
     <div ref={root} className="relative">
       <Button
         variant="ghost"
-        size="icon-sm"
+        size={chips.length ? "sm" : "icon-sm"}
+        className={cn(
+          "border-border",
+          chips.length > 0 && "gap-2 px-2 text-xs tabular-nums",
+          // Same "on" look as the other top bar toggles while the popover is open;
+          // aria-expanded: beats the ghost variant's own aria-expanded:bg-muted.
+          "aria-expanded:border-primary/40 aria-expanded:bg-primary/20 aria-expanded:text-primary aria-expanded:hover:bg-primary/25",
+        )}
         aria-label={tr("Tài khoản & quota")}
         title={tr("Tài khoản & quota")}
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       >
         <ChartColumn />
+        {chips.map(([label, win]) => (
+          <span key={label} className={cn("flex items-center gap-1 @max-2xl:hidden", win.usedPercent >= 80 && "text-destructive")}>
+            <Ring percent={win.usedPercent} />
+            <span className="text-foreground">{label}</span> <span className="font-semibold">{Math.round(win.usedPercent)}%</span>
+          </span>
+        ))}
       </Button>
       {open && (
         <div
