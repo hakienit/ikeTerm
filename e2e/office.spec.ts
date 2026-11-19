@@ -501,6 +501,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "M4 · Hydro dam",
     "M5 · Giant Git tree",
     "M6 · Neon canyon",
+    "M7 · Citadel in the clouds",
     "M8 · Pipeline factory",
     "M9 · Undersea city",
   ]);

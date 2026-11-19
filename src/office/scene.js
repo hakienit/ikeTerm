@@ -40,6 +40,7 @@ import mapCity from "./maps/city.js";
 import mapSea from "./maps/sea.js";
 import mapBoard from "./maps/board.js";
 import mapGittree from "./maps/gittree.js";
+import mapCloudcity from "./maps/cloudcity.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -293,6 +294,7 @@ export const OFFICE_MAPS = [
   ["dam", "M4", "Đập thủy điện", "Vĩ mô"],
   ["gittree", "M5", "Cây Git khổng lồ", "Vĩ mô"],
   ["city", "M6", "Hẻm phố neon", "Vĩ mô"],
+  ["cloudcity", "M7", "Thành trì trên mây", "Vĩ mô"],
   ["factory", "M8", "Đại xưởng pipeline", "Vĩ mô"],
   ["sea", "M9", "Thành phố dưới biển", "Vĩ mô"],
 ];
@@ -487,6 +489,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     sea: mapSea,
     board: mapBoard,
     gittree: mapGittree,
+    cloudcity: mapCloudcity,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -972,6 +975,10 @@ export function mountOffice(root, callbacks, options) {
     "Thành phố dưới biển": "Undersea city",
     "Thành phố bo mạch": "Circuit-board city",
     "Cây Git khổng lồ": "Giant Git tree",
+    "Thành trì trên mây": "Citadel in the clouds",
+    "Boong khinh khí cầu": "Balloon deck",
+    "Đảo bến · sảnh": "Dock island · lobby",
+    "Đảo cao nhất · Monitor": "Highest island · Monitor",
     "Lá rụng (stash)": "Fallen leaves (stash)",
     "Lá rụng · stash · chạy nền": "Fallen leaves · stash · background",
     "Gốc cây · sảnh": "Root · lobby",
@@ -3361,6 +3368,7 @@ export function mountOffice(root, callbacks, options) {
     sea: mapSea(kit),
     board: mapBoard(kit),
     gittree: mapGittree(kit),
+    cloudcity: mapCloudcity(kit),
   };
   let walkMapChips = null;
 
