@@ -191,6 +191,7 @@ export default (kit) => {
         street: false,
         ceiling: FH - SLAB,
         ceilingAt: (y) => (y > yC - 0.5 ? yC + 40 : Math.round(y / FH) * FH + FH - SLAB),
+        near: -300,
         dir: [0.32, 0.62, 1], // high enough that the camera's near plane never cuts the cloud sea on screen
         pmFace: Math.PI,
         stationFloor: (w, d) => realMat("raised", w, d),

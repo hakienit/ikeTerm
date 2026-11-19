@@ -498,6 +498,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "M2 · Tower above the clouds",
     "M3 · Launch site",
     "M4 · Hydro dam",
+    "M6 · Neon canyon",
     "M8 · Pipeline factory",
   ]);
   // grouped by the draft set each map comes from

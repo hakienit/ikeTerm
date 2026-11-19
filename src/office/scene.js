@@ -36,6 +36,7 @@ import mapTreehouse from "./maps/treehouse.js";
 import mapPyramid from "./maps/pyramid.js";
 import mapOrbit from "./maps/orbit.js";
 import mapSkytower from "./maps/skytower.js";
+import mapCity from "./maps/city.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -286,6 +287,7 @@ export const OFFICE_MAPS = [
   ["skytower", "M2", "Siêu tháp trên mây", "Vĩ mô"],
   ["launch", "M3", "Bãi phóng", "Vĩ mô"],
   ["dam", "M4", "Đập thủy điện", "Vĩ mô"],
+  ["city", "M6", "Hẻm phố neon", "Vĩ mô"],
   ["factory", "M8", "Đại xưởng pipeline", "Vĩ mô"],
 ];
 /**
@@ -475,6 +477,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     pyramid: mapPyramid,
     orbit: mapOrbit,
     skytower: mapSkytower,
+    city: mapCity,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -956,6 +959,11 @@ export function mountOffice(root, callbacks, options) {
     "Kim tự tháp bậc": "Step pyramid",
     "Trạm quỹ đạo": "Orbital station",
     "Siêu tháp trên mây": "Tower above the clouds",
+    "Hẻm phố neon": "Neon canyon",
+    "Quán mì đêm": "Night noodle stall",
+    "Quán mì · chạy nền": "Noodle stall · background",
+    "Cổng neon · sảnh": "Neon gate · lobby",
+    "Cầu cao nhất · Monitor": "Top bridge · Monitor",
     "Khinh khí cầu": "Hot-air balloon",
     "Khinh khí cầu · chạy nền": "Hot-air balloon · background",
     "Sàn đáp · sảnh": "Landing deck · lobby",
@@ -1253,9 +1261,7 @@ export function mountOffice(root, callbacks, options) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.5;
   const scene = new THREE.Scene();
-  // near below zero: an orthographic view keeps what lies between it and the target's far side, and a wide ground (a
-  // sea of cloud, a desert) in front of the camera is drawn, not cut off at the bottom of the overview
-  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -300, 400);
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
   const VIEW = 10,
     DIR = new THREE.Vector3(1, 0.95, 1.1).normalize();
   const controls = new OrbitControls(camera, canvas);
@@ -1720,6 +1726,10 @@ export function mountOffice(root, callbacks, options) {
     WK.pmSpawn = null;
     const LAY = (WK.lay = MAPS[WK.map].layout({ T, plans, LW, LD, st, GAP, YD, maxD, rowW, glassMap }));
     DIR.set(...(LAY.dir ?? [1, 0.95, 1.1])).normalize(); // a tall map looks from lower down, into its floors
+    // a map over a wide ground seen low (a sea of cloud) draws what lies nearer than the camera too: below zero, an
+    // orthographic view keeps it, where the default near plane cut the ground off at the bottom of the overview
+    camera.near = LAY.near ?? 0.1;
+    camera.updateProjectionMatrix();
     if (!LAY.open) {
       world.add(M(G.box, toon(new THREE.Color(T.wall[0]).multiplyScalar(0.55).getHex()), [0, -0.16, -maxD / 2 + GAP / 2], [rowW + 1.2, 0.2, maxD + GAP + 0.6]));
       world.add(M(G.box, toon(new THREE.Color(T.rug[0]).multiplyScalar(0.7).getHex()), [0, -0.05, GAP / 2], [rowW, 0.1, GAP - 0.2]));
@@ -3237,6 +3247,7 @@ export function mountOffice(root, callbacks, options) {
    *   open               true when the shell has the walls and the floor: rooms, lobby and Monitor room draw none
    *   ceiling            height the walking camera stays under, or nothing outdoors; ceilingAt(y) on a map of many floors
    *   dir                optional: the overview's direction [x, y, z], [1, 0.95, 1.1] otherwise
+   *   near               optional: the overview camera's near plane, below zero to keep a wide ground in front
    *   yardY              optional: the height of the yard (a roof garden)
    * The floor plan, the fly bounds and the checkpoints are read from what was built, and the zones from the rooms; a
    * layout may add zones of its own to WK.zones. The aisle agents walk along is the strip 0 < z < GAP on every map.
@@ -3320,6 +3331,7 @@ export function mountOffice(root, callbacks, options) {
     pyramid: mapPyramid(kit),
     orbit: mapOrbit(kit),
     skytower: mapSkytower(kit),
+    city: mapCity(kit),
   };
   let walkMapChips = null;
 
