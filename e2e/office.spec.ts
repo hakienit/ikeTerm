@@ -538,9 +538,10 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
   await expect(page.locator("#of-map [role=option]")).toHaveText([
     "IT4 · Garage start-up",
     "IT1 · Open floor",
-    "IT11 · Department floor",
-    "IT10 · Two-storey HQ",
-    "IT7 · Tower floor",
+    // no agent work in the mock: the bigger offices are still locked
+    "IT11 · Department floor · locked",
+    "IT10 · Two-storey HQ · locked",
+    "IT7 · Tower floor · locked",
   ]);
   // grouped by the draft set each map comes from
   await expect(page.locator("#of-map-menu .dd-label")).toHaveText(["IT offices"]);
@@ -580,11 +581,11 @@ test("the Office menu offers only the maps chosen in Settings, the open floor wh
   await expect(maps.getByRole("button", { name: "Dùng Sàn mở" })).toHaveAttribute("aria-pressed", "true");
   await expect(maps.getByText(/Chưa chọn bản đồ nào/)).toBeHidden();
   // the open Office follows at once: its menu, and its map (the tower floor, chosen first, since the open floor was only the fallback)
-  await expect(options).toHaveText(["IT1 · Sàn mở", "IT7 · Tầng cao ốc"]);
+  await expect(options).toHaveText(["IT1 · Sàn mở", "IT7 · Tầng cao ốc · khoá"]);
   await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.map)).toBe("tower");
   await page.reload();
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
-  await expect(options).toHaveText(["IT1 · Sàn mở", "IT7 · Tầng cao ốc"], { timeout: 20000 });
+  await expect(options).toHaveText(["IT1 · Sàn mở", "IT7 · Tầng cao ốc · khoá"], { timeout: 20000 });
 });
 
 test("an idle background session in the yard never stops the Office from drawing", async ({ page }) => {
@@ -893,4 +894,26 @@ test("the org chart lists departments, teams and employees with their state", as
   await expect(box).toContainText("phòng ban", { timeout: 20000 });
   await expect(box).toContainText("trưởng nhóm");
   await expect(box).toContainText("đang làm");
+});
+
+test("missions complete on real actions; the company level opens the bigger offices", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("office.maps", JSON.stringify(["garage", "pods", "dept"])));
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "a", name: null } },
+    // one agent commit: $1,000 of virtual revenue, level 1
+    exec: { "^git log": "a1\x1ffix\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n\x1e", "^git remote get-url": "git@github.com:me/app.git" },
+  });
+  await page.keyboard.press("Meta+t");
+  await page.getByRole("option", { name: "Claude" }).first().click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  const chip = page.locator("#of-missions");
+  await expect(chip).toHaveText("Nhiệm vụ 1/3 · Cấp 1", { timeout: 20000 }); // the first agent is open
+  await chip.click();
+  await expect(page.locator("#of-missionBox")).toContainText("khi doanh thu ảo đạt $50,000");
+  // the department floor needs $50,000: the menu marks it locked and does not switch
+  await page.locator("#of-map .dd-btn").click();
+  await expect(page.locator("#of-map-menu [role=option]", { hasText: "Tầng phòng ban" })).toContainText("khoá");
+  await page.locator("#of-map-menu [role=option]", { hasText: "Tầng phòng ban" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.map)).not.toBe("dept");
+  await expect(page.locator("#of-clock")).not.toBeEmpty();
 });

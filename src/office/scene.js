@@ -33,6 +33,8 @@ const MARKUP = `<div id="of-app">
       <span class="chip" id="of-money" role="status" hidden></span>
       <button class="chip" id="of-incidents" aria-expanded="false" aria-controls="of-incList" hidden></button>
       <button class="chip" id="of-org" aria-expanded="false" aria-controls="of-orgBox">Tổ chức</button>
+      <button class="chip" id="of-missions" aria-expanded="false" aria-controls="of-missionBox"></button>
+      <span class="chip" id="of-clock" role="timer"></span>
       <div class="grp" role="group" aria-labelledby="of-hRooms"><span class="h" id="of-hRooms">Phòng</span>
         <button class="chip" id="of-fit">Toàn cảnh</button>
         <span id="of-roomChips" style="display:contents"></span></div>
@@ -44,6 +46,7 @@ const MARKUP = `<div id="of-app">
     </nav>
     <aside id="of-incList" class="inc" hidden aria-label="Sự cố"></aside>
     <aside id="of-orgBox" class="inc" hidden aria-label="Sơ đồ tổ chức"></aside>
+    <aside id="of-missionBox" class="inc" hidden aria-label="Nhiệm vụ"></aside>
     <aside id="of-legend" hidden aria-labelledby="of-keysH">
       <h4 id="of-keysH">Phím tắt</h4>
       <dl class="keys">
@@ -726,6 +729,19 @@ export function mountOffice(root, callbacks, options) {
     "Phòng Monitor": "Monitor room",
     "Chưa có monitor": "No monitors yet",
     "Lượt chạy": "Runs",
+    "Nhiệm vụ": "Missions",
+    "Nhiệm vụ {d}/{n} · Cấp {l}": "Missions {d}/{n} · Level {l}",
+    "Khởi đầu": "The beginning",
+    "Mở agent đầu tiên": "Open the first agent",
+    "Bàn giao đầu tiên": "First delivery",
+    "Duyệt một bàn giao từ thẻ agent": "Approve a delivery from an agent's card",
+    "Merge đầu tiên": "First merge",
+    "Một PR/MR của agent được merge": "An agent's PR/MR is merged",
+    "Công ty cấp {l}": "Company level {l}",
+    "Cấp sau mở {m} khi doanh thu ảo đạt {v}.": "The next level opens {m} at {v} of virtual revenue.",
+    "Đã mở mọi văn phòng.": "Every office is open.",
+    "{m} mở khoá khi doanh thu ảo đạt {v}.": "{m} opens at {v} of virtual revenue.",
+    khoá: "locked",
     "Tổ chức": "Organisation",
     "Sơ đồ tổ chức": "Org chart",
     "{n} nhân viên": "{n} employees",
@@ -7348,8 +7364,14 @@ export function mountOffice(root, callbacks, options) {
   }
   addEventListener("pagehide", () => WK.on && walkSave());
   /** Another map: the same data and theme, built again by the other layout. */
-  function setMap(id) {
+  function setMap(id, force = false) {
     if (id === WK.map || !MAPS[id]) return;
+    const need = !force && mapNeed(id);
+    if (need) {
+      // locked: the company has not grown enough yet; the menu goes back to the map on screen
+      if (mapSel) mapSel.value = WK.map;
+      return void showMissions(tr("{m} mở khoá khi doanh thu ảo đạt {v}.", { m: tr(MAPS[id].name), v: "$" + need.toLocaleString("en-US") }));
+    }
     WK.map = id;
     WK.respawn = true;
     store("office.map", id);
@@ -7466,9 +7488,10 @@ export function mountOffice(root, callbacks, options) {
   let mapKey = "";
   onWin("office-maps", () => T_CUR && build(T_CUR));
   walkMapChips = () => {
-    const on = activeMaps();
-    if (!mapSel || mapKey !== on.join()) {
-      mapKey = on.join();
+    const on = activeMaps(),
+      key = on.join() + "|" + on.map(mapNeed).join(); // the locks are part of the menu
+    if (!mapSel || mapKey !== key) {
+      mapKey = key;
       $("mappv")?.remove();
       const el = document.createElement("div"),
         was = $("map"); // built again for other chosen maps: in the same place, above the PM menu
@@ -7484,7 +7507,7 @@ export function mountOffice(root, callbacks, options) {
           label: tr(set),
           items: OFFICE_MAPS.filter((m) => m[3] === set && MAPS[m[0]] && on.includes(m[0])).map(([id, code]) => [
             id,
-            (code ? code + " · " : "") + tr(MAPS[id].name),
+            (code ? code + " · " : "") + tr(MAPS[id].name) + (mapNeed(id) ? " · " + tr("khoá") : ""),
           ]),
         })),
       );
@@ -7660,7 +7683,7 @@ export function mountOffice(root, callbacks, options) {
         AMB,
         applyAmbience,
         camera0: camera,
-        setMap,
+        setMap: (id) => setMap(id, true), // checks and map shots visit every map, locked or not
         REAL,
         scene,
         /** The post-processing passes, for the before/after previews of docs/office-graphics-plan.html (e2e/office-look.spec.ts). */
@@ -8853,8 +8876,70 @@ export function mountOffice(root, callbacks, options) {
     root.innerHTML = "";
     root.classList.remove("office-root");
   }
+  // ---------- missions, company level, clock (master plan C7–C9, GDD v0.1 §23, v0.2 §9, v0.3 §14, §16) ----------
+  // Missions complete on real actions only. The company's level follows the virtual revenue; each level opens the
+  // next of the five maps (the company moves to a bigger office). Without revenue data nothing is locked.
+  // `var` and a function declaration: the map menu asks mapNeed while the scene is first built, before these lines
+  var EARN = null;
+  var LEVELS = [
+    ["garage", 0],
+    ["pods", 0], // the default map: open from the start
+    ["dept", 50_000],
+    ["hq", 200_000],
+    ["tower", 1_000_000],
+  ];
+  /** Revenue map `id` still needs, or 0 when open. */
+  function mapNeed(id) {
+    const lv = LEVELS?.find(([m]) => m === id);
+    return EARN && lv && EARN.total < lv[1] ? lv[1] : 0;
+  }
+  const MISSIONS = [
+    ["Khởi đầu", "Mở agent đầu tiên", () => agents3d.some((i) => !i.data.helper)],
+    ["Bàn giao đầu tiên", "Duyệt một bàn giao từ thẻ agent", () => DELIV.length > 0],
+    ["Merge đầu tiên", "Một PR/MR của agent được merge", () => (EARN?.merged ?? 0) > 0],
+  ];
+  function showMissions(note) {
+    const box = $("missionBox"),
+      done = MISSIONS.filter((m) => m[2]()).length,
+      level = EARN ? LEVELS.filter(([, v]) => EARN.total >= v).length : 1,
+      next = EARN && LEVELS.find(([, v]) => EARN.total < v);
+    $("missions").textContent = tr("Nhiệm vụ {d}/{n} · Cấp {l}", { d: done, n: MISSIONS.length, l: level });
+    if (note) box.hidden = false;
+    if (box.hidden) return;
+    box.innerHTML =
+      `<h4>${tr("Nhiệm vụ")}</h4>${note ? `<p class="hint">${esc(note)}</p>` : ""}<ol>` +
+      MISSIONS.map(([n, g, ok]) => `<li>${ok() ? "✓" : "○"} <b>${tr(n)}</b> · ${tr(g)}</li>`).join("") +
+      `</ol><h4>${tr("Công ty cấp {l}", { l: level })}</h4><p>${
+        next
+          ? tr("Cấp sau mở {m} khi doanh thu ảo đạt {v}.", { m: tr(MAPS[next[0]].name), v: "$" + next[1].toLocaleString("en-US") })
+          : tr("Đã mở mọi văn phòng.")
+      }</p>`;
+  }
+  $("missions").onclick = () => {
+    const box = $("missionBox");
+    box.hidden = !box.hidden;
+    $("missions").setAttribute("aria-expanded", String(!box.hidden));
+    showMissions();
+  };
+  addEventListener("office-delivery", () => showMissions());
+  cleanups.push(() => removeEventListener("office-delivery", showMissions));
+  // the date and time on the HUD: the GDD's game calendar is the real one (deadlines, contracts and runs share it)
+  const clock = () =>
+    ($("clock").textContent = new Date().toLocaleString(LANG === "en" ? "en-GB" : "vi-VN", {
+      weekday: "short",
+      day: "numeric",
+      month: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }));
+  clock();
+  every(clock, 30_000);
+  every(() => showMissions(), 10_000);
   /** The HUD's revenue chip (src/lib/ledger.ts): null hides it. */
   function setEarnings(e) {
+    EARN = e;
+    showMissions();
+    walkMapChips?.(); // the map menu shows which offices are open
     const el = $("money");
     el.hidden = !e;
     if (!e) return;

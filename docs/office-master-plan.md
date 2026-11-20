@@ -108,12 +108,16 @@ Rules that hold for every item:
   projects), teams (their worktrees, by branch), employees (the agents, the first one the lead) with their state and
   their helpers (subagents and background tasks). One employee per tab stays: grouping several tabs into one
   employee is left out, the Office draws every tab as its own person.
-- [ ] **C7 Missions** (v0.1 §23, v0.3 §14): three missions on real actions — The Beginning (open the first agent),
-  First Delivery (an approved deliverable), First Merge (an agent PR merged) — with a tracker in the HUD.
-- [ ] **C8 Progression** (v0.2 §9, v0.3 §14.4): company level from revenue and deliveries; the five maps unlock in
-  order (Garage → Open floor → Department floor → HQ → Tower); the map menu shows locked ones.
-- [ ] **C9 HUD and company dashboard** (v0.3 §16): date and time, finance summary, project alerts, a dashboard card
-  with projects, agents and incidents.
+- [x] **C7 Missions** (v0.1 §23, v0.3 §14): three missions that complete on real actions only — The beginning (an
+  agent is open), First delivery (an approved delivery, C5), First merge (an agent PR/MR merged, C1). HUD chip
+  "Missions d/3 · Level l" with a panel.
+- [x] **C8 Progression** (v0.2 §9, v0.3 §14.4): the company level follows the virtual revenue: Garage and Open floor
+  from the start (the Open floor is the default map), Department floor at $50,000, HQ at $200,000, Tower at
+  $1,000,000. The map menu marks locked offices and does not switch to them; `__walk.setMap` (checks, map shots)
+  still visits every map.
+- [x] **C9 HUD and company dashboard** (v0.3 §16): the HUD now carries revenue and profit (C1–C2), incidents (C4),
+  the org chart (C6), missions and level (C7–C8) and the date and time (the GDD's game calendar is the real one).
+  A separate dashboard card is left out: these HUD panels are it.
 - [ ] **C10 Office events** (v0.3 §11, §13): simulated company events that never touch runtime state — a standup at
   10:00 in the meeting room, lunch, an all-hands when a mission completes.
 - [ ] **C11 Client and satisfaction** (v0.3 §10): one client per project (the repo), satisfaction from delivery speed
