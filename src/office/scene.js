@@ -729,6 +729,15 @@ export function mountOffice(root, callbacks, options) {
     "Phòng Monitor": "Monitor room",
     "Chưa có monitor": "No monitors yet",
     "Lượt chạy": "Runs",
+    "Hôm qua xong phần API.": "Finished the API yesterday.",
+    "Hôm nay làm test.": "Tests today.",
+    "Không bị chặn gì.": "Nothing blocking.",
+    "Cần review PR.": "Need a PR review.",
+    "Đang dọn nợ kỹ thuật.": "Paying down tech debt.",
+    "Tuyệt vời!": "Brilliant!",
+    "Xong rồi!": "Done!",
+    "Chúc mừng cả đội!": "Well done, team!",
+    "Làm tốt lắm!": "Great work!",
     "Nhiệm vụ": "Missions",
     "Nhiệm vụ {d}/{n} · Cấp {l}": "Missions {d}/{n} · Level {l}",
     "Khởi đầu": "The beginning",
@@ -3638,6 +3647,44 @@ export function mountOffice(root, callbacks, options) {
     }
     courierJob(a, b, L(lineA), L(lineB));
   }
+  // ---------- company events (master plan C10, GDD v0.3 §11): simulated, they never touch the runtime ----------
+  // A standup at 10:00 (once a day) and a cheer when a mission completes: in each project room the idle agents meet
+  // in a ring at the room's middle, say a line each, and go back to their desks. Working agents keep working: an
+  // event only moves people whose agents have nothing to do.
+  const EVENT_LINES = {
+    standup: ["Hôm qua xong phần API.", "Hôm nay làm test.", "Không bị chặn gì.", "Cần review PR.", "Đang dọn nợ kỹ thuật."],
+    cheer: ["Tuyệt vời!", "Xong rồi!", "Chúc mừng cả đội!", "Làm tốt lắm!"],
+  };
+  function officeEvent(kind) {
+    let n = 0;
+    for (const rc of roomCenters) {
+      const crew = agents3d.filter((i) => !i.data.helper && i.status === "idle" && i.data.room === rc.name && !onTrip(i));
+      crew.forEach((it, k) => {
+        const a = (k / Math.max(1, crew.length)) * Math.PI * 2,
+          at = rc.pos
+            .clone()
+            .setY(0)
+            .add(new THREE.Vector3(Math.cos(a) * 1.1, 0, Math.sin(a) * 1.1));
+        walk(it, [at], () => {
+          faceTo(it, rc.pos.clone().setY(0), 6);
+          later(() => talk(it, tr(EVENT_LINES[kind][(k + n) % EVENT_LINES[kind].length])), 600 + k * 1300);
+          return kind === "standup" ? 8 + crew.length * 1.4 : 5;
+        });
+        n++;
+      });
+    }
+    return n;
+  }
+  /** Runs today's 10:00 standup once, when the Office is open at or after 10:00 and before noon. */
+  function eventsTick() {
+    const d = new Date(),
+      day = d.toDateString();
+    if (d.getHours() >= 10 && d.getHours() < 12 && store("office.ev.standup") !== day && agents3d.length) {
+      store("office.ev.standup", day);
+      officeEvent("standup");
+    }
+  }
+  every(eventsTick, 30_000);
   // ---------- the courier: one character that runs messages between rooms; it is not an agent ----------
   let courier = null,
     mcourier = null,
@@ -7682,6 +7729,7 @@ export function mountOffice(root, callbacks, options) {
         PEOPLE,
         AMB,
         applyAmbience,
+        officeEvent,
         camera0: camera,
         setMap: (id) => setMap(id, true), // checks and map shots visit every map, locked or not
         REAL,
@@ -8901,7 +8949,10 @@ export function mountOffice(root, callbacks, options) {
   function showMissions(note) {
     const box = $("missionBox"),
       done = MISSIONS.filter((m) => m[2]()).length,
-      level = EARN ? LEVELS.filter(([, v]) => EARN.total >= v).length : 1,
+      cheer = (showMissions.done ?? done) < done;
+    showMissions.done = done;
+    if (cheer) officeEvent("cheer"); // a mission completed: the rooms celebrate
+    const level = EARN ? LEVELS.filter(([, v]) => EARN.total >= v).length : 1,
       next = EARN && LEVELS.find(([, v]) => EARN.total < v);
     $("missions").textContent = tr("Nhiệm vụ {d}/{n} · Cấp {l}", { d: done, n: MISSIONS.length, l: level });
     if (note) box.hidden = false;

@@ -917,3 +917,15 @@ test("missions complete on real actions; the company level opens the bigger offi
   await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.map)).not.toBe("dept");
   await expect(page.locator("#of-clock")).not.toBeEmpty();
 });
+
+test("a company event gathers the idle agents of each room, and never the busy ones", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } } });
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press("Meta+t");
+    await page.getByRole("option", { name: "Claude" }).first().click();
+  }
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.agents3d?.filter((i: any) => !i.data.helper).length === 2, null, { timeout: 60000 });
+  // one idle agent walks to the standup; the busy one stays at its desk
+  expect(await page.evaluate(() => (window as any).__walk.officeEvent("standup"))).toBe(1);
+});

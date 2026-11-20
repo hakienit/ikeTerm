@@ -118,8 +118,9 @@ Rules that hold for every item:
 - [x] **C9 HUD and company dashboard** (v0.3 §16): the HUD now carries revenue and profit (C1–C2), incidents (C4),
   the org chart (C6), missions and level (C7–C8) and the date and time (the GDD's game calendar is the real one).
   A separate dashboard card is left out: these HUD panels are it.
-- [ ] **C10 Office events** (v0.3 §11, §13): simulated company events that never touch runtime state — a standup at
-  10:00 in the meeting room, lunch, an all-hands when a mission completes.
+- [x] **C10 Office events** (v0.3 §11, §13): simulated events that never touch the runtime: a standup once a day
+  between 10:00 and 12:00 and a cheer when a mission completes. In each project room the idle agents (only those)
+  meet in a ring at the room's middle, say a line each and go back. Lunch is left out: the same gathering again.
 - [ ] **C11 Client and satisfaction** (v0.3 §10): one client per project (the repo), satisfaction from delivery speed
   and incidents, shown on the project's room.
 
