@@ -1,7 +1,8 @@
 // Before/after previews for docs/office-graphics-plan.html. Skipped unless LOOK names a folder:
 //   LOOK=docs/assets/office-graphics MAPS=pods OFF=finish TAG=finish npx playwright test e2e/office-look.spec.ts
 // For each map it writes <map>-<view>-<TAG>-plain.webp (the passes in OFF switched off) and <map>-<view>-<TAG>-post.webp
-// (everything on), for the overview and the walk view, on a clear summer day at TIME (noon by default).
+// (everything on), for the overview and the walk view, on a clear summer day at TIME (noon by default). MOVE=1 turns the
+// walk camera a little between two frames, to show the motion blur.
 import { writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { callsTo, installTauri } from "./mock";
@@ -14,7 +15,8 @@ test.setTimeout(300_000);
 const MAPS = (process.env.MAPS ?? "pods").split(","),
   OFF = (process.env.OFF ?? "ao,bloom,finish").split(","),
   TAG = process.env.TAG ?? "post",
-  TIME = process.env.TIME ?? "noon";
+  TIME = process.env.TIME ?? "noon",
+  MOVE = !!process.env.MOVE;
 
 test("previews", async ({ page }) => {
   await installTauri(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "idle", sessionId: "b", name: null } } });
@@ -36,19 +38,28 @@ test("previews", async ({ page }) => {
     for (const view of ["over", "walk"]) {
       await page.evaluate((on) => (window as any).__walk.setWalk(on), view === "walk");
       await page.waitForTimeout(2500);
-      const shots: string[] = await page.evaluate((off) => {
-        const w = (window as any).__walk,
-          P = w.post,
-          cam = w.WK.on ? w.WK.cam : w.camera0,
-          c = w.renderer.domElement,
-          shot = (plain: boolean) => {
-            for (const k of off) P[k].enabled = !plain;
-            P.draw(cam);
-            return c.toDataURL("image/webp", 0.9);
-          },
-          r = [shot(true), shot(false)];
-        return r;
-      }, OFF);
+      const shots: string[] = await page.evaluate(
+        ([off, move]) => {
+          const w = (window as any).__walk,
+            P = w.post,
+            cam = w.WK.on ? w.WK.cam : w.camera0,
+            c = w.renderer.domElement,
+            shot = (plain: boolean) => {
+              for (const k of off) P[k].allowed = P[k].enabled = !plain;
+              if (move && cam.isPerspectiveCamera) {
+                // a quick turn between two frames, for the motion blur
+                P.draw(cam);
+                cam.rotateY(-0.06);
+                cam.updateMatrixWorld();
+              }
+              P.draw(cam);
+              return c.toDataURL("image/webp", 0.9);
+            },
+            r = [shot(true), shot(false)];
+          return r;
+        },
+        [OFF, MOVE] as const,
+      );
       shots.forEach((u, i) => writeFileSync(`${process.env.LOOK}/${map}-${view}-${TAG}-${i ? "post" : "plain"}.webp`, Buffer.from(u.split(",")[1], "base64")));
     }
   }

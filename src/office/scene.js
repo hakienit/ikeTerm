@@ -1327,9 +1327,100 @@ export function mountOffice(root, callbacks, options) {
     aoHide();
     scene.traverse((o) => o.isMesh && o.material?.transparent && (o.visible = false));
   };
+  // The lens of the walk view, on the linear picture before the bloom, from the depth the AO pass already drew:
+  // camera motion blur (each pixel's world point projected with last frame's camera gives its streak) and depth of
+  // field (sharp at the player, a disc blur growing with the distance from it). ponytail: camera motion only, people
+  // walking past are not streaked; a per-object velocity buffer would add that.
+  const lens = new ShaderPass({
+    uniforms: {
+      tDiffuse: { value: null },
+      tDepth: { value: null },
+      near: { value: 0.1 },
+      far: { value: 100 },
+      focus: { value: 4 },
+      aperture: { value: 0 },
+      shutter: { value: 0 },
+      px: { value: new THREE.Vector2(1, 1) },
+      invVP: { value: new THREE.Matrix4() },
+      prevVP: { value: new THREE.Matrix4() },
+    },
+    vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tDiffuse, tDepth;
+      uniform float near, far, focus, aperture, shutter;
+      uniform vec2 px;
+      uniform mat4 invVP, prevVP;
+      varying vec2 vUv;
+      float viewZ(float d) { return 2.0 * near * far / (far + near - (d * 2.0 - 1.0) * (far - near)); }
+      float coc(vec2 uv) {
+        float d = texture2D(tDepth, uv).x;
+        if (d >= 1.0) return 1.0;
+        float z = viewZ(d);
+        return clamp(abs(z - focus) / z * aperture, 0.0, 1.0);
+      }
+      void main() {
+        vec2 uv = vUv;
+        float d = texture2D(tDepth, uv).x;
+        vec3 c = texture2D(tDiffuse, uv).rgb;
+        // motion blur: where this pixel's world point was on screen last frame
+        if (shutter > 0.0 && d < 1.0) {
+          vec4 w = invVP * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+          vec4 prev = prevVP * vec4(w.xyz / w.w, 1.0);
+          vec2 v = (uv - (prev.xy / prev.w * 0.5 + 0.5)) * shutter;
+          float l = length(v);
+          if (l > 0.035) v *= 0.035 / l;
+          if (l * 600.0 > 1.0) {
+            vec3 sum = c;
+            for (int i = 1; i < 8; i++) sum += texture2D(tDiffuse, uv - v * (float(i) / 7.0 - 0.5)).rgb;
+            c = sum / 8.0;
+          }
+        }
+        // depth of field: a golden-angle disc, each sample weighted by its own blur so a sharp near edge does not smear
+        float r = coc(uv);
+        if (aperture > 0.0 && r > 0.04) {
+          vec3 sum = c;
+          float wsum = 1.0;
+          for (int i = 1; i < 20; i++) {
+            float a = float(i) * 2.39996, rr = sqrt(float(i) / 20.0) * r * 14.0;
+            vec2 o = uv + vec2(cos(a), sin(a)) * rr * px;
+            float w = smoothstep(0.0, 0.25, coc(o));
+            sum += texture2D(tDiffuse, o).rgb * w;
+            wsum += w;
+          }
+          c = sum / wsum;
+        }
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+  });
+  lens.uniforms.tDepth.value = ao.depthTexture; // after: ShaderPass clones its uniforms
+  const lensVP = new THREE.Matrix4(),
+    lensPrev = new THREE.Matrix4(),
+    lensHead = new THREE.Vector3();
+  let lensCam = null;
+  /** The lens's numbers for this frame: on in walk view only, with last frame's camera for the motion blur. */
+  function lensApply(cam) {
+    const u = lens.uniforms;
+    lens.enabled = lens.allowed !== false && ao.enabled && cam.isPerspectiveCamera; // allowed: the previews switch it off
+    if (!lens.enabled) return void (lensCam = null);
+    cam.updateMatrixWorld();
+    lensVP.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    if (lensCam !== cam) lensPrev.copy(lensVP); // the first frame of a walk has nothing to streak from
+    lensCam = cam;
+    u.prevVP.value.copy(lensPrev);
+    u.invVP.value.copy(lensVP).invert();
+    lensPrev.copy(lensVP);
+    u.near.value = cam.near;
+    u.far.value = cam.far;
+    u.focus.value = cam.position.distanceTo(lensHead.copy(WK.pos).setY(WK.pos.y + 1.2));
+    u.aperture.value = 0.35;
+    u.shutter.value = 0.5;
+    const c = renderer.domElement;
+    u.px.value.set(1 / c.width, 1 / c.height).multiplyScalar(renderer.getPixelRatio());
+  }
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.16, 0.45, 0.95);
   post.addPass(postScene);
   post.addPass(ao);
+  post.addPass(lens);
   post.addPass(bloom);
   post.addPass(new OutputPass());
   // The finish, on the tone-mapped picture: a lens flare from the bright spots the bloom found (ghosts and a halo
@@ -1410,6 +1501,7 @@ export function mountOffice(root, callbacks, options) {
       ao.gtaoMaterial.defines.PERSPECTIVE_CAMERA = cam.isPerspectiveCamera ? 1 : 0;
       ao.gtaoMaterial.needsUpdate = true;
     }
+    lensApply(cam);
     finishApply(cam);
     post.render();
   }
@@ -6606,7 +6698,7 @@ export function mountOffice(root, callbacks, options) {
         camera0: camera,
         setMap,
         /** The post-processing passes, for the before/after previews of docs/office-graphics-plan.html (e2e/office-look.spec.ts). */
-        post: { ao, bloom, finish, draw },
+        post: { ao, lens, bloom, finish, draw },
         feed(d) {
           fed = d;
           update(d);

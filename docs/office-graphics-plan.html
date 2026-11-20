@@ -91,8 +91,10 @@ const GROUPS = [
       pv: [[A + "garage-walk-finish-plain.webp", A + "garage-walk-finish-post.webp", "Gara, đi bộ: trái chưa có finish, phải có grade ấm, vignette, hạt phim"],
            [A + "tower-over-finish-plain.webp", A + "tower-over-finish-post.webp", "Tầng cao ốc, toàn cảnh: grade lạnh, tương phản cao hơn"]] },
     { name: "Lens flare", how: "Bóng ma và quầng sáng phản chiếu qua tâm khung hình, có viền màu, sinh từ các điểm sáng mà bloom tìm ra (đèn, cửa sổ, mặt trời). Chỉ trong đi bộ; cố ý nhẹ.", st: "done" },
-    { name: "Depth of Field", how: "Chỉ trong đi bộ: lấy nét vào nhân vật, nền xa nhòe.", st: "todo" },
-    { name: "Motion blur", how: "Nhòe theo chuyển động camera khi xoay hoặc đi nhanh, chỉ trong đi bộ.", st: "todo" },
+    { name: "Depth of Field", how: "Chỉ trong đi bộ: lấy nét vào đầu nhân vật, vùng xa nhòe dần theo khoảng cách (đĩa 20 mẫu, dùng depth mà AO đã vẽ).", st: "done",
+      pv: [[A + "hq-walk-lens-plain.webp", A + "hq-walk-lens-post.webp", "Trụ sở hai tầng, đi bộ: nhân vật nét, sàn và tường phía xa nhòe"]] },
+    { name: "Motion blur", how: "Nhòe theo chuyển động của camera khi xoay hoặc đi, chỉ trong đi bộ. Người đi ngang chưa nhòe theo chuyển động riêng.", st: "done",
+      pv: [[A + "hq-walk-blur-plain.webp", A + "hq-walk-blur-post.webp", "Trụ sở hai tầng, đi bộ, đang xoay camera nhanh"]] },
     { name: "Volumetric light & fog", how: "Tia sáng xuyên cửa sổ và bụi trong luồng sáng.", st: "todo" },
   ]},
 ];
