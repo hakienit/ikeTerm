@@ -13,6 +13,7 @@ import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
+import { SMAAPass } from "three/addons/postprocessing/SMAAPass.js";
 import { AMBIENCE, resolveAmbience, weatherChoices } from "./ambience.js";
 import mapPods from "./maps/pods.js";
 import mapTower from "./maps/tower.js";
@@ -1314,14 +1315,12 @@ export function mountOffice(root, callbacks, options) {
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
   // Post-processing at quality level 0: ambient occlusion darkens corners, the floor under furniture and where people
   // touch the ground; a faint bloom lets lamps and screens glow. The output pass applies the renderer's tone mapping.
-  // Lower levels draw the plain scene. ponytail: AO at half resolution on a dense display, one sample count for all.
-  const post = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: devicePixelRatio < 2 ? 4 : 0 }));
+  // Lower levels draw the plain scene. ponytail: one sample count for all.
+  const post = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }));
   const postScene = new RenderPass(scene, camera);
   const ao = new GTAOPass(scene, camera, 1, 1);
   ao.updateGtaoMaterial({ radius: 1, distanceExponent: 1.5, thickness: 1.5, scale: 2, samples: 12 });
   ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
-  const aoSize = ao.setSize.bind(ao);
-  ao.setSize = (w, h) => (devicePixelRatio >= 2 ? aoSize(w / 2, h / 2) : aoSize(w, h));
   // glass and other see-through surfaces cast no occlusion on what is behind them
   const aoHide = ao.overrideVisibility.bind(ao);
   ao.overrideVisibility = () => {
@@ -1524,6 +1523,10 @@ export function mountOffice(root, callbacks, options) {
   post.addPass(lens);
   post.addPass(bloom);
   post.addPass(new OutputPass());
+  // Anti-aliasing: SMAA on the tone-mapped picture. MSAA on the post buffers cost about 250 MB more in WebKit
+  // (measured 2026-11-21), so the buffers have none and the passes run at one pixel per screen point.
+  const smaa = new SMAAPass(1, 1);
+  post.addPass(smaa);
   // The finish, on the tone-mapped picture: a lens flare from the brightest spots the bloom found (ghosts mirrored
   // through the centre, with a little colour fringe; walk view only), the map's colour grade, a vignette and
   // film grain. ponytail: a parametric grade (tint, lift, saturation, contrast), not a LUT; add LUT files per map if a
@@ -3515,7 +3518,7 @@ export function mountOffice(root, callbacks, options) {
     camera.bottom = -VIEW;
     camera.updateProjectionMatrix();
     renderer.setSize(r.width, r.height, false);
-    post.setPixelRatio(renderer.getPixelRatio());
+    post.setPixelRatio(1); // the passes work at one buffer pixel per screen point: at 2× that saves about 150 MB of GPU memory
     post.setSize(r.width, r.height);
     if (WK.cam) {
       WK.cam.aspect = asp;
