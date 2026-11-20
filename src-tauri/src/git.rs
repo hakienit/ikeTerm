@@ -1335,7 +1335,15 @@ mod tests {
         assert!(!marker.exists(), "repo config ran a program");
         run(&repo, &["config", "--unset", "core.fsmonitor"]);
         run(&repo, &["config", "--unset", "diff.external"]);
-        assert_eq!(dir_size(Path::new(&wt.path)), 3 + 1 + fs::metadata(Path::new(&wt.path).join(".git")).unwrap().len(), "a.txt, x.txt and the .git file");
+        // disk use, as `du` counts it: the blocks of a.txt, x.txt and the .git file
+        let on_disk = |f: &str| {
+            let m = fs::metadata(Path::new(&wt.path).join(f)).unwrap();
+            #[cfg(unix)]
+            return std::os::unix::fs::MetadataExt::blocks(&m) * 512;
+            #[cfg(not(unix))]
+            return m.len();
+        };
+        assert_eq!(dir_size(Path::new(&wt.path)), on_disk("a.txt") + on_disk("x.txt") + on_disk(".git"), "a.txt, x.txt and the .git file");
         fs::write(Path::new(&wt.path).join("a.txt"), "changed").unwrap();
         assert_eq!(diff_stat(repo_str, &wt.path).unwrap(), DiffStat { files: 2, added: 2, removed: 1 }, "edited a.txt plus untracked x.txt");
         fs::write(Path::new(&wt.path).join("a.txt"), "a").unwrap();
