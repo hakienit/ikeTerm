@@ -108,6 +108,28 @@ fn add_worktree(repo: &str, root: &Path, name: &str, branch: &str) -> Result<Wor
 }
 
 /// A new worktree with a new branch, started from `base` (a branch, tag or commit) or from HEAD when None.
+/// A new worktree starts from origin's copy of `base`, fetched now, so it never starts from a stale local branch.
+/// The local `base` is fast-forwarded to it as well: in the worktree that has it checked out, or as a plain ref.
+/// Returns the ref to start from: `origin/<base>`, or `base` itself when origin has no such branch or `base` is not a
+/// local branch (a commit, a tag). Offline, the last fetched `origin/<base>` is used.
+fn latest_base(repo: &str, base: &str) -> String {
+    let local = |r: &str| git(repo, &["show-ref", "--verify", "--quiet", r]).is_ok();
+    if !local(&format!("refs/heads/{base}")) {
+        return base.to_owned();
+    }
+    let _ = git(repo, &["fetch", "-q", "origin", base]);
+    let remote = format!("origin/{base}");
+    if !local(&format!("refs/remotes/{remote}")) {
+        return base.to_owned();
+    }
+    // ff-only: a local branch with its own commits, or a checkout whose edits would be overwritten, stays as it is.
+    match list_worktrees(repo).ok().and_then(|l| l.into_iter().find(|w| w.branch.as_deref() == Some(base))) {
+        Some(w) => drop(git(&w.path, &["merge", "--ff-only", "-q", &remote])),
+        None => drop(git(repo, &["fetch", "-q", ".", &format!("refs/remotes/{remote}:refs/heads/{base}")])),
+    }
+    remote
+}
+
 fn add_worktree_from(repo: &str, root: &Path, name: &str, branch: &str, base: Option<&str>) -> Result<Worktree, String> {
     if let Some(b) = base {
         // A ref that looks like an option, or names no commit, is refused before git sees it.
@@ -132,9 +154,11 @@ fn add_worktree_from(repo: &str, root: &Path, name: &str, branch: &str, base: Op
     // `git worktree list` prints `C:/a/b` on Windows, and the app compares paths as text, so use that form here too.
     let path = path.to_string_lossy().into_owned();
     let path = if cfg!(windows) { path.replace('\\', "/") } else { path };
-    let mut args = vec!["worktree", "add", "-b", branch, &path];
-    if let Some(b) = base {
-        args.push(b);
+    // --no-track: starting from origin/<base> must not make <base> the new branch's upstream.
+    let start = base.map(|b| latest_base(repo, b));
+    let mut args = vec!["worktree", "add", "--no-track", "-b", branch, &path];
+    if let Some(s) = &start {
+        args.push(s);
     }
     git(repo, &args)?;
     copy_worktree_include(Path::new(repo), Path::new(&path));
@@ -1153,6 +1177,28 @@ mod tests {
         assert!(Path::new(&wt.path).join("d.txt").exists(), "started from develop, not from HEAD (main)");
         assert!(add_worktree_from(r, &base.join("wts"), "x", "x", Some("--upload-pack=evil")).is_err());
         assert!(add_worktree_from(r, &base.join("wts"), "y", "y", Some("no-such-branch")).is_err());
+        // With origin ahead, the worktree starts from origin, and the local branches catch up by fast-forward:
+        // main is checked out here, develop is not.
+        let remote = base.join("remote.git");
+        run(&base, &["init", "-q", "--bare", remote.to_str().unwrap()]);
+        run(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        run(&repo, &["push", "-q", "origin", "main", "develop"]);
+        let other = base.join("other");
+        run(&base, &["clone", "-q", remote.to_str().unwrap(), other.to_str().unwrap()]);
+        for b in ["main", "develop"] {
+            run(&other, &["checkout", "-q", b]);
+            fs::write(other.join(format!("{b}-new.txt")), b).unwrap();
+            run(&other, &["add", "."]);
+            run(&other, &["commit", "-q", "-m", b]);
+            run(&other, &["push", "-q", "origin", b]);
+        }
+        let wt = add_worktree_from(r, &base.join("wts"), "fresh", "fresh", Some("main")).unwrap();
+        assert!(Path::new(&wt.path).join("main-new.txt").exists(), "started from origin/main");
+        assert!(repo.join("main-new.txt").exists(), "the checked-out main was fast-forwarded");
+        assert!(git(&wt.path, &["rev-parse", "--abbrev-ref", "@{u}"]).is_err(), "no upstream on the new branch");
+        let wt = add_worktree_from(r, &base.join("wts"), "fresh2", "fresh2", Some("develop")).unwrap();
+        assert!(Path::new(&wt.path).join("develop-new.txt").exists(), "started from origin/develop");
+        assert_eq!(git(r, &["rev-parse", "develop"]).unwrap(), git(r, &["rev-parse", "origin/develop"]).unwrap(), "develop ref fast-forwarded");
         fs::remove_dir_all(&base).unwrap();
     }
 

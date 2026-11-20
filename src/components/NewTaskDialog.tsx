@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, FolderGit2, FolderPlus, GitBranch, GitBranchPlus } from "lucide-react";
-import { basename } from "@/components/Sidebar";
+import { basename, primaryOf } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -97,7 +97,7 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
     );
   }, [initialRepo]);
 
-  const primary = (worktrees[repo] ?? []).find((w) => w.isMain)?.branch ?? null;
+  const primary = primaryOf(repo, worktrees[repo] ?? [])?.branch ?? null;
   // Branches of the repo for "start from"; the primary worktree's branch comes first and is the default.
   useEffect(() => {
     if (!repo) return;
@@ -185,6 +185,7 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
           </label>
           <div className="grid gap-1.5">
             <span className="text-[12.5px] font-medium">{tr("Bắt đầu từ")}</span>
+            <span className="-mt-1 text-xs text-muted-foreground">{tr("Lấy bản mới nhất trên origin nếu có. Nhánh local được fast-forward theo.")}</span>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="outline" className="w-full justify-between font-normal">

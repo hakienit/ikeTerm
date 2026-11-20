@@ -314,6 +314,8 @@ export const en: Record<string, string> = {
   "Còn {count} prompt xếp hàng chưa gửi. Tải lại sẽ mất chúng.":
     "{count} queued prompt is not sent yet. Reloading loses it.|{count} queued prompts are not sent yet. Reloading loses them.",
   "Tải lại ikeTerm": "Reload ikeTerm",
+  "Lấy bản mới nhất trên origin nếu có. Nhánh local được fast-forward theo.":
+    "Starts from the latest on origin when it has the branch. The local branch fast-forwards to it.",
   "Tải lại giao diện": "Reload the window",
   "thư mục mất": "folder gone",
   "Bỏ bản ghi worktree trong git (thư mục đã mất, giữ branch)": "Drop the worktree record in git (the folder is gone, the branch is kept)",
