@@ -149,7 +149,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return handlers.load_config({});
       },
       recent_repos: () => (state.recent ??= [state.repo ?? "/r/app"]),
-      add_recent_repo: (a) => (state.recent = [a.path, ...(state.recent ?? []).filter((r: string) => r !== a.path)]),
+      add_recent_repo: (a) => {
+        const list = state.recent ?? [];
+        if (!list.includes(a.path) && list.length >= 10) throw "ikeTerm giữ tối đa 10 repo. Gỡ một repo khỏi sidebar rồi thêm lại.";
+        return (state.recent = [a.path, ...list.filter((r: string) => r !== a.path)]);
+      },
       remove_recent_repo: (a) => (state.recent = (state.recent ?? []).filter((r: string) => r !== a.path)),
       repo_root: (a) => a.path,
       worktree_list: () => state.worktrees,

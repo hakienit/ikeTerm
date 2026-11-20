@@ -161,6 +161,15 @@ test("in Office: ⌘K shows the keys and legend on the right, ⌘B hides the lef
   await expect(page.getByRole("dialog")).toBeVisible();
 });
 
+test("past 8 repos the Office warns that it gets heavy, and the warning closes", async ({ page }) => {
+  await boot(page, { recent: Array.from({ length: 9 }, (_, i) => "/r/repo" + i) } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  const warn = page.getByRole("status").filter({ hasText: "Office đang có 9 phòng" });
+  await expect(warn).toBeVisible();
+  await warn.getByRole("button", { name: "Đóng" }).click();
+  await expect(warn).toBeHidden();
+});
+
 test("an agent reply in the Office chat is drawn as markdown, not raw text", async ({ page }) => {
   // A background session has no tab, so its chat is read from the transcript.
   await boot(page, { background: [{ sessionId: "b", pid: 1, cwd: "/tmp/bg", name: "bg", status: "idle" }] } as any);

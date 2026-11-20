@@ -27,6 +27,9 @@ const RELEASE_MS = 120_000;
 const STUCK_MS = 10 * 60_000;
 /** One stable empty list, so a missing prop does not rebuild the scene data on every render. */
 const NONE: never[] = [];
+/** Rooms past this make the Office heavy on an 8 GB machine; the app holds at most MAX_REPOS repos (state.rs). */
+const ROOMS_WARN = 8;
+const MAX_REPOS = 10;
 
 export type MonitorAction = "run" | "toggle" | "edit";
 
@@ -98,6 +101,8 @@ export default function OfficeView({
   const scene = useRef<OfficeScene | null>(null);
   /** Set when the scene could not start, such as without WebGL. */
   const [failed, setFailed] = useState<string | null>(null);
+  /** The many-rooms warning was closed (until the app starts again). */
+  const [roomsOk, setRoomsOk] = useState(false);
   // The scene keeps one set of callbacks for its lifetime; they read the latest props through this ref.
   const live = useRef({
     tabs,
@@ -283,6 +288,23 @@ export default function OfficeView({
       inert={!visible}
     >
       <div ref={host} className="absolute inset-0" />
+      {data.projects.length > ROOMS_WARN && !roomsOk && (
+        <div
+          role="status"
+          className="absolute top-3 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-3 rounded-lg border border-amber-500/50 bg-popover/95 px-3 py-2 text-xs shadow-lg"
+        >
+          <span>
+            {tr("Office đang có {n} phòng: trên {warn} repo Office nặng hơn, nhất là trên máy 8 GB. ikeTerm giữ tối đa {max} repo.", {
+              n: data.projects.length,
+              warn: ROOMS_WARN,
+              max: MAX_REPOS,
+            })}
+          </span>
+          <button type="button" className="text-muted-foreground hover:text-foreground" aria-label={tr("Đóng")} onClick={() => setRoomsOk(true)}>
+            ✕
+          </button>
+        </div>
+      )}
       {failed && (
         <div role="alert" className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-muted-foreground">
           {tr("Office cần WebGL, máy này không bật được WebGL.")}

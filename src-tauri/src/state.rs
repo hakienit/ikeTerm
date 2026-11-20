@@ -42,10 +42,21 @@ fn write_state(path: &Path, state: &AppState) -> Result<(), String> {
     fs::write(path, text).map_err(|e| e.to_string())
 }
 
-/// Moves `path` to the front and drops older copies. The list is the sidebar's workspaces, so nothing falls off; the user removes repos.
-fn push_recent(repos: &mut Vec<String>, path: String) {
+/// Most repos ikeTerm holds: each one is polled (git, worktrees) and is a room in the Office.
+pub const MAX_REPOS: usize = 10;
+
+/// Moves `path` to the front and drops older copies. The list is the sidebar's workspaces, so nothing falls off; the user
+/// removes repos. A new repo past `MAX_REPOS` is refused; one already in the list (from before the limit) stays.
+fn push_recent(repos: &mut Vec<String>, path: String) -> Result<(), String> {
+    if !repos.contains(&path) && repos.len() >= MAX_REPOS {
+        return Err(crate::lang::tr(
+            format!("ikeTerm giữ tối đa {MAX_REPOS} repo. Gỡ một repo khỏi sidebar rồi thêm lại."),
+            format!("ikeTerm holds at most {MAX_REPOS} repos. Remove one from the sidebar, then add this one."),
+        ));
+    }
     repos.retain(|p| p != &path);
     repos.insert(0, path);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -58,7 +69,7 @@ pub fn recent_repos(app: AppHandle) -> Result<Vec<String>, String> {
 pub fn add_recent_repo(app: AppHandle, path: String) -> Result<Vec<String>, String> {
     let file = data_dir(&app)?.join("state.json");
     let mut state = read_state(&file);
-    push_recent(&mut state.recent_repos, path);
+    push_recent(&mut state.recent_repos, path)?;
     write_state(&file, &state)?;
     Ok(state.recent_repos)
 }
@@ -143,13 +154,15 @@ mod tests {
     }
 
     #[test]
-    fn push_recent_moves_repeat_to_front_and_keeps_every_repo() {
+    fn push_recent_moves_repeat_to_front_and_stops_at_the_limit() {
         let mut repos = Vec::new();
-        for i in 0..12 {
-            push_recent(&mut repos, format!("/repo/{i}"));
+        for i in 0..MAX_REPOS {
+            push_recent(&mut repos, format!("/repo/{i}")).unwrap();
         }
-        push_recent(&mut repos, "/repo/5".into());
-        assert_eq!(repos.len(), 12);
+        // one more new repo is refused; a repo already there still moves to the front
+        assert!(push_recent(&mut repos, "/repo/new".into()).is_err());
+        push_recent(&mut repos, "/repo/5".into()).unwrap();
+        assert_eq!(repos.len(), MAX_REPOS);
         assert_eq!(repos[0], "/repo/5");
         assert_eq!(repos.iter().filter(|p| *p == "/repo/5").count(), 1);
     }
