@@ -827,3 +827,30 @@ test("assigning with a plan first: the card offers Approve once the plan waits, 
   await page.locator("#of-assign").click();
   await expect(page.locator("#of-aPlan")).toBeChecked();
 });
+
+test("a stuck agent opens an incident; Run again interrupts it and queues its newest prompt", async ({ page }) => {
+  const run = {
+    id: "u1",
+    prompt: "migrate the db",
+    started: new Date().toISOString(),
+    last: new Date().toISOString(),
+    outputTokens: 10,
+    inputTokens: 10,
+    tools: 1,
+  };
+  await boot(page, {
+    // busy, but its transcript has not moved for 20 minutes: stuck
+    agents: { 4000: { status: "busy", sessionId: "a", name: null, lastActivity: Date.now() - 20 * 60_000 } },
+    digest: { a: { model: null, effort: null, contextUsed: null, started: null, lastActivity: null, messages: [], runs: [run] } },
+  } as any);
+  await page.keyboard.press("Meta+t");
+  await page.getByRole("option", { name: "Claude" }).first().click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  const chip = page.locator("#of-incidents");
+  await expect(chip).toHaveText("Sự cố 1");
+  await chip.click();
+  await page.locator("#of-incList").getByRole("button", { name: "Chạy lại" }).click();
+  // the stuck turn is interrupted (Esc); the prompt waits in the queue until the agent is idle
+  await expect.poll(async () => (await callsTo(page, "pty_write")).some((c) => c.args.data === "\x1b")).toBe(true);
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("office.incidents")))!)[0].log.map((l: string[]) => l[1])).toEqual(["retry"]);
+});

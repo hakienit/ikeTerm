@@ -31,6 +31,7 @@ const MARKUP = `<div id="of-app">
         <div class="dd" id="of-aSeason"></div><div class="dd" id="of-aWeather"></div><div class="dd" id="of-aTime"></div><div class="dd" id="of-aFest"></div></div>
       <button class="chip" id="of-assign" style="color:var(--acc);border-color:var(--acc)">+ Giao việc</button>
       <span class="chip" id="of-money" role="status" hidden></span>
+      <button class="chip" id="of-incidents" aria-expanded="false" aria-controls="of-incList" hidden></button>
       <div class="grp" role="group" aria-labelledby="of-hRooms"><span class="h" id="of-hRooms">Phòng</span>
         <button class="chip" id="of-fit">Toàn cảnh</button>
         <span id="of-roomChips" style="display:contents"></span></div>
@@ -40,6 +41,7 @@ const MARKUP = `<div id="of-app">
         <button class="chip" id="of-music" aria-expanded="false" aria-controls="of-player">♪ Nhạc</button>
         <button class="chip" id="of-help" aria-expanded="false" aria-controls="of-legend">? Chú thích</button></div>
     </nav>
+    <aside id="of-incList" class="inc" hidden aria-label="Sự cố"></aside>
     <aside id="of-legend" hidden aria-labelledby="of-keysH">
       <h4 id="of-keysH">Phím tắt</h4>
       <dl class="keys">
@@ -722,6 +724,15 @@ export function mountOffice(root, callbacks, options) {
     "Phòng Monitor": "Monitor room",
     "Chưa có monitor": "No monitors yet",
     "Lượt chạy": "Runs",
+    "Sự cố {n}": "Incidents {n}",
+    "Sự cố": "Incidents",
+    "Sự cố đang mở": "Open incidents",
+    "tab đóng khi đang làm": "tab closed mid-work",
+    "nghiêm trọng": "critical",
+    cao: "high",
+    "Giao người khác": "Reassign",
+    "Không có sự cố.": "No incidents.",
+    "Không có agent nào rảnh để giao lại.": "No idle agent to reassign to.",
     "Lập kế hoạch trước, chờ tôi duyệt": "Plan first, wait for my approval",
     "Lập kế hoạch trước: phân tích yêu cầu, chia việc, nêu rủi ro, rồi dừng lại chờ tôi duyệt. Chưa sửa file nào.":
       "Plan first: analyse the request, break it into tasks, state the risks, then stop and wait for my approval. Do not change any file yet.",
@@ -730,9 +741,7 @@ export function mountOffice(root, callbacks, options) {
     "Lập lại": "Plan again",
     "Duyệt kế hoạch. Bắt đầu làm theo kế hoạch.": "Plan approved. Start the work as planned.",
     "Chưa duyệt kế hoạch. Lập lại: gọn hơn, nêu rõ rủi ro và cách kiểm tra.": "Plan not approved. Plan again: shorter, with the risks and how to check stated.",
-    "đang chạy": "running",
     kẹt: "stuck",
-    xong: "done",
     "token ra": "tokens out",
     lệnh: "tools",
     "Chạy lại": "Run again",
@@ -3054,7 +3063,115 @@ export function mountOffice(root, callbacks, options) {
     }
     syncPins();
     WK.lay?.status?.(agents3d); // a map that shows state of its own (a sprint board, a build light)
+    if (t >= 0) incidentsSync(); // the present only, not a replayed past
     invalidate();
+  }
+
+  // ---------- incidents (master plan C4, GDD v0.3 §13) ----------
+  // A stuck agent opens an incident; a tab that exits while it worked opens a critical one. Each keeps its history
+  // (opened, the actions taken, resolved) in localStorage, the last 50. An agent that moves on resolves its incident
+  // on its own; the HUD chip lists the open ones with Run again, Reassign, Open tab and Close.
+  // `var`: applyStatus may run during the first build, before this line; incidentsSync waits for it
+  var INC = null;
+  try {
+    INC = JSON.parse(localStorage.getItem("office.incidents") ?? "[]");
+  } catch {
+    INC = [];
+  }
+  const incSave = () => {
+    try {
+      localStorage.setItem("office.incidents", JSON.stringify(INC.slice(-50)));
+    } catch {}
+  };
+  const incOpen = () => INC.filter((x) => !x.closed);
+  function incidentsSync() {
+    if (!INC) return;
+    let changed = false;
+    for (const it of agents3d) {
+      const a = it.data;
+      if (a.helper) continue;
+      const bad = it.status === "stuck" ? "high" : a.exited && a.heardWork ? "critical" : null;
+      if (it.status === "busy") a.heardWork = true;
+      else if (it.status === "idle") a.heardWork = false;
+      const open = INC.find((x) => x.agent === a.id && !x.closed);
+      if (bad && !open) {
+        INC.push({
+          id: `${a.id}:${Date.now()}`,
+          agent: a.id,
+          name: a.name,
+          severity: bad,
+          kind: bad === "high" ? "stuck" : "exited",
+          opened: Date.now(),
+          log: [],
+        });
+        changed = true;
+        if (soundOn) sfx("ask");
+      } else if (!bad && open) {
+        open.closed = Date.now();
+        open.log.push([Date.now(), "resolved"]);
+        changed = true;
+      }
+    }
+    if (changed) (incSave(), incShow());
+  }
+  function incShow() {
+    const el = $("incidents"),
+      list = incOpen();
+    el.hidden = !list.length;
+    el.textContent = tr("Sự cố {n}", { n: list.length });
+    el.dataset.sev = list.some((x) => x.severity === "critical") ? "critical" : "high";
+    const box = $("incList");
+    if (box.hidden) return;
+    box.innerHTML =
+      `<h4>${tr("Sự cố đang mở")}</h4>${box.dataset.note ? `<p class="hint">${esc(box.dataset.note)}</p>` : ""}<ol>` +
+      list
+        .map(
+          (
+            x,
+          ) => `<li data-inc="${esc(x.id)}"><b>${esc(x.name ?? x.agent)}</b> · ${tr(x.kind === "stuck" ? "kẹt" : "tab đóng khi đang làm")} · ${tr(x.severity === "critical" ? "nghiêm trọng" : "cao")} · ${ago(Date.now() - x.opened)}
+          <span class="acts"><button type="button" class="chip" data-act="retry">${tr("Chạy lại")}</button><button type="button" class="chip" data-act="reassign">${tr("Giao người khác")}</button><button type="button" class="chip" data-act="open">${tr("Mở tab")}</button><button type="button" class="chip" data-act="close">${tr("Đóng")}</button></span></li>`,
+        )
+        .join("") +
+      (list.length ? "" : `<li>${tr("Không có sự cố.")}</li>`) +
+      "</ol>";
+    delete box.dataset.note;
+  }
+  incShow(); // incidents still open from an earlier visit show at once
+  $("incidents").onclick = () => {
+    const box = $("incList");
+    box.hidden = !box.hidden;
+    $("incidents").setAttribute("aria-expanded", String(!box.hidden));
+    incShow();
+  };
+  $("incList").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-act]"),
+      li = b?.closest("[data-inc]"),
+      x = li && INC.find((i) => i.id === li.dataset.inc);
+    if (x) incAct(x, b.dataset.act);
+  });
+  async function incAct(x, act) {
+    x.log.push([Date.now(), act]);
+    const it = agents3d.find((i) => i.data.id === x.agent);
+    const lastPrompt = async () => (await callbacks.session(x.agent).catch(() => null))?.runs?.at(-1)?.prompt;
+    if (act === "open") callbacks.act(x.agent, "open");
+    else if (act === "retry" && it) {
+      // a new attempt: interrupt the stuck turn, then the prompt again (queued until the agent is idle)
+      const p = await lastPrompt();
+      if (it.status === "stuck" || it.status === "busy") callbacks.act(x.agent, "stop");
+      if (p) callbacks.send?.(x.agent, p);
+    } else if (act === "reassign") {
+      // the newest prompt goes to an idle agent of the same project, else of any project
+      const p = await lastPrompt(),
+        mine = (i) => i.data.room === it?.data.room,
+        to = agents3d.filter((i) => !i.data.helper && i.data.id !== x.agent && i.status === "idle").sort((a, b) => mine(b) - mine(a))[0];
+      if (p && to) {
+        callbacks.send?.(to.data.id, p);
+        x.log.push([Date.now(), `to ${to.data.name}`]);
+      } else $("incList").dataset.note = tr("Không có agent nào rảnh để giao lại.");
+    }
+    if (act === "close" || act === "reassign") x.closed = Date.now();
+    incSave();
+    incShow();
   }
 
   // ---------- question pins: answer a waiting agent right in the office, without opening its terminal ----------

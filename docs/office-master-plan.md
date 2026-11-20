@@ -96,8 +96,11 @@ Rules that hold for every item:
   default) asks the agent to plan and stop; once it waits idle, its card shows "Approve plan" / "Plan again", which
   send the reply. The plan itself is read in the card's chat (the agent's own words); parsing it into a task list is
   left out, Claude Code's plans have no fixed format.
-- [ ] **C4 Incidents** (v0.3 §13): a stuck, failed or interrupted execution opens an incident card with Retry (a new
-  attempt), Reassign (another tab), Open tab, Close; severity by project; history kept.
+- [x] **C4 Incidents** (v0.3 §13): a stuck agent opens a high incident, a tab that exits mid-work a critical one; an
+  agent that moves on resolves its incident. The HUD chip "Incidents n" lists the open ones with Run again (Esc, then
+  the newest prompt queued: a new attempt), Reassign (the newest prompt to an idle agent, same project first), Open
+  tab, Close; each action is logged, the last 50 incidents kept in localStorage. Note: the long chat e2e
+  (`office.spec.ts:30`) timed out once in a full run under load and passes alone.
 - [ ] **C5 Deliver** (v0.3 §7.6): open the worktree's changes from the Office; Approve delivery records the deliverable
   (commit range, reviewer, notes).
 - [ ] **C6 Employees and departments** (v0.3 §3–5): an Employee record that stands for one or more tabs; departments
