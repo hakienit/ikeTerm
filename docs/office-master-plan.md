@@ -70,13 +70,17 @@ Rules that hold for every item:
 - [x] **B2 Movement** (AAA 6): momentum (a run builds up over a second through a jog, a runner slides to a stop) and a
   jump on Space. Skipped: side-step and Foot IK need clips the pack does not have (no strafe clip; the stairs are
   ramps, so feet already follow them).
-- [ ] **B3 Interaction** (AAA 4, 9): doors open when approached, E on an empty chair sits, lights by the switch.
-- [ ] **B4 NPC reactions** (AAA 3, 10): people turn their heads to the player when near; walkers avoid each other.
-- [ ] **B5 First-person view** (AAA 15): V switches third/first person.
+- [-] **B3 Interaction** — skipped for now: the maps' doors are open gaps with no leaf to move, and E at a free desk
+  already opens the assign card (the GDD's "Assign Task"); sitting and doors return with C6 departments if a map
+  gets real doors.
+- [x] **B4 NPC reactions** — heads turn to the player (A5, `4e462c8`); walkers already step round the player
+  (`walkYield`). Walker-to-walker avoidance skipped: walks are short errands on separate aisles.
+- [x] **B5 First-person view** (AAA 15): V switches third/first person.
 - [ ] **B6 Accessibility and input** (AAA 9, 17): remappable walk keys, HUD scale, subtitles for spoken lines.
 - [ ] **B7 Environmental storytelling** (AAA 2): desks dressed by the agent's state (mugs, papers, a red screen when
   stuck, a trophy after a merged PR).
-- [ ] **B8 World persistence** (AAA 3): the Office remembers moved chairs, the last map and the camera between runs.
+- [x] **B8 World persistence** (AAA 3): already kept — the map (`office.map`), overview or walk (`office.view`), the
+  player's place per map (`walkSave`), ambience and sound; nothing in the maps is movable.
 
 ## Phase C — the GDD vertical slice, inside the Office
 

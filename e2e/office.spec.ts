@@ -744,3 +744,20 @@ test("walk view: a run builds up through a jog, and Space jumps", async ({ page 
   await page.keyboard.up(" ");
   await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.hop ?? 0)).toBe(0);
 });
+
+test("walk view: V switches to first person and back", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.locator("#of-walkview").click();
+  await page.locator("#of-c").focus();
+  await page.keyboard.press("v");
+  await page.keyboard.down("w");
+  // the camera comes to the head and the body is hidden
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.cur)).toBeLessThan(0.2);
+  await page.keyboard.up("w");
+  expect(await page.evaluate(() => (window as any).__walk.rig?.g.visible)).toBe(false);
+  await page.keyboard.press("v");
+  await page.keyboard.down("w");
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.cur)).toBeGreaterThan(0.8);
+  await page.keyboard.up("w");
+});

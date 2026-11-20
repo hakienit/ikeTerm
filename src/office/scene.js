@@ -56,6 +56,7 @@ const MARKUP = `<div id="of-app">
         <dt><kbd>N</kbd></dt><dd>Agent đang chờ</dd>
         <dt><kbd>M</kbd></dt><dd>Bật / tắt bản đồ nhỏ</dd>
         <dt><kbd>P</kbd></dt><dd>Chế độ chụp ảnh: ẩn mọi lớp phủ</dd>
+        <dt><kbd>V</kbd></dt><dd>Góc nhìn thứ nhất / thứ ba</dd>
       </dl>
       <h4>Chú thích</h4>
       <span class="chip"><span class="dot" style="background:var(--busy)"></span>busy: gõ phím</span>
@@ -791,6 +792,7 @@ export function mountOffice(root, callbacks, options) {
     "Agent đang chờ": "Waiting agent",
     "Bật / tắt bản đồ nhỏ": "Show / hide the minimap",
     "Chế độ chụp ảnh: ẩn mọi lớp phủ": "Photo mode: hide every overlay",
+    "Góc nhìn thứ nhất / thứ ba": "First / third person",
     "Giao diện": "Appearance",
     "Đang tải…": "Loading…",
     "Chưa có hội thoại.": "No conversation yet.",
@@ -6828,17 +6830,18 @@ export function mountOffice(root, callbacks, options) {
       p.mixer.update(dt);
     }
     // camera: over the right shoulder, pulled in by high solids
-    const sh = 0.45,
-      side = sh * walkSight(WK.pos.x, WK.pos.z, WK.pos.x + wRight.x * sh, WK.pos.z + wRight.z * sh);
+    // first person (V): the eye at the head, no shoulder offset, the body hidden (master plan B5)
+    const sh = WK.fp ? 0 : 0.45,
+      side = sh && sh * walkSight(WK.pos.x, WK.pos.z, WK.pos.x + wRight.x * sh, WK.pos.z + wRight.z * sh);
     wPivot.copy(WK.pos).addScaledVector(wRight, side);
     wPivot.y = WK.y + 1.55 + (WK.hop ?? 0) * 0.6;
     const cp = Math.cos(WK.pitch),
       sp = Math.sin(WK.pitch);
-    const far = WK.dist * 0.62; // a person is small on screen: the camera sits closer
+    const far = WK.fp ? 0.05 : WK.dist * 0.62; // a person is small on screen: the camera sits closer
     let allow = far * walkSight(wPivot.x, wPivot.z, wPivot.x - wFwd.x * cp * far, wPivot.z - wFwd.z * cp * far) - 0.05;
     if (sp < 0) allow = Math.min(allow, (wPivot.y - WK.y - 0.3) / -sp);
     else if (sp > 0 && WK.lay?.ceiling) allow = Math.min(allow, ((WK.lay.ceilingAt?.(WK.y) ?? WK.lay.ceiling) - 0.4 - wPivot.y) / sp);
-    allow = Math.max(0.4, allow);
+    allow = Math.max(WK.fp ? 0.05 : 0.4, allow);
     WK.cur = WK.cur > allow ? allow : WK.cur + (allow - WK.cur) * (1 - Math.exp(-dt * 5));
     WK.cam.position.set(wPivot.x - wFwd.x * cp * WK.cur, wPivot.y + sp * WK.cur, wPivot.z - wFwd.z * cp * WK.cur);
     // a light bob while running (none with reduced motion)
@@ -7384,6 +7387,7 @@ export function mountOffice(root, callbacks, options) {
     if (k === "escape") (walkList(false), root.classList.remove("photo"));
     // photo mode: every overlay hides, the scene alone stays
     if (k === "p" && !e.repeat) root.classList.toggle("photo");
+    if (k === "v" && !e.repeat) WK.fp = !WK.fp;
     if (k === "m" && !e.repeat) {
       walkUi.dataset.map = walkUi.dataset.map === "off" ? "" : "off";
       walkUi.querySelector("#of-walkmapbox").style.display = walkUi.dataset.map === "off" ? "none" : "";
