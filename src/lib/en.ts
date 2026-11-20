@@ -799,7 +799,6 @@ export const en: Record<string, string> = {
   "fix login, hoặc dán link Jira / GitLab / GitHub": "fix login, or paste a Jira / GitLab / GitHub link",
   "Thư mục {name} · nhánh {branch}": "Folder {name} · branch {branch}",
   "Bắt đầu từ": "Start from",
-  "Nhánh trong {repo}": "Branches in {repo}",
   "Terminal trống": "Blank terminal",
   "Đặt làm mặc định": "Set as default",
   "Việc agent làm đầu tiên trong workspace này": "What the agent does first in this workspace",

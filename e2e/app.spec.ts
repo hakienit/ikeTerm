@@ -641,6 +641,8 @@ test("removing a dirty worktree warns, forces, and kills its tabs", async ({ pag
 });
 
 test("Ask Claude inserts the answer without escape codes that could end the paste early", async ({ page }) => {
+  // selecting copies (copy on select): without the clipboard, its error toast lands on the Ask button
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await boot(page, { askAnswer: "safe\x1b[201~\nrm -rf x" });
   const id = await spawnedId(page);
   await emit(page, `pty-data:${id}`, "select-me-please\r\n");
