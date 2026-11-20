@@ -1,6 +1,7 @@
 # GDD and ikeTerm Office: what fits
 
-Written 2026-11-21 against [GDD v0.1](gdd-v0.1.md) and [GDD v0.2](gdd-v0.2.md), and ikeTerm at `a0aad7c`.
+Written 2026-11-21 against [GDD v0.1](gdd-v0.1.md), [GDD v0.2](gdd-v0.2.md) and [GDD v0.3](gdd-v0.3.md), and
+ikeTerm at `a0aad7c`.
 Update it when either the GDD or the Office changes what is listed under "Already in ikeTerm".
 
 ## Verdict
@@ -30,6 +31,40 @@ assume.
 | Startup → Global Corporation (v0.1 §1, v0.2 §9) | The five maps: Garage → Open floor → Department floor → Two-storey HQ → Tower floor. |
 | Dynamic Events, external | Monitor panel: Jira, GitLab, GitHub, Sentry events delivered to a tab. |
 | AAA polish (P6) | docs/office-graphics-plan.html. |
+
+## What GDD v0.3 settles for ikeTerm
+
+- **Employee and Agent (v0.3 §3.3, §5.1):** four separate entities, Employee → Agent → Runtime Instance → Execution;
+  one employee may stand for one agent, several, or a group of background tasks. In ikeTerm: a Claude tab is a Runtime
+  Instance, each prompt it works on is an Execution, its subagents are Subagent Executions. Today the Office draws one
+  person per tab; the game layer needs an Employee record that points at one or more tabs. This answers the earlier
+  open question 2.
+- **Runtime Abstraction Layer (v0.3 §6):** the GDD wants providers behind adapters that declare their capabilities.
+  ikeTerm has one runtime, Claude Code. Its capabilities as an adapter:
+
+  | Capability (v0.3 §6.2) | Claude Code in ikeTerm |
+  | --- | --- |
+  | Start / Stop Execution | Yes: send a prompt; Stop sends Esc. |
+  | Stream Events, Get Status | Yes: status from the session files and the pty. |
+  | Get Logs | Yes: the terminal and the transcript. |
+  | Get Artifacts | Partly: the git diff of the worktree; no artifact list. |
+  | Spawn Subagent | Yes, by the agent itself; tracked. |
+  | Background Execution | Yes: background commands are tracked. |
+  | Resume Execution | Partly: `claude --resume` restores the session, not a running tool call. |
+  | Permission Control | Yes: permission prompts and the tab's permission mode. |
+
+  A second adapter (Codex, Gemini) is not planned; the event contract below is where it would plug in.
+- **Execution and event contract (v0.3 §6.3–6.4):** ikeTerm's statuses map to the execution lifecycle: busy → Running,
+  waiting → Waiting (approval), idle after a prompt → Succeeded only when the turn ended, stuck → a candidate Incident,
+  a closed tab or a lost pty → Interrupted. ikeTerm has no Execution ID or event log yet; both are needed for Retry
+  as a new attempt (§8.4) and for reconcile after restart (§17).
+- **AI cost (v0.3 §9.3):** ikeTerm's Usage figure is computed from transcripts, so the game must label it **Estimated
+  Cost**, as §9.3 requires.
+- **Revenue (v0.3 §9.4):** "recognised by the contract's payment terms". ikeTerm still needs a rule for what a payment
+  milestone is (open question 1 stays open, now as "which real event is a milestone").
+- **Engine undecided, multi-platform, console and cloud (v0.3 §1):** the GDD keeps the engine open for its own game.
+  For ikeTerm Office the engine is fixed (Three.js in Tauri), platforms are macOS, Windows and Linux, and console or
+  cloud do not apply.
 
 ## Vertical slice: First Enterprise Project (v0.2 §10), step by step
 
@@ -65,14 +100,16 @@ assume.
 ## Decisions needed before building
 
 1. **Revenue.** What earns money in the game: a merged PR, a finished task, an approved deliverable, agent hours?
-   Cost can be real (Usage); revenue cannot, so the rule must be visible and simple.
-2. **Employee and Agent.** The GDD keeps them apart (v0.1 §11): may one employee stand for several tabs (a PM with
-   its subagents, a team of worktree tabs), or does it stay one person per tab as today?
+   Cost can be real (Usage, labelled Estimated); revenue cannot, so the rule must be visible and simple. GDD v0.3 §9.4
+   ties revenue to payment terms: the rule decides which real event counts as a payment milestone.
+2. ~~Employee and Agent~~: settled by GDD v0.3 §3.3 and §5.1 (see above).
 3. **How much game in a terminal.** The game layer must be possible to switch off and must not slow the terminal.
    Does it live only in the Office view, or also add badges elsewhere (sidebar, Agents board)?
 
 ## Proposed order
 
+0. Execution records: an ID per prompt sent to a tab, its attempts, status changes and cost, kept on disk (v0.3 §6.4,
+   §8.4, §17). Every later step reads them.
 1. Assign from the Office: send a brief to a tab, read its plan back, Approve / Reject (steps 3–5).
 2. Incidents: a stuck or failed agent opens a card with Retry, Reassign, Open tab (steps 9–10).
 3. Deliver: open Changes from the Office and approve (step 13).
