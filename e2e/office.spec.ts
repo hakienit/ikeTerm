@@ -664,7 +664,7 @@ test("walk view: the camera flies in from the overview, and P hides every overla
   await expect(page.locator("#of-hud")).toBeVisible();
 });
 
-test("walk view: dust in the sun, steam over mugs, rain on the windows", async ({ page }) => {
+test("walk view: dust in the sun, steam over mugs, rain on the windows, swaying leaves", async ({ page }) => {
   await page.addInitScript(() =>
     localStorage.setItem("office.ambience", JSON.stringify({ season: "summer", weather: "rain", time: "noon", festival: "none" })),
   );
@@ -676,6 +676,16 @@ test("walk view: dust in the sun, steam over mugs, rain on the windows", async (
   // the agent's desk has a mug with steam; rain is on the glass
   await expect.poll(() => page.evaluate(() => (window as any).__walk.post.parts.steam.all?.length ?? 0), { timeout: 20000 }).toBeGreaterThan(0);
   expect(await page.evaluate(() => (window as any).__walk.post.parts.PART.rain.value)).toBe(1);
+  // the potted plants' leaves sway
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        let n = 0;
+        (window as any).__walk.world.traverse((o: any) => o.isMesh && [o.material].flat().some((m: any) => m?.userData.sway) && n++);
+        return n;
+      }),
+    )
+    .toBeGreaterThan(0);
 });
 
 test("people blink, and turn their heads to the player who stands near", async ({ page }) => {

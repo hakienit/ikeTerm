@@ -44,7 +44,7 @@ Rules that hold for every item:
   - [x] A5.2 Expression by status: a frown when stuck, a smile when a task finishes (head bones or a texture swap).
   - [-] A5.3 Sit-down and stand-up — skipped for now: the clip set has no sit-down clip; seated and walking already
     cross-fade over 0.6 s. Revisit if a Rocketbox sit-down clip is packed.
-- [ ] **A6 Vegetation**: leaves sway slightly (vertex shader), stronger near open windows.
+- [x] **A6 Vegetation**: leaves sway slightly (vertex shader), stronger near open windows.
 - [ ] **A7 Memory back to budget**: measure in WebKit, then cut until the Office adds at most 400 MB (texture sizes,
   shadow map sizes, post buffers at level 1, dispose on map change).
 - [ ] **A8 Lightmaps** (path-traced offline bake of static indirect light per map) — last in phase A; skipped with a

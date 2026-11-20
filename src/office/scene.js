@@ -4952,6 +4952,7 @@ export function mountOffice(root, callbacks, options) {
     m.position.set(-e.mid.x * k, -e.min.y * k, -e.mid.z * k);
     g.add(m);
     if (/ceiling_lamp|hanging_light/.test(id)) g.userData.lamp = true; // the walk view's lamp shadow looks for these
+    if (/plant|shrub|tree|fern|palm/i.test(id)) g.userData.sway = true; // leaves move a little in walk view
     return g;
   }
   /** A floor lamp: steel foot and pole, a linen shade that glows. */
@@ -5384,7 +5385,10 @@ export function mountOffice(root, callbacks, options) {
     if (steam.key !== key) {
       steam.key = key;
       steam.all = [];
-      world?.traverse((o) => o.userData.steam && steam.all.push(o));
+      world?.traverse((o) => {
+        if (o.userData.steam) steam.all.push(o);
+        if (o.userData.sway) o.traverse((c) => c.isMesh && [c.material].flat().forEach((m) => m && !reduced && swayPatch(m)));
+      });
     }
     steam.mugs = (steam.all ?? [])
       .map((o) => [o.getWorldPosition(new THREE.Vector3()), o])
@@ -5407,6 +5411,28 @@ export function mountOffice(root, callbacks, options) {
     }
     steam.pts.geometry.attributes.position.needsUpdate = true;
     steam.pts.geometry.attributes.age.needsUpdate = true;
+  }
+  /** Leaves sway (master plan A6): a vertex offset that grows with the height in the model, patched once per material. */
+  function swayPatch(m) {
+    if (m.userData.sway) return;
+    m.userData.sway = true;
+    const before = m.onBeforeCompile,
+      key = m.customProgramCacheKey;
+    m.onBeforeCompile = (sh, r) => {
+      before?.call(m, sh, r);
+      sh.uniforms.uSwayT = PART.time;
+      sh.vertexShader =
+        "uniform float uSwayT;\n" +
+        sh.vertexShader.replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+          float sw = max(0.0, position.y);
+          transformed.x += sin(uSwayT * 1.3 + position.y * 3.0 + position.z * 2.0) * 0.012 * sw;
+          transformed.z += cos(uSwayT * 1.1 + position.x * 2.5) * 0.010 * sw;`,
+        );
+    };
+    m.customProgramCacheKey = () => (key ? key.call(m) : "") + "|sway";
+    m.needsUpdate = true;
   }
   /** Rain running down a window's glass, patched once into each window material; PART.rain turns it on. */
   function rainPatch(m) {
