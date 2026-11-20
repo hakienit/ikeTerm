@@ -894,6 +894,8 @@ test("the org chart lists departments, teams and employees with their state", as
   await expect(box).toContainText("phòng ban", { timeout: 20000 });
   await expect(box).toContainText("trưởng nhóm");
   await expect(box).toContainText("đang làm");
+  // each project's client starts at 70% satisfaction
+  await expect(box).toContainText("khách hàng hài lòng 70%");
 });
 
 test("missions complete on real actions; the company level opens the bigger offices", async ({ page }) => {

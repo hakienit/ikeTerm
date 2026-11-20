@@ -729,6 +729,7 @@ export function mountOffice(root, callbacks, options) {
     "Phòng Monitor": "Monitor room",
     "Chưa có monitor": "No monitors yet",
     "Lượt chạy": "Runs",
+    "khách hàng hài lòng {n}%": "client satisfaction {n}%",
     "Hôm qua xong phần API.": "Finished the API yesterday.",
     "Hôm nay làm test.": "Tests today.",
     "Không bị chặn gì.": "Nothing blocking.",
@@ -3142,6 +3143,7 @@ export function mountOffice(root, callbacks, options) {
           id: `${a.id}:${Date.now()}`,
           agent: a.id,
           name: a.name,
+          room: a.room,
           severity: bad,
           kind: bad === "high" ? "stuck" : "exited",
           opened: Date.now(),
@@ -7949,7 +7951,16 @@ export function mountOffice(root, callbacks, options) {
     b.disabled = true;
     const head = await callbacks.head(a.id).catch(() => null);
     if (!head) return void (b.textContent = tr("Không đọc được commit"));
-    DELIV.push({ agent: a.id, name: a.name, run: a.sess.runs.at(-1).id, prompt: a.sess.runs.at(-1).prompt, ...head, at: Date.now(), reviewer: "PM" });
+    DELIV.push({
+      agent: a.id,
+      room: a.room,
+      name: a.name,
+      run: a.sess.runs.at(-1).id,
+      prompt: a.sess.runs.at(-1).prompt,
+      ...head,
+      at: Date.now(),
+      reviewer: "PM",
+    });
     try {
       localStorage.setItem("office.deliveries", JSON.stringify(DELIV.slice(-100)));
     } catch {}
@@ -7960,6 +7971,16 @@ export function mountOffice(root, callbacks, options) {
   // employees the agents; each employee's helpers are its subagents and background tasks. A view of what is live.
   var ORG = { data: null };
   const ST_WORD = { busy: "đang làm", idle: "rảnh", waiting: "chờ bạn", stuck: "kẹt", shell: "chạy lệnh nền" };
+  /**
+   * Each project's client (master plan C11, GDD v0.3 §10): the repo itself. Satisfaction starts at 70%, gains 5 for
+   * each approved delivery and loses 10 for each incident (15 when critical) of the last 30 days, between 0 and 100%.
+   */
+  function satisfaction(room) {
+    const since = Date.now() - 30 * 864e5,
+      del = DELIV.filter((d) => d.room === room && d.at > since).length,
+      inc = (INC ?? []).filter((x) => x.room === room && x.opened > since);
+    return Math.max(0, Math.min(100, 70 + del * 5 - inc.reduce((k, x) => k + (x.severity === "critical" ? 15 : 10), 0)));
+  }
   function orgShow() {
     const d = ORG.data,
       box = $("orgBox");
@@ -7970,7 +7991,7 @@ export function mountOffice(root, callbacks, options) {
       d.projects
         .map(
           (p) =>
-            `<li><b>${esc(p.name)}</b> <span class="sub">${tr("phòng ban")}</span><ol>${p.worktrees
+            `<li><b>${esc(p.name)}</b> <span class="sub">${tr("phòng ban")} · ${tr("khách hàng hài lòng {n}%", { n: satisfaction(p.name) })}</span><ol>${p.worktrees
               .map(
                 (w) =>
                   `<li>${esc(w.branch || w.name)} <span class="sub">${tr("nhóm")}</span><ol>${

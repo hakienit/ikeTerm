@@ -121,8 +121,8 @@ Rules that hold for every item:
 - [x] **C10 Office events** (v0.3 §11, §13): simulated events that never touch the runtime: a standup once a day
   between 10:00 and 12:00 and a cheer when a mission completes. In each project room the idle agents (only those)
   meet in a ring at the room's middle, say a line each and go back. Lunch is left out: the same gathering again.
-- [ ] **C11 Client and satisfaction** (v0.3 §10): one client per project (the repo), satisfaction from delivery speed
-  and incidents, shown on the project's room.
+- [x] **C11 Client and satisfaction** (v0.3 §10): each project's client is the repo; satisfaction starts at 70%, +5
+  per approved delivery, −10 per incident (−15 critical) over the last 30 days, shown per department in the org chart.
 
 ## Skipped, with the reason
 
