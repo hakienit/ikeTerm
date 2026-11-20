@@ -116,6 +116,9 @@ test("every added repo gets a room in Office, even one with no tab open", async 
   // the api repo has no tab, yet its worktrees can take an agent
   await expect(page.locator("#of-aWt .dd-label")).toHaveText(["app", "api"]);
   await page.keyboard.press("Escape");
+  // a free desk merges with its room: only one unseen box per desk takes clicks
+  const free = await page.evaluate(() => (window as any).__walk.pickable.filter((o: any) => o.userData.free).length);
+  expect(free).toBe(3); // app: t1; api: main and t1 (the mock lists the same worktrees for every repo)
   // its empty corner holds a free desk: its sign opens the dialog on that worktree, and an empty task only opens Claude
   await page.locator(".lbl-free").first().click();
   await expect(page.locator("#of-assignDlg")).toBeVisible();

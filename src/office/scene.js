@@ -3874,14 +3874,17 @@ export function mountOffice(root, callbacks, options) {
       }
       realDesk(it);
     }
+    // one unseen box takes the clicks of a free desk, so the desk itself still merges with the room (a pickable mesh is
+    // never merged: every part of every free desk was its own draw call)
+    const hitMat = new THREE.MeshBasicMaterial({ visible: false });
     for (const it of freeDesks) {
       realDesk(it);
-      it.group.traverse((o) => {
-        if (o.isMesh) {
-          o.userData.free = it;
-          pickable.push(o);
-        }
-      });
+      const hit = new THREE.Mesh(G.box, hitMat);
+      hit.scale.set(1.7, 1.2, 1.9);
+      hit.position.set(0, 0.6, 0.6);
+      hit.userData.free = it;
+      it.group.add(hit);
+      pickable.push(hit);
     }
   }
 
