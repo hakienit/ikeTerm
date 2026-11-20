@@ -4607,10 +4607,17 @@ export function mountOffice(root, callbacks, options) {
     const conv = new Map(),
       ink = [],
       b = new THREE.Box3();
+    REAL.ceils = [];
     world.traverse((o) => {
       if (!o.isMesh || o.isSkinnedMesh) return;
       if (o.material === INK) return void ink.push(o); // the outline is a cartoon device
       const m = o.material;
+      // a glass wall: a faint flat tint read as frosted glass; real glass is clear face on and mirrors at a grazing angle
+      if (m?.isMeshBasicMaterial && m.transparent && !m.map && m.opacity <= 0.4 && b.setFromObject(o).max.y - b.min.y > 1.5) {
+        if (!conv.has(m)) conv.set(m, glassMat(m.side));
+        o.material = conv.get(m);
+        return;
+      }
       if (m?.isMeshToonMaterial) {
         let n = conv.get(m);
         if (!n) {
@@ -4634,8 +4641,31 @@ export function mountOffice(root, callbacks, options) {
       b.setFromObject(o);
       o.receiveShadow = true;
       o.castShadow = !o.material.transparent && b.max.y - b.min.y > 0.15 && !o.material.isMeshBasicMaterial;
+      // a ceiling: a wide plane overhead. It shades the floor in walk view, so the sun comes in only through windows
+      // and glass walls (and the sunlit air shows its shafts); the overview, which looks through it, keeps the sun.
+      if (!o.castShadow && !o.material.transparent && b.min.y > 2 && (b.max.x - b.min.x) * (b.max.z - b.min.z) > 20) REAL.ceils.push(o);
     });
+    for (const o of REAL.ceils) o.castShadow = WK.on;
     for (const o of ink) o.removeFromParent();
+  }
+  /**
+   * Glass: a dark, smooth physical surface whose see-through-ness follows the angle (Schlick's Fresnel): about 6% face
+   * on, nearly a mirror of the environment at a grazing angle. Shared by every glass wall of the map.
+   */
+  function glassMat(side) {
+    return keep(`glass${side}`, () => {
+      const m = new THREE.MeshStandardMaterial({ color: 0x0b0f12, roughness: 0.04, metalness: 0, transparent: true, depthWrite: false, side });
+      m.onBeforeCompile = (sh) => {
+        sh.fragmentShader = sh.fragmentShader.replace(
+          "#include <opaque_fragment>",
+          `float fres = 0.06 + 0.94 * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 5.0);
+          diffuseColor.a = clamp(fres * 1.6, 0.0, 0.85);
+          #include <opaque_fragment>`,
+        );
+      };
+      m.customProgramCacheKey = () => "glass";
+      return m;
+    });
   }
   /** The walk demo's plant: a pale pot and many thin leaves. */
   function realPlant() {
@@ -6515,6 +6545,8 @@ export function mountOffice(root, callbacks, options) {
   function setWalk(on) {
     if (on === WK.on || (on && !WK.pmRoom)) return;
     WK.on = on;
+    for (const o of REAL.ceils ?? []) o.castShadow = on;
+    giUpdate(); // the shaded floor changes the bounce light
     controls.enabled = !on;
     walkUi.style.display = on ? "block" : "none";
     wvBtn.setAttribute("aria-pressed", on);
@@ -6811,8 +6843,24 @@ export function mountOffice(root, callbacks, options) {
         applyAmbience,
         camera0: camera,
         setMap,
+        REAL,
+        scene,
         /** The post-processing passes, for the before/after previews of docs/office-graphics-plan.html (e2e/office-look.spec.ts). */
-        post: { ao, volume, lens, bloom, finish, draw, gi },
+        post: {
+          ao,
+          volume,
+          lens,
+          bloom,
+          finish,
+          draw,
+          gi,
+          /** The ceilings' shadow in walk view. */
+          ceil: {
+            set visible(v) {
+              for (const o of REAL.ceils ?? []) o.castShadow = v && WK.on;
+            },
+          },
+        },
         feed(d) {
           fed = d;
           update(d);
