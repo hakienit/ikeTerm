@@ -520,10 +520,8 @@ fn transcript_digest(path: &Path) -> Result<(SessionDigest, fs::Metadata), Strin
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
     let stamp = (meta.len(), meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()));
-    if let Some((len, at, d)) = DIGESTS.lock().unwrap().get_or_insert_with(HashMap::new).get(path) {
-        if (*len, *at) == stamp {
-            return Ok((d.clone(), meta));
-        }
+    if let Some((_, _, d)) = DIGESTS.lock().unwrap().get_or_insert_with(HashMap::new).get(path).filter(|(len, at, _)| (*len, *at) == stamp) {
+        return Ok((d.clone(), meta));
     }
     file.seek(SeekFrom::Start(meta.len().saturating_sub(DIGEST_BYTES))).map_err(|e| e.to_string())?;
     let mut buf = vec![];
