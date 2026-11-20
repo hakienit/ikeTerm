@@ -680,6 +680,11 @@ test("Cmd+click on a web link offers ikeTerm's browser instead of a confirm, and
   await expect(menu).toContainText("https://example.com/b");
   await page.keyboard.press("Escape");
   expect(dialogs).toBe(0);
+  // a double click on a link opens the same menu, without Cmd
+  await screen.dblclick({ position: { x: 10 * charW, y: rowH / 2 } });
+  await expect(menu).toContainText("https://example.com/a");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
 });
 
 test("Cmd+click on a file path in a terminal offers the apps to open it with, at its line", async ({ page }) => {
@@ -699,6 +704,13 @@ test("Cmd+click on a file path in a terminal offers the apps to open it with, at
   await expect(menu).toContainText("src/app.ts:12:5");
   await menu.getByRole("menuitem", { name: "Mở bằng VS Code" }).click();
   await expect.poll(async () => (await callsTo(page, "open_with")).map((c) => [c.args.text, c.args.with])).toEqual([["src/app.ts:12:5", "vscode"]]);
+  await expect(menu).toBeHidden();
+  // a right click on the path opens the same menu (the mouse comes onto the path again, as a hand does)
+  await screen.hover({ position: { x: at.x, y: 40 } });
+  await screen.hover({ position: at });
+  await screen.click({ position: at, button: "right" });
+  await expect(menu).toContainText("src/app.ts:12:5");
+  await page.keyboard.press("Escape");
   // a name the file system does not have is no link: a plain click opens nothing
   await screen.click({ position: { x: 33 * charW, y: 8 }, modifiers: [mod] });
   await expect(menu).toBeHidden();

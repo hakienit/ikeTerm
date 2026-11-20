@@ -54,15 +54,24 @@ export function TerminalView({ id, command, cwd, liveCwd = null, configDir = nul
 
   useEffect(() => {
     const host = hostRef.current!;
-    // Cmd/Ctrl+click on a link offers where to open it; a plain click opens nothing (it may end a selection)
+    // Cmd/Ctrl+click, a double click or a right click on a link offers where to open it; a plain single click opens
+    // nothing (it may end a selection)
+    const show = (e: MouseEvent, text: string, url: boolean) => setOpenAt({ text, base: base.current, x: e.clientX, y: e.clientY, url });
     const offer = (e: MouseEvent, text: string, url: boolean) => {
-      if (isMac ? e.metaKey : e.ctrlKey) setOpenAt({ text, base: base.current, x: e.clientX, y: e.clientY, url });
+      if ((isMac ? e.metaKey : e.ctrlKey) || e.detail >= 2) show(e, text, url);
     };
+    // the link under the mouse, for a right click: xterm tells when the mouse enters and leaves one
+    let hovered: { text: string; url: boolean } | null = null;
+    const enter = (text: string, url: boolean) => () => (hovered = { text, url });
+    const leave = () => (hovered = null);
+    const osc8 = (uri: string): [string, boolean] => (uri.startsWith("file://") ? [decodeURIComponent(new URL(uri).pathname), false] : [uri, true]);
     const term = new Terminal({
       // OSC 8 links (Claude Code prints its links so): the same menu, instead of xterm's own "navigate?" confirm.
       // A file:// link is a file.
       linkHandler: {
-        activate: (e, uri) => (uri.startsWith("file://") ? offer(e, decodeURIComponent(new URL(uri).pathname), false) : offer(e, uri, true)),
+        activate: (e, uri) => offer(e, ...osc8(uri)),
+        hover: (_e, uri) => enter(...osc8(uri))(),
+        leave,
       },
       fontFamily: 'Menlo, Consolas, "Courier New", monospace',
       fontSize: fontSize(),
@@ -80,13 +89,22 @@ export function TerminalView({ id, command, cwd, liveCwd = null, configDir = nul
     const search = new SearchAddon();
     term.loadAddon(search);
     searches.set(id, search);
-    term.loadAddon(new WebLinksAddon((e, uri) => offer(e, uri, true)));
+    term.loadAddon(new WebLinksAddon((e, uri) => offer(e, uri, true), { hover: (_e, uri) => enter(uri, true)(), leave }));
     // Cmd/Ctrl+click on a file path offers the apps to open it with
     const files = fileLinks(
       term,
       () => base.current,
       (e, text) => offer(e, text, false),
+      (text) => enter(text, false)(),
+      leave,
     );
+    const onContext = (e: MouseEvent) => {
+      if (!hovered) return;
+      e.preventDefault();
+      e.stopPropagation(); // the pane's own right-click menu is for the pane, not for a link
+      show(e, hovered.text, hovered.url);
+    };
+    host.addEventListener("contextmenu", onContext);
     term.open(host);
     try {
       const webgl = new WebglAddon();
@@ -232,6 +250,7 @@ export function TerminalView({ id, command, cwd, liveCwd = null, configDir = nul
       written?.dispose();
       titled?.dispose();
       files.dispose();
+      host.removeEventListener("contextmenu", onContext);
       observer.disconnect();
       window.removeEventListener("iketerm:font-size", refit);
       window.removeEventListener("iketerm:drag-end", refit);
