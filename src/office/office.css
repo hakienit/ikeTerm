@@ -1382,3 +1382,20 @@
   color: var(--muted, #9aa);
   font-size: 11px;
 }
+.office-root .plan {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 6px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--waiting, #e0a030);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.office-root label.check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}

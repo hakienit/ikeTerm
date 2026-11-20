@@ -92,8 +92,10 @@ Rules that hold for every item:
 - [x] **C2 Economy, cost and profit**: AI cost in virtual money from the real tokens of every Claude Code session on
   the machine (the Usage view's data), at the game's rates in `src/lib/ledger.ts` (per 1,000 tokens: output 15,
   input and cache writes 3, cache reads 0.3); profit = revenue − cost; both on the HUD chip, the rule in its tooltip.
-- [ ] **C3 Assign and approve** (v0.2 §5.1, steps 3–5): from the Office, send a brief to a chosen tab as PM; read its
-  plan back as a list; Approve / Reject sends the reply.
+- [x] **C3 Assign and approve** (v0.2 §5.1, steps 3–5): the assign card's "Plan first, wait for my approval" (on by
+  default) asks the agent to plan and stop; once it waits idle, its card shows "Approve plan" / "Plan again", which
+  send the reply. The plan itself is read in the card's chat (the agent's own words); parsing it into a task list is
+  left out, Claude Code's plans have no fixed format.
 - [ ] **C4 Incidents** (v0.3 §13): a stuck, failed or interrupted execution opens an incident card with Retry (a new
   attempt), Reassign (another tab), Open tab, Close; severity by project; history kept.
 - [ ] **C5 Deliver** (v0.3 §7.6): open the worktree's changes from the Office; Approve delivery records the deliverable

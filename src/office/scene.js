@@ -102,6 +102,7 @@ const MARKUP = `<div id="of-app">
         <div class="field"><span>Worktree</span><div class="dd" id="of-aWt"></div></div>
         <div class="field"><span>Agent</span><div class="dd" id="of-aAgent"></div></div>
         <label>Việc cần làm<textarea id="of-aPrompt" rows="4" placeholder="Ví dụ: viết e2e test cho Office view"></textarea></label>
+        <label class="check"><input type="checkbox" id="of-aPlan" checked> Lập kế hoạch trước, chờ tôi duyệt</label>
         <p class="hint">Mở tab agent mới trong worktree đó, dán prompt khi agent sẵn sàng. Một bàn mới xuất hiện trong góc worktree.</p>
         <p class="hint">Để trống: chỉ mở Claude ở đó.</p>
         <div class="actions"><button value="cancel" formnovalidate>Huỷ</button><button value="ok" class="primary">Giao việc</button></div>
@@ -721,6 +722,14 @@ export function mountOffice(root, callbacks, options) {
     "Phòng Monitor": "Monitor room",
     "Chưa có monitor": "No monitors yet",
     "Lượt chạy": "Runs",
+    "Lập kế hoạch trước, chờ tôi duyệt": "Plan first, wait for my approval",
+    "Lập kế hoạch trước: phân tích yêu cầu, chia việc, nêu rủi ro, rồi dừng lại chờ tôi duyệt. Chưa sửa file nào.":
+      "Plan first: analyse the request, break it into tasks, state the risks, then stop and wait for my approval. Do not change any file yet.",
+    "Kế hoạch chờ duyệt": "Plan awaiting approval",
+    "Duyệt kế hoạch": "Approve plan",
+    "Lập lại": "Plan again",
+    "Duyệt kế hoạch. Bắt đầu làm theo kế hoạch.": "Plan approved. Start the work as planned.",
+    "Chưa duyệt kế hoạch. Lập lại: gọn hơn, nêu rõ rủi ro và cách kiểm tra.": "Plan not approved. Plan again: shorter, with the risks and how to check stated.",
     "đang chạy": "running",
     kẹt: "stuck",
     xong: "done",
@@ -7683,13 +7692,32 @@ export function mountOffice(root, callbacks, options) {
           <div><dt>${tr("Hoạt động cuối")}</dt><dd>${S.lastActivity ? ago(now - S.lastActivity) : "—"}</dd></div>
           <div class="ctx"><dt>${tr("Context")}</dt><dd>${used != null ? fmtK(used) : "—"}${limit ? " / " + fmtK(limit) : ""}${pct != null ? ` · ${pct}%` : ""}</dd>
             <div class="bar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct ?? 0}" aria-label="${tr("Context")}"><i style="width:${pct ?? 0}%;background:${barColor}"></i></div></div>
-        </dl>${runsHtml(a)}`;
+        </dl>${planHtml(a)}${runsHtml(a)}`;
   }
   /**
    * The executions of the agent (master plan C0, GDD v0.3 §5.1, §8.4): one per prompt, read from the transcript, the
    * newest first. The newest is "running" while the agent works; "Run again" sends its prompt as a new run (a new
    * attempt, the old one stays in the history).
    */
+  /** The first line of a prompt that asks for a plan first; the card knows a plan waits for approval by it. */
+  const PLAN_ASK = "Lập kế hoạch trước: phân tích yêu cầu, chia việc, nêu rủi ro, rồi dừng lại chờ tôi duyệt. Chưa sửa file nào.";
+  /** Approve / Reject under a plan that waits: the newest run asked for a plan and the agent has stopped. */
+  function planHtml(a) {
+    const last = a.sess?.runs?.at(-1);
+    if (![PLAN_ASK, EN[PLAN_ASK]].some((p) => last?.prompt.startsWith(p.slice(0, 40))) || a.status !== "idle" || !callbacks.send) return "";
+    return `<div class="plan" role="group" aria-label="${tr("Kế hoạch chờ duyệt")}"><b>${tr("Kế hoạch chờ duyệt")}</b>
+      <button type="button" class="chip" data-plan="ok">${tr("Duyệt kế hoạch")}</button>
+      <button type="button" class="chip" data-plan="no">${tr("Lập lại")}</button></div>`;
+  }
+  onDoc("click", (e) => {
+    const b = e.target.closest?.("[data-plan]");
+    if (!b || !root.contains(b) || !selected) return;
+    callbacks.send?.(
+      selected.data.id,
+      b.dataset.plan === "ok" ? tr("Duyệt kế hoạch. Bắt đầu làm theo kế hoạch.") : tr("Chưa duyệt kế hoạch. Lập lại: gọn hơn, nêu rõ rủi ro và cách kiểm tra."),
+    );
+    b.parentElement.remove();
+  });
   function runsHtml(a) {
     const runs = (a.sess?.runs ?? []).slice().reverse().slice(0, 6);
     if (!runs.length || isBg(a)) return "";
@@ -7732,7 +7760,8 @@ export function mountOffice(root, callbacks, options) {
       a = it.data;
     if (a.helper || !el.classList.contains("chat")) return;
     const info = el.querySelector(".info");
-    el.querySelector(".runs")?.remove(); // infoHtml draws the runs again after the facts
+    el.querySelector(".runs")?.remove(); // infoHtml draws the plan and the runs again after the facts
+    el.querySelector(".plan")?.remove();
     if (info) info.outerHTML = infoHtml(a);
     const box = el.querySelector(".msgs");
     if (box) {
@@ -8433,7 +8462,9 @@ export function mountOffice(root, callbacks, options) {
   }
   dlg.addEventListener("close", () => {
     if (dlg.returnValue !== "ok") return;
-    const prompt = $("aPrompt").value.trim();
+    let prompt = $("aPrompt").value.trim();
+    // the GDD's delegated planning (v0.2 §5.1): the agent plans first and waits; the card then offers Approve / Reject
+    if (prompt && $("aPlan").checked) prompt = `${tr(PLAN_ASK)}\n\n${prompt}`;
     if (aWt?.value) callbacks.assign(aWt.value, aAgent.value, prompt); // empty: only opens the agent there
   });
 

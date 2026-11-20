@@ -797,3 +797,33 @@ test("the agent card lists its runs from the transcript, and runs the newest aga
   await runs.first().getByRole("button", { name: "Chạy lại" }).click();
   await expect.poll(async () => (await callsTo(page, "pty_write")).some((c) => String(c.args.data).includes("now the docs"))).toBe(true);
 });
+
+test("assigning with a plan first: the card offers Approve once the plan waits, and sends the approval", async ({ page }) => {
+  const plan = "Lập kế hoạch trước: phân tích yêu cầu, chia việc, nêu rủi ro, rồi dừng lại chờ tôi duyệt. Chưa sửa file nào.\n\nadd a login page";
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "a", name: null } },
+    digest: {
+      a: {
+        model: null,
+        effort: null,
+        contextUsed: null,
+        started: null,
+        lastActivity: null,
+        messages: [],
+        runs: [{ id: "u1", prompt: plan, started: new Date().toISOString(), last: new Date().toISOString(), outputTokens: 900, inputTokens: 10, tools: 0 }],
+      },
+    },
+  } as any);
+  await page.keyboard.press("Meta+t");
+  await page.getByRole("option", { name: "Claude" }).first().click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.locator(".lbl-agent").first().click();
+  const approve = page.locator("#of-card").getByRole("button", { name: "Duyệt kế hoạch" });
+  await expect(approve).toBeVisible({ timeout: 20000 });
+  await approve.click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).some((c) => String(c.args.data).includes("Duyệt kế hoạch. Bắt đầu"))).toBe(true);
+  // the assign dialog asks for a plan first by default
+  await page.keyboard.press("Escape");
+  await page.locator("#of-assign").click();
+  await expect(page.locator("#of-aPlan")).toBeChecked();
+});
