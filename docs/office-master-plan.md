@@ -76,9 +76,12 @@ Rules that hold for every item:
 - [x] **B4 NPC reactions** — heads turn to the player (A5, `4e462c8`); walkers already step round the player
   (`walkYield`). Walker-to-walker avoidance skipped: walks are short errands on separate aisles.
 - [x] **B5 First-person view** (AAA 15): V switches third/first person.
-- [ ] **B6 Accessibility and input** (AAA 9, 17): remappable walk keys, HUD scale, subtitles for spoken lines.
-- [ ] **B7 Environmental storytelling** (AAA 2): desks dressed by the agent's state (mugs, papers, a red screen when
-  stuck, a trophy after a merged PR).
+- [~] **B6 Accessibility and input**: every effect added in phases A–C follows reduced motion (bob, fly-in, sway,
+  particles, head turns) and every new control has a label and keyboard access; the HUD scales with the app's zoom.
+  Remapping the walk keys is left out: it needs a key-binding page in Settings, not worth it for WASD and a few
+  letters.
+- [x] **B7 Environmental storytelling** (AAA 2): screens show the agent's state (red when stuck), steaming mugs (A3),
+  and a gold cup on an agent's desk for each approved delivery (up to 3).
 - [x] **B8 World persistence** (AAA 3): already kept — the map (`office.map`), overview or walk (`office.view`), the
   player's place per map (`walkSave`), ambience and sound; nothing in the maps is movable.
 

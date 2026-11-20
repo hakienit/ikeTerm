@@ -879,6 +879,16 @@ test("an agent's work is reviewed and approved as a delivery from its card", asy
   await expect(page.locator("#of-card .deliver")).toContainText("Đã duyệt bàn giao abc1234");
   const d = JSON.parse((await page.evaluate(() => localStorage.getItem("office.deliveries")))!)[0];
   expect([d.commit, d.branch, d.prompt]).toEqual(["abc1234", "feat/login", "add the login page"]);
+  // the agent's desk gets a gold cup
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        let n = 0;
+        (window as any).__walk.world.traverse((o: any) => o.isMesh && o.material?.color?.getHex?.() === 0xd4a62a && n++);
+        return n;
+      }),
+    )
+    .toBeGreaterThan(0);
   // Review changes opens the tab with its Changes panel
   await page.locator("#of-card").getByRole("button", { name: "Xem thay đổi" }).click();
   await expect(page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");

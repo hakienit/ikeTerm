@@ -5023,6 +5023,17 @@ export function mountOffice(root, callbacks, options) {
     mug.scale.set(0.04, 0.09, 0.04);
     mug.position.set(w / 2 - 0.2, top + 0.045, 0.05);
     g.add(mug);
+    // environmental storytelling (master plan B7): a small gold cup on the desk for each approved delivery, up to 3
+    let won = 0;
+    try {
+      won = JSON.parse(localStorage.getItem("office.deliveries") ?? "[]").filter((d) => d.agent === it.data.id).length;
+    } catch {}
+    for (let k = 0; k < Math.min(3, won); k++) {
+      const cup = new THREE.Mesh(G.cyl, stdMat(0xd4a62a, 0.3, 0.9));
+      cup.scale.set(0.035, 0.07, 0.035);
+      cup.position.set(-w / 2 + 0.15 + k * 0.1, top + 0.035, -0.18);
+      g.add(cup);
+    }
     // office chair under the sitter
     const c = new THREE.Group(),
       // the chairs of a garage start-up were bought one at a time: each its own colour
@@ -7966,6 +7977,7 @@ export function mountOffice(root, callbacks, options) {
     } catch {}
     b.textContent = tr("Đã duyệt bàn giao {c}", { c: head.commit });
     dispatchEvent(new Event("office-delivery")); // missions and progression read again
+    if (T_CUR) build(T_CUR); // the agent's desk gets its cup
   });
   // ---------- organisation (master plan C6, GDD v0.3 §3): departments are the projects, teams their worktrees, ----------
   // employees the agents; each employee's helpers are its subagents and background tasks. A view of what is live.
