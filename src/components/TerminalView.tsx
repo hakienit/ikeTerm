@@ -33,6 +33,8 @@ type Props = {
   cwd: string | null;
   /** The folder the tab's shell is in now (it may have cd'd), for file paths in its output. Falls back to `cwd`. */
   liveCwd?: string | null;
+  /** The repo's primary worktree: a Claude tab there may not move its branch. */
+  primary?: string | null;
   /** CLAUDE_CONFIG_DIR of the Claude account the tab runs with. Null is the system account. */
   configDir?: string | null;
   active: boolean;
@@ -45,7 +47,7 @@ type Props = {
   onTopic: (topic: string | null) => void;
 };
 
-export function TerminalView({ id, command, cwd, liveCwd = null, configDir = null, active, onSpawn, onExit, onTrace, onTopic }: Props) {
+export function TerminalView({ id, command, cwd, liveCwd = null, primary = null, configDir = null, active, onSpawn, onExit, onTrace, onTopic }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const [openAt, setOpenAt] = useState<OpenTarget | null>(null);
@@ -183,7 +185,9 @@ export function TerminalView({ id, command, cwd, liveCwd = null, configDir = nul
     Promise.all([listening, listeningExit])
       .then(() => {
         if (!disposed) {
-          return invoke<number | null>("pty_spawn", { id, cols: term.cols, rows: term.rows, command, cwd, configDir }).then((pid) => !disposed && onSpawn(pid));
+          return invoke<number | null>("pty_spawn", { id, cols: term.cols, rows: term.rows, command, cwd, configDir, primary }).then(
+            (pid) => !disposed && onSpawn(pid),
+          );
         }
       })
       .catch((e) => {

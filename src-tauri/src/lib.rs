@@ -11,6 +11,7 @@ mod monitor;
 mod open;
 mod device_import;
 mod platform;
+mod primary;
 mod player;
 mod pty;
 mod quota;
@@ -21,6 +22,12 @@ mod usage;
 use pty::PtyState;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Emitter;
+
+/// ikeTerm's binary run as a hook by a Claude tab (see `primary`): its exit code, or None to start the app.
+pub fn cli() -> Option<i32> {
+    let args: Vec<String> = std::env::args().collect();
+    (args.get(1).map(String::as_str) == Some(primary::FLAG)).then(|| primary::hook(args.get(2).map(String::as_str), args.get(3).map(String::as_str)))
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -86,6 +93,7 @@ pub fn run() {
             open::preview_read,
             open::preview_bytes,
             open::preview_stat,
+            primary::primary_sync,
             agents::session_trash,
             pty::pty_spawn,
             pty::pty_write,

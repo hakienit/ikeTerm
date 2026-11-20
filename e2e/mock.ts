@@ -150,7 +150,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       open_apps: () => [{ id: "vscode", name: "VS Code" }],
       // a path in a terminal exists when it names a .ts, .md, .csv, .json, .pdf or .patch file (a stand-in for the file system)
-      existing_paths: (a) => a.texts.filter((t: string) => /\.(ts|md|csv|json|pdf|patch)(:\d+){0,2}$/.test(t)),
+      // `existsDelayMs` makes the check slow, as IPC can be: xterm has no link yet when the click comes
+      existing_paths: async (a) => {
+        if (state.existsDelayMs) await new Promise((r) => setTimeout(r, state.existsDelayMs));
+        return a.texts.filter((t: string) => /\.(ts|md|csv|json|pdf|patch)(:\d+){0,2}$/.test(t));
+      },
       open_with: () => null,
       // ikePreview reads a stand-in file system: a few samples by extension
       preview_read: (a) => {
@@ -183,6 +187,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       remove_recent_repo: (a) => (state.recent = (state.recent ?? []).filter((r: string) => r !== a.path)),
       repo_root: (a) => a.path,
       worktree_list: () => state.worktrees,
+      // the primary worktree caught up with its upstream: two commits, as Rust's fast-forward reports
+      primary_sync: (a) => ((state.synced = [...(state.synced ?? []), a.path]), { branch: "main", pulled: 2 }),
       worktree_add: (a) => {
         const wt = { path: `/w/app/${a.name}`, branch: a.branch, isMain: false };
         state.worktrees = [...state.worktrees, wt];

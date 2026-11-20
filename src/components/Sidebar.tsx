@@ -118,7 +118,7 @@ function loadCollapsed(): Set<string> {
 
 /** The worktree the user marked primary in each repo, kept on this machine. Git's main worktree is primary until then. */
 const PRIMARY_KEY = "iketerm.primaryWorktree";
-function loadPrimary(): Record<string, string> {
+export function loadPrimary(): Record<string, string> {
   try {
     return JSON.parse(localStorage.getItem(PRIMARY_KEY) ?? "{}");
   } catch {

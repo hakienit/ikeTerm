@@ -20,12 +20,12 @@ import { FanOutDialog } from "@/components/FanOutDialog";
 import { JumpDialog } from "@/components/JumpDialog";
 import { AskPanel } from "@/components/AskPanel";
 import { NewTaskDialog, type NewWorkspace } from "@/components/NewTaskDialog";
-import { autoRenameOn, branchFromTopic } from "@/lib/workspaceName";
+import { autoRenameOn, primarySyncOn, branchFromTopic } from "@/lib/workspaceName";
 import { SnippetDialog } from "@/components/SnippetDialog";
 import { SearchBar } from "@/components/SearchBar";
 import { QuickLaunch } from "@/components/QuickLaunch";
 import { AgentDot, StatusPill, queueNote, stuckNote } from "@/components/AgentStatus";
-import { Sidebar, TabIcon, basename, branchOf, primaryOf, tabDir, worktreeColor } from "@/components/Sidebar";
+import { Sidebar, TabIcon, basename, branchOf, loadPrimary, primaryOf, tabDir, worktreeColor } from "@/components/Sidebar";
 import { TopBar, type View } from "@/components/TopBar";
 import { SettingsPage, type Section } from "@/components/SettingsPage";
 import { RenameDialog } from "@/components/RenameDialog";
@@ -488,6 +488,31 @@ export default function App() {
       // The repo may have been moved or deleted. Keep the last known list.
     }
   }
+
+  // Each repo's primary worktree follows its upstream (as in Orca): fetched and fast-forwarded every few minutes when it
+  // has no edits or commits of its own. Rust leaves anything else as it is.
+  const worktreesNow = useRef(worktrees);
+  worktreesNow.current = worktrees;
+  useEffect(() => {
+    const sync = () => {
+      if (!primarySyncOn()) return;
+      for (const [r, list] of Object.entries(worktreesNow.current)) {
+        const p = primaryOf(r, list);
+        if (!p || p.prunable) continue;
+        invoke<{ branch: string; pulled: number }>("primary_sync", { path: p.path }).then(
+          (s) => {
+            if (!s?.pulled) return;
+            void refreshWorktrees(r);
+            toast.info(tr("Primary {repo} đã cập nhật {branch} (+{n} commit).", { repo: basename(r), branch: s.branch, n: s.pulled }));
+          },
+          () => {}, // no upstream, offline, detached: try again next time
+        );
+      }
+    };
+    const first = setTimeout(sync, 20_000);
+    const timer = setInterval(sync, 5 * 60_000);
+    return () => (clearTimeout(first), clearInterval(timer));
+  }, []);
 
   /** The account new Claude tabs run with right now: the chosen one while multiple accounts are on, else the system one. */
   function claudeAccountNow(): string | null {
@@ -1357,6 +1382,7 @@ export default function App() {
                               command={t.command}
                               cwd={tabDir(t)}
                               liveCwd={shells[t.id]?.cwd ?? null}
+                              primary={t.repo ? (loadPrimary()[t.repo] ?? null) : null}
                               configDir={t.configDir ?? null}
                               active={t.id === activeId}
                               onSpawn={(pid) => patchTab(t.id, { pid })}

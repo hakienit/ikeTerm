@@ -515,6 +515,10 @@ export const en: Record<string, string> = {
   "Đã fetch.": "Fetched.",
   "Pull khi chỉ cần fast-forward, không tự merge": "Pull when it is a fast-forward. Never merges on its own",
   "Đã pull.": "Pulled.",
+  "Giữ primary cập nhật": "Keep primary up to date",
+  "Mỗi 5 phút, worktree primary của mỗi repo được fetch và fast-forward theo nhánh remote, khi không có file đang sửa hay commit riêng.":
+    "Every 5 minutes, each repo's primary worktree is fetched and fast-forwarded to its remote branch, when it has no edited files or commits of its own.",
+  "Primary {repo} đã cập nhật {branch} (+{n} commit).": "Primary {repo} caught up with {branch} (+{n} commits).",
   "Đang merge": "Merging",
   "Đang merge. Sửa file xung đột, stage rồi commit.": "Merging. Fix the conflicted files, stage them, then commit.",
   "Bỏ stage hunk": "Unstage hunk",

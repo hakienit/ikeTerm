@@ -83,6 +83,7 @@ pub fn pty_spawn(
     command: Vec<String>,
     cwd: Option<String>,
     config_dir: Option<String>,
+    primary: Option<String>,
 ) -> Result<Option<u32>, String> {
     let config = crate::config::load_config(app.clone());
     // A tab of another Claude account: checked before anything starts. None runs with the system account.
@@ -96,6 +97,13 @@ pub fn pty_spawn(
     let drop_api_key = !command.is_empty() && config.ask.drop_api_key;
     let fullscreen = config.claude_fullscreen && crate::claude::is_claude_command(&command);
     let (command, claude_env) = claude_launch(&command, &config.claude_args, &config.claude_env);
+    // a Claude tab in a main worktree may not switch its branch (see `primary`)
+    let command = if crate::claude::is_claude_command(&command) && command.get(1).is_none_or(|a| a != "auth") {
+        let root = crate::config::worktree_root(&app)?;
+        command.into_iter().chain(crate::primary::claude_args(cwd.as_deref(), primary.as_deref(), &root)).collect()
+    } else {
+        command
+    };
     let pair = native_pty_system()
         .openpty(size(cols, rows))
         .map_err(|e| e.to_string())?;

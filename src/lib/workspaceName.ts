@@ -66,3 +66,16 @@ export function autoRenameOn(): boolean {
 export function setAutoRename(on: boolean) {
   localStorage.setItem(AUTO_RENAME_KEY, on ? "on" : "off");
 }
+
+const PRIMARY_SYNC_KEY = "iketerm.primarySync";
+/** Whether each repo's primary worktree follows its upstream (fetch and fast-forward). On unless turned off. */
+export function primarySyncOn(): boolean {
+  try {
+    return localStorage.getItem(PRIMARY_SYNC_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+export function setPrimarySync(on: boolean) {
+  localStorage.setItem(PRIMARY_SYNC_KEY, on ? "on" : "off");
+}

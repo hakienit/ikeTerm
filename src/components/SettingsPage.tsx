@@ -78,7 +78,7 @@ function authSummary(tool: string, s: ToolStatus | null): ReactNode {
     </ul>
   );
 }
-import { autoRenameOn, setAutoRename } from "@/lib/workspaceName";
+import { autoRenameOn, primarySyncOn, setAutoRename, setPrimarySync } from "@/lib/workspaceName";
 import { toast } from "@/lib/toast";
 type DeviceProfile = { id: string; email: string | null; imported: boolean };
 
@@ -358,6 +358,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
 
   const [accounts, setAccounts] = useState<ClaudeAccount[] | null>(null);
   const [autoRename, setAutoRenameState] = useState(autoRenameOn);
+  const [primarySync, setPrimarySyncState] = useState(primarySyncOn);
   const [adding, setAdding] = useState(false);
   async function addAccount() {
     setAdding(true);
@@ -824,6 +825,16 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
           keywords="branch rename auto name workspace"
         >
           <Switch id="set-autorename" checked={autoRename} onCheckedChange={(on) => (setAutoRename(on), setAutoRenameState(on))} />
+        </SettingRow>
+        <SettingRow
+          htmlFor="set-primarysync"
+          title={tr("Giữ primary cập nhật")}
+          description={tr(
+            "Mỗi 5 phút, worktree primary của mỗi repo được fetch và fast-forward theo nhánh remote, khi không có file đang sửa hay commit riêng.",
+          )}
+          keywords="primary pull fetch update upstream sync"
+        >
+          <Switch id="set-primarysync" checked={primarySync} onCheckedChange={(on) => (setPrimarySync(on), setPrimarySyncState(on))} />
         </SettingRow>
         <SettingRow
           htmlFor="set-root"

@@ -45,6 +45,21 @@ const activeRow = (page: Page) =>
 /** Right-click a worktree row in the sidebar to open its actions. */
 const openWorktreeMenu = (page: Page, name: string) => page.locator("aside").getByRole("button", { name, exact: true }).click({ button: "right" });
 
+test("the primary worktree: a Claude tab there gets the hook path, and it follows its upstream every few minutes", async ({ page }) => {
+  await page.clock.install();
+  await boot(page);
+  const id = await spawnedId(page);
+  // no worktree marked primary: Rust takes the repo's main worktree
+  expect((await callsTo(page, "pty_spawn")).find((c) => c.args.id === id)?.args.primary).toBeNull();
+  await page.clock.runFor(21_000);
+  await expect(page.getByText("Primary app đã cập nhật main (+2 commit).")).toBeVisible();
+  expect((await callsTo(page, "primary_sync")).map((c) => c.args.path)).toEqual(["/r/app"]);
+  // turned off in Settings: no more fetches
+  await page.evaluate(() => localStorage.setItem("iketerm.primarySync", "off"));
+  await page.clock.runFor(5 * 60_000 + 1000);
+  expect(await callsTo(page, "primary_sync")).toHaveLength(1);
+});
+
 test("a worktree marked primary moves to the top, takes the badge, and stays primary after a reload", async ({ page }) => {
   await boot(page);
   const sidebar = page.locator("aside");
@@ -62,6 +77,9 @@ test("a worktree marked primary moves to the top, takes the badge, and stays pri
   await expect(sidebar.locator("div.group").nth(1)).toContainText("t1");
   await page.reload();
   await expect(primaryRow).toContainText("t1");
+  // a tab opened in the repo carries the marked primary, for the hook that keeps its branch
+  await primaryRow.click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).at(-1)?.args.primary).toBe("/w/app/t1");
 });
 
 test("Cmd+R reloads the page and kills the old page's terminals first; the WebView's own right-click menu is gone", async ({ page }) => {
@@ -811,8 +829,10 @@ test("a click on a file path in a terminal offers the apps to open it with, at i
   await expect.poll(async () => (await callsTo(page, "browser_show")).map((c) => c.args.url).at(-1)).toBe("/r/app/src/app.ts");
 });
 
-test("a click on a path opens the menu even when the row drew again under a still mouse, as Claude Code's screen does", async ({ page }) => {
+test("a click on a path opens the menu even before xterm found the link there (a slow check, a TUI drawing again)", async ({ page }) => {
   await boot(page);
+  // xterm keeps a link only from the hover check, which a redraw restarts: a click in that gap reaches no link
+  await setFake(page, { existsDelayMs: 400 } as any);
   const id = await spawnedId(page);
   await emit(page, `pty-data:${id}`, "⏺ Read(src/app.ts)\r\n");
   const screen = page.locator(".xterm-screen");
@@ -820,17 +840,14 @@ test("a click on a path opens the menu even when the row drew again under a stil
     const el = document.querySelector(".xterm-char-measure-element") as HTMLElement | null;
     return el ? el.getBoundingClientRect().width / Math.max(1, el.textContent!.length) : 7.2;
   });
-  const at = { x: 10 * charW, y: 8 };
-  await screen.hover({ position: at });
-  // the TUI draws the row again: xterm drops the link it had found under the mouse
-  await emit(page, `pty-data:${id}`, "\x1b[H⏺ Read(src/app.ts)");
-  await page.mouse.down();
-  await page.mouse.up();
+  // one click, no hover first: the menu opens once the path is known to exist (the ⏺ takes one column)
+  await screen.click({ position: { x: 10 * charW, y: 8 } });
   const menu = page.getByRole("menu");
   await expect(menu).toContainText("src/app.ts");
   await page.keyboard.press("Escape");
   // a click beside the path opens nothing
   await screen.click({ position: { x: 1 * charW, y: 8 } });
+  await page.waitForTimeout(600);
   await expect(menu).toBeHidden();
 });
 
