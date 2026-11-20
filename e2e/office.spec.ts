@@ -544,6 +544,7 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
     "IT8 · Remote team",
     "IT9 · RGB studio",
     "IT10 · Two-storey HQ",
+    "IT11 · Department floor",
     "A · Cutaway tower",
     "C · Brick loft",
     "B · Campus",

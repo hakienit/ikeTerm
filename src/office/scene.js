@@ -47,6 +47,7 @@ import mapBurrow from "./maps/burrow.js";
 import mapTinydesk from "./maps/tinydesk.js";
 import mapMetro from "./maps/metro.js";
 import mapRemote from "./maps/remote.js";
+import mapDept from "./maps/dept.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -296,6 +297,7 @@ export const OFFICE_MAPS = [
   ["remote", "IT8", "Team làm từ xa", "Văn phòng IT"],
   ["rgb", "IT9", "Studio RGB", "Văn phòng IT"],
   ["hq", "IT10", "Trụ sở hai tầng", "Văn phòng IT"],
+  ["dept", "IT11", "Tầng phòng ban", "Văn phòng IT"],
   ["cutaway", "A", "Cao ốc cắt lớp", "Bộ 1 · A–J"],
   ["loft", "C", "Loft gạch", "Bộ 1 · A–J"],
   ["campus", "B", "Khuôn viên", "Bộ 1 · A–J"],
@@ -364,6 +366,17 @@ export const OUTSIDE = {
     h: [8, 16],
     streetTrees: true,
     seed: 7,
+  },
+  // the department floor: the same business district as the open floor, another block of it
+  dept: {
+    ground: "pavement",
+    road: 11,
+    lamp: "street_lamp_01",
+    props: ["shrub_02", "planter_box_02"],
+    build: "offices",
+    h: [8, 16],
+    streetTrees: true,
+    seed: 109,
   },
   // the garage: a quiet residential street, houses with pitched roofs and gardens
   garage: {
@@ -525,6 +538,7 @@ export const OFFICE_MAP_ENV = Object.fromEntries(
     tinydesk: mapTinydesk,
     metro: mapMetro,
     remote: mapRemote,
+    dept: mapDept,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
   ),
@@ -1036,6 +1050,10 @@ export function mountOffice(root, callbacks, options) {
     "Văn phòng tí hon": "Tiny office",
     "Bản đồ metro": "Metro map",
     "Team làm từ xa": "Remote team",
+    "Tầng phòng ban": "Department floor",
+    "Thư viện": "Library",
+    "Thư viện · chạy nền": "Library · background",
+    "Góc nghỉ": "Break-out lounge",
     "Quán cà phê · ban công": "Café · balcony",
     "Cà phê · ban công · chạy nền": "Café · balcony · background",
     "Ô lễ tân · sảnh": "Reception tile · lobby",
@@ -3473,6 +3491,7 @@ export function mountOffice(root, callbacks, options) {
     tinydesk: mapTinydesk(kit),
     metro: mapMetro(kit),
     remote: mapRemote(kit),
+    dept: mapDept(kit),
   };
   let walkMapChips = null;
 

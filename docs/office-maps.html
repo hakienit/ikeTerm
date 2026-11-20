@@ -85,6 +85,7 @@ const GROUPS = [
     ["H", "Tàu hỏa ở ga tuyết", "Toa hẹp: camera cần luật cho chỗ chật", "done", true],
     ["P", "Sân đỗ máy bay", "Khoang máy bay hẹp, như H", "done", true],
     ["M3", "Bệ phóng tên lửa", "Rất rộng, dựa vào checkpoint", "done", true],
+    ["IT11", "Tầng phòng ban", "Phòng ban vách thấp hai dãy dọc một hành lang; bản nháp riêng (2026-11-20)", "done"],
   ]},
   { name: "Nhóm 2: bối cảnh thật, nhiều tầng", note: "Cần hợp đồng nhiều tầng (sàn trên cao, cầu thang hoặc thang máy, checkpoint mỗi tầng); chốt trên tầng lửng của loft trước.", maps: [
     ["IT10", "Trụ sở big-tech hai tầng", "Tầng trệt và gác lửng", "done"],
@@ -116,11 +117,11 @@ const GROUPS = [
 ];
 // Each draft opens at its own scene in the 40 layouts page.
 const DRAFT = { A: "tower", B: "campus", C: "loft", D: "plan", E: "atrium", F: "orbit", G: "zen", H: "train", I: "street", J: "neon", K: "ship", L: "trees", M: "burrow", N: "market", O: "castle", P: "airport", Q: "farm", R: "pyramid", S: "desk", T: "metro",
-  IT1: "it-open", IT2: "it-noc", IT3: "it-dc", IT4: "it-garage", IT5: "it-cubes", IT6: "it-scrum", IT7: "it-tower", IT8: "it-remote", IT9: "it-rgb", IT10: "it-hq",
+  IT1: "it-open", IT2: "it-noc", IT3: "it-dc", IT4: "it-garage", IT5: "it-cubes", IT6: "it-scrum", IT7: "it-tower", IT8: "it-remote", IT9: "it-rgb", IT10: "it-hq", IT11: "ui-sandbox/2026-11-20-office-departments.html",
   M1: "m-board", M2: "m-tower", M3: "m-launch", M4: "m-dam", M5: "m-git", M6: "m-city", M7: "m-cloud", M8: "m-factory", M9: "m-sea", M10: "m-planet" };
 const LAYOUTS = "ui-sandbox/2026-11-17-office-layouts.html";
 // The overview of each map built so far (taken by e2e/office-people.spec.ts with MAP_SHOTS=1), by its id here.
-const SHOT = { strip: "strip", C: "loft", IT1: "pods", IT7: "tower", IT4: "garage", D: "corridor", IT5: "cubicles", IT6: "scrum", IT2: "noc", IT3: "datacenter", IT9: "rgb", B: "campus", G: "zen", Q: "farm", O: "castle", N: "market", M8: "factory", H: "train", P: "airport", M3: "launch", IT10: "hq", E: "atrium", A: "cutaway", I: "street", K: "ship", M4: "dam", L: "treehouse", R: "pyramid", F: "orbit", M2: "skytower", M6: "city", M9: "sea", M1: "board", M5: "gittree", M7: "cloudcity", M10: "planet", J: "neon", M: "burrow", S: "tinydesk", T: "metro", IT8: "remote" };
+const SHOT = { IT11: "dept", strip: "strip", C: "loft", IT1: "pods", IT7: "tower", IT4: "garage", D: "corridor", IT5: "cubicles", IT6: "scrum", IT2: "noc", IT3: "datacenter", IT9: "rgb", B: "campus", G: "zen", Q: "farm", O: "castle", N: "market", M8: "factory", H: "train", P: "airport", M3: "launch", IT10: "hq", E: "atrium", A: "cutaway", I: "street", K: "ship", M4: "dam", L: "treehouse", R: "pyramid", F: "orbit", M2: "skytower", M6: "city", M9: "sea", M1: "board", M5: "gittree", M7: "cloudcity", M10: "planet", J: "neon", M: "burrow", S: "tinydesk", T: "metro", IT8: "remote" };
 const shotOf = (id) => `../public/office/maps/${SHOT[id]}.webp`;
 const KEY = "office-maps-checks";
 let checks = {};
@@ -142,7 +143,7 @@ function render() {
       const li = document.createElement("li");
       if (d) li.className = "done";
       const tags = [SHOT[id] ? `<button type="button" class="view" data-view="${id}">Xem</button>` : "",st === "doing" && !d ? '<span class="tag t-doing">đang làm</span>' : "", d ? '<span class="tag t-done">xong</span>' : "", veh ? '<span class="tag t-veh">phương tiện</span>' : ""].join("");
-      li.innerHTML = `<input type="checkbox" aria-label="${name} xong" ${d ? "checked" : ""}><span class="id">${id}</span><span class="name"><span>${DRAFT[id] ? `<a href="${LAYOUTS}#${DRAFT[id]}" target="_blank" rel="noopener">${name}</a>` : name}</span>${hint ? `<small>${hint}</small>` : ""}</span><span class="tags">${tags}</span>`;
+      li.innerHTML = `<input type="checkbox" aria-label="${name} xong" ${d ? "checked" : ""}><span class="id">${id}</span><span class="name"><span>${DRAFT[id] ? `<a href="${DRAFT[id].includes("/") ? DRAFT[id] : `${LAYOUTS}#${DRAFT[id]}`}" target="_blank" rel="noopener">${name}</a>` : name}</span>${hint ? `<small>${hint}</small>` : ""}</span><span class="tags">${tags}</span>`;
       li.querySelector("[data-view]")?.addEventListener("click", () => view(id));
       li.querySelector("input").onchange = (e) => { checks[id] = e.target.checked; save(); render(); };
       ul.append(li);
