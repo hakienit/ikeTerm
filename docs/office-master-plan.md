@@ -32,7 +32,7 @@ Rules that hold for every item:
   - [x] A1.4 Cinematic intro: entering walk view flies in from the overview over 1.5 s (reduced motion: cut).
   - [x] A1.5 Photo mode: a key hides the HUD and lets the camera orbit freely; Esc returns.
 - [x] **A2 Screen-space reflections** on glossy floors and glass, quality level 0, walk view only.
-- [ ] **A3 Particles**: dust motes in sunlight shafts, steam over coffee cups, rain streaks on window glass in rain.
+- [x] **A3 Particles**: dust motes in sunlight shafts, steam over coffee cups, rain streaks on window glass in rain.
 - [ ] **A4 Materials and assets**
   - [ ] A4.1 Code-drawn objects get roughness and normal detail (desks, walls, floors without Poly Haven maps).
   - [ ] A4.2 Textures at 2k for the nearest objects in walk view, 512 elsewhere; measure GPU memory before and after.

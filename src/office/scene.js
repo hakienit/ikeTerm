@@ -1523,7 +1523,7 @@ export function mountOffice(root, callbacks, options) {
     u.proj.value.copy(cam.projectionMatrix);
     u.invProj.value.copy(cam.projectionMatrixInverse);
     u.viewToWorld.value.setFromMatrix4(cam.matrixWorld);
-    u.strength.value = 0.9;
+    u.strength.value = 0.5; // carpets read as wet floors above this
   }
   // Volumetric sunlight, walk view only: each pixel's ray from the camera to what it shows is marched through the sun's
   // shadow map, and the lit steps scatter sunlight towards the eye (Henyey-Greenstein, forward), so the air shows the
@@ -3579,6 +3579,7 @@ export function mountOffice(root, callbacks, options) {
     stepPeople(dt, now);
     if (WK.on) stepWalk(dt);
     if (AMB.fx && !reduced) stepWeather(dt);
+    if (WK.on && !reduced) stepParts(dt);
     // After a rebuild the people go back on their carriers over a few timer turns: until they are all on, the canvas
     // keeps the last frame instead of showing the office without them (a flash); the labels still follow. peopleApply
     // asks for the frame.
@@ -4601,6 +4602,7 @@ export function mountOffice(root, callbacks, options) {
       bx(g, 0.06, 0.025, 0.1, -0.34, top, 0.2, dark); // mouse, by the right hand
     }
     const mug = new THREE.Mesh(G.cyl, stdMat([0xe8e2d6, 0xc94f3d, 0x2f4a43, 0xf2c14e][(hashOf(it.data.name ?? "") * 4) | 0], 0.5));
+    mug.userData.steam = true; // a hot drink: walk view shows its steam
     mug.scale.set(0.04, 0.09, 0.04);
     mug.position.set(w / 2 - 0.2, top + 0.045, 0.05);
     g.add(mug);
@@ -5145,6 +5147,7 @@ export function mountOffice(root, callbacks, options) {
       Wt = AMB_WEATHER[A.weather],
       night = A.time === "night",
       grey = AMB_GREY.clone().multiplyScalar(night ? 0.22 : 1);
+    PART.rain.value = A.weather === "rain" ? 1 : 0; // rain runs down the windows
     // the map's own fog distances, read once per build
     if (world.userData.fog === undefined) world.userData.fog = scene.fog ? [scene.fog.near, scene.fog.far] : [60, 110];
     const sky = new THREE.Color(Tm.sky).lerp(grey, Wt.grey);
@@ -5172,8 +5175,10 @@ export function mountOffice(root, callbacks, options) {
       const tag = m.userData.amb ?? o.userData.amb;
       if (!tag) return;
       seen.add(m);
-      if (tag === "window") m.color.setHex(Tm.win).lerp(grey, Wt.grey * 0.6);
-      else if (tag === "sunpatch") m.visible = (m.opacity = Tm.patch * Wt.sun) > 0.01;
+      if (tag === "window") {
+        m.color.setHex(Tm.win).lerp(grey, Wt.grey * 0.6);
+        rainPatch(m);
+      } else if (tag === "sunpatch") m.visible = (m.opacity = Tm.patch * Wt.sun) > 0.01;
       else if (tag === "leaf") {
         const p = AMB_LEAVES[A.season];
         m.visible = !!p;
@@ -5205,6 +5210,164 @@ export function mountOffice(root, callbacks, options) {
     else [scene.fog.near, scene.fog.far] = [near * k, k < 1 ? far * (k + 0.25) : far];
   }
   // Rain or snow, over the map's outdoor areas only (the yard of the row of rooms; the loft has none), in one draw call.
+  // ---------- small particles of walk view (master plan A3) ----------
+  // Dust motes float round the player and show only where the sun reaches them (each one tests the sun's shadow map);
+  // steam rises from the mugs nearby; rain runs down the windows' glass on a rainy day. All in walk view only, drawn
+  // only while walk view is drawing anyway.
+  const PART = { time: { value: 0 }, rain: { value: 0 } };
+  const dust = (() => {
+    const N = 360,
+      geo = new THREE.BufferGeometry(),
+      pos = new Float32Array(N * 3),
+      seed = new Float32Array(N);
+    for (let i = 0; i < N; i++) seed[i] = Math.random();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute("seed", new THREE.BufferAttribute(seed, 1));
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: { tShadow: { value: null }, shadowM: { value: new THREE.Matrix4() }, color: { value: new THREE.Color() }, time: PART.time },
+      vertexShader: /* glsl */ `
+        #include <packing>
+        uniform sampler2D tShadow;
+        uniform mat4 shadowM;
+        uniform float time;
+        attribute float seed;
+        varying float vLit;
+        void main() {
+          vec4 sp = shadowM * modelMatrix * vec4(position, 1.0);
+          vec3 s = sp.xyz / sp.w;
+          bool inside = all(greaterThan(s, vec3(0.0))) && all(lessThan(s, vec3(1.0)));
+          vLit = inside && s.z <= unpackRGBAToDepth(texture2D(tShadow, s.xy)) + 0.002 ? 0.5 + 0.5 * sin(time * 1.7 + seed * 40.0) : 0.0;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = (1.5 + seed * 2.0) * 60.0 / -mv.z;
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 color;
+        varying float vLit;
+        void main() {
+          float r = length(gl_PointCoord - 0.5);
+          if (vLit <= 0.0 || r > 0.5) discard;
+          gl_FragColor = vec4(color * vLit * (1.0 - r * 2.0) * 0.5, 1.0);
+        }`,
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    return { N, pos, seed, pts, mat };
+  })();
+  const steam = (() => {
+    const N = 6 * 14,
+      geo = new THREE.BufferGeometry(),
+      pos = new Float32Array(N * 3),
+      age = new Float32Array(N);
+    for (let i = 0; i < N; i++) age[i] = (i % 14) / 14;
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute("age", new THREE.BufferAttribute(age, 1).setUsage(THREE.DynamicDrawUsage));
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      vertexShader: /* glsl */ `
+        attribute float age;
+        varying float vA;
+        void main() {
+          vA = age;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = (4.0 + age * 14.0) * 40.0 / -mv.z;
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: /* glsl */ `
+        varying float vA;
+        void main() {
+          float r = length(gl_PointCoord - 0.5);
+          if (r > 0.5) discard;
+          gl_FragColor = vec4(vec3(0.95), (1.0 - r * 2.0) * (1.0 - vA) * vA * 0.5);
+        }`,
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    return { N, pos, age, pts, mugs: [], key: "" };
+  })();
+  const pv = new THREE.Vector3();
+  function stepParts(dt) {
+    PART.time.value += dt;
+    // dust: a box round the player, wrapped as the player walks, drifting slowly; daytime and sun only
+    const day = AMB.now && AMB.now.time !== "night" && moon.castShadow && moon.shadow.map && WK.q.level === 0;
+    if (day && !dust.pts.parent) scene.add(dust.pts);
+    else if (!day && dust.pts.parent) dust.pts.removeFromParent();
+    if (day) {
+      const { N, pos, seed } = dust,
+        R = 6,
+        t = PART.time.value;
+      for (let i = 0; i < N; i++) {
+        const k = seed[i] * 1000;
+        let x = (k * 7.13) % (2 * R),
+          z = (k * 3.71) % (2 * R);
+        x = ((x + t * 0.05 * Math.sin(k) - WK.pos.x + 1000 * R) % (2 * R)) - R + WK.pos.x;
+        z = ((z + t * 0.04 * Math.cos(k) - WK.pos.z + 1000 * R) % (2 * R)) - R + WK.pos.z;
+        pos.set([x, WK.y + 0.3 + ((k * 1.37 + t * 0.03) % 2.6), z], i * 3);
+      }
+      dust.pts.geometry.attributes.position.needsUpdate = true;
+      dust.mat.uniforms.tShadow.value = moon.shadow.map.texture;
+      dust.mat.uniforms.shadowM.value.copy(moon.shadow.matrix);
+      dust.mat.uniforms.color.value.copy(moon.color).multiplyScalar(Math.min(1.5, moon.intensity / 2));
+    }
+    // steam: the six mugs nearest the player
+    const key = world?.uuid + PPL.list.length;
+    if (steam.key !== key) {
+      steam.key = key;
+      steam.all = [];
+      world?.traverse((o) => o.userData.steam && steam.all.push(o));
+    }
+    steam.mugs = (steam.all ?? [])
+      .map((o) => [o.getWorldPosition(new THREE.Vector3()), o])
+      .filter(([p]) => p.distanceToSquared(WK.pos) < 100)
+      .sort((a, b) => a[0].distanceToSquared(WK.pos) - b[0].distanceToSquared(WK.pos))
+      .slice(0, 6);
+    if (steam.mugs.length && !steam.pts.parent) scene.add(steam.pts);
+    else if (!steam.mugs.length && steam.pts.parent) steam.pts.removeFromParent();
+    const { N, pos, age } = steam;
+    for (let i = 0; i < N; i++) {
+      const m = steam.mugs[(i / 14) | 0];
+      age[i] = (age[i] + dt * 0.35) % 1;
+      if (!m) pos.set([0, -99, 0], i * 3);
+      else {
+        const a = age[i],
+          w = Math.sin(PART.time.value * 2 + i) * 0.015 * a;
+        pv.copy(m[0]);
+        pos.set([pv.x + w, pv.y + 0.06 + a * 0.28, pv.z + Math.cos(i * 1.3) * 0.01 * a], i * 3);
+      }
+    }
+    steam.pts.geometry.attributes.position.needsUpdate = true;
+    steam.pts.geometry.attributes.age.needsUpdate = true;
+  }
+  /** Rain running down a window's glass, patched once into each window material; PART.rain turns it on. */
+  function rainPatch(m) {
+    if (m.userData.rainy) return;
+    m.userData.rainy = true;
+    const before = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      before?.call(m, sh, r);
+      sh.uniforms.uRain = PART.rain;
+      sh.uniforms.uTime = PART.time;
+      sh.vertexShader = "varying vec2 vRainUv;\n" + sh.vertexShader.replace("#include <uv_vertex>", "#include <uv_vertex>\nvRainUv = uv;");
+      sh.fragmentShader =
+        "uniform float uRain, uTime;\nvarying vec2 vRainUv;\n" +
+        sh.fragmentShader.replace(
+          "#include <dithering_fragment>",
+          `#include <dithering_fragment>
+          if (uRain > 0.0) {
+            vec2 g = vec2(vRainUv.x * 60.0, vRainUv.y * 6.0 + uTime * (0.6 + fract(floor(vRainUv.x * 60.0) * 0.37) * 0.8));
+            float col = fract(sin(floor(g.x) * 12.9898) * 43758.5453);
+            float streak = smoothstep(0.45, 0.5, fract(g.x)) * smoothstep(0.55, 0.5, fract(g.x)) * smoothstep(0.0, 0.7, fract(g.y)) * step(0.55, col);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb * (1.0 - 0.18 * uRain), vec3(0.85, 0.9, 1.0), streak * 0.5 * uRain);
+          }`,
+        );
+    };
+    m.customProgramCacheKey = () => "rainglass";
+    m.needsUpdate = true;
+  }
   function ambWeather(kind) {
     if (AMB.fx && (AMB.fx.parent !== world || AMB.fx.userData.kind !== kind)) {
       AMB.fx.removeFromParent();
@@ -7032,6 +7195,7 @@ export function mountOffice(root, callbacks, options) {
         post: {
           ao,
           ssr,
+          parts: { dust, steam, PART },
           volume,
           lens,
           bloom,

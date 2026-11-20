@@ -21,11 +21,11 @@ const MAPS = (process.env.MAPS ?? "pods").split(","),
 test("previews", async ({ page }) => {
   await installTauri(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "idle", sessionId: "b", name: null } } });
   await page.addInitScript(
-    ([maps, time]) => {
+    ([maps, time, weather]) => {
       localStorage.setItem("office.maps", JSON.stringify(maps));
-      localStorage.setItem("office.ambience", JSON.stringify({ season: "summer", weather: "clear", time, festival: "none" }));
+      localStorage.setItem("office.ambience", JSON.stringify({ season: "summer", weather, time, festival: "none" }));
     },
-    [MAPS, TIME] as const,
+    [MAPS, TIME, process.env.WEATHER ?? "clear"] as const,
   );
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);

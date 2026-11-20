@@ -663,3 +663,17 @@ test("walk view: the camera flies in from the overview, and P hides every overla
   await page.keyboard.press("Escape");
   await expect(page.locator("#of-hud")).toBeVisible();
 });
+
+test("walk view: dust in the sun, steam over mugs, rain on the windows", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("office.ambience", JSON.stringify({ season: "summer", weather: "rain", time: "noon", festival: "none" })),
+  );
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await page.keyboard.press("Meta+t");
+  await page.getByRole("option", { name: "Claude" }).first().click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.locator("#of-walkview").click();
+  // the agent's desk has a mug with steam; rain is on the glass
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.post.parts.steam.all?.length ?? 0), { timeout: 20000 }).toBeGreaterThan(0);
+  expect(await page.evaluate(() => (window as any).__walk.post.parts.PART.rain.value)).toBe(1);
+});
