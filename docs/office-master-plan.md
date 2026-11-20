@@ -1,0 +1,101 @@
+# Office master plan
+
+The one reference for the Office work, started 2026-11-21. Work goes top to bottom, item by item, without stopping to
+ask; a choice the user did not make takes the default written here. Each finished item is committed and pushed on
+`main`, and its line gets `[x]` and the commit.
+
+Sources:
+
+- Graphics: [office-graphics-plan.html](office-graphics-plan.html), groups 1–4 (with before/after previews) and the
+  AAA criteria the user sent in 19 groups (the same page, groups "AAA 1–19", each item with its status or reason to
+  skip).
+- Game: [gdd/gdd-v0.1.md](gdd/gdd-v0.1.md), [gdd/gdd-v0.2.md](gdd/gdd-v0.2.md), [gdd/gdd-v0.3.md](gdd/gdd-v0.3.md), and
+  [gdd/iketerm-office-fit.md](gdd/iketerm-office-fit.md) for what of it fits.
+
+Rules that hold for every item:
+
+- Budget: 8 GB minimum machine; the Office should add at most 400 MB (today about 600 MB: phase A ends by bringing
+  it down). Heavy effects only at quality level 0, off below it.
+- Real before simulated (GDD v0.3 §5.5, §9.3): game state shown from the runtime is never advanced by a clock;
+  estimated numbers are labelled estimated; game money is labelled virtual.
+- Game layer only inside the Office view (user, 2026-11-21).
+- Revenue: virtual money from the agents' commits and PRs/MRs (user, 2026-11-21); rates in `src/lib/ledger.ts`.
+- Every item: test first where logic is involved, the related e2e only, previews into the graphics plan for visual
+  items.
+
+## Phase A — finish the graphics
+
+- [ ] **A1 Camera** (AAA 5, office-graphics-plan group 8)
+  - [ ] A1.1 Obstruction: walls and furniture between the camera and the player fade out.
+  - [ ] A1.2 FOV widens a little while running; a very light camera bob on the run.
+  - [ ] A1.3 Lock-on: talking to an agent (E) turns the camera towards it; leaving the card turns back.
+  - [ ] A1.4 Cinematic intro: entering walk view flies in from the overview over 1.5 s (reduced motion: cut).
+  - [ ] A1.5 Photo mode: a key hides the HUD and lets the camera orbit freely; Esc returns.
+- [ ] **A2 Screen-space reflections** on glossy floors and glass, quality level 0, walk view only.
+- [ ] **A3 Particles**: dust motes in sunlight shafts, steam over coffee cups, rain streaks on window glass in rain.
+- [ ] **A4 Materials and assets**
+  - [ ] A4.1 Code-drawn objects get roughness and normal detail (desks, walls, floors without Poly Haven maps).
+  - [ ] A4.2 Textures at 2k for the nearest objects in walk view, 512 elsewhere; measure GPU memory before and after.
+  - [ ] A4.3 LOD for the heaviest models: a lighter mesh beyond 15 m.
+- [ ] **A5 Characters**
+  - [ ] A5.1 Blinking and eyes that turn to the player when near.
+  - [ ] A5.2 Expression by status: a frown when stuck, a smile when a task finishes (head bones or a texture swap).
+  - [ ] A5.3 Sit-down and stand-up transitions instead of popping between seated and walking.
+- [ ] **A6 Vegetation**: leaves sway slightly (vertex shader), stronger near open windows.
+- [ ] **A7 Memory back to budget**: measure in WebKit, then cut until the Office adds at most 400 MB (texture sizes,
+  shadow map sizes, post buffers at level 1, dispose on map change).
+- [ ] **A8 Lightmaps** (path-traced offline bake of static indirect light per map) — last in phase A; skipped with a
+  note if a bake does not fit the asset budget.
+
+## Phase B — the AAA criteria still open
+
+- [ ] **B1 Audio** (AAA 13): spatial ambience by room (keyboards, air conditioning, coffee machine), footsteps by
+  floor type, rain on glass, small reverb by room size. Web Audio, no new dependency; follows the Office's sound
+  switch.
+- [ ] **B2 Movement** (AAA 6): acceleration and braking curves, jog between walk and run, side-steps (strafe), Foot IK
+  on stairs, a small jump.
+- [ ] **B3 Interaction** (AAA 4, 9): doors open when approached, E on an empty chair sits, lights by the switch.
+- [ ] **B4 NPC reactions** (AAA 3, 10): people turn their heads to the player when near; walkers avoid each other.
+- [ ] **B5 First-person view** (AAA 15): V switches third/first person.
+- [ ] **B6 Accessibility and input** (AAA 9, 17): remappable walk keys, HUD scale, subtitles for spoken lines.
+- [ ] **B7 Environmental storytelling** (AAA 2): desks dressed by the agent's state (mugs, papers, a red screen when
+  stuck, a trophy after a merged PR).
+- [ ] **B8 World persistence** (AAA 3): the Office remembers moved chairs, the last map and the camera between runs.
+
+## Phase C — the GDD vertical slice, inside the Office
+
+- [ ] **C0 Execution records** (v0.3 §6.4, §8.4, §17): each prompt sent to a tab gets an Execution ID; status changes,
+  attempts and estimated cost are kept on disk; restart reconciles them with the live tabs (Unknown/Interrupted when it
+  cannot).
+- [x] **C1 Economy, revenue** — `d5770f1`: virtual revenue from agent commits and PRs/MRs, HUD chip.
+- [ ] **C2 Economy, cost and profit**: estimated AI cost from Usage (labelled estimated), profit = revenue − cost, a
+  finance card in the Office.
+- [ ] **C3 Assign and approve** (v0.2 §5.1, steps 3–5): from the Office, send a brief to a chosen tab as PM; read its
+  plan back as a list; Approve / Reject sends the reply.
+- [ ] **C4 Incidents** (v0.3 §13): a stuck, failed or interrupted execution opens an incident card with Retry (a new
+  attempt), Reassign (another tab), Open tab, Close; severity by project; history kept.
+- [ ] **C5 Deliver** (v0.3 §7.6): open the worktree's changes from the Office; Approve delivery records the deliverable
+  (commit range, reviewer, notes).
+- [ ] **C6 Employees and departments** (v0.3 §3–5): an Employee record that stands for one or more tabs; departments
+  (rooms) with a manager; Org chart card.
+- [ ] **C7 Missions** (v0.1 §23, v0.3 §14): three missions on real actions — The Beginning (open the first agent),
+  First Delivery (an approved deliverable), First Merge (an agent PR merged) — with a tracker in the HUD.
+- [ ] **C8 Progression** (v0.2 §9, v0.3 §14.4): company level from revenue and deliveries; the five maps unlock in
+  order (Garage → Open floor → Department floor → HQ → Tower); the map menu shows locked ones.
+- [ ] **C9 HUD and company dashboard** (v0.3 §16): date and time, finance summary, project alerts, a dashboard card
+  with projects, agents and incidents.
+- [ ] **C10 Office events** (v0.3 §11, §13): simulated company events that never touch runtime state — a standup at
+  10:00 in the meeting room, lunch, an all-hands when a mission completes.
+- [ ] **C11 Client and satisfaction** (v0.3 §10): one client per project (the repo), satisfaction from delivery speed
+  and incidents, shown on the project's room.
+
+## Skipped, with the reason
+
+Kept on office-graphics-plan.html (status "Không làm"): ray/path tracing in real time, Nanite, DLSS/FSR, temporal
+upscaling, fluid, smoke and fire, destruction, cloth and hair simulation, combat and everything built on it,
+swimming, climbing, parkour, open-world city, vehicles, wildlife, factions, simulated salaried staff, character
+creation, skill tree, difficulty levels, multiplayer, console and cloud.
+
+## Log
+
+- 2026-11-21: plan written. C1 done before it (`d5770f1`).
