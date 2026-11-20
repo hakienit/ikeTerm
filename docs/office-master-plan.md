@@ -137,3 +137,9 @@ creation, skill tree, difficulty levels, multiplayer, console and cloud.
 ## Log
 
 - 2026-11-21: plan written. C1 done before it (`d5770f1`).
+- 2026-11-21/22: phase A (A1–A6, A7b), phase B (B1, B2, B4, B5, B7, B8; B3 skipped, B6 partly) and phase C (C0–C11)
+  done, each commit on `main` and named in its item. Open, in this order: A7c (GPU memory: texture atlases, shared
+  PMREM targets; post-processing holds about 110 MB of it), then A4.2 (2k textures near the camera, paid for by A7c),
+  then A8 (lightmaps: needs a second UV set on every code-drawn mesh and a bake step, so it is an asset-pipeline
+  change). Measured on 2026-11-21 in Playwright WebKit, open floor, 2 agents: the Office adds about 614 MB to the web
+  process and 680 MB to the GPU process; the budget is 400 MB.
