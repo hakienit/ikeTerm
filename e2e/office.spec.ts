@@ -630,3 +630,21 @@ test("in a small window the rail scrolls and every menu opens inside the Office,
   await last.click();
   await expect(last).toHaveAttribute("aria-expanded", "true");
 });
+
+test("the Office shows virtual revenue from the agents' commits and PRs", async ({ page }) => {
+  await boot(page, {
+    exec: {
+      "^git log": "a1\x1ffix\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n\x1eb2\x1fby hand\n\x1e",
+      "^git remote get-url": "git@github.com:me/app.git",
+      "^gh pr list": [
+        { number: 1, state: "MERGED", body: "🤖 Generated with [Claude Code](https://claude.com/claude-code)" },
+        { number: 2, state: "OPEN", body: "by hand" },
+      ],
+    },
+  });
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  // 1 commit × 1,000 + 1 PR × 5,000 + 1 merged × 10,000
+  const chip = page.locator("#of-money");
+  await expect(chip).toHaveText("Doanh thu ảo $16,000", { timeout: 20000 });
+  await expect(chip).toHaveAttribute("title", /1 commit .* 1 PR\/MR mở .* 1 đã merge/);
+});

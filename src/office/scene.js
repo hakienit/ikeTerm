@@ -30,6 +30,7 @@ const MARKUP = `<div id="of-app">
       <div class="grp" role="group" aria-labelledby="of-hLook"><span class="h" id="of-hLook">Giao diện</span>
         <div class="dd" id="of-aSeason"></div><div class="dd" id="of-aWeather"></div><div class="dd" id="of-aTime"></div><div class="dd" id="of-aFest"></div></div>
       <button class="chip" id="of-assign" style="color:var(--acc);border-color:var(--acc)">+ Giao việc</button>
+      <span class="chip" id="of-money" role="status" hidden></span>
       <div class="grp" role="group" aria-labelledby="of-hRooms"><span class="h" id="of-hRooms">Phòng</span>
         <button class="chip" id="of-fit">Toàn cảnh</button>
         <span id="of-roomChips" style="display:contents"></span></div>
@@ -717,6 +718,9 @@ export function mountOffice(root, callbacks, options) {
     "Phòng họp": "Meeting room",
     "Phòng Monitor": "Monitor room",
     "Chưa có monitor": "No monitors yet",
+    "Doanh thu ảo": "Virtual revenue",
+    "Doanh thu ảo (không phải tiền thật), từ việc agent làm thật: {commits} commit × {c} · {prs} PR/MR mở × {p} · {merged} đã merge × {m}":
+      "Virtual revenue (not real money), from the agents' real work: {commits} commits × {c} · {prs} PRs/MRs opened × {p} · {merged} merged × {m}",
     "● {n} monitor đang chạy": "● {n} monitors running",
     "▲ {n} lỗi": "▲ {n} errors",
     "có sự kiện": "event",
@@ -7949,5 +7953,22 @@ export function mountOffice(root, callbacks, options) {
     root.innerHTML = "";
     root.classList.remove("office-root");
   }
-  return { update, setOptions, setActive, destroy, monitorEvent, music: () => !!$("ytIframe") };
+  /** The HUD's revenue chip (src/lib/ledger.ts): null hides it. */
+  function setEarnings(e) {
+    const el = $("money");
+    el.hidden = !e;
+    if (!e) return;
+    const fmt = (n) => "$" + n.toLocaleString("en-US"),
+      r = e.rates;
+    el.textContent = `${tr("Doanh thu ảo")} ${fmt(e.total)}`;
+    el.title = tr("Doanh thu ảo (không phải tiền thật), từ việc agent làm thật: {commits} commit × {c} · {prs} PR/MR mở × {p} · {merged} đã merge × {m}", {
+      commits: e.commits,
+      c: fmt(r.commit),
+      prs: e.prs,
+      p: fmt(r.pr),
+      merged: e.merged,
+      m: fmt(r.merged),
+    });
+  }
+  return { update, setOptions, setActive, destroy, monitorEvent, setEarnings, music: () => !!$("ytIframe") };
 }

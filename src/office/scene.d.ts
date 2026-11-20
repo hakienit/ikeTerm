@@ -105,6 +105,8 @@ export type OfficeScene = {
   music(): boolean;
   /** Watcher calls it out, the wall and card log show it; on auto-send the Monitor room's courier (Nô lệ) carries it to the target. `quiet` (history) only logs it. */
   monitorEvent(e: OfficeMonitorEvent, quiet?: boolean): void;
+  /** The HUD's virtual revenue chip (src/lib/ledger.ts); null hides it. */
+  setEarnings(e: { total: number; commits: number; prs: number; merged: number; rates: { commit: number; pr: number; merged: number } } | null): void;
 };
 
 export function mountOffice(root: HTMLElement, callbacks: OfficeCallbacks, options: OfficeOptions): OfficeScene;

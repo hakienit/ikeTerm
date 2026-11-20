@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { agentCommits, agentGhPrs, agentGlabMrs, earnings, forgeOf, type AgentPr, type Earnings } from "@/lib/ledger";
 import type { AgentInfo, ShellInfo, Tab, TabUsage, WorktreeStatus, Activity, ListeningPort, BackgroundSession } from "@/types";
 
 const POLL_MS = 3000;
@@ -229,4 +230,46 @@ export function useSystemMemory(): SystemMemory {
     15_000,
   );
   return mem;
+}
+
+type Exec = { code: number | null; stdout: string; stderr: string };
+const run = (cwd: string, argv: string[]) =>
+  invoke<Exec>("monitor_exec", { cwd, argv, stdin: null, secret: null, timeoutSecs: 60 })
+    .then((o) => (o.code === 0 ? o.stdout : ""))
+    .catch(() => "");
+/**
+ * The Office's virtual revenue (src/lib/ledger.ts) over `repos`: agent commits from git, agent PRs from `gh`, agent MRs
+ * from `glab`. A forge CLI that is missing or not logged in counts no PRs; commits still count. Read every 5 minutes.
+ */
+export function useLedger(repos: string[], enabled: boolean): Earnings | null {
+  const [value, setValue] = useState<Earnings | null>(null);
+  usePoll(
+    async () => {
+      if (!enabled || !repos.length) return null;
+      const commits = new Set<string>(),
+        prs: AgentPr[] = [];
+      for (const repo of repos) {
+        const log = await run(repo, ["git", "log", "--all", "-i", "--grep=^co-authored-by: claude", "--format=%H%x1f%B%x1e"]);
+        for (const h of agentCommits(log)) commits.add(h);
+        const forge = forgeOf(await run(repo, ["git", "remote", "get-url", "origin"]));
+        if (forge === "github")
+          prs.push(
+            ...agentGhPrs(await run(repo, ["gh", "pr", "list", "--author", "@me", "--state", "all", "--limit", "200", "--json", "number,state,body"])).map(
+              (p) => ({ ...p, id: `${repo}#${p.id}` }),
+            ),
+          );
+        else if (forge === "gitlab")
+          prs.push(
+            ...agentGlabMrs(await run(repo, ["glab", "api", "projects/:fullpath/merge_requests?author_username=:username&state=all&per_page=100"])).map(
+              (m) => ({ ...m, id: `${repo}!${m.id}` }),
+            ),
+          );
+      }
+      return earnings({ commits: [...commits], prs });
+    },
+    (next) => setValue((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next)),
+    [repos.join("\n"), enabled],
+    5 * 60_000,
+  );
+  return value;
 }

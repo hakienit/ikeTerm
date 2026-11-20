@@ -7,7 +7,8 @@ import { hosts } from "@/lib/terminals";
 import { tr, useLang } from "@/lib/i18n";
 import { officeMode } from "@/lib/officeMode";
 import { currentThemeId } from "@/lib/themes";
-import { useBackgroundSessions, useListeningPorts, usageText } from "@/lib/tracking";
+import { useBackgroundSessions, useLedger, useListeningPorts, usageText } from "@/lib/tracking";
+import { RATES } from "@/lib/ledger";
 import {
   mountOffice,
   type OfficeAction,
@@ -264,6 +265,12 @@ export default function OfficeView({
   }, [lang, alive]);
 
   useEffect(() => scene.current?.update(data), [data, lang, alive]);
+  // the Office's virtual revenue, read only while the view is shown
+  const earned = useLedger(
+    useMemo(() => [...new Set([...repos, ...tabs.map((t) => t.repo).filter((r): r is string => !!r)])], [repos, tabs]),
+    visible,
+  );
+  useEffect(() => scene.current?.setEarnings(earned && { ...earned, rates: RATES }), [earned, lang, alive]);
   // Each event once per scene, oldest first. A new scene (first mount, language change) gets the existing ones as quiet history.
   const seen = useRef<{ scene: OfficeScene | null; ids: Set<string> }>({ scene: null, ids: new Set() });
   useEffect(() => {
