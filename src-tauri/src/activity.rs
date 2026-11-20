@@ -437,6 +437,27 @@ pub struct SessionDigest {
     pub started: Option<u64>,
     pub last_activity: Option<u64>,
     pub messages: Vec<DigestMessage>,
+    /// The executions (GDD v0.3 §5.1): one per prompt the user sent, newest last, from the transcript's tail.
+    pub runs: Vec<Run>,
+}
+
+/// One execution: a prompt and the agent's work until the next prompt. Read from the transcript, never stored, so
+/// it always agrees with the runtime (GDD v0.3 §17.2). `id` is the prompt line's uuid; a resend is a new run.
+#[derive(Serialize, Debug, PartialEq, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub id: String,
+    pub prompt: String,
+    /// ISO 8601 times of the prompt and of the last reply in the run.
+    pub started: String,
+    pub last: String,
+    pub output_tokens: u64,
+    /// Input tokens including cache reads and writes: what the model read over the run.
+    pub input_tokens: u64,
+    pub tools: u64,
+    /// The last reply counted, so a reply split over several lines counts once.
+    #[serde(skip)]
+    last_reply: Option<String>,
 }
 
 #[derive(Serialize, Debug, PartialEq, Clone)]
@@ -448,6 +469,8 @@ pub struct DigestMessage {
 
 /// Turns kept per digest, and bytes read from the end of the transcript to find them.
 const DIGEST_TURNS: usize = 40;
+/// Executions kept per digest: the card lists the latest.
+const DIGEST_RUNS: usize = 12;
 const DIGEST_BYTES: u64 = 512 << 10;
 
 /// A tool call as one short line, like the terminal shows it: `Bash(npm test)`.
@@ -483,6 +506,33 @@ fn digest(lines: &str) -> SessionDigest {
                 d.context_used = Some(n);
             }
         }
+        // a run starts at a prompt (text the user typed, not a tool result) and gathers the replies after it
+        let prompt = match &msg["content"] {
+            serde_json::Value::String(t) if kind == "user" => Some(t.clone()),
+            serde_json::Value::Array(b) if kind == "user" && !b.iter().any(|x| x["type"] == "tool_result") => {
+                Some(b.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join(" "))
+            }
+            _ => None,
+        };
+        let at = v["timestamp"].as_str().unwrap_or("").to_string();
+        if let Some(p) = prompt.filter(|p| !p.trim().is_empty() && !p.starts_with('<')) {
+            d.runs.push(Run { id: v["uuid"].as_str().unwrap_or("").to_string(), prompt: p.chars().take(160).collect(), started: at.clone(), last: at.clone(), ..Run::default() });
+        } else if kind == "assistant" {
+            if let Some(r) = d.runs.last_mut() {
+                let u = &msg["usage"];
+                // Claude Code writes one line per content block of a reply, each with the reply's usage: count a reply once
+                let mid = msg["id"].as_str().unwrap_or("");
+                if r.last_reply.as_deref() != Some(mid) {
+                    r.last_reply = Some(mid.to_string());
+                    r.output_tokens += u["output_tokens"].as_u64().unwrap_or(0);
+                    r.input_tokens += ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| u[k].as_u64()).sum::<u64>();
+                }
+                r.tools += msg["content"].as_array().map_or(0, |b| b.iter().filter(|x| x["type"] == "tool_use").count() as u64);
+                if !at.is_empty() {
+                    r.last = at;
+                }
+            }
+        }
         match &msg["content"] {
             serde_json::Value::String(t) if kind == "user" => d.messages.push(DigestMessage { role: "user", text: t.clone() }),
             serde_json::Value::Array(blocks) => {
@@ -500,6 +550,9 @@ fn digest(lines: &str) -> SessionDigest {
     d.messages.retain(|m| !m.text.trim().is_empty() && !m.text.starts_with('<'));
     let skip = d.messages.len().saturating_sub(DIGEST_TURNS);
     d.messages.drain(..skip);
+    // replies before the first prompt read belong to a run whose prompt fell before the tail: they are left out
+    let skip = d.runs.len().saturating_sub(DIGEST_RUNS);
+    d.runs.drain(..skip);
     d
 }
 
@@ -577,6 +630,27 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn digest_splits_the_transcript_into_runs_one_per_prompt() {
+        let lines = [
+            r#"{"type":"user","uuid":"u1","timestamp":"2026-11-21T10:00:00Z","message":{"role":"user","content":"fix the build"}}"#,
+            r#"{"type":"assistant","timestamp":"2026-11-21T10:00:05Z","message":{"id":"m1","usage":{"input_tokens":10,"cache_read_input_tokens":90,"output_tokens":5},"content":[{"type":"text","text":"ok"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-11-21T10:00:06Z","message":{"id":"m1","usage":{"input_tokens":10,"cache_read_input_tokens":90,"output_tokens":5},"content":[{"type":"tool_use","name":"Bash","input":{"command":"npm test"}}]}}"#,
+            r#"{"type":"user","uuid":"t1","timestamp":"2026-11-21T10:00:07Z","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-11-21T10:00:09Z","message":{"id":"m2","usage":{"input_tokens":1,"output_tokens":7},"content":[{"type":"text","text":"done"}]}}"#,
+            r#"{"type":"user","uuid":"u2","timestamp":"2026-11-21T10:05:00Z","message":{"role":"user","content":[{"type":"text","text":"now the docs"}]}}"#,
+        ]
+        .join("\n");
+        let runs = digest(&lines).runs;
+        assert_eq!(runs.len(), 2, "a tool result is not a new run");
+        assert_eq!((runs[0].id.as_str(), runs[0].prompt.as_str()), ("u1", "fix the build"));
+        assert_eq!(runs[0].output_tokens, 12, "a reply split over two lines counts once");
+        assert_eq!(runs[0].input_tokens, 101);
+        assert_eq!(runs[0].tools, 1);
+        assert_eq!((runs[0].started.as_str(), runs[0].last.as_str()), ("2026-11-21T10:00:00Z", "2026-11-21T10:00:09Z"));
+        assert_eq!((runs[1].prompt.as_str(), runs[1].output_tokens), ("now the docs", 0));
     }
 
     #[test]

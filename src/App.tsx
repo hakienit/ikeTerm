@@ -1437,6 +1437,7 @@ export default function App() {
                     onError={setError}
                     monitors={officeMonitors}
                     onStopTask={(tab, taskId) => void stopTask(tab, taskId)}
+                    onSend={sendMonitorPrompt}
                     monitorEvents={officeMonitorEvents}
                     onMonitor={(id, action) => {
                       if (action === "run") monitors.runNow(id);

@@ -84,9 +84,10 @@ Rules that hold for every item:
 
 ## Phase C — the GDD vertical slice, inside the Office
 
-- [ ] **C0 Execution records** (v0.3 §6.4, §8.4, §17): each prompt sent to a tab gets an Execution ID; status changes,
-  attempts and estimated cost are kept on disk; restart reconciles them with the live tabs (Unknown/Interrupted when it
-  cannot).
+- [x] **C0 Execution records** (v0.3 §5.1, §6.4, §8.4, §17): one run per prompt, read from the transcript every time
+  the card refreshes (never stored, so it cannot disagree with the runtime and reconciles itself after a restart): the
+  prompt, when, output and input tokens, tool calls. The agent card lists the newest six; "Run again" sends the newest
+  prompt as a new run, the old one stays.
 - [x] **C1 Economy, revenue** — `d5770f1`: virtual revenue from agent commits and PRs/MRs, HUD chip.
 - [ ] **C2 Economy, cost and profit**: estimated AI cost from Usage (labelled estimated), profit = revenue − cost, a
   finance card in the Office.

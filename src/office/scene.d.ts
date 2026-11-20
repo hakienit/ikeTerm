@@ -60,6 +60,8 @@ export type OfficeSession = {
   started: number | null;
   lastActivity: number | null;
   messages: { role: "user" | "agent" | "tool"; text: string }[];
+  /** Executions from the transcript, one per prompt, newest last (src-tauri activity.rs `Run`). */
+  runs?: { id: string; prompt: string; started: string; last: string; outputTokens: number; inputTokens: number; tools: number }[];
 };
 
 export type OfficeAction = "compact" | "handoff" | "stop" | "clear" | "exit" | "open";
@@ -75,6 +77,8 @@ export type OfficeCallbacks = {
   /** Start an agent in a worktree ("<project>|<index>") with a first prompt. */
   assign(worktree: string, agent: "claude", prompt: string): void;
   session(agentId: string): Promise<OfficeSession | null>;
+  /** Sends `prompt` to the agent's tab: now when idle or waiting, queued otherwise. */
+  send?(agentId: string, prompt: string): void;
   confirm(message: string): Promise<boolean>;
   /** Origin of the app's page that embeds the YouTube player, or null to embed it directly. */
   playerOrigin?(): Promise<string | null>;

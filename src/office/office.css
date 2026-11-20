@@ -1352,3 +1352,33 @@
 .office-root.photo aside {
   display: none !important;
 }
+
+/* the agent card's runs (master plan C0) */
+.office-root .runs {
+  margin: 6px 0 2px;
+  font-size: 12px;
+}
+.office-root .runs summary {
+  cursor: pointer;
+  color: var(--muted, #9aa);
+}
+.office-root .runs ol {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.office-root .runs li {
+  display: grid;
+  gap: 1px;
+}
+.office-root .runs .rp {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.office-root .runs .rm {
+  color: var(--muted, #9aa);
+  font-size: 11px;
+}

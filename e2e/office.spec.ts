@@ -761,3 +761,39 @@ test("walk view: V switches to first person and back", async ({ page }) => {
   await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.cur)).toBeGreaterThan(0.8);
   await page.keyboard.up("w");
 });
+
+test("the agent card lists its runs from the transcript, and runs the newest again", async ({ page }) => {
+  const run = (id: string, prompt: string, out: number) => ({
+    id,
+    prompt,
+    started: new Date().toISOString(),
+    last: new Date().toISOString(),
+    outputTokens: out,
+    inputTokens: 100,
+    tools: 2,
+  });
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "a", name: null } },
+    digest: {
+      a: {
+        model: "claude-opus-5-5",
+        effort: null,
+        contextUsed: 1000,
+        started: Date.now(),
+        lastActivity: Date.now(),
+        messages: [],
+        runs: [run("u1", "fix the build", 1200), run("u2", "now the docs", 3400)],
+      },
+    },
+  } as any);
+  await page.keyboard.press("Meta+t");
+  await page.getByRole("option", { name: "Claude" }).first().click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.locator(".lbl-agent").first().click();
+  const runs = page.locator("#of-card .runs li");
+  await expect(runs).toHaveCount(2, { timeout: 20000 });
+  await expect(runs.first()).toContainText("now the docs"); // newest first
+  await expect(runs.first()).toContainText("3k token ra");
+  await runs.first().getByRole("button", { name: "Chạy lại" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).some((c) => String(c.args.data).includes("now the docs"))).toBe(true);
+});

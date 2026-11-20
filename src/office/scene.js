@@ -720,6 +720,14 @@ export function mountOffice(root, callbacks, options) {
     "Phòng họp": "Meeting room",
     "Phòng Monitor": "Monitor room",
     "Chưa có monitor": "No monitors yet",
+    "Lượt chạy": "Runs",
+    "đang chạy": "running",
+    kẹt: "stuck",
+    xong: "done",
+    "token ra": "tokens out",
+    lệnh: "tools",
+    "Chạy lại": "Run again",
+    "Đã gửi": "Sent",
     "Doanh thu ảo": "Virtual revenue",
     "Doanh thu ảo (không phải tiền thật), từ việc agent làm thật: {commits} commit × {c} · {prs} PR/MR mở × {p} · {merged} đã merge × {m}":
       "Virtual revenue (not real money), from the agents' real work: {commits} commits × {c} · {prs} PRs/MRs opened × {p} · {merged} merged × {m}",
@@ -7672,8 +7680,38 @@ export function mountOffice(root, callbacks, options) {
           <div><dt>${tr("Hoạt động cuối")}</dt><dd>${S.lastActivity ? ago(now - S.lastActivity) : "—"}</dd></div>
           <div class="ctx"><dt>${tr("Context")}</dt><dd>${used != null ? fmtK(used) : "—"}${limit ? " / " + fmtK(limit) : ""}${pct != null ? ` · ${pct}%` : ""}</dd>
             <div class="bar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct ?? 0}" aria-label="${tr("Context")}"><i style="width:${pct ?? 0}%;background:${barColor}"></i></div></div>
-        </dl>`;
+        </dl>${runsHtml(a)}`;
   }
+  /**
+   * The executions of the agent (master plan C0, GDD v0.3 §5.1, §8.4): one per prompt, read from the transcript, the
+   * newest first. The newest is "running" while the agent works; "Run again" sends its prompt as a new run (a new
+   * attempt, the old one stays in the history).
+   */
+  function runsHtml(a) {
+    const runs = (a.sess?.runs ?? []).slice().reverse().slice(0, 6);
+    if (!runs.length || isBg(a)) return "";
+    const now = Date.now(),
+      working = a.status === "busy" || a.status === "waiting";
+    const row = (r, i) => {
+      const st = i === 0 && working ? tr("đang chạy") : i === 0 && a.status === "stuck" ? tr("kẹt") : tr("xong");
+      return `<li><span class="rp" title="${esc(r.prompt)}">${esc(r.prompt)}</span>
+        <span class="rm">${st} · ${ago(now - Date.parse(r.started))} · ${fmtK(r.outputTokens)} ${tr("token ra")} · ${r.tools} ${tr("lệnh")}</span>${
+          i === 0 && !working && callbacks.send ? ` <button type="button" class="chip" data-rerun="${esc(r.id)}">${tr("Chạy lại")}</button>` : ""
+        }</li>`;
+    };
+    return `<details class="runs" open><summary>${tr("Lượt chạy")} · ${(a.sess?.runs ?? []).length}</summary><ol>${runs.map(row).join("")}</ol></details>`;
+  }
+  // "Run again" on the newest run: its prompt goes to the agent's tab as a new run
+  onDoc("click", (e) => {
+    const b = e.target.closest?.("[data-rerun]");
+    if (!b || !root.contains(b) || !selected) return;
+    const run = selected.data.sess?.runs?.find((r) => r.id === b.dataset.rerun);
+    if (run) {
+      callbacks.send?.(selected.data.id, run.prompt);
+      b.disabled = true;
+      b.textContent = tr("Đã gửi");
+    }
+  });
   function msgsHtml(a, busy) {
     const list = a.sess?.messages ?? [];
     const body =
@@ -7691,6 +7729,7 @@ export function mountOffice(root, callbacks, options) {
       a = it.data;
     if (a.helper || !el.classList.contains("chat")) return;
     const info = el.querySelector(".info");
+    el.querySelector(".runs")?.remove(); // infoHtml draws the runs again after the facts
     if (info) info.outerHTML = infoHtml(a);
     const box = el.querySelector(".msgs");
     if (box) {

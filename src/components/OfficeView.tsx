@@ -42,6 +42,7 @@ type Digest = {
   started: number | null;
   lastActivity: number | null;
   messages: OfficeSession["messages"];
+  runs: OfficeSession["runs"];
 };
 
 type Props = {
@@ -69,6 +70,8 @@ type Props = {
   onMonitor?: (id: string, action: MonitorAction) => void;
   /** Stops one background command of an agent tab. */
   onStopTask?: (tab: Tab, taskId: string) => void;
+  /** Sends `prompt` to tab `tabId` now when it is idle or waiting, else queues it (a run again from the Office card). */
+  onSend?: (tabId: string, prompt: string) => void;
 };
 
 const write = (id: string, data: string) => invoke("pty_write", { id, data });
@@ -96,6 +99,7 @@ export default function OfficeView({
   monitorEvents = NONE,
   onMonitor,
   onStopTask,
+  onSend,
 }: Props) {
   const lang = useLang();
   const host = useRef<HTMLDivElement>(null);
@@ -113,9 +117,10 @@ export default function OfficeView({
     onError,
     onMonitor,
     onStopTask,
+    onSend,
     keys: new Map<string, { repo: string | null; cwd: string | null }>(),
   });
-  live.current = { ...live.current, tabs, agents, onOpen, onAssign, onError, onMonitor, onStopTask };
+  live.current = { ...live.current, tabs, agents, onOpen, onAssign, onError, onMonitor, onStopTask, onSend };
 
   const ports = useListeningPorts(
     tabs.flatMap((t) => (t.pid ? [t.pid] : [])),
@@ -234,6 +239,7 @@ export default function OfficeView({
             // ponytail: the window size is not in the transcript; 1M is assumed once a session goes past 200k.
             return { ...d, contextLimit: (d.contextUsed ?? 0) > 200_000 ? 1_000_000 : 200_000 };
           },
+          send: (id, prompt) => live.current.onSend?.(id, prompt),
           confirm: (message) => confirmDialog(message, { kind: "warning", title: "Office" }),
           playerOrigin: () => invoke<string>("player_origin"),
           // the web view has no Pointer Lock: the window holds the cursor in place and hides it while walk view looks
