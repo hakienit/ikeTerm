@@ -30,7 +30,7 @@
   .name { font-weight: 600; }
   .how { color: var(--mut); font-size: 13px; }
   .tag { font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
-  .t-done { color: var(--done); } .t-doing { color: var(--doing); } .t-todo { color: var(--todo); }
+  .t-done { color: var(--done); } .t-doing { color: var(--doing); } .t-todo { color: var(--todo); } .t-skip { color: var(--mut); text-decoration: line-through; }
   .cmp { position: relative; margin-top: 10px; border-radius: 10px; overflow: hidden; background: #000; aspect-ratio: var(--ar, 1.64); user-select: none; }
   .cmp img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
   .cmp .after { clip-path: inset(0 0 0 var(--x, 50%)); }
@@ -104,8 +104,214 @@ const GROUPS = [
       pv: [[A + "tower-walk-vol-plain.webp", A + "tower-walk-vol-post.webp", "Tầng cao ốc, đi bộ, buổi chiều: không khí có nắng mờ"]] },
   ]},
 ];
+
+// The AAA criteria the user sent (19 groups), item by item: [name, status, how]. "skip": not made, with the reason.
+const W = (name, rows) => ({ name, items: rows.map(([n, st, how]) => ({ name: n, st, how, wish: true })) });
+const NO_OFFICE = "Không hợp với văn phòng giả lập công ty.";
+GROUPS.push(
+  W("AAA 1. Graphics & Visual Fidelity", [
+    ["Photorealistic Rendering", "doing", "Mục tiêu chung của plan."],
+    ["Ultra-High Resolution Textures", "todo", "2k cho đồ gần camera; đo bộ nhớ trước."],
+    ["Physically Based Rendering (PBR)", "doing", "Người, kính xong; còn đồ vẽ bằng code."],
+    ["Global Illumination (GI)", "done", "HDRI mỗi bản đồ + light probe."],
+    ["Ray Tracing", "skip", "WebGL trong WebView không có ray tracing phần cứng; thay bằng SSR + probe."],
+    ["Path Tracing", "skip", "Chỉ chạy offline; dùng để nướng lightmap (mục dưới)."],
+    ["Lightmap nướng sẵn", "todo", "Nướng ánh sáng gián tiếp vào texture: GI chính xác mà chạy rẻ."],
+    ["Real-Time Lighting", "done", "Mặt trời theo giờ, đèn trần, ambience."],
+    ["Advanced Shadow Rendering", "done", "PCF mềm, trần đổ bóng, bóng đèn trần gần người chơi."],
+    ["Ambient Occlusion", "done", "GTAO."],
+    ["Screen Space Reflections (SSR)", "todo", "Sàn bóng và kính phản chiếu người, đồ."],
+    ["Volumetric Lighting", "done", "Nắng trong không khí qua shadow map."],
+    ["Volumetric Fog", "done", "Fog theo thời tiết + nắng tán xạ."],
+    ["Realistic Reflections", "doing", "HDRI + kính Fresnel; còn SSR."],
+    ["Subsurface Scattering (SSS)", "done", "Da người."],
+    ["Physically Accurate Materials", "doing", "Như PBR."],
+    ["Advanced Particle Effects", "todo", "Bụi trong nắng, hơi cà phê, mưa chảy trên kính."],
+    ["Fluid Simulation", "skip", NO_OFFICE],
+    ["Smoke & Fire Simulation", "skip", NO_OFFICE],
+    ["Destruction Physics", "skip", NO_OFFICE],
+    ["Realistic Cloth Simulation", "skip", "Quần áo Rocketbox là lưới da; mô phỏng vải quá nặng cho máy 8 GB."],
+    ["Hair & Fur Simulation", "skip", "Tóc Rocketbox là lớp texture; tóc sợi quá nặng."],
+    ["High-Poly 3D Models", "todo", "LOD: chi tiết ở gần, nhẹ ở xa."],
+    ["Nanite / Virtualized Geometry", "skip", "Chỉ có trong Unreal; dùng LOD."],
+    ["Advanced Character Modeling", "skip", "Dùng 40 avatar Rocketbox; nhân vật mới cần artist."],
+    ["Facial Animation & Motion Capture", "todo", "Clip Rocketbox là mocap; còn chớp mắt, mắt nhìn theo."],
+    ["Realistic Skin Rendering", "done", "SSS + sheen."],
+    ["High-Fidelity Animation", "doing", "Mocap + IK tay gõ phím; còn ngồi xuống, đứng lên."],
+    ["Motion Blur", "done", "Theo camera, trong đi bộ."],
+    ["Depth of Field (DOF)", "done", "Trong đi bộ."],
+    ["Cinematic Color Grading", "done", "Mỗi bản đồ một grade."],
+    ["HDR Rendering", "done", "Buffer half-float, ACES."],
+    ["Anti-Aliasing", "done", "SMAA (MSAA tốn thêm khoảng 250 MB trong WebKit)."],
+    ["Temporal Upscaling", "skip", "Cần motion vector mỗi vật, dễ bóng ma; SMAA đủ."],
+  ]),
+  W("AAA 2. Environment & Exterior", [
+    ["World Design, Environmental Design, Architectural Design", "done", "5 bản đồ theo năm chặng lớn lên của công ty."],
+    ["Landscape Design, Terrain Design, Biome Diversity", "skip", "Bản đồ trong nhà; bên ngoài là phố."],
+    ["Vegetation Design", "doing", "Cây Poly Haven trong phòng; còn lá rung nhẹ."],
+    ["Environmental Storytelling", "todo", "Bàn agent bày theo trạng thái: cốc cà phê, giấy, màn hình đỏ khi stuck."],
+    ["Atmospheric Conditions, Dynamic Weather, Day-Night Cycle, Seasonal Changes", "done", "Ambience có từ trước."],
+    ["Realistic Water & Ocean, Terrain Deformation, Environmental Destruction", "skip", NO_OFFICE],
+  ]),
+  W("AAA 3. World Building & Simulation", [
+    ["Open World Design, World Scale", "skip", "Năm bản đồ riêng, không phải thế giới mở."],
+    ["World Consistency", "done", "Mọi bản đồ dùng chung luật vật liệu, ánh sáng."],
+    ["World Persistence", "todo", "Văn phòng nhớ trạng thái giữa các lần mở."],
+    ["NPC Population Density", "done", "Mỗi agent một người; chứa được 5 dự án, nhiều worktree."],
+    ["Wildlife Ecosystem, Ecosystem Simulation", "skip", "Chỉ có con mèo văn phòng."],
+    ["Living World Simulation, Dynamic Events", "doing", "Người làm theo agent thật, đi giao việc cho subagent; còn sự kiện công ty."],
+    ["World Interactivity, Dynamic World Reactions", "todo", "Mở cửa, bật đèn; người quay lại nhìn khi đến gần."],
+    ["Seamless World Streaming", "doing", "Chỉ tải đồ của bản đồ đang mở; đổi bản đồ không tải lại trang."],
+    ["Faction Simulation", "skip", "Không có phe."],
+    ["Crowd Simulation", "doing", "Nhường đường người chơi; còn tránh nhau khi đông."],
+  ]),
+  W("AAA 4. Physics & Interaction", [
+    ["Collision Detection", "done", "Không xuyên tường, đồ."],
+    ["Realistic Physics, Material Interaction, Object Manipulation", "todo", "Ghế xoay đẩy được, đồ nhỏ có va chạm."],
+    ["Object Interaction, Interactive Environment", "todo", "Cửa, đèn, ghế."],
+    ["Destruction System, Fluid Physics, Cloth Physics, Ragdoll Physics, Environmental Deformation", "skip", NO_OFFICE],
+    ["Physics-Based Animation", "skip", "Quá nặng cho mục tiêu này."],
+  ]),
+  W("AAA 5. Third-Person Camera System", [
+    ["Third-Person Camera, Over-the-Shoulder Camera, Exploration Camera System", "done", "Camera sau vai phải."],
+    ["Dynamic Camera Tracking", "done", "Bám theo người chơi."],
+    ["Camera Collision Detection", "done", "Kéo lại gần khi sau lưng là tường."],
+    ["Camera Obstruction Handling", "todo", "Vật chắn giữa camera và nhân vật mờ đi."],
+    ["Camera Distance Control, Camera Rotation & Orbit", "done", "Con lăn, chuột."],
+    ["Smooth Camera Transition", "done", "Bay mượt giữa toàn cảnh và đi bộ."],
+    ["Target Lock-On System", "todo", "Khi nói chuyện (E), camera quay về agent."],
+    ["Camera Shake", "todo", "Rung rất nhẹ khi chạy."],
+    ["Field of View (FOV)", "todo", "FOV mở rộng khi chạy."],
+    ["Depth of Field (DOF), Character Framing", "done", "Lấy nét vào nhân vật."],
+    ["Contextual Camera Behavior, Environmental Camera Interaction", "todo", "Camera hạ khi ngồi, kéo gần trong phòng nhỏ."],
+    ["Cinematic Camera Movement", "todo", "Bay mở màn khi vào Office, chế độ chụp ảnh."],
+    ["Combat Camera System, Cinematic Finisher Camera", "skip", "Không có chiến đấu: Office là giả lập công ty và làm giám đốc."],
+    ["Animation-Driven Camera", "skip", "Không có cảnh cắt."],
+  ]),
+  W("AAA 6. Gameplay Movement & Locomotion", [
+    ["Character Locomotion, Walk, Sprint, Backward Movement", "done", "WASD, Shift chạy."],
+    ["Jog", "todo", "Bước giữa đi và chạy."],
+    ["Strafing, Side Stepping", "todo", "Đi ngang với clip bước ngang."],
+    ["Inertia & Acceleration, Momentum-Based Movement", "doing", "Có vận tốc; còn tăng tốc, hãm mượt."],
+    ["Movement Blending, Transition Animation", "doing", "Đi/chạy pha theo tốc độ; còn ngồi xuống, đứng lên."],
+    ["Procedural Animation", "done", "IK tay gõ phím."],
+    ["Foot IK, Ground Adaptation", "todo", "Chân đặt đúng bậc cầu thang."],
+    ["Jump", "todo", "Nhảy nhẹ, cần clip."],
+    ["Contextual Movement", "todo", "Đến ghế trống thì ngồi, đến cửa thì mở."],
+    ["Crouch, Sneak, Crawling", "skip", "Không có lý do trốn trong văn phòng."],
+    ["Double Jump, Climbing, Mantling, Vaulting, Sliding, Wall Running, Wall Jumping, Ledge Grabbing, Ledge Traversal, Parkour", "skip", NO_OFFICE],
+    ["Swimming, Diving, Falling, Free Falling, Gliding, Rope Swinging, Zipline Traversal, Ladder Climbing", "skip", NO_OFFICE],
+    ["Rolling, Dodging, Dashing", "skip", "Không có chiến đấu: Office là giả lập công ty và làm giám đốc."],
+    ["Root Motion, Motion Matching, Physics-Based Movement", "skip", "Cần bộ clip lớn và hệ thống riêng."],
+    ["Terrain-Adaptive Movement, Dynamic Movement Response", "skip", "Sàn phẳng trong nhà."],
+  ]),
+  W("AAA 7. Combat System", [
+    ["Melee, Ranged, Combo, Skill, Counter, Parry & Block, Dodge, Stagger, Finisher, Hit Reaction, Damage, Weak Point, Weapons, Combat Feedback, Boss Fight, Encounter Design", "skip", "Không có chiến đấu: Office là giả lập công ty và làm giám đốc."],
+  ]),
+  W("AAA 8. Character Animation & Behavior", [
+    ["Motion Capture, Full-Body Animation, Locomotion Animation", "done", "Clip mocap Rocketbox."],
+    ["Motion Matching", "skip", "Cần bộ clip lớn."],
+    ["Facial Animation, Character Expression, Emotion-Based Animation", "todo", "Chớp mắt; nét mặt theo trạng thái agent (vui khi xong, căng khi stuck)."],
+    ["Combat Animation, Hit Reaction Animation", "skip", "Không có chiến đấu: Office là giả lập công ty và làm giám đốc."],
+    ["Procedural Animation, Dynamic IK", "done", "IK tay gõ phím."],
+    ["Animation Blending, Animation Transition, Contextual Animation", "doing", "Còn ngồi xuống, đứng lên, cầm cốc."],
+    ["Physics-Based Animation", "skip", "Quá nặng."],
+  ]),
+  W("AAA 9. Character Control & Responsiveness", [
+    ["Character Responsiveness, Movement Precision, Control Consistency, Input Latency", "done", "Đi bộ 60 fps; input đọc mỗi khung."],
+    ["Input Mapping, Control Customization", "todo", "Đổi phím trong Settings (độ nhạy chuột đã có)."],
+    ["Input Buffering, Animation Canceling", "skip", "Không có chiến đấu: Office là giả lập công ty và làm giám đốc."],
+    ["Contextual Actions, Interaction System", "doing", "Phím E nói chuyện với agent; còn cửa, ghế."],
+  ]),
+  W("AAA 10. AI & NPC Intelligence", [
+    ["Advanced NPC AI, Dynamic NPC Behavior", "doing", "Người làm theo trạng thái agent Claude thật."],
+    ["Companion AI", "todo", "Trợ lý PM đi theo giám đốc."],
+    ["Crowd Simulation, Dynamic NPC Reactions", "todo", "Tránh nhau khi đông; quay lại nhìn."],
+    ["Autonomous World Events", "todo", "Họp toàn thể, sinh nhật, giờ ăn trưa."],
+    ["Enemy AI, Boss AI, Tactical AI, Group Combat AI", "skip", "Không có chiến đấu: Office là giả lập công ty và làm giám đốc."],
+    ["Wildlife AI, AI-Driven Ecosystem", "skip", "Chỉ có con mèo."],
+    ["Adaptive Difficulty", "skip", "Không có độ khó."],
+  ]),
+  W("AAA 11. Gameplay Mechanics", [
+    ["Interaction Mechanics, Exploration Mechanics", "doing", "Đi bộ, checkpoint, nói chuyện."],
+    ["Progression System, Resource Management, Skill Tree", "todo", "Thuộc lớp gameplay giám đốc (mục 20), chưa thiết kế."],
+    ["Inventory, Equipment, Crafting", "skip", "Giám đốc không mang đồ."],
+    ["Stealth, Cover, Lock-On, Targeting, Survival, Quick Time Events", "skip", "Không có chiến đấu: Office là giả lập công ty và làm giám đốc."],
+    ["Puzzle Mechanics", "skip", "Không có câu đố."],
+  ]),
+  W("AAA 12. Level Design & Exploration", [
+    ["Spatial Design, Level Composition, Architectural Layout, Scale & Proportion", "done", "Theo bản nháp, tỷ lệ thật; e2e kiểm hợp đồng bản đồ."],
+    ["Sightline Design, Navigation Design, Exploration Design", "done", "Checkpoint, phím T, bản đồ nhỏ."],
+    ["Verticality, Traversal Design", "done", "Trụ sở hai tầng có gác lửng, cầu thang."],
+    ["World Connectivity", "todo", "Đi từ bản đồ này sang bản đồ sau khi công ty lớn lên."],
+    ["Environmental Pacing, Encounter Design, Environmental Puzzle Design", "skip", "Không có màn chơi tuyến tính."],
+  ]),
+  W("AAA 13. Audio & Atmosphere", [
+    ["3D Spatial Audio, Environmental Audio, Ambient Sound, Dynamic Soundscape", "todo", "Tiếng gõ phím, điều hòa, máy cà phê theo vị trí."],
+    ["Acoustic Simulation, Reverb & Occlusion", "todo", "Vang theo cỡ phòng, nhỏ đi sau kính."],
+    ["Weather Audio", "todo", "Mưa trên kính."],
+    ["Footstep Audio", "todo", "Tiếng bước theo sàn: thảm, gỗ, bê tông."],
+    ["Adaptive Music", "skip", "Nhạc người dùng chọn qua trình phát YouTube."],
+    ["Combat Audio", "skip", "Không có chiến đấu: Office là giả lập công ty và làm giám đốc."],
+    ["Character Voice Acting", "skip", "Agent nói bằng chữ trong terminal."],
+    ["Environmental Immersion", "doing", "Như các mục trên."],
+  ]),
+  W("AAA 14. Storytelling & Narrative", [
+    ["Main Storyline, Character Development, Emotional Storytelling", "todo", "Thuộc lớp gameplay giám đốc (mục 20), chưa thiết kế. Câu chuyện: công ty lớn lên từ gara tới cao ốc."],
+    ["Environmental Storytelling", "todo", "Xem mục 2."],
+    ["Dialogue System", "doing", "Thẻ agent khi nói chuyện; còn hội thoại giám đốc."],
+    ["Side Stories, Branching Narrative, Narrative Choices, Quest Narrative, World Lore", "todo", "Thuộc lớp gameplay giám đốc (mục 20), chưa thiết kế."],
+    ["Cinematic Cutscenes, Motion Capture Performance", "skip", "Không có cảnh cắt."],
+  ]),
+  W("AAA 15. Immersion & Game Feel", [
+    ["Environmental Immersion, Interactive World, Exploration Freedom", "doing", "Đi bộ khắp bản đồ."],
+    ["Player Agency", "todo", "Thuộc lớp gameplay giám đốc (mục 20), chưa thiết kế."],
+    ["Realistic Animations", "doing", "Xem mục 8."],
+    ["First-Person Interaction", "todo", "Thêm góc nhìn thứ nhất."],
+    ["Cinematic Presentation, Seamless Transitions", "doing", "Hậu kỳ xong; còn camera mở màn."],
+    ["Visual Feedback, Audio Feedback", "doing", "Thông báo, chuông; còn âm thanh môi trường."],
+    ["Screen Shake", "todo", "Xem Camera Shake."],
+    ["Hit Stop, Impact Feedback, Combat Responsiveness", "skip", "Không có chiến đấu: Office là giả lập công ty và làm giám đốc."],
+    ["Haptic Feedback", "skip", "Máy tính không rung."],
+  ]),
+  W("AAA 16. Quest & Progression", [
+    ["Main Quest, Side Quest, Mission System", "todo", "Thuộc lớp gameplay giám đốc (mục 20), chưa thiết kế. Nhiệm vụ = issue, PR, dự án thật."],
+    ["Dynamic Events", "todo", "Xem mục 10."],
+    ["Character / Skill Progression, Reputation, Reward, Achievement, Unlockable Content", "todo", "Thuộc lớp gameplay giám đốc (mục 20), chưa thiết kế. Mở khoá bản đồ khi công ty lớn."],
+    ["Equipment Progression", "skip", "Không có trang bị."],
+  ]),
+  W("AAA 17. UI/UX & HUD", [
+    ["HUD Design, Interaction Prompts, Map & Navigation, Contextual UI", "done", "Gợi ý phím, bản đồ nhỏ, checkpoint, thẻ agent."],
+    ["Quest Tracking", "todo", "Thuộc lớp gameplay giám đốc (mục 20), chưa thiết kế."],
+    ["Accessibility Options", "doing", "Giảm chuyển động, phím tắt; còn đổi phím, cỡ chữ."],
+    ["Diegetic UI", "doing", "Bảng sprint, màn hình trong phòng; còn trạng thái agent trên màn hình bàn."],
+    ["Combat HUD, Health & Stamina, Target Indicators, Inventory UI, Skill UI, Equipment UI", "skip", "Không có chiến đấu: Office là giả lập công ty và làm giám đốc."],
+  ]),
+  W("AAA 18. Performance & Technical Quality", [
+    ["Stable Frame Rate, Frame Pacing, Low Input Latency", "done", "Đi bộ 60 fps; tự giảm chất lượng khi chậm."],
+    ["High Resolution Support", "done", "Retina 2×."],
+    ["Dynamic Resolution, Graphics Scalability", "done", "3 mức chất lượng tự đổi; hậu kỳ chỉ ở mức cao nhất."],
+    ["DLSS / FSR / XeSS, Ray Tracing Performance", "skip", "Không có trong WebGL."],
+    ["Shader Optimization, CPU / GPU Optimization", "doing", "Gộp draw call (dưới 500); còn đo hậu kỳ trên máy tối thiểu."],
+    ["Memory Optimization", "doing", "Texture 512 px, hậu kỳ 1×; Office vẫn thêm khoảng 600 MB, trên ngân sách 400 MB."],
+    ["Asset Streaming, Loading Time Optimization", "doing", "Chỉ tải đồ của bản đồ đang mở."],
+    ["Crash Stability, Bug-Free Gameplay", "doing", "e2e cho mọi bản đồ."],
+    ["Cross-Platform Optimization", "todo", "Chưa đo trên Windows, Linux."],
+  ]),
+  W("AAA 19. Cinematic Presentation", [
+    ["Lighting Composition, Color Grading", "done", "HDRI, grade mỗi bản đồ."],
+    ["Cinematic Composition, Camera Direction, Dramatic Framing", "todo", "Camera mở màn, chế độ chụp ảnh."],
+    ["Scene Transitions", "done", "Bay mượt khi đổi chế độ."],
+    ["Facial Performance, Realistic Character Performance", "todo", "Xem mục 8."],
+    ["Motion Capture Quality", "done", "Clip mocap Rocketbox."],
+    ["Cutscene Quality", "skip", "Không có cảnh cắt."],
+  ]),
+  W("AAA 20. Gameplay giám đốc (đề xuất)", [
+    ["Thiết kế lớp gameplay giám đốc", "todo", "Ngân sách, tuyển người, giao việc, KPI, mở khoá bản đồ theo quy mô công ty; nhân viên là agent Claude thật."],
+  ]),
+);
 const MAPS = [["garage", "IT4 · Gara khởi nghiệp"], ["pods", "IT1 · Sàn mở"], ["dept", "IT11 · Tầng phòng ban"], ["hq", "IT10 · Trụ sở hai tầng"], ["tower", "IT7 · Tầng cao ốc"]];
-const TAG = { done: ["t-done", "Xong"], doing: ["t-doing", "Đang làm"], todo: ["t-todo", "Chưa làm"] };
+const TAG = { done: ["t-done", "Xong"], doing: ["t-doing", "Đang làm"], todo: ["t-todo", "Chưa làm"], skip: ["t-skip", "Không làm"] };
 const el = (tag, attrs = {}, ...kids) => { const e = Object.assign(document.createElement(tag), attrs); e.append(...kids); return e; };
 function compare([before, after, cap]) {
   const box = el("div", { className: "cmp" });
@@ -121,18 +327,19 @@ const root = document.getElementById("groups");
 for (const g of GROUPS) {
   const sec = el("section", {}, el("h2", {}, g.name));
   for (const it of g.items) {
-    all++; if (it.st === "done") done++;
+    if (it.st !== "skip") all++;
+    if (it.st === "done") done++;
     const [cls, word] = TAG[it.st];
     const item = el("div", { className: "item" }, el("div", { className: "row" }, el("div", {}, el("div", { className: "name" }, it.name), el("div", { className: "how" }, it.how)), el("span", { className: "tag " + cls }, word)));
     for (const p of it.pv ?? []) item.append(compare(p));
     if (it.maps) item.append(el("div", { className: "grid" }, ...MAPS.map(([id, n]) => el("figure", {}, el("img", { src: `../public/office/maps/${id}.webp`, alt: n, loading: "lazy" }), el("figcaption", {}, n)))));
-    if (!it.pv && !it.maps) item.append(el("div", { className: "nopv" }, it.st === "done" ? "Không có ảnh riêng." : "Chưa có ảnh xem trước."));
+    if (!it.pv && !it.maps && !it.wish) item.append(el("div", { className: "nopv" }, it.st === "done" ? "Không có ảnh riêng." : "Chưa có ảnh xem trước."));
     sec.append(item);
   }
   root.append(sec);
 }
 document.getElementById("totalBar").style.width = (100 * done / all) + "%";
-document.getElementById("totalCount").textContent = `${done}/${all} mục xong`;
+document.getElementById("totalCount").textContent = `${done}/${all} mục xong (không tính mục "Không làm")`;
 </script>
 </body>
 </html>
