@@ -412,6 +412,16 @@ test("every map seats a big team: five projects, several worktrees, agents with 
       { timeout: 120_000 },
     );
     await contract(page, map);
+    // the spec's budget (section 7.2): at most 500 draw calls a frame. Glass that bends light (a clock's cover) once
+    // made three.js draw everything twice and put nine maps over it.
+    await page.waitForFunction(() => (window as any).__walk.WK.batch?.done, null, { timeout: 60_000 }); // after the merge pass
+    const calls = await page.evaluate(() => {
+      const w = (window as any).__walk;
+      w.renderer.info.autoReset = true;
+      w.renderer.render(w.world.parent, w.camera0);
+      return w.renderer.info.render.calls;
+    });
+    expect.soft(calls, `${map}: draw calls`).toBeLessThanOrEqual(500);
     if (process.env.MAP_SHOTS) {
       // MAP_SHOTS=1: the overview of each map without people, for Settings → Asset Office → Bản đồ
       const url: string = await page.evaluate(() => (window as any).__walk.shot());

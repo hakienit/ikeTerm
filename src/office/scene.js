@@ -3774,6 +3774,11 @@ export function mountOffice(root, callbacks, options) {
                     // kept for the life of the page: a rebuild must not dispose what every copy shares
                     g.scene.traverse((o) => {
                       if (!o.isMesh) return;
+                      // glass that bends light (transmission: a clock's cover, a lantern's panes) makes three.js draw every
+                      // opaque thing a second time into a texture, on every frame: one clock doubled IT1's draw calls. It
+                      // is drawn as plain see-through glass instead.
+                      for (const m of [o.material].flat())
+                        if (m.transmission > 0) Object.assign(m, { transmission: 0, transparent: true, opacity: Math.min(m.opacity, 0.3), depthWrite: false });
                       SHARED.add(o.geometry).add(o.material);
                       for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap"]) if (o.material[k]) warm(shrink(o.material[k]));
                     });
