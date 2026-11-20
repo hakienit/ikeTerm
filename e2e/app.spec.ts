@@ -42,13 +42,55 @@ const activeRow = (page: Page) =>
     .filter({ has: page.getByTestId("agent-line") })
     .evaluateAll((els) => els.findIndex((e) => e.className.includes("inset_2px")));
 
+/** Right-click a worktree row in the sidebar to open its actions. */
+const openWorktreeMenu = (page: Page, name: string) => page.locator("aside").getByRole("button", { name, exact: true }).click({ button: "right" });
+
+test("a worktree marked primary moves to the top, takes the badge, and stays primary after a reload", async ({ page }) => {
+  await boot(page);
+  const sidebar = page.locator("aside");
+  await openWorktreeMenu(page, "main");
+  await expect(page.getByRole("menuitem", { name: "Đang là primary" })).toBeDisabled();
+  await expect(page.getByRole("menuitem", { name: "Xóa worktree (giữ branch)" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await openWorktreeMenu(page, "t1");
+  await page.getByRole("menuitem", { name: "Đặt làm primary" }).click();
+  const badge = sidebar.getByTitle("Worktree chính của repo");
+  await expect(badge).toHaveCount(1);
+  const primaryRow = sidebar.locator("div.group").filter({ has: page.getByTitle("Worktree chính của repo") });
+  await expect(primaryRow).toContainText("t1");
+  // The repo row is first, then the primary worktree.
+  await expect(sidebar.locator("div.group").nth(1)).toContainText("t1");
+  await page.reload();
+  await expect(primaryRow).toContainText("t1");
+});
+
+test("Cmd+R reloads the page and kills the old page's terminals first; the WebView's own right-click menu is gone", async ({ page }) => {
+  await boot(page);
+  expect(await callsTo(page, "pty_kill_all")).toHaveLength(1);
+  // Outside a text field the WebView menu (Reload, Inspect Element) does not open.
+  const prevented = (selector: string) =>
+    page.evaluate((s) => {
+      const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      document.querySelector(s)!.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    }, selector);
+  expect(await prevented("aside")).toBe(true);
+  await page.getByRole("button", { name: "Workspace mới trong app" }).click({ force: true });
+  expect(await prevented("[role=dialog] textarea, [role=dialog] input")).toBe(false);
+  await page.keyboard.press("Escape");
+  const reloaded = page.waitForEvent("load");
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+R" : "Control+Shift+R");
+  await reloaded;
+});
+
 test("startup opens a Shell tab and shows repo, worktrees and branch", async ({ page }) => {
   await boot(page);
   const spawn = (await callsTo(page, "pty_spawn"))[0].args;
   expect(spawn.command).toEqual([]);
   await expect(page.getByRole("button", { name: "app", exact: true })).toBeVisible();
   await expect(page.getByText("t1", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Xóa worktree t1" })).toHaveCount(1);
+  await openWorktreeMenu(page, "t1");
+  await expect(page.getByRole("menuitem", { name: "Xóa worktree (giữ branch)" })).toBeVisible();
 });
 
 test("a long tab name wraps instead of being cut, and hover actions take no width from it", async ({ page }) => {
@@ -379,8 +421,8 @@ test("a worktree row shows its disk use", async ({ page }) => {
 
 test("an old session of a worktree resumes in a new Claude tab there", async ({ page }) => {
   await boot(page, { pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() - 2 * 3600_000 }] });
-  await page.locator("aside").getByRole("button", { name: "t1", exact: true }).hover();
-  await page.locator("aside").getByRole("button", { name: "Phiên cũ của t1" }).click();
+  await openWorktreeMenu(page, "t1");
+  await page.getByRole("menuitem", { name: "Phiên cũ", exact: true }).click();
   const item = page.getByRole("menuitem", { name: /fix the login bug/ });
   await expect(item).toContainText("2 giờ");
   await item.click();
@@ -390,8 +432,8 @@ test("an old session of a worktree resumes in a new Claude tab there", async ({ 
   // Once the tab runs it, the session is not offered again.
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "old-1", name: null } } });
   await expect(page.locator("aside")).toContainText("rảnh", { timeout: 8000 });
-  await page.locator("aside").getByRole("button", { name: "t1", exact: true }).hover();
-  await page.locator("aside").getByRole("button", { name: "Phiên cũ của t1" }).click();
+  await openWorktreeMenu(page, "t1");
+  await page.getByRole("menuitem", { name: "Phiên cũ", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Không có phiên cũ" })).toBeVisible();
 });
 
@@ -403,8 +445,8 @@ test("an old session resumes with the Claude preset's own arguments", async ({ p
     ],
     pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() }],
   });
-  await page.locator("aside").getByRole("button", { name: "main", exact: true }).hover();
-  await page.locator("aside").getByRole("button", { name: "Phiên cũ của main" }).click();
+  await openWorktreeMenu(page, "main");
+  await page.getByRole("menuitem", { name: "Phiên cũ", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: /fix the login bug/ })).toContainText("vừa xong");
   await page.getByRole("menuitem", { name: /fix the login bug/ }).click();
   await expect
@@ -417,8 +459,8 @@ test("an old session from days ago shows its age in days", async ({ page }) => {
   await boot(page, {
     pastSessions: [{ sessionId: "old-1", title: "a long session title that does not fit in the menu at all", modified: Date.now() - 76 * 3600_000 }],
   });
-  await page.locator("aside").getByRole("button", { name: "t1", exact: true }).hover();
-  await page.locator("aside").getByRole("button", { name: "Phiên cũ của t1" }).click();
+  await openWorktreeMenu(page, "t1");
+  await page.getByRole("menuitem", { name: "Phiên cũ", exact: true }).click();
   const item = page.getByRole("menuitem", { name: /a long session/ });
   await expect(item).toContainText("3 ngày");
   // The age is not cut off by the menu edge.
@@ -429,8 +471,8 @@ test("an old session from days ago shows its age in days", async ({ page }) => {
 
 test("a worktree with no old sessions says so", async ({ page }) => {
   await boot(page);
-  await page.locator("aside").getByRole("button", { name: "t1", exact: true }).hover();
-  await page.locator("aside").getByRole("button", { name: "Phiên cũ của t1" }).click();
+  await openWorktreeMenu(page, "t1");
+  await page.getByRole("menuitem", { name: "Phiên cũ", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Không có phiên cũ" })).toBeVisible();
   expect((await callsTo(page, "past_sessions_in")).map((c) => c.args)).toEqual([{ cwd: "/w/app/t1", open: [] }]);
 });
@@ -584,7 +626,8 @@ test("removing a dirty worktree warns, forces, and kills its tabs", async ({ pag
   await page.getByPlaceholder(/dán link Jira/).fill("t3");
   await page.getByRole("button", { name: /Tạo workspace/ }).click();
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(2);
-  await page.getByRole("button", { name: /Xóa worktree t3/ }).click({ force: true });
+  await openWorktreeMenu(page, "t3");
+  await page.getByRole("menuitem", { name: "Xóa worktree (giữ branch)" }).click();
   const ask = await answer(page, true);
   expect(ask).toContain("có thay đổi chưa commit");
   expect(ask).toContain("git stash");
@@ -1033,7 +1076,8 @@ test("a worktree whose directory is gone is marked, and removing it only asks gi
     ],
   });
   await expect(page.getByText("thư mục mất")).toBeVisible();
-  await page.getByRole("button", { name: /Xóa worktree t9/ }).click({ force: true });
+  await openWorktreeMenu(page, "t9");
+  await page.getByRole("menuitem", { name: "Bỏ bản ghi worktree" }).click();
   expect(await answer(page, true)).toContain("đã mất");
   await expect.poll(async () => (await callsTo(page, "worktree_remove")).length).toBe(1);
   expect((await callsTo(page, "worktree_remove"))[0].args).toMatchObject({ path: "/w/app/t9", force: true });

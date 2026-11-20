@@ -330,6 +330,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       save_clipboard_image: () => "/h/.iketerm/paste/clipboard-1.png",
       pty_resize: () => null,
       pty_kill: () => null,
+      pty_kill_all: () => null,
       "plugin:dialog|open": () => state.pickFolder ?? state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
       "plugin:app|version": () => "0.1.7",

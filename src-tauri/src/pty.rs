@@ -230,6 +230,19 @@ pub fn pty_kill(state: State<PtyState>, id: String) {
     });
 }
 
+/// Kills every PTY. A reloaded page calls it first: the old page's terminals have no tab left to show them,
+/// and its Claude sessions resume in new tabs.
+#[tauri::command]
+pub fn pty_kill_all(state: State<PtyState>) {
+    let all: Vec<Session> = state.0.lock().unwrap().drain().map(|(_, s)| s).collect();
+    for mut session in all {
+        let _ = session.child.kill();
+        std::thread::spawn(move || {
+            let _ = session.child.wait();
+        });
+    }
+}
+
 /// Drains complete UTF-8 from `buf`. A trailing partial char stays for the next read.
 /// Invalid bytes become U+FFFD.
 fn take_utf8(buf: &mut Vec<u8>) -> String {

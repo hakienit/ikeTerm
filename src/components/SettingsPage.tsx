@@ -201,6 +201,7 @@ const SHORTCUTS: { group: string; items: [string, string][] }[] = [
       ["Hỏi Claude", mod("A", true)],
       ["Usage", mod("U", true)],
       ["Cài đặt", mod(",")],
+      ["Tải lại giao diện", mod("R")],
     ],
   },
   {

@@ -18,7 +18,8 @@ mod state;
 mod usage;
 
 use pty::PtyState;
-use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::Emitter;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -35,15 +36,42 @@ pub fn run() {
         .setup(|app| {
             // Replaces the default menu, whose Close Window item would take Cmd+W from the tabs.
             let handle = app.handle();
+            // Settings and Reload go to the page as a `menu` event; their keys are the page's own shortcuts.
             let app_menu = Submenu::with_items(
                 handle,
                 "ikeTerm",
                 true,
-                &[&PredefinedMenuItem::quit(handle, None)?],
+                &[
+                    &PredefinedMenuItem::about(handle, None, None)?,
+                    &PredefinedMenuItem::separator(handle)?,
+                    &MenuItem::with_id(handle, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?,
+                    &MenuItem::with_id(handle, "reload", "Reload", true, Some("CmdOrCtrl+R"))?,
+                    &PredefinedMenuItem::separator(handle)?,
+                    &PredefinedMenuItem::services(handle, None)?,
+                    &PredefinedMenuItem::separator(handle)?,
+                    &PredefinedMenuItem::hide(handle, None)?,
+                    &PredefinedMenuItem::hide_others(handle, None)?,
+                    &PredefinedMenuItem::show_all(handle, None)?,
+                    &PredefinedMenuItem::separator(handle)?,
+                    &PredefinedMenuItem::quit(handle, None)?,
+                ],
+            )?;
+            let window_menu = Submenu::with_items(
+                handle,
+                "Window",
+                true,
+                &[
+                    &PredefinedMenuItem::minimize(handle, None)?,
+                    &PredefinedMenuItem::maximize(handle, None)?,
+                    &PredefinedMenuItem::fullscreen(handle, None)?,
+                ],
             )?;
             // macOS fires the webview's paste event only through an Edit > Paste item. Without it Cmd+V does nothing.
             let edit_menu = Submenu::with_items(handle, "Edit", true, &[&PredefinedMenuItem::paste(handle, None)?])?;
-            handle.set_menu(Menu::with_items(handle, &[&app_menu, &edit_menu])?)?;
+            handle.set_menu(Menu::with_items(handle, &[&app_menu, &edit_menu, &window_menu])?)?;
+            app.on_menu_event(|app, e| {
+                let _ = app.emit("menu", e.id().0.clone());
+            });
             // Resolve PATH in the background so the first tab does not wait for the login shell.
             std::thread::spawn(pty::login_path);
             Ok(())
@@ -55,6 +83,7 @@ pub fn run() {
             pty::pty_write,
             pty::pty_resize,
             pty::pty_kill,
+            pty::pty_kill_all,
             config::load_config,
             config::save_config,
             state::recent_repos,

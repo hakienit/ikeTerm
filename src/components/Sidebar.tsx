@@ -37,6 +37,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { Kbd } from "@/components/ui/kbd";
 import { Logo } from "@/components/Logo";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -106,6 +116,21 @@ function loadCollapsed(): Set<string> {
   }
 }
 
+/** The worktree the user marked primary in each repo, kept on this machine. Git's main worktree is primary until then. */
+const PRIMARY_KEY = "iketerm.primaryWorktree";
+function loadPrimary(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(PRIMARY_KEY) ?? "{}");
+  } catch {
+    return {};
+  }
+}
+/** The repo's primary worktree: the marked one while it still exists, else git's main one. */
+export function primaryOf(repo: string | null, list: Worktree[], marked = loadPrimary()): Worktree | undefined {
+  const p = repo ? marked[repo] : undefined;
+  return list.find((w) => w.path === p) ?? list.find((w) => w.isMain);
+}
+
 /** A worktree's colour, from its path: the same on its sidebar row and on its panes' chips. The primary one is always the first. */
 const WT_COLORS = ["#7c7cf5", "#3ecf8e", "#f5a524", "#e879f9", "#5ad1e6", "#f87171", "#a3e635", "#fb923c"];
 export function worktreeColor(path: string, primary = false): string {
@@ -167,6 +192,13 @@ export function Sidebar({
     setViewState((v) => {
       const next = { ...v, ...patch };
       localStorage.setItem(VIEW_KEY, JSON.stringify(next));
+      return next;
+    });
+  const [marked, setMarked] = useState(loadPrimary);
+  const markPrimary = (repo: string, path: string) =>
+    setMarked((m) => {
+      const next = { ...m, [repo]: path };
+      localStorage.setItem(PRIMARY_KEY, JSON.stringify(next));
       return next;
     });
   const [collapsedRepos, setCollapsedRepos] = useState(loadCollapsed);
@@ -370,6 +402,8 @@ export function Sidebar({
               onRemoveRepo={onRemoveRepo}
               onRenameTab={onRenameTab}
               onOpenWorktree={onOpenWorktree}
+              marked={marked}
+              onMarkPrimary={markPrimary}
               view={view}
               collapsed={collapsedRepos.has(g.path ?? "")}
               onToggleCollapsed={() => setCollapsed([g.path ?? ""], !collapsedRepos.has(g.path ?? ""))}
@@ -427,6 +461,8 @@ type GroupProps = {
   onRemoveRepo: (path: string) => void;
   onRenameTab: (tab: Tab) => void;
   onOpenWorktree: (repo: string, worktree: Worktree) => void;
+  marked: Record<string, string>;
+  onMarkPrimary: (repo: string, path: string) => void;
   worktreeDisk: Record<string, number>;
   onListSessions: (cwd: string) => Promise<PastSession[]>;
   onResumeSession: (repo: string, cwd: string, session: PastSession) => void;
@@ -463,6 +499,8 @@ function RepoGroup({
   onRemoveRepo,
   onRenameTab,
   onOpenWorktree,
+  marked,
+  onMarkPrimary,
   view,
   collapsed,
   onToggleCollapsed,
@@ -486,8 +524,8 @@ function RepoGroup({
     if (ts.some((t) => agents[t.id] && agents[t.id].status !== "idle")) return 1;
     return ts.length > 0 ? 2 : 3;
   };
-  const primary = worktrees.find((w) => w.isMain);
-  const others = worktrees.filter((w) => !w.isMain);
+  const primary = primaryOf(path, worktrees, marked);
+  const others = worktrees.filter((w) => w !== primary);
   const withTabs = others.filter((w) => tabsOf(w).length > 0);
   const empty = others.filter((w) => tabsOf(w).length === 0);
   const byName = (a: Worktree, b: Worktree) => (a.branch ?? a.path).localeCompare(b.branch ?? b.path);
@@ -596,61 +634,55 @@ function RepoGroup({
           ? byPriority(tabs, agents).map((t) => row(t, "ml-4"))
           : listed.map((w) => (
               <div key={w.path} className="flex flex-col gap-1">
-                <div className="group relative ml-4 flex items-center gap-2 rounded-md pr-2.5 pl-3 text-xs text-muted-foreground hover:bg-sidebar-accent">
-                  <span aria-hidden className="size-2 shrink-0 rounded-[3px]" style={{ background: worktreeColor(w.path, w.isMain) }} />
-                  <button
-                    type="button"
-                    className="min-w-0 flex-1 truncate py-2.5 text-left text-foreground/90"
-                    title={`${w.branch ?? "(detached)"}\n${w.path}\n${tr("Mở hoặc chuyển tới worktree")}`}
-                    onClick={() => onOpenWorktree(path, w)}
-                  >
-                    {w.branch ?? "(detached)"}
-                  </button>
-                  {w.isMain && (
-                    <span
-                      title={tr("Worktree chính của repo")}
-                      className="flex shrink-0 items-center gap-0.5 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-[10.5px] text-primary"
+                <WorktreeMenu
+                  name={w.branch ?? w.path}
+                  primary={w === primary}
+                  canRemove={!w.isMain}
+                  prunable={!!w.prunable}
+                  load={() => onListSessions(w.path)}
+                  onPick={(s) => onResumeSession(path, w.path, s)}
+                  onMarkPrimary={() => onMarkPrimary(path, w.path)}
+                  onRemove={() => onRemoveWorktree(path, w)}
+                >
+                  <div className="group relative ml-4 flex items-center gap-2 rounded-md pr-2.5 pl-3 text-xs text-muted-foreground hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent">
+                    <span aria-hidden className="size-2 shrink-0 rounded-[3px]" style={{ background: worktreeColor(w.path, w === primary) }} />
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 truncate py-2.5 text-left text-foreground/90"
+                      title={`${w.branch ?? "(detached)"}\n${w.path}\n${tr("Mở hoặc chuyển tới worktree. Chuột phải để xem thêm.")}`}
+                      onClick={() => onOpenWorktree(path, w)}
                     >
-                      <Star className="size-2.5" />
-                      primary
-                    </span>
-                  )}
-                  {rank(w) === 0 && (
-                    <span className="shrink-0 rounded-[5px] bg-state-waiting/15 px-1.5 py-0.5 text-[10.5px] text-state-waiting">{tr("cần bạn")}</span>
-                  )}
-                  {view.gitMeta && <StatusText status={worktreeStatus[w.path]} />}
-                  {view.gitMeta && worktreeDisk[w.path] !== undefined && (
-                    <span
-                      className="flex shrink-0 items-center gap-1 tabular-nums"
-                      title={tr("Dung lượng thư mục worktree trên đĩa, không phải RAM. Gồm cả cache build như target/ và node_modules.")}
-                    >
-                      <HardDrive aria-hidden className="size-3" />
-                      {sizeText(worktreeDisk[w.path])}
-                    </span>
-                  )}
-                  {w.prunable && (
-                    <Badge variant="outline" className="shrink-0 text-amber-500">
-                      {tr("thư mục mất")}
-                    </Badge>
-                  )}
-                  {/* Hover actions float over the row's end, so they take no width from the branch name. */}
-                  <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center rounded-md bg-sidebar-accent pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100">
-                    {!w.prunable && (
-                      <PastSessions name={w.branch ?? w.path} load={() => onListSessions(w.path)} onPick={(s) => onResumeSession(path, w.path, s)} />
-                    )}
-                    {!w.isMain && (
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={tr("Xóa worktree {name}", { name: w.branch ?? w.path })}
-                        title={w.prunable ? tr("Bỏ bản ghi worktree trong git (thư mục đã mất, giữ branch)") : tr("Xóa worktree (giữ branch)")}
-                        onClick={() => onRemoveWorktree(path, w)}
+                      {w.branch ?? "(detached)"}
+                    </button>
+                    {w === primary && (
+                      <span
+                        title={tr("Worktree chính của repo")}
+                        className="flex shrink-0 items-center gap-0.5 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-[10.5px] text-primary"
                       >
-                        <Trash2 />
-                      </Button>
+                        <Star className="size-2.5" />
+                        primary
+                      </span>
+                    )}
+                    {rank(w) === 0 && (
+                      <span className="shrink-0 rounded-[5px] bg-state-waiting/15 px-1.5 py-0.5 text-[10.5px] text-state-waiting">{tr("cần bạn")}</span>
+                    )}
+                    {view.gitMeta && <StatusText status={worktreeStatus[w.path]} />}
+                    {view.gitMeta && worktreeDisk[w.path] !== undefined && (
+                      <span
+                        className="flex shrink-0 items-center gap-1 tabular-nums"
+                        title={tr("Dung lượng thư mục worktree trên đĩa, không phải RAM. Gồm cả cache build như target/ và node_modules.")}
+                      >
+                        <HardDrive aria-hidden className="size-3" />
+                        {sizeText(worktreeDisk[w.path])}
+                      </span>
+                    )}
+                    {w.prunable && (
+                      <Badge variant="outline" className="shrink-0 text-amber-500">
+                        {tr("thư mục mất")}
+                      </Badge>
                     )}
                   </div>
-                </div>
+                </WorktreeMenu>
                 {tabsOf(w).map((t) => row(t, "ml-8"))}
               </div>
             ))}
@@ -804,34 +836,78 @@ export function sizeText(bytes: number): string {
 }
 
 /** Old Claude sessions of one worktree, loaded when the menu opens. Picking one resumes it in a new tab. */
-function PastSessions({ name, load, onPick }: { name: string; load: () => Promise<PastSession[]>; onPick: (s: PastSession) => void }) {
+/** Right-click on a worktree row: its old Claude sessions, mark primary, delete. */
+function WorktreeMenu({
+  name,
+  primary,
+  canRemove,
+  prunable,
+  load,
+  onPick,
+  onMarkPrimary,
+  onRemove,
+  children,
+}: {
+  name: string;
+  primary: boolean;
+  canRemove: boolean;
+  prunable: boolean;
+  load: () => Promise<PastSession[]>;
+  onPick: (s: PastSession) => void;
+  onMarkPrimary: () => void;
+  onRemove: () => void;
+  children: React.ReactNode;
+}) {
   const [list, setList] = useState<PastSession[] | null>(null);
   const now = useNow();
   return (
-    <DropdownMenu
+    <ContextMenu
       onOpenChange={(open) => {
-        if (!open) return;
+        if (!open || prunable) return;
         setList(null);
         void load().then(setList, () => setList([]));
       }}
     >
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-xs" aria-label={tr("Phiên cũ của {name}", { name })} title={tr("Mở lại phiên Claude cũ của worktree này")}>
-          <History />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-80 w-80 overflow-y-auto">
-        {list === null && <DropdownMenuItem disabled>{tr("Đang tải…")}</DropdownMenuItem>}
-        {list?.length === 0 && <DropdownMenuItem disabled>{tr("Không có phiên cũ")}</DropdownMenuItem>}
-        {list?.map((s) => (
-          // Right padding keeps the time clear of the menu's scrollbar.
-          <DropdownMenuItem key={s.sessionId} onSelect={() => onPick(s)} className="flex justify-between gap-3 pr-4">
-            <span className="min-w-0 truncate">{s.title}</span>
-            <span className="shrink-0 text-xs text-muted-foreground">{elapsed(s.modified, now) || tr("vừa xong")}</span>
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuContent aria-label={name} className="w-max min-w-52 whitespace-nowrap">
+        {!prunable && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>
+              <History />
+              {tr("Phiên cũ")}
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent className="max-h-80 w-80 overflow-y-auto">
+              {list === null && <ContextMenuItem disabled>{tr("Đang tải…")}</ContextMenuItem>}
+              {list?.length === 0 && <ContextMenuItem disabled>{tr("Không có phiên cũ")}</ContextMenuItem>}
+              {list?.map((s) => (
+                // Right padding keeps the time clear of the menu's scrollbar.
+                <ContextMenuItem key={s.sessionId} onSelect={() => onPick(s)} className="flex justify-between gap-3 pr-4">
+                  <span className="min-w-0 truncate">{s.title}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{elapsed(s.modified, now) || tr("vừa xong")}</span>
+                </ContextMenuItem>
+              ))}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        )}
+        <ContextMenuItem disabled={primary} onSelect={onMarkPrimary}>
+          <Star />
+          {primary ? tr("Đang là primary") : tr("Đặt làm primary")}
+        </ContextMenuItem>
+        {canRemove && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              className="text-destructive focus:text-destructive"
+              title={prunable ? tr("Bỏ bản ghi worktree trong git (thư mục đã mất, giữ branch)") : undefined}
+              onSelect={onRemove}
+            >
+              <Trash2 />
+              {prunable ? tr("Bỏ bản ghi worktree") : tr("Xóa worktree (giữ branch)")}
+            </ContextMenuItem>
+          </>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

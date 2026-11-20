@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -23,7 +24,7 @@ import { SnippetDialog } from "@/components/SnippetDialog";
 import { SearchBar } from "@/components/SearchBar";
 import { QuickLaunch } from "@/components/QuickLaunch";
 import { AgentDot, StatusPill, queueNote, stuckNote } from "@/components/AgentStatus";
-import { Sidebar, TabIcon, basename, branchOf, tabDir, worktreeColor } from "@/components/Sidebar";
+import { Sidebar, TabIcon, basename, branchOf, primaryOf, tabDir, worktreeColor } from "@/components/Sidebar";
 import { TopBar, type View } from "@/components/TopBar";
 import { SettingsPage, type Section } from "@/components/SettingsPage";
 import { RenameDialog } from "@/components/RenameDialog";
@@ -379,6 +380,28 @@ export default function App() {
     return () => void unlisten.then((fn) => fn());
   }, [activeId]);
 
+  // Cmd+R (Ctrl+Shift+R) reloads the page. The open tabs are saved on every change and come back; queued prompts do not.
+  async function reloadApp() {
+    const count = queuedCount.current;
+    const go =
+      count === 0 ||
+      (await confirmDialog(tr("Còn {count} prompt xếp hàng chưa gửi. Tải lại sẽ mất chúng.", { count }), {
+        title: tr("Tải lại ikeTerm"),
+        kind: "warning",
+        okLabel: tr("Tải lại"),
+        cancelLabel: tr("Ở lại"),
+      }));
+    if (go) location.reload();
+  }
+
+  // The macOS app menu's own items (Settings…, Reload) arrive as a `menu` event.
+  const menuActions = useRef<Record<string, () => void>>({});
+  menuActions.current = { settings: () => openSettings(), reload: () => void reloadApp() };
+  useEffect(() => {
+    const unlisten = listen<string>("menu", (e) => menuActions.current[e.payload]?.());
+    return () => void unlisten.then((off) => off());
+  }, []);
+
   // Keys are caught in the capture phase so the terminal never sees them.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -422,6 +445,8 @@ export default function App() {
         selectTab(sent);
       } else if (e.code === "KeyJ") {
         setJumpOpen(true);
+      } else if (e.code === "KeyR" && !(isMac && e.shiftKey)) {
+        void reloadApp();
       } else if (e.code === "Comma") {
         openSettings();
       } else if (e.code === "KeyB" && !e.shiftKey) {
@@ -1459,9 +1484,7 @@ export default function App() {
               onClose={toggleMonitor}
             />
           )}
-          {browserOpen && view !== "office" && !settingsOpen && (
-            <BrowserPanel pids={shown.flatMap((t) => (t.pid ? [t.pid] : []))} onClose={toggleBrowser} />
-          )}
+          {browserOpen && view !== "office" && !settingsOpen && <BrowserPanel pids={shown.flatMap((t) => (t.pid ? [t.pid] : []))} onClose={toggleBrowser} />}
         </div>
         <JumpDialog
           key={`jump-${jumpOpen}`}
@@ -1661,7 +1684,7 @@ function PaneWorktree({ tab, list, showRepo }: { tab: Tab; list: Worktree[]; sho
   const dir = tabDir(tab) ?? tab.repo;
   const wt = list.find((w) => w.path === dir) ?? list.find((w) => w.isMain);
   if (!wt) return null;
-  const color = worktreeColor(wt.path, wt.isMain);
+  const color = worktreeColor(wt.path, wt === primaryOf(tab.repo, list));
   return (
     <span
       className="flex max-w-48 min-w-0 shrink items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] @max-[360px]:hidden"
