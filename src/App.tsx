@@ -456,7 +456,8 @@ export default function App() {
         void reloadApp();
       } else if (e.code === "Comma") {
         openSettings();
-      } else if (e.code === "KeyB" && !e.shiftKey) {
+      } else if (e.code === "KeyB" && !e.shiftKey && view !== "office") {
+        // in the Office, ⌘B hides the Office's own menu instead
         toggleCollapsed();
       } else if (e.code === "KeyD" && e.shiftKey) {
         setNewPaneOpen(true);
@@ -474,7 +475,7 @@ export default function App() {
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [presets, tabs, activeId, repo, agents, settingsOpen]);
+  }, [presets, tabs, activeId, repo, agents, settingsOpen, view]);
 
   async function refreshWorktrees(path: string) {
     try {
@@ -580,7 +581,7 @@ export default function App() {
     const preset = agentsPresets.find((p) => p.command.join(" ").includes(kind)) ?? agentsPresets[0] ?? presets[0];
     const id = addTab(preset, target, cwd);
     // ponytail: the paste waits for a Claude session file. Office offers Claude only; other agents need their own ready signal.
-    pendingPrompts.current[id] = prompt;
+    if (prompt) pendingPrompts.current[id] = prompt;
     stayInOffice.current = true; // the new desk appears in the office; the user stays there
   }
   /** Esc interrupts the turn that Claude Code is on and keeps the tab and the session. ponytail: background commands it started keep running. Kill the process tree if people need that. */
@@ -1370,6 +1371,7 @@ export default function App() {
                     agents={agents}
                     activity={activity}
                     worktrees={worktrees}
+                    repos={recent}
                     usage={usage}
                     queued={queued}
                     onOpen={selectTab}

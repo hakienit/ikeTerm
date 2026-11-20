@@ -108,6 +108,56 @@ test("the Office view shows agents as people, answers a permission prompt in pla
   await expect(toggle.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("every added repo gets a room in Office, even one with no tab open", async ({ page }) => {
+  await boot(page, { recent: ["/r/app", "/r/api"] } as any);
+  await openClaudeTab(page); // in /r/app only
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.locator("#of-assign").click();
+  // the api repo has no tab, yet its worktrees can take an agent
+  await expect(page.locator("#of-aWt .dd-label")).toHaveText(["app", "api"]);
+  await page.keyboard.press("Escape");
+  // its empty corner holds a free desk: its sign opens the dialog on that worktree, and an empty task only opens Claude
+  await page.locator(".lbl-free").first().click();
+  await expect(page.locator("#of-assignDlg")).toBeVisible();
+  // centred in the window, not pinned under the title bar's buttons
+  const box = (await page.locator("#of-assignDlg").boundingBox())!,
+    vp = page.viewportSize()!;
+  expect(Math.abs(box.x + box.width / 2 - vp.width / 2)).toBeLessThan(2);
+  expect(Math.abs(box.y + box.height / 2 - vp.height / 2)).toBeLessThan(2);
+  // only the worktrees of the room the desk stands in
+  await expect(page.locator("#of-aWt .dd-label")).toHaveText(["app"]);
+  const before = (await callsTo(page, "pty_spawn")).length;
+  await page.locator("#of-assignDlg button.primary").click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(before + 1);
+  expect((await callsTo(page, "pty_spawn")).at(-1)!.args.cwd).toBe("/w/app/t1"); // the free corner, not the one with a tab
+});
+
+test("in Office: ⌘K shows the keys and legend on the right, ⌘B hides the left menu, ⌘N opens a new workspace; it opens on the overview", async ({ page }) => {
+  await boot(page);
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await expect(page.locator("#of-hud")).toBeVisible({ timeout: 20000 });
+  await expect(page.locator("#of-fit")).toHaveAttribute("aria-pressed", "true"); // the overview, not the first room
+  const legend = page.locator("#of-legend");
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(legend).toBeVisible();
+  await expect(legend).toContainText("Phím tắt");
+  const l = (await legend.boundingBox())!,
+    vp = page.viewportSize()!;
+  expect(l.x + l.width).toBeGreaterThan(vp.width - 40); // on the right
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(legend).toBeHidden();
+  // ⌘B hides the Office's menu and leaves the app's sidebar alone
+  const sidebar = await page.locator("aside").first().isVisible();
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(page.locator("#of-hud")).toBeHidden();
+  expect(await page.locator("aside").first().isVisible()).toBe(sidebar);
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(page.locator("#of-hud")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+n");
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
+
 test("an agent reply in the Office chat is drawn as markdown, not raw text", async ({ page }) => {
   // A background session has no tab, so its chat is read from the transcript.
   await boot(page, { background: [{ sessionId: "b", pid: 1, cwd: "/tmp/bg", name: "bg", status: "idle" }] } as any);
@@ -386,7 +436,7 @@ test("the Office opens again in the view it was left in, walk view where the pla
   expect(await on()).toBe(false);
 });
 
-test("walk view holds the pointer at once: no cursor, the mouse looks; Esc gives the cursor back; the hint fits", async ({ page }) => {
+test("walk view holds the pointer at once: no cursor, the mouse looks; Esc gives the cursor back", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 700 });
   await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
   await openClaudeTab(page);
@@ -398,11 +448,7 @@ test("walk view holds the pointer at once: no cursor, the mouse looks; Esc gives
   const grabs = async () => (await callsTo(page, "plugin:window|set_cursor_grab")).map((c) => c.args.value);
   await expect.poll(grabs).toEqual([true]);
   expect((await callsTo(page, "plugin:window|set_cursor_visible")).map((c) => c.args.value)).toEqual([false]);
-  // the key hint wraps inside the scene instead of running off it
-  const hint = (await page.locator("#of-walkhint").boundingBox())!,
-    scene = (await page.locator("#of-c").boundingBox())!;
-  expect(hint.x).toBeGreaterThanOrEqual(scene.x);
-  expect(hint.x + hint.width).toBeLessThanOrEqual(scene.x + scene.width);
+  const scene = (await page.locator("#of-c").boundingBox())!;
   // Esc: the cursor is back and moving it no longer turns the view
   await page.keyboard.press("Escape");
   await expect.poll(grabs).toEqual([true, false]);
@@ -412,6 +458,12 @@ test("walk view holds the pointer at once: no cursor, the mouse looks; Esc gives
   await page.mouse.move(scene.x + scene.width / 2 + 150, scene.y + scene.height / 2, { steps: 6 });
   await page.waitForTimeout(300);
   expect(await yaw()).toBe(y0);
+  // M hides and shows the minimap
+  await page.locator("#of-c").focus();
+  await page.keyboard.press("m");
+  await expect(page.locator("#of-walkmapbox")).toBeHidden();
+  await page.keyboard.press("m");
+  await expect(page.locator("#of-walkmapbox")).toBeVisible();
 });
 
 test("in walk view, moving the mouse over the scene looks around without a click, and the edges keep turning", async ({ page }) => {
@@ -524,8 +576,6 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
   await expect(pv).toBeHidden();
   await walk.click();
   await expect(walk).toHaveText("Walk: on");
-  await expect(page.locator("#of-walkhint")).toContainText("walk · Shift run");
-  await expect(page.locator("#of-walkhint")).toContainText("Shift+Tab overview");
   await page.locator("canvas").first().focus();
   await page.keyboard.press("t");
   await expect(page.locator("#of-walklist button").first()).toHaveText("1 PM room");

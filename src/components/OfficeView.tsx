@@ -49,6 +49,8 @@ type Props = {
   /** Subagents and background commands by session id, polled by the app. */
   activity: Record<string, Activity>;
   worktrees: Record<string, Worktree[]>;
+  /** Repos added to the sidebar: each gets a room even with no tab. */
+  repos?: string[];
   usage: Record<string, TabUsage>;
   queued: Record<string, string>;
   /** Pastes and submits now when the agent is idle or waiting, else queues it. */
@@ -80,6 +82,7 @@ export default function OfficeView({
   agents,
   activity,
   worktrees,
+  repos = NONE,
   usage,
   queued,
   onOpen,
@@ -140,17 +143,22 @@ export default function OfficeView({
     const keys = new Map<string, { repo: string | null; cwd: string | null }>();
     const byRepo = new Map<string, Tab[]>();
     for (const t of tabs) byRepo.set(t.repo ?? "", [...(byRepo.get(t.repo ?? "") ?? []), t]);
+    // every added repo gets a room, even with no tab open yet
+    for (const r of repos) if (!byRepo.has(r)) byRepo.set(r, []);
     const projects = [...byRepo].map(([repo, list]) => {
       const name = repo ? basename(repo) : "—";
       const byDir = new Map<string, Tab[]>();
       for (const t of list) byDir.set(tabDir(t) ?? "", [...(byDir.get(tabDir(t) ?? "") ?? []), t]);
+      // and every worktree a corner, so an agent can be assigned there
+      for (const w of worktrees[repo] ?? []) if (!w.prunable && !byDir.has(w.path)) byDir.set(w.path, []);
+      if (!byDir.size) byDir.set(repo, []);
       return {
         name,
         worktrees: [...byDir].map(([dir, wtTabs], i) => {
-          keys.set(`${name}|${i}`, { repo: repo || null, cwd: wtTabs[0].cwd });
+          keys.set(`${name}|${i}`, { repo: repo || null, cwd: wtTabs[0]?.cwd ?? (dir || null) });
           return {
             name: dir ? basename(dir) : name,
-            branch: branchOf(wtTabs[0], worktrees) ?? "",
+            branch: (wtTabs[0] ? branchOf(wtTabs[0], worktrees) : worktrees[repo]?.find((w) => w.path === dir)?.branch) ?? "",
             ports: wtTabs.flatMap((t) => (t.pid ? (ports[t.pid] ?? []) : [])).map((p) => ({ port: p.port, command: p.command })),
             agents: wtTabs.map(toAgent),
           };
@@ -171,7 +179,7 @@ export default function OfficeView({
         tasks: [],
       }));
     return { projects, yard, monitors };
-  }, [tabs, agents, worktrees, usage, queued, activity, ports, background, monitors]);
+  }, [tabs, repos, agents, worktrees, usage, queued, activity, ports, background, monitors]);
 
   // The scene lives behind the terminal while music plays, or for two minutes after the view is left; then it is
   // destroyed and gives its memory back (about 700 MB in the built app, 2026-11-19). Opening the view mounts it again.

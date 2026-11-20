@@ -423,3 +423,18 @@ device.
   desk top went from 0.75 to 0.715, the chair's back moved behind the seat and leans away, the seat is lower, the
   chair's feet are turned away from the shoes, the laptop stands further off. What is left is 1 cm or less (contact).
   Not measured: people on the move, on sofas, at the bar, in the yard.
+
+## Office map draft: department floor (2026-11-20)
+
+`2026-11-20-office-departments.html`: a map draft taken from a reference image the user liked, used only as a
+reference, not copied. A bright office floor seen from above at an angle: every repo is a department room with low
+partitions that opens onto one straight central corridor (the reference sets its rooms in a diagonal grid), every
+worktree is a cluster of facing desks with a status ring on the floor, a numbered badge with the agent count sits on
+each room's back wall, and a worktree with no agent shows its free desk with "+ Giao việc". The far wing holds the
+lobby with reception and stairs, the glass Monitor room and a library for background sessions; a pavement with
+planters and a street run along the glass front. People are plain mannequins (no chibi); couriers walk the corridor.
+Sample data only.
+
+Known gaps: flat colours instead of the app's PBR textures and Poly Haven models; no ceiling, roof garden or view
+through the windows; the mannequins are not the app's people; not measured on a small window beyond the layout of
+the card.

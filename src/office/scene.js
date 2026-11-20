@@ -66,7 +66,23 @@ const MARKUP = `<div id="of-app">
         <button class="chip" id="of-music" aria-expanded="false" aria-controls="of-player">♪ Nhạc</button>
         <button class="chip" id="of-help" aria-expanded="false" aria-controls="of-legend">? Chú thích</button></div>
     </nav>
-    <div id="of-legend" hidden>
+    <aside id="of-legend" hidden aria-labelledby="of-keysH">
+      <h4 id="of-keysH">Phím tắt</h4>
+      <dl class="keys">
+        <dt><kbd>⌘/Ctrl</kbd>+<kbd>K</kbd></dt><dd>Bảng này</dd>
+        <dt><kbd>⌘/Ctrl</kbd>+<kbd>B</kbd></dt><dd>Menu bên trái</dd>
+        <dt><kbd>⌘/Ctrl</kbd>+<kbd>N</kbd></dt><dd>Workspace mới</dd>
+        <dt><kbd>Shift</kbd>+<kbd>Tab</kbd></dt><dd>Đi lại / toàn cảnh</dd>
+        <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Đi, <kbd>Shift</kbd> chạy</dd>
+        <dt>Chuột</dt><dd>Nhìn quanh; Esc hiện con trỏ, bấm cảnh để nhìn tiếp</dd>
+        <dt>Cuộn</dt><dd>Gần / xa</dd>
+        <dt><kbd>E</kbd></dt><dd>Nói chuyện, giao việc ở bàn trống</dd>
+        <dt><kbd>F</kbd></dt><dd>Bay, <kbd>Space</kbd>/<kbd>C</kbd> lên xuống</dd>
+        <dt><kbd>T</kbd>, <kbd>1</kbd>–<kbd>9</kbd></dt><dd>Checkpoint</dd>
+        <dt><kbd>N</kbd></dt><dd>Agent đang chờ</dd>
+        <dt><kbd>M</kbd></dt><dd>Bật / tắt bản đồ nhỏ</dd>
+      </dl>
+      <h4>Chú thích</h4>
       <span class="chip"><span class="dot" style="background:var(--busy)"></span>busy: gõ phím</span>
       <span class="chip"><span class="dot" style="background:var(--waiting)"></span>waiting: bóng thoại !</span>
       <span class="chip"><span class="dot" style="background:var(--shell)"></span>shell: nhìn quanh, chờ lệnh nền</span>
@@ -83,7 +99,8 @@ const MARKUP = `<div id="of-app">
       <span class="chip">Một tầng văn phòng: sảnh · phòng các project · phòng Monitor, nối bằng một hành lang; sân sau chạy dọc phía trước</span>
       <span class="chip">Phòng Monitor: mỗi monitor 1 người canh, đèn = trạng thái (xanh chạy, vàng có sự kiện, đỏ lỗi, xám tạm dừng)</span>
       <span class="chip">Culi (ở sảnh) chạy tin giữa các phòng · Nô lệ (ở phòng Monitor) mang sự kiện tới session đích</span>
-    </div>
+      <p id="of-note">Kéo trái để xoay, kéo phải hoặc 2 ngón để di chuyển, cuộn để zoom. Bấm tên phòng để bay tới. Toàn bộ hình vẽ bằng code, không có asset. Chỉ vẽ khi có thay đổi, tối đa 30 fps.</p>
+    </aside>
     <div id="of-labels"></div>
     <section id="of-player" hidden aria-label="YouTube">
       <div class="main">
@@ -108,12 +125,12 @@ const MARKUP = `<div id="of-app">
         <h3 id="of-assignTitle">Giao việc cho agent mới</h3>
         <div class="field"><span>Worktree</span><div class="dd" id="of-aWt"></div></div>
         <div class="field"><span>Agent</span><div class="dd" id="of-aAgent"></div></div>
-        <label>Việc cần làm<textarea id="of-aPrompt" rows="4" required placeholder="Ví dụ: viết e2e test cho Office view"></textarea></label>
+        <label>Việc cần làm<textarea id="of-aPrompt" rows="4" placeholder="Ví dụ: viết e2e test cho Office view"></textarea></label>
         <p class="hint">Mở tab agent mới trong worktree đó, dán prompt khi agent sẵn sàng. Một bàn mới xuất hiện trong góc worktree.</p>
+        <p class="hint">Để trống: chỉ mở Claude ở đó.</p>
         <div class="actions"><button value="cancel" formnovalidate>Huỷ</button><button value="ok" class="primary">Giao việc</button></div>
       </form>
     </dialog>
-    <div id="of-note" hidden>Kéo trái để xoay, kéo phải hoặc 2 ngón để di chuyển, cuộn để zoom. Bấm tên phòng để bay tới. Toàn bộ hình vẽ bằng code, không có asset. Chỉ vẽ khi có thay đổi, tối đa 30 fps.</div>
   </main>
   <footer id="of-timeline">
     <button id="of-play" aria-label="Phát lại">▶</button>
@@ -822,6 +839,22 @@ export function mountOffice(root, callbacks, options) {
     Phòng: "Rooms",
     "Cài đặt": "Settings",
     "? Chú thích": "? Legend",
+    "Phím tắt": "Shortcuts",
+    "Chú thích": "Legend",
+    "Bảng này": "This panel",
+    "Menu bên trái": "Left menu",
+    "Workspace mới": "New workspace",
+    "Đi lại / toàn cảnh": "Walk / overview",
+    "Đi,": "Walk,",
+    "chạy": "run",
+    "Chuột": "Mouse",
+    "Nhìn quanh; Esc hiện con trỏ, bấm cảnh để nhìn tiếp": "Look around; Esc shows the cursor, click the scene to look again",
+    "Cuộn": "Scroll",
+    "Gần / xa": "Zoom",
+    "Nói chuyện, giao việc ở bàn trống": "Talk; assign a task at a free desk",
+    "Bay,": "Fly,",
+    "Agent đang chờ": "Waiting agent",
+    "Bật / tắt bản đồ nhỏ": "Show / hide the minimap",
     "Giao diện": "Appearance",
     "Đang tải…": "Loading…",
     "Chưa có hội thoại.": "No conversation yet.",
@@ -881,6 +914,9 @@ export function mountOffice(root, callbacks, options) {
     "Ví dụ: viết e2e test cho Office view": "e.g. write e2e tests for the Office view",
     "Mở tab agent mới trong worktree đó, dán prompt khi agent sẵn sàng. Một bàn mới xuất hiện trong góc worktree.":
       "Opens a new agent tab in that worktree and pastes the prompt once the agent is ready. A new desk appears in the worktree's corner.",
+    "Để trống: chỉ mở Claude ở đó.": "Leave it empty to only open Claude there.",
+    "Bàn trống": "Free desk",
+    "Giao việc ở": "Assign a task at",
     Huỷ: "Cancel",
     "Giao việc": "Assign",
     "+ Worktree mới…": "+ New worktree…",
@@ -1105,7 +1141,6 @@ export function mountOffice(root, callbacks, options) {
     đi: "walk",
     chạy: "run",
     chuột: "mouse",
-    "nhìn · Esc hiện con trỏ · bấm cảnh để nhìn tiếp": "look · Esc shows the cursor · click the scene to look again",
     "Độ nhạy chuột": "Mouse sensitivity",
     cuộn: "scroll",
     "gần/xa": "zoom",
@@ -1721,6 +1756,7 @@ export function mountOffice(root, callbacks, options) {
   let sized = false,
     world = null,
     agents3d = [],
+    freeDesks = [],
     pickable = [],
     lights = [],
     roomCenters = [];
@@ -1750,6 +1786,7 @@ export function mountOffice(root, callbacks, options) {
     trips.length = 0;
     balls.length = 0;
     agents3d = [];
+    freeDesks = [];
     pickable = [];
     lights = [];
     roomCenters = [];
@@ -2469,6 +2506,17 @@ export function mountOffice(root, callbacks, options) {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     parent.add(g);
+    if (a.free) {
+      // a free desk: no person, only the desk (peopleDesks) and a sign that opens "Giao việc" for this worktree
+      const it = { data: a, group: g, status: "idle" };
+      const l = label("+ " + tr("Giao việc"), { kind: "free", size: 0.3, color: T.ui["--acc"] ?? "#9af", plate: T.ui["--card"] + "e6", edge: (T.ui["--acc"] ?? "#9af") + "88" });
+      l.position.set(0, 1.5, 0);
+      l.element.onclick = () => openAssign(null, "", a.free);
+      l.element.title = tr("Giao việc ở") + " " + a.free.split("|")[0];
+      g.add(l);
+      freeDesks.push(it);
+      return;
+    }
     const k = helper ? 0.62 : 1;
     const it = { data: a, group: g, inYard, room: a.room, hud: new THREE.Group(), k };
     // Everything that marks the character (labels, marks) lives in `hud`, which follows it when it walks.
@@ -3240,9 +3288,7 @@ export function mountOffice(root, callbacks, options) {
     invalidate();
     if (!sized && world) {
       sized = true;
-      const r0 = roomCenters[0];
-      flyTo(r0.pos, r0.zoom);
-      setRoomPressed(0);
+      fit(); // the Office opens on the overview
     }
   }
   const ro = new ResizeObserver(resize);
@@ -3827,6 +3873,15 @@ export function mountOffice(root, callbacks, options) {
         c.visible = false; // a keeper's lamp (it stays clickable)
       }
       realDesk(it);
+    }
+    for (const it of freeDesks) {
+      realDesk(it);
+      it.group.traverse((o) => {
+        if (o.isMesh) {
+          o.userData.free = it;
+          pickable.push(o);
+        }
+      });
     }
   }
 
@@ -5873,7 +5928,7 @@ export function mountOffice(root, callbacks, options) {
     let best = WK.fly ? REACH * 2 : REACH, // from the air the reach is wider
       hit = null;
     for (const o of pickable) {
-      const d = o.userData.agent ?? o.userData.monitor;
+      const d = o.userData.agent ?? o.userData.monitor ?? o.userData.free;
       if (!d) continue;
       o.getWorldPosition(v3w);
       if (!WK.fly && Math.abs(v3w.y - 1 - WK.y) > 1.8) continue; // someone on another floor: go up the stairs first
@@ -5888,10 +5943,12 @@ export function mountOffice(root, callbacks, options) {
     walkPrompt.style.display = hit && !open ? "block" : "none";
     if (hit && !open) {
       const a = hit.userData.agent,
-        name = a ? (a.data?.name ?? "") : (hit.userData.monitor.data?.name ?? hit.userData.monitor.name ?? "monitor");
+        f = hit.userData.free,
+        name = f ? f.data.free : a ? (a.data?.name ?? "") : (hit.userData.monitor.data?.name ?? hit.userData.monitor.name ?? "monitor");
       if (walkPrompt.dataset.for !== name) {
         walkPrompt.dataset.for = name;
-        walkPrompt.innerHTML = `<kbd>E</kbd> ${tr(a ? "Nói chuyện với" : "Xem")} <b>${esc(name)}</b>`;
+        const wtName = f && projects.find((p) => p.name === name.split("|")[0])?.worktrees[+name.split("|")[1]]?.name;
+        walkPrompt.innerHTML = `<kbd>E</kbd> ${tr(f ? "Giao việc ở" : a ? "Nói chuyện với" : "Xem")} <b>${esc(f ? (wtName ?? "") : name)}</b>`;
       }
     }
     if (selected?.ch?.g && !selected.inYard) {
@@ -5908,7 +5965,8 @@ export function mountOffice(root, callbacks, options) {
     const o = WK.near;
     if (!o) return;
     lockPointer(false);
-    if (o.userData.monitor) showMon(o.userData.monitor);
+    if (o.userData.free) openAssign(null, "", o.userData.free.data.free);
+    else if (o.userData.monitor) showMon(o.userData.monitor);
     else showCard(o.userData.agent);
   }
 
@@ -6019,11 +6077,9 @@ export function mountOffice(root, callbacks, options) {
     #of-walkui .plate { position: absolute; background: color-mix(in srgb, var(--card, #16131c) 86%, transparent); border: 1px solid color-mix(in srgb, var(--text, #fff) 16%, transparent); border-radius: 10px; padding: 7px 12px; }
     #of-walkui kbd { display: inline-block; min-width: 16px; padding: 0 5px; margin: 0 1px; text-align: center; font: 600 11px/18px ui-monospace, Menlo, monospace; color: #1a1512; background: #e9dfd2; border-radius: 4px; }
     #of-walkprompt { left: 50%; bottom: 17%; transform: translateX(-50%); font-size: 14px; white-space: nowrap; display: none; }
-    #of-walkhint { left: 50%; bottom: 12px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); text-align: center; line-height: 22px; }
-    #of-walkhint kbd { white-space: nowrap; }
     #of-walkmapbox { right: 12px; top: 12px; padding: 6px; pointer-events: auto; cursor: pointer; }
-    #of-walksens { right: 12px; top: 160px; pointer-events: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; }
-    #of-walksens input { width: 120px; accent-color: var(--acc, #88f); }
+    #of-walksens { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; cursor: default; }
+    #of-walksens input { flex: 1; min-width: 0; accent-color: var(--acc, #88f); }
     #of-walktoast { left: 50%; top: 14px; transform: translateX(-50%); display: none; white-space: nowrap; }
     #of-walklist { left: 50%; top: 22%; transform: translateX(-50%); pointer-events: auto; padding: 10px 12px; min-width: 190px; }
     #of-walklist b { display: block; margin-bottom: 6px; }
@@ -6036,13 +6092,12 @@ export function mountOffice(root, callbacks, options) {
     #of-walkmap { display: block; width: 440px; height: 106px; }
     #of-walkzone { margin-top: 3px; font-size: 12px; opacity: 0.85; }
   </style>
-  <div class="plate" id="of-walkmapbox"><canvas id="of-walkmap" width="880" height="212"></canvas><div id="of-walkzone"></div></div>
-  <label class="plate" id="of-walksens">${tr("Độ nhạy chuột")} <input type="range" min="0.3" max="3" step="0.1" value="1" aria-label="${tr("Độ nhạy chuột")}"></label>
+  <div class="plate" id="of-walkmapbox"><canvas id="of-walkmap" width="880" height="212"></canvas><div id="of-walkzone"></div>
+    <label id="of-walksens">${tr("Độ nhạy chuột")} <input type="range" min="0.3" max="3" step="0.1" value="1" aria-label="${tr("Độ nhạy chuột")}"></label></div>
   <div id="of-walkfade"></div>
   <div class="plate" id="of-walkprompt"></div>
   <div class="plate" id="of-walktoast" role="status"></div>
-  <div class="plate" id="of-walklist" style="display:none"></div>
-  <div class="plate" id="of-walkhint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ${tr("đi")} · <kbd>Shift</kbd> ${tr("chạy")} · <kbd>${tr("chuột")}</kbd> ${tr("nhìn · Esc hiện con trỏ · bấm cảnh để nhìn tiếp")} · <kbd>${tr("cuộn")}</kbd> ${tr("gần/xa")} · <kbd>E</kbd> ${tr("nói chuyện")} · <kbd>F</kbd> ${tr("bay")} (<kbd>Space</kbd>/<kbd>C</kbd> ${tr("lên xuống")}) · <kbd>T</kbd> <kbd>1</kbd>–<kbd>9</kbd> checkpoint · <kbd>N</kbd> ${tr("agent đang chờ")} · <kbd>M</kbd> ${tr("bản đồ")} · <kbd>Shift</kbd>+<kbd>Tab</kbd> ${tr("toàn cảnh")}</div>`;
+  <div class="plate" id="of-walklist" style="display:none"></div>`;
   canvas.parentElement.append(walkUi);
   cleanups.push(() => walkUi.remove());
   const walkFadeEl = walkUi.querySelector("#of-walkfade"),
@@ -6082,6 +6137,7 @@ export function mountOffice(root, callbacks, options) {
     });
   }
   walkUi.querySelector("#of-walkmapbox").addEventListener("click", (e) => {
+    if (e.target.closest("#of-walksens")) return; // the sensitivity slider under the map is not a teleport
     // A click on the minimap teleports next to the nearest agent or checkpoint, whichever is closer to the click.
     const r = walkMapEl.getBoundingClientRect(),
       B = WK.bounds,
@@ -6561,7 +6617,8 @@ export function mountOffice(root, callbacks, options) {
     const r = canvas.getBoundingClientRect();
     ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ptr, WK.on ? WK.cam : camera);
-    const hit = ray.intersectObjects(pickable, false).find((h) => h.object.userData.agent || h.object.userData.monitor);
+    const hit = ray.intersectObjects(pickable, false).find((h) => h.object.userData.agent || h.object.userData.monitor || h.object.userData.free);
+    if (hit?.object.userData.free) return openAssign(null, "", hit.object.userData.free.data.free);
     if (hit?.object.userData.monitor) return showMon(hit.object.userData.monitor);
     showMon(null);
     showCard(hit?.object.userData.agent ?? null);
@@ -6787,7 +6844,10 @@ export function mountOffice(root, callbacks, options) {
 
   // ---------- controls: theme, option, timeline ----------
   const slider = $("t");
-  const tLabel = () => ($("tLabel").textContent = t >= 0 ? tr("bây giờ") : tr("{n} phút trước", { n: Math.round(-t / 60) }));
+  const tLabel = () => {
+    $("tLabel").textContent = t >= 0 ? tr("bây giờ") : tr("{n} phút trước", { n: Math.round(-t / 60) });
+    $("timeline").toggleAttribute("data-live", t < 0 || playing); // folded to its play button while it shows now
+  };
   function setMode(m) {
     mode = m;
     t = 0;
@@ -7161,12 +7221,23 @@ export function mountOffice(root, callbacks, options) {
     bar.addEventListener("pointerup", () => (d = null));
   }
   const help = $("help"),
-    legend = $("legend"),
-    note = $("note");
-  help.onclick = () => {
-    legend.hidden = note.hidden = !legend.hidden;
-    help.setAttribute("aria-expanded", !legend.hidden);
+    legend = $("legend");
+  const showLegend = (on) => {
+    legend.hidden = !on;
+    help.setAttribute("aria-expanded", on);
   };
+  help.onclick = () => showLegend(legend.hidden);
+  const rail = $("hud");
+  // ⌘K (Ctrl+K) shows the keys and the legend on the right; ⌘B (Ctrl+B) hides the menu on the left. The app leaves ⌘B
+  // to the Office while it is open.
+  onDoc("keydown", (e) => {
+    if (!active || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k !== "k" && k !== "b") return;
+    e.preventDefault();
+    if (k === "k") showLegend(legend.hidden);
+    else rail.hidden = !rail.hidden;
+  });
   // Theme ids: "app:<ikeTerm theme id>" or a themed set. In the app, "app" follows the current ikeTerm theme;
   // here a sub-list stands in for that setting.
   let appThemeId = options.appTheme;
@@ -7316,15 +7387,19 @@ export function mountOffice(root, callbacks, options) {
   const aAgent = dropdown($("aAgent"), "Agent", [{ items: [["claude", "Claude Code"]] }]);
   aAgent.value = "claude";
   $("assign").onclick = () => openAssign();
-  function openAssign(from = null, prompt = "") {
+  /** `at`: the worktree ("<project>|<index>") to pick, as a free desk passes it. */
+  function openAssign(from = null, prompt = "", at = null) {
     if (!projects.length) return;
     // Worktrees grouped by project; rebuilt on each open since the list changes.
     aWt = dropdown(
       $("aWt"),
       "Worktree",
-      projects.map((p) => ({ label: p.name, items: p.worktrees.map((w, i) => [`${p.name}|${i}`, w.name, w.branch]) })),
+      // from a free desk: only the worktrees of the room it stands in
+      projects
+        .filter((p) => !at || at.startsWith(p.name + "|"))
+        .map((p) => ({ label: p.name, items: p.worktrees.map((w, i) => [`${p.name}|${i}`, w.name, w.branch]) })),
     );
-    aWt.value = `${projects[0].name}|0`;
+    aWt.value = at ?? `${projects[0].name}|0`;
     if (from) {
       const pj = projects.find((p) => p.worktrees.some((w) => w.agents.includes(from)));
       if (pj) aWt.value = `${pj.name}|${pj.worktrees.findIndex((w) => w.agents.includes(from))}`;
@@ -7335,7 +7410,7 @@ export function mountOffice(root, callbacks, options) {
   dlg.addEventListener("close", () => {
     if (dlg.returnValue !== "ok") return;
     const prompt = $("aPrompt").value.trim();
-    if (prompt && aWt?.value) callbacks.assign(aWt.value, aAgent.value, prompt);
+    if (aWt?.value) callbacks.assign(aWt.value, aAgent.value, prompt); // empty: only opens the agent there
   });
 
   setMode(options.mode === "3d" ? "3d" : "4d");
@@ -7395,11 +7470,15 @@ export function mountOffice(root, callbacks, options) {
     const ids = new Set();
     projects = data.projects.map((p) => ({
       name: p.name,
-      worktrees: p.worktrees.map((w) => ({
+      worktrees: p.worktrees.map((w, wi) => ({
         name: w.name,
         branch: w.branch,
         ports: w.ports.map((x) => [x.port, x.command]),
-        agents: w.agents.map((a) => (ids.add(a.id), toInternal(a, p.name))),
+        // a worktree nobody works in yet gets one free desk, seated by the map like an agent; walk up to it (or click
+        // it) to assign a task there
+        agents: w.agents.length
+          ? w.agents.map((a) => (ids.add(a.id), toInternal(a, p.name)))
+          : [{ id: `free:${p.name}|${wi}`, free: `${p.name}|${wi}`, name: tr("Bàn trống"), status: "idle", room: p.name, subs: [], tasks: [] }],
       })),
     }));
     rooms = projects.flatMap((p) => p.worktrees);
@@ -7431,8 +7510,7 @@ export function mountOffice(root, callbacks, options) {
       if (monOpen) showMon(watchers.find((w) => w.data.mon.id === monOpen.data.mon.id) ?? null);
       if (!flewFirst && projects.length && sized) {
         flewFirst = true;
-        flyTo(roomCenters[0].pos, roomCenters[0].zoom);
-        setRoomPressed(0);
+        fit();
       }
     } else {
       syncHelpers();

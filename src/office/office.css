@@ -34,6 +34,7 @@
     overflow: hidden;
   }
   #of-app {
+    position: relative;
     display: grid;
     grid-template-rows: minmax(0, 1fr) auto;
     height: 100%;
@@ -264,14 +265,80 @@
   #of-legend[hidden] {
     display: none;
   }
+  #of-hud[hidden] {
+    display: none;
+  }
+  /* right pane (⌘K): shortcuts, legend, note */
   #of-legend {
     position: absolute;
+    top: 12px;
+    right: 12px;
     bottom: 12px;
-    left: 172px;
+    width: min(320px, calc(100% - 24px));
+    overflow-y: auto;
     display: flex;
     flex-wrap: wrap;
+    align-content: flex-start;
     gap: 6px;
-    max-width: 60%;
+    padding: 12px;
+    background: var(--side);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: 0 12px 32px #0006;
+  }
+  #of-legend {
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text) 25%, transparent) transparent;
+  }
+  #of-legend::-webkit-scrollbar {
+    width: 6px;
+  }
+  #of-legend::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--text) 25%, transparent);
+    border-radius: 3px;
+  }
+  #of-legend .chip {
+    white-space: normal;
+    max-width: 100%;
+    border-radius: 10px;
+    line-height: 1.35;
+  }
+  #of-legend h4 {
+    flex-basis: 100%;
+    margin: 4px 0 2px;
+    font-size: 12px;
+    color: var(--mut);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  #of-legend .keys {
+    flex-basis: 100%;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 10px;
+    margin: 0 0 6px;
+    font-size: 12px;
+    align-items: baseline;
+  }
+  #of-legend .keys dt {
+    white-space: nowrap;
+    color: var(--mut);
+  }
+  #of-legend .keys dd {
+    margin: 0;
+  }
+  #of-legend kbd {
+    display: inline-block;
+    min-width: 16px;
+    padding: 0 4px;
+    margin: 0 1px;
+    text-align: center;
+    font: 600 11px/17px ui-monospace, Menlo, monospace;
+    color: var(--text);
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+    border: 1px solid var(--line);
+    border-radius: 4px;
   }
   #of-card {
     position: absolute;
@@ -479,6 +546,7 @@
     font-size: 11px;
   }
   dialog {
+    margin: auto; /* Tailwind's reset zeroes margins, which pinned the modal to the top-left corner */
     border: 1px solid var(--line);
     border-radius: 14px;
     background: var(--side);
@@ -552,9 +620,6 @@
     background: var(--acc);
     border-color: var(--acc);
     color: var(--accfg, #fff);
-  }
-  #of-card.chat ~ #of-note {
-    display: none;
   }
   #of-asks {
     position: absolute;
@@ -820,22 +885,52 @@
   }
   footer {
     display: none;
+    position: absolute;
+    left: 50%;
+    bottom: 12px;
+    transform: translateX(-50%);
+    z-index: 6;
     align-items: center;
     gap: 10px;
-    padding: 8px 14px;
-    border-top: 1px solid var(--line);
-    background: var(--side);
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--side) 92%, transparent);
+    box-shadow: 0 6px 18px #0005;
   }
   footer.on {
     display: flex;
   }
+  footer #of-play {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  footer > :not(#of-play) {
+    display: none;
+  }
+  footer:hover,
+  footer:focus-within,
+  footer[data-live] {
+    padding-right: 14px;
+  }
+  footer:hover > :not(#of-play),
+  footer:focus-within > :not(#of-play),
+  footer[data-live] > :not(#of-play) {
+    display: inline-flex;
+  }
+  footer:hover input[type="range"],
+  footer:focus-within input[type="range"],
+  footer[data-live] input[type="range"] {
+    width: min(320px, 40vw);
+  }
   /* timeline slider in the design-system look: thin track, round thumb in the accent, focus ring */
   footer input[type="range"] {
-    flex: 1;
     appearance: none;
     height: 4px;
     border-radius: 99px;
-    background: var(--card);
+    background: color-mix(in srgb, var(--text) 22%, transparent);
     outline: none;
     cursor: pointer;
   }
@@ -1150,6 +1245,7 @@
   }
   .lbl-agent,
   .lbl-staff,
+  .lbl-free,
   .lbl-helper {
     pointer-events: auto;
     cursor: pointer;
@@ -1170,10 +1266,8 @@
     font-size: 13px !important;
   }
   #of-note {
-    position: absolute;
-    bottom: 12px;
-    right: 12px;
-    max-width: 320px;
+    flex-basis: 100%;
+    margin: 6px 0 0;
     font-size: 12px;
     color: var(--mut);
     background: color-mix(in srgb, var(--card) 90%, transparent);
@@ -1202,10 +1296,6 @@
     }
     #of-card.chat .info {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    #of-note,
-    #of-legend {
-      display: none;
     }
     .opt {
       display: none;

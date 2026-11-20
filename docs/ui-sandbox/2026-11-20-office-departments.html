@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Office · Tầng phòng ban</title>
+<style>
+:root { --bg: #dfe3e8; --card: #1b2026e8; --line: #ffffff22; --text: #eef1f4; --dim: #9aa6b2; --acc: #3ecfb2; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 -apple-system, "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+#wrap { position: relative; height: 100%; }
+canvas { display: block; width: 100%; height: 100%; }
+#labels { position: absolute; inset: 0; pointer-events: none; }
+.badge { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 7px; background: #1f2a2ee6; border: 1px solid #3ecfb255; font: 600 11px/1.2 ui-monospace, Menlo, monospace; color: #dff7f1; white-space: nowrap; box-shadow: 0 4px 10px #0004; }
+.badge i { width: 7px; height: 7px; border-radius: 50%; background: #3ecf8e; display: inline-block; }
+.badge b { background: #3ecfb2; color: #08201b; border-radius: 9px; padding: 0 6px; }
+.badge.warn { border-color: #f5a52488; }
+.badge.warn i { background: #f5a524; }
+.badge.warn b { background: #f5a524; }
+.badge.zone { background: #2a2f36e6; border-color: #ffffff22; color: #cfd6dd; }
+.name { font: 600 10px/1 -apple-system, system-ui, sans-serif; color: #24303a; background: #ffffffd9; padding: 2px 5px; border-radius: 5px; white-space: nowrap; }
+.wt { font: 500 10px/1 ui-monospace, Menlo, monospace; color: #3a4a52; background: #ffffffb0; padding: 2px 5px; border-radius: 5px; white-space: nowrap; }
+#stats { position: absolute; left: 16px; top: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; display: grid; grid-template-columns: auto auto; gap: 2px 12px; align-items: baseline; }
+#stats b { font-size: 30px; line-height: 1.1; text-align: right; }
+#stats span { color: var(--dim); }
+#card { position: absolute; right: 16px; top: 16px; width: min(340px, calc(100% - 32px)); background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+#card h2 { margin: 0 0 4px; font-size: 15px; cursor: pointer; display: flex; gap: 14px; justify-content: space-between; }
+#card h2::after { content: "ẩn"; font: 400 11px/1.6 inherit; color: var(--dim); }
+#card.min h2::after { content: "hiện"; }
+#card.min > :not(h2) { display: none; }
+#card.min { width: auto; }
+#card p { margin: 0 0 10px; color: var(--dim); }
+#card dl { display: grid; grid-template-columns: 96px 1fr; gap: 3px 8px; margin: 0 0 10px; }
+#card dt { color: var(--dim); }
+#card dd { margin: 0; }
+#card ul { margin: 0; padding-left: 18px; color: var(--dim); }
+#card li b { color: var(--text); font-weight: 600; }
+@media (max-width: 720px) { #card { top: auto; bottom: 16px; max-height: 40%; overflow: auto; } #stats b { font-size: 22px; } }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c" aria-label="Bản nháp bản đồ Office: tầng phòng ban"></canvas>
+  <div id="labels"></div>
+  <div id="stats" aria-label="Tổng quan"><b id="sA">0</b><span>agent</span><b id="sR">0</b><span>phòng ban (repo)</span><b id="sW">0</b><span>cụm bàn (worktree)</span></div>
+  <aside id="card" class="min">
+    <h2>Tầng phòng ban</h2>
+    <p>Một tầng văn phòng sáng màu nhìn chéo từ trên: mỗi repo là một phòng ban vách thấp mở ra hành lang giữa, mỗi worktree là một cụm bàn có vòng sáng dưới sàn.</p>
+    <dl>
+      <dt>Repo</dt><dd>một phòng ban, số hiệu và đèn trạng thái trên biển</dd>
+      <dt>Worktree</dt><dd>một cụm 4–6 bàn, vòng sáng màu trạng thái</dd>
+      <dt>Agent</dt><dd>một người ngồi bàn hai màn hình</dd>
+      <dt>Sảnh</dt><dd>lễ tân và cầu thang ở đầu hành lang</dd>
+      <dt>Monitor</dt><dd>phòng họp kính, màn hình lớn trên tường</dd>
+      <dt>Chạy nền</dt><dd>thư viện yên tĩnh cuối tầng</dd>
+    </dl>
+    <ul>
+      <li><b>Khác bản tham khảo:</b> phòng xếp hai dãy dọc một hành lang thẳng (không xếp lưới chéo); cánh cuối gom sảnh, phòng Monitor và thư viện; mặt tiền kính nhìn ra phố có bồn cây.</li>
+      <li><b>Bàn trống</b> ở cụm chưa có agent: biển “+ Giao việc”.</li>
+      <li>Kéo để xoay, cuộn để zoom. Người đi lại là culi chạy tin giữa phòng.</li>
+    </ul>
+  </aside>
+</div>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+<script type="module">
+// Draft only: sample data, no app logic. People are plain mannequins (no chibi).
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+
+const PI = Math.PI;
+const ST = { busy: 0x3ecfb2, waiting: 0xf5a524, idle: 0x8fa3b0, stuck: 0xef4444 };
+// sample team: repo -> worktrees -> agent states ("" = free desk)
+const REPOS = [
+  { name: "nebula-frontend", wts: [["main", "busy busy idle busy"], ["feat/auth", "busy waiting"]] },
+  { name: "pulsar-api", wts: [["main", "busy idle busy busy busy"], ["fix/rate", "busy"]] },
+  { name: "test-bench", wts: [["main", "idle idle"], ["e2e", ""]] },
+  { name: "billing", wts: [["main", "busy busy busy"], ["refactor", "stuck busy"]] },
+  { name: "mobile-app", wts: [["main", "busy busy"], ["ios-17", "busy busy busy"]] },
+  { name: "infra", wts: [["main", "busy waiting busy"]] },
+  { name: "docs-site", wts: [["main", "idle"], ["v2", ""]] },
+  { name: "ml-pipeline", wts: [["main", "busy busy busy busy"], ["eval", "busy"]] },
+];
+
+const canvas = document.getElementById("c"), labelsEl = document.getElementById("labels");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+const labelR = new CSS2DRenderer({ element: labelsEl });
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xdfe3e8);
+
+let seed = 7;
+const rnd = (a = 1, b) => { seed = (seed * 1664525 + 1013904223) >>> 0; const r = seed / 4294967296; return b === undefined ? r * a : a + r * (b - a); };
+const mats = new Map();
+const mat = (c, o = {}) => { const k = c + JSON.stringify(o); if (!mats.has(k)) mats.set(k, new THREE.MeshStandardMaterial({ color: c, roughness: 0.8, metalness: 0, ...o })); return mats.get(k); };
+const glow = (c, op = 1) => new THREE.MeshBasicMaterial({ color: c, transparent: op < 1, opacity: op, depthWrite: op >= 1 });
+const G = { box: new THREE.BoxGeometry(1, 1, 1), rb: new RoundedBoxGeometry(1, 1, 1, 2, 0.08), cyl: new THREE.CylinderGeometry(1, 1, 1, 20), sph: new THREE.SphereGeometry(1, 20, 14), cap: new THREE.CapsuleGeometry(1, 1, 4, 10), ring: new THREE.RingGeometry(0.86, 1, 64), plane: new THREE.PlaneGeometry(1, 1) };
+function add(p, geo, m, pos, scl, o = {}) {
+  const x = new THREE.Mesh(geo, typeof m === "number" ? mat(m) : m);
+  x.position.set(...pos); x.scale.set(...scl);
+  if (o.rot) x.rotation.set(...o.rot);
+  x.castShadow = o.sh !== false; x.receiveShadow = true;
+  p.add(x); return x;
+}
+const box = (p, w, h, d, x, y, z, m, o = {}) => add(p, o.round ? G.rb : G.box, m, [x, y + h / 2, z], [w, h, d], o);
+const cyl = (p, r, h, x, y, z, m, o = {}) => add(p, G.cyl, m, [x, y + h / 2, z], [r, h, r], o);
+function grp(p, x = 0, y = 0, z = 0, ry = 0) { const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; p.add(g); return g; }
+function label(p, html, x, y, z, cls) { const el = document.createElement("div"); el.className = cls; el.innerHTML = html; const o = new CSS2DObject(el); o.position.set(x, y, z); p.add(o); return o; }
+
+// ---------- light ----------
+scene.add(new THREE.HemisphereLight(0xffffff, 0xb9c2cc, 1.6));
+const sun = new THREE.DirectionalLight(0xfff4e6, 2.2);
+sun.position.set(-30, 50, 25); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 140 }); sun.shadow.bias = -0.0005;
+scene.add(sun);
+
+// ---------- building ----------
+const ROOM_W = 9, ROOM_D = 8, COR = 4, N = 4; // 4 rooms per side, corridor between
+const FLOOR_W = N * ROOM_W + 14, FLOOR_D = 2 * ROOM_D + COR + 2;
+const X0 = -FLOOR_W / 2 + 1, WALL_H = 1.25; // low partitions, as in a cutaway
+const ground = add(scene, G.plane, mat(0xcfd5db), [0, -0.02, 0], [220, 220, 1], { rot: [-PI / 2, 0, 0], sh: false });
+// street and pavement round the building
+add(scene, G.plane, mat(0x5b6168), [0, -0.01, FLOOR_D / 2 + 9], [220, 6, 1], { rot: [-PI / 2, 0, 0], sh: false });
+for (let x = -100; x < 100; x += 6) add(scene, G.plane, glow(0xf2f2f2), [x, 0, FLOOR_D / 2 + 9], [2.4, 0.18, 1], { rot: [-PI / 2, 0, 0], sh: false });
+box(scene, FLOOR_W + 6, 0.12, FLOOR_D + 8, 0, 0, 0, 0xe9ecef); // pavement
+box(scene, FLOOR_W, 0.5, FLOOR_D, 0, 0.12, 0, 0xf4f5f6); // slab
+const F = 0.62; // floor top
+// outer wall: high at the back and the far end, glass at the front
+box(scene, FLOOR_W, 2.6, 0.3, 0, F, -FLOOR_D / 2 + 0.15, 0xeef0f2);
+box(scene, 0.3, 2.6, FLOOR_D, FLOOR_W / 2 - 0.15, F, 0, 0xeef0f2);
+box(scene, FLOOR_W - 0.3, 0.9, 0.12, -0.15, F, FLOOR_D / 2 - 0.06, mat(0xbfe3ff, { transparent: true, opacity: 0.3, roughness: 0.1 }), { sh: false });
+box(scene, FLOOR_W, 0.08, 0.2, 0, F + 0.9, FLOOR_D / 2 - 0.06, 0x8b949c);
+// corridor: pale oak strip down the middle
+const corZ = 0;
+add(scene, G.plane, mat(0xd8c4a4), [-2, F + 0.005, corZ], [FLOOR_W - 6, COR, 1], { rot: [-PI / 2, 0, 0], sh: false });
+
+// ---------- furniture ----------
+function person(p, x, z, ry, st, seated = true) {
+  const g = grp(p, x, F, z, ry), shirt = [0x2f3b4c, 0x7a8a99, 0x3d5a6c, 0xe7e2d8, 0x5c4b6b, 0x6b7f5a][(rnd(6)) | 0];
+  if (seated) {
+    add(g, G.cap, shirt, [0, 0.98, -0.05], [0.17, 0.22, 0.13]);
+    box(g, 0.3, 0.14, 0.42, 0, 0.5, 0.12, 0x2b3038); // thighs
+    box(g, 0.28, 0.48, 0.12, 0, 0.02, 0.32, 0x2b3038); // shins
+  } else {
+    add(g, G.cap, shirt, [0, 1.25, 0], [0.18, 0.3, 0.14]);
+    box(g, 0.3, 0.8, 0.16, 0, 0, 0, 0x2b3038);
+  }
+  add(g, G.sph, 0xe0b48f, [0, seated ? 1.38 : 1.72, -0.03], [0.13, 0.15, 0.14]);
+  add(g, G.sph, [0x2a211b, 0x5a3b26, 0x111111, 0xb08a5a][(rnd(4)) | 0], [0, seated ? 1.44 : 1.78, -0.06], [0.14, 0.11, 0.14]);
+  if (st) add(g, G.ring, glow(ST[st], 0.9), [0, 0.02, 0.2], [0.5, 0.5, 1], { rot: [-PI / 2, 0, 0], sh: false });
+  return g;
+}
+function desk(p, x, z, ry, st) {
+  const g = grp(p, x, F, z, ry);
+  box(g, 1.4, 0.04, 0.7, 0, 0.72, 0, 0xc9a77c, { round: 1 });
+  for (const s of [-1, 1]) box(g, 0.05, 0.72, 0.6, s * 0.65, 0, 0, 0x3a3f46);
+  for (const s of [-1, 1]) {
+    const m = grp(g, s * 0.3, 0.76, -0.2, -s * 0.18);
+    box(m, 0.05, 0.2, 0.05, 0, 0, 0, 0x2b2f35);
+    box(m, 0.56, 0.34, 0.03, 0, 0.18, 0, 0x16191d);
+    add(m, G.plane, glow(st ? (st === "idle" ? 0x2a3440 : 0x123a3a) : 0x22262b), [0, 0.35, 0.017], [0.52, 0.3, 1], { sh: false });
+  }
+  box(g, 0.42, 0.015, 0.14, 0, 0.76, 0.15, 0x24272c);
+  cyl(g, 0.04, 0.09, 0.55, 0.76, 0.12, [0xe8e2d6, 0xc94f3d, 0x2f4a43][(rnd(3)) | 0]);
+  // chair
+  const c = grp(g, 0, 0, 0.62);
+  cyl(c, 0.03, 0.4, 0, 0, 0, 0x9aa0a6);
+  box(c, 0.5, 0.08, 0.48, 0, 0.42, 0, 0x2e3a44, { round: 1 });
+  box(c, 0.46, 0.55, 0.07, 0, 0.5, 0.25, 0x2e3a44, { round: 1 }).rotation.x = 0.12;
+  for (let i = 0; i < 5; i++) { const a = i * 1.2566; box(c, 0.04, 0.03, 0.28, Math.sin(a) * 0.13, 0.03, Math.cos(a) * 0.13, 0x3a3f46).rotation.y = a; }
+  if (st) person(g, 0, 0.62, PI, st);
+  return g;
+}
+function plant(p, x, z, s = 1) {
+  const g = grp(p, x, F, z); g.scale.setScalar(s);
+  cyl(g, 0.28, 0.45, 0, 0, 0, 0xe7e2d8);
+  for (let i = 0; i < 7; i++) add(g, G.sph, [0x3f8f57, 0x4c9f62, 0x2f7d4f][i % 3], [rnd(-0.25, 0.25), 0.7 + rnd(0.5), rnd(-0.25, 0.25)], [0.26, 0.32, 0.26]);
+}
+function shelf(p, x, z, ry, w = 2) {
+  const g = grp(p, x, F, z, ry);
+  box(g, w, 1.9, 0.36, 0, 0, 0, 0xb68b5e);
+  for (let r = 0; r < 4; r++) for (let b = 0; b < w * 7; b++) if (rnd() < 0.85) box(g, 0.1, 0.3 + rnd(0.1), 0.26, -w / 2 + 0.12 + b * 0.13, 0.08 + r * 0.46, 0.04, [0x8a2f2f, 0x23364f, 0x2f4a43, 0xd9c38a, 0x4a4a4a][(rnd(5)) | 0], { sh: false });
+}
+function wallScreen(p, x, z, ry, w = 2.4) {
+  const g = grp(p, x, F, z, ry);
+  box(g, w, 1.3, 0.06, 0, 1.2, 0, 0x16191d);
+  add(g, G.plane, glow(0x1d4b4a), [0, 1.85, 0.035], [w - 0.12, 1.18, 1], { sh: false });
+  for (let i = 0; i < 5; i++) add(g, G.plane, glow(0x3ecfb2, 0.8), [-w / 2 + 0.3 + i * (w - 0.5) / 4, 1.6 + rnd(0.4) / 2, 0.04], [0.16, 0.1 + rnd(0.4), 1], { sh: false });
+}
+function rack(p, x, z, ry) {
+  const g = grp(p, x, F, z, ry);
+  box(g, 0.6, 1.9, 0.7, 0, 0, 0, 0x1d2228);
+  for (let i = 0; i < 9; i++) add(g, G.plane, glow(rnd() < 0.7 ? 0x3ecf8e : 0x5ad1ff), [-0.2 + rnd(0.1), 0.2 + i * 0.19, 0.352], [0.05, 0.03, 1], { sh: false });
+}
+
+// ---------- department rooms ----------
+const counts = { a: 0, w: 0 };
+function room(r, i) {
+  const side = i < N ? -1 : 1, k = i % N; // -1: back row, +1: front row
+  const cx = X0 + ROOM_W / 2 + k * ROOM_W, cz = side * (COR / 2 + ROOM_D / 2);
+  const g = grp(scene, cx, 0, cz);
+  const busy = r.wts.some(([, s]) => /waiting|stuck/.test(s));
+  // carpet, tinted per room
+  add(g, G.plane, mat([0x9fb7b1, 0xb5c3cf, 0xc7bfae, 0xa9bfa5][i % 4]), [0, F + 0.01, 0], [ROOM_W - 0.3, ROOM_D - 0.3, 1], { rot: [-PI / 2, 0, 0], sh: false });
+  // partitions: three sides, an opening to the corridor
+  const wall = 0xf3f4f5, back = side * (ROOM_D / 2 - 0.08), front = -side * (ROOM_D / 2 - 0.08);
+  box(g, ROOM_W, WALL_H * 1.6, 0.16, 0, F, back, wall);
+  box(g, 0.16, WALL_H, ROOM_D, -ROOM_W / 2 + 0.08, F, 0, wall);
+  for (const s of [-1, 1]) box(g, ROOM_W / 2 - 1.2, WALL_H, 0.16, s * (ROOM_W / 4 + 0.6), F, front, wall);
+  // glass top on the corridor partitions
+  for (const s of [-1, 1]) box(g, ROOM_W / 2 - 1.2, 0.5, 0.05, s * (ROOM_W / 4 + 0.6), F + WALL_H, front, mat(0xbfe3ff, { transparent: true, opacity: 0.35, roughness: 0.1 }), { sh: false });
+  wallScreen(g, -ROOM_W / 2 + 2.2, back - side * 0.12, side < 0 ? 0 : PI, 2.2);
+  rack(g, ROOM_W / 2 - 0.7, back - side * 0.5, side < 0 ? 0 : PI);
+  plant(g, -ROOM_W / 2 + 0.6, front + side * 0.6, 0.9);
+  // worktree clusters: desks face each other in pairs, a ring on the floor round each cluster
+  r.wts.forEach(([branch, states], j) => {
+    const list = states ? states.split(" ") : [""], n = Math.max(2, list.length);
+    const ox = r.wts.length > 1 ? (j ? 2.2 : -2.0) : 0, oz = 0.1;
+    const cols = Math.ceil(n / 2);
+    const st = list.some((s) => s === "waiting" || s === "stuck") ? "waiting" : list.some((s) => s === "busy") ? "busy" : "idle";
+    add(g, G.ring, glow(ST[st], 0.55), [ox, F + 0.03, oz], [Math.max(1.6, cols * 0.8 + 0.9), Math.max(1.6, cols * 0.8 + 0.9), 1], { rot: [-PI / 2, 0, 0], sh: false });
+    for (let d = 0; d < n; d++) {
+      const row = d % 2, col = (d / 2) | 0, s = list[d];
+      const x = ox + (col - (cols - 1) / 2) * 1.45, z = oz + (row ? 0.42 : -0.42);
+      desk(g, x, z, row ? 0 : PI, s || null);
+      if (s) counts.a++;
+    }
+    if (!states) label(g, "+ Giao việc", ox, F + 1.4, oz, "badge zone");
+    label(g, `${branch}`, ox, F + 0.15, oz + (cols * 0.8 + 1), "wt");
+    counts.w++;
+  });
+  const n = r.wts.reduce((t, [, s]) => t + (s ? s.split(" ").length : 0), 0);
+  label(g, `<i></i>${String(i + 1).padStart(2, "0")} · ${r.name} <b>${n}</b>`, -ROOM_W / 2 + 2.4, F + WALL_H * 1.6 + 0.6, back, "badge" + (busy ? " warn" : ""));
+}
+REPOS.forEach(room);
+
+// ---------- the far wing: lobby, monitor room, library ----------
+const wingX = X0 + N * ROOM_W + 5.5;
+{
+  // lobby at the corridor's open end: reception and the stairs down
+  const g = grp(scene, wingX, 0, 0);
+  add(g, G.plane, mat(0xe2d6c4), [0, F + 0.01, 0], [9, COR + 2, 1], { rot: [-PI / 2, 0, 0], sh: false });
+  box(g, 3, 1.0, 0.8, -1, F, 0.6, 0xf4f1ea, { round: 1 });
+  box(g, 3.2, 0.08, 1.0, -1, F + 1.0, 0.6, 0x9a7a55);
+  person(g, -1, -0.1, 0, null, false);
+  for (let s = 0; s < 8; s++) box(g, 1.6, 0.08, 0.32, 3, F - s * 0.11, -1.5 + s * 0.32, 0xb9bec4); // stairs going down
+  label(g, "Sảnh · lễ tân", -1, F + 2.4, 0.6, "badge zone");
+  plant(g, 3.5, 2.3, 1.2);
+}
+{
+  // monitor room: glass box, big screens, a long table
+  const g = grp(scene, wingX, 0, -(COR / 2 + ROOM_D / 2));
+  add(g, G.plane, mat(0x6f8796), [0, F + 0.01, 0], [9, ROOM_D - 0.3, 1], { rot: [-PI / 2, 0, 0], sh: false });
+  for (const [w, d, x, z] of [[9, 0.06, 0, ROOM_D / 2 - 0.1], [0.06, ROOM_D, -4.5, 0]]) box(g, w, 2.2, d, x, F, z, mat(0xbfe3ff, { transparent: true, opacity: 0.22, roughness: 0.05 }), { sh: false });
+  box(g, 9, 2.4, 0.16, 0, F, -ROOM_D / 2 + 0.1, 0xeef0f2);
+  wallScreen(g, -2, -ROOM_D / 2 + 0.25, 0, 3.4); wallScreen(g, 2, -ROOM_D / 2 + 0.25, 0, 3.4);
+  box(g, 5, 0.06, 1.6, 0, F + 0.72, 0.6, 0x4a3b2e, { round: 1 });
+  for (const s of [-1, 1]) box(g, 0.1, 0.72, 1.2, s * 2.2, F, 0.6, 0x2b2f35);
+  ["busy", "busy", "idle"].forEach((st, k) => person(g, -1.6 + k * 1.6, 1.75, PI, st));
+  label(g, `<i></i>Monitor · Jira, GitLab, CI <b>3</b>`, -1.6, F + 3.4, -ROOM_D / 2, "badge");
+}
+{
+  // library: quiet room for background sessions
+  const g = grp(scene, wingX, 0, COR / 2 + ROOM_D / 2);
+  add(g, G.plane, mat(0xc9b28d), [0, F + 0.01, 0], [9, ROOM_D - 0.3, 1], { rot: [-PI / 2, 0, 0], sh: false });
+  shelf(g, -2.2, ROOM_D / 2 - 0.4, PI, 3.6); shelf(g, 2.2, ROOM_D / 2 - 0.4, PI, 3.6); shelf(g, -4.1, 0, PI / 2, 4);
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) {
+    box(g, 1.1, 0.05, 0.6, -1.6 + c * 1.6, F + 0.72, -1 + r * 1.9, 0x8a6a48);
+    for (const s of [-1, 1]) box(g, 0.05, 0.72, 0.5, -1.6 + c * 1.6 + s * 0.5, F, -1 + r * 1.9, 0x5a4636);
+  }
+  person(g, -1.6, -0.35, PI, "busy"); person(g, 1.6, 1.55, PI, "idle");
+  label(g, `<i></i>Thư viện · chạy nền <b>2</b>`, 0, F + 2.6, ROOM_D / 2 - 0.4, "badge zone");
+}
+// roof garden strip along the back and planters by the glass
+for (let x = -FLOOR_W / 2 + 2; x < FLOOR_W / 2 - 1; x += 3.2) plant(scene, x, FLOOR_D / 2 + 1.6, 1.1);
+for (let x = -FLOOR_W / 2 + 4; x < FLOOR_W / 2; x += 9) { const g = grp(scene, x, 0, FLOOR_D / 2 + 3.2); box(g, 3, 0.5, 1, 0, 0.12, 0, 0x9aa0a6); for (let i = 0; i < 4; i++) add(g, G.sph, 0x4c9f62, [-1.1 + i * 0.75, 0.9, 0], [0.42, 0.42, 0.42]); }
+
+// couriers walking the corridor
+const walkers = [0, 1, 2].map((i) => ({ g: person(scene, 0, corZ, 0, null, false), t: i / 3, sp: 0.018 + i * 0.006 }));
+
+document.getElementById("sA").textContent = counts.a + 6;
+document.getElementById("sR").textContent = REPOS.length;
+document.getElementById("sW").textContent = counts.w;
+
+// ---------- camera ----------
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
+const target = new THREE.Vector3(1, 0, 2);
+camera.position.copy(target).add(new THREE.Vector3(-0.55, 0.85, 1).normalize().multiplyScalar(120));
+const controls = new OrbitControls(camera, canvas);
+controls.target.copy(target); controls.enableDamping = true; controls.maxPolarAngle = PI * 0.45; controls.minZoom = 0.6; controls.maxZoom = 5;
+const VIEW = 20;
+function resize() {
+  const r = canvas.parentElement.getBoundingClientRect(), a = r.width / r.height, v = a < 1 ? VIEW / a * 0.75 : VIEW;
+  Object.assign(camera, { left: -v * a, right: v * a, top: v, bottom: -v });
+  camera.updateProjectionMatrix(); renderer.setSize(r.width, r.height, false); labelR.setSize(r.width, r.height);
+}
+new ResizeObserver(resize).observe(canvas.parentElement);
+resize();
+
+document.querySelector("#card h2").onclick = () => document.getElementById("card").classList.toggle("min");
+const L = FLOOR_W - 12;
+function loop(t) {
+  for (const w of walkers) {
+    w.t = (w.t + w.sp * 0.016 * 6) % 2;
+    const u = w.t < 1 ? w.t : 2 - w.t;
+    w.g.position.x = -L / 2 + u * L;
+    w.g.position.z = corZ + (w.t < 1 ? -0.7 : 0.7);
+    w.g.rotation.y = w.t < 1 ? PI / 2 : -PI / 2;
+    w.g.position.y = F + Math.abs(Math.sin(t * 0.008 + w.sp * 100)) * 0.03;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  labelR.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
