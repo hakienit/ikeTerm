@@ -4075,6 +4075,9 @@ export function mountOffice(root, callbacks, options) {
                       SHARED.add(o.geometry).add(o.material);
                       for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap"]) if (o.material[k]) warm(shrink(o.material[k]));
                     });
+                    // kept parsed for the page (Settings › Asset Office draws from it too); the base64 text can go
+                    (window.WALKENV.scenes ??= {})[id] = g.scene;
+                    delete window.WALKENV.models[id];
                     ok();
                   },
                   () => ok(),

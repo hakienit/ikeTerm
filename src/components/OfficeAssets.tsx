@@ -126,7 +126,12 @@ type Walk = {
   tex: Record<string, string>;
   clips: Record<string, { d: number; rest: number; tracks: { n: string; t: number[]; v: number[] }[] }>;
 };
-type Env = { tex: Record<string, { id: string; map: string }>; models: Record<string, string> };
+type Env = {
+  tex: Record<string, { id: string; map: string }>;
+  models: Record<string, string>;
+  /** Models the Office already parsed (it drops their text): shared with the Office, never disposed here. */
+  scenes?: Record<string, Obj>;
+};
 type Three = typeof import("three");
 type Obj = import("three").Object3D;
 
@@ -347,11 +352,17 @@ function draw(kind: Exclude<Kind, "maps">, on: () => void): Promise<void> {
             scrap(a.group);
           }
           if (kind === "models")
-            for (const [id, text] of Object.entries(env?.models ?? {})) {
-              const g = await new Promise<{ scene: Obj } | null>((ok) => new GLTFLoader().parse(text, "", ok, () => ok(null)));
+            for (const id of new Set([...Object.keys(env?.models ?? {}), ...Object.keys(env?.scenes ?? {})])) {
+              const text = env?.models[id],
+                kept = env?.scenes?.[id],
+                g = text
+                  ? await new Promise<{ scene: Obj } | null>((ok) => new GLTFLoader().parse(text, "", ok, () => ok(null)))
+                  : kept
+                    ? { scene: kept }
+                    : null;
               if (!g) continue;
               items.push({ id, name: USES[id] ?? id, src: shot(g.scene, 960, 720, new THREE.Box3().setFromObject(g.scene), [0.8, 0.45, 1]) });
-              scrap(g.scene);
+              if (text) scrap(g.scene);
               await step();
             }
         } finally {

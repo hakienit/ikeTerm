@@ -54,7 +54,10 @@ Rules that hold for every item:
     people 5). Dropping it after parsing breaks Settings › Asset Office, which draws its previews from the same text.
   - Next (A7b): load assets with `fetch` into binary buffers kept once, let Settings parse from that cache, and drop
     the text; fewer, larger textures (atlases) to cut the per-texture overhead; then measure again.
-- [ ] **A7b Asset loader rework** for memory (see A7).
+- [x] **A7b Drop parsed asset text** — the Office keeps parsed models in `window.WALKENV.scenes` and drops their
+  base64 text; Settings › Asset Office draws from the parsed copy. Measured with GC pressure: the web process adds
+  614 MB instead of 881 MB. The GPU process (about 680 MB) is unchanged; texture atlases stay open (A7c).
+- [ ] **A7c GPU memory**: atlas the small textures, share PMREM targets, measure again; target 400 MB total.
 - [ ] **A8 Lightmaps** (path-traced offline bake of static indirect light per map) — last in phase A; skipped with a
   note if a bake does not fit the asset budget.
 
