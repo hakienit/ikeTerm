@@ -316,7 +316,8 @@ export default (kit) => {
           const cat = kitProp(T, "pet");
           cat.position.set(x0 + LBW + 1.0, 0, GAP / 2 + 0.2);
           add(cat);
-          for (const d of [...back, ...front]) {
+          for (const d of depts) {
+            // in the plans' order, as every map seats them (it decides who wears which person)
             const isBack = d.z0 < 0,
               rx = d.x + d.w / 2,
               rz = d.z0 + RD / 2,
@@ -364,22 +365,25 @@ export default (kit) => {
                 [-Math.PI / 2, 0, 0],
               );
               add(ring);
-              c.sides.forEach((list, sd) => {
-                if (!list.length) return;
+              // one group per side of the bench: side 0 faces +z, side 1 is turned round across the bench
+              const C2s = c.sides.map((list, sd) => {
+                if (!list.length) return null;
                 const C2 = new THREE.Group();
-                // side 0 faces the corridor's far side (+z), side 1 is turned round across the bench
                 C2.position.set(sd ? bx + (list.length - 1) * (STEP + SUB) : bx, 0, rz + (sd ? BENCH / 2 : -BENCH / 2));
                 C2.rotation.y = sd ? Math.PI : 0;
                 add(C2);
                 C2.userData.wt = c.wt.name;
                 if (!sd) anchors.set(c.wt.name, C2);
-                list.forEach((a, k) => {
-                  a.branch = c.wt.branch;
-                  a.room = d.p.proj.name;
-                  // one helper beside its parent, more in lines behind it, away from the bench
-                  a.helperAt = (j) => (j === 0 ? [(STEP + SUB) / 2, 0] : [((j - 1) % 3) * 1.3 - 0.65, -1.25 * (1 + Math.floor((j - 1) / 3))]);
-                  addAgent(T, a, C2, k * (STEP + SUB), 0, false, look + k * 5);
-                });
+                return C2;
+              });
+              // the agents are seated in the worktree's own order (the people are handed out in that order, so another
+              // order gave them other avatars and they walked in from the lobby after a change of map)
+              c.wt.agents.forEach((a, k) => {
+                a.branch = c.wt.branch;
+                a.room = d.p.proj.name;
+                // one helper beside its parent, more in lines behind it, away from the bench
+                a.helperAt = (j) => (j === 0 ? [(STEP + SUB) / 2, 0] : [((j - 1) % 3) * 1.3 - 0.65, -1.25 * (1 + Math.floor((j - 1) / 3))]);
+                addAgent(T, a, C2s[k % 2], (k >> 1) * (STEP + SUB), 0, false, look + k * 5);
               });
               // the bench's divider, with a strip of light in the team's colour
               add(B(c.w - 0.4, 0.34, 0.05, ox + c.w / 2, 0.73, rz, 0xc9ccd2), B(c.w - 0.4, 0.06, 0.07, ox + c.w / 2, 1.07, rz, glow(d.hue)));
