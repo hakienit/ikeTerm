@@ -32,6 +32,7 @@ const MARKUP = `<div id="of-app">
       <button class="chip" id="of-assign" style="color:var(--acc);border-color:var(--acc)">+ Giao việc</button>
       <span class="chip" id="of-money" role="status" hidden></span>
       <button class="chip" id="of-incidents" aria-expanded="false" aria-controls="of-incList" hidden></button>
+      <button class="chip" id="of-org" aria-expanded="false" aria-controls="of-orgBox">Tổ chức</button>
       <div class="grp" role="group" aria-labelledby="of-hRooms"><span class="h" id="of-hRooms">Phòng</span>
         <button class="chip" id="of-fit">Toàn cảnh</button>
         <span id="of-roomChips" style="display:contents"></span></div>
@@ -42,6 +43,7 @@ const MARKUP = `<div id="of-app">
         <button class="chip" id="of-help" aria-expanded="false" aria-controls="of-legend">? Chú thích</button></div>
     </nav>
     <aside id="of-incList" class="inc" hidden aria-label="Sự cố"></aside>
+    <aside id="of-orgBox" class="inc" hidden aria-label="Sơ đồ tổ chức"></aside>
     <aside id="of-legend" hidden aria-labelledby="of-keysH">
       <h4 id="of-keysH">Phím tắt</h4>
       <dl class="keys">
@@ -724,6 +726,17 @@ export function mountOffice(root, callbacks, options) {
     "Phòng Monitor": "Monitor room",
     "Chưa có monitor": "No monitors yet",
     "Lượt chạy": "Runs",
+    "Tổ chức": "Organisation",
+    "Sơ đồ tổ chức": "Org chart",
+    "{n} nhân viên": "{n} employees",
+    "phòng ban": "department",
+    nhóm: "team",
+    "trưởng nhóm": "lead",
+    "{s} trợ lý": "{s} helpers",
+    "chưa có ai": "nobody yet",
+    rảnh: "idle",
+    "chờ bạn": "waiting for you",
+    "chạy lệnh nền": "running a command",
     "Bàn giao": "Delivery",
     "Duyệt bàn giao": "Approve delivery",
     "Đã duyệt bàn giao {c}": "Delivery approved at {c}",
@@ -7872,6 +7885,45 @@ export function mountOffice(root, callbacks, options) {
     b.textContent = tr("Đã duyệt bàn giao {c}", { c: head.commit });
     dispatchEvent(new Event("office-delivery")); // missions and progression read again
   });
+  // ---------- organisation (master plan C6, GDD v0.3 §3): departments are the projects, teams their worktrees, ----------
+  // employees the agents; each employee's helpers are its subagents and background tasks. A view of what is live.
+  var ORG = { data: null };
+  const ST_WORD = { busy: "đang làm", idle: "rảnh", waiting: "chờ bạn", stuck: "kẹt", shell: "chạy lệnh nền" };
+  function orgShow() {
+    const d = ORG.data,
+      box = $("orgBox");
+    if (!d) return void (box.innerHTML = `<p>${tr("Đang tải…")}</p>`);
+    const n = d.projects.reduce((k, p) => k + p.worktrees.reduce((j, w) => j + w.agents.length, 0), 0);
+    box.innerHTML =
+      `<h4>${tr("Sơ đồ tổ chức")} · ${tr("{n} nhân viên", { n })}</h4><ol class="org">` +
+      d.projects
+        .map(
+          (p) =>
+            `<li><b>${esc(p.name)}</b> <span class="sub">${tr("phòng ban")}</span><ol>${p.worktrees
+              .map(
+                (w) =>
+                  `<li>${esc(w.branch || w.name)} <span class="sub">${tr("nhóm")}</span><ol>${
+                    w.agents
+                      .map(
+                        (a, i) =>
+                          `<li>${esc(a.name)}${i === 0 ? ` <span class="sub">${tr("trưởng nhóm")}</span>` : ""} · ${tr(ST_WORD[a.status] ?? a.status)}${
+                            a.subs?.length || a.tasks?.length ? ` · ${tr("{s} trợ lý", { s: (a.subs?.length ?? 0) + (a.tasks?.length ?? 0) })}` : ""
+                          }</li>`,
+                      )
+                      .join("") || `<li class="sub">${tr("chưa có ai")}</li>`
+                  }</ol></li>`,
+              )
+              .join("")}</ol></li>`,
+        )
+        .join("") +
+      "</ol>";
+  }
+  $("org").onclick = () => {
+    const box = $("orgBox");
+    box.hidden = !box.hidden;
+    $("org").setAttribute("aria-expanded", String(!box.hidden));
+    if (!box.hidden) orgShow();
+  };
   function runsHtml(a) {
     const runs = (a.sess?.runs ?? []).slice().reverse().slice(0, 6);
     if (!runs.length || isBg(a)) return "";
@@ -8673,6 +8725,8 @@ export function mountOffice(root, callbacks, options) {
   let fed = null;
   function update(data) {
     if (fed && data !== fed) return;
+    ORG.data = data;
+    if (!$("orgBox").hidden) orgShow();
     if (!active) {
       hiddenData = data;
       return;

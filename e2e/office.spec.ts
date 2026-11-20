@@ -882,3 +882,15 @@ test("an agent's work is reviewed and approved as a delivery from its card", asy
   await page.locator("#of-card").getByRole("button", { name: "Xem thay đổi" }).click();
   await expect(page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
 });
+
+test("the org chart lists departments, teams and employees with their state", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await page.keyboard.press("Meta+t");
+  await page.getByRole("option", { name: "Claude" }).first().click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.locator("#of-org").click();
+  const box = page.locator("#of-orgBox");
+  await expect(box).toContainText("phòng ban", { timeout: 20000 });
+  await expect(box).toContainText("trưởng nhóm");
+  await expect(box).toContainText("đang làm");
+});

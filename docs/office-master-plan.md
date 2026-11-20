@@ -104,8 +104,10 @@ Rules that hold for every item:
 - [x] **C5 Deliver** (v0.3 §7.6): an agent that worked and stopped shows "Review changes" (the tab with its worktree's
   Changes panel) and "Approve delivery", which records the branch, the short commit, the run's prompt, when and the
   reviewer; the last 100 deliveries in localStorage, an `office-delivery` event for missions and progression.
-- [ ] **C6 Employees and departments** (v0.3 §3–5): an Employee record that stands for one or more tabs; departments
-  (rooms) with a manager; Org chart card.
+- [x] **C6 Employees and departments** (v0.3 §3–5): the HUD's "Organisation" opens the org chart — departments (the
+  projects), teams (their worktrees, by branch), employees (the agents, the first one the lead) with their state and
+  their helpers (subagents and background tasks). One employee per tab stays: grouping several tabs into one
+  employee is left out, the Office draws every tab as its own person.
 - [ ] **C7 Missions** (v0.1 §23, v0.3 §14): three missions on real actions — The Beginning (open the first agent),
   First Delivery (an approved deliverable), First Merge (an agent PR merged) — with a tracker in the HUD.
 - [ ] **C8 Progression** (v0.2 §9, v0.3 §14.4): company level from revenue and deliveries; the five maps unlock in
