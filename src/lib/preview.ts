@@ -131,3 +131,43 @@ export function sizeText(n: number): string {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/** One side of a two-column diff row: the line number on that side, its text, and whether it was removed or added. */
+export type DiffSide = { n: number; text: string; kind: "del" | "add" | "" } | null;
+export type DiffRow = { head: string; kind: "file" | "hunk" } | { left: DiffSide; right: DiffSide };
+
+/**
+ * A unified diff as rows of two columns: the old file on the left, the new on the right. Removed and added lines of
+ * one change sit side by side; context lines are on both sides with their own numbers.
+ */
+export function sideBySide(text: string): DiffRow[] {
+  const rows: DiffRow[] = [];
+  let ln = 0,
+    rn = 0,
+    dels: DiffSide[] = [],
+    adds: DiffSide[] = [];
+  const flush = () => {
+    for (let i = 0; i < Math.max(dels.length, adds.length); i++) rows.push({ left: dels[i] ?? null, right: adds[i] ?? null });
+    dels = [];
+    adds = [];
+  };
+  const lines = text.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  for (const line of lines) {
+    const k = diffKind(line);
+    if (k === "file" || k === "hunk") {
+      flush();
+      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+      if (m) [ln, rn] = [Number(m[1]), Number(m[2])];
+      rows.push({ head: line, kind: k });
+    } else if (k === "del") dels.push({ n: ln++, text: line.slice(1), kind: "del" });
+    else if (k === "add") adds.push({ n: rn++, text: line.slice(1), kind: "add" });
+    else {
+      flush();
+      if (line.startsWith("\\")) continue; // "\ No newline at end of file"
+      rows.push({ left: { n: ln++, text: line.slice(1), kind: "" }, right: { n: rn++, text: line.slice(1), kind: "" } });
+    }
+  }
+  flush();
+  return rows;
+}

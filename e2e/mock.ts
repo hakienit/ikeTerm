@@ -149,22 +149,30 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return handlers.load_config({});
       },
       open_apps: () => [{ id: "vscode", name: "VS Code" }],
-      // a path in a terminal exists when it names a .ts, .md, .csv or .json file (a stand-in for the file system)
-      existing_paths: (a) => a.texts.filter((t: string) => /\.(ts|md|csv|json)(:\d+){0,2}$/.test(t)),
+      // a path in a terminal exists when it names a .ts, .md, .csv, .json, .pdf or .patch file (a stand-in for the file system)
+      existing_paths: (a) => a.texts.filter((t: string) => /\.(ts|md|csv|json|pdf|patch)(:\d+){0,2}$/.test(t)),
       open_with: () => null,
       // ikePreview reads a stand-in file system: a few samples by extension
       preview_read: (a) => {
         const text: Record<string, string> = {
-          md: "# Tạo lại flow\n\nĐọc `gates.yaml`.\n\n| Gate | Ai duyệt |\n| --- | --- |\n| schema | CI |\n\n<script>window.__pwned = 1</script>\n\n[web](https://example.com/x)\n",
+          md: "# Tạo lại flow\n\n![sơ đồ](img/flow.png)\n\nĐọc `gates.yaml`.\n\n| Gate | Ai duyệt |\n| --- | --- |\n| schema | CI |\n\n<script>window.__pwned = 1</script>\n\n[web](https://example.com/x)\n",
           ts: Array.from({ length: 30 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n"),
           csv: "repo,tokens\nnebula,182340\npulsar,96112\nbilling,301772\n",
           json: '{"name":"iketerm","scripts":{"dev":"vite"}}',
+          patch: "--- a/x.ts\n+++ b/x.ts\n@@ -10,3 +10,4 @@\n keep\n-old line\n+new line\n+more\n end\n",
         };
         const ext = a.path.split(".").pop();
         return { size: (text[ext] ?? "").length, modified: 1, text: text[ext] ?? null, truncated: false };
       },
       preview_stat: () => 1,
-      preview_bytes: () => new ArrayBuffer(8),
+      // a one-page PDF (pdf.js mends its missing xref) and a 1×1 PNG
+      preview_bytes: (a) => {
+        const pdf =
+          "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 280]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+        const png = atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+        const s = a.path.endsWith(".pdf") ? pdf : png;
+        return Uint8Array.from(s, (c: string) => c.charCodeAt(0)).buffer;
+      },
       resolve_path: (a) => "/r/app/" + a.text.replace(/(:\d+){1,2}$/, ""),
       recent_repos: () => (state.recent ??= [state.repo ?? "/r/app"]),
       add_recent_repo: (a) => {

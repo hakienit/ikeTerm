@@ -733,6 +733,44 @@ test("ikePreview shows the files a terminal names: Markdown rendered and cleaned
   await expect(pane.getByRole("tab")).toHaveCount(2);
 });
 
+test("ikePreview: a PDF with page thumbnails, a diff in two columns, a Markdown image read from beside the file", async ({ page }) => {
+  await boot(page);
+  const id = await spawnedId(page);
+  await emit(page, `pty-data:${id}`, "docs/sow.pdf fix.patch docs/flow.md\r\n");
+  const screen = page.locator(".xterm-screen");
+  const charW = await page.evaluate(() => {
+    const el = document.querySelector(".xterm-char-measure-element") as HTMLElement | null;
+    return el ? el.getBoundingClientRect().width / Math.max(1, el.textContent!.length) : 7.2;
+  });
+  const menu = page.getByRole("menu");
+  const show = async (col: number) => {
+    // the link is looked up when the mouse comes onto it (an async check that the file exists): try until it opens
+    await expect(async () => {
+      await screen.hover({ position: { x: col * charW, y: 20 } });
+      await screen.hover({ position: { x: col * charW, y: 8 } });
+      await screen.click({ position: { x: col * charW, y: 8 } });
+      await expect(menu.getByRole("menuitem").first()).toHaveText(/Xem trong ikePreview/, { timeout: 1000 }); // the first item
+    }).toPass({ timeout: 10_000 });
+    await page.keyboard.press("Enter");
+    await expect(menu).toBeHidden();
+  };
+  const pane = page.getByRole("complementary", { name: "ikePreview" });
+  await show(4);
+  // pdf.js drew the page and its thumbnail
+  await expect(pane.getByRole("button", { name: "Trang 1" })).toBeVisible();
+  await expect.poll(() => pane.locator("[data-page='1'] canvas").evaluate((c: HTMLCanvasElement) => c.width), { timeout: 15_000 }).toBeGreaterThan(100);
+  // the diff, then in two columns: the old line beside the new one, numbered from the hunk
+  await show(17);
+  await pane.getByRole("button", { name: "Hai cột" }).click();
+  const row = pane.locator("tr", { hasText: "old line" });
+  await expect(row).toContainText("new line");
+  await expect(row.locator("td").nth(0)).toHaveText("11");
+  // Markdown: its relative image is read through Rust and shown from a blob
+  await show(28);
+  await expect(pane.getByRole("img", { name: "sơ đồ" })).toHaveAttribute("src", /^blob:/);
+  await expect.poll(() => pane.getByRole("img", { name: "sơ đồ" }).evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1);
+});
+
 test("a click on a file path in a terminal offers the apps to open it with, at its line", async ({ page }) => {
   await boot(page);
   const id = await spawnedId(page);

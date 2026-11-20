@@ -11,7 +11,7 @@ import { usePanelWidth } from "@/lib/panelWidth";
 import { cn } from "@/lib/utils";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
-import { MIME, diffKind, extOf, kindOf, langOf, logLevel, parseCsv, sizeText, type PreviewKind } from "@/lib/preview";
+import { MIME, diffKind, extOf, kindOf, langOf, logLevel, parseCsv, sideBySide, sizeText, type DiffSide, type PreviewKind } from "@/lib/preview";
 
 const TABS_KEY = "iketerm.previewTabs";
 type PreviewTab = { id: string; path: string; line: number | null };
@@ -56,6 +56,7 @@ const MODES: Partial<Record<PreviewKind, string[]>> = {
   csv: ["Bảng", "Mã nguồn"],
   html: ["Xem", "Mã nguồn"],
   log: ["Theo đuôi", "Từ đầu"],
+  diff: ["Gộp", "Hai cột"],
 };
 const baseName = (p: string) => p.split(/[/\\]/).pop() ?? p;
 
@@ -165,6 +166,7 @@ function FileView({ tab }: { tab: PreviewTab }) {
   const [info, setInfo] = useState<FileInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [blob, setBlob] = useState<string | null>(null);
+  const [bytes, setBytes] = useState<ArrayBuffer | null>(null);
   const [mode, setMode] = useState(0);
   const [openAt, setOpenAt] = useState<OpenTarget | null>(null);
   const binary = kind0 === "img" || kind0 === "pdf";
@@ -183,7 +185,11 @@ function FileView({ tab }: { tab: PreviewTab }) {
           setError(null);
           if (binary)
             invoke<ArrayBuffer>("preview_bytes", { path: tab.path }).then(
-              (b) => !stop && setBlob(URL.createObjectURL(new Blob([b], { type: MIME[extOf(tab.path)] ?? "application/octet-stream" }))),
+              (b) => {
+                if (stop) return;
+                setBytes(b);
+                setBlob(URL.createObjectURL(new Blob([b], { type: MIME[extOf(tab.path)] ?? "application/octet-stream" })));
+              },
               (e) => !stop && setError(String(e)),
             );
         },
@@ -260,7 +266,7 @@ function FileView({ tab }: { tab: PreviewTab }) {
             {error}
           </p>
         ) : !info ? null : (
-          <Body kind={kind} mode={mode} tab={tab} info={info} blob={blob} />
+          <Body kind={kind} mode={mode} tab={tab} info={info} blob={blob} bytes={bytes} />
         )}
       </div>
       <div className="flex shrink-0 gap-3 border-t bg-sidebar px-2.5 py-1 text-[11px] text-muted-foreground">
@@ -275,15 +281,30 @@ function FileView({ tab }: { tab: PreviewTab }) {
   );
 }
 
-function Body({ kind, mode, tab, info, blob }: { kind: PreviewKind; mode: number; tab: PreviewTab; info: FileInfo; blob: string | null }) {
+function Body({
+  kind,
+  mode,
+  tab,
+  info,
+  blob,
+  bytes,
+}: {
+  kind: PreviewKind;
+  mode: number;
+  tab: PreviewTab;
+  info: FileInfo;
+  blob: string | null;
+  bytes: ArrayBuffer | null;
+}) {
   const text = info.text ?? "";
   if (kind === "img") return <ImageView src={blob} name={baseName(tab.path)} />;
-  if (kind === "pdf") return blob ? <iframe title={baseName(tab.path)} src={blob} className="size-full border-0 bg-white" /> : null;
+  if (kind === "pdf") return bytes ? <PdfView bytes={bytes} /> : null;
   if (kind === "bin") return <BinaryView tab={tab} info={info} />;
   if (kind === "md" && mode === 0) return <MarkdownView text={text} path={tab.path} />;
   if (kind === "json" && mode === 0) return <JsonView text={text} path={tab.path} />;
   if (kind === "csv" && mode === 0) return <CsvView text={text} sep={extOf(tab.path) === "tsv" ? "\t" : ","} />;
   if (kind === "html" && mode === 0) return <HtmlView text={text} />;
+  if (kind === "diff" && mode === 1) return <SideBySideView text={text} />;
   if (kind === "diff") return <LinesView text={text} classOf={(l) => DIFF_CLASS[diffKind(l)]} />;
   if (kind === "log") return <LinesView text={text} tail={mode === 0} classOf={(l) => LOG_CLASS[logLevel(l)]} />;
   return <CodeView text={text} path={tab.path} line={tab.line} />;
@@ -341,12 +362,34 @@ function MarkdownView({ text, path }: { text: string; path: string }) {
     const el = box.current;
     if (!el) return;
     el.querySelectorAll<HTMLElement>("pre code").forEach((c) => hljs.highlightElement(c));
+    const urls: string[] = [];
+    let stop = false;
+    for (const img of el.querySelectorAll("img")) {
+      // the path as written is kept aside: an effect that runs again (React's dev check) reads it from there
+      const src = img.dataset.src ?? img.getAttribute("src") ?? "";
+      if (!src || /^(https?|data|blob):/.test(src)) continue;
+      img.dataset.src = src;
+      img.removeAttribute("src"); // not a URL the app's page can load
+      void invoke<string>("resolve_path", { text: decodeURIComponent(src.split(/[?#]/)[0]), base: path.replace(/[/\\][^/\\]*$/, "") })
+        .then((p) => invoke<ArrayBuffer>("preview_bytes", { path: p }).then((b) => [p, b] as const))
+        .then(([p, b]) => {
+          if (stop) return;
+          const u = URL.createObjectURL(new Blob([b], { type: MIME[extOf(p)] ?? "image/png" }));
+          urls.push(u);
+          img.src = u;
+        })
+        .catch(() => (img.alt = img.alt || src));
+    }
     const heads = [...el.querySelectorAll<HTMLElement>("h1, h2, h3")].map((h, i) => {
       h.id = `h${i}`;
       return { id: h.id, text: h.textContent ?? "", level: Number(h.tagName[1]) };
     });
     setToc(heads.length > 2 ? heads : []);
-  }, [html]);
+    return () => {
+      stop = true;
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [html, path]);
   // a link never navigates the app's own page: the web goes to ikeTerm's browser, a file to a new preview tab
   const click = (e: React.MouseEvent) => {
     const a = (e.target as HTMLElement).closest("a");
@@ -591,4 +634,151 @@ function BinaryView({ tab, info }: { tab: PreviewTab; info: FileInfo }) {
       </div>
     </div>
   );
+}
+
+/** A unified diff in two columns: the old file on the left, the new one on the right, each with its line numbers. */
+function SideBySideView({ text }: { text: string }) {
+  const rows = useMemo(() => sideBySide(text), [text]);
+  const cell = (side: DiffSide) => [
+    <td key="n" className="w-10 border-r px-2 text-right text-muted-foreground/50 select-none">
+      {side?.n}
+    </td>,
+    <td
+      key="t"
+      className={cn(
+        "w-1/2 px-2 whitespace-pre",
+        side?.kind === "del" && "bg-red-400/10 text-red-200",
+        side?.kind === "add" && "bg-emerald-400/10 text-emerald-200",
+        !side && "bg-muted/30",
+      )}
+    >
+      {side?.text ?? ""}
+    </td>,
+  ];
+  return (
+    <table className="min-w-full border-collapse font-mono text-xs leading-5">
+      <tbody>
+        {rows.map((r, i) =>
+          "head" in r ? (
+            <tr key={i}>
+              <td colSpan={4} className={cn("px-3 whitespace-pre", DIFF_CLASS[r.kind])}>
+                {r.head}
+              </td>
+            </tr>
+          ) : (
+            <tr key={i}>
+              {cell(r.left)}
+              {cell(r.right)}
+            </tr>
+          ),
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+/** A PDF drawn by pdf.js (the same on every platform; WebKitGTK shows no PDF in a frame): page thumbnails, then pages. */
+function PdfView({ bytes }: { bytes: ArrayBuffer }) {
+  type Doc = { numPages: number; getPage(n: number): Promise<unknown>; destroy(): Promise<void> };
+  const [doc, setDoc] = useState<Doc | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [at, setAt] = useState(1);
+  const pages = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let gone = false,
+      loaded: Doc | null = null;
+    void (async () => {
+      const pdfjs = await import("pdfjs-dist");
+      pdfjs.GlobalWorkerOptions.workerSrc = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
+      // a copy: pdf.js hands the buffer to its worker, and the tab may read the file again
+      loaded = (await pdfjs.getDocument({ data: new Uint8Array(bytes.slice(0)), isEvalSupported: false }).promise) as unknown as Doc;
+      if (gone) return void loaded.destroy();
+      setDoc(loaded);
+    })().catch((e) => !gone && setError(String(e)));
+    return () => {
+      gone = true;
+      void loaded?.destroy();
+    };
+  }, [bytes]);
+  if (error)
+    return (
+      <p role="alert" className="p-4 text-sm text-destructive">
+        {error}
+      </p>
+    );
+  if (!doc) return null;
+  const count = Math.min(doc.numPages, 300); // ponytail: a longer PDF shows its first 300 pages; open it elsewhere for the rest
+  const go = (n: number) => pages.current?.querySelector(`[data-page="${n}"]`)?.scrollIntoView({ behavior: "smooth" });
+  return (
+    <div className="flex h-full">
+      <div aria-label={tr("Trang")} className="w-28 shrink-0 space-y-3 overflow-auto border-r bg-sidebar p-3">
+        {Array.from({ length: count }, (_, i) => (
+          <button
+            key={i}
+            type="button"
+            aria-label={tr("Trang {n}", { n: i + 1 })}
+            aria-current={at === i + 1}
+            className="block w-full text-center"
+            onClick={() => go(i + 1)}
+          >
+            <PdfCanvas
+              doc={doc}
+              n={i + 1}
+              width={84}
+              className={cn("w-full rounded-sm bg-white", at === i + 1 ? "ring-2 ring-primary ring-offset-2 ring-offset-sidebar" : "opacity-70")}
+            />
+            <span className="text-[11px] text-muted-foreground">{i + 1}</span>
+          </button>
+        ))}
+      </div>
+      <div
+        ref={pages}
+        className="min-w-0 flex-1 space-y-4 overflow-auto bg-muted/40 p-4"
+        onScroll={(e) => {
+          const top = e.currentTarget.getBoundingClientRect().top + 40;
+          const seen = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-page]")].filter((p) => p.getBoundingClientRect().top < top).pop();
+          if (seen) setAt(Number(seen.dataset.page));
+        }}
+      >
+        {Array.from({ length: count }, (_, i) => (
+          <div key={i} data-page={i + 1}>
+            <PdfCanvas doc={doc} n={i + 1} width={760} className="mx-auto w-full max-w-[760px] bg-white shadow-lg" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** One page of a PDF, drawn when it comes into view, at `width` css pixels (sharp on a Retina screen). */
+function PdfCanvas({ doc, n, width, className }: { doc: { getPage(n: number): Promise<unknown> }; n: number; width: number; className: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    let done = false;
+    const io = new IntersectionObserver(
+      ([e]) => {
+        if (!e.isIntersecting || done) return;
+        done = true;
+        io.disconnect();
+        void doc.getPage(n).then((p) => {
+          const page = p as {
+            getViewport(o: { scale: number }): { width: number; height: number };
+            render(o: { canvasContext: CanvasRenderingContext2D; viewport: unknown }): { promise: Promise<void> };
+          };
+          const base = page.getViewport({ scale: 1 }),
+            vp = page.getViewport({ scale: (width / base.width) * devicePixelRatio });
+          c.width = vp.width;
+          c.height = vp.height;
+          return page.render({ canvasContext: c.getContext("2d")!, viewport: vp }).promise;
+        });
+      },
+      { rootMargin: "400px" },
+    );
+    io.observe(c);
+    return () => io.disconnect();
+  }, [doc, n, width]);
+  // a page is about A4 until it is drawn, so the list does not jump
+  return <canvas ref={ref} className={className} style={{ aspectRatio: "1 / 1.414" }} />;
 }

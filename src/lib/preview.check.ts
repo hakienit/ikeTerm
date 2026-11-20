@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/preview.check.ts
-import { diffKind, extOf, kindOf, logLevel, parseCsv, splitLine } from "./preview.ts";
+import { diffKind, extOf, kindOf, logLevel, parseCsv, sideBySide, splitLine } from "./preview.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} !== ${JSON.stringify(b)}`);
@@ -34,4 +34,10 @@ eq(
 );
 eq(["ERROR boom", "    at f (a.js:1)", "WARN x", "INFO up", "plain"].map(logLevel), ["e", "e", "w", "i", ""], "log levels");
 eq(["diff --git a/x b/x", "@@ -1 +1 @@", "+a", "-b", " c"].map(diffKind), ["file", "hunk", "add", "del", ""], "diff lines");
+const two = sideBySide("--- a/x\n+++ b/x\n@@ -10,3 +10,4 @@\n keep\n-old\n+new\n+more\n end\n");
+eq(
+  two.map((r) => ("head" in r ? r.kind : `${r.left ? r.left.n + r.left.kind : "-"}|${r.right ? r.right.n + r.right.kind : "-"}`)),
+  ["file", "file", "hunk", "10|10", "11del|11add", "-|12add", "12|13"],
+  "two columns: numbers from the hunk, a change side by side, an extra line alone",
+);
 console.log("preview: ok");
