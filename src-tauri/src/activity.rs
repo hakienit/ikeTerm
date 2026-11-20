@@ -426,7 +426,7 @@ pub fn background_sessions(app: AppHandle) -> Result<Vec<BackgroundSession>, Str
 }
 
 /// What the Office card shows about a session: model, context used, and the last turns of the conversation.
-#[derive(Serialize, Debug, PartialEq, Default)]
+#[derive(Serialize, Debug, PartialEq, Default, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionDigest {
     pub model: Option<String>,
@@ -439,7 +439,7 @@ pub struct SessionDigest {
     pub messages: Vec<DigestMessage>,
 }
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, PartialEq, Clone)]
 pub struct DigestMessage {
     /// "user", "agent" or "tool".
     pub role: &'static str,
@@ -510,18 +510,36 @@ fn setting_effort(settings: &serde_json::Value, model: Option<&str>) -> Option<S
     per_model.or_else(|| settings["effortLevel"].as_str()).map(String::from)
 }
 
-#[tauri::command(async)]
-pub fn session_digest(app: AppHandle, session_id: String) -> Result<Option<SessionDigest>, String> {
-    let Some(path) = find_transcript(&crate::accounts::all_project_dirs(&app)?, &session_id) else { return Ok(None) };
-    let mut file = fs::File::open(&path).map_err(|e| e.to_string())?;
+/// The last digest of each transcript, with the size and modified time it was read at. The app asks every 10 s for each
+/// session on screen; an unchanged transcript is not read again.
+type Digests = HashMap<PathBuf, (u64, Option<u128>, SessionDigest)>;
+static DIGESTS: std::sync::Mutex<Option<Digests>> = std::sync::Mutex::new(None);
+
+/// The digest of the transcript at `path`, read again only when its size or modified time changed.
+fn transcript_digest(path: &Path) -> Result<(SessionDigest, fs::Metadata), String> {
+    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
+    let stamp = (meta.len(), meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()));
+    if let Some((len, at, d)) = DIGESTS.lock().unwrap().get_or_insert_with(HashMap::new).get(path) {
+        if (*len, *at) == stamp {
+            return Ok((d.clone(), meta));
+        }
+    }
     file.seek(SeekFrom::Start(meta.len().saturating_sub(DIGEST_BYTES))).map_err(|e| e.to_string())?;
     let mut buf = vec![];
     file.read_to_end(&mut buf).map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&buf);
     // The read may start mid-line; the first line is then cut, so it is dropped.
     let text = if meta.len() > DIGEST_BYTES { text.split_once('\n').map_or("", |x| x.1) } else { &text };
-    let mut d = digest(text);
+    let d = digest(text);
+    DIGESTS.lock().unwrap().get_or_insert_with(HashMap::new).insert(path.to_path_buf(), (stamp.0, stamp.1, d.clone()));
+    Ok((d, meta))
+}
+
+#[tauri::command(async)]
+pub fn session_digest(app: AppHandle, session_id: String) -> Result<Option<SessionDigest>, String> {
+    let Some(path) = find_transcript(&crate::accounts::all_project_dirs(&app)?, &session_id) else { return Ok(None) };
+    let (mut d, meta) = transcript_digest(&path)?;
     // `<config dir>/projects/<project>/<id>.jsonl`: the effort setting is in that account's settings.json.
     let claude = path.ancestors().nth(3).unwrap_or(Path::new(""));
     // Without a per-turn value, the account's setting: per model (`modelSettings.<model>.effortLevel`), then the global one.
@@ -538,6 +556,23 @@ pub fn session_digest(app: AppHandle, session_id: String) -> Result<Option<Sessi
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn transcript_digest_reads_again_only_when_the_file_changes() {
+        let dir = std::env::temp_dir().join(format!("iketerm-digest-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("s.jsonl");
+        let turn = |text: &str| format!("{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":\"{text}\"}}}}\n");
+        fs::write(&file, turn("first")).unwrap();
+        assert_eq!(transcript_digest(&file).unwrap().0.messages.len(), 1);
+        // the cache answers while the file is unchanged: drop the cached digest's turns and ask again
+        DIGESTS.lock().unwrap().as_mut().unwrap().get_mut(&file).unwrap().2.messages.clear();
+        assert!(transcript_digest(&file).unwrap().0.messages.is_empty());
+        // a new turn changes the size: the file is read again
+        fs::OpenOptions::new().append(true).open(&file).unwrap().write_all(turn("second").as_bytes()).unwrap();
+        assert_eq!(transcript_digest(&file).unwrap().0.messages.len(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("iketerm-activity-{name}-{}", std::process::id()));
