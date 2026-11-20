@@ -47,7 +47,7 @@ const MARKUP = `<div id="of-app">
         <dt><kbd>⌘/Ctrl</kbd>+<kbd>B</kbd></dt><dd>Menu bên trái</dd>
         <dt><kbd>⌘/Ctrl</kbd>+<kbd>N</kbd></dt><dd>Workspace mới</dd>
         <dt><kbd>Shift</kbd>+<kbd>Tab</kbd></dt><dd>Đi lại / toàn cảnh</dd>
-        <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Đi, <kbd>Shift</kbd> chạy</dd>
+        <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Đi, <kbd>Shift</kbd> chạy,<kbd>Space</kbd> nhảy</dd>
         <dt>Chuột</dt><dd>Nhìn quanh; Esc hiện con trỏ, bấm cảnh để nhìn tiếp</dd>
         <dt>Cuộn</dt><dd>Gần / xa</dd>
         <dt><kbd>E</kbd></dt><dd>Nói chuyện, giao việc ở bàn trống</dd>
@@ -780,6 +780,8 @@ export function mountOffice(root, callbacks, options) {
     "Đi lại / toàn cảnh": "Walk / overview",
     "Đi,": "Walk,",
     chạy: "run",
+    "chạy,": "run,",
+    nhảy: "jump",
     Chuột: "Mouse",
     "Nhìn quanh; Esc hiện con trỏ, bấm cảnh để nhìn tiếp": "Look around; Esc shows the cursor, click the scene to look again",
     Cuộn: "Scroll",
@@ -3216,7 +3218,7 @@ export function mountOffice(root, callbacks, options) {
   /** A short burst of `buf` through a filter, at `pos` in the room (or at the listener when null). */
   function sndHit(buf, type, freq, vol, pos) {
     const L = SND.live,
-      src = Object.assign(AC.createBufferSource(), { buffer: buf, playbackRate: { value: 1 } }),
+      src = Object.assign(AC.createBufferSource(), { buffer: buf }),
       f = Object.assign(AC.createBiquadFilter(), { type }),
       g = AC.createGain();
     f.frequency.value = freq;
@@ -6770,8 +6772,23 @@ export function mountOffice(root, callbacks, options) {
         .addScaledVector(wFwd, iz)
         .addScaledVector(wRight, ix)
         .normalize()
-        .multiplyScalar((run ? RUN_V : WALK_V) * 0.58); // a person's stride
-    WK.vel.lerp(wWant, 1 - Math.exp(-dt * (moving ? 9 : 13)));
+        .multiplyScalar((WALK_V + (RUN_V - WALK_V) * WK.runK) * 0.58); // a person's stride
+    // momentum (master plan B2): a run builds up over about a second, through a jog, and a runner slides to a stop
+    // (by the clock, not the frame step, so a slow frame rate does not slow the build-up)
+    const nowMs = performance.now(),
+      step = Math.min(0.25, (nowMs - (WK.runAt ?? nowMs)) / 1000);
+    WK.runAt = nowMs;
+    WK.runK = run ? Math.min(1, (WK.runK ?? 0) + step) : Math.max(0, (WK.runK ?? 0) - step * 3);
+    const fast = WK.vel.length() > WALK_V * 0.7;
+    WK.vel.lerp(wWant, 1 - Math.exp(-dt * (moving ? (run ? 4 : 9) : fast ? 5 : 13)));
+    // a jump: Space on the ground, a hop of about 40 cm; only the body and the camera rise, the floor rules stay
+    if (WK.keys[" "] && !WK.hop && !WK.jumpV) WK.jumpV = 2.8;
+    if (WK.jumpV || WK.hop) {
+      WK.hop = Math.max(0, (WK.hop ?? 0) + WK.jumpV * dt);
+      WK.jumpV -= 9.8 * dt;
+      if (!WK.hop && WK.jumpV < 0) WK.jumpV = 0;
+      WK.until = Math.max(WK.until, performance.now() + 100);
+    }
     wFrom.x = WK.pos.x;
     wFrom.z = WK.pos.z;
     WK.pos.addScaledVector(WK.vel, dt);
@@ -6792,7 +6809,7 @@ export function mountOffice(root, callbacks, options) {
     if (WK.speed > 0.05) WK.moved = true;
     else if (WK.moved) ((WK.moved = false), walkSave()); // came to rest: the next open starts here
     if (moving || WK.speed > 0.05) WK.until = Math.max(WK.until, performance.now() + 250); // coast to a stop, then rest
-    walkHolder.position.set(WK.pos.x, WK.y, WK.pos.z);
+    walkHolder.position.set(WK.pos.x, WK.y + (WK.hop ?? 0), WK.pos.z);
     walkHolder.rotation.y = WK.yaw;
     const rig = walkRig;
     if (rig?.human) {
@@ -6814,7 +6831,7 @@ export function mountOffice(root, callbacks, options) {
     const sh = 0.45,
       side = sh * walkSight(WK.pos.x, WK.pos.z, WK.pos.x + wRight.x * sh, WK.pos.z + wRight.z * sh);
     wPivot.copy(WK.pos).addScaledVector(wRight, side);
-    wPivot.y = WK.y + 1.55;
+    wPivot.y = WK.y + 1.55 + (WK.hop ?? 0) * 0.6;
     const cp = Math.cos(WK.pitch),
       sp = Math.sin(WK.pitch);
     const far = WK.dist * 0.62; // a person is small on screen: the camera sits closer

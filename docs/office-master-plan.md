@@ -67,8 +67,9 @@ Rules that hold for every item:
 - [x] **B1 Audio** (AAA 13): spatial ambience by room (keyboards, air conditioning, coffee machine), footsteps by
   floor type, rain on glass, small reverb by room size. Web Audio, no new dependency; follows the Office's sound
   switch.
-- [ ] **B2 Movement** (AAA 6): acceleration and braking curves, jog between walk and run, side-steps (strafe), Foot IK
-  on stairs, a small jump.
+- [x] **B2 Movement** (AAA 6): momentum (a run builds up over a second through a jog, a runner slides to a stop) and a
+  jump on Space. Skipped: side-step and Foot IK need clips the pack does not have (no strafe clip; the stairs are
+  ramps, so feet already follow them).
 - [ ] **B3 Interaction** (AAA 4, 9): doors open when approached, E on an empty chair sits, lights by the switch.
 - [ ] **B4 NPC reactions** (AAA 3, 10): people turn their heads to the player when near; walkers avoid each other.
 - [ ] **B5 First-person view** (AAA 15): V switches third/first person.

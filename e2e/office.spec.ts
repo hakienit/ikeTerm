@@ -724,3 +724,23 @@ test("walk view has a soundscape behind the sound switch: room tone, footsteps, 
   await expect.poll(() => page.evaluate(() => !!(window as any).__walk.post.sound.live), { timeout: 10000 }).toBe(false);
   await page.keyboard.up("w");
 });
+
+test("walk view: a run builds up through a jog, and Space jumps", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.locator("#of-walkview").click();
+  await page.locator("#of-c").focus();
+  await page.keyboard.down("Shift");
+  await page.keyboard.down("w");
+  await page.waitForTimeout(400);
+  const early = await page.evaluate(() => (window as any).__walk.WK.runK);
+  await page.waitForTimeout(900);
+  expect(early).toBeLessThan(0.8); // still a jog
+  expect(await page.evaluate(() => (window as any).__walk.WK.runK)).toBe(1);
+  await page.keyboard.up("w");
+  await page.keyboard.up("Shift");
+  await page.keyboard.down(" ");
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.hop ?? 0)).toBeGreaterThan(0.1);
+  await page.keyboard.up(" ");
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.hop ?? 0)).toBe(0);
+});
