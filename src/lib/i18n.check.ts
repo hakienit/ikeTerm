@@ -36,7 +36,10 @@ const missing = [...used].filter((k) => !(k in en));
 eq(missing, [], "keys used in source without an English entry");
 // Keys the code reaches by a variable (a status word, a theme tagline) only need to appear as a literal. The Office's
 // plain JS (scene.js) counts here: the app translates the map names and sets it exports (OFFICE_MAPS).
-const office = files("src/office").filter((f) => f.endsWith(".js")).map((f) => readFileSync(f, "utf8")).join("\n");
+const office = files("src/office")
+  .filter((f) => f.endsWith(".js"))
+  .map((f) => readFileSync(f, "utf8"))
+  .join("\n");
 const unused = Object.keys(en).filter((k) => !used.has(k) && !(text + office).includes(JSON.stringify(k).slice(1, -1)));
 eq(unused, [], "English entries no source file uses");
 
