@@ -45,7 +45,7 @@ test("previews", async ({ page }) => {
             cam = w.WK.on ? w.WK.cam : w.camera0,
             c = w.renderer.domElement,
             shot = (plain: boolean) => {
-              for (const k of off) P[k].allowed = P[k].enabled = !plain;
+              for (const k of off) P[k].allowed = P[k].enabled = P[k].visible = !plain; // a light (gi) goes by visible
               if (move && cam.isPerspectiveCamera) {
                 // a quick turn between two frames, for the motion blur
                 P.draw(cam);

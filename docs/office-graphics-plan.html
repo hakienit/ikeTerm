@@ -71,13 +71,14 @@ const GROUPS = [
   { name: "1. Lighting & Shadows", items: [
     { name: "Tone mapping ACES, bóng mềm PCF từ mặt trời", how: "Đã có từ trước.", st: "done" },
     { name: "Global Illumination: HDRI riêng mỗi bản đồ", how: "Ảnh HDRI 1k Poly Haven của một căn phòng thật, chuẩn độ sáng về cùng mức; ban đêm dùng môi trường chung.", st: "done", maps: true },
-    { name: "Global Illumination: light probe đo trong phòng", how: "Đo một lần mỗi bản đồ: tường màu hắt sáng lên đồ vật và người.", st: "todo" },
+    { name: "Global Illumination: light probe đo trong phòng", how: "Sau khi dựng bản đồ và mỗi lần đổi ánh sáng, chụp cảnh sáu hướng từ giữa sàn thành một light probe: tường, sàn, đồ gỗ hắt màu lên mọi thứ. Một probe cho cả bản đồ; hiệu ứng nhẹ.", st: "done",
+      pv: [[A + "garage-walk-gi-plain.webp", A + "garage-walk-gi-post.webp", "Gara, đi bộ: trái không có probe, phải có ánh sáng hắt ấm từ tường gỗ và sàn"]] },
     { name: "Trần và sàn đổ bóng", how: "Trần và sàn tầng trên quá mỏng nên không đổ bóng: nắng chiếu xuyên trần. Cho chúng đổ bóng để nắng chỉ vào qua cửa sổ và vách kính, thành từng tia sáng thật.", st: "todo" },
     { name: "Bóng của đèn trần gần người chơi, PCSS", how: "Bóng mềm dần theo khoảng cách, chỉ vài đèn gần camera.", st: "todo" },
   ]},
   { name: "2. PBR & Shaders", items: [
-    { name: "PBR đủ map: màu, nhám, normal, AO, kim loại", how: "Model Poly Haven có sẵn phần lớn; bổ sung map còn thiếu cho đồ vẽ bằng code.", st: "todo" },
-    { name: "SSS cho da người", how: "Shader wrap lighting: mép tai, mũi, ngón tay ửng đỏ khi ngược sáng.", st: "todo" },
+    { name: "PBR đủ map: màu, nhám, normal, AO, kim loại", how: "Người đã chuyển từ Lambert sang vật liệu PBR (phản chiếu HDRI). Model Poly Haven có sẵn phần lớn map; còn thiếu cho đồ vẽ bằng code.", st: "doing" },
+    { name: "SSS cho da người", how: "Map đầu (mặt, cổ, tóc) dùng vật liệu physical có sheen nhẹ, cộng ánh sáng vòng qua đường tối, ngả đỏ như khi sáng xuyên qua tai, mũi. Cố ý nhẹ: mạnh hơn làm đầu trọc ửng cam.", st: "done" },
   ]},
   { name: "3. Geometry & Assets", items: [
     { name: "Photogrammetry", how: "Model Poly Haven là ảnh scan thật; thay dần đồ vẽ bằng code bằng model scan.", st: "todo" },
@@ -91,7 +92,7 @@ const GROUPS = [
     { name: "Color grading + film grain + vignette", how: "Mỗi bản đồ một sắc màu (tint, lift, độ bão hòa, tương phản): gara ấm ánh đèn sợi đốt, cao ốc lạnh màu kính. Hạt phim và vignette đậm hơn trong đi bộ.", st: "done",
       pv: [[A + "garage-walk-finish-plain.webp", A + "garage-walk-finish-post.webp", "Gara, đi bộ: trái chưa có finish, phải có grade ấm, vignette, hạt phim"],
            [A + "tower-over-finish-plain.webp", A + "tower-over-finish-post.webp", "Tầng cao ốc, toàn cảnh: grade lạnh, tương phản cao hơn"]] },
-    { name: "Lens flare", how: "Bóng ma và quầng sáng phản chiếu qua tâm khung hình, có viền màu, sinh từ các điểm sáng mà bloom tìm ra (đèn, cửa sổ, mặt trời). Chỉ trong đi bộ; cố ý nhẹ.", st: "done" },
+    { name: "Lens flare", how: "Bóng ma phản chiếu qua tâm khung hình, có viền màu, chỉ từ những điểm sáng hơn hẳn căn phòng (đèn, mặt trời): tường, sàn trắng không tạo flare. Chỉ trong đi bộ. Đã bỏ quầng tròn vì thành vòng cầu vồng giả.", st: "done" },
     { name: "Depth of Field", how: "Chỉ trong đi bộ: lấy nét vào đầu nhân vật, vùng xa nhòe dần theo khoảng cách (đĩa 20 mẫu, dùng depth mà AO đã vẽ).", st: "done",
       pv: [[A + "hq-walk-lens-plain.webp", A + "hq-walk-lens-post.webp", "Trụ sở hai tầng, đi bộ: nhân vật nét, sàn và tường phía xa nhòe"]] },
     { name: "Motion blur", how: "Nhòe theo chuyển động của camera khi xoay hoặc đi, chỉ trong đi bộ. Người đi ngang chưa nhòe theo chuyển động riêng.", st: "done",

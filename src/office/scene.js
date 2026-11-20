@@ -6,6 +6,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
+import { LightProbeGenerator } from "three/addons/lights/LightProbeGenerator.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
@@ -1486,8 +1487,8 @@ export function mountOffice(root, callbacks, options) {
   post.addPass(lens);
   post.addPass(bloom);
   post.addPass(new OutputPass());
-  // The finish, on the tone-mapped picture: a lens flare from the bright spots the bloom found (ghosts and a halo
-  // mirrored through the centre, with a little colour fringe; walk view only), the map's colour grade, a vignette and
+  // The finish, on the tone-mapped picture: a lens flare from the brightest spots the bloom found (ghosts mirrored
+  // through the centre, with a little colour fringe; walk view only), the map's colour grade, a vignette and
   // film grain. ponytail: a parametric grade (tint, lift, saturation, contrast), not a LUT; add LUT files per map if a
   // look needs curves the four numbers cannot give.
   const finish = new ShaderPass({
@@ -1513,7 +1514,8 @@ export function mountOffice(root, callbacks, options) {
       varying vec2 vUv;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
       vec3 fringe(vec2 uv, vec2 dir) {
-        return vec3(texture2D(tFlare, uv + dir).r, texture2D(tFlare, uv).g, texture2D(tFlare, uv - dir).b);
+        // only what is far brighter than the room flares: a white wall or floor gives none
+        return max(vec3(texture2D(tFlare, uv + dir).r, texture2D(tFlare, uv).g, texture2D(tFlare, uv - dir).b) - 2.0, 0.0);
       }
       vec3 lensFlare(vec2 uv) {
         vec2 t = vec2(1.0) - uv, step = (vec2(0.5) - t) * 0.38, dir = normalize(vec2(0.5) - t + 1e-5) * 0.003;
@@ -1522,8 +1524,7 @@ export function mountOffice(root, callbacks, options) {
           vec2 o = fract(t + step * float(i));
           c += fringe(o, dir) * pow(1.0 - length(vec2(0.5) - o) / 0.7071, 2.0);
         }
-        vec2 h = t + normalize(vec2(0.5) - t + 1e-5) * 0.42;
-        return c + fringe(h, dir) * pow(1.0 - length(vec2(0.5) - fract(h)) / 0.7071, 3.0) * 0.5;
+        return c;
       }
       void main() {
         vec4 src = texture2D(tDiffuse, vUv);
@@ -1551,7 +1552,7 @@ export function mountOffice(root, callbacks, options) {
     u.contrast.value = g.contrast;
     u.vignette.value = walk ? 0.28 : 0.14;
     u.grain.value = walk ? 0.03 : 0.018;
-    u.flare.value = walk ? 0.4 : 0;
+    u.flare.value = walk ? 0.5 : 0;
     u.seed.value = (u.seed.value + 7.31) % 1000;
     const c = renderer.domElement;
     u.aspect.value.set(c.width / c.height, 1);
@@ -3974,6 +3975,27 @@ export function mountOffice(root, callbacks, options) {
     t.needsUpdate = true;
     return t;
   }
+  /**
+   * Skin: a physical material with a soft sheen, and light that wraps past the shadow line reddened, as it does
+   * through ears, the nose and fingers (subsurface scattering, faked by wrapped diffuse from each directional light).
+   */
+  const skinMat = (map) => {
+    const m = new THREE.MeshPhysicalMaterial({ map, roughness: 0.5, sheen: 0.25, sheenRoughness: 0.6, sheenColor: new THREE.Color(0xffd6c4) });
+    m.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace(
+        "#include <lights_fragment_end>",
+        `#include <lights_fragment_end>
+        #if NUM_DIR_LIGHTS > 0
+          for (int i = 0; i < NUM_DIR_LIGHTS; i++) {
+            float nl = dot(normal, directionalLights[i].direction);
+            reflectedLight.directDiffuse += directionalLights[i].color * (max(0.0, (nl + 0.6) / 1.6) - max(0.0, nl)) * diffuseColor.rgb * vec3(1.0, 0.5, 0.4) * 0.3;
+          }
+        #endif`,
+      );
+    };
+    m.customProgramCacheKey = () => "skin";
+    return m;
+  };
   const personTex = (k) =>
     (PPL.TEX[k] ??= window.WALK.tex[k] ? Object.assign(PPL.texL.load(window.WALK.tex[k], warm), { colorSpace: THREE.SRGBColorSpace }) : null);
   /** A fresh copy of avatar `id`, 1.75 units tall times `k`, with its mixer. */
@@ -3991,9 +4013,10 @@ export function mountOffice(root, callbacks, options) {
         n.geometry = byMaterial(n.geometry);
         n.material = [].concat(n.material).map((m) => {
           const map = personTex(m.name);
-          return new THREE.MeshLambertMaterial(
-            !map ? { color: 0x8a8a8a } : m.name.endsWith("opacity") ? { map, alphaTest: 0.4, side: THREE.DoubleSide } : { map },
-          );
+          if (!map) return new THREE.MeshStandardMaterial({ color: 0x8a8a8a, roughness: 0.8 });
+          if (m.name.endsWith("opacity")) return new THREE.MeshStandardMaterial({ map, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.7 });
+          // the head map is the face, the neck and the hair: skin lets light through; the body map is mostly cloth
+          return m.name.endsWith("head") ? skinMat(map) : new THREE.MeshStandardMaterial({ map, roughness: 0.78 });
         });
       });
       root.userData.restY = root.getObjectByName("Bip01").position.y;
@@ -4502,7 +4525,7 @@ export function mountOffice(root, callbacks, options) {
    * the generic room. Undefined until loaded. Each is read once and kept.
    * ponytail: plain mean over the equirect pixels, no cos-latitude weight; weight it if a sky-heavy photo looks off.
    */
-  const HDRI_MEAN = 0.5;
+  const HDRI_MEAN = 0.4;
   function hdri(id) {
     if (!id) return;
     REAL.hdri ??= {};
@@ -4522,6 +4545,32 @@ export function mountOffice(root, callbacks, options) {
     }
     return REAL.hdri[id] ?? undefined;
   }
+  /**
+   * Bounce light: once a map is built and after each change of light, the scene is photographed in six directions from
+   * the middle of the floor and turned into a light probe, so walls, floor and furniture tint what stands among them
+   * (coloured light from a brick wall, warm light off a wooden floor). ponytail: one probe for the whole map; a grid
+   * of probes would let each room keep its own colour.
+   */
+  const giRT = new THREE.WebGLCubeRenderTarget(32, { type: THREE.HalfFloatType }),
+    giCam = new THREE.CubeCamera(0.1, 120, giRT),
+    gi = new THREE.LightProbe();
+  gi.intensity = 0;
+  scene.add(gi);
+  let giTimer = 0;
+  function giUpdate() {
+    clearTimeout(giTimer);
+    giTimer = setTimeout(async () => {
+      if (!world || !REAL.center || gone) return;
+      giCam.position.copy(REAL.center).setY(1.4);
+      gi.intensity = 0; // the probe does not light its own photograph
+      giCam.update(renderer, scene);
+      const p = await LightProbeGenerator.fromCubeRenderTarget(renderer, giRT);
+      if (gone) return;
+      gi.sh.copy(p.sh);
+      gi.intensity = 0.8;
+      invalidate();
+    }, 400);
+  }
   /** Lights the scene with the map's HDRI by day once it is loaded; with the generic room otherwise, dimmed at night. */
   function envApply() {
     if (!REAL.env) return;
@@ -4529,6 +4578,7 @@ export function mountOffice(root, callbacks, options) {
       h = !night && hdri(MAPS[WK.map]?.hdri);
     scene.environment = h ? h.tex : REAL.env;
     scene.environmentIntensity = 0.42 * (night ? 0.35 : 1) * (h ? h.scale : 1);
+    giUpdate();
   }
   /** Physical materials, no outlines, shadows from one sun, a room environment. Runs after each build in people mode. */
   function peopleReal() {
@@ -6762,7 +6812,7 @@ export function mountOffice(root, callbacks, options) {
         camera0: camera,
         setMap,
         /** The post-processing passes, for the before/after previews of docs/office-graphics-plan.html (e2e/office-look.spec.ts). */
-        post: { ao, volume, lens, bloom, finish, draw },
+        post: { ao, volume, lens, bloom, finish, draw, gi },
         feed(d) {
           fed = d;
           update(d);
@@ -7798,6 +7848,8 @@ export function mountOffice(root, callbacks, options) {
     for (const pass of post.passes) pass.dispose();
     post.dispose();
     for (const h of Object.values(REAL.hdri ?? {})) h?.tex.dispose();
+    clearTimeout(giTimer);
+    giRT.dispose();
     renderer.dispose();
     renderer.forceContextLoss(); // dispose() alone keeps the WebGL context; browsers cap live contexts
     AC?.close();
