@@ -133,6 +133,10 @@ export function personType(
 
 /** Every map in menu order: its id, its id in the layout drafts ("" for none), its name and its draft set. */
 export const OFFICE_MAPS: [id: string, code: string, name: string, set: string][];
+/** The maps chosen in Settings → Asset Office, in menu order; ["strip"] when none is. */
+export function activeMaps(): string[];
+/** Saves the chosen maps (none: the original only) and rebuilds a mounted Office view. */
+export function setActiveMaps(ids: string[]): void;
 /** The scenery each map draws of its own, by map id. */
 export const OFFICE_MAP_ENV: Record<string, string[]>;
 /** The scenery the shared code draws on every map. */

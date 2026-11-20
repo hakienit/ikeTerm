@@ -329,6 +329,22 @@ export const OFFICE_MAPS = [
   ["sea", "M9", "Thành phố dưới biển", "Vĩ mô"],
   ["planet", "M10", "Hành tinh tí hon", "Vĩ mô"],
 ];
+/** The maps chosen in Settings → Asset Office (localStorage "office.maps"), in menu order; the original when none is. */
+export function activeMaps() {
+  let on = [];
+  try {
+    on = JSON.parse(localStorage.getItem("office.maps") ?? "[]");
+  } catch {}
+  const ids = OFFICE_MAPS.map((m) => m[0]).filter((id) => on.includes(id));
+  return ids.length ? ids : ["strip"];
+}
+/** Saves the chosen maps and tells a mounted Office view, which builds its menu (and map, if dropped) again. */
+export function setActiveMaps(ids) {
+  try {
+    localStorage.setItem("office.maps", JSON.stringify(ids));
+  } catch {}
+  dispatchEvent(new Event("office-maps"));
+}
 /**
  * What lies outside each map, so that no two look alike (the user: "phải khác biệt mỗi map"). The ground, the street,
  * the lamps, what stands on the pavement, and the buildings across the street and behind.
@@ -1859,8 +1875,10 @@ export function mountOffice(root, callbacks, options) {
       YD = 6;
     // The map contract (spec 5.2): the map decides where things stand and draws its own shell; the code below draws what
     // every map shares (lobby, project rooms with their worktree corners, Monitor room, yard) at the places it returns.
-    WK.map ??= new URLSearchParams(location.hash.slice(1)).get("map") || store("office.map") || "strip";
-    if (!MAPS[WK.map]) WK.map = "strip";
+    const asked = new URLSearchParams(location.hash.slice(1)).get("map"), // the preview and the map shots name any map
+      on = activeMaps();
+    WK.map ??= asked || store("office.map");
+    if (!MAPS[WK.map] || (WK.map !== asked && !on.includes(WK.map))) ((WK.map = on[0]), (WK.respawn = true));
     WK.zones = [];
     WK.pmSpawn = null;
     const LAY = (WK.lay = MAPS[WK.map].layout({ T, plans, LW, LD, st, GAP, YD, maxD, rowW, glassMap }));
@@ -6394,19 +6412,29 @@ export function mountOffice(root, callbacks, options) {
   let mapSel = null,
     whoSel = null,
     pmSel = null;
+  let mapKey = "";
+  onWin("office-maps", () => T_CUR && build(T_CUR));
   walkMapChips = () => {
-    if (!mapSel) {
-      const el = document.createElement("div");
+    const on = activeMaps();
+    if (!mapSel || mapKey !== on.join()) {
+      mapKey = on.join();
+      $("mappv")?.remove();
+      const el = document.createElement("div"),
+        was = $("map"); // built again for other chosen maps: in the same place, above the PM menu
       el.className = "dd";
+      if (was) was.replaceWith(el);
+      else $("aSeason").before(el);
       el.id = "of-map";
-      $("aSeason").before(el);
-      const sets = [...new Set(OFFICE_MAPS.map((m) => m[3]))];
+      const sets = [...new Set(OFFICE_MAPS.filter((m) => on.includes(m[0])).map((m) => m[3]))];
       mapSel = dropdown(
         el,
         tr("Bản đồ"),
         sets.map((set) => ({
           label: tr(set),
-          items: OFFICE_MAPS.filter((m) => m[3] === set && MAPS[m[0]]).map(([id, code]) => [id, (code ? code + " · " : "") + tr(MAPS[id].name)]),
+          items: OFFICE_MAPS.filter((m) => m[3] === set && MAPS[m[0]] && on.includes(m[0])).map(([id, code]) => [
+            id,
+            (code ? code + " · " : "") + tr(MAPS[id].name),
+          ]),
         })),
       );
       mapSel.onchange = () => setMap(mapSel.value);

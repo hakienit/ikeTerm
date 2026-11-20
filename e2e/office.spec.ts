@@ -527,7 +527,10 @@ test("in walk view, moving the mouse over the scene looks around without a click
 });
 
 test("in English the walk view, its maps and its checkpoints speak English", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
+  await page.addInitScript(async () => {
+    localStorage.setItem("iketerm.lang", "en");
+    localStorage.setItem("office.maps", JSON.stringify((await import("/src/office/scene.js")).OFFICE_MAPS.map((m: string[]) => m[0])));
+  });
   await boot(page);
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Office" }).click();
   const walk = page.locator("#of-walkview");
@@ -594,6 +597,32 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
   await expect(page.locator("#of-walklist button").first()).toHaveText("1 PM room");
   await page.keyboard.press("n");
   await expect(page.locator("#of-walktoast")).toHaveText("No agent is waiting for you");
+});
+
+test("the Office menu offers only the maps chosen in Settings, the original when none is", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  const options = page.locator("#of-map [role=option]");
+  await expect(options).toHaveText(["Dãy phòng"], { timeout: 20000 });
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Asset Office" }).click();
+  await settings.getByRole("button", { name: "Tải bản xem trước" }).click();
+  const maps = settings.getByRole("region", { name: "Bản đồ" });
+  await expect(maps.getByText(/Chưa chọn bản đồ nào/)).toBeVisible({ timeout: 60_000 });
+  await maps.getByRole("button", { name: "Dùng Trung tâm NOC" }).click();
+  await maps.getByRole("button", { name: "Dùng Sàn mở" }).click();
+  // the chosen maps are a group of their own, first, in menu order
+  await expect(maps.locator("h4").first()).toHaveText(/^Đang dùng 2/);
+  await expect(maps.getByRole("group", { name: "Đang dùng" }).locator("code")).toHaveText(["IT1", "IT2"]);
+  await expect(maps.getByRole("button", { name: "Dùng Sàn mở" })).toHaveAttribute("aria-pressed", "true");
+  await expect(maps.getByText(/Chưa chọn bản đồ nào/)).toBeHidden();
+  // the open Office follows at once: its menu, and its map (NOC, chosen first, once the original was no longer chosen)
+  await expect(options).toHaveText(["IT1 · Sàn mở", "IT2 · Trung tâm NOC"]);
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.map)).toBe("noc");
+  await page.reload();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await expect(options).toHaveText(["IT1 · Sàn mở", "IT2 · Trung tâm NOC"], { timeout: 20000 });
 });
 
 test("an idle background session in the yard never stops the Office from drawing", async ({ page }) => {

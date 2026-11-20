@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { en } from "@/lib/en";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { ENV_SHARED, OFFICE_MAP_ENV, OFFICE_MAPS } from "@/office/scene.js";
+import { ENV_SHARED, OFFICE_MAP_ENV, OFFICE_MAPS, setActiveMaps } from "@/office/scene.js";
 
 /** What each clip in people/clips/ is for (see sitClip and stepPeople in src/office/scene.js). */
 const CLIPS: Record<string, string> = {
@@ -412,13 +412,27 @@ const SOURCE: Record<Kind, string> = {
   models: "Poly Haven · CC0",
 };
 /** Each map's overview without people, taken by e2e/office-people.spec.ts with MAP_SHOTS=1. */
-const MAP_ITEMS: Item[] = OFFICE_MAPS.map(([id, code, name, set]) => ({ id: code || id, name, set, src: `/office/maps/${id}.webp` }));
+const MAP_ITEMS: Item[] = OFFICE_MAPS.map(([id, code, name, set]) => ({ id: code || id, key: id, name, set, src: `/office/maps/${id}.webp` }));
+/** The maps chosen for the Office menu, as saved (empty: the Office view uses the original). */
+function chosenMaps(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem("office.maps") ?? "[]");
+  } catch {
+    return [];
+  }
+}
 /**
  * The sub-groups of a kind, or null for one flat list: maps by the draft set they come from (as in the drafts page),
  * scenery by where it is drawn: shared by several maps, one map's own, or no map yet.
  */
-function groupsOf(kind: Kind, items: Item[]): [string, Item[]][] | null {
-  if (kind === "maps") return [...new Set(items.map((it) => it.set!))].map((set) => [tr(set), items.filter((it) => it.set === set)]);
+function groupsOf(kind: Kind, items: Item[], chosen: string[] = []): [string, Item[]][] | null {
+  if (kind === "maps") {
+    const rest = items.filter((it) => !chosen.includes(it.key!));
+    return [
+      [tr("Đang dùng"), items.filter((it) => chosen.includes(it.key!))] as [string, Item[]],
+      ...[...new Set(rest.map((it) => it.set!))].map((set): [string, Item[]] => [tr(set), rest.filter((it) => it.set === set)]),
+    ].filter(([, l]) => l.length);
+  }
   if (kind !== "models" && kind !== "textures") return null;
   const users = (id: string) => Object.keys(OFFICE_MAP_ENV).filter((m) => OFFICE_MAP_ENV[m].includes(id)),
     shared = (id: string) => kind === "textures" || ENV_SHARED.includes(id) || users(id).length > 1, // every material is read for every map
@@ -431,11 +445,38 @@ function groupsOf(kind: Kind, items: Item[]): [string, Item[]][] | null {
 }
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").toLowerCase();
 
-function Grid({ items, wide, onOpen }: { items: Item[]; wide?: boolean; onOpen: (it: Item) => void }) {
+function Grid({
+  items,
+  wide,
+  onOpen,
+  chosen,
+  onChoose,
+}: {
+  items: Item[];
+  wide?: boolean;
+  onOpen: (it: Item) => void;
+  chosen?: string[];
+  onChoose?: (it: Item) => void;
+}) {
   return (
     <ul className={cn("grid gap-2", wide ? "grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))]")}>
       {items.map((it) => (
-        <li key={it.id}>
+        <li key={it.id} className="relative">
+          {onChoose && (
+            <button
+              type="button"
+              onClick={() => onChoose(it)}
+              aria-pressed={chosen!.includes(it.key!)}
+              aria-label={tr("Dùng {name}", { name: tr(it.name) })}
+              title={tr("Dùng trong Office")}
+              className={cn(
+                "absolute top-1.5 right-1.5 z-10 grid size-6 place-items-center rounded-md border bg-background/80 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                chosen!.includes(it.key!) && "border-primary bg-primary text-primary-foreground",
+              )}
+            >
+              {chosen!.includes(it.key!) && <Check className="size-4" />}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onOpen(it)}
@@ -509,6 +550,12 @@ export function OfficeAssets() {
   const [kind, setKind] = useState<Kind | "all">("all");
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<(Item & { kind: Kind }) | null>(null);
+  const [chosen, setChosen] = useState(chosenMaps);
+  const choose = (it: Item) => {
+    const next = chosen.includes(it.key!) ? chosen.filter((id) => id !== it.key) : [...chosen, it.key!];
+    setChosen(next);
+    setActiveMaps(next);
+  };
   const start = () => {
     setBusy(true);
     setError(false);
@@ -570,18 +617,23 @@ export function OfficeAssets() {
       </div>
       {shown.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có asset nào khớp.")}</p>}
       {shown.map(([k, label]) =>
-        groupsOf(k, lists[k]) ? (
+        groupsOf(k, lists[k], chosen) ? (
           <section key={k} aria-label={tr(label)} className="flex flex-col gap-3">
             <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
               {tr(label)} · {lists[k].length}
               {size[k] ? ` · ${size[k]!.toFixed(1)} MB` : ""}
             </h3>
-            {groupsOf(k, lists[k])!.map(([name, items]) => (
+            {k === "maps" && !chosen.length && (
+              <p className="text-xs text-muted-foreground">
+                {tr("Chưa chọn bản đồ nào: Office dùng Dãy phòng. Chọn nhiều bản đồ để đổi qua lại trong Office.")}
+              </p>
+            )}
+            {groupsOf(k, lists[k], chosen)!.map(([name, items]) => (
               <div key={name} role="group" aria-label={name} className="flex flex-col gap-1.5">
                 <h4 className="text-xs font-medium">
                   {name} <span className="text-muted-foreground tabular-nums">{items.length}</span>
                 </h4>
-                <Grid items={items} wide onOpen={(it) => setOpen({ ...it, kind: k })} />
+                <Grid items={items} wide onOpen={(it) => setOpen({ ...it, kind: k })} {...(k === "maps" && { chosen, onChoose: choose })} />
               </div>
             ))}
           </section>
