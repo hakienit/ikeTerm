@@ -775,10 +775,11 @@ pub fn file_diff(path: String, file: String, untracked: bool, ignore_ws: bool, s
     file_diff_side(&path, &file, untracked, ignore_ws, staged)
 }
 
-/// Bytes of every file under `dir`. Symlinks are counted, not followed.
-/// ponytail: apparent size, and a hard link (pnpm) counts once per link. Count disk blocks if the numbers look too big.
+/// Disk use of every file under `dir`, as `du` counts it: allocated blocks, each hard-linked file once.
+/// Cargo hard-links its build output, so counting per link doubled `target/`. Symlinks are counted, not followed.
 fn dir_size(dir: &Path) -> u64 {
     let mut total = 0;
+    let mut seen = std::collections::HashSet::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         let Ok(entries) = fs::read_dir(&d) else { continue };
@@ -788,11 +789,26 @@ fn dir_size(dir: &Path) -> u64 {
             if m.is_dir() {
                 stack.push(e.path());
             } else {
-                total += m.len();
+                total += disk_bytes(&m, &mut seen);
             }
         }
     }
     total
+}
+
+#[cfg(unix)]
+fn disk_bytes(m: &fs::Metadata, seen: &mut std::collections::HashSet<(u64, u64)>) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    if m.nlink() > 1 && !seen.insert((m.dev(), m.ino())) {
+        return 0;
+    }
+    m.blocks() * 512
+}
+
+/// ponytail: apparent size on Windows, hard links counted per link. Use file IDs if a Windows worktree looks too big.
+#[cfg(not(unix))]
+fn disk_bytes(m: &fs::Metadata, _seen: &mut std::collections::HashSet<(u64, u64)>) -> u64 {
+    m.len()
 }
 
 /// Disk use of each worktree folder in bytes, one after another. A missing folder is left out.
@@ -1478,5 +1494,18 @@ mod tests {
         assert_eq!(git(repo_str, &["show", "stash@{0}:a.txt"]).unwrap(), "changed", "tracked edit is kept");
         assert_eq!(git(repo_str, &["show", "stash@{0}^3:x.txt"]).unwrap(), "x", "untracked file is kept");
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dir_size_counts_a_hard_linked_file_once() {
+        let dir = std::env::temp_dir().join(format!("iketerm-dirsize-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a"), vec![1u8; 100_000]).unwrap();
+        let one = super::dir_size(&dir);
+        fs::hard_link(dir.join("a"), dir.join("b")).unwrap();
+        assert_eq!(super::dir_size(&dir), one, "a hard link adds no disk use");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
