@@ -607,7 +607,6 @@ test("the Office menu offers only the maps chosen in Settings, the original when
   await page.getByRole("button", { name: "Cài đặt" }).click();
   const settings = page.getByRole("region", { name: "Cài đặt" });
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Asset Office" }).click();
-  await settings.getByRole("button", { name: "Tải bản xem trước" }).click();
   const maps = settings.getByRole("region", { name: "Bản đồ" });
   await expect(maps.getByText(/Chưa chọn bản đồ nào/)).toBeVisible({ timeout: 60_000 });
   await maps.getByRole("button", { name: "Dùng Trung tâm NOC" }).click();

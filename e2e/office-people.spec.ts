@@ -86,37 +86,45 @@ test("with the people file, the Office seats a person for every agent and Settin
   await page.getByRole("button", { name: "Cài đặt" }).click();
   const settings = page.getByRole("region", { name: "Cài đặt" });
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Asset Office" }).click();
-  await settings.getByRole("button", { name: "Tải bản xem trước" }).click();
-  await expect(settings.locator("[aria-busy=false]")).toBeVisible({ timeout: 120_000 });
-  // every map, one page of people (16 of 40) and the 13 clips, and every material and scenery model, grouped by map
+  const kinds = settings.getByRole("group", { name: "Loại asset" });
   const env = await page.evaluate(async () => {
     const E = (await import("/src/office/scene.js")).OFFICE_ENV;
-    return { all: Object.values(E).flat().length, materials: E.materials.length, maps: (await import("/src/office/scene.js")).OFFICE_MAPS.length };
+    return { all: Object.values(E).flat().length, materials: E.materials.length };
   });
-  await expect(settings.locator("img")).toHaveCount(env.maps + 16 + 13 + env.all);
-  // each map is a picture of its overview, under its id in the drafts
+  // maps are files and show at once; nothing else is drawn until its kind is chosen
   const maps = settings.getByRole("region", { name: "Bản đồ" });
   const order: string[] = await page.evaluate(async () => (await import("/src/office/scene.js")).OFFICE_MAPS.map((m: string[]) => m[1] || m[0]));
   await expect(maps.locator("code")).toHaveText(order);
-  // grouped by draft set, as on the drafts page; scenery by the maps that draw it
+  await expect(settings.locator("img")).toHaveCount(order.length);
+  await expect(kinds.getByRole("button", { name: "Nhân vật", exact: true })).toBeVisible(); // no count: not drawn yet
+  // grouped by draft set, as on the drafts page
   await expect(maps.locator("h4")).toHaveText([/^Gốc/, /^Văn phòng IT/, /^Bộ 1 · A–J/, /^Bộ 2 · K–T/, /^Vĩ mô/]);
+  await expect
+    .poll(() => maps.locator("img").evaluateAll((l) => l.map((i) => (i as HTMLImageElement).naturalWidth)), { timeout: 20_000 })
+    .toEqual(Array(order.length).fill(1600));
+  // scenery by the maps that draw it: the street round every building is shared; the open floor's low wooden cabinet is its own
+  await kinds.getByRole("button", { name: /Nội thất/ }).click();
+  await expect(settings.locator("[aria-busy=false]")).toBeVisible({ timeout: 120_000 });
   const models = settings.getByRole("region", { name: "Nội thất" });
-  await expect(models.getByRole("group", { name: "Dùng chung nhiều bản đồ" })).toBeVisible();
-  // the street round every building is shared; the open floor's low wooden cabinet is its own
+  await expect(settings.locator("img")).toHaveCount(env.all - env.materials); // every model, in its groups
+  await expect(models).toContainText(`Nội thất · ${env.all - env.materials}`);
   await expect(models.getByRole("group", { name: "Dùng chung nhiều bản đồ" }).getByRole("button", { name: "Đèn đường", exact: true })).toBeVisible();
   await expect(models.getByRole("group", { name: "IT1 · Sàn mở" }).getByRole("button", { name: "Tủ gỗ thấp" })).toBeVisible();
+  await kinds.getByRole("button", { name: /Vật liệu/ }).click();
   await expect(settings.getByRole("region", { name: "Vật liệu" }).getByRole("group", { name: "Dùng chung nhiều bản đồ" })).toContainText("Nhựa đường");
-  expect(await maps.locator("img").evaluateAll((l) => l.map((i) => (i as HTMLImageElement).naturalWidth))).toEqual(Array(order.length).fill(1600));
-  await expect(settings.getByRole("region", { name: "Nội thất" })).toContainText(`Nội thất · ${env.all - env.materials}`);
+  // one page of people (16 of 40)
+  await kinds.getByRole("button", { name: /Nhân vật/ }).click();
+  await expect(settings.locator("[aria-busy=false]")).toBeVisible({ timeout: 120_000 });
   const people = settings.getByRole("region", { name: "Nhân vật" });
   await expect(people).toContainText("Nhân vật · 40");
+  await expect(people.locator("img")).toHaveCount(16);
   await people.getByRole("button", { name: "Trang sau" }).click();
   await people.getByRole("button", { name: "Trang sau" }).click();
   await expect(people.locator("img")).toHaveCount(8);
   await expect(people.getByRole("button", { name: "Trang sau" })).toBeDisabled();
-  await people.getByRole("button", { name: "Trang trước" }).click();
-  await people.getByRole("button", { name: "Trang trước" }).click();
   // a clip has a picture of its pose, and opens as a moving preview
+  await kinds.getByRole("button", { name: /Hoạt cảnh/ }).click();
+  await expect(settings.locator("[aria-busy=false]")).toBeVisible({ timeout: 120_000 });
   const clips = settings.getByRole("region", { name: "Hoạt cảnh" });
   await expect(clips.locator("img")).toHaveCount(13);
   await clips.screenshot({ path: "test-results/office-assets-clips.png" });
@@ -143,11 +151,8 @@ test("with the people file, the Office seats a person for every agent and Settin
   await page.getByRole("dialog").screenshot({ path: "test-results/office-assets-typing.png" });
   await page.keyboard.press("Escape");
   await settings.screenshot({ path: "test-results/office-assets.png" });
-  // the filter: by kind, then by text without accents; a picture opens large
-  const kinds = settings.getByRole("group", { name: "Loại asset" });
-  await kinds.getByRole("button", { name: /Nội thất/ }).click();
-  await expect(settings.locator("img")).toHaveCount(env.all - env.materials); // every model, in its groups
-  await kinds.getByRole("button", { name: /Tất cả/ }).click();
+  // the filter: by text without accents, in the chosen kind; a picture opens large
+  await kinds.getByRole("button", { name: /Nhân vật/ }).click();
   await settings.getByLabel("Lọc asset").fill("nu vest");
   await expect(settings.locator("img")).toHaveCount(3);
   await settings.getByLabel("Lọc asset").press("Enter");
@@ -156,6 +161,21 @@ test("with the people file, the Office seats a person for every agent and Settin
   await settings.locator("li button").first().click();
   await expect(page.getByRole("dialog").getByRole("img", { name: /Nữ · vest/ })).toBeVisible();
   await page.screenshot({ path: "test-results/office-assets-open.png" });
+  // the chips never sit under the map cards' check marks when the list scrolls
+  await page.keyboard.press("Escape");
+  await settings.getByLabel("Lọc asset").fill("");
+  await kinds.getByRole("button", { name: /Bản đồ/ }).click();
+  // scroll the check mark of a map card right under the chips, which stay at the top
+  const under = await maps.getByRole("button", { name: "Dùng Phòng máy chủ" }).evaluate((b) => {
+    let el = b.parentElement!;
+    while (el.scrollHeight <= el.clientHeight || getComputedStyle(el).overflowY === "visible") el = el.parentElement!;
+    const chips = document.querySelector("[role=group][aria-label='Loại asset']")!.closest(".sticky")!;
+    // twice: the first scroll may only bring the chips to where they stick
+    for (let i = 0; i < 2; i++) el.scrollBy(0, b.getBoundingClientRect().top - chips.getBoundingClientRect().top - 12);
+    const mark = b.getBoundingClientRect();
+    return document.elementFromPoint(mark.x + mark.width / 2, mark.y + mark.height / 2)?.closest(".sticky") === chips ? "chips" : "card";
+  });
+  expect(under).toBe("chips");
   expect(errors).toEqual([]);
 });
 

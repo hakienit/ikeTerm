@@ -121,7 +121,6 @@ const USES: Record<string, string> = {
 };
 
 type Item = { id: string; name: string; src: string; key?: string; set?: string };
-type Catalog = { people: Item[]; clips: Item[]; textures: Item[]; models: Item[]; mb: [number, number]; done: boolean };
 type Walk = {
   fbx: Record<string, string>;
   tex: Record<string, string>;
@@ -131,11 +130,10 @@ type Env = { tex: Record<string, { id: string; map: string }>; models: Record<st
 type Three = typeof import("three");
 type Obj = import("three").Object3D;
 
-/** The finished catalogue, kept for the life of the page: drawing 26 people takes a few seconds. */
-let kept: Catalog | null = null;
-
-/** three.js, its loaders and both asset files, read once. */
-async function kit() {
+/** three.js, its loaders and both asset files, read once for the life of the page. */
+let kitRead: ReturnType<typeof readKit> | null = null;
+const kit = () => (kitRead ??= readKit());
+async function readKit() {
   const [{ OFFICE_PEOPLE, officeEnv, officePeople, personType }, THREE, { FBXLoader }, { GLTFLoader }] = await Promise.all([
     import("@/office/scene.js"),
     import("three"),
@@ -288,65 +286,84 @@ async function actor(tools: Kit) {
   return { ...p, group, play, hands, view };
 }
 
-/** Reads both asset files and draws one picture of every person, clip and model, calling `on` after each. */
-async function load(on: (c: Catalog) => void) {
-  const tools = await kit(),
-    { OFFICE_PEOPLE, THREE, GLTFLoader, walk, env } = tools;
-  const chars = (o: Record<string, string>) => Object.values(o).reduce((n, s) => n + s.length, 0) / 1e6;
-  const cat: Catalog = {
-    people: [],
-    clips: [],
-    textures: Object.entries(env?.tex ?? {}).map(([k, t]) => ({ id: t.id, key: k, name: USES[k] ?? k, src: t.map })),
-    models: [],
-    mb: [chars(walk.fbx) + chars(walk.tex) + JSON.stringify(walk.clips).length / 1e6, env ? chars(env.models) + JSON.stringify(env.tex).length / 1e6 : 0],
-    done: false,
-  };
-  const step = () => (on({ ...cat }), new Promise((r) => setTimeout(r)));
-  await step();
+/** The pictures drawn so far, by kind, kept for the life of the page: drawing 40 people takes a few seconds. */
+const drawn: Partial<Record<Kind, Item[]>> = {};
+const finished = new Set<Kind>();
+/** MB of the people's file and of the scenery's, once read. */
+let sizes: Partial<Record<Kind, number>> = {};
+/** One kind is drawn at a time, in the order asked: two at once would only slow both. */
+let queue: Promise<unknown> = Promise.resolve();
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }),
-    scene = stage(THREE);
-  /** Draws `o` seen from `dir`, framed on `box`, into a picture of w by h pixels. */
-  const shot = (o: Obj, wpx: number, hpx: number, box: import("three").Box3, dir: [number, number, number]) => {
-    renderer.setSize(wpx, hpx, false);
-    scene.add(o);
-    renderer.render(scene, frame(THREE, box, dir, wpx / hpx));
-    scene.remove(o);
-    return renderer.domElement.toDataURL("image/webp", 0.92);
-  };
-
-  for (const [id, [name]] of Object.entries(OFFICE_PEOPLE)) {
-    if (!walk.fbx[id]) continue;
-    const p = await person(tools, id);
-    // The rest pose is arms out: stand the person as the idle clip starts.
-    p.mixer.clipAction(clipOf(tools, "idle_neutral_01", p.k)).play();
-    p.mixer.setTime(0);
-    cat.people.push({ id, name, src: shot(p.root, 720, 1080, p.box, [0.25, 0.05, 1]) });
-    scrap(p.root);
-    await step();
-  }
-  // every clip, as one pose from its middle
-  const a = await actor(tools);
-  for (const id of Object.keys(walk.clips)) {
-    a.play(id);
-    a.mixer.setTime(walk.clips[id].d * 0.4);
-    a.hands(1.3);
-    const v = a.view();
-    cat.clips.push({ id, name: CLIPS[id] ?? "Chưa dùng", src: shot(a.group, 720, 1080, v.box, v.dir) });
-    await step();
-  }
-  scrap(a.group);
-  for (const [id, text] of Object.entries(env?.models ?? {})) {
-    const g = await new Promise<{ scene: Obj } | null>((ok) => new GLTFLoader().parse(text, "", ok, () => ok(null)));
-    if (!g) continue;
-    cat.models.push({ id, name: USES[id] ?? id, src: shot(g.scene, 960, 720, new THREE.Box3().setFromObject(g.scene), [0.8, 0.45, 1]) });
-    scrap(g.scene);
-    await step();
-  }
-  renderer.dispose();
-  renderer.forceContextLoss();
-  cat.done = true;
-  on((kept = { ...cat }));
+/** Reads the asset files once and draws one picture of every item of `kind` (not maps: those are files), calling `on` after each. */
+function draw(kind: Exclude<Kind, "maps">, on: () => void): Promise<void> {
+  const run = queue
+    .catch(() => {})
+    .then(async () => {
+      if (finished.has(kind)) return on();
+      const tools = await kit(),
+        { OFFICE_PEOPLE, THREE, GLTFLoader, walk, env } = tools;
+      const chars = (o: Record<string, string>) => Object.values(o).reduce((n, s) => n + s.length, 0) / 1e6;
+      sizes = {
+        people: chars(walk.fbx) + chars(walk.tex) + JSON.stringify(walk.clips).length / 1e6,
+        models: env ? chars(env.models) + JSON.stringify(env.tex).length / 1e6 : 0,
+      };
+      const items: Item[] = (drawn[kind] = []);
+      const step = () => (on(), new Promise((r) => setTimeout(r)));
+      if (kind === "textures") items.push(...Object.entries(env?.tex ?? {}).map(([k, t]) => ({ id: t.id, key: k, name: USES[k] ?? k, src: t.map })));
+      else {
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }),
+          scene = stage(THREE);
+        /** Draws `o` seen from `dir`, framed on `box`, into a picture of w by h pixels. */
+        const shot = (o: Obj, wpx: number, hpx: number, box: import("three").Box3, dir: [number, number, number]) => {
+          renderer.setSize(wpx, hpx, false);
+          scene.add(o);
+          renderer.render(scene, frame(THREE, box, dir, wpx / hpx));
+          scene.remove(o);
+          return renderer.domElement.toDataURL("image/webp", 0.92);
+        };
+        try {
+          if (kind === "people")
+            for (const [id, [name]] of Object.entries(OFFICE_PEOPLE)) {
+              if (!walk.fbx[id]) continue;
+              const p = await person(tools, id);
+              // The rest pose is arms out: stand the person as the idle clip starts.
+              p.mixer.clipAction(clipOf(tools, "idle_neutral_01", p.k)).play();
+              p.mixer.setTime(0);
+              items.push({ id, name, src: shot(p.root, 720, 1080, p.box, [0.25, 0.05, 1]) });
+              scrap(p.root);
+              await step();
+            }
+          if (kind === "clips") {
+            // every clip, as one pose from its middle
+            const a = await actor(tools);
+            for (const id of Object.keys(walk.clips)) {
+              a.play(id);
+              a.mixer.setTime(walk.clips[id].d * 0.4);
+              a.hands(1.3);
+              const v = a.view();
+              items.push({ id, name: CLIPS[id] ?? "Chưa dùng", src: shot(a.group, 720, 1080, v.box, v.dir) });
+              await step();
+            }
+            scrap(a.group);
+          }
+          if (kind === "models")
+            for (const [id, text] of Object.entries(env?.models ?? {})) {
+              const g = await new Promise<{ scene: Obj } | null>((ok) => new GLTFLoader().parse(text, "", ok, () => ok(null)));
+              if (!g) continue;
+              items.push({ id, name: USES[id] ?? id, src: shot(g.scene, 960, 720, new THREE.Box3().setFromObject(g.scene), [0.8, 0.45, 1]) });
+              scrap(g.scene);
+              await step();
+            }
+        } finally {
+          renderer.dispose();
+          renderer.forceContextLoss();
+        }
+      }
+      finished.add(kind);
+      on();
+    });
+  queue = run;
+  return run;
 }
 
 /** Clip `clip` playing on the default PM, for as long as this is on screen. */
@@ -470,7 +487,7 @@ function Grid({
               aria-label={tr("Dùng {name}", { name: tr(it.name) })}
               title={tr("Dùng trong Office")}
               className={cn(
-                "absolute top-1.5 right-1.5 z-10 grid size-6 place-items-center rounded-md border bg-background/80 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "absolute top-1.5 right-1.5 z-[1] grid size-6 place-items-center rounded-md border bg-background/80 outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 chosen!.includes(it.key!) && "border-primary bg-primary text-primary-foreground",
               )}
             >
@@ -542,12 +559,14 @@ function Paged({
   );
 }
 
-/** Settings → Asset Office: every person, clip, material and piece of furniture the Office view draws, with a picture. */
+/**
+ * Settings → Asset Office: every map, person, clip, material and piece of furniture the Office view draws, with a picture.
+ * Maps are files and show at once; the other kinds are drawn when their chip is chosen, one kind at a time.
+ */
 export function OfficeAssets() {
-  const [cat, setCat] = useState<Catalog | null>(kept);
-  const [busy, setBusy] = useState(false);
+  const [, redraw] = useState(0);
   const [error, setError] = useState(false);
-  const [kind, setKind] = useState<Kind | "all">("all");
+  const [kind, setKind] = useState<Kind>("maps");
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<(Item & { kind: Kind }) | null>(null);
   const [chosen, setChosen] = useState(chosenMaps);
@@ -556,50 +575,26 @@ export function OfficeAssets() {
     setChosen(next);
     setActiveMaps(next);
   };
-  const start = () => {
-    setBusy(true);
+  const pick = (k: Kind) => {
+    setKind(k);
     setError(false);
-    load(setCat)
-      .catch(() => setError(true))
-      .finally(() => setBusy(false));
+    if (k !== "maps" && !finished.has(k)) draw(k, () => redraw((n) => n + 1)).catch(() => setError(true));
   };
-  if (!cat)
-    return (
-      <div className="flex flex-col items-start gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={start} disabled={busy}>
-          {busy ? tr("Đang đọc…") : tr("Tải bản xem trước")}
-        </Button>
-        {error && (
-          <p role="alert" className="text-xs text-destructive">
-            {tr("Thiếu thư mục public/office/people/.")}
-          </p>
-        )}
-      </div>
-    );
   // every word of the query, without accents, in the name or the id
   const words = fold(query).split(/\s+/).filter(Boolean);
   const hit = (it: Item) => {
     const text = fold(`${tr(it.name)} ${it.id}`);
     return words.every((w) => text.includes(w));
   };
-  const lists: Record<Kind, Item[]> = {
-    maps: MAP_ITEMS.filter(hit),
-    people: cat.people.filter(hit),
-    clips: cat.clips.filter(hit),
-    textures: cat.textures.filter(hit),
-    models: cat.models.filter(hit),
-  };
-  const total = KINDS.reduce((n, [k]) => n + lists[k].length, 0);
-  const shown = KINDS.filter(([k]) => (kind === "all" || kind === k) && lists[k].length > 0);
-  const size: Partial<Record<Kind, number>> = { people: cat.mb[0], models: cat.mb[1] };
-  const chip = (id: Kind | "all", label: string, n: number) => (
-    <Button key={id} type="button" variant={kind === id ? "secondary" : "outline"} size="sm" aria-pressed={kind === id} onClick={() => setKind(id)}>
-      {tr(label)} <span className="text-muted-foreground tabular-nums">{n}</span>
-    </Button>
-  );
+  const all = (k: Kind) => (k === "maps" ? MAP_ITEMS : drawn[k]);
+  const items = (all(kind) ?? []).filter(hit);
+  const done = kind === "maps" || finished.has(kind);
+  const label = KINDS.find(([k]) => k === kind)![1];
+  const note = sizes[kind] ? `${sizes[kind]!.toFixed(1)} MB` : "";
+  const groups = groupsOf(kind, items, chosen);
   return (
-    <div className="flex flex-col gap-5" aria-busy={!cat.done}>
-      <div className="sticky top-0 z-10 -mx-1 flex flex-wrap items-center gap-2 bg-card px-1 py-2">
+    <div className="flex flex-col gap-5" aria-busy={!done}>
+      <div className="sticky top-0 z-20 -mx-1 flex flex-wrap items-center gap-2 bg-card px-1 py-2">
         <Input
           type="search"
           value={query}
@@ -611,38 +606,45 @@ export function OfficeAssets() {
           className="h-8 w-56"
         />
         <div role="group" aria-label={tr("Loại asset")} className="flex flex-wrap gap-1.5">
-          {chip("all", "Tất cả", total)}
-          {KINDS.map(([k, label]) => chip(k, label, lists[k].length))}
+          {KINDS.map(([k, label]) => (
+            <Button key={k} type="button" variant="outline" size="sm" aria-pressed={kind === k} onClick={() => pick(k)}>
+              {tr(label)} {all(k) && <span className="text-muted-foreground tabular-nums">{all(k)!.filter(hit).length}</span>}
+            </Button>
+          ))}
         </div>
       </div>
-      {shown.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có asset nào khớp.")}</p>}
-      {shown.map(([k, label]) =>
-        groupsOf(k, lists[k], chosen) ? (
-          <section key={k} aria-label={tr(label)} className="flex flex-col gap-3">
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {tr("Thiếu thư mục public/office/people/.")}
+        </p>
+      )}
+      {!error && !items.length && <p className="text-sm text-muted-foreground">{done ? tr("Không có asset nào khớp.") : tr("Đang đọc…")}</p>}
+      {items.length > 0 &&
+        (groups ? (
+          <section aria-label={tr(label)} className="flex flex-col gap-3">
             <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-              {tr(label)} · {lists[k].length}
-              {size[k] ? ` · ${size[k]!.toFixed(1)} MB` : ""}
+              {tr(label)} · {items.length}
+              {note && ` · ${note}`}
             </h3>
-            {k === "maps" && !chosen.length && (
+            {kind === "maps" && !chosen.length && (
               <p className="text-xs text-muted-foreground">
                 {tr("Chưa chọn bản đồ nào: Office dùng Dãy phòng. Chọn nhiều bản đồ để đổi qua lại trong Office.")}
               </p>
             )}
-            {groupsOf(k, lists[k], chosen)!.map(([name, items]) => (
+            {groups.map(([name, list]) => (
               <div key={name} role="group" aria-label={name} className="flex flex-col gap-1.5">
                 <h4 className="text-xs font-medium">
-                  {name} <span className="text-muted-foreground tabular-nums">{items.length}</span>
+                  {name} <span className="text-muted-foreground tabular-nums">{list.length}</span>
                 </h4>
-                <Grid items={items} wide onOpen={(it) => setOpen({ ...it, kind: k })} {...(k === "maps" && { chosen, onChoose: choose })} />
+                <Grid items={list} wide onOpen={(it) => setOpen({ ...it, kind })} {...(kind === "maps" && { chosen, onChoose: choose })} />
               </div>
             ))}
           </section>
         ) : (
-          <Paged key={k} label={label} items={lists[k]} per={PER[k]} note={size[k] ? `${size[k]!.toFixed(1)} MB` : ""}>
-            {(page) => <Grid items={page} wide={k === "maps" || k === "textures" || k === "models"} onOpen={(it) => setOpen({ ...it, kind: k })} />}
+          <Paged key={kind} label={label} items={items} per={PER[kind]} note={note}>
+            {(page) => <Grid items={page} wide={kind === "textures" || kind === "models"} onOpen={(it) => setOpen({ ...it, kind })} />}
           </Paged>
-        ),
-      )}
+        ))}
       <Dialog open={!!open} onOpenChange={(on) => !on && setOpen(null)}>
         <DialogContent className="sm:max-w-md">
           {open && (
