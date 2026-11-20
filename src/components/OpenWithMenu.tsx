@@ -1,10 +1,20 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { browse } from "@/components/BrowserPanel";
 
-export type OpenTarget = { text: string; base: string | null; x: number; y: number };
+/** A file path (`text`, resolved under `base`) or a web link (`url`) clicked at (x, y). */
+export type OpenTarget = { text: string; base: string | null; x: number; y: number; url?: boolean };
 
 type OpenApp = { id: string; name: string };
 /** The editors installed here, asked once: installing one needs an app restart to show. */
@@ -12,11 +22,14 @@ let apps: Promise<OpenApp[]> | null = null;
 const installed = () => (apps ??= invoke<OpenApp[]>("open_apps").catch(() => []));
 const isMac = navigator.platform.startsWith("Mac");
 
-/** "Open with" at the place a file path was Cmd/Ctrl+clicked: the editors installed, the default app, the file manager. */
+/**
+ * "Open with" at the place a link was Cmd/Ctrl+clicked. A file: the editors installed, the default app, the file
+ * manager. A web link: ikeTerm's own browser panel or the system's browser.
+ */
 export function OpenWithMenu({ target, onClose }: { target: OpenTarget | null; onClose: () => void }) {
   const [list, setList] = useState<OpenApp[]>([]);
   useEffect(() => {
-    if (target) void installed().then(setList);
+    if (target && !target.url) void installed().then(setList);
   }, [target]);
   if (!target) return null;
   const open = (w: string) =>
@@ -30,18 +43,29 @@ export function OpenWithMenu({ target, onClose }: { target: OpenTarget | null; o
         <DropdownMenuLabel className="truncate font-mono text-xs" title={target.text}>
           {target.text}
         </DropdownMenuLabel>
-        {list.map((a) => (
-          <DropdownMenuItem key={a.id} onSelect={() => void open(a.id)}>
-            {tr("Mở bằng {app}", { app: a.name })}
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuItem onSelect={() => void open("default")}>{tr("Mở bằng ứng dụng mặc định")}</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void open("reveal")}>{isMac ? tr("Hiện trong Finder") : tr("Hiện trong thư mục")}</DropdownMenuItem>
+        {target.url ? (
+          <>
+            <DropdownMenuItem onSelect={() => browse(target.text)}>{tr("Mở trong trình duyệt ikeTerm")}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void openUrl(target.text).catch((e) => toast.error(tr("Không mở được: {error}", { error: String(e) })))}>
+              {tr("Mở bằng trình duyệt mặc định")}
+            </DropdownMenuItem>
+          </>
+        ) : (
+          <>
+            {list.map((a) => (
+              <DropdownMenuItem key={a.id} onSelect={() => void open(a.id)}>
+                {tr("Mở bằng {app}", { app: a.name })}
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuItem onSelect={() => void open("default")}>{tr("Mở bằng ứng dụng mặc định")}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void open("reveal")}>{isMac ? tr("Hiện trong Finder") : tr("Hiện trong thư mục")}</DropdownMenuItem>
+          </>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onSelect={() => void navigator.clipboard.writeText(target.text).catch((e) => toast.error(tr("Không chép được: {error}", { error: String(e) })))}
         >
-          {tr("Chép đường dẫn")}
+          {target.url ? tr("Chép link") : tr("Chép đường dẫn")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

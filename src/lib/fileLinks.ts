@@ -32,10 +32,10 @@ async function existing(texts: string[], base: string | null): Promise<Set<strin
 }
 
 /**
- * Underlines file paths that exist (from `base()`, the folder the tab is in) and calls `open` on Cmd/Ctrl+click,
- * with where the click was, so the caller can offer the apps to open it with.
+ * Underlines file paths that exist (from `base()`, the folder the tab is in) and calls `open` on a click, which offers
+ * the apps to open it with when Cmd/Ctrl is held.
  */
-export function fileLinks(term: Terminal, base: () => string | null, open: (text: string, x: number, y: number) => void, isMac: boolean): IDisposable {
+export function fileLinks(term: Terminal, base: () => string | null, open: (e: MouseEvent, text: string) => void): IDisposable {
   return term.registerLinkProvider({
     provideLinks(y, callback) {
       const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? "";
@@ -53,9 +53,7 @@ export function fileLinks(term: Terminal, base: () => string | null, open: (text
               text: f.text,
               range: { start: { x: f.at + 1, y }, end: { x: f.at + f.text.length, y } },
               decorations: { underline: true, pointerCursor: true },
-              activate: (e: MouseEvent, text: string) => {
-                if (isMac ? e.metaKey : e.ctrlKey) open(text, e.clientX, e.clientY);
-              },
+              activate: (e: MouseEvent, text: string) => open(e, text),
             })),
         ),
       );

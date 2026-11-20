@@ -155,6 +155,9 @@ export const en: Record<string, string> = {
   "Hiện trong Finder": "Show in Finder",
   "Hiện trong thư mục": "Show in folder",
   "Chép đường dẫn": "Copy path",
+  "Mở trong trình duyệt ikeTerm": "Open in ikeTerm's browser",
+  "Mở bằng trình duyệt mặc định": "Open in the default browser",
+  "Chép link": "Copy link",
   "Không mở được: {error}": "Could not open: {error}",
   "Office đang có {n} phòng: trên {warn} repo Office nặng hơn, nhất là trên máy 8 GB. ikeTerm giữ tối đa {max} repo.":
     "The Office has {n} rooms: past {warn} repos it gets heavy, more so on an 8 GB machine. ikeTerm holds at most {max} repos.",

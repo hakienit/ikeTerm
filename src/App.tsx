@@ -900,6 +900,16 @@ export default function App() {
       localStorage.setItem("iketerm.browserOpen", o ? "0" : "1");
       return !o;
     });
+  // a link opened in ikeTerm's browser from a terminal opens the panel too
+  useEffect(() => {
+    const show = () =>
+      setBrowserOpen((o) => {
+        if (!o) localStorage.setItem("iketerm.browserOpen", "1");
+        return true;
+      });
+    window.addEventListener("iketerm:browse", show);
+    return () => window.removeEventListener("iketerm:browse", show);
+  }, []);
   const [monitorEdit, setMonitorEdit] = useState<Monitor | "new" | null>(null);
   const [toolsReady, setToolsReady] = useState({ glab: false, gh: false, jira: false, sentry: false });
   // Checked again each time the dialog opens, so a sign-in done meanwhile counts.

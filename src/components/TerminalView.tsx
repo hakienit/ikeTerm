@@ -6,7 +6,6 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import "@xterm/xterm/css/xterm.css";
 import { terminalTrace } from "../lib/stackTrace";
 import { fontSize, hosts, isDragging, searches, terminals } from "../lib/terminals";
@@ -55,7 +54,16 @@ export function TerminalView({ id, command, cwd, liveCwd = null, configDir = nul
 
   useEffect(() => {
     const host = hostRef.current!;
+    // Cmd/Ctrl+click on a link offers where to open it; a plain click opens nothing (it may end a selection)
+    const offer = (e: MouseEvent, text: string, url: boolean) => {
+      if (isMac ? e.metaKey : e.ctrlKey) setOpenAt({ text, base: base.current, x: e.clientX, y: e.clientY, url });
+    };
     const term = new Terminal({
+      // OSC 8 links (Claude Code prints its links so): the same menu, instead of xterm's own "navigate?" confirm.
+      // A file:// link is a file.
+      linkHandler: {
+        activate: (e, uri) => (uri.startsWith("file://") ? offer(e, decodeURIComponent(new URL(uri).pathname), false) : offer(e, uri, true)),
+      },
       fontFamily: 'Menlo, Consolas, "Courier New", monospace',
       fontSize: fontSize(),
       // Extra space between lines, so a prompt and its answer do not run together. Set in the terminal, not in CSS.
@@ -72,14 +80,13 @@ export function TerminalView({ id, command, cwd, liveCwd = null, configDir = nul
     const search = new SearchAddon();
     term.loadAddon(search);
     searches.set(id, search);
-    // Cmd/Ctrl+click only, so a click that ends a text selection never opens a page.
-    term.loadAddon(
-      new WebLinksAddon((e, uri) => {
-        if (isMac ? e.metaKey : e.ctrlKey) openUrl(uri).catch(console.error);
-      }),
-    );
+    term.loadAddon(new WebLinksAddon((e, uri) => offer(e, uri, true)));
     // Cmd/Ctrl+click on a file path offers the apps to open it with
-    const files = fileLinks(term, () => base.current, (text, x, y) => setOpenAt({ text, base: base.current, x, y }), isMac);
+    const files = fileLinks(
+      term,
+      () => base.current,
+      (e, text) => offer(e, text, false),
+    );
     term.open(host);
     try {
       const webgl = new WebglAddon();

@@ -15,6 +15,14 @@ type Saved = { tabs: BrowserTab[]; active: string };
 
 const newTab = (url = ""): BrowserTab => ({ id: Math.random().toString(36).slice(2, 10), url, title: "" });
 
+/** Links sent from a terminal, waiting for the panel: it may be closed when one is clicked. */
+const pending: string[] = [];
+/** Opens `url` in a new tab of the panel; the app opens the panel if it is closed. */
+export function browse(url: string) {
+  pending.push(url);
+  window.dispatchEvent(new Event("iketerm:browse"));
+}
+
 function load(): Saved {
   try {
     const s = JSON.parse(localStorage.getItem(TABS_KEY) ?? "") as Saved;
@@ -90,6 +98,18 @@ export function BrowserPanel({ pids, onClose }: Props) {
       return { ...s, tabs: s.tabs.map((x) => (x.id === id ? { ...x, ...p } : x)) };
     });
 
+  useEffect(() => {
+    const take = () => {
+      for (let u = pending.shift(); u !== undefined; u = pending.shift()) {
+        const t = newTab(u);
+        setDraft(null);
+        update((s) => ({ tabs: [...s.tabs, t], active: t.id }));
+      }
+    };
+    take();
+    window.addEventListener("iketerm:browse", take);
+    return () => window.removeEventListener("iketerm:browse", take);
+  }, []);
   useEffect(() => {
     const un = listen<[string, string]>("browser-title", (e) => patch(e.payload[0], { title: e.payload[1] }));
     return () => void un.then((f) => f());

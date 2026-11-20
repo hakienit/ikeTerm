@@ -655,6 +655,33 @@ test("Ask Claude inserts the answer without escape codes that could end the past
   expect(inserted.slice(6, -6)).not.toContain("\x1b");
 });
 
+test("Cmd+click on a web link offers ikeTerm's browser instead of a confirm, and opens it in a new browser tab", async ({ page }) => {
+  await boot(page);
+  const id = await spawnedId(page);
+  let dialogs = 0;
+  page.on("dialog", (d) => (dialogs++, void d.dismiss()));
+  // a plain URL, then an OSC 8 link as Claude Code prints them (text "repo", target the URL)
+  await emit(page, `pty-data:${id}`, "see https://example.com/a now\r\n\x1b]8;;https://example.com/b\x07repo\x1b]8;;\x07\r\n");
+  const screen = page.locator(".xterm-screen");
+  const charW = await page.evaluate(() => {
+    const el = document.querySelector(".xterm-char-measure-element") as HTMLElement | null;
+    return el ? el.getBoundingClientRect().width / Math.max(1, el.textContent!.length) : 7.2;
+  });
+  const rowH = await page.evaluate(() => (document.querySelector(".xterm-rows > div") as HTMLElement).getBoundingClientRect().height);
+  const menu = page.getByRole("menu");
+  await screen.hover({ position: { x: 10 * charW, y: rowH / 2 } });
+  await screen.click({ position: { x: 10 * charW, y: rowH / 2 }, modifiers: [mod] });
+  await expect(menu).toContainText("https://example.com/a");
+  await menu.getByRole("menuitem", { name: "Mở trong trình duyệt ikeTerm" }).click();
+  await expect.poll(async () => (await callsTo(page, "browser_show")).map((c) => c.args.url).at(-1)).toBe("https://example.com/a");
+  // the OSC 8 link: the same menu, never xterm's "Do you want to navigate" confirm
+  await screen.hover({ position: { x: 2 * charW, y: rowH * 1.5 } });
+  await screen.click({ position: { x: 2 * charW, y: rowH * 1.5 }, modifiers: [mod] });
+  await expect(menu).toContainText("https://example.com/b");
+  await page.keyboard.press("Escape");
+  expect(dialogs).toBe(0);
+});
+
 test("Cmd+click on a file path in a terminal offers the apps to open it with, at its line", async ({ page }) => {
   await boot(page);
   const id = await spawnedId(page);
