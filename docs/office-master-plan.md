@@ -34,9 +34,11 @@ Rules that hold for every item:
 - [x] **A2 Screen-space reflections** on glossy floors and glass, quality level 0, walk view only.
 - [x] **A3 Particles**: dust motes in sunlight shafts, steam over coffee cups, rain streaks on window glass in rain.
 - [ ] **A4 Materials and assets**
-  - [ ] A4.1 Code-drawn objects get roughness and normal detail (desks, walls, floors without Poly Haven maps).
+  - [x] A4.1 Code-drawn objects get roughness and normal detail (desks, walls, floors without Poly Haven maps).
   - [ ] A4.2 Textures at 2k for the nearest objects in walk view, 512 elsewhere; measure GPU memory before and after.
-  - [ ] A4.3 LOD for the heaviest models: a lighter mesh beyond 15 m.
+    Moved after A7: the Office is over its memory budget, so it is cut first and 2k textures spend what A7 frees.
+  - [-] A4.3 LOD — skipped: the Poly Haven models are already 1k and light; the frame cost is in post-processing,
+    not geometry (draw calls under 500, e2e).
 - [ ] **A5 Characters**
   - [ ] A5.1 Blinking and eyes that turn to the player when near.
   - [ ] A5.2 Expression by status: a frown when stuck, a smile when a task finishes (head bones or a texture swap).

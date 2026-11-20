@@ -78,7 +78,7 @@ const GROUPS = [
       pv: [[A + "dept-walk-lamp-plain.webp", A + "dept-walk-lamp-post.webp", "Tầng phòng ban, đi bộ, buổi tối: phải có vùng sáng đèn trần và bóng người, bóng cột"]] },
   ]},
   { name: "2. PBR & Shaders", items: [
-    { name: "PBR đủ map: màu, nhám, normal, AO, kim loại", how: "Người đã chuyển từ Lambert sang vật liệu PBR (phản chiếu HDRI). Model Poly Haven có sẵn phần lớn map; còn thiếu cho đồ vẽ bằng code.", st: "doing" },
+    { name: "PBR đủ map: màu, nhám, normal, AO, kim loại", how: "Người là vật liệu PBR. Đồ vẽ bằng code có normal map và roughness map vi mô dùng chung (nhiễu 256 px), nên tường, bàn, thép bắt sáng như sơn thật thay vì nhựa phẳng.", st: "done" },
     { name: "Phản chiếu screen-space (SSR)", how: "Mỗi điểm sàn dò tia phản chiếu qua depth buffer mà AO đã vẽ (không vẽ thêm cảnh), cộng màu điểm gặp theo Fresnel. Chỉ trong đi bộ, mức chất lượng cao nhất.", st: "done",
       pv: [[A + "hq-walk-ssr-plain.webp", A + "hq-walk-ssr-post.webp", "Trụ sở hai tầng, đi bộ: cột và tường phản chiếu trên sàn gỗ"]] },
     { name: "Kính thật (Fresnel)", how: "Vách kính từng là lớp màu xanh mờ như kính đục. Giờ là kính trong: nhìn thẳng gần như trong suốt, nhìn xiên thành gương phản chiếu môi trường.", st: "done",

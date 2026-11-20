@@ -4460,7 +4460,70 @@ export function mountOffice(root, callbacks, options) {
       color: kind === "asphalt" ? 0x6e6e6e : 0xffffff, // the photograph is a worn mid grey: under daylight a street read as pavement
     });
   }
-  const stdMat = (c, r = 0.8, m = 0) => keep(`m${c}|${r}|${m}`, () => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m }));
+  /**
+   * Surface detail for what is drawn in code (master plan A4.1): one tiling micro-normal and roughness map, made once
+   * from value noise, so painted boxes catch light like real paint, laminate and powder-coated steel instead of plastic.
+   */
+  const surfDetail = () =>
+    keep("surfDetail", () => {
+      const S = 256,
+        h = new Float32Array(S * S);
+      let sd = 7;
+      const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+      const grid = (n) => Array.from({ length: n * n }, rnd);
+      for (const [n, a] of [
+        [8, 0.5],
+        [32, 0.3],
+        [128, 0.2],
+      ]) {
+        const g = grid(n);
+        for (let y = 0; y < S; y++)
+          for (let x = 0; x < S; x++) {
+            const fx = (x / S) * n,
+              fy = (y / S) * n,
+              x0 = fx | 0,
+              y0 = fy | 0,
+              tx = fx - x0,
+              ty = fy - y0,
+              at = (i, j) => g[((j % n) * n + (i % n)) | 0];
+            h[y * S + x] += a * ((at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx) * (1 - ty) + (at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx) * ty);
+          }
+      }
+      const nor = new Uint8Array(S * S * 4),
+        rough = new Uint8Array(S * S * 4);
+      for (let y = 0; y < S; y++)
+        for (let x = 0; x < S; x++) {
+          const i = y * S + x,
+            dx = (h[y * S + ((x + 1) % S)] - h[y * S + ((x + S - 1) % S)]) * 4,
+            dy = (h[((y + 1) % S) * S + x] - h[((y + S - 1) % S) * S + x]) * 4,
+            l = Math.hypot(dx, dy, 1);
+          nor.set([((-dx / l) * 0.5 + 0.5) * 255, ((-dy / l) * 0.5 + 0.5) * 255, (1 / l) * 0.5 * 255 + 127, 255], i * 4);
+          const r = 200 + h[i] * 55;
+          rough.set([r, r, r, 255], i * 4);
+        }
+      const tex = (data) => {
+        const t = new THREE.DataTexture(data, S, S);
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.repeat.set(2, 2);
+        t.generateMipmaps = true;
+        t.minFilter = THREE.LinearMipmapLinearFilter;
+        t.needsUpdate = true;
+        return t;
+      };
+      return { nor: tex(nor), rough: tex(rough) };
+    });
+  const stdMat = (c, r = 0.8, m = 0) =>
+    keep(`m${c}|${r}|${m}`, () => {
+      const d = surfDetail();
+      return new THREE.MeshStandardMaterial({
+        color: c,
+        roughness: r,
+        metalness: m,
+        normalMap: d.nor,
+        normalScale: new THREE.Vector2(0.12, 0.12),
+        roughnessMap: d.rough,
+      });
+    });
   const stHex = (st) => "#" + (C[st] ?? C.idle).toString(16).padStart(6, "0");
   /** A screen of code with a bar in the state's colour; kind 1 is a terminal. */
   const realScreen = (st, kind) =>
@@ -4780,6 +4843,9 @@ export function mountOffice(root, callbacks, options) {
           n = new THREE.MeshStandardMaterial({
             color: m.color,
             map: m.map,
+            normalMap: surfDetail().nor,
+            normalScale: new THREE.Vector2(0.12, 0.12),
+            roughnessMap: surfDetail().rough,
             roughness: metal ? 0.5 : 0.82,
             metalness: metal ? 0.55 : 0,
             transparent: m.transparent,
