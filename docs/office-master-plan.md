@@ -89,8 +89,9 @@ Rules that hold for every item:
   prompt, when, output and input tokens, tool calls. The agent card lists the newest six; "Run again" sends the newest
   prompt as a new run, the old one stays.
 - [x] **C1 Economy, revenue** — `d5770f1`: virtual revenue from agent commits and PRs/MRs, HUD chip.
-- [ ] **C2 Economy, cost and profit**: estimated AI cost from Usage (labelled estimated), profit = revenue − cost, a
-  finance card in the Office.
+- [x] **C2 Economy, cost and profit**: AI cost in virtual money from the real tokens of every Claude Code session on
+  the machine (the Usage view's data), at the game's rates in `src/lib/ledger.ts` (per 1,000 tokens: output 15,
+  input and cache writes 3, cache reads 0.3); profit = revenue − cost; both on the HUD chip, the rule in its tooltip.
 - [ ] **C3 Assign and approve** (v0.2 §5.1, steps 3–5): from the Office, send a brief to a chosen tab as PM; read its
   plan back as a list; Approve / Reject sends the reply.
 - [ ] **C4 Incidents** (v0.3 §13): a stuck, failed or interrupted execution opens an incident card with Retry (a new

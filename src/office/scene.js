@@ -729,6 +729,9 @@ export function mountOffice(root, callbacks, options) {
     "Chạy lại": "Run again",
     "Đã gửi": "Sent",
     "Doanh thu ảo": "Virtual revenue",
+    Lãi: "Profit",
+    "Chi phí AI {cost}: quy ước của game theo token thật đã dùng ({out} token ra). Lãi = doanh thu − chi phí.":
+      "AI cost {cost}: a game rule on the real tokens used ({out} tokens out). Profit = revenue − cost.",
     "Doanh thu ảo (không phải tiền thật), từ việc agent làm thật: {commits} commit × {c} · {prs} PR/MR mở × {p} · {merged} đã merge × {m}":
       "Virtual revenue (not real money), from the agents' real work: {commits} commits × {c} · {prs} PRs/MRs opened × {p} · {merged} merged × {m}",
     "● {n} monitor đang chạy": "● {n} monitors running",
@@ -8617,15 +8620,21 @@ export function mountOffice(root, callbacks, options) {
     if (!e) return;
     const fmt = (n) => "$" + n.toLocaleString("en-US"),
       r = e.rates;
-    el.textContent = `${tr("Doanh thu ảo")} ${fmt(e.total)}`;
-    el.title = tr("Doanh thu ảo (không phải tiền thật), từ việc agent làm thật: {commits} commit × {c} · {prs} PR/MR mở × {p} · {merged} đã merge × {m}", {
-      commits: e.commits,
-      c: fmt(r.commit),
-      prs: e.prs,
-      p: fmt(r.pr),
-      merged: e.merged,
-      m: fmt(r.merged),
-    });
+    el.textContent = `${tr("Doanh thu ảo")} ${fmt(e.total)} · ${tr("Lãi")} ${e.profit < 0 ? "−" : ""}${fmt(Math.abs(e.profit))}`;
+    el.title =
+      tr("Doanh thu ảo (không phải tiền thật), từ việc agent làm thật: {commits} commit × {c} · {prs} PR/MR mở × {p} · {merged} đã merge × {m}", {
+        commits: e.commits,
+        c: fmt(r.commit),
+        prs: e.prs,
+        p: fmt(r.pr),
+        merged: e.merged,
+        m: fmt(r.merged),
+      }) +
+      "\n" +
+      tr("Chi phí AI {cost}: quy ước của game theo token thật đã dùng ({out} token ra). Lãi = doanh thu − chi phí.", {
+        cost: fmt(e.cost),
+        out: e.tokens.output.toLocaleString("en-US"),
+      });
   }
   return { update, setOptions, setActive, destroy, monitorEvent, setEarnings, music: () => !!$("ytIframe") };
 }

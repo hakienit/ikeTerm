@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { agentCommits, agentGhPrs, agentGlabMrs, earnings, forgeOf, type AgentPr, type Earnings } from "@/lib/ledger";
-import type { AgentInfo, ShellInfo, Tab, TabUsage, WorktreeStatus, Activity, ListeningPort, BackgroundSession } from "@/types";
+import { agentCommits, agentGhPrs, agentGlabMrs, earnings, forgeOf, sumTokens, type AgentPr, type Earnings } from "@/lib/ledger";
+import type { UsageRow, AgentInfo, ShellInfo, Tab, TabUsage, WorktreeStatus, Activity, ListeningPort, BackgroundSession } from "@/types";
 
 const POLL_MS = 3000;
 
@@ -265,7 +265,9 @@ export function useLedger(repos: string[], enabled: boolean): Earnings | null {
             ),
           );
       }
-      return earnings({ commits: [...commits], prs });
+      // the AI cost: every Claude Code session's tokens on this machine (the Usage view's data), all time
+      const rows = await invoke<UsageRow[]>("usage_query", { since: "2000-01-01T00" }).catch(() => [] as UsageRow[]);
+      return earnings({ commits: [...commits], prs, tokens: sumTokens(rows) });
     },
     (next) => setValue((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next)),
     [repos.join("\n"), enabled],

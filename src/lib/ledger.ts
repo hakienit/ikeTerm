@@ -6,8 +6,15 @@
 /** Virtual money per event. Not real money. */
 export const RATES = { commit: 1_000, pr: 5_000, merged: 10_000 };
 
+/**
+ * The game's AI cost: virtual money per 1,000 real tokens the agents used (Claude Code transcripts, the Usage view).
+ * A game rule, not a price list: the tokens are real, the money is not.
+ */
+export const TOKEN_RATES = { output: 15, input: 3, cacheRead: 0.3 };
+
 export type AgentPr = { id: string; merged: boolean };
-export type Earnings = { total: number; commits: number; prs: number; merged: number };
+export type Tokens = { input: number; output: number; cacheCreate: number; cacheRead: number };
+export type Earnings = { total: number; commits: number; prs: number; merged: number; cost: number; profit: number; tokens: Tokens };
 
 const TRAILER = /^co-authored-by:\s*claude\b/im;
 const MARK = "Generated with [Claude Code]";
@@ -45,14 +52,26 @@ export function agentGlabMrs(json: string): AgentPr[] {
     .map((m) => ({ id: String(m.iid), merged: m.state === "merged" }));
 }
 
-export function earnings({ commits, prs }: { commits: string[]; prs: AgentPr[] }): Earnings {
-  const merged = prs.filter((p) => p.merged).length;
-  return {
-    total: commits.length * RATES.commit + prs.length * RATES.pr + merged * RATES.merged,
-    commits: commits.length,
-    prs: prs.length,
-    merged,
-  };
+const NO_TOKENS: Tokens = { input: 0, output: 0, cacheCreate: 0, cacheRead: 0 };
+
+/** Virtual AI cost of `t` tokens; cache writes count as input. */
+export function aiCost(t: Tokens): number {
+  return Math.round(((t.input + t.cacheCreate) * TOKEN_RATES.input + t.output * TOKEN_RATES.output + t.cacheRead * TOKEN_RATES.cacheRead) / 1000);
+}
+
+/** Sums usage rows' tokens. */
+export function sumTokens(rows: Tokens[]): Tokens {
+  return rows.reduce(
+    (a, r) => ({ input: a.input + r.input, output: a.output + r.output, cacheCreate: a.cacheCreate + r.cacheCreate, cacheRead: a.cacheRead + r.cacheRead }),
+    NO_TOKENS,
+  );
+}
+
+export function earnings({ commits, prs, tokens = NO_TOKENS }: { commits: string[]; prs: AgentPr[]; tokens?: Tokens }): Earnings {
+  const merged = prs.filter((p) => p.merged).length,
+    total = commits.length * RATES.commit + prs.length * RATES.pr + merged * RATES.merged,
+    cost = aiCost(tokens);
+  return { total, commits: commits.length, prs: prs.length, merged, cost, profit: total - cost, tokens };
 }
 
 /** The forge whose CLI lists a repo's PRs or MRs, from its origin URL; null when neither (commits still count). */

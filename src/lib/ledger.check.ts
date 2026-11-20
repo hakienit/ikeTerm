@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/ledger.check.ts
-import { RATES, agentCommits, agentGhPrs, agentGlabMrs, earnings, forgeOf } from "./ledger.ts";
+import { RATES, TOKEN_RATES, agentCommits, aiCost, sumTokens, agentGhPrs, agentGlabMrs, earnings, forgeOf } from "./ledger.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -51,6 +51,16 @@ const e = earnings({
 });
 eq(e.total, 2 * RATES.commit + 2 * RATES.pr + RATES.merged, "total");
 eq([e.commits, e.prs, e.merged], [2, 2, 1], "counts");
+
+// AI cost: real tokens at the game's rates, cache writes as input; profit is revenue minus it
+const t = sumTokens([
+  { input: 1000, output: 2000, cacheCreate: 1000, cacheRead: 10000 },
+  { input: 0, output: 1000, cacheCreate: 0, cacheRead: 0 },
+]);
+eq(t, { input: 1000, output: 3000, cacheCreate: 1000, cacheRead: 10000 }, "tokens summed");
+eq(aiCost(t), 2 * TOKEN_RATES.input + 3 * TOKEN_RATES.output + 10 * TOKEN_RATES.cacheRead, "cost per 1,000 tokens");
+const withCost = earnings({ commits: ["a1"], prs: [], tokens: t });
+eq(withCost.profit, RATES.commit - aiCost(t), "profit");
 
 // which tool reads a repo's PRs, from its origin URL
 eq(forgeOf("git@github.com:me/x.git"), "github", "github ssh");

@@ -645,7 +645,7 @@ test("the Office shows virtual revenue from the agents' commits and PRs", async 
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
   // 1 commit × 1,000 + 1 PR × 5,000 + 1 merged × 10,000
   const chip = page.locator("#of-money");
-  await expect(chip).toHaveText("Doanh thu ảo $16,000", { timeout: 20000 });
+  await expect(chip).toHaveText("Doanh thu ảo $16,000 · Lãi $16,000", { timeout: 20000 }); // no usage in the mock: no AI cost
   await expect(chip).toHaveAttribute("title", /1 commit .* 1 PR\/MR mở .* 1 đã merge/);
 });
 
