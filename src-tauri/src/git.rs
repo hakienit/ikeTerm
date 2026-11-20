@@ -738,11 +738,17 @@ pub fn worktree_remove(repo: String, path: String, force: bool) -> Result<(), St
 /// A path that fails (moved or deleted) is left out of the result.
 #[tauri::command(async)]
 pub fn worktree_status(paths: Vec<String>) -> HashMap<String, WorktreeStatus> {
+    // eight git processes at a time: 10 repos with a few worktrees each ran 20 to 30 of them one after another
     paths
-        .into_iter()
-        .filter_map(|path| {
-            let text = git(&path, &["--no-optional-locks", "status", "--porcelain=v2", "--branch"]).ok()?;
-            Some((path, parse_status(&text)))
+        .chunks(8)
+        .flat_map(|chunk| {
+            std::thread::scope(|s| {
+                let jobs: Vec<_> = chunk
+                    .iter()
+                    .map(|path| s.spawn(move || git(path, &["--no-optional-locks", "status", "--porcelain=v2", "--branch"]).ok().map(|t| (path.clone(), parse_status(&t)))))
+                    .collect();
+                jobs.into_iter().filter_map(|j| j.join().ok().flatten()).collect::<Vec<_>>()
+            })
         })
         .collect()
 }
@@ -937,6 +943,28 @@ pub fn worktree_run_check(app: AppHandle, path: String) -> Result<CheckResult, S
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn worktree_status_reads_every_repo_when_they_run_in_parallel() {
+        let root = std::env::temp_dir().join(format!("iketerm-wtstatus-{}", std::process::id()));
+        let paths: Vec<String> = (0..11)
+            .map(|i| {
+                let d = root.join(format!("r{i}"));
+                fs::create_dir_all(&d).unwrap();
+                git(d.to_str().unwrap(), &["init", "-q"]).unwrap();
+                if i % 2 == 1 {
+                    fs::write(d.join("a.txt"), "x").unwrap();
+                }
+                d.to_string_lossy().into_owned()
+            })
+            .collect();
+        let st = worktree_status(paths.clone());
+        assert_eq!(st.len(), 11); // 8 + 3: both chunks
+        for (i, p) in paths.iter().enumerate() {
+            assert_eq!(st[p].changed, (i % 2) as u32, "{p}");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
     use super::*;
 
     #[test]

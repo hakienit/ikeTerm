@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentInfo, ShellInfo, Tab, TabUsage, WorktreeStatus, Activity, ListeningPort, BackgroundSession } from "@/types";
 
@@ -48,6 +48,15 @@ function keepIfSame<T>(next: T) {
   return (prev: T) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
 }
 
+/** `byId` without the tabs that are no longer in `key` ("id:pid,…"). The same object while neither changes: a new one
+ * on every render made the app's tabs, the sidebar and the Office data recompute on every render. */
+function useLiveOnly<T>(byId: Record<string, T>, key: string): Record<string, T> {
+  return useMemo(() => {
+    const ids = new Set(key.split(",").map((k) => k.slice(0, k.lastIndexOf(":"))));
+    return Object.fromEntries(Object.entries(byId).filter(([id]) => ids.has(id)));
+  }, [byId, key]);
+}
+
 /** Claude Code state by tab id, for live tabs that run a command. A tab without a session is absent. */
 export function useAgents(tabs: Tab[]): Record<string, AgentInfo> {
   const [agents, setAgents] = useState<Record<string, AgentInfo>>({});
@@ -67,8 +76,7 @@ export function useAgents(tabs: Tab[]): Record<string, AgentInfo> {
     [key],
   );
   // Drop the state of tabs that went away without waiting for the next poll.
-  const liveIds = new Set(live.map((t) => t.id));
-  return Object.fromEntries(Object.entries(agents).filter(([id]) => liveIds.has(id)));
+  return useLiveOnly(agents, key);
 }
 
 /** Folder and foreground command of each live Shell tab, by tab id. Empty where the platform cannot tell (Windows). */
@@ -81,8 +89,7 @@ export function useShellInfo(tabs: Tab[]): Record<string, ShellInfo> {
     (byPid) => setInfo(keepIfSame(Object.fromEntries(live.filter((t) => byPid[t.pid!]).map((t) => [t.id, byPid[t.pid!]])))),
     [key],
   );
-  const liveIds = new Set(live.map((t) => t.id));
-  return Object.fromEntries(Object.entries(info).filter(([id]) => liveIds.has(id)));
+  return useLiveOnly(info, key);
 }
 
 /** CPU and memory of each live tab, by tab id. Empty where the platform cannot tell (Windows). */
@@ -103,8 +110,7 @@ export function useTabUsage(tabs: Tab[]): Record<string, TabUsage> {
       ),
     [key],
   );
-  const liveIds = new Set(live.map((t) => t.id));
-  return Object.fromEntries(Object.entries(usage).filter(([id]) => liveIds.has(id)));
+  return useLiveOnly(usage, key);
 }
 
 /** `12% · 340 MB`, or `· 1.2 GB` from 1024 MB. */
