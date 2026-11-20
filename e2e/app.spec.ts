@@ -655,7 +655,7 @@ test("Ask Claude inserts the answer without escape codes that could end the past
   expect(inserted.slice(6, -6)).not.toContain("\x1b");
 });
 
-test("Cmd+click on a web link offers ikeTerm's browser instead of a confirm, and opens it in a new browser tab", async ({ page }) => {
+test("a click on a web link offers ikeTerm's browser instead of a confirm, and opens it in a new browser tab", async ({ page }) => {
   await boot(page);
   const id = await spawnedId(page);
   let dialogs = 0;
@@ -680,14 +680,14 @@ test("Cmd+click on a web link offers ikeTerm's browser instead of a confirm, and
   await expect(menu).toContainText("https://example.com/b");
   await page.keyboard.press("Escape");
   expect(dialogs).toBe(0);
-  // a double click on a link opens the same menu, without Cmd
-  await screen.dblclick({ position: { x: 10 * charW, y: rowH / 2 } });
+  // a plain click on a link opens the same menu, without Cmd
+  await screen.click({ position: { x: 10 * charW, y: rowH / 2 } });
   await expect(menu).toContainText("https://example.com/a");
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
 });
 
-test("Cmd+click on a file path in a terminal offers the apps to open it with, at its line", async ({ page }) => {
+test("a click on a file path in a terminal offers the apps to open it with, at its line", async ({ page }) => {
   await boot(page);
   const id = await spawnedId(page);
   await emit(page, `pty-data:${id}`, "error in src/app.ts:12:5 and notes.txt\r\n");
@@ -698,6 +698,7 @@ test("Cmd+click on a file path in a terminal offers the apps to open it with, at
     return el ? el.getBoundingClientRect().width / Math.max(1, el.textContent!.length) : 7.2;
   });
   const at = { x: 13 * charW, y: 8 };
+  const box0 = (await screen.boundingBox())!;
   await screen.hover({ position: at });
   await screen.click({ position: at, modifiers: [mod] });
   const menu = page.getByRole("menu");
@@ -711,6 +712,12 @@ test("Cmd+click on a file path in a terminal offers the apps to open it with, at
   await screen.click({ position: at, button: "right" });
   await expect(menu).toContainText("src/app.ts:12:5");
   await page.keyboard.press("Escape");
+  // a drag that selects text and ends on the path opens nothing
+  await page.mouse.move(box0.x + 2, box0.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(box0.x + at.x, box0.y + at.y, { steps: 5 });
+  await page.mouse.up();
+  await expect(menu).toBeHidden();
   // a name the file system does not have is no link: a plain click opens nothing
   await screen.click({ position: { x: 33 * charW, y: 8 }, modifiers: [mod] });
   await expect(menu).toBeHidden();

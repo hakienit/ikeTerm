@@ -54,11 +54,11 @@ export function TerminalView({ id, command, cwd, liveCwd = null, configDir = nul
 
   useEffect(() => {
     const host = hostRef.current!;
-    // Cmd/Ctrl+click, a double click or a right click on a link offers where to open it; a plain single click opens
-    // nothing (it may end a selection)
+    // A click (with Cmd/Ctrl or without) or a right click on a link offers where to open it. A drag that selects text
+    // and ends on a link opens nothing.
     const show = (e: MouseEvent, text: string, url: boolean) => setOpenAt({ text, base: base.current, x: e.clientX, y: e.clientY, url });
     const offer = (e: MouseEvent, text: string, url: boolean) => {
-      if ((isMac ? e.metaKey : e.ctrlKey) || e.detail >= 2) show(e, text, url);
+      if (!term.hasSelection()) show(e, text, url);
     };
     // the link under the mouse, for a right click: xterm tells when the mouse enters and leaves one
     let hovered: { text: string; url: boolean } | null = null;
