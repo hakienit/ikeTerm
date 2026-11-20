@@ -648,3 +648,18 @@ test("the Office shows virtual revenue from the agents' commits and PRs", async 
   await expect(chip).toHaveText("Doanh thu ảo $16,000", { timeout: 20000 });
   await expect(chip).toHaveAttribute("title", /1 commit .* 1 PR\/MR mở .* 1 đã merge/);
 });
+
+test("walk view: the camera flies in from the overview, and P hides every overlay for a photo", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  const walk = page.locator("#of-walkview");
+  await expect(walk).toHaveText("Đi bộ: tắt", { timeout: 20000 });
+  await walk.click();
+  // the fly-in ends within its 1.5 s and leaves nothing pending
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.intro), { timeout: 5000 }).toBe(0);
+  await page.locator("canvas").first().focus();
+  await page.keyboard.press("p");
+  await expect(page.locator("#of-hud")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#of-hud")).toBeVisible();
+});

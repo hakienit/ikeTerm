@@ -334,7 +334,10 @@
     padding: 0 4px;
     margin: 0 1px;
     text-align: center;
-    font: 600 11px/17px ui-monospace, Menlo, monospace;
+    font:
+      600 11px/17px ui-monospace,
+      Menlo,
+      monospace;
     color: var(--text);
     background: color-mix(in srgb, var(--text) 10%, transparent);
     border: 1px solid var(--line);
@@ -1339,4 +1342,13 @@
 }
 .office-root #of-loading[hidden] {
   display: none;
+}
+
+/* photo mode (P in walk view): the scene alone */
+.office-root.photo #of-hud,
+.office-root.photo #of-labels,
+.office-root.photo #of-walkui,
+.office-root.photo #of-legend,
+.office-root.photo aside {
+  display: none !important;
 }

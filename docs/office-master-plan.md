@@ -25,12 +25,12 @@ Rules that hold for every item:
 
 ## Phase A — finish the graphics
 
-- [ ] **A1 Camera** (AAA 5, office-graphics-plan group 8)
-  - [ ] A1.1 Obstruction: walls and furniture between the camera and the player fade out.
-  - [ ] A1.2 FOV widens a little while running; a very light camera bob on the run.
-  - [ ] A1.3 Lock-on: talking to an agent (E) turns the camera towards it; leaving the card turns back.
-  - [ ] A1.4 Cinematic intro: entering walk view flies in from the overview over 1.5 s (reduced motion: cut).
-  - [ ] A1.5 Photo mode: a key hides the HUD and lets the camera orbit freely; Esc returns.
+- [x] **A1 Camera** — see the commit below (AAA 5, office-graphics-plan group 8)
+  - [x] A1.1 Obstruction: walls and furniture between the camera and the player fade out.
+  - [x] A1.2 FOV widens a little while running; a very light camera bob on the run.
+  - [x] A1.3 Lock-on: talking to an agent (E) turns the camera towards it; leaving the card turns back.
+  - [x] A1.4 Cinematic intro: entering walk view flies in from the overview over 1.5 s (reduced motion: cut).
+  - [x] A1.5 Photo mode: a key hides the HUD and lets the camera orbit freely; Esc returns.
 - [ ] **A2 Screen-space reflections** on glossy floors and glass, quality level 0, walk view only.
 - [ ] **A3 Particles**: dust motes in sunlight shafts, steam over coffee cups, rain streaks on window glass in rain.
 - [ ] **A4 Materials and assets**

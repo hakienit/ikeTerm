@@ -55,6 +55,7 @@ const MARKUP = `<div id="of-app">
         <dt><kbd>T</kbd>, <kbd>1</kbd>–<kbd>9</kbd></dt><dd>Checkpoint</dd>
         <dt><kbd>N</kbd></dt><dd>Agent đang chờ</dd>
         <dt><kbd>M</kbd></dt><dd>Bật / tắt bản đồ nhỏ</dd>
+        <dt><kbd>P</kbd></dt><dd>Chế độ chụp ảnh: ẩn mọi lớp phủ</dd>
       </dl>
       <h4>Chú thích</h4>
       <span class="chip"><span class="dot" style="background:var(--busy)"></span>busy: gõ phím</span>
@@ -787,6 +788,7 @@ export function mountOffice(root, callbacks, options) {
     "Bay,": "Fly,",
     "Agent đang chờ": "Waiting agent",
     "Bật / tắt bản đồ nhỏ": "Show / hide the minimap",
+    "Chế độ chụp ảnh: ẩn mọi lớp phủ": "Photo mode: hide every overlay",
     "Giao diện": "Appearance",
     "Đang tải…": "Loading…",
     "Chưa có hội thoại.": "No conversation yet.",
@@ -1401,6 +1403,46 @@ export function mountOffice(root, callbacks, options) {
     lensPrev = new THREE.Matrix4(),
     lensHead = new THREE.Vector3();
   let lensCam = null;
+  // See-through obstruction, walk view only: whatever stands between the camera and the player's head is drawn with
+  // three pixels of four left out (a dither), so walls, glass frames and plants never hide the player. One shared
+  // uniform, patched into every lit material of the world once per build.
+  const WALK_FADE = { value: new THREE.Vector4() },
+    fadeSeen = new WeakSet();
+  let fadeKey = "";
+  function fadePatch(m) {
+    if (fadeSeen.has(m) || !(m.isMeshStandardMaterial || m.isMeshLambertMaterial)) return;
+    fadeSeen.add(m);
+    const before = m.onBeforeCompile,
+      key = m.customProgramCacheKey;
+    m.onBeforeCompile = (sh, r) => {
+      before?.call(m, sh, r);
+      sh.uniforms.uWalkFade = WALK_FADE;
+      sh.fragmentShader =
+        "uniform vec4 uWalkFade;\n" +
+        sh.fragmentShader.replace(
+          "#include <clipping_planes_fragment>",
+          `#include <clipping_planes_fragment>
+          if (uWalkFade.w > 0.0) {
+            vec3 f = -vViewPosition, h = uWalkFade.xyz;
+            float L = length(h), t = dot(f, h / L);
+            if (t > 0.25 && t < L - 0.6 && length(f - h / L * t) < 0.75 && mod(floor(gl_FragCoord.x) + 2.0 * floor(gl_FragCoord.y), 4.0) > 0.5) discard;
+          }`,
+        );
+    };
+    m.customProgramCacheKey = () => (key ? key.call(m) : "") + "|fade";
+    m.needsUpdate = true;
+  }
+  function fadeApply(cam) {
+    WALK_FADE.value.w = 0;
+    if (!cam.isPerspectiveCamera || !world || WK.y > 1.2 || WK.fly) return;
+    const k = world.uuid + (WK.batch?.done ? "b" : "") + PPL.list.length;
+    if (k !== fadeKey) {
+      fadeKey = k;
+      scene.traverse((o) => o.isMesh && [o.material].flat().forEach((m) => m && fadePatch(m))); // people too: one may stand in the way
+    }
+    v3y.set(WK.pos.x, WK.y + 1.6, WK.pos.z).applyMatrix4(cam.matrixWorldInverse);
+    WALK_FADE.value.set(v3y.x, v3y.y, v3y.z, 1);
+  }
   /** The lens's numbers for this frame: on in walk view only, with last frame's camera for the motion blur. */
   function lensApply(cam) {
     const u = lens.uniforms;
@@ -1603,6 +1645,7 @@ export function mountOffice(root, callbacks, options) {
   }
   /** Draws a frame with `cam`: through the post-processing at quality level 0, plainly below it. */
   function draw(cam) {
+    fadeApply(cam);
     if (WK.q.level > 0) return renderer.render(scene, cam);
     if (ao.camera !== cam) {
       ao.camera = postScene.camera = cam;
@@ -5539,7 +5582,7 @@ export function mountOffice(root, callbacks, options) {
     WK.keys.arrowleft ||
     WK.keys.arrowright ||
     (WK.fly && (WK.keys[" "] || WK.keys.c));
-  WK.live = () => WK.on && (walkMoving() || performance.now() < WK.until);
+  WK.live = () => WK.on && (walkMoving() || !!WK.intro || performance.now() < WK.until);
   const walkWake = (ms = 400) => {
     WK.until = performance.now() + ms;
     invalidate();
@@ -6085,7 +6128,8 @@ export function mountOffice(root, callbacks, options) {
       }
     return null;
   }
-  const v3y = new THREE.Vector3();
+  const v3y = new THREE.Vector3(),
+    INTRO_MS = 1500;
   /** A walking agent never ends a step inside the player: it is put back on the player's edge, so it slides round. */
   function walkYield(it, ch) {
     if (WK.fly || WK.y > 1.2) return;
@@ -6181,6 +6225,15 @@ export function mountOffice(root, callbacks, options) {
       WK.y = up ? walkLevel(WK.y) : (to.y ?? 0);
     }
     if (WK.fly) return walkFlyStep(dt);
+    // talking: the camera turns to face the agent whose card is open, then the player can look away again
+    if (selected?.group && WK.lockOn !== selected) {
+      selected.group.getWorldPosition(v3y);
+      let d = Math.atan2(-(v3y.x - WK.pos.x), -(v3y.z - WK.pos.z)) - WK.camYaw;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      WK.camYaw += d * Math.min(1, dt * 6);
+      if (Math.abs(d) < 0.02) WK.lockOn = selected;
+      WK.until = Math.max(WK.until, performance.now() + 100);
+    } else if (!selected) WK.lockOn = null;
     const K = WK.keys;
     wFwd.set(-Math.sin(WK.camYaw), 0, -Math.cos(WK.camYaw));
     wRight.set(Math.cos(WK.camYaw), 0, -Math.sin(WK.camYaw));
@@ -6248,7 +6301,22 @@ export function mountOffice(root, callbacks, options) {
     allow = Math.max(0.4, allow);
     WK.cur = WK.cur > allow ? allow : WK.cur + (allow - WK.cur) * (1 - Math.exp(-dt * 5));
     WK.cam.position.set(wPivot.x - wFwd.x * cp * WK.cur, wPivot.y + sp * WK.cur, wPivot.z - wFwd.z * cp * WK.cur);
+    // a light bob while running (none with reduced motion)
+    const runK = Math.min(1, Math.max(0, (WK.speed - 3.2) / 3));
+    WK.bobT = (WK.bobT ?? 0) + dt * WK.speed * 1.9;
+    if (!reduced) WK.cam.position.y += Math.sin(WK.bobT * 2) * 0.025 * runK;
     WK.cam.lookAt(wPivot.x + wFwd.x * 4, wPivot.y - sp * 4, wPivot.z + wFwd.z * 4);
+    // the field of view opens a little at a run
+    const fov = 52 + 7 * runK;
+    if (Math.abs(WK.cam.fov - fov) > 0.05) ((WK.cam.fov += (fov - WK.cam.fov) * Math.min(1, dt * 4)), WK.cam.updateProjectionMatrix());
+    // entering walk view: the camera flies down from where the overview camera was (cut with reduced motion)
+    if (WK.intro) {
+      const left = reduced ? 0 : Math.max(0, 1 - (performance.now() - WK.intro) / INTRO_MS),
+        k = left * left * (3 - 2 * left);
+      WK.cam.position.lerp(camera.position, k);
+      WK.cam.lookAt(v3y.copy(wPivot).lerp(controls.target, k));
+      if (!left) WK.intro = 0;
+    }
     if (walkRig) walkRig.g.visible = WK.cur > 0.8;
     needs = true; // labels and pins follow the camera
     walkNear();
@@ -6606,6 +6674,7 @@ export function mountOffice(root, callbacks, options) {
       if (WK.dirty) walkSolids();
       if (!WK.placed) walkPlace();
       scene.add(walkHolder);
+      WK.intro = performance.now(); // the camera flies down from the overview (stepWalk) for INTRO_MS
       canvas.focus();
       // the pointer is taken at once: the mouse looks, no cursor shows, Esc gives it back
       WK.free = false;
@@ -6772,7 +6841,9 @@ export function mountOffice(root, callbacks, options) {
     if (k === "t" && !e.repeat) walkList();
     if (k === "n" && !e.repeat) walkNext();
     if (k >= "1" && k <= "9" && !e.repeat) walkToCheckpoint(+k - 1);
-    if (k === "escape") walkList(false);
+    if (k === "escape") (walkList(false), root.classList.remove("photo"));
+    // photo mode: every overlay hides, the scene alone stays
+    if (k === "p" && !e.repeat) root.classList.toggle("photo");
     if (k === "m" && !e.repeat) {
       walkUi.dataset.map = walkUi.dataset.map === "off" ? "" : "off";
       walkUi.querySelector("#of-walkmapbox").style.display = walkUi.dataset.map === "off" ? "none" : "";
