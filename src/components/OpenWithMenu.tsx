@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   DropdownMenu,
@@ -31,6 +31,13 @@ const isMac = navigator.platform.startsWith("Mac");
  */
 export function OpenWithMenu({ target, onClose }: { target: OpenTarget | null; onClose: () => void }) {
   const [list, setList] = useState<OpenApp[]>([]);
+  // the first item has the focus, so Enter takes it: "Xem trong ikePreview" for a file
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!target) return;
+    const f = requestAnimationFrame(() => content.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus());
+    return () => cancelAnimationFrame(f);
+  }, [target, list]);
   useEffect(() => {
     if (target && !target.url) void installed().then(setList);
   }, [target]);
@@ -42,14 +49,7 @@ export function OpenWithMenu({ target, onClose }: { target: OpenTarget | null; o
       <DropdownMenuTrigger asChild>
         <span aria-hidden className="pointer-events-none fixed size-px" style={{ left: target.x, top: target.y }} />
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        className="w-auto max-w-80"
-        // the first item has the focus, so Enter takes it: "Xem trong ikePreview" for a file
-        onOpenAutoFocus={(e) => {
-          e.preventDefault();
-          (e.target as HTMLElement | null)?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
-        }}
-      >
+      <DropdownMenuContent ref={content} className="w-auto max-w-80">
         <DropdownMenuLabel className="truncate font-mono text-xs" title={target.text}>
           {target.text}
         </DropdownMenuLabel>
