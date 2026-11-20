@@ -72,9 +72,6 @@ type Props = {
 };
 
 /** Breadcrumb `repo › branch` on the left, as in Deck. The bar drags the window. */
-/** Look of an icon button that is on: a tinted fill and the accent color, clearly apart from the ghost style. */
-const TOGGLE_ON = "bg-primary/20 text-primary hover:bg-primary/25";
-
 export function TopBar({
   collapsed,
   windowInset,
@@ -171,16 +168,7 @@ export function TopBar({
               ["office", "Office", Armchair],
             ] as const
           ).map(([v, name, Icon]) => (
-            <Button
-              key={v}
-              variant="ghost"
-              size="sm"
-              className={cn(view === v && TOGGLE_ON)}
-              aria-pressed={view === v}
-              aria-label={name}
-              title={name}
-              onClick={() => onView(v)}
-            >
+            <Button key={v} variant="ghost" size="sm" aria-pressed={view === v} aria-label={name} title={name} onClick={() => onView(v)}>
               {/* A narrow bar keeps only the icon. */}
               <Icon className="hidden @max-2xl:block" />
               <span className="@max-2xl:hidden">{name}</span>
@@ -190,7 +178,6 @@ export function TopBar({
         <Button
           variant="ghost"
           size="icon-sm"
-          className={cn(grid && TOGGLE_ON)}
           aria-pressed={grid}
           aria-label={tr("Xem các tab cạnh nhau")}
           title={tr("Xem các tab của repo cạnh nhau (tối đa 4×4)")}
@@ -200,7 +187,6 @@ export function TopBar({
         </Button>
         <Button
           variant="ghost"
-          className={cn(changes && TOGGLE_ON)}
           size="icon-sm"
           aria-pressed={changes}
           aria-label={tr("Thay đổi")}
@@ -211,7 +197,7 @@ export function TopBar({
         </Button>
         <Button
           variant="ghost"
-          className={cn("relative", tasks && TOGGLE_ON)}
+          className="relative"
           size="icon-sm"
           aria-pressed={tasks}
           aria-label={tr("Tác vụ nền ({count})", { count: tasksCount })}
@@ -227,7 +213,7 @@ export function TopBar({
         </Button>
         <Button
           variant="ghost"
-          className={cn("relative", monitor && TOGGLE_ON)}
+          className="relative"
           size="icon-sm"
           aria-pressed={monitor}
           aria-label={monitorBadge ? tr("Monitor, {count} việc cần xem", { count: monitorBadge }) : "Monitor"}
@@ -241,20 +227,11 @@ export function TopBar({
             </span>
           )}
         </Button>
-        <Button
-          variant="ghost"
-          className={cn(browser && TOGGLE_ON)}
-          size="icon-sm"
-          aria-pressed={browser}
-          aria-label={tr("Trình duyệt")}
-          title={tr("Trình duyệt")}
-          onClick={onToggleBrowser}
-        >
+        <Button variant="ghost" size="icon-sm" aria-pressed={browser} aria-label={tr("Trình duyệt")} title={tr("Trình duyệt")} onClick={onToggleBrowser}>
           <Globe />
         </Button>
         <Button
           variant="ghost"
-          className={cn(preview && TOGGLE_ON)}
           size="icon-sm"
           aria-pressed={preview}
           aria-label="ikePreview"
@@ -267,7 +244,6 @@ export function TopBar({
         <div className="flex items-center gap-2 @max-3xl:hidden">
           <Button
             variant="ghost"
-            className={cn(sessions && TOGGLE_ON)}
             size="icon-sm"
             aria-pressed={!!sessions}
             aria-label={tr("Sessions của repo")}

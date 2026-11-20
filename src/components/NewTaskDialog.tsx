@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronDown, FolderGit2, FolderPlus, GitBranch, GitBranchPlus } from "lucide-react";
+import { Check, ChevronDown, FolderGit2, FolderPlus, GitBranch, GitBranchPlus } from "lucide-react";
 import { basename, primaryOf } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -47,7 +47,7 @@ type Props = {
 
 const AGENT_KEY = "iketerm.newWorkspaceAgent";
 
-/** "New workspace" (⌘N): project, name (or a pasted Jira, GitLab or GitHub link), start-from branch, agent, first prompt; branch and setup under Advanced. */
+/** "New workspace" (⌘N): project, name (or a pasted Jira, GitLab or GitHub link), branch name, start-from branch, agent, first prompt; setup under Advanced. */
 export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, onClose, onCreate, onOpenRepo }: Props) {
   const [repo, setRepo] = useState(initialRepo ?? "");
   const [name, setName] = useState("");
@@ -111,6 +111,16 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
   const fallbackBase = [`origin/${primary}`, primary].find((b) => b && branches.includes(b)) ?? branches[0] ?? null;
   const startFrom = query === null ? fallbackBase : query.trim() || null;
   const baseKnown = !startFrom || branches.includes(startFrom);
+  // The list under "Start from": every branch until something is typed, then the ones that contain it.
+  const [open, setOpen] = useState(false);
+  const [hover, setHover] = useState(0);
+  const needle = (query ?? "").trim().toLowerCase();
+  const matches = (needle ? branches.filter((b) => b.toLowerCase().includes(needle)) : branches).slice(0, 50);
+  const listOpen = open && matches.length > 0;
+  const pick = (b: string | undefined) => {
+    if (b) setQuery(b);
+    setOpen(false);
+  };
 
   const typed = workspaceName(name);
   const slug = typed.name ? typed : { name: fallback, branch: fallback };
@@ -135,7 +145,7 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
 
   return (
     <Dialog open={initialRepo !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg" onEscapeKeyDown={(e) => listOpen && (e.preventDefault(), setOpen(false))}>
         <DialogHeader>
           <DialogTitle>{tr("Workspace mới")}</DialogTitle>
           <DialogDescription>{tr("Một worktree và nhánh mới, rồi mở agent trong đó.")}</DialogDescription>
@@ -188,28 +198,80 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
             </span>
           </label>
           <label className="grid gap-1.5">
+            <span className="text-[12.5px] font-medium">
+              {tr("Tên nhánh")} <span className="font-normal text-muted-foreground">{tr("(tuỳ chọn)")}</span>
+            </span>
+            <Input value={branch} onChange={(e) => setBranch(e.target.value)} placeholder={slug.branch || "feature/my-branch"} />
+          </label>
+          <label className="grid gap-1.5">
             <span className="text-[12.5px] font-medium">{tr("Bắt đầu từ")}</span>
             <span className="-mt-1 text-xs text-muted-foreground">{tr("Lấy bản mới nhất trên origin nếu có. Nhánh local được fast-forward theo.")}</span>
             <span className="relative">
               <GitBranch className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                list="start-from-branches"
+                role="combobox"
+                aria-expanded={listOpen}
+                aria-controls="start-from-branches"
+                aria-activedescendant={listOpen && matches[hover] ? `start-from-${hover}` : undefined}
                 className="pl-8"
                 value={query ?? fallbackBase ?? ""}
                 placeholder={tr("Gõ để tìm nhánh, ví dụ origin/develop")}
                 aria-invalid={!baseKnown}
-                onFocus={(e) => e.target.select()}
-                onChange={(e) => setQuery(e.target.value)}
+                onFocus={(e) => {
+                  e.target.select();
+                  setOpen(true);
+                }}
+                onBlur={() => setOpen(false)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setOpen(true);
+                  setHover(0);
+                }}
+                onKeyDown={(e) => {
+                  if (!listOpen || e.nativeEvent.isComposing) return;
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setHover((h) => (h + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+                  } else if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+                    e.preventDefault();
+                    pick(matches[hover]);
+                  }
+                }}
               />
               {primary && startFrom?.replace(/^origin\//, "") === primary && (
                 <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted-foreground">primary</span>
               )}
+              {listOpen && (
+                <div
+                  id="start-from-branches"
+                  role="listbox"
+                  className="absolute top-full right-0 left-0 z-50 mt-1 max-h-56 overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
+                >
+                  {matches.map((b, i) => (
+                    <div
+                      key={b}
+                      id={`start-from-${i}`}
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={b === startFrom}
+                      // mousedown, not click: the input's blur would close the list first.
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        pick(b);
+                      }}
+                      onMouseMove={() => setHover(i)}
+                      className={cn(
+                        "flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-sm select-none",
+                        i === hover && "bg-accent text-accent-foreground",
+                      )}
+                    >
+                      <span className="truncate">{b}</span>
+                      {b === startFrom && <Check className="ml-auto size-4 shrink-0" />}
+                    </div>
+                  ))}
+                </div>
+              )}
             </span>
-            <datalist id="start-from-branches">
-              {branches.map((b) => (
-                <option key={b} value={b} />
-              ))}
-            </datalist>
             {!baseKnown && <span className="text-xs text-destructive">{tr("Không có nhánh {branch}", { branch: startFrom ?? "" })}</span>}
           </label>
           <fieldset className="grid gap-1.5">
@@ -254,10 +316,6 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
             </button>
             {advanced && (
               <div className="mt-2 grid gap-3 rounded-xl border bg-card p-3">
-                <label className="grid gap-1.5">
-                  <span className="text-[12.5px] font-medium">{tr("Tên nhánh")}</span>
-                  <Input value={branch} onChange={(e) => setBranch(e.target.value)} placeholder={slug.branch || "feature/my-branch"} />
-                </label>
                 <label className="flex items-center gap-2 text-[13px]">
                   <input type="checkbox" className="size-4 accent-primary" checked={setup} onChange={(e) => setSetup(e.target.checked)} />
                   {tr("Chạy lệnh cài đặt của repo sau khi tạo")}

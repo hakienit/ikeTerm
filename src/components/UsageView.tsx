@@ -53,10 +53,10 @@ export function UsagePanel() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex gap-2">
-        <Button size="sm" variant={range === "today" ? "secondary" : "ghost"} onClick={() => setRange("today")}>
+        <Button size="sm" variant="ghost" aria-pressed={range === "today"} onClick={() => setRange("today")}>
           {tr("Hôm nay")}
         </Button>
-        <Button size="sm" variant={range === "week" ? "secondary" : "ghost"} onClick={() => setRange("week")}>
+        <Button size="sm" variant="ghost" aria-pressed={range === "week"} onClick={() => setRange("week")}>
           {tr("7 ngày")}
         </Button>
       </div>

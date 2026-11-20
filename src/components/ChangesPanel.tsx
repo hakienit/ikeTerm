@@ -451,7 +451,7 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
           >
             <div role="group" aria-label={tr("Xem theo")} className="flex shrink-0 gap-1 border-b p-2">
               {(["sources", "changes"] as const).map((m) => (
-                <Button key={m} variant={mode === m ? "secondary" : "ghost"} size="xs" className="flex-1" aria-pressed={mode === m} onClick={() => setMode(m)}>
+                <Button key={m} variant="ghost" size="xs" className="flex-1" aria-pressed={mode === m} onClick={() => setMode(m)}>
                   {m === "sources" ? "Sources" : "Changes"}
                   {m === "changes" && changes && changes.length > 0 && <span className="text-amber-500 tabular-nums">{changes.length}</span>}
                 </Button>
@@ -742,16 +742,11 @@ export function ChangesPanel({ path, repo, worktrees, target, onSend, onClose }:
                   </Button>
                 )}
                 <div role="group" aria-label={tr("Cách xem file")} className="flex gap-0.5">
-                  <Button
-                    variant={shown === "source" ? "secondary" : "ghost"}
-                    size="xs"
-                    aria-pressed={shown === "source"}
-                    onClick={() => setViews((v) => ({ ...v, [file]: "source" }))}
-                  >
+                  <Button variant="ghost" size="xs" aria-pressed={shown === "source"} onClick={() => setViews((v) => ({ ...v, [file]: "source" }))}>
                     Source
                   </Button>
                   <Button
-                    variant={shown === "diff" ? "secondary" : "ghost"}
+                    variant="ghost"
                     size="xs"
                     aria-pressed={shown === "diff"}
                     disabled={!status(file)}

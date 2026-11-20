@@ -238,7 +238,7 @@ function FileView({ tab }: { tab: PreviewTab }) {
                 key={m}
                 type="button"
                 aria-pressed={mode === i}
-                className={cn("rounded px-2 text-xs", mode === i ? "bg-muted text-foreground" : "text-muted-foreground")}
+                className={cn("rounded px-2 text-xs", mode === i ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground")}
                 onClick={() => setMode(i)}
               >
                 {tr(m)}
