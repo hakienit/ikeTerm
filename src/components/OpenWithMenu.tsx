@@ -6,12 +6,15 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { browse } from "@/components/BrowserPanel";
+import { preview } from "@/components/PreviewPanel";
+import { splitLine } from "@/lib/preview";
 
 /** A file path (`text`, resolved under `base`) or a web link (`url`) clicked at (x, y). */
 export type OpenTarget = { text: string; base: string | null; x: number; y: number; url?: boolean };
@@ -39,7 +42,14 @@ export function OpenWithMenu({ target, onClose }: { target: OpenTarget | null; o
       <DropdownMenuTrigger asChild>
         <span aria-hidden className="pointer-events-none fixed size-px" style={{ left: target.x, top: target.y }} />
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="w-auto max-w-80">
+      <DropdownMenuContent
+        className="w-auto max-w-80"
+        // the first item has the focus, so Enter takes it: "Xem trong ikePreview" for a file
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          (e.target as HTMLElement | null)?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+        }}
+      >
         <DropdownMenuLabel className="truncate font-mono text-xs" title={target.text}>
           {target.text}
         </DropdownMenuLabel>
@@ -52,6 +62,18 @@ export function OpenWithMenu({ target, onClose }: { target: OpenTarget | null; o
           </>
         ) : (
           <>
+            <DropdownMenuItem
+              onSelect={() => {
+                const [, line] = splitLine(target.text);
+                void invoke<string>("resolve_path", { text: target.text, base: target.base }).then(
+                  (p) => preview(p, line),
+                  (e) => toast.error(tr("Không mở được: {error}", { error: String(e) })),
+                );
+              }}
+            >
+              {tr("Xem trong ikePreview")}
+              <DropdownMenuShortcut>↵</DropdownMenuShortcut>
+            </DropdownMenuItem>
             {list.map((a) => (
               <DropdownMenuItem key={a.id} onSelect={() => void open(a.id)}>
                 {tr("Mở bằng {app}", { app: a.name })}

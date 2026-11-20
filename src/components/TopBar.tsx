@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Ellipsis,
   GitCompare,
+  FileText,
   Globe,
   History,
   LayoutDashboard,
@@ -60,6 +61,8 @@ type Props = {
   onToggleMonitor: () => void;
   browser: boolean;
   onToggleBrowser: () => void;
+  preview: boolean;
+  onTogglePreview: () => void;
   /** Inbox items plus failing monitors: what the Monitor panel wants you to look at. */
   monitorBadge: number;
   onFanOut: () => void;
@@ -99,6 +102,8 @@ export function TopBar({
   onToggleMonitor,
   browser,
   onToggleBrowser,
+  preview,
+  onTogglePreview,
   monitorBadge,
   onFanOut,
   needCount,
@@ -246,6 +251,17 @@ export function TopBar({
           onClick={onToggleBrowser}
         >
           <Globe />
+        </Button>
+        <Button
+          variant="ghost"
+          className={cn(preview && TOGGLE_ON)}
+          size="icon-sm"
+          aria-pressed={preview}
+          aria-label="ikePreview"
+          title={`ikePreview (${isMac ? "⌘⇧V" : "Ctrl+Shift+V"})`}
+          onClick={onTogglePreview}
+        >
+          <FileText />
         </Button>
         {/* Less used tools: inline on a wide bar, in a menu when a side panel narrows it. */}
         <div className="flex items-center gap-2 @max-3xl:hidden">

@@ -689,6 +689,50 @@ test("a click on a web link offers ikeTerm's browser instead of a confirm, and o
   await expect(menu).toBeHidden();
 });
 
+test("ikePreview shows the files a terminal names: Markdown rendered and cleaned, code at its line, a CSV table", async ({ page }) => {
+  await boot(page);
+  const id = await spawnedId(page);
+  await emit(page, `pty-data:${id}`, "docs/flow.md src/app.ts:12 data/usage.csv\r\n");
+  const screen = page.locator(".xterm-screen");
+  const charW = await page.evaluate(() => {
+    const el = document.querySelector(".xterm-char-measure-element") as HTMLElement | null;
+    return el ? el.getBoundingClientRect().width / Math.max(1, el.textContent!.length) : 7.2;
+  });
+  const menu = page.getByRole("menu");
+  const show = async (col: number) => {
+    // the link is looked up when the mouse comes onto it (an async check that the file exists): try until it opens
+    await expect(async () => {
+      await screen.hover({ position: { x: col * charW, y: 20 } });
+      await screen.hover({ position: { x: col * charW, y: 8 } });
+      await screen.click({ position: { x: col * charW, y: 8 } });
+      await expect(menu.getByRole("menuitem").first()).toHaveText(/Xem trong ikePreview/, { timeout: 1000 }); // the first item
+    }).toPass({ timeout: 10_000 });
+    await page.keyboard.press("Enter");
+    await expect(menu).toBeHidden();
+  };
+  const pane = page.getByRole("complementary", { name: "ikePreview" });
+  await show(4);
+  await expect(pane.getByRole("heading", { name: "Tạo lại flow" })).toBeVisible();
+  await expect(pane.locator("table")).toContainText("schema");
+  expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined(); // the script in the file never ran
+  // code: the line from the path is marked
+  await show(16);
+  await expect(pane.getByRole("tab", { name: "app.ts" })).toHaveAttribute("aria-selected", "true");
+  await expect(pane.locator("[data-line='12']")).toHaveClass(/text-primary/);
+  // CSV: a table, sorted by a click on its header, filtered
+  await show(30);
+  await expect(pane.locator("tbody tr")).toHaveCount(3);
+  await pane.getByRole("columnheader", { name: "tokens" }).click();
+  await expect(pane.locator("tbody tr").first()).toContainText("pulsar");
+  await pane.getByRole("textbox", { name: "Lọc hàng" }).fill("bill");
+  await expect(pane.locator("tbody tr")).toHaveCount(1);
+  // three tabs; Esc closes the one on screen
+  await expect(pane.getByRole("tab")).toHaveCount(3);
+  await pane.getByRole("tab", { name: "usage.csv" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(pane.getByRole("tab")).toHaveCount(2);
+});
+
 test("a click on a file path in a terminal offers the apps to open it with, at its line", async ({ page }) => {
   await boot(page);
   const id = await spawnedId(page);

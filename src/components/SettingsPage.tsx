@@ -197,6 +197,7 @@ const SHORTCUTS: { group: string; items: [string, string][] }[] = [
     group: "Công cụ",
     items: [
       ["Panel Thay đổi", mod("G", true)],
+      ["ikePreview", mod("V", true)],
       ["Prompt đã lưu", mod("P", true)],
       ["Hỏi Claude", mod("A", true)],
       ["Usage", mod("U", true)],

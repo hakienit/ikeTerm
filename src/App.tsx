@@ -7,6 +7,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { ConfirmHost, confirmDialog } from "@/components/ConfirmHost";
 import { Activity, BellOff, Cpu, FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { BrowserPanel } from "@/components/BrowserPanel";
+import { PreviewPanel } from "@/components/PreviewPanel";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { KIND_META, MonitorPanel, clock, everyText, monitorSummary } from "@/components/MonitorPanel";
 import { MonitorDialog } from "@/components/MonitorDialog";
@@ -450,6 +451,8 @@ export default function App() {
         const sent = tabs.find((t) => lastSent.current.includes(t.id));
         if (!sent) return;
         selectTab(sent);
+      } else if (e.code === "KeyV" && e.shiftKey) {
+        togglePreview();
       } else if (e.code === "KeyJ") {
         setJumpOpen(true);
       } else if (e.code === "KeyR" && !(isMac && e.shiftKey)) {
@@ -900,6 +903,22 @@ export default function App() {
       localStorage.setItem("iketerm.browserOpen", o ? "0" : "1");
       return !o;
     });
+  const [previewOpen, setPreviewOpen] = useState(() => localStorage.getItem("iketerm.previewOpen") === "1");
+  const togglePreview = () =>
+    setPreviewOpen((o) => {
+      localStorage.setItem("iketerm.previewOpen", o ? "0" : "1");
+      return !o;
+    });
+  // a file shown in ikePreview from a terminal opens its panel
+  useEffect(() => {
+    const show = () =>
+      setPreviewOpen((o) => {
+        if (!o) localStorage.setItem("iketerm.previewOpen", "1");
+        return true;
+      });
+    window.addEventListener("iketerm:preview", show);
+    return () => window.removeEventListener("iketerm:preview", show);
+  }, []);
   // a link opened in ikeTerm's browser from a terminal opens the panel too
   useEffect(() => {
     const show = () =>
@@ -1185,6 +1204,8 @@ export default function App() {
               onToggleMonitor={toggleMonitor}
               browser={browserOpen}
               onToggleBrowser={toggleBrowser}
+              preview={previewOpen}
+              onTogglePreview={togglePreview}
               monitorBadge={monitorBadge}
               onFanOut={() => setFanOpen(true)}
               needCount={needCount}
@@ -1504,6 +1525,7 @@ export default function App() {
               onClose={toggleMonitor}
             />
           )}
+          {previewOpen && view !== "office" && !settingsOpen && <PreviewPanel onClose={togglePreview} />}
           {browserOpen && view !== "office" && !settingsOpen && <BrowserPanel pids={shown.flatMap((t) => (t.pid ? [t.pid] : []))} onClose={toggleBrowser} />}
         </div>
         <JumpDialog

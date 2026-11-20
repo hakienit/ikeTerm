@@ -11,7 +11,7 @@
     "lint": "oxlint",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "node --experimental-strip-types src/lib/args.check.ts && node --experimental-strip-types src/lib/fileLinks.check.ts && node --experimental-strip-types src/lib/i18n.check.ts && node --experimental-strip-types src/lib/monitor.check.ts && node --experimental-strip-types src/lib/review.check.ts && node --experimental-strip-types src/lib/session.check.ts && node --experimental-strip-types src/lib/shellQuote.check.ts && node --experimental-strip-types src/lib/sources.check.ts && node --experimental-strip-types src/lib/stackTrace.check.ts && node --experimental-strip-types src/lib/tabName.check.ts && node --experimental-strip-types src/lib/themes.check.ts && node --experimental-strip-types src/lib/toast.check.ts && node --experimental-strip-types src/office/ambience.check.ts"
+    "check": "node --experimental-strip-types src/lib/args.check.ts && node --experimental-strip-types src/lib/fileLinks.check.ts && node --experimental-strip-types src/lib/preview.check.ts && node --experimental-strip-types src/lib/i18n.check.ts && node --experimental-strip-types src/lib/monitor.check.ts && node --experimental-strip-types src/lib/review.check.ts && node --experimental-strip-types src/lib/session.check.ts && node --experimental-strip-types src/lib/shellQuote.check.ts && node --experimental-strip-types src/lib/sources.check.ts && node --experimental-strip-types src/lib/stackTrace.check.ts && node --experimental-strip-types src/lib/tabName.check.ts && node --experimental-strip-types src/lib/themes.check.ts && node --experimental-strip-types src/lib/toast.check.ts && node --experimental-strip-types src/office/ambience.check.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
@@ -28,7 +28,10 @@
     "class-variance-authority": "^0.7.1",
     "cmdk": "^1.1.1",
     "cn": "^0.4.0",
+    "dompurify": "^3.4.18",
+    "highlight.js": "^11.12.0",
     "lucide-react": "^1.57.0",
+    "marked": "^15.0.12",
     "radix-ui": "^1.8.1",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",

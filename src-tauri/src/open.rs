@@ -107,6 +107,68 @@ pub fn open_with(app: AppHandle, text: String, base: Option<String>, with: Strin
     }
 }
 
+/// What ikePreview shows of a file: its size and time, and its text when it is text (the first `TEXT_MAX` bytes).
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewFile {
+    size: u64,
+    /// Milliseconds since the epoch; the pane reads the file again when it changes.
+    modified: Option<u64>,
+    /// None for a file that is not UTF-8 text (an image, a PDF, a binary).
+    text: Option<String>,
+    truncated: bool,
+}
+
+/// Text past this is cut: a preview of a 50 MB log needs its start (and the tail is a log viewer's job).
+const TEXT_MAX: u64 = 2 * 1024 * 1024;
+/// Images and PDFs past this are not sent to the pane.
+const BYTES_MAX: u64 = 50 * 1024 * 1024;
+
+fn modified_ms(m: &std::fs::Metadata) -> Option<u64> {
+    m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
+}
+
+/// The size, time and text of the file at the absolute `path`.
+#[tauri::command(async)]
+pub fn preview_read(path: String) -> Result<PreviewFile, String> {
+    use std::io::Read;
+    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err(crate::lang::tr(format!("{path} không phải file."), format!("{path} is not a file.")));
+    }
+    let mut buf = Vec::new();
+    std::fs::File::open(&path).and_then(|f| f.take(TEXT_MAX).read_to_end(&mut buf)).map_err(|e| e.to_string())?;
+    let truncated = meta.len() > TEXT_MAX;
+    // a cut may split a character at the end: only that tail may be invalid
+    let text = match String::from_utf8(buf) {
+        Ok(t) => Some(t),
+        Err(e) if truncated && e.utf8_error().valid_up_to() + 4 >= e.as_bytes().len() => {
+            let n = e.utf8_error().valid_up_to();
+            Some(String::from_utf8_lossy(&e.as_bytes()[..n]).into_owned())
+        }
+        Err(_) => None,
+    };
+    // a NUL in the first bytes: a binary that happens to be valid UTF-8
+    let text = text.filter(|t| !t[..t.len().min(8000)].contains('\0'));
+    Ok(PreviewFile { size: meta.len(), modified: modified_ms(&meta), text, truncated })
+}
+
+/// The bytes of an image or a PDF, sent as they are (no JSON) for the pane to show from a blob.
+#[tauri::command(async)]
+pub fn preview_bytes(path: String) -> Result<tauri::ipc::Response, String> {
+    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > BYTES_MAX {
+        return Err(crate::lang::tr(format!("{path} quá lớn để xem trước."), format!("{path} is too big to preview.")));
+    }
+    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
+/// The modified time of `path`, polled for the file on screen.
+#[tauri::command(async)]
+pub fn preview_stat(path: String) -> Option<u64> {
+    std::fs::metadata(&path).ok().as_ref().and_then(modified_ms)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +187,20 @@ mod tests {
         assert_eq!(resolve(file.to_str().unwrap(), None), Some((file, None, None)));
         assert_eq!(resolve("src/missing.ts", base), None);
         assert_eq!(resolve("src/a.ts", None), None); // a relative path needs a folder to start from
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn preview_read_gives_text_and_none_for_a_binary() {
+        let dir = std::env::temp_dir().join(format!("iketerm-preview-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.md"), "# Tiêu đề\n").unwrap();
+        fs::write(dir.join("b.bin"), [0u8, 159, 146, 150, 0, 1]).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let a = preview_read(p("a.md")).unwrap();
+        assert_eq!((a.text.as_deref(), a.truncated, a.size), (Some("# Tiêu đề\n"), false, "# Tiêu đề\n".len() as u64));
+        assert_eq!(preview_read(p("b.bin")).unwrap().text, None);
+        assert!(preview_read(dir.to_string_lossy().into_owned()).is_err()); // a folder
         fs::remove_dir_all(&dir).unwrap();
     }
 }

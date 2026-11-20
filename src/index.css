@@ -204,3 +204,149 @@
     cursor: pointer;
   }
 }
+
+/* ikePreview: rendered Markdown and highlighted code, in the app's own colours */
+.ike-md {
+  font-size: 13.5px;
+  line-height: 1.65;
+  max-width: 780px;
+}
+.ike-md h1 {
+  font-size: 1.6em;
+  font-weight: 600;
+  margin: 0 0 0.6em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+}
+.ike-md h2 {
+  font-size: 1.25em;
+  font-weight: 600;
+  margin: 1.4em 0 0.5em;
+}
+.ike-md h3 {
+  font-size: 1.05em;
+  font-weight: 600;
+  margin: 1.2em 0 0.4em;
+}
+.ike-md p,
+.ike-md ul,
+.ike-md ol,
+.ike-md table,
+.ike-md pre,
+.ike-md blockquote {
+  margin: 0 0 0.9em;
+}
+.ike-md ul {
+  list-style: disc;
+  padding-left: 1.4em;
+}
+.ike-md ol {
+  list-style: decimal;
+  padding-left: 1.4em;
+}
+.ike-md li > input[type="checkbox"] {
+  margin-right: 0.4em;
+  accent-color: var(--primary);
+}
+.ike-md a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ike-md code {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 0.88em;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.05em 0.35em;
+}
+.ike-md pre {
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 0.8em 1em;
+  overflow: auto;
+}
+.ike-md pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 12px;
+}
+.ike-md blockquote {
+  border-left: 3px solid var(--primary);
+  padding: 0.3em 0.9em;
+  color: var(--muted-foreground);
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
+  border-radius: 0 6px 6px 0;
+}
+.ike-md table {
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.ike-md th,
+.ike-md td {
+  border: 1px solid var(--border);
+  padding: 0.35em 0.75em;
+  text-align: left;
+}
+.ike-md th {
+  background: var(--card);
+  font-weight: 600;
+}
+.ike-md img {
+  max-width: 100%;
+}
+.ike-md hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.4em 0;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-meta .hljs-keyword {
+  color: #c792ea;
+}
+.hljs-string,
+.hljs-attr-value,
+.hljs-template-string,
+.hljs-regexp {
+  color: #a5e3a0;
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol {
+  color: #f8b26a;
+}
+.hljs-comment,
+.hljs-quote {
+  color: #6b6b7b;
+  font-style: italic;
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-section {
+  color: #82aaff;
+}
+.hljs-type,
+.hljs-title.class_,
+.hljs-tag,
+.hljs-name {
+  color: #5ad1e6;
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-variable {
+  color: #f78c6c;
+}
+.hljs-addition {
+  color: #a5e3a0;
+  background: #3ecf8e14;
+}
+.hljs-deletion {
+  color: #f6c1c1;
+  background: #ef6b6b14;
+}

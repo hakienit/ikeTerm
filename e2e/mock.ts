@@ -149,9 +149,22 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return handlers.load_config({});
       },
       open_apps: () => [{ id: "vscode", name: "VS Code" }],
-      // a path in a terminal exists when its name ends with ".ts" (a stand-in for the file system)
-      existing_paths: (a) => a.texts.filter((t: string) => /\.ts(:\d+){0,2}$/.test(t)),
+      // a path in a terminal exists when it names a .ts, .md, .csv or .json file (a stand-in for the file system)
+      existing_paths: (a) => a.texts.filter((t: string) => /\.(ts|md|csv|json)(:\d+){0,2}$/.test(t)),
       open_with: () => null,
+      // ikePreview reads a stand-in file system: a few samples by extension
+      preview_read: (a) => {
+        const text: Record<string, string> = {
+          md: "# Tạo lại flow\n\nĐọc `gates.yaml`.\n\n| Gate | Ai duyệt |\n| --- | --- |\n| schema | CI |\n\n<script>window.__pwned = 1</script>\n\n[web](https://example.com/x)\n",
+          ts: Array.from({ length: 30 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n"),
+          csv: "repo,tokens\nnebula,182340\npulsar,96112\nbilling,301772\n",
+          json: '{"name":"iketerm","scripts":{"dev":"vite"}}',
+        };
+        const ext = a.path.split(".").pop();
+        return { size: (text[ext] ?? "").length, modified: 1, text: text[ext] ?? null, truncated: false };
+      },
+      preview_stat: () => 1,
+      preview_bytes: () => new ArrayBuffer(8),
       resolve_path: (a) => "/r/app/" + a.text.replace(/(:\d+){1,2}$/, ""),
       recent_repos: () => (state.recent ??= [state.repo ?? "/r/app"]),
       add_recent_repo: (a) => {
