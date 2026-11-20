@@ -112,22 +112,46 @@ fn add_worktree(repo: &str, root: &Path, name: &str, branch: &str) -> Result<Wor
 /// The local `base` is fast-forwarded to it as well: in the worktree that has it checked out, or as a plain ref.
 /// Returns the ref to start from: `origin/<base>`, or `base` itself when origin has no such branch or `base` is not a
 /// local branch (a commit, a tag). Offline, the last fetched `origin/<base>` is used.
+/// `base` may name the local branch or `origin/<branch>`.
 fn latest_base(repo: &str, base: &str) -> String {
-    let local = |r: &str| git(repo, &["show-ref", "--verify", "--quiet", r]).is_ok();
-    if !local(&format!("refs/heads/{base}")) {
+    let has = |r: &str| git(repo, &["show-ref", "--verify", "--quiet", r]).is_ok();
+    let name = base.strip_prefix("origin/").unwrap_or(base);
+    let local = has(&format!("refs/heads/{name}"));
+    if name == base && !local {
         return base.to_owned();
     }
-    let _ = git(repo, &["fetch", "-q", "origin", base]);
-    let remote = format!("origin/{base}");
-    if !local(&format!("refs/remotes/{remote}")) {
+    let _ = git(repo, &["fetch", "-q", "origin", name]);
+    let remote = format!("origin/{name}");
+    if !has(&format!("refs/remotes/{remote}")) {
         return base.to_owned();
     }
     // ff-only: a local branch with its own commits, or a checkout whose edits would be overwritten, stays as it is.
-    match list_worktrees(repo).ok().and_then(|l| l.into_iter().find(|w| w.branch.as_deref() == Some(base))) {
-        Some(w) => drop(git(&w.path, &["merge", "--ff-only", "-q", &remote])),
-        None => drop(git(repo, &["fetch", "-q", ".", &format!("refs/remotes/{remote}:refs/heads/{base}")])),
+    if local {
+        match list_worktrees(repo).ok().and_then(|l| l.into_iter().find(|w| w.branch.as_deref() == Some(name))) {
+            Some(w) => drop(git(&w.path, &["merge", "--ff-only", "-q", &remote])),
+            None => drop(git(repo, &["fetch", "-q", ".", &format!("refs/remotes/{remote}:refs/heads/{name}")])),
+        }
     }
     remote
+}
+
+/// Keeps each repo's primary branch at origin's tip: fetch, then fast-forward only. One repo after another.
+#[tauri::command(async)]
+pub fn branch_sync(items: Vec<(String, String)>) {
+    for (repo, branch) in items {
+        latest_base(&repo, &branch);
+    }
+}
+
+/// origin's branches as `origin/<name>`, sorted, without `origin/HEAD`. Empty when there is no origin.
+fn remote_branches(path: &str) -> Result<Vec<String>, String> {
+    let out = git(path, &["--no-optional-locks", "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/"])?;
+    Ok(out.lines().filter(|b| b.starts_with("origin/") && *b != "origin/HEAD").map(str::to_owned).collect())
+}
+
+#[tauri::command(async)]
+pub fn git_remote_branches(path: String) -> Result<Vec<String>, String> {
+    remote_branches(&path)
 }
 
 fn add_worktree_from(repo: &str, root: &Path, name: &str, branch: &str, base: Option<&str>) -> Result<Worktree, String> {
@@ -1196,7 +1220,8 @@ mod tests {
         assert!(Path::new(&wt.path).join("main-new.txt").exists(), "started from origin/main");
         assert!(repo.join("main-new.txt").exists(), "the checked-out main was fast-forwarded");
         assert!(git(&wt.path, &["rev-parse", "--abbrev-ref", "@{u}"]).is_err(), "no upstream on the new branch");
-        let wt = add_worktree_from(r, &base.join("wts"), "fresh2", "fresh2", Some("develop")).unwrap();
+        assert_eq!(remote_branches(r).unwrap(), ["origin/develop", "origin/main"]);
+        let wt = add_worktree_from(r, &base.join("wts"), "fresh2", "fresh2", Some("origin/develop")).unwrap();
         assert!(Path::new(&wt.path).join("develop-new.txt").exists(), "started from origin/develop");
         assert_eq!(git(r, &["rev-parse", "develop"]).unwrap(), git(r, &["rev-parse", "origin/develop"]).unwrap(), "develop ref fast-forwarded");
         fs::remove_dir_all(&base).unwrap();

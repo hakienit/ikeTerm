@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentInfo, ShellInfo, Tab, TabUsage, WorktreeStatus, Activity, ListeningPort, BackgroundSession } from "@/types";
 
@@ -122,6 +122,22 @@ export function useWorktreeStatus(paths: string[]): Record<string, WorktreeStatu
     [paths.join("\n")],
   );
   return status;
+}
+
+/** Keeps each repo's primary branch up to date with origin (fetch, fast-forward only) every 5 minutes, and when the
+ * window comes back, at most once a minute. `items` are [repo, branch] pairs. */
+export function usePrimarySync(items: [string, string][]) {
+  const last = useRef(0);
+  usePoll(
+    () => {
+      if (items.length === 0 || Date.now() - last.current < 60_000) return null;
+      last.current = Date.now();
+      return invoke("branch_sync", { items });
+    },
+    () => {},
+    [items.join("\n")],
+    5 * 60_000,
+  );
 }
 
 /** Disk use of each worktree folder in bytes, by path. Walking a folder with `node_modules` takes a while, so it reloads every 5 minutes. */

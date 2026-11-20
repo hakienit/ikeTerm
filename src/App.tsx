@@ -57,6 +57,7 @@ import {
   useShellInfo,
   useTabUsage,
   useWorktreeDisk,
+  usePrimarySync,
   useWorktreeStatus,
 } from "@/lib/tracking";
 import { withLabels } from "@/lib/tabName";
@@ -229,6 +230,12 @@ export default function App() {
   );
   // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.
   const worktreeStatus = useWorktreeStatus(Object.values(worktrees).flatMap((list) => list.map((w) => w.path)));
+  usePrimarySync(
+    Object.entries(worktrees).flatMap(([r, list]) => {
+      const b = primaryOf(r, list)?.branch;
+      return b ? [[r, b] as [string, string]] : [];
+    }),
+  );
   const worktreeDisk = useWorktreeDisk(Object.values(worktrees).flatMap((list) => list.filter((w) => !w.prunable).map((w) => w.path)));
   const busyCount = Object.values(agents).filter((a) => a.status === "busy").length;
   const needCount = Object.values(agents).filter(needsYou).length;

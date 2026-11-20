@@ -2423,6 +2423,28 @@ test("a project collapses from its chevron and the sidebar view menu, and stays 
   await expect(page.locator("aside").first().getByText("t1", { exact: true })).toBeVisible();
 });
 
+test("each repo's primary branch is kept up to date with origin", async ({ page }) => {
+  await boot(page);
+  await expect.poll(async () => (await callsTo(page, "branch_sync")).at(-1)?.args.items).toEqual([["/r/app", "main"]]);
+});
+
+test("Start from offers origin's branches, with the primary's origin branch first", async ({ page }) => {
+  await boot(page, { remoteBranches: ["origin/develop", "origin/main"] });
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.keyboard.press(`${mod}+n`);
+  const dialog = page.getByRole("dialog", { name: "Workspace mới" });
+  const startFrom = dialog.getByRole("combobox", { name: /Bắt đầu từ/ });
+  await expect(startFrom).toHaveValue("origin/main");
+  await expect(dialog.getByText("primary", { exact: true })).toBeVisible();
+  expect(await dialog.locator("datalist option").evaluateAll((o) => o.map((e) => (e as HTMLOptionElement).value))).toEqual(["origin/develop", "origin/main"]);
+  await startFrom.fill("origin/develop");
+  await dialog.getByPlaceholder(/dán link Jira/).fill("t5");
+  await page.keyboard.press(`${mod}+Enter`);
+  await expect.poll(async () => (await callsTo(page, "worktree_add")).map((c) => c.args.base)).toEqual(["origin/develop"]);
+  // The list is read again after a fresh fetch.
+  expect((await callsTo(page, "git_fetch")).length).toBeGreaterThan(0);
+});
+
 test("⌘N opens New workspace: a pasted Jira link names it, the chosen branch is the base, and the dialog closes at once", async ({ page }) => {
   await boot(page, { branches: { current: "main", local: ["main", "develop"], merging: false } } as any);
   await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
@@ -2430,8 +2452,13 @@ test("⌘N opens New workspace: a pasted Jira link names it, the chosen branch i
   const dialog = page.getByRole("dialog", { name: "Workspace mới" });
   await dialog.getByPlaceholder(/dán link Jira/).fill("https://vinova.atlassian.net/browse/HBA-412");
   await expect(dialog.getByText("Thư mục HBA-412 · nhánh fix/HBA-412")).toBeVisible();
-  await dialog.getByRole("button", { name: /^main/ }).click();
-  await page.getByRole("menuitemradio", { name: "develop" }).click();
+  const startFrom = dialog.getByRole("combobox", { name: /Bắt đầu từ/ });
+  await expect(startFrom).toHaveValue("main");
+  // A name origin does not have is refused before anything runs.
+  await startFrom.fill("nope");
+  await expect(dialog.getByText("Không có nhánh nope")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /Tạo workspace/ })).toBeDisabled();
+  await startFrom.fill("develop");
   await dialog.getByRole("textbox", { name: /Prompt đầu/ }).fill("repro HBA-412");
   await page.keyboard.press(`${mod}+Enter`);
   await expect(dialog).toHaveCount(0);

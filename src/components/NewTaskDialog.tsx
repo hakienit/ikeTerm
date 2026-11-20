@@ -8,7 +8,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -53,7 +52,6 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
   const [repo, setRepo] = useState(initialRepo ?? "");
   const [name, setName] = useState("");
   const [branch, setBranch] = useState("");
-  const [base, setBase] = useState<string | null>(null);
   const [branches, setBranches] = useState<string[]>([]);
   const savedAgent = (() => {
     try {
@@ -98,21 +96,27 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
   }, [initialRepo]);
 
   const primary = primaryOf(repo, worktrees[repo] ?? [])?.branch ?? null;
-  // Branches of the repo for "start from"; the primary worktree's branch comes first and is the default.
+  // "Start from" offers origin's branches, typed to search. The list shows at once from the last fetch, then again
+  // after a fresh fetch. A repo with no origin offers its local branches.
+  const [query, setQuery] = useState<string | null>(null);
   useEffect(() => {
     if (!repo) return;
-    setBase(null);
-    invoke<{ current: string | null; local: string[] }>("git_branches", { path: repo })
-      .then((b) => setBranches(b.local))
-      .catch(() => setBranches([]));
+    setQuery(null);
+    const load = () =>
+      invoke<string[]>("git_remote_branches", { path: repo })
+        .then(async (r) => setBranches(r.length > 0 ? r : (await invoke<{ local: string[] }>("git_branches", { path: repo })).local))
+        .catch(() => setBranches([]));
+    void load().then(() => invoke("git_fetch", { path: repo }).then(load, () => {}));
   }, [repo]);
-  const startFrom = base ?? primary ?? branches[0] ?? null;
+  const fallbackBase = [`origin/${primary}`, primary].find((b) => b && branches.includes(b)) ?? branches[0] ?? null;
+  const startFrom = query === null ? fallbackBase : query.trim() || null;
+  const baseKnown = !startFrom || branches.includes(startFrom);
 
   const typed = workspaceName(name);
   const slug = typed.name ? typed : { name: fallback, branch: fallback };
   const chosen = presets[agent];
   const claude = chosen ? isClaudeCommand(chosen.command) : false;
-  const ready = !!repo && slug.name !== "" && !!chosen;
+  const ready = !!repo && slug.name !== "" && !!chosen && baseKnown;
   function submit() {
     if (!ready) return;
     if (makeDefault) localStorage.setItem(AGENT_KEY, chosen.name);
@@ -183,33 +187,31 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
               {!typed.name && ` · ${tr("để trống thì tự đặt tên")}`}
             </span>
           </label>
-          <div className="grid gap-1.5">
+          <label className="grid gap-1.5">
             <span className="text-[12.5px] font-medium">{tr("Bắt đầu từ")}</span>
             <span className="-mt-1 text-xs text-muted-foreground">{tr("Lấy bản mới nhất trên origin nếu có. Nhánh local được fast-forward theo.")}</span>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="outline" className="w-full justify-between font-normal">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <GitBranch className="text-muted-foreground" />
-                    <span className="truncate">{startFrom ?? "HEAD"}</span>
-                    {startFrom === primary && primary && <span className="text-xs text-muted-foreground">primary</span>}
-                  </span>
-                  <ChevronDown className="text-muted-foreground" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="max-h-72 min-w-(--radix-dropdown-menu-trigger-width) overflow-y-auto">
-                <DropdownMenuLabel>{tr("Nhánh trong {repo}", { repo: repo ? basename(repo) : "repo" })}</DropdownMenuLabel>
-                <DropdownMenuRadioGroup value={startFrom ?? ""} onValueChange={setBase}>
-                  {[...new Set([...(primary ? [primary] : []), ...branches])].map((b) => (
-                    <DropdownMenuRadioItem key={b} value={b}>
-                      {b}
-                      {b === primary && <span className="ml-auto pl-4 text-xs text-muted-foreground">primary</span>}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+            <span className="relative">
+              <GitBranch className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                list="start-from-branches"
+                className="pl-8"
+                value={query ?? fallbackBase ?? ""}
+                placeholder={tr("Gõ để tìm nhánh, ví dụ origin/develop")}
+                aria-invalid={!baseKnown}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {primary && startFrom?.replace(/^origin\//, "") === primary && (
+                <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted-foreground">primary</span>
+              )}
+            </span>
+            <datalist id="start-from-branches">
+              {branches.map((b) => (
+                <option key={b} value={b} />
+              ))}
+            </datalist>
+            {!baseKnown && <span className="text-xs text-destructive">{tr("Không có nhánh {branch}", { branch: startFrom ?? "" })}</span>}
+          </label>
           <fieldset className="grid gap-1.5">
             <legend className="mb-1.5 text-[12.5px] font-medium">Agent</legend>
             <div role="radiogroup" aria-label="Agent" className="flex flex-wrap gap-1.5">

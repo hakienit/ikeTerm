@@ -127,6 +127,8 @@ pub fn run() {
             git::git_merge,
             git::git_merge_abort,
             git::git_fetch,
+            git::git_remote_branches,
+            git::branch_sync,
             git::git_pull,
             git::git_stage_hunk,
             shell::shell_info,

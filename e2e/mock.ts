@@ -36,6 +36,8 @@ export type Fake = {
   worktreeDisk?: Record<string, number>;
   /** What `past_sessions_in` lists for any folder, before open sessions are left out. */
   pastSessions?: { sessionId: string; title: string; modified: number }[];
+  /** What `git_remote_branches` answers; empty by default, so the dialog offers local branches. */
+  remoteBranches?: string[];
   /** What `git_branches` answers. */
   branches?: { current: string | null; local: string[]; merging: boolean };
   /** Makes `git_merge` stop on a conflict, as git does. */
@@ -204,6 +206,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         state.changes = state.changes.filter((c: any) => !c.staged);
         return "abc1234";
       },
+      branch_sync: () => null,
+      git_remote_branches: () => state.remoteBranches ?? [],
       git_branches: () => (state.branches ??= { current: "main", local: ["main", "t1"], merging: false }),
       git_switch: (a) => {
         state.branches.current = a.branch;
