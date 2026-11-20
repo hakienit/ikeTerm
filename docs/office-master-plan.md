@@ -57,13 +57,14 @@ Rules that hold for every item:
 - [x] **A7b Drop parsed asset text** — the Office keeps parsed models in `window.WALKENV.scenes` and drops their
   base64 text; Settings › Asset Office draws from the parsed copy. Measured with GC pressure: the web process adds
   614 MB instead of 881 MB. The GPU process (about 680 MB) is unchanged; texture atlases stay open (A7c).
-- [ ] **A7c GPU memory**: atlas the small textures, share PMREM targets, measure again; target 400 MB total.
-- [ ] **A8 Lightmaps** (path-traced offline bake of static indirect light per map) — last in phase A; skipped with a
+- [ ] **A7c GPU memory** (after phase C): atlas the small textures, share PMREM targets, measure again; target 400 MB
+  total. Post-processing holds about 110 MB of it (measured), the price of phase A's effects.
+- [ ] **A8 Lightmaps** (after phase C, with A7c: a baked map per floor costs texture memory) (path-traced offline bake of static indirect light per map) — last in phase A; skipped with a
   note if a bake does not fit the asset budget.
 
 ## Phase B — the AAA criteria still open
 
-- [ ] **B1 Audio** (AAA 13): spatial ambience by room (keyboards, air conditioning, coffee machine), footsteps by
+- [x] **B1 Audio** (AAA 13): spatial ambience by room (keyboards, air conditioning, coffee machine), footsteps by
   floor type, rain on glass, small reverb by room size. Web Audio, no new dependency; follows the Office's sound
   switch.
 - [ ] **B2 Movement** (AAA 6): acceleration and braking curves, jog between walk and run, side-steps (strafe), Foot IK

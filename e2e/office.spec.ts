@@ -707,3 +707,20 @@ test("people blink, and turn their heads to the player who stands near", async (
     .poll(() => page.evaluate(() => (window as any).__walk.PPL.list.find((x: any) => x.person?.face).person.face.look), { timeout: 5000 })
     .toBeGreaterThan(0.5);
 });
+
+test("walk view has a soundscape behind the sound switch: room tone, footsteps, keyboards", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await page.keyboard.press("Meta+t");
+  await page.getByRole("option", { name: "Claude" }).first().click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.locator("#of-walkview").click();
+  await page.locator("#of-c").click(); // a gesture lets audio start
+  await page.keyboard.down("w");
+  await expect.poll(() => page.evaluate(() => !!(window as any).__walk.post.sound.live), { timeout: 10000 }).toBe(true);
+  await page.keyboard.up("w");
+  // the sound switch stops it
+  await page.locator("#of-sound").click();
+  await page.keyboard.down("w");
+  await expect.poll(() => page.evaluate(() => !!(window as any).__walk.post.sound.live), { timeout: 10000 }).toBe(false);
+  await page.keyboard.up("w");
+});
