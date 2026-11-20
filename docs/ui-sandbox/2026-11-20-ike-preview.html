@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ikePreview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+/* Midnight Indigo, from src/lib/themes.ts */
+:root { --bg:#0b0b10; --side:#0e0e14; --panel:#08080c; --sel:#1a1a24; --card:#13131b; --line:#ffffff14; --line2:#ffffff22; --text:#ececf1; --mut:#9a9aa8; --acc:#7c7cf5; --wait:#f5a524; --busy:#3ecf8e; --err:#ef6b6b;
+  --k:#c792ea; --s:#a5e3a0; --n:#f8b26a; --c:#6b6b7b; --f:#82aaff; --t:#5ad1e6; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.5 Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--acc); }
+svg.i { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mono { font-family: "Geist Mono", ui-monospace, monospace; }
+.mut { color: var(--mut); }
+
+/* page chrome: which sample is shown */
+.top { display: flex; gap: 10px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--side); flex-wrap: wrap; }
+.top h1 { font-size: 14px; margin: 0 8px 0 0; }
+.seg { display: inline-flex; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 2px; gap: 2px; }
+.seg button { border: 0; background: none; padding: 4px 10px; border-radius: 7px; color: var(--mut); font-size: 12.5px; }
+.seg button[aria-pressed="true"] { background: var(--sel); color: var(--text); }
+.note { padding: 8px 16px; color: var(--mut); font-size: 12.5px; border-bottom: 1px solid var(--line); }
+.note b { color: var(--text); font-weight: 500; }
+
+/* the app: a terminal on the left, ikePreview on the right */
+.app { display: grid; grid-template-columns: minmax(0, 1fr) 6px minmax(0, 1.15fr); height: calc(100vh - 92px); min-height: 520px; }
+.term { background: var(--panel); padding: 12px 14px; font: 12.5px/1.6 "Geist Mono", monospace; color: #cfcfe0; overflow: auto; }
+.term .p { color: var(--busy); }
+.term a { color: inherit; text-decoration: underline dotted #ffffff55; text-underline-offset: 3px; cursor: pointer; }
+.term a:hover, .term a.on { color: #fff; text-decoration: underline solid var(--acc); background: #7c7cf522; border-radius: 3px; }
+.split { background: var(--line); cursor: col-resize; }
+.split:hover { background: var(--acc); }
+
+.pv { display: flex; flex-direction: column; min-width: 0; background: var(--bg); border-left: 1px solid var(--line); }
+.tabs { display: flex; gap: 2px; padding: 6px 8px 0; background: var(--side); border-bottom: 1px solid var(--line); overflow-x: auto; }
+.tab { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px 8px 0 0; color: var(--mut); font-size: 12.5px; white-space: nowrap; border: 1px solid transparent; border-bottom: 0; background: none; }
+.tab[aria-selected="true"] { background: var(--bg); color: var(--text); border-color: var(--line); }
+.tab .x { opacity: 0; border-radius: 4px; padding: 0 2px; }
+.tab:hover .x, .tab[aria-selected="true"] .x { opacity: .7; }
+.tab .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--busy); }
+.bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); min-width: 0; }
+.crumb { flex: 1; min-width: 0; font-size: 12px; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.crumb b { color: var(--text); font-weight: 500; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: 11px; color: var(--mut); border: 1px solid var(--line); white-space: nowrap; }
+.chip.live { color: var(--busy); border-color: #3ecf8e44; }
+.ib { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); background: var(--card); border-radius: 7px; padding: 3px 8px; font-size: 12px; color: var(--mut); }
+.ib:hover { color: var(--text); border-color: var(--line2); }
+.mini { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 1px; }
+.mini button { border: 0; background: none; padding: 2px 8px; border-radius: 6px; color: var(--mut); font-size: 12px; }
+.mini button[aria-pressed="true"] { background: var(--sel); color: var(--text); }
+.body { flex: 1; overflow: auto; min-height: 0; position: relative; }
+.foot { display: flex; gap: 12px; padding: 4px 10px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--mut); background: var(--side); }
+.foot span:last-child { margin-left: auto; }
+
+/* markdown */
+.md { max-width: 760px; padding: 18px 26px 40px; }
+.toc + .md { margin-right: 200px; } /* the table of contents keeps its own column */
+.md h1 { font-size: 22px; margin: 0 0 10px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.md h2 { font-size: 16px; margin: 22px 0 8px; }
+.md p, .md li { color: #d6d6e2; }
+.md code { font: 12px "Geist Mono", monospace; background: var(--card); border: 1px solid var(--line); padding: 1px 5px; border-radius: 5px; }
+.md pre { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; overflow: auto; font: 12px/1.6 "Geist Mono", monospace; }
+.md pre code { border: 0; background: none; padding: 0; }
+.md table { border-collapse: collapse; margin: 8px 0; font-size: 12.5px; }
+.md th, .md td { border: 1px solid var(--line2); padding: 5px 10px; text-align: left; }
+.md th { background: var(--card); }
+.md blockquote { margin: 10px 0; padding: 6px 12px; border-left: 3px solid var(--acc); color: var(--mut); background: #7c7cf50d; border-radius: 0 6px 6px 0; }
+.md .task { list-style: none; margin-left: -18px; }
+.md .task input { accent-color: var(--acc); margin-right: 6px; }
+.md a { color: var(--acc); }
+.toc { position: sticky; top: 0; float: right; width: 170px; margin: 18px 16px 0 0; font-size: 12px; color: var(--mut); border-left: 1px solid var(--line); padding-left: 10px; }
+.toc b { color: var(--text); font-weight: 500; display: block; margin-bottom: 4px; }
+.toc a { display: block; color: inherit; text-decoration: none; padding: 1px 0; }
+.toc a:hover { color: var(--text); }
+
+/* code */
+.code { font: 12.5px/1.65 "Geist Mono", monospace; padding: 8px 0 30px; counter-reset: ln; }
+.code .l { display: flex; padding-right: 16px; }
+.code .l::before { counter-increment: ln; content: counter(ln); width: 46px; flex: none; text-align: right; padding-right: 14px; color: #4c4c5c; user-select: none; }
+.code .l.hit { background: #7c7cf522; box-shadow: inset 2px 0 var(--acc); }
+.code .l.hit::before { color: var(--acc); }
+.k { color: var(--k); } .s { color: var(--s); } .n { color: var(--n); } .c { color: var(--c); font-style: italic; } .f { color: var(--f); } .t { color: var(--t); }
+
+/* json */
+.json { font: 12.5px/1.7 "Geist Mono", monospace; padding: 10px 16px; }
+.json details { margin-left: 16px; }
+.json > details { margin-left: 0; }
+.json summary { cursor: pointer; list-style: none; }
+.json summary::before { content: "▸"; display: inline-block; width: 14px; color: var(--mut); transition: transform .1s; }
+.json details[open] > summary::before { transform: rotate(90deg); }
+.json .row { margin-left: 30px; }
+.json .key { color: var(--f); }
+.json .cnt { color: var(--mut); font-size: 11px; }
+
+/* csv */
+.csvwrap { padding: 0; }
+.csv { border-collapse: separate; border-spacing: 0; font-size: 12.5px; width: max-content; min-width: 100%; }
+.csv th { position: sticky; top: 0; background: var(--card); text-align: left; font-weight: 500; z-index: 1; cursor: pointer; }
+.csv th, .csv td { padding: 5px 12px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); white-space: nowrap; }
+.csv td.num { text-align: right; font-variant-numeric: tabular-nums; font-family: "Geist Mono", monospace; }
+.csv td:first-child, .csv th:first-child { position: sticky; left: 0; background: var(--side); color: var(--mut); text-align: right; font-family: "Geist Mono", monospace; }
+.csv th:first-child { z-index: 2; }
+.csv tr:hover td { background: #ffffff06; }
+.filter { display: flex; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.filter input { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; color: var(--text); font: inherit; font-size: 12px; }
+
+/* image */
+.img { height: 100%; display: grid; place-items: center; background: repeating-conic-gradient(#16161f 0 25%, #101017 0 50%) 0 0/20px 20px; }
+.img .frame { box-shadow: 0 10px 40px #0008; border-radius: 6px; overflow: hidden; }
+.zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 3px; }
+.zoom button { border: 0; background: none; color: var(--mut); padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+.zoom button:hover { background: var(--sel); color: var(--text); }
+
+/* pdf */
+.pdf { display: grid; grid-template-columns: 120px 1fr; height: 100%; }
+.thumbs { border-right: 1px solid var(--line); overflow: auto; padding: 10px; display: grid; gap: 10px; align-content: start; background: var(--side); }
+.thumbs div { aspect-ratio: 1 / 1.41; background: #f3f2ee; border-radius: 3px; opacity: .6; position: relative; }
+.thumbs div.on { opacity: 1; outline: 2px solid var(--acc); outline-offset: 2px; }
+.thumbs div span { position: absolute; bottom: -18px; left: 0; right: 0; text-align: center; font-size: 11px; color: var(--mut); }
+.pages { overflow: auto; padding: 18px; display: grid; justify-items: center; gap: 18px; background: #1c1c24; }
+.page { width: min(100%, 520px); aspect-ratio: 1 / 1.41; background: #fbfaf7; color: #222; border-radius: 3px; padding: 34px 38px; font: 10.5px/1.6 Georgia, serif; box-shadow: 0 6px 24px #0007; }
+.page h3 { font: 600 16px Geist, sans-serif; margin: 0 0 10px; }
+.page .ln { height: 6px; background: #e5e3dc; border-radius: 3px; margin: 7px 0; }
+
+/* diff */
+.diff { font: 12.5px/1.6 "Geist Mono", monospace; padding: 8px 0 30px; }
+.diff .h { color: var(--t); background: #5ad1e610; padding: 2px 16px; }
+.diff .fh { color: var(--text); font-weight: 500; padding: 8px 16px 4px; border-top: 1px solid var(--line); }
+.diff .a { background: #3ecf8e14; color: #b7f0d2; padding: 0 16px; }
+.diff .d { background: #ef6b6b14; color: #f6c1c1; padding: 0 16px; }
+.diff .x { color: #a8a8b8; padding: 0 16px; }
+
+/* log */
+.log { font: 12px/1.6 "Geist Mono", monospace; padding: 8px 14px 30px; }
+.log .w { color: var(--wait); } .log .e { color: var(--err); } .log .i { color: var(--busy); } .log .ts { color: #5c5c6c; }
+.log .e-row { background: #ef6b6b10; }
+
+/* html, svg: rendered on a page-like canvas */
+.web { margin: 16px; background: #fff; color: #222; border-radius: 8px; overflow: hidden; box-shadow: 0 6px 24px #0007; }
+.web header { background: #4f46e5; color: #fff; padding: 18px 22px; font: 600 18px Geist, sans-serif; }
+.web .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; padding: 18px 22px; }
+.web .cards div { border: 1px solid #e5e5ea; border-radius: 10px; padding: 12px; font-size: 12px; }
+.sandboxed { margin: 0 16px; font-size: 11.5px; color: var(--mut); }
+
+/* unknown / binary */
+.empty { height: 100%; display: grid; place-items: center; text-align: center; padding: 30px; }
+.empty .box { max-width: 360px; }
+.empty .ico { width: 48px; height: 48px; margin: 0 auto 10px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); display: grid; place-items: center; color: var(--mut); }
+.empty dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; text-align: left; font-size: 12.5px; margin: 14px 0; }
+.empty dt { color: var(--mut); }
+.btns { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+
+/* the click menu, as built in the app, with the new first item */
+.menu { position: absolute; z-index: 20; min-width: 250px; background: var(--card); border: 1px solid var(--line2); border-radius: 10px; padding: 4px; box-shadow: 0 12px 30px #000a; font-size: 13px; display: none; }
+.menu.on { display: block; }
+.menu .lab { padding: 4px 8px 6px; font: 11.5px "Geist Mono", monospace; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu button { display: flex; width: 100%; align-items: center; gap: 8px; border: 0; background: none; text-align: left; padding: 5px 8px; border-radius: 6px; }
+.menu button:hover, .menu button.first { background: var(--sel); }
+.menu kbd { margin-left: auto; font: 11px "Geist Mono", monospace; color: var(--mut); }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+@media (max-width: 900px) { .app { grid-template-columns: 1fr; grid-template-rows: 38% 0 1fr; } .split { display: none; } .toc { display: none; } .web .cards { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>ikePreview</h1>
+  <div class="seg" id="kinds" role="group" aria-label="Loại file mẫu"></div>
+</div>
+<div class="note">Bấm một đường dẫn trong terminal bên trái: menu có mục đầu <b>Xem trong ikePreview</b> (Enter). Pane bên phải giữ nhiều file thành tab, tự cập nhật khi file đổi trên đĩa, mở đúng dòng (<span class="mono">:12</span>). <b>Esc</b> đóng tab, <b>⌘⇧V</b> bật/tắt pane.</div>
+<div class="app">
+  <div class="term" id="term"></div>
+  <div class="split" aria-hidden="true"></div>
+  <section class="pv" aria-label="ikePreview">
+    <div class="tabs" role="tablist" id="tabs"></div>
+    <div class="bar">
+      <div class="crumb mono" id="crumb"></div>
+      <span class="chip live" title="Tự đọc lại khi file đổi trên đĩa"><span style="width:6px;height:6px;border-radius:50%;background:var(--busy)"></span>đang theo dõi</span>
+      <span id="modes"></span>
+      <button class="ib" title="Mở bằng app khác">Mở bằng… <svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button class="ib" title="Hiện trong Finder" aria-label="Hiện trong Finder"><svg class="i" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+    </div>
+    <div class="body" id="body"></div>
+    <div class="foot" id="foot"></div>
+  </section>
+</div>
+<div class="menu" id="menu" role="menu"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+const code = (lines, hit) => `<div class="code">${lines.map((l, i) => `<div class="l${i + 1 === hit ? " hit" : ""}">${l || " "}</div>`).join("")}</div>`;
+
+// Each kind of file: its path in the terminal, the tab label, what the body shows, the modes it offers, the footer.
+const KINDS = {
+  md: {
+    name: "Markdown", path: "docs/hba-flow/REGENERATE.md", modes: ["Xem", "Nguồn"],
+    foot: ["Markdown", "UTF-8", "128 dòng", "4,1 KB"],
+    body: () => `<nav class="toc"><b>Mục lục</b><a href="#">Khi nào chạy</a><a href="#">Các bước</a><a href="#">Bảng gate</a><a href="#">Ghi chú</a></nav>
+<article class="md"><h1>Tạo lại flow HBA</h1>
+<p>Agent sẽ đọc spec trong <code>docs/hba-flow/</code>, sinh lại các bước và đề xuất script cho maintainer duyệt.</p>
+<blockquote>Chỉ chạy khi spec đổi. Mọi thay đổi gate cần HBA maintainer duyệt.</blockquote>
+<h2>Các bước</h2>
+<ul><li class="task"><input type="checkbox" checked disabled>Đọc <code>gates.yaml</code></li><li class="task"><input type="checkbox" checked disabled>So với bản đang chạy</li><li class="task"><input type="checkbox" disabled>Sinh <code>flow.generated.ts</code></li></ul>
+<pre><code><span class="k">npm</span> run hba:regenerate <span class="c"># ghi vào src/flow/</span>
+<span class="k">git</span> diff --stat</code></pre>
+<h2>Bảng gate</h2>
+<table><tr><th>Gate</th><th>Ai duyệt</th><th>Tự động</th></tr><tr><td>schema</td><td>CI</td><td>có</td></tr><tr><td>held path</td><td>HBA maintainer</td><td>không</td></tr><tr><td>release</td><td>PM</td><td>không</td></tr></table>
+<p>Xem thêm <a href="#">CONTRIBUTING.md</a>.</p></article>`,
+  },
+  code: {
+    name: "Code", path: "src/app/main.ts:12:5", modes: [],
+    foot: ["TypeScript", "UTF-8", "dòng 12, cột 5", "LF"],
+    body: () =>
+      code(
+        [
+          `<span class="k">import</span> { <span class="t">createApp</span> } <span class="k">from</span> <span class="s">"./app"</span>;`,
+          `<span class="k">import</span> { <span class="t">loadConfig</span> } <span class="k">from</span> <span class="s">"./config"</span>;`,
+          ``,
+          `<span class="c">// Starts the server on the configured port.</span>`,
+          `<span class="k">export async function</span> <span class="f">main</span>(<span class="t">argv</span>: <span class="t">string</span>[]) {`,
+          `  <span class="k">const</span> cfg = <span class="k">await</span> <span class="f">loadConfig</span>(argv);`,
+          `  <span class="k">const</span> app = <span class="f">createApp</span>(cfg);`,
+          `  <span class="k">if</span> (!cfg.port) {`,
+          `    <span class="k">throw new</span> <span class="t">Error</span>(<span class="s">"no port"</span>);`,
+          `  }`,
+          `  <span class="k">const</span> server = app.<span class="f">listen</span>(cfg.port);`,
+          `  server.<span class="f">on</span>(<span class="s">"error"</span>, (e) => console.<span class="f">error</span>(e)); <span class="c">// ← :12:5</span>`,
+          `  <span class="k">return</span> server;`,
+          `}`,
+          ``,
+          `<span class="f">main</span>(process.argv.<span class="f">slice</span>(<span class="n">2</span>));`,
+        ],
+        12,
+      ),
+  },
+  json: {
+    name: "JSON", path: "package.json", modes: ["Cây", "Nguồn"],
+    foot: ["JSON", "hợp lệ", "34 dòng"],
+    body: () => `<div class="json"><details open><summary>{ <span class="cnt">6 khoá</span></summary>
+<div class="row"><span class="key">"name"</span>: <span class="s">"iketerm"</span></div>
+<div class="row"><span class="key">"version"</span>: <span class="s">"0.1.7"</span></div>
+<details open><summary><span class="key">"scripts"</span>: { <span class="cnt">4 khoá</span></summary>
+<div class="row"><span class="key">"dev"</span>: <span class="s">"vite"</span></div><div class="row"><span class="key">"build"</span>: <span class="s">"tsc && vite build"</span></div><div class="row"><span class="key">"check"</span>: <span class="s">"node … src/lib/*.check.ts"</span></div><div class="row"><span class="key">"tauri"</span>: <span class="s">"tauri"</span></div></details>
+<details><summary><span class="key">"dependencies"</span>: { <span class="cnt">18 khoá</span></summary></details>
+<details><summary><span class="key">"devDependencies"</span>: { <span class="cnt">22 khoá</span></summary></details>
+<div class="row"><span class="key">"private"</span>: <span class="n">true</span></div>}</details></div>`,
+  },
+  csv: {
+    name: "CSV", path: "reports/usage-2026-11.csv", modes: ["Bảng", "Nguồn"],
+    foot: ["CSV", "6 cột", "1 284 hàng", "bấm tiêu đề để sắp xếp"],
+    body: () => {
+      const rows = [["2026-11-01", "nebula-frontend", "opus", "182 340", "4,21"], ["2026-11-01", "pulsar-api", "sonnet", "96 112", "0,88"], ["2026-11-02", "nebula-frontend", "opus", "240 905", "5,57"], ["2026-11-02", "test-bench", "haiku", "12 008", "0,03"], ["2026-11-03", "billing", "opus", "301 772", "6,98"], ["2026-11-03", "pulsar-api", "sonnet", "77 450", "0,71"], ["2026-11-04", "infra", "sonnet", "54 120", "0,49"], ["2026-11-04", "nebula-frontend", "opus", "198 004", "4,58"]];
+      return `<div class="filter"><input placeholder="Lọc hàng…" aria-label="Lọc hàng"><span class="chip">8 / 1 284</span></div>
+<table class="csv"><tr><th>#</th><th>ngày</th><th>repo</th><th>model</th><th>tokens ▾</th><th>chi phí $</th></tr>${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td class="num">${r[3]}</td><td class="num">${r[4]}</td></tr>`).join("")}</table>`;
+    },
+  },
+  img: {
+    name: "Ảnh", path: "public/office/maps/dept.webp", modes: [],
+    foot: ["WebP", "1600 × 1000", "142 KB"],
+    body: () => `<div class="img"><div class="frame"><svg width="420" height="262" viewBox="0 0 420 262"><rect width="420" height="262" fill="#cfd5db"/><rect x="40" y="40" width="340" height="170" fill="#f4f5f6"/><rect x="60" y="56" width="90" height="60" fill="#9fb7b1"/><rect x="160" y="56" width="110" height="60" fill="#c7bfae"/><rect x="280" y="56" width="80" height="60" fill="#b5c3cf"/><rect x="60" y="134" width="120" height="60" fill="#a9bfa5"/><rect x="190" y="134" width="90" height="60" fill="#c9b28d"/><rect x="40" y="118" width="340" height="14" fill="#d8c4a4"/><rect y="226" width="420" height="20" fill="#5b6168"/></svg></div></div>
+<div class="zoom"><button>−</button><button>Vừa khung</button><button>100%</button><button>+</button></div>`,
+  },
+  pdf: {
+    name: "PDF", path: "docs/contracts/SOW-nebula.pdf", modes: [],
+    foot: ["PDF", "trang 1 / 6", "380 KB"],
+    body: () => `<div class="pdf"><div class="thumbs">${[1, 2, 3, 4, 5, 6].map((n) => `<div class="${n === 1 ? "on" : ""}"><span>${n}</span></div>`).join("")}</div>
+<div class="pages"><div class="page"><h3>Statement of Work</h3>${Array.from({ length: 16 }, (_, i) => `<div class="ln" style="width:${70 + ((i * 37) % 30)}%"></div>`).join("")}</div><div class="page">${Array.from({ length: 22 }, (_, i) => `<div class="ln" style="width:${60 + ((i * 41) % 38)}%"></div>`).join("")}</div></div></div>`,
+  },
+  diff: {
+    name: "Diff", path: "patches/fix-rate-limit.patch", modes: ["Gộp", "Hai cột"],
+    foot: ["Patch", "2 file", "+9 −3"],
+    body: () => `<div class="diff"><div class="fh">src/rate.ts</div><div class="h">@@ -10,7 +10,9 @@ export function limit(req)</div>
+<div class="x">   const key = req.ip;</div><div class="d">-  const max = 100;</div><div class="a">+  const max = cfg.rate?.max ?? 100;</div><div class="a">+  const windowMs = cfg.rate?.windowMs ?? 60_000;</div><div class="x">   const hits = store.get(key) ?? 0;</div><div class="d">-  if (hits > max) return deny();</div><div class="a">+  if (hits >= max) return deny(windowMs);</div>
+<div class="fh">src/rate.test.ts</div><div class="h">@@ -1,3 +1,8 @@</div><div class="a">+test("the limit is inclusive", () => {</div><div class="a">+  expect(limit(at(100))).toBe("deny");</div><div class="a">+});</div></div>`,
+  },
+  log: {
+    name: "Log", path: "/tmp/dev-server.log", modes: ["Theo đuôi", "Từ đầu"],
+    foot: ["Log", "đang ghi thêm", "2 lỗi · 3 cảnh báo"],
+    body: () => `<div class="log">${[
+      ["09:12:01", "i", "INFO", "vite v6.0.3 ready in 412 ms"],
+      ["09:12:01", "i", "INFO", "➜ Local: http://localhost:5173/"],
+      ["09:12:14", "w", "WARN", "[hmr] /src/app/main.ts changed, full reload"],
+      ["09:12:15", "e", "ERROR", "TypeError: server.on is not a function"],
+      ["", "e", "", "    at main (src/app/main.ts:12:5)"],
+      ["09:12:20", "w", "WARN", "deprecated option: server.hmr.port"],
+      ["09:12:31", "i", "INFO", "page reload src/app/main.ts"],
+      ["09:13:02", "e", "ERROR", "ECONNREFUSED 127.0.0.1:5432 (postgres)"],
+      ["09:13:05", "w", "WARN", "retrying in 2s (1/5)"],
+    ].map(([t, c, lv, m]) => `<div class="${c === "e" ? "e-row" : ""}"><span class="ts">${t}</span> <span class="${c}">${lv.padEnd(5)}</span> ${esc(m)}</div>`).join("")}</div>`,
+  },
+  html: {
+    name: "HTML", path: "dist/report/index.html", modes: ["Xem", "Nguồn"],
+    foot: ["HTML", "chạy trong khung cách ly, không script"],
+    body: () => `<div class="web"><header>Weekly report · Nebula</header><div class="cards"><div><b>Builds</b><br>142 · 97% xanh</div><div><b>PR merged</b><br>38</div><div><b>Bugs</b><br>5 mở · 12 đóng</div></div></div><p class="sandboxed">Trang chạy trong iframe <span class="mono">sandbox</span>: không script, không mạng. Cần chạy đầy đủ thì "Mở trong trình duyệt ikeTerm".</p>`,
+  },
+  bin: {
+    name: "Khác", path: "build/app.dmg", modes: [],
+    foot: ["Nhị phân"],
+    body: () => `<div class="empty"><div class="box"><div class="ico"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/></svg></div>
+<b>Không xem trước được loại file này</b><dl><dt>Tên</dt><dd class="mono">app.dmg</dd><dt>Cỡ</dt><dd>231 MB</dd><dt>Sửa</dt><dd>hôm nay 14:02</dd></dl>
+<div class="btns"><button class="ib">Mở bằng ứng dụng mặc định</button><button class="ib">Hiện trong Finder</button></div></div></div>`,
+  },
+};
+
+let cur = "md";
+const open = new Set(["md", "code", "csv"]);
+function render() {
+  const k = KINDS[cur];
+  $("kinds").innerHTML = Object.entries(KINDS).map(([id, x]) => `<button data-k="${id}" aria-pressed="${id === cur}">${x.name}</button>`).join("");
+  open.add(cur);
+  $("tabs").innerHTML = [...open].map((id) => `<button class="tab" role="tab" data-k="${id}" aria-selected="${id === cur}"><span class="mono">${KINDS[id].path.split("/").pop().replace(/:\d+(:\d+)?$/, "")}</span>${id === "log" ? '<span class="dot" title="đang ghi thêm"></span>' : ""}<span class="x" data-close="${id}">×</span></button>`).join("");
+  const parts = k.path.replace(/:\d+(:\d+)?$/, "").split("/");
+  $("crumb").innerHTML = `${parts.slice(0, -1).join(" / ")}${parts.length > 1 ? " / " : ""}<b>${parts.at(-1)}</b>`;
+  $("modes").innerHTML = k.modes.length ? `<span class="mini">${k.modes.map((m, i) => `<button aria-pressed="${i === 0}">${m}</button>`).join("")}</span>` : "";
+  $("body").innerHTML = k.body();
+  $("foot").innerHTML = k.foot.map((f) => `<span>${f}</span>`).join("") + `<span class="mono">${k.path}</span>`;
+  $("term").innerHTML = `<div><span class="p">❯</span> claude</div><div class="mut">● Đã cập nhật flow theo spec. Các file liên quan:</div>` +
+    Object.entries(KINDS).map(([id, x]) => `<div>  ${id === "log" ? "tail: " : id === "bin" ? "built: " : "• "}<a data-k="${id}" class="${id === cur ? "on" : ""}">${x.path}</a></div>`).join("") +
+    `<div class="mut">  Xem https://bitbucket.org/sbidigitalmarkets/nebula-frontend</div><div><span class="p">❯</span> <span style="background:#cfcfe0;color:#08080c">&nbsp;</span></div>`;
+}
+document.addEventListener("click", (e) => {
+  const close = e.target.closest("[data-close]");
+  if (close) {
+    open.delete(close.dataset.close);
+    if (cur === close.dataset.close) cur = [...open][0] ?? "md";
+    return render();
+  }
+  const link = e.target.closest(".term a[data-k]");
+  const menu = $("menu");
+  if (link) {
+    const r = link.getBoundingClientRect(), id = link.dataset.k;
+    menu.innerHTML = `<div class="lab">${KINDS[id].path}</div><button class="first" data-go="${id}">Xem trong ikePreview <kbd>↵</kbd></button><button>Mở trong trình duyệt ikeTerm</button><button>Mở bằng ứng dụng mặc định</button><button>Hiện trong Finder</button><hr><button>Chép đường dẫn</button>`;
+    menu.style.left = Math.min(r.left, innerWidth - 270) + "px";
+    menu.style.top = r.bottom + 4 + "px";
+    menu.classList.add("on");
+    return;
+  }
+  const go = e.target.closest("[data-go], [data-k]");
+  menu.classList.remove("on");
+  if (go) { cur = go.dataset.go ?? go.dataset.k; render(); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") $("menu").classList.remove("on");
+  if (e.key === "Enter" && $("menu").classList.contains("on")) $("menu").querySelector(".first").click();
+});
+render();
+</script>
+</body>
+</html>

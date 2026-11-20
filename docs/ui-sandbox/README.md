@@ -438,3 +438,18 @@ Sample data only.
 Known gaps: flat colours instead of the app's PBR textures and Poly Haven models; no ceiling, roof garden or view
 through the windows; the mannequins are not the app's people; not measured on a small window beyond the layout of
 the card.
+
+## ikePreview: a file preview pane (2026-11-20)
+
+`2026-11-20-ike-preview.html`: a draft of a pane that shows the files named in a terminal, beside it, instead of an
+editor or the browser. Clicking a path in the terminal opens the link menu with a new first item, "Xem trong
+ikePreview" (Enter). The pane keeps several files as tabs, follows each file on disk (it reads it again when it
+changes), opens a file at its `:line`, and has "Mở bằng…" and Finder in its bar. The top switches between the kinds of
+file drafted: Markdown (rendered, with a table of contents, or its source), code (highlighted, the line from the path
+marked), JSON (a tree that folds, or its source), CSV (a table with a sticky header and first column, filter, sort),
+images (on a checkerboard, zoom), PDF (page thumbnails and pages), diff and patch, logs (levels coloured, follows the
+tail), HTML (in an isolated frame with no script or network, or its source), and anything else (name, size, date,
+and the ways to open it). Sample data only; nothing reads files.
+
+Known gaps: no real parsing or highlighting (the samples are written out); the split, tab close and mode toggles are
+drawn but only the tabs and the menu work; not checked on a narrow window beyond the stacked layout.
