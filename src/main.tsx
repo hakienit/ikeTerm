@@ -5,11 +5,13 @@ import App from "./App";
 import "./index.css";
 import { applyLang } from "./lib/i18n";
 import { applyDockIcon } from "./lib/logo";
+import { applyBackdrop } from "./lib/backdrop";
 import { applyTheme, currentThemeId } from "./lib/themes";
 
 // Before the first render, so the app never flashes the default colors.
 applyTheme(currentThemeId());
 applyDockIcon(currentThemeId());
+void applyBackdrop();
 applyLang();
 
 // After Cmd+R the old page's terminals still run in the backend. Kill them before any tab spawns its own.

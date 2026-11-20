@@ -1527,6 +1527,28 @@ test("Settings: search finds a setting in any section; Terminal font size, Short
   expect(await page.evaluate(() => localStorage.getItem("iketerm.fontSize"))).toBe("14");
   await settings.getByRole("button", { name: "Cỡ mặc định" }).click();
   await expect(settings.getByLabel("Cỡ chữ", { exact: true })).toHaveText("13");
+  // Custom theme: a theme of its own, built on another, with its own accent and app font. Its editor shows once chosen.
+  await settings.getByRole("searchbox", { name: "Tìm cài đặt" }).fill("tuy chinh");
+  await expect(settings.getByLabel("Màu chính", { exact: true })).toHaveCount(0);
+  await settings.getByRole("radio", { name: /^Tuỳ chỉnh\./ }).click();
+  await settings.getByRole("radiogroup", { name: "Dựa trên" }).getByRole("radio", { name: "Paper Light" }).click();
+  await settings.getByLabel("Màu chính", { exact: true }).fill("#ff8800");
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--primary"))).toBe("#ff8800");
+  await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(false);
+  await settings.getByRole("radio", { name: /New York/ }).click();
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontFamily)).toContain("ui-serif");
+  expect(await page.evaluate(() => localStorage.getItem("iketerm.theme"))).toBe("custom");
+  // Another theme is left as it was.
+  await settings.getByRole("radio", { name: /^Midnight Indigo\./ }).click();
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--primary"))).not.toBe("#ff8800");
+  await expect(settings.getByLabel("Màu chính", { exact: true })).toHaveCount(0);
+  await settings.getByRole("searchbox", { name: "Tìm cài đặt" }).fill("");
+  await nav.getByRole("button", { name: "Terminal" }).click();
+  // The terminal font defaults to SF Mono, which has every Vietnamese letter; a pick is kept.
+  await expect(settings.getByRole("radio", { name: /SF Mono/ })).toHaveAttribute("aria-checked", "true");
+  await settings.getByRole("radio", { name: /Menlo/ }).click();
+  await expect(settings.getByRole("radio", { name: /Menlo/ })).toHaveAttribute("aria-checked", "true");
+  expect(await page.evaluate(() => localStorage.getItem("iketerm.terminalFont"))).toBe("menlo");
   await nav.getByRole("button", { name: "Phím tắt" }).click();
   await expect(settings.getByRole("row", { name: /Chuyển nhanh/ })).toContainText("⌘J");
   await nav.getByRole("button", { name: "Giới thiệu" }).click();
@@ -1704,6 +1726,36 @@ test("Telex in WebKit sends replacement text per key, and the shell ends up with
     .split("")
     .reduce((s, ch) => (ch === "\x7f" ? s.slice(0, -1) : s + ch), "");
   expect(line).toBe("việt nam");
+});
+
+test("with Caps Lock on, the first capital letter of a Telex word reaches the shell", async ({ page }) => {
+  await boot(page);
+  await page.locator(".xterm-helper-textarea").first().focus();
+  // Recorded in ikeTerm: Caps Lock's keydown, then the IME inserts "V" before Caps Lock's keyup. xterm still sees a
+  // key held and drops that text, so "Việt" reached the shell as "iệt".
+  await page.keyboard.down("CapsLock");
+  await page.evaluate(() =>
+    document.querySelector(".xterm-helper-textarea")!.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "V", composed: true })),
+  );
+  await page.keyboard.up("CapsLock");
+  // A key xterm already sent (space) is followed by the same insertText; that one must not go twice.
+  await page.keyboard.down("Space");
+  await page.evaluate(() =>
+    document.querySelector(".xterm-helper-textarea")!.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: " ", composed: true })),
+  );
+  await page.keyboard.up("Space");
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data as string).join("")).toBe("V ");
+});
+
+test("macOS's double-space full stop does not reach the shell", async ({ page }) => {
+  await boot(page);
+  await page.locator(".xterm-helper-textarea").first().focus();
+  await page.keyboard.type("1  ");
+  await page.evaluate(() =>
+    document.querySelector(".xterm-helper-textarea")!.dispatchEvent(new InputEvent("input", { inputType: "insertReplacementText", data: ". " })),
+  );
+  await page.keyboard.type("a");
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data as string).join("")).toBe("1  a");
 });
 
 test("the sidebar shows the topic from Claude Code's terminal title, not the generated session name", async ({ page }) => {
@@ -2098,11 +2150,31 @@ test("a session saved with numbered titles opens with automatic names and no cla
 
 const htmlVar = (page: Page, name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
 
-test("Settings > Appearance lists six themes, applies one at once, and keeps it after a reload", async ({ page }) => {
+test("the custom theme can be see-through and show a picture behind the app, keeping its aspect ratio", async ({ page }) => {
+  await boot(page, { pickFolder: "/Users/me/Pictures/wall.png" });
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("radio", { name: /^Tuỳ chỉnh\./ }).click();
+  const opacity = page.getByLabel("Độ đặc nền");
+  await opacity.fill("50");
+  // Surfaces get the opacity; dialogs and menus stay solid.
+  await expect.poll(() => htmlVar(page, "--background")).toMatch(/^#[0-9a-f]{6}80$/);
+  expect(await htmlVar(page, "--popover")).toMatch(/^#[0-9a-f]{6}$/);
+  await page.getByRole("button", { name: "Chọn ảnh hoặc video…" }).click();
+  const media = page.locator("#app-backdrop img");
+  await expect(media).toHaveCSS("object-fit", "cover");
+  await page.getByRole("radio", { name: "Vừa khung" }).click();
+  await expect(media).toHaveCSS("object-fit", "contain");
+  // Another theme takes the picture away and is solid again.
+  await page.getByRole("radio", { name: /^Midnight Indigo\./ }).click();
+  await expect(page.locator("#app-backdrop")).toHaveCount(0);
+  expect(await htmlVar(page, "--background")).toBe("#0b0b10");
+});
+
+test("Settings > Appearance lists six themes and a custom one, applies one at once, and keeps it after a reload", async ({ page }) => {
   await boot(page);
   await page.getByRole("button", { name: "Cài đặt" }).click();
   const group = page.getByRole("radiogroup", { name: "Chủ đề" });
-  await expect(group.getByRole("radio")).toHaveCount(6);
+  await expect(group.getByRole("radio")).toHaveCount(7);
   expect(await htmlVar(page, "--background")).toBe("#0b0b10"); // Midnight Indigo is the default
   await group.getByRole("radio", { name: /Paper Light/ }).click();
   await expect(group.getByRole("radio", { name: /Paper Light/ })).toBeChecked();
@@ -2632,11 +2704,19 @@ test("Start from offers origin's branches, with the primary's origin branch firs
   const startFrom = dialog.getByRole("combobox", { name: /Bắt đầu từ/ });
   await expect(startFrom).toHaveValue("origin/main");
   await expect(dialog.getByText("primary", { exact: true })).toBeVisible();
-  expect(await dialog.locator("datalist option").evaluateAll((o) => o.map((e) => (e as HTMLOptionElement).value))).toEqual(["origin/develop", "origin/main"]);
-  await startFrom.fill("origin/develop");
+  await startFrom.focus();
+  await expect(dialog.getByRole("option")).toHaveText(["origin/develop", "origin/main"]);
+  // Typing narrows the list; a click picks.
+  await startFrom.fill("dev");
+  await expect(dialog.getByRole("option")).toHaveText(["origin/develop"]);
+  await dialog.getByRole("option", { name: "origin/develop" }).click();
+  await expect(startFrom).toHaveValue("origin/develop");
+  await expect(dialog.getByRole("listbox")).toHaveCount(0);
   await dialog.getByPlaceholder(/dán link Jira/).fill("t5");
+  // The branch name is optional and shown without opening Advanced.
+  await dialog.getByRole("textbox", { name: /Tên nhánh/ }).fill("feat/t5");
   await page.keyboard.press(`${mod}+Enter`);
-  await expect.poll(async () => (await callsTo(page, "worktree_add")).map((c) => c.args.base)).toEqual(["origin/develop"]);
+  await expect.poll(async () => (await callsTo(page, "worktree_add")).map((c) => [c.args.base, c.args.branch])).toEqual([["origin/develop", "feat/t5"]]);
   // The list is read again after a fresh fetch.
   expect((await callsTo(page, "git_fetch")).length).toBeGreaterThan(0);
 });

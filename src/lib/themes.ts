@@ -33,6 +33,11 @@ export type Theme = {
   radius: number;
   /** Replaces the UI font when set. */
   font?: string;
+  /** Opacity of the app's backgrounds, 0.3 to 1. Below 1 the desktop shows through, blurred (macOS). */
+  opacity?: number;
+  /** A picture or a video behind the app (custom theme only), and how it fits the window. */
+  image?: string;
+  imageFit?: "cover" | "contain";
   palette: Palette;
   terminal: ITheme;
 };
@@ -71,6 +76,13 @@ function mix(a: string, b: string, t: number): string {
 
 /** Claude Code paints its prompt line with 256-colour 237. The theme sets that one entry: the panel nudged towards the accent. */
 const PROMPT_BAND = 237;
+
+/** `table` with the prompt band entry set from `p`. */
+function promptBand(table: string[] | undefined, p: Palette): string[] {
+  const out = [...(table ?? ansi256())];
+  out[PROMPT_BAND - 16] = mix(p.panel, p.acc, 0.14);
+  return out;
+}
 
 /** Terminal colors: text, cursor, selection and the six ANSI hues, taken from the palette. */
 function term(p: Palette, o: { fg: string; red: string; green: string; yellow: string; blue: string; magenta: string; cyan: string; dark: boolean }): ITheme {
@@ -307,18 +319,21 @@ export const THEMES: Theme[] = [
 export const DEFAULT_THEME = "midnight";
 const KEY = "iketerm.theme";
 
-/** The theme with this id, or the default for an unknown or missing id. */
+/** The theme with this id, or the default for an unknown or missing id. "custom" is the user's own theme. */
 export function themeById(id: string | null | undefined): Theme {
+  if (id === CUSTOM_THEME) return userTheme(customTheme());
   return THEMES.find((t) => t.id === id) ?? THEMES.find((t) => t.id === DEFAULT_THEME)!;
 }
 
 /** CSS custom properties of a theme. They override the defaults in index.css. */
 export function cssVars(t: Theme): Record<string, string> {
   const p = t.palette;
+  // See-through: the surfaces get the opacity; popovers and dialogs stay solid so their text stays readable.
+  const see = (c: string) => (seeThrough(t) ? alpha(c, t.opacity!) : c);
   return {
-    "--background": p.bg,
+    "--background": see(p.bg),
     "--foreground": p.text,
-    "--card": p.side,
+    "--card": see(p.side),
     "--card-foreground": p.text,
     "--popover": p.side,
     "--popover-foreground": p.text,
@@ -334,7 +349,7 @@ export function cssVars(t: Theme): Record<string, string> {
     "--border": p.line,
     "--input": p.line,
     "--ring": p.acc,
-    "--sidebar": p.side,
+    "--sidebar": see(p.side),
     "--sidebar-foreground": p.text,
     "--sidebar-primary": p.acc,
     "--sidebar-primary-foreground": p.accfg,
@@ -342,7 +357,7 @@ export function cssVars(t: Theme): Record<string, string> {
     "--sidebar-accent-foreground": p.text,
     "--sidebar-border": p.line,
     "--sidebar-ring": p.acc,
-    "--terminal": p.panel,
+    "--terminal": see(p.panel),
     "--state-waiting": p.wait,
     "--state-busy": p.busy,
     "--state-shell": p.shell,
@@ -355,21 +370,160 @@ export function currentThemeId(): string {
   return themeById(localStorage.getItem(KEY)).id;
 }
 
+/** The user's own theme: built on one of the themes, with its own accent, app font and radius. A field left out keeps the base's value. */
+/** Palette colors the custom theme can set. Borders (with alpha) and text on the accent follow from the others. */
+export const CUSTOM_COLORS = ["acc", "bg", "side", "panel", "sel", "text", "mut", "wait", "busy", "shell", "err"] as const;
+export type CustomColor = (typeof CUSTOM_COLORS)[number];
+/** The 16 ANSI colors of the terminal, in the order a terminal numbers them. */
+export const ANSI_COLORS = [
+  "black",
+  "red",
+  "green",
+  "yellow",
+  "blue",
+  "magenta",
+  "cyan",
+  "white",
+  "brightBlack",
+  "brightRed",
+  "brightGreen",
+  "brightYellow",
+  "brightBlue",
+  "brightMagenta",
+  "brightCyan",
+  "brightWhite",
+] as const;
+export type AnsiColor = (typeof ANSI_COLORS)[number];
+export type Custom = {
+  base?: string;
+  colors?: Partial<Record<CustomColor, string>>;
+  ansi?: Partial<Record<AnsiColor, string>>;
+  font?: string;
+  radius?: number;
+  opacity?: number;
+  image?: string;
+  imageFit?: "cover" | "contain";
+};
+export const CUSTOM_THEME = "custom";
+const CUSTOM_KEY = "iketerm.themeCustom";
+
+/** App fonts to pick from. Geist is bundled; the others ship with macOS and have every Vietnamese letter. */
+export const APP_FONTS = [
+  { id: "geist", label: "Geist", family: '"Geist Variable", sans-serif' },
+  { id: "system", label: "SF Pro", family: "-apple-system, system-ui, sans-serif" },
+  { id: "mono", label: "SF Mono", family: "ui-monospace, Menlo, monospace" },
+  { id: "serif", label: "New York", family: "ui-serif, Georgia, serif" },
+] as const;
+
+export function customTheme(): Custom {
+  try {
+    const c = JSON.parse(localStorage.getItem(CUSTOM_KEY) ?? "{}");
+    return c && typeof c === "object" ? c : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Saves the user's theme, and shows it at once while it is the chosen theme. */
+export function setCustomTheme(c: Custom, live: Iterable<{ options: { theme?: ITheme; allowTransparency?: boolean } }> = []) {
+  localStorage.setItem(CUSTOM_KEY, JSON.stringify(c));
+  if (currentThemeId() === CUSTOM_THEME) applyTheme(CUSTOM_THEME, live);
+}
+
+/** The user's theme as a Theme. */
+export function userTheme(c: Custom): Theme {
+  const base = THEMES.find((t) => t.id === c.base) ?? THEMES.find((t) => t.id === DEFAULT_THEME)!;
+  return { ...withCustom(base, c), id: CUSTOM_THEME, name: "Custom", tagline: "Theme của bạn, dựng trên {base}." };
+}
+
+/** Black or white, whichever reads better on `hex` (#rrggbb). */
+export function textOn(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? "#000000" : "#ffffff";
+}
+
+/** `t` with the user's changes. */
+export function withCustom(t: Theme, c: Custom): Theme {
+  const hexes = <K extends string>(keys: readonly K[], from: Partial<Record<K, string>> | undefined) =>
+    Object.fromEntries(
+      keys.flatMap((k) => {
+        const v = from?.[k];
+        return typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? [[k, v]] : [];
+      }),
+    ) as Partial<Record<K, string>>;
+  const set: Partial<Palette> = hexes(CUSTOM_COLORS, c.colors);
+  const ansi = hexes(ANSI_COLORS, c.ansi);
+  const palette = { ...t.palette, ...set };
+  if (set.acc) palette.accfg = textOn(set.acc);
+  // A border drawn in the text color, faint, as the themes do.
+  if (set.text) palette.line = set.text + (t.dark ? "1f" : "26");
+  const font = APP_FONTS.find((f) => f.id === c.font)?.family;
+  return {
+    ...t,
+    radius: typeof c.radius === "number" && c.radius >= 0 && c.radius <= 16 ? c.radius : t.radius,
+    opacity: typeof c.opacity === "number" && c.opacity >= 0.3 && c.opacity < 1 ? c.opacity : t.opacity,
+    image: typeof c.image === "string" && c.image ? c.image : t.image,
+    imageFit: c.imageFit === "contain" ? "contain" : "cover",
+    font: font ?? t.font,
+    palette,
+    terminal: {
+      ...t.terminal,
+      ...(set.acc && { cursor: set.acc, selectionBackground: `${set.acc}55` }),
+      ...(set.panel && { background: set.panel, cursorAccent: set.panel }),
+      ...(set.text && { foreground: set.text }),
+      // Claude Code's prompt band follows the panel and the accent, as in the themes.
+      ...((set.acc || set.panel) && { extendedAnsi: promptBand(t.terminal.extendedAnsi, palette) }),
+      ...ansi,
+    },
+  };
+}
+
+/** Whether a theme lets the desktop show through. */
+export const seeThrough = (t: Theme) => (t.opacity ?? 1) < 1;
+
+/** `hex` (#rrggbb) at opacity `a`. */
+function alpha(hex: string, a: number): string {
+  return (
+    hex +
+    Math.round(a * 255)
+      .toString(16)
+      .padStart(2, "0")
+  );
+}
+
 /** Sets a theme on the page and on every live terminal, and remembers it across restarts. `live` is the terminals map. */
-export function applyTheme(id: string, live: Iterable<{ options: { theme?: ITheme } }> = []) {
+export function applyTheme(id: string, live: Iterable<{ options: { theme?: ITheme; allowTransparency?: boolean } }> = []) {
   const t = themeById(id);
   const root = document.documentElement;
   for (const [k, v] of Object.entries(cssVars(t))) root.style.setProperty(k, v);
   root.classList.toggle("dark", t.dark);
+  // The app's root pane paints --background; the body painting it too would make a see-through window twice as solid.
+  document.body.style.background = seeThrough(t) ? "transparent" : "";
   root.style.colorScheme = t.dark ? "dark" : "light";
   if (t.font) root.style.setProperty("font-family", t.font);
   else root.style.removeProperty("font-family");
   root.dataset.theme = t.id;
   localStorage.setItem(KEY, t.id);
-  for (const term of live) term.options.theme = t.terminal;
+  for (const term of live) {
+    term.options.allowTransparency = seeThrough(t);
+    term.options.theme = terminalColors(t);
+  }
 }
 
 /** The terminal colors of the saved theme, for a terminal that is about to open. */
 export function terminalTheme(): ITheme {
-  return themeById(localStorage.getItem(KEY)).terminal;
+  return terminalColors(themeById(localStorage.getItem(KEY)));
+}
+
+/** Whether terminals about to open let the pane behind them show through. */
+export function terminalSeeThrough(): boolean {
+  return seeThrough(themeById(localStorage.getItem(KEY)));
+}
+
+/** A see-through terminal paints no background of its own: the pane's (--terminal) shows through it. */
+function terminalColors(t: Theme): ITheme {
+  return seeThrough(t) ? { ...t.terminal, background: "#00000000" } : t.terminal;
 }

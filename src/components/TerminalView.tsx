@@ -8,8 +8,8 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { terminalTrace } from "../lib/stackTrace";
-import { fontSize, hosts, isDragging, searches, terminals } from "../lib/terminals";
-import { terminalTheme } from "../lib/themes";
+import { fontSize, hosts, terminalFont, isDragging, searches, terminals } from "../lib/terminals";
+import { terminalSeeThrough, terminalTheme } from "../lib/themes";
 import { shellQuote } from "../lib/shellQuote";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
@@ -79,11 +79,12 @@ export function TerminalView({ id, command, cwd, liveCwd = null, primary = null,
         hover: (_e, uri) => enter(...osc8(uri))(),
         leave,
       },
-      fontFamily: 'Menlo, Consolas, "Courier New", monospace',
+      fontFamily: terminalFont(),
       fontSize: fontSize(),
       // Extra space between lines, so a prompt and its answer do not run together. Set in the terminal, not in CSS.
       lineHeight: LINE_HEIGHT,
       theme: terminalTheme(),
+      allowTransparency: terminalSeeThrough(),
       cursorBlink: true,
       scrollback: 10000,
     });
@@ -201,15 +202,24 @@ export function TerminalView({ id, command, cwd, liveCwd = null, primary = null,
     // `word` is what the shell already has of the current word. A replacement erases the part that differs.
     // Telex counts only letters as the word, so any other character ("/", ".", a digit, a space) ends it here too.
     let word = "";
+    // Whether xterm sent anything since the last keydown. With Caps Lock on, the IME inserts the word's first capital
+    // before Caps Lock's keyup; xterm still sees a key held and drops that text, so "Việt" arrived as "iệt".
+    let sent = false;
+    term.textarea!.addEventListener("keydown", () => (sent = false), true);
     const send = (data: string) => invoke("pty_write", { id, data }).catch(console.error);
     const input = term.onData((data) => {
+      sent = true;
       // oxlint-disable-next-line no-control-regex -- a control key (Enter, Esc, arrows) ends the tracked word
       word = /[\x00-\x1f\x7f]/.test(data) ? "" : (word + data).replace(/^.*[^\p{L}\p{M}]/u, "");
       void send(data);
     });
     term.textarea!.addEventListener("input", (e) => {
       const { inputType, data } = e as InputEvent;
-      if (inputType !== "insertReplacementText" || !data) return;
+      // xterm's own input listener runs first (capture), so `sent` already tells whether it took this text.
+      if (inputType === "insertText" && data && !sent) return term.input(data);
+      // Telex replaces only letters. macOS's own replacements ("Add full stop with double-space" turns "1  " into
+      // "1. ") are not what was typed, so they never reach the shell.
+      if (inputType !== "insertReplacementText" || !data || /[^\p{L}\p{M}]/u.test(data)) return;
       let same = 0;
       while (same < word.length && same < data.length && word[same] === data[same]) same++;
       void send("\x7f".repeat(word.length - same) + data.slice(same));

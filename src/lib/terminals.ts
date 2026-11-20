@@ -42,6 +42,33 @@ export function zoomFont(delta: number) {
   window.dispatchEvent(new Event("iketerm:font-size"));
 }
 
+const FONT_KEY = "iketerm.terminalFont";
+/** Terminal fonts to pick from. SF Mono (ui-monospace) has every Vietnamese letter; Menlo lacks some ("ố", "ằ"). */
+export const TERMINAL_FONTS = [
+  { id: "sf", label: "SF Mono", family: "ui-monospace" },
+  { id: "menlo", label: "Menlo", family: "Menlo" },
+  { id: "monaco", label: "Monaco", family: "Monaco" },
+  { id: "jetbrains", label: "JetBrains Mono", family: '"JetBrains Mono"' },
+  { id: "fira", label: "Fira Code", family: '"Fira Code"' },
+] as const;
+const FALLBACK = ', Menlo, Consolas, "Courier New", monospace';
+
+export function terminalFontId(): string {
+  const saved = localStorage.getItem(FONT_KEY);
+  return TERMINAL_FONTS.some((f) => f.id === saved) ? saved! : "sf";
+}
+
+/** One font for every terminal, kept across restarts. A font that is not installed falls back to the next. */
+export function terminalFont(): string {
+  return TERMINAL_FONTS.find((f) => f.id === terminalFontId())!.family + FALLBACK;
+}
+
+export function setTerminalFont(id: string) {
+  localStorage.setItem(FONT_KEY, id);
+  for (const term of terminals.values()) term.options.fontFamily = terminalFont();
+  window.dispatchEvent(new Event("iketerm:font-size"));
+}
+
 /**
  * True while a pane divider or a panel edge is dragged. Terminals wait for the drag to end before they refit:
  * every refit makes Claude Code repaint its whole screen, which flickered on each pause of the pointer.
