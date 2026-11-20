@@ -15,6 +15,7 @@ export default (kit) => {
   return {
     name: "Gara khởi nghiệp",
     hdri: "autoshop_01", // the room that lights it (public/office/hdri/)
+    grade: { tint: [1.06, 1, 0.9], lift: [0.012, 0.008, 0], sat: 1.06, contrast: 1.08 }, // tungsten work lights
     env: ["steel_frame_shelves_01", "wooden_crate_01", "cardboard_box_01", "wooden_ladder", "tool_cart", "caged_hanging_light", "sofa_03", "old_tyre"],
     layout({ T, plans, st, GAP }) {
       const STEP = 2.35,

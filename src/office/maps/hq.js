@@ -13,6 +13,7 @@ export default (kit) => {
   return {
     name: "Trụ sở hai tầng",
     hdri: "photo_studio_loft_hall", // the room that lights it (public/office/hdri/)
+    grade: { tint: [1.03, 1, 0.96], lift: [0.008, 0.004, 0], sat: 1.08, contrast: 1.07 }, // warm wood and plants
     env: ["potted_plant_01", "ArmChair_01", "bar_chair_round_01", "modern_ceiling_lamp_01", "CoffeeCart_01"],
     layout({ T, plans, st, GAP }) {
       const STEP = 2.35,

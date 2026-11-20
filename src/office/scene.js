@@ -11,6 +11,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { AMBIENCE, resolveAmbience, weatherChoices } from "./ambience.js";
 import mapPods from "./maps/pods.js";
 import mapTower from "./maps/tower.js";
@@ -1331,6 +1332,76 @@ export function mountOffice(root, callbacks, options) {
   post.addPass(ao);
   post.addPass(bloom);
   post.addPass(new OutputPass());
+  // The finish, on the tone-mapped picture: a lens flare from the bright spots the bloom found (ghosts and a halo
+  // mirrored through the centre, with a little colour fringe; walk view only), the map's colour grade, a vignette and
+  // film grain. ponytail: a parametric grade (tint, lift, saturation, contrast), not a LUT; add LUT files per map if a
+  // look needs curves the four numbers cannot give.
+  const finish = new ShaderPass({
+    uniforms: {
+      tDiffuse: { value: null },
+      tFlare: { value: null },
+      flare: { value: 0 },
+      tint: { value: new THREE.Vector3(1, 1, 1) },
+      lift: { value: new THREE.Vector3(0, 0, 0) },
+      sat: { value: 1 },
+      contrast: { value: 1 },
+      vignette: { value: 0 },
+      grain: { value: 0 },
+      seed: { value: 0 },
+      aspect: { value: new THREE.Vector2(1, 1) },
+    },
+    vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tDiffuse, tFlare;
+      uniform float flare, sat, contrast, vignette, grain, seed;
+      uniform vec3 tint, lift;
+      uniform vec2 aspect;
+      varying vec2 vUv;
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      vec3 fringe(vec2 uv, vec2 dir) {
+        return vec3(texture2D(tFlare, uv + dir).r, texture2D(tFlare, uv).g, texture2D(tFlare, uv - dir).b);
+      }
+      vec3 lensFlare(vec2 uv) {
+        vec2 t = vec2(1.0) - uv, step = (vec2(0.5) - t) * 0.38, dir = normalize(vec2(0.5) - t + 1e-5) * 0.008;
+        vec3 c = vec3(0.0);
+        for (int i = 0; i < 5; i++) {
+          vec2 o = fract(t + step * float(i));
+          c += fringe(o, dir) * pow(1.0 - length(vec2(0.5) - o) / 0.7071, 2.0);
+        }
+        vec2 h = t + normalize(vec2(0.5) - t + 1e-5) * 0.42;
+        return c + fringe(h, dir) * pow(1.0 - length(vec2(0.5) - fract(h)) / 0.7071, 3.0) * 0.5;
+      }
+      void main() {
+        vec4 src = texture2D(tDiffuse, vUv);
+        vec3 c = src.rgb;
+        if (flare > 0.0) c += lensFlare(vUv) * flare * vec3(1.0, 0.9, 0.8);
+        c = c * tint + lift;
+        c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, sat);
+        c = (c - 0.5) * contrast + 0.5;
+        c *= 1.0 - vignette * smoothstep(0.3, 0.95, length((vUv - 0.5) * aspect));
+        c += (hash(vUv * 1931.0 + seed) - 0.5) * grain;
+        gl_FragColor = vec4(clamp(c, 0.0, 1.0), src.a);
+      }`,
+  });
+  finish.uniforms.tFlare.value = bloom.renderTargetsVertical[1].texture; // after: ShaderPass clones its uniforms
+  post.addPass(finish);
+  /** The finish's numbers for this map, this time of day and this view. */
+  function finishApply(cam) {
+    const g = { tint: [1, 1, 1], lift: [0, 0, 0], sat: 1, contrast: 1, ...MAPS[WK.map]?.grade },
+      night = AMB.now?.time === "night",
+      walk = cam.isPerspectiveCamera,
+      u = finish.uniforms;
+    u.tint.value.fromArray(g.tint);
+    u.lift.value.fromArray(g.lift);
+    u.sat.value = g.sat * (night ? 0.9 : 1);
+    u.contrast.value = g.contrast;
+    u.vignette.value = walk ? 0.28 : 0.14;
+    u.grain.value = walk ? 0.03 : 0.018;
+    u.flare.value = walk ? 1 : 0;
+    u.seed.value = (u.seed.value + 7.31) % 1000;
+    const c = renderer.domElement;
+    u.aspect.value.set(c.width / c.height, 1);
+  }
   /** Draws a frame with `cam`: through the post-processing at quality level 0, plainly below it. */
   function draw(cam) {
     if (WK.q.level > 0) return renderer.render(scene, cam);
@@ -1339,6 +1410,7 @@ export function mountOffice(root, callbacks, options) {
       ao.gtaoMaterial.defines.PERSPECTIVE_CAMERA = cam.isPerspectiveCamera ? 1 : 0;
       ao.gtaoMaterial.needsUpdate = true;
     }
+    finishApply(cam);
     post.render();
   }
   const VIEW = 10,
@@ -3323,7 +3395,8 @@ export function mountOffice(root, callbacks, options) {
   // ---------- maps (sandbox patch, spec 5.2) ----------
   /**
    * A map is a name, an `env` list (the Poly Haven models it draws), an optional `hdri` (the Poly Haven photo of a real
-   * room in public/office/hdri/ that lights it) and a `layout`. The layout gets the sizes of what has to be placed (one plan per project room,
+   * room in public/office/hdri/ that lights it), an optional `grade` ({ tint, lift, sat, contrast }: its colour grade, see
+   * the finish pass) and a `layout`. The layout gets the sizes of what has to be placed (one plan per project room,
    * the lobby, the Monitor room, the yard) and the theme; it adds its own shell to `world` and returns where things go:
    *   lobbyX, stationX   left edge of the lobby and of the Monitor room (both sit with their front on z = 0)
    *   room(plan)         centre { x, z } of a project room
@@ -6532,6 +6605,8 @@ export function mountOffice(root, callbacks, options) {
         applyAmbience,
         camera0: camera,
         setMap,
+        /** The post-processing passes, for the before/after previews of docs/office-graphics-plan.html (e2e/office-look.spec.ts). */
+        post: { ao, bloom, finish, draw },
         feed(d) {
           fed = d;
           update(d);

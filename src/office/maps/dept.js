@@ -14,6 +14,7 @@ export default (kit) => {
     name: "Tầng phòng ban",
     // the open floor's scenery (shared with IT1, but for its low wooden cabinet): nothing new to fetch
     hdri: "studio_country_hall", // the room that lights it (public/office/hdri/)
+    grade: { tint: [1, 1, 0.99], lift: [0, 0, 0], sat: 1, contrast: 1.05 }, // plain office white
     env: [
       "sofa_03",
       "mid_century_lounge_chair",

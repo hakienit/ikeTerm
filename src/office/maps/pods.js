@@ -12,6 +12,7 @@ export default (kit) => {
     name: "Sàn mở",
     // its own scenery (OFFICE_ENV): the sofa is shared with the loft, the rest is this floor's
     hdri: "artist_workshop", // the room that lights it (public/office/hdri/)
+    grade: { tint: [0.99, 1, 1.03], lift: [0, 0, 0.006], sat: 1.04, contrast: 1.06 }, // daylight through tall windows
     env: [
       "sofa_03",
       "mid_century_lounge_chair",
