@@ -7252,7 +7252,7 @@ export function mountOffice(root, callbacks, options) {
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
   function dropdown(el, name, groups) {
     root.querySelector(`#${el.id}-menu.dd-fly`)?.remove(); // built again while its menu was open outside it
-    el.innerHTML = `<button type="button" class="dd-btn" aria-haspopup="listbox" aria-expanded="false"><span class="k">${name}</span><span class="v"></span>${CHEVRON}</button><div class="dd-menu" role="listbox" tabindex="-1" aria-label="${name}" hidden></div>`;
+    el.innerHTML = `<button type="button" class="dd-btn" aria-haspopup="listbox" aria-expanded="false"><span class="k">${esc(name)}</span><span class="v"></span>${CHEVRON}</button><div class="dd-menu" role="listbox" tabindex="-1" aria-label="${esc(name)}" hidden></div>`;
     const btn = el.firstChild,
       menu = el.lastChild,
       opts = [];
