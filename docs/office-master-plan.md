@@ -45,8 +45,16 @@ Rules that hold for every item:
   - [-] A5.3 Sit-down and stand-up — skipped for now: the clip set has no sit-down clip; seated and walking already
     cross-fade over 0.6 s. Revisit if a Rocketbox sit-down clip is packed.
 - [x] **A6 Vegetation**: leaves sway slightly (vertex shader), stronger near open windows.
-- [ ] **A7 Memory back to budget**: measure in WebKit, then cut until the Office adds at most 400 MB (texture sizes,
-  shadow map sizes, post buffers at level 1, dispose on map change).
+- [~] **A7 Memory back to budget** — measured 2026-11-21, not met yet. Playwright WebKit, open floor, 2 agents,
+  2× display: the Office adds about 510–560 MB to the web process and 630–700 MB to the GPU process. Found:
+  - Device pixel ratio 1 instead of 2 saves only about 40 MB; post-processing about 110 MB of GPU memory.
+  - Textures in the scene add up to about 130 MB and geometry about 41 MB, so most of the GPU process is WebKit's own
+    overhead per texture and program (116 textures, 61 programs).
+  - The web process holds the asset files' base64 text (about 65 M characters: models 44, textures 12, clips 4,
+    people 5). Dropping it after parsing breaks Settings › Asset Office, which draws its previews from the same text.
+  - Next (A7b): load assets with `fetch` into binary buffers kept once, let Settings parse from that cache, and drop
+    the text; fewer, larger textures (atlases) to cut the per-texture overhead; then measure again.
+- [ ] **A7b Asset loader rework** for memory (see A7).
 - [ ] **A8 Lightmaps** (path-traced offline bake of static indirect light per map) — last in phase A; skipped with a
   note if a bake does not fit the asset budget.
 
