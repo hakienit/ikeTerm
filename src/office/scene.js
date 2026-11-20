@@ -5826,6 +5826,80 @@ export function mountOffice(root, callbacks, options) {
       p.type = (p.type ?? 0) + ((sit && it.status === "busy" ? 1 : 0) - (p.type ?? 0)) * Math.min(1, p.late * 3);
       p.late = 0;
       if (p.type > 0.02) personType(it, p, now / 1000 + i * 1.7);
+      personFace(it, p, now / 1000);
+    }
+  }
+  /**
+   * The face after the clip (master plan A5): the eyelids blink every few seconds, the head turns towards the player
+   * standing near in walk view (yaw only, at most 50°), and the mouth and brows follow the agent's state: a small smile
+   * when idle after work, raised inner brows when waiting, drawn-down brows and mouth corners when stuck. Offsets are
+   * in world directions scaled by the eye distance, so they hold whatever units and bone axes the avatar uses.
+   */
+  const fv = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()],
+    fq = [new THREE.Quaternion(), new THREE.Quaternion()],
+    UP = new THREE.Vector3(0, 1, 0);
+  function personFace(it, p, t) {
+    if (!p.face) {
+      const b = (n) => p.root.getObjectByName(`Bip01_${n}`);
+      p.face = {
+        head: b("Head"),
+        lids: [
+          [b("LEyeBlinkTop"), b("LEyeBlinkBottom")],
+          [b("REyeBlinkTop"), b("REyeBlinkBottom")],
+        ].filter(([a, c]) => a && c),
+        mouth: [b("LMouthCorner"), b("RMouthCorner")].filter(Boolean),
+        brows: [b("LInnerEyebrow"), b("RInnerEyebrow")].filter(Boolean),
+        eyes: [b("LEye"), b("REye")],
+        next: t + 1 + hashOf(it.data.id ?? "") * 4,
+        rest: new Map(),
+      };
+      for (const o of [...p.face.lids.flat(), ...p.face.mouth, ...p.face.brows]) p.face.rest.set(o, o.position.clone());
+    }
+    const F = p.face;
+    if (!F.head || !F.eyes[0] || !F.eyes[1]) return;
+    for (const [o, r] of F.rest) o.position.copy(r);
+    p.root.updateMatrixWorld(true);
+    const unit = F.eyes[0].getWorldPosition(fv[0]).distanceTo(F.eyes[1].getWorldPosition(fv[1])); // about 6.5 cm
+    // a world-space nudge of bone `o` by `dir` × `k` eye distances
+    const nudge = (o, dir, k) => {
+      o.parent.updateWorldMatrix(true, false);
+      const a = o.getWorldPosition(fv[2]),
+        b = fv[3].copy(a).addScaledVector(dir, unit * k);
+      o.position.add(o.parent.worldToLocal(b).sub(o.parent.worldToLocal(a)));
+    };
+    // blink: about 130 ms, every 2.5 to 6 s
+    if (t > F.next + 0.13) F.next = t + 2.5 + Math.random() * 3.5;
+    const shut = t > F.next ? Math.sin(((t - F.next) / 0.13) * Math.PI) : 0;
+    if (shut > 0)
+      for (const [top, bot] of F.lids) {
+        top.getWorldPosition(fv[0]);
+        bot.getWorldPosition(fv[1]);
+        nudge(top, fv[1].sub(fv[0]).normalize(), shut * 0.16);
+      }
+    // expression by state
+    const st = it.status,
+      smile = st === "idle" ? 0.05 : 0,
+      down = st === "stuck" || st === "error" ? 0.06 : 0,
+      raise = st === "waiting" ? 0.05 : 0;
+    for (const o of F.mouth) nudge(o, UP, smile - down);
+    for (const o of F.brows) nudge(o, UP, raise - down);
+    // the head turns to the player close by
+    if (WK.on && !reduced) {
+      F.head.getWorldPosition(fv[0]);
+      const dx = WK.pos.x - fv[0].x,
+        dz = WK.pos.z - fv[0].z,
+        d = Math.hypot(dx, dz);
+      F.look = (F.look ?? 0) + ((d < 3.5 && d > 0.4 ? 1 : 0) - (F.look ?? 0)) * Math.min(1, p.late + 0.05);
+      if (F.look > 0.01) {
+        const face = Math.atan2(fv[1].set(0, 0, 1).applyQuaternion(p.root.getWorldQuaternion(fq[0])).x, fv[1].z);
+        let yaw = Math.atan2(dx, dz) - face;
+        yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+        yaw = Math.max(-0.87, Math.min(0.87, yaw)) * F.look;
+        F.head.getWorldQuaternion(fq[1]);
+        fq[1].premultiply(fq[0].setFromAxisAngle(UP, yaw));
+        F.head.parent.getWorldQuaternion(fq[0]).invert();
+        F.head.quaternion.copy(fq[0].multiply(fq[1]));
+      }
     }
   }
   /** The PM's own character in people mode. */

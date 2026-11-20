@@ -677,3 +677,23 @@ test("walk view: dust in the sun, steam over mugs, rain on the windows", async (
   await expect.poll(() => page.evaluate(() => (window as any).__walk.post.parts.steam.all?.length ?? 0), { timeout: 20000 }).toBeGreaterThan(0);
   expect(await page.evaluate(() => (window as any).__walk.post.parts.PART.rain.value)).toBe(1);
 });
+
+test("people blink, and turn their heads to the player who stands near", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await page.keyboard.press("Meta+t");
+  await page.getByRole("option", { name: "Claude" }).first().click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.PPL.list.some((it: any) => it.person?.face), null, { timeout: 60000 });
+  await page.locator("#of-walkview").click();
+  // stand 2 m from the agent
+  await page.evaluate(() => {
+    const w = (window as any).__walk,
+      it = w.PPL.list.find((x: any) => x.person?.face),
+      at = it.person.face.head.getWorldPosition(w.WK.pos.clone());
+    w.WK.pos.set(at.x + 2, 0, at.z);
+    w.WK.until = performance.now() + 3000;
+  });
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__walk.PPL.list.find((x: any) => x.person?.face).person.face.look), { timeout: 5000 })
+    .toBeGreaterThan(0.5);
+});

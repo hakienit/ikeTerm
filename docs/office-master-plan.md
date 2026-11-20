@@ -39,10 +39,11 @@ Rules that hold for every item:
     Moved after A7: the Office is over its memory budget, so it is cut first and 2k textures spend what A7 frees.
   - [-] A4.3 LOD — skipped: the Poly Haven models are already 1k and light; the frame cost is in post-processing,
     not geometry (draw calls under 500, e2e).
-- [ ] **A5 Characters**
-  - [ ] A5.1 Blinking and eyes that turn to the player when near.
-  - [ ] A5.2 Expression by status: a frown when stuck, a smile when a task finishes (head bones or a texture swap).
-  - [ ] A5.3 Sit-down and stand-up transitions instead of popping between seated and walking.
+- [x] **A5 Characters**
+  - [x] A5.1 Blinking and eyes that turn to the player when near.
+  - [x] A5.2 Expression by status: a frown when stuck, a smile when a task finishes (head bones or a texture swap).
+  - [-] A5.3 Sit-down and stand-up — skipped for now: the clip set has no sit-down clip; seated and walking already
+    cross-fade over 0.6 s. Revisit if a Rocketbox sit-down clip is packed.
 - [ ] **A6 Vegetation**: leaves sway slightly (vertex shader), stronger near open windows.
 - [ ] **A7 Memory back to budget**: measure in WebKit, then cut until the Office adds at most 400 MB (texture sizes,
   shadow map sizes, post buffers at level 1, dispose on map change).
