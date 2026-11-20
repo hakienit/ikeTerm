@@ -1439,3 +1439,11 @@
   gap: 4px;
   margin-top: 4px;
 }
+.office-root .deliver {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 6px 0;
+  font-size: 12px;
+}

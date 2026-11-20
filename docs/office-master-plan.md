@@ -101,8 +101,9 @@ Rules that hold for every item:
   the newest prompt queued: a new attempt), Reassign (the newest prompt to an idle agent, same project first), Open
   tab, Close; each action is logged, the last 50 incidents kept in localStorage. Note: the long chat e2e
   (`office.spec.ts:30`) timed out once in a full run under load and passes alone.
-- [ ] **C5 Deliver** (v0.3 §7.6): open the worktree's changes from the Office; Approve delivery records the deliverable
-  (commit range, reviewer, notes).
+- [x] **C5 Deliver** (v0.3 §7.6): an agent that worked and stopped shows "Review changes" (the tab with its worktree's
+  Changes panel) and "Approve delivery", which records the branch, the short commit, the run's prompt, when and the
+  reviewer; the last 100 deliveries in localStorage, an `office-delivery` event for missions and progression.
 - [ ] **C6 Employees and departments** (v0.3 §3–5): an Employee record that stands for one or more tabs; departments
   (rooms) with a manager; Org chart card.
 - [ ] **C7 Missions** (v0.1 §23, v0.3 §14): three missions on real actions — The Beginning (open the first agent),

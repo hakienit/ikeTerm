@@ -854,3 +854,31 @@ test("a stuck agent opens an incident; Run again interrupts it and queues its ne
   await expect.poll(async () => (await callsTo(page, "pty_write")).some((c) => c.args.data === "\x1b")).toBe(true);
   expect(JSON.parse((await page.evaluate(() => localStorage.getItem("office.incidents")))!)[0].log.map((l: string[]) => l[1])).toEqual(["retry"]);
 });
+
+test("an agent's work is reviewed and approved as a delivery from its card", async ({ page }) => {
+  const run = {
+    id: "u1",
+    prompt: "add the login page",
+    started: new Date().toISOString(),
+    last: new Date().toISOString(),
+    outputTokens: 10,
+    inputTokens: 10,
+    tools: 1,
+  };
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "a", name: null } },
+    digest: { a: { model: null, effort: null, contextUsed: null, started: null, lastActivity: null, messages: [], runs: [run] } },
+    exec: { "^git rev-parse": "abc1234", "^git branch --show-current": "feat/login" },
+  } as any);
+  await page.keyboard.press("Meta+t");
+  await page.getByRole("option", { name: "Claude" }).first().click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.locator(".lbl-agent").first().click();
+  await page.locator("#of-card").getByRole("button", { name: "Duyệt bàn giao" }).click();
+  await expect(page.locator("#of-card .deliver")).toContainText("Đã duyệt bàn giao abc1234");
+  const d = JSON.parse((await page.evaluate(() => localStorage.getItem("office.deliveries")))!)[0];
+  expect([d.commit, d.branch, d.prompt]).toEqual(["abc1234", "feat/login", "add the login page"]);
+  // Review changes opens the tab with its Changes panel
+  await page.locator("#of-card").getByRole("button", { name: "Xem thay đổi" }).click();
+  await expect(page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
+});

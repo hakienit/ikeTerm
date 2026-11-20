@@ -72,6 +72,8 @@ type Props = {
   onStopTask?: (tab: Tab, taskId: string) => void;
   /** Sends `prompt` to tab `tabId` now when it is idle or waiting, else queues it (a run again from the Office card). */
   onSend?: (tabId: string, prompt: string) => void;
+  /** Opens the tab with its worktree's Changes panel (a delivery review from the Office card). */
+  onChanges?: (tab: Tab) => void;
 };
 
 const write = (id: string, data: string) => invoke("pty_write", { id, data });
@@ -100,6 +102,7 @@ export default function OfficeView({
   onMonitor,
   onStopTask,
   onSend,
+  onChanges,
 }: Props) {
   const lang = useLang();
   const host = useRef<HTMLDivElement>(null);
@@ -118,9 +121,10 @@ export default function OfficeView({
     onMonitor,
     onStopTask,
     onSend,
+    onChanges,
     keys: new Map<string, { repo: string | null; cwd: string | null }>(),
   });
-  live.current = { ...live.current, tabs, agents, onOpen, onAssign, onError, onMonitor, onStopTask, onSend };
+  live.current = { ...live.current, tabs, agents, onOpen, onAssign, onError, onMonitor, onStopTask, onSend, onChanges };
 
   const ports = useListeningPorts(
     tabs.flatMap((t) => (t.pid ? [t.pid] : [])),
@@ -222,6 +226,7 @@ export default function OfficeView({
             const tab = tabOf(id);
             if (!tab) return;
             if (action === "open") return live.current.onOpen(tab);
+            if (action === "changes") return live.current.onChanges?.(tab);
             if (action === "stop") return void write(id, "\x1b").catch(fail);
             // A slash command only on an idle agent: on a prompt its Enter would approve it, while busy it lands in the input.
             const slash = { compact: "/compact", clear: "/clear", exit: "/exit" }[action as string];
@@ -240,6 +245,18 @@ export default function OfficeView({
             return { ...d, contextLimit: (d.contextUsed ?? 0) > 200_000 ? 1_000_000 : 200_000 };
           },
           send: (id, prompt) => live.current.onSend?.(id, prompt),
+          // a delivery's reference: the worktree's branch and commit now (GDD v0.3 §7.6)
+          head: async (id) => {
+            const tab = tabOf(id),
+              cwd = tab ? (tabDir(tab) ?? tab.repo) : null;
+            if (!cwd) return null;
+            const run = (argv: string[]) =>
+              invoke<{ code: number | null; stdout: string }>("monitor_exec", { cwd, argv, stdin: null, secret: null, timeoutSecs: 20 }).then((o) =>
+                o.code === 0 ? o.stdout.trim() : "",
+              );
+            const [commit, branch] = await Promise.all([run(["git", "rev-parse", "--short", "HEAD"]), run(["git", "branch", "--show-current"])]);
+            return commit ? { commit, branch } : null;
+          },
           confirm: (message) => confirmDialog(message, { kind: "warning", title: "Office" }),
           playerOrigin: () => invoke<string>("player_origin"),
           // the web view has no Pointer Lock: the window holds the cursor in place and hides it while walk view looks

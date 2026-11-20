@@ -724,6 +724,11 @@ export function mountOffice(root, callbacks, options) {
     "Phòng Monitor": "Monitor room",
     "Chưa có monitor": "No monitors yet",
     "Lượt chạy": "Runs",
+    "Bàn giao": "Delivery",
+    "Duyệt bàn giao": "Approve delivery",
+    "Đã duyệt bàn giao {c}": "Delivery approved at {c}",
+    "Xem thay đổi": "Review changes",
+    "Không đọc được commit": "Cannot read the commit",
     "Sự cố {n}": "Incidents {n}",
     "Sự cố": "Incidents",
     "Sự cố đang mở": "Open incidents",
@@ -7809,7 +7814,7 @@ export function mountOffice(root, callbacks, options) {
           <div><dt>${tr("Hoạt động cuối")}</dt><dd>${S.lastActivity ? ago(now - S.lastActivity) : "—"}</dd></div>
           <div class="ctx"><dt>${tr("Context")}</dt><dd>${used != null ? fmtK(used) : "—"}${limit ? " / " + fmtK(limit) : ""}${pct != null ? ` · ${pct}%` : ""}</dd>
             <div class="bar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct ?? 0}" aria-label="${tr("Context")}"><i style="width:${pct ?? 0}%;background:${barColor}"></i></div></div>
-        </dl>${planHtml(a)}${runsHtml(a)}`;
+        </dl>${planHtml(a)}${deliverHtml(a)}${runsHtml(a)}`;
   }
   /**
    * The executions of the agent (master plan C0, GDD v0.3 §5.1, §8.4): one per prompt, read from the transcript, the
@@ -7834,6 +7839,38 @@ export function mountOffice(root, callbacks, options) {
       b.dataset.plan === "ok" ? tr("Duyệt kế hoạch. Bắt đầu làm theo kế hoạch.") : tr("Chưa duyệt kế hoạch. Lập lại: gọn hơn, nêu rõ rủi ro và cách kiểm tra."),
     );
     b.parentElement.remove();
+  });
+  // ---------- deliveries (master plan C5, GDD v0.3 §7.6) ----------
+  // An agent that has worked and stopped can be reviewed (its worktree's Changes panel) and its work approved as a
+  // delivery: the branch and commit, the reviewer (you), when, a note. Kept in localStorage (the last 100); missions
+  // and progression count them.
+  let DELIV = [];
+  try {
+    DELIV = JSON.parse(localStorage.getItem("office.deliveries") ?? "[]");
+  } catch {}
+  function deliverHtml(a) {
+    if (isBg(a) || !a.sess?.runs?.length || a.status === "busy" || a.status === "waiting" || !callbacks.head) return "";
+    const done = DELIV.find((d) => d.agent === a.id && d.run === a.sess.runs.at(-1).id);
+    return `<div class="deliver" role="group" aria-label="${tr("Bàn giao")}">${
+      done
+        ? `<span>${tr("Đã duyệt bàn giao {c}", { c: esc(done.commit) })}</span>`
+        : `<button type="button" class="chip" data-deliver="ok">${tr("Duyệt bàn giao")}</button>`
+    }<button type="button" class="chip" data-deliver="changes">${tr("Xem thay đổi")}</button></div>`;
+  }
+  onDoc("click", async (e) => {
+    const b = e.target.closest?.("[data-deliver]");
+    if (!b || !root.contains(b) || !selected) return;
+    const a = selected.data;
+    if (b.dataset.deliver === "changes") return void callbacks.act(a.id, "changes");
+    b.disabled = true;
+    const head = await callbacks.head(a.id).catch(() => null);
+    if (!head) return void (b.textContent = tr("Không đọc được commit"));
+    DELIV.push({ agent: a.id, name: a.name, run: a.sess.runs.at(-1).id, prompt: a.sess.runs.at(-1).prompt, ...head, at: Date.now(), reviewer: "PM" });
+    try {
+      localStorage.setItem("office.deliveries", JSON.stringify(DELIV.slice(-100)));
+    } catch {}
+    b.textContent = tr("Đã duyệt bàn giao {c}", { c: head.commit });
+    dispatchEvent(new Event("office-delivery")); // missions and progression read again
   });
   function runsHtml(a) {
     const runs = (a.sess?.runs ?? []).slice().reverse().slice(0, 6);
@@ -7879,6 +7916,7 @@ export function mountOffice(root, callbacks, options) {
     const info = el.querySelector(".info");
     el.querySelector(".runs")?.remove(); // infoHtml draws the plan and the runs again after the facts
     el.querySelector(".plan")?.remove();
+    el.querySelector(".deliver")?.remove();
     if (info) info.outerHTML = infoHtml(a);
     const box = el.querySelector(".msgs");
     if (box) {

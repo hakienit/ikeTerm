@@ -1438,6 +1438,10 @@ export default function App() {
                     monitors={officeMonitors}
                     onStopTask={(tab, taskId) => void stopTask(tab, taskId)}
                     onSend={sendMonitorPrompt}
+                    onChanges={(tab) => {
+                      selectTab(tab);
+                      setChangesOpen(true);
+                    }}
                     monitorEvents={officeMonitorEvents}
                     onMonitor={(id, action) => {
                       if (action === "run") monitors.runNow(id);

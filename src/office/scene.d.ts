@@ -64,7 +64,7 @@ export type OfficeSession = {
   runs?: { id: string; prompt: string; started: string; last: string; outputTokens: number; inputTokens: number; tools: number }[];
 };
 
-export type OfficeAction = "compact" | "handoff" | "stop" | "clear" | "exit" | "open";
+export type OfficeAction = "compact" | "handoff" | "stop" | "clear" | "exit" | "open" | "changes";
 
 export type OfficeCallbacks = {
   /** Element holding the tab's live terminal, for the chat card to borrow. Null when the agent has no tab. */
@@ -79,6 +79,8 @@ export type OfficeCallbacks = {
   session(agentId: string): Promise<OfficeSession | null>;
   /** Sends `prompt` to the agent's tab: now when idle or waiting, queued otherwise. */
   send?(agentId: string, prompt: string): void;
+  /** The agent's worktree's commit and branch now, for a delivery record. */
+  head?(agentId: string): Promise<{ commit: string; branch: string } | null>;
   confirm(message: string): Promise<boolean>;
   /** Origin of the app's page that embeds the YouTube player, or null to embed it directly. */
   playerOrigin?(): Promise<string | null>;
