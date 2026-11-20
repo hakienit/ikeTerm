@@ -31,7 +31,7 @@ Rules that hold for every item:
   - [x] A1.3 Lock-on: talking to an agent (E) turns the camera towards it; leaving the card turns back.
   - [x] A1.4 Cinematic intro: entering walk view flies in from the overview over 1.5 s (reduced motion: cut).
   - [x] A1.5 Photo mode: a key hides the HUD and lets the camera orbit freely; Esc returns.
-- [ ] **A2 Screen-space reflections** on glossy floors and glass, quality level 0, walk view only.
+- [x] **A2 Screen-space reflections** on glossy floors and glass, quality level 0, walk view only.
 - [ ] **A3 Particles**: dust motes in sunlight shafts, steam over coffee cups, rain streaks on window glass in rain.
 - [ ] **A4 Materials and assets**
   - [ ] A4.1 Code-drawn objects get roughness and normal detail (desks, walls, floors without Poly Haven maps).

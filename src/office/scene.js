@@ -1463,6 +1463,68 @@ export function mountOffice(root, callbacks, options) {
     const c = renderer.domElement;
     u.px.value.set(1 / c.width, 1 / c.height).multiplyScalar(renderer.getPixelRatio());
   }
+  // Screen-space reflections on floors, walk view only: from the depth and normals the AO pass already drew (no extra
+  // scene render), each floor pixel marches its mirrored view ray through the depth buffer and, where it meets a
+  // surface, adds that pixel's colour weighted by Fresnel, so a polished floor shows people, desks and windows. Only
+  // what is on screen can reflect. ponytail: 24 steps, one strength for every floor; per-material gloss if carpets
+  // look too shiny.
+  const ssr = new ShaderPass({
+    uniforms: {
+      tDiffuse: { value: null },
+      tDepth: { value: null },
+      tNormal: { value: null },
+      proj: { value: new THREE.Matrix4() },
+      invProj: { value: new THREE.Matrix4() },
+      viewToWorld: { value: new THREE.Matrix3() },
+      strength: { value: 0 },
+    },
+    vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tDiffuse, tDepth, tNormal;
+      uniform mat4 proj, invProj;
+      uniform mat3 viewToWorld;
+      uniform float strength;
+      varying vec2 vUv;
+      vec3 viewPos(vec2 uv) {
+        vec4 p = invProj * vec4(uv * 2.0 - 1.0, texture2D(tDepth, uv).x * 2.0 - 1.0, 1.0);
+        return p.xyz / p.w;
+      }
+      void main() {
+        vec4 src = texture2D(tDiffuse, vUv);
+        gl_FragColor = src;
+        float d = texture2D(tDepth, vUv).x;
+        if (strength <= 0.0 || d >= 1.0) return;
+        vec3 n = normalize(texture2D(tNormal, vUv).xyz * 2.0 - 1.0);
+        if ((viewToWorld * n).y < 0.9) return; // floors only
+        vec3 P = viewPos(vUv), V = normalize(P), R = reflect(V, n);
+        float t = 0.15;
+        for (int i = 0; i < 24; i++) {
+          vec3 Q = P + R * t;
+          vec4 s = proj * vec4(Q, 1.0);
+          vec2 uv = s.xy / s.w * 0.5 + 0.5;
+          if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || s.w <= 0.0) break;
+          float z = viewPos(uv).z;
+          if (Q.z < z && z - Q.z < 0.35 + t * 0.05) {
+            vec2 e = smoothstep(0.0, 0.12, uv) * smoothstep(1.0, 0.88, uv);
+            float fres = 0.04 + 0.96 * pow(1.0 - max(dot(-V, n), 0.0), 5.0);
+            gl_FragColor.rgb += texture2D(tDiffuse, uv).rgb * strength * fres * e.x * e.y * (1.0 - float(i) / 24.0);
+            break;
+          }
+          t += 0.12 + t * 0.18;
+        }
+      }`,
+  });
+  ssr.uniforms.tDepth.value = ao.depthTexture; // after: ShaderPass clones its uniforms
+  ssr.uniforms.tNormal.value = ao.normalRenderTarget.texture;
+  function ssrApply(cam) {
+    const u = ssr.uniforms;
+    ssr.enabled = ssr.allowed !== false && ao.enabled && cam.isPerspectiveCamera;
+    if (!ssr.enabled) return;
+    u.proj.value.copy(cam.projectionMatrix);
+    u.invProj.value.copy(cam.projectionMatrixInverse);
+    u.viewToWorld.value.setFromMatrix4(cam.matrixWorld);
+    u.strength.value = 0.9;
+  }
   // Volumetric sunlight, walk view only: each pixel's ray from the camera to what it shows is marched through the sun's
   // shadow map, and the lit steps scatter sunlight towards the eye (Henyey-Greenstein, forward), so the air shows the
   // shafts that walls, columns and furniture cut out of the sun. Ceilings are too thin to cast a shadow, so today the
@@ -1565,6 +1627,7 @@ export function mountOffice(root, callbacks, options) {
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.16, 0.45, 0.95);
   post.addPass(postScene);
   post.addPass(ao);
+  post.addPass(ssr);
   post.addPass(volume);
   post.addPass(lens);
   post.addPass(bloom);
@@ -1654,6 +1717,7 @@ export function mountOffice(root, callbacks, options) {
     }
     lensApply(cam);
     lampApply(cam);
+    ssrApply(cam);
     volumeApply(cam);
     finishApply(cam);
     post.render();
@@ -6967,6 +7031,7 @@ export function mountOffice(root, callbacks, options) {
         /** The post-processing passes, for the before/after previews of docs/office-graphics-plan.html (e2e/office-look.spec.ts). */
         post: {
           ao,
+          ssr,
           volume,
           lens,
           bloom,
