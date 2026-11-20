@@ -74,7 +74,8 @@ const GROUPS = [
     { name: "Global Illumination: light probe đo trong phòng", how: "Sau khi dựng bản đồ và mỗi lần đổi ánh sáng, chụp cảnh sáu hướng từ giữa sàn thành một light probe: tường, sàn, đồ gỗ hắt màu lên mọi thứ. Một probe cho cả bản đồ; hiệu ứng nhẹ.", st: "done",
       pv: [[A + "garage-walk-gi-plain.webp", A + "garage-walk-gi-post.webp", "Gara, đi bộ: trái không có probe, phải có ánh sáng hắt ấm từ tường gỗ và sàn"]] },
     { name: "Trần và sàn đổ bóng", how: "Trong đi bộ, trần và sàn tầng trên đổ bóng: nắng chỉ vào qua cửa sổ và vách kính. Toàn cảnh nhìn xuyên trần nên giữ nắng.", st: "done" },
-    { name: "Bóng của đèn trần gần người chơi, PCSS", how: "Bóng mềm dần theo khoảng cách, chỉ vài đèn gần camera.", st: "todo" },
+    { name: "Bóng của đèn trần gần người chơi", how: "Trong đi bộ, đèn treo gần người chơi nhất (hoặc ô đèn trần gần nhất, lưới 4 m) thành đèn spot có bóng mềm: vùng sáng dưới đèn, bóng người và đồ vật đổ ra. Một đèn mỗi lúc, PCF mềm, chưa phải PCSS thật.", st: "done",
+      pv: [[A + "dept-walk-lamp-plain.webp", A + "dept-walk-lamp-post.webp", "Tầng phòng ban, đi bộ, buổi tối: phải có vùng sáng đèn trần và bóng người, bóng cột"]] },
   ]},
   { name: "2. PBR & Shaders", items: [
     { name: "PBR đủ map: màu, nhám, normal, AO, kim loại", how: "Người đã chuyển từ Lambert sang vật liệu PBR (phản chiếu HDRI). Model Poly Haven có sẵn phần lớn map; còn thiếu cho đồ vẽ bằng code.", st: "doing" },

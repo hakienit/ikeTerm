@@ -1480,6 +1480,43 @@ export function mountOffice(root, callbacks, options) {
     u.sunColor.value.copy(moon.color).multiplyScalar(moon.intensity);
     u.seed.value = (u.seed.value + 3.7) % 100;
   }
+  // Lamp shadows, walk view only: the hanging lamp nearest the player becomes a soft spot light with its own shadow map,
+  // so people and furniture under it get the short, soft shadow an overhead light gives. ponytail: one lamp at a time
+  // (it switches as the player walks), soft PCF rather than true PCSS; light more lamps if the switch shows.
+  const lamp = new THREE.SpotLight(0xffe2bd, 0, 12, 1.15, 0.85, 1.2);
+  lamp.castShadow = true;
+  lamp.shadow.mapSize.set(1024, 1024);
+  lamp.shadow.bias = -0.0008;
+  lamp.shadow.normalBias = 0.03;
+  lamp.shadow.radius = 6;
+  lamp.visible = false;
+  scene.add(lamp, lamp.target);
+  const lampAt = new THREE.Vector3(),
+    lampGrid = new THREE.Vector3();
+  function lampApply(cam) {
+    const on = lamp.allowed !== false && ao.enabled && cam.isPerspectiveCamera && WK.lamps?.length;
+    lamp.visible = !!on;
+    if (!on) return;
+    let best = null,
+      bd = Infinity;
+    for (const l of WK.lamps) {
+      const d = l.distanceToSquared(WK.pos);
+      if (d < bd) ((bd = d), (best = l));
+    }
+    // no hanging lamp near: the ceiling's light panels, on a 4 m grid under the ceiling
+    if (bd > 36) {
+      const h = WK.lay?.ceilingAt?.(WK.y) ?? WK.lay?.ceiling;
+      if (!h) return void (lamp.visible = false);
+      best = lampGrid.set(Math.round(WK.pos.x / 4) * 4, (WK.y || 0) + h - 0.05, Math.round(WK.pos.z / 4) * 4);
+    }
+    if (!lampAt.equals(best)) {
+      lampAt.copy(best);
+      lamp.position.copy(best);
+      lamp.target.position.copy(best).setY(0);
+      lamp.target.updateMatrixWorld();
+    }
+    lamp.intensity = 22 * (AMB.lamp ?? 1);
+  }
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.16, 0.45, 0.95);
   post.addPass(postScene);
   post.addPass(ao);
@@ -1566,6 +1603,7 @@ export function mountOffice(root, callbacks, options) {
       ao.gtaoMaterial.needsUpdate = true;
     }
     lensApply(cam);
+    lampApply(cam);
     volumeApply(cam);
     finishApply(cam);
     post.render();
@@ -4646,6 +4684,8 @@ export function mountOffice(root, callbacks, options) {
       if (!o.castShadow && !o.material.transparent && b.min.y > 2 && (b.max.x - b.min.x) * (b.max.z - b.min.z) > 20) REAL.ceils.push(o);
     });
     for (const o of REAL.ceils) o.castShadow = WK.on;
+    WK.lamps = [];
+    world.traverse((o) => o.userData.lamp && WK.lamps.push(o.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, -0.15, 0))));
     for (const o of ink) o.removeFromParent();
   }
   /**
@@ -4729,6 +4769,7 @@ export function mountOffice(root, callbacks, options) {
     m.scale.multiplyScalar(k);
     m.position.set(-e.mid.x * k, -e.min.y * k, -e.mid.z * k);
     g.add(m);
+    if (/ceiling_lamp|hanging_light/.test(id)) g.userData.lamp = true; // the walk view's lamp shadow looks for these
     return g;
   }
   /** A floor lamp: steel foot and pole, a linen shade that glows. */
@@ -6854,6 +6895,7 @@ export function mountOffice(root, callbacks, options) {
           finish,
           draw,
           gi,
+          lamp,
           /** The ceilings' shadow in walk view. */
           ceil: {
             set visible(v) {
