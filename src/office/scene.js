@@ -860,10 +860,10 @@ export function mountOffice(root, callbacks, options) {
     "Workspace mới": "New workspace",
     "Đi lại / toàn cảnh": "Walk / overview",
     "Đi,": "Walk,",
-    "chạy": "run",
-    "Chuột": "Mouse",
+    chạy: "run",
+    Chuột: "Mouse",
     "Nhìn quanh; Esc hiện con trỏ, bấm cảnh để nhìn tiếp": "Look around; Esc shows the cursor, click the scene to look again",
-    "Cuộn": "Scroll",
+    Cuộn: "Scroll",
     "Gần / xa": "Zoom",
     "Nói chuyện, giao việc ở bàn trống": "Talk; assign a task at a free desk",
     "Bay,": "Fly,",
@@ -2527,7 +2527,13 @@ export function mountOffice(root, callbacks, options) {
     if (a.free) {
       // a free desk: no person, only the desk (peopleDesks) and a sign that opens "Giao việc" for this worktree
       const it = { data: a, group: g, status: "idle" };
-      const l = label("+ " + tr("Giao việc"), { kind: "free", size: 0.3, color: T.ui["--acc"] ?? "#9af", plate: T.ui["--card"] + "e6", edge: (T.ui["--acc"] ?? "#9af") + "88" });
+      const l = label("+ " + tr("Giao việc"), {
+        kind: "free",
+        size: 0.3,
+        color: T.ui["--acc"] ?? "#9af",
+        plate: T.ui["--card"] + "e6",
+        edge: (T.ui["--acc"] ?? "#9af") + "88",
+      });
       l.position.set(0, 1.5, 0);
       l.element.onclick = () => openAssign(null, "", a.free);
       l.element.title = tr("Giao việc ở") + " " + a.free.split("|")[0];
