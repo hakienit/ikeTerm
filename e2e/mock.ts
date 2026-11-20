@@ -148,6 +148,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         Object.assign(state, a.patch);
         return handlers.load_config({});
       },
+      open_apps: () => [{ id: "vscode", name: "VS Code" }],
+      // a path in a terminal exists when its name ends with ".ts" (a stand-in for the file system)
+      existing_paths: (a) => a.texts.filter((t: string) => /\.ts(:\d+){0,2}$/.test(t)),
+      open_with: () => null,
       recent_repos: () => (state.recent ??= [state.repo ?? "/r/app"]),
       add_recent_repo: (a) => {
         const list = state.recent ?? [];

@@ -150,6 +150,12 @@ export const en: Record<string, string> = {
   "Tối đa {max} pane (lưới 4×4). Đóng bớt tab rồi chia tiếp.": "At most {max} panes (4×4 grid). Close a tab, then split again.",
   'Agent trong tab "{title}" đang chạy. Đóng tab sẽ dừng agent.': 'The agent in tab "{title}" is running. Closing the tab stops it.',
   "Đóng tab": "Close tab",
+  "Mở bằng {app}": "Open with {app}",
+  "Mở bằng ứng dụng mặc định": "Open with the default app",
+  "Hiện trong Finder": "Show in Finder",
+  "Hiện trong thư mục": "Show in folder",
+  "Chép đường dẫn": "Copy path",
+  "Không mở được: {error}": "Could not open: {error}",
   "Office đang có {n} phòng: trên {warn} repo Office nặng hơn, nhất là trên máy 8 GB. ikeTerm giữ tối đa {max} repo.":
     "The Office has {n} rooms: past {warn} repos it gets heavy, more so on an 8 GB machine. ikeTerm holds at most {max} repos.",
   "Office cần WebGL, máy này không bật được WebGL.": "The Office view needs WebGL, which is not available here.",

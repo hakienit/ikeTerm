@@ -1325,6 +1325,7 @@ export default function App() {
                               id={t.id}
                               command={t.command}
                               cwd={tabDir(t)}
+                              liveCwd={shells[t.id]?.cwd ?? null}
                               configDir={t.configDir ?? null}
                               active={t.id === activeId}
                               onSpawn={(pid) => patchTab(t.id, { pid })}

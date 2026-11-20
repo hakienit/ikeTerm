@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Terminal } from "@xterm/xterm";
@@ -14,6 +14,8 @@ import { terminalTheme } from "../lib/themes";
 import { shellQuote } from "../lib/shellQuote";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
+import { fileLinks } from "@/lib/fileLinks";
+import { OpenWithMenu, type OpenTarget } from "@/components/OpenWithMenu";
 
 const isMac = navigator.platform.startsWith("Mac");
 
@@ -30,6 +32,8 @@ type Props = {
   id: string;
   command: string[];
   cwd: string | null;
+  /** The folder the tab's shell is in now (it may have cd'd), for file paths in its output. Falls back to `cwd`. */
+  liveCwd?: string | null;
   /** CLAUDE_CONFIG_DIR of the Claude account the tab runs with. Null is the system account. */
   configDir?: string | null;
   active: boolean;
@@ -42,9 +46,12 @@ type Props = {
   onTopic: (topic: string | null) => void;
 };
 
-export function TerminalView({ id, command, cwd, configDir = null, active, onSpawn, onExit, onTrace, onTopic }: Props) {
+export function TerminalView({ id, command, cwd, liveCwd = null, configDir = null, active, onSpawn, onExit, onTrace, onTopic }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
+  const [openAt, setOpenAt] = useState<OpenTarget | null>(null);
+  const base = useRef<string | null>(null);
+  base.current = liveCwd ?? cwd;
 
   useEffect(() => {
     const host = hostRef.current!;
@@ -71,6 +78,8 @@ export function TerminalView({ id, command, cwd, configDir = null, active, onSpa
         if (isMac ? e.metaKey : e.ctrlKey) openUrl(uri).catch(console.error);
       }),
     );
+    // Cmd/Ctrl+click on a file path offers the apps to open it with
+    const files = fileLinks(term, () => base.current, (text, x, y) => setOpenAt({ text, base: base.current, x, y }), isMac);
     term.open(host);
     try {
       const webgl = new WebglAddon();
@@ -215,6 +224,7 @@ export function TerminalView({ id, command, cwd, configDir = null, active, onSpa
       clearTimeout(holdTimer);
       written?.dispose();
       titled?.dispose();
+      files.dispose();
       observer.disconnect();
       window.removeEventListener("iketerm:font-size", refit);
       window.removeEventListener("iketerm:drag-end", refit);
@@ -240,6 +250,7 @@ export function TerminalView({ id, command, cwd, configDir = null, active, onSpa
   return (
     <div className="h-full overflow-hidden p-3">
       <div ref={hostRef} className="h-full" />
+      <OpenWithMenu target={openAt} onClose={() => setOpenAt(null)} />
     </div>
   );
 }

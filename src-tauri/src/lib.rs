@@ -8,6 +8,7 @@ mod dock;
 mod git;
 mod lang;
 mod monitor;
+mod open;
 mod device_import;
 mod platform;
 mod player;
@@ -78,6 +79,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             player::player_origin,
+            open::open_apps,
+            open::existing_paths,
+            open::open_with,
             agents::session_trash,
             pty::pty_spawn,
             pty::pty_write,

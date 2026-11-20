@@ -655,6 +655,28 @@ test("Ask Claude inserts the answer without escape codes that could end the past
   expect(inserted.slice(6, -6)).not.toContain("\x1b");
 });
 
+test("Cmd+click on a file path in a terminal offers the apps to open it with, at its line", async ({ page }) => {
+  await boot(page);
+  const id = await spawnedId(page);
+  await emit(page, `pty-data:${id}`, "error in src/app.ts:12:5 and notes.txt\r\n");
+  // the path starts at the 10th column of the first row; the screen layer takes the mouse
+  const screen = page.locator(".xterm-screen");
+  const charW = await page.evaluate(() => {
+    const el = document.querySelector(".xterm-char-measure-element") as HTMLElement | null;
+    return el ? el.getBoundingClientRect().width / Math.max(1, el.textContent!.length) : 7.2;
+  });
+  const at = { x: 13 * charW, y: 8 };
+  await screen.hover({ position: at });
+  await screen.click({ position: at, modifiers: [mod] });
+  const menu = page.getByRole("menu");
+  await expect(menu).toContainText("src/app.ts:12:5");
+  await menu.getByRole("menuitem", { name: "Mở bằng VS Code" }).click();
+  await expect.poll(async () => (await callsTo(page, "open_with")).map((c) => [c.args.text, c.args.with])).toEqual([["src/app.ts:12:5", "vscode"]]);
+  // a name the file system does not have is no link: a plain click opens nothing
+  await screen.click({ position: { x: 33 * charW, y: 8 }, modifiers: [mod] });
+  await expect(menu).toBeHidden();
+});
+
 test("a stack trace in a Shell tab offers to ask Claude about it", async ({ page }) => {
   await boot(page);
   const id = await spawnedId(page);
