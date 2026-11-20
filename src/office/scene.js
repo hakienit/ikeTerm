@@ -1417,9 +1417,72 @@ export function mountOffice(root, callbacks, options) {
     const c = renderer.domElement;
     u.px.value.set(1 / c.width, 1 / c.height).multiplyScalar(renderer.getPixelRatio());
   }
+  // Volumetric sunlight, walk view only: each pixel's ray from the camera to what it shows is marched through the sun's
+  // shadow map, and the lit steps scatter sunlight towards the eye (Henyey-Greenstein, forward), so the air shows the
+  // shafts that walls, columns and furniture cut out of the sun. Ceilings are too thin to cast a shadow, so today the
+  // air of a whole floor is lit: a sunny haze more than shafts. ponytail: 20 steps with a per-pixel jitter, full
+  // resolution; march at half resolution if it costs too much on the minimum device.
+  const volume = new ShaderPass({
+    uniforms: {
+      tDiffuse: { value: null },
+      tDepth: { value: null },
+      tShadow: { value: null },
+      shadowM: { value: new THREE.Matrix4() },
+      invVP: { value: new THREE.Matrix4() },
+      sunDir: { value: new THREE.Vector3(0, 1, 0) },
+      sunColor: { value: new THREE.Color() },
+      density: { value: 0 },
+      seed: { value: 0 },
+    },
+    vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: /* glsl */ `
+      #include <packing>
+      uniform sampler2D tDiffuse, tDepth, tShadow;
+      uniform mat4 shadowM, invVP;
+      uniform vec3 sunDir, sunColor;
+      uniform float density, seed;
+      varying vec2 vUv;
+      vec3 unproject(vec2 uv, float d) {
+        vec4 w = invVP * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+        return w.xyz / w.w;
+      }
+      void main() {
+        vec4 src = texture2D(tDiffuse, vUv);
+        if (density <= 0.0) { gl_FragColor = src; return; }
+        vec3 a = unproject(vUv, 0.0), b = unproject(vUv, min(texture2D(tDepth, vUv).x, 0.9999));
+        vec3 ray = b - a;
+        float len = min(length(ray), 18.0);
+        vec3 dir = normalize(ray);
+        float jitter = fract(sin(dot(vUv * 913.0 + seed, vec2(12.9898, 78.233))) * 43758.5453), lit = 0.0;
+        for (int i = 0; i < 20; i++) {
+          vec4 sp = shadowM * vec4(a + dir * len * (float(i) + jitter) / 20.0, 1.0);
+          vec3 s = sp.xyz / sp.w;
+          bool inside = all(greaterThan(s, vec3(0.0))) && all(lessThan(s, vec3(1.0)));
+          lit += inside && s.z <= unpackRGBAToDepth(texture2D(tShadow, s.xy)) + 0.002 ? 1.0 : 0.0;
+        }
+        float g = 0.55, mu = dot(dir, sunDir), phase = (1.0 - g * g) / (4.0 * 3.14159 * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
+        gl_FragColor = vec4(src.rgb + sunColor * (lit / 20.0) * len * density * phase, src.a);
+      }`,
+  });
+  volume.uniforms.tDepth.value = ao.depthTexture; // after: ShaderPass clones its uniforms
+  /** The volume's numbers for this frame: the sun's shadow map and direction, thinner on a grey day, none at night. */
+  function volumeApply(cam) {
+    const u = volume.uniforms,
+      on = volume.allowed !== false && ao.enabled && cam.isPerspectiveCamera && moon.castShadow && moon.shadow.map && AMB.now;
+    u.density.value = on ? 0.1 * AMB_WEATHER[AMB.now.weather].sun * (AMB.now.time === "night" ? 0 : 1) : 0;
+    volume.enabled = u.density.value > 0;
+    if (!volume.enabled) return;
+    u.tShadow.value = moon.shadow.map.texture;
+    u.shadowM.value.copy(moon.shadow.matrix);
+    u.invVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).invert();
+    u.sunDir.value.subVectors(moon.position, moon.target.position).normalize(); // towards the sun: the glow peaks looking at it
+    u.sunColor.value.copy(moon.color).multiplyScalar(moon.intensity);
+    u.seed.value = (u.seed.value + 3.7) % 100;
+  }
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.16, 0.45, 0.95);
   post.addPass(postScene);
   post.addPass(ao);
+  post.addPass(volume);
   post.addPass(lens);
   post.addPass(bloom);
   post.addPass(new OutputPass());
@@ -1453,7 +1516,7 @@ export function mountOffice(root, callbacks, options) {
         return vec3(texture2D(tFlare, uv + dir).r, texture2D(tFlare, uv).g, texture2D(tFlare, uv - dir).b);
       }
       vec3 lensFlare(vec2 uv) {
-        vec2 t = vec2(1.0) - uv, step = (vec2(0.5) - t) * 0.38, dir = normalize(vec2(0.5) - t + 1e-5) * 0.008;
+        vec2 t = vec2(1.0) - uv, step = (vec2(0.5) - t) * 0.38, dir = normalize(vec2(0.5) - t + 1e-5) * 0.003;
         vec3 c = vec3(0.0);
         for (int i = 0; i < 5; i++) {
           vec2 o = fract(t + step * float(i));
@@ -1488,7 +1551,7 @@ export function mountOffice(root, callbacks, options) {
     u.contrast.value = g.contrast;
     u.vignette.value = walk ? 0.28 : 0.14;
     u.grain.value = walk ? 0.03 : 0.018;
-    u.flare.value = walk ? 1 : 0;
+    u.flare.value = walk ? 0.4 : 0;
     u.seed.value = (u.seed.value + 7.31) % 1000;
     const c = renderer.domElement;
     u.aspect.value.set(c.width / c.height, 1);
@@ -1502,6 +1565,7 @@ export function mountOffice(root, callbacks, options) {
       ao.gtaoMaterial.needsUpdate = true;
     }
     lensApply(cam);
+    volumeApply(cam);
     finishApply(cam);
     post.render();
   }
@@ -6698,7 +6762,7 @@ export function mountOffice(root, callbacks, options) {
         camera0: camera,
         setMap,
         /** The post-processing passes, for the before/after previews of docs/office-graphics-plan.html (e2e/office-look.spec.ts). */
-        post: { ao, lens, bloom, finish, draw },
+        post: { ao, volume, lens, bloom, finish, draw },
         feed(d) {
           fed = d;
           update(d);

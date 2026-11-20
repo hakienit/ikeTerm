@@ -72,6 +72,7 @@ const GROUPS = [
     { name: "Tone mapping ACES, bóng mềm PCF từ mặt trời", how: "Đã có từ trước.", st: "done" },
     { name: "Global Illumination: HDRI riêng mỗi bản đồ", how: "Ảnh HDRI 1k Poly Haven của một căn phòng thật, chuẩn độ sáng về cùng mức; ban đêm dùng môi trường chung.", st: "done", maps: true },
     { name: "Global Illumination: light probe đo trong phòng", how: "Đo một lần mỗi bản đồ: tường màu hắt sáng lên đồ vật và người.", st: "todo" },
+    { name: "Trần và sàn đổ bóng", how: "Trần và sàn tầng trên quá mỏng nên không đổ bóng: nắng chiếu xuyên trần. Cho chúng đổ bóng để nắng chỉ vào qua cửa sổ và vách kính, thành từng tia sáng thật.", st: "todo" },
     { name: "Bóng của đèn trần gần người chơi, PCSS", how: "Bóng mềm dần theo khoảng cách, chỉ vài đèn gần camera.", st: "todo" },
   ]},
   { name: "2. PBR & Shaders", items: [
@@ -95,7 +96,8 @@ const GROUPS = [
       pv: [[A + "hq-walk-lens-plain.webp", A + "hq-walk-lens-post.webp", "Trụ sở hai tầng, đi bộ: nhân vật nét, sàn và tường phía xa nhòe"]] },
     { name: "Motion blur", how: "Nhòe theo chuyển động của camera khi xoay hoặc đi, chỉ trong đi bộ. Người đi ngang chưa nhòe theo chuyển động riêng.", st: "done",
       pv: [[A + "hq-walk-blur-plain.webp", A + "hq-walk-blur-post.webp", "Trụ sở hai tầng, đi bộ, đang xoay camera nhanh"]] },
-    { name: "Volumetric light & fog", how: "Tia sáng xuyên cửa sổ và bụi trong luồng sáng.", st: "todo" },
+    { name: "Volumetric light & fog", how: "Mỗi tia nhìn đi qua shadow map của mặt trời, phần không khí được nắng chiếu tán xạ về phía mắt (sáng nhất khi nhìn về phía mặt trời). Chỉ trong đi bộ, ban ngày, mỏng đi khi trời xám. Vì trần nhà chưa đổ bóng nên hiện là lớp nắng mờ cả tầng, chưa thành từng tia: xem mục \"Trần và sàn đổ bóng\".", st: "done",
+      pv: [[A + "tower-walk-vol-plain.webp", A + "tower-walk-vol-post.webp", "Tầng cao ốc, đi bộ, buổi chiều: không khí có nắng mờ"]] },
   ]},
 ];
 const MAPS = [["garage", "IT4 · Gara khởi nghiệp"], ["pods", "IT1 · Sàn mở"], ["dept", "IT11 · Tầng phòng ban"], ["hq", "IT10 · Trụ sở hai tầng"], ["tower", "IT7 · Tầng cao ốc"]];
