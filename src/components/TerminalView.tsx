@@ -13,7 +13,7 @@ import { terminalTheme } from "../lib/themes";
 import { shellQuote } from "../lib/shellQuote";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
-import { fileLinks } from "@/lib/fileLinks";
+import { fileLinks, linkAt } from "@/lib/fileLinks";
 import { OpenWithMenu, type OpenTarget } from "@/components/OpenWithMenu";
 
 const isMac = navigator.platform.startsWith("Mac");
@@ -56,7 +56,11 @@ export function TerminalView({ id, command, cwd, liveCwd = null, configDir = nul
     const host = hostRef.current!;
     // A click (with Cmd/Ctrl or without) or a right click on a link offers where to open it. A drag that selects text
     // and ends on a link opens nothing.
-    const show = (e: MouseEvent, text: string, url: boolean) => setOpenAt({ text, base: base.current, x: e.clientX, y: e.clientY, url });
+    let shown = false; // xterm took this click as a link
+    const show = (e: MouseEvent, text: string, url: boolean) => {
+      shown = true;
+      setOpenAt({ text, base: base.current, x: e.clientX, y: e.clientY, url });
+    };
     const offer = (e: MouseEvent, text: string, url: boolean) => {
       if (!term.hasSelection()) show(e, text, url);
     };
@@ -105,6 +109,23 @@ export function TerminalView({ id, command, cwd, liveCwd = null, configDir = nul
       show(e, hovered.text, hovered.url);
     };
     host.addEventListener("contextmenu", onContext);
+    // xterm loses the link it found on hover when the row draws again (Claude Code redraws all the time): a click
+    // that xterm did not take as a link looks for one under the mouse itself. Seen in the capture phase, as a TUI with
+    // mouse tracking may keep the click from bubbling; xterm's own link, if any, fires before the lookup ends.
+    let down: MouseEvent | null = null;
+    const onDown = (e: MouseEvent) => {
+      down = e;
+      shown = false;
+    };
+    const onUp = (e: MouseEvent) => {
+      const d = down;
+      down = null;
+      if (e.button !== 0 || !d || Math.abs(d.clientX - e.clientX) > 3 || Math.abs(d.clientY - e.clientY) > 3) return;
+      if (term.hasSelection()) return;
+      void linkAt(term, e, base.current).then((hit) => hit && !shown && show(e, hit.text, hit.url));
+    };
+    host.addEventListener("mousedown", onDown, true);
+    host.addEventListener("mouseup", onUp, true);
     term.open(host);
     try {
       const webgl = new WebglAddon();
@@ -251,6 +272,8 @@ export function TerminalView({ id, command, cwd, liveCwd = null, configDir = nul
       titled?.dispose();
       files.dispose();
       host.removeEventListener("contextmenu", onContext);
+      host.removeEventListener("mousedown", onDown, true);
+      host.removeEventListener("mouseup", onUp, true);
       observer.disconnect();
       window.removeEventListener("iketerm:font-size", refit);
       window.removeEventListener("iketerm:drag-end", refit);

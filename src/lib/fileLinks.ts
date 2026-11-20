@@ -31,6 +31,42 @@ async function existing(texts: string[], base: string | null): Promise<Set<strin
   return new Set(texts.filter((t) => known.get(key(t))));
 }
 
+/** The URL or path in `line` that covers column `col` (0-based), as text. Pure, for the check. */
+export function textAt(line: string, col: number): { text: string; url: boolean } | null {
+  for (const m of line.matchAll(/https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}]/g))
+    if (col >= m.index! && col < m.index! + m[0].length) return { text: m[0], url: true };
+  const p = pathCandidates(line).find((c) => col >= c.at && col < c.at + c.text.length);
+  return p ? { text: p.text, url: false } : null;
+}
+
+/**
+ * The link under the mouse event `e`, found from the screen itself. xterm drops the link it found on hover whenever
+ * the row draws again, and Claude Code draws its screen many times a second, so a click there often reaches no link.
+ */
+export async function linkAt(term: Terminal, e: MouseEvent, base: string | null): Promise<{ text: string; url: boolean } | null> {
+  const screen = term.element?.querySelector(".xterm-screen");
+  if (!screen) return null;
+  const r = screen.getBoundingClientRect();
+  const col = Math.floor(((e.clientX - r.left) / r.width) * term.cols);
+  const row = Math.floor(((e.clientY - r.top) / r.height) * term.rows);
+  if (col < 0 || row < 0 || col >= term.cols || row >= term.rows) return null;
+  const buf = term.buffer.active;
+  const cells = buf.getLine(buf.viewportY + row);
+  if (!cells) return null;
+  // the text of the row and, for the column, its index in that text (a wide character takes two columns)
+  let line = "",
+    at = -1;
+  for (let x = 0; x < term.cols; x++) {
+    const c = cells.getCell(x);
+    if (!c || c.getWidth() === 0) continue;
+    if (x <= col && col < x + c.getWidth()) at = line.length;
+    line += c.getChars() || " ";
+  }
+  const hit = textAt(line, at);
+  if (!hit || hit.url) return hit;
+  return (await existing([hit.text], base)).has(hit.text) ? hit : null;
+}
+
 /**
  * Underlines file paths that exist (from `base()`, the folder the tab is in) and calls `open` on a click, which offers
  * the apps to open it with when Cmd/Ctrl is held or the click is a double one. `hover` and `leave` tell which path the

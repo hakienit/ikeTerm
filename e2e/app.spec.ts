@@ -811,6 +811,29 @@ test("a click on a file path in a terminal offers the apps to open it with, at i
   await expect.poll(async () => (await callsTo(page, "browser_show")).map((c) => c.args.url).at(-1)).toBe("/r/app/src/app.ts");
 });
 
+test("a click on a path opens the menu even when the row drew again under a still mouse, as Claude Code's screen does", async ({ page }) => {
+  await boot(page);
+  const id = await spawnedId(page);
+  await emit(page, `pty-data:${id}`, "⏺ Read(src/app.ts)\r\n");
+  const screen = page.locator(".xterm-screen");
+  const charW = await page.evaluate(() => {
+    const el = document.querySelector(".xterm-char-measure-element") as HTMLElement | null;
+    return el ? el.getBoundingClientRect().width / Math.max(1, el.textContent!.length) : 7.2;
+  });
+  const at = { x: 10 * charW, y: 8 };
+  await screen.hover({ position: at });
+  // the TUI draws the row again: xterm drops the link it had found under the mouse
+  await emit(page, `pty-data:${id}`, "\x1b[H⏺ Read(src/app.ts)");
+  await page.mouse.down();
+  await page.mouse.up();
+  const menu = page.getByRole("menu");
+  await expect(menu).toContainText("src/app.ts");
+  await page.keyboard.press("Escape");
+  // a click beside the path opens nothing
+  await screen.click({ position: { x: 1 * charW, y: 8 } });
+  await expect(menu).toBeHidden();
+});
+
 test("a stack trace in a Shell tab offers to ask Claude about it", async ({ page }) => {
   await boot(page);
   const id = await spawnedId(page);
