@@ -723,6 +723,10 @@ test("a click on a file path in a terminal offers the apps to open it with, at i
   // a name the file system does not have is no link: a plain click opens nothing
   await screen.click({ position: { x: 33 * charW, y: 8 }, modifiers: [mod] });
   await expect(menu).toBeHidden();
+  // ikeTerm's own browser shows the file, without its line
+  await screen.click({ position: at });
+  await menu.getByRole("menuitem", { name: "Mở trong trình duyệt ikeTerm" }).click();
+  await expect.poll(async () => (await callsTo(page, "browser_show")).map((c) => c.args.url).at(-1)).toBe("/r/app/src/app.ts");
 });
 
 test("a stack trace in a Shell tab offers to ask Claude about it", async ({ page }) => {

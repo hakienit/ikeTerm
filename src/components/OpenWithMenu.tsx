@@ -58,6 +58,15 @@ export function OpenWithMenu({ target, onClose }: { target: OpenTarget | null; o
               </DropdownMenuItem>
             ))}
             <DropdownMenuItem onSelect={() => void open("default")}>{tr("Mở bằng ứng dụng mặc định")}</DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() =>
+                void invoke<string>("resolve_path", { text: target.text, base: target.base }).then(browse, (e) =>
+                  toast.error(tr("Không mở được: {error}", { error: String(e) })),
+                )
+              }
+            >
+              {tr("Mở trong trình duyệt ikeTerm")}
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void open("reveal")}>{isMac ? tr("Hiện trong Finder") : tr("Hiện trong thư mục")}</DropdownMenuItem>
           </>
         )}

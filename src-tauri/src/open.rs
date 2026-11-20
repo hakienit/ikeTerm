@@ -72,6 +72,12 @@ pub fn existing_paths(texts: Vec<String>, base: Option<String>) -> Vec<String> {
     texts.into_iter().filter(|t| resolve(t, base.as_deref()).is_some()).collect()
 }
 
+/// The absolute path of `text` (resolved under `base`, its `:line` left out), for ikeTerm's browser panel.
+#[tauri::command(async)]
+pub fn resolve_path(text: String, base: Option<String>) -> Result<String, String> {
+    resolve(&text, base.as_deref()).map(|(p, _, _)| p.to_string_lossy().into_owned()).ok_or_else(|| crate::lang::tr(format!("Không thấy {text}."), format!("{text} was not found.")))
+}
+
 /// Opens the file or folder `text` (resolved under `base`) with `app`: an editor id from `open_apps`, "default" for the
 /// system's own choice, or "reveal" to show it in Finder, Explorer or the file manager.
 #[tauri::command(async)]

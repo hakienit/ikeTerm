@@ -82,6 +82,7 @@ pub fn run() {
             open::open_apps,
             open::existing_paths,
             open::open_with,
+            open::resolve_path,
             agents::session_trash,
             pty::pty_spawn,
             pty::pty_write,
