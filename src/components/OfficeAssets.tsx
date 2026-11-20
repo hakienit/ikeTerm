@@ -430,7 +430,7 @@ const SOURCE: Record<Kind, string> = {
 };
 /** Each map's overview without people, taken by e2e/office-people.spec.ts with MAP_SHOTS=1. */
 const MAP_ITEMS: Item[] = OFFICE_MAPS.map(([id, code, name, set]) => ({ id: code || id, key: id, name, set, src: `/office/maps/${id}.webp` }));
-/** The maps chosen for the Office menu, as saved (empty: the Office view uses the original). */
+/** The maps chosen for the Office menu, as saved (empty: the Office view uses the open floor). */
 function chosenMaps(): string[] {
   try {
     return JSON.parse(localStorage.getItem("office.maps") ?? "[]");
@@ -627,9 +627,7 @@ export function OfficeAssets() {
               {note && ` · ${note}`}
             </h3>
             {kind === "maps" && !chosen.length && (
-              <p className="text-xs text-muted-foreground">
-                {tr("Chưa chọn bản đồ nào: Office dùng Dãy phòng. Chọn nhiều bản đồ để đổi qua lại trong Office.")}
-              </p>
+              <p className="text-xs text-muted-foreground">{tr("Chưa chọn bản đồ nào: Office dùng Sàn mở. Chọn nhiều bản đồ để đổi qua lại trong Office.")}</p>
             )}
             {groups.map(([name, list]) => (
               <div key={name} role="group" aria-label={name} className="flex flex-col gap-1.5">

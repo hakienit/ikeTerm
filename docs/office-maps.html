@@ -55,7 +55,7 @@
 <body>
 <main>
   <h1>Office: kế hoạch bản đồ</h1>
-  <p class="sub">Theo <code>docs/office-view-spec.md</code> mục 5.1 và <code>docs/office-build-plan.md</code> phase C. Làm theo thứ tự từ trên xuống; mỗi bản đồ người dùng thử trong bản dev rồi duyệt. Bấm tên bản đồ để mở bản draft của nó trong <a href="ui-sandbox/2026-11-17-office-layouts.html" target="_blank" rel="noopener">bộ 40 layout</a>.</p>
+  <p class="sub">Theo <code>docs/office-view-spec.md</code> mục 5.1 và <code>docs/office-build-plan.md</code> phase C. Làm theo thứ tự từ trên xuống; mỗi bản đồ người dùng thử trong bản dev rồi duyệt. Bấm tên bản đồ để mở bản draft của nó trong <a href="ui-sandbox/2026-11-17-office-layouts.html" target="_blank" rel="noopener">bộ 40 layout</a>. <strong>Từ 2026-11-20 app chỉ giữ 5 bản đồ: IT4, IT1, IT11, IT10, IT7.</strong> Các bản đồ còn lại nằm ở <code>src/office/maps/drafts/</code> (xem README trong đó).</p>
   <div class="total"><div class="bar"><i id="totalBar"></i></div><span class="count" id="totalCount"></span><button id="reset" type="button">Về trạng thái gốc</button></div>
   <div id="groups"></div>
   <dialog id="viewer" aria-label="Ảnh bản đồ"><div class="wrap"><img alt=""><div class="bar2"><button type="button" data-go="-1" aria-label="Bản đồ trước">‹ Trước</button><span class="cap"></span><button type="button" data-go="1" aria-label="Bản đồ sau">Sau ›</button><button type="button" data-close aria-label="Đóng">Đóng ✕</button></div></div></dialog>
@@ -122,7 +122,9 @@ const DRAFT = { A: "tower", B: "campus", C: "loft", D: "plan", E: "atrium", F: "
 const LAYOUTS = "ui-sandbox/2026-11-17-office-layouts.html";
 // The overview of each map built so far (taken by e2e/office-people.spec.ts with MAP_SHOTS=1), by its id here.
 const SHOT = { IT11: "dept", strip: "strip", C: "loft", IT1: "pods", IT7: "tower", IT4: "garage", D: "corridor", IT5: "cubicles", IT6: "scrum", IT2: "noc", IT3: "datacenter", IT9: "rgb", B: "campus", G: "zen", Q: "farm", O: "castle", N: "market", M8: "factory", H: "train", P: "airport", M3: "launch", IT10: "hq", E: "atrium", A: "cutaway", I: "street", K: "ship", M4: "dam", L: "treehouse", R: "pyramid", F: "orbit", M2: "skytower", M6: "city", M9: "sea", M1: "board", M5: "gittree", M7: "cloudcity", M10: "planet", J: "neon", M: "burrow", S: "tinydesk", T: "metro", IT8: "remote" };
-const shotOf = (id) => `../public/office/maps/${SHOT[id]}.webp`;
+// Only the five shipped maps keep their overview in public/; the drafts keep theirs beside their files.
+const SHIPPED = ["garage", "pods", "dept", "hq", "tower"];
+const shotOf = (id) => (SHIPPED.includes(SHOT[id]) ? `../public/office/maps/${SHOT[id]}.webp` : `../src/office/maps/drafts/thumbs/${SHOT[id]}.webp`);
 const KEY = "office-maps-checks";
 let checks = {};
 try { checks = JSON.parse(localStorage.getItem(KEY) ?? "{}"); } catch {}

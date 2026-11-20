@@ -350,16 +350,16 @@ test("a subagent or task that comes, finishes or goes changes only its own helpe
   expect(end.world).toBe(first.world);
   expect(end.main).toBe(first.main);
   expect(end.helpers).toBe(1);
-  // the same on a map that seats helpers beside their agent: two seats are kept free, more sit in a line behind
-  await page.evaluate(() => (window as any).__walk.setMap("loft"));
+  // the same on another map: helpers take seats kept for them, so nothing is rebuilt
+  await page.evaluate(() => (window as any).__walk.setMap("garage"));
   await settled();
-  const loft = await state();
+  const garage = await state();
   await subs(sub("x2", false), sub("x3", false), sub("x4", false));
   await expect(page.locator(".lbl-helper")).toHaveCount(3, { timeout: 20000 });
   await settled();
   const busy = await state();
-  expect(busy.world).toBe(loft.world);
-  expect(busy.main).toBe(loft.main);
+  expect(busy.world).toBe(garage.world);
+  expect(busy.main).toBe(garage.main);
 });
 
 test("a busy Office keeps one render loop, not one more per redraw request", async ({ page }) => {
@@ -536,51 +536,14 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
   const walk = page.locator("#of-walkview");
   await expect(walk).toHaveText("Walk: off", { timeout: 20000 });
   await expect(page.locator("#of-map [role=option]")).toHaveText([
-    "Row of rooms",
-    "IT1 · Open floor",
-    "IT2 · NOC centre",
-    "IT3 · Server hall",
     "IT4 · Garage start-up",
-    "IT5 · Cubicle farm",
-    "IT6 · Scrum room",
-    "IT7 · Tower floor",
-    "IT8 · Remote team",
-    "IT9 · RGB studio",
-    "IT10 · Two-storey HQ",
+    "IT1 · Open floor",
     "IT11 · Department floor",
-    "A · Cutaway tower",
-    "C · Brick loft",
-    "B · Campus",
-    "D · Glass corridor",
-    "E · Terraced greenhouse",
-    "F · Orbital station",
-    "G · Japanese garden house",
-    "H · Snow train",
-    "I · Tube-house street",
-    "J · Neon graph",
-    "K · Sailing ship",
-    "L · Treehouse village",
-    "M · Underground nest",
-    "N · Floating market",
-    "O · Castle",
-    "P · Airport",
-    "Q · Farm",
-    "R · Step pyramid",
-    "S · Tiny office",
-    "T · Metro map",
-    "M1 · Circuit-board city",
-    "M2 · Tower above the clouds",
-    "M3 · Launch site",
-    "M4 · Hydro dam",
-    "M5 · Giant Git tree",
-    "M6 · Neon canyon",
-    "M7 · Citadel in the clouds",
-    "M8 · Pipeline factory",
-    "M9 · Undersea city",
-    "M10 · Tiny planet",
+    "IT10 · Two-storey HQ",
+    "IT7 · Tower floor",
   ]);
   // grouped by the draft set each map comes from
-  await expect(page.locator("#of-map-menu .dd-label")).toHaveText(["Original", "IT offices", "Set 1 · A–J", "Set 2 · K–T", "Macro"]);
+  await expect(page.locator("#of-map-menu .dd-label")).toHaveText(["IT offices"]);
   // hovering a map in the open menu shows its overview beside the menu, and closing the menu hides it
   await page.locator("#of-map .dd-btn").click();
   await page.locator("#of-map-menu [role=option]", { hasText: "IT7" }).hover();
@@ -599,29 +562,29 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
   await expect(page.locator("#of-walktoast")).toHaveText("No agent is waiting for you");
 });
 
-test("the Office menu offers only the maps chosen in Settings, the original when none is", async ({ page }) => {
+test("the Office menu offers only the maps chosen in Settings, the open floor when none is", async ({ page }) => {
   await boot(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
   const options = page.locator("#of-map [role=option]");
-  await expect(options).toHaveText(["Dãy phòng"], { timeout: 20000 });
+  await expect(options).toHaveText(["IT1 · Sàn mở"], { timeout: 20000 });
   await page.getByRole("button", { name: "Cài đặt" }).click();
   const settings = page.getByRole("region", { name: "Cài đặt" });
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Asset Office" }).click();
   const maps = settings.getByRole("region", { name: "Bản đồ" });
   await expect(maps.getByText(/Chưa chọn bản đồ nào/)).toBeVisible({ timeout: 60_000 });
-  await maps.getByRole("button", { name: "Dùng Trung tâm NOC" }).click();
+  await maps.getByRole("button", { name: "Dùng Tầng cao ốc" }).click();
   await maps.getByRole("button", { name: "Dùng Sàn mở" }).click();
   // the chosen maps are a group of their own, first, in menu order
   await expect(maps.locator("h4").first()).toHaveText(/^Đang dùng 2/);
-  await expect(maps.getByRole("group", { name: "Đang dùng" }).locator("code")).toHaveText(["IT1", "IT2"]);
+  await expect(maps.getByRole("group", { name: "Đang dùng" }).locator("code")).toHaveText(["IT1", "IT7"]);
   await expect(maps.getByRole("button", { name: "Dùng Sàn mở" })).toHaveAttribute("aria-pressed", "true");
   await expect(maps.getByText(/Chưa chọn bản đồ nào/)).toBeHidden();
-  // the open Office follows at once: its menu, and its map (NOC, chosen first, once the original was no longer chosen)
-  await expect(options).toHaveText(["IT1 · Sàn mở", "IT2 · Trung tâm NOC"]);
-  await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.map)).toBe("noc");
+  // the open Office follows at once: its menu, and its map (the tower floor, chosen first, since the open floor was only the fallback)
+  await expect(options).toHaveText(["IT1 · Sàn mở", "IT7 · Tầng cao ốc"]);
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.map)).toBe("tower");
   await page.reload();
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
-  await expect(options).toHaveText(["IT1 · Sàn mở", "IT2 · Trung tâm NOC"], { timeout: 20000 });
+  await expect(options).toHaveText(["IT1 · Sàn mở", "IT7 · Tầng cao ốc"], { timeout: 20000 });
 });
 
 test("an idle background session in the yard never stops the Office from drawing", async ({ page }) => {
@@ -658,7 +621,7 @@ test("in a small window the rail scrolls and every menu opens inside the Office,
     expect(m.y).toBeGreaterThanOrEqual(office.y);
     expect(m.y + m.height).toBeLessThanOrEqual(office.y + office.height);
     expect(m.x + m.width).toBeLessThanOrEqual(office.x + office.width);
-    await menu.getByRole("option").nth(1).click();
+    await menu.getByRole("option").last().click(); // the map menu has one option when no map is chosen in Settings
     await expect(menu).toBeHidden();
   }
   // the last chip of the rail is reached by scrolling the rail, and takes a click

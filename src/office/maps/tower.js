@@ -13,6 +13,7 @@ export default (kit) => {
   const { G, M, WK, addAgent, anchors, envModel, glow, hemi, keep, kitProp, label, makeCourier, plant, realMat, scene, spots, tex, toon } = kit;
   return {
     name: "Tầng cao ốc",
+    hdri: "cayley_interior", // the room that lights it (public/office/hdri/)
     env: ["potted_plant_02", "modern_ceiling_lamp_01", "sofa_03", "mid_century_lounge_chair", "coffee_table_round_01", "drawer_cabinet", "wall_clock"],
     layout({ T, plans, st, GAP }) {
       const STEP = 2.35, // an agent's two-screen seat along a bench

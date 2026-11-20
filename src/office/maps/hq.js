@@ -12,6 +12,7 @@ export default (kit) => {
   const { G, M, WK, addAgent, anchors, envModel, glow, hemi, keep, kitProp, label, makeCourier, realMat, scene, spots, tex, toon } = kit;
   return {
     name: "Trụ sở hai tầng",
+    hdri: "photo_studio_loft_hall", // the room that lights it (public/office/hdri/)
     env: ["potted_plant_01", "ArmChair_01", "bar_chair_round_01", "modern_ceiling_lamp_01", "CoffeeCart_01"],
     layout({ T, plans, st, GAP }) {
       const STEP = 2.35,

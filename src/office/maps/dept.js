@@ -13,6 +13,7 @@ export default (kit) => {
   return {
     name: "Tầng phòng ban",
     // the open floor's scenery (shared with IT1, but for its low wooden cabinet): nothing new to fetch
+    hdri: "studio_country_hall", // the room that lights it (public/office/hdri/)
     env: [
       "sofa_03",
       "mid_century_lounge_chair",

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Office graphics plan</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --text: #1d1b19; --mut: #6b665f; --line: #e3e0da;
+    --acc: #4f6bed; --done: #1f9d68; --doing: #d9822b; --todo: #8a857d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #15161a; --card: #1e2026; --text: #ecebe8; --mut: #9a978f; --line: #2e3038; --acc: #8aa0ff; --done: #3ecf8e; --doing: #f5a524; --todo: #77736c; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--mut); margin: 0 0 20px; }
+  .total { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+  .bar { flex: 1; height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--done); width: 0; }
+  .count { font-variant-numeric: tabular-nums; color: var(--mut); white-space: nowrap; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+  section h2 { font-size: 16px; margin: 0 0 4px; }
+  .note { color: var(--mut); font-size: 13px; margin: 0 0 8px; }
+  .item { border-top: 1px solid var(--line); padding: 10px 0; }
+  .item:first-of-type { border-top: 0; }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: start; }
+  .name { font-weight: 600; }
+  .how { color: var(--mut); font-size: 13px; }
+  .tag { font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
+  .t-done { color: var(--done); } .t-doing { color: var(--doing); } .t-todo { color: var(--todo); }
+  .cmp { position: relative; margin-top: 10px; border-radius: 10px; overflow: hidden; background: #000; aspect-ratio: var(--ar, 1.64); user-select: none; }
+  .cmp img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cmp .after { clip-path: inset(0 0 0 var(--x, 50%)); }
+  .cmp .line { position: absolute; top: 0; bottom: 0; left: var(--x, 50%); width: 2px; background: #fff; box-shadow: 0 0 6px #0008; pointer-events: none; }
+  .cmp input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: ew-resize; margin: 0; }
+  .cmp .lab { position: absolute; top: 8px; font-size: 11px; color: #fff; background: #0009; padding: 2px 8px; border-radius: 99px; pointer-events: none; }
+  .cmp .l { left: 8px; } .cmp .r { right: 8px; }
+  .cap { color: var(--mut); font-size: 12px; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin-top: 10px; }
+  .grid figure { margin: 0; }
+  .grid img { width: 100%; border-radius: 8px; display: block; background: #000; }
+  .grid figcaption { font-size: 12px; color: var(--mut); }
+  .nopv { margin-top: 6px; font-size: 12px; color: var(--mut); font-style: italic; }
+  code { font: 12px ui-monospace, Menlo, monospace; }
+  footer { color: var(--mut); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Office: kế hoạch đồ họa</h1>
+  <p class="sub">
+    Mục tiêu: Office trông gần đồ họa siêu thực AAA nhất có thể, trong giới hạn Three.js chạy trong WebView, máy tối thiểu 8 GB RAM
+    và GPU WebKit khoảng 400 MB. Hiệu ứng nặng chỉ bật ở mức chất lượng 0 và tự tắt khi khung hình chậm.
+    App giữ 5 bản đồ (IT4, IT1, IT11, IT10, IT7); các bản đồ khác nằm ở <code>src/office/maps/drafts/</code>.
+    Kéo thanh trắng trên mỗi ảnh để so trước và sau.
+  </p>
+  <div class="total"><div class="bar"><i id="totalBar"></i></div><span class="count" id="totalCount"></span></div>
+  <div id="groups"></div>
+  <footer>Cập nhật trạng thái trong file này khi một mục bắt đầu hoặc xong. Ảnh xem trước nằm ở <code>docs/assets/office-graphics/</code>.</footer>
+</main>
+<script>
+// status: "done" | "doing" | "todo". pv: a before/after pair [before, after, caption]; maps: the five map overviews.
+const A = "assets/office-graphics/";
+const GROUPS = [
+  { name: "0. Chuẩn bị", items: [
+    { name: "Còn 5 bản đồ", how: "Gara, Sàn mở, Tầng phòng ban, Trụ sở hai tầng, Tầng cao ốc: năm chặng lớn lên của một công ty. 37 bản đồ khác vào drafts.", st: "done" },
+  ]},
+  { name: "1. Lighting & Shadows", items: [
+    { name: "Tone mapping ACES, bóng mềm PCF từ mặt trời", how: "Đã có từ trước.", st: "done" },
+    { name: "Global Illumination: HDRI riêng mỗi bản đồ", how: "Ảnh HDRI 1k Poly Haven của một căn phòng thật, chuẩn độ sáng về cùng mức; ban đêm dùng môi trường chung.", st: "done", maps: true },
+    { name: "Global Illumination: light probe đo trong phòng", how: "Đo một lần mỗi bản đồ: tường màu hắt sáng lên đồ vật và người.", st: "todo" },
+    { name: "Bóng của đèn trần gần người chơi, PCSS", how: "Bóng mềm dần theo khoảng cách, chỉ vài đèn gần camera.", st: "todo" },
+  ]},
+  { name: "2. PBR & Shaders", items: [
+    { name: "PBR đủ map: màu, nhám, normal, AO, kim loại", how: "Model Poly Haven có sẵn phần lớn; bổ sung map còn thiếu cho đồ vẽ bằng code.", st: "todo" },
+    { name: "SSS cho da người", how: "Shader wrap lighting: mép tai, mũi, ngón tay ửng đỏ khi ngược sáng.", st: "todo" },
+  ]},
+  { name: "3. Geometry & Assets", items: [
+    { name: "Photogrammetry", how: "Model Poly Haven là ảnh scan thật; thay dần đồ vẽ bằng code bằng model scan.", st: "todo" },
+    { name: "Texture 2k ở gần camera", how: "Đồ gần dùng 2k, xa giữ 1k. Đo bộ nhớ GPU trước khi nâng.", st: "todo" },
+    { name: "High-poly", how: "LOD: model chi tiết ở gần, bản nhẹ ở xa.", st: "todo" },
+  ]},
+  { name: "4. Atmosphere & Post-Processing", items: [
+    { name: "Ambient occlusion (GTAO) + bloom nhẹ", how: "Bóng tiếp xúc ở góc phòng, chân bàn, dưới ghế; đèn và màn hình hơi tỏa sáng.", st: "done",
+      pv: [[A + "pods-over-plain.webp", A + "pods-over-post.webp", "Sàn mở, toàn cảnh, buổi trưa: trái không hậu kỳ, phải có AO + bloom"],
+           [A + "pods-walk-plain.webp", A + "pods-walk-post.webp", "Sàn mở, đi bộ: chân ghế phòng họp và khung kính có bóng tiếp xúc"]] },
+    { name: "Color grading (LUT) + film grain + vignette", how: "LUT riêng mỗi bản đồ, hạt phim nhẹ.", st: "todo" },
+    { name: "Lens flare", how: "Khi nhìn về phía mặt trời hoặc đèn rất sáng.", st: "todo" },
+    { name: "Depth of Field", how: "Chỉ trong đi bộ: lấy nét vào nhân vật, nền xa nhòe.", st: "todo" },
+    { name: "Motion blur", how: "Nhòe theo chuyển động camera khi xoay hoặc đi nhanh, chỉ trong đi bộ.", st: "todo" },
+    { name: "Volumetric light & fog", how: "Tia sáng xuyên cửa sổ và bụi trong luồng sáng.", st: "todo" },
+  ]},
+];
+const MAPS = [["garage", "IT4 · Gara khởi nghiệp"], ["pods", "IT1 · Sàn mở"], ["dept", "IT11 · Tầng phòng ban"], ["hq", "IT10 · Trụ sở hai tầng"], ["tower", "IT7 · Tầng cao ốc"]];
+const TAG = { done: ["t-done", "Xong"], doing: ["t-doing", "Đang làm"], todo: ["t-todo", "Chưa làm"] };
+const el = (tag, attrs = {}, ...kids) => { const e = Object.assign(document.createElement(tag), attrs); e.append(...kids); return e; };
+function compare([before, after, cap]) {
+  const box = el("div", { className: "cmp" });
+  const b = el("img", { src: before, alt: "Trước: " + cap, loading: "lazy" }), a = el("img", { src: after, alt: "Sau: " + cap, className: "after", loading: "lazy" });
+  b.onload = () => box.style.setProperty("--ar", b.naturalWidth / b.naturalHeight);
+  const range = el("input", { type: "range", min: 0, max: 100, value: 50, ariaLabel: "So trước và sau: " + cap });
+  range.oninput = () => box.style.setProperty("--x", range.value + "%");
+  box.append(b, a, el("div", { className: "line" }), el("span", { className: "lab l" }, "Trước"), el("span", { className: "lab r" }, "Sau"), range);
+  return el("div", {}, box, el("div", { className: "cap" }, cap));
+}
+let done = 0, all = 0;
+const root = document.getElementById("groups");
+for (const g of GROUPS) {
+  const sec = el("section", {}, el("h2", {}, g.name));
+  for (const it of g.items) {
+    all++; if (it.st === "done") done++;
+    const [cls, word] = TAG[it.st];
+    const item = el("div", { className: "item" }, el("div", { className: "row" }, el("div", {}, el("div", { className: "name" }, it.name), el("div", { className: "how" }, it.how)), el("span", { className: "tag " + cls }, word)));
+    for (const p of it.pv ?? []) item.append(compare(p));
+    if (it.maps) item.append(el("div", { className: "grid" }, ...MAPS.map(([id, n]) => el("figure", {}, el("img", { src: `../public/office/maps/${id}.webp`, alt: n, loading: "lazy" }), el("figcaption", {}, n)))));
+    if (!it.pv && !it.maps) item.append(el("div", { className: "nopv" }, it.st === "done" ? "Không có ảnh riêng." : "Chưa có ảnh xem trước."));
+    sec.append(item);
+  }
+  root.append(sec);
+}
+document.getElementById("totalBar").style.width = (100 * done / all) + "%";
+document.getElementById("totalCount").textContent = `${done}/${all} mục xong`;
+</script>
+</body>
+</html>

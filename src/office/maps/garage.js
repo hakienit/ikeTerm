@@ -14,6 +14,7 @@ export default (kit) => {
   const { G, M, WK, addAgent, anchors, envModel, glow, hemi, kitProp, label, makeCourier, realMat, scene, spots, tex, toon } = kit;
   return {
     name: "Gara khởi nghiệp",
+    hdri: "autoshop_01", // the room that lights it (public/office/hdri/)
     env: ["steel_frame_shelves_01", "wooden_crate_01", "cardboard_box_01", "wooden_ladder", "tool_cart", "caged_hanging_light", "sofa_03", "old_tyre"],
     layout({ T, plans, st, GAP }) {
       const STEP = 2.35,

@@ -5,48 +5,17 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { AMBIENCE, resolveAmbience, weatherChoices } from "./ambience.js";
-import mapStrip from "./maps/strip.js";
-import mapLoft from "./maps/loft.js";
 import mapPods from "./maps/pods.js";
 import mapTower from "./maps/tower.js";
 import mapGarage from "./maps/garage.js";
-import mapCorridor from "./maps/corridor.js";
-import mapCubicles from "./maps/cubicles.js";
-import mapScrum from "./maps/scrum.js";
-import mapNoc from "./maps/noc.js";
-import mapDatacenter from "./maps/datacenter.js";
-import mapRgb from "./maps/rgb.js";
-import mapCampus from "./maps/campus.js";
-import mapZen from "./maps/zen.js";
-import mapFarm from "./maps/farm.js";
-import mapCastle from "./maps/castle.js";
-import mapMarket from "./maps/market.js";
-import mapFactory from "./maps/factory.js";
-import mapTrain from "./maps/train.js";
-import mapAirport from "./maps/airport.js";
-import mapLaunch from "./maps/launch.js";
 import mapHq from "./maps/hq.js";
-import mapAtrium from "./maps/atrium.js";
-import mapCutaway from "./maps/cutaway.js";
-import mapStreet from "./maps/street.js";
-import mapShip from "./maps/ship.js";
-import mapDam from "./maps/dam.js";
-import mapTreehouse from "./maps/treehouse.js";
-import mapPyramid from "./maps/pyramid.js";
-import mapOrbit from "./maps/orbit.js";
-import mapSkytower from "./maps/skytower.js";
-import mapCity from "./maps/city.js";
-import mapSea from "./maps/sea.js";
-import mapBoard from "./maps/board.js";
-import mapGittree from "./maps/gittree.js";
-import mapCloudcity from "./maps/cloudcity.js";
-import mapPlanet from "./maps/planet.js";
-import mapNeon from "./maps/neon.js";
-import mapBurrow from "./maps/burrow.js";
-import mapTinydesk from "./maps/tinydesk.js";
-import mapMetro from "./maps/metro.js";
-import mapRemote from "./maps/remote.js";
 import mapDept from "./maps/dept.js";
 import "./office.css";
 
@@ -286,57 +255,20 @@ export const OFFICE_ENV = {
 /** Every map in menu order, grouped by the draft set it comes from: its id, its id in docs/office-maps.html and the
  * layout drafts (docs/ui-sandbox/2026-11-17-office-layouts.html), its name and its set. */
 export const OFFICE_MAPS = [
-  ["strip", "", "Dãy phòng", "Gốc"],
-  ["pods", "IT1", "Sàn mở", "Văn phòng IT"],
-  ["noc", "IT2", "Trung tâm NOC", "Văn phòng IT"],
-  ["datacenter", "IT3", "Phòng máy chủ", "Văn phòng IT"],
   ["garage", "IT4", "Gara khởi nghiệp", "Văn phòng IT"],
-  ["cubicles", "IT5", "Mê cung cubicle", "Văn phòng IT"],
-  ["scrum", "IT6", "Phòng Scrum", "Văn phòng IT"],
-  ["tower", "IT7", "Tầng cao ốc", "Văn phòng IT"],
-  ["remote", "IT8", "Team làm từ xa", "Văn phòng IT"],
-  ["rgb", "IT9", "Studio RGB", "Văn phòng IT"],
-  ["hq", "IT10", "Trụ sở hai tầng", "Văn phòng IT"],
+  ["pods", "IT1", "Sàn mở", "Văn phòng IT"],
   ["dept", "IT11", "Tầng phòng ban", "Văn phòng IT"],
-  ["cutaway", "A", "Cao ốc cắt lớp", "Bộ 1 · A–J"],
-  ["loft", "C", "Loft gạch", "Bộ 1 · A–J"],
-  ["campus", "B", "Khuôn viên", "Bộ 1 · A–J"],
-  ["corridor", "D", "Hành lang phòng kính", "Bộ 1 · A–J"],
-  ["atrium", "E", "Nhà kính bậc thang", "Bộ 1 · A–J"],
-  ["orbit", "F", "Trạm quỹ đạo", "Bộ 1 · A–J"],
-  ["zen", "G", "Nhà vườn Nhật", "Bộ 1 · A–J"],
-  ["train", "H", "Đoàn tàu tuyết", "Bộ 1 · A–J"],
-  ["street", "I", "Phố nhà ống", "Bộ 1 · A–J"],
-  ["neon", "J", "Mạng neon", "Bộ 1 · A–J"],
-  ["ship", "K", "Thuyền buồm", "Bộ 2 · K–T"],
-  ["treehouse", "L", "Làng nhà cây", "Bộ 2 · K–T"],
-  ["burrow", "M", "Tổ kiến dưới đất", "Bộ 2 · K–T"],
-  ["market", "N", "Chợ nổi", "Bộ 2 · K–T"],
-  ["castle", "O", "Lâu đài", "Bộ 2 · K–T"],
-  ["airport", "P", "Sân bay", "Bộ 2 · K–T"],
-  ["farm", "Q", "Nông trại", "Bộ 2 · K–T"],
-  ["pyramid", "R", "Kim tự tháp bậc", "Bộ 2 · K–T"],
-  ["tinydesk", "S", "Văn phòng tí hon", "Bộ 2 · K–T"],
-  ["metro", "T", "Bản đồ metro", "Bộ 2 · K–T"],
-  ["board", "M1", "Thành phố bo mạch", "Vĩ mô"],
-  ["skytower", "M2", "Siêu tháp trên mây", "Vĩ mô"],
-  ["launch", "M3", "Bãi phóng", "Vĩ mô"],
-  ["dam", "M4", "Đập thủy điện", "Vĩ mô"],
-  ["gittree", "M5", "Cây Git khổng lồ", "Vĩ mô"],
-  ["city", "M6", "Hẻm phố neon", "Vĩ mô"],
-  ["cloudcity", "M7", "Thành trì trên mây", "Vĩ mô"],
-  ["factory", "M8", "Đại xưởng pipeline", "Vĩ mô"],
-  ["sea", "M9", "Thành phố dưới biển", "Vĩ mô"],
-  ["planet", "M10", "Hành tinh tí hon", "Vĩ mô"],
+  ["hq", "IT10", "Trụ sở hai tầng", "Văn phòng IT"],
+  ["tower", "IT7", "Tầng cao ốc", "Văn phòng IT"],
 ];
-/** The maps chosen in Settings → Asset Office (localStorage "office.maps"), in menu order; the original when none is. */
+/** The maps chosen in Settings → Asset Office (localStorage "office.maps"), in menu order; the open floor when none is. */
 export function activeMaps() {
   let on = [];
   try {
     on = JSON.parse(localStorage.getItem("office.maps") ?? "[]");
   } catch {}
   const ids = OFFICE_MAPS.map((m) => m[0]).filter((id) => on.includes(id));
-  return ids.length ? ids : ["strip"];
+  return ids.length ? ids : ["pods"];
 }
 /** Saves the chosen maps and tells a mounted Office view, which builds its menu (and map, if dropped) again. */
 export function setActiveMaps(ids) {
@@ -513,47 +445,10 @@ export const outsideEnv = (id) => {
 /** The scenery each map draws of its own (its `env` list), by map id: Settings groups the assets by it. */
 export const OFFICE_MAP_ENV = Object.fromEntries(
   Object.entries({
-    strip: mapStrip,
-    loft: mapLoft,
     pods: mapPods,
     tower: mapTower,
     garage: mapGarage,
-    corridor: mapCorridor,
-    cubicles: mapCubicles,
-    scrum: mapScrum,
-    noc: mapNoc,
-    datacenter: mapDatacenter,
-    rgb: mapRgb,
-    campus: mapCampus,
-    zen: mapZen,
-    farm: mapFarm,
-    castle: mapCastle,
-    market: mapMarket,
-    factory: mapFactory,
-    train: mapTrain,
-    airport: mapAirport,
-    launch: mapLaunch,
     hq: mapHq,
-    atrium: mapAtrium,
-    cutaway: mapCutaway,
-    street: mapStreet,
-    ship: mapShip,
-    dam: mapDam,
-    treehouse: mapTreehouse,
-    pyramid: mapPyramid,
-    orbit: mapOrbit,
-    skytower: mapSkytower,
-    city: mapCity,
-    sea: mapSea,
-    board: mapBoard,
-    gittree: mapGittree,
-    cloudcity: mapCloudcity,
-    planet: mapPlanet,
-    neon: mapNeon,
-    burrow: mapBurrow,
-    tinydesk: mapTinydesk,
-    metro: mapMetro,
-    remote: mapRemote,
     dept: mapDept,
   }).map(
     ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
@@ -1415,6 +1310,37 @@ export function mountOffice(root, callbacks, options) {
   renderer.toneMappingExposure = 1.5;
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
+  // Post-processing at quality level 0: ambient occlusion darkens corners, the floor under furniture and where people
+  // touch the ground; a faint bloom lets lamps and screens glow. The output pass applies the renderer's tone mapping.
+  // Lower levels draw the plain scene. ponytail: AO at half resolution on a dense display, one sample count for all.
+  const post = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: devicePixelRatio < 2 ? 4 : 0 }));
+  const postScene = new RenderPass(scene, camera);
+  const ao = new GTAOPass(scene, camera, 1, 1);
+  ao.updateGtaoMaterial({ radius: 1, distanceExponent: 1.5, thickness: 1.5, scale: 2, samples: 12 });
+  ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+  const aoSize = ao.setSize.bind(ao);
+  ao.setSize = (w, h) => (devicePixelRatio >= 2 ? aoSize(w / 2, h / 2) : aoSize(w, h));
+  // glass and other see-through surfaces cast no occlusion on what is behind them
+  const aoHide = ao.overrideVisibility.bind(ao);
+  ao.overrideVisibility = () => {
+    aoHide();
+    scene.traverse((o) => o.isMesh && o.material?.transparent && (o.visible = false));
+  };
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.16, 0.45, 0.95);
+  post.addPass(postScene);
+  post.addPass(ao);
+  post.addPass(bloom);
+  post.addPass(new OutputPass());
+  /** Draws a frame with `cam`: through the post-processing at quality level 0, plainly below it. */
+  function draw(cam) {
+    if (WK.q.level > 0) return renderer.render(scene, cam);
+    if (ao.camera !== cam) {
+      ao.camera = postScene.camera = cam;
+      ao.gtaoMaterial.defines.PERSPECTIVE_CAMERA = cam.isPerspectiveCamera ? 1 : 0;
+      ao.gtaoMaterial.needsUpdate = true;
+    }
+    post.render();
+  }
   const VIEW = 10,
     DIR = new THREE.Vector3(1, 0.95, 1.1).normalize();
   const controls = new OrbitControls(camera, canvas);
@@ -3278,7 +3204,7 @@ export function mountOffice(root, callbacks, options) {
     const settling = PPL.list.length < PPL.total && performance.now() - PPL.at < 2000;
     if (needs || anim) {
       if (!settling) {
-        renderer.render(scene, WK.on ? WK.cam : camera);
+        draw(WK.on ? WK.cam : camera);
         if (stale.length) disposeStale();
         frames++;
       }
@@ -3322,6 +3248,8 @@ export function mountOffice(root, callbacks, options) {
     camera.bottom = -VIEW;
     camera.updateProjectionMatrix();
     renderer.setSize(r.width, r.height, false);
+    post.setPixelRatio(renderer.getPixelRatio());
+    post.setSize(r.width, r.height);
     if (WK.cam) {
       WK.cam.aspect = asp;
       WK.cam.updateProjectionMatrix();
@@ -3394,7 +3322,8 @@ export function mountOffice(root, callbacks, options) {
 
   // ---------- maps (sandbox patch, spec 5.2) ----------
   /**
-   * A map is a name and a `layout`. The layout gets the sizes of what has to be placed (one plan per project room,
+   * A map is a name, an `env` list (the Poly Haven models it draws), an optional `hdri` (the Poly Haven photo of a real
+   * room in public/office/hdri/ that lights it) and a `layout`. The layout gets the sizes of what has to be placed (one plan per project room,
    * the lobby, the Monitor room, the yard) and the theme; it adds its own shell to `world` and returns where things go:
    *   lobbyX, stationX   left edge of the lobby and of the Monitor room (both sit with their front on z = 0)
    *   room(plan)         centre { x, z } of a project room
@@ -3474,47 +3403,10 @@ export function mountOffice(root, callbacks, options) {
     },
   };
   const MAPS = {
-    strip: mapStrip(kit),
-    loft: mapLoft(kit),
     pods: mapPods(kit),
     tower: mapTower(kit),
     garage: mapGarage(kit),
-    corridor: mapCorridor(kit),
-    cubicles: mapCubicles(kit),
-    scrum: mapScrum(kit),
-    noc: mapNoc(kit),
-    datacenter: mapDatacenter(kit),
-    rgb: mapRgb(kit),
-    campus: mapCampus(kit),
-    zen: mapZen(kit),
-    farm: mapFarm(kit),
-    castle: mapCastle(kit),
-    market: mapMarket(kit),
-    factory: mapFactory(kit),
-    train: mapTrain(kit),
-    airport: mapAirport(kit),
-    launch: mapLaunch(kit),
     hq: mapHq(kit),
-    atrium: mapAtrium(kit),
-    cutaway: mapCutaway(kit),
-    street: mapStreet(kit),
-    ship: mapShip(kit),
-    dam: mapDam(kit),
-    treehouse: mapTreehouse(kit),
-    pyramid: mapPyramid(kit),
-    orbit: mapOrbit(kit),
-    skytower: mapSkytower(kit),
-    city: mapCity(kit),
-    sea: mapSea(kit),
-    board: mapBoard(kit),
-    gittree: mapGittree(kit),
-    cloudcity: mapCloudcity(kit),
-    planet: mapPlanet(kit),
-    neon: mapNeon(kit),
-    burrow: mapBurrow(kit),
-    tinydesk: mapTinydesk(kit),
-    metro: mapMetro(kit),
-    remote: mapRemote(kit),
     dept: mapDept(kit),
   };
   let walkMapChips = null;
@@ -4375,13 +4267,46 @@ export function mountOffice(root, callbacks, options) {
     it.realSt = it.status;
     it.group.add(g);
   }
+  /**
+   * The lighting a map's `hdri` (a Poly Haven photo of a real room in public/office/hdri/) gives, once loaded:
+   * { tex, scale }, where scale brings its mean brightness to HDRI_MEAN, since a photo's windows are far brighter than
+   * the generic room. Undefined until loaded. Each is read once and kept.
+   * ponytail: plain mean over the equirect pixels, no cos-latitude weight; weight it if a sky-heavy photo looks off.
+   */
+  const HDRI_MEAN = 0.5;
+  function hdri(id) {
+    if (!id) return;
+    REAL.hdri ??= {};
+    if (!(id in REAL.hdri)) {
+      REAL.hdri[id] = null;
+      new RGBELoader().setDataType(THREE.FloatType).load(`${ASSETS}hdri/${id}.hdr`, (t) => {
+        const d = t.image.data;
+        let sum = 0;
+        for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+        const pm = new THREE.PMREMGenerator(renderer);
+        REAL.hdri[id] = { tex: pm.fromEquirectangular(t).texture, scale: HDRI_MEAN / (sum / (d.length / 4)) };
+        t.dispose();
+        pm.dispose();
+        envApply();
+        invalidate();
+      });
+    }
+    return REAL.hdri[id] ?? undefined;
+  }
+  /** Lights the scene with the map's HDRI by day once it is loaded; with the generic room otherwise, dimmed at night. */
+  function envApply() {
+    if (!REAL.env) return;
+    const night = AMB.now?.time === "night",
+      h = !night && hdri(MAPS[WK.map]?.hdri);
+    scene.environment = h ? h.tex : REAL.env;
+    scene.environmentIntensity = 0.42 * (night ? 0.35 : 1) * (h ? h.scale : 1);
+  }
   /** Physical materials, no outlines, shadows from one sun, a room environment. Runs after each build in people mode. */
   function peopleReal() {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     REAL.env ??= new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = REAL.env;
-    scene.environmentIntensity = 0.42;
+    envApply();
     renderer.toneMappingExposure = 1.12;
     hemi.intensity = 0.95;
     world.updateMatrixWorld(true);
@@ -4771,7 +4696,7 @@ export function mountOffice(root, callbacks, options) {
     hemi.groundColor.setHex(Tm.hemi[1]);
     hemi.intensity = Tm.hemi[2] * Wt.hemi;
     renderer.toneMappingExposure = Tm.exp;
-    scene.environmentIntensity = 0.42 * (night ? 0.35 : 1);
+    envApply(); // the rooms of the HDRIs are photographed by day: a night falls back to the generic room
     AMB.lamp = Tm.lamp * (Wt.grey > 0.5 && !night ? 1.6 : 1); // a dark day turns the lamps up
     for (const l of lights) l.intensity = (l.userData.base ??= l.intensity) * AMB.lamp;
     if (REAL.shade) REAL.shade.emissiveIntensity = 0.55 * Math.min(1.2, AMB.lamp + 0.2);
@@ -6626,7 +6551,7 @@ export function mountOffice(root, callbacks, options) {
           this.noPeople();
           fit();
           while (fly) stepFly(1);
-          renderer.render(scene, camera);
+          draw(camera);
           const c = Object.assign(document.createElement("canvas"), { width: 1600, height: Math.round((1600 * canvas.height) / canvas.width) });
           c.getContext("2d").drawImage(canvas, 0, 0, c.width, c.height);
           return c.toDataURL("image/webp", 0.85);
@@ -7639,6 +7564,9 @@ export function mountOffice(root, callbacks, options) {
         }
       });
     for (const l of [...links]) dropLink(l);
+    for (const pass of post.passes) pass.dispose();
+    post.dispose();
+    for (const h of Object.values(REAL.hdri ?? {})) h?.tex.dispose();
     renderer.dispose();
     renderer.forceContextLoss(); // dispose() alone keeps the WebGL context; browsers cap live contexts
     AC?.close();

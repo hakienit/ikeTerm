@@ -905,8 +905,8 @@ export const en: Record<string, string> = {
   "Văn phòng IT": "IT offices",
   "Dùng {name}": "Use {name}",
   "Dùng trong Office": "Use in Office",
-  "Chưa chọn bản đồ nào: Office dùng Dãy phòng. Chọn nhiều bản đồ để đổi qua lại trong Office.":
-    "No map chosen: Office uses Row of rooms. Choose several maps to switch between them in Office.",
+  "Chưa chọn bản đồ nào: Office dùng Sàn mở. Chọn nhiều bản đồ để đổi qua lại trong Office.":
+    "No map chosen: Office uses Open floor. Choose several maps to switch between them in Office.",
   "Bộ 1 · A–J": "Set 1 · A–J",
   "Bộ 2 · K–T": "Set 2 · K–T",
   "Vĩ mô": "Macro",

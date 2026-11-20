@@ -11,6 +11,7 @@ export default (kit) => {
   return {
     name: "Sàn mở",
     // its own scenery (OFFICE_ENV): the sofa is shared with the loft, the rest is this floor's
+    hdri: "artist_workshop", // the room that lights it (public/office/hdri/)
     env: [
       "sofa_03",
       "mid_century_lounge_chair",

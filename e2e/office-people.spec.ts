@@ -98,7 +98,7 @@ test("with the people file, the Office seats a person for every agent and Settin
   await expect(settings.locator("img")).toHaveCount(order.length);
   await expect(kinds.getByRole("button", { name: "Nhân vật", exact: true })).toBeVisible(); // no count: not drawn yet
   // grouped by draft set, as on the drafts page
-  await expect(maps.locator("h4")).toHaveText([/^Gốc/, /^Văn phòng IT/, /^Bộ 1 · A–J/, /^Bộ 2 · K–T/, /^Vĩ mô/]);
+  await expect(maps.locator("h4")).toHaveText([/^Văn phòng IT/]);
   await expect
     .poll(() => maps.locator("img").evaluateAll((l) => l.map((i) => (i as HTMLImageElement).naturalWidth)), { timeout: 20_000 })
     .toEqual(Array(order.length).fill(1600));
@@ -166,24 +166,31 @@ test("with the people file, the Office seats a person for every agent and Settin
   await settings.getByLabel("Lọc asset").fill("");
   await kinds.getByRole("button", { name: /Bản đồ/ }).click();
   // scroll the check mark of a map card right under the chips, which stay at the top
-  const under = await maps.getByRole("button", { name: "Dùng Phòng máy chủ" }).evaluate((b) => {
-    let el = b.parentElement!;
-    while (el.scrollHeight <= el.clientHeight || getComputedStyle(el).overflowY === "visible") el = el.parentElement!;
-    const chips = document.querySelector("[role=group][aria-label='Loại asset']")!.closest(".sticky")!;
-    // twice: the first scroll may only bring the chips to where they stick
-    for (let i = 0; i < 2; i++) el.scrollBy(0, b.getBoundingClientRect().top - chips.getBoundingClientRect().top - 12);
-    const mark = b.getBoundingClientRect();
-    return document.elementFromPoint(mark.x + mark.width / 2, mark.y + mark.height / 2)?.closest(".sticky") === chips ? "chips" : "card";
+  // five maps fill one row of a big window: a small one wraps the cards and makes the settings pane scroll
+  await page.setViewportSize({ width: 900, height: 360 });
+  const mark = maps.getByRole("button", { name: "Dùng Sàn mở" }),
+    chips = settings.locator(".sticky", { has: page.getByRole("group", { name: "Loại asset" }) });
+  // wheel the pane until the card's check mark sits right under the chips, which stay at the top
+  await mark.hover();
+  for (let i = 0; i < 2; i++) await page.mouse.wheel(0, (await mark.boundingBox())!.y - (await chips.boundingBox())!.y - 12);
+  const under = await mark.evaluate((b) => {
+    const r = b.getBoundingClientRect();
+    return document
+      .elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+      ?.closest(".sticky")
+      ?.querySelector("[role=group]")
+      ? "chips"
+      : "card";
   });
   expect(under).toBe("chips");
   expect(errors).toEqual([]);
 });
 
-test("ambience: four menus change the light, the yard and the decorations without a rebuild", async ({ page }) => {
+test("ambience: four menus change the light and the decorations without a rebuild", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => {
-    localStorage.setItem("office.map", "strip");
+    localStorage.setItem("office.map", "pods");
     localStorage.setItem("office.ambience", JSON.stringify({ season: "summer", weather: "auto", time: "noon", festival: "auto" }));
   });
   await installTauri(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
@@ -204,18 +211,19 @@ test("ambience: four menus change the light, the yard and the decorations withou
   await expect(page.locator("#of-aSeason .dd-btn .v")).toHaveText("Hạ");
   await expect(page.locator("#of-aWeather [role=option]")).toHaveText([/^Tự động/, "Quang", "Nhiều mây", "Mưa", "Sương mù"]);
   const built = await world();
-  // rain falls over the yard; a festival puts solid decorations in the lobby
+  // the five maps are closed halls: rain shows only in the windows, nothing falls inside; a festival puts solid
+  // decorations in the lobby
   await pick("aWeather", "Mưa");
   await pick("aFest", "Giáng sinh");
   await pick("aTime", "Tối");
   expect(await amb()).toMatchObject({ weather: "rain", festival: "christmas", time: "night" });
-  expect(await page.evaluate(() => (window as any).__walk.AMB.fx?.userData.kind)).toBe("rain");
+  expect(await page.evaluate(() => (window as any).__walk.AMB.fx)).toBeNull();
   expect(await page.evaluate(() => (window as any).__walk.AMB.deco?.userData.festival)).toBe("christmas");
-  // winter offers snow, and the yard trees lose their leaves
+  // winter offers snow
   await pick("aSeason", "Đông");
   await pick("aWeather", "Tuyết");
   expect(await amb()).toMatchObject({ season: "winter", weather: "snow" });
-  expect(await page.evaluate(() => (window as any).__walk.AMB.fx?.userData.kind)).toBe("snow");
+  expect(await page.evaluate(() => (window as any).__walk.AMB.fx)).toBeNull();
   // back to summer: snow is not offered and falls back to clear
   await pick("aSeason", "Hạ");
   expect((await amb()).weather).toBe("clear");
@@ -298,50 +306,7 @@ async function contract(page: Page, map: string) {
   expect.soft(r.offFloor, map).toEqual([]);
 }
 // MAPS=corridor,garage checks only those maps (a map being worked on), every map otherwise
-const MAP_IDS = process.env.MAPS?.split(",") ?? [
-  "strip",
-  "loft",
-  "pods",
-  "tower",
-  "garage",
-  "corridor",
-  "cubicles",
-  "scrum",
-  "noc",
-  "datacenter",
-  "rgb",
-  "campus",
-  "zen",
-  "farm",
-  "castle",
-  "market",
-  "factory",
-  "train",
-  "airport",
-  "launch",
-  "hq",
-  "atrium",
-  "cutaway",
-  "street",
-  "ship",
-  "dam",
-  "treehouse",
-  "pyramid",
-  "orbit",
-  "skytower",
-  "city",
-  "sea",
-  "board",
-  "gittree",
-  "cloudcity",
-  "planet",
-  "neon",
-  "burrow",
-  "tinydesk",
-  "metro",
-  "remote",
-  "dept",
-];
+const MAP_IDS = process.env.MAPS?.split(",") ?? ["garage", "pods", "dept", "hq", "tower"];
 
 test("every map keeps the spec's contract: a free start, checkpoints the player can walk to, agents in their own rooms", async ({ page }) => {
   const errors: string[] = [];
@@ -354,6 +319,8 @@ test("every map keeps the spec's contract: a free start, checkpoints the player 
     },
     background: [{ sessionId: "bg1", pid: 5000, cwd: "/repo/app", name: "nightly", status: "idle" }],
   } as any);
+  // the Office opens only the maps chosen in Settings
+  await page.addInitScript((ids) => localStorage.setItem("office.maps", JSON.stringify(ids)), MAP_IDS);
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
   for (let i = 0; i < 3; i++) {
@@ -382,6 +349,8 @@ test("every map seats a big team: five projects, several worktrees, agents with 
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await installTauri(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  // the Office opens only the maps chosen in Settings
+  await page.addInitScript((ids) => localStorage.setItem("office.maps", JSON.stringify(ids)), MAP_IDS);
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
   await page.keyboard.press("Meta+t");
