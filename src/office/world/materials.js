@@ -1,4 +1,8 @@
 import * as THREE from "three";
+import { OFFICE_ENV } from "../catalog.js";
+
+/** The scenery photographs read so far, by file text: for the life of the page, as the files are (envTex). */
+const ENV_IMAGES = {};
 
 /**
  * Materials of people mode: drawn canvases (carpet, ceiling, concrete, planks, brick) and photographed surfaces.
@@ -208,9 +212,11 @@ export function setupMaterials(o) {
     return REAL[key];
   };
   /** Brick (with relief) or planks, repeated to fit a surface of w × h units. */
+  // A surface built while its photographs are still being read gets the stand-in under a key of its own, so the build
+  // once they are in gets the photographs (the first build kept the stand-in for good).
   const realMat = (kind, w, h) =>
     keep(
-      kind + Math.round(w) + "x" + Math.round(h),
+      kind + Math.round(w) + "x" + Math.round(h) + (OFFICE_ENV.materials.includes(kind) && !PPL.ktx2 ? "~" : ""),
       () =>
         envTex(kind, w, h) ??
         (PLAIN[kind]
@@ -232,25 +238,38 @@ export function setupMaterials(o) {
     );
   /** Brick or floor from the scenery file (colour, relief and roughness photographs), repeated to its real size; null without the file. */
   function envTex(kind, w, h) {
-    const e = window.WALKENV?.tex[kind];
+    // 2k on machines with 16 GB or more (master plan A4.2), when its file is in
+    const e = (o.options.ramGB > 8.5 && window.WALKENV?.tex2k?.[kind]) || window.WALKENV?.tex[kind];
     // the files may be in from an earlier mount (a language change, a scene given back) before this one's loader is
-    if (!e || !PPL.texL) return null;
-    const load = (url, srgb) => {
-      const t = PPL.texL.load(url, warm);
-      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-      t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.repeat.set(w / e.size, h / e.size);
-      t.anisotropy = 8;
-      return t;
-    };
-    return new THREE.MeshStandardMaterial({
-      map: load(e.map, true),
-      normalMap: load(e.nor),
-      roughnessMap: load(e.rough),
+    if (!e || !PPL.ktx2) return null;
+    const m = new THREE.MeshStandardMaterial({
       roughness: 1,
       color: kind === "asphalt" ? 0x6e6e6e : 0xffffff, // the photograph is a worn mid grey: under daylight a street read as pavement
     });
+    // the photographs are KTX2 (master plan D5) and arrive a moment later; every size of surface shares one copy on the
+    // graphics card, its repeat set per clone
+    for (const [slot, url] of [
+      ["map", e.map],
+      ["normalMap", e.nor],
+      ["roughnessMap", e.rough],
+    ])
+      envImage(url).then(
+        (base) => {
+          const t = base.clone();
+          if (slot === "map") t.colorSpace = THREE.SRGBColorSpace;
+          t.wrapS = t.wrapT = THREE.RepeatWrapping;
+          t.repeat.set(w / e.size, h / e.size);
+          t.anisotropy = 8;
+          warm(t);
+          m[slot] = t;
+          m.needsUpdate = true;
+        },
+        () => {},
+      );
+    return m;
   }
+  /** A scenery photograph, read once per page whatever the number of surfaces it covers. */
+  const envImage = (url) => (ENV_IMAGES[url] ??= url.startsWith("data:image/ktx2") ? PPL.ktx2.loadAsync(url) : PPL.texL.loadAsync(url));
   /**
    * Surface detail for what is drawn in code (master plan A4.1): one tiling micro-normal and roughness map, made once
    * from value noise, so painted boxes catch light like real paint, laminate and powder-coated steel instead of plastic.

@@ -13,7 +13,7 @@ type Walk = {
 };
 
 type Env = {
-  tex: Record<string, { id: string; map: string }>;
+  tex: Record<string, { id: string; map: string; thumb?: string }>;
   models: Record<string, string>;
   /** Models the Office already parsed (it drops their text): shared with the Office, never disposed here. */
   scenes?: Record<string, Obj>;
@@ -29,7 +29,7 @@ let kitRead: ReturnType<typeof readKit> | null = null;
 const kit = () => (kitRead ??= readKit());
 
 async function readKit() {
-  const [{ OFFICE_PEOPLE, officeEnv, officePeople, personType }, THREE, { FBXLoader }, { GLTFLoader }] = await Promise.all([
+  const [{ OFFICE_PEOPLE, officeEnv, officeKTX2, officePeople, personType }, THREE, { FBXLoader }, { GLTFLoader }] = await Promise.all([
     import("@/office/scene.js"),
     import("three"),
     import("three/addons/loaders/FBXLoader.js"),
@@ -40,7 +40,12 @@ async function readKit() {
   const w = window as unknown as { WALK?: Walk; WALKENV?: Env };
   await officePeople("/office/");
   await officeEnv("/office/");
-  return { OFFICE_PEOPLE, personType, THREE, FBXLoader, GLTFLoader, walk: w.WALK!, env: w.WALKENV };
+  // the textures are KTX2 (master plan D5): their reader is set up once for this device's graphics card
+  const probe = new THREE.WebGLRenderer(),
+    ktx2 = await officeKTX2(probe);
+  probe.dispose();
+  probe.forceContextLoss();
+  return { OFFICE_PEOPLE, personType, THREE, FBXLoader, GLTFLoader, ktx2, walk: w.WALK!, env: w.WALKENV };
 }
 
 type Kit = Awaited<ReturnType<typeof kit>>;
@@ -81,7 +86,7 @@ function scrap(o: Obj) {
 }
 
 /** Avatar `id` with its textures, in the file's own units (centimetres). `k` is its height against the reference avatar. */
-export async function person({ THREE, FBXLoader, walk }: Kit, id: string) {
+export async function person({ THREE, FBXLoader, ktx2, walk }: Kit, id: string) {
   const warn = console.warn;
   console.warn = () => {}; // the FBX names TGA files that are not shipped; the maps are set just below
   const root = new FBXLoader(new THREE.LoadingManager()).parse(Uint8Array.from(atob(walk.fbx[id]), (c) => c.charCodeAt(0)).buffer, "");
@@ -96,7 +101,7 @@ export async function person({ THREE, FBXLoader, walk }: Kit, id: string) {
       [m.material].flat().map(async (mat) => {
         const url = walk.tex[mat.name];
         if (!url) return new THREE.MeshLambertMaterial({ color: 0x8a8a8a });
-        const map = await texL.loadAsync(url);
+        const map = await (url.startsWith("data:image/ktx2") ? ktx2 : texL).loadAsync(url);
         map.colorSpace = THREE.SRGBColorSpace;
         map.anisotropy = 8; // cloth and faces stay sharp at a slant
         // lashes, brows and hair ends are cards with a soft edge. The Office cuts them hard (cheap, and far away); this
@@ -205,7 +210,7 @@ export function draw(kind: Exclude<Kind, "maps">, on: () => void): Promise<void>
     .then(async () => {
       if (finished.has(kind)) return on();
       const tools = await kit(),
-        { OFFICE_PEOPLE, THREE, GLTFLoader, walk, env } = tools;
+        { OFFICE_PEOPLE, THREE, GLTFLoader, ktx2, walk, env } = tools;
       const chars = (o: Record<string, string>) => Object.values(o).reduce((n, s) => n + s.length, 0) / 1e6;
       sizes = {
         people: chars(walk.fbx) + chars(walk.tex) + JSON.stringify(walk.clips).length / 1e6,
@@ -213,7 +218,7 @@ export function draw(kind: Exclude<Kind, "maps">, on: () => void): Promise<void>
       };
       const items: Item[] = (drawn[kind] = []);
       const step = () => (on(), new Promise((r) => setTimeout(r)));
-      if (kind === "textures") items.push(...Object.entries(env?.tex ?? {}).map(([k, t]) => ({ id: t.id, key: k, name: USES[k] ?? k, src: t.map })));
+      if (kind === "textures") items.push(...Object.entries(env?.tex ?? {}).map(([k, t]) => ({ id: t.id, key: k, name: USES[k] ?? k, src: t.thumb ?? t.map })));
       else {
         const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }),
           scene = stage(THREE);
@@ -255,7 +260,7 @@ export function draw(kind: Exclude<Kind, "maps">, on: () => void): Promise<void>
               const text = env?.models[id],
                 kept = env?.scenes?.[id],
                 g = text
-                  ? await new Promise<{ scene: Obj } | null>((ok) => new GLTFLoader().parse(text, "", ok, () => ok(null)))
+                  ? await new Promise<{ scene: Obj } | null>((ok) => new GLTFLoader().setKTX2Loader(ktx2).parse(text, "", ok, () => ok(null)))
                   : kept
                     ? { scene: kept }
                     : null;

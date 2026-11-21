@@ -129,6 +129,10 @@ export const OFFICE_CLIPS: string[];
 export const OFFICE_ENV: Record<string, string[]>;
 /** Loads the scenery files under `base`env/ once per page; a missing one is left out. */
 export function officeEnv(base: string): Promise<unknown>;
+/** Loads the 2k photographs of the materials under `base`env/materials-2k/ (machines with 16 GB or more). */
+export function officeEnvSharp(base: string): Promise<unknown>;
+/** The page's one KTX2 reader (the scenery's textures), set up for `renderer`'s graphics card. */
+export function officeKTX2(renderer: import("three").WebGLRenderer, base?: string): Promise<import("three/addons/loaders/KTX2Loader.js").KTX2Loader>;
 /** Loads the clips and the avatars `ids` (all by default) under `base`people/, each file once per page. */
 export function officePeople(base: string, ids?: string[]): Promise<unknown>;
 /**

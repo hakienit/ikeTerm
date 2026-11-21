@@ -354,6 +354,20 @@ export const officeEnv = (base, ids) =>
       names.filter((n) => !ids || kind === "materials" || ids.includes(n)).map((n) => officeAsset(`${base}env/${kind}/${n}.js`)),
     ),
   );
+/** The 2k photographs of the materials (env/materials-2k/), for machines with 16 GB or more (master plan A4.2). */
+export const officeEnvSharp = (base) => Promise.allSettled(OFFICE_ENV.materials.map((n) => officeAsset(`${base}env/materials-2k/${n}.js`)));
+let ktx2 = null;
+/**
+ * The page's one reader of the scenery's textures, which are GPU-compressed (KTX2, master plan D5): transcoded in workers
+ * to a format the graphics card of `renderer` reads directly, about a quarter of the memory of a decoded JPEG.
+ */
+export async function officeKTX2(renderer, base = "/office/") {
+  if (!ktx2) {
+    const { KTX2Loader } = await import("three/addons/loaders/KTX2Loader.js");
+    ktx2 ??= new KTX2Loader().setTranscoderPath(`${base}basis/`).detectSupport(renderer);
+  }
+  return ktx2;
+}
 /**
  * Loads people from `base`people/: every clip, and the avatars `ids` (all of them by default), one file each, each adding
  * its part to window.WALK. A file already read is not read again.

@@ -119,8 +119,8 @@ test("every added repo gets a room in Office, even one with no tab open", async 
   await expect(page.locator("#of-aWt .dd-label")).toHaveText(["app", "api"]);
   await page.keyboard.press("Escape");
   // a free desk merges with its room: only one unseen box per desk takes clicks
-  const free = await page.evaluate(() => (window as any).__walk.pickable.filter((o: any) => o.userData.free).length);
-  expect(free).toBe(3); // app: t1; api: main and t1 (the mock lists the same worktrees for every repo)
+  // (the desks stand once the scenery is in: the first build, while it is read, has none)
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.pickable.filter((o: any) => o.userData.free).length)).toBe(3); // app: t1; api: main and t1 (the mock lists the same worktrees for every repo)
   // its empty corner holds a free desk: its sign opens the dialog on that worktree, and an empty task only opens Claude
   await page.locator(".lbl-free").first().click();
   await expect(page.locator("#of-assignDlg")).toBeVisible();
@@ -226,6 +226,10 @@ test("a hidden Office does not redraw for new tabs, and shows them when it opens
   const toggle = page.getByRole("group", { name: "Chế độ xem" });
   await toggle.getByRole("button", { name: "Office" }).click();
   await expect(page.locator(".lbl-agent")).toHaveCount(1, { timeout: 20000 });
+  // the files are in (the build after them would otherwise land while the Office is hidden)
+  await page.waitForFunction(() => (window as any).__walk?.PPL.total > 0 && (window as any).__walk.PPL.list.length === (window as any).__walk.PPL.total, null, {
+    timeout: 60000,
+  });
   await toggle.getByRole("button", { name: "Terminal" }).click();
   await openClaudeTab(page); // 4001, opened while the Office is hidden
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(3);
@@ -939,7 +943,10 @@ test("the company office: E at the CEO's computer opens the missions, at the fur
   await page.keyboard.press("Meta+t");
   await page.getByRole("option", { name: "Claude" }).first().click();
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
-  await page.waitForFunction(() => (window as any).__walk?.agents3d?.some((i: any) => !i.data.helper), null, { timeout: 60000 });
+  // the scenery is in: while it is read the canvas is hidden and cannot take the keys
+  await page.waitForFunction(() => (window as any).__walk?.PPL.total > 0 && (window as any).__walk.PPL.list.length === (window as any).__walk.PPL.total, null, {
+    timeout: 60000,
+  });
   await page.locator("#of-walkview").click();
   /** Stands the player `dz` m from the spot `act` along z and waits for its prompt. */
   const near = async (act: string, text: string, dz = 1.2) => {
@@ -965,11 +972,14 @@ test("the company office: E at the CEO's computer opens the missions, at the fur
   await page.locator("#of-c").focus();
   await page.keyboard.press("e");
   await expect(page.locator("#of-shopBox")).toBeVisible();
-  await near("meet", "Họp ngay");
-  await page.locator("#of-c").focus();
-  await page.keyboard.press("e");
-  // the idle agent walks to the meeting room and says its line there
-  await expect(page.locator(".lbl-say")).toBeVisible({ timeout: 40000 });
+  // the idle agent walks to the meeting room and says its line there; an agent out on an errand of its own is left
+  // out, so E is pressed again (at the table again) until it is back
+  await expect(async () => {
+    await near("meet", "Họp ngay");
+    await page.locator("#of-c").focus();
+    await page.keyboard.press("e");
+    await expect(page.locator(".lbl-say")).toBeVisible({ timeout: 15000 });
+  }).toPass({ timeout: 90000 });
   const where = await page.evaluate(() => {
     const w = (window as any).__walk,
       p = w.agents3d.find((i: any) => !i.data.helper).ch.g.getWorldPosition(new w.THREE.Vector3());

@@ -1,4 +1,4 @@
-import { OFFICE_PEOPLE, officePeople, officeEnv, ENV_SHARED, outsideEnv } from "../catalog.js";
+import { OFFICE_PEOPLE, officePeople, officeEnv, officeEnvSharp, officeKTX2, ENV_SHARED, outsideEnv } from "../catalog.js";
 import * as THREE from "three";
 
 /**
@@ -89,9 +89,12 @@ export function setupPeople(o) {
     for (const id of todo) PPL.envAsked.add(id); // a missing file is not asked for again
     return (PPL.envChain = PPL.envChain.then(async () => {
       if (!todo.length && PPL.envDone.has("materials")) return;
-      await officeEnv(ASSETS, todo);
+      const ktx2 = await officeKTX2(renderer, ASSETS);
+      // the floors and walls nearest the camera at 2k where the RAM allows (master plan A4.2), read with the rest
+      await Promise.all([officeEnv(ASSETS, todo), o.options.ramGB > 8.5 && officeEnvSharp(ASSETS)]);
+      PPL.ktx2 = ktx2; // the materials' photographs are read from here on (envTex), every file of them in
       const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js"),
-        loader = new GLTFLoader();
+        loader = new GLTFLoader().setKTX2Loader(ktx2);
       await Promise.all(
         todo
           .filter((id) => window.WALKENV?.models[id])
@@ -192,8 +195,17 @@ export function setupPeople(o) {
     m.customProgramCacheKey = () => "skin";
     return m;
   };
-  const personTex = (k) =>
-    (PPL.TEX[k] ??= window.WALK.tex[k] ? Object.assign(PPL.texL.load(window.WALK.tex[k], warm), { colorSpace: THREE.SRGBColorSpace }) : null);
+  /** Avatar texture `k`, read once (KTX2 since master plan D5, so it arrives a moment after the avatar); null without one. */
+  const personTex = (k) => {
+    const url = window.WALK.tex[k];
+    return (PPL.TEX[k] ??= url
+      ? (url.startsWith("data:image/ktx2") ? officeKTX2(renderer, ASSETS).then((l) => l.loadAsync(url)) : PPL.texL.loadAsync(url)).then((t) => {
+          t.colorSpace = THREE.SRGBColorSpace;
+          warm(t);
+          return t;
+        })
+      : null);
+  };
   /** A fresh copy of avatar `id`, 1.75 units tall times `k`, with its mixer. */
   function person(id, k = 1) {
     if (!PPL.AV[id]) {
@@ -208,11 +220,21 @@ export function setupPeople(o) {
         n.castShadow = true;
         n.geometry = byMaterial(n.geometry);
         n.material = [].concat(n.material).map((m) => {
-          const map = personTex(m.name);
-          if (!map) return new THREE.MeshStandardMaterial({ color: 0x8a8a8a, roughness: 0.8 });
-          if (m.name.endsWith("opacity")) return new THREE.MeshStandardMaterial({ map, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.7 });
-          // the head map is the face, the neck and the hair: skin lets light through; the body map is mostly cloth
-          return m.name.endsWith("head") ? skinMat(map) : new THREE.MeshStandardMaterial({ map, roughness: 0.78 });
+          const tex = personTex(m.name);
+          if (!tex) return new THREE.MeshStandardMaterial({ color: 0x8a8a8a, roughness: 0.8 });
+          const mat = m.name.endsWith("opacity")
+            ? new THREE.MeshStandardMaterial({ alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.7 })
+            : // the head map is the face, the neck and the hair: skin lets light through; the body map is mostly cloth
+              m.name.endsWith("head")
+              ? skinMat(null)
+              : new THREE.MeshStandardMaterial({ roughness: 0.78 });
+          // hidden until its texture is in, not drawn grey for a moment; every copy of the avatar shares it
+          mat.visible = false;
+          tex.then(
+            (map) => Object.assign(mat, { map, visible: true, needsUpdate: true }),
+            () => (mat.visible = true), // grey rather than missing
+          );
+          return mat;
         });
       });
       root.userData.restY = root.getObjectByName("Bip01").position.y;

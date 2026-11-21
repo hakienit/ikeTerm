@@ -35,10 +35,15 @@ Rules that hold for every item:
   - [x] A1.5 Photo mode: a key hides the HUD and lets the camera orbit freely; Esc returns.
 - [x] **A2 Screen-space reflections** on glossy floors and glass, quality level 0, walk view only.
 - [x] **A3 Particles**: dust motes in sunlight shafts, steam over coffee cups, rain streaks on window glass in rain.
-- [ ] **A4 Materials and assets**
+- [x] **A4 Materials and assets**
   - [x] A4.1 Code-drawn objects get roughness and normal detail (desks, walls, floors without Poly Haven maps).
-  - [ ] A4.2 Textures at 2k for the nearest objects in walk view, 512 elsewhere; measure GPU memory before and after.
-    Moved after A7: the Office is over its memory budget, so it is cut first and 2k textures spend what A7 frees.
+  - [x] A4.2 Textures at 2k for the nearest objects in walk view, 512 elsewhere; measure GPU memory before and after.
+    Done 2026-11-21 after D5: the photographed floors, walls and street (the surfaces nearest the camera in walk view)
+    at 2k on machines with 16 GB or more (`env/materials-2k/`, KTX2, read with the rest of the scenery), 1k below;
+    models stay at 512. Measured (Playwright WebKit, company map, 2 agents, 16 GB): the GPU process adds about 383 MB
+    with the 2k photographs, the web process about 620 MB, about 1.0 GB in all against the 1.2 GB budget. Found on the
+    way: the first build, made while the photographs were still being read, kept its drawn stand-in for good, so the
+    photographs were never shown; a stand-in is now kept under a key of its own.
   - [-] A4.3 LOD — skipped: the Poly Haven models are already 1k and light; the frame cost is in post-processing,
     not geometry (draw calls under 500, e2e).
 - [x] **A5 Characters**
@@ -66,8 +71,11 @@ Rules that hold for every item:
   occlusion and its denoise at half resolution without depth buffers, 8-bit SMAA and normal buffers, the room
   environment's PMREM generator disposed. The GPU process adds about 527 MB instead of 630–680. Still over budget;
   the next lever is compressed textures (KTX2), which belongs with the new maps of phase D (their asset list).
-- [ ] **A8 Lightmaps** (after phase C, with A7c: a baked map per floor costs texture memory) (path-traced offline bake of static indirect light per map) — last in phase A; skipped with a
-  note if a bake does not fit the asset budget.
+- [-] **A8 Lightmaps** (after phase C, with A7c: a baked map per floor costs texture memory) (path-traced offline bake of static indirect light per map) — last in phase A; skipped with a
+  note if a bake does not fit the asset budget. Skipped 2026-11-21: the 8 GB machine is already at its budget after
+  D5 (630–730 MB measured against 600), and a baked map per floor is one more large texture per map that the 2k
+  floors and walls of A4.2 now spend on 16 GB. The ambient occlusion and room environment light stay the indirect
+  light. Revisit if a later memory cut frees room on 8 GB.
 
 ## Phase B — the AAA criteria still open
 
@@ -162,8 +170,17 @@ buys decorations for the office with the game's virtual money. The five maps go 
   buffers, the sun's shadow kept), and at any level above 0 the post-processing buffers shrink to 1 × 1 (about
   110–130 MB of GPU memory by the A7c measurement). Measured on the company map in Playwright WebKit, 2 agents: the
   web process adds about 540–670 MB and the GPU process about 460–500 MB; WebKit's software GPU there drops every run
-  to level 2, so the 8 GB and 16 GB runs end alike and the measurement cannot show the level-0 cost. Open: compressed
-  textures (KTX2) for the models and photographs, the next lever towards 600 MB on 8 GB.
+  to level 2, so the 8 GB and 16 GB runs end alike and the measurement cannot show the level-0 cost.
+  Done 2026-11-21, compressed textures: every scenery model, material photograph and avatar texture is KTX2 (Basis
+  Universal, `docs/ui-sandbox/2026-11-21-office-ktx2.mjs`), transcoded on the device to ASTC, ETC2 or BC by three.js's
+  KTX2Loader (one per page, `officeKTX2`); colour and roughness in ETC1S, normal maps in UASTC; Settings › Asset Office
+  reads the same files. Files: `public/office/env` 276 → 116 MB, `people` 67 → 53 MB. Measured in Playwright WebKit
+  (company map, 2 agents; this run's WebKit kept level 0 on 16 GB): with the same scene the GPU process adds about
+  307 MB instead of 548 and the web process about 330–400 MB instead of 671. With the photographs now really shown
+  (the stand-in fix in A4.2), 8 GB: GPU process about +287 MB, web process +340–440 MB (it moves about 100 MB
+  between runs with garbage collection), about 630–730 MB against the 600 MB budget; 16 GB: about 1.0 GB against 1.2 GB.
+  Left over on 8 GB is mostly the web process's own (WebKit, the JavaScript heap, three.js), not asset text (about
+  18 M characters kept).
 
 ## Phase E — code structure (user, 2026-11-21: "file scene đang quá dài", "file/folder structure can optimize")
 
@@ -237,7 +254,9 @@ Still over 500 lines and left as they are: `App.tsx` (the root), `src/lib/themes
 dictionaries `src/lib/en.ts` and `src/office/i18n.js`.
 
 Known failure found by the whole-suite run, already there before the Office work (fails at `ab86607`):
-`app.spec.ts:1112`, the top bar overflows by about 46 px in a 1,000 px window with the Changes panel open.
+`app.spec.ts:1112`, the top bar overflows by about 46 px in a 1,000 px window with the Changes panel open. Fixed
+2026-11-21: below 420 px the bar moves background tasks, Monitor, the browser and ikePreview into its "more tools"
+menu (`TopBar.tsx`).
 
 ## Skipped, with the reason
 
