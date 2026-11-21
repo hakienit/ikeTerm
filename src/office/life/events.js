@@ -1,15 +1,16 @@
 import * as THREE from "three";
+import { store } from "../util.js";
 
 /**
- * The Office scene's company events (master plan C10, GDD v0.3 §11): simulated, they never touch the runtime.
- * A part of mountOffice (scene.js): `o` is the Office's context, the names this part shares with the rest of the
- * scene as live accessors.
+ * Company events (master plan C10): a daily standup and a cheer, simulated; they never touch the runtime.
+ * A part of mountOffice (scene.js). `o` is the Office's context: the names this part shares with the rest of the
+ * scene, as live accessors.
  */
 export function setupEvents(o) {
   Object.defineProperties(o, {
     officeEvent: { get: () => officeEvent, configurable: true },
   });
-  const { every, faceTo, later, onTrip, store, talk, tr, walk } = o;
+  const { every, faceTo, later, onTrip, talk, tr, walk } = o;
   // A standup at 10:00 (once a day) and a cheer when a mission completes: in each project room the idle agents meet
   // in a ring at the room's middle, say a line each, and go back to their desks. Working agents keep working: an
   // event only moves people whose agents have nothing to do.

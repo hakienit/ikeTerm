@@ -1,16 +1,34 @@
 /**
- * The Office scene's sound: notification chimes, synthesised with Web Audio (no files); music comes from the YouTube player.
- * A part of mountOffice (scene.js): `o` is the Office's context, the names this part shares with the rest of the
- * scene as live accessors.
+ * Sound: notification chimes, and walk view's soundscape (room tone, steps, keyboards, rain), Web Audio only.
+ * A part of mountOffice (scene.js). `o` is the Office's context: the names this part shares with the rest of the
+ * scene, as live accessors.
  */
 export function setupSound(o) {
   Object.defineProperties(o, {
-    AC: { get: () => AC, set: (v) => (AC = v), configurable: true },
+    AC: {
+      get: () => AC,
+      set: (v) => {
+        AC = v;
+      },
+      configurable: true,
+    },
     SND: { get: () => SND, configurable: true },
     audio: { get: () => audio, configurable: true },
-    master: { get: () => master, set: (v) => (master = v), configurable: true },
+    master: {
+      get: () => master,
+      set: (v) => {
+        master = v;
+      },
+      configurable: true,
+    },
     sfx: { get: () => sfx, configurable: true },
-    soundOn: { get: () => soundOn, set: (v) => (soundOn = v), configurable: true },
+    soundOn: {
+      get: () => soundOn,
+      set: (v) => {
+        soundOn = v;
+      },
+      configurable: true,
+    },
     stepSound: { get: () => stepSound, configurable: true },
   });
   const { WK, onDoc } = o;

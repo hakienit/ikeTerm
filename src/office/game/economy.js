@@ -1,16 +1,17 @@
 import * as THREE from "three";
+import { esc, store } from "../util.js";
 
 /**
- * The Office scene's the shop (master plan D4): decorations bought with the game's virtual money.
- * A part of mountOffice (scene.js): `o` is the Office's context, the names this part shares with the rest of the
- * scene as live accessors.
+ * The economy (master plan C1, C2, D4): the money chip on the HUD, the wallet and the decoration shop.
+ * A part of mountOffice (scene.js). `o` is the Office's context: the names this part shares with the rest of the
+ * scene, as live accessors.
  */
 export function setupEconomy(o) {
   Object.defineProperties(o, {
     decorPlace: { get: () => decorPlace, configurable: true },
     setEarnings: { get: () => setEarnings, configurable: true },
   });
-  const { $, G, M, WK, applyLocks, cleanups, esc, every, glow, invalidate, realPlant, realShelf, showMissions, store, tex, toon, tr } = o;
+  const { $, G, M, WK, applyLocks, cleanups, every, glow, invalidate, realPlant, realShelf, showMissions, tex, toon, tr } = o;
   // The wallet is the virtual profit (revenue − AI cost, C1–C2) less what the shop has taken. Each item has fixed spots
   // in the map (its layout's `decor`), appears there once bought, and is kept in localStorage "office.shop".
   // ponytail: no selling back; add it if a player asks to rearrange.

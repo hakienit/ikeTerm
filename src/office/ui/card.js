@@ -1,7 +1,9 @@
+import { esc, md, fmtK } from "../util.js";
+
 /**
- * The Office scene's the agent card: its runs, its chat, its actions and answers.
- * A part of mountOffice (scene.js): `o` is the Office's context, the names this part shares with the rest of the
- * scene as live accessors.
+ * The agent card: an agent's runs, its chat (the tab's own terminal), its actions and answers.
+ * A part of mountOffice (scene.js). `o` is the Office's context: the names this part shares with the rest of the
+ * scene, as live accessors.
  */
 export function setupCard(o) {
   Object.defineProperties(o, {
@@ -12,7 +14,7 @@ export function setupCard(o) {
     runsHtml: { get: () => runsHtml, configurable: true },
     showCard: { get: () => showCard, configurable: true },
   });
-  const { $, WK, ago, esc, fmtK, hex, infoHtml, invalidate, isBg, later, lockPointer, md, onDoc, openAssign, refreshSession, showMon, syncPins, tr } = o;
+  const { $, WK, ago, hex, infoHtml, invalidate, isBg, later, lockPointer, onDoc, openAssign, refreshSession, showMon, syncPins, tr } = o;
   function runsHtml(a) {
     const runs = (a.sess?.runs ?? []).slice().reverse().slice(0, 6);
     if (!runs.length || isBg(a)) return "";

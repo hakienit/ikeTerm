@@ -196,8 +196,10 @@ mode) runs at the end of `mountOffice`, after every part is set up.
 - [x] **E2** the start moved to the end; local bindings named `o` renamed (`ob`) so the context is never shadowed;
   `game/` (incidents, deliveries, organisation, missions, economy and shop), `ui/card.js`, `life/events.js`,
   `walk/sound.js` (8,184 to about 7,370 lines).
-- [ ] **E3** `life/`, `walk/` (soundscape first).
-- [ ] **E4** `render/`, `world/`, `ui/`; `scene.js` under 1,500 lines.
+- [x] **E3–E4** every other part: `world/`, `render/`, `walk/`, `life/`, `ui/`, `data/` (47 files, the largest
+  under 500 lines); stateless helpers in `util.js`; `scene.js` 376 lines. The layout and the rules a part follows are
+  in `src/office/README.md`. Found and fixed on the way: code run at setup that needed a later part (with the
+  closure, hoisted functions hid it), checked statically for every part.
 
 ## Skipped, with the reason
 

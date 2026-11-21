@@ -1,11 +1,20 @@
+import { esc } from "../util.js";
+
 /**
- * The Office scene's incidents (master plan C4, GDD v0.3 §13).
- * A part of mountOffice (scene.js): `o` is the Office's context, the names this part shares with the rest of the
- * scene as live accessors.
+ * Incidents (master plan C4, GDD v0.3 §13): a stuck agent or a tab that exits mid-work, with their actions and
+ * history.
+ * A part of mountOffice (scene.js). `o` is the Office's context: the names this part shares with the rest of the
+ * scene, as live accessors.
  */
 export function setupIncidents(o) {
   Object.defineProperties(o, {
-    INC: { get: () => INC, set: (v) => (INC = v), configurable: true },
+    INC: {
+      get: () => INC,
+      set: (v) => {
+        INC = v;
+      },
+      configurable: true,
+    },
     incidentsSync: { get: () => incidentsSync, configurable: true },
   });
   const { $, tr } = o;
@@ -65,12 +74,12 @@ export function setupIncidents(o) {
     const box = $("incList");
     if (box.hidden) return;
     box.innerHTML =
-      `<h4>${tr("Sự cố đang mở")}</h4>${box.dataset.note ? `<p class="hint">${o.esc(box.dataset.note)}</p>` : ""}<ol>` +
+      `<h4>${tr("Sự cố đang mở")}</h4>${box.dataset.note ? `<p class="hint">${esc(box.dataset.note)}</p>` : ""}<ol>` +
       list
         .map(
           (
             x,
-          ) => `<li data-inc="${o.esc(x.id)}"><b>${o.esc(x.name ?? x.agent)}</b> · ${tr(x.kind === "stuck" ? "kẹt" : "tab đóng khi đang làm")} · ${tr(x.severity === "critical" ? "nghiêm trọng" : "cao")} · ${o.ago(Date.now() - x.opened)}
+          ) => `<li data-inc="${esc(x.id)}"><b>${esc(x.name ?? x.agent)}</b> · ${tr(x.kind === "stuck" ? "kẹt" : "tab đóng khi đang làm")} · ${tr(x.severity === "critical" ? "nghiêm trọng" : "cao")} · ${o.ago(Date.now() - x.opened)}
           <span class="acts"><button type="button" class="chip" data-act="retry">${tr("Chạy lại")}</button><button type="button" class="chip" data-act="reassign">${tr("Giao người khác")}</button><button type="button" class="chip" data-act="open">${tr("Mở tab")}</button><button type="button" class="chip" data-act="close">${tr("Đóng")}</button></span></li>`,
         )
         .join("") +

@@ -1,14 +1,22 @@
+import { esc } from "../util.js";
+
 /**
- * The Office scene's organisation (master plan C6, GDD v0.3 §3): departments are the projects, teams their worktrees,.
- * A part of mountOffice (scene.js): `o` is the Office's context, the names this part shares with the rest of the
- * scene as live accessors.
+ * The org chart (master plan C6, C11): departments are the projects, teams their worktrees, employees the agents.
+ * A part of mountOffice (scene.js). `o` is the Office's context: the names this part shares with the rest of the
+ * scene, as live accessors.
  */
 export function setupOrganisation(o) {
   Object.defineProperties(o, {
-    ORG: { get: () => ORG, set: (v) => (ORG = v), configurable: true },
+    ORG: {
+      get: () => ORG,
+      set: (v) => {
+        ORG = v;
+      },
+      configurable: true,
+    },
     orgShow: { get: () => orgShow, configurable: true },
   });
-  const { $, esc, tr } = o;
+  const { $, tr } = o;
   // employees the agents; each employee's helpers are its subagents and background tasks. A view of what is live.
   var ORG = { data: null };
   const ST_WORD = { busy: "đang làm", idle: "rảnh", waiting: "chờ bạn", stuck: "kẹt", shell: "chạy lệnh nền" };

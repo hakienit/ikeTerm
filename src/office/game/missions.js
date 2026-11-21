@@ -1,16 +1,25 @@
+import { esc } from "../util.js";
+
 /**
- * The Office scene's missions, company level, clock (master plan C7–C9, GDD v0.1 §23, v0.2 §9, v0.3 §14, §16).
- * A part of mountOffice (scene.js): `o` is the Office's context, the names this part shares with the rest of the
- * scene as live accessors.
+ * Missions, the company level and the clock (master plan C7–C9): missions done by real actions, rooms opened by
+ * revenue.
+ * A part of mountOffice (scene.js). `o` is the Office's context: the names this part shares with the rest of the
+ * scene, as live accessors.
  */
 export function setupMissions(o) {
   Object.defineProperties(o, {
-    EARN: { get: () => EARN, set: (v) => (EARN = v), configurable: true },
+    EARN: {
+      get: () => EARN,
+      set: (v) => {
+        EARN = v;
+      },
+      configurable: true,
+    },
     applyLocks: { get: () => applyLocks, configurable: true },
     mapNeed: { get: () => mapNeed, configurable: true },
     showMissions: { get: () => showMissions, configurable: true },
   });
-  const { $, WK, esc, invalidate, officeEvent, tr } = o;
+  const { $, WK, invalidate, officeEvent, tr } = o;
   // Missions complete on real actions only. The company's level follows the virtual revenue; each level opens more of
   // the company's building (master plan D2: rooms, not other maps). Without revenue data nothing is locked.
   var EARN = null;
