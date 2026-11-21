@@ -14,8 +14,10 @@ Sources:
 
 Rules that hold for every item:
 
-- Budget: 8 GB minimum machine; the Office should add at most 400 MB (today about 600 MB: phase A ends by bringing
-  it down). Heavy effects only at quality level 0, off below it.
+- Budget by the machine's RAM (proposed 2026-11-21 after the user's note that 8 GB is the floor because developers run
+  many other things; most machines have 16 GB): the Office adds at most about 600 MB (web + GPU) on an 8 GB machine,
+  with post-processing off and smaller textures, and about 1.2 GB on 16 GB or more with every effect. The old 400 MB
+  was a first guess for the web process alone. Heavy effects only at quality level 0, off below it.
 - Real before simulated (GDD v0.3 §5.5, §9.3): game state shown from the runtime is never advanced by a clock;
   estimated numbers are labelled estimated; game money is labelled virtual.
 - Game layer only inside the Office view (user, 2026-11-21).
@@ -138,7 +140,7 @@ The five office maps were made before the game; they do not fit it. Direction ch
 built for the game (GDD v0.3 §15.2, §21) plus a district outside it (GDD P5 open world), and a shop where the player
 buys decorations for the office with the game's virtual money. The five maps go to `src/office/maps/drafts/`.
 
-- [ ] **D1 Draft** in `docs/ui-sandbox/`: the office's rooms (reception, CEO office, meeting room, project war room,
+- [x] **D1 Draft** — `b977c01`, `docs/ui-sandbox/2026-11-21-office-game-world.html` in `docs/ui-sandbox/`: the office's rooms (reception, CEO office, meeting room, project war room,
   one department per project, server / AI operations room for background tasks, cafeteria for idle agents) and the
   district (street, client offices, a data centre), each room with what the player does there.
 - [ ] **D2 Office map** from the draft; the five maps to drafts; progression opens rooms and floors of the same
@@ -146,7 +148,8 @@ buys decorations for the office with the game's virtual money. The five maps go 
 - [ ] **D3 District**: the street outside the office's door, walkable, vehicles on the street only.
 - [ ] **D4 Shop**: decorations bought with virtual money (profit, C2), placed at fixed spots in the office, kept in
   localStorage; spending lowers the balance shown on the HUD.
-- [ ] **D5 Memory**: compressed textures for the new maps' assets; measure against the budget.
+- [ ] **D5 Memory**: the budget by RAM (rules above): read the machine's RAM from the Rust side and start an 8 GB
+  machine at the lighter quality; compressed textures for the new maps' assets; measure both against the budget.
 
 ## Skipped, with the reason
 
