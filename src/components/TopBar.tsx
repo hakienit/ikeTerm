@@ -16,6 +16,7 @@ import {
   Settings,
   TerminalSquare,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { basename } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { QuotaMenu } from "@/components/QuotaMenu";
@@ -106,8 +107,18 @@ export function TopBar({
   needCount,
   busyCount,
 }: Props) {
+  // The bar's own width (a side panel takes the rest of the window): below 420 px four tools move into the menu. A
+  // container query cannot reach the menu, which opens outside the bar.
+  const [narrow, setNarrow] = useState(false);
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < 420));
+    ro.observe(bar.current!);
+    return () => ro.disconnect();
+  }, []);
   return (
     <header
+      ref={bar}
       data-tauri-drag-region
       className={cn("@container flex h-12 shrink-0 items-center justify-between gap-4 border-b bg-sidebar px-4", windowInset && "pl-[84px]")}
     >
@@ -195,51 +206,56 @@ export function TopBar({
         >
           <GitCompare />
         </Button>
-        <Button
-          variant="ghost"
-          className="relative"
-          size="icon-sm"
-          aria-pressed={tasks}
-          aria-label={tr("Tác vụ nền ({count})", { count: tasksCount })}
-          title={tr("Tác vụ nền")}
-          onClick={onToggleTasks}
-        >
-          <Cpu />
-          {tasksCount > 0 && (
-            <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-state-busy px-1 text-[10px] font-bold text-black tabular-nums">
-              {tasksCount}
-            </span>
-          )}
-        </Button>
-        <Button
-          variant="ghost"
-          className="relative"
-          size="icon-sm"
-          aria-pressed={monitor}
-          aria-label={monitorBadge ? tr("Monitor, {count} việc cần xem", { count: monitorBadge }) : "Monitor"}
-          title="Monitor"
-          onClick={onToggleMonitor}
-        >
-          <Activity />
-          {monitorBadge > 0 && (
-            <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-state-waiting px-1 text-[10px] font-bold text-black tabular-nums">
-              {monitorBadge}
-            </span>
-          )}
-        </Button>
-        <Button variant="ghost" size="icon-sm" aria-pressed={browser} aria-label={tr("Trình duyệt")} title={tr("Trình duyệt")} onClick={onToggleBrowser}>
-          <Globe />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-pressed={preview}
-          aria-label="ikePreview"
-          title={`ikePreview (${isMac ? "⌘⇧V" : "Ctrl+Shift+V"})`}
-          onClick={onTogglePreview}
-        >
-          <FileText />
-        </Button>
+        {/* In the menu below when a side panel leaves the bar very narrow (they would run past the window). */}
+        {!narrow && (
+          <>
+            <Button
+              variant="ghost"
+              className="relative"
+              size="icon-sm"
+              aria-pressed={tasks}
+              aria-label={tr("Tác vụ nền ({count})", { count: tasksCount })}
+              title={tr("Tác vụ nền")}
+              onClick={onToggleTasks}
+            >
+              <Cpu />
+              {tasksCount > 0 && (
+                <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-state-busy px-1 text-[10px] font-bold text-black tabular-nums">
+                  {tasksCount}
+                </span>
+              )}
+            </Button>
+            <Button
+              variant="ghost"
+              className="relative"
+              size="icon-sm"
+              aria-pressed={monitor}
+              aria-label={monitorBadge ? tr("Monitor, {count} việc cần xem", { count: monitorBadge }) : "Monitor"}
+              title="Monitor"
+              onClick={onToggleMonitor}
+            >
+              <Activity />
+              {monitorBadge > 0 && (
+                <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-state-waiting px-1 text-[10px] font-bold text-black tabular-nums">
+                  {monitorBadge}
+                </span>
+              )}
+            </Button>
+            <Button variant="ghost" size="icon-sm" aria-pressed={browser} aria-label={tr("Trình duyệt")} title={tr("Trình duyệt")} onClick={onToggleBrowser}>
+              <Globe />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-pressed={preview}
+              aria-label="ikePreview"
+              title={`ikePreview (${isMac ? "⌘⇧V" : "Ctrl+Shift+V"})`}
+              onClick={onTogglePreview}
+            >
+              <FileText />
+            </Button>
+          </>
+        )}
         {/* Less used tools: inline on a wide bar, in a menu when a side panel narrows it. */}
         <div className="flex items-center gap-2 @max-3xl:hidden">
           <Button
@@ -274,6 +290,26 @@ export function TopBar({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-max">
+            {narrow && (
+              <>
+                <DropdownMenuItem onSelect={onToggleTasks}>
+                  <Cpu />
+                  {tr("Tác vụ nền ({count})", { count: tasksCount })}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={onToggleMonitor}>
+                  <Activity />
+                  {monitorBadge ? tr("Monitor, {count} việc cần xem", { count: monitorBadge }) : "Monitor"}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={onToggleBrowser}>
+                  <Globe />
+                  {tr("Trình duyệt")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={onTogglePreview}>
+                  <FileText />
+                  ikePreview
+                </DropdownMenuItem>
+              </>
+            )}
             {sessions !== null && (
               <DropdownMenuItem onSelect={onToggleSessions}>
                 <History />
