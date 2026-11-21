@@ -1,0 +1,70 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { tr } from "@/lib/i18n";
+import { toast } from "@/lib/toast";
+import { usePrimarySync, useWorktreeDisk, useWorktreeStatus } from "@/lib/tracking";
+import { primarySyncOn } from "@/lib/workspaceName";
+import { basename, primaryOf } from "@/lib/worktrees";
+import type { Worktree } from "@/types";
+
+/**
+ * The worktrees of every repo in the sidebar, by repo: reloaded when the repo list changes and on window focus (they
+ * can change outside the app), with their git status and disk use, and each repo's primary kept at its upstream.
+ */
+export function useWorktrees(recent: string[]) {
+  const [worktrees, setWorktrees] = useState<Record<string, Worktree[]>>({});
+  async function refreshWorktrees(path: string) {
+    try {
+      const list = await invoke<Worktree[]>("worktree_list", { repo: path });
+      setWorktrees((prev) => ({ ...prev, [path]: list }));
+    } catch {
+      // The repo may have been moved or deleted. Keep the last known list.
+    }
+  }
+  useEffect(() => {
+    const reload = () => recent.forEach((r) => void refreshWorktrees(r));
+    reload();
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+  }, [recent]);
+  // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.
+  const worktreeStatus = useWorktreeStatus(Object.values(worktrees).flatMap((list) => list.map((w) => w.path)));
+  usePrimarySync(
+    Object.entries(worktrees).flatMap(([r, list]) => {
+      const b = primaryOf(r, list)?.branch;
+      return b ? [[r, b] as [string, string]] : [];
+    }),
+  );
+  const worktreeDisk = useWorktreeDisk(Object.values(worktrees).flatMap((list) => list.filter((w) => !w.prunable).map((w) => w.path)));
+  usePrimaryFollow(worktrees, refreshWorktrees);
+  return { worktrees, refreshWorktrees, worktreeStatus, worktreeDisk };
+}
+
+/**
+ * Each repo's primary worktree follows its upstream (as in Orca): fetched and fast-forwarded every few minutes when it
+ * has no edits or commits of its own, with a toast when it moved. Rust leaves anything else as it is.
+ */
+function usePrimaryFollow(worktrees: Record<string, Worktree[]>, refreshWorktrees: (repo: string) => Promise<void>) {
+  const worktreesNow = useRef(worktrees);
+  worktreesNow.current = worktrees;
+  useEffect(() => {
+    const sync = () => {
+      if (!primarySyncOn()) return;
+      for (const [r, list] of Object.entries(worktreesNow.current)) {
+        const p = primaryOf(r, list);
+        if (!p || p.prunable) continue;
+        invoke<{ branch: string; pulled: number }>("primary_sync", { path: p.path }).then(
+          (s) => {
+            if (!s?.pulled) return;
+            void refreshWorktrees(r);
+            toast.info(tr("Primary {repo} đã cập nhật {branch} (+{n} commit).", { repo: basename(r), branch: s.branch, n: s.pulled }));
+          },
+          () => {}, // no upstream, offline, detached: try again next time
+        );
+      }
+    };
+    const first = setTimeout(sync, 20_000);
+    const timer = setInterval(sync, 5 * 60_000);
+    return () => (clearTimeout(first), clearInterval(timer));
+  }, []);
+}

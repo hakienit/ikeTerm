@@ -219,10 +219,21 @@ Not split: `src/lib/en.ts` (a dictionary) and the map files.
   sections. The sections with their own state (accounts, About, Agent's Claude version) now read it when they are
   shown, not when the page opens.
 - [x] **F4** `git.rs` became `src-tauri/src/git/`: `worktrees`, `diff`, `commit`, `branches`, `checks`, and the
-  tests in two files; the commands are re-exported, so `lib.rs` is unchanged. `cargo test`: 98 passed.
+  tests in two files; the commands are re-exported, so `lib.rs` is unchanged. `activity.rs` (the digest and the
+  tests out) and `agents.rs` (the tests out) the same way (`c5ae22f`). `cargo test`: 98 passed.
 - [x] **F5** Sidebar: `src/components/sidebar/` (the tree, a repo group, a tab row, the folded rail); the helpers
   every panel used from it (`basename`, `tabDir`, `branchOf`, the primary worktree, colours, sizes) moved to
   `src/lib/worktrees.ts`.
+- [x] **F6** App, second pass: the worktrees and their polls (`useWorktrees`) and the saved session
+  (`useSessionStore`) out; `App.tsx` 988 lines, the composition root (state, tab actions, wiring).
+- [x] **F7** ikePreview into `src/components/preview/` (panel, file view, text views, media views, what they share);
+  Settings › Asset Office into `src/components/office-assets/` (catalogue, drawing, notes).
+- [ ] **F8** The Changes panel and the monitor wizard: each component's state becomes a hook in its file, and its
+  parts (branch bar, file lists, open file; the wizard's steps) take that state as `c`.
+
+Still over 500 lines and left as they are: `App.tsx` (the root), `src/lib/themes.ts` (529, theme data),
+`src/lib/monitor.ts` (523), `src/office/world/build.js` (526), the map `src/office/maps/company.js`, and the
+dictionaries `src/lib/en.ts` and `src/office/i18n.js`.
 
 Known failure found by the whole-suite run, already there before the Office work (fails at `ab86607`):
 `app.spec.ts:1112`, the top bar overflows by about 46 px in a 1,000 px window with the Changes panel open.

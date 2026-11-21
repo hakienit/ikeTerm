@@ -5,7 +5,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ConfirmHost, confirmDialog } from "@/components/ConfirmHost";
 import { BrowserPanel } from "@/components/BrowserPanel";
-import { PreviewPanel } from "@/components/PreviewPanel";
+import { PreviewPanel } from "@/components/preview/PreviewPanel";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { MonitorPanel } from "@/components/MonitorPanel";
 import { MonitorDialog } from "@/components/MonitorDialog";
@@ -21,7 +21,7 @@ import { SnippetDialog } from "@/components/SnippetDialog";
 import { SearchBar } from "@/components/SearchBar";
 import { QuickLaunch } from "@/components/QuickLaunch";
 import { Sidebar } from "@/components/sidebar/Sidebar";
-import { basename, branchOf, primaryOf, tabDir } from "@/lib/worktrees";
+import { basename, branchOf, tabDir } from "@/lib/worktrees";
 import { TopBar, type View } from "@/components/TopBar";
 import { SettingsPage } from "@/components/settings/SettingsPage";
 import type { Section } from "@/components/settings/sections";
@@ -34,11 +34,11 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Toaster } from "@/components/Toaster";
 import { toast } from "@/lib/toast";
 import { tr, useLang } from "@/lib/i18n";
-import { freshCommand, isClaudeCommand, resumeCommand, snapshot, type SavedSession } from "@/lib/session";
+import { freshCommand, isClaudeCommand } from "@/lib/session";
 import { bracketedPaste } from "@/lib/paste";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals } from "@/lib/terminals";
-import { useAgents, useSessionInfo, useSessionActivity, useShellInfo, useTabUsage, useWorktreeDisk, usePrimarySync, useWorktreeStatus } from "@/lib/tracking";
+import { useAgents, useSessionInfo, useSessionActivity, useShellInfo, useTabUsage } from "@/lib/tracking";
 import { withLabels } from "@/lib/tabName";
 import { cn } from "@/lib/utils";
 import { PaneDividers, type Splits } from "@/components/PaneDividers";
@@ -54,7 +54,9 @@ import { MAX_PANES, usePaneGrid } from "@/app/usePaneGrid";
 import { usePaneDrag } from "@/app/usePaneDrag";
 import { useQueuedPrompts } from "@/app/useQueuedPrompts";
 import { useStoredToggle } from "@/app/useStoredToggle";
-import { useAgentNotices, usePrimaryFollow } from "@/app/useWorkNotices";
+import { useAgentNotices } from "@/app/useAgentNotices";
+import { useSessionStore } from "@/app/useSessionStore";
+import { useWorktrees } from "@/app/useWorktrees";
 import {
   needsYou,
   type LoadedConfig,
@@ -110,7 +112,7 @@ export default function App() {
   // The Office view mounts on first open and then stays mounted behind the terminal, so its music and history survive.
   const officeSeen = useRef(false);
   if (view === "office") officeSeen.current = true;
-  const [worktrees, setWorktrees] = useState<Record<string, Worktree[]>>({});
+  const { worktrees, refreshWorktrees, worktreeStatus, worktreeDisk } = useWorktrees(recent);
   const [postCreate, setPostCreate] = useState("");
   const [maxBusy, setMaxBusy] = useState(3);
   const [settingsSection, setSettingsSection] = useState<Section>("appearance");
@@ -163,15 +165,6 @@ export default function App() {
     setNotice,
     setError,
   );
-  // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.
-  const worktreeStatus = useWorktreeStatus(Object.values(worktrees).flatMap((list) => list.map((w) => w.path)));
-  usePrimarySync(
-    Object.entries(worktrees).flatMap(([r, list]) => {
-      const b = primaryOf(r, list)?.branch;
-      return b ? [[r, b] as [string, string]] : [];
-    }),
-  );
-  const worktreeDisk = useWorktreeDisk(Object.values(worktrees).flatMap((list) => list.filter((w) => !w.prunable).map((w) => w.path)));
   const busyCount = Object.values(agents).filter((a) => a.status === "busy").length;
   const needCount = Object.values(agents).filter(needsYou).length;
   useEffect(() => {
@@ -188,54 +181,25 @@ export default function App() {
       .catch((e) => setError(String(e)));
   }, []);
 
-  // Worktrees can change outside the app, so reload them when the repo list changes and on window focus.
-  useEffect(() => {
-    const reload = () => recent.forEach((r) => void refreshWorktrees(r));
-    reload();
-    window.addEventListener("focus", reload);
-    return () => window.removeEventListener("focus", reload);
-  }, [recent]);
-
-  // Open the tabs of the last run, each Claude tab resuming its session. With nothing saved, open one shell tab.
-  const started = useRef(false);
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    if (presets.length === 0 || started.current) return;
-    started.current = true;
-    invoke<string | null>("load_session")
-      .then((json) => {
-        const saved: SavedSession | null = json ? JSON.parse(json) : null;
-        if (!saved || saved.tabs.length === 0) return addTab(presets[0]);
-        const opened: Tab[] = saved.tabs.map((s) => ({
-          id: crypto.randomUUID(),
-          seq: s.seq ?? nextSeq.current++,
-          title: s.title.replace(/ \d+$/, ""),
-          name: s.name ?? null,
-          muted: s.muted === true,
-          command: resumeCommand(s),
-          account: s.account,
-          repo: s.repo,
-          cwd: s.cwd,
-          pid: null,
-          exited: false,
-          run: 0,
-        }));
-        nextSeq.current = Math.max(nextSeq.current, ...opened.map((t) => (t.seq ?? -1) + 1));
-        setTabs(opened);
-        const current = opened[Math.min(saved.active, opened.length - 1)];
-        setRepo(current.repo);
-        setActiveId(current.id);
-        setGrid(saved.grid === true);
-        setPaneSplits(saved.splits ?? {});
-        setPanes((saved.panes ?? []).flatMap((i) => (opened[i] ? [opened[i].id] : [])));
-      })
-      .catch((e) => {
-        setError(tr("Không khôi phục được phiên trước: {error}", { error: String(e) }));
-        addTab(presets[0]);
-      })
-      // Same render as the tabs above, so the save below never sees an empty list.
-      .finally(() => setReady(true));
-  }, [presets]);
+  // The last run's tabs come back, and the open tabs are saved after every change.
+  const ready = useSessionStore({
+    presets,
+    rawTabs,
+    activeId,
+    agents,
+    grid,
+    paneSplits,
+    panes,
+    nextSeq,
+    addTab: (preset) => addTab(preset),
+    setTabs,
+    setRepo,
+    setActiveId,
+    setGrid,
+    setPaneSplits,
+    setPanes,
+    setError,
+  });
 
   // Prompts waiting for a new Claude tab to start. A session file means Claude is up (after the trust prompt, if the folder is new).
   // The prompt is pasted, never submitted: the user presses Enter.
@@ -251,12 +215,6 @@ export default function App() {
   const { queued, setQueued, dropQueued, reloadApp } = useQueuedPrompts(agents, setError);
 
   useAgentNotices(tabs, agents, worktrees);
-
-  // Save the open tabs after every change. Nothing is saved before the restore above has run.
-  const sessionJson = JSON.stringify(snapshot(rawTabs, activeId, agents, { grid, splits: paneSplits, paneIds: panes }));
-  useEffect(() => {
-    if (ready) invoke("save_session", { json: sessionJson }).catch(console.error);
-  }, [ready, sessionJson]);
 
   // The search bar belongs to one tab, so it closes when another tab becomes active.
   useEffect(() => setSearchOpen(false), [activeId]);
@@ -283,17 +241,6 @@ export default function App() {
     const unlisten = listen<string>("menu", (e) => menuActions.current[e.payload]?.());
     return () => void unlisten.then((off) => off());
   }, []);
-
-  async function refreshWorktrees(path: string) {
-    try {
-      const list = await invoke<Worktree[]>("worktree_list", { repo: path });
-      setWorktrees((prev) => ({ ...prev, [path]: list }));
-    } catch {
-      // The repo may have been moved or deleted. Keep the last known list.
-    }
-  }
-
-  usePrimaryFollow(worktrees, refreshWorktrees);
 
   /** The account new Claude tabs run with right now: the chosen one while multiple accounts are on, else the system one. */
   function claudeAccountNow(): string | null {

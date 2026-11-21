@@ -13,7 +13,7 @@ import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { browse } from "@/components/BrowserPanel";
-import { preview } from "@/components/PreviewPanel";
+import { preview } from "@/components/preview/common";
 import { splitLine } from "@/lib/preview";
 
 /** A file path (`text`, resolved under `base`) or a web link (`url`) clicked at (x, y). */

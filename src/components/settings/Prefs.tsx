@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { Bell, Check, Minus, Plus } from "lucide-react";
-import { OfficeAssets } from "@/components/OfficeAssets";
+import { OfficeAssets } from "@/components/office-assets/OfficeAssets";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Switch } from "@/components/ui/switch";
