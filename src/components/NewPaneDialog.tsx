@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { GitBranchPlus } from "lucide-react";
-import { basename, worktreeColor } from "@/components/Sidebar";
+import { basename, worktreeColor } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";

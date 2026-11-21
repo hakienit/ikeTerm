@@ -1,0 +1,254 @@
+import { Activity, BellOff, Cpu, GitBranch, RotateCw, Sparkles, Square, X } from "lucide-react";
+import { AgentDot, StatusPill, queueNote } from "@/components/AgentStatus";
+import { TabIcon } from "@/components/sidebar/TabRow";
+import { basename, loadPrimary, primaryOf, tabDir, worktreeColor } from "@/lib/worktrees";
+import { TerminalView } from "@/components/TerminalView";
+import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { tr } from "@/lib/i18n";
+import { contextWindow, freshCommand, modelName, tokensText } from "@/lib/session";
+import { usageText, type SessionInfo } from "@/lib/tracking";
+import { cn } from "@/lib/utils";
+import { needsYou, type AgentInfo, type Preset, type Tab, type TabUsage, type Worktree } from "@/types";
+
+const isMac = navigator.platform.startsWith("Mac");
+
+export type PaneProps = {
+  tab: Tab;
+  /** Place in the grid's order, or -1 when the tab is mounted but hidden. */
+  index: number;
+  /** Panes on screen. */
+  count: number;
+  /** First of three panes in the Deck layout: it spans both rows. */
+  tall: boolean;
+  active: boolean;
+  grid: boolean;
+  /** The worktrees of the tab's repo, for its branch chip; shown only in a grid of more than one pane. */
+  worktrees: Worktree[];
+  showRepo: boolean;
+  agent: AgentInfo | undefined;
+  usage: TabUsage | undefined;
+  info: SessionInfo | undefined;
+  liveCwd: string | null;
+  tasks: number;
+  monitors: number;
+  queued: boolean;
+  trace: string | undefined;
+  /** A pane is being dragged; this one is it; this one is where it would land. */
+  dragging: boolean;
+  dragged: boolean;
+  dropTarget: boolean;
+  presets: Preset[];
+  shellPreset: Preset | undefined;
+  onActivate: () => void;
+  onRename: () => void;
+  onDragStart: (e: React.PointerEvent) => void;
+  onTasks: () => void;
+  onStop: () => void;
+  onAsk: (trace: string) => void;
+  /** A stack trace found in the terminal's output, or null when it is gone. */
+  onTrace: (trace: string | null) => void;
+  onPatch: (patch: Partial<Tab>) => void;
+  onClose: () => void;
+  onSplit: (preset: Preset) => void;
+  onToggleGrid: () => void;
+  onLeaveGrid: () => void;
+};
+
+/** One terminal pane of the grid: its header (title, model, usage, status, actions), the terminal, the context bar, and its context menu. */
+export function Pane(p: PaneProps) {
+  const { tab: t, agent, info } = p;
+  const isShown = p.index >= 0;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <section
+          data-pane={t.id}
+          style={isShown ? { order: p.index } : undefined}
+          onMouseDown={p.onActivate}
+          className={cn(
+            "min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-terminal",
+            p.dragging && "select-none",
+            p.dragged && "opacity-60",
+            p.dropTarget && "ring-2 ring-primary",
+            isShown ? "flex" : "hidden",
+            p.tall && "row-span-2",
+            p.active && p.count > 1 && "border-ring shadow-[inset_0_2px_0_var(--primary)]",
+            needsYou(agent) && !p.active && "border-amber-500 shadow-[0_0_0_1px_var(--color-amber-500)]",
+          )}
+        >
+          <div
+            data-pane-header
+            onDoubleClick={(e) => !(e.target as HTMLElement).closest("button") && p.onRename()}
+            onPointerDown={p.count > 1 ? p.onDragStart : undefined}
+            title={p.count > 1 ? tr("Kéo thả lên pane khác để đổi chỗ") : undefined}
+            className={cn(
+              // A size container: as the pane narrows, model, usage and monitor info leave first, so the title, status and buttons keep fitting inside the padding.
+              "@container flex h-[42px] shrink-0 items-center gap-2.5 overflow-hidden border-b bg-sidebar px-3.5 text-xs text-muted-foreground",
+              p.count > 1 && "cursor-grab",
+              p.dragging && "cursor-grabbing",
+              p.active && "text-foreground",
+            )}
+          >
+            <TabIcon tab={t} className="size-3.5 shrink-0" />
+            <span className="min-w-16 flex-1 truncate">{t.title}</span>
+            {p.grid && p.count > 1 && t.repo && <PaneWorktree tab={t} list={p.worktrees} showRepo={p.showRepo} />}
+            {info?.model && (
+              <span className="shrink-0 truncate @max-[640px]:hidden" title={tr("Model và effort của phiên Claude")}>
+                {[modelName(info.model), info.effort].filter(Boolean).join(" · ")}
+              </span>
+            )}
+            {p.usage && (
+              <span title={tr("CPU và bộ nhớ của tab, gồm mọi tiến trình con")} className="shrink-0 tabular-nums @max-[520px]:hidden">
+                {usageText(p.usage)}
+              </span>
+            )}
+            {t.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
+            {p.tasks > 0 && (
+              <button
+                type="button"
+                className="flex shrink-0 items-center gap-1 rounded-[5px] bg-state-busy/15 px-1.5 py-0.5 text-[11px] text-state-busy hover:bg-state-busy/25"
+                aria-label={tr("{count} tác vụ nền", { count: p.tasks })}
+                title={tr("Lệnh nền và subagent đang chạy. Bấm để xem và dừng.")}
+                onClick={p.onTasks}
+              >
+                <Cpu className="size-3" />
+                <span className="@max-[560px]:hidden">{tr("{count} tác vụ nền", { count: p.tasks })}</span>
+                <span className="@min-[560px]:hidden">{p.tasks}</span>
+              </button>
+            )}
+            {p.monitors > 0 && (
+              <span className="flex shrink-0 items-center gap-1 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-[11px] text-primary @max-[560px]:hidden">
+                <Activity className="size-3" />
+                {tr("nhận từ {count} monitor", { count: p.monitors })}
+              </span>
+            )}
+            {t.exited ? (
+              <span className="shrink-0 rounded-full bg-state-error/15 px-2 py-0.5 text-state-error">{tr("Đã thoát")}</span>
+            ) : (
+              agent && (
+                <>
+                  <AgentDot agent={agent} />
+                  <StatusPill agent={agent} className="@max-[460px]:hidden" />
+                </>
+              )
+            )}
+            {p.queued && (
+              <span
+                title={agent ? queueNote(agent.status) : undefined}
+                className="shrink-0 rounded-full bg-state-shell/15 px-2 py-0.5 text-state-shell @max-[500px]:hidden"
+              >
+                {tr("1 prompt chờ")}
+              </span>
+            )}
+            {!t.exited && agent && (agent.status === "busy" || agent.status === "shell" || needsYou(agent)) && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={tr("Dừng {title} trong pane", { title: t.title })}
+                title={tr("Dừng việc đang làm (gửi Esc), giữ tab và phiên")}
+                onClick={p.onStop}
+              >
+                <Square />
+              </Button>
+            )}
+            {p.trace && (
+              <Button variant="ghost" size="xs" onClick={() => p.onAsk(p.trace!)}>
+                <Sparkles data-icon="inline-start" />
+                {tr("Hỏi Claude về lỗi")}
+              </Button>
+            )}
+            {t.exited && (
+              <Button variant="ghost" size="xs" onClick={() => p.onPatch({ exited: false, pid: null, command: freshCommand(t.command), run: t.run + 1 })}>
+                <RotateCw data-icon="inline-start" />
+                {tr("Mở lại")}
+              </Button>
+            )}
+            <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng {title}", { title: t.title })} onClick={p.onClose}>
+              <X />
+            </Button>
+          </div>
+          <div className="min-h-0 flex-1">
+            <TerminalView
+              key={t.run}
+              id={t.id}
+              command={t.command}
+              cwd={tabDir(t)}
+              liveCwd={p.liveCwd}
+              primary={t.repo ? (loadPrimary()[t.repo] ?? null) : null}
+              configDir={t.configDir ?? null}
+              active={p.active}
+              onSpawn={(pid) => p.onPatch({ pid })}
+              onExit={() => p.onPatch({ exited: true })}
+              onTrace={p.onTrace}
+              onTopic={(topic) => p.onPatch({ topic })}
+            />
+          </div>
+          {info?.contextUsed != null && <ContextBar used={info.contextUsed} />}
+        </section>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        {p.presets.map((preset) => (
+          <ContextMenuItem key={preset.name} onSelect={() => p.onSplit(preset)}>
+            {tr("Chia pane với {name}", { name: preset.name })}
+            {preset === p.shellPreset && <ContextMenuShortcut>{isMac ? "⌘D" : "Ctrl⇧D"}</ContextMenuShortcut>}
+          </ContextMenuItem>
+        ))}
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={p.onRename}>{tr("Đổi tên tab")}</ContextMenuItem>
+        <ContextMenuItem onSelect={() => p.onPatch({ muted: !t.muted })}>
+          {t.muted ? tr("Bật lại thông báo tab này") : tr("Tắt thông báo tab này")}
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={p.onToggleGrid}>{p.grid ? tr("Chỉ một pane") : tr("Xem lưới")}</ContextMenuItem>
+        {p.grid && p.count > 1 && isShown && <ContextMenuItem onSelect={p.onLeaveGrid}>{tr("Bỏ khỏi lưới, giữ tab")}</ContextMenuItem>}
+        <ContextMenuItem onSelect={p.onClose}>
+          {tr("Đóng pane")}
+          <ContextMenuShortcut>{isMac ? "⌘W" : "Ctrl⇧W"}</ContextMenuShortcut>
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+/** A Claude pane's footer: the context window used, as tokens and a percent with a meter. */
+function ContextBar({ used }: { used: number }) {
+  const c = contextWindow(used);
+  return (
+    <div
+      data-context-bar
+      className="flex h-7 shrink-0 items-center gap-2.5 border-t bg-sidebar px-3.5 text-xs text-muted-foreground tabular-nums"
+      title={tr("Context window của phiên. Cỡ cửa sổ là ước lượng: 1M khi phiên đã quá 200k.")}
+    >
+      <span>
+        Context {tokensText(c.used)}/{tokensText(c.limit)} tokens · {c.percent}%
+      </span>
+      <span className="h-1 w-24 overflow-hidden rounded-full bg-muted" aria-hidden>
+        <span
+          className={cn("block h-full rounded-full", c.percent >= 80 ? "bg-state-waiting" : "bg-primary")}
+          style={{ width: `${Math.min(100, c.percent)}%` }}
+        />
+      </span>
+    </div>
+  );
+}
+
+/** A pane's worktree in the grid: its colour and branch, with the repo when the grid mixes repos. */
+function PaneWorktree({ tab, list, showRepo }: { tab: Tab; list: Worktree[]; showRepo: boolean }) {
+  const dir = tabDir(tab) ?? tab.repo;
+  const wt = list.find((w) => w.path === dir) ?? list.find((w) => w.isMain);
+  if (!wt) return null;
+  const color = worktreeColor(wt.path, wt === primaryOf(tab.repo, list));
+  return (
+    <span
+      className="flex max-w-48 min-w-0 shrink items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] @max-[360px]:hidden"
+      style={{ color, background: `color-mix(in srgb, ${color} 15%, transparent)` }}
+      title={wt.path}
+    >
+      <GitBranch className="size-3 shrink-0" />
+      <span className="truncate">
+        {showRepo && tab.repo ? `${basename(tab.repo)} · ` : ""}
+        {wt.branch ?? basename(wt.path)}
+      </span>
+    </span>
+  );
+}

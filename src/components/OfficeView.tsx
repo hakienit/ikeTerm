@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { confirmDialog } from "@/components/ConfirmHost";
-import { basename, branchOf, tabDir } from "@/components/Sidebar";
+import { basename, branchOf, tabDir } from "@/lib/worktrees";
 import { hosts } from "@/lib/terminals";
 import { tr, useLang } from "@/lib/i18n";
 import { officeMode } from "@/lib/officeMode";

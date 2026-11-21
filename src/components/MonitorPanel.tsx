@@ -23,7 +23,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { basename } from "@/components/Sidebar";
+import { basename } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {

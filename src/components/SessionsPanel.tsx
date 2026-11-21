@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { History, Play, RefreshCw, Trash2, X } from "lucide-react";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { AgentDot, elapsed, useNow } from "@/components/AgentStatus";
-import { basename, tabDir } from "@/components/Sidebar";
+import { basename, tabDir } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { tr } from "@/lib/i18n";

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, ChevronDown, CircleAlert, FolderGit2, Inbox, LoaderCircle, Send, ShieldAlert } from "lucide-react";
-import { basename } from "@/components/Sidebar";
+import { basename } from "@/lib/worktrees";
 import { KIND_META, KindIcon, TOOL_COLOR } from "@/components/MonitorPanel";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";

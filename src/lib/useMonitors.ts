@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { basename } from "@/components/Sidebar";
+import { basename } from "@/lib/worktrees";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import {

@@ -1,0 +1,85 @@
+import {
+  Bell,
+  Bot,
+  Boxes,
+  ChartColumn,
+  FolderGit2,
+  Info,
+  Keyboard,
+  MessageSquareText,
+  Palette,
+  Plug,
+  SquareTerminal,
+  TerminalSquare,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
+
+/** A section of the Settings page. */
+export type Section =
+  | "appearance"
+  | "terminal"
+  | "notifications"
+  | "shortcuts"
+  | "agent"
+  | "accounts"
+  | "usage"
+  | "worktree"
+  | "presets"
+  | "snippets"
+  | "integrations"
+  | "assets"
+  | "about";
+
+export const GROUPS: { label: string; sections: { id: Section; label: string; icon: LucideIcon; description: string }[] }[] = [
+  {
+    label: "Chung",
+    sections: [
+      { id: "appearance", label: "Giao diện", icon: Palette, description: "Chọn ngôn ngữ và bảng màu. Áp dụng ngay và được nhớ cho lần mở sau." },
+      { id: "terminal", label: "Terminal", icon: SquareTerminal, description: "Cách terminal hiển thị. Áp dụng ngay cho mọi tab." },
+      { id: "notifications", label: "Thông báo", icon: Bell, description: "Thông báo hệ thống khi agent cần bạn lúc cửa sổ không được chọn." },
+      { id: "shortcuts", label: "Phím tắt", icon: Keyboard, description: "Phím tắt của ikeTerm. Trên Windows, ⌘ là Ctrl+Shift." },
+    ],
+  },
+  {
+    label: "Agent và worktree",
+    sections: [
+      { id: "agent", label: "Agent", icon: Bot, description: "Cách ikeTerm chạy và theo dõi tab Claude Code." },
+      { id: "accounts", label: "Tài khoản", icon: Users, description: "Tài khoản Claude mà tab claude dùng." },
+      {
+        id: "usage",
+        label: "Usage",
+        icon: ChartColumn,
+        description: "Token đã dùng, không phải tiền. Không có số quota còn lại. Ước lượng từ transcript của Claude Code.",
+      },
+      { id: "worktree", label: "Worktree", icon: FolderGit2, description: "Nơi tạo worktree mới và lệnh chạy cho nó." },
+      { id: "presets", label: "Preset", icon: TerminalSquare, description: "Loại tab trong menu +. Dấu nháy giữ khoảng trắng trong một tham số." },
+      { id: "snippets", label: "Prompt đã lưu", icon: MessageSquareText, description: "Prompt mở bằng Cmd+Shift+P, dán vào tab đang chọn." },
+    ],
+  },
+  {
+    label: "Monitor",
+    sections: [
+      {
+        id: "integrations",
+        label: "Tích hợp",
+        icon: Plug,
+        description:
+          "Jira, Sentry, GitLab và GitHub mà monitor đọc. Token nằm trong Keychain (macOS) hoặc Credential Manager (Windows), không nằm trong config.json.",
+      },
+    ],
+  },
+  {
+    label: "Khác",
+    sections: [
+      {
+        id: "assets",
+        label: "Asset Office",
+        icon: Boxes,
+        description: "Nhân vật, hoạt cảnh, vật liệu và nội thất mà Office view vẽ, kèm nguồn và giấy phép.",
+      },
+      { id: "about", label: "Giới thiệu", icon: Info, description: "Phiên bản và nơi ikeTerm lưu dữ liệu." },
+    ],
+  },
+];
+export const SECTIONS = GROUPS.flatMap((g) => g.sections);

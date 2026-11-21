@@ -1,6 +1,6 @@
 import { Sparkles, TerminalSquare } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
-import { basename } from "@/components/Sidebar";
+import { basename } from "@/lib/worktrees";
 import type { Preset } from "@/types";
 import { tr } from "@/lib/i18n";
 

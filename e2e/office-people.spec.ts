@@ -11,6 +11,9 @@ test("with the people file, the Office seats a person for every agent and Settin
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await installTauri(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null }, 4001: { status: "idle", sessionId: "b", name: null } } });
+  // the avatar files read are counted from resource timing, whose buffer keeps 250 entries: the dev server serves every
+  // module as its own file, so the app alone can fill it before the Office opens
+  await page.addInitScript(() => performance.setResourceTimingBufferSize(5000));
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
   for (let i = 0; i < 2; i++) {

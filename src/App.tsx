@@ -2,68 +2,59 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ConfirmHost, confirmDialog } from "@/components/ConfirmHost";
-import { Activity, BellOff, Cpu, FolderOpen, GitBranch, Plus, RotateCw, Sparkles, Square, TerminalSquare, TriangleAlert, X } from "lucide-react";
 import { BrowserPanel } from "@/components/BrowserPanel";
 import { PreviewPanel } from "@/components/PreviewPanel";
 import { ChangesPanel } from "@/components/ChangesPanel";
-import { KIND_META, MonitorPanel, clock, everyText, monitorSummary } from "@/components/MonitorPanel";
+import { MonitorPanel } from "@/components/MonitorPanel";
 import { MonitorDialog } from "@/components/MonitorDialog";
 import { TasksPanel } from "@/components/TasksPanel";
 import { SessionsPanel } from "@/components/SessionsPanel";
 import { NewPaneDialog } from "@/components/NewPaneDialog";
-import { jiraSecret, sentrySecret, setPlatform, setTranslator, TOOL_NAME, type Monitor } from "@/lib/monitor";
-import { useMonitors, type InboxItem } from "@/lib/useMonitors";
+import { setPlatform, setTranslator } from "@/lib/monitor";
 import { FanOutDialog } from "@/components/FanOutDialog";
 import { JumpDialog } from "@/components/JumpDialog";
 import { AskPanel } from "@/components/AskPanel";
 import { NewTaskDialog, type NewWorkspace } from "@/components/NewTaskDialog";
-import { autoRenameOn, primarySyncOn, branchFromTopic } from "@/lib/workspaceName";
 import { SnippetDialog } from "@/components/SnippetDialog";
 import { SearchBar } from "@/components/SearchBar";
 import { QuickLaunch } from "@/components/QuickLaunch";
-import { AgentDot, StatusPill, queueNote, stuckNote } from "@/components/AgentStatus";
-import { Sidebar, TabIcon, basename, branchOf, loadPrimary, primaryOf, tabDir, worktreeColor } from "@/components/Sidebar";
+import { Sidebar } from "@/components/sidebar/Sidebar";
+import { basename, branchOf, primaryOf, tabDir } from "@/lib/worktrees";
 import { TopBar, type View } from "@/components/TopBar";
-import { SettingsPage, type Section } from "@/components/SettingsPage";
+import { SettingsPage } from "@/components/settings/SettingsPage";
+import type { Section } from "@/components/settings/sections";
 import { RenameDialog } from "@/components/RenameDialog";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { AgentsBoard } from "@/components/AgentsBoard";
 // three.js is large, so the Office view loads on first use.
 const OfficeView = lazy(() => import("@/components/OfficeView"));
-import { TerminalView } from "@/components/TerminalView";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Toaster } from "@/components/Toaster";
 import { toast } from "@/lib/toast";
-import { Button } from "@/components/ui/button";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Kbd } from "@/components/ui/kbd";
 import { tr, useLang } from "@/lib/i18n";
-import { contextWindow, freshCommand, isClaudeCommand, modelName, resumeCommand, snapshot, tokensText, type SavedSession } from "@/lib/session";
-import { bracketedPaste, submitPrompt } from "@/lib/paste";
-import { notifyDone, notifyOn } from "@/lib/notify";
-import { gb, memoryLevel, type MemoryLevel } from "@/lib/memory";
+import { freshCommand, isClaudeCommand, resumeCommand, snapshot, type SavedSession } from "@/lib/session";
+import { bracketedPaste } from "@/lib/paste";
 import { shellQuote } from "@/lib/shellQuote";
-import { terminals, zoomFont } from "@/lib/terminals";
-import {
-  usageText,
-  useAgents,
-  useBackgroundSessions,
-  useSessionInfo,
-  useSystemMemory,
-  useSessionActivity,
-  useShellInfo,
-  useTabUsage,
-  useWorktreeDisk,
-  usePrimarySync,
-  useWorktreeStatus,
-} from "@/lib/tracking";
+import { terminals } from "@/lib/terminals";
+import { useAgents, useSessionInfo, useSessionActivity, useShellInfo, useTabUsage, useWorktreeDisk, usePrimarySync, useWorktreeStatus } from "@/lib/tracking";
 import { withLabels } from "@/lib/tabName";
 import { cn } from "@/lib/utils";
-import { PaneDividers, usePaneSplits, type Splits } from "@/components/PaneDividers";
+import { PaneDividers, type Splits } from "@/components/PaneDividers";
+import { EmptyWorkspace } from "@/app/EmptyWorkspace";
+import { Pane } from "@/app/Pane";
+import { StatusFooter } from "@/app/StatusFooter";
+import { useAppKeys } from "@/app/useAppKeys";
+import { useAutoBranches } from "@/app/useAutoBranches";
+import { useBackgroundWork } from "@/app/useBackgroundWork";
+import { useMemoryWatch } from "@/app/useMemoryWatch";
+import { useMonitorBridge } from "@/app/useMonitorBridge";
+import { MAX_PANES, usePaneGrid } from "@/app/usePaneGrid";
+import { usePaneDrag } from "@/app/usePaneDrag";
+import { useQueuedPrompts } from "@/app/useQueuedPrompts";
+import { useStoredToggle } from "@/app/useStoredToggle";
+import { useAgentNotices, usePrimaryFollow } from "@/app/useWorkNotices";
 import {
   needsYou,
   type LoadedConfig,
@@ -81,13 +72,6 @@ const isMac = navigator.platform.startsWith("Mac");
 // Monitor prompts follow the app language; custom commands run in PowerShell on Windows.
 setTranslator(tr);
 setPlatform(navigator.platform.startsWith("Win"));
-const mod = isMac ? "⌘" : "Ctrl⇧";
-const MAX_PANES = 16;
-/** Smallest pane the grid lays out, in px: about 40 columns and 10 rows of a 13 px terminal. */
-const PANE_MIN_W = 320;
-const PANE_MIN_H = 200;
-// Cmd +/-/0 on macOS, Ctrl +/-/0 on Windows. Shift is allowed because "+" needs it on most layouts.
-const ZOOM_KEYS: Record<string, number> = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1, Digit0: 0, Numpad0: 0 };
 
 type Ask = { key: string; tabId: string; selection: string; question: string; cwd: string | null };
 
@@ -120,10 +104,6 @@ export default function App() {
   /** Tabs in the pane grid, in pane order: any worktree of any repo. Empty: the selected repo's tabs. */
   const [panes, setPanes] = useState<string[]>([]);
   const [newPaneOpen, setNewPaneOpen] = useState(false);
-  const visibleRef = useRef<string[]>([]);
-  const gridRef = useRef(false);
-  /** The pane that had focus last, which a tab picked from outside the grid replaces. */
-  const lastPane = useRef<string | null>(null);
   /** Divider positions of the pane grid, per layout. Saved with the session. */
   const [paneSplits, setPaneSplits] = useState<Record<string, Splits>>({});
   const [view, setView] = useState<View>("terminal");
@@ -154,33 +134,14 @@ export default function App() {
     if (!settingsOpen) invoke<ClaudeAccount[]>("claude_accounts").then(setAccounts, () => setAccounts([]));
   }, [settingsOpen]);
   const [config, setConfig] = useState<LoadedConfig | null>(null);
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("iketerm.sidebarCollapsed") === "1");
-  const toggleCollapsed = () =>
-    setCollapsed((c) => {
-      localStorage.setItem("iketerm.sidebarCollapsed", c ? "0" : "1");
-      return !c;
-    });
+  const [collapsed, toggleCollapsed] = useStoredToggle("iketerm.sidebarCollapsed");
   const [renaming, setRenaming] = useState<Tab | null>(null);
   const [newTaskRepo, setNewTaskRepo] = useState<string | null>(null);
 
   const agents = useAgents(rawTabs);
   const shells = useShellInfo(rawTabs);
   const usage = useTabUsage(rawTabs);
-  // Memory of every tab's process tree against the Mac's: warn before the machine starts to swap and stall.
-  const system = useSystemMemory();
-  const tabsBytes = Object.values(usage).reduce((n, u) => n + u.rssKb * 1024, 0);
-  const memLevel = system ? memoryLevel(tabsBytes, system.totalBytes, system.freePercent) : "ok";
-  const lastMemLevel = useRef<MemoryLevel>("ok");
-  useEffect(() => {
-    if (memLevel !== "ok" && lastMemLevel.current === "ok" && notifyOn("waiting"))
-      notifyDone(
-        tr("Máy sắp hết RAM: các tab ikeTerm dùng {used}, máy còn {free}% trống. Đóng bớt tab hoặc lệnh nền.", {
-          used: gb(tabsBytes),
-          free: system?.freePercent ?? 0,
-        }),
-      ).catch(console.error);
-    lastMemLevel.current = memLevel;
-  }, [memLevel]);
+  const memory = useMemoryWatch(usage);
   const tabs = useMemo(() => withLabels(rawTabs, agents, shells), [rawTabs, agents, shells]);
   // Tabs of the current repo, in strip order. Other repos' tabs stay mounted but hidden.
   const shown = tabs.filter((t) => t.repo === repo);
@@ -195,39 +156,12 @@ export default function App() {
   // ---------- Background work: commands and subagents of each agent tab, and `--bg` sessions ----------
   const [tasksOpen, setTasksOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
-  const allBackground = useBackgroundSessions();
-  const tabSessions = new Set(Object.values(agents).map((a) => a.sessionId));
-  const background = allBackground.filter((b) => !tabSessions.has(b.sessionId));
-  const runningTasks = (id: string) => {
-    const act = agents[id]?.sessionId ? activity[agents[id].sessionId!] : undefined;
-    return (act?.tasks.filter((k) => k.running).length ?? 0) + (act?.subagents.filter((s) => !s.finished).length ?? 0);
-  };
-  const tasksCount = agentTabs.reduce((n, t) => n + runningTasks(t.id), 0) + background.length;
-  async function stopTask(tab: Tab, taskId: string) {
-    if (!tab.pid) return;
-    try {
-      const n = await invoke<number>("task_stop", { pid: tab.pid, task: taskId });
-      setNotice(n > 0 ? tr("Đã dừng lệnh nền {id}.", { id: taskId }) : tr("Lệnh nền {id} đã kết thúc từ trước.", { id: taskId }), "success");
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-  async function stopBackground(pid: number) {
-    const ok = await confirmDialog(tr("Dừng phiên Claude chạy nền này? Việc đang làm dở sẽ bị ngắt."), { title: tr("Dừng phiên"), kind: "warning" }).catch(
-      () => false,
-    );
-    if (ok) await invoke("background_session_stop", { pid }).catch((e) => setError(String(e)));
-  }
-  const runningSubagents = useMemo(
-    () =>
-      Object.fromEntries(
-        agentTabs.flatMap((t) => {
-          const sid = agents[t.id]?.sessionId;
-          const n = sid ? (activity[sid]?.subagents.filter((s) => !s.finished).length ?? 0) : 0;
-          return n > 0 ? [[t.id, n]] : [];
-        }),
-      ),
-    [agentTabs, agents, activity],
+  const { background, runningTasks, tasksCount, stopTask, stopBackground, runningSubagents } = useBackgroundWork(
+    agentTabs,
+    agents,
+    activity,
+    setNotice,
+    setError,
   );
   // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.
   const worktreeStatus = useWorktreeStatus(Object.values(worktrees).flatMap((list) => list.map((w) => w.path)));
@@ -314,55 +248,9 @@ export default function App() {
     }
   }, [agents]);
 
-  // One prompt per tab, sent when its agent turns idle. ponytail: lives in memory, so a restart drops it. Persist if people queue long jobs.
-  const [queued, setQueued] = useState<Record<string, string>>({});
-  const dropQueued = (id: string) => setQueued(({ [id]: _, ...rest }) => rest);
-  useEffect(() => {
-    for (const [id, prompt] of Object.entries(queued)) {
-      if (agents[id]?.status !== "idle") continue;
-      dropQueued(id);
-      submitPrompt(id, prompt).catch((e) => setError(String(e)));
-    }
-  }, [agents, queued]);
+  const { queued, setQueued, dropQueued, reloadApp } = useQueuedPrompts(agents, setError);
 
-  // Queued prompts live in memory, so closing the window loses them. Ask first. ponytail: Cmd+Q on macOS skips the close event and is not guarded.
-  const queuedCount = useRef(0);
-  queuedCount.current = Object.keys(queued).length;
-  useEffect(() => {
-    const unlisten = getCurrentWindow().onCloseRequested(async (e) => {
-      const count = queuedCount.current;
-      // Cancel takes focus, so Enter or Esc keeps the window and the prompts.
-      const quit =
-        count === 0 ||
-        (await confirmDialog(tr("Còn {count} prompt xếp hàng chưa gửi. Thoát sẽ mất chúng.", { count }), {
-          title: tr("Thoát ikeTerm"),
-          kind: "warning",
-          okLabel: tr("Thoát"),
-          cancelLabel: tr("Ở lại"),
-        }));
-      if (!quit) e.preventDefault();
-    });
-    return () => void unlisten.then((off) => off());
-  }, []);
-
-  // An agent that goes from busy to idle while the window is not focused: tell the user.
-  // ponytail: polling stops while the window is hidden or minimized, so those cases get no notice.
-  const lastStatus = useRef<Record<string, string>>({});
-  useEffect(() => {
-    for (const t of tabs) {
-      const now = agents[t.id]?.status;
-      const branch = branchOf(t, worktrees);
-      const where = branch ? ` (${branch})` : "";
-      if (lastStatus.current[t.id] === "busy" && now === "idle" && !document.hasFocus() && !t.muted && notifyOn("done")) {
-        notifyDone(tr("{title} đã xong{where}", { title: t.title, where })).catch(console.error);
-      }
-      if (lastStatus.current[t.id] !== "waiting" && now === "waiting" && !document.hasFocus() && !t.muted && notifyOn("waiting")) {
-        notifyDone(tr("{title} cần bạn{where}", { title: t.title, where })).catch(console.error);
-      }
-      if (now) lastStatus.current[t.id] = now;
-      else delete lastStatus.current[t.id];
-    }
-  }, [agents]);
+  useAgentNotices(tabs, agents, worktrees);
 
   // Save the open tabs after every change. Nothing is saved before the restore above has run.
   const sessionJson = JSON.stringify(snapshot(rawTabs, activeId, agents, { grid, splits: paneSplits, paneIds: panes }));
@@ -388,20 +276,6 @@ export default function App() {
     return () => void unlisten.then((fn) => fn());
   }, [activeId]);
 
-  // Cmd+R (Ctrl+Shift+R) reloads the page. The open tabs are saved on every change and come back; queued prompts do not.
-  async function reloadApp() {
-    const count = queuedCount.current;
-    const go =
-      count === 0 ||
-      (await confirmDialog(tr("Còn {count} prompt xếp hàng chưa gửi. Tải lại sẽ mất chúng.", { count }), {
-        title: tr("Tải lại ikeTerm"),
-        kind: "warning",
-        okLabel: tr("Tải lại"),
-        cancelLabel: tr("Ở lại"),
-      }));
-    if (go) location.reload();
-  }
-
   // The macOS app menu's own items (Settings…, Reload) arrive as a `menu` event.
   const menuActions = useRef<Record<string, () => void>>({});
   menuActions.current = { settings: () => openSettings(), reload: () => void reloadApp() };
@@ -409,76 +283,6 @@ export default function App() {
     const unlisten = listen<string>("menu", (e) => menuActions.current[e.payload]?.());
     return () => void unlisten.then((off) => off());
   }, []);
-
-  // Keys are caught in the capture phase so the terminal never sees them.
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      // Zoom uses plain Ctrl on Windows, so it is checked before the Ctrl+Shift rule below.
-      const zoomKey = isMac ? e.metaKey : e.ctrlKey;
-      const zoom = zoomKey && !e.altKey ? ZOOM_KEYS[e.code] : undefined;
-      if (zoom !== undefined) {
-        zoomFont(zoom);
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
-      const modifier = isMac ? e.metaKey : e.ctrlKey && e.shiftKey;
-      // The Settings page covers the app, so app shortcuts wait until it closes.
-      if (!modifier || settingsOpen) return;
-      const digit = /^Digit([1-9])$/.exec(e.code);
-      if (e.code === "KeyT" && presets.length > 0) {
-        setLaunchOpen(true);
-      } else if (e.code === "KeyW" && activeId) {
-        closeTab(activeId);
-      } else if (e.code === "KeyA" && e.shiftKey) {
-        openAsk();
-      } else if (e.code === "KeyU" && e.shiftKey) {
-        openSettings("usage");
-      } else if (e.code === "KeyP" && e.shiftKey && activeId) {
-        setSnippetsOpen(true);
-      } else if (e.code === "KeyG" && e.shiftKey) {
-        setChangesOpen((o) => !o);
-      } else if (e.code === "KeyN" && !e.shiftKey) {
-        setNewTaskRepo(active?.repo ?? repo ?? recent[0] ?? "");
-      } else if (e.code === "KeyN" && e.shiftKey) {
-        // Next agent that waits on you, in any repo, wrapping around after the active tab.
-        const waiting = tabs.filter((t) => needsYou(agents[t.id]) && t.id !== activeId);
-        if (waiting.length === 0) return;
-        const from = tabs.findIndex((t) => t.id === activeId);
-        selectTab(waiting.find((t) => tabs.indexOf(t) > from) ?? waiting[0]);
-      } else if (e.code === "KeyB" && e.shiftKey) {
-        // Back to the tab the last fan-out sent to, the first one still open.
-        const sent = tabs.find((t) => lastSent.current.includes(t.id));
-        if (!sent) return;
-        selectTab(sent);
-      } else if (e.code === "KeyV" && e.shiftKey) {
-        togglePreview();
-      } else if (e.code === "KeyJ") {
-        setJumpOpen(true);
-      } else if (e.code === "KeyR" && !(isMac && e.shiftKey)) {
-        void reloadApp();
-      } else if (e.code === "Comma") {
-        openSettings();
-      } else if (e.code === "KeyB" && !e.shiftKey && view !== "office") {
-        // in the Office, ⌘B hides the Office's own menu instead
-        toggleCollapsed();
-      } else if (e.code === "KeyD" && e.shiftKey) {
-        setNewPaneOpen(true);
-      } else if (e.code === "KeyD" && active) {
-        splitPane(shellPreset, active);
-      } else if (e.code === "KeyF" && activeId) {
-        setSearchOpen(true);
-      } else if (digit && shown[Number(digit[1]) - 1]) {
-        setActiveId(shown[Number(digit[1]) - 1].id);
-      } else {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-    }
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [presets, tabs, activeId, repo, agents, settingsOpen, view]);
 
   async function refreshWorktrees(path: string) {
     try {
@@ -489,30 +293,7 @@ export default function App() {
     }
   }
 
-  // Each repo's primary worktree follows its upstream (as in Orca): fetched and fast-forwarded every few minutes when it
-  // has no edits or commits of its own. Rust leaves anything else as it is.
-  const worktreesNow = useRef(worktrees);
-  worktreesNow.current = worktrees;
-  useEffect(() => {
-    const sync = () => {
-      if (!primarySyncOn()) return;
-      for (const [r, list] of Object.entries(worktreesNow.current)) {
-        const p = primaryOf(r, list);
-        if (!p || p.prunable) continue;
-        invoke<{ branch: string; pulled: number }>("primary_sync", { path: p.path }).then(
-          (s) => {
-            if (!s?.pulled) return;
-            void refreshWorktrees(r);
-            toast.info(tr("Primary {repo} đã cập nhật {branch} (+{n} commit).", { repo: basename(r), branch: s.branch, n: s.pulled }));
-          },
-          () => {}, // no upstream, offline, detached: try again next time
-        );
-      }
-    };
-    const first = setTimeout(sync, 20_000);
-    const timer = setInterval(sync, 5 * 60_000);
-    return () => (clearTimeout(first), clearInterval(timer));
-  }, []);
+  usePrimaryFollow(worktrees, refreshWorktrees);
 
   /** The account new Claude tabs run with right now: the chosen one while multiple accounts are on, else the system one. */
   function claudeAccountNow(): string | null {
@@ -550,53 +331,6 @@ export default function App() {
     }
     setGrid(true);
     addTab(preset, from.repo, from.cwd);
-  }
-
-  /** Drag state of a pane being moved by its header. Pointer events, not HTML5 drag and drop: Tauri's file-drop handler eats the latter in the webview. */
-  const [drag, setDrag] = useState<{ from: string; over: string | null } | null>(null);
-  function startPaneDrag(e: React.PointerEvent, id: string) {
-    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
-    const [x0, y0] = [e.clientX, e.clientY];
-    let moved = false;
-    let over: string | null = null;
-    const paneAt = (x: number, y: number) => {
-      const hit = document.elementsFromPoint(x, y).find((el) => el.closest("[data-pane]"));
-      return hit?.closest("[data-pane]")?.getAttribute("data-pane") ?? null;
-    };
-    const move = (ev: PointerEvent) => {
-      // A few pixels of wiggle is a click, not a drag.
-      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
-      moved = true;
-      const hit = paneAt(ev.clientX, ev.clientY);
-      over = hit === id ? null : hit;
-      setDrag({ from: id, over });
-    };
-    const end = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", end);
-      setDrag(null);
-    };
-    const up = () => {
-      end();
-      // The tab order follows too, so the sidebar and ⌘1–9 match what is on screen.
-      if (moved && over) {
-        if (grid) swapPanes(id, over);
-        swapTabs(id, over);
-      }
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", end);
-  }
-
-  function swapTabs(a: string, b: string) {
-    setTabs((prev) => {
-      const next = [...prev];
-      const [i, j] = [next.findIndex((t) => t.id === a), next.findIndex((t) => t.id === b)];
-      if (i >= 0 && j >= 0) [next[i], next[j]] = [next[j], next[i]];
-      return next;
-    });
   }
 
   function patchTab(id: string, patch: Partial<Tab>) {
@@ -706,62 +440,6 @@ export default function App() {
     addTab({ name: claude.name, command: [...freshCommand(claude.command), "--resume", s.sessionId] }, target, cwd);
   }
 
-  /** Swaps two panes of the grid, or puts `id` (from the sidebar) where `over` is. */
-  function swapPanes(id: string, over: string) {
-    setPanes((p) => {
-      const next = [...(p.length ? p : visibleRef.current)];
-      const [i, j] = [next.indexOf(id), next.indexOf(over)];
-      if (j < 0) return next;
-      if (i >= 0) [next[i], next[j]] = [next[j], next[i]];
-      else next[j] = id;
-      return next;
-    });
-  }
-
-  /** Drags a tab row from the sidebar: dropped on a pane it takes that pane's place, dropped elsewhere on the grid it becomes a new pane. */
-  const [sideDrag, setSideDrag] = useState<{ tab: Tab; x: number; y: number; over: string | null; grid: boolean } | null>(null);
-  function dragFromSidebar(tab: Tab, e: React.PointerEvent) {
-    if (e.button !== 0) return;
-    const [x0, y0] = [e.clientX, e.clientY];
-    let moved = false;
-    let last: { over: string | null; grid: boolean } = { over: null, grid: false };
-    const move = (ev: PointerEvent) => {
-      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 8) return;
-      moved = true;
-      const els = document.elementsFromPoint(ev.clientX, ev.clientY);
-      const pane =
-        els
-          .find((el) => el.closest("[data-pane]"))
-          ?.closest("[data-pane]")
-          ?.getAttribute("data-pane") ?? null;
-      last = { over: pane, grid: els.some((el) => el.closest("[data-pane-grid]")) };
-      setSideDrag({ tab, x: ev.clientX, y: ev.clientY, ...last });
-    };
-    const end = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", end);
-      setSideDrag(null);
-    };
-    const up = () => {
-      end();
-      if (!moved || !last.grid) return;
-      const current = panes.length ? panes : visibleRef.current;
-      setGrid(true);
-      setView("terminal");
-      if (last.over && last.over !== tab.id) swapPanes(tab.id, last.over);
-      else if (!current.includes(tab.id)) {
-        if (current.length >= MAX_PANES) return setError(tr("Tối đa {max} pane (lưới 4×4). Đóng bớt tab rồi chia tiếp.", { max: MAX_PANES }));
-        setPanes([...current, tab.id]);
-      }
-      setRepo(tab.repo);
-      setActiveId(tab.id);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", end);
-  }
-
   function selectTab(tab: Tab) {
     setRepo(tab.repo);
     setActiveId(tab.id);
@@ -829,38 +507,8 @@ export default function App() {
     return wt.path;
   }
 
-  // Branches ikeTerm named itself, by worktree path. Once a Claude tab there has a session title, the branch takes it (as Orca does).
-  const [autoBranches, setAutoBranches] = useState<Record<string, { repo: string; branch: string }>>(() => {
-    try {
-      return JSON.parse(localStorage.getItem("iketerm.autoBranches") ?? "{}");
-    } catch {
-      return {};
-    }
-  });
-  useEffect(() => localStorage.setItem("iketerm.autoBranches", JSON.stringify(autoBranches)), [autoBranches]);
-  const renamingBranch = useRef(new Set<string>());
-  useEffect(() => {
-    for (const [path, { repo: target, branch }] of Object.entries(autoBranches)) {
-      const topic = rawTabs.find((t) => t.command.length > 0 && tabDir(t) === path && t.topic)?.topic;
-      if (!topic || renamingBranch.current.has(path)) continue;
-      const to = branchFromTopic(topic);
-      if (!to || !autoRenameOn()) continue;
-      renamingBranch.current.add(path);
-      const forget = () =>
-        setAutoBranches(({ [path]: _, ...rest }) => {
-          renamingBranch.current.delete(path);
-          return rest;
-        });
-      // Renamed, pushed or switched since: either way it is done, never tried again.
-      invoke<string>("branch_rename", { path, from: branch, to }).then(
-        () => void refreshWorktrees(target).then(forget),
-        (e) => {
-          toast.warning(tr("Không đổi được tên branch {branch}: {error}", { branch, error: String(e) }));
-          forget();
-        },
-      );
-    }
-  }, [rawTabs, autoBranches]);
+  // Branches ikeTerm named itself take the session's title once a Claude tab there has one.
+  const setAutoBranches = useAutoBranches(rawTabs, refreshWorktrees);
 
   /** "New workspace" closes at once; the worktree is made in the background, with a notice while it runs (as in Orca). */
   function createWorkspace(w: NewWorkspace) {
@@ -916,167 +564,25 @@ export default function App() {
   const claudeTabs = tabs.filter((t) => t.command.length > 0 && !t.exited);
 
   // ---------- Monitors: fetch on a schedule, send what changed to a Claude tab ----------
-  const [monitorOpen, setMonitorOpen] = useState(() => localStorage.getItem("iketerm.monitorOpen") === "1");
-  const toggleMonitor = () =>
-    setMonitorOpen((o) => {
-      localStorage.setItem("iketerm.monitorOpen", o ? "0" : "1");
-      return !o;
-    });
-  const [browserOpen, setBrowserOpen] = useState(() => localStorage.getItem("iketerm.browserOpen") === "1");
-  const toggleBrowser = () =>
-    setBrowserOpen((o) => {
-      localStorage.setItem("iketerm.browserOpen", o ? "0" : "1");
-      return !o;
-    });
-  const [previewOpen, setPreviewOpen] = useState(() => localStorage.getItem("iketerm.previewOpen") === "1");
-  const togglePreview = () =>
-    setPreviewOpen((o) => {
-      localStorage.setItem("iketerm.previewOpen", o ? "0" : "1");
-      return !o;
-    });
-  // a file shown in ikePreview from a terminal opens its panel
-  useEffect(() => {
-    const show = () =>
-      setPreviewOpen((o) => {
-        if (!o) localStorage.setItem("iketerm.previewOpen", "1");
-        return true;
-      });
-    window.addEventListener("iketerm:preview", show);
-    return () => window.removeEventListener("iketerm:preview", show);
-  }, []);
-  // a link opened in ikeTerm's browser from a terminal opens the panel too
-  useEffect(() => {
-    const show = () =>
-      setBrowserOpen((o) => {
-        if (!o) localStorage.setItem("iketerm.browserOpen", "1");
-        return true;
-      });
-    window.addEventListener("iketerm:browse", show);
-    return () => window.removeEventListener("iketerm:browse", show);
-  }, []);
-  const [monitorEdit, setMonitorEdit] = useState<Monitor | "new" | null>(null);
-  const [toolsReady, setToolsReady] = useState({ glab: false, gh: false, jira: false, sentry: false });
-  // Checked again each time the dialog opens, so a sign-in done meanwhile counts.
-  useEffect(() => {
-    for (const t of ["glab", "gh"] as const)
-      invoke<{ signedIn: boolean }>("tool_status", { tool: t }).then(
-        (s) => setToolsReady((r) => ({ ...r, [t]: s.signedIn })),
-        () => {},
-      );
-    const host = config?.jira?.host;
-    if (host)
-      invoke<boolean>("secret_exists", { name: jiraSecret(host) }).then(
-        (ok) => setToolsReady((r) => ({ ...r, jira: ok })),
-        () => {},
-      );
-    const sentryHost = config?.sentry?.host;
-    if (sentryHost)
-      invoke<boolean>("secret_exists", { name: sentrySecret(sentryHost) }).then(
-        (ok) => setToolsReady((r) => ({ ...r, sentry: ok })),
-        () => {},
-      );
-  }, [monitorEdit, config?.jira?.host, config?.sentry?.host]);
-  const skipsPermissions = (t: Tab) => [...t.command, ...(config?.claudeArgs ?? [])].includes("--dangerously-skip-permissions");
-  /** The open tab a monitor sends to: its session first, then its name. */
-  const monitorTab = (m: Monitor) =>
-    claudeTabs.find((t) => t.repo === m.repo && !!m.target?.sessionId && agents[t.id]?.sessionId === m.target.sessionId) ??
-    claudeTabs.find((t) => t.repo === m.repo && t.title === m.target?.name);
-  /** Submits now when the tab is idle with nothing queued, else adds to its queued prompt. */
-  function sendMonitorPrompt(id: string, prompt: string): "sent" | "queued" {
-    if (agents[id]?.status === "idle" && !(id in queued)) {
-      submitPrompt(id, prompt).catch((e) => setError(String(e)));
-      return "sent";
-    }
-    setQueued((q) => ({ ...q, [id]: q[id] ? `${q[id]}\n\n${prompt}` : prompt }));
-    return "queued";
-  }
-  const monitors = useMonitors(
-    { jira: config?.jira ?? null, sentry: config?.sentry ?? null },
-    (m, prompt) => {
-      if (m.deliver === "inbox") return "held";
-      const tab = monitorTab(m);
-      // Text from outside should not reach a tab that runs every tool without asking: it waits for the user.
-      if (tab) return skipsPermissions(tab) ? "held" : sendMonitorPrompt(tab.id, prompt);
-      const claude = presets.find((p) => isClaudeCommand(p.command));
-      if (m.whenClosed !== "open" || !claude) return "held";
-      const id = addTab(claude, m.repo, null);
-      setQueued((q) => ({ ...q, [id]: prompt }));
-      return "queued";
-    },
-    (m, count) => {
-      if (!document.hasFocus() && notifyOn("done")) notifyDone(tr("Monitor {name}: {count} sự kiện", { name: m.name, count })).catch(console.error);
-    },
-  );
-  function sendInbox(item: InboxItem, tabId?: string) {
-    const m = monitors.monitors.find((x) => x.id === item.monitorId);
-    const tab = tabId ? claudeTabs.find((t) => t.id === tabId) : m && monitorTab(m);
-    if (!tab) {
-      setError(tr("Không thấy tab {name} đang mở. Mở lại tab đó hoặc chọn Tab khác.", { name: m?.target?.name ?? "" }));
-      return;
-    }
-    sendMonitorPrompt(tab.id, item.prompt);
-    monitors.takeInbox(item.id);
-    monitors.logSent(item, tab.title);
-  }
-  // Agent → agent: a source tab reaching the chosen state (done, needs you, maybe stuck) fires the monitor.
-  const agentState = useRef<Record<string, string>>({});
-  useEffect(() => {
-    for (const t of claudeTabs) {
-      const a = agents[t.id];
-      if (!a) continue;
-      const state = stuckNote(a, Date.now()) ? "stuck" : a.status;
-      const before = agentState.current[t.id];
-      agentState.current[t.id] = state;
-      if (!before || before === state) continue;
-      for (const m of monitors.monitors) {
-        if (m.kind !== "agent" || !m.on || m.repo !== t.repo || (m.params.when ?? "idle") !== state) continue;
-        if (m.params.source !== a.sessionId && m.params.source !== t.title && m.params.sourceName !== t.title) continue;
-        void fireAgentMonitor(m, t, a.sessionId);
-      }
-    }
-  }, [agents]);
-  async function fireAgentMonitor(m: Monitor, t: Tab, sessionId: string | null) {
-    const state = { idle: tr("đã xong lượt"), waiting: tr("đang cần bạn"), stuck: tr("có thể đang kẹt") }[m.params.when ?? "idle"] ?? "";
-    let text = tr("Tab {name} {state}.", { name: t.title, state });
-    if (m.params.include !== "none" && sessionId) {
-      const digest = await invoke<{ messages: { role: string; text: string }[] } | null>("session_digest", { sessionId }).catch(() => null);
-      const last = digest?.messages.filter((x) => x.role === "agent").at(-1)?.text;
-      if (last) text += `\n${last.slice(0, 3000)}`;
-    }
-    monitors.fire(m, [{ text }]);
-  }
-  const monitorTabsOf = (r: string) =>
-    claudeTabs.filter((t) => t.repo === r).map((t) => ({ id: t.id, title: t.title, sessionId: agents[t.id]?.sessionId ?? null }));
-  const monitorCounts: Record<string, number> = {};
-  for (const m of monitors.monitors) {
-    const t = m.on ? monitorTab(m) : undefined;
-    if (t) monitorCounts[t.id] = (monitorCounts[t.id] ?? 0) + 1;
-  }
-  const monitorBadge = monitors.inbox.length + Object.keys(monitors.errors).length;
-  const officeMonitors = monitors.monitors.map((m) => ({
-    id: m.id,
-    name: m.name,
-    project: basename(m.repo),
-    kind: tr(KIND_META[m.kind].label),
-    tool: TOOL_NAME[m.tool],
-    params: monitorSummary(m),
-    every: everyText(m),
-    state: (!m.on ? "paused" : monitors.errors[m.id] ? "error" : "ok") as "ok" | "error" | "paused",
-    error: monitors.errors[m.id] ?? null,
-    targetId: monitorTab(m)?.id ?? null,
-    targetName: m.target?.name ?? "—",
-    deliver: m.deliver,
-    last: monitors.lastRun[m.id] ? clock(monitors.lastRun[m.id]) : null,
-  }));
-  const officeMonitorEvents = monitors.events
-    .filter((e) => e.status !== "baseline")
-    .slice(0, 50)
-    .map((e) => {
-      const m = monitors.monitors.find((x) => x.id === e.monitorId);
-      return { id: e.id, monitorId: e.monitorId, text: e.text, targetId: m ? (monitorTab(m)?.id ?? null) : null, time: clock(e.at) };
-    });
+  const [monitorOpen, toggleMonitor] = useStoredToggle("iketerm.monitorOpen");
+  // a link opened in ikeTerm's browser from a terminal opens the panel, and a file shown in ikePreview its own
+  const [browserOpen, toggleBrowser] = useStoredToggle("iketerm.browserOpen", "iketerm:browse");
+  const [previewOpen, togglePreview] = useStoredToggle("iketerm.previewOpen", "iketerm:preview");
+  const {
+    monitors,
+    monitorEdit,
+    setMonitorEdit,
+    toolsReady,
+    skipsPermissions,
+    sendMonitorPrompt,
+    sendInbox,
+    monitorTabsOf,
+    monitorCounts,
+    monitorBadge,
+    officeMonitors,
+    officeMonitorEvents,
+  } = useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError });
 
-  // Grid shows the repo's tabs side by side, up to MAX_PANES (4x4). Otherwise only the active tab.
   const active = shown.find((t) => t.id === activeId);
   /** What ⌘D opens: the preset without a command, else the first one. */
   const shellPreset = presets.find((p) => p.command.length === 0) ?? presets[0];
@@ -1094,55 +600,61 @@ export default function App() {
   // Branch of the active tab's worktree, for the top bar.
   const activeWorktree = active && repo ? worktrees[repo]?.find((w) => w.path === (tabDir(active) ?? "")) : undefined;
   const branch = (activeWorktree ?? (repo ? worktrees[repo]?.find((w) => w.isMain) : undefined))?.branch ?? null;
-  // Size of the pane area, so the grid can drop columns before panes get too small.
-  const mainRef = useRef<HTMLElement>(null);
-  // Only how many columns and rows fit is kept, so dragging the window or a panel re-renders the app only when that changes.
-  const [fit, setFit] = useState({ cols: 0, rows: 0 });
-  useEffect(() => {
-    const el = mainRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => {
-      const cols = Math.max(1, Math.floor((e.contentRect.width - 14) / (PANE_MIN_W + 14)));
-      const rows = Math.max(1, Math.floor((e.contentRect.height - 14) / (PANE_MIN_H + 14)));
-      setFit((f) => (f.cols === cols && f.rows === rows ? f : { cols, rows }));
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  const byId = new Map(tabs.map((t) => [t.id, t]));
-  const chosen = panes.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
-  const visible = grid ? (chosen.length ? chosen.slice(0, MAX_PANES) : shown.slice(0, MAX_PANES)) : active ? [active] : [];
-  // A tab picked outside the grid takes the place of the pane that had focus, so the active tab is never hidden.
-  if (grid && active && !visible.includes(active)) {
-    const slot = visible.findIndex((t) => t.id === lastPane.current);
-    visible[slot >= 0 ? slot : Math.min(visible.length, MAX_PANES - 1)] = active;
-  }
-  if (grid && active) lastPane.current = active.id;
-  const n = visible.length;
-  // 1 column for 1 pane, 2 up to 4 panes, then the nearest square, at most 4. Three panes use
-  // the Deck layout: one tall pane on the left, two stacked on the right.
-  const fullCols = n <= 1 ? 1 : n <= 4 ? 2 : Math.min(4, Math.ceil(Math.sqrt(n)));
-  // A small window takes fewer columns, so no pane is narrower than PANE_MIN_W. Rows that do not fit scroll.
-  const cols = Math.min(fullCols, fit.cols || fullCols);
-  const fitted = cols < fullCols;
-  const rows = n === 3 && !fitted ? 2 : Math.max(1, Math.ceil(n / cols));
-  const scrolls = fit.rows > 0 && rows > fit.rows;
-  const reflowed = fitted || scrolls;
-  // Keep that swap: the grid's panes follow what is on screen.
-  const visibleIds = visible.map((t) => t.id).join();
-  useEffect(() => {
-    if (grid && chosen.length && visibleIds !== chosen.map((t) => t.id).join()) setPanes(visibleIds.split(","));
-  }, [grid, visibleIds]);
-  visibleRef.current = visible.map((t) => t.id);
-  gridRef.current = grid;
-  const { splits, set: setSplits, template } = usePaneSplits(cols, rows, paneSplits, setPaneSplits);
+  const { mainRef, visible, fitted, scrolls, reflowed, splits, setSplits, gridStyle, visibleRef, gridRef } = usePaneGrid(
+    tabs,
+    shown,
+    active,
+    grid,
+    panes,
+    setPanes,
+    paneSplits,
+    setPaneSplits,
+  );
+  const { drag, sideDrag, startPaneDrag, dragFromSidebar } = usePaneDrag({
+    grid,
+    panes,
+    visibleRef,
+    setPanes,
+    setTabs,
+    setGrid,
+    setView,
+    setRepo,
+    setActiveId,
+    setError,
+  });
   // Model, effort and context of the agent sessions on screen, for the pane headers and the status bar.
   const sessionInfo = useSessionInfo(visible.flatMap((t) => (agents[t.id]?.sessionId ? [agents[t.id].sessionId!] : [])));
   const infoOf = (t: Tab) => (agents[t.id]?.sessionId ? sessionInfo[agents[t.id].sessionId!] : undefined);
-  // Split handles belong to the full grid; a reflowed grid has equal tracks and no handles.
-  const gridStyle = reflowed
-    ? { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(${PANE_MIN_H}px, 1fr))` }
-    : { gridTemplateColumns: template(splits.cols), gridTemplateRows: template(splits.rows) };
+  useAppKeys({
+    settingsOpen,
+    presets,
+    shellPreset,
+    tabs,
+    shown,
+    activeId,
+    active,
+    repo,
+    recent,
+    agents,
+    view,
+    lastSent,
+    setActiveId,
+    selectTab,
+    closeTab: (id) => void closeTab(id),
+    splitPane,
+    openAsk: () => openAsk(),
+    openSettings,
+    reloadApp: () => void reloadApp(),
+    toggleCollapsed,
+    togglePreview,
+    setLaunchOpen,
+    setSnippetsOpen,
+    setChangesOpen,
+    setNewTaskRepo,
+    setJumpOpen,
+    setNewPaneOpen,
+    setSearchOpen,
+  });
 
   return (
     <>
@@ -1246,7 +758,7 @@ export default function App() {
             )}
             {searchOpen && activeId && <SearchBar key={activeId} tabId={activeId} onClose={() => setSearchOpen(false)} />}
             <main ref={mainRef} className="relative min-h-0 flex-1">
-              {n > 1 && !reflowed && <PaneDividers splits={splits} onChange={setSplits} rowsRightOnly={n === 3} />}
+              {visible.length > 1 && !reflowed && <PaneDividers splits={splits} onChange={setSplits} rowsRightOnly={visible.length === 3} />}
               {/* `isolate` keeps xterm's z-indexed layers (the WebGL link canvas) under the Agents board, which would otherwise eat its clicks. */}
               <div
                 data-pane-grid
@@ -1258,166 +770,44 @@ export default function App() {
                 style={gridStyle}
               >
                 {tabs.map((t) => {
-                  const shownIndex = visible.findIndex((v) => v.id === t.id);
-                  const isShown = shownIndex >= 0;
+                  const index = visible.findIndex((v) => v.id === t.id);
                   return (
-                    <ContextMenu key={t.id}>
-                      <ContextMenuTrigger asChild>
-                        <section
-                          data-pane={t.id}
-                          style={isShown ? { order: shownIndex } : undefined}
-                          onMouseDown={() => setActiveId(t.id)}
-                          className={cn(
-                            "min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-terminal",
-                            drag && "select-none",
-                            drag?.from === t.id && "opacity-60",
-                            (drag?.over === t.id || sideDrag?.over === t.id) && "ring-2 ring-primary",
-                            isShown ? "flex" : "hidden",
-                            isShown && visible.length === 3 && !fitted && shownIndex === 0 && "row-span-2",
-                            t.id === activeId && visible.length > 1 && "border-ring shadow-[inset_0_2px_0_var(--primary)]",
-                            needsYou(agents[t.id]) && t.id !== activeId && "border-amber-500 shadow-[0_0_0_1px_var(--color-amber-500)]",
-                          )}
-                        >
-                          <div
-                            data-pane-header
-                            onDoubleClick={(e) => !(e.target as HTMLElement).closest("button") && setRenaming(t)}
-                            onPointerDown={visible.length > 1 ? (e) => startPaneDrag(e, t.id) : undefined}
-                            title={visible.length > 1 ? tr("Kéo thả lên pane khác để đổi chỗ") : undefined}
-                            className={cn(
-                              // A size container: as the pane narrows, model, usage and monitor info leave first, so the title, status and buttons keep fitting inside the padding.
-                              "@container flex h-[42px] shrink-0 items-center gap-2.5 overflow-hidden border-b bg-sidebar px-3.5 text-xs text-muted-foreground",
-                              visible.length > 1 && "cursor-grab",
-                              drag && "cursor-grabbing",
-                              t.id === activeId && "text-foreground",
-                            )}
-                          >
-                            <TabIcon tab={t} className="size-3.5 shrink-0" />
-                            <span className="min-w-16 flex-1 truncate">{t.title}</span>
-                            {grid && visible.length > 1 && t.repo && (
-                              <PaneWorktree tab={t} list={worktrees[t.repo] ?? []} showRepo={visible.some((v) => v.repo !== t.repo)} />
-                            )}
-                            {infoOf(t)?.model && (
-                              <span className="shrink-0 truncate @max-[640px]:hidden" title={tr("Model và effort của phiên Claude")}>
-                                {[modelName(infoOf(t)!.model!), infoOf(t)!.effort].filter(Boolean).join(" · ")}
-                              </span>
-                            )}
-                            {usage[t.id] && (
-                              <span title={tr("CPU và bộ nhớ của tab, gồm mọi tiến trình con")} className="shrink-0 tabular-nums @max-[520px]:hidden">
-                                {usageText(usage[t.id])}
-                              </span>
-                            )}
-                            {t.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
-                            {runningTasks(t.id) > 0 && (
-                              <button
-                                type="button"
-                                className="flex shrink-0 items-center gap-1 rounded-[5px] bg-state-busy/15 px-1.5 py-0.5 text-[11px] text-state-busy hover:bg-state-busy/25"
-                                aria-label={tr("{count} tác vụ nền", { count: runningTasks(t.id) })}
-                                title={tr("Lệnh nền và subagent đang chạy. Bấm để xem và dừng.")}
-                                onClick={() => setTasksOpen(true)}
-                              >
-                                <Cpu className="size-3" />
-                                <span className="@max-[560px]:hidden">{tr("{count} tác vụ nền", { count: runningTasks(t.id) })}</span>
-                                <span className="@min-[560px]:hidden">{runningTasks(t.id)}</span>
-                              </button>
-                            )}
-                            {monitorCounts[t.id] > 0 && (
-                              <span className="flex shrink-0 items-center gap-1 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-[11px] text-primary @max-[560px]:hidden">
-                                <Activity className="size-3" />
-                                {tr("nhận từ {count} monitor", { count: monitorCounts[t.id] })}
-                              </span>
-                            )}
-                            {t.exited ? (
-                              <span className="shrink-0 rounded-full bg-state-error/15 px-2 py-0.5 text-state-error">{tr("Đã thoát")}</span>
-                            ) : (
-                              agents[t.id] && (
-                                <>
-                                  <AgentDot agent={agents[t.id]} />
-                                  <StatusPill agent={agents[t.id]} className="@max-[460px]:hidden" />
-                                </>
-                              )
-                            )}
-                            {t.id in queued && (
-                              <span
-                                title={agents[t.id] ? queueNote(agents[t.id].status) : undefined}
-                                className="shrink-0 rounded-full bg-state-shell/15 px-2 py-0.5 text-state-shell @max-[500px]:hidden"
-                              >
-                                {tr("1 prompt chờ")}
-                              </span>
-                            )}
-                            {!t.exited && agents[t.id] && (agents[t.id].status === "busy" || agents[t.id].status === "shell" || needsYou(agents[t.id])) && (
-                              <Button
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label={tr("Dừng {title} trong pane", { title: t.title })}
-                                title={tr("Dừng việc đang làm (gửi Esc), giữ tab và phiên")}
-                                onClick={() => stopAgent(t.id)}
-                              >
-                                <Square />
-                              </Button>
-                            )}
-                            {traces[t.id] && (
-                              <Button variant="ghost" size="xs" onClick={() => openAsk(traces[t.id], t.id)}>
-                                <Sparkles data-icon="inline-start" />
-                                {tr("Hỏi Claude về lỗi")}
-                              </Button>
-                            )}
-                            {t.exited && (
-                              <Button
-                                variant="ghost"
-                                size="xs"
-                                onClick={() => patchTab(t.id, { exited: false, pid: null, command: freshCommand(t.command), run: t.run + 1 })}
-                              >
-                                <RotateCw data-icon="inline-start" />
-                                {tr("Mở lại")}
-                              </Button>
-                            )}
-                            <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng {title}", { title: t.title })} onClick={() => void closeTab(t.id)}>
-                              <X />
-                            </Button>
-                          </div>
-                          <div className="min-h-0 flex-1">
-                            <TerminalView
-                              key={t.run}
-                              id={t.id}
-                              command={t.command}
-                              cwd={tabDir(t)}
-                              liveCwd={shells[t.id]?.cwd ?? null}
-                              primary={t.repo ? (loadPrimary()[t.repo] ?? null) : null}
-                              configDir={t.configDir ?? null}
-                              active={t.id === activeId}
-                              onSpawn={(pid) => patchTab(t.id, { pid })}
-                              onExit={() => patchTab(t.id, { exited: true })}
-                              onTrace={(trace) => setTrace(t.id, trace)}
-                              onTopic={(topic) => patchTab(t.id, { topic })}
-                            />
-                          </div>
-                          {infoOf(t)?.contextUsed != null && <ContextBar used={infoOf(t)!.contextUsed!} />}
-                        </section>
-                      </ContextMenuTrigger>
-                      <ContextMenuContent>
-                        {presets.map((p) => (
-                          <ContextMenuItem key={p.name} onSelect={() => splitPane(p, t)}>
-                            {tr("Chia pane với {name}", { name: p.name })}
-                            {p === shellPreset && <ContextMenuShortcut>{isMac ? "⌘D" : "Ctrl⇧D"}</ContextMenuShortcut>}
-                          </ContextMenuItem>
-                        ))}
-                        <ContextMenuSeparator />
-                        <ContextMenuItem onSelect={() => setRenaming(t)}>{tr("Đổi tên tab")}</ContextMenuItem>
-                        <ContextMenuItem onSelect={() => patchTab(t.id, { muted: !t.muted })}>
-                          {t.muted ? tr("Bật lại thông báo tab này") : tr("Tắt thông báo tab này")}
-                        </ContextMenuItem>
-                        <ContextMenuItem onSelect={() => setGrid((g) => !g)}>{grid ? tr("Chỉ một pane") : tr("Xem lưới")}</ContextMenuItem>
-                        {grid && visible.length > 1 && isShown && (
-                          <ContextMenuItem onSelect={() => setPanes(visible.filter((v) => v.id !== t.id).map((v) => v.id))}>
-                            {tr("Bỏ khỏi lưới, giữ tab")}
-                          </ContextMenuItem>
-                        )}
-                        <ContextMenuItem onSelect={() => void closeTab(t.id)}>
-                          {tr("Đóng pane")}
-                          <ContextMenuShortcut>{isMac ? "⌘W" : "Ctrl⇧W"}</ContextMenuShortcut>
-                        </ContextMenuItem>
-                      </ContextMenuContent>
-                    </ContextMenu>
+                    <Pane
+                      key={t.id}
+                      tab={t}
+                      index={index}
+                      count={visible.length}
+                      tall={index === 0 && visible.length === 3 && !fitted}
+                      active={t.id === activeId}
+                      grid={grid}
+                      worktrees={t.repo ? (worktrees[t.repo] ?? []) : []}
+                      showRepo={visible.some((v) => v.repo !== t.repo)}
+                      agent={agents[t.id]}
+                      usage={usage[t.id]}
+                      info={infoOf(t)}
+                      liveCwd={shells[t.id]?.cwd ?? null}
+                      tasks={runningTasks(t.id)}
+                      monitors={monitorCounts[t.id] ?? 0}
+                      queued={t.id in queued}
+                      trace={traces[t.id]}
+                      dragging={!!drag}
+                      dragged={drag?.from === t.id}
+                      dropTarget={drag?.over === t.id || sideDrag?.over === t.id}
+                      presets={presets}
+                      shellPreset={shellPreset}
+                      onActivate={() => setActiveId(t.id)}
+                      onRename={() => setRenaming(t)}
+                      onDragStart={(e) => startPaneDrag(e, t.id)}
+                      onTasks={() => setTasksOpen(true)}
+                      onStop={() => stopAgent(t.id)}
+                      onAsk={(trace) => openAsk(trace, t.id)}
+                      onTrace={(trace) => setTrace(t.id, trace)}
+                      onPatch={(patch) => patchTab(t.id, patch)}
+                      onClose={() => void closeTab(t.id)}
+                      onSplit={(p) => splitPane(p, t)}
+                      onToggleGrid={() => setGrid((g) => !g)}
+                      onLeaveGrid={() => setPanes(visible.filter((v) => v.id !== t.id).map((v) => v.id))}
+                    />
                   );
                 })}
               </div>
@@ -1463,49 +853,8 @@ export default function App() {
                   onTasks={() => setTasksOpen(true)}
                 />
               )}
-              {view === "terminal" && visible.length === 0 && !ready && (
-                <div role="status" aria-label={tr("Đang tải")} className="absolute inset-0 flex flex-col gap-3 p-6">
-                  <div className="h-3 w-2/5 animate-pulse rounded bg-muted motion-reduce:animate-none" />
-                  <div className="h-3 w-1/4 animate-pulse rounded bg-muted motion-reduce:animate-none" />
-                </div>
-              )}
-              {view === "terminal" && visible.length === 0 && ready && (
-                <Empty className="absolute inset-0">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <TerminalSquare />
-                    </EmptyMedia>
-                    <EmptyTitle>{repo ? basename(repo) : "ikeTerm"}</EmptyTitle>
-                    <EmptyDescription>
-                      {repo ? tr("Repo này chưa có tab nào. Mở một tab để bắt đầu.") : tr("Chọn repo ở thanh bên, hoặc mở một tab Shell.")}
-                    </EmptyDescription>
-                  </EmptyHeader>
-                  <EmptyContent>
-                    <div className="flex flex-wrap justify-center gap-2">
-                      {presets.map((p) => (
-                        <Button key={p.name} variant="outline" size="sm" onClick={() => addTab(p)}>
-                          <Plus data-icon="inline-start" />
-                          {p.name}
-                        </Button>
-                      ))}
-                      <Button variant="ghost" size="sm" onClick={() => void openRepo()}>
-                        <FolderOpen data-icon="inline-start" />
-                        {tr("Mở thư mục…")}
-                      </Button>
-                    </div>
-                    <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      <span>
-                        <Kbd>{mod}T</Kbd> {tr("mở nhanh")}
-                      </span>
-                      <span>
-                        <Kbd>{mod}W</Kbd> {tr("đóng tab")}
-                      </span>
-                      <span>
-                        <Kbd>{mod}1–9</Kbd> {tr("chuyển tab")}
-                      </span>
-                    </p>
-                  </EmptyContent>
-                </Empty>
+              {view === "terminal" && visible.length === 0 && (
+                <EmptyWorkspace ready={ready} repo={repo} presets={presets} onAdd={(p) => addTab(p)} onOpenRepo={() => void openRepo()} />
               )}
             </main>
             {ask && <AskPanel key={ask.key} tabId={ask.tabId} selection={ask.selection} question={ask.question} cwd={ask.cwd} onClose={() => setAsk(null)} />}
@@ -1666,46 +1015,7 @@ export default function App() {
           }}
         />
         <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
-        <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t bg-sidebar px-4 text-xs text-muted-foreground">
-          <span className="flex min-w-0 items-center gap-1.5" title={repo ?? undefined}>
-            <FolderOpen className="size-3.5 shrink-0" />
-            <span className="truncate">{repo ?? tr("Không thuộc repo")}</span>
-          </span>
-          <span className="flex shrink-0 items-center gap-3 tabular-nums">
-            {branch && (
-              <span className="flex items-center gap-1" title={tr("Branch của worktree đang chọn")}>
-                <GitBranch className="size-3.5" />
-                {branch}
-              </span>
-            )}
-            {system && (
-              <span
-                className={cn("flex items-center gap-1", memLevel === "warn" && "text-amber-500", memLevel === "danger" && "text-state-error")}
-                title={tr(
-                  "RAM của mọi tab (agent, subagent, lệnh nền, dev server) và phần RAM còn trống của máy. Cảnh báo khi các tab dùng quá nửa RAM hoặc máy còn dưới 20%.",
-                )}
-              >
-                {memLevel !== "ok" && <TriangleAlert className="size-3.5" />}
-                {tr("RAM máy {used}/{total} ({free}% trống) · tab {tabs}", {
-                  used: gb((system.totalBytes * (100 - system.freePercent)) / 100),
-                  total: gb(system.totalBytes),
-                  free: system.freePercent,
-                  tabs: gb(tabsBytes),
-                })}
-              </span>
-            )}
-            {busyCount > maxBusy && (
-              <span
-                className="flex items-center gap-1 text-amber-500"
-                title={tr("Nhiều agent chạy cùng lúc dùng quota nhanh hơn. Ngưỡng maxBusyAgents trong config.json.")}
-              >
-                <TriangleAlert className="size-3.5" />
-                {tr("{count} agent đang chạy (ngưỡng {max})", { count: busyCount, max: maxBusy })}
-              </span>
-            )}
-            {shown.length} tab
-          </span>
-        </footer>
+        <StatusFooter repo={repo} branch={branch} memory={memory} busyCount={busyCount} maxBusy={maxBusy} tabCount={shown.length} />
       </div>
       {/* Outside the inert app shell, so the page stays usable. Mounted only while open, so the form starts from the saved config each time. */}
       {config && settingsOpen && (
@@ -1727,48 +1037,5 @@ export default function App() {
       <ConfirmHost />
       <Toaster />
     </>
-  );
-}
-
-/** A Claude pane's footer: the context window used, as tokens and a percent with a meter. */
-function ContextBar({ used }: { used: number }) {
-  const c = contextWindow(used);
-  return (
-    <div
-      data-context-bar
-      className="flex h-7 shrink-0 items-center gap-2.5 border-t bg-sidebar px-3.5 text-xs text-muted-foreground tabular-nums"
-      title={tr("Context window của phiên. Cỡ cửa sổ là ước lượng: 1M khi phiên đã quá 200k.")}
-    >
-      <span>
-        Context {tokensText(c.used)}/{tokensText(c.limit)} tokens · {c.percent}%
-      </span>
-      <span className="h-1 w-24 overflow-hidden rounded-full bg-muted" aria-hidden>
-        <span
-          className={cn("block h-full rounded-full", c.percent >= 80 ? "bg-state-waiting" : "bg-primary")}
-          style={{ width: `${Math.min(100, c.percent)}%` }}
-        />
-      </span>
-    </div>
-  );
-}
-
-/** A pane's worktree in the grid: its colour and branch, with the repo when the grid mixes repos. */
-function PaneWorktree({ tab, list, showRepo }: { tab: Tab; list: Worktree[]; showRepo: boolean }) {
-  const dir = tabDir(tab) ?? tab.repo;
-  const wt = list.find((w) => w.path === dir) ?? list.find((w) => w.isMain);
-  if (!wt) return null;
-  const color = worktreeColor(wt.path, wt === primaryOf(tab.repo, list));
-  return (
-    <span
-      className="flex max-w-48 min-w-0 shrink items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] @max-[360px]:hidden"
-      style={{ color, background: `color-mix(in srgb, ${color} 15%, transparent)` }}
-      title={wt.path}
-    >
-      <GitBranch className="size-3 shrink-0" />
-      <span className="truncate">
-        {showRepo && tab.repo ? `${basename(tab.repo)} · ` : ""}
-        {wt.branch ?? basename(wt.path)}
-      </span>
-    </span>
   );
 }

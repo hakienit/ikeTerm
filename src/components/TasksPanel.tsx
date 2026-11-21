@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Bot, CircleStop, Cpu, LoaderCircle, Square, TerminalSquare, X } from "lucide-react";
-import { basename } from "@/components/Sidebar";
+import { basename } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";

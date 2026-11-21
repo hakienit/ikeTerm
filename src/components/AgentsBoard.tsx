@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Square } from "lucide-react";
 import { StatusPill, elapsed, queueNote, useNow } from "@/components/AgentStatus";
-import { branchOf } from "@/components/Sidebar";
+import { branchOf } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { tr } from "@/lib/i18n";

@@ -1,0 +1,235 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { ArrowLeft, LoaderCircle, Search } from "lucide-react";
+import { confirmDialog } from "@/components/ConfirmHost";
+import { UsagePanel } from "@/components/UsageView";
+import { AccountsSection } from "@/components/settings/Accounts";
+import { AppearanceSection } from "@/components/settings/Appearance";
+import { AgentSection, PresetsSection, SnippetsSection, WorktreeSection } from "@/components/settings/ConfigSections";
+import { initial, parseEnv, problem } from "@/components/settings/form";
+import { Integrations } from "@/components/settings/Integrations";
+import { AboutSection, AssetsSection, NotificationsSection, ShortcutsSection, TerminalSection } from "@/components/settings/Prefs";
+import { GROUPS, SECTIONS, type Section } from "@/components/settings/sections";
+import { Query } from "@/components/settings/ui";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { splitArgs } from "@/lib/args";
+import { tr } from "@/lib/i18n";
+import { toast } from "@/lib/toast";
+import { cn } from "@/lib/utils";
+import type { LoadedConfig } from "@/types";
+
+const isMac = navigator.platform.startsWith("Mac");
+
+type Props = {
+  /** The config as last loaded. The form starts from it each time the page opens. */
+  config: LoadedConfig;
+  /** The repo selected in the sidebar, whose guessed commands are shown. */
+  repo: string | null;
+  onSaved: (config: LoadedConfig) => void;
+  onClose: () => void;
+  /** Opens a tab that signs a new account in, with that account's config dir. */
+  onSignIn: (configDir: string) => void;
+  /** Makes claude tabs run with this account (null: the system one) and restarts the open ones. */
+  onSwitchAccount: (configDir: string | null, name: string) => void;
+  /** The section to open on. Usage opens from the top bar and from ⌘⇧U. */
+  initialSection?: Section;
+};
+
+/**
+ * Settings as a page over the whole window: a searchable list of sections on the left, rows of settings on the right.
+ * Appearance, Terminal, Notifications and the Office slider are per-machine preferences that apply at once.
+ * The rest edits config.json; a save bar shows while there are unsaved changes. Keys the form does not show stay as they are.
+ */
+export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitchAccount, initialSection = "appearance" }: Props) {
+  const [section, setSection] = useState<Section>(initialSection);
+  const [query, setQuery] = useState("");
+  const [saved, setSaved] = useState(() => initial(config));
+  const [form, setForm] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  const dirty = JSON.stringify(form) !== JSON.stringify(saved);
+  const invalid = problem(form.presets, form.snippets, form.maxBusy, form.claudeEnv);
+  const searching = query.trim() !== "";
+
+  // Esc leaves the page, unless an open menu or dialog took it first.
+  const leaveRef = useRef(leave);
+  useEffect(() => {
+    leaveRef.current = leave;
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        void leaveRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  async function save() {
+    if (invalid || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await invoke<LoadedConfig>("save_config", {
+        patch: {
+          presets: form.presets.map((p) => ({ name: p.name.trim(), command: splitArgs(p.text) })),
+          snippets: form.snippets.map((s) => ({ name: s.name.trim(), text: s.text })),
+          worktreeRoot: form.worktreeRoot.trim() || null,
+          worktreePostCreate: form.postCreate.trim(),
+          compareCommand: form.compare.trim(),
+          maxBusyAgents: Number(form.maxBusy.trim()),
+          claudeFullscreen: form.fullscreen,
+          claudeArgs: splitArgs(form.claudeArgs),
+          claudeEnv: parseEnv(form.claudeEnv).env,
+        },
+      });
+      onSaved(next);
+      const fresh = initial(next);
+      setSaved(fresh);
+      setForm(fresh);
+      toast.success(tr("Đã lưu cài đặt."));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function leave() {
+    if (busy) return;
+    if (dirty && !(await confirmDialog(tr("Bỏ các thay đổi chưa lưu?"), { title: tr("Cài đặt"), kind: "warning" }))) return;
+    onClose();
+  }
+
+  const body: Record<Section, ReactNode> = {
+    usage: <UsagePanel />,
+    integrations: <Integrations config={config} onSaved={onSaved} />,
+    appearance: <AppearanceSection />,
+    terminal: <TerminalSection />,
+    notifications: <NotificationsSection />,
+    shortcuts: <ShortcutsSection />,
+    agent: <AgentSection form={form} set={set} />,
+    accounts: <AccountsSection config={config} onSignIn={onSignIn} onSwitchAccount={onSwitchAccount} onError={setError} />,
+    worktree: <WorktreeSection form={form} set={set} repo={repo} />,
+    presets: <PresetsSection form={form} set={set} />,
+    snippets: <SnippetsSection form={form} set={set} />,
+    assets: <AssetsSection />,
+    about: <AboutSection />,
+  };
+
+  const sectionView = (id: Section) => {
+    const s = SECTIONS.find((x) => x.id === id)!;
+    return (
+      <section key={id} aria-labelledby={`settings-${id}`} className={cn("flex flex-col gap-4", id !== "usage" && "[&:not(:has([data-setting-row]))]:hidden")}>
+        <header className="flex flex-col gap-1">
+          <h2 id={`settings-${id}`} className="text-lg font-semibold">
+            {tr(s.label)}
+          </h2>
+          <p className="text-sm text-muted-foreground">{tr(s.description)}</p>
+        </header>
+        {body[id]}
+      </section>
+    );
+  };
+
+  return (
+    <section aria-label={tr("Cài đặt")} className="fixed inset-0 z-40 flex flex-col bg-background text-foreground">
+      {/* Top strip: same height as the app's, holds the macOS window buttons and drags the window. */}
+      <div data-tauri-drag-region className={cn("flex h-12 shrink-0 items-center gap-3 border-b bg-sidebar pr-4", isMac ? "pl-20" : "pl-4")}>
+        <Button variant="ghost" size="sm" onClick={() => void leave()} autoFocus>
+          <ArrowLeft data-icon="inline-start" />
+          {tr("Quay lại")}
+        </Button>
+        <span data-tauri-drag-region className="text-sm font-semibold">
+          {tr("Cài đặt")}
+        </span>
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <nav aria-label={tr("Mục cài đặt")} className="flex w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r bg-sidebar p-3">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              aria-label={tr("Tìm cài đặt")}
+              placeholder={tr("Tìm cài đặt")}
+              className="pl-8"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          {GROUPS.map((g) => (
+            <div key={g.label} className="flex flex-col gap-0.5">
+              <span className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">{tr(g.label)}</span>
+              {g.sections.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-current={!searching && s.id === section ? "page" : undefined}
+                  onClick={() => {
+                    setQuery("");
+                    setSection(s.id);
+                  }}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+                    !searching && s.id === section && "bg-sidebar-accent text-foreground",
+                  )}
+                >
+                  <s.icon className="size-4 shrink-0" />
+                  {tr(s.label)}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <form
+          className="flex min-w-0 flex-1 flex-col"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <Query.Provider value={query.trim()}>
+              {/* While searching every section is drawn and rows that do not match drop out; the note shows when none is left. */}
+              <div
+                className={cn(
+                  "mx-auto flex flex-col gap-10 px-8 py-8 [&:not(:has([data-setting-row]))_[data-empty]]:block",
+                  // the asset catalogue is a wall of pictures: it takes the width the other sections leave empty
+                  !searching && section === "assets" ? "max-w-6xl" : "max-w-3xl",
+                )}
+              >
+                {searching ? SECTIONS.map((s) => sectionView(s.id)) : sectionView(section)}
+                <p data-empty className="hidden text-sm text-muted-foreground">
+                  {tr("Không có cài đặt nào khớp.")}
+                </p>
+              </div>
+            </Query.Provider>
+          </div>
+          {(dirty || error) && (
+            <div className="flex shrink-0 items-center gap-3 border-t bg-sidebar px-8 py-3">
+              {error || invalid ? (
+                <Alert variant={error ? "destructive" : "default"} className="min-w-0 flex-1 py-2">
+                  <AlertDescription className="whitespace-pre-wrap">{error ?? invalid}</AlertDescription>
+                </Alert>
+              ) : (
+                <span className="flex-1 text-sm text-muted-foreground">{tr("Có thay đổi chưa lưu")}</span>
+              )}
+              <Button type="button" variant="ghost" disabled={busy || !dirty} onClick={() => (setForm(saved), setError(null))}>
+                {tr("Bỏ thay đổi")}
+              </Button>
+              <Button type="submit" disabled={busy || invalid !== null || !dirty}>
+                {busy && <LoaderCircle data-icon="inline-start" className="animate-spin" />}
+                {tr("Lưu")}
+              </Button>
+            </div>
+          )}
+        </form>
+      </div>
+    </section>
+  );
+}

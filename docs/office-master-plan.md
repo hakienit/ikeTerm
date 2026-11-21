@@ -209,6 +209,21 @@ and panels out), `src/components/SettingsPage.tsx` (1,662: one file per settings
 (1,519: worktrees, status and diff, branches as submodules; `cargo test`), `src/components/Sidebar.tsx` (1,019).
 Not split: `src/lib/en.ts` (a dictionary) and the map files.
 
+- [x] **F1** `office.css` imports ten files in `src/office/styles/`, in cascade order (`6b25569`); the bundled rules
+  are the same 257 in the same order.
+- [x] **F2** `App.tsx` 1,774 to 1,039 lines: `src/app/` holds the pane (`Pane.tsx`), the status bar, the empty
+  workspace, and one hook per concern (keys, pane grid, pane drag, monitors, queued prompts, background work,
+  memory, notices and the primary's upstream, branch names, stored panel toggles). The keys hook reads the latest
+  render through `useEffectEvent` instead of re-adding its listener.
+- [x] **F3** Settings: `src/components/settings/` holds the page (235 lines, was 1,662) and one file per group of
+  sections. The sections with their own state (accounts, About, Agent's Claude version) now read it when they are
+  shown, not when the page opens.
+- [x] **F4** `git.rs` became `src-tauri/src/git/`: `worktrees`, `diff`, `commit`, `branches`, `checks`, and the
+  tests in two files; the commands are re-exported, so `lib.rs` is unchanged. `cargo test`: 98 passed.
+- [x] **F5** Sidebar: `src/components/sidebar/` (the tree, a repo group, a tab row, the folded rail); the helpers
+  every panel used from it (`basename`, `tabDir`, `branchOf`, the primary worktree, colours, sizes) moved to
+  `src/lib/worktrees.ts`.
+
 Known failure found by the whole-suite run, already there before the Office work (fails at `ab86607`):
 `app.spec.ts:1112`, the top bar overflows by about 46 px in a 1,000 px window with the Changes panel open.
 

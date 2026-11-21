@@ -1,0 +1,332 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Check, LoaderCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { tr } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { type LoadedConfig } from "@/types";
+import { jiraSecret, sentrySecret, type JiraConfig, type SentryConfig } from "@/lib/monitor";
+import { SettingRow, Card } from "./ui";
+
+type AuthHost = { host: string; user: string | null; error: string | null };
+type ToolStatus = { installed: boolean; signedIn: boolean; detail: string; hosts?: AuthHost[] };
+
+/** One line per host: who is signed in, or why not. Falls back to the raw output when it could not be read. */
+function authSummary(tool: string, s: ToolStatus | null): ReactNode {
+  if (!s) return tr("Đang kiểm tra…");
+  if (!s.installed) return tr("Chưa cài {tool}.", { tool });
+  if (!s.hosts?.length) return s.detail || tr("Chưa đăng nhập.");
+  return (
+    <ul className="flex flex-col gap-0.5">
+      {s.hosts.map((h) => (
+        <li key={h.host} className="flex min-w-0 items-baseline gap-1.5" title={h.error ?? undefined}>
+          <span className={cn("shrink-0", h.user ? "text-state-busy" : "text-state-waiting")} aria-hidden>
+            {h.user ? "✓" : "✗"}
+          </span>
+          <span className="shrink-0 font-medium text-foreground">{h.host}</span>
+          <span className="min-w-0 truncate">
+            {h.user
+              ? h.user
+              : h.error === "no token"
+                ? tr("chưa có token")
+                : /\b401\b/.test(h.error ?? "")
+                  ? tr("token sai hoặc hết hạn (401)")
+                  : (h.error ?? tr("chưa đăng nhập"))}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Jira site and token for monitors, and whether glab and gh are signed in. The token goes straight to the keychain. */
+export function Integrations({ config, onSaved }: { config: LoadedConfig; onSaved: (config: LoadedConfig) => void }) {
+  const [jira, setJira] = useState<JiraConfig>(config.jira ?? { host: "", flavor: "cloud", email: "" });
+  const [token, setToken] = useState("");
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [tools, setTools] = useState<Record<string, ToolStatus | null>>({ glab: null, gh: null });
+  const host = jira.host
+    .trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  useEffect(() => {
+    if (config.jira?.host) invoke<boolean>("secret_exists", { name: jiraSecret(config.jira.host) }).then(setSaved, () => setSaved(false));
+    for (const t of ["glab", "gh"])
+      invoke<ToolStatus>("tool_status", { tool: t }).then(
+        (s) => setTools((x) => ({ ...x, [t]: s })),
+        () => {},
+      );
+  }, []);
+  async function save() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const next = { host, flavor: jira.flavor, email: jira.email.trim() };
+      if (token) {
+        const value = jira.flavor === "cloud" ? `Basic ${btoa(`${next.email}:${token.trim()}`)}` : `Bearer ${token.trim()}`;
+        await invoke("secret_set", { name: jiraSecret(host), value });
+        setToken("");
+        setSaved(true);
+      }
+      onSaved(await invoke<LoadedConfig>("save_config", { patch: { jira: next } }));
+      const out = await invoke<{ code: number | null; stdout: string }>("monitor_exec", {
+        cwd: null,
+        argv: ["curl", "-K", "-"],
+        stdin: `url = "https://${host}/rest/api/${next.flavor === "cloud" ? 3 : 2}/myself"\nheader = "Authorization: {{secret}}"\nsilent\nfail-with-body\nmax-time = 15\n`,
+        secret: jiraSecret(host),
+        timeoutSecs: 20,
+      });
+      const me = out.code === 0 ? (JSON.parse(out.stdout) as { displayName?: string }) : null;
+      setMessage(
+        me
+          ? { ok: true, text: tr("Kết nối được, đăng nhập là {name}.", { name: me.displayName ?? "?" }) }
+          : { ok: false, text: tr("Jira từ chối: {detail}", { detail: out.stdout.slice(0, 200) || `exit ${out.code}` }) },
+      );
+    } catch (e) {
+      setMessage({ ok: false, text: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Card title="Jira">
+        <SettingRow
+          title={tr("Loại")}
+          description={tr("Jira Cloud dùng email và API token. Jira Server hoặc Data Center dùng Personal Access Token.")}
+          keywords="jira cloud server"
+        >
+          <div role="radiogroup" aria-label={tr("Loại Jira")} className="flex gap-2">
+            {(["cloud", "server"] as const).map((f) => (
+              <Button
+                key={f}
+                type="button"
+                role="radio"
+                aria-checked={jira.flavor === f}
+                variant="outline"
+                size="sm"
+                onClick={() => setJira({ ...jira, flavor: f })}
+              >
+                {f === "cloud" ? "Cloud" : "Server / Data Center"}
+              </Button>
+            ))}
+          </div>
+        </SettingRow>
+        <SettingRow htmlFor="set-jira-host" title="Host" description={tr("Ví dụ ten-cong-ty.atlassian.net hoặc jira.cong-ty.vn.")} keywords="jira host url">
+          <Input
+            id="set-jira-host"
+            className="w-72"
+            value={jira.host}
+            placeholder="example.atlassian.net"
+            onChange={(e) => setJira({ ...jira, host: e.target.value })}
+          />
+        </SettingRow>
+        {jira.flavor === "cloud" && (
+          <SettingRow htmlFor="set-jira-email" title="Email" description={tr("Email của tài khoản Atlassian.")} keywords="jira email">
+            <Input id="set-jira-email" className="w-72" value={jira.email} onChange={(e) => setJira({ ...jira, email: e.target.value })} />
+          </SettingRow>
+        )}
+        <SettingRow
+          htmlFor="set-jira-token"
+          title="Token"
+          description={
+            saved ? tr("Đã lưu. Nhập token mới để thay.") : tr("Lưu vào Keychain (macOS) hoặc Credential Manager (Windows). ikeTerm không hiện lại token.")
+          }
+          keywords="jira token api pat keychain"
+        >
+          <Input
+            id="set-jira-token"
+            type="password"
+            autoComplete="off"
+            className="w-72"
+            value={token}
+            placeholder={saved ? "••••••••" : ""}
+            onChange={(e) => setToken(e.target.value)}
+          />
+        </SettingRow>
+        <SettingRow title={tr("Lưu và thử kết nối")} description={message?.text ?? tr("Gọi /myself để kiểm tra host và token.")} keywords="jira test">
+          <Button type="button" size="sm" disabled={busy || !host || (jira.flavor === "cloud" && !jira.email.trim()) || (!token && !saved)} onClick={save}>
+            {busy ? <LoaderCircle className="animate-spin" /> : message?.ok ? <Check /> : null}
+            {tr("Lưu")}
+          </Button>
+        </SettingRow>
+      </Card>
+      <SentrySettings config={config} onSaved={onSaved} />
+      <GitLabSettings status={tools.glab} onStatus={(s) => setTools((x) => ({ ...x, glab: s }))} />
+      <Card title="GitHub">
+        {(["gh"] as const).map((t) => {
+          const s = tools[t];
+          return (
+            <SettingRow key={t} title="GitHub (gh)" description={authSummary(t, s)} keywords={`${t} gitlab github auth`}>
+              <span className={cn("text-sm font-medium", s?.signedIn ? "text-state-busy" : "text-state-waiting")}>
+                {!s ? "…" : s.signedIn ? tr("Đã đăng nhập") : tr("Chạy {command} trong một tab", { command: `${t} auth login` })}
+              </span>
+            </SettingRow>
+          );
+        })}
+      </Card>
+    </>
+  );
+}
+
+/**
+ * Signs glab in to a GitLab host with a personal access token, like `glab auth login --stdin`. glab keeps the token
+ * in its own config, so monitors that run `glab api` use it; ikeTerm does not store it.
+ */
+function GitLabSettings({ status, onStatus }: { status: ToolStatus | null; onStatus: (s: ToolStatus) => void }) {
+  const [host, setHost] = useState("");
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const clean = host
+    .trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  async function connect() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const login = await invoke<{ code: number | null; stdout: string; stderr: string }>("monitor_exec", {
+        cwd: null,
+        argv: ["glab", "auth", "login", "--hostname", clean, "--stdin"],
+        stdin: token.trim(),
+        secret: null,
+        timeoutSecs: 30,
+      });
+      if (login.code !== 0) {
+        setMessage({ ok: false, text: tr("glab từ chối: {detail}", { detail: (login.stderr || login.stdout).trim().slice(0, 300) || `exit ${login.code}` }) });
+        return;
+      }
+      setToken("");
+      const me = await invoke<{ code: number | null; stdout: string }>("monitor_exec", {
+        cwd: null,
+        argv: ["glab", "api", "--hostname", clean, "user"],
+        stdin: null,
+        secret: null,
+        timeoutSecs: 20,
+      });
+      const user = me.code === 0 ? (JSON.parse(me.stdout) as { username?: string }) : null;
+      setMessage(
+        user
+          ? { ok: true, text: tr("Kết nối được {host}, đăng nhập là {name}.", { host: clean, name: user.username ?? "?" }) }
+          : { ok: false, text: tr("Đã lưu token nhưng {host} chưa trả về user. Kiểm tra quyền read_api của token.", { host: clean }) },
+      );
+      onStatus(await invoke<ToolStatus>("tool_status", { tool: "glab" }));
+    } catch (e) {
+      setMessage({ ok: false, text: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card title="GitLab">
+      <SettingRow title={tr("Trạng thái")} description={authSummary("glab", status)} keywords="glab gitlab auth status">
+        <span className={cn("text-sm font-medium", status?.signedIn ? "text-state-busy" : "text-state-waiting")}>
+          {!status ? "…" : status.signedIn ? tr("Đã đăng nhập") : tr("Chưa đăng nhập")}
+        </span>
+      </SettingRow>
+      <SettingRow htmlFor="set-gitlab-host" title="Host" description={tr("Ví dụ gitlab.com hoặc gitlab.company.com.")} keywords="gitlab host">
+        <Input id="set-gitlab-host" className="w-72" value={host} placeholder="gitlab.com" onChange={(e) => setHost(e.target.value)} />
+      </SettingRow>
+      <SettingRow
+        htmlFor="set-gitlab-token"
+        title="Personal Access Token"
+        description={tr("Cần quyền api và write_repository. glab giữ token, ikeTerm không lưu và không hiện lại.")}
+        keywords="gitlab token pat"
+      >
+        <Input id="set-gitlab-token" type="password" autoComplete="off" className="w-72" value={token} onChange={(e) => setToken(e.target.value)} />
+      </SettingRow>
+      <SettingRow
+        title={tr("Kết nối")}
+        description={message?.text ?? tr("Chạy glab auth login cho host này rồi gọi /user để kiểm tra.")}
+        keywords="gitlab connect test"
+      >
+        <Button type="button" size="sm" disabled={busy || !clean || !token.trim() || !status?.installed} onClick={connect}>
+          {busy ? <LoaderCircle className="animate-spin" /> : message?.ok ? <Check /> : null}
+          {tr("Kết nối")}
+        </Button>
+      </SettingRow>
+    </Card>
+  );
+}
+
+/** Sentry server, organization and auth token for error monitors. The token goes straight to the keychain. */
+function SentrySettings({ config, onSaved }: { config: LoadedConfig; onSaved: (config: LoadedConfig) => void }) {
+  const [sentry, setSentry] = useState<SentryConfig>(config.sentry ?? { host: "sentry.io", org: "" });
+  const [token, setToken] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const host = sentry.host
+    .trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  useEffect(() => {
+    if (config.sentry?.host) invoke<boolean>("secret_exists", { name: sentrySecret(config.sentry.host) }).then(setSaved, () => {});
+  }, []);
+  async function save() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const next = { host, org: sentry.org.trim() };
+      if (token) {
+        await invoke("secret_set", { name: sentrySecret(host), value: `Bearer ${token.trim()}` });
+        setToken("");
+        setSaved(true);
+      }
+      onSaved(await invoke<LoadedConfig>("save_config", { patch: { sentry: next } }));
+      const out = await invoke<{ code: number | null; stdout: string }>("monitor_exec", {
+        cwd: null,
+        argv: ["curl", "-K", "-"],
+        stdin: `url = "https://${host}/api/0/organizations/${encodeURIComponent(next.org)}/"\nheader = "Authorization: {{secret}}"\nsilent\nfail-with-body\nmax-time = 15\n`,
+        secret: sentrySecret(host),
+        timeoutSecs: 20,
+      });
+      const org = out.code === 0 ? (JSON.parse(out.stdout) as { name?: string }) : null;
+      setMessage(
+        org
+          ? { ok: true, text: tr("Kết nối được tổ chức {name}.", { name: org.name ?? next.org }) }
+          : { ok: false, text: tr("Sentry từ chối: {detail}", { detail: out.stdout.slice(0, 200) || `exit ${out.code}` }) },
+      );
+    } catch (e) {
+      setMessage({ ok: false, text: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card title="Sentry">
+      <SettingRow htmlFor="set-sentry-host" title="Host" description={tr("sentry.io hoặc server Sentry tự host.")} keywords="sentry host">
+        <Input id="set-sentry-host" className="w-72" value={sentry.host} onChange={(e) => setSentry({ ...sentry, host: e.target.value })} />
+      </SettingRow>
+      <SettingRow htmlFor="set-sentry-org" title={tr("Tổ chức")} description={tr("Slug của tổ chức, trong URL Sentry.")} keywords="sentry org organization">
+        <Input id="set-sentry-org" className="w-72" value={sentry.org} onChange={(e) => setSentry({ ...sentry, org: e.target.value })} />
+      </SettingRow>
+      <SettingRow
+        htmlFor="set-sentry-token"
+        title="Token"
+        description={saved ? tr("Đã lưu. Nhập token mới để thay.") : tr("Auth token có quyền event:read và org:read.")}
+        keywords="sentry token"
+      >
+        <Input
+          id="set-sentry-token"
+          type="password"
+          autoComplete="off"
+          className="w-72"
+          value={token}
+          placeholder={saved ? "••••••••" : ""}
+          onChange={(e) => setToken(e.target.value)}
+        />
+      </SettingRow>
+      <SettingRow title={tr("Lưu và thử kết nối")} description={message?.text ?? tr("Đọc thông tin tổ chức để kiểm tra host và token.")} keywords="sentry test">
+        <Button type="button" size="sm" disabled={busy || !host || !sentry.org.trim() || (!token && !saved)} onClick={save}>
+          {busy ? <LoaderCircle className="animate-spin" /> : message?.ok ? <Check /> : null}
+          {tr("Lưu")}
+        </Button>
+      </SettingRow>
+    </Card>
+  );
+}

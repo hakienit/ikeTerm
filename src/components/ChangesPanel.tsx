@@ -32,7 +32,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { basename } from "@/components/Sidebar";
+import { basename } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
