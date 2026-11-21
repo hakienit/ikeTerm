@@ -165,6 +165,38 @@ buys decorations for the office with the game's virtual money. The five maps go 
   to level 2, so the 8 GB and 16 GB runs end alike and the measurement cannot show the level-0 cost. Open: compressed
   textures (KTX2) for the models and photographs, the next lever towards 600 MB on 8 GB.
 
+## Phase E — code structure (user, 2026-11-21: "file scene đang quá dài", "file/folder structure can optimize")
+
+`src/office/scene.js` had grown to 9,300 lines: one `mountOffice` closure holding every part of the Office. It is split
+by feature into files of a few hundred lines, following the LES rules `file-organization` (one owner per piece) and
+`architecture` (trace callers, verify every changed boundary). Behaviour must not change: every step runs
+`office.spec.ts` and `office-people.spec.ts`, and the whole app's checks before it is committed.
+
+Target layout of `src/office/`:
+
+| File | Owns |
+| --- | --- |
+| `scene.js` | `mountOffice`: makes the renderer and the context, calls each part's setup, starts, returns the API |
+| `markup.js`, `i18n.js` | the HUD markup; the English strings |
+| `catalog.js` | people, clips, scenery, maps, outsides, the asset loaders (shared with Settings) |
+| `hands.js` | the typing hands (shared with Settings) |
+| `render/` | post-processing, lighting (HDRI, bounce light), particles, the render loop |
+| `world/` | building a map: world, lobby, Monitor room, merged draw calls, people, materials, ambience |
+| `walk/` | walk view: player, camera, collisions, checkpoints; the soundscape |
+| `life/` | walks and idle moments, the courier, company events |
+| `game/` | incidents, deliveries, organisation, missions and level, economy and shop |
+| `ui/` | the agent card, the controls and menus |
+| `maps/` | one file per map; `drafts/` |
+
+How a part moves: its section becomes `export function setupX(o)` in its file; every name it shares with the rest of
+the scene goes through the context `o` as a live accessor, so behaviour is the closure's. The start (first build,
+mode) runs at the end of `mountOffice`, after every part is set up.
+
+- [x] **E1** markup, English strings, catalogue, typing hands out of `scene.js` (9,316 to 8,184 lines).
+- [ ] **E2** the start moved to the end; `game/` (economy and shop, missions, organisation, deliveries, incidents).
+- [ ] **E3** `life/`, `walk/` (soundscape first).
+- [ ] **E4** `render/`, `world/`, `ui/`; `scene.js` under 1,500 lines.
+
 ## Skipped, with the reason
 
 Kept on office-graphics-plan.html (status "Không làm"): ray/path tracing in real time, Nanite, DLSS/FSR, temporal
