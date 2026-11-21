@@ -1,0 +1,192 @@
+use super::*;
+use std::io::Write;
+
+#[test]
+fn transcript_digest_reads_again_only_when_the_file_changes() {
+    let dir = std::env::temp_dir().join(format!("iketerm-digest-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("s.jsonl");
+    let turn = |text: &str| format!("{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":\"{text}\"}}}}\n");
+    fs::write(&file, turn("first")).unwrap();
+    assert_eq!(transcript_digest(&file).unwrap().0.messages.len(), 1);
+    // the cache answers while the file is unchanged: drop the cached digest's turns and ask again
+    DIGESTS.lock().unwrap().as_mut().unwrap().get_mut(&file).unwrap().2.messages.clear();
+    assert!(transcript_digest(&file).unwrap().0.messages.is_empty());
+    // a new turn changes the size: the file is read again
+    fs::OpenOptions::new().append(true).open(&file).unwrap().write_all(turn("second").as_bytes()).unwrap();
+    assert_eq!(transcript_digest(&file).unwrap().0.messages.len(), 2);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("iketerm-activity-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn digest_splits_the_transcript_into_runs_one_per_prompt() {
+    let lines = [
+        r#"{"type":"user","uuid":"u1","timestamp":"2026-11-21T10:00:00Z","message":{"role":"user","content":"fix the build"}}"#,
+        r#"{"type":"assistant","timestamp":"2026-11-21T10:00:05Z","message":{"id":"m1","usage":{"input_tokens":10,"cache_read_input_tokens":90,"output_tokens":5},"content":[{"type":"text","text":"ok"}]}}"#,
+        r#"{"type":"assistant","timestamp":"2026-11-21T10:00:06Z","message":{"id":"m1","usage":{"input_tokens":10,"cache_read_input_tokens":90,"output_tokens":5},"content":[{"type":"tool_use","name":"Bash","input":{"command":"npm test"}}]}}"#,
+        r#"{"type":"user","uuid":"t1","timestamp":"2026-11-21T10:00:07Z","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}"#,
+        r#"{"type":"assistant","timestamp":"2026-11-21T10:00:09Z","message":{"id":"m2","usage":{"input_tokens":1,"output_tokens":7},"content":[{"type":"text","text":"done"}]}}"#,
+        r#"{"type":"user","uuid":"u2","timestamp":"2026-11-21T10:05:00Z","message":{"role":"user","content":[{"type":"text","text":"now the docs"}]}}"#,
+    ]
+    .join("\n");
+    let runs = digest(&lines).runs;
+    assert_eq!(runs.len(), 2, "a tool result is not a new run");
+    assert_eq!((runs[0].id.as_str(), runs[0].prompt.as_str()), ("u1", "fix the build"));
+    assert_eq!(runs[0].output_tokens, 12, "a reply split over two lines counts once");
+    assert_eq!(runs[0].input_tokens, 101);
+    assert_eq!(runs[0].tools, 1);
+    assert_eq!((runs[0].started.as_str(), runs[0].last.as_str()), ("2026-11-21T10:00:00Z", "2026-11-21T10:00:09Z"));
+    assert_eq!((runs[1].prompt.as_str(), runs[1].output_tokens), ("now the docs", 0));
+}
+
+#[test]
+fn lsof_names_belong_to_the_pid_before_them() {
+    let text = "p10\nf1\nn/tmp/a.output\np20\nn*:5173\nn[::1]:5173\n";
+    assert_eq!(parse_lsof(text), [(10, "/tmp/a.output".into()), (20, "*:5173".into()), (20, "[::1]:5173".into())]);
+}
+
+#[test]
+fn ps_rows_keep_the_short_command() {
+    assert_eq!(parse_ps("  1   0 /sbin/launchd\n 42  1 node\nbad\n"), [(1, 0, "launchd".into()), (42, 1, "node".into())]);
+}
+
+#[test]
+fn a_task_is_only_the_processes_holding_its_output_file() {
+    let ps = parse_ps("10 1 zsh\n11 10 claude\n12 11 zsh\n13 12 node\n14 11 mcp-server\n30 1 zsh\n");
+    let open = vec![(12, "/tmp/claude-501/p/s/tasks/b1.output".to_string()), (14, "/tmp/x/b2.output".into()), (30, "/tmp/y/b1.output".into()), (11, "/tmp/z/b1.output".into())];
+    assert_eq!(task_pids(11, "b1", &ps, &open), vec![12], "not the MCP server, not another tab, not claude itself");
+    assert!(task_pids(11, "b9", &ps, &open).is_empty());
+}
+
+#[test]
+#[cfg(unix)]
+fn task_stop_ends_the_command_and_leaves_its_parent() {
+    let dir = temp("taskstop");
+    let out = dir.join("t1.output");
+    // The parent stands in for claude; its child holds t1.output open like a background Bash command.
+    let mut parent = std::process::Command::new("/bin/sh").arg("-c").arg(format!("(exec 3>'{}'; sleep 30) & sleep 30", out.display())).spawn().unwrap();
+    let ok = (0..50).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        out.exists() && !task_pids(parent.id(), "t1", &parse_ps(&run("ps", &["-Ao", "pid=,ppid=,comm="])), &lsof_of(trees(&[parent.id()], &parse_ps(&run("ps", &["-Ao", "pid=,ppid=,comm="]))).into_keys(), &[])).is_empty()
+    });
+    assert!(ok, "the child never opened its output file");
+    assert!(task_stop(parent.id(), "t1".into()).unwrap() >= 1);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(parent.try_wait().unwrap().is_none(), "the parent keeps running");
+    assert_eq!(task_stop(parent.id(), "t1".into()).unwrap(), 0, "nothing left to stop");
+    parent.kill().unwrap();
+    let _ = parent.wait();
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn trees_map_children_to_their_root() {
+    let ps = parse_ps("10 1 zsh\n11 10 claude\n12 11 node\n20 1 zsh\n");
+    let owner = trees(&[10, 20], &ps);
+    assert_eq!((owner[&12], owner[&20]), (10, 20));
+    assert!(!owner.contains_key(&1));
+}
+
+#[test]
+fn subagents_read_meta_and_skip_bad_files() {
+    let dir = temp("sub");
+    let sub = dir.join("subagents");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("agent-a1.meta.json"), r#"{"agentType":"Explore","description":"Map","requestShape":"background","finished":true,"new":1}"#).unwrap();
+    fs::write(sub.join("agent-a2.meta.json"), "not json").unwrap();
+    let got = subagents(&dir);
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].id.as_str(), got[0].agent_type.as_str(), got[0].background, got[0].finished), ("a1", "Explore", true, true));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn subagent_without_finished_flag_counts_as_done_once_quiet() {
+    let dir = temp("sub-quiet");
+    let sub = dir.join("subagents");
+    fs::create_dir_all(&sub).unwrap();
+    // A crashed or killed session leaves no "finished" flag. Fresh: running. Untouched for an hour: done.
+    fs::write(sub.join("agent-new.meta.json"), r#"{"agentType":"Explore"}"#).unwrap();
+    fs::write(sub.join("agent-new.jsonl"), "{}\n").unwrap();
+    fs::write(sub.join("agent-old.meta.json"), r#"{"agentType":"Explore"}"#).unwrap();
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for name in ["agent-old.meta.json", "agent-old.jsonl"] {
+        let path = sub.join(name);
+        if name.ends_with(".jsonl") {
+            fs::write(&path, "{}\n").unwrap();
+        }
+        fs::File::options().write(true).open(&path).unwrap().set_modified(hour_ago).unwrap();
+    }
+    let got: HashMap<String, bool> = subagents(&dir).into_iter().map(|s| (s.id, s.finished)).collect();
+    assert_eq!(got, HashMap::from([("new".to_string(), false), ("old".to_string(), true)]));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn tasks_skip_subagent_links_and_mark_open_files_running() {
+    let dir = temp("tasks");
+    fs::write(dir.join("b1.output"), "one\n\ntwo\nthree\nfour\n").unwrap();
+    fs::write(dir.join("b2.output"), "").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("b1.output"), dir.join("a9.output")).unwrap();
+    let mut got = tasks(&dir, &HashSet::from(["b1.output".to_string()]), &dir.join("none.jsonl"));
+    got.sort_by(|a, b| a.id.cmp(&b.id));
+    assert_eq!(got.iter().map(|t| (t.id.as_str(), t.running)).collect::<Vec<_>>(), [("b1", true), ("b2", false)]);
+    assert_eq!(got[0].tail, "two\nthree\nfour");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn task_labels_read_appended_lines_only() {
+    let dir = temp("labels");
+    let path = dir.join("s.jsonl");
+    let call = |id: &str, input: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{input}}}]}}}}"#);
+    let result = |id: &str, task: &str| format!(r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"{id}"}}]}},"toolUseResult":{{"backgroundTaskId":"{task}"}}}}"#);
+    let first = [call("t1", r#"{"command":"npm run dev","description":"Start the dev app","run_in_background":true}"#), result("t1", "b1")].join("\n");
+    fs::write(&path, first + "\n").unwrap();
+    assert_eq!(task_labels(&path), HashMap::from([("b1".to_string(), "Start the dev app".to_string())]));
+    let more = [call("t2", r#"{"command":"cargo test\nmore","run_in_background":true}"#), result("t2", "b2")].join("\n");
+    fs::OpenOptions::new().append(true).open(&path).unwrap().write_all((more + "\n").as_bytes()).unwrap();
+    assert_eq!(task_labels(&path)["b2"], "cargo test");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn digest_keeps_turns_tools_model_and_context() {
+    let lines = [
+        r#"{"type":"user","message":{"role":"user","content":"Fix the tests"}}"#,
+        r#"{"type":"assistant","message":{"model":"claude-opus-5-5","usage":{"input_tokens":2,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":5},"content":[{"type":"thinking","thinking":"x"},{"type":"tool_use","name":"Bash","input":{"command":"npm test\nmore"}}]}}"#,
+        r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#,
+        "not json",
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}"#,
+        r#"{"type":"user","message":{"content":"<command-name>/clear</command-name>"}}"#,
+    ]
+    .join("
+");
+    let d = digest(&lines);
+    assert_eq!(d.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(d.effort, None, "no per-turn effort in these lines");
+    let e = digest(r#"{"type":"assistant","effort":"low","perTurnEffort":"high","message":{"content":[]}}"#);
+    assert_eq!(e.effort.as_deref(), Some("high"));
+    let s = serde_json::json!({"effortLevel": "low", "modelSettings": {"claude-opus-5-5": {"effortLevel": "medium"}}});
+    assert_eq!(setting_effort(&s, Some("claude-opus-5-5[1m]")).as_deref(), Some("medium"));
+    assert_eq!(setting_effort(&s, Some("claude-haiku-5-5")).as_deref(), Some("low"));
+    assert_eq!(d.context_used, Some(1002));
+    let got: Vec<(&str, &str)> = d.messages.iter().map(|m| (m.role, m.text.as_str())).collect();
+    assert_eq!(got, [("user", "Fix the tests"), ("tool", "Bash(npm test)"), ("agent", "Done.")]);
+}
+
+#[test]
+fn session_files_are_pid_json_only() {
+    assert!(is_session_file("49990.json"));
+    assert!(!is_session_file("49990.abc.key"));
+    assert!(!is_session_file("x.json"));
+    assert!(!is_session_file(".json"));
+}

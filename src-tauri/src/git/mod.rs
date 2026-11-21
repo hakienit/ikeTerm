@@ -1,0 +1,51 @@
+//! Git for the app: every command runs `git -C <path>` with repo config that could run a program turned off.
+
+use std::process::Command;
+
+use crate::pty::login_path;
+use crate::lang::tr;
+
+mod branches;
+mod checks;
+mod commit;
+mod diff;
+mod worktrees;
+#[cfg(test)]
+mod repo_tests;
+#[cfg(test)]
+mod tests;
+
+pub use branches::*;
+pub use checks::*;
+pub use commit::*;
+pub use diff::*;
+pub use worktrees::*;
+
+/// Runs `git -C path args…` and returns stdout without trailing whitespace. A failure returns git's own message.
+fn git(path: &str, args: &[&str]) -> Result<String, String> {
+    // Only the end is trimmed: `status --porcelain` lines start with a significant space.
+    git_bytes(path, args).map(|out| String::from_utf8_lossy(&out).trim_end().to_owned())
+}
+
+/// Repo config cannot make a poll run a program: `core.fsmonitor` may name a hook command. Diffs also pass
+/// `--no-ext-diff --no-textconv`, so `diff.external` and textconv drivers do not run either.
+/// ponytail: also turns off git's built-in fsmonitor, so `git status` is slower on very large repos.
+const SAFE: [&str; 2] = ["-c", "core.fsmonitor=false"];
+
+/// Like `git`, but stdout comes back untouched. A patch needs its trailing whitespace and non-UTF-8 bytes.
+fn git_bytes(path: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut cmd = Command::new("git");
+    crate::platform::hide_window(&mut cmd);
+    cmd.args(["-C", path]).args(SAFE).args(args);
+    if let Some(p) = login_path() {
+        cmd.env("PATH", p);
+    }
+    // A push that needs a password fails at once instead of waiting for a prompt nobody sees.
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        return Err(if err.is_empty() { tr(format!("git {} lỗi", args.join(" ")), format!("git {} failed", args.join(" "))) } else { err });
+    }
+    Ok(out.stdout)
+}

@@ -1,0 +1,147 @@
+//! Parsers, guessed scripts and checks.
+
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+use super::*;
+
+#[test]
+fn worktree_status_reads_every_repo_when_they_run_in_parallel() {
+    let root = std::env::temp_dir().join(format!("iketerm-wtstatus-{}", std::process::id()));
+    let paths: Vec<String> = (0..11)
+        .map(|i| {
+            let d = root.join(format!("r{i}"));
+            fs::create_dir_all(&d).unwrap();
+            git(d.to_str().unwrap(), &["init", "-q"]).unwrap();
+            if i % 2 == 1 {
+                fs::write(d.join("a.txt"), "x").unwrap();
+            }
+            d.to_string_lossy().into_owned()
+        })
+        .collect();
+    let st = worktree_status(paths.clone());
+    assert_eq!(st.len(), 11); // 8 + 3: both chunks
+    for (i, p) in paths.iter().enumerate() {
+        assert_eq!(st[p].changed, (i % 2) as u32, "{p}");
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn repo_scripts_follow_the_lock_file_and_skip_a_placeholder_test() {
+    let dir = std::env::temp_dir().join(format!("iketerm-scripts-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let got = |d: &Path| detect_scripts(d);
+    assert_eq!(got(&dir), RepoScripts { install: None, test: None });
+    fs::write(dir.join("package.json"), r#"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}"#).unwrap();
+    assert_eq!(got(&dir), RepoScripts { install: Some("npm install".into()), test: None });
+    fs::write(dir.join("package.json"), r#"{"scripts":{"test":"vitest run"}}"#).unwrap();
+    fs::write(dir.join("pnpm-lock.yaml"), "").unwrap();
+    assert_eq!(got(&dir), RepoScripts { install: Some("pnpm install".into()), test: Some("pnpm test".into()) });
+    fs::remove_dir_all(&dir).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("Cargo.toml"), "").unwrap();
+    assert_eq!(got(&dir), RepoScripts { install: None, test: Some("cargo test".into()) });
+    fs::write(dir.join("package.json"), "not json").unwrap();
+    // A broken package.json still names the package manager; Cargo is not looked at once Node matched.
+    assert_eq!(got(&dir), RepoScripts { install: Some("npm install".into()), test: None });
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn parse_numstat_sums_lines_and_counts_binary_as_a_file() {
+    let mut stat = DiffStat::default();
+    parse_numstat("3\t1\ta.txt\n-\t-\timg.png\n0\t2\tdir/b.txt\n", &mut stat);
+    assert_eq!(stat, DiffStat { files: 3, added: 3, removed: 3 });
+}
+
+#[test]
+fn run_check_reports_exit_status_output_and_timeout() {
+    let dir = std::env::temp_dir();
+    let dir = dir.to_str().unwrap();
+    // cmd.exe chains with `&`, redirects with `1>&2`, and has no `sleep`.
+    let (both, fail, wait) = if cfg!(windows) {
+        ("echo out & echo err 1>&2", "echo nope & exit 3", "ping -n 6 127.0.0.1 >nul")
+    } else {
+        ("echo out; echo err >&2", "echo nope; exit 3", "sleep 5")
+    };
+    let ok = run_check(dir, both, Duration::from_secs(10)).unwrap();
+    assert!(ok.ok && ok.tail.contains("out") && ok.tail.contains("err"), "{:?}", ok.tail);
+    let bad = run_check(dir, fail, Duration::from_secs(10)).unwrap();
+    assert!(!bad.ok && !bad.timed_out && bad.tail.contains("nope"), "{:?}", bad.tail);
+    let slow = run_check(dir, wait, Duration::from_millis(200)).unwrap();
+    assert!(slow.timed_out && !slow.ok);
+}
+
+#[test]
+fn parse_changes_maps_status_and_skips_rename_source() {
+    let sample = " M a.txt\0?? new file.txt\0A  b.txt\0 D gone.txt\0R  new.txt\0old.txt\0UU c.txt\0";
+    let got: Vec<_> = parse_changes(sample).into_iter().map(|c| (c.path, c.status, c.staged, c.unstaged)).collect();
+    let want = [("a.txt", 'M', false, true), ("new file.txt", '?', false, true), ("b.txt", 'A', true, false), ("gone.txt", 'D', false, true), ("new.txt", 'R', true, false), ("c.txt", 'U', false, true)];
+    assert_eq!(got, want.map(|(p, s, i, w)| (p.to_owned(), s, i, w)));
+    let both: Vec<_> = parse_changes("MM both.txt\0").into_iter().map(|c| (c.staged, c.unstaged)).collect();
+    assert_eq!(both, [(true, true)], "staged, then edited again");
+}
+
+#[test]
+fn inside_worktree_rejects_escapes() {
+    assert!(inside_worktree("src/a b.rs"));
+    for bad in ["", "/etc/passwd", "../x", "a/../../x", "./a/.."] {
+        assert!(!inside_worktree(bad), "{bad:?}");
+    }
+}
+
+#[test]
+fn parse_status_counts_entries_and_reads_ahead_behind() {
+    let sample = "# branch.oid abc\n# branch.head main\n# branch.upstream origin/main\n# branch.ab +2 -1\n\
+                  1 .M N... 100644 100644 100644 a b a.txt\n? new.txt\nu UU N... 1 2 3 4 c b.txt";
+    assert_eq!(parse_status(sample), WorktreeStatus { changed: 3, ahead: Some(2), behind: Some(1) });
+    let no_upstream = parse_status("# branch.oid abc\n# branch.head main");
+    assert_eq!(no_upstream, WorktreeStatus::default());
+}
+
+#[test]
+fn parse_worktrees_reads_branch_detached_and_main() {
+    let sample = "worktree /r/main\nHEAD aaa\nbranch refs/heads/main\n\n\
+                  worktree /w/task\nHEAD bbb\nbranch refs/heads/feat/task\n\n\
+                  worktree /w/detached\nHEAD ccc\ndetached\n\n\
+                  worktree /w/gone\nHEAD ddd\nbranch refs/heads/gone\nprunable gitdir file points to non-existent location\n";
+    let list = parse_worktrees(sample);
+    assert_eq!(list.len(), 4);
+    assert_eq!(list[0], Worktree { path: "/r/main".into(), branch: Some("main".into()), is_main: true, prunable: false });
+    assert_eq!(list[1].branch.as_deref(), Some("feat/task"));
+    assert!(!list[1].is_main);
+    assert_eq!(list[2].branch, None);
+    assert!(list[3].prunable && !list[1].prunable);
+}
+
+#[test]
+fn valid_name_rejects_path_tricks() {
+    assert!(valid_name("fix-login_2.1"));
+    for bad in ["", "-x", ".hidden", "a/b", "a b", "..", "x\n"] {
+        assert!(!valid_name(bad), "{bad:?}");
+    }
+}
+
+#[test]
+fn worktree_include_copies_listed_files_without_overwriting_or_escaping() {
+    let base = std::env::temp_dir().join(format!("iketerm-inc-{}", std::process::id()));
+    let (repo, wt) = (base.join("repo"), base.join("deep/wt"));
+    fs::create_dir_all(repo.join("cfg")).unwrap();
+    fs::create_dir_all(wt.join("cfg")).unwrap();
+    fs::write(base.join("outside.txt"), "no").unwrap();
+    fs::write(repo.join(".env"), "secret").unwrap();
+    fs::write(repo.join("cfg/local.json"), "{}").unwrap();
+    fs::write(repo.join("keep.txt"), "repo").unwrap();
+    fs::write(wt.join("keep.txt"), "wt").unwrap();
+    fs::write(repo.join(".worktreeinclude"), "# comment\n.env\ncfg/local.json\nkeep.txt\n../outside.txt\nmissing\n").unwrap();
+    copy_worktree_include(&repo, &wt);
+    assert_eq!(fs::read_to_string(wt.join(".env")).unwrap(), "secret");
+    assert_eq!(fs::read_to_string(wt.join("cfg/local.json")).unwrap(), "{}");
+    assert_eq!(fs::read_to_string(wt.join("keep.txt")).unwrap(), "wt", "existing file is kept");
+    assert!(!base.join("deep/outside.txt").exists(), "path outside the repo is refused");
+    assert!(!wt.join("missing").exists());
+    fs::remove_dir_all(&base).unwrap();
+}

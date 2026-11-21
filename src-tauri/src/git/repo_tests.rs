@@ -1,0 +1,423 @@
+//! Real repos on disk: staging, hunks, branches, worktrees from a base, renames, removal, copying a change.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use super::*;
+
+fn run(dir: &Path, args: &[&str]) {
+    let ok = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+#[test]
+fn stage_unstage_discard_commit_and_push() {
+    let base = std::env::temp_dir().join(format!("iketerm-actions-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (remote, repo) = (base.join("remote.git"), base.join("repo"));
+    fs::create_dir_all(&repo).unwrap();
+    run(&base, &["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]);
+    run(&repo, &["init", "-q", "-b", "main"]);
+    run(&repo, &["config", "user.name", "t"]);
+    run(&repo, &["config", "user.email", "t@t"]);
+    run(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    fs::write(repo.join("a.txt"), "a").unwrap();
+    let p = repo.to_str().unwrap();
+    let state = || parse_changes(&git(p, &["status", "--porcelain=v1", "-uall", "-z"]).unwrap()).into_iter().map(|c| (c.path, c.staged, c.unstaged)).collect::<Vec<_>>();
+
+    stage(p, &[]).unwrap();
+    assert_eq!(state(), [("a.txt".into(), true, false)]);
+    unstage(p, &[]).unwrap();
+    assert_eq!(state(), [("a.txt".into(), false, true)], "unstage works before the first commit");
+    stage(p, &["a.txt".into()]).unwrap();
+    assert!(commit(p, "  ").is_err(), "empty message");
+    assert!(!commit(p, "first").unwrap().is_empty());
+    assert!(stage(p, &["../x".into()]).is_err(), "path outside the worktree");
+
+    fs::write(repo.join("a.txt"), "changed").unwrap();
+    fs::write(repo.join("new.txt"), "n").unwrap();
+    discard(p, "a.txt", false).unwrap();
+    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "a");
+    discard(p, "new.txt", true).unwrap();
+    assert!(!repo.join("new.txt").exists());
+    assert!(discard(p, ".", true).is_err(), "a folder is not deleted");
+    assert!(state().is_empty());
+
+    push(p).unwrap();
+    assert_eq!(git(remote.to_str().unwrap(), &["log", "--format=%s", "main"]).unwrap(), "first", "first push sets the upstream");
+    fs::write(repo.join("a.txt"), "b").unwrap();
+    stage(p, &[]).unwrap();
+    commit(p, "second").unwrap();
+    push(p).unwrap();
+    assert_eq!(git(remote.to_str().unwrap(), &["log", "-1", "--format=%s", "main"]).unwrap(), "second");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn hunks_stage_one_at_a_time_and_branches_switch_merge_and_pull() {
+    let base = std::env::temp_dir().join(format!("iketerm-hunks-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (remote, repo) = (base.join("remote.git"), base.join("repo"));
+    fs::create_dir_all(&repo).unwrap();
+    run(&base, &["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]);
+    run(&repo, &["init", "-q", "-b", "main"]);
+    run(&repo, &["config", "user.name", "t"]);
+    run(&repo, &["config", "user.email", "t@t"]);
+    let p = repo.to_str().unwrap();
+    let lines: Vec<String> = (1..=20).map(|n| format!("line {n}\n")).collect();
+    fs::write(repo.join("a.txt"), lines.concat()).unwrap();
+    stage(p, &[]).unwrap();
+    commit(p, "init").unwrap();
+
+    // Two edits far apart make two hunks.
+    let mut edited = lines.clone();
+    edited[1] = "TWO\n".into();
+    edited[17] = "EIGHTEEN\n".into();
+    fs::write(repo.join("a.txt"), edited.concat()).unwrap();
+    assert_eq!(split_hunks(&file_diff_side(p, "a.txt", false, false, Some(false)).unwrap()).1.len(), 2);
+    stage_hunk(p, "a.txt", 1, false).unwrap();
+    let staged = file_diff_side(p, "a.txt", false, false, Some(true)).unwrap();
+    assert!(staged.contains("+EIGHTEEN") && !staged.contains("+TWO"), "only the second hunk is staged");
+    let unstaged = file_diff_side(p, "a.txt", false, false, Some(false)).unwrap();
+    assert!(unstaged.contains("+TWO") && !unstaged.contains("+EIGHTEEN"));
+    stage_hunk(p, "a.txt", 0, true).unwrap();
+    assert!(file_diff_side(p, "a.txt", false, false, Some(true)).unwrap().is_empty(), "unstaged again");
+    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), edited.concat(), "the working tree is untouched");
+    assert!(stage_hunk(p, "a.txt", 5, false).is_err(), "no such hunk");
+    discard(p, "a.txt", false).unwrap();
+
+    // Branches: switch, merge, conflict, abort.
+    run(&repo, &["branch", "feature"]);
+    assert!(switch(p, "--orphan").is_err() && merge(p, "nope").is_err(), "unknown names are refused");
+    switch(p, "feature").unwrap();
+    assert_eq!(branches(p).unwrap().current.as_deref(), Some("feature"));
+    fs::write(repo.join("a.txt"), "feature\n").unwrap();
+    stage(p, &[]).unwrap();
+    commit(p, "on feature").unwrap();
+    switch(p, "main").unwrap();
+    fs::write(repo.join("a.txt"), "main\n").unwrap();
+    stage(p, &[]).unwrap();
+    commit(p, "on main").unwrap();
+    assert!(merge(p, "feature").is_err(), "conflict");
+    assert!(branches(p).unwrap().merging);
+    git_merge_abort(p.into()).unwrap();
+    let b = branches(p).unwrap();
+    assert!(!b.merging);
+    assert_eq!(b.local, ["feature", "main"]);
+
+    // Fetch and a fast-forward pull from a second clone.
+    run(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    push(p).unwrap();
+    let other = base.join("other");
+    run(&base, &["clone", "-q", remote.to_str().unwrap(), other.to_str().unwrap()]);
+    fs::write(other.join("b.txt"), "b").unwrap();
+    run(&other, &["add", "."]);
+    run(&other, &["commit", "-q", "-m", "from other"]);
+    run(&other, &["push", "-q"]);
+    git_fetch(p.into()).unwrap();
+    git_pull(p.into()).unwrap();
+    assert!(repo.join("b.txt").exists(), "pulled");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_worktree_starts_from_the_chosen_base_and_a_bad_base_is_refused() {
+    let base = std::env::temp_dir().join(format!("iketerm-wtbase-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    let base = std::path::PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    run(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("a.txt"), "a").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "init"]);
+    run(&repo, &["checkout", "-q", "-b", "develop"]);
+    fs::write(repo.join("d.txt"), "d").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "dev"]);
+    run(&repo, &["checkout", "-q", "main"]);
+    let r = repo.to_str().unwrap();
+    let wt = add_worktree_from(r, &base.join("wts"), "fix", "fix/a", Some("develop")).unwrap();
+    assert!(Path::new(&wt.path).join("d.txt").exists(), "started from develop, not from HEAD (main)");
+    assert!(add_worktree_from(r, &base.join("wts"), "x", "x", Some("--upload-pack=evil")).is_err());
+    assert!(add_worktree_from(r, &base.join("wts"), "y", "y", Some("no-such-branch")).is_err());
+    // With origin ahead, the worktree starts from origin, and the local branches catch up by fast-forward:
+    // main is checked out here, develop is not.
+    let remote = base.join("remote.git");
+    run(&base, &["init", "-q", "--bare", remote.to_str().unwrap()]);
+    run(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    run(&repo, &["push", "-q", "origin", "main", "develop"]);
+    let other = base.join("other");
+    run(&base, &["clone", "-q", remote.to_str().unwrap(), other.to_str().unwrap()]);
+    for b in ["main", "develop"] {
+        run(&other, &["checkout", "-q", b]);
+        fs::write(other.join(format!("{b}-new.txt")), b).unwrap();
+        run(&other, &["add", "."]);
+        run(&other, &["commit", "-q", "-m", b]);
+        run(&other, &["push", "-q", "origin", b]);
+    }
+    let wt = add_worktree_from(r, &base.join("wts"), "fresh", "fresh", Some("main")).unwrap();
+    assert!(Path::new(&wt.path).join("main-new.txt").exists(), "started from origin/main");
+    assert!(repo.join("main-new.txt").exists(), "the checked-out main was fast-forwarded");
+    assert!(git(&wt.path, &["rev-parse", "--abbrev-ref", "@{u}"]).is_err(), "no upstream on the new branch");
+    assert_eq!(remote_branches(r).unwrap(), ["origin/develop", "origin/main"]);
+    let wt = add_worktree_from(r, &base.join("wts"), "fresh2", "fresh2", Some("origin/develop")).unwrap();
+    assert!(Path::new(&wt.path).join("develop-new.txt").exists(), "started from origin/develop");
+    assert_eq!(git(r, &["rev-parse", "develop"]).unwrap(), git(r, &["rev-parse", "origin/develop"]).unwrap(), "develop ref fast-forwarded");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn an_unpushed_branch_is_renamed_once_and_a_taken_name_gets_a_number() {
+    let base = std::env::temp_dir().join(format!("iketerm-rename-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    run(&repo, &["init", "-q", "-b", "kelomi"]);
+    fs::write(repo.join("a.txt"), "a").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "init"]);
+    run(&repo, &["branch", "fix-login"]);
+    let r = repo.to_str().unwrap();
+    assert_eq!(rename_branch(r, "kelomi", "fix-login").unwrap(), "fix-login-2", "fix-login is taken");
+    assert!(rename_branch(r, "kelomi", "other").is_err(), "no longer on kelomi");
+    assert!(rename_branch(r, "fix-login-2", "--evil").is_err());
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn worktree_lifecycle_blocks_dirty_and_keeps_branch() {
+    let base = std::env::temp_dir().join(format!("iketerm-wt-{}", std::process::id()));
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    // Windows canonicalizes to a `\\?\` path, which git does not take.
+    let base = std::path::PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    run(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("a.txt"), "a").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "init"]);
+    let repo_str = repo.to_str().unwrap();
+
+    let wt = add_worktree(repo_str, &base.join("wts"), "task-1", "task-1").unwrap();
+    let list = list_worktrees(repo_str).unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[1].branch.as_deref(), Some("task-1"));
+    assert!(add_worktree(repo_str, &base.join("wts"), "task-1", "other").is_err(), "same directory");
+    assert!(add_worktree(repo_str, &base.join("wts"), "task-2", "task-1").is_err(), "same branch");
+
+    fs::write(Path::new(&wt.path).join("x.txt"), "x").unwrap();
+    fs::write(Path::new(&wt.path).join("a.txt"), "changed").unwrap();
+    let changes: Vec<_> = parse_changes(&git(&wt.path, &["status", "--porcelain=v1", "-uall", "-z"]).unwrap())
+        .into_iter()
+        .map(|c| (c.path, c.status))
+        .collect();
+    assert_eq!(changes, [("a.txt".to_owned(), 'M'), ("x.txt".to_owned(), '?')]);
+    assert!(file_diff_side(&wt.path, "a.txt", false, false, None).unwrap().contains("+changed"));
+    assert!(file_diff_side(&wt.path, "x.txt", true, false, None).unwrap().contains("+x"), "untracked file shows as added");
+    assert!(file_diff_side(&wt.path, "../repo/a.txt", false, false, None).is_err());
+    fs::write(Path::new(&wt.path).join("a.txt"), "a  ").unwrap();
+    assert!(file_diff_side(&wt.path, "a.txt", false, false, None).unwrap().contains("+a  "));
+    assert!(!file_diff_side(&wt.path, "a.txt", false, true, None).unwrap().contains("+a"), "whitespace-only change hidden");
+    // Repo config that would run programs: an fsmonitor hook and an external diff tool. Neither may run.
+    let marker = base.join("ran");
+    let tool = format!("touch '{}'", marker.display());
+    run(&repo, &["config", "core.fsmonitor", &tool]);
+    run(&repo, &["config", "diff.external", &tool]);
+    assert!(file_diff_side(&wt.path, "a.txt", false, false, None).unwrap().contains("+a  "));
+    worktree_status(vec![wt.path.clone()]);
+    assert!(!marker.exists(), "repo config ran a program");
+    run(&repo, &["config", "--unset", "core.fsmonitor"]);
+    run(&repo, &["config", "--unset", "diff.external"]);
+    // disk use, as `du` counts it: the blocks of a.txt, x.txt and the .git file
+    let on_disk = |f: &str| {
+        let m = fs::metadata(Path::new(&wt.path).join(f)).unwrap();
+        #[cfg(unix)]
+        return std::os::unix::fs::MetadataExt::blocks(&m) * 512;
+        #[cfg(not(unix))]
+        return m.len();
+    };
+    assert_eq!(dir_size(Path::new(&wt.path)), on_disk("a.txt") + on_disk("x.txt") + on_disk(".git"), "a.txt, x.txt and the .git file");
+    fs::write(Path::new(&wt.path).join("a.txt"), "changed").unwrap();
+    assert_eq!(diff_stat(repo_str, &wt.path).unwrap(), DiffStat { files: 2, added: 2, removed: 1 }, "edited a.txt plus untracked x.txt");
+    fs::write(Path::new(&wt.path).join("a.txt"), "a").unwrap();
+    assert!(check_worktree(&wt.path).unwrap().dirty);
+    assert!(remove_worktree(repo_str, &wt.path, false).is_err(), "dirty tree is refused");
+    assert!(remove_worktree(repo_str, repo_str, true).is_err(), "main worktree is refused");
+    assert!(remove_worktree(repo_str, "/tmp", true).is_err(), "unknown path is refused");
+
+    fs::remove_file(Path::new(&wt.path).join("x.txt")).unwrap();
+    remove_worktree(repo_str, &wt.path, false).unwrap();
+    assert!(!Path::new(&wt.path).exists());
+    git(repo_str, &["rev-parse", "--verify", "task-1"]).expect("branch stays");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn apply_change_copies_one_file_onto_another_worktree_without_committing() {
+    let base = std::env::temp_dir().join(format!("iketerm-apply-{}", std::process::id()));
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    let base = std::path::PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    run(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("a.txt"), "a\n").unwrap();
+    fs::write(repo.join("d.txt"), "d\n").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "init"]);
+    let repo_str = repo.to_str().unwrap();
+    let wts = base.join("wts");
+    let from = add_worktree(repo_str, &wts, "wa", "wa").unwrap().path;
+    let to = add_worktree(repo_str, &wts, "wb", "wb").unwrap().path;
+    let head = git(&to, &["rev-parse", "HEAD"]).unwrap();
+    // Git on Windows may check files out with CRLF, and apply writes the same.
+    let read = |dir: &str, file: &str| fs::read_to_string(Path::new(dir).join(file)).unwrap().replace("\r\n", "\n");
+
+    fs::write(Path::new(&from).join("a.txt"), "changed\n").unwrap();
+    fs::write(Path::new(&from).join("x.txt"), "x\n").unwrap();
+    fs::remove_file(Path::new(&from).join("d.txt")).unwrap();
+    apply_change(repo_str, &from, &to, "a.txt", false).unwrap();
+    apply_change(repo_str, &from, &to, "x.txt", true).unwrap();
+    apply_change(repo_str, &from, &to, "d.txt", false).unwrap();
+    assert_eq!(read(&to, "a.txt"), "changed\n", "tracked edit");
+    assert_eq!(read(&to, "x.txt"), "x\n", "untracked file");
+    assert!(!Path::new(&to).join("d.txt").exists(), "deleted file");
+    assert_eq!(git(&to, &["rev-parse", "HEAD"]).unwrap(), head, "nothing is committed");
+    assert_eq!(read(&from, "a.txt"), "changed\n", "source keeps its change");
+
+    assert!(apply_change(repo_str, &from, &to, "a.txt", false).is_err(), "target already changed that file");
+    assert!(apply_change(repo_str, &from, &from, "a.txt", false).is_err(), "same worktree");
+    assert!(apply_change(repo_str, &from, "/tmp", "a.txt", false).is_err(), "not a worktree of the repo");
+    assert!(apply_change(repo_str, &from, &to, "../a.txt", false).is_err(), "path escapes the worktree");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn sources_list_files_and_read_only_text_inside_the_worktree() {
+    let base = std::env::temp_dir().join(format!("iketerm-src-{}", std::process::id()));
+    let repo = base.join("repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    run(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("src/a.ts"), "let a = 1;\n").unwrap();
+    fs::write(repo.join(".gitignore"), "secret.env\n").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "init"]);
+    fs::write(repo.join("new.txt"), "new").unwrap();
+    fs::write(repo.join("secret.env"), "KEY=1").unwrap();
+    fs::write(repo.join("bin.dat"), [1u8, 0, 2]).unwrap();
+    fs::write(base.join("outside.txt"), "outside").unwrap();
+    let repo_str = repo.to_str().unwrap();
+
+    let mut files = worktree_files(repo_str.to_owned()).unwrap();
+    files.sort();
+    assert_eq!(files, [".gitignore", "bin.dat", "new.txt", "src/a.ts"], "tracked and untracked, not ignored");
+    assert_eq!(read_source(repo_str, "src/a.ts").unwrap(), "let a = 1;\n");
+    assert!(read_source(repo_str, "../outside.txt").is_err(), "a path out of the worktree");
+    assert!(read_source(repo_str, "src").is_err(), "a folder");
+    assert!(read_source(repo_str, "gone.txt").is_err(), "a missing file");
+    assert!(read_source(repo_str, "bin.dat").is_err(), "a binary file");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(base.join("outside.txt"), repo.join("link.txt")).unwrap();
+        assert!(read_source(repo_str, "link.txt").is_err(), "a symlink out of the worktree");
+    }
+    fs::write(repo.join("big.txt"), vec![b'x'; MAX_SOURCE_BYTES as usize + 1]).unwrap();
+    assert!(read_source(repo_str, "big.txt").is_err(), "a file over the size limit");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn removal_drops_a_lock_left_by_a_dead_claude_session_only() {
+    assert_eq!(claude_lock_pid("claude session fix-x (pid 3600 start Tue Nov 17 01:39:53 2026)"), Some(3600));
+    assert_eq!(claude_lock_pid("on a USB drive (pid 12 start now)"), None, "someone else's lock");
+    let base = std::env::temp_dir().join(format!("iketerm-lock-{}", std::process::id()));
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    let base = std::path::PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    run(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("a.txt"), "a").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "init"]);
+    let repo_str = repo.to_str().unwrap();
+    let wt = add_worktree(repo_str, &base.join("wts"), "locked", "locked").unwrap();
+    let lock = |reason: &str| run(&repo, &["worktree", "lock", "--reason", reason, &wt.path]);
+
+    lock(&format!("claude session live (pid {} start now)", std::process::id()));
+    let err = remove_worktree(repo_str, &wt.path, false).unwrap_err();
+    assert!(err.contains(&std::process::id().to_string()), "a running session keeps its worktree: {err}");
+    run(&repo, &["worktree", "unlock", &wt.path]);
+
+    lock("kept by hand");
+    assert!(remove_worktree(repo_str, &wt.path, false).is_err(), "a lock that is not Claude's stays");
+    run(&repo, &["worktree", "unlock", &wt.path]);
+
+    let mut child = Command::new(if cfg!(windows) { "cmd" } else { "true" }).args(if cfg!(windows) { &["/c", "exit"][..] } else { &[] }).spawn().unwrap();
+    let dead = child.id();
+    child.wait().unwrap();
+    lock(&format!("claude session done (pid {dead} start now)"));
+    remove_worktree(repo_str, &wt.path, false).unwrap();
+    assert!(!Path::new(&wt.path).exists());
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn forced_removal_stashes_uncommitted_work_first() {
+    let base = std::env::temp_dir().join(format!("iketerm-stash-{}", std::process::id()));
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    let base = std::path::PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    run(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("a.txt"), "a").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "init"]);
+    let repo_str = repo.to_str().unwrap();
+    let wts = base.join("wts");
+
+    let clean = add_worktree(repo_str, &wts, "clean", "clean").unwrap();
+    remove_worktree(repo_str, &clean.path, true).unwrap();
+    assert_eq!(git(repo_str, &["stash", "list"]).unwrap(), "", "a clean tree leaves no stash");
+
+    let gone = add_worktree(repo_str, &wts, "gone", "gone").unwrap();
+    fs::remove_dir_all(&gone.path).unwrap();
+    remove_worktree(repo_str, &gone.path, true).unwrap();
+    assert_eq!(git(repo_str, &["stash", "list"]).unwrap(), "", "a missing directory has nothing to stash");
+
+    let wt = add_worktree(repo_str, &wts, "task-1", "task-1").unwrap();
+    fs::write(Path::new(&wt.path).join("a.txt"), "changed").unwrap();
+    fs::write(Path::new(&wt.path).join("x.txt"), "x").unwrap();
+    remove_worktree(repo_str, &wt.path, true).unwrap();
+    assert!(!Path::new(&wt.path).exists());
+    assert!(git(repo_str, &["stash", "list"]).unwrap().contains("task-1"), "stash names the worktree");
+    assert_eq!(git(repo_str, &["show", "stash@{0}:a.txt"]).unwrap(), "changed", "tracked edit is kept");
+    assert_eq!(git(repo_str, &["show", "stash@{0}^3:x.txt"]).unwrap(), "x", "untracked file is kept");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn dir_size_counts_a_hard_linked_file_once() {
+    let dir = std::env::temp_dir().join(format!("iketerm-dirsize-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("a"), vec![1u8; 100_000]).unwrap();
+    let one = super::dir_size(&dir);
+    fs::hard_link(dir.join("a"), dir.join("b")).unwrap();
+    assert_eq!(super::dir_size(&dir), one, "a hard link adds no disk use");
+    fs::remove_dir_all(&dir).unwrap();
+}
