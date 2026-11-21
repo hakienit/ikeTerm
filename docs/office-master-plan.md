@@ -228,8 +228,9 @@ Not split: `src/lib/en.ts` (a dictionary) and the map files.
   (`useSessionStore`) out; `App.tsx` 988 lines, the composition root (state, tab actions, wiring).
 - [x] **F7** ikePreview into `src/components/preview/` (panel, file view, text views, media views, what they share);
   Settings › Asset Office into `src/components/office-assets/` (catalogue, drawing, notes).
-- [ ] **F8** The Changes panel and the monitor wizard: each component's state becomes a hook in its file, and its
-  parts (branch bar, file lists, open file; the wizard's steps) take that state as `c`.
+- [x] **F8** The Changes panel (`src/components/changes/`, 943 lines to five files, the largest 367) and the monitor
+  wizard (`src/components/monitor-dialog/`, 830 to four, the largest 287): each component's state becomes a hook in
+  its file, and its parts (branch bar, file lists, open file; the wizard's steps) take that state as `c`.
 
 Still over 500 lines and left as they are: `App.tsx` (the root), `src/lib/themes.ts` (529, theme data),
 `src/lib/monitor.ts` (523), `src/office/world/build.js` (526), the map `src/office/maps/company.js`, and the

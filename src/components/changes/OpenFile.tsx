@@ -1,0 +1,305 @@
+/** The open files: their tabs, the file as source with change marks or as a diff with comments, and sending the comments. */
+import { WrapText, MessageSquarePlus, Send, X } from "lucide-react";
+import { basename } from "@/lib/worktrees";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { tr } from "@/lib/i18n";
+import { reviewPrompt, sideBySide } from "@/lib/review";
+import { fileType } from "@/lib/sources";
+import { cn } from "@/lib/utils";
+
+import type { ChangesState } from "@/components/changes/ChangesPanel";
+import { COLOR, MARK, TOKEN, FileIcon, diffBody } from "@/components/changes/common";
+
+/** The open files' tabs and the current one: source with change marks, or the diff, where a click on a line adds a comment. */
+export function OpenFile({ c }: { c: ChangesState }) {
+  const {
+    act,
+    changes,
+    closeFile,
+    comments,
+    current,
+    diff,
+    draft,
+    editing,
+    file,
+    hunks,
+    ignoreWs,
+    keyOf,
+    lines,
+    openFile,
+    opened,
+    running,
+    save,
+    setComments,
+    setDraft,
+    setEditing,
+    setFile,
+    setIgnoreWs,
+    setSplit,
+    setViews,
+    shown,
+    side,
+    source,
+    split,
+    status,
+    toggleWrap,
+    wrap,
+  } = c;
+  return (
+    <>
+      {file && (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col border-t bg-terminal @[640px]:border-t-0">
+          <div role="tablist" aria-label={tr("File đang mở")} className="flex shrink-0 overflow-x-auto border-b bg-sidebar [scrollbar-width:none]">
+            {opened.map((f) => (
+              <div
+                key={f}
+                className={cn(
+                  "flex shrink-0 items-center border-r text-xs",
+                  f === file ? "bg-terminal text-foreground shadow-[inset_0_2px_0_var(--primary)]" : "text-muted-foreground",
+                )}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={f === file}
+                  title={f}
+                  className="flex items-center gap-1.5 py-1.5 pr-1 pl-3"
+                  onClick={() => setFile(f)}
+                >
+                  <FileIcon name={basename(f)} />
+                  <span className={cn(status(f) && COLOR[status(f)!])}>{basename(f)}</span>
+                  {status(f) && <span className={cn("font-mono", COLOR[status(f)!])}>{status(f)}</span>}
+                </button>
+                <button
+                  type="button"
+                  aria-label={tr("Đóng {file}", { file: f })}
+                  className="mr-1 rounded px-1 hover:bg-sidebar-accent"
+                  onClick={() => closeFile(f)}
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1 border-b bg-sidebar px-3 py-1.5">
+            <span className="mr-auto flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground" title={file}>
+              <FileIcon name={basename(file)} />
+              <span className="truncate">
+                {file.slice(0, file.length - basename(file).length)}
+                <span className="text-foreground">{basename(file)}</span>
+              </span>
+              <span className="shrink-0 rounded bg-muted px-1.5 font-sans text-[11px]">{fileType(basename(file)).name}</span>
+            </span>
+            {shown === "source" && (
+              <Button variant="ghost" size="icon-xs" aria-pressed={wrap} aria-label={tr("Ngắt dòng")} title={tr("Ngắt dòng dài")} onClick={toggleWrap}>
+                <WrapText />
+              </Button>
+            )}
+            <div role="group" aria-label={tr("Cách xem file")} className="flex gap-0.5">
+              <Button variant="ghost" size="xs" aria-pressed={shown === "source"} onClick={() => setViews((v) => ({ ...v, [file]: "source" }))}>
+                Source
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-pressed={shown === "diff"}
+                disabled={!status(file)}
+                title={status(file) ? undefined : tr("File chưa đổi")}
+                onClick={() => {
+                  const c = changes?.find((x) => x.path === file);
+                  if (c) openFile(file, "diff", c.unstaged ? "unstaged" : "staged");
+                }}
+              >
+                Diff
+              </Button>
+            </div>
+            {shown === "diff" && (
+              <>
+                <Button variant="ghost" size="xs" aria-pressed={split} title={tr("Bản cũ bên trái, bản mới bên phải")} onClick={() => setSplit((v) => !v)}>
+                  {tr("Diff cạnh nhau")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  aria-pressed={ignoreWs}
+                  title={tr("Ẩn dòng chỉ khác khoảng trắng (git diff -w)")}
+                  onClick={() => setIgnoreWs((v) => !v)}
+                >
+                  {tr("Bỏ khoảng trắng")}
+                </Button>
+              </>
+            )}
+          </div>
+          {shown === "source" &&
+            (source?.file !== file ? (
+              <p className="p-3 text-xs text-muted-foreground">{tr("Đang tải…")}</p>
+            ) : source.error ? (
+              <p role="alert" className="p-3 text-xs text-muted-foreground">
+                {source.error}
+              </p>
+            ) : (
+              // ponytail: every line is a DOM node; a 1 MB file is about 30k of them. Virtualize if big files feel slow.
+              <pre aria-label={`Source ${file}`} className="min-h-0 flex-1 overflow-auto py-2 font-mono text-[12px] leading-[1.6]">
+                {lines!.map((tokens, i) => (
+                  <div key={i} className="flex hover:bg-white/[0.03]">
+                    <span
+                      data-mark={source.allNew ? "add" : (source.marks.get(i + 1) ?? undefined)}
+                      className={cn(
+                        "sticky left-0 w-12 shrink-0 bg-terminal pr-3 text-right text-muted-foreground/60 select-none",
+                        source.allNew ? MARK.add : source.marks.has(i + 1) && MARK[source.marks.get(i + 1)!],
+                      )}
+                    >
+                      {i + 1}
+                    </span>
+                    <span className={cn("pr-4", wrap ? "min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre")}>
+                      {tokens.length === 0
+                        ? " "
+                        : tokens.map((t, j) => (
+                            <span key={j} className={t.kind ? TOKEN[t.kind] : undefined}>
+                              {t.text}
+                            </span>
+                          ))}
+                    </span>
+                  </div>
+                ))}
+              </pre>
+            ))}
+          {shown === "diff" && diff === null && <p className="p-3 text-xs text-muted-foreground">{tr("Đang tải…")}</p>}
+          {shown === "diff" && diff !== null && (
+            <pre aria-label={`Diff ${file}`} className="min-h-0 flex-1 overflow-auto p-3 font-mono text-[11px] leading-normal">
+              {diffBody(diff).length === 0 ? (
+                tr("(không có diff, có thể là file nhị phân)")
+              ) : split ? (
+                // ponytail: comments are made in the one-column view only.
+                <div className="grid grid-cols-2 gap-x-2">
+                  {sideBySide(diffBody(diff)).map((row, i) =>
+                    row.left?.kind === "meta" ? (
+                      <div key={i} className="col-span-2 whitespace-pre-wrap break-all text-blue-400">
+                        {row.left.text}
+                      </div>
+                    ) : (
+                      [row.left, row.right].map((l, j) => (
+                        <div
+                          key={`${i}${j}`}
+                          data-testid={j === 0 ? "diff-left" : "diff-right"}
+                          className={cn(
+                            "min-w-0 whitespace-pre-wrap break-all",
+                            l?.kind === "add" && "bg-green-500/15 text-green-400",
+                            l?.kind === "del" && "bg-red-500/15 text-red-400",
+                          )}
+                        >
+                          {l ? l.text.slice(1) || " " : " "}
+                        </div>
+                      ))
+                    ),
+                  )}
+                </div>
+              ) : (
+                diffBody(diff).map((line, i, all) => {
+                  // Hunk n is the n-th `@@` line, as git splits the same diff.
+                  const hunk = line.text.startsWith("@@") ? all.slice(0, i).filter((l) => l.text.startsWith("@@")).length : -1;
+                  const k = keyOf(line);
+                  const mine = comments.find((c) => c.file === file && keyOf(c.line) === k);
+                  const commentable = line.no !== null;
+                  return (
+                    <div key={i}>
+                      <div
+                        role={commentable ? "button" : undefined}
+                        tabIndex={commentable ? 0 : undefined}
+                        title={commentable ? tr("Bấm để nhận xét dòng này") : undefined}
+                        onClick={() => commentable && (setEditing(k), setDraft(mine?.text ?? ""))}
+                        onKeyDown={(e) => commentable && e.key === "Enter" && (setEditing(k), setDraft(mine?.text ?? ""))}
+                        className={cn(
+                          // Long lines wrap at the panel edge, so nothing hides off to the right.
+                          "whitespace-pre-wrap break-all",
+                          commentable && "cursor-pointer hover:bg-sidebar-accent",
+                          line.kind === "add" && "bg-green-500/15 text-green-400",
+                          line.kind === "del" && "bg-red-500/15 text-red-400",
+                          line.text.startsWith("@@") && "text-blue-400",
+                        )}
+                      >
+                        {hunk >= 0 && hunks && current && (
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            className="float-right ml-2 h-5 px-1.5 font-sans text-[10.5px]"
+                            disabled={running !== null}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void act("hunk", "git_stage_hunk", { file: current.path, index: hunk, unstage: side === "staged" });
+                            }}
+                          >
+                            {side === "staged" ? tr("Bỏ stage hunk") : tr("Stage hunk")}
+                          </Button>
+                        )}
+                        {line.text || " "}
+                      </div>
+                      {editing === k && (
+                        <Input
+                          autoFocus
+                          aria-label={tr("Nhận xét")}
+                          value={draft}
+                          placeholder={tr("Nhận xét, Enter để lưu, Esc để hủy")}
+                          className="my-1 h-7 font-sans text-xs"
+                          onChange={(e) => setDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") save(line);
+                            if (e.key === "Escape") setEditing(null);
+                          }}
+                        />
+                      )}
+                      {mine && editing !== k && (
+                        <div className="my-0.5 flex items-start gap-1.5 rounded bg-amber-500/15 px-2 py-1 font-sans text-xs whitespace-normal text-amber-300">
+                          <MessageSquarePlus className="mt-0.5 size-3 shrink-0" />
+                          <span className="min-w-0 flex-1">{mine.text}</span>
+                          <button
+                            type="button"
+                            aria-label={tr("Xóa nhận xét")}
+                            className="shrink-0 opacity-70 hover:opacity-100"
+                            onClick={() => setComments((c) => c.filter((x) => x !== mine))}
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </pre>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Sends every comment to the worktree's Claude tab as one prompt, or clears them. */
+export function ReviewBar({ c }: { c: ChangesState }) {
+  const { comments, onSend, setComments, target } = c;
+  return (
+    <>
+      {comments.length > 0 && (
+        <div className="flex shrink-0 items-center gap-2 border-t px-4 py-3">
+          <Button
+            size="sm"
+            className="flex-1"
+            disabled={!target}
+            title={target ? tr("Dán vào {label}, không tự nhấn Enter", { label: target.label }) : tr("Worktree này chưa có tab Claude")}
+            onClick={() => {
+              onSend(reviewPrompt(comments));
+              setComments([]);
+            }}
+          >
+            <Send data-icon="inline-start" />
+            {tr("Gửi {count} nhận xét cho Claude", { count: comments.length })}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setComments([])}>
+            {tr("Xóa hết")}
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
