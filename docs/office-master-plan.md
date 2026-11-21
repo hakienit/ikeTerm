@@ -193,7 +193,9 @@ the scene goes through the context `o` as a live accessor, so behaviour is the c
 mode) runs at the end of `mountOffice`, after every part is set up.
 
 - [x] **E1** markup, English strings, catalogue, typing hands out of `scene.js` (9,316 to 8,184 lines).
-- [ ] **E2** the start moved to the end; `game/` (economy and shop, missions, organisation, deliveries, incidents).
+- [x] **E2** the start moved to the end; local bindings named `o` renamed (`ob`) so the context is never shadowed;
+  `game/` (incidents, deliveries, organisation, missions, economy and shop), `ui/card.js`, `life/events.js`,
+  `walk/sound.js` (8,184 to about 7,370 lines).
 - [ ] **E3** `life/`, `walk/` (soundscape first).
 - [ ] **E4** `render/`, `world/`, `ui/`; `scene.js` under 1,500 lines.
 
