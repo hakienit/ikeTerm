@@ -201,6 +201,17 @@ mode) runs at the end of `mountOffice`, after every part is set up.
   in `src/office/README.md`. Found and fixed on the way: code run at setup that needed a later part (with the
   closure, hoisted functions hid it), checked statically for every part.
 
+## Phase F — the app's other long files (user, 2026-11-21: "file dùng quá dài")
+
+The same rule for the rest of the app, largest first, one file per commit, each checked by its specs and the whole
+e2e suite: `src/office/office.css` (1,449 lines, split by the parts of `src/office/`), `src/App.tsx` (1,774: hooks
+and panels out), `src/components/SettingsPage.tsx` (1,662: one file per settings section), `src-tauri/src/git.rs`
+(1,519: worktrees, status and diff, branches as submodules; `cargo test`), `src/components/Sidebar.tsx` (1,019).
+Not split: `src/lib/en.ts` (a dictionary) and the map files.
+
+Known failure found by the whole-suite run, already there before the Office work (fails at `ab86607`):
+`app.spec.ts:1112`, the top bar overflows by about 46 px in a 1,000 px window with the Changes panel open.
+
 ## Skipped, with the reason
 
 Kept on office-graphics-plan.html (status "Không làm"): ray/path tracing in real time, Nanite, DLSS/FSR, temporal
