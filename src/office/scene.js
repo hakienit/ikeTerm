@@ -1391,7 +1391,9 @@ export function mountOffice(root, callbacks, options) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: devicePixelRatio < 2, powerPreference: "low-power" });
   const labelsEl = $("labels");
   const labelR = new CSS2DRenderer({ element: $("labels") });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); // full Retina for crisp edges; frames are drawn only on change
+  // One canvas pixel per screen point (master plan A7c): every pass of the post-processing runs at that size, so a 2×
+  // canvas only held an upscaled copy (about 45 MB in WebKit, measured 2026-11-21).
+  renderer.setPixelRatio(1);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.5;
   const scene = new THREE.Scene();
@@ -1404,6 +1406,21 @@ export function mountOffice(root, callbacks, options) {
   const ao = new GTAOPass(scene, camera, 1, 1);
   ao.updateGtaoMaterial({ radius: 1, distanceExponent: 1.5, thickness: 1.5, scale: 2, samples: 12 });
   ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+  // GPU memory (master plan A7c): the occlusion and its denoise run at half resolution with no depth buffer (they are
+  // full-screen passes; shadow in corners is soft anyway), and the normals fit 8 bits. Depth stays full size: the
+  // reflections and the lens read it.
+  ao.normalRenderTarget.texture.type = THREE.UnsignedByteType;
+  for (const rt of [ao.gtaoRenderTarget, ao.pdRenderTarget]) rt.depthBuffer = false;
+  const aoSize = ao.setSize.bind(ao);
+  ao.setSize = (w, h) => {
+    aoSize(w, h);
+    const hw = Math.max(1, w >> 1),
+      hh = Math.max(1, h >> 1);
+    ao.gtaoRenderTarget.setSize(hw, hh);
+    ao.pdRenderTarget.setSize(hw, hh);
+    ao.gtaoMaterial.uniforms.resolution.value.set(hw, hh);
+    ao.pdMaterial.uniforms.resolution.value.set(hw, hh);
+  };
   // glass and other see-through surfaces cast no occlusion on what is behind them
   const aoHide = ao.overrideVisibility.bind(ao);
   ao.overrideVisibility = () => {
@@ -1712,6 +1729,8 @@ export function mountOffice(root, callbacks, options) {
   // Anti-aliasing: SMAA on the tone-mapped picture. MSAA on the post buffers cost about 250 MB more in WebKit
   // (measured 2026-11-21), so the buffers have none and the passes run at one pixel per screen point.
   const smaa = new SMAAPass(1, 1);
+  // its edges and blend weights fit 8 bits (master plan A7c)
+  for (const rt of [smaa.edgesRT, smaa.weightsRT]) rt.texture.type = THREE.UnsignedByteType;
   post.addPass(smaa);
   // The finish, on the tone-mapped picture: a lens flare from the brightest spots the bloom found (ghosts mirrored
   // through the centre, with a little colour fringe; walk view only), the map's colour grade, a vignette and
@@ -5166,7 +5185,11 @@ export function mountOffice(root, callbacks, options) {
   function peopleReal() {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    REAL.env ??= new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+    if (!REAL.env) {
+      const pm = new THREE.PMREMGenerator(renderer);
+      REAL.env = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+      pm.dispose(); // its blur buffer stayed allocated
+    }
     envApply();
     renderer.toneMappingExposure = 1.12;
     hemi.intensity = 0.95;
@@ -6358,7 +6381,6 @@ export function mountOffice(root, callbacks, options) {
     q.slow = q.calm = 0;
     q.ema = 16;
     q.work = Math.min(q.work, 6);
-    renderer.setPixelRatio(level >= 1 ? 1 : Math.min(devicePixelRatio, 2));
     moon.castShadow = level < 1;
     resize();
     walkUi.dataset.q = level || "";

@@ -57,8 +57,13 @@ Rules that hold for every item:
 - [x] **A7b Drop parsed asset text** — the Office keeps parsed models in `window.WALKENV.scenes` and drops their
   base64 text; Settings › Asset Office draws from the parsed copy. Measured with GC pressure: the web process adds
   614 MB instead of 881 MB. The GPU process (about 680 MB) is unchanged; texture atlases stay open (A7c).
-- [ ] **A7c GPU memory** (after phase C): atlas the small textures, share PMREM targets, measure again; target 400 MB
-  total. Post-processing holds about 110 MB of it (measured), the price of phase A's effects.
+- [~] **A7c GPU memory** — measured 2026-11-21 (Playwright WebKit, open floor, 2 agents, 2× display), by freeing
+  resources one kind at a time: post-processing about 130 MB, material textures about 137 MB (75 textures, none
+  duplicated: the 54 model textures at 512 are most of it), the 2× canvas about 45 MB, shadow maps about 29 MB, the
+  rest WebKit's own. Done: the canvas at one pixel per screen point (the passes already ran at that size), ambient
+  occlusion and its denoise at half resolution without depth buffers, 8-bit SMAA and normal buffers, the room
+  environment's PMREM generator disposed. The GPU process adds about 527 MB instead of 630–680. Still over budget;
+  the next lever is compressed textures (KTX2), which belongs with the new maps of phase D (their asset list).
 - [ ] **A8 Lightmaps** (after phase C, with A7c: a baked map per floor costs texture memory) (path-traced offline bake of static indirect light per map) — last in phase A; skipped with a
   note if a bake does not fit the asset budget.
 
@@ -127,6 +132,22 @@ Rules that hold for every item:
 - [x] **C11 Client and satisfaction** (v0.3 §10): each project's client is the repo; satisfaction starts at 70%, +5
   per approved delivery, −10 per incident (−15 critical) over the last 30 days, shown per department in the org chart.
 
+## Phase D — the game world (user, 2026-11-21)
+
+The five office maps were made before the game; they do not fit it. Direction chosen by the user: one company office
+built for the game (GDD v0.3 §15.2, §21) plus a district outside it (GDD P5 open world), and a shop where the player
+buys decorations for the office with the game's virtual money. The five maps go to `src/office/maps/drafts/`.
+
+- [ ] **D1 Draft** in `docs/ui-sandbox/`: the office's rooms (reception, CEO office, meeting room, project war room,
+  one department per project, server / AI operations room for background tasks, cafeteria for idle agents) and the
+  district (street, client offices, a data centre), each room with what the player does there.
+- [ ] **D2 Office map** from the draft; the five maps to drafts; progression opens rooms and floors of the same
+  building instead of switching maps.
+- [ ] **D3 District**: the street outside the office's door, walkable, vehicles on the street only.
+- [ ] **D4 Shop**: decorations bought with virtual money (profit, C2), placed at fixed spots in the office, kept in
+  localStorage; spending lowers the balance shown on the HUD.
+- [ ] **D5 Memory**: compressed textures for the new maps' assets; measure against the budget.
+
 ## Skipped, with the reason
 
 Kept on office-graphics-plan.html (status "Không làm"): ray/path tracing in real time, Nanite, DLSS/FSR, temporal
@@ -143,3 +164,6 @@ creation, skill tree, difficulty levels, multiplayer, console and cloud.
   then A8 (lightmaps: needs a second UV set on every code-drawn mesh and a bake step, so it is an asset-pipeline
   change). Measured on 2026-11-21 in Playwright WebKit, open floor, 2 agents: the Office adds about 614 MB to the web
   process and 680 MB to the GPU process; the budget is 400 MB.
+- 2026-11-21: A7c partly done (GPU process +527 MB, was +630–680). The user turned the Office toward the game: phase D
+  replaces the five maps with one game office, a district and a decoration shop. A4.2 and A8 wait for phase D's
+  assets.
