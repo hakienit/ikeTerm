@@ -10,7 +10,8 @@ and its history are in `docs/office-master-plan.md`.
 | --- | --- |
 | `scene.js` | `mountOffice`: the renderer, the overview camera, shared state, the context, every part's setup in order, the start, the API |
 | `scene.d.ts` | the types of `scene.js`'s exports |
-| `markup.js`, `office.css` | the HUD and panels' markup and style |
+| `markup.js` | the HUD and panels' markup |
+| `office.css`, `styles/` | their style: `office.css` imports one file per part of the view, in cascade order |
 | `i18n.js` | the English strings, keyed by the Vietnamese text |
 | `catalog.js` | people, clips, scenery, maps, what lies outside each map, the asset loaders (also used by Settings) |
 | `hands.js` | the typing hands (also used by Settings) |

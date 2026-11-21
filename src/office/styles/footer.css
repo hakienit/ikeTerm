@@ -1,0 +1,66 @@
+/* The footer: the 4D timeline slider and its play button. */
+.office-root {
+  footer {
+    display: none;
+    position: absolute;
+    left: 50%;
+    bottom: 12px;
+    transform: translateX(-50%);
+    z-index: 6;
+    align-items: center;
+    gap: 10px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--side) 92%, transparent);
+    box-shadow: 0 6px 18px #0005;
+  }
+  footer.on {
+    display: flex;
+  }
+  footer #of-play {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  footer > :not(#of-play) {
+    display: none;
+  }
+  footer:hover,
+  footer:focus-within,
+  footer[data-live] {
+    padding-right: 14px;
+  }
+  footer:hover > :not(#of-play),
+  footer:focus-within > :not(#of-play),
+  footer[data-live] > :not(#of-play) {
+    display: inline-flex;
+  }
+  footer:hover input[type="range"],
+  footer:focus-within input[type="range"],
+  footer[data-live] input[type="range"] {
+    width: min(320px, 40vw);
+  }
+  /* timeline slider in the design-system look: thin track, round thumb in the accent, focus ring */
+  footer input[type="range"] {
+    appearance: none;
+    height: 4px;
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--text) 22%, transparent);
+    outline: none;
+    cursor: pointer;
+  }
+  footer input[type="range"]::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--acc);
+    border: 2px solid var(--side);
+    box-shadow: 0 0 0 1px var(--acc);
+  }
+  footer input[type="range"]:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 45%, transparent);
+  }
+}

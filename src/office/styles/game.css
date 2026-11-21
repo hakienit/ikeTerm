@@ -1,0 +1,111 @@
+/* The game layer's pieces: a run's stop button, runs, the plan prompt, incidents, deliveries. */
+.office-root .task-stop {
+  margin-left: auto;
+  font: inherit;
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--error);
+  color: var(--error);
+  background: transparent;
+  cursor: pointer;
+}
+.office-root .task-stop:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* the agent card's runs (master plan C0) */
+.office-root .runs {
+  margin: 6px 0 2px;
+  font-size: 12px;
+}
+.office-root .runs summary {
+  cursor: pointer;
+  color: var(--muted, #9aa);
+}
+.office-root .runs ol {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.office-root .runs li {
+  display: grid;
+  gap: 1px;
+}
+.office-root .runs .rp {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.office-root .runs .rm {
+  color: var(--muted, #9aa);
+  font-size: 11px;
+}
+.office-root .plan {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 6px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--waiting, #e0a030);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.office-root label.check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+
+/* incidents (master plan C4) */
+.office-root #of-incidents {
+  color: var(--error, #e5484d);
+  border-color: currentColor;
+}
+.office-root #of-incidents[data-sev="high"] {
+  color: var(--waiting, #e0a030);
+}
+.office-root aside.inc {
+  position: absolute;
+  top: 56px;
+  right: 12px;
+  z-index: 6;
+  width: min(420px, calc(100% - 24px));
+  max-height: 60%;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--panel, rgba(20, 22, 28, 0.94));
+  color: var(--text, #eee);
+  font-size: 12px;
+}
+.office-root aside.inc h4 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.office-root aside.inc ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.office-root aside.inc .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.office-root .deliver {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 6px 0;
+  font-size: 12px;
+}

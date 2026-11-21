@@ -1,0 +1,137 @@
+/* The left rail (actions, rooms, settings) and the right pane (shortcuts, legend, note). */
+.office-root {
+  /* left rail: actions, rooms, settings stacked, so the scene keeps its full width */
+  #of-hud {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    max-height: calc(100% - 24px);
+    width: 148px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+    scrollbar-width: none;
+    /* solid panel so the rail reads apart from the 3D scene behind it */
+    padding: 10px 8px;
+    background: color-mix(in srgb, var(--card) 94%, transparent);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: 0 4px 16px #0006;
+    backdrop-filter: blur(6px);
+  }
+  #of-hud .grp {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  #of-hud .h {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--mut);
+    padding: 0 4px;
+  }
+  #of-hud .dd,
+  #of-hud .dd-btn {
+    width: 100%;
+  }
+  #of-hud .dd-btn .v {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: left;
+  }
+  #of-hud .chip {
+    justify-content: flex-start;
+    width: 100%;
+    padding: 4px 10px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--card) 88%, transparent);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #of-legend[hidden] {
+    display: none;
+  }
+  #of-hud[hidden] {
+    display: none;
+  }
+  /* right pane (⌘K): shortcuts, legend, note */
+  #of-legend {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: min(320px, calc(100% - 24px));
+    overflow-y: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 6px;
+    padding: 12px;
+    background: var(--side);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: 0 12px 32px #0006;
+  }
+  #of-legend {
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text) 25%, transparent) transparent;
+  }
+  #of-legend::-webkit-scrollbar {
+    width: 6px;
+  }
+  #of-legend::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--text) 25%, transparent);
+    border-radius: 3px;
+  }
+  #of-legend .chip {
+    white-space: normal;
+    max-width: 100%;
+    border-radius: 10px;
+    line-height: 1.35;
+  }
+  #of-legend h4 {
+    flex-basis: 100%;
+    margin: 4px 0 2px;
+    font-size: 12px;
+    color: var(--mut);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  #of-legend .keys {
+    flex-basis: 100%;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 10px;
+    margin: 0 0 6px;
+    font-size: 12px;
+    align-items: baseline;
+  }
+  #of-legend .keys dt {
+    white-space: nowrap;
+    color: var(--mut);
+  }
+  #of-legend .keys dd {
+    margin: 0;
+  }
+  #of-legend kbd {
+    display: inline-block;
+    min-width: 16px;
+    padding: 0 4px;
+    margin: 0 1px;
+    text-align: center;
+    font:
+      600 11px/17px ui-monospace,
+      Menlo,
+      monospace;
+    color: var(--text);
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+  }
+}

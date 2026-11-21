@@ -1,0 +1,26 @@
+/* Narrow windows. */
+.office-root {
+  @media (max-width: 900px) {
+    /* the rail stays a column that scrolls: laid out as a row it ran off the window and its menus could not be reached */
+    #of-hud {
+      width: 132px;
+    }
+    header {
+      overflow-x: auto;
+    }
+    #of-card,
+    #of-card.chat {
+      width: calc(100% - 24px);
+      top: auto;
+      bottom: 12px;
+      height: auto;
+      max-height: 70%;
+    }
+    #of-card.chat .info {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .opt {
+      display: none;
+    }
+  }
+}

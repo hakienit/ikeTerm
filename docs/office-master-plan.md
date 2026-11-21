@@ -14,7 +14,7 @@ Sources:
 
 Rules that hold for every item:
 
-- Budget by the machine's RAM (proposed 2026-11-21 after the user's note that 8 GB is the floor because developers run
+- Budget by the machine's RAM (agreed by the user 2026-11-21, after their note that 8 GB is the floor because developers run
   many other things; most machines have 16 GB): the Office adds at most about 600 MB (web + GPU) on an 8 GB machine,
   with post-processing off and smaller textures, and about 1.2 GB on 16 GB or more with every effect. The old 400 MB
   was a first guess for the web process alone. Heavy effects only at quality level 0, off below it.
