@@ -207,9 +207,17 @@ export default function OfficeView({
     }, RELEASE_MS);
     return () => clearInterval(t);
   }, [visible]);
+  // the machine's RAM, read before the scene is made: an 8 GB machine starts without post-processing buffers
+  // (docs/office-master-plan.md, D5); null where it is unknown (off macOS)
+  const [ram, setRam] = useState<number | null | undefined>(undefined);
+  useEffect(() => {
+    invoke<{ totalBytes: number } | null>("system_memory")
+      .then((m) => setRam(m ? m.totalBytes / 2 ** 30 : null))
+      .catch(() => setRam(null));
+  }, []);
   useEffect(() => {
     const el = host.current;
-    if (!el || !alive) return;
+    if (!el || !alive || ram === undefined) return;
     const tabOf = (id: string) => live.current.tabs.find((t) => t.id === id);
     const fail = (e: unknown) => live.current.onError(String(e));
     let s: OfficeScene;
@@ -271,7 +279,7 @@ export default function OfficeView({
             if (tab) live.current.onStopTask?.(tab, taskId);
           },
         },
-        { lang, mode: officeMode(), appTheme: currentThemeId(), debug: import.meta.env.DEV },
+        { lang, mode: officeMode(), appTheme: currentThemeId(), debug: import.meta.env.DEV, ramGB: ram ?? undefined },
       );
     } catch (e) {
       el.innerHTML = "";
@@ -285,15 +293,15 @@ export default function OfficeView({
       el.innerHTML = "";
       scene.current = null;
     };
-  }, [lang, alive]);
+  }, [lang, alive, ram]);
 
-  useEffect(() => scene.current?.update(data), [data, lang, alive]);
+  useEffect(() => scene.current?.update(data), [data, lang, alive, ram]);
   // the Office's virtual revenue, read only while the view is shown
   const earned = useLedger(
     useMemo(() => [...new Set([...repos, ...tabs.map((t) => t.repo).filter((r): r is string => !!r)])], [repos, tabs]),
     visible,
   );
-  useEffect(() => scene.current?.setEarnings(earned && { ...earned, rates: RATES }), [earned, lang, alive]);
+  useEffect(() => scene.current?.setEarnings(earned && { ...earned, rates: RATES }), [earned, lang, alive, ram]);
   // Each event once per scene, oldest first. A new scene (first mount, language change) gets the existing ones as quiet history.
   const seen = useRef<{ scene: OfficeScene | null; ids: Set<string> }>({ scene: null, ids: new Set() });
   useEffect(() => {
@@ -303,13 +311,13 @@ export default function OfficeView({
     if (quiet) seen.current = { scene: s, ids: new Set() };
     for (const e of [...monitorEvents].reverse()) if (!seen.current.ids.has(e.id)) s.monitorEvent(e, quiet);
     seen.current.ids = new Set(monitorEvents.map((e) => e.id));
-  }, [monitorEvents, data, lang, alive]);
+  }, [monitorEvents, data, lang, alive, ram]);
   useEffect(() => {
     scene.current?.setActive(visible);
     if (visible) scene.current?.setOptions({ mode: officeMode() });
-  }, [visible, lang, alive]);
+  }, [visible, lang, alive, ram]);
   const theme = currentThemeId();
-  useEffect(() => scene.current?.setOptions({ appTheme: theme }), [theme, alive]);
+  useEffect(() => scene.current?.setOptions({ appTheme: theme }), [theme, alive, ram]);
 
   return (
     <div

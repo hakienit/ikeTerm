@@ -1,8 +1,9 @@
 # Office map drafts
 
-The Office view ships five maps, one for each stage of a company's growth: Garage start-up (`garage`),
-Open floor (`pods`), Department floor (`dept`), Two-storey HQ (`hq`) and Tower floor (`tower`).
-The other maps live here as drafts. The app does not import them, so they are not in the build.
+The Office view ships one map, the company office of the game (`company`, master plan phase D,
+draft `docs/ui-sandbox/2026-11-21-office-game-world.html`). The company grows inside it: its level opens rooms.
+Every other map lives here as a draft, including the five the app shipped before the game (`garage`, `pods`,
+`dept`, `hq`, `tower`, moved on 2026-11-21). The app does not import them, so they are not in the build.
 
 - `*.js`: the map files. `stairs.js` is the switchback stair that several drafts import.
 - `thumbs/<id>.webp`: each map's overview, taken from `public/office/maps/`.

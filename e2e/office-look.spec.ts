@@ -1,5 +1,5 @@
 // Before/after previews for docs/office-graphics-plan.html. Skipped unless LOOK names a folder:
-//   LOOK=docs/assets/office-graphics MAPS=pods OFF=finish TAG=finish npx playwright test e2e/office-look.spec.ts
+//   LOOK=docs/assets/office-graphics MAPS=company OFF=finish TAG=finish npx playwright test e2e/office-look.spec.ts
 // For each map it writes <map>-<view>-<TAG>-plain.webp (the passes in OFF switched off) and <map>-<view>-<TAG>-post.webp
 // (everything on), for the overview and the walk view, on a clear summer day at TIME (noon by default). MOVE=1 turns the
 // walk camera a little between two frames, to show the motion blur.
@@ -12,7 +12,7 @@ test.use({ deviceScaleFactor: 2, viewport: { width: 1440, height: 1000 } });
 test.skip(!process.env.LOOK, "LOOK=<folder> takes the previews");
 test.setTimeout(300_000);
 
-const MAPS = (process.env.MAPS ?? "pods").split(","),
+const MAPS = (process.env.MAPS ?? "company").split(","),
   OFF = (process.env.OFF ?? "ao,bloom,finish").split(","),
   TAG = process.env.TAG ?? "post",
   TIME = process.env.TIME ?? "noon",

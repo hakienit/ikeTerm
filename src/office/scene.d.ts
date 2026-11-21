@@ -95,6 +95,8 @@ export type OfficeOptions = {
   mode: "3d" | "4d";
   /** ikeTerm theme id (midnight, amber, frost, paper, dusk, ink), followed by default. */
   appTheme: string;
+  /** The machine's RAM in GB: 8 GB or less keeps quality at level 1 or below it (no post-processing). */
+  ramGB?: number;
   /** Where people/ and env/ are served from. Default "/office/" (the app's public/office folder). */
   assets?: string;
   /** Exposes `window.__walk` and the `#walk` start for checks. */

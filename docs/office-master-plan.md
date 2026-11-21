@@ -143,13 +143,27 @@ buys decorations for the office with the game's virtual money. The five maps go 
 - [x] **D1 Draft** — `b977c01`, `docs/ui-sandbox/2026-11-21-office-game-world.html` in `docs/ui-sandbox/`: the office's rooms (reception, CEO office, meeting room, project war room,
   one department per project, server / AI operations room for background tasks, cafeteria for idle agents) and the
   district (street, client offices, a data centre), each room with what the player does there.
-- [ ] **D2 Office map** from the draft; the five maps to drafts; progression opens rooms and floors of the same
-  building instead of switching maps.
-- [ ] **D3 District**: the street outside the office's door, walkable, vehicles on the street only.
-- [ ] **D4 Shop**: decorations bought with virtual money (profit, C2), placed at fixed spots in the office, kept in
-  localStorage; spending lowers the balance shown on the HUD.
-- [ ] **D5 Memory**: the budget by RAM (rules above): read the machine's RAM from the Rust side and start an 8 GB
-  machine at the lighter quality; compressed textures for the new maps' assets; measure both against the budget.
+- [x] **D2 Office map** from the draft (`src/office/maps/company.js`, menu "G1 · Công ty"); the five maps moved to
+  `src/office/maps/drafts/`. The company level now opens rooms of the same building (`LEVELS` in `scene.js`): the war
+  room at $50,000 (a shut glass door with the price until then, and no checkpoint), the second floor at $200,000 and
+  the roof at $1,000,000 (not built yet: they name the next levels). E in walk view: the CEO's computer opens the
+  missions and the level, the war room's board the org chart (the board itself shows each department's agents by
+  state), the meeting table starts a meeting; company events (standup, cheer) now gather everyone in the meeting
+  room. The player's checkpoint is "Phòng CEO".
+- [x] **D3 District**: the street outside the main door is part of the map and walkable: pavement, road with a
+  zebra crossing, far pavement, and across it the furniture store (E opens the shop) and the clients' building (E
+  opens the org chart with each client's satisfaction). No vehicles yet; the café and data centre of the draft are
+  left out (no job of their own beyond what the HUD shows).
+- [x] **D4 Shop**: ten decorations ($2,000–$15,000) bought from the HUD's "Shop" or at the furniture store; the
+  wallet is the virtual profit less what was bought, shown on the money chip; each item stands at its spots (the
+  layout's `decor`) at once and after a reload (localStorage `office.shop`). No selling back.
+- [~] **D5 Memory**: the budget by RAM (rules above). Done: the Office reads the machine's RAM (`system_memory`,
+  macOS) before it is made; 8 GB or less starts at quality level 1 and never goes below it (no post-processing
+  buffers, the sun's shadow kept), and at any level above 0 the post-processing buffers shrink to 1 × 1 (about
+  110–130 MB of GPU memory by the A7c measurement). Measured on the company map in Playwright WebKit, 2 agents: the
+  web process adds about 540–670 MB and the GPU process about 460–500 MB; WebKit's software GPU there drops every run
+  to level 2, so the 8 GB and 16 GB runs end alike and the measurement cannot show the level-0 cost. Open: compressed
+  textures (KTX2) for the models and photographs, the next lever towards 600 MB on 8 GB.
 
 ## Skipped, with the reason
 
@@ -170,3 +184,6 @@ creation, skill tree, difficulty levels, multiplayer, console and cloud.
 - 2026-11-21: A7c partly done (GPU process +527 MB, was +630–680). The user turned the Office toward the game: phase D
   replaces the five maps with one game office, a district and a decoration shop. A4.2 and A8 wait for phase D's
   assets.
+- 2026-11-21: phase D: D1 draft (`b977c01`), D2 company map, D3 street, D4 shop, D5 RAM budget (partly), with e2e
+  (`office.spec.ts`, `office-people.spec.ts`: 42 passed). Next: split `scene.js` (9,300 lines) into modules (the
+  user asked), then KTX2 textures.

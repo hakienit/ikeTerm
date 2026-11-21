@@ -67,12 +67,14 @@ test("the Office view shows agents as people, answers a permission prompt in pla
     const w = (window as any).__walk,
       canvas = document.querySelector("#of-c")!,
       r = canvas.getBoundingClientRect();
-    for (const it of w.agents3d) {
-      const v = it.ch.g.getWorldPosition(new w.THREE.Vector3()).setY(1).project(w.camera0),
-        x = r.left + ((v.x + 1) / 2) * r.width,
-        y = r.top + ((1 - v.y) / 2) * r.height;
-      if (document.elementFromPoint(x, y) === canvas) return { x, y, name: it.data.name };
-    }
+    for (const it of w.agents3d)
+      for (const h of [1, 0.6, 1.4]) {
+        // a point on the body that no name tag or pin covers
+        const v = it.ch.g.getWorldPosition(new w.THREE.Vector3()).setY(h).project(w.camera0),
+          x = r.left + ((v.x + 1) / 2) * r.width,
+          y = r.top + ((1 - v.y) / 2) * r.height;
+        if (document.elementFromPoint(x, y) === canvas) return { x, y, name: it.data.name };
+      }
     return null;
   });
   expect(at).not.toBeNull();
@@ -350,16 +352,13 @@ test("a subagent or task that comes, finishes or goes changes only its own helpe
   expect(end.world).toBe(first.world);
   expect(end.main).toBe(first.main);
   expect(end.helpers).toBe(1);
-  // the same on another map: helpers take seats kept for them, so nothing is rebuilt
-  await page.evaluate(() => (window as any).__walk.setMap("garage"));
-  await settled();
-  const garage = await state();
+  // more helpers at once take the seats kept for them too
   await subs(sub("x2", false), sub("x3", false), sub("x4", false));
   await expect(page.locator(".lbl-helper")).toHaveCount(3, { timeout: 20000 });
   await settled();
   const busy = await state();
-  expect(busy.world).toBe(garage.world);
-  expect(busy.main).toBe(garage.main);
+  expect(busy.world).toBe(first.world);
+  expect(busy.main).toBe(first.main);
 });
 
 test("a busy Office keeps one render loop, not one more per redraw request", async ({ page }) => {
@@ -535,22 +534,14 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Office" }).click();
   const walk = page.locator("#of-walkview");
   await expect(walk).toHaveText("Walk: off", { timeout: 20000 });
-  await expect(page.locator("#of-map [role=option]")).toHaveText([
-    "IT4 · Garage start-up",
-    "IT1 · Open floor",
-    // no agent work in the mock: the bigger offices are still locked
-    "IT11 · Department floor · locked",
-    "IT10 · Two-storey HQ · locked",
-    "IT7 · Tower floor · locked",
-  ]);
-  // grouped by the draft set each map comes from
-  await expect(page.locator("#of-map-menu .dd-label")).toHaveText(["IT offices"]);
+  await expect(page.locator("#of-map [role=option]")).toHaveText(["G1 · Company"]);
+  await expect(page.locator("#of-map-menu .dd-label")).toHaveText(["Company"]);
   // hovering a map in the open menu shows its overview beside the menu, and closing the menu hides it
   await page.locator("#of-map .dd-btn").click();
-  await page.locator("#of-map-menu [role=option]", { hasText: "IT7" }).hover();
+  await page.locator("#of-map-menu [role=option]", { hasText: "G1" }).hover();
   const pv = page.locator("#of-mappv");
   await expect(pv).toBeVisible();
-  await expect(pv).toHaveAttribute("src", /maps\/tower\.webp$/);
+  await expect(pv).toHaveAttribute("src", /maps\/company\.webp$/);
   await expect.poll(() => pv.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
   await page.keyboard.press("Escape");
   await expect(pv).toBeHidden();
@@ -558,34 +549,31 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
   await expect(walk).toHaveText("Walk: on");
   await page.locator("canvas").first().focus();
   await page.keyboard.press("t");
-  await expect(page.locator("#of-walklist button").first()).toHaveText("1 PM room");
+  await expect(page.locator("#of-walklist button").first()).toHaveText("1 CEO office");
   await page.keyboard.press("n");
   await expect(page.locator("#of-walktoast")).toHaveText("No agent is waiting for you");
 });
 
-test("the Office menu offers only the maps chosen in Settings, the open floor when none is", async ({ page }) => {
+test("the Office menu offers only the maps chosen in Settings, the company office when none is", async ({ page }) => {
   await boot(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
   const options = page.locator("#of-map [role=option]");
-  await expect(options).toHaveText(["IT1 · Sàn mở"], { timeout: 20000 });
+  await expect(options).toHaveText(["G1 · Công ty"], { timeout: 20000 });
   await page.getByRole("button", { name: "Cài đặt" }).click();
   const settings = page.getByRole("region", { name: "Cài đặt" });
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Asset Office" }).click();
   const maps = settings.getByRole("region", { name: "Bản đồ" });
   await expect(maps.getByText(/Chưa chọn bản đồ nào/)).toBeVisible({ timeout: 60_000 });
-  await maps.getByRole("button", { name: "Dùng Tầng cao ốc" }).click();
-  await maps.getByRole("button", { name: "Dùng Sàn mở" }).click();
-  // the chosen maps are a group of their own, first, in menu order
-  await expect(maps.locator("h4").first()).toHaveText(/^Đang dùng 2/);
-  await expect(maps.getByRole("group", { name: "Đang dùng" }).locator("code")).toHaveText(["IT1", "IT7"]);
-  await expect(maps.getByRole("button", { name: "Dùng Sàn mở" })).toHaveAttribute("aria-pressed", "true");
+  await maps.getByRole("button", { name: "Dùng Công ty" }).click();
+  // the chosen maps are a group of their own, first
+  await expect(maps.locator("h4").first()).toHaveText(/^Đang dùng 1/);
+  await expect(maps.getByRole("group", { name: "Đang dùng" }).locator("code")).toHaveText(["G1"]);
+  await expect(maps.getByRole("button", { name: "Dùng Công ty" })).toHaveAttribute("aria-pressed", "true");
   await expect(maps.getByText(/Chưa chọn bản đồ nào/)).toBeHidden();
-  // the open Office follows at once: its menu, and its map (the tower floor, chosen first, since the open floor was only the fallback)
-  await expect(options).toHaveText(["IT1 · Sàn mở", "IT7 · Tầng cao ốc · khoá"]);
-  await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.map)).toBe("tower");
   await page.reload();
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
-  await expect(options).toHaveText(["IT1 · Sàn mở", "IT7 · Tầng cao ốc · khoá"], { timeout: 20000 });
+  await expect(options).toHaveText(["G1 · Công ty"], { timeout: 20000 });
+  expect(await page.evaluate(() => (window as any).__walk.WK.map)).toBe("company");
 });
 
 test("an idle background session in the yard never stops the Office from drawing", async ({ page }) => {
@@ -646,7 +634,8 @@ test("the Office shows virtual revenue from the agents' commits and PRs", async 
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
   // 1 commit × 1,000 + 1 PR × 5,000 + 1 merged × 10,000
   const chip = page.locator("#of-money");
-  await expect(chip).toHaveText("Doanh thu ảo $16,000 · Lãi $16,000", { timeout: 20000 }); // no usage in the mock: no AI cost
+  // no usage in the mock: no AI cost; nothing bought from the shop, so the wallet is the whole profit
+  await expect(chip).toHaveText("Doanh thu ảo $16,000 · Lãi $16,000 · Ví $16,000", { timeout: 20000 });
   await expect(chip).toHaveAttribute("title", /1 commit .* 1 PR\/MR mở .* 1 đã merge/);
 });
 
@@ -908,8 +897,7 @@ test("the org chart lists departments, teams and employees with their state", as
   await expect(box).toContainText("khách hàng hài lòng 70%");
 });
 
-test("missions complete on real actions; the company level opens the bigger offices", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("office.maps", JSON.stringify(["garage", "pods", "dept"])));
+test("missions complete on real actions; the company level opens more of the office", async ({ page }) => {
   await boot(page, {
     agents: { 4000: { status: "idle", sessionId: "a", name: null } },
     // one agent commit: $1,000 of virtual revenue, level 1
@@ -921,12 +909,16 @@ test("missions complete on real actions; the company level opens the bigger offi
   const chip = page.locator("#of-missions");
   await expect(chip).toHaveText("Nhiệm vụ 1/3 · Cấp 1", { timeout: 20000 }); // the first agent is open
   await chip.click();
-  await expect(page.locator("#of-missionBox")).toContainText("khi doanh thu ảo đạt $50,000");
-  // the department floor needs $50,000: the menu marks it locked and does not switch
-  await page.locator("#of-map .dd-btn").click();
-  await expect(page.locator("#of-map-menu [role=option]", { hasText: "Tầng phòng ban" })).toContainText("khoá");
-  await page.locator("#of-map-menu [role=option]", { hasText: "Tầng phòng ban" }).click();
-  await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.map)).not.toBe("dept");
+  await expect(page.locator("#of-missionBox")).toContainText("Cấp sau mở War Room khi doanh thu ảo đạt $50,000");
+  // the war room needs $50,000: its glass door is shut and it is no checkpoint
+  const war = () =>
+    page.evaluate(() => {
+      const w = (window as any).__walk;
+      let shut = false;
+      w.scene.traverse((o: any) => o.userData.lock === "war" && (shut = o.visible));
+      return { shut, checkpoint: w.walkCheckpoints().some((c: any) => c.name === "War Room") };
+    });
+  await expect.poll(war).toEqual({ shut: true, checkpoint: false });
   await expect(page.locator("#of-clock")).not.toBeEmpty();
 });
 
@@ -940,4 +932,92 @@ test("a company event gathers the idle agents of each room, and never the busy o
   await page.waitForFunction(() => (window as any).__walk?.agents3d?.filter((i: any) => !i.data.helper).length === 2, null, { timeout: 60000 });
   // one idle agent walks to the standup; the busy one stays at its desk
   expect(await page.evaluate(() => (window as any).__walk.officeEvent("standup"))).toBe(1);
+});
+
+test("the company office: E at the CEO's computer opens the missions, at the furniture store the shop, at the meeting table a meeting", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await page.keyboard.press("Meta+t");
+  await page.getByRole("option", { name: "Claude" }).first().click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.agents3d?.some((i: any) => !i.data.helper), null, { timeout: 60000 });
+  await page.locator("#of-walkview").click();
+  /** Stands the player `dz` m from the spot `act` along z and waits for its prompt. */
+  const near = async (act: string, text: string, dz = 1.2) => {
+    await page.evaluate(
+      ([a, d]) => {
+        const w = (window as any).__walk,
+          o = w.pickable.find((p: any) => p.userData.spot?.act === a),
+          at = o.getWorldPosition(w.WK.pos.clone());
+        w.WK.pos.set(at.x, 0, at.z + d);
+        w.WK.until = performance.now() + 3000;
+      },
+      [act, dz] as const,
+    );
+    await expect(page.locator("#of-walkprompt")).toContainText(text, { timeout: 5000 });
+  };
+  await near("ceo", "Máy tính CEO");
+  await page.locator("#of-c").focus();
+  await page.keyboard.press("e");
+  await expect(page.locator("#of-missionBox")).toBeVisible();
+  await expect(page.locator("#of-missionBox")).toContainText("Công ty cấp");
+  // across the street (the door faces the road): the furniture store
+  await near("shop", "Cửa hàng nội thất", -1.2);
+  await page.locator("#of-c").focus();
+  await page.keyboard.press("e");
+  await expect(page.locator("#of-shopBox")).toBeVisible();
+  await near("meet", "Họp ngay");
+  await page.locator("#of-c").focus();
+  await page.keyboard.press("e");
+  // the idle agent walks to the meeting room and says its line there
+  await expect(page.locator(".lbl-say")).toBeVisible({ timeout: 40000 });
+  const where = await page.evaluate(() => {
+    const w = (window as any).__walk,
+      p = w.agents3d.find((i: any) => !i.data.helper).ch.g.getWorldPosition(new w.THREE.Vector3());
+    return w.WK.zones.find((z: any) => p.x >= z.x0 && p.x <= z.x1 && p.z >= z.z0 && p.z <= z.z1)?.name;
+  });
+  expect(where).toBe("Phòng họp");
+});
+
+test("the shop sells decorations for the virtual profit; what is bought stands in the office and stays", async ({ page }) => {
+  const log = ["a1", "b2", "c3"].map((h) => `${h}\x1ffix\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n\x1e`).join("");
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "a", name: null } },
+    // three agent commits: $3,000 of virtual revenue, no AI cost in the mock
+    exec: { "^git log": log, "^git remote get-url": "git@github.com:me/app.git" },
+  });
+  await page.keyboard.press("Meta+t");
+  await page.getByRole("option", { name: "Claude" }).first().click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await expect(page.locator("#of-money")).toContainText("Ví $3,000", { timeout: 20000 });
+  await page.locator("#of-shop").click();
+  const box = page.locator("#of-shopBox");
+  await expect(box).toContainText("Ví $3,000");
+  // more than the wallet holds: not for sale yet
+  await expect(box.locator("[data-buy=aquarium]")).toBeDisabled();
+  await box.locator("[data-buy=plants]").click();
+  await expect(page.locator("#of-money")).toContainText("Ví $1,000");
+  await expect(box.locator("[data-buy=plants]")).toHaveText("Đã có");
+  const placed = () => page.evaluate(() => (window as any).__walk.world.children.filter((o: any) => o.userData.decor === "plants").length);
+  await expect.poll(placed).toBe(2); // both sides of the door
+  await page.reload();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.world, null, { timeout: 60000 });
+  await expect.poll(placed, { timeout: 20000 }).toBe(2);
+});
+
+test("an 8 GB machine keeps the Office at quality level 1, without post-processing buffers", async ({ page }) => {
+  await boot(page, { systemMemory: { totalBytes: 8 * 1024 ** 3, freePercent: 40 } });
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.WK.q.floor === 1, null, { timeout: 60000 });
+  const r = await page.evaluate(() => ({ level: (window as any).__walk.WK.q.level, ao: (window as any).__walk.post.ao.normalRenderTarget.width }));
+  expect(r).toEqual({ level: 1, ao: 1 });
+});
+
+test("a 16 GB machine starts the Office at quality level 0 with its post-processing buffers", async ({ page }) => {
+  await boot(page, { systemMemory: { totalBytes: 16 * 1024 ** 3, freePercent: 40 } });
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.WK.q.floor === 0, null, { timeout: 60000 });
+  const r = await page.evaluate(() => ({ level: (window as any).__walk.WK.q.level, ao: (window as any).__walk.post.ao.normalRenderTarget.width }));
+  expect(r.level).toBe(0);
+  expect(r.ao).toBeGreaterThan(100);
 });

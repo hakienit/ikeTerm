@@ -98,18 +98,18 @@ test("with the people file, the Office seats a person for every agent and Settin
   await expect(settings.locator("img")).toHaveCount(order.length);
   await expect(kinds.getByRole("button", { name: "Nhân vật", exact: true })).toBeVisible(); // no count: not drawn yet
   // grouped by draft set, as on the drafts page
-  await expect(maps.locator("h4")).toHaveText([/^Văn phòng IT/]);
+  await expect(maps.locator("h4")).toHaveText([/^Công ty/]);
   await expect
     .poll(() => maps.locator("img").evaluateAll((l) => l.map((i) => (i as HTMLImageElement).naturalWidth)), { timeout: 20_000 })
     .toEqual(Array(order.length).fill(1600));
-  // scenery by the maps that draw it: the street round every building is shared; the open floor's low wooden cabinet is its own
+  // scenery by the maps that draw it: with one map, the street round its building is that map's own, as is its low wooden cabinet
   await kinds.getByRole("button", { name: /Nội thất/ }).click();
   await expect(settings.locator("[aria-busy=false]")).toBeVisible({ timeout: 120_000 });
   const models = settings.getByRole("region", { name: "Nội thất" });
   await expect(settings.locator("img")).toHaveCount(env.all - env.materials); // every model, in its groups
   await expect(models).toContainText(`Nội thất · ${env.all - env.materials}`);
-  await expect(models.getByRole("group", { name: "Dùng chung nhiều bản đồ" }).getByRole("button", { name: "Đèn đường", exact: true })).toBeVisible();
-  await expect(models.getByRole("group", { name: "IT1 · Sàn mở" }).getByRole("button", { name: "Tủ gỗ thấp" })).toBeVisible();
+  await expect(models.getByRole("group", { name: "G1 · Công ty" }).getByRole("button", { name: "Đèn đường", exact: true })).toBeVisible();
+  await expect(models.getByRole("group", { name: "G1 · Công ty" }).getByRole("button", { name: "Tủ gỗ thấp" })).toBeVisible();
   await kinds.getByRole("button", { name: /Vật liệu/ }).click();
   await expect(settings.getByRole("region", { name: "Vật liệu" }).getByRole("group", { name: "Dùng chung nhiều bản đồ" })).toContainText("Nhựa đường");
   // one page of people (16 of 40)
@@ -168,7 +168,7 @@ test("with the people file, the Office seats a person for every agent and Settin
   // scroll the check mark of a map card right under the chips, which stay at the top
   // five maps fill one row of a big window: a small one wraps the cards and makes the settings pane scroll
   await page.setViewportSize({ width: 900, height: 360 });
-  const mark = maps.getByRole("button", { name: "Dùng Sàn mở" }),
+  const mark = maps.getByRole("button", { name: "Dùng Công ty" }),
     chips = settings.locator(".sticky", { has: page.getByRole("group", { name: "Loại asset" }) });
   // wheel the pane until the card's check mark sits right under the chips, which stay at the top
   await mark.hover();
@@ -190,7 +190,7 @@ test("ambience: four menus change the light and the decorations without a rebuil
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => {
-    localStorage.setItem("office.map", "pods");
+    localStorage.setItem("office.map", "company");
     localStorage.setItem("office.ambience", JSON.stringify({ season: "summer", weather: "auto", time: "noon", festival: "auto" }));
   });
   await installTauri(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
@@ -306,7 +306,7 @@ async function contract(page: Page, map: string) {
   expect.soft(r.offFloor, map).toEqual([]);
 }
 // MAPS=corridor,garage checks only those maps (a map being worked on), every map otherwise
-const MAP_IDS = process.env.MAPS?.split(",") ?? ["garage", "pods", "dept", "hq", "tower"];
+const MAP_IDS = process.env.MAPS?.split(",") ?? ["company"];
 
 test("every map keeps the spec's contract: a free start, checkpoints the player can walk to, agents in their own rooms", async ({ page }) => {
   const errors: string[] = [];

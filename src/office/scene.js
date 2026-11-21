@@ -15,11 +15,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { SMAAPass } from "three/addons/postprocessing/SMAAPass.js";
 import { AMBIENCE, resolveAmbience, weatherChoices } from "./ambience.js";
-import mapPods from "./maps/pods.js";
-import mapTower from "./maps/tower.js";
-import mapGarage from "./maps/garage.js";
-import mapHq from "./maps/hq.js";
-import mapDept from "./maps/dept.js";
+import mapCompany from "./maps/company.js";
 import "./office.css";
 
 const MARKUP = `<div id="of-app">
@@ -34,6 +30,7 @@ const MARKUP = `<div id="of-app">
       <button class="chip" id="of-incidents" aria-expanded="false" aria-controls="of-incList" hidden></button>
       <button class="chip" id="of-org" aria-expanded="false" aria-controls="of-orgBox">Tổ chức</button>
       <button class="chip" id="of-missions" aria-expanded="false" aria-controls="of-missionBox"></button>
+      <button class="chip" id="of-shop" aria-expanded="false" aria-controls="of-shopBox">Shop</button>
       <span class="chip" id="of-clock" role="timer"></span>
       <div class="grp" role="group" aria-labelledby="of-hRooms"><span class="h" id="of-hRooms">Phòng</span>
         <button class="chip" id="of-fit">Toàn cảnh</button>
@@ -47,6 +44,7 @@ const MARKUP = `<div id="of-app">
     <aside id="of-incList" class="inc" hidden aria-label="Sự cố"></aside>
     <aside id="of-orgBox" class="inc" hidden aria-label="Sơ đồ tổ chức"></aside>
     <aside id="of-missionBox" class="inc" hidden aria-label="Nhiệm vụ"></aside>
+    <aside id="of-shopBox" class="inc" hidden aria-label="Shop"></aside>
     <aside id="of-legend" hidden aria-labelledby="of-keysH">
       <h4 id="of-keysH">Phím tắt</h4>
       <dl class="keys">
@@ -268,13 +266,7 @@ export const OFFICE_ENV = {
 /** The scenery the shared code draws on every map (the kit's real props); a map's own pieces are in its `env` list. */
 /** Every map in menu order, grouped by the draft set it comes from: its id, its id in docs/office-maps.html and the
  * layout drafts (docs/ui-sandbox/2026-11-17-office-layouts.html), its name and its set. */
-export const OFFICE_MAPS = [
-  ["garage", "IT4", "Gara khởi nghiệp", "Văn phòng IT"],
-  ["pods", "IT1", "Sàn mở", "Văn phòng IT"],
-  ["dept", "IT11", "Tầng phòng ban", "Văn phòng IT"],
-  ["hq", "IT10", "Trụ sở hai tầng", "Văn phòng IT"],
-  ["tower", "IT7", "Tầng cao ốc", "Văn phòng IT"],
-];
+export const OFFICE_MAPS = [["company", "G1", "Công ty", "Công ty"]];
 /** The maps chosen in Settings → Asset Office (localStorage "office.maps"), in menu order; the open floor when none is. */
 export function activeMaps() {
   let on = [];
@@ -282,7 +274,7 @@ export function activeMaps() {
     on = JSON.parse(localStorage.getItem("office.maps") ?? "[]");
   } catch {}
   const ids = OFFICE_MAPS.map((m) => m[0]).filter((id) => on.includes(id));
-  return ids.length ? ids : ["pods"];
+  return ids.length ? ids : ["company"];
 }
 /** Saves the chosen maps and tells a mounted Office view, which builds its menu (and map, if dropped) again. */
 export function setActiveMaps(ids) {
@@ -450,6 +442,8 @@ export const OUTSIDE = {
   pyramid: { ground: "sand", road: 0, props: [], build: null, seed: 127 },
   scrum: { ground: "pavement", road: 9, lamp: "street_lamp_02", props: ["planter_box_01", "shrub_02"], build: "lofts", h: [6, 12], seed: 23 },
 };
+// the company office (master plan phase D): a business street, office blocks across it
+OUTSIDE.company = { ...OUTSIDE.pods, road: 0 }; // its own street in front is part of the map (walkable), drawn by the map
 OUTSIDE.default = OUTSIDE.pods;
 /** The scenery the outside of map `id` draws. */
 export const outsideEnv = (id) => {
@@ -458,14 +452,8 @@ export const outsideEnv = (id) => {
 };
 /** The scenery each map draws of its own (its `env` list), by map id: Settings groups the assets by it. */
 export const OFFICE_MAP_ENV = Object.fromEntries(
-  Object.entries({
-    pods: mapPods,
-    tower: mapTower,
-    garage: mapGarage,
-    hq: mapHq,
-    dept: mapDept,
-  }).map(
-    ([id, map]) => [id, [...map({}).env, ...(id === "tower" ? [] : outsideEnv(id))]], // its rooms' scenery and its outside's
+  Object.entries({ company: mapCompany }).map(
+    ([id, map]) => [id, [...map({}).env, ...outsideEnv(id)]], // its rooms' scenery and its outside's
   ),
 );
 export const ENV_SHARED = ["CoffeeCart_01", "modern_arm_chair_01", "potted_plant_04", "steel_frame_shelves_03"];
@@ -749,7 +737,35 @@ export function mountOffice(root, callbacks, options) {
     "Một PR/MR của agent được merge": "An agent's PR/MR is merged",
     "Công ty cấp {l}": "Company level {l}",
     "Cấp sau mở {m} khi doanh thu ảo đạt {v}.": "The next level opens {m} at {v} of virtual revenue.",
-    "Đã mở mọi văn phòng.": "Every office is open.",
+    "Đã mở mọi phòng.": "Every room is open.",
+    "Shop nội thất": "Decor shop",
+    "Chưa có dữ liệu doanh thu: ví mở khi doanh thu ảo đọc xong.": "No revenue data yet: the wallet opens once the virtual revenue is read.",
+    "Ví {w}: lãi ảo trừ những gì đã mua. Không phải tiền thật.": "Wallet {w}: virtual profit less what was bought. Not real money.",
+    Ví: "Wallet",
+    Mua: "Buy",
+    "Đã có": "Owned",
+    "Cây lớn hai bên cửa": "Big plants by the door",
+    "Thảm sảnh": "Lobby rug",
+    "Cây cuối lối đi": "Plants at the aisle's ends",
+    "Tranh tường": "Wall painting",
+    "Biển neon": "Neon sign",
+    "Kệ sách phòng CEO": "CEO's bookshelf",
+    "Máy pha cà phê xịn": "Espresso machine",
+    "Quả địa cầu cổ": "Antique globe",
+    "Máy arcade": "Arcade cabinet",
+    "Bể cá": "Aquarium",
+    "Máy tính CEO: nhiệm vụ và cấp công ty": "CEO computer: missions and company level",
+    "Bảng dự án: sơ đồ tổ chức": "Project board: org chart",
+    "Họp ngay": "Start a meeting",
+    "Cửa hàng nội thất": "Furniture store",
+    "Tòa khách hàng": "Clients' building",
+    "Khu phố": "Street",
+    "Công ty": "Company",
+    "Phòng CEO": "CEO office",
+    "Căng tin": "Cafeteria",
+    "Máy chủ · AI Ops": "Servers · AI Ops",
+    "Tầng 2": "Second floor",
+    "Sân thượng": "Roof terrace",
     "{m} mở khoá khi doanh thu ảo đạt {v}.": "{m} opens at {v} of virtual revenue.",
     khoá: "locked",
     "Tổ chức": "Organisation",
@@ -1822,7 +1838,10 @@ export function mountOffice(root, callbacks, options) {
     DIR = new THREE.Vector3(1, 0.95, 1.1).normalize();
   const controls = new OrbitControls(camera, canvas);
   /** Walk view state. `cam` is the third-person camera; the overview keeps its own orthographic camera. */
-  const WK = { on: false, cam: null, pmRoom: null, dirty: true, live: () => false, q: { level: 0 } };
+  const WK = { on: false, cam: null, pmRoom: null, dirty: true, live: () => false, q: { level: 0, floor: 0 } };
+  // the memory budget by the machine's RAM (master plan rules, D5): an 8 GB machine starts at quality level 1 and
+  // never goes below it, so no post-processing buffers are made (the sun's shadow stays); 16 GB draws every effect
+  if (options.ramGB && options.ramGB <= 8.5) WK.q.level = WK.q.floor = 1;
   controls.enableDamping = false;
   controls.maxPolarAngle = Math.PI * 0.42;
   controls.minZoom = 0.2; // the overview of the biggest maps (a gorge with its dam, a long ship) fits
@@ -2446,6 +2465,8 @@ export function mountOffice(root, callbacks, options) {
     if (!world.userData.backdrop && LAY.street !== false) surroundings();
     if (sized && refit) fit();
     WK.lay.done?.();
+    applyLocks();
+    decorPlace();
     WK.dirty = true; // the floor plan is read again from the new world
     PPL.list = [];
     // the clips, or this map's scenery, are still being read: build again when they are in
@@ -3678,15 +3699,19 @@ export function mountOffice(root, callbacks, options) {
   };
   function officeEvent(kind) {
     let n = 0;
-    for (const rc of roomCenters) {
-      const crew = agents3d.filter((i) => !i.data.helper && i.status === "idle" && i.data.room === rc.name && !onTrip(i));
+    // a map with a meeting room (roomCenters entry with `meet`: rx × rz, the ring round its table, and `via`: the way in
+    // through its door) gathers everyone there; otherwise each project room meets at its own middle
+    const meet = roomCenters.find((r) => r.meet);
+    for (const rc of meet ? [meet] : roomCenters) {
+      const crew = agents3d.filter((i) => !i.data.helper && i.status === "idle" && (meet || i.data.room === rc.name) && !onTrip(i)),
+        [rx, rz] = rc.meet ?? [1.1, 1.1];
       crew.forEach((it, k) => {
         const a = (k / Math.max(1, crew.length)) * Math.PI * 2,
           at = rc.pos
             .clone()
             .setY(0)
-            .add(new THREE.Vector3(Math.cos(a) * 1.1, 0, Math.sin(a) * 1.1));
-        walk(it, [at], () => {
+            .add(new THREE.Vector3(Math.cos(a) * rx, 0, Math.sin(a) * rz));
+        walk(it, [...(rc.via ?? []), at], () => {
           faceTo(it, rc.pos.clone().setY(0), 6);
           later(() => talk(it, tr(EVENT_LINES[kind][(k + n) % EVENT_LINES[kind].length])), 600 + k * 1300);
           return kind === "standup" ? 8 + crew.length * 1.4 : 5;
@@ -4001,7 +4026,9 @@ export function mountOffice(root, callbacks, options) {
     camera.updateProjectionMatrix();
     renderer.setSize(r.width, r.height, false);
     post.setPixelRatio(1); // the passes work at one buffer pixel per screen point: at 2× that saves about 150 MB of GPU memory
-    post.setSize(r.width, r.height);
+    // their buffers exist only at quality level 0, the one level that draws them (about 110 MB, master plan D5)
+    if (WK.q.level) post.setSize(1, 1);
+    else post.setSize(r.width, r.height);
     if (WK.cam) {
       WK.cam.aspect = asp;
       WK.cam.updateProjectionMatrix();
@@ -4037,7 +4064,8 @@ export function mountOffice(root, callbacks, options) {
     // a map's backdrop (a city below a tower floor) is scenery, not the office: the overview frames the office
     const backdrop = world.userData.backdrop;
     backdrop?.removeFromParent();
-    const box = new THREE.Box3().setFromObject(world),
+    const f = WK.lay?.frame, // a map whose walkable street lies outside its building frames the building
+      box = f ? new THREE.Box3(new THREE.Vector3(f.x0, 0, f.z0), new THREE.Vector3(f.x1, f.y1 ?? 3, f.z1)) : new THREE.Box3().setFromObject(world),
       c = box.getCenter(new THREE.Vector3());
     if (backdrop) world.add(backdrop);
     const view = new THREE.Matrix4().lookAt(DIR, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)).invert();
@@ -4104,6 +4132,7 @@ export function mountOffice(root, callbacks, options) {
    *   dir                optional: the overview's direction [x, y, z], [1, 0.95, 1.1] otherwise
    *   near               optional: the overview camera's near plane, below zero to keep a wide ground in front
    *   yardY              optional: the height of the yard (a roof garden)
+   *   frame              optional: { x0, z0, x1, z1, y1 } the overview frames, when the map reaches past it (a street)
    * The floor plan, the fly bounds and the checkpoints are read from what was built, and the zones from the rooms; a
    * layout may add zones of its own to WK.zones. The aisle agents walk along is the strip 0 < z < GAP on every map.
    */
@@ -4129,6 +4158,11 @@ export function mountOffice(root, callbacks, options) {
     spots,
     anchors,
     keep: (key, make) => keep(key, make),
+    /** Makes `o` a place the player uses with E in walk view (master plan D2): `act` is "ceo", "war", "meet", "shop" or "client". */
+    spot(o, name, act) {
+      o.userData.spot = { name, act };
+      pickable.push(o);
+    },
     realMat: (kind, w, h) => realMat(kind, w, h),
     get world() {
       return world;
@@ -4156,11 +4190,7 @@ export function mountOffice(root, callbacks, options) {
     },
   };
   const MAPS = {
-    pods: mapPods(kit),
-    tower: mapTower(kit),
-    garage: mapGarage(kit),
-    hq: mapHq(kit),
-    dept: mapDept(kit),
+    company: mapCompany(kit),
   };
   let walkMapChips = null;
 
@@ -5203,7 +5233,7 @@ export function mountOffice(root, callbacks, options) {
     moon.position.copy(c).add(new THREE.Vector3(-18, 34, 22));
     moon.target.position.copy(c);
     scene.add(moon.target);
-    moon.castShadow = (WK.q.level ?? 0) < 1;
+    moon.castShadow = (WK.q.level ?? 0) <= (WK.q.floor ?? 0); // the sun's shadow stays at the RAM floor (D5)
     Object.assign(moon.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 140 });
     moon.shadow.camera.updateProjectionMatrix();
     moon.shadow.mapSize.set(2048, 2048);
@@ -6381,7 +6411,7 @@ export function mountOffice(root, callbacks, options) {
     q.slow = q.calm = 0;
     q.ema = 16;
     q.work = Math.min(q.work, 6);
-    moon.castShadow = level < 1;
+    moon.castShadow = level <= (q.floor ?? 0); // off only when a slow machine steps below its floor
     resize();
     walkUi.dataset.q = level || "";
   }
@@ -6397,7 +6427,7 @@ export function mountOffice(root, callbacks, options) {
     q.slow = (q.level < 2 && q.ema > 24) || q.work > 14 ? q.slow + gap : 0;
     q.calm = q.work < 6 && (q.level === 2 || q.ema < 19) ? q.calm + gap : 0;
     if (q.slow > 1000 && q.level < 2) walkSetQuality(q.level + 1);
-    else if (q.calm > q.wait && q.level > 0) walkSetQuality(q.level - 1);
+    else if (q.calm > q.wait && q.level > (q.floor ?? 0)) walkSetQuality(q.level - 1);
   }
 
   // The player: the PM's own person, never an agent's look.
@@ -7125,8 +7155,8 @@ export function mountOffice(root, callbacks, options) {
     let best = WK.fly ? REACH * 2 : REACH, // from the air the reach is wider
       hit = null;
     for (const o of pickable) {
-      const d = o.userData.agent ?? o.userData.monitor ?? o.userData.free;
-      if (!d) continue;
+      const d = o.userData.agent ?? o.userData.monitor ?? o.userData.free ?? o.userData.spot;
+      if (!d || (o.userData.spot && !o.visible)) continue;
       o.getWorldPosition(v3w);
       if (!WK.fly && Math.abs(v3w.y - 1 - WK.y) > 1.8) continue; // someone on another floor: go up the stairs first
       const dist = Math.hypot(v3w.x - me.x, v3w.z - me.z);
@@ -7141,8 +7171,11 @@ export function mountOffice(root, callbacks, options) {
     if (hit && !open) {
       const a = hit.userData.agent,
         f = hit.userData.free,
-        name = f ? f.data.free : a ? (a.data?.name ?? "") : (hit.userData.monitor.data?.name ?? hit.userData.monitor.name ?? "monitor");
-      if (walkPrompt.dataset.for !== name) {
+        sp = hit.userData.spot,
+        name = sp ? sp.name : f ? f.data.free : a ? (a.data?.name ?? "") : (hit.userData.monitor.data?.name ?? hit.userData.monitor.name ?? "monitor");
+      if (sp) {
+        if (walkPrompt.dataset.for !== name) ((walkPrompt.dataset.for = name), (walkPrompt.innerHTML = `<kbd>E</kbd> ${esc(tr(name))}`));
+      } else if (walkPrompt.dataset.for !== name) {
         walkPrompt.dataset.for = name;
         const wtName = f && projects.find((p) => p.name === name.split("|")[0])?.worktrees[+name.split("|")[1]]?.name;
         walkPrompt.innerHTML = `<kbd>E</kbd> ${tr(f ? "Giao việc ở" : a ? "Nói chuyện với" : "Xem")} <b>${esc(f ? (wtName ?? "") : name)}</b>`;
@@ -7153,6 +7186,16 @@ export function mountOffice(root, callbacks, options) {
       if (Math.hypot(v3w.x - me.x, v3w.z - me.z) > (WK.fly ? REACH * 2 : REACH) + 2.5) showCard(null); // walked away
     }
   }
+  /** What a map's spot does (kit.spot): the CEO's computer opens the missions and the company level, the war room's
+   * board and the clients' building the org chart (every department's state and its client), the meeting table starts a
+   * meeting now, the furniture store the shop. */
+  function spotAct(act) {
+    if (act === "ceo") $("missions").click();
+    else if (act === "war" || act === "client")
+      $("org").click(); // the clients' building: each department's client and satisfaction
+    else if (act === "shop") $("shop").click();
+    else if (act === "meet") officeEvent("standup");
+  }
   function walkTalk() {
     if (selected || monOpen) {
       showCard(null);
@@ -7162,7 +7205,8 @@ export function mountOffice(root, callbacks, options) {
     const o = WK.near;
     if (!o) return;
     lockPointer(false);
-    if (o.userData.free) openAssign(null, "", o.userData.free.data.free);
+    if (o.userData.spot) spotAct(o.userData.spot.act);
+    else if (o.userData.free) openAssign(null, "", o.userData.free.data.free);
     else if (o.userData.monitor) showMon(o.userData.monitor);
     else showCard(o.userData.agent);
   }
@@ -7173,8 +7217,10 @@ export function mountOffice(root, callbacks, options) {
     const pm = WK.pmRoom.localToWorld((WK.pmSpawn ?? new THREE.Vector3(0.1, 0, 1.35)).clone());
     // each on the floor under its room's centre (a room on a deck is reached upstairs)
     return [
-      { name: tr("Phòng PM"), x: pm.x, z: pm.z, y: walkLevelUnder(pm.x, pm.z, pm.y) },
-      ...roomCenters.map((r) => ({ name: tr(r.name), x: r.pos.x, z: r.pos.z, y: walkLevelUnder(r.pos.x, r.pos.z, r.pos.y - 0.6) })),
+      { name: tr("Phòng CEO"), x: pm.x, z: pm.z, y: walkLevelUnder(pm.x, pm.z, pm.y) }, // the player's own room
+      ...roomCenters
+        .filter((r) => !r.lock || !mapNeed(r.lock)) // a room the company has not opened is no checkpoint
+        .map((r) => ({ name: tr(r.name), x: r.pos.x, z: r.pos.z, y: walkLevelUnder(r.pos.x, r.pos.z, r.pos.y - 0.6) })),
     ];
   }
   function walkNearestCheckpoint(x, z) {
@@ -8980,18 +9026,28 @@ export function mountOffice(root, callbacks, options) {
     root.classList.remove("office-root");
   }
   // ---------- missions, company level, clock (master plan C7–C9, GDD v0.1 §23, v0.2 §9, v0.3 §14, §16) ----------
-  // Missions complete on real actions only. The company's level follows the virtual revenue; each level opens the
-  // next of the five maps (the company moves to a bigger office). Without revenue data nothing is locked.
-  // `var` and a function declaration: the map menu asks mapNeed while the scene is first built, before these lines
+  // Missions complete on real actions only. The company's level follows the virtual revenue; each level opens more of
+  // the company's building (master plan D2: rooms, not other maps). Without revenue data nothing is locked.
+  // `var` and a function declaration: the map menu and the build ask mapNeed before these lines run
   var EARN = null;
   var LEVELS = [
-    ["garage", 0],
-    ["pods", 0], // the default map: open from the start
-    ["dept", 50_000],
-    ["hq", 200_000],
-    ["tower", 1_000_000],
+    ["company", 0, "Công ty"],
+    ["war", 50_000, "War Room"],
+    ["floor2", 200_000, "Tầng 2"],
+    ["roof", 1_000_000, "Sân thượng"],
   ];
-  /** Revenue map `id` still needs, or 0 when open. */
+  /** Shows the closed doors of the rooms the company has not opened yet (a map marks them with userData.lock). */
+  function applyLocks() {
+    let n = 0;
+    world?.traverse((o) => {
+      if (o.userData.lock === undefined) return;
+      const shut = !!mapNeed(o.userData.lock);
+      if (o.visible !== shut) ((o.visible = shut), n++);
+      o.traverse((c) => c.isCSS2DObject && (c.visible = shut)); // the label renderer does not look at the parents
+    });
+    if (n) ((WK.dirty = true), invalidate()); // the doors are solid
+  }
+  /** Revenue a map or a room (`id` in LEVELS) still needs, or 0 when open. */
   function mapNeed(id) {
     const lv = LEVELS?.find(([m]) => m === id);
     return EARN && lv && EARN.total < lv[1] ? lv[1] : 0;
@@ -9016,11 +9072,198 @@ export function mountOffice(root, callbacks, options) {
       `<h4>${tr("Nhiệm vụ")}</h4>${note ? `<p class="hint">${esc(note)}</p>` : ""}<ol>` +
       MISSIONS.map(([n, g, ok]) => `<li>${ok() ? "✓" : "○"} <b>${tr(n)}</b> · ${tr(g)}</li>`).join("") +
       `</ol><h4>${tr("Công ty cấp {l}", { l: level })}</h4><p>${
-        next
-          ? tr("Cấp sau mở {m} khi doanh thu ảo đạt {v}.", { m: tr(MAPS[next[0]].name), v: "$" + next[1].toLocaleString("en-US") })
-          : tr("Đã mở mọi văn phòng.")
+        next ? tr("Cấp sau mở {m} khi doanh thu ảo đạt {v}.", { m: tr(next[2]), v: "$" + next[1].toLocaleString("en-US") }) : tr("Đã mở mọi phòng.")
       }</p>`;
   }
+  // ---------- the shop (master plan D4): decorations bought with the game's virtual money ----------
+  // The wallet is the virtual profit (revenue − AI cost, C1–C2) less what the shop has taken. Each item has fixed spots
+  // in the map (its layout's `decor`), appears there once bought, and is kept in localStorage "office.shop".
+  // ponytail: no selling back; add it if a player asks to rearrange.
+  var SHOP = [
+    ["plants", "Cây lớn hai bên cửa", 2_000, ["plantDoorL", "plantDoorR"]],
+    ["rug", "Thảm sảnh", 3_000, ["lobbyRug"]],
+    ["deskPlants", "Cây cuối lối đi", 4_000, ["plantDepL", "plantDepR"]],
+    ["art", "Tranh tường", 5_000, ["art"]],
+    ["neon", "Biển neon", 6_000, ["neon"]],
+    ["shelf", "Kệ sách phòng CEO", 7_000, ["shelf"]],
+    ["coffee", "Máy pha cà phê xịn", 8_000, ["coffee"]],
+    ["globe", "Quả địa cầu cổ", 10_000, ["globe"]],
+    ["arcade", "Máy arcade", 12_000, ["arcade"]],
+    ["aquarium", "Bể cá", 15_000, ["aquarium"]],
+  ];
+  // function declarations and `var`: the first build runs before these lines (decorPlace waits for SHOP)
+  function shopOwned() {
+    try {
+      return JSON.parse(store("office.shop") ?? "[]");
+    } catch {
+      return [];
+    }
+  }
+  /** The wallet: virtual profit less what was spent; null without revenue data. */
+  function wallet() {
+    return EARN ? EARN.profit - SHOP.filter(([id]) => shopOwned().includes(id)).reduce((a, it) => a + it[2], 0) : null;
+  }
+  function usd(n) {
+    return (n < 0 ? "−" : "") + "$" + Math.abs(n).toLocaleString("en-US");
+  }
+  /** One decoration, built in code; stands on the floor at the origin facing +z. */
+  function decorMake(id) {
+    const g = new THREE.Group(),
+      add = (...o) => g.add(...o);
+    if (id === "plants" || id === "deskPlants") {
+      const p = realPlant();
+      p.scale.setScalar(1.9);
+      add(p);
+    } else if (id === "rug") {
+      const m = toon(0xffffff, {
+        map: tex(256, 160, (c, w, h) => {
+          c.fillStyle = "#7a2f3a";
+          c.fillRect(0, 0, w, h);
+          c.strokeStyle = "#e3c58a";
+          c.lineWidth = 6;
+          c.strokeRect(12, 12, w - 24, h - 24);
+          c.fillStyle = "#2f4a6a";
+          c.fillRect(40, 40, w - 80, h - 80);
+          c.strokeRect(56, 56, w - 112, h - 112);
+        }),
+      });
+      add(M(G.plane, m, [0, 0.014, 0], [4.2, 2.6, 1], [-Math.PI / 2, 0, 0]));
+    } else if (id === "art") {
+      const m = new THREE.MeshBasicMaterial({
+        map: tex(240, 160, (c, w, h) => {
+          const gr = c.createLinearGradient(0, 0, w, h);
+          gr.addColorStop(0, "#f2b880");
+          gr.addColorStop(1, "#5a7db8");
+          c.fillStyle = gr;
+          c.fillRect(0, 0, w, h);
+          for (const [x, y, r, col] of [
+            [70, 70, 40, "#e5669a"],
+            [150, 95, 55, "#2bb7a3"],
+            [190, 40, 22, "#f5d76e"],
+          ]) {
+            c.fillStyle = col;
+            c.beginPath();
+            c.arc(x, y, r, 0, 7);
+            c.fill();
+          }
+        }),
+      });
+      add(M(G.box, toon(0x2b2018), [0, 1.8, 0.03], [2.4, 1.65, 0.06]), M(G.plane, m, [0, 1.8, 0.07], [2.2, 1.45, 1]));
+    } else if (id === "neon") {
+      const m = new THREE.MeshBasicMaterial({
+        transparent: true,
+        map: tex(256, 96, (c, w, h) => {
+          c.font = `800 64px "${FONT}", sans-serif`;
+          c.textAlign = "center";
+          c.shadowColor = "#ff4fd8";
+          c.shadowBlur = 16;
+          c.fillStyle = "#ffd6f6";
+          c.fillText("ship it", w / 2, h / 2 + 22);
+        }),
+      });
+      add(M(G.plane, m, [0, 2.3, 0.05], [2.6, 0.98, 1]));
+    } else if (id === "shelf") add(realShelf());
+    else if (id === "coffee")
+      add(
+        M(G.box, toon(0x2b2b33), [0, 0.45, 0], [0.9, 0.9, 0.6], [0, 0, 0], 0.03),
+        M(G.box, toon(0xb9bcc4), [0, 1.2, 0], [0.7, 0.6, 0.5], [0, 0, 0], 0.03),
+        M(G.box, glow(0xff8a3a), [0.15, 1.35, 0.26], [0.12, 0.06, 0.01]),
+        M(G.cyl, toon(0xf4f1ea), [-0.15, 0.98, 0.12], [0.06, 0.12, 0.06]),
+      );
+    else if (id === "globe")
+      add(
+        M(G.cyl, toon(0x6b4a33), [0, 0.45, 0], [0.08, 0.9, 0.08]),
+        M(G.cyl, toon(0x6b4a33), [0, 0.03, 0], [0.35, 0.06, 0.35]),
+        M(
+          G.sph,
+          toon(0xffffff, {
+            map: tex(
+              128,
+              64,
+              (c) => (
+                (c.fillStyle = "#2f6fa8"),
+                c.fillRect(0, 0, 128, 64),
+                (c.fillStyle = "#c9b27a"),
+                [
+                  [20, 18, 22, 14],
+                  [60, 22, 30, 18],
+                  [92, 34, 18, 12],
+                  [40, 40, 14, 10],
+                ].forEach(([x, y, w, h]) => c.fillRect(x, y, w, h))
+              ),
+            ),
+          }),
+          [0, 1.15, 0],
+          [0.32, 0.32, 0.32],
+        ),
+      );
+    else if (id === "arcade")
+      add(
+        M(G.box, toon(0x1d1a3a), [0, 0.9, 0], [0.8, 1.8, 0.75], [0, 0, 0], 0.03),
+        M(G.box, glow(0x5ad1ff), [0, 1.25, 0.38], [0.6, 0.45, 0.01]),
+        M(G.box, glow(0xff4fd8), [0, 1.72, 0.38], [0.7, 0.14, 0.01]),
+        M(G.box, toon(0x2b2b33), [0, 0.9, 0.42], [0.7, 0.08, 0.2]),
+      );
+    else if (id === "aquarium") {
+      add(M(G.box, toon(0x2b2018), [0, 0.4, 0], [1.8, 0.8, 0.6], [0, 0, 0], 0.03));
+      add(M(G.box, glow(0x4fb3d9, { transparent: true, opacity: 0.45, depthWrite: false }), [0, 1.2, 0], [1.7, 0.8, 0.5]));
+      [0xf5a524, 0xe5669a, 0xf5d76e].forEach((c, k) => add(M(G.sph, glow(c), [-0.5 + k * 0.5, 1.1 + (k % 2) * 0.2, 0], [0.09, 0.05, 0.04])));
+    }
+    g.userData.decor = id;
+    return g;
+  }
+  /** Puts every owned decoration at its spots on the map being shown. */
+  function decorPlace() {
+    const spotsAt = WK.lay?.decor;
+    if (!world || !spotsAt || !SHOP) return;
+    world.children.filter((o) => o.userData.decor).forEach((o) => world.remove(o));
+    for (const [id, , , at] of SHOP)
+      if (shopOwned().includes(id))
+        for (const k of at) {
+          const p = spotsAt[k];
+          if (!p) continue;
+          const o = decorMake(id);
+          o.position.set(p[0], 0, p[1]);
+          o.rotation.y = p[2];
+          world.add(o);
+        }
+    WK.dirty = true; // what was bought is solid
+    invalidate();
+  }
+  function showShop() {
+    const box = $("shopBox"),
+      w = wallet(),
+      own = shopOwned();
+    if (box.hidden) return;
+    box.innerHTML =
+      `<h4>${tr("Shop nội thất")}</h4><p class="hint">${
+        w === null
+          ? tr("Chưa có dữ liệu doanh thu: ví mở khi doanh thu ảo đọc xong.")
+          : tr("Ví {w}: lãi ảo trừ những gì đã mua. Không phải tiền thật.", { w: usd(w) })
+      }</p><ol>` +
+      SHOP.map(([id, name, price]) => {
+        const has = own.includes(id),
+          can = w !== null && w >= price;
+        return `<li><b>${esc(tr(name))}</b> · ${usd(price)} <button class="chip" data-buy="${id}" ${has || !can ? "disabled" : ""}>${tr(has ? "Đã có" : "Mua")}</button></li>`;
+      }).join("") +
+      "</ol>";
+    for (const b of box.querySelectorAll("[data-buy]"))
+      b.onclick = () => {
+        const it = SHOP.find(([id]) => id === b.dataset.buy);
+        if (!it || shopOwned().includes(it[0]) || (wallet() ?? -1) < it[2]) return;
+        store("office.shop", JSON.stringify([...shopOwned(), it[0]]));
+        decorPlace();
+        setEarnings(EARN);
+        showShop();
+      };
+  }
+  $("shop").onclick = () => {
+    const box = $("shopBox");
+    box.hidden = !box.hidden;
+    $("shop").setAttribute("aria-expanded", String(!box.hidden));
+    showShop();
+  };
+  decorPlace(); // the first build ran before the shop was set up
   $("missions").onclick = () => {
     const box = $("missionBox");
     box.hidden = !box.hidden;
@@ -9044,6 +9287,7 @@ export function mountOffice(root, callbacks, options) {
   /** The HUD's revenue chip (src/lib/ledger.ts): null hides it. */
   function setEarnings(e) {
     EARN = e;
+    applyLocks();
     showMissions();
     walkMapChips?.(); // the map menu shows which offices are open
     const el = $("money");
@@ -9051,7 +9295,8 @@ export function mountOffice(root, callbacks, options) {
     if (!e) return;
     const fmt = (n) => "$" + n.toLocaleString("en-US"),
       r = e.rates;
-    el.textContent = `${tr("Doanh thu ảo")} ${fmt(e.total)} · ${tr("Lãi")} ${e.profit < 0 ? "−" : ""}${fmt(Math.abs(e.profit))}`;
+    el.textContent = `${tr("Doanh thu ảo")} ${fmt(e.total)} · ${tr("Lãi")} ${e.profit < 0 ? "−" : ""}${fmt(Math.abs(e.profit))} · ${tr("Ví")} ${usd(wallet())}`;
+    showShop();
     el.title =
       tr("Doanh thu ảo (không phải tiền thật), từ việc agent làm thật: {commits} commit × {c} · {prs} PR/MR mở × {p} · {merged} đã merge × {m}", {
         commits: e.commits,
