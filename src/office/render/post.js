@@ -243,7 +243,8 @@ export function setupPost(o) {
   ssr.uniforms.tNormal.value = ao.normalRenderTarget.texture;
   function ssrApply(cam) {
     const u = ssr.uniforms;
-    ssr.enabled = ssr.allowed !== false && ao.enabled && cam.isPerspectiveCamera;
+    // not out in the city: the floor reflections are the office's, and the city's size makes the pass dear
+    ssr.enabled = ssr.allowed !== false && ao.enabled && cam.isPerspectiveCamera && !o.WK.outside;
     if (!ssr.enabled) return;
     u.proj.value.copy(cam.projectionMatrix);
     u.invProj.value.copy(cam.projectionMatrixInverse);

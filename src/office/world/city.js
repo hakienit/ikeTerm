@@ -153,15 +153,23 @@ export function setupCity(o) {
     const v = new THREE.Vector3();
     for (const pl of parts) {
       const gn = pl.toNonIndexed(),
-        pos = gn.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        v.set(pos.getX(i), pos.getY(i) - 4.1, pos.getZ(i)).normalize();
-        v.y += 0.35; // the sky lights the top
-        v.normalize();
-        P.push(pos.getX(i), pos.getY(i), pos.getZ(i));
-        N.push(v.x, v.y, v.z);
-      }
-      U.push(...gn.attributes.uv.array);
+        pos = gn.attributes.position,
+        uv = gn.attributes.uv;
+      // each card twice, wound both ways, with the one normal pointing out from the crown's middle: lit as a round mass
+      for (const order of [
+        [0, 1, 2],
+        [0, 2, 1],
+      ])
+        for (let t = 0; t < pos.count; t += 3)
+          for (const k of order) {
+            const i = t + k;
+            v.set(pos.getX(i), pos.getY(i) - 4.1, pos.getZ(i)).normalize();
+            v.y += 0.45; // the sky lights the top
+            v.normalize();
+            P.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+            N.push(v.x, v.y, v.z);
+            U.push(uv.getX(i), uv.getY(i));
+          }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
@@ -169,11 +177,112 @@ export function setupCity(o) {
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(U, 2));
     return geo;
   }
+  // The sun's shadows in the city: outside, its shadow map covers 240 m round the player and moves with them in 8 m
+  // steps (the office's own setting, lighting.js, comes back at the door).
+  const SUN = { home: null, at: new THREE.Vector3(1e9, 0, 0), dir: new THREE.Vector3() };
+  function sunFollow() {
+    const moon = o.moon,
+      cam = moon.shadow.camera,
+      // also one quality level down (no post-processing): the sun's shadows are what makes a street read as real, and
+      // drawn three times a second they are cheap
+      out = WK.on && WK.outside && !NIGHT.on && (WK.q.level ?? 0) <= 1;
+    if (!out) {
+      if (SUN.home) {
+        moon.castShadow = (WK.q.level ?? 0) <= (WK.q.floor ?? 0); // as lighting.js has it
+        Object.assign(cam, SUN.home.cam);
+        cam.updateProjectionMatrix();
+        moon.shadow.mapSize.set(2048, 2048);
+        moon.shadow.map?.dispose();
+        moon.shadow.map = null;
+        moon.shadow.autoUpdate = true;
+        SUN.home = null;
+        SUN.at.set(1e9, 0, 0);
+        o.applyAmbience(); // the sun back round the office
+      }
+      return;
+    }
+    moon.castShadow = true;
+    if (cam.right !== 120) {
+      // (again after a rebuild of the office: lighting.js sets its own frame)
+      SUN.home ??= { cam: { left: cam.left, right: cam.right, top: cam.top, bottom: cam.bottom, near: cam.near, far: cam.far } };
+      SUN.at.set(1e9, 0, 0);
+      Object.assign(cam, { left: -120, right: 120, top: 120, bottom: -120, near: 1, far: 700 });
+      cam.updateProjectionMatrix();
+      moon.shadow.mapSize.set(4096, 4096);
+      moon.shadow.map?.dispose();
+      moon.shadow.map = null;
+    }
+    // the whole city is drawn into the shadow map: redrawn when the map moves and three times a second (the traffic's
+    // and the people's shadows), not every frame
+    moon.shadow.autoUpdate = false;
+    SUN.tick = (SUN.tick ?? 0) + 1;
+    if (SUN.tick % 20 === 0) moon.shadow.needsUpdate = true;
+    const gx = Math.round(WK.pos.x / 8) * 8,
+      gz = Math.round(WK.pos.z / 8) * 8;
+    if (gx === SUN.at.x && gz === SUN.at.z) return;
+    moon.shadow.needsUpdate = true;
+    SUN.dir.copy(moon.position).sub(moon.target.position).normalize(); // as the ambience set it for this time of day
+    SUN.at.set(gx, 0, gz);
+    moon.target.position.copy(SUN.at);
+    moon.position.copy(SUN.at).addScaledVector(SUN.dir, 320);
+    moon.target.updateMatrixWorld();
+  }
+  /** The sky: a dome with the day's gradient and clouds, tinted by the ambience; stars by night. */
+  function skyBuild(g) {
+    const tex = canvasTex(2048, 512, (c, w, h) => {
+      // white at the horizon (the fog's colour comes through the material), deeper towards the zenith
+      const gr = c.createLinearGradient(0, 0, 0, h);
+      gr.addColorStop(0, "rgb(88,132,205)");
+      gr.addColorStop(0.55, "rgb(150,186,232)");
+      gr.addColorStop(1, "rgb(255,255,255)");
+      c.fillStyle = gr;
+      c.fillRect(0, 0, w, h);
+      // cumulus: clusters of soft puffs, flat under, larger near the horizon's band
+      let sd = 11;
+      const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+      for (let k = 0; k < 46; k++) {
+        const cx = r() * w,
+          cy = h * (0.3 + r() * 0.5),
+          sc = 0.5 + r() * 1.1;
+        for (let j = 0; j < 22; j++) {
+          const px = cx + (r() - 0.5) * 170 * sc,
+            py = cy - r() * 26 * sc,
+            pr = (14 + r() * 26) * sc,
+            puff = c.createRadialGradient(px, py, 0, px, py, pr);
+          puff.addColorStop(0, "rgba(255,255,255,0.5)");
+          puff.addColorStop(1, "rgba(255,255,255,0)");
+          c.fillStyle = puff;
+          for (const dx of [0, -w, w]) c.fillRect(px + dx - pr, py - pr, pr * 2, pr * 2);
+        }
+      }
+    });
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    // the upper half of a sphere: its texture runs from the zenith (top) to the horizon (bottom)
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(2350, 40, 14, 0, Math.PI * 2, 0, Math.PI * 0.53), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false }));
+    dome.renderOrder = -10;
+    dome.frustumCulled = false;
+    const sp = [];
+    let sd = 5;
+    const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+    for (let k = 0; k < 1400; k++) {
+      const a = r() * Math.PI * 2,
+        e = Math.asin(0.06 + r() * 0.94);
+      sp.push(Math.cos(a) * Math.cos(e) * 2300, Math.sin(e) * 2300, Math.sin(a) * Math.cos(e) * 2300);
+    }
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute("position", new THREE.Float32BufferAttribute(sp, 3));
+    const stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xdfe8ff, size: 1.6, sizeAttenuation: false, fog: false, depthWrite: false, transparent: true, opacity: 0.85 }));
+    stars.renderOrder = -9;
+    stars.frustumCulled = false;
+    g.add(dome, stars);
+    CITY.sky = { dome, stars };
+  }
   // night in the city (master plan H5 step 3): lit windows and shops, lamp halos and pools, the river carrying the
   // lights, the bridges' LED lines, the dragon turning through its colours as the real one does
   const NIGHT = { on: null, t: 0 };
   function applyNight(night) {
     NIGHT.on = night;
+    SUN.at.set(1e9, 0, 0); // the ambience has just put the sun back round the office: follow again
     const k = night ? 1 : 0,
       m = NIGHT.mats;
     if (!m) return;
@@ -185,12 +294,13 @@ export function setupCity(o) {
     NIGHT.railM.emissiveIntensity = 0.05 * k;
     NIGHT.steelY.emissiveIntensity = 1.1 * k; // only the scales' edges glow (landmarks.js)
     for (const ob of NIGHT.glows ?? []) ob.visible = night;
+    if (CITY.sky && scene.fog) CITY.sky.dome.material.color.copy(scene.fog.color); // the horizon is the haze's colour
     for (const [mat, v] of NIGHT.extra ?? []) mat.emissiveIntensity = v * k;
     o.invalidate();
   }
   // Riders near the player are people (master plan H5 step 5): an avatar posed in a sitting clip, its skin baked into a
   // plain mesh once, then instanced. At most RIDERS_MAX within RIDERS_NEAR metres: an avatar is some 10,000 triangles.
-  const RIDER_CLIP = "sit_table_idle_relaxed_01",
+  const RIDER_CLIP = "sit_table_idle_relaxed_01", // (work_table stands the avatar at its desk's place, turned)
     RIDERS_MAX = 48,
     RIDERS_NEAR = 75,
     ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -229,20 +339,53 @@ export function setupCity(o) {
       // seated on the scooter: feet on the footboard, the hips over the seat, facing the way it goes
       const c = box.getCenter(new THREE.Vector3());
       const meshes = parts.map(([geo, mat]) => {
-        geo.translate(-c.x, 0.4 - box.min.y, -c.z).rotateY(RIDER_YAW).translate(0, 0, -0.12);
+        geo.translate(-c.x, 0.4 - box.min.y, -c.z).rotateY(RIDER_YAW).translate(0, 0, -0.3);
         const m = new THREE.InstancedMesh(geo, mat, Math.ceil(RIDERS_MAX / ids.length) + 1);
         m.count = 0;
         m.frustumCulled = false;
         CITY.fine.add(m);
         return m;
       });
-      sets.push({ meshes, n: 0, top: 0.4 + box.max.y - box.min.y });
+      // a helmet (the law in Vietnam): half a shell over the top of the head, found from the highest vertices
+      let hx = 0,
+        hz = 0,
+        hn = 0;
+      for (const [geo] of parts) {
+        const a = geo.attributes.position.array,
+          top = 0.4 + box.max.y - box.min.y;
+        for (let i = 0; i < a.length; i += 3)
+          if (a[i + 1] > top - 0.1) {
+            hx += a[i];
+            hz += a[i + 2];
+            hn++;
+          }
+      }
+      const helmet = new THREE.InstancedMesh(
+        new THREE.SphereGeometry(0.128, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.56).translate(hx / hn, 0.4 + box.max.y - box.min.y - 0.1, hz / hn),
+        new THREE.MeshStandardMaterial({ color: [0xe8e8e4, 0x1d1d20, 0xb3261e, 0x2a4f8f][sets.length % 4], roughness: 0.3 }),
+        Math.ceil(RIDERS_MAX / ids.length) + 1,
+      );
+      helmet.count = 0;
+      helmet.frustumCulled = false;
+      CITY.fine.add(helmet);
+      meshes.push(helmet);
+      sets.push({ meshes, n: 0 });
     }
     TRAFFIC.riderSets = sets;
+    WK.q.grace = performance.now() + 3000;
   }
   const RIDER_YAW = 0; // the sitting clip faces +z, the way the scooter goes
   function stepCity(dt) {
     if (CITY.group) {
+      sunFollow();
+      if (CITY.sky) {
+        // the sky stands round the camera, in walk view only (the overview looks down from outside it)
+        const eye = WK.fly ? WK.flyPos : WK.pos;
+        CITY.sky.dome.visible = !!WK.on && !NIGHT.on;
+        CITY.sky.stars.visible = !!WK.on && !!NIGHT.on;
+        CITY.sky.dome.position.set(eye.x, -30, eye.z);
+        CITY.sky.stars.position.set(eye.x, 0, eye.z);
+      }
       // the street's cells near the player; the overview draws them all
       const me = WK.fly ? WK.flyPos : WK.pos;
       for (const c of CITY.chunks ?? []) c.m.visible = !WK.on || (c.cx - me.x) ** 2 + (c.cz - me.z) ** 2 < c.far2;
@@ -254,6 +397,12 @@ export function setupCity(o) {
       }
     }
     if (CITY.group && !CITY.photos && o.PPL?.ktx2) swapPhotos();
+    // the office's street reads its asphalt dark under the lamps; a city street in the sun is a lighter grey
+    if (CITY.photos && !CITY.asphalt && CITY.roadMesh?.material.map) {
+      CITY.asphalt = CITY.roadMesh.material.clone();
+      CITY.asphalt.color.setHex(0xb4b2ae);
+      for (const m of [CITY.roadMesh, CITY.deckMesh]) if (m) m.material = CITY.asphalt;
+    }
     if (CITY.fine) CITY.fine.visible = !!WK.on;
     if (!CITY.group?.parent || !WK.on || !TRAFFIC.list.length) return;
     if (!TRAFFIC.riderSets && !TRAFFIC.noRiders && o.PPL?.loaded && window.WALK?.clips?.[RIDER_CLIP]) {
@@ -1305,17 +1454,25 @@ export function setupCity(o) {
       }
       trunkGeo.setAttribute("color", new THREE.Float32BufferAttribute(tc, 3));
       const leaf = [0xdfe8d2, 0xffffff, 0xc9d8bb, 0xeef3d8, 0xd5e3c3].map((c) => new THREE.Color(c)); // tints over the leaves' own greens
-      const kOf = (v) => 0.85 + (v % 3) * 0.15;
+      const kOf = (v) => 0.85 + (v % 3) * 0.15,
+        leafT = leafTex(),
+        leafDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leafT, alphaTest: 0.45, side: THREE.DoubleSide });
       chunked(g, trunkGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), trees, ([x, z, v]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.setScalar(kOf(v))), 260);
       chunked(
         g,
         crownGeo(),
-        new THREE.MeshLambertMaterial({ map: leafTex(), alphaTest: 0.45, side: THREE.DoubleSide }), // thousands of cards: the cheap shading
+        new THREE.MeshLambertMaterial({ map: leafT, alphaTest: 0.45 }), // thousands of cards: the cheap shading; both faces are in the geometry
         trees,
         ([x, z, v]) => mat4.compose(ps.set(x, G0, z), q.setFromAxisAngle(sc.set(0, 1, 0), v * 1.7 + x), sc.set(0.95 * kOf(v), kOf(v), 0.95 * kOf(v))),
         380,
         ([, , v]) => leaf[v],
       );
+      // the crowns shade the street (their leaves' gaps let the sun through)
+      for (const c of CITY.chunks)
+        if (c.m.material.alphaTest) {
+          c.m.castShadow = true;
+          c.m.customDepthMaterial = leafDepth;
+        }
     }
     if (lamps.length) {
       const dark = new THREE.MeshStandardMaterial({ color: 0x2b2e33, roughness: 0.5, metalness: 0.5 }),
@@ -1534,7 +1691,7 @@ export function setupCity(o) {
       TRAFFIC.bikes = new THREE.InstancedMesh(scooterGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.35 }), Math.max(1, nb));
       TRAFFIC.riders = new THREE.InstancedMesh(riderGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), Math.max(1, nb));
       TRAFFIC.cars = new THREE.InstancedMesh(carGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.6 }), Math.max(1, nc));
-      TRAFFIC.carGlass = new THREE.InstancedMesh(box3(1.55, 0.55, 2.2, 0, 1.18, -0.2), new THREE.MeshStandardMaterial({ color: 0x1d2630, roughness: 0.08, metalness: 0.8 }), Math.max(1, nc));
+      TRAFFIC.carGlass = new THREE.InstancedMesh(carGlassGeo(), new THREE.MeshStandardMaterial({ color: 0x1d2630, roughness: 0.08, metalness: 0.8 }), Math.max(1, nc));
       const carCols = [0xf2f2f0, 0x1c1d20, 0xb7bcc2, 0x8d1b1b, 0x274a7a, 0x9a9a92].map((c) => new THREE.Color(c));
       for (let i = 0; i < nc; i++) TRAFFIC.cars.setColorAt(i, carCols[i % carCols.length]);
       const shirts = [0xffffff, 0xcfe0f5, 0xf3d1d6, 0xe9dcc4, 0xd2d4d8, 0xf4ecb8].map((c) => new THREE.Color(c));
@@ -1554,6 +1711,8 @@ export function setupCity(o) {
         fine.add(m);
       }
     }
+    skyBuild(g);
+    WK.q.grace = performance.now() + 6000; // the build and its first frames (shaders, textures) are a hitch
     CITY.group = g;
     scene.add(g);
     applyNight(o.AMB.now?.time === "night");
@@ -1570,7 +1729,7 @@ export function setupCity(o) {
     geo.computeBoundingSphere();
     const m = new THREE.Mesh(geo, mat);
     m.receiveShadow = true;
-    m.castShadow = shadows && false; // the sun's shadow map covers the office; the city's own would cost too much
+    m.castShadow = shadows; // out in the city the sun's shadow map follows the player (sunFollow)
     m.matrixAutoUpdate = false;
     m.updateMatrix();
     return m;
@@ -1597,17 +1756,36 @@ export function setupCity(o) {
   // a Vietnamese scooter, its rider sitting on it, and a sedan; +z is forward
   const box3 = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
   const wheel = (r, w, x, y, z) => new THREE.CylinderGeometry(r, r, w, 14).rotateZ(Math.PI / 2).translate(x, y, z);
+  /** A side profile [forward, up] extruded across `w` metres, rounded at its edges; +z is forward. */
+  const shell = (profile, w, bevel = 0.05) => {
+    const sh = new THREE.Shape(profile.map(([f, y]) => new THREE.Vector2(-f, y)));
+    return new THREE.ExtrudeGeometry(sh, { depth: w - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 8 })
+      .translate(0, 0, -(w - bevel * 2) / 2)
+      .rotateY(Math.PI / 2);
+  };
+  const disc = (r, w, x, y, z, seg = 16) => new THREE.CylinderGeometry(r, r, w, seg).rotateZ(Math.PI / 2).translate(x, y, z);
+  // a Vietnamese step-through scooter: leg shield, flat floorboard, a long seat over the engine, small wheels
   const scooterGeo = () =>
     colGeo([
-      [wheel(0.28, 0.1, 0, 0.28, 0.66), 0x141414],
-      [wheel(0.28, 0.1, 0, 0.28, -0.64), 0x141414],
-      [box3(0.34, 0.2, 1.0, 0, 0.42, 0), 0xffffff], // the floorboard
-      [box3(0.4, 0.36, 0.72, 0, 0.66, -0.36), 0xffffff], // the rear body
-      [box3(0.34, 0.08, 0.66, 0, 0.88, -0.32), 0x1a1a1a], // the seat
-      [box3(0.38, 0.7, 0.14, 0, 0.72, 0.52).rotateX(-0.25), 0xffffff], // the front shield (rotated about the origin: close enough)
-      [box3(0.7, 0.05, 0.05, 0, 1.06, 0.5), 0x222222], // the handlebar
-      [box3(0.16, 0.1, 0.06, 0, 1.0, 0.62), 0xfff4d6], // the headlight
-      [box3(0.14, 0.06, 0.04, 0, 0.78, -0.73), 0xb31b1b], // the tail light
+      // the painted body (white: the instance's colour)
+      [shell([[0.5, 0.34], [0.6, 0.6], [0.64, 0.98], [0.5, 1.06], [0.42, 0.98], [0.4, 0.5], [0.3, 0.4], [-0.12, 0.4], [-0.2, 0.74], [-0.86, 0.8], [-0.94, 0.72], [-0.8, 0.5], [-0.42, 0.3], [0.3, 0.28]], 0.36), 0xffffff],
+      [shell([[0.52, 0.52], [0.86, 0.5], [0.92, 0.38], [0.5, 0.4]], 0.16, 0.03), 0xffffff], // the front mudguard
+      [shell([[-0.14, 0.78], [-0.82, 0.84], [-0.84, 0.92], [-0.2, 0.9]], 0.3, 0.04), 0x16161a], // the seat
+      [disc(0.25, 0.1, 0, 0.25, 0.7), 0x111111],
+      [disc(0.25, 0.11, 0, 0.25, -0.62), 0x111111],
+      [disc(0.14, 0.12, 0, 0.25, 0.7, 10), 0x9a9da2], // the rims
+      [disc(0.14, 0.13, 0, 0.25, -0.62, 10), 0x9a9da2],
+      [box3(0.05, 0.5, 0.05, 0.07, 0.5, 0.68).rotateX(0), 0x2a2a2e], // the fork
+      [box3(0.05, 0.5, 0.05, -0.07, 0.5, 0.68), 0x2a2a2e],
+      [new THREE.CylinderGeometry(0.018, 0.018, 0.66, 6).rotateZ(Math.PI / 2).translate(0, 1.1, 0.46), 0x1c1c1e], // the handlebar
+      [box3(0.1, 0.05, 0.05, 0.3, 1.1, 0.46), 0x0e0e0e],
+      [box3(0.1, 0.05, 0.05, -0.3, 1.1, 0.46), 0x0e0e0e],
+      [box3(0.012, 0.2, 0.012, 0.24, 1.22, 0.46), 0x1c1c1e], // the mirrors
+      [box3(0.012, 0.2, 0.012, -0.24, 1.22, 0.46), 0x1c1c1e],
+      [box3(0.1, 0.07, 0.02, 0.26, 1.34, 0.45), 0x30343a],
+      [box3(0.1, 0.07, 0.02, -0.26, 1.34, 0.45), 0x30343a],
+      [new THREE.CylinderGeometry(0.05, 0.06, 0.55, 8).rotateX(Math.PI / 2).translate(0.2, 0.36, -0.55), 0xb9bcc0], // the exhaust
+      [box3(0.16, 0.1, 0.02, 0, 0.56, -0.93), 0xf2f2ee], // the number plate
     ]);
   const riderGeo = () =>
     colGeo([
@@ -1619,14 +1797,21 @@ export function setupCity(o) {
       [new THREE.SphereGeometry(0.16, 12, 9).translate(0, 1.82, -0.18), 0xe8e8e8], // the helmet
       [box3(0.18, 0.1, 0.04, 0, 1.76, -0.03), 0xc69c7d], // the face under the visor
     ]);
+  // a saloon car: the body's side profile across 1.74 m, wheels with rims in the arches
   const carGeo = () =>
     colGeo([
-      [box3(1.76, 0.62, 4.4, 0, 0.6, 0), 0xffffff],
-      [box3(1.5, 0.06, 1.9, 0, 1.48, -0.25), 0xffffff], // the roof
-      ...[-1, 1].flatMap((sx) => [-1, 1].map((sz) => [wheel(0.32, 0.22, sx * 0.8, 0.32, sz * 1.38), 0x141414])),
-      [box3(1.5, 0.1, 0.04, 0, 0.76, 2.2), 0xfff4d6],
-      [box3(1.5, 0.1, 0.04, 0, 0.8, -2.2), 0xb31b1b],
+      [shell([[2.2, 0.32], [2.22, 0.62], [2.05, 0.84], [1.0, 0.93], [0.42, 1.38], [-0.82, 1.4], [-1.42, 0.98], [-2.1, 0.94], [-2.2, 0.8], [-2.2, 0.34]], 1.74, 0.08), 0xffffff],
+      ...[-1, 1].flatMap((sx) => [1.36, -1.34].flatMap((z) => [
+        [disc(0.33, 0.22, sx * 0.79, 0.33, z), 0x101010],
+        [disc(0.2, 0.23, sx * 0.795, 0.33, z, 10), 0xa5a8ad],
+      ])),
+      [box3(1.3, 0.1, 0.03, 0, 0.5, 2.22), 0x1a1a1a], // the grille
+      [box3(0.5, 0.12, 0.02, 0, 0.62, -2.21), 0xf2f2ee], // the number plate
+      [box3(0.14, 0.08, 0.2, 0.93, 1.0, 0.72), 0xffffff], // the mirrors
+      [box3(0.14, 0.08, 0.2, -0.93, 1.0, 0.72), 0xffffff],
     ]);
+  /** The car's glasshouse: windscreen, side and rear windows as one dark shape just proud of the body. */
+  const carGlassGeo = () => shell([[0.92, 0.97], [0.4, 1.34], [-0.8, 1.36], [-1.34, 1.0]], 1.76, 0.02);
   function mergeGeos(geos) {
     let n = 0;
     for (const g of geos) n += (g.index ? g.index.count : g.attributes.position.count) * 3;

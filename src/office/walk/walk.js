@@ -94,7 +94,8 @@ export function setupWalk(o) {
     q.ema += (gap - q.ema) * 0.1;
     q.work += (work - q.work) * 0.1; // averaged: one long frame (a collection, a label layout) is not a slow machine
     // long frames while uncapped, or script that alone eats most of a frame
-    q.slow = (q.level < 2 && q.ema > 24) || q.work > 14 ? q.slow + gap : 0;
+    // a one-off hitch (the city being built, the riders baked) is not a slow machine: it is not counted
+    q.slow = performance.now() > (q.grace ?? 0) && ((q.level < 2 && q.ema > 24) || q.work > 14) ? q.slow + gap : 0;
     q.calm = q.work < 6 && (q.level === 2 || q.ema < 19) ? q.calm + gap : 0;
     if (q.slow > 1000 && q.level < 2) walkSetQuality(q.level + 1);
     else if (q.calm > q.wait && q.level > (q.floor ?? 0)) walkSetQuality(q.level - 1);

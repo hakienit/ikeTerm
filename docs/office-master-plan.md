@@ -407,9 +407,14 @@ ngoài vẫn giả và nhỏ quá".
   arches with hangers, head with horns, mane and whiskers, tail fin; its scales' edges turn through the colours by
   night), the Hàn River Bridge's pylon and stays, the Love Bridge (a pier with heart posts, walkable) and the
   Carp-Dragon statue on the east bank, embankments along every water's edge (brick promenade, iron rail, globe lamps).
-  Open: shophouse facades (shutters, varied signs, balcony plants, air conditioners), riders from the people models,
-  crossings' zebra marks, bus stops, the dragon's fire and water show, traffic stopping at the lights, real
-  reflections on the river.
+  Step 5 done 2026-11-23: shophouse fronts by trade (eight shops), upper floors each its own (shutters, air
+  conditioners, balconies, plants, washing), weathered walls; riders near the player baked from the people models,
+  with helmets; scooters and cars from extruded side profiles; tree crowns lit as round masses, casting shade; a sky
+  dome with clouds, stars by night; the sun's shadows follow the player through the city (also one quality level
+  down); the quality governor ignores the hitch of the city's build.
+  Scope (user, 2026-11-23): only the Da Nang game area is made real for now; other cities wait until asked.
+  Open: crossings' zebra marks, bus stops, the dragon's fire and water show, traffic stopping at the lights, real
+  reflections on the river, riders' hands on the handlebar, casual clothes for riders.
 
 ## Skipped, with the reason
 

@@ -998,18 +998,22 @@ test("the company office: E at the CEO's computer opens the missions, at the fur
   await expect(page.locator("#of-shopBox")).toBeVisible();
   // the idle agent walks to the meeting room and says its line there; an agent out on an errand of its own is left
   // out, so E is pressed again (at the table again) until it is back
+  const where = () =>
+    page.evaluate(() => {
+      const w = (window as any).__walk,
+        p = w.agents3d.find((i: any) => !i.data.helper).ch.g.getWorldPosition(new w.THREE.Vector3());
+      return w.WK.zones.find((z: any) => p.x >= z.x0 && p.x <= z.x1 && p.z >= z.z0 && p.z <= z.z1)?.name;
+    });
   await expect(async () => {
     await near("meet", "Họp ngay");
     await page.locator("#of-c").focus();
     await page.keyboard.press("e");
-    await expect(page.locator(".lbl-say")).toBeVisible({ timeout: 30000 }); // the walk from the far room takes about 18 s
+    // in the meeting room (the walk from the far room takes about 18 s), and speaking there: a line of its own
+    // chatter in another room does not count
+    await expect.poll(where, { timeout: 30000 }).toBe("Phòng họp");
+    await expect(page.locator(".lbl-say")).toBeVisible({ timeout: 15000 });
   }).toPass({ timeout: 120000 });
-  const where = await page.evaluate(() => {
-    const w = (window as any).__walk,
-      p = w.agents3d.find((i: any) => !i.data.helper).ch.g.getWorldPosition(new w.THREE.Vector3());
-    return w.WK.zones.find((z: any) => p.x >= z.x0 && p.x <= z.x1 && p.z >= z.z0 && p.z <= z.z1)?.name;
-  });
-  expect(where).toBe("Phòng họp");
+  expect(await where()).toBe("Phòng họp");
 });
 
 test("the shop sells decorations for the virtual profit; what is bought stands in the office and stays", async ({ page }) => {
