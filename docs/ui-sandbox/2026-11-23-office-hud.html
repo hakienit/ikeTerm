@@ -82,6 +82,73 @@
   kbd { display: inline-block; min-width: 18px; padding: 0 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.14); text-align: center; font: 11px ui-monospace, monospace; }
   .note { position: absolute; padding: 4px 8px; border-radius: 6px; background: var(--acc); color: #fff; font-size: 11px; pointer-events: none; }
 
+
+  /* proposed v2: a player card, a few status pills, the actions at the bottom right */
+  .player { position: absolute; left: 1.2%; top: 2%; display: flex; gap: 8px; align-items: center; padding: 5px 10px 5px 5px; border-radius: 999px; }
+  .player img { width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--gold); object-fit: cover; }
+  .player b { font-size: 13px; }
+  .player .role { font-size: 10px; padding: 0 6px; border-radius: 999px; background: var(--gold); color: #14110f; font-weight: 700; }
+  .player .sub { color: var(--plateMut); font-size: 11px; }
+  .status { position: absolute; left: 50%; top: 2%; transform: translateX(-50%); display: flex; gap: 4px; }
+  .pill { height: 24px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--plateLine); background: var(--plate); color: var(--plateFg); font: 11px system-ui, sans-serif; display: inline-flex; align-items: center; cursor: pointer; }
+  .pill.warn { color: var(--warn); border-color: rgba(245, 165, 36, 0.5); }
+  #new .minimap { width: 20%; height: 18%; }
+  .actions { position: absolute; left: 1.2%; bottom: 3%; display: flex; gap: 6px; align-items: flex-end; }
+  .act { height: 32px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--plateLine); background: var(--plate); color: var(--plateFg); font: 12px system-ui, sans-serif; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+  .act.acc { color: #b9b8ff; border-color: #7372e6; }
+  .anchor { position: relative; }
+  /* a menu opens above its own button, never past the stage's edge */
+  .anchor .pop { left: 0; bottom: calc(100% + 8px); top: auto; width: min(260px, 80vw); max-height: 70vh; overflow: auto; }
+  .quick { width: min(220px, 80vw); }
+  #new .prompt { bottom: 14%; }
+  @media (max-width: 720px) {
+    .status { left: 1.2%; top: calc(2% + 52px); transform: none; }
+    .radar { width: 96px; }
+    .act .lbl { display: none; }
+    /* on a narrow screen a menu is a sheet across the bottom of the scene */
+    /* the bar spans the width, so a menu, placed against it, spans it too */
+    .actions { right: 1.2%; }
+    .anchor { position: static; }
+    .anchor .pop { left: 0; right: 0; bottom: calc(100% + 8px); width: auto; max-height: 60vh; }
+  }
+
+
+  /* the round minimap */
+  .radar { position: absolute; right: 1.6%; top: 2.5%; width: clamp(110px, 14%, 168px); aspect-ratio: 1; }
+  .radar canvas { width: 100%; height: 100%; border-radius: 50%; display: block; background: rgba(14, 14, 20, 0.82); border: 2px solid rgba(255, 255, 255, 0.18); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35); }
+  .radar .north { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px; border-radius: 50%; background: #e5484d; color: #fff; font: 700 10px/18px system-ui; text-align: center; }
+  .radar .zoneTag { position: absolute; left: 50%; bottom: -10px; transform: translateX(-50%); padding: 1px 8px; border-radius: 999px; background: var(--plate); border: 1px solid var(--plateLine); font-size: 11px; white-space: nowrap; }
+  /* the character screen */
+  .char { position: absolute; inset: 0; background: rgba(8, 8, 12, 0.55); display: grid; place-items: center; z-index: 5; }
+  .charIn { width: min(880px, 94%); max-height: 94%; display: flex; flex-direction: column; overflow: hidden; }
+  .charIn header, .charIn footer { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; gap: 8px; }
+  .charIn footer { justify-content: flex-end; border-top: 1px solid var(--plateLine); }
+  .charIn header { border-bottom: 1px solid var(--plateLine); }
+  .charIn h3 { margin: 0; font-size: 14px; }
+  .charIn h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--plateMut); }
+  .charBody { display: grid; grid-template-columns: 1fr 1.1fr 1fr; gap: 14px; padding: 12px 14px; overflow: auto; min-height: 0; }
+  .charBody > section { min-width: 0; }
+  .outfits { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 6px; }
+  .outfits button { padding: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; background: none; cursor: pointer; aspect-ratio: 1; }
+  .outfits button img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .outfits button[aria-pressed="true"] { border-color: var(--gold); }
+  .outfits button:focus-visible, .roles button:focus-visible { outline: 2px solid #b9b8ff; outline-offset: 2px; }
+  .preview { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; border-radius: 12px; background: radial-gradient(circle at 50% 85%, rgba(255, 217, 168, 0.18), transparent 60%); min-height: 280px; }
+  .preview img { height: min(46vh, 330px); max-width: 100%; object-fit: contain; border-radius: 10px; -webkit-mask-image: linear-gradient(transparent, #000 8%, #000 88%, transparent); mask-image: linear-gradient(transparent, #000 8%, #000 88%, transparent); }
+  .pvTag { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+  .pvNote { color: var(--plateMut); font-size: 11px; margin: 6px 0 0; text-align: center; }
+  .roles { display: grid; gap: 4px; }
+  .roles button { text-align: left; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--plateLine); background: rgba(255, 255, 255, 0.03); color: var(--plateFg); font: 12px system-ui, sans-serif; cursor: pointer; }
+  .roles button small { display: block; color: var(--plateMut); font-size: 11px; }
+  .roles button[aria-pressed="true"] { border-color: var(--gold); background: rgba(255, 217, 168, 0.1); }
+  .player { cursor: pointer; }
+  @media (max-width: 720px) {
+    .charIn { width: 100%; max-height: 100%; border-radius: 0; }
+    .charBody { grid-template-columns: 1fr; }
+    .preview { order: -1; min-height: 0; }
+    .preview img { height: 200px; }
+    .outfits { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 56px; overflow-x: auto; padding-bottom: 4px; }
+  }
   .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 16px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
   .card h3 { margin: 0 0 6px; font-size: 14px; }
@@ -100,7 +167,7 @@
 <body>
 <main>
   <h1>Office: gọn thanh trái</h1>
-  <p class="lead">Bản nháp trên một khung cảnh Office thật (sảnh, lễ tân). Bấm ⚙ và "Truy cập nhanh" trong tab Đề xuất để thử.</p>
+  <p class="lead">Bản nháp trên một khung cảnh Office thật (sảnh, lễ tân). Trong tab Đề xuất: bấm avatar góc trái để chọn nhân vật và vai, ⚙ và ⚡ để mở menu. Thu hẹp cửa sổ để xem bản điện thoại.</p>
   <div class="tabs" role="tablist">
     <button role="tab" aria-selected="false" data-tab="now">Hiện tại</button>
     <button role="tab" aria-selected="true" data-tab="new">Đề xuất</button>
@@ -139,68 +206,102 @@
 
   <!-- proposed -->
   <section class="stage" id="new" aria-label="HUD đề xuất">
-    <div class="strip plate">
-      <button class="chip" id="view" title="Toàn cảnh ↔ Đi bộ (Shift+Tab)">◉ Đi bộ</button>
-      <span class="sep"></span>
-      <span class="chip" title="Ví: lãi ảo trừ đồ đã mua">$12,400</span>
-      <button class="chip">Nhiệm vụ 2/3 · Cấp 1</button>
-      <button class="chip warn">Sự cố 1</button>
-      <span class="chip"><span class="k">CEO</span></span>
-      <span class="chip">11:20 · T2 23/11</span>
-      <span class="grow"></span>
-      <button class="chip acc">+ Giao việc</button>
-      <button class="chip" id="quickBtn" aria-expanded="false">Truy cập nhanh ▾</button>
-      <button class="chip" id="gearBtn" aria-expanded="false" title="Cài đặt">⚙</button>
+    <!-- top left: the player, as in a game: portrait, name, role, wallet, level -->
+    <div class="player plate" data-open-char role="button" tabindex="0" title="Nhân vật và vai">
+      <img id="cardFace" src="assets/avatars/Business_Male_07-face.jpg" alt="" width="40" height="40" />
+      <div>
+        <b id="cardName">Nam</b> <span class="role" id="cardRole">CEO</span>
+        <div class="sub">$12,400 · Cấp 1</div>
+      </div>
+    </div>
+    <!-- top middle: only what changes during play -->
+    <div class="status">
+      <button class="pill" title="Nhiệm vụ">◎ 2/3</button>
+      <button class="pill warn" title="Sự cố đang mở">▲ 1</button>
+      <span class="pill" title="Thứ 2, 23/11">11:20</span>
+    </div>
+    <!-- a game minimap: round, the player in the middle facing up, the map turning with them; N marks north -->
+    <div class="radar">
+      <canvas id="radar" width="320" height="320" aria-label="Bản đồ nhỏ: bạn ở giữa, bấm để đi tới"></canvas>
+      <span class="north" id="north">N</span>
+      <div class="zoneTag">Sảnh</div>
     </div>
 
-    <div class="pop plate quick" id="quick" hidden style="right: 27%; top: 10%">
-      <h4>Truy cập nhanh</h4>
-      <button class="chip">Terminal</button>
-      <button class="chip">Agents</button>
-      <button class="chip">Monitor</button>
-      <span class="grp">Cũng có trong văn phòng</span>
-      <button class="chip">Tổ chức <span class="k">· bảng War Room</span></button>
-      <button class="chip">Shop <span class="k">· cửa hàng nội thất</span></button>
-      <button class="chip">Môi trường <span class="k">· công viên công nghệ</span></button>
+    <!-- bottom left (the music player has the bottom right): the actions; each menu opens above its own button -->
+    <div class="actions">
+      <button class="act" id="view" title="Toàn cảnh ↔ Đi bộ (Shift+Tab)">◉ <span class="lbl">Đi bộ</span></button>
+      <button class="act acc" title="Giao việc">+ <span class="lbl">Giao việc</span></button>
+      <div class="anchor">
+        <button class="act" id="quickBtn" aria-expanded="false" aria-controls="quick" title="Truy cập nhanh">⚡ <span class="lbl">Nhanh</span></button>
+        <div class="pop plate quick" id="quick" hidden>
+          <h4>Truy cập nhanh</h4>
+          <button class="chip">Terminal</button>
+          <button class="chip">Agents</button>
+          <button class="chip">Monitor</button>
+          <span class="grp">Cũng có trong văn phòng</span>
+          <button class="chip">Tổ chức <span class="k">· War Room</span></button>
+          <button class="chip">Shop <span class="k">· cửa hàng</span></button>
+          <button class="chip">Môi trường <span class="k">· công viên CN</span></button>
+        </div>
+      </div>
+      <div class="anchor">
+        <button class="act" id="gearBtn" aria-expanded="false" aria-controls="gear" title="Cài đặt">⚙</button>
+        <div class="pop plate" id="gear" hidden>
+          <h4>Cài đặt Office</h4>
+          <button class="chip" data-open-char>Nhân vật và vai…</button>
+          <span class="grp">Thế giới</span>
+          <div class="row"><span>Mùa</span><span class="sel">Tự động ▾</span></div>
+          <div class="row"><span>Thời tiết</span><span class="sel">Tự động ▾</span></div>
+          <div class="row"><span>Giờ</span><span class="sel">Tự động ▾</span></div>
+          <div class="row"><span>Lễ hội</span><span class="sel">Tự động ▾</span></div>
+          <span class="grp">Âm thanh và phím</span>
+          <div class="row"><span>Âm thanh</span><span class="sel">Bật</span></div>
+          <div class="row"><span>Nhạc</span><span class="sel">♪ Mở trình phát</span></div>
+          <div class="row"><span>Độ nhạy chuột</span><span class="sel">1.0</span></div>
+          <div class="row"><span>Phím tắt</span><span class="sel">? Xem</span></div>
+        </div>
+      </div>
     </div>
-
-    <div class="pop plate" id="gear" hidden style="right: 26.5%; top: 10%">
-      <h4>Cài đặt Office</h4>
-      <span class="grp">Bạn</span>
-      <div class="row"><span>Vai</span><span class="sel">CEO ▾</span></div>
-      <div class="row"><span>Nhân vật</span><span class="sel">Nam · sơ mi trắng ▾</span></div>
-      <span class="grp">Thế giới</span>
-      <div class="row"><span>Bản đồ</span><span class="sel">G1 · Công ty ▾</span></div>
-      <div class="row"><span>Mùa</span><span class="sel">Tự động ▾</span></div>
-      <div class="row"><span>Thời tiết</span><span class="sel">Tự động ▾</span></div>
-      <div class="row"><span>Giờ</span><span class="sel">Tự động ▾</span></div>
-      <div class="row"><span>Lễ hội</span><span class="sel">Tự động ▾</span></div>
-      <span class="grp">Âm thanh và phím</span>
-      <div class="row"><span>Âm thanh</span><span class="sel">Bật</span></div>
-      <div class="row"><span>Nhạc</span><span class="sel">♪ Mở trình phát</span></div>
-      <div class="row"><span>Độ nhạy chuột</span><span class="sel">1.0</span></div>
-      <div class="row"><span>Phím tắt</span><span class="sel">? Xem</span></div>
-    </div>
-
-    <div class="minimap plate"><div class="map"><i style="left: 30%; top: 40%"></i><i style="left: 52%; top: 62%"></i></div><div class="zone">Sảnh · bấm vào bản đồ để đi tới · phím 1–9</div></div>
     <div class="prompt plate"><kbd>E</kbd> Nói chuyện với agent</div>
-    <span class="note" style="left: 1.2%; top: 10.5%">Không còn thanh trái: cảnh rộng hết khung</span>
+
+    <!-- the character screen: outfit and role with a live preview (from the player card, or ⚙) -->
+    <div class="char" id="char" hidden role="dialog" aria-modal="true" aria-labelledby="charH">
+      <div class="charIn plate">
+        <header><h3 id="charH">Nhân vật và vai</h3><button class="act" data-close-char aria-label="Đóng">✕</button></header>
+        <div class="charBody">
+          <section aria-label="Trang phục">
+            <h4>Trang phục</h4>
+            <div class="outfits" id="outfits"></div>
+          </section>
+          <section class="preview" aria-live="polite">
+            <img id="pvImg" alt="" />
+            <div class="pvTag"><b id="pvName"></b><span class="role" id="pvRole"></span></div>
+            <p class="pvNote">Bạn · <span id="pvRole2"></span></p>
+          </section>
+          <section aria-label="Vai">
+            <h4>Vai</h4>
+            <div class="roles" id="roles"></div>
+            <p class="pvNote">Vai là điểm xuất phát, không giới hạn việc bạn làm. CEO bắt đầu ở phòng CEO; vai khác ở lễ tân hoặc chỗ đứng lần trước.</p>
+          </section>
+        </div>
+        <footer><button class="act" data-close-char>Huỷ</button><button class="act acc" id="charOk">Chọn</button></footer>
+      </div>
+    </div>
   </section>
 
   <div class="cols">
     <div class="card">
-      <h3><span class="tag keep">Giữ</span> Dải HUD trên</h3>
+      <h3><span class="tag keep">Giữ</span> HUD nhỏ</h3>
       <ul>
-        <li>Toàn cảnh ↔ Đi bộ</li>
-        <li>Ví / lãi ảo, Nhiệm vụ · Cấp, Sự cố (chỉ khi có), vai, đồng hồ</li>
-        <li>+ Giao việc, Truy cập nhanh, ⚙</li>
+        <li>Góc trái: avatar, tên, vai, ví, cấp. Bấm vào để đổi nhân vật và vai</li>
+        <li>Giữa: nhiệm vụ, sự cố (chỉ khi có), đồng hồ</li>
+        <li>Góc trái dưới: Đi bộ ↔ Toàn cảnh, Giao việc, Truy cập nhanh, ⚙ (góc phải dưới là trình phát nhạc)</li>
       </ul>
     </div>
     <div class="card">
       <h3><span class="tag gear">⚙</span> Vào Cài đặt</h3>
       <ul>
-        <li>Vai, nhân vật (PM)</li>
-        <li>Bản đồ (chỉ còn G1), Mùa, Thời tiết, Giờ, Lễ hội</li>
+        <li>Mùa, Thời tiết, Giờ, Lễ hội</li>
         <li>Âm thanh, Nhạc, độ nhạy chuột, phím tắt</li>
       </ul>
     </div>
@@ -214,8 +315,9 @@
       </ul>
     </div>
     <div class="card">
-      <h3><span class="tag drop">Bỏ</span> Chip Phòng</h3>
+      <h3><span class="tag drop">Bỏ</span> Chip Phòng, chọn bản đồ</h3>
       <ul>
+        <li>Bản đồ: chỉ còn một, sẽ mở rộng thành open world</li>
         <li>War Room, Sảnh, app, Phòng họp…: bản đồ nhỏ bấm để đi, phím 1–9, phím T</li>
         <li>Toàn cảnh: bấm phòng trên bản đồ nhỏ để khung vào phòng đó</li>
       </ul>
@@ -240,6 +342,92 @@
   };
   toggle($("quickBtn"), $("quick"), $("gear"));
   toggle($("gearBtn"), $("gear"), $("quick"));
+
+  // the character screen: what is picked shows at once in the preview; "Chọn" puts it on the player card
+  const OUTFITS = [
+    ["Business_Male_07", "Nam · sơ mi trắng, quần jean"],
+    ["Business_Male_02", "Nam · vest xanh navy"],
+    ["Male_Adult_04", "Nam · hoodie"],
+    ["Male_Adult_17", "Nam · áo khoác xanh trắng, mũ"],
+    ["Business_Female_01", "Nữ · vest đen"],
+    ["Business_Female_02", "Nữ · blazer đỏ"],
+    ["Female_Adult_02", "Nữ · sơ mi trắng"],
+    ["Female_Adult_04", "Nữ · áo khoác nâu"],
+  ];
+  const ROLES = [
+    ["CEO", "Điều hành cả công ty: tài chính, khách hàng, cấp công ty."],
+    ["CTO", "Chiến lược công nghệ, kiến trúc, AI runtime."],
+    ["Engineering Manager", "Đội ngũ, dự án, chất lượng bàn giao."],
+    ["Tech Lead", "Vừa code vừa điều phối agent và task."],
+    ["Software Architect", "Thiết kế, chuẩn kỹ thuật, review."],
+    ["Senior Developer", "Code trực tiếp với agent trên nhiều repo."],
+  ];
+  const pick = { outfit: 0, role: 0 };
+  const draw = () => {
+    const [id, name] = OUTFITS[pick.outfit];
+    $("pvImg").src = `assets/avatars/${id}.jpg`;
+    $("pvImg").alt = name;
+    $("pvName").textContent = name;
+    $("pvRole").textContent = $("pvRole2").textContent = ROLES[pick.role][0];
+    $("outfits").querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === pick.outfit)));
+    $("roles").querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === pick.role)));
+  };
+  $("outfits").innerHTML = OUTFITS.map(([id, name], i) => `<button data-i="${i}" title="${name}" aria-label="${name}"><img src="assets/avatars/${id}-face.jpg" alt="" /></button>`).join("");
+  $("roles").innerHTML = ROLES.map(([r, d], i) => `<button data-i="${i}">${r}<small>${d}</small></button>`).join("");
+  $("outfits").onclick = (e) => { const b = e.target.closest("button"); if (b) (pick.outfit = +b.dataset.i), draw(); };
+  $("roles").onclick = (e) => { const b = e.target.closest("button"); if (b) (pick.role = +b.dataset.i), draw(); };
+  const openChar = (open) => { $("char").hidden = !open; $("gear").hidden = $("quick").hidden = true; if (open) draw(); };
+  document.querySelectorAll("[data-open-char]").forEach((b) => (b.onclick = () => openChar(true)));
+  document.querySelectorAll("[data-close-char]").forEach((b) => (b.onclick = () => openChar(false)));
+  $("charOk").onclick = () => {
+    const [id, name] = OUTFITS[pick.outfit];
+    $("cardFace").src = `assets/avatars/${id}-face.jpg`;
+    $("cardName").textContent = name.split(" · ")[0];
+    $("cardRole").textContent = ROLES[pick.role][0];
+    openChar(false);
+  };
+  addEventListener("keydown", (e) => e.key === "Escape" && openChar(false));
+  if (location.hash === "#char") openChar(true);
+
+  // the round minimap: the rooms of the company floor turned by the player's heading; agents in blue, people in grey
+  const ROOMS = [
+    // x, z, w, d (metres around the lobby), colour
+    [-11, -14, 12, 8, "#4a3f5c"], // CEO office
+    [3, -14, 10, 8, "#3b4a5c"], // war room
+    [-12, -4, 24, 6, "#2f3a4a"], // departments
+    [-12, 4, 7, 6, "#4b4234"], // cafeteria
+    [-4, 4, 8, 8, "#3a3550"], // lobby
+    [5, 4, 7, 6, "#34504a"], // meeting room
+    [-14, 12, 28, 4, "#55524c"], // pavement
+    [-14, 16, 28, 9, "#2a2b30"], // road
+  ];
+  const DOTS = [[-6, -1, "#7aa2f7"], [-2, -2, "#7aa2f7"], [4, -1, "#7aa2f7"], [0, 2.4, "#c8c4bb"], [-9, 14, "#c8c4bb"], [8, 14, "#c8c4bb"]];
+  let heading = 0.6;
+  function radar() {
+    const c = $("radar"), g = c.getContext("2d"), R = c.width / 2, k = 7; // 7 px per metre
+    g.clearRect(0, 0, c.width, c.height);
+    g.save();
+    g.beginPath(); g.arc(R, R, R - 2, 0, 6.283); g.clip();
+    g.translate(R, R); g.rotate(-heading);
+    for (const [x, z, w, d, col] of ROOMS) { g.fillStyle = col; g.fillRect(x * k, z * k, w * k, d * k); g.strokeStyle = "rgba(255,255,255,.08)"; g.strokeRect(x * k, z * k, w * k, d * k); }
+    for (const [x, z, col] of DOTS) { g.fillStyle = col; g.beginPath(); g.arc(x * k, z * k, 5, 0, 6.283); g.fill(); }
+    g.restore();
+    // the view cone and the player's arrow, always pointing up
+    g.save(); g.translate(R, R);
+    const cone = g.createRadialGradient(0, 0, 0, 0, 0, R * 0.8);
+    cone.addColorStop(0, "rgba(255,217,168,.35)"); cone.addColorStop(1, "rgba(255,217,168,0)");
+    g.fillStyle = cone; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R * 0.8, -Math.PI / 2 - 0.5, -Math.PI / 2 + 0.5); g.closePath(); g.fill();
+    g.fillStyle = "#ffd9a8"; g.strokeStyle = "#14110f"; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(0, -16); g.lineTo(11, 12); g.lineTo(0, 6); g.lineTo(-11, 12); g.closePath(); g.stroke(); g.fill();
+    g.restore();
+    // N rides the rim, opposite the heading
+    const a = -Math.PI / 2 - heading, r = $("radar").clientWidth / 2 - 4;
+    $("north").style.transform = `translate(${Math.cos(a) * r}px, ${Math.sin(a) * r}px)`;
+  }
+  radar();
+  // turning in the draft: the arrow keys, or a slow spin to show it
+  addEventListener("keydown", (e) => { if (e.key === "ArrowLeft") (heading -= 0.15), radar(); if (e.key === "ArrowRight") (heading += 0.15), radar(); });
+  new ResizeObserver(radar).observe($("radar"));
   $("view").onclick = (e) => (e.currentTarget.textContent = e.currentTarget.textContent.includes("Đi bộ") ? "▦ Toàn cảnh" : "◉ Đi bộ");
 </script>
 </body>
