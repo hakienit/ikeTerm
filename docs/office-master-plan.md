@@ -349,6 +349,29 @@ Items, in order:
   receptionist behind the desk and four passers-by (two per pavement, to the end and back), wearing avatars already
   read; they move in walk view only, which keeps drawing at 30 fps while there are NPCs (10 after a minute idle).
 
+## Phase H — HUD, the music wall, a modern office, a real city (user, 2026-11-23)
+
+Drafts approved by the user: `docs/ui-sandbox/2026-11-23-office-hud.html` (HUD, character screen, music wall) and
+`docs/ui-sandbox/2026-11-23-office-modern-layout.html` (layout, furniture). The user on the outdoors: "open world bên
+ngoài vẫn giả và nhỏ quá".
+
+- [ ] **H1 HUD**: the left rail goes. Top left a player card (portrait, name, role, wallet, level; it opens the
+  character screen); top middle the mission, incident and clock pills; top right a round minimap that turns with the
+  player (north mark, agents and NPC dots, the zone below); bottom left Walk/Overview, Assign, Quick access, ⚙
+  (season, weather, time, festival, sound, music, mouse sensitivity, keys). No map picker; no room chips (the minimap,
+  1–9 and T go to places). Menus open above their button; on a narrow screen a sheet across the bottom.
+- [ ] **H2 Character screen**: outfit grid with a live full-body preview, the six roles with what each starts as.
+- [ ] **H3 Music wall**: today's YouTube player mounted on the cafeteria's back wall as a CSS3D object (real DOM, takes
+  clicks); E brings the camera to it, Esc backs out; ceiling speakers set the player's volume by the nearest one (off
+  on the street); the HUD keeps a small now-playing chip bottom right.
+- [ ] **H4 Modern office**: three bands (CEO, war room, servers / open workspace with one desk cluster per department,
+  planter dividers, phone booths, lockers / pantry with island and the music wall, lobby, glass meeting rooms); the
+  classical and worn pieces replaced (draft's furniture board).
+- [ ] **H5 A real city outside**: a street grid with crossings and traffic lights, blocks of varied buildings (glass
+  curtain walls, ground-floor shops, awnings, signs), tree rows, LED lamps, bus stop, bikes, bollards, cars and buses
+  driving the roads at real speeds (vehicles rule: streets only), a skyline beyond. Walkable to the edge of the
+  district; GDD v0.6 §4's districts come after.
+
 ## Skipped, with the reason
 
 Kept on office-graphics-plan.html (status "Không làm"): ray/path tracing in real time, Nanite, DLSS/FSR, temporal
