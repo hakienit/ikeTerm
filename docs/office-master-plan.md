@@ -189,6 +189,14 @@ buys decorations for the office with the game's virtual money. The five maps go 
   25 MB), the "smaller textures" of the budget rule. Measured: about 690–740 MB in all, against about 680–850 MB before
   (runs vary by about 80 MB). Still over 600 MB; what is left is the JavaScript heap, which this measurement cannot
   split further (WebKit gives no heap snapshot to Playwright).
+  2026-11-23, sampled every second: the overview is flat once loaded (web about +350 MB, GPU about +285); the web
+  process's WebKit Malloc then grows about 7 MB a second for as long as frames are drawn continuously (walk view,
+  or the overview drawn every frame by hand), and holds at about 12 frames a second. It is not script garbage:
+  Chromium's sampling heap profiler sees under 0.1 MB a second of JavaScript allocation in walk view. A 60 fps cap
+  changed nothing and was left out. So the number this harness reports for walk view depends on how long it is
+  measured, and WebKit here runs on a machine with more RAM than 8 GB (its collector is lazier). Next: measure the
+  built app's WebContent process (`footprint`) on a real 8 GB Mac in walk view for a few minutes; if it grows
+  there too, that growth is the item to fix, not the assets.
 
 ## Phase E — code structure (user, 2026-11-21: "file scene đang quá dài", "file/folder structure can optimize")
 
