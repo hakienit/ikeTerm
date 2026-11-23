@@ -14,6 +14,9 @@ export function setupCity(o) {
   Object.defineProperties(o, {
     cityApply: { get: () => cityApply, configurable: true },
     cityBlocked: { get: () => cityBlocked, configurable: true },
+    cityHeight: { get: () => cityHeight, configurable: true },
+    stepCity: { get: () => stepCity, configurable: true },
+    cityMap: { get: () => cityMap, configurable: true },
     CITY: { get: () => CITY, configurable: true },
   });
   const { WK, scene } = o; // realMat comes later in the setup: read it from o when the city is built
@@ -49,6 +52,81 @@ export function setupCity(o) {
       for (let k = 0; k + 1 < xs.length; k += 2)
         for (let x = Math.max(Math.ceil(xs[k] - HIT.x0), 0); x < Math.min(xs[k + 1] - HIT.x0, HIT.nx); x++) HIT.grid[jz * HIT.nx + x] = 1;
     }
+  }
+  // the bridges' decks, for walking on them: segments with their width and the deck height at each end
+  let DECKS = [];
+  /** The deck's height under (x, z) when it is on a bridge, else null. */
+  function cityHeight(x, z) {
+    if (!CITY.group?.parent) return null;
+    let best = null;
+    for (const d of DECKS) {
+      const dx = d.b[0] - d.a[0],
+        dz = d.b[1] - d.a[1],
+        L2 = dx * dx + dz * dz || 1,
+        t = Math.max(0, Math.min(1, ((x - d.a[0]) * dx + (z - d.a[1]) * dz) / L2)),
+        px = d.a[0] + dx * t - x,
+        pz = d.a[1] + dz * t - z;
+      if (px * px + pz * pz > d.r * d.r) continue;
+      const y = d.ya + (d.yb - d.ya) * t;
+      if (best === null || y > best) best = y;
+    }
+    return best;
+  }
+  // traffic (master plan H5): motorbikes and cars on the roads, in the right-hand lane, at real speeds; walk view only
+  const TRAFFIC = { list: [], bikes: null, riders: null, cars: null, carGlass: null };
+  const tm = new THREE.Matrix4(),
+    tq = new THREE.Quaternion(),
+    tv = new THREE.Vector3(),
+    ts = new THREE.Vector3(1, 1, 1),
+    UPV = new THREE.Vector3(0, 1, 0);
+  function stepCity(dt) {
+    if (CITY.fine) CITY.fine.visible = !!WK.on;
+    if (!CITY.group?.parent || !WK.on || !TRAFFIC.list.length) return;
+    const counts = { bike: 0, car: 0 };
+    for (const v of TRAFFIC.list) {
+      v.d += v.speed * dt * v.dir;
+      const L = v.road.len;
+      if (v.d > L) (v.d = L), (v.dir = -1);
+      else if (v.d < 0) (v.d = 0), (v.dir = 1);
+      // the point and heading on the road's polyline, the lane to the right of the direction of travel
+      const pts = v.road.pts,
+        cum = v.road.cum;
+      let i = v.i;
+      while (i < pts.length - 2 && cum[i + 1] < v.d) i++;
+      while (i > 0 && cum[i] > v.d) i--;
+      v.i = i;
+      const a = pts[i],
+        b = pts[i + 1],
+        sl = cum[i + 1] - cum[i] || 1,
+        t = (v.d - cum[i]) / sl,
+        ux = ((b[0] - a[0]) / sl) * v.dir,
+        uz = ((b[1] - a[1]) / sl) * v.dir,
+        lane = v.lane;
+      const x = a[0] + (b[0] - a[0]) * t - uz * lane,
+        z = a[1] + (b[1] - a[1]) * t + ux * lane;
+      tq.setFromAxisAngle(UPV, Math.atan2(ux, uz));
+      tm.compose(tv.set(x, G0 + 0.06, z), tq, ts);
+      const mesh = v.kind === "bike" ? TRAFFIC.bikes : TRAFFIC.cars;
+      mesh.setMatrixAt(counts[v.kind], tm);
+      (v.kind === "car" ? TRAFFIC.carGlass : TRAFFIC.riders).setMatrixAt(counts[v.kind], tm);
+      counts[v.kind]++;
+    }
+    TRAFFIC.bikes.instanceMatrix.needsUpdate = true;
+    TRAFFIC.cars.instanceMatrix.needsUpdate = true;
+    TRAFFIC.carGlass.instanceMatrix.needsUpdate = true;
+    TRAFFIC.riders.instanceMatrix.needsUpdate = true;
+  }
+  /** The city on the walk minimap: buildings and water round the player from the collision grid. */
+  function cityMap(g, toMap, me, R, K) {
+    if (!HIT.grid || !CITY.group?.parent) return;
+    const r = Math.ceil(R / K) + 2;
+    g.fillStyle = "#4b4658";
+    for (let z = Math.floor(me.z) - r; z <= me.z + r; z += 1)
+      for (let x = Math.floor(me.x) - r; x <= me.x + r; x += 1) {
+        if (!gridHit(x, z)) continue;
+        const [px, py] = toMap(x + 0.5, z + 0.5, me);
+        g.fillRect(px - K * 0.6, py - K * 0.6, K * 1.2, K * 1.2);
+      }
   }
   async function load() {
     const base = `${o.ASSETS}city/danang/`,
@@ -356,6 +434,8 @@ export function setupCity(o) {
       }
     };
     const piersM = new THREE.MeshStandardMaterial({ color: 0xbdb6a8, roughness: 0.85 });
+    DECKS = [];
+    const bridgeLines = [];
     for (const r of D.roads) {
       const pts = r.pts.map(toO);
       if (pts.every(inside)) continue;
@@ -366,6 +446,8 @@ export function setupCity(o) {
         for (let i = 1; i < pts.length; i++) at.push((len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])));
         const yAt = (i) => Math.min(8, Math.min(at[i], len - at[i]) * 0.12);
         ribbon(deck, pts, r.w + 2, G0 + 0.05, yAt);
+        for (let i = 0; i < pts.length - 1; i++) DECKS.push({ a: pts[i], b: pts[i + 1], r: r.w / 2 + 0.8, ya: yAt(i), yb: yAt(i + 1) });
+        bridgeLines.push({ name: r.name ?? "", pts, at, len, yAt });
         for (const s of [-1, 1]) {
           const side = pts.map((p, i) => {
             const q = pts[Math.min(i + 1, pts.length - 1)],
@@ -375,10 +457,21 @@ export function setupCity(o) {
               L = Math.hypot(dx, dz) || 1;
             return [p[0] + (-dz / L) * (r.w / 2 + 1) * s, p[1] + (dx / L) * (r.w / 2 + 1) * s];
           });
+          // the rail follows the deck's slope in 4 m pieces (one level per piece)
+          const railC = new THREE.Color(0xd9d4c8);
           for (let i = 0; i < side.length - 1; i++) {
-            const y0 = G0 + 0.05 + yAt(i);
-            quadWall(rail, side[i], side[i + 1], y0, y0 + 1.1, 0, 1, 0, 1, new THREE.Color(0xd9d4c8), 0.9);
-            quadWall(rail, side[i + 1], side[i], y0, y0 + 1.1, 0, 1, 0, 1, new THREE.Color(0xd9d4c8), 0.9);
+            const [ax, az] = side[i],
+              [bx, bz] = side[i + 1],
+              n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4));
+            for (let k = 0; k < n; k++) {
+              const t0 = k / n,
+                t1 = (k + 1) / n,
+                p0 = [ax + (bx - ax) * t0, az + (bz - az) * t0],
+                p1 = [ax + (bx - ax) * t1, az + (bz - az) * t1],
+                y0 = G0 + 0.05 + yAt(i) + (yAt(i + 1) - yAt(i)) * ((t0 + t1) / 2);
+              quadWall(rail, p0, p1, y0, y0 + 1.1, 0, 1, 0, 1, railC, 0.9);
+              quadWall(rail, p1, p0, y0, y0 + 1.1, 0, 1, 0, 1, railC, 0.9);
+            }
           }
         }
         // piers every 35 m where the deck is high
@@ -471,6 +564,82 @@ export function setupCity(o) {
         tanks.push([sx, G0 + h, sz, rnd() < 0.5]);
       }
     }
+    // the bridges' corridors over the river are walkable (their decks carry the player, cityHeight)
+    for (const d of DECKS) {
+      const L = Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]) || 1;
+      for (let s = 0; s <= L; s += 0.5)
+        for (let o2 = -d.r; o2 <= d.r; o2 += 0.5) {
+          const x = d.a[0] + ((d.b[0] - d.a[0]) * s) / L - ((d.b[1] - d.a[1]) / L) * o2,
+            z = d.a[1] + ((d.b[1] - d.a[1]) * s) / L + ((d.b[0] - d.a[0]) / L) * o2,
+            i = Math.floor(x - HIT.x0),
+            j = Math.floor(z - HIT.z0);
+          if (i >= 0 && j >= 0 && i < HIT.nx && j < HIT.nz) HIT.grid[j * HIT.nx + i] = 0;
+        }
+    }
+    // the Dragon Bridge's dragon: a yellow steel body over the deck's middle in five arches, its head raised at the east
+    // end (the real one breathes fire and water at weekends); the Hàn River Bridge's steel truss along both sides
+    const steelY = new THREE.MeshStandardMaterial({ color: 0xe7b21c, roughness: 0.38, metalness: 0.7 });
+    // the point at t (0..1, west to east) along a bridge line, with its deck height
+    const along = (br, t) => {
+      if (br.pts.at(-1)[1] < br.pts[0][1]) t = 1 - t; // the office's +z is east
+      const d = t * br.len;
+      let i = 0;
+      while (i < br.pts.length - 2 && br.at[i + 1] < d) i++;
+      const s = (d - br.at[i]) / (br.at[i + 1] - br.at[i] || 1);
+      return [br.pts[i][0] + (br.pts[i + 1][0] - br.pts[i][0]) * s, br.pts[i][1] + (br.pts[i + 1][1] - br.pts[i][1]) * s, br.yAt(i) + (br.yAt(i + 1) - br.yAt(i)) * s];
+    };
+    // the Dragon Bridge is two carriageways: the dragon runs in the median between the two longest lines
+    const dragonL = bridgeLines.filter((b) => /Rồng/i.test(b.name)).sort((a, b) => b.len - a.len);
+    for (const br of bridgeLines) {
+      if (br === dragonL[0]) {
+        const twin = dragonL[1]?.len > br.len * 0.5 ? dragonL[1] : null;
+        const at = (t) => {
+          const p = along(br, t);
+          if (!twin) return p;
+          const q2 = along(twin, t);
+          return [(p[0] + q2[0]) / 2, (p[1] + q2[1]) / 2, Math.max(p[2], q2[2])];
+        };
+        const curve = [];
+        for (let k = 0; k <= 200; k++) {
+          const t = 0.08 + (k / 200) * 0.84,
+            [x, z, y] = at(t);
+          const hump = Math.abs(Math.sin(Math.PI * 5 * ((k / 200) * 1.0)));
+          curve.push(new THREE.Vector3(x, G0 + y + 1.2 + 15 * Math.pow(hump, 0.75), z));
+        }
+        const body = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curve), 600, 1.25, 12, false), steelY);
+        g.add(body);
+        // the head: a snout and two horns over the east end
+        const h = curve.at(-1),
+          dir = curve.at(-1).clone().sub(curve.at(-6)).normalize();
+        const head = new THREE.Group();
+        head.position.copy(h).add(new THREE.Vector3(0, 6, 0));
+        head.lookAt(h.clone().add(dir).add(new THREE.Vector3(0, 6.3, 0)));
+        head.add(new THREE.Mesh(new THREE.ConeGeometry(2.2, 7, 10).rotateX(Math.PI / 2).translate(0, 0, 3), steelY));
+        head.add(new THREE.Mesh(new THREE.SphereGeometry(2.6, 14, 10), steelY));
+        for (const s of [-1, 1]) head.add(new THREE.Mesh(new THREE.ConeGeometry(0.5, 4, 6).rotateX(-0.9).translate(s * 1.4, 2.6, -1.6), steelY));
+        const neck = new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(h.clone(), head.position.clone()), 4, 1.4, 10), steelY);
+        g.add(head, neck);
+      } else if (/Sông Hàn/i.test(br.name)) {
+        // the swing bridge's steel truss: a top chord and diagonals each side
+        const truss = new THREE.MeshStandardMaterial({ color: 0x6f7c86, roughness: 0.5, metalness: 0.6 });
+        for (let i = 0; i < br.pts.length - 1; i++) {
+          const a = br.pts[i],
+            b = br.pts[i + 1],
+            L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          if (L < 60) continue;
+          const ang = -Math.atan2(b[1] - a[1], b[0] - a[0]);
+          for (const s of [-1, 1]) {
+            const ox = (-(b[1] - a[1]) / L) * s * 8,
+              oz = ((b[0] - a[0]) / L) * s * 8;
+            const chord = new THREE.Mesh(o.G.box, truss);
+            chord.scale.set(L, 0.5, 0.5);
+            chord.position.set((a[0] + b[0]) / 2 + ox, G0 + br.yAt(i) + 6, (a[1] + b[1]) / 2 + oz);
+            chord.rotation.y = ang;
+            g.add(chord);
+          }
+        }
+      }
+    }
     const tex = { shopG: shopGround(), shopU: shopUpper(), block: blockFacade(), glass: glassFacade(), roof: roofTex() };
     // both faces drawn: footprints come in either winding, and a wall seen from inside a courtyard is still a wall
     const facadeM = (t, opts = {}) => new THREE.MeshStandardMaterial({ map: t, vertexColors: true, roughness: 0.85, side: THREE.DoubleSide, ...opts });
@@ -537,7 +706,17 @@ export function setupCity(o) {
       sc = new THREE.Vector3(),
       ps = new THREE.Vector3();
     if (trees.length) {
-      const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.2, 3, 6).translate(0, 1.5, 0), new THREE.MeshStandardMaterial({ color: 0x5b4636, roughness: 0.95 }), trees.length),
+      // Vietnamese street trees: the trunk's foot whitewashed to a metre
+      const trunkGeo = new THREE.CylinderGeometry(0.14, 0.2, 3, 6, 6).translate(0, 1.5, 0),
+        tc = [],
+        lime = new THREE.Color(0xeeeeea),
+        bark = new THREE.Color(0x5b4636);
+      for (let k = 0; k < trunkGeo.attributes.position.count; k++) {
+        const y = trunkGeo.attributes.position.getY(k);
+        tc.push(...(y < 1.1 ? lime : bark).toArray());
+      }
+      trunkGeo.setAttribute("color", new THREE.Float32BufferAttribute(tc, 3));
+      const trunk = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), trees.length),
         crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }), trees.length);
       const leaf = [0x3f6b34, 0x4b7a3a, 0x355e2e, 0x5a8442, 0x46703a].map((c) => new THREE.Color(c));
       trees.forEach(([x, z, v], i) => {
@@ -561,6 +740,155 @@ export function setupCity(o) {
       });
       g.add(pole, head, lens);
     }
+    // parked motorbikes in rows on the pavement before the shophouses, café stools here and there, concrete utility poles
+    // with sagging wires along the smaller streets, traffic lights at the big crossings
+    // the street's small things and the traffic: walk view only (the overview would draw tens of thousands for nothing)
+    const fine = (CITY.fine = new THREE.Group());
+    g.add(fine);
+    const parked = [],
+      stools = [],
+      poles = [];
+    let pn = 0;
+    for (const r of D.roads) {
+      if (r.bridge || r.w < 5) continue;
+      const pts = r.pts.map(toO);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [ax, az] = pts[i],
+          [bx, bz] = pts[i + 1],
+          L = Math.hypot(bx - ax, bz - az);
+        if (L < 4) continue;
+        const ux = (bx - ax) / L,
+          uz = (bz - az) / L;
+        for (let d = 2; d < L - 2; d += 0.9) {
+          pn++;
+          for (const s of [-1, 1]) {
+            const off = r.w / 2 + (r.w >= 9 ? 2.9 : 1.1),
+              x = ax + ux * d - uz * off * s,
+              z = az + uz * d + ux * off * s;
+            if (inside([x, z]) || gridHit(x, z)) continue;
+            // a frontage within a step: shops behind the pavement
+            if (!gridHit(x - uz * s * 2.2, z + ux * s * 2.2)) continue;
+            const k = (pn * 13 + (s > 0 ? 7 : 0)) % 23;
+            if (k < 9) parked.push([x, z, Math.atan2(-uz * s, ux * s) + (k % 2 ? 0.25 : -0.2), k]);
+            else if (k === 11 && r.w < 9) stools.push([x, z]);
+          }
+        }
+        if (r.w < 9)
+          for (let d = 15; d < L; d += 30) {
+            const x = ax + ux * d - uz * (r.w / 2 + 0.6),
+              z = az + uz * d + ux * (r.w / 2 + 0.6);
+            if (!inside([x, z]) && !gridHit(x, z)) poles.push([x, z]);
+          }
+      }
+    }
+    const inst = (geo, mat, list, place) => {
+      if (!list.length) return null;
+      const m = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach((it, i) => m.setMatrixAt(i, place(it)));
+      fine.add(m);
+      return m;
+    };
+    const bikeCols = [0xb8bcc4, 0x23262b, 0x9b1c1c, 0x1f3f78, 0xe7e2d6, 0x5a5f66].map((c) => new THREE.Color(c));
+    const pb = inst(scooterGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.35 }), parked, ([x, z, a]) => mat4.compose(ps.set(x, G0 + 0.06, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(1, 1, 1)));
+    parked.forEach(([, , , k], i) => pb?.setColorAt(i, bikeCols[k % bikeCols.length]));
+    inst(new THREE.CylinderGeometry(0.17, 0.14, 0.42, 8).translate(0, 0.21, 0), new THREE.MeshStandardMaterial({ color: 0xc7302b, roughness: 0.6 }), stools.flatMap(([x, z]) => [[x, z], [x + 0.55, z + 0.3], [x - 0.5, z + 0.35]]), ([x, z]) => mat4.compose(ps.set(x, G0 + 0.06, z), q.identity(), sc.set(1, 1, 1)));
+    inst(new THREE.CylinderGeometry(0.12, 0.17, 8.5, 6).translate(0, 4.25, 0), new THREE.MeshStandardMaterial({ color: 0xa9a59c, roughness: 0.9 }), poles, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)));
+    // the wires between neighbouring poles: a few sagging lines each
+    {
+      const wp = [];
+      for (let i = 0; i < poles.length - 1; i++) {
+        const [ax, az] = poles[i],
+          [bx, bz] = poles[i + 1],
+          L = Math.hypot(bx - ax, bz - az);
+        if (L > 40 || L < 5) continue;
+        for (let w = 0; w < 4; w++)
+          for (let k = 0; k < 8; k++) {
+            const t0 = k / 8,
+              t1 = (k + 1) / 8,
+              sag = (t) => 4 * t * (1 - t) * (0.6 + w * 0.15);
+            wp.push(ax + (bx - ax) * t0, G0 + 7.6 - w * 0.35 - sag(t0), az + (bz - az) * t0, ax + (bx - ax) * t1, G0 + 7.6 - w * 0.35 - sag(t1), az + (bz - az) * t1);
+          }
+      }
+      if (wp.length) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(wp, 3));
+        fine.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x1b1c1f })));
+      }
+    }
+    // traffic lights at crossings of two wide roads: a pole at each corner with the three lamps
+    {
+      const ends = new Map(),
+        lights = [];
+      for (const r of D.roads) {
+        if (r.w < 9 || r.bridge) continue;
+        for (const p of r.pts) {
+          const k = p.map((v) => Math.round(v)).join(",");
+          ends.set(k, (ends.get(k) ?? 0) + 1);
+        }
+      }
+      for (const [k, n] of ends) {
+        if (n < 2) continue;
+        const [e, nn] = k.split(",").map(Number),
+          [x, z] = toO([e, nn]);
+        if (inside([x, z])) continue;
+        for (const [dx, dz] of [
+          [9, 9],
+          [-9, -9],
+        ])
+          if (!gridHit(x + dx, z + dz)) lights.push([x + dx, z + dz]);
+      }
+      inst(new THREE.CylinderGeometry(0.09, 0.1, 4.2, 6).translate(0, 2.1, 0), new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.5 }), lights, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)));
+      inst(new THREE.BoxGeometry(0.36, 1.1, 0.3).translate(0, 4.6, 0), new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.6 }), lights, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)));
+      inst(new THREE.SphereGeometry(0.11, 8, 6).translate(0, 4.95, 0.16), new THREE.MeshBasicMaterial({ color: 0xff3b30 }), lights, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)));
+      inst(new THREE.SphereGeometry(0.11, 8, 6).translate(0, 4.25, 0.16), new THREE.MeshBasicMaterial({ color: 0x34c759 }), lights, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)));
+    }
+    // traffic: on the roads of 6 m and more; motorbikes outnumber cars as in Da Nang
+    {
+      const roadsT = [];
+      for (const r of D.roads) {
+        if (r.w < 6 || r.bridge) continue;
+        const pts = r.pts.map(toO);
+        if (pts.every(inside)) continue;
+        const cum = [0];
+        for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+        if (cum.at(-1) < 30) continue;
+        roadsT.push({ pts, cum, len: cum.at(-1), w: r.w });
+      }
+      TRAFFIC.list = [];
+      let s = 1;
+      const rr = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
+      for (const road of roadsT) {
+        const n = Math.max(1, Math.round(road.len / (road.w >= 11 ? 22 : 45)));
+        for (let k = 0; k < n; k++) {
+          const bike = rr() < 0.82,
+            dir = rr() < 0.5 ? 1 : -1;
+          TRAFFIC.list.push({
+            road,
+            kind: bike ? "bike" : "car",
+            d: rr() * road.len,
+            dir,
+            i: 0,
+            speed: bike ? 8 + rr() * 4 : 10 + rr() * 4,
+            lane: road.w / 4 + (bike ? 0.6 + rr() * 0.8 : 0),
+          });
+        }
+      }
+      const nb = TRAFFIC.list.filter((v) => v.kind === "bike").length,
+        nc = TRAFFIC.list.length - nb;
+      // a motorbike with its rider; a car body and its glasshouse
+      TRAFFIC.bikes = new THREE.InstancedMesh(scooterGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.35 }), Math.max(1, nb));
+      TRAFFIC.riders = new THREE.InstancedMesh(riderGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), Math.max(1, nb));
+      TRAFFIC.cars = new THREE.InstancedMesh(carGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.6 }), Math.max(1, nc));
+      TRAFFIC.carGlass = new THREE.InstancedMesh(box3(1.55, 0.55, 2.2, 0, 1.18, -0.2), new THREE.MeshStandardMaterial({ color: 0x1d2630, roughness: 0.08, metalness: 0.8 }), Math.max(1, nc));
+      const carCols = [0xf2f2f0, 0x1c1d20, 0xb7bcc2, 0x8d1b1b, 0x274a7a, 0x9a9a92].map((c) => new THREE.Color(c));
+      for (let i = 0; i < nc; i++) TRAFFIC.cars.setColorAt(i, carCols[i % carCols.length]);
+      const shirts = [0xffffff, 0xcfe0f5, 0xf3d1d6, 0xe9dcc4, 0xd2d4d8, 0xf4ecb8].map((c) => new THREE.Color(c));
+      for (let i = 0; i < nb; i++) (TRAFFIC.bikes.setColorAt(i, bikeCols[i % bikeCols.length]), TRAFFIC.riders.setColorAt(i, shirts[i % shirts.length]));
+      for (const m of [TRAFFIC.bikes, TRAFFIC.riders, TRAFFIC.cars, TRAFFIC.carGlass]) {
+        m.frustumCulled = false;
+        fine.add(m);
+      }
+    }
     CITY.group = g;
     scene.add(g);
     WK.dirty = true; // the walkable bounds grow to the city
@@ -581,6 +909,58 @@ export function setupCity(o) {
     m.updateMatrix();
     return m;
   }
+  /** Parts [geometry, colour] as one geometry with vertex colours (white parts take the instance's colour). */
+  function colGeo(parts) {
+    const P = [],
+      N = [],
+      C = [],
+      c = new THREE.Color();
+    for (const [geo, hex] of parts) {
+      const gn = geo.toNonIndexed();
+      c.set(hex);
+      P.push(...gn.attributes.position.array);
+      N.push(...gn.attributes.normal.array);
+      for (let k = 0; k < gn.attributes.position.count; k++) C.push(c.r, c.g, c.b);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
+    geo.setAttribute("normal", new THREE.Float32BufferAttribute(N, 3));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(C, 3));
+    return geo;
+  }
+  // a Vietnamese scooter, its rider sitting on it, and a sedan; +z is forward
+  const box3 = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const wheel = (r, w, x, y, z) => new THREE.CylinderGeometry(r, r, w, 14).rotateZ(Math.PI / 2).translate(x, y, z);
+  const scooterGeo = () =>
+    colGeo([
+      [wheel(0.28, 0.1, 0, 0.28, 0.66), 0x141414],
+      [wheel(0.28, 0.1, 0, 0.28, -0.64), 0x141414],
+      [box3(0.34, 0.2, 1.0, 0, 0.42, 0), 0xffffff], // the floorboard
+      [box3(0.4, 0.36, 0.72, 0, 0.66, -0.36), 0xffffff], // the rear body
+      [box3(0.34, 0.08, 0.66, 0, 0.88, -0.32), 0x1a1a1a], // the seat
+      [box3(0.38, 0.7, 0.14, 0, 0.72, 0.52).rotateX(-0.25), 0xffffff], // the front shield (rotated about the origin: close enough)
+      [box3(0.7, 0.05, 0.05, 0, 1.06, 0.5), 0x222222], // the handlebar
+      [box3(0.16, 0.1, 0.06, 0, 1.0, 0.62), 0xfff4d6], // the headlight
+      [box3(0.14, 0.06, 0.04, 0, 0.78, -0.73), 0xb31b1b], // the tail light
+    ]);
+  const riderGeo = () =>
+    colGeo([
+      [box3(0.36, 0.2, 0.45, 0, 0.98, -0.15), 0x2e3b55], // hips and thighs
+      [box3(0.3, 0.45, 0.14, 0, 0.68, 0.18), 0x2e3b55], // shins
+      [box3(0.4, 0.55, 0.26, 0, 1.36, -0.22), 0xffffff], // the shirt
+      [box3(0.1, 0.1, 0.55, 0.2, 1.38, 0.12), 0xffffff],
+      [box3(0.1, 0.1, 0.55, -0.2, 1.38, 0.12), 0xffffff],
+      [new THREE.SphereGeometry(0.16, 12, 9).translate(0, 1.82, -0.18), 0xe8e8e8], // the helmet
+      [box3(0.18, 0.1, 0.04, 0, 1.76, -0.03), 0xc69c7d], // the face under the visor
+    ]);
+  const carGeo = () =>
+    colGeo([
+      [box3(1.76, 0.62, 4.4, 0, 0.6, 0), 0xffffff],
+      [box3(1.5, 0.06, 1.9, 0, 1.48, -0.25), 0xffffff], // the roof
+      ...[-1, 1].flatMap((sx) => [-1, 1].map((sz) => [wheel(0.32, 0.22, sx * 0.8, 0.32, sz * 1.38), 0x141414])),
+      [box3(1.5, 0.1, 0.04, 0, 0.76, 2.2), 0xfff4d6],
+      [box3(1.5, 0.1, 0.04, 0, 0.8, -2.2), 0xb31b1b],
+    ]);
   function mergeGeos(geos) {
     let n = 0;
     for (const g of geos) n += (g.index ? g.index.count : g.attributes.position.count) * 3;

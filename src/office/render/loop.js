@@ -120,6 +120,7 @@ export function setupLoop(o) {
     if (life) stepLife(dt);
     o.stepPeople(dt, now);
     o.stepNpcs(dt);
+    o.stepCity(dt); // the city's traffic, in walk view
     if (WK.on) o.stepWalk(dt);
     if (o.AMB.fx && !o.reduced) o.stepWeather(dt);
     if (WK.on && !o.reduced) o.stepParts(dt);

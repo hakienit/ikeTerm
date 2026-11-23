@@ -103,6 +103,7 @@ export function setupCollide(o) {
         .filter(inside)
         .map((d) => d.y),
       ...ramps,
+      o.cityHeight?.(x, z) ?? 0, // a city bridge's deck (city.js)
     ])
       if (Math.abs(h - cur) <= 0.5 && (best === null || h > best)) best = h;
     if (best !== null && ramps.some((r) => r - best > 0.5 && r - best < 2.0)) return null; // no headroom under the low end of a ramp

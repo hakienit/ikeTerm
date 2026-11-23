@@ -391,8 +391,16 @@ ngoài vẫn giả và nhỏ quá".
   piers, all merged by material. The office stands in it west of Bạch Đằng; the walk goes out into the city (a 1 m
   collision grid of buildings and water), the office's labels hide outside, the lens and camera open up outside, fog
   to 1.9 km. The office got a roof in walk view and an entrance (stone piers, a canopy with the lit name, a steel frame,
-  sliding leaves). Open: the three made-up buildings across the office's street, walking the bridges, the Dragon
-  Bridge's arch, street trees, lamps and traffic, the city on the minimap.
+  sliding leaves).
+  Step 2 done 2026-11-23: the office's street lies on Bạch Đằng, glass kiosks on the riverside across it; LED lamps,
+  concrete planters and sorting bins on the company street; street trees (trunks whitewashed to a metre) and LED lamps
+  along the city's roads; parked scooters in rows before the shophouses, red café stools, concrete utility poles with
+  sagging wires on the smaller streets, traffic lights at the big crossings; scooters with riders (about 4 in 5) and
+  cars driving the right-hand lanes at 8–14 m/s in walk view; the bridges' decks are walkable (they carry the player up
+  their ramps), the Dragon Bridge's yellow dragon in five arches over the median with its head at the east end, the
+  Hàn River Bridge's steel truss; a blue afternoon sky, a darker river; the city's buildings on the walk minimap.
+  Open: crossings' zebra marks, bus stops, varied shop signs, the dragon's fire and water show, traffic stopping at
+  the lights.
 
 ## Skipped, with the reason
 

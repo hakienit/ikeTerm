@@ -236,7 +236,8 @@ export function setupStep(o) {
     if (!h) return;
     const inZ = street ? street.z0 : h.z1;
     const out = WK.pos.x < h.x0 || WK.pos.x > h.x1 || WK.pos.z < h.z0 || WK.pos.z > inZ;
-    if (out === WK.outside) return;
+    WK.lblTick = (WK.lblTick ?? 0) + 1;
+    if (out === WK.outside && WK.lblTick % 60) return; // labels made since (rebuilds) are sorted once a second
     WK.outside = out;
     o.world.updateMatrixWorld(true);
     o.world.traverse((ob) => {

@@ -136,6 +136,7 @@ export function setupHud(o) {
     g.translate(-(me.x - mapB.x0 + 0.5) * MAP_K, -(me.z - mapB.z0 + 0.5) * MAP_K);
     g.drawImage(mapBase, 0, 0);
     g.restore();
+    o.cityMap?.(g, toMap, me, MAP_R, MAP_K); // the city's buildings round the player (city.js)
     for (const it of o.agents3d) {
       it.ch.g.getWorldPosition(v3w);
       const [px, py] = toMap(v3w.x, v3w.z, me);

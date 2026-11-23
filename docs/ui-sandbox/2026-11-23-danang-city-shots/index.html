@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đà Nẵng trong Office</title>
+<style>
+:root { --bg:#f6f5f2; --fg:#1d1d1f; --muted:#6b6b70; --card:#fff; --line:#e3e1dc; }
+@media (prefers-color-scheme: dark) { :root { --bg:#141417; --fg:#ececef; --muted:#9a9aa2; --card:#1d1d22; --line:#2c2c33; } }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 -apple-system, system-ui, sans-serif; }
+main { max-width:1400px; margin:0 auto; padding:24px 16px 64px; }
+h1 { font-size:24px; margin:0 0 4px; } h2 { font-size:17px; margin:32px 0 12px; }
+p.lead { color:var(--muted); margin:0 0 8px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(420px, 1fr)); gap:16px; }
+@media (max-width:480px) { .grid { grid-template-columns:1fr; } }
+figure { margin:0; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+figure img { display:block; width:100%; height:auto; cursor:zoom-in; }
+figcaption { padding:10px 12px; font-size:14px; color:var(--muted); }
+figcaption b { color:var(--fg); }
+dialog { padding:0; border:0; background:transparent; max-width:96vw; }
+dialog img { max-width:96vw; max-height:92vh; display:block; border-radius:8px; }
+dialog::backdrop { background:rgba(0,0,0,.85); }
+</style>
+</head>
+<body>
+<main>
+<h1>Đà Nẵng trong Office: ảnh chụp trong app</h1>
+<p class="lead">Ảnh chụp chế độ đi bộ, ngày 23/11/2026, từ dữ liệu OpenStreetMap. Bấm vào ảnh để phóng to.</p>
+
+<h2>Bước 2b: cầu Rồng, xe cộ, chi tiết phố (mới nhất)</h2>
+<div class="grid">
+  <figure><img src="s-bridge2.png" alt=""><figcaption><b>Đi lên cầu Rồng.</b> Mặt cầu dốc lên, rồng vàng 5 nhịp ở dải giữa, lan can bám theo dốc.</figcaption></figure>
+  <figure><img src="s-bridge3.png" alt=""><figcaption><b>Trên cầu nhìn sang bờ sông Hàn.</b> Phố ven sông với dãy nhà phố.</figcaption></figure>
+  <figure><img src="s-street1.png" alt=""><figcaption><b>Đường Bạch Đằng.</b> Xe máy có người lái chạy làn phải, cây quét vôi gốc, đèn LED, dây điện.</figcaption></figure>
+  <figure><img src="s-traffic.png" alt=""><figcaption><b>Cạnh một ô tô đang chạy.</b> Ô tô có bánh và kính, xe máy ở xa.</figcaption></figure>
+  <figure><img src="s-street2.png" alt=""><figcaption><b>Góc công viên.</b> Hàng cây, đèn đường, khối nhà trung tầng.</figcaption></figure>
+  <figure><img src="s-street3.png" alt=""><figcaption><b>Dãy nhà phố.</b> Biển hiệu cà phê, nhà thuốc, thời trang; xe máy chạy sát lề.</figcaption></figure>
+</div>
+
+<h2>Bước 2: văn phòng trên Bạch Đằng, ki-ốt ven sông</h2>
+<div class="grid">
+  <figure><img src="k-door.png" alt=""><figcaption><b>Cửa văn phòng.</b></figcaption></figure>
+  <figure><img src="k-walk.png" alt=""><figcaption><b>Ra phố từ văn phòng.</b> Hàng cây, đèn LED, nhà phố có biển hiệu.</figcaption></figure>
+  <figure><img src="k-river.png" alt=""><figcaption><b>Ven sông Hàn.</b></figcaption></figure>
+  <figure><img src="k-bridge.png" alt=""><figcaption><b>Phố công ty.</b> Ki-ốt kính ven sông (cửa hàng nội thất, công viên công nghệ), đèn LED, bồn cây bê tông.</figcaption></figure>
+</div>
+
+<h2>Bước 1: lần dựng đầu tiên</h2>
+<div class="grid">
+  <figure><img src="c-door.png" alt=""><figcaption><b>Cửa văn phòng</b> (trước khi chỉnh).</figcaption></figure>
+  <figure><img src="c-walk.png" alt=""><figcaption><b>Toà công viên công nghệ cũ</b> (trước khi thay bằng ki-ốt).</figcaption></figure>
+  <figure><img src="c-river.png" alt=""><figcaption><b>Sông Hàn</b> (trước khi chỉnh).</figcaption></figure>
+</div>
+</main>
+<dialog id="zoom"><img alt=""></dialog>
+<script>
+const dlg = document.getElementById("zoom"), big = dlg.querySelector("img");
+document.querySelectorAll("figure img").forEach((im) => im.addEventListener("click", () => { big.src = im.src; dlg.showModal(); }));
+dlg.addEventListener("click", () => dlg.close());
+</script>
+</body>
+</html>

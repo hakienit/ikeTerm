@@ -1313,3 +1313,39 @@ test("the street has trees and furniture, a receptionist stands at reception and
   });
   expect(env).toEqual(expect.arrayContaining(["modular_street_seating", "fire_hydrant"]));
 });
+
+test("the walk goes up the Dragon Bridge's deck under its dragon, and the city's traffic drives", async ({ page }) => {
+  test.setTimeout(120000);
+  await boot(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done, null, { timeout: 60000 });
+  await page.locator("#of-walkview").click();
+  // the dragon is a tube over the bridge; its west end stands over a deck
+  await page.waitForFunction(() => { let f = false; (window as any).__walk.scene.traverse((o: any) => o.geometry?.type === "TubeGeometry" && (f = true)); return f; }, null, { timeout: 60000 });
+  const foot = await page.evaluate(() => {
+    const w = (window as any).__walk;
+    let tube: any;
+    w.scene.traverse((o: any) => o.geometry?.type === "TubeGeometry" && !tube && (tube = o));
+    const a = tube.geometry.parameters.path.points[0];
+    for (let off = -14; off <= 14; off += 0.5) {
+      if ((w.cityHeight(a.x + off, a.z) ?? 0) < 0.5) continue;
+      let z = a.z;
+      while (z > a.z - 200 && (w.cityHeight(a.x + off, z) ?? 0) > 0.3) z -= 0.5;
+      Object.assign(w.WK.pos, { x: a.x + off, z });
+      w.WK.y = 0;
+      w.WK.camYaw = Math.PI; // facing east, up the deck
+      return true;
+    }
+    return false;
+  });
+  expect(foot).toBe(true);
+  const cars = () => page.evaluate(() => { let m: any; (window as any).__walk.scene.traverse((o: any) => o.isInstancedMesh && o.geometry.attributes.color && o.count > 500 && o.count < 3000 && (m = o)); return [m.instanceMatrix.array[12], m.instanceMatrix.array[14]]; });
+  const c0 = await cars();
+  await page.keyboard.down("w");
+  await page.waitForTimeout(4000);
+  await page.keyboard.up("w");
+  const y = await page.evaluate(() => (window as any).__walk.WK.y);
+  expect(y).toBeGreaterThan(0.15); // standing on the rising deck, not the river
+  const c1 = await cars();
+  expect(Math.hypot(c1[0] - c0[0], c1[1] - c0[1])).toBeGreaterThan(5); // a car drove on
+});

@@ -156,6 +156,7 @@ export function setupInput(o) {
         officeEvent: o.officeEvent,
         camera0: camera,
         setMap: (id) => setMap(id, true), // checks and map shots visit every map, locked or not
+        cityHeight: (x, z) => o.cityHeight?.(x, z) ?? null, // the bridges' decks (e2e walks onto the Dragon Bridge)
         REAL: REAL,
         scene: scene,
         /** The post-processing passes, for the before/after previews of docs/office-graphics-plan.html (e2e/office-look.spec.ts). */
