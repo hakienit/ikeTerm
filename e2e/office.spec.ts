@@ -712,6 +712,30 @@ test("walk view has a soundscape behind the sound switch: room tone, footsteps, 
   await page.keyboard.down("w");
   await expect.poll(() => page.evaluate(() => !!(window as any).__walk.post.sound.live), { timeout: 10000 }).toBe(true);
   await page.keyboard.up("w");
+  // a busy agent's keyboard: clear with nothing between, dull through a wall or glass. The player stands a metre from the
+  // agent, then on the far side of the nearest tall solid (a wall, a glass partition) within reach.
+  const hits = (where: "near" | "behind") =>
+    page.evaluate((w) => {
+      const W = (window as any).__walk, WK = W.WK, it = W.PPL.list.find((x: any) => x.status === "busy" && x.group);
+      const a = it.group.getWorldPosition(new W.camera0.position.constructor());
+      if (w === "near") (WK.pos.x = a.x + 1), (WK.pos.z = a.z);
+      else {
+        // the tall solid nearest the agent; the player goes 1.5 m past it on the line from the agent
+        const s = WK.solids.filter((s: any) => s.tall).map((s: any) => ({ s, cx: (s.x0 + s.x1) / 2, cz: (s.z0 + s.z1) / 2 }))
+          .sort((p: any, q: any) => Math.hypot(p.cx - a.x, p.cz - a.z) - Math.hypot(q.cx - a.x, q.cz - a.z))[0];
+        const d = Math.hypot(s.cx - a.x, s.cz - a.z);
+        WK.pos.x = s.cx + ((s.cx - a.x) / d) * 1.5;
+        WK.pos.z = s.cz + ((s.cz - a.z) / d) * 1.5;
+      }
+      W.post.sound.hits = { open: 0, muffled: 0 };
+      return 0;
+    }, where);
+  const count = () => page.evaluate(() => (window as any).__walk.post.sound.hits);
+  await hits("near");
+  await expect.poll(async () => (await count()).open, { timeout: 10000 }).toBeGreaterThan(0);
+  expect((await count()).muffled).toBe(0);
+  await hits("behind");
+  await expect.poll(async () => (await count()).muffled, { timeout: 10000 }).toBeGreaterThan(0);
   // the sound switch stops it
   await page.locator("#of-sound").click();
   await page.keyboard.down("w");

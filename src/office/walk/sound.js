@@ -63,7 +63,7 @@ export function setupSound(o) {
   // A room tone through a reverb sized to the map, rain on the glass on a rainy day, the player's footsteps by floor
   // type, and keyboards clicking at the desks of busy agents nearby, each placed in 3D (HRTF) at its desk.
   const FLOOR = { garage: "concrete", pods: "carpet", dept: "carpet", hq: "wood", tower: "tile" };
-  const SND = { live: null, phase: 0, next: 0 };
+  const SND = { live: null, phase: 0, next: 0, hits: { open: 0, muffled: 0 } }; // hits: keyboard bursts heard, by path
   function noise(sec, brown) {
     const b = AC.createBuffer(1, AC.sampleRate * sec, AC.sampleRate),
       d = b.getChannelData(0);
@@ -175,13 +175,18 @@ export function setupSound(o) {
         sndHit(L.step, type, freq, vol * (WK.speed > 3.2 ? 1.4 : 1), null);
       }
     }
-    // keyboards: busy agents within 9 m type in bursts
+    // keyboards: busy agents within 9 m type in bursts; behind a wall or a glass partition (a tall solid on the way)
+    // they come through quieter and dull, the highs taken out
     if (performance.now() > SND.next) {
       SND.next = performance.now() + 70 + Math.random() * 120;
       for (const it of o.PPL.list)
         if (it.status === "busy" && it.group && Math.random() < 0.35) {
           it.group.getWorldPosition(o.v3y);
-          if (o.v3y.distanceToSquared(WK.pos) < 81) sndHit(L.click, "highpass", 2500, 0.18, o.v3y.setY(0.8));
+          if (o.v3y.distanceToSquared(WK.pos) >= 81) continue;
+          const open = o.walkSight(WK.pos.x, WK.pos.z, o.v3y.x, o.v3y.z) > 0.9;
+          SND.hits[open ? "open" : "muffled"]++;
+          if (open) sndHit(L.click, "highpass", 2500, 0.18, o.v3y.setY(0.8));
+          else sndHit(L.click, "bandpass", 900, 0.06, o.v3y.setY(0.8));
         }
     }
   }
