@@ -194,9 +194,13 @@ buys decorations for the office with the game's virtual money. The five maps go 
   or the overview drawn every frame by hand), and holds at about 12 frames a second. It is not script garbage:
   Chromium's sampling heap profiler sees under 0.1 MB a second of JavaScript allocation in walk view. A 60 fps cap
   changed nothing and was left out. So the number this harness reports for walk view depends on how long it is
-  measured, and WebKit here runs on a machine with more RAM than 8 GB (its collector is lazier). Next: measure the
-  built app's WebContent process (`footprint`) on a real 8 GB Mac in walk view for a few minutes; if it grows
-  there too, that growth is the item to fix, not the assets.
+  measured, and WebKit here runs on a machine with more RAM than 8 GB (its collector is lazier).
+  Measured in the real app the same day (the dev build, 16 GB Mac, walk view, sampled every 10 s for 3 minutes): WebKit
+  Malloc rose from 470 to 744 MB, then fell to 267 MB as the collector ran; it is garbage collected late, not a leak.
+  The app's WebGL memory is counted in the web process there ("owned physical footprint (graphics)", 538 MB at the
+  16 GB tier: 2k floors, post-processing). Web process about 1.09 GB, GPU process 93 MB, against about 440 MB for the
+  installed app without the Office: about +740 MB, under the 1.2 GB budget. The 8 GB tier cannot be measured on this
+  Mac (the app reads the machine's real RAM); left open until a test on an 8 GB machine.
 
 ## Phase E — code structure (user, 2026-11-21: "file scene đang quá dài", "file/folder structure can optimize")
 
