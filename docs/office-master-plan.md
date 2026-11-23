@@ -279,6 +279,39 @@ Known failure found by the whole-suite run, already there before the Office work
 2026-11-21: below 420 px the bar moves background tasks, Monitor, the browser and ikePreview into its "more tools"
 menu (`TopBar.tsx`).
 
+## Phase G — GDD v0.6 first playable (user, 2026-11-23)
+
+Source: [gdd/gdd-v0.6.md](gdd/gdd-v0.6.md) (§13 P0, §13.1 acceptance). Section 16, multiplayer, is a later extension
+([gdd/gdd-v0.6-multiplayer.md](gdd/gdd-v0.6-multiplayer.md)), not in this phase. The user's decisions on where v0.6
+differs from the Office as built:
+
+- Rooms still open with the company level (C8, D2), and the player decorates their office freely as it grows.
+- The player chooses a role (Senior Developer, Software Architect, Tech Lead, Engineering Manager, CTO / CEO); the
+  default is CEO.
+- A CEO starts in the CEO's office; every other role at reception, or where they stood last time.
+- The AI runtime is real (the agents are Claude Code sessions), and the terminal is ikeTerm itself: Workspace Mode is
+  ikeTerm's Terminal view, Management Mode its Agents view, Immersive Mode the Office.
+
+Items, in order:
+
+- [ ] **G1 Environment Discovery Center** (§2.2): a Rust command reads the user's real Claude setup (skills, agents,
+  MCP servers, hooks, plugins, instructions) from the config dirs ikeTerm already knows, read only; the Office shows it
+  as a panel with each item's state (Discovered, Connected, Error). Nothing is imported or changed.
+- [ ] **G2 Player role** (§1.2): a role picker (default CEO) in the Office's settings; the HUD shows the role; the
+  start follows the role (above). The role is a starting point, not a limit: every action stays open to every role.
+- [ ] **G3 Quick Access** (§10): one HUD button opens, from anywhere in the Office, the agent's tab in Terminal, the
+  Agents view, or the Monitor panel; a finished background task's notice leads there too.
+- [ ] **G4 Workstation** (§6): the player's own desk; E there switches to the Terminal view on the selected repo's
+  tab (Workspace Mode), and back with the Office button.
+- [ ] **G5 Free decoration** (decision above): bought decorations can be moved and turned anywhere on the floor
+  (walk view: E on an item picks it up, place it with a click), kept in `office.shop`.
+- [ ] **G6 Reception greeting** (§3): a receptionist greets a player who starts at reception; walking near a
+  department, the war room, the meeting room or the CEO's computer for the first time shows a one-line hint of what
+  it does (contextual discovery, no tutorial).
+- [ ] **G7 Partners in the world** (§7): the MCP servers found by G1 appear as partner organisations in a technology
+  building on the street, each with its real connection state; the in-game partnership and the real authentication
+  stay separate layers.
+
 ## Skipped, with the reason
 
 Kept on office-graphics-plan.html (status "Không làm"): ray/path tracing in real time, Nanite, DLSS/FSR, temporal
