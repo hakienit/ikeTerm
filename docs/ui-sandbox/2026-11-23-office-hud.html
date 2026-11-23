@@ -120,15 +120,6 @@
   .radar .zoneTag { position: absolute; left: 50%; bottom: -10px; transform: translateX(-50%); padding: 1px 8px; border-radius: 999px; background: var(--plate); border: 1px solid var(--plateLine); font-size: 11px; white-space: nowrap; }
 
   /* music wall */
-  .wall { position: absolute; left: 63.5%; top: 26%; width: 25%; aspect-ratio: 16 / 7; perspective: 600px; }
-  .wallIn { width: 100%; height: 100%; display: flex; gap: 8%; align-items: center; padding: 4% 5%; border-radius: 4px; background: linear-gradient(135deg, #14121c, #241d33); border: 3px solid #0b0b0f; box-shadow: 0 0 22px rgba(160, 140, 255, 0.35); transform: rotateY(-4deg); }
-  .art { flex: 0 0 34%; aspect-ratio: 1; border-radius: 4px; display: grid; place-items: center; background: linear-gradient(140deg, #f0a8c4, #6d6cf0); color: #fff; font-size: clamp(12px, 2vw, 26px); }
-  .meta { display: grid; gap: 2px; min-width: 0; font-size: clamp(6px, 0.75vw, 10px); color: #ddd; }
-  .meta small { color: #b9b8ff; letter-spacing: 0.06em; }
-  .meta b { font-size: clamp(7px, 0.95vw, 13px); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .bar { height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.2); }
-  .bar i { display: block; height: 100%; border-radius: 2px; background: #ffd9a8; }
-  .times { color: #a3a1ad; }
   .spk { position: absolute; width: 22px; height: 10px; border-radius: 3px; background: #2a2a30; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25); }
   .spk::after { content: ""; position: absolute; left: 50%; top: 100%; width: 60px; height: 30px; margin-left: -30px; border-radius: 0 0 60px 60px; border: 2px solid rgba(255, 217, 168, 0.55); border-top: 0; opacity: 0.8; animation: wave 1.6s ease-out infinite; }
   @keyframes wave { from { transform: scale(0.4); opacity: 0.9; } to { transform: scale(1.3); opacity: 0; } }
@@ -140,34 +131,42 @@
   @media (prefers-reduced-motion: reduce) { .spk::after, .eq i { animation: none; } }
   kbd.kb { background: var(--line); color: var(--fg); }
 
-  /* the wall screen: a YouTube video with the saved list */
-  .wallIn { display: grid; grid-template-columns: 1fr 34%; gap: 3%; padding: 3%; background: #0b0b0f; }
-  .video { display: grid; grid-template-rows: 1fr auto; min-width: 0; }
-  .frame { border-radius: 2px; background: linear-gradient(160deg, #2b3b63, #c48a9b 55%, #f3c98b); display: grid; place-items: center; }
-  .yt { width: 22%; aspect-ratio: 1.4; border-radius: 22%; background: #e5484d; color: #fff; display: grid; place-items: center; font-size: clamp(6px, 0.8vw, 12px); }
-  .lower { display: grid; gap: 1px; padding-top: 3%; font-size: clamp(5px, 0.6vw, 9px); color: #aaa; min-width: 0; }
-  .lower b { color: #fff; font-size: clamp(6px, 0.7vw, 10px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ytbar { height: 3px; background: rgba(255, 255, 255, 0.25); }
-  .ytbar i { display: block; height: 100%; background: #e5484d; }
-  .queue { margin: 0; padding: 0; list-style: none; display: grid; align-content: start; gap: 3px; font-size: clamp(5px, 0.6vw, 9px); color: #bbb; min-width: 0; }
-  .queue li { padding: 2px 4px; border-radius: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .queue li.on { background: rgba(229, 72, 77, 0.25); color: #fff; }
-  /* the player opened with E: today's GUI */
-  .ytp { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(720px, 92%); display: grid; grid-template-columns: 1fr 200px; overflow: hidden; z-index: 4; }
-  .ytMain { display: grid; grid-template-rows: auto 1fr; min-width: 0; }
-  .ytBarRow { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--plateLine); }
-  .ytBarRow .now { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ic { width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--plateLine); background: rgba(255, 255, 255, 0.04); color: var(--plateFg); cursor: pointer; font: 12px system-ui; }
-  .ic[aria-pressed="true"] { border-color: #e5484d; color: #ff8b8f; }
-  .ytFrame { aspect-ratio: 16 / 9; background: linear-gradient(160deg, #2b3b63, #c48a9b 55%, #f3c98b); display: grid; place-items: center; position: relative; }
-  .ytFrame .yt { width: 64px; font-size: 22px; }
-  .ytFrame .ytbar { position: absolute; left: 0; right: 0; bottom: 0; }
-  .ytSide { border-left: 1px solid var(--plateLine); padding: 8px; overflow: auto; }
-  .ytSide .h { font-size: 11px; color: var(--plateMut); margin-bottom: 6px; }
-  .ytSide ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-  .ytSide li { padding: 5px 6px; border-radius: 6px; cursor: pointer; }
-  .ytSide li.on { background: rgba(229, 72, 77, 0.2); }
-  @media (max-width: 720px) { .ytp { grid-template-columns: 1fr; } .ytSide { border-left: 0; border-top: 1px solid var(--plateLine); max-height: 140px; } }
+
+  /* the wall TV: the player on the cafeteria's back wall */
+  #music .stage { transition: background-size 0.6s ease, background-position 0.6s ease; background-size: 100% auto; background-position: 50% 50%; background-repeat: no-repeat; aspect-ratio: 1440 / 720; height: auto; }
+  .tv { position: absolute; left: 62%; top: 22%; width: 27%; transition: all 0.6s ease; perspective: 900px; }
+  .bezel { position: relative; padding: 1.6%; border-radius: 6px; background: linear-gradient(#1b1b20, #0c0c10); box-shadow: 0 14px 28px rgba(40, 30, 20, 0.45), 0 2px 0 rgba(255, 255, 255, 0.06) inset; transform: rotateY(-3deg) rotateX(1deg); transition: transform 0.6s ease; }
+  .scr { aspect-ratio: 16 / 7.2; display: grid; grid-template-rows: auto 1fr; background: #0f0f13; color: #e8e8ee; overflow: hidden; border-radius: 2px; container-type: inline-size; }
+  .glare { position: absolute; inset: 1.6%; pointer-events: none; background: linear-gradient(115deg, rgba(255, 255, 255, 0.09), transparent 35%, transparent 70%, rgba(255, 255, 255, 0.04)); border-radius: 2px; }
+  .led { position: absolute; right: 3%; bottom: 0.5%; width: 3px; height: 3px; border-radius: 50%; background: #3ecf8e; }
+  .tbar { display: flex; align-items: center; gap: 1.2cqw; padding: 1.2cqw 1.6cqw; border-bottom: 1px solid #26262e; }
+  .tbar .ic { flex: none; width: 4.6cqw; height: 4.6cqw; font-size: 2.3cqw; border-radius: 1cqw; padding: 0; }
+  .tbar .now { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 2.8cqw; }
+  .tbar form { flex: 1; } .tbar input { width: 100%; font-size: 2.6cqw; padding: 0.6cqw 1cqw; border-radius: 1cqw; border: 1px solid #3a3a46; background: #17171d; color: #fff; }
+  .tbody { display: grid; grid-template-columns: 1fr 34%; min-height: 0; }
+  .vid { position: relative; background: linear-gradient(160deg, #2b3b63, #c48a9b 55%, #f3c98b); display: grid; place-items: center; }
+  .vid.paused { filter: saturate(0.5) brightness(0.7); }
+  .ytlogo { width: 12cqw; aspect-ratio: 1.4; border-radius: 3cqw; background: #e5484d; color: #fff; display: grid; place-items: center; font-size: 4cqw; opacity: 0.9; }
+  .vid .ytbar { position: absolute; left: 0; right: 0; bottom: 0; height: 0.9cqw; background: rgba(255, 255, 255, 0.25); }
+  .vid .ytbar i { display: block; height: 100%; width: 0; background: #e5484d; }
+  .vid .tm { position: absolute; left: 1.4cqw; bottom: 1.8cqw; font-size: 2.4cqw; color: #fff; text-shadow: 0 1px 2px #000; }
+  .side { border-left: 1px solid #26262e; padding: 1.4cqw; overflow: auto; }
+  .side .h { font-size: 2.4cqw; color: #9a99a6; margin-bottom: 1cqw; }
+  .side ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6cqw; }
+  .side li { padding: 1cqw 1.2cqw; border-radius: 1cqw; font-size: 2.5cqw; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .side li:hover { background: rgba(255, 255, 255, 0.06); }
+  .side li.on { background: rgba(229, 72, 77, 0.25); color: #fff; }
+  .tbody.noside { grid-template-columns: 1fr; } .tbody.noside .side { display: none; }
+  .scr .ic { border: 1px solid #34343e; background: #1a1a21; color: #e8e8ee; cursor: pointer; }
+  .scr .ic[aria-pressed="true"] { border-color: #e5484d; color: #ff8b8f; }
+  /* E: the camera comes up to the screen */
+  #music .stage.use { background-size: 230% auto; background-position: 86% 36%; }
+  #music .stage.use .tv { left: 9%; top: 9%; width: 82%; }
+  #music .stage.use .bezel { transform: none; }
+  #music .stage.use .spk, #music .stage.use #tvUse, #music .stage.use .nowChip { opacity: 0; pointer-events: none; }
+  .tvClose { position: absolute; right: 0; bottom: calc(100% + 6px); height: 26px; font-size: 11px; }
+  #music .stage.use .tv { top: 12%; }
+  @media (prefers-reduced-motion: reduce) { #music .stage, .tv, .bezel { transition: none; } }
   /* the character screen */
   .char { position: absolute; inset: 0; background: rgba(8, 8, 12, 0.55); display: grid; place-items: center; z-index: 5; }
   .charIn { width: min(880px, 94%); max-height: 94%; display: flex; flex-direction: column; overflow: hidden; }
@@ -343,47 +342,35 @@
   <!-- music: a screen on the cafeteria's wall, speakers across the office -->
   <section id="music" hidden>
     <div class="stage" style="background-image: url(assets/2026-11-23-office-cafe-bg.jpg)" aria-label="Màn hình nhạc ở căng tin">
-      <div class="wall" aria-label="Màn hình nhạc: video YouTube đang phát">
-        <div class="wallIn">
-          <div class="video">
-            <div class="frame"><span class="yt">▶</span></div>
-            <div class="lower"><b>lofi hip hop radio — beats to relax/study to</b><span>Lofi Girl</span><div class="ytbar"><i style="width: 38%"></i></div></div>
+      <!-- the old player itself, mounted on the wall: in the app a CSS3D object on the wall's plane, so it is real DOM
+           and takes clicks; E brings the camera to it -->
+      <div class="tv" id="tv">
+        <div class="bezel">
+          <div class="scr" role="region" aria-label="Trình phát YouTube trên tường">
+            <div class="tbar">
+              <button class="ic" id="tvAdd" title="Thêm link YouTube" aria-expanded="false">⌕</button>
+              <span class="now" id="tvNow"></span>
+              <form id="tvForm" hidden><input id="tvUrl" type="url" placeholder="Dán link YouTube rồi Enter" aria-label="Dán link YouTube rồi Enter" /></form>
+              <button class="ic" id="tvPrev" title="Bài trước">⏮</button>
+              <button class="ic" id="tvPlay" title="Phát / dừng">⏸</button>
+              <button class="ic" id="tvNext" title="Bài sau">⏭</button>
+              <button class="ic" id="tvShuffle" aria-pressed="false" title="Phát ngẫu nhiên">⤮</button>
+              <button class="ic" id="tvList" aria-pressed="true" title="Danh sách đã lưu">☰</button>
+            </div>
+            <div class="tbody">
+              <div class="vid" id="tvVid"><span class="ytlogo">▶</span><div class="ytbar"><i id="tvProg"></i></div><span class="tm" id="tvTime"></span></div>
+              <aside class="side" id="tvSide"><div class="h">Đã lưu</div><ul id="tvQueue"></ul></aside>
+            </div>
           </div>
-          <ol class="queue" aria-label="Đã lưu">
-            <li class="on">lofi hip hop radio</li>
-            <li>Chillhop Essentials</li>
-            <li>Synthwave mix</li>
-            <li>Jazz for work</li>
-          </ol>
+          <span class="glare" aria-hidden="true"></span>
+          <span class="led" aria-hidden="true"></span>
         </div>
+        <button class="act tvClose" id="tvClose" hidden>✕ Lùi ra <kbd>Esc</kbd></button>
       </div>
       <span class="spk" style="left: 9%; top: 13%" title="Loa trần"></span>
       <span class="spk" style="left: 47%; top: 21%" title="Loa trần"></span>
       <span class="spk" style="left: 84%; top: 14%" title="Loa trần"></span>
-      <div class="prompt plate" style="bottom: 18%"><kbd>E</kbd> Mở trình phát nhạc</div>
-      <!-- E: the player as it is today (src/office/ui/music.js), opened over the scene -->
-      <div class="ytp plate" id="ytp" hidden role="dialog" aria-label="Trình phát YouTube">
-        <div class="ytMain">
-          <div class="ytBarRow">
-            <button class="ic" title="Thêm link YouTube">⌕</button>
-            <span class="now">♪ lofi hip hop radio — beats to relax/study to</span>
-            <button class="ic" title="Bài trước">⏮</button><button class="ic" title="Bài sau">⏭</button>
-            <button class="ic" aria-pressed="true" title="Phát ngẫu nhiên">🔀</button>
-            <button class="ic" aria-pressed="true" title="Danh sách đã lưu">☰</button>
-            <button class="ic" title="Thu nhỏ">–</button><button class="ic" title="Tắt nhạc" data-close-ytp>✕</button>
-          </div>
-          <div class="ytFrame"><span class="yt">▶</span><div class="ytbar"><i style="width: 38%"></i></div></div>
-        </div>
-        <aside class="ytSide"><div class="h">Đã lưu</div>
-          <ul>
-            <li class="on">lofi hip hop radio — beats to relax/study to</li>
-            <li>Chillhop Essentials · Winter 2025</li>
-            <li>Synthwave mix for coding</li>
-            <li>Jazz for work and study</li>
-            <li>Playlist PLx8f2kq1</li>
-          </ul>
-        </aside>
-      </div>
+      <button class="prompt plate" id="tvUse" style="bottom: 18%"><kbd>E</kbd> Dùng màn hình nhạc</button>
       <!-- the HUD keeps only a small now-playing chip, bottom right -->
       <button class="nowChip plate" title="Nhạc: bấm để dừng hoặc đổi bài"><span class="eq"><i></i><i></i><i></i></span> Lo-fi beats · 70%</button>
     </div>
@@ -392,7 +379,8 @@
         <h3>Màn hình trên tường căng tin</h3>
         <ul>
           <li>Chính video YouTube đang phát, tên bài và thanh tiến độ; bên cạnh là danh sách Đã lưu, bài đang phát được tô sáng</li>
-          <li><kbd class="kb">E</kbd> trước màn hình (hoặc bấm chip nhạc góc phải dưới) mở trình phát như hiện nay: dán link, bài trước/sau, ngẫu nhiên, Đã lưu, thu nhỏ, tắt</li>
+          <li>Màn hình chính là trình phát hiện nay gắn lên tường (CSS3D trong app): đúng phối cảnh, bấm được</li>
+          <li><kbd class="kb">E</kbd> trước màn hình: camera tiến sát để thao tác (dán link, trước/sau, dừng, ngẫu nhiên, chọn bài trong Đã lưu); <kbd class="kb">Esc</kbd> lùi ra. Chip nhạc góc phải dưới làm việc tương tự từ bất kỳ đâu</li>
           <li>Không có nhạc: màn hình hiện logo công ty</li>
         </ul>
       </div>
@@ -564,9 +552,48 @@
   addEventListener("keydown", (e) => { if (e.key === "ArrowLeft") (heading -= 0.15), radar(); if (e.key === "ArrowRight") (heading += 0.15), radar(); });
   new ResizeObserver(radar).observe($("radar"));
 
-  // the music wall: E (or the chip) opens today's player
-  document.querySelector("#music .prompt").onclick = document.querySelector(".nowChip").onclick = () => ($("ytp").hidden = !$("ytp").hidden);
-  document.querySelector("[data-close-ytp]").onclick = () => ($("ytp").hidden = true);
+
+  // the wall player: it works like today's (prev / next / pause / shuffle / the saved list / a pasted link)
+  const Q = [
+    ["lofi hip hop radio — beats to relax/study to", "Lofi Girl", 221],
+    ["Chillhop Essentials · Winter 2025", "Chillhop Music", 3400],
+    ["Synthwave mix for coding", "Nightride", 2960],
+    ["Jazz for work and study", "Cafe Music BGM", 3600],
+    ["Playlist PLx8f2kq1", "YouTube", 1800],
+  ];
+  const tv = { i: 0, t: 84, on: true, shuffle: false };
+  const mmss = (n) => `${(n / 60) | 0}:${String(n % 60 | 0).padStart(2, "0")}`;
+  function tvDraw() {
+    const [title, ch, len] = Q[tv.i];
+    $("tvNow").textContent = "♪ " + title;
+    $("tvQueue").innerHTML = Q.map(([t], i) => `<li class="${i === tv.i ? "on" : ""}" data-i="${i}">${t}</li>`).join("");
+    $("tvProg").style.width = (100 * tv.t) / len + "%";
+    $("tvTime").textContent = `${mmss(tv.t)} / ${mmss(len)} · ${ch}`;
+    $("tvPlay").textContent = tv.on ? "⏸" : "▶";
+    $("tvVid").classList.toggle("paused", !tv.on);
+    $("tvShuffle").setAttribute("aria-pressed", String(tv.shuffle));
+    document.querySelector(".nowChip").lastChild.textContent = " " + title.split(" — ")[0] + (tv.on ? " · 70%" : " · dừng");
+  }
+  const go = (d) => { tv.i = tv.shuffle ? Math.floor(Math.random() * Q.length) : (tv.i + d + Q.length) % Q.length; tv.t = 0; tvDraw(); };
+  $("tvPrev").onclick = () => go(-1);
+  $("tvNext").onclick = () => go(1);
+  $("tvPlay").onclick = () => { tv.on = !tv.on; tvDraw(); };
+  $("tvShuffle").onclick = () => { tv.shuffle = !tv.shuffle; tvDraw(); };
+  $("tvList").onclick = (e) => { const on = e.currentTarget.getAttribute("aria-pressed") !== "true"; e.currentTarget.setAttribute("aria-pressed", String(on)); document.querySelector(".tbody").classList.toggle("noside", !on); };
+  $("tvQueue").onclick = (e) => { const li = e.target.closest("li"); if (li) { tv.i = +li.dataset.i; tv.t = 0; tvDraw(); } };
+  $("tvAdd").onclick = () => { const f = $("tvForm"); f.hidden = !f.hidden; $("tvNow").hidden = !f.hidden; $("tvAdd").setAttribute("aria-expanded", String(!f.hidden)); if (!f.hidden) $("tvUrl").focus(); };
+  $("tvForm").onsubmit = (e) => { e.preventDefault(); const v = $("tvUrl").value.trim(); if (!v) return; Q.push([v.replace(/^https?:\/\/(www\.)?/, ""), "YouTube", 240]); tv.i = Q.length - 1; tv.t = 0; $("tvUrl").value = ""; $("tvAdd").click(); tvDraw(); };
+  setInterval(() => { if (tv.on) { tv.t += 1; if (tv.t >= Q[tv.i][2]) go(1); else tvDraw(); } }, 1000);
+  const use = (on) => { document.querySelector("#music .stage").classList.toggle("use", on); $("tvClose").hidden = !on; };
+  $("tvUse").onclick = () => use(true);
+  $("tvClose").onclick = () => use(false);
+  document.querySelector(".nowChip").onclick = () => use(true);
+  addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT" || $("music").hidden) return;
+    if (e.key.toLowerCase() === "e") use(true);
+    if (e.key === "Escape") use(false);
+  });
+  tvDraw();
   if (location.hash === "#music") document.querySelector("[data-tab=music]").click();
   $("view").onclick = (e) => (e.currentTarget.textContent = e.currentTarget.textContent.includes("Đi bộ") ? "▦ Toàn cảnh" : "◉ Đi bộ");
 </script>
