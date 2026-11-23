@@ -74,6 +74,8 @@ type Props = {
   onSend?: (tabId: string, prompt: string) => void;
   /** Opens the tab with its worktree's Changes panel (a delivery review from the Office card). */
   onChanges?: (tab: Tab) => void;
+  /** Quick Access from the Office's HUD: the Terminal or Agents view, or the Monitor panel. */
+  onQuick?: (target: "terminal" | "agents" | "monitor") => void;
 };
 
 const write = (id: string, data: string) => invoke("pty_write", { id, data });
@@ -103,6 +105,7 @@ export default function OfficeView({
   onStopTask,
   onSend,
   onChanges,
+  onQuick,
 }: Props) {
   const lang = useLang();
   const host = useRef<HTMLDivElement>(null);
@@ -122,9 +125,10 @@ export default function OfficeView({
     onStopTask,
     onSend,
     onChanges,
+    onQuick,
     keys: new Map<string, { repo: string | null; cwd: string | null }>(),
   });
-  live.current = { ...live.current, tabs, agents, onOpen, onAssign, onError, onMonitor, onStopTask, onSend, onChanges };
+  live.current = { ...live.current, tabs, agents, onOpen, onAssign, onError, onMonitor, onStopTask, onSend, onChanges, onQuick };
 
   const ports = useListeningPorts(
     tabs.flatMap((t) => (t.pid ? [t.pid] : [])),
@@ -268,6 +272,7 @@ export default function OfficeView({
           confirm: (message) => confirmDialog(message, { kind: "warning", title: "Office" }),
           playerOrigin: () => invoke<string>("player_origin"),
           setup: () => invoke("claude_setup"),
+          quick: (target) => live.current.onQuick?.(target),
           // the web view has no Pointer Lock: the window holds the cursor in place and hides it while walk view looks
           pointer: async (on) => {
             const w = getCurrentWindow();

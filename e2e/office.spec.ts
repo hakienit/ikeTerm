@@ -1146,3 +1146,21 @@ test("the player picks a role (CEO by default): a CEO starts in the CEO's office
   await enter();
   expect(await zone()).toBe("Phòng CEO");
 });
+
+test("Quick Access opens the Terminal, the Agents view or the Monitor panel from anywhere in the Office", async ({ page }) => {
+  await boot(page);
+  const view = page.getByRole("group", { name: "Chế độ xem" });
+  await view.getByRole("button", { name: "Office" }).click();
+  const quick = page.locator("#of-quick");
+  await quick.click();
+  await page.locator("#of-quickBox").getByRole("button", { name: "Monitor" }).click();
+  await expect(page.getByRole("button", { name: "Monitor", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(view.getByRole("button", { name: "Office" })).toHaveAttribute("aria-pressed", "true"); // still in the Office
+  await quick.click();
+  await page.locator("#of-quickBox").getByRole("button", { name: "Agents" }).click();
+  await expect(view.getByRole("button", { name: "Agents" })).toHaveAttribute("aria-pressed", "true");
+  await view.getByRole("button", { name: "Office" }).click();
+  await quick.click();
+  await page.locator("#of-quickBox").getByRole("button", { name: "Terminal" }).click();
+  await expect(view.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
+});

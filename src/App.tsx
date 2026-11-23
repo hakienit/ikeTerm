@@ -785,6 +785,7 @@ export default function App() {
                       setChangesOpen(true);
                     }}
                     monitorEvents={officeMonitorEvents}
+                    onQuick={(target) => (target === "monitor" ? !monitorOpen && toggleMonitor() : setView(target))}
                     onMonitor={(id, action) => {
                       if (action === "run") monitors.runNow(id);
                       else if (action === "toggle") monitors.toggle(id);

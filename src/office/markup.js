@@ -10,6 +10,7 @@ export const MARKUP = `<div id="of-app">
       <span class="chip" id="of-money" role="status" hidden></span>
       <button class="chip" id="of-incidents" aria-expanded="false" aria-controls="of-incList" hidden></button>
       <button class="chip" id="of-org" aria-expanded="false" aria-controls="of-orgBox">Tổ chức</button>
+<button class="chip" id="of-quick" aria-expanded="false" aria-controls="of-quickBox">Truy cập nhanh</button>
 <button class="chip" id="of-env" aria-expanded="false" aria-controls="of-envBox">Môi trường</button>
       <button class="chip" id="of-missions" aria-expanded="false" aria-controls="of-missionBox"></button>
       <button class="chip" id="of-shop" aria-expanded="false" aria-controls="of-shopBox">Shop</button>
@@ -26,6 +27,7 @@ export const MARKUP = `<div id="of-app">
     <aside id="of-incList" class="inc" hidden aria-label="Sự cố"></aside>
     <aside id="of-orgBox" class="inc" hidden aria-label="Sơ đồ tổ chức"></aside>
 <aside id="of-envBox" class="inc" hidden aria-label="Môi trường phát triển"></aside>
+<aside id="of-quickBox" class="inc" hidden aria-label="Truy cập nhanh"></aside>
     <aside id="of-missionBox" class="inc" hidden aria-label="Nhiệm vụ"></aside>
     <aside id="of-shopBox" class="inc" hidden aria-label="Shop"></aside>
     <aside id="of-legend" hidden aria-labelledby="of-keysH">

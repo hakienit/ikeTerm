@@ -69,6 +69,7 @@ export const EN = {
   "Tổ chức": "Organisation",
   "Sơ đồ tổ chức": "Org chart",
   "Môi trường": "Environment",
+  "Truy cập nhanh": "Quick access",
   "Môi trường phát triển": "Development environment",
   "Cấu hình Claude Code thật của bạn, chỉ đọc.": "Your real Claude Code setup, read only.",
   "Không tìm thấy cấu hình Claude Code.": "No Claude Code setup found.",

@@ -307,8 +307,11 @@ Items, in order:
   Manager, Tech Lead, Software Architect, Senior Developer); the player's tag reads "Bạn · <role>". A CEO always starts
   just inside the CEO's office; another role where they stood last time, else in front of the reception desk facing it
   (`WK.reception`, set by the company map).
-- [ ] **G3 Quick Access** (§10): one HUD button opens, from anywhere in the Office, the agent's tab in Terminal, the
+- [x] **G3 Quick Access** (§10): one HUD button opens, from anywhere in the Office, the agent's tab in Terminal, the
   Agents view, or the Monitor panel; a finished background task's notice leads there too.
+  Done 2026-11-23: the HUD's "Truy cập nhanh" opens Terminal, Agents or the Monitor panel (the Office stays open behind
+  the panel); an agent's own tab stays on its card's "Open tab". Left out: a notice for finished background tasks,
+  which the Monitor panel already lists.
 - [ ] **G4 Workstation** (§6): the player's own desk; E there switches to the Terminal view on the selected repo's
   tab (Workspace Mode), and back with the Office button.
 - [ ] **G5 Free decoration** (decision above): bought decorations can be moved and turned anywhere on the floor
