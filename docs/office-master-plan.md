@@ -335,13 +335,19 @@ Items, in order:
   says the in-game partnership and real access are separate layers. Found on the way: the walk view's dust motes
   filled the street like snow (everything outside is in the sun); they now show indoors only. Watch:
   `office.spec.ts:394` (the idle Office stops drawing) failed twice in whole-spec runs since G4 and passes alone.
-- [ ] **G8 NPCs, the outdoors, a wider view** (user, 2026-11-23: "bổ sung NPC và ngoại vật, môi trường. nâng tầm
+- [x] **G8 NPCs, the outdoors, a wider view** (user, 2026-11-23: "bổ sung NPC và ngoại vật, môi trường. nâng tầm
   nhìn"):
   - G8.1 The walk camera sits higher and sees farther: a higher shoulder pivot, and fog and the far plane pushed back.
   - G8.2 The street furnished with scanned Poly Haven models: trees along the pavements (`jacaranda_tree`), benches
     (`modular_street_seating`), bins (`metal_trash_can`), a fire hydrant.
   - G8.3 NPCs that are not agents: a receptionist seated at the reception desk, and pedestrians walking the two
     pavements (Rocketbox people, walk clip), few enough to stay light.
+  Done 2026-11-23: the walk camera starts higher over the shoulder (pitch 0.38) and draws to 200 m, the company map's
+  fog from 90 to 190 m. Along both kerbs, kit trees between the lamps (bare in winter, like the yard's), a bench
+  (`modular_street_seating`) and bins (`metal_trash_can`) by every other tree, a `fire_hydrant` by the crossing; the
+  big Poly Haven tree (`jacaranda_tree`) ran the pack script out of memory and was left out. `life/npcs.js`: a
+  receptionist behind the desk and four passers-by (two per pavement, to the end and back), wearing avatars already
+  read; they move in walk view only, which keeps drawing at 30 fps while there are NPCs (10 after a minute idle).
 
 ## Skipped, with the reason
 

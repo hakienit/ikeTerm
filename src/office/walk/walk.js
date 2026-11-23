@@ -37,7 +37,7 @@ export function setupWalk(o) {
     vel: new THREE.Vector3(),
     yaw: 0, // where the body faces
     camYaw: Math.PI, // where the camera looks: 0 is -z
-    pitch: 0.3,
+    pitch: 0.38,
     dist: 9, // the camera sits 0.62 of it behind the shoulder: 5.6 m, room and people in view (user, 2026-11-23)
     cur: 9,
     speed: 0,

@@ -81,6 +81,7 @@ export function setupProps(o) {
     m.scale.multiplyScalar(k);
     m.position.set(-e.mid.x * k, -e.min.y * k, -e.mid.z * k);
     g.add(m);
+    g.userData.envId = id;
     if (/ceiling_lamp|hanging_light/.test(id)) g.userData.lamp = true; // the walk view's lamp shadow looks for these
     if (/plant|shrub|tree|fern|palm/i.test(id)) g.userData.sway = true; // leaves move a little in walk view
     return g;

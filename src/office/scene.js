@@ -31,6 +31,7 @@ import { setupPins } from "./ui/pins.js";
 import { setupLinks } from "./life/links.js";
 import { setupLife } from "./life/walks.js";
 import { setupCourier } from "./life/courier.js";
+import { setupNpcs } from "./life/npcs.js";
 import { setupLoop } from "./render/loop.js";
 import { setupCamera } from "./render/camera.js";
 import { setupMaps } from "./world/maps.js";
@@ -397,6 +398,7 @@ export function mountOffice(root, callbacks, options) {
   setupLife(o);
   setupEvents(o);
   setupCourier(o);
+  setupNpcs(o);
   setupLoop(o);
   setupCamera(o);
   setupMaps(o);

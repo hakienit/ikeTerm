@@ -134,7 +134,7 @@ export const OFFICE_ENV = {
     "Barrel_02",
   ],
   tools: ["rusted_spade_01", "watering_can_metal_01", "wooden_ladder", "wooden_bucket_01"],
-  outdoor: ["outdoor_table_chair_set_01", "planter_box_02"],
+  outdoor: ["outdoor_table_chair_set_01", "planter_box_02", "modular_street_seating", "metal_trash_can", "fire_hydrant"],
   structures: ["modular_wooden_pier", "large_castle_door", "large_iron_gate"],
   nature: ["rock_moss_set_01"],
   props: ["vintage_suitcase"],

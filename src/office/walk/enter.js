@@ -48,7 +48,7 @@ export function setupEnter(o) {
     WK.vel.set(0, 0, 0);
     WK.yaw = WK.lay.pmFace ?? 0; // the way out of the PM room
     WK.camYaw = WK.yaw + Math.PI;
-    WK.pitch = 0.3;
+    WK.pitch = 0.38; // a little higher over the shoulder: desks and people below in view (G8.1)
     const ceo = roleOf(store) === "ceo";
     if (!ceo && WK.reception) {
       WK.reception.at.updateMatrixWorld(true);
@@ -114,7 +114,7 @@ export function setupEnter(o) {
     wvBtn.textContent = tr(on ? "Đi bộ: bật" : "Đi bộ: tắt");
     if (on) {
       const r = canvas.parentElement.getBoundingClientRect();
-      WK.cam ??= new THREE.PerspectiveCamera(60, r.width / r.height, 0.15, 112); // the scene fog ends at 110: nothing beyond it shows
+      WK.cam ??= new THREE.PerspectiveCamera(60, r.width / r.height, 0.15, 200); // the street and the city to the fog's end (G8.1)
       walkPlayer();
       if (WK.dirty) walkSolids();
       if (!WK.placed) walkPlace();

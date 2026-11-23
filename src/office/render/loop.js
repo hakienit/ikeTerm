@@ -72,7 +72,12 @@ export function setupLoop(o) {
     o.active &&
     !document.hidden &&
     document.hasFocus() &&
-    (WK.live() || o.fly || o.links.length > 0 || lifeBusy() || (!o.reduced && (o.playing || !!o.AMB.fx || o.agents3d.some((a) => a.status !== "idle"))));
+    (WK.live() ||
+      o.fly ||
+      o.links.length > 0 ||
+      lifeBusy() ||
+      // passers-by keep walking in walk view while the player stands (at 30 fps, 10 after a minute without input)
+      (!o.reduced && (o.playing || !!o.AMB.fx || o.agents3d.some((a) => a.status !== "idle") || (WK.on && o.npcs.length > 0))));
   // Old materials are disposed only after the new world has drawn once. Disposing first releases their shader programs,
   // so three.js compiled every shader again on each rebuild (seconds of blocked main thread with many agents).
   function disposeStale() {
@@ -114,6 +119,7 @@ export function setupLoop(o) {
     if (o.links.length) stepLinks(now / 1000);
     if (life) stepLife(dt);
     o.stepPeople(dt, now);
+    o.stepNpcs(dt);
     if (WK.on) o.stepWalk(dt);
     if (o.AMB.fx && !o.reduced) o.stepWeather(dt);
     if (WK.on && !o.reduced) o.stepParts(dt);

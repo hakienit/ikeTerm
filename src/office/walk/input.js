@@ -185,6 +185,9 @@ export function setupInput(o) {
         setPm: setPm,
         setWalk: setWalk,
       setRole: (id) => o.setRole(id),
+      get npcs() {
+        return o.npcs;
+      },
         /** The rooms and furniture alone: every person and their tags hidden (the map pictures in Settings). */
         noPeople() {
           for (const it of PPL.list) {

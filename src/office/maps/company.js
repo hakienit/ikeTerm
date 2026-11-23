@@ -28,8 +28,12 @@ export default (kit) => {
       "book_encyclopedia_set_01",
       "korean_fire_extinguisher_01",
       "fire_alarm",
+      "modular_street_seating",
+      "metal_trash_can",
+      "fire_hydrant",
     ],
     layout({ T, plans, st, GAP }) {
+      const npc = []; // people who are not agents (life/npcs.js): the street and the lobby add them as they are built
       const STEP = 2.35, // an agent's seat along a bench (two screens)
         SUB = 1.5, // a subagent's one-screen desk, beside its parent's
         LEAD = 1.0, // from a department's edge to the first row of sitters
@@ -188,7 +192,7 @@ export default (kit) => {
       };
       // ── the mood and the shell ──
       scene.background = new THREE.Color(0x1d2029);
-      scene.fog = new THREE.Fog(0x1d2029, 70, 130);
+      scene.fog = new THREE.Fog(0x1d2029, 90, 190); // the far end of the street and the buildings across stay clear (G8.1)
       hemi.color.setHex(0xf4f7ff);
       hemi.groundColor.setHex(0x8a8f99);
       const wallM = realMat("plaster", W, H),
@@ -233,6 +237,35 @@ export default (kit) => {
         ])
           if (!real("street_lamp_01", { h: 5.5 }, x, z, ry)) add(B(0.12, 5.5, 0.12, x, 0, z, steel));
       for (let x = x0 + 10; x < x1 - 4; x += 12) real("planter_box_02", { h: 0.9 }, x, zF + PV / 2, 0);
+      // street furniture (master plan G8.2): trees along both kerbs between the lamps, a bench and a bin by every other
+      // tree, a fire hydrant near the crossing. Scanned Poly Haven pieces; the trees are the kit's (their leaves turn
+      // with the season). The crossing and the doors across stay clear.
+      const tree = (x, z, k) => {
+        const t = kit.tree();
+        t.scale.setScalar(k);
+        t.position.set(x, 0, z);
+        add(t); // like the yard trees: no sway, and bare in winter (ambience)
+      };
+      let n = 0;
+      for (let x = x0 + 10; x < x1 - 3; x += 12, n++) {
+        if (Math.abs(x) < 4) continue;
+        tree(x, zRd - 1.1, 1.7 + (n % 3) * 0.15);
+        tree(x + 0.5, zFar + 1.3, 1.6 + ((n + 1) % 3) * 0.15);
+        if (n % 2 === 0) {
+          real("modular_street_seating", { w: 1.9 }, x + 2.6, zRd - 1.2, 0);
+          real("metal_trash_can", { h: 0.95 }, x - 1.6, zRd - 0.7, 0);
+        }
+      }
+      real("fire_hydrant", { h: 0.8 }, 5, zRd - 0.45, Math.PI / 2);
+      // passers-by, two on each pavement, each one way to the end and back (master plan G8.3)
+      for (const [z, k] of [
+        [zF + 2.9, 0],
+        [zFar + 2.6, 1],
+      ])
+        for (const f of [0.25, 0.7]) {
+          const right = (k + (f > 0.5 ? 1 : 0)) % 2 === 0;
+          npc.push({ role: "walk", x: x0 + 3 + (W - 6) * f, z, ry: right ? Math.PI / 2 : -Math.PI / 2, x0: x0 + 3, x1: x1 - 3 });
+        }
       /** A building across the street: walls, a band of shop window or office glass to every floor, a door with E. */
       const across = (ax, bx, h, wall, band, name, act, signC) => {
         const w = bx - ax,
@@ -457,6 +490,7 @@ export default (kit) => {
         open: true,
         ceiling: H,
         pmFace: 0, // out of the CEO's door, towards the departments
+        npc,
         frame: { x0, z0: zB, x1, z1: zF + 4, y1: H }, // the overview frames the building; the street lies in front of it
         /** The spots where shop decorations stand (phase D4): id, where, facing. */
         decor: {
@@ -662,6 +696,8 @@ export default (kit) => {
           desk.position.set(lx, 0, zRF + 4.3);
           add(desk);
           WK.reception = { at: desk, yaw: Math.PI };
+          // the receptionist stands behind the desk, facing the door (master plan G8.3)
+          npc.push({ role: "reception", x: lx, z: zRF + 1.85, ry: 0 });
           kit.roomCenters.push({ name: "Sảnh", pos: new THREE.Vector3(lx, 0.6, lz), zoom: 1.5 });
           WK.zones.push({ name: "Sảnh", x0: x0 + FW, z0: zRF, x1: x1 - FW, z1: zF });
           const hub = new THREE.Group();

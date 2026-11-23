@@ -66,6 +66,7 @@ export function setupMaps(o) {
     kitProp,
     plant: (...a) => o.realPlant(...a), // the props are set up after the maps
     bookshelf: (...a) => o.realShelf(...a),
+    tree: () => o.realTree(),
     makeCourier,
     addAgent,
     envModel: (...a) => o.envModel(...a),

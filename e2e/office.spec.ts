@@ -1290,3 +1290,27 @@ test("the technology park across the street opens the partners: the real MCP ser
   await expect(box.getByRole("listitem").filter({ hasText: "gitlab" })).toContainText("Đã phát hiện");
   await expect(box).toContainText("hai lớp riêng");
 });
+
+test("the street has trees and furniture, a receptionist stands at reception and passers-by walk the pavements", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done && (window as any).__walk?.PPL.loaded, null, { timeout: 60000 });
+  await page.locator("#of-walkview").click();
+  const npcs = () => page.evaluate(() => (window as any).__walk.npcs.map((n: any) => ({ role: n.role, x: n.p.root.position.x })));
+  await expect.poll(async () => (await npcs()).length, { timeout: 20000 }).toBeGreaterThanOrEqual(3);
+  const first = await npcs();
+  expect(first.filter((n) => n.role === "reception")).toHaveLength(1);
+  expect(first.filter((n) => n.role === "walk").length).toBeGreaterThanOrEqual(2);
+  // passers-by move along the pavement; the receptionist stays
+  await page.waitForTimeout(1500);
+  const later = await npcs();
+  expect(Math.abs(later.find((n) => n.role === "walk")!.x - first.find((n) => n.role === "walk")!.x)).toBeGreaterThan(0.5);
+  expect(later.find((n) => n.role === "reception")!.x).toBeCloseTo(first.find((n) => n.role === "reception")!.x, 3);
+  // the street's scanned furniture is there
+  const env = await page.evaluate(() => {
+    const ids: string[] = [];
+    (window as any).__walk.world.traverse((o: any) => o.userData.envId && ids.push(o.userData.envId));
+    return ids;
+  });
+  expect(env).toEqual(expect.arrayContaining(["modular_street_seating", "metal_trash_can", "fire_hydrant"]));
+});
