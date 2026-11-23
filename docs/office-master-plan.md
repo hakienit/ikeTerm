@@ -385,6 +385,14 @@ ngoài vẫn giả và nhỏ quá".
   N, 108.214–108.241 E, about 3.4 × 2.9 km: the Hàn River Bridge, the Dragon Bridge, Nguyễn Văn Trỗi and Trần Thị Lý,
   Chợ Hàn, the pink cathedral, APEC park, Bạch Đằng and Trần Hưng Đạo; about 4,200 OSM buildings, empty blocks filled
   with generated shophouses. Draft: `docs/ui-sandbox/2026-11-23-danang-open-world.html`.
+  Step 1 done 2026-11-23 (`world/city.js`, pack script rewritten): 4,202 OSM buildings and 11,533 generated (shophouses
+  on every street's frontage, mid-rise blocks inside the blocks), 2,679 roads with alleys, the river, 151 parks; facades
+  drawn (shopfronts, balconies, banded blocks, glass towers), roofs with water tanks, raised bridge decks with rails and
+  piers, all merged by material. The office stands in it west of Bạch Đằng; the walk goes out into the city (a 1 m
+  collision grid of buildings and water), the office's labels hide outside, the lens and camera open up outside, fog
+  to 1.9 km. The office got a roof in walk view and an entrance (stone piers, a canopy with the lit name, a steel frame,
+  sliding leaves). Open: the three made-up buildings across the office's street, walking the bridges, the Dragon
+  Bridge's arch, street trees, lamps and traffic, the city on the minimap.
 
 ## Skipped, with the reason
 

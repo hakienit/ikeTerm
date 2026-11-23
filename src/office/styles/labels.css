@@ -19,6 +19,10 @@
   #of-player {
     z-index: 5;
   }
+  /* out in the street the office's inner labels stay inside (walk/step.js walkOutside) */
+  .lbl-out {
+    display: none !important;
+  }
   .lbl {
     padding: 1px 7px;
     border: 1px solid;

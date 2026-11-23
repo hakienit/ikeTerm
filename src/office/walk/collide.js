@@ -60,8 +60,11 @@ export function setupCollide(o) {
     backdrop?.removeFromParent();
     b.setFromObject(o.world);
     if (backdrop) o.world.add(backdrop);
-    WK.bounds = { x0: b.min.x + 0.5, z0: b.min.z + 0.5, x1: b.max.x - 0.5, z1: b.max.z - 0.5, y1: b.max.y };
-    o.walkMapStatic();
+    WK.bounds = WK.homeBounds = { x0: b.min.x + 0.5, z0: b.min.z + 0.5, x1: b.max.x - 0.5, z1: b.max.z - 0.5, y1: b.max.y };
+    o.walkMapStatic(); // the minimap draws the office's own floor plan (the city is far too big for it)
+    // in the city (master plan H5) the player walks out to the play area's edge; city.js blocks buildings and water
+    const CB = o.CITY?.group?.parent && o.CITY.bounds;
+    if (CB) WK.bounds = { x0: Math.min(CB.x0, WK.bounds.x0), z0: Math.min(CB.z0, WK.bounds.z0), x1: Math.max(CB.x1, WK.bounds.x1), z1: Math.max(CB.z1, WK.bounds.z1), y1: WK.bounds.y1 };
   }
   /** The floors above the ground (a layout's `decks`, or its one `deck`) and the ramps between them. */
   const walkDecks = () => WK.lay?.decks ?? (WK.lay?.deck ? [WK.lay.deck] : []);
@@ -160,6 +163,12 @@ export function setupCollide(o) {
         } else p.x += min;
       }
     }
+    // the city's buildings and the river (city.js): a step into one is undone, sliding along it when one axis is free
+    if (from && o.cityBlocked?.(p.x, p.z) && !o.cityBlocked(from.x, from.z)) {
+      if (!o.cityBlocked(p.x, from.z)) p.z = from.z;
+      else if (!o.cityBlocked(from.x, p.z)) p.x = from.x;
+      else (p.x = from.x), (p.z = from.z);
+    }
     const B = WK.bounds;
     p.x = Math.max(B.x0, Math.min(B.x1, p.x));
     p.z = Math.max(B.z0, Math.min(B.z1, p.z));
@@ -215,6 +224,7 @@ export function setupCollide(o) {
       p.z >= B.z0 &&
       p.z <= B.z1 &&
       walkHeight(p.x, p.z, y) === y &&
+      !o.cityBlocked?.(p.x, p.z) &&
       !solids.some((s) => walkHits(p, s, PR + 0.03)) &&
       !walkPeople.some((c) => Math.abs(c.y - y) < 1.2 && Math.hypot(p.x - c.x, p.z - c.z) < PR + c.r);
     if (ok()) return p;

@@ -183,6 +183,7 @@ export function setupBuild(o) {
     WK.map ??= asked || store("office.map");
     if (!o.MAPS[WK.map] || (WK.map !== asked && !on.includes(WK.map))) ((WK.map = on[0]), (WK.respawn = true));
     WK.zones = [];
+    WK.roofs = []; // roofs shown only in walk view (a map's own)
     WK.reception = null; // set by a map with a reception desk
     WK.pmSpawn = null;
     const LAY = (WK.lay = o.MAPS[WK.map].layout({ T, plans, LW, LD, st, GAP, YD, maxD, rowW, glassMap }));
@@ -346,7 +347,8 @@ export function setupBuild(o) {
     (LAY.yard ?? buildYard)(T, Y, LAY.yardW, LAY.yardD ?? YD);
     applyStatus();
     o.renderRoomChips();
-    if (!world.userData.backdrop && LAY.street !== false) o.surroundings();
+    if (!world.userData.backdrop && LAY.street !== false && !LAY.city) o.surroundings();
+    o.cityApply(); // a map in the real city gets it round it (and any other map drops it)
     if (sized && refit) o.fit();
     WK.lay.done?.();
     o.applyLocks();

@@ -195,7 +195,8 @@ export function setupStep(o) {
     wPivot.y = WK.y + 1.55 + (WK.hop ?? 0) * 0.6;
     const cp = Math.cos(WK.pitch),
       sp = Math.sin(WK.pitch);
-    const far = WK.fp ? 0.05 : WK.dist * 0.62; // a person is small on screen: the camera sits closer
+    // a person is small on screen: the camera sits closer; out in the city it stands farther back to show the streets
+    const far = WK.fp ? 0.05 : WK.dist * 0.62 * (WK.outside ? 1.6 : 1);
     let allow = far * walkSight(wPivot.x, wPivot.z, wPivot.x - wFwd.x * cp * far, wPivot.z - wFwd.z * cp * far) - 0.05;
     if (sp < 0) allow = Math.min(allow, (wPivot.y - WK.y - 0.3) / -sp);
     else if (sp > 0 && WK.lay?.ceiling) allow = Math.min(allow, ((WK.lay.ceilingAt?.(WK.y) ?? WK.lay.ceiling) - 0.4 - wPivot.y) / sp);
@@ -208,7 +209,7 @@ export function setupStep(o) {
     if (!o.reduced) WK.cam.position.y += Math.sin(WK.bobT * 2) * 0.025 * runK;
     WK.cam.lookAt(wPivot.x + wFwd.x * 4, wPivot.y - sp * 4, wPivot.z + wFwd.z * 4);
     // the field of view opens a little at a run
-    const fov = 60 + 7 * runK;
+    const fov = 60 + (WK.outside ? 6 : 0) + 7 * runK;
     if (Math.abs(WK.cam.fov - fov) > 0.05) ((WK.cam.fov += (fov - WK.cam.fov) * Math.min(1, dt * 4)), WK.cam.updateProjectionMatrix());
     // entering walk view: the camera flies down from where the overview camera was (cut with reduced motion)
     if (WK.intro) {
@@ -222,6 +223,27 @@ export function setupStep(o) {
     o.needs = true; // labels and pins follow the camera
     if (o.carrying) o.decorStep(); // a decoration in hand: it follows, and E only puts it down (G5)
     else o.walkNear();
+    walkOutside();
     o.walkMap();
+  }
+  /**
+   * Outside the office (its street and beyond, master plan H5): the labels of what is inside it are hidden, they showed
+   * through the walls from the street; the lens keeps the distance sharp. Back inside, both come back.
+   */
+  function walkOutside() {
+    const h = WK.homeBounds,
+      street = WK.zones.find((z) => z.name === "Khu phố");
+    if (!h) return;
+    const inZ = street ? street.z0 : h.z1;
+    const out = WK.pos.x < h.x0 || WK.pos.x > h.x1 || WK.pos.z < h.z0 || WK.pos.z > inZ;
+    if (out === WK.outside) return;
+    WK.outside = out;
+    o.world.updateMatrixWorld(true);
+    o.world.traverse((ob) => {
+      if (!ob.isCSS2DObject) return;
+      ob.getWorldPosition(wPivot);
+      const inside = wPivot.x > h.x0 - 1 && wPivot.x < h.x1 + 1 && wPivot.z > h.z0 - 1 && wPivot.z < inZ;
+      ob.element.classList.toggle("lbl-out", out && inside);
+    });
   }
 }

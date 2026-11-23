@@ -179,7 +179,7 @@ export function setupPost(o) {
     u.near.value = cam.near;
     u.far.value = cam.far;
     u.focus.value = cam.position.distanceTo(lensHead.copy(o.WK.pos).setY(o.WK.pos.y + 1.2));
-    u.aperture.value = 0.35;
+    u.aperture.value = o.WK.outside ? 0.04 : 0.35; // out in the city the far streets stay sharp
     u.shutter.value = 0.5;
     const c = renderer.domElement;
     u.px.value.set(1 / c.width, 1 / c.height).multiplyScalar(renderer.getPixelRatio());
@@ -298,7 +298,9 @@ export function setupPost(o) {
   function volumeApply(cam) {
     const u = volume.uniforms,
       on = volume.allowed !== false && ao.enabled && cam.isPerspectiveCamera && o.moon.castShadow && o.moon.shadow.map && o.AMB.now;
-    u.density.value = on ? 0.1 * o.AMB_WEATHER[o.AMB.now.weather].sun * (o.AMB.now.time === "night" ? 0 : 1) : 0;
+    // in the city (master plan H5) the sun's shadow map covers only the office: past it the rays add up over hundreds
+    // of metres of unshadowed air and veil the streets, so the haze stays a trace there
+    u.density.value = on ? 0.1 * o.AMB_WEATHER[o.AMB.now.weather].sun * (o.AMB.now.time === "night" ? 0 : 1) * (o.WK.lay?.city ? 0.12 : 1) : 0;
     volume.enabled = u.density.value > 0;
     if (!volume.enabled) return;
     u.tShadow.value = o.moon.shadow.map.texture;

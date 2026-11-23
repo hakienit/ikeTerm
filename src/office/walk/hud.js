@@ -68,7 +68,7 @@ export function setupHud(o) {
     mapB = null;
   /** The part of the minimap that only changes with the world: floor and solids. */
   function walkMapStatic() {
-    const B = (mapB = WK.bounds),
+    const B = (mapB = WK.homeBounds ?? WK.bounds),
       w = (mapBase.width = Math.ceil((B.x1 - B.x0 + 1) * MAP_K)),
       h = (mapBase.height = Math.ceil((B.z1 - B.z0 + 1) * MAP_K)),
       g = mapBase.getContext("2d");

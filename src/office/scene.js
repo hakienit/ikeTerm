@@ -32,6 +32,7 @@ import { setupLinks } from "./life/links.js";
 import { setupLife } from "./life/walks.js";
 import { setupCourier } from "./life/courier.js";
 import { setupNpcs } from "./life/npcs.js";
+import { setupCity } from "./world/city.js";
 import { setupLoop } from "./render/loop.js";
 import { setupCamera } from "./render/camera.js";
 import { setupMaps } from "./world/maps.js";
@@ -325,7 +326,7 @@ export function mountOffice(root, callbacks, options) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.5;
   const scene = new THREE.Scene();
-  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 3000); // deep enough for the city round the office
   setupPost(o);
   // ---------- the overview camera, the walk view's state, the sun and the sky light ----------
   const VIEW = 10,
@@ -399,6 +400,7 @@ export function mountOffice(root, callbacks, options) {
   setupEvents(o);
   setupCourier(o);
   setupNpcs(o);
+  setupCity(o);
   setupLoop(o);
   setupCamera(o);
   setupMaps(o);

@@ -192,7 +192,7 @@ export default (kit) => {
       };
       // ── the mood and the shell ──
       scene.background = new THREE.Color(0x1d2029);
-      scene.fog = new THREE.Fog(0x1d2029, 90, 190); // the far end of the street and the buildings across stay clear (G8.1)
+      scene.fog = new THREE.Fog(0x1d2029, 260, 1900); // the city round the office stays in view to the river's far bank (H5)
       hemi.color.setHex(0xf4f7ff);
       hemi.groundColor.setHex(0x8a8f99);
       const wallM = realMat("plaster", W, H),
@@ -213,6 +213,47 @@ export default (kit) => {
         for (let x = a; x <= b + 0.01; x += (b - a) / Math.max(1, Math.round((b - a) / 2.4))) add(B(0.08, H, 0.12, x, 0, zF, steel));
       }
       add(B(DOOR + 0.4, 0.2, 0.16, 0, H - 0.2, zF, steel), B(DOOR, 0.02, 1.6, 0, 0, zF - 0.8, 0x3a3d46)); // the door's head and its mat
+      // the entrance reads as one from the street (user, 2026-11-23: "khó phân biệt cửa ra vào với kính"): stone-clad
+      // piers either side, a canopy out over the pavement with the company's lit name on its edge, a dark steel frame
+      // and two glass leaves slid open behind the fixed glass
+      {
+        const stone = realMat("plaster", 1, H + 0.6),
+          dark = 0x22252b;
+        for (const s of [-1, 1]) add(B(0.55, H + 0.7, 0.7, s * (DOOR / 2 + 0.3), 0, zF + 0.1, stone));
+        add(B(DOOR + 1.9, 0.28, 2.6, 0, H + 0.05, zF + 1.1, dark)); // the canopy
+        const sign = new THREE.Mesh(
+          G.plane,
+          new THREE.MeshBasicMaterial({
+            map: tex(512, 96, (g, w, h) => {
+              g.fillStyle = "#16181d";
+              g.fillRect(0, 0, w, h);
+              g.fillStyle = T.ui["--acc"];
+              g.fillRect(18, 22, 52, 52);
+              g.fillStyle = "#fff";
+              g.font = `800 30px ui-monospace, monospace`;
+              g.fillText(">_", 26, 60);
+              g.font = `800 46px "${kit.FONT}", sans-serif`;
+              g.fillText("ikeTerm", 88, 64);
+            }),
+          }),
+        );
+        sign.scale.set(DOOR + 1.6, 0.28, 1);
+        sign.position.set(0, H + 0.19, zF + 2.41);
+        add(sign);
+        for (const s of [-1, 1]) {
+          add(B(0.1, H, 0.18, s * (DOOR / 2 + 0.02), 0, zF, dark)); // the frame's jambs
+          add(B(DOOR / 2 - 0.1, H - 0.25, 0.04, s * (DOOR / 2 + 0.55), 0, zF - 0.12, gl)); // a leaf, slid open
+          add(B(0.05, H - 0.25, 0.06, s * (DOOR / 2 + 0.1), 0, zF - 0.12, dark));
+        }
+      }
+      // a roof over the whole office, seen from outside in walk view; the overview looks in through where it would be
+      {
+        const roof = B(W + 0.8, 0.45, D + 0.8, 0, H + 0.02, zc, 0x5d6168);
+        roof.userData.noBatch = true;
+        roof.visible = !!WK.on;
+        add(roof, B(W + 0.8, 0.5, 0.25, 0, H + 0.02, zF + 0.3, 0x2b2e33));
+        (WK.roofs ??= []).push(roof);
+      }
       // ── the street outside the main door (master plan D3): walkable, part of the map, not the backdrop. A pavement,
       // the road with a zebra crossing, the far pavement, and across it the furniture store (the shop) and the clients'
       // building. No vehicles: the street is quiet (vehicles rule: only on a street, never indoors). ──
@@ -490,6 +531,7 @@ export default (kit) => {
         open: true,
         ceiling: H,
         pmFace: 0, // out of the CEO's door, towards the departments
+        city: "danang", // the open world round the office (world/city.js, master plan H5)
         npc,
         frame: { x0, z0: zB, x1, z1: zF + 4, y1: H }, // the overview frames the building; the street lies in front of it
         /** The spots where shop decorations stand (phase D4): id, where, facing. */

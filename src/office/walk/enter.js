@@ -107,6 +107,8 @@ export function setupEnter(o) {
     if (on === WK.on || (on && !WK.pmRoom)) return;
     WK.on = on;
     for (const ob of REAL.ceils ?? []) ob.castShadow = on;
+    for (const ob of WK.roofs ?? []) ob.visible = on; // the office's roof: outside in walk view, never over the overview
+    if (WK.cam && WK.cam.far < 2600) (WK.cam.far = 2600), WK.cam.updateProjectionMatrix(); // a camera made before the city
     giUpdate(); // the shaded floor changes the bounce light
     controls.enabled = !on;
     walkUi.style.display = on ? "block" : "none";
@@ -114,7 +116,7 @@ export function setupEnter(o) {
     wvBtn.textContent = tr(on ? "Đi bộ: bật" : "Đi bộ: tắt");
     if (on) {
       const r = canvas.parentElement.getBoundingClientRect();
-      WK.cam ??= new THREE.PerspectiveCamera(60, r.width / r.height, 0.15, 200); // the street and the city to the fog's end (G8.1)
+      WK.cam ??= new THREE.PerspectiveCamera(60, r.width / r.height, 0.15, 2600); // the city to the fog's end (H5)
       walkPlayer();
       if (WK.dirty) walkSolids();
       if (!WK.placed) walkPlace();
