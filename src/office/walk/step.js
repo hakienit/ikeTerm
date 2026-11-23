@@ -220,7 +220,8 @@ export function setupStep(o) {
     }
     if (o.walkRig) o.walkRig.g.visible = WK.cur > 0.8;
     o.needs = true; // labels and pins follow the camera
-    o.walkNear();
+    if (o.carrying) o.decorStep(); // a decoration in hand: it follows, and E only puts it down (G5)
+    else o.walkNear();
     o.walkMap();
   }
 }

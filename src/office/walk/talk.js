@@ -58,13 +58,14 @@ export function setupTalk(o) {
   }
   /** What a map's spot does (kit.spot): the CEO's computer opens the missions and the company level, the war room's
    * board and the clients' building the org chart (every department's state and its client), the meeting table starts a
-   * meeting now, the furniture store the shop. */
+   * meeting now, the furniture store the shop, the player's workstation the real terminal. */
   function spotAct(act) {
     if (act === "ceo") $("missions").click();
     else if (act === "war" || act === "client")
       $("org").click(); // the clients' building: each department's client and satisfaction
     else if (act === "shop") $("shop").click();
     else if (act === "meet") o.officeEvent("standup");
+    else if (act === "work") o.callbacks.quick?.("terminal"); // the player's workstation: the real terminal (G4)
   }
   function walkTalk() {
     if (o.selected || o.monOpen) {
@@ -72,8 +73,10 @@ export function setupTalk(o) {
       o.showMon(null);
       return;
     }
+    if (o.carrying) return o.decorDrop(); // a decoration in hand goes down where it is (G5)
     const ob = WK.near;
     if (!ob) return;
+    if (ob.userData.spot?.act === "decor") return o.decorPick(ob);
     o.lockPointer(false);
     if (ob.userData.spot) spotAct(ob.userData.spot.act);
     else if (ob.userData.free) o.openAssign(null, "", ob.userData.free.data.free);

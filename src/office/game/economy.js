@@ -9,6 +9,11 @@ import { esc, store } from "../util.js";
 export function setupEconomy(o) {
   Object.defineProperties(o, {
     decorPlace: { get: () => decorPlace, configurable: true },
+    decorPick: { get: () => decorPick, configurable: true },
+    decorDrop: { get: () => decorDrop, configurable: true },
+    decorStep: { get: () => decorStep, configurable: true },
+    decorTurn: { get: () => decorTurn, configurable: true },
+    carrying: { get: () => carrying, configurable: true },
     setEarnings: { get: () => setEarnings, configurable: true },
   });
   const { $, G, M, WK, applyLocks, cleanups, every, glow, invalidate, realPlant, realShelf, showMissions, tex, toon, tr } = o;
@@ -147,22 +152,80 @@ export function setupEconomy(o) {
     g.userData.decor = id;
     return g;
   }
-  /** Puts every owned decoration at its spots on the map being shown. */
+  // Free decoration (master plan G5): what stands on the floor can be moved and turned anywhere. In walk view E near
+  // it picks it up, it is carried 1.4 m in front of the player, R turns it, E puts it down. Where each spot's item was
+  // put is kept in localStorage "office.decorAt" ({ spot: [x, z, turn] } in the world's own coordinates, per map).
+  // Wall pieces (the picture, the neon sign) stay on their walls.
+  const WALL = new Set(["art", "neon"]);
+  function decorAt() {
+    try {
+      return JSON.parse(store(`office.decorAt.${WK.map}`) ?? "{}");
+    } catch {
+      return {};
+    }
+  }
+  let carrying = null;
+  const cv = new THREE.Vector3();
+  /** Puts every owned decoration at its spots on the map being shown, or where the player moved it. */
   function decorPlace() {
     const spotsAt = WK.lay?.decor;
     if (!o.world || !spotsAt || !SHOP) return;
     o.world.children.filter((ob) => ob.userData.decor).forEach((ob) => o.world.remove(ob));
-    for (const [id, , , at] of SHOP)
+    o.pickable = o.pickable.filter((ob) => !ob.userData.decor);
+    const moved = decorAt();
+    for (const [id, name, , at] of SHOP)
       if (shopOwned().includes(id))
         for (const k of at) {
-          const p = spotsAt[k];
-          if (!p) continue;
+          const p = moved[k] ?? spotsAt[k];
+          if (!p || k === carrying?.userData.at) continue; // the one in the player's hands stays there through a rebuild
           const ob = decorMake(id);
           ob.position.set(p[0], 0, p[1]);
           ob.rotation.y = p[2];
+          ob.userData.at = k;
           o.world.add(ob);
+          if (!WALL.has(id)) {
+            ob.userData.spot = { name: tr("Nhấc {x} lên", { x: tr(name) }), act: "decor" };
+            o.pickable.push(ob); // reachable with E, and never merged into the batches: it moves
+          }
         }
     WK.dirty = true; // what was bought is solid
+    invalidate();
+  }
+  function decorPick(ob) {
+    if (carrying) return;
+    carrying = ob;
+    o.world.remove(ob);
+    o.scene.add(ob);
+    WK.dirty = true; // no longer in the way
+    o.walkPrompt.innerHTML = `<kbd>E</kbd> ${tr("Đặt xuống")} · <kbd>R</kbd> ${tr("Xoay")}`;
+    o.walkPrompt.style.display = "";
+    decorStep();
+  }
+  /** Each walk frame while carrying: 1.4 m ahead of the player, on the floor they stand on. */
+  function decorStep() {
+    if (!carrying) return;
+    carrying.position.set(WK.pos.x - Math.sin(WK.camYaw) * 1.4, WK.y, WK.pos.z - Math.cos(WK.camYaw) * 1.4);
+    o.walkPrompt.style.display = "";
+  }
+  function decorTurn() {
+    if (carrying) carrying.rotation.y += Math.PI / 4;
+  }
+  function decorDrop() {
+    const ob = carrying;
+    if (!ob) return;
+    carrying = null;
+    o.scene.remove(ob);
+    o.world.updateMatrixWorld(true);
+    o.world.worldToLocal(cv.copy(ob.position));
+    ob.position.set(cv.x, 0, cv.z);
+    o.world.add(ob);
+    if (!o.pickable.includes(ob)) o.pickable.push(ob);
+    const r = (v) => Math.round(v * 100) / 100,
+      moved = decorAt();
+    moved[ob.userData.at] = [r(cv.x), r(cv.z), r(ob.rotation.y)];
+    store(`office.decorAt.${WK.map}`, JSON.stringify(moved));
+    o.walkPrompt.dataset.for = "";
+    WK.dirty = true;
     invalidate();
   }
   function showShop() {

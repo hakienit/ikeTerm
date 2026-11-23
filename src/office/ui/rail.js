@@ -206,6 +206,7 @@ export function setupRail(o) {
     WK.keys[k] = true;
     if (k === "e" && !e.repeat) walkTalk();
     if (k === "f" && !e.repeat) walkFly(!WK.fly);
+    if (k === "r" && !e.repeat) o.decorTurn(); // a decoration in hand turns (G5)
     if (k === "t" && !e.repeat) walkList();
     if (k === "n" && !e.repeat) walkNext();
     if (k >= "1" && k <= "9" && !e.repeat) walkToCheckpoint(+k - 1);

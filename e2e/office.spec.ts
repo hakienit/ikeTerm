@@ -1164,3 +1164,78 @@ test("Quick Access opens the Terminal, the Agents view or the Monitor panel from
   await page.locator("#of-quickBox").getByRole("button", { name: "Terminal" }).click();
   await expect(view.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
 });
+
+test("the player's workstation in the CEO's office: E there opens the real terminal (Workspace Mode)", async ({ page }) => {
+  await boot(page);
+  const view = page.getByRole("group", { name: "Chế độ xem" });
+  await view.getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done && (window as any).__walk.pickable?.some((p: any) => p.userData.spot?.act === "work"), null, {
+    timeout: 60000,
+  });
+  await page.locator("#of-walkview").click();
+  await page.evaluate(() => {
+    const w = (window as any).__walk,
+      at = w.pickable.find((p: any) => p.userData.spot?.act === "work").getWorldPosition(w.WK.pos.clone());
+    w.WK.pos.set(at.x, 0, at.z + 1.2);
+    w.WK.until = performance.now() + 3000;
+  });
+  await expect(page.locator("#of-walkprompt")).toContainText("Máy trạm", { timeout: 5000 });
+  await page.locator("#of-c").focus();
+  await page.keyboard.press("e");
+  await expect(view.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a bought decoration can be picked up, carried, turned and put down anywhere, and stays there", async ({ page }) => {
+  await installTauri(page, {});
+  await page.addInitScript(() => localStorage.setItem("office.shop", JSON.stringify(["globe"])));
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done && (window as any).__walk.pickable?.some((p: any) => p.userData.decor === "globe"), null, {
+    timeout: 60000,
+  });
+  await page.locator("#of-walkview").click();
+  const globe = () =>
+    page.evaluate(() => {
+      const w = (window as any).__walk,
+        g = w.world.children.find((c: any) => c.userData.decor === "globe");
+      return g ? { x: g.position.x, z: g.position.z, r: g.rotation.y } : null;
+    });
+  const before = (await globe())!;
+  // stand by it and pick it up
+  await page.evaluate(() => {
+    const w = (window as any).__walk,
+      g = w.world.children.find((c: any) => c.userData.decor === "globe"),
+      at = g.getWorldPosition(w.WK.pos.clone());
+    w.WK.pos.set(at.x, 0, at.z + 1.2);
+    w.WK.until = performance.now() + 3000;
+  });
+  await expect(page.locator("#of-walkprompt")).toContainText("Nhấc", { timeout: 5000 });
+  await page.locator("#of-c").focus();
+  await page.keyboard.press("e");
+  await expect(page.locator("#of-walkprompt")).toContainText("Đặt xuống");
+  expect(await globe()).toBeNull(); // in hand, not in the room
+  // walk two metres along x, turn it, put it down
+  await page.evaluate(() => {
+    const w = (window as any).__walk;
+    w.WK.pos.x += 2;
+    w.WK.until = performance.now() + 3000;
+  });
+  await page.keyboard.press("r");
+  await page.waitForTimeout(300);
+  await page.keyboard.press("e");
+  await expect.poll(globe).not.toBeNull(); // back in the room
+  const after = (await globe())!;
+  expect(Math.abs(after.x - before.x)).toBeGreaterThan(1.5);
+  expect(after.r).not.toBeCloseTo(before.r, 2);
+  const kept = await page.evaluate(() => JSON.parse(localStorage.getItem("office.decorAt.company") ?? "{}"));
+  expect(kept.globe[0]).toBeCloseTo(after.x, 1);
+  // and it is still there in the next session
+  await page.evaluate(() => (window as any).__walk.setWalk(false));
+  await page.reload();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.world?.children.some((c: any) => c.userData.decor === "globe"), null, { timeout: 60000 });
+  const back = (await globe())!;
+  expect(back.x).toBeCloseTo(after.x, 1);
+  expect(back.z).toBeCloseTo(after.z, 1);
+});

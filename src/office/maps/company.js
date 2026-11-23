@@ -312,6 +312,10 @@ export default (kit) => {
         // the desk, the computer that opens the company's panels, the chair behind it facing the door
         const pc = B(0.82, 0.46, 0.01, mx - 1.2, 0.86, az + 2.23, glow(0x5ad1ff));
         spot(pc, "Máy tính CEO: nhiệm vụ và cấp công ty", "ceo");
+        // the player's workstation beside it (master plan G4): E opens ikeTerm's real terminal, Workspace Mode
+        const ws = B(0.56, 0.34, 0.01, mx - 0.3, 0.86, az + 2.23, glow(0x7cf0b9));
+        spot(ws, "Máy trạm: mở Terminal", "work");
+        add(ws, B(0.62, 0.42, 0.04, mx - 0.3, 0.82, az + 2.2, 0x16161d));
         add(
           pc,
           B(2.6, 0.06, 1.1, mx - 1.2, 0.74, az + 2.4, walnut, 0.02),

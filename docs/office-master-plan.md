@@ -312,10 +312,15 @@ Items, in order:
   Done 2026-11-23: the HUD's "Truy cập nhanh" opens Terminal, Agents or the Monitor panel (the Office stays open behind
   the panel); an agent's own tab stays on its card's "Open tab". Left out: a notice for finished background tasks,
   which the Monitor panel already lists.
-- [ ] **G4 Workstation** (§6): the player's own desk; E there switches to the Terminal view on the selected repo's
+- [x] **G4 Workstation** (§6): the player's own desk; E there switches to the Terminal view on the selected repo's
   tab (Workspace Mode), and back with the Office button.
-- [ ] **G5 Free decoration** (decision above): bought decorations can be moved and turned anywhere on the floor
+  Done 2026-11-23: a second screen on the CEO's desk, "Máy trạm: mở Terminal" (the CEO's office is the player's room
+  whatever their role); E there opens the Terminal view on the tab already selected.
+- [x] **G5 Free decoration** (decision above): bought decorations can be moved and turned anywhere on the floor
   (walk view: E on an item picks it up, place it with a click), kept in `office.shop`.
+  Done 2026-11-23: E near a bought floor piece picks it up, it is carried 1.4 m ahead, R turns it 45°, E puts it down;
+  where each spot's piece went is kept per map in `office.decorAt.<map>`. The picture and the neon sign stay on their
+  walls. A rebuild while carrying keeps it in hand; leaving walk view puts it down.
 - [ ] **G6 Reception greeting** (§3): a receptionist greets a player who starts at reception; walking near a
   department, the war room, the meeting room or the CEO's computer for the first time shows a one-line hint of what
   it does (contextual discovery, no tutorial).

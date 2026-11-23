@@ -124,6 +124,7 @@ export function setupEnter(o) {
       o.lockPointer(true);
     } else {
       walkSave();
+      o.decorDrop(); // a decoration in hand goes down where the player stands (G5)
       scene.remove(walkHolder);
       WK.fly = false;
       walkUi.dataset.fly = "";
