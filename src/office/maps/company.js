@@ -645,6 +645,11 @@ export default (kit) => {
           real("drawer_cabinet", { h: 1.2 }, x1 - FW - 0.5, zF - 2.0, -Math.PI / 2);
           real("wall_clock", { w: 0.5 }, lx + 2.0, zRF + 0.77, 0, 2.4);
           roomName("Sảnh · lễ tân", lx, 3.4, zRF + 1.2);
+          // where a player who is not the CEO starts (master plan G2): in front of the desk, facing it
+          const desk = new THREE.Group();
+          desk.position.set(lx, 0, zRF + 4.3);
+          add(desk);
+          WK.reception = { at: desk, yaw: Math.PI };
           kit.roomCenters.push({ name: "Sảnh", pos: new THREE.Vector3(lx, 0.6, lz), zoom: 1.5 });
           WK.zones.push({ name: "Sảnh", x0: x0 + FW, z0: zRF, x1: x1 - FW, z1: zF });
           const hub = new THREE.Group();

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { activeMaps, OFFICE_MAPS } from "../catalog.js";
 import { store } from "../util.js";
+import { ROLES, roleOf } from "../game/role.js";
 
 /**
  * The room chips and the left rail: choose rooms to frame, the map menu and its preview.
@@ -177,6 +178,17 @@ export function setupRail(o) {
     }
     WK.pm ??= PEOPLE[store("office.pm")] ? store("office.pm") : "Business_Male_07";
     pmSel.value = WK.pm;
+    // the player's role (master plan G2), beside their character
+    if (!o.roleSel) {
+      const el3 = document.createElement("div");
+      el3.className = "dd";
+      el3.id = "of-role";
+      $("pm").after(el3);
+      o.roleSel = o.dropdown(el3, tr("Vai"), [{ items: Object.entries(ROLES) }]);
+      o.roleSel.onchange = () => o.setRole(o.roleSel.value);
+    }
+    WK.role ??= roleOf(store);
+    o.roleSel.value = WK.role;
   };
 
   const walkTyping = (e) =>

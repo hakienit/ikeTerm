@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { store } from "../util.js";
+import { roleOf } from "../game/role.js";
 
 /**
  * Walk view: entering and leaving it, where the player starts, and changing map.
@@ -35,7 +36,10 @@ export function setupEnter(o) {
     walkUi,
     walkWake,
   } = o;
-  /** Puts the player just inside the door of the map's PM room, facing out. */
+  /**
+   * Puts the player where their role starts (master plan G2): a CEO just inside the door of the CEO's office, facing
+   * out; any other role where they stood last time on this map, or at reception (the PM room on a map without one).
+   */
   function walkPlace() {
     WK.pmRoom.updateMatrixWorld(true);
     WK.pos.copy(WK.pmRoom.localToWorld((WK.pmSpawn ?? new THREE.Vector3(0.1, 0, 1.35)).clone()));
@@ -45,13 +49,22 @@ export function setupEnter(o) {
     WK.yaw = WK.lay.pmFace ?? 0; // the way out of the PM room
     WK.camYaw = WK.yaw + Math.PI;
     WK.pitch = 0.3;
-    // where the player stood last time on this map, when that spot is still free floor
+    const ceo = roleOf(store) === "ceo";
+    if (!ceo && WK.reception) {
+      WK.reception.at.updateMatrixWorld(true);
+      WK.reception.at.getWorldPosition(WK.pos);
+      WK.y = walkLevelUnder(WK.pos.x, WK.pos.z, 0);
+      WK.pos.y = 0;
+      WK.yaw = WK.reception.yaw;
+      WK.camYaw = WK.yaw + Math.PI;
+    }
+    // where the player stood last time on this map, when that spot is still free floor (never for a CEO)
     let s = null;
     try {
       s = JSON.parse(store(`office.pose.${WK.map}`) ?? "null");
     } catch {}
     if (WK.dirty) walkSolids();
-    const f = s && walkFree(s.x, s.z, s.y ?? 0);
+    const f = !ceo && s && walkFree(s.x, s.z, s.y ?? 0);
     if (f) {
       WK.pos.set(f.x, 0, f.z);
       WK.y = f.y;

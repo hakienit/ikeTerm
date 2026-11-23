@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { officePeople } from "../catalog.js";
 import { store } from "../util.js";
+import { ROLES, roleOf } from "../game/role.js";
 
 /**
  * Walk view: its state, the quality steps, and the player's own person.
@@ -15,6 +16,7 @@ export function setupWalk(o) {
     WALK_V: { get: () => WALK_V, configurable: true },
     walkHolder: { get: () => walkHolder, configurable: true },
     walkPlayer: { get: () => walkPlayer, configurable: true },
+    setRole: { get: () => setRole, configurable: true },
     walkQuality: { get: () => walkQuality, configurable: true },
     walkRig: {
       get: () => walkRig,
@@ -111,7 +113,8 @@ export function setupWalk(o) {
       [0.55, 0.55, 1],
       [-Math.PI / 2, 0, 0],
     );
-    const tag = label("Bạn · PM", { kind: "staff", size: 0.3, color: "#14110f", plate: "#ffd9a8", edge: "#ffd9a8" });
+    WK.role ??= roleOf(store);
+    const tag = label(`${o.tr("Bạn")} · ${ROLES[WK.role]}`, { kind: "staff", size: 0.3, color: "#14110f", plate: "#ffd9a8", edge: "#ffd9a8" });
     WK.pm ??= PEOPLE[store("office.pm")] ? store("office.pm") : "Business_Male_07";
     if (!PPL.loaded || !window.WALK?.fbx[WK.pm])
       return void peopleLoad()
@@ -131,5 +134,15 @@ export function setupWalk(o) {
     shadow.scale.set(0.4, 0.4, 1);
     tag.position.set(0, 2.05, 0);
     walkHolder.add(p.root, shadow, tag);
+  }
+  /** The player's role (master plan G2): kept, shown on the HUD and over the player; the start follows it. */
+  function setRole(id) {
+    if (!ROLES[id]) return;
+    WK.role = id;
+    store("office.role", id);
+    o.roleSel && (o.roleSel.value = id);
+    walkRig = null;
+    walkHolder.clear();
+    if (WK.on) walkPlayer();
   }
 }

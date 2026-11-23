@@ -320,6 +320,8 @@ export const EN = {
   // walk view, maps and people
   ...Object.fromEntries(Object.values(OFFICE_PEOPLE)),
   "Bạn · PM": "You · PM",
+  Bạn: "You",
+  Vai: "Role",
   "Phòng PM": "PM room",
   "Cửa gara": "Garage door",
   "Kệ server": "Server shelf",

@@ -426,13 +426,16 @@ test("the Office opens again in the view it was left in, walk view where the pla
   const on = () => page.evaluate(() => (window as any).__walk.WK.on as boolean);
   const pos = () => page.evaluate(() => ({ x: (window as any).__walk.WK.pos.x as number, z: (window as any).__walk.WK.pos.z as number }));
   await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  // a CEO always starts in the CEO's office (master plan G2): another role comes back where they stood
+  await page.evaluate(() => localStorage.setItem("office.role", "lead"));
   await open();
   await page.locator("#of-walkview").click();
   await expect.poll(on).toBe(true);
   const start = await pos();
-  await page.keyboard.down("w");
+  // reception starts facing the desk: step back from it, towards the door
+  await page.keyboard.down("s");
   await page.waitForTimeout(1200);
-  await page.keyboard.up("w");
+  await page.keyboard.up("s");
   await page.waitForTimeout(800); // comes to rest, which keeps the spot
   const left = await pos();
   expect(Math.hypot(left.x - start.x, left.z - start.z)).toBeGreaterThan(1);
@@ -496,8 +499,8 @@ test("in walk view, moving the mouse over the scene looks around without a click
   await page.mouse.move(mid.x, mid.y);
   const y0 = await yaw();
   await page.mouse.move(mid.x + 120, mid.y, { steps: 6 }); // no button pressed
-  const y1 = await yaw();
-  expect(y1).toBeLessThan(y0 - 0.1);
+  // the look eases in over a few frames
+  await expect.poll(yaw, { timeout: 3000 }).toBeLessThan(y0 - 0.1);
   // at the right edge the view keeps turning while the mouse rests there
   await page.mouse.move(box.x + box.width - 4, mid.y, { steps: 6 });
   const y2 = await yaw();
@@ -1099,4 +1102,47 @@ test("the environment panel lists the real Claude setup with each item's state, 
   expect((await callsTo(page, "claude_setup")).length).toBeGreaterThan(0);
   await page.locator("#of-env").click();
   await expect(box).toBeHidden();
+});
+
+test("the player picks a role (CEO by default): a CEO starts in the CEO's office, other roles at reception or where they stood", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done, null, { timeout: 60000 });
+  const zone = () =>
+    page.evaluate(() => {
+      const WK = (window as any).__walk.WK;
+      return WK.zones.find((z: any) => WK.pos.x > z.x0 && WK.pos.x < z.x1 && WK.pos.z > z.z0 && WK.pos.z < z.z1)?.name ?? null;
+    });
+  // the start is where a new session of the Office places the player: open it again from a fresh page
+  const enter = async () => {
+    await page.reload();
+    await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+    await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done, null, { timeout: 60000 });
+    await page.evaluate(() => (window as any).__walk.setWalk(true));
+    await page.waitForFunction(() => (window as any).__walk.WK.placed);
+  };
+  // default: CEO, in the CEO's office, and the HUD says so
+  await expect(page.locator("#of-role")).toContainText("CEO");
+  await enter();
+  expect(await zone()).toBe("Phòng CEO");
+  // a Tech Lead with no saved spot starts at reception
+  await page.evaluate(() => (window as any).__walk.setRole("lead"));
+  await expect(page.locator("#of-role")).toContainText("Tech Lead");
+  await page.evaluate(() => (window as any).__walk.setWalk(false)); // leaving walk view saves no spot on the way out
+  await page.evaluate(() => localStorage.removeItem("office.pose.company"));
+  await enter();
+  expect(await zone()).toBe("Sảnh");
+  expect(await page.evaluate(() => localStorage.getItem("office.role"))).toBe("lead");
+  // ... and where they stood last time once there is such a spot
+  await page.evaluate(() => (window as any).__walk.setWalk(false));
+  await page.evaluate(() => {
+    const WK = (window as any).__walk.WK, z = WK.zones.find((z: any) => z.name === "Khu phố");
+    localStorage.setItem("office.pose.company", JSON.stringify({ x: (z.x0 + z.x1) / 2, y: 0, z: (z.z0 + z.z1) / 2, yaw: 0, camYaw: 3.14, pitch: 0.3 }));
+  });
+  await enter();
+  expect(await zone()).toBe("Khu phố");
+  // a CEO always starts in the CEO's office
+  await page.evaluate(() => (window as any).__walk.setRole("ceo"));
+  await enter();
+  expect(await zone()).toBe("Phòng CEO");
 });

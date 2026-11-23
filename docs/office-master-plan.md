@@ -301,8 +301,12 @@ Items, in order:
   hooks and plugins) and ~/.claude.json (user MCP servers); an MCP server shows only its transport and a hook only its
   event and count, so no command, URL, token or header reaches the page. The HUD's "Môi trường" opens the panel,
   grouped by kind. Project MCP servers (`.mcp.json`) and plugin skills are not read yet.
-- [ ] **G2 Player role** (§1.2): a role picker (default CEO) in the Office's settings; the HUD shows the role; the
+- [x] **G2 Player role** (§1.2): a role picker (default CEO) in the Office's settings; the HUD shows the role; the
   start follows the role (above). The role is a starting point, not a limit: every action stays open to every role.
+  Done 2026-11-23: "Vai" beside the character picker (`office.role`, `src/office/game/role.js`: CEO, CTO, Engineering
+  Manager, Tech Lead, Software Architect, Senior Developer); the player's tag reads "Bạn · <role>". A CEO always starts
+  just inside the CEO's office; another role where they stood last time, else in front of the reception desk facing it
+  (`WK.reception`, set by the company map).
 - [ ] **G3 Quick Access** (§10): one HUD button opens, from anywhere in the Office, the agent's tab in Terminal, the
   Agents view, or the Monitor panel; a finished background task's notice leads there too.
 - [ ] **G4 Workstation** (§6): the player's own desk; E there switches to the Terminal view on the selected repo's

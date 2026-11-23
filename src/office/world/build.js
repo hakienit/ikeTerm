@@ -183,6 +183,7 @@ export function setupBuild(o) {
     WK.map ??= asked || store("office.map");
     if (!o.MAPS[WK.map] || (WK.map !== asked && !on.includes(WK.map))) ((WK.map = on[0]), (WK.respawn = true));
     WK.zones = [];
+    WK.reception = null; // set by a map with a reception desk
     WK.pmSpawn = null;
     const LAY = (WK.lay = o.MAPS[WK.map].layout({ T, plans, LW, LD, st, GAP, YD, maxD, rowW, glassMap }));
     DIR.set(...(LAY.dir ?? [1, 0.95, 1.1])).normalize(); // a tall map looks from lower down, into its floors
