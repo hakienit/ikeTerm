@@ -2163,6 +2163,12 @@ test("the custom theme can be see-through and show a picture behind the app, kee
   // Surfaces get the opacity; dialogs and menus stay solid.
   await expect.poll(() => htmlVar(page, "--background")).toMatch(/^#[0-9a-f]{6}80$/);
   expect(await htmlVar(page, "--popover")).toMatch(/^#[0-9a-f]{6}$/);
+  // Each surface paints its opacity once: the app shell and the terminal viewport under the panes paint nothing, or the layers would stack up to near solid.
+  await page.keyboard.press("Escape");
+  const shell = page.locator("[data-app-shell]");
+  await expect(shell).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector(".xterm-viewport")!).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  await page.getByRole("button", { name: "Cài đặt" }).click();
   await page.getByRole("button", { name: "Chọn ảnh hoặc video…" }).click();
   const media = page.locator("#app-backdrop img");
   await expect(media).toHaveCSS("object-fit", "cover");
@@ -2172,6 +2178,8 @@ test("the custom theme can be see-through and show a picture behind the app, kee
   await page.getByRole("radio", { name: /^Midnight Indigo\./ }).click();
   await expect(page.locator("#app-backdrop")).toHaveCount(0);
   expect(await htmlVar(page, "--background")).toBe("#0b0b10");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-app-shell]")).toHaveCSS("background-color", "rgb(11, 11, 16)");
 });
 
 test("Settings > Appearance lists six themes and a custom one, applies one at once, and keeps it after a reload", async ({ page }) => {

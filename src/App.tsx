@@ -610,7 +610,7 @@ export default function App() {
 
   return (
     <>
-      <div className="flex h-full flex-col bg-background text-foreground" inert={settingsOpen}>
+      <div data-app-shell className="flex h-full flex-col bg-(--shell) text-foreground" inert={settingsOpen}>
         <div className="flex min-h-0 flex-1 [&:has(>[data-changes-full])>[data-workspace]]:hidden">
           {/* The Office has its own room list, so the sidebar would only repeat it. */}
           {view !== "office" && (

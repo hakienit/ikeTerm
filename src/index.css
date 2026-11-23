@@ -121,6 +121,7 @@
   --sidebar-border: oklch(1 0 0 / 7%);
   --sidebar-ring: oklch(0.64 0.17 277);
   --terminal: #08080b;
+  --shell: var(--background);
   --state-waiting: #f5a524;
   --state-busy: #3ecf8e;
   --state-shell: #8b8bf7;
@@ -132,9 +133,10 @@
 .xterm {
   padding: 6px 2px 6px 8px;
 }
-/* xterm paints its scroll area black. Match the pane so the padding does not show as a frame. */
+/* xterm paints its scroll area black. Let the pane's own background show, so the padding does not show as a frame
+   and a see-through pane is not painted twice. */
 .xterm .xterm-viewport {
-  background-color: var(--terminal) !important;
+  background-color: transparent !important;
   /* macOS shows the viewport's native scrollbar (a wide white bar) when a mouse is attached. xterm draws its own slider, so hide the native one. Wheel and touchpad scrolling still work. */
   scrollbar-width: none;
 }

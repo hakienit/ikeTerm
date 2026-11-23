@@ -332,6 +332,8 @@ export function cssVars(t: Theme): Record<string, string> {
   const see = (c: string) => (seeThrough(t) ? alpha(c, t.opacity!) : c);
   return {
     "--background": see(p.bg),
+    // The app shell lies under every surface; see-through, it paints nothing, so each surface's opacity counts once instead of stacking.
+    "--shell": seeThrough(t) ? "transparent" : p.bg,
     "--foreground": p.text,
     "--card": see(p.side),
     "--card-foreground": p.text,
