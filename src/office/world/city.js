@@ -188,6 +188,59 @@ export function setupCity(o) {
     for (const [mat, v] of NIGHT.extra ?? []) mat.emissiveIntensity = v * k;
     o.invalidate();
   }
+  // Riders near the player are people (master plan H5 step 5): an avatar posed in a sitting clip, its skin baked into a
+  // plain mesh once, then instanced. At most RIDERS_MAX within RIDERS_NEAR metres: an avatar is some 10,000 triangles.
+  const RIDER_CLIP = "sit_table_idle_relaxed_01",
+    RIDERS_MAX = 48,
+    RIDERS_NEAR = 75,
+    ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+  function bakeRiders() {
+    const all = Object.keys(window.WALK.fbx ?? {}),
+      casual = all.filter((id) => !/Business/.test(id)),
+      ids = (casual.length >= 3 ? casual : all).slice(0, 4);
+    if (!ids.length) throw new Error("no avatars");
+    const v = new THREE.Vector3(),
+      sets = [];
+    for (const id of ids) {
+      const p = o.person(id);
+      p.mixer.clipAction(o.personClip(RIDER_CLIP, p.restY)).play();
+      p.mixer.update(0.3);
+      p.root.updateMatrixWorld(true);
+      const parts = [],
+        box = new THREE.Box3();
+      p.root.traverse((n) => {
+        if (!n.isSkinnedMesh) return;
+        const src = n.geometry,
+          pos = src.attributes.position,
+          out = new Float32Array(pos.count * 3);
+        for (let i = 0; i < pos.count; i++) {
+          n.getVertexPosition(i, v).applyMatrix4(n.matrixWorld);
+          out.set([v.x, v.y, v.z], i * 3);
+          box.expandByPoint(v);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(out, 3));
+        if (src.attributes.uv) geo.setAttribute("uv", src.attributes.uv);
+        geo.setIndex(src.index);
+        for (const gr of src.groups) geo.addGroup(gr.start, gr.count, gr.materialIndex);
+        geo.computeVertexNormals();
+        parts.push([geo, n.material]);
+      });
+      // seated on the scooter: feet on the footboard, the hips over the seat, facing the way it goes
+      const c = box.getCenter(new THREE.Vector3());
+      const meshes = parts.map(([geo, mat]) => {
+        geo.translate(-c.x, 0.4 - box.min.y, -c.z).rotateY(RIDER_YAW).translate(0, 0, -0.12);
+        const m = new THREE.InstancedMesh(geo, mat, Math.ceil(RIDERS_MAX / ids.length) + 1);
+        m.count = 0;
+        m.frustumCulled = false;
+        CITY.fine.add(m);
+        return m;
+      });
+      sets.push({ meshes, n: 0, top: 0.4 + box.max.y - box.min.y });
+    }
+    TRAFFIC.riderSets = sets;
+  }
+  const RIDER_YAW = 0; // the sitting clip faces +z, the way the scooter goes
   function stepCity(dt) {
     if (CITY.group) {
       // the street's cells near the player; the overview draws them all
@@ -203,6 +256,17 @@ export function setupCity(o) {
     if (CITY.group && !CITY.photos && o.PPL?.ktx2) swapPhotos();
     if (CITY.fine) CITY.fine.visible = !!WK.on;
     if (!CITY.group?.parent || !WK.on || !TRAFFIC.list.length) return;
+    if (!TRAFFIC.riderSets && !TRAFFIC.noRiders && o.PPL?.loaded && window.WALK?.clips?.[RIDER_CLIP]) {
+      try {
+        bakeRiders();
+      } catch (e) {
+        TRAFFIC.noRiders = true; // the plain figures stay
+        console.warn("city riders", e);
+      }
+    }
+    for (const set of TRAFFIC.riderSets ?? []) set.n = 0;
+    let real = 0;
+    const me = WK.fly ? WK.flyPos : WK.pos;
     const counts = { bike: 0, car: 0 };
     for (const v of TRAFFIC.list) {
       v.d += v.speed * dt * v.dir;
@@ -229,13 +293,30 @@ export function setupCity(o) {
       tm.compose(tv.set(x, G0 + 0.06, z), tq, ts);
       const mesh = v.kind === "bike" ? TRAFFIC.bikes : TRAFFIC.cars;
       mesh.setMatrixAt(counts[v.kind], tm);
-      (v.kind === "car" ? TRAFFIC.carGlass : TRAFFIC.riders).setMatrixAt(counts[v.kind], tm);
+      if (v.kind === "car") TRAFFIC.carGlass.setMatrixAt(counts.car, tm);
+      else {
+        // near the player a rider is a person (bakeRiders), farther off the plain figure
+        const sets = TRAFFIC.riderSets,
+          near = sets && real < RIDERS_MAX && (x - me.x) ** 2 + (z - me.z) ** 2 < RIDERS_NEAR ** 2;
+        if (near) {
+          const set = sets[real % sets.length];
+          for (const m of set.meshes) m.setMatrixAt(set.n, tm);
+          set.n++;
+          real++;
+          TRAFFIC.riders.setMatrixAt(counts.bike, ZERO); // its plain figure is put away
+        } else TRAFFIC.riders.setMatrixAt(counts.bike, tm);
+      }
       counts[v.kind]++;
     }
     TRAFFIC.bikes.instanceMatrix.needsUpdate = true;
     TRAFFIC.cars.instanceMatrix.needsUpdate = true;
     TRAFFIC.carGlass.instanceMatrix.needsUpdate = true;
     TRAFFIC.riders.instanceMatrix.needsUpdate = true;
+    for (const set of TRAFFIC.riderSets ?? [])
+      for (const m of set.meshes) {
+        m.count = set.n;
+        m.instanceMatrix.needsUpdate = true;
+      }
   }
   /** The city on the walk minimap: buildings and water round the player from the collision grid. */
   function cityMap(g, toMap, me, R, K) {
@@ -287,95 +368,369 @@ export function setupCity(o) {
   };
   let seed = 7;
   const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
-  // one bay (4 m) of a shophouse's upper floor (3.3 m): plastered wall, a tall window with a frame, a balcony rail
-  const shopUpper = () =>
-    canvasTex(256, 212, (g, w, h) => {
-      g.fillStyle = "#ffffff";
-      g.fillRect(0, 0, w, h);
-      g.fillStyle = "#e9e6e0"; // the floor slab's edge
-      g.fillRect(0, h - 14, w, 14);
-      const wx = 46,
-        wy = 30,
-        ww = w - 92,
-        wh = h - 76;
-      g.fillStyle = "#cfc7bb";
-      g.fillRect(wx - 6, wy - 6, ww + 12, wh + 12);
-      const gl = g.createLinearGradient(0, wy, 0, wy + wh);
-      gl.addColorStop(0, "#9fb4c4");
-      gl.addColorStop(1, "#4d5c68");
-      g.fillStyle = gl;
-      g.fillRect(wx, wy, ww, wh);
-      g.fillStyle = "#e9e6e0";
-      g.fillRect(wx + ww / 2 - 3, wy, 6, wh);
-      g.fillRect(wx, wy + wh * 0.38, ww, 5);
-      // the balcony: a slab and a rail of black iron bars
-      g.fillStyle = "#d8d3ca";
-      g.fillRect(10, h - 30, w - 20, 8);
-      g.fillStyle = "#2a2b2e";
-      g.fillRect(10, h - 62, w - 20, 4);
-      for (let x = 14; x < w - 12; x += 12) g.fillRect(x, h - 62, 3, 34);
+  // Weather on a wall cell: fine grain, rain streaks under the ledges, grime at the foot. Real walls are never one tone.
+  const weather = (g, x, y, w, h, k = 1) => {
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = rnd() < 0.5 ? `rgba(0,0,0,${0.035 * k})` : `rgba(255,255,255,${0.04 * k})`;
+      g.fillRect(x + rnd() * w, y + rnd() * h, 1 + rnd() * 2, 1 + rnd() * 2);
+    }
+    for (let i = 0; i < 7; i++) {
+      const sx = x + rnd() * w,
+        len = h * (0.25 + rnd() * 0.5),
+        gr = g.createLinearGradient(0, y, 0, y + len);
+      gr.addColorStop(0, `rgba(60,52,40,${0.16 * k})`);
+      gr.addColorStop(1, "rgba(60,52,40,0)");
+      g.fillStyle = gr;
+      g.fillRect(sx, y, 3 + rnd() * 7, len);
+    }
+    const foot = g.createLinearGradient(0, y + h - 26, 0, y + h);
+    foot.addColorStop(0, "rgba(40,36,30,0)");
+    foot.addColorStop(1, `rgba(40,36,30,${0.2 * k})`);
+    g.fillStyle = foot;
+    g.fillRect(x, y + h - 26, w, 26);
+  };
+  /** An air conditioner's outdoor unit: a box with its fan grille, a stain under it. */
+  const acUnit = (g, x, y) => {
+    g.fillStyle = "rgba(50,44,36,0.25)";
+    g.fillRect(x + 6, y + 30, 8, 46);
+    g.fillStyle = "#d9d9d4";
+    g.fillRect(x, y, 44, 32);
+    g.fillStyle = "#b9b9b4";
+    g.fillRect(x, y + 28, 44, 4);
+    g.strokeStyle = "#8d8d88";
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(x + 17, y + 15, 11, 0, 7);
+    g.stroke();
+    for (let k = 0; k < 4; k++) g.fillRect(x + 33, y + 6 + k * 6, 8, 2);
+  };
+  /** Pot plants along a balcony's rail. */
+  const plants = (g, x, y, w) => {
+    for (let px = x + 8; px < x + w - 10; px += 22 + rnd() * 14) {
+      g.fillStyle = ["#a2553b", "#8e8a80", "#b5653f"][Math.floor(rnd() * 3)];
+      g.fillRect(px, y - 8, 14, 10);
+      for (let k = 0; k < 9; k++) {
+        g.fillStyle = ["#3f7a34", "#4f8f3d", "#2f6a2c", "#6aa24a"][Math.floor(rnd() * 4)];
+        g.beginPath();
+        g.ellipse(px + 7 + (rnd() - 0.5) * 16, y - 12 - rnd() * 16, 6, 4, rnd() * 3, 0, 7);
+        g.fill();
+      }
+    }
+  };
+  // A shophouse's upper floor, 4 m × 3.3 m a bay: four bays by two floors, each its own (shutters, an air conditioner,
+  // a balcony of iron, masonry or glass, plants, washing). The window stands at the same place in all of them: the
+  // night's lit windows (litTex) are laid over it.
+  const shopUpper = () => {
+    const t = canvasTex(1024, 424, (g) => {
+      for (let f = 0; f < 2; f++)
+        for (let b = 0; b < 4; b++) {
+          const x0 = b * 256,
+            y0 = f * 212,
+            v = (b + f * 2) % 4,
+            w = 256,
+            h = 212;
+          g.save();
+          g.translate(x0, y0);
+          g.fillStyle = "#ffffff";
+          g.fillRect(0, 0, w, h);
+          weather(g, 0, 0, w, h);
+          g.fillStyle = "#e3dfd7"; // the floor slab's edge
+          g.fillRect(0, h - 14, w, 14);
+          const wx = 46,
+            wy = 30,
+            ww = w - 92,
+            wh = h - 76;
+          g.fillStyle = "#c9c1b4";
+          g.fillRect(wx - 6, wy - 6, ww + 12, wh + 12);
+          const gl = g.createLinearGradient(0, wy, 0, wy + wh);
+          gl.addColorStop(0, "#93a9ba");
+          gl.addColorStop(1, "#414f5a");
+          g.fillStyle = gl;
+          g.fillRect(wx, wy, ww, wh);
+          if (v === 1) {
+            // louvred wooden shutters, one leaf folded back on each side
+            for (const sx of [wx, wx + ww - 46]) {
+              g.fillStyle = ["#3f6f66", "#6b4a32"][f];
+              g.fillRect(sx, wy, 46, wh);
+              g.fillStyle = "rgba(0,0,0,0.28)";
+              for (let yy = wy + 4; yy < wy + wh - 2; yy += 7) g.fillRect(sx + 4, yy, 38, 2);
+            }
+          } else if (v === 2) {
+            // a sliding aluminium window, a curtain drawn half across
+            g.fillStyle = "#e6dcc6";
+            g.fillRect(wx + 4, wy + 4, ww * 0.42, wh - 8);
+            g.fillStyle = "rgba(0,0,0,0.08)";
+            for (let cx = wx + 10; cx < wx + ww * 0.42; cx += 12) g.fillRect(cx, wy + 4, 3, wh - 8);
+            g.fillStyle = "#b8bcc0";
+            g.fillRect(wx + ww / 2 - 2, wy, 4, wh);
+          } else {
+            g.fillStyle = "#e9e6e0";
+            g.fillRect(wx + ww / 2 - 3, wy, 6, wh);
+            g.fillRect(wx, wy + wh * 0.38, ww, 5);
+          }
+          if (v === 2 || (v === 0 && f)) acUnit(g, 208, 112);
+          // the balcony
+          g.fillStyle = "#d3cec5";
+          g.fillRect(10, h - 30, w - 20, 8);
+          if (v === 1) {
+            g.fillStyle = "#f4f1ea"; // a masonry parapet with a band
+            g.fillRect(10, h - 64, w - 20, 34);
+            g.fillStyle = "rgba(0,0,0,0.12)";
+            g.fillRect(10, h - 64, w - 20, 4);
+            weather(g, 10, h - 64, w - 20, 34, 1.4);
+          } else if (v === 2) {
+            g.fillStyle = "rgba(150,185,200,0.55)"; // glass
+            g.fillRect(10, h - 62, w - 20, 32);
+            g.fillStyle = "#c9cdd0";
+            g.fillRect(10, h - 64, w - 20, 4);
+          } else {
+            g.fillStyle = "#2a2b2e";
+            g.fillRect(10, h - 62, w - 20, 4);
+            for (let x = 14; x < w - 12; x += 12) g.fillRect(x, h - 62, 3, 34);
+          }
+          if (v === 3 || (v === 1 && !f)) plants(g, 10, h - 60, w - 20);
+          if (v === 3 && f) {
+            // washing on a line
+            g.fillStyle = "#3a3a3a";
+            g.fillRect(50, wy + 20, 150, 1);
+            for (let k = 0; k < 5; k++) {
+              g.fillStyle = ["#d8dde6", "#c44d4d", "#3b6ea5", "#e6d9a8", "#5c8f6a"][k];
+              g.fillRect(58 + k * 28, wy + 21, 20, 30 + (k % 2) * 10);
+            }
+          }
+          g.restore();
+        }
     });
-  // shopfronts along a street: four bays, each its own trade (awning, sign, goods, a half-open shutter)
-  // `lit`: what glows by night (the back-lit sign and the shop's inside), black elsewhere
-  const shopGround = (lit = false) =>
-    canvasTex(1024, 256, (g, w, h) => {
-      const AW = ["#c0392b", "#1f6f8b", "#e1a12b", "#2e7d4f", "#7a3f8f", "#d35400", "#34495e", "#b03a5b"];
-      const SIGN = ["#f4d03f", "#ffffff", "#e74c3c", "#3498db", "#f39c12", "#ecf0f1"];
-      for (let b = 0; b < 4; b++) {
+    t.repeat.set(1 / 4, 1 / 2);
+    return t;
+  };
+  // Shopfronts along a street: eight bays of 4 m, each its own trade, as on a Vietnamese street: a café open to the
+  // pavement, a shuttered shop, phones, a pharmacy, phở, clothes, a motorbike repairer, a minimart.
+  // `lit`: what glows by night (the back-lit signs and the shops' insides), black elsewhere.
+  const shopGround = (lit = false) => {
+    const t = canvasTex(2048, 256, (g, W, h) => {
+      const SHOPS = [
+        { name: "CÀ PHÊ MUỐI", sub: "Trà · Sinh tố", sign: "#5b3a22", ink: "#f3e3c2", kind: "open", in0: "#6a4a30", in1: "#2c1f16", awn: "#7a4a2a" },
+        { name: "TẠP HÓA CÔ BA", sub: "", sign: "#e8e2d2", ink: "#b3261e", kind: "shutter" },
+        { name: "ĐIỆN THOẠI", sub: "Sửa chữa · Phụ kiện", sign: "#0d57b3", ink: "#ffffff", kind: "glass", in0: "#f4f7fb", in1: "#c9d3df" },
+        { name: "NHÀ THUỐC", sub: "Pharmacy", sign: "#ffffff", ink: "#0f8a4b", kind: "glass", in0: "#f2fbf4", in1: "#bfe0c9", cross: true },
+        { name: "PHỞ · BÚN BÒ", sub: "Cơm gà · Mì Quảng", sign: "#c1201a", ink: "#ffe14a", kind: "open", in0: "#8a6a45", in1: "#3a2a1c", awn: "#c1201a", stall: true },
+        { name: "THỜI TRANG", sub: "Sale 50%", sign: "#1c1c1c", ink: "#f0d9b0", kind: "glass", in0: "#efe7dc", in1: "#b9a996", dolls: true },
+        { name: "SỬA XE MÁY", sub: "Rửa xe · Thay nhớt", sign: "#f2c21a", ink: "#1d1d1d", kind: "open", in0: "#4a4640", in1: "#1b1a18", awn: "#3a5f8a", tyres: true },
+        { name: "SIÊU THỊ MINI", sub: "Mở cửa 24/7", sign: "#12813f", ink: "#ffffff", kind: "glass", in0: "#f6f6ee", in1: "#c7cbb7", shelves: true },
+      ];
+      SHOPS.forEach((s, b) => {
         const x = b * 256;
         g.fillStyle = lit ? "#000000" : "#ffffff";
         g.fillRect(x, 0, 256, h);
+        if (!lit) weather(g, x, 0, 256, h, 1.2);
+        const dark = lit && s.kind === "shutter"; // a closed shop is dark by night
         // the sign board over the opening
-        g.fillStyle = SIGN[(b * 5 + 1) % SIGN.length];
-        g.fillRect(x + 10, 6, 236, 44);
-        g.fillStyle = "#222";
-        g.font = "bold 26px sans-serif";
-        g.fillText(["CÀ PHÊ", "TẠP HÓA", "NHÀ HÀNG", "THỜI TRANG", "ĐIỆN THOẠI", "NHÀ THUỐC", "BÁNH MÌ", "SPA"][(b * 3 + 2) % 8], x + 22, 38);
-        // the awning: a striped canvas
-        for (let s = 0; s < 12; s++) {
-          g.fillStyle = lit ? "#0b0906" : s % 2 ? AW[(b * 3) % AW.length] : "#f2efe8";
-          g.fillRect(x + 6 + s * 20, 56, 20, 26);
+        if (!dark) {
+          g.fillStyle = lit && s.sign === "#1c1c1c" ? "#30302c" : s.sign;
+          g.fillRect(x + 8, 6, 240, 50);
+          g.strokeStyle = lit ? "#000" : "rgba(0,0,0,0.35)";
+          g.lineWidth = 2;
+          g.strokeRect(x + 9, 7, 238, 48);
+          g.fillStyle = s.ink;
+          g.font = `bold ${s.name.length > 11 ? 22 : 27}px sans-serif`;
+          g.textAlign = "center";
+          g.fillText(s.name, x + 128, s.sub ? 32 : 40);
+          if (s.sub) {
+            g.font = "13px sans-serif";
+            g.fillText(s.sub, x + 128, 49);
+          }
+          g.textAlign = "left";
+          if (s.cross) {
+            g.fillStyle = "#0f8a4b";
+            g.fillRect(x + 20, 16, 8, 26);
+            g.fillRect(x + 11, 25, 26, 8);
+          }
+        } else {
+          g.fillStyle = "#000";
+          g.fillRect(x + 8, 6, 240, 50);
         }
-        // the opening: a warm-lit interior with shelves and goods, a rolled shutter on top
-        g.fillStyle = lit ? "#000000" : "#6d6a66";
-        g.fillRect(x + 14, 84, 228, 14);
-        const gi = g.createLinearGradient(0, 98, 0, h);
-        gi.addColorStop(0, lit ? "#ffe2b4" : "#5a4636");
-        gi.addColorStop(1, lit ? "#a87d4e" : "#2a211b");
-        g.fillStyle = gi;
-        g.fillRect(x + 14, 98, 228, h - 104);
-        for (let r = 0; r < 4; r++) {
-          g.fillStyle = "#8a7360";
-          g.fillRect(x + 22, 116 + r * 34, 212, 4);
-          for (let k = 0; k < 9; k++) {
-            g.fillStyle = ["#e6c27a", "#d1553f", "#5b8fb9", "#6fae6a", "#f0e6d2"][(k + r + b) % 5];
-            g.fillRect(x + 26 + k * 23, 96 + r * 34, 16, 20);
+        // an awning over the pavement
+        if (s.awn) {
+          for (let k = 0; k < 12; k++) {
+            g.fillStyle = lit ? "#0b0906" : k % 2 ? s.awn : "#efe9dc";
+            g.fillRect(x + 6 + k * 20.3, 58, 20.3, 22);
+          }
+          if (!lit) {
+            g.fillStyle = "rgba(0,0,0,0.25)";
+            g.fillRect(x + 6, 78, 244, 3);
           }
         }
+        const top = 84,
+          ox = x + 14,
+          ow = 228,
+          oh = h - top - 8;
+        if (s.kind === "shutter") {
+          // a rolled steel shutter, pulled down: ribs, a handle, rust at its foot
+          g.fillStyle = lit ? "#030303" : "#9aa0a4";
+          g.fillRect(ox, top, ow, oh);
+          if (!lit) {
+            for (let yy = top; yy < top + oh; yy += 6) {
+              g.fillStyle = "rgba(0,0,0,0.2)";
+              g.fillRect(ox, yy + 4, ow, 2);
+              g.fillStyle = "rgba(255,255,255,0.18)";
+              g.fillRect(ox, yy, ow, 1);
+            }
+            g.fillStyle = "#4b4f52";
+            g.fillRect(ox + ow / 2 - 14, top + oh - 22, 28, 6);
+            const rust = g.createLinearGradient(0, top + oh - 40, 0, top + oh);
+            rust.addColorStop(0, "rgba(120,70,30,0)");
+            rust.addColorStop(1, "rgba(120,70,30,0.4)");
+            g.fillStyle = rust;
+            g.fillRect(ox, top + oh - 40, ow, 40);
+          }
+        } else {
+          // the inside, lit warm or white; the rolled shutter's box on top
+          g.fillStyle = lit ? "#000" : "#6d6a66";
+          g.fillRect(ox, top, ow, 12);
+          const gi = g.createLinearGradient(0, top + 12, 0, h);
+          gi.addColorStop(0, lit ? (s.kind === "glass" ? "#ffffff" : "#ffe2b4") : s.in0);
+          gi.addColorStop(1, lit ? (s.kind === "glass" ? "#c9d2da" : "#a87d4e") : s.in1);
+          g.fillStyle = gi;
+          g.fillRect(ox, top + 12, ow, oh - 12);
+          const dim = lit ? 0.9 : 1;
+          g.globalAlpha = dim;
+          if (s.shelves || s.kind === "glass") {
+            // shelves of goods at the back
+            for (let r = 0; r < 3; r++) {
+              g.fillStyle = "#8f8f8a";
+              g.fillRect(ox + 10, top + 44 + r * 34, ow - 20, 3);
+              if (s.shelves || s.cross)
+                for (let k = 0; k < 14; k++) {
+                  g.fillStyle = ["#e6c27a", "#d1553f", "#5b8fb9", "#6fae6a", "#f0e6d2", "#ffffff"][(k * 5 + r * 3 + b) % 6];
+                  g.fillRect(ox + 14 + k * 14.6, top + 24 + r * 34, 10, 20);
+                }
+            }
+          }
+          if (s.dolls)
+            for (const dx of [50, 114, 178]) {
+              // mannequins in the window
+              g.fillStyle = ["#b23b3b", "#2f4f7f", "#d9c9a8"][(dx / 64) | 0];
+              g.fillRect(ox + dx - 12, top + 52, 24, 58);
+              g.fillStyle = "#e7d2bd";
+              g.beginPath();
+              g.arc(ox + dx, top + 40, 9, 0, 7);
+              g.fill();
+              g.fillStyle = "#3a3a3a";
+              g.fillRect(ox + dx - 9, top + 110, 18, 42);
+            }
+          if (s.kind === "open" && !s.tyres) {
+            // low tables and stools just inside, a counter at the back
+            g.fillStyle = "#5a4634";
+            g.fillRect(ox + 130, top + 50, 90, 46);
+            g.fillStyle = "#d9d2c4";
+            g.fillRect(ox + 136, top + 26, 78, 22); // the menu board
+            for (const tx of [26, 84]) {
+              g.fillStyle = "#b9b3a6";
+              g.fillRect(ox + tx, top + 118, 40, 5);
+              g.fillRect(ox + tx + 18, top + 123, 4, 28);
+              g.fillStyle = "#c7302b";
+              g.fillRect(ox + tx - 12, top + 136, 12, 16);
+              g.fillRect(ox + tx + 40, top + 136, 12, 16);
+            }
+          }
+          if (s.stall) {
+            // the cook's steel stall on the pavement's edge: glass case, pots
+            g.fillStyle = "#c9ced1";
+            g.fillRect(ox + 4, top + 74, 96, 82);
+            g.fillStyle = "rgba(190,220,235,0.7)";
+            g.fillRect(ox + 8, top + 44, 88, 30);
+            g.fillStyle = "#8a8f92";
+            g.beginPath();
+            g.ellipse(ox + 30, top + 74, 16, 6, 0, 0, 7);
+            g.ellipse(ox + 70, top + 74, 16, 6, 0, 0, 7);
+            g.fill();
+          }
+          if (s.tyres) {
+            for (let k = 0; k < 4; k++) {
+              g.strokeStyle = "#0f0f0f";
+              g.lineWidth = 9;
+              g.beginPath();
+              g.ellipse(ox + 40, top + 140 - k * 14, 24, 7, 0, 0, 7);
+              g.stroke();
+            }
+            g.fillStyle = "#b3261e"; // a tool chest
+            g.fillRect(ox + 150, top + 96, 56, 60);
+            g.fillStyle = "#1d1d1d";
+            for (let k = 0; k < 4; k++) g.fillRect(ox + 154, top + 104 + k * 13, 48, 2);
+          }
+          g.globalAlpha = 1;
+          if (s.kind === "glass") {
+            // the shop window: aluminium frame, a double door, a sky reflection
+            g.fillStyle = lit ? "#111" : "#b9bec2";
+            g.fillRect(ox, top + 12, ow, 4);
+            g.fillRect(ox + ow / 2 - 2, top + 12, 4, oh - 12);
+            g.fillRect(ox + ow / 4, top + 12, 3, oh - 12);
+            g.fillRect(ox + (ow * 3) / 4, top + 12, 3, oh - 12);
+            if (!lit) {
+              g.fillStyle = "rgba(255,255,255,0.14)";
+              g.beginPath();
+              g.moveTo(ox, top + 30);
+              g.lineTo(ox + ow, top + 12);
+              g.lineTo(ox + ow, top + 60);
+              g.lineTo(ox, top + 96);
+              g.fill();
+            }
+          }
+        }
+        // the party walls and the step
         g.fillStyle = lit ? "#000000" : "#cfc8bd";
         g.fillRect(x, 0, 6, h);
         g.fillRect(x + 250, 0, 6, h);
+        g.fillStyle = lit ? "#000000" : "#a9a49a";
+        g.fillRect(x, h - 8, 256, 8);
+      });
+    });
+    t.repeat.set(1 / 2, 1); // the wall's uvs count four bays a unit
+    return t;
+  };
+  // an apartment or office block: banded floors with two windows a bay, four bays each its own
+  const blockFacade = () => {
+    const t = canvasTex(1024, 212, (g) => {
+      for (let b = 0; b < 4; b++) {
+        const w = 256,
+          h = 212;
+        g.save();
+        g.translate(b * 256, 0);
+        g.fillStyle = "#ffffff";
+        g.fillRect(0, 0, w, h);
+        weather(g, 0, 0, w, h);
+        g.fillStyle = "#d8d4cc";
+        g.fillRect(0, h - 22, w, 22);
+        for (const x of [22, 136]) {
+          g.fillStyle = "#c4bdb2";
+          g.fillRect(x - 4, 36, 106, 120);
+          const gl = g.createLinearGradient(0, 40, 0, 152);
+          gl.addColorStop(0, "#8ea7ba");
+          gl.addColorStop(1, "#3f4d58");
+          g.fillStyle = gl;
+          g.fillRect(x, 40, 98, 112);
+          g.fillStyle = "#d9d4cc";
+          g.fillRect(x + 47, 40, 4, 112);
+          if (b === 1) {
+            g.fillStyle = "#e4dcc8"; // a curtain
+            g.fillRect(x + 2, 42, 40, 108);
+          }
+          if (b === 3) g.fillRect(x, 92, 98, 4);
+        }
+        if (b === 1 || b === 2) acUnit(g, b === 1 ? 104 : 6, 158);
+        if (b === 2) {
+          g.fillStyle = "#2a2b2e"; // a balcony rail across the bay
+          g.fillRect(8, 128, w - 16, 3);
+          for (let x = 12; x < w - 10; x += 11) g.fillRect(x, 128, 2, 30);
+          plants(g, 8, 132, w - 16);
+        }
+        g.restore();
       }
     });
-  // an apartment or office block: banded floors with two windows a bay
-  const blockFacade = () =>
-    canvasTex(256, 212, (g, w, h) => {
-      g.fillStyle = "#ffffff";
-      g.fillRect(0, 0, w, h);
-      g.fillStyle = "#dedad3";
-      g.fillRect(0, h - 22, w, 22);
-      for (const x of [22, 136]) {
-        g.fillStyle = "#c9c2b8";
-        g.fillRect(x - 4, 36, 106, 120);
-        const gl = g.createLinearGradient(0, 40, 0, 152);
-        gl.addColorStop(0, "#8ea7ba");
-        gl.addColorStop(1, "#3f4d58");
-        g.fillStyle = gl;
-        g.fillRect(x, 40, 98, 112);
-        g.fillStyle = "#d9d4cc";
-        g.fillRect(x + 47, 40, 4, 112);
-      }
-    });
+    t.repeat.set(1 / 4, 1);
+    return t;
+  };
   // a tower's curtain wall: tinted glass panels on aluminium mullions, a spandrel band each floor
   const glassFacade = () =>
     canvasTex(256, 212, (g, w, h) => {
@@ -854,6 +1209,8 @@ export function setupCity(o) {
       glass: facadeM(tex.glass, { roughness: 0.12, metalness: 0.55, envMapIntensity: 1.3, emissiveMap: litTex(4, 16, [0, 1, 2, 3].map((k) => [k * 32 + 2, 2, 28, 88]), 0.3, COOL), ...glowOff }),
       roof: facadeM(tex.roof, { roughness: 0.95 }),
     };
+    // the walls' u runs right to left seen from the street: the textures are mirrored so that the signs read
+    for (const m of Object.values(mats)) for (const t of [m.map, m.emissiveMap]) if (t) t.repeat.x = -Math.abs(t.repeat.x);
     for (const [k, bk] of Object.entries(B)) if (bk.p.length) g.add(meshOf(bk, mats[k], true));
     // the photographed asphalt and paving, repeated in metres (the ribbons' uvs are metres), drawn from either side
     // (the shared materials themselves: their photographs arrive later; built before the files are read, the stand-ins
