@@ -26,6 +26,8 @@ export type Tab = {
   account?: string | null;
   /** The user turned off desktop notifications for this tab. */
   muted?: boolean;
+  /** Last Claude session seen in the tab. Kept after the process exits, so Reopen resumes that conversation. */
+  sessionId?: string | null;
 };
 
 /** What a Shell tab shows: its folder now (`~` for home) and the command in the foreground, null at the prompt. */

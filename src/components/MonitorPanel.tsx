@@ -23,6 +23,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { eventChoices } from "@/components/monitor-dialog/common";
 import { basename } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -221,7 +222,7 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, tabsOf, onC
           {allOff ? <Play /> : <Pause />}
         </Button>
       </div>
-      <div role="tablist" aria-label="Monitor" className="flex gap-1 border-b px-3">
+      <div role="tablist" aria-label="Monitor" className="flex gap-1 overflow-x-auto border-b px-3">
         {(
           [
             ["list", "Monitor", list.length, false],
@@ -235,7 +236,7 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, tabsOf, onC
             aria-selected={tab === id}
             onClick={() => setTab(id)}
             className={cn(
-              "-mb-px flex items-center gap-1.5 border-b-2 border-transparent px-1.5 py-2 text-[13px] font-medium text-muted-foreground hover:text-foreground",
+              "-mb-px flex shrink-0 items-center gap-1.5 border-b-2 whitespace-nowrap border-transparent px-1.5 py-2 text-[13px] font-medium text-muted-foreground hover:text-foreground",
               tab === id && "border-primary text-foreground",
             )}
           >
@@ -346,9 +347,9 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, tabsOf, onC
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {m.target && (
-                        <Button size="xs" onClick={() => onSend(item)}>
+                        <Button size="xs" className="max-w-full min-w-0" title={m.target.name} onClick={() => onSend(item)}>
                           <Send />
-                          {tr("Gửi tới {name}", { name: m.target.name })}
+                          <span className="truncate">{tr("Gửi tới {name}", { name: m.target.name })}</span>
                         </Button>
                       )}
                       <DropdownMenu>
@@ -386,6 +387,15 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, tabsOf, onC
 export function monitorSummary(m: Monitor): string {
   // A schedule shows its cron as the interval already.
   if (m.kind === "cron") return m.params.command ?? "";
+  // CI watches my MRs' pipelines and merges, and the target branch after a merge: say so, with the events by name.
+  if (m.kind === "ci") {
+    const names = new Map(eventChoices(m.kind, m.tool).map(([id, label]) => [id, label]));
+    const events = (m.params.events ?? "")
+      .split(",")
+      .filter(Boolean)
+      .map((e) => names.get(e) ?? e);
+    return [tr("MR của tôi"), tr("đích {branch}", { branch: m.params.branch || "develop" }), events.join(", ")].filter(Boolean).join(" · ");
+  }
   return m.params.jql || m.params.command || [m.params.branch && `→ ${m.params.branch}`, m.params.events?.replaceAll(",", ", ")].filter(Boolean).join(" · ");
 }
 
@@ -403,7 +413,9 @@ function MonitorRow({ m, mon, onEdit, onLog }: { m: Monitor; mon: Monitors; onEd
     >
       <KindIcon kind={m.kind} dot={dot} className="row-span-3" />
       <div className="flex min-w-0 items-center gap-2 text-[13.5px] font-semibold">
-        <span className="truncate">{m.name}</span>
+        <span className="line-clamp-2 break-words" title={m.name}>
+          {m.name}
+        </span>
         <ToolTag tool={m.tool} />
       </div>
       <div className="flex items-center gap-0.5">
@@ -445,9 +457,12 @@ function MonitorRow({ m, mon, onEdit, onLog }: { m: Monitor; mon: Monitors; onEd
         </div>
       )}
       <div className="col-span-2 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-        <span className="flex items-center gap-1">
-          <ArrowRight className="size-3" />
-          <b className="font-medium text-foreground">{m.target?.name ?? tr("chưa chọn tab")}</b> · {m.deliver === "inbox" ? tr("hộp thư") : tr("tự gửi")}
+        <span className="flex max-w-full min-w-0 items-center gap-1">
+          <ArrowRight className="size-3 shrink-0" />
+          <b className="truncate font-medium text-foreground" title={m.target?.name}>
+            {m.target?.name ?? tr("chưa chọn tab")}
+          </b>
+          <span className="shrink-0 whitespace-nowrap">· {m.deliver === "inbox" ? tr("hộp thư") : tr("tự gửi")}</span>
         </span>
         <span>{everyText(m)}</span>
         <span>{ago(mon.lastRun[m.id])}</span>

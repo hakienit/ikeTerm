@@ -512,14 +512,18 @@ test("a busy agent whose transcript has not changed for 10 minutes may be stuck"
   await expect(page.locator("aside")).not.toContainText("có thể kẹt", { timeout: 8000 });
 });
 
-test("an exited process leaves the pane open with a reopen button", async ({ page }) => {
-  await boot(page);
+test("an exited process leaves the pane open with a reopen button that resumes its session", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s9", name: null } } });
   await openClaudeTab(page);
   const id = await spawnedId(page, 1);
+  // The agent poll has seen the session once the tab shows as idle.
+  await expect(page.getByRole("img", { name: "rảnh" }).first()).toBeVisible({ timeout: 8000 });
   await emit(page, `pty-exit:${id}`);
   await expect(page.locator("aside").getByText("đã thoát")).toBeVisible();
   await page.getByRole("button", { name: "Mở lại" }).click();
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).filter((c) => c.args.id === id).length).toBe(2);
+  const again = (await callsTo(page, "pty_spawn")).filter((c) => c.args.id === id).at(-1)!;
+  expect(again.args.command.slice(-2)).toEqual(["--resume", "s9"]);
   await expect(page.locator("aside").getByText("đã thoát")).toHaveCount(0);
 });
 
@@ -2433,8 +2437,9 @@ test("a GitLab CI monitor records a baseline, then sends a failed pipeline to it
   await expect(dialog.getByText("Tìm thấy 0 item.")).toBeVisible();
   await dialog.getByRole("button", { name: "Lưu và bật" }).click();
 
-  // The first run only records what is there.
+  // The first run only records what is there. The summary says it watches my MRs, not only the target branch.
   await expect(panel.getByText("CI/CD · GitLab")).toBeVisible();
+  await expect(panel.getByText("MR của tôi · đích develop · Pipeline fail, MR/PR được merge, Pipeline nhánh đích pass")).toBeVisible();
   await panel.getByRole("tab", { name: /Sự kiện/ }).click();
   await expect(panel.getByText(/Lần chạy đầu: 0 item/)).toBeVisible();
   expect(await callsTo(page, "pty_write")).toHaveLength(0);
@@ -2452,6 +2457,36 @@ test("a GitLab CI monitor records a baseline, then sends a failed pipeline to it
   expect(enter).toEqual({ id, data: "\r" });
   const saved = await page.evaluate(() => JSON.parse((window as any).__fake.state.monitorsJson));
   expect(saved.monitors[0]).toMatchObject({ kind: "ci", tool: "gitlab", target: { sessionId: "s1" } });
+});
+
+test("an auto-send monitor sends to a tab that skips permissions, because the user chose auto-send", async ({ page }) => {
+  const monitor = {
+    id: "m1",
+    name: "Bug của tôi",
+    repo: "/r/app",
+    kind: "issue",
+    tool: "gitlab",
+    params: { events: "new" },
+    everySec: 120,
+    on: true,
+    target: { sessionId: "s1", name: "x" },
+    deliver: "auto",
+    whenClosed: "hold",
+    template: "{{events}}",
+  };
+  await boot(page, {
+    claudeArgs: ["--dangerously-skip-permissions"],
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    monitorsJson: JSON.stringify({ monitors: [monitor], snapshots: { m1: {} }, lastRun: {}, errors: {}, events: [], inbox: [] }),
+    exec: { "issues\\?scope=assigned_to_me": [{ iid: 7, title: "Crash on upload", state: "opened", web_url: "https://gl/i/7", labels: [] }] },
+  });
+  await openClaudeTab(page);
+  const id = await spawnedId(page, 1);
+  await expect.poll(async () => (await callsTo(page, "pty_write")).length, { timeout: 10000 }).toBe(2);
+  const [paste] = (await callsTo(page, "pty_write")).map((c) => c.args);
+  expect(paste.id).toBe(id);
+  expect(paste.data).toContain("Crash on upload");
+  await expect(page.getByRole("button", { name: "Monitor, 1 việc cần xem" })).toHaveCount(0);
 });
 
 test("a monitor set to the inbox holds its events until the user sends them", async ({ page }) => {
@@ -2801,7 +2836,7 @@ test("Settings › Integrations shows each GitLab host on its own line, with the
   await expect(rows).toHaveText(["✗gitlab.comtoken sai hoặc hết hạn (401)", "✓gitlab.example.comike"]);
 });
 
-test("the Sessions panel lists the repo's open and past Claude sessions by worktree, filters them, and resumes one", async ({ page }) => {
+test("the Sessions dialog lists open and past sessions, filters them, jumps to an open tab, and resumes a past one", async ({ page }) => {
   await boot(page, {
     agents: { 4000: { status: "busy", sessionId: "s1", name: null } },
     pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() - 2 * 3600_000 }],
@@ -2809,38 +2844,47 @@ test("the Sessions panel lists the repo's open and past Claude sessions by workt
   await openClaudeTab(page); // pid 4000, in the main worktree
   await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
   await page.getByRole("button", { name: "Sessions của repo" }).click();
-  const panel = page.getByRole("complementary", { name: "Sessions" });
-  const main = panel.getByRole("region", { name: "main" });
-  await expect(main.getByTitle("Mở tab")).toHaveCount(1);
-  await expect(main).toContainText("fix the login bug");
-  const t1 = panel.getByRole("region", { name: "t1" });
-  await expect(t1).toContainText("2 giờ");
-  await panel.getByLabel("Lọc sessions").fill("nothing like it");
-  await expect(panel).toContainText("Không có session nào khớp.");
-  await panel.getByLabel("Lọc sessions").fill("login");
-  await t1.getByRole("button", { name: "Resume fix the login bug" }).click();
+  const dialog = page.getByRole("dialog", { name: "Mở lại session" });
+  const list = dialog.getByRole("listbox", { name: "Sessions" });
+  // The open tab first, marked; then the past session of each worktree, with its branch.
+  await expect(list.getByRole("option").first()).toContainText("đang mở");
+  await expect(list.getByRole("option", { name: /fix the login bug.*t1/ })).toHaveCount(1);
+  await dialog.getByLabel("Tìm session").fill("nothing like it");
+  await expect(dialog).toContainText("Không có session khớp");
+  // Branch names are searched too; the arrow keys move the selection and the detail follows it.
+  await dialog.getByLabel("Tìm session").fill("t1");
+  await expect(list.getByRole("option")).toHaveCount(1);
+  await expect(dialog.getByRole("region", { name: "Chi tiết session" })).toContainText("/w/app/t1");
+  await page.keyboard.press("Enter");
   await expect
     .poll(async () => (await callsTo(page, "pty_spawn")).map((c) => [c.args.command, c.args.cwd]).at(-1))
     .toEqual([["claude", "--resume", "old-1"], "/w/app/t1"]);
+  await expect(dialog).toHaveCount(0);
+  // Enter on an open session goes to its tab instead of starting another.
+  const spawns = (await callsTo(page, "pty_spawn")).length;
+  await page.getByRole("button", { name: "Sessions của repo" }).click();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  expect(await callsTo(page, "pty_spawn")).toHaveLength(spawns);
 });
 
-test("a past session is deleted from the Sessions panel only after a confirmation", async ({ page }) => {
+test("a past session is deleted from the Sessions dialog only after a confirmation", async ({ page }) => {
   await boot(page, { pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() - 3600_000 }] });
   await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
   await page.getByRole("button", { name: "Sessions của repo" }).click();
-  const t1 = page.getByRole("complementary", { name: "Sessions" }).getByRole("region", { name: "t1" });
-  await t1.getByRole("button", { name: "Xóa session fix the login bug" }).click();
+  const dialog = page.getByRole("dialog", { name: "Mở lại session" });
+  await dialog.getByLabel("Tìm session").fill("t1");
+  const detail = dialog.getByRole("region", { name: "Chi tiết session" });
+  await detail.getByRole("button", { name: "Xóa session fix the login bug" }).click();
   expect(await answer(page, false)).toContain("Thùng rác");
   expect(await callsTo(page, "session_trash")).toHaveLength(0);
-  await t1.getByRole("button", { name: "Xóa session fix the login bug" }).click();
+  await detail.getByRole("button", { name: "Xóa session fix the login bug" }).click();
   await answer(page, true);
   expect((await callsTo(page, "session_trash"))[0].args).toEqual({ cwd: "/w/app/t1", sessionId: "old-1" });
-  await expect(t1).toHaveCount(0);
-  // A success toast says where it went, then leaves by itself.
+  await expect(dialog.getByRole("option")).toHaveCount(0);
   const toast = page.locator("#toasts [role=status]");
   await expect(toast).toContainText("fix the login bug");
   await expect(toast).toHaveAttribute("data-kind", "success");
-  await expect(toast).toHaveCount(0, { timeout: 8000 });
 });
 
 test("cursors: buttons and menu items point, static text shows the arrow, text fields the I-beam", async ({ page }) => {

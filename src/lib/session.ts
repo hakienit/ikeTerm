@@ -56,7 +56,7 @@ export function isClaudeCommand(command: string[]): boolean {
 }
 
 /** Command to start a saved tab: `claude` resumes its session when one was recorded, anything else starts as it was. */
-export function resumeCommand(saved: SavedTab): string[] {
+export function resumeCommand(saved: Pick<SavedTab, "command" | "sessionId">): string[] {
   const program = saved.command[0]
     ?.split(/[\\/]/)
     .pop()

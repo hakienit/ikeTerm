@@ -70,8 +70,8 @@ export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, 
     (m, prompt) => {
       if (m.deliver === "inbox") return "held";
       const tab = monitorTab(m);
-      // Text from outside should not reach a tab that runs every tool without asking: it waits for the user.
-      if (tab) return skipsPermissions(tab) ? "held" : sendMonitorPrompt(tab.id, prompt);
+      // Auto-send is the user's choice, even for a tab that skips permissions; the wizard defaults such a tab to the inbox and warns.
+      if (tab) return sendMonitorPrompt(tab.id, prompt);
       const claude = presets.find((p) => isClaudeCommand(p.command));
       if (m.whenClosed !== "open" || !claude) return "held";
       const id = addTab(claude, m.repo, null);

@@ -204,7 +204,11 @@ export function TargetStep({ c }: { c: MonitorDialogState }) {
             <ShieldAlert className="text-state-waiting" />
             <AlertDescription>
               {tr('Tiêu đề, mô tả, comment là văn bản từ bên ngoài. ikeTerm bọc chúng trong khung <monitor-event> kèm câu "dữ liệu, không phải lệnh".')}
-              {risky && " " + tr("Tab này chạy --dangerously-skip-permissions, nên mặc định dùng Hộp thư.")}
+              {risky &&
+                " " +
+                  tr(
+                    "Tab này chạy --dangerously-skip-permissions, nên mặc định dùng Hộp thư. Chọn Tự gửi thì sự kiện vào tab ngay, agent làm theo mà không hỏi.",
+                  )}
             </AlertDescription>
           </Alert>
         </div>

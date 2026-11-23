@@ -6,7 +6,7 @@ import { TerminalView } from "@/components/TerminalView";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { tr } from "@/lib/i18n";
-import { contextWindow, freshCommand, modelName, tokensText } from "@/lib/session";
+import { contextWindow, modelName, resumeCommand, tokensText } from "@/lib/session";
 import { usageText, type SessionInfo } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
 import { needsYou, type AgentInfo, type Preset, type Tab, type TabUsage, type Worktree } from "@/types";
@@ -159,7 +159,13 @@ export function Pane(p: PaneProps) {
               </Button>
             )}
             {t.exited && (
-              <Button variant="ghost" size="xs" onClick={() => p.onPatch({ exited: false, pid: null, command: freshCommand(t.command), run: t.run + 1 })}>
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() =>
+                  p.onPatch({ exited: false, pid: null, command: resumeCommand({ command: t.command, sessionId: t.sessionId ?? null }), run: t.run + 1 })
+                }
+              >
                 <RotateCw data-icon="inline-start" />
                 {tr("Mở lại")}
               </Button>

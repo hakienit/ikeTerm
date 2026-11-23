@@ -10,7 +10,7 @@ import { ChangesPanel } from "@/components/changes/ChangesPanel";
 import { MonitorPanel } from "@/components/MonitorPanel";
 import { MonitorDialog } from "@/components/monitor-dialog/MonitorDialog";
 import { TasksPanel } from "@/components/TasksPanel";
-import { SessionsPanel } from "@/components/SessionsPanel";
+import { SessionsDialog } from "@/components/SessionsDialog";
 import { NewPaneDialog } from "@/components/NewPaneDialog";
 import { setPlatform, setTranslator } from "@/lib/monitor";
 import { FanOutDialog } from "@/components/FanOutDialog";
@@ -141,6 +141,11 @@ export default function App() {
   const [newTaskRepo, setNewTaskRepo] = useState<string | null>(null);
 
   const agents = useAgents(rawTabs);
+  // The agent list drops a tab once its process exits; the tab keeps its session id so Reopen resumes it.
+  useEffect(() => {
+    if (rawTabs.some((t) => agents[t.id]?.sessionId && agents[t.id].sessionId !== t.sessionId))
+      setTabs((prev) => prev.map((t) => (agents[t.id]?.sessionId && agents[t.id].sessionId !== t.sessionId ? { ...t, sessionId: agents[t.id].sessionId } : t)));
+  }, [agents]);
   const shells = useShellInfo(rawTabs);
   const usage = useTabUsage(rawTabs);
   const memory = useMemoryWatch(usage);
@@ -816,15 +821,15 @@ export default function App() {
               onClose={() => setChangesOpen(false)}
             />
           )}
-          {sessionsOpen && repo && view !== "office" && (
-            <SessionsPanel
+          {sessionsOpen && repo && (
+            <SessionsDialog
               repo={repo}
-              worktrees={worktrees[repo] ?? []}
-              tabs={tabs.filter((t) => t.repo === repo)}
+              dir={active && active.repo === repo ? tabDir(active) : null}
+              worktrees={worktrees}
+              tabs={tabs}
               agents={agents}
               onOpen={selectTab}
-              onCloseTab={(id) => void closeTab(id)}
-              onResume={(cwd, s) => resumeSession(repo, cwd, s)}
+              onResume={resumeSession}
               onClose={() => setSessionsOpen(false)}
             />
           )}

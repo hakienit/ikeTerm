@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resume session</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+/* Midnight Indigo, from src/lib/themes.ts. Radius 8 like the app's rows and buttons. */
+:root { --bg:#0b0b10; --side:#0e0e14; --panel:#08080c; --sel:#1a1a24; --card:#13131b; --line:#ffffff14; --line2:#ffffff22;
+  --text:#ececf1; --mut:#9a9aa8; --acc:#7c7cf5; --wait:#f5a524; --busy:#3ecf8e; --err:#ef6b6b; --r:8px; }
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font: 13px/1.5 Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--acc); }
+svg.i { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.mut { color: var(--mut); }
+
+/* Sandbox chrome: state switch, not part of the design. */
+.top { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--side); }
+.top h1 { font-size: 14px; margin: 0 8px 0 0; }
+.seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); flex-wrap: wrap; }
+.seg button { border: 0; background: none; padding: 3px 10px; border-radius: 6px; color: var(--mut); font-size: 12px; }
+.seg button[aria-pressed="true"] { background: var(--sel); color: var(--text); }
+.note { padding: 8px 16px; color: var(--mut); font-size: 12px; border-bottom: 1px solid var(--line); }
+.note b { color: var(--text); font-weight: 500; }
+
+/* Backdrop stands in for the app behind the dialog. */
+.stage { position: relative; min-height: calc(100vh - 90px); display: grid; place-items: center; padding: 24px 16px;
+  background: repeating-linear-gradient(0deg, #ffffff05 0 1px, transparent 1px 22px), var(--panel); }
+.stage::before { content: ""; position: absolute; inset: 0; background: #00000080; }
+
+/* The dialog: ui/dialog look, sidebar surface. */
+.dlg { position: relative; width: min(880px, 100%); height: min(520px, calc(100vh - 140px)); min-height: 380px; display: flex; flex-direction: column;
+  background: var(--side); border: 1px solid var(--line2); border-radius: 14px; box-shadow: 0 24px 60px #000a; overflow: hidden; }
+.head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 10px; }
+.head h2 { margin: 0; font-size: 16px; font-weight: 600; flex: 1; }
+.x { display: grid; place-items: center; width: 28px; height: 28px; border: 0; background: none; border-radius: var(--r); color: var(--mut); }
+.x:hover { background: var(--sel); color: var(--text); }
+.body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.left { display: flex; flex-direction: column; min-height: 0; padding: 0 8px 0 16px; }
+.search { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border: 1px solid var(--acc); border-radius: var(--r); background: var(--panel); color: var(--mut); }
+.search input:focus-visible { box-shadow: none; }
+.search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
+.scope { margin: 8px 0 4px; }
+.list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; scrollbar-width: thin; }
+.day { position: sticky; top: 0; z-index: 1; background: var(--side); padding: 8px 8px 4px; color: var(--mut); font-size: 11.5px; }
+.row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; background: none; border-radius: var(--r); text-align: left; }
+.row:hover { background: #ffffff08; }
+.row[aria-selected="true"] { background: var(--sel); }
+.row .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br { display: inline-flex; align-items: center; gap: 3px; color: var(--mut); font: 11.5px "Geist Mono", monospace; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.br svg.i { width: 11px; height: 11px; }
+.sp { flex: 1; }
+.chip { padding: 0 6px; border: 1px solid var(--line2); border-radius: 5px; color: var(--mut); font-size: 11px; white-space: nowrap; }
+.chip.open { color: var(--busy); border-color: #3ecf8e55; display: inline-flex; align-items: center; gap: 4px; }
+.chip.open::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--busy); }
+.time { width: 64px; text-align: right; color: var(--mut); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+mark { background: #7c7cf540; color: var(--text); border-radius: 2px; }
+
+.right { min-height: 0; overflow-y: auto; padding: 0 16px 12px 16px; border-left: 1px solid var(--line); }
+.right h3 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+.meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; font-size: 12.5px; }
+.meta dt { color: var(--mut); }
+.meta dd { margin: 0; overflow-wrap: anywhere; }
+.meta .mono { font-family: "Geist Mono", monospace; font-size: 12px; }
+.left-off { margin-top: 16px; color: var(--mut); font-size: 12px; }
+.bubble { margin: 8px 0 10px auto; width: fit-content; max-width: 85%; padding: 6px 10px; border-radius: 10px; background: var(--sel); }
+.tool { color: var(--mut); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+.reply { margin: 6px 0 0; }
+.foot { display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--mut); font-size: 12px; flex-wrap: wrap; }
+kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border: 1px solid var(--line2); border-radius: 5px; background: var(--card); color: var(--text); font: 11px Geist, sans-serif; }
+.empty { display: grid; place-items: center; text-align: center; height: 100%; color: var(--mut); padding: 24px; }
+.sk { height: 14px; border-radius: 4px; background: linear-gradient(90deg, var(--sel), #ffffff12, var(--sel)); background-size: 200% 100%; animation: sh 1.2s linear infinite; margin: 10px 8px; }
+@keyframes sh { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
+.back { display: none; }
+
+/* Narrow (side panel, small window): one column; Enter or tap opens detail, Back returns. */
+@media (max-width: 640px) {
+  .dlg { height: calc(100vh - 120px); }
+  .body { grid-template-columns: minmax(0, 1fr); }
+  .right { display: none; border-left: 0; }
+  .dlg.detail .left { display: none; }
+  .dlg.detail .right { display: block; }
+  .back { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: var(--mut); padding: 0 0 8px; }
+  .time { width: auto; }
+  .row .br { display: none; }
+  .hint-nav { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Resume session · preview</h1>
+  <div class="seg" role="group" aria-label="Trạng thái">
+    <button aria-pressed="true" data-state="list">Có dữ liệu</button>
+    <button aria-pressed="false" data-state="loading">Đang tải</button>
+    <button aria-pressed="false" data-state="empty">Trống</button>
+  </div>
+</div>
+<p class="note"><b>Nguồn:</b> ảnh mẫu của bạn, token Midnight Indigo (<code>themes.ts</code>), Geist, <code>ui/dialog</code> + <code>ui/kbd</code>. <b>Thêm so với ảnh:</b> chip <span style="color:var(--busy)">● đang mở</span> cho session đã có tab (Enter nhảy tới tab đó, không mở tab mới); dưới 640px là một cột, Enter mở chi tiết. Thử: gõ tìm, ↑ ↓, Enter, Esc.</p>
+
+<div class="stage">
+  <div class="dlg" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-t">
+    <div class="head">
+      <h2 id="dlg-t">Mở lại session</h2>
+      <button class="x" aria-label="Đóng"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="body">
+      <div class="left">
+        <label class="search">
+          <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="q" placeholder="Tìm theo tên, thư mục, nhánh" aria-label="Tìm session" autocomplete="off">
+        </label>
+        <div class="seg scope" role="group" aria-label="Phạm vi">
+          <button aria-pressed="true" data-scope="all">Mọi thư mục</button>
+          <button aria-pressed="false" data-scope="folder">Thư mục này</button>
+          <button aria-pressed="false" data-scope="branch">Nhánh này</button>
+        </div>
+        <div class="list" id="list" role="listbox" aria-label="Sessions" tabindex="-1"></div>
+      </div>
+      <div class="right" id="detail" aria-live="polite"></div>
+    </div>
+    <div class="foot">
+      <span class="hint-nav" style="display:contents"><kbd>↑</kbd><kbd>↓</kbd> chọn</span>
+      <span class="sp"></span>
+      <kbd>Esc</kbd> đóng <kbd>↵</kbd> <span id="act">mở lại</span>
+    </div>
+  </div>
+</div>
+
+<script>
+const ICON_BR = '<svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-10 6"/></svg>';
+const S = [
+  { t: "Hiệu ứng hero trang chủ", br: "HEAD", repo: "site", at: "16:08", day: "Hôm nay", dir: "~/code/site", ago: "1 giờ trước", ask: "hero có giật trên Safari không?", tool: "Chạy 2 lệnh, sửa Hero.tsx", reply: "Đã đổi sang transform. Hết giật." },
+  { t: "Tối ưu query đơn hàng", br: "perf/orders", repo: "shop-api", at: "15:55", day: "Hôm nay", dir: "~/code/shop-api", ago: "15 phút trước", open: true, ask: "query này còn chậm không?", tool: "Chạy 1 lệnh, sửa orders.sql", reply: "Đã thêm index. Query còn 40ms." },
+  { t: "Sửa test retry webhook", br: "fix/retry", repo: "shop-api", at: "14:33", day: "Hôm nay", dir: "~/code/shop-api", ago: "2 giờ trước", ask: "test flaky vì đâu?", tool: "Chạy 4 lệnh, sửa retry.test.ts", reply: "Do fake timer chưa reset. Đã sửa, chạy 20 lần đều pass." },
+  { t: "Chuyển cron sang queue", br: "HEAD", repo: "workers", at: "13:12", day: "Hôm nay", dir: "~/code/workers", ago: "3 giờ trước", ask: "dùng BullMQ được không?", tool: "Đọc 6 file", reply: "Được. Kế hoạch 3 bước ở PLAN.md." },
+  { t: "Email onboarding", br: "linh/email", repo: "marketing", at: "11:04", day: "Hôm nay", dir: "~/code/marketing", ago: "5 giờ trước", ask: "viết lại subject ngắn hơn", tool: "Sửa welcome.mjml", reply: "Còn 38 ký tự." },
+  { t: "Refactor billing webhook", br: "HEAD", repo: "shop-api", at: "17:31", day: "Hôm qua", dir: "~/code/shop-api", ago: "Hôm qua", ask: "tách handler ra được không?", tool: "Sửa 5 file", reply: "Đã tách thành 3 handler, test xanh." },
+  { t: "Sửa menu mobile bị tràn", br: "HEAD", repo: "site", at: "16:12", day: "Hôm qua", dir: "~/code/site", ago: "Hôm qua", ask: "menu tràn ở 360px", tool: "Sửa Nav.css", reply: "Thêm flex-wrap và min-width: 0." },
+  { t: "Giới hạn retry worker", br: "linh/limit", repo: "workers", at: "14:48", day: "Hôm qua", dir: "~/code/workers", ago: "Hôm qua", ask: "giới hạn 5 lần retry", tool: "Sửa worker.ts", reply: "Xong, có backoff mũ." },
+];
+const here = { repo: "shop-api", br: "perf/orders" };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+let state = "list", scope = "all", sel = 1, shown = [];
+
+function hl(text, q) {
+  if (!q) return esc(text);
+  const i = text.toLowerCase().indexOf(q);
+  return i < 0 ? esc(text) : esc(text.slice(0, i)) + "<mark>" + esc(text.slice(i, i + q.length)) + "</mark>" + esc(text.slice(i + q.length));
+}
+function render() {
+  const list = $("list"), q = $("q").value.trim().toLowerCase();
+  if (state === "loading") { list.innerHTML = Array.from({ length: 7 }, (_, i) => `<div class="sk" style="width:${90 - i * 6}%"></div>`).join(""); $("detail").innerHTML = ""; return; }
+  shown = state === "empty" ? [] : S.filter((s) =>
+    (scope === "all" || s.repo === here.repo) && (scope !== "branch" || s.br === here.br) &&
+    (!q || [s.t, s.dir, s.br, s.repo].some((x) => x.toLowerCase().includes(q))));
+  if (!shown.length) {
+    list.innerHTML = `<div class="empty">${state === "empty" ? "Chưa có session nào.<br>Mở tab Claude để bắt đầu." : "Không có session khớp “" + esc(q) + "”."}</div>`;
+    $("detail").innerHTML = "";
+    return;
+  }
+  sel = Math.min(sel, shown.length - 1);
+  let day = "", html = "";
+  shown.forEach((s, i) => {
+    if (s.day !== day) { day = s.day; html += `<div class="day">${day}</div>`; }
+    html += `<button class="row" role="option" id="o${i}" data-i="${i}" aria-selected="${i === sel}">
+      <span class="t">${hl(s.t, q)}</span><span class="br">${ICON_BR}${hl(s.br, q)}</span><span class="sp"></span>
+      ${s.open ? '<span class="chip open">đang mở</span>' : ""}<span class="chip">${hl(s.repo, q)}</span><span class="time">${s.at}</span></button>`;
+  });
+  list.innerHTML = html;
+  list.setAttribute("aria-activedescendant", "o" + sel);
+  $(`o${sel}`).scrollIntoView({ block: "nearest" });
+  const s = shown[sel];
+  $("act").textContent = s.open ? "tới tab" : "mở lại";
+  $("detail").innerHTML = `<button class="back" id="back"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>Danh sách</button>
+    <h3>${esc(s.t)}</h3>
+    <dl class="meta"><dt>Thư mục</dt><dd class="mono">${esc(s.dir)}</dd><dt>Nhánh</dt><dd class="mono">${esc(s.br)}</dd>
+    <dt>Hoạt động</dt><dd>${s.ago}${s.open ? ' · <span style="color:var(--busy)">đang mở trong tab</span>' : ""}</dd></dl>
+    <div class="left-off">Bạn dừng ở đây</div>
+    <div class="bubble">${esc(s.ask)}</div>
+    <div class="tool"><svg class="i" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></svg>${esc(s.tool)}</div>
+    <p class="reply">${esc(s.reply)}</p>`;
+  $("back").onclick = () => $("dlg").classList.remove("detail");
+}
+function resume() {
+  const s = shown[sel];
+  if (!s) return;
+  if (matchMedia("(max-width: 640px)").matches && !$("dlg").classList.contains("detail")) { $("dlg").classList.add("detail"); return; }
+  alert(s.open ? `Nhảy tới tab đang mở: ${s.t}` : `Mở lại session: ${s.t} (claude --resume <id>)`);
+}
+$("list").onclick = (e) => { const r = e.target.closest(".row"); if (!r) return; sel = +r.dataset.i; render(); if (matchMedia("(max-width: 640px)").matches) resume(); };
+$("list").ondblclick = (e) => e.target.closest(".row") && resume();
+$("q").oninput = () => { sel = 0; render(); };
+document.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, Math.min(shown.length - 1, sel + (e.key === "ArrowDown" ? 1 : -1))); render(); }
+  else if (e.key === "Enter") { e.preventDefault(); resume(); }
+  else if (e.key === "Escape") { if ($("dlg").classList.contains("detail")) $("dlg").classList.remove("detail"); else $("q").value = "", render(); }
+});
+for (const b of document.querySelectorAll("[data-scope]")) b.onclick = () => {
+  scope = b.dataset.scope; sel = 0;
+  for (const x of document.querySelectorAll("[data-scope]")) x.setAttribute("aria-pressed", x === b);
+  render();
+};
+for (const b of document.querySelectorAll("[data-state]")) b.onclick = () => {
+  state = b.dataset.state;
+  for (const x of document.querySelectorAll("[data-state]")) x.setAttribute("aria-pressed", x === b);
+  render();
+};
+render();
+$("q").focus();
+</script>
+</body>
+</html>
