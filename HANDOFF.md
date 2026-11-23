@@ -1,8 +1,41 @@
-# Handoff: ikeTerm (cập nhật 2026-11-17)
+# Handoff: ikeTerm (cập nhật 2026-11-23)
 
 Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi tới mục 2026-11-09 đến 2026-11-16.
 
-## Mới nhất (2026-11-19)
+## Mới nhất (2026-11-23): Office thành game, open world Đà Nẵng
+
+Mọi việc dưới đây đã commit và push lên `main`; commit cuối `da187da`. Cây làm việc sạch, trừ ba thứ cố ý không commit: `LES-AGENT.md` (đã sửa từ trước, không đụng), `.agents/`, `docs/office-master-plan.html` (bản xem sinh ra từ `docs/office-master-plan.md`).
+
+**Đọc trước khi làm tiếp:** `docs/office-master-plan.md` pha H, mục H5 (ghi từng bước đã xong và phần "Open"); ảnh chụp từng bước ở `docs/ui-sandbox/2026-11-23-danang-city-shots/index.html`.
+
+**Phạm vi (người dùng, 2026-11-23):** chỉ làm chân thực khu vực game ở Đà Nẵng. Các thành phố khác trong `docs/gdd/city-maps.md` ngoài phạm vi cho tới khi người dùng yêu cầu. Không dựng HTML preview cho thành phố nữa: làm thẳng trong app.
+
+**Đã có trong app (H5, bước 1 đến 5):**
+- Trung tâm Đà Nẵng từ OpenStreetMap, gói ở `public/office/city/danang/` (sinh bằng `docs/ui-sandbox/2026-11-23-danang-city-pack.mjs`), dựng trong `src/office/world/city.js`; văn phòng đứng trên Bạch Đằng, đi bộ ra phố được.
+- Điểm đặc trưng dựng tay ở `src/office/world/landmarks.js`: rồng Cầu Rồng, trụ và dây văng cầu sông Hàn, Cầu Tình Yêu (đi ra được), tượng Cá chép hoá rồng. Vị trí Cầu Tình Yêu và tượng Cá chép là ước lượng (OSM không có): bờ đông, khoảng 150 m phía bắc đầu Cầu Rồng.
+- Bờ kè dọc mép nước, mặt cầu đi bộ được, xe máy và ô tô chạy, xe đậu, cột điện, đèn giao thông, thành phố trên minimap.
+- Ban đêm: cửa sổ và cửa hàng sáng, quầng đèn đường, đèn xe, rồng đổi màu, ánh đèn trên sông, trời sao. Ban ngày: trời có mây, bóng nắng theo người chơi.
+- Mặt tiền nhà phố theo từng loại cửa hàng; người lái xe ở gần là mô hình người thật có mũ bảo hiểm.
+- Chế độ đi bộ vẽ ở mật độ điểm ảnh của màn hình (tối đa 2×) trên máy trên 8 GB.
+
+**Còn mở, theo thứ tự đề xuất:**
+1. Người dùng vẫn thấy "nhựa, không thật". Chưa đo được trong app thật: trên máy test, mức chất lượng 0 (có hậu kỳ) chỉ đạt khoảng 30 khung/giây ngoài phố nên bộ điều chỉnh (`walk/walk.js`, `WK.q`) hạ xuống mức 1, mất đổ bóng tiếp xúc và toả sáng. Việc đầu tiên: build và cài app, đo `WK.q.level` khi đứng ngoài phố trên máy người dùng, rồi cắt chi phí hậu kỳ ngoài phố cho mức 0 trụ được.
+2. Người lái xe còn để tay trên đùi và mặc đồ công sở. Clip `work_table` có tay đưa ra trước nhưng làm người đứng lệch khỏi xe (đã thử, đã bỏ).
+3. Vạch qua đường, trạm xe buýt, xe dừng đèn đỏ, màn phun lửa phun nước của Cầu Rồng, phản chiếu thật trên sông (hiện là vệt sáng vẽ sẵn).
+4. Tượng Cá chép còn thô khi nhìn gần.
+5. Các mục H2 đến H4 của pha H chưa làm: màn hình nhân vật có chân dung, tường nhạc, nội thất văn phòng hiện đại.
+
+**Cạm bẫy đã gặp:**
+- Không dùng `ctx.filter` (blur) trên canvas 2D để vẽ texture: làm sập tiến trình đồ hoạ của Chrome, màn hình Office trắng xoá.
+- Việc cần chạy mỗi khi đổi thời gian trong ngày phải nối vào `applyAmbience` (`o.cityNight`), không dò trong `stepCity`: vòng vẽ nghỉ khi không có thao tác.
+- Đo tốc độ khung hình phải bỏ 2 đến 3 giây đầu sau khi thành phố dựng xong.
+- Cầu sông Hàn có nhịp quay gắn `bridge=movable`: `city.js` coi đường tên "Cầu …" nằm trên nước là cầu.
+
+**Kiểm tra:** `rtk proxy npx tsc --noEmit -p .`, `rtk proxy npm run check`, `rtk proxy npx playwright test e2e/office.spec.ts --workers=1` (khoảng 5 đến 7 phút, chạy nền; không chạy hai lượt Playwright cùng lúc). Lượt cuối trên `da187da`: 46/47. Test hỏng là "the company office: E at the CEO's computer…" (bấm E ở bàn họp): chập chờn từ trước, qua 4/6 lần chạy riêng, vì nhân viên đang đi việc riêng thì lượt gọi họp bị bỏ qua. Chưa sửa gốc.
+
+**Chụp ảnh trong app:** viết tạm `e2e/zz-shot.spec.ts` (sao 28 dòng đầu của `e2e/office.spec.ts` để có `boot`), đặt `WK.pos`, `WK.camYaw`, đổi giờ bằng `__walk.AMB.pick.time` rồi `__walk.applyAmbience()`, chụp, rồi xoá file trước khi commit. `__walk.city()` trả về trạng thái thành phố (`dragon.west`, `pier`).
+
+## 2026-11-19
 
 - **Office: đo A4, sửa idle và bộ nhớ, xóa hẳn chibi (đã commit và push):** (1) A4 lượt đầu trong bản cài `1bad0b9`: Office vẽ liên tục khoảng 24% CPU khi không ai chạm, và cộng thêm khoảng 800 MB bộ nhớ. Đã sửa: nhân vật rảnh thôi đi lại sau 1 phút không có input; texture cảnh vật thu về 512 px (GPU WebKit 597 xuống 386 MB, vẫn trên ngân sách 400 MB). Chi tiết ở mục A4 của `docs/office-build-plan.md`. (2) **Xóa hẳn chibi** theo lệnh người dùng: `src/office/chibi.js`, menu kiểu, `?chibi`, `WK.people`, mọi nhánh chỉ dành cho chibi. Mỗi nhân vật cưỡi trên một `carrier` (nhóm rỗng có hộp vô hình nhận click). `office.spec.ts` giờ chạy trên GPU thật với người. Harness sandbox đổi tên thành `docs/ui-sandbox/2026-11-18-office-sandbox.*`. Đã xóa các draft chibi (gallery, themes, gothic, monitor). Người dùng giữ bộ 40 layout bản đồ (`2026-11-17-office-layouts.html`, vẫn dùng `docs/ui-sandbox/chibi.js`) làm tham chiếu. Mục "Sửa Office 2026-11-19" bên dưới đã cũ ở phần khung chibi.
 - **Badge quota trên header (`f76c66b`, đã push):** nút quota (`QuotaMenu.tsx`) là một pill có viền: icon, rồi 5h, 7d và mỗi giới hạn theo model (Fable) của tài khoản đang dùng, mỗi cái một vòng tiến độ nhỏ (`Ring`), đỏ từ 80%. Bấm vẫn mở popover chi tiết; lúc mở, nút và icon có màu primary như các toggle khác. Màu "on" phải viết với tiền tố `aria-expanded:`, vì variant `ghost` của `Button` có `aria-expanded:bg-muted` sẽ đè class thường; viền phải là `border-border` vì `Button` gốc có `border-transparent`. Header hẹp (`@max-2xl`) chỉ còn icon trong khung. Quota giờ đọc mỗi 5 phút cả khi popover đóng (trước chỉ đọc khi mở); cache 5 phút ở Rust giữ mỗi tài khoản một lần gọi endpoint mỗi 5 phút. Mock `account_quotas` trong `e2e/mock.ts` có thêm `scoped` (Fable 85%) và `resets`. Người dùng đã xem trong bản dev và duyệt; bản cài trong `/Applications` chưa có thay đổi này.
