@@ -1,26 +1,123 @@
-/* The left rail (actions, rooms, settings) and the right pane (shortcuts, legend, note). */
+/* The HUD (player card, pills, action bar, menus) and the right pane (shortcuts, legend, note). */
 .office-root {
-  /* left rail: actions, rooms, settings stacked, so the scene keeps its full width */
+  /* The HUD (master plan H1): no rail. The player card top left, the pills top middle, the action bar bottom left (the
+     music has the bottom right), and the two menus above the bar. The nav spans the view and lets clicks through. */
   #of-hud {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 5;
+  }
+  #of-hud > *:not([hidden]) {
+    pointer-events: auto;
+  }
+  /* the plates below set a display: hidden ones stay hidden */
+  #of-hud [hidden] {
+    display: none !important;
+  }
+  .hud-plate,
+  #of-player-card,
+  #of-pills .chip,
+  #of-actions .chip,
+  #of-hud .pop {
+    background: color-mix(in srgb, var(--card) 90%, transparent);
+    border: 1px solid var(--line);
+    box-shadow: 0 4px 16px #0005;
+    backdrop-filter: blur(6px);
+  }
+  #of-player-card {
     position: absolute;
     top: 12px;
     left: 12px;
-    max-height: calc(100% - 24px);
-    width: 148px;
+    display: grid;
+    grid-template-columns: 40px auto;
+    grid-template-rows: auto auto;
+    column-gap: 8px;
+    align-items: center;
+    padding: 5px 12px 5px 5px;
+    border-radius: 999px;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  #of-player-card .face {
+    grid-row: span 2;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 2px solid #ffd9a8;
+    background: color-mix(in srgb, var(--acc) 30%, var(--card)) center / cover;
+    display: grid;
+    place-items: center;
+    font-size: 18px;
+  }
+  #of-player-card .who {
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  #of-player-card .role {
+    font-size: 10px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: #ffd9a8;
+    color: #14110f;
+    font-weight: 700;
+  }
+  /* the wallet sits in the card as its second line */
+  #of-player-card #of-money {
+    all: unset;
+    font-size: 11px;
+    color: var(--mut);
+    white-space: nowrap;
+  }
+  #of-pills {
+    position: absolute;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  #of-pills .chip {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 11px;
+  }
+  #of-actions {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    display: flex;
+    gap: 6px;
+  }
+  #of-actions .chip {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 10px;
+  }
+  #of-hud .pop {
+    position: absolute;
+    left: 12px;
+    bottom: 54px;
+    width: min(260px, calc(100% - 24px));
+    max-height: calc(100% - 120px);
+    overflow-y: auto;
+    padding: 10px;
+    border-radius: 12px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    overflow-y: auto;
-    scrollbar-width: none;
-    /* solid panel so the rail reads apart from the 3D scene behind it */
-    padding: 10px 8px;
-    background: color-mix(in srgb, var(--card) 94%, transparent);
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    box-shadow: 0 4px 16px #0006;
-    backdrop-filter: blur(6px);
+    gap: 4px;
   }
-  #of-hud .grp {
+  #of-hud .pop .chip {
+    justify-content: flex-start;
+    width: 100%;
+    padding: 4px 10px;
+    border-radius: 8px;
+  }
+  #of-hud .pop-acts {
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -31,7 +128,7 @@
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: var(--mut);
-    padding: 0 4px;
+    padding: 6px 4px 0;
   }
   #of-hud .dd,
   #of-hud .dd-btn {
@@ -44,14 +141,22 @@
     text-overflow: ellipsis;
     text-align: left;
   }
-  #of-hud .chip {
-    justify-content: flex-start;
-    width: 100%;
-    padding: 4px 10px;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--card) 88%, transparent);
-    overflow: hidden;
-    text-overflow: ellipsis;
+  /* the panels the HUD opens (organisation, shop, missions, incidents, environment) stand below the player card */
+  aside.inc {
+    top: 72px !important;
+    right: auto !important;
+    left: 12px;
+  }
+  @media (max-width: 640px) {
+    #of-pills {
+      left: 12px;
+      top: 66px;
+      transform: none;
+    }
+    #of-hud .pop {
+      right: 12px;
+      width: auto;
+    }
   }
   #of-legend[hidden] {
     display: none;

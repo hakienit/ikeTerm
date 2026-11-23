@@ -141,6 +141,7 @@ export function setupWalk(o) {
     WK.role = id;
     store("office.role", id);
     o.roleSel && (o.roleSel.value = id);
+    o.hudCard?.();
     walkRig = null;
     walkHolder.clear();
     if (WK.on) walkPlayer();

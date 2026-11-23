@@ -541,17 +541,9 @@ test("in English the walk view, its maps and its checkpoints speak English", asy
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Office" }).click();
   const walk = page.locator("#of-walkview");
   await expect(walk).toHaveText("Walk: off", { timeout: 20000 });
+  // one map: the settings name it in English but offer no choice (master plan H1)
   await expect(page.locator("#of-map [role=option]")).toHaveText(["G1 · Company"]);
-  await expect(page.locator("#of-map-menu .dd-label")).toHaveText(["Company"]);
-  // hovering a map in the open menu shows its overview beside the menu, and closing the menu hides it
-  await page.locator("#of-map .dd-btn").click();
-  await page.locator("#of-map-menu [role=option]", { hasText: "G1" }).hover();
-  const pv = page.locator("#of-mappv");
-  await expect(pv).toBeVisible();
-  await expect(pv).toHaveAttribute("src", /maps\/company\.webp$/);
-  await expect.poll(() => pv.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
-  await page.keyboard.press("Escape");
-  await expect(pv).toBeHidden();
+  await expect(page.locator("#of-map")).toBeHidden();
   await walk.click();
   await expect(walk).toHaveText("Walk: on");
   await page.locator("canvas").first().focus();
@@ -566,7 +558,7 @@ test("the Office menu offers only the maps chosen in Settings, the company offic
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
   const options = page.locator("#of-map [role=option]");
   await expect(options).toHaveText(["G1 · Công ty"], { timeout: 20000 });
-  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("button", { name: "Cài đặt", exact: true }).click();
   const settings = page.getByRole("region", { name: "Cài đặt" });
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Asset Office" }).click();
   const maps = settings.getByRole("region", { name: "Bản đồ" });
@@ -581,6 +573,7 @@ test("the Office menu offers only the maps chosen in Settings, the company offic
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
   await expect(options).toHaveText(["G1 · Công ty"], { timeout: 20000 });
   expect(await page.evaluate(() => (window as any).__walk.WK.map)).toBe("company");
+  await expect(page.locator("#of-map")).toBeHidden(); // one map: nothing to choose
 });
 
 test("an idle background session in the yard never stops the Office from drawing", async ({ page }) => {
@@ -604,23 +597,24 @@ test("an idle background session in the yard never stops the Office from drawing
   expect(errors).toEqual([]);
 });
 
-test("in a small window the rail scrolls and every menu opens inside the Office, clickable", async ({ page }) => {
+test("in a small window the settings and every menu in them open inside the Office, clickable", async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 560 });
   await boot(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
-  await expect(page.locator("#of-map .dd-btn")).toBeVisible({ timeout: 20000 });
+  await page.locator("#of-gear").click({ timeout: 20000 });
+  await expect(page.locator("#of-aSeason .dd-btn")).toBeVisible();
   const office = (await page.locator(".office-root").boundingBox())!;
-  for (const id of ["map", "aSeason", "aFest"]) {
+  for (const id of ["role", "aSeason", "aFest"]) {
     await page.locator(`#of-${id} .dd-btn`).click();
     const menu = page.locator(`#of-${id}-menu`);
     const m = (await menu.boundingBox())!;
     expect(m.y).toBeGreaterThanOrEqual(office.y);
     expect(m.y + m.height).toBeLessThanOrEqual(office.y + office.height);
     expect(m.x + m.width).toBeLessThanOrEqual(office.x + office.width);
-    await menu.getByRole("option").last().click(); // the map menu has one option when no map is chosen in Settings
+    await menu.getByRole("option").last().click();
     await expect(menu).toBeHidden();
   }
-  // the last chip of the rail is reached by scrolling the rail, and takes a click
+  // the last item of the settings is reached by scrolling them, and takes a click
   const last = page.locator("#of-help");
   await last.scrollIntoViewIfNeeded();
   await last.click();
@@ -740,6 +734,7 @@ test("walk view has a soundscape behind the sound switch: room tone, footsteps, 
   await hits("behind");
   await expect.poll(async () => (await count()).muffled, { timeout: 10000 }).toBeGreaterThan(0);
   // the sound switch stops it
+  await page.locator("#of-gear").click(); // the sound switch is in the settings (⚙)
   await page.locator("#of-sound").click();
   await page.keyboard.down("w");
   await expect.poll(() => page.evaluate(() => !!(window as any).__walk.post.sound.live), { timeout: 10000 }).toBe(false);
@@ -919,6 +914,7 @@ test("the org chart lists departments, teams and employees with their state", as
   await page.keyboard.press("Meta+t");
   await page.getByRole("option", { name: "Claude" }).first().click();
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.locator("#of-quick").click(); // organisation, shop and environment are in Quick access
   await page.locator("#of-org").click();
   const box = page.locator("#of-orgBox");
   await expect(box).toContainText("phòng ban", { timeout: 20000 });
@@ -1026,6 +1022,7 @@ test("the shop sells decorations for the virtual profit; what is bought stands i
   await page.getByRole("option", { name: "Claude" }).first().click();
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
   await expect(page.locator("#of-money")).toContainText("Ví $3,000", { timeout: 20000 });
+  await page.locator("#of-quick").click();
   await page.locator("#of-shop").click();
   const box = page.locator("#of-shopBox");
   await expect(box).toContainText("Ví $3,000");
@@ -1091,6 +1088,7 @@ test("the environment panel lists the real Claude setup with each item's state, 
     ],
   });
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.locator("#of-quick").click();
   await page.locator("#of-env").click();
   const box = page.locator("#of-envBox");
   await expect(box).toBeVisible();
@@ -1100,6 +1098,7 @@ test("the environment panel lists the real Claude setup with each item's state, 
   await expect(box).toContainText("Skills");
   await expect(box).toContainText("MCP");
   expect((await callsTo(page, "claude_setup")).length).toBeGreaterThan(0);
+  await page.locator("#of-quick").click();
   await page.locator("#of-env").click();
   await expect(box).toBeHidden();
 });

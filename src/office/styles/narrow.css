@@ -1,10 +1,6 @@
 /* Narrow windows. */
 .office-root {
   @media (max-width: 900px) {
-    /* the rail stays a column that scrolls: laid out as a row it ran off the window and its menus could not be reached */
-    #of-hud {
-      width: 132px;
-    }
     header {
       overflow-x: auto;
     }

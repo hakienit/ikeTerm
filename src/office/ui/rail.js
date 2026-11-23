@@ -135,6 +135,7 @@ export function setupRail(o) {
       if (was) was.replaceWith(el);
       else $("aSeason").before(el);
       el.id = "of-map";
+      el.hidden = on.length < 2; // one map: nothing to choose (the open world grows from it)
       const sets = [...new Set(OFFICE_MAPS.filter((m) => on.includes(m[0])).map((m) => m[3]))];
       mapSel = o.dropdown(
         el,
@@ -172,7 +173,7 @@ export function setupRail(o) {
       const el2 = document.createElement("div");
       el2.className = "dd";
       el2.id = "of-pm";
-      $("map").after(el2);
+      $("hLook").after(el2); // under "Bạn" in the settings (⚙)
       pmSel = o.dropdown(el2, "PM", [{ items: Object.entries(PEOPLE).map(([id, [vi]]) => [id, tr(vi)]) }]);
       pmSel.onchange = () => setPm(pmSel.value);
     }
@@ -189,6 +190,7 @@ export function setupRail(o) {
     }
     WK.role ??= roleOf(store);
     o.roleSel.value = WK.role;
+    o.hudCard?.();
   };
 
   const walkTyping = (e) =>

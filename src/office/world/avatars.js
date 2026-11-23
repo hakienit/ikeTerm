@@ -269,6 +269,7 @@ export function setupAvatars(o) {
     if (!PEOPLE[id] || id === WK.pm) return;
     WK.pm = id;
     store("office.pm", id);
+    o.hudCard?.();
     o.walkRig = null;
     o.walkHolder.clear();
     o.build(o.T_CUR, false); // nobody else may wear the PM's character

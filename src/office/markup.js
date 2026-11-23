@@ -4,30 +4,46 @@ export const MARKUP = `<div id="of-app">
     <canvas id="of-c" tabindex="0" aria-label="Văn phòng của các agent. Bấm vào một nhân vật để xem chi tiết."></canvas>
     <div id="of-loading" role="status" hidden>Đang tải văn phòng…</div>
     <nav id="of-hud" aria-label="Office">
-      <div class="grp" role="group" aria-labelledby="of-hLook"><span class="h" id="of-hLook">Giao diện</span>
-        <div class="dd" id="of-aSeason"></div><div class="dd" id="of-aWeather"></div><div class="dd" id="of-aTime"></div><div class="dd" id="of-aFest"></div></div>
-      <button class="chip" id="of-assign" style="color:var(--acc);border-color:var(--acc)">+ Giao việc</button>
-      <span class="chip" id="of-money" role="status" hidden></span>
-      <button class="chip" id="of-incidents" aria-expanded="false" aria-controls="of-incList" hidden></button>
-      <button class="chip" id="of-org" aria-expanded="false" aria-controls="of-orgBox">Tổ chức</button>
-<button class="chip" id="of-quick" aria-expanded="false" aria-controls="of-quickBox">Truy cập nhanh</button>
-<button class="chip" id="of-env" aria-expanded="false" aria-controls="of-envBox">Môi trường</button>
-      <button class="chip" id="of-missions" aria-expanded="false" aria-controls="of-missionBox"></button>
-      <button class="chip" id="of-shop" aria-expanded="false" aria-controls="of-shopBox">Shop</button>
-      <span class="chip" id="of-clock" role="timer"></span>
-      <div class="grp" role="group" aria-labelledby="of-hRooms"><span class="h" id="of-hRooms">Phòng</span>
-        <button class="chip" id="of-fit">Toàn cảnh</button>
-        <span id="of-roomChips" style="display:contents"></span></div>
-      <div class="grp" role="group" aria-labelledby="of-hSet"><span class="h" id="of-hSet">Cài đặt</span>
+      <!-- top left: the player (master plan H1); it opens the character settings -->
+      <button id="of-player-card" class="hud-card" aria-expanded="false" aria-controls="of-gearBox" title="Nhân vật và vai">
+        <span class="face" id="of-face" aria-hidden="true"></span>
+        <span class="who"><b id="of-pname"></b> <span class="role" id="of-prole"></span></span>
+        <span class="chip" id="of-money" role="status" hidden></span>
+      </button>
+      <!-- top middle: what changes while playing -->
+      <div id="of-pills">
+        <button class="chip" id="of-missions" aria-expanded="false" aria-controls="of-missionBox"></button>
+        <button class="chip" id="of-incidents" aria-expanded="false" aria-controls="of-incList" hidden></button>
+        <span class="chip" id="of-clock" role="timer"></span>
+      </div>
+      <!-- bottom left: the actions (the bottom right is the music's); menus open above their button -->
+      <div id="of-actions">
+        <button class="chip" id="of-fit" title="Khung toàn cảnh">Toàn cảnh</button>
+        <button class="chip" id="of-assign" style="color:var(--acc);border-color:var(--acc)">+ Giao việc</button>
+        <button class="chip" id="of-quick" aria-expanded="false" aria-controls="of-quickBox">Truy cập nhanh</button>
+        <button class="chip" id="of-gear" aria-expanded="false" aria-controls="of-gearBox" aria-label="Cài đặt Office" title="Cài đặt Office">⚙</button>
+      </div>
+      <aside id="of-quickBox" class="pop" hidden aria-label="Truy cập nhanh">
+        <div class="pop-acts" id="of-quickActs"></div>
+        <span class="h">Cũng có trong văn phòng</span>
+        <button class="chip" id="of-org" aria-expanded="false" aria-controls="of-orgBox">Tổ chức</button>
+        <button class="chip" id="of-shop" aria-expanded="false" aria-controls="of-shopBox">Shop</button>
+        <button class="chip" id="of-env" aria-expanded="false" aria-controls="of-envBox">Môi trường</button>
+      </aside>
+      <aside id="of-gearBox" class="pop" hidden aria-label="Cài đặt Office">
+        <span class="h" id="of-hLook">Bạn</span>
+        <span class="h">Thế giới</span>
+        <div class="dd" id="of-aSeason"></div><div class="dd" id="of-aWeather"></div><div class="dd" id="of-aTime"></div><div class="dd" id="of-aFest"></div>
+        <span class="h" id="of-hSet">Âm thanh và phím</span>
         <button class="chip" id="of-walk" aria-pressed="true">Đi lại: bật</button>
         <button class="chip" id="of-sound" aria-pressed="true">Âm báo: bật</button>
         <button class="chip" id="of-music" aria-expanded="false" aria-controls="of-player">♪ Nhạc</button>
-        <button class="chip" id="of-help" aria-expanded="false" aria-controls="of-legend">? Chú thích</button></div>
+        <button class="chip" id="of-help" aria-expanded="false" aria-controls="of-legend">? Chú thích</button>
+      </aside>
     </nav>
     <aside id="of-incList" class="inc" hidden aria-label="Sự cố"></aside>
     <aside id="of-orgBox" class="inc" hidden aria-label="Sơ đồ tổ chức"></aside>
 <aside id="of-envBox" class="inc" hidden aria-label="Môi trường phát triển"></aside>
-<aside id="of-quickBox" class="inc" hidden aria-label="Truy cập nhanh"></aside>
     <aside id="of-missionBox" class="inc" hidden aria-label="Nhiệm vụ"></aside>
     <aside id="of-shopBox" class="inc" hidden aria-label="Shop"></aside>
     <aside id="of-legend" hidden aria-labelledby="of-keysH">

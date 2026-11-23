@@ -355,11 +355,16 @@ Drafts approved by the user: `docs/ui-sandbox/2026-11-23-office-hud.html` (HUD, 
 `docs/ui-sandbox/2026-11-23-office-modern-layout.html` (layout, furniture). The user on the outdoors: "open world bên
 ngoài vẫn giả và nhỏ quá".
 
-- [ ] **H1 HUD**: the left rail goes. Top left a player card (portrait, name, role, wallet, level; it opens the
+- [x] **H1 HUD**: the left rail goes. Top left a player card (portrait, name, role, wallet, level; it opens the
   character screen); top middle the mission, incident and clock pills; top right a round minimap that turns with the
   player (north mark, agents and NPC dots, the zone below); bottom left Walk/Overview, Assign, Quick access, ⚙
   (season, weather, time, festival, sound, music, mouse sensitivity, keys). No map picker; no room chips (the minimap,
   1–9 and T go to places). Menus open above their button; on a narrow screen a sheet across the bottom.
+  Done 2026-11-23: `markup.js` and `styles/hud.css` rebuilt (the element ids kept, so the panels and tests still find
+  them); `ui/quick.js` runs the two menus (one open at a time, Esc or a click outside closes them) and the player card
+  (role, wallet; the face comes with H2); the map menu shows only when more than one map is in use; the walk minimap
+  is round and turns with the camera (`walk/hud.js`), with agents and passers-by on it and room names upright; the
+  timeline moves up a row on a narrow view so it does not cover the action bar.
 - [ ] **H2 Character screen**: outfit grid with a live full-body preview, the six roles with what each starts as.
 - [ ] **H3 Music wall**: today's YouTube player mounted on the cafeteria's back wall as a CSS3D object (real DOM, takes
   clicks); E brings the camera to it, Esc backs out; ceiling speakers set the player's volume by the nearest one (off

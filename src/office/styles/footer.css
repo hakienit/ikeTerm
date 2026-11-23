@@ -18,6 +18,12 @@
   footer.on {
     display: flex;
   }
+  /* a narrow view: the HUD's action bar (master plan H1) takes the bottom left, so the timeline goes up a row */
+  @media (max-width: 1000px) {
+    footer {
+      bottom: 56px;
+    }
+  }
   footer #of-play {
     width: 30px;
     height: 30px;

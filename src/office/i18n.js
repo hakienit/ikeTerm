@@ -71,6 +71,12 @@ export const EN = {
   "Sơ đồ tổ chức": "Org chart",
   "Môi trường": "Environment",
   "Truy cập nhanh": "Quick access",
+  "Cũng có trong văn phòng": "Also in the office",
+  "Thế giới": "World",
+  "Âm thanh và phím": "Sound and keys",
+  "Cài đặt Office": "Office settings",
+  "Nhân vật và vai": "Character and role",
+  "Khung toàn cảnh": "Frame the whole office",
   "Nhấc {x} lên": "Pick up {x}",
   "Công viên công nghệ · đối tác": "Technology park · partners",
   "Đối tác công nghệ của công ty. Hợp tác trong game và quyền truy cập thật là hai lớp riêng: kết nối thật do Claude Code quản lý.":
