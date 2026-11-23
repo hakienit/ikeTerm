@@ -294,9 +294,13 @@ differs from the Office as built:
 
 Items, in order:
 
-- [ ] **G1 Environment Discovery Center** (§2.2): a Rust command reads the user's real Claude setup (skills, agents,
+- [x] **G1 Environment Discovery Center** (§2.2): a Rust command reads the user's real Claude setup (skills, agents,
   MCP servers, hooks, plugins, instructions) from the config dirs ikeTerm already knows, read only; the Office shows it
   as a panel with each item's state (Discovered, Connected, Error). Nothing is imported or changed.
+  Done 2026-11-23: `claude_setup` (`src-tauri/src/setup.rs`) reads ~/.claude (CLAUDE.md, skills, agents, settings'
+  hooks and plugins) and ~/.claude.json (user MCP servers); an MCP server shows only its transport and a hook only its
+  event and count, so no command, URL, token or header reaches the page. The HUD's "Môi trường" opens the panel,
+  grouped by kind. Project MCP servers (`.mcp.json`) and plugin skills are not read yet.
 - [ ] **G2 Player role** (§1.2): a role picker (default CEO) in the Office's settings; the HUD shows the role; the
   start follows the role (above). The role is a starting point, not a limit: every action stays open to every role.
 - [ ] **G3 Quick Access** (§10): one HUD button opens, from anywhere in the Office, the agent's tab in Terminal, the

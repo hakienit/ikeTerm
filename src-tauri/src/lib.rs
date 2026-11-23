@@ -15,6 +15,7 @@ mod primary;
 mod player;
 mod pty;
 mod quota;
+mod setup;
 mod shell;
 mod state;
 mod usage;
@@ -124,6 +125,7 @@ pub fn run() {
             git::worktree_run_check,
             git::repo_scripts,
             accounts::claude_accounts,
+            setup::claude_setup,
             accounts::account_add,
             quota::account_quotas,
             agents::agent_status,

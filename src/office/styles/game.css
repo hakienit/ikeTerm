@@ -95,6 +95,28 @@
   display: grid;
   gap: 8px;
 }
+.office-root aside.inc h5 {
+  margin: 10px 0 4px;
+  font-size: 12px;
+  opacity: 0.8;
+}
+.office-root aside.inc ul.env {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+.office-root ul.env .st {
+  float: right;
+  color: var(--idle, #3ecf8e);
+}
+.office-root ul.env [data-state="discovered"] .st {
+  color: var(--muted, #9aa3b2);
+}
+.office-root ul.env [data-state="error"] .st {
+  color: var(--stuck, #ef4444);
+}
 .office-root aside.inc .acts {
   display: flex;
   flex-wrap: wrap;

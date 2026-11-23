@@ -84,6 +84,8 @@ export type OfficeCallbacks = {
   confirm(message: string): Promise<boolean>;
   /** Origin of the app's page that embeds the YouTube player, or null to embed it directly. */
   playerOrigin?(): Promise<string | null>;
+  /** The user's real Claude setup (skills, agents, MCP servers, hooks, plugins), read only: the environment panel. */
+  setup?(): Promise<{ kind: string; name: string; detail: string; state: "connected" | "discovered" | "error" }[]>;
   /** Holds the cursor in place and hides it (true), or gives it back (false). Without it, the browser's Pointer Lock is used. */
   pointer?(on: boolean): Promise<void>;
   monitor(id: string, action: "run" | "toggle" | "edit"): void;

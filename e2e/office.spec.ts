@@ -1076,3 +1076,27 @@ test("a 16 GB machine starts the Office at quality level 0 with its post-process
     });
   await expect.poll(widest, { timeout: 60000 }).toBe(2048);
 });
+
+test("the environment panel lists the real Claude setup with each item's state, read only", async ({ page }) => {
+  await boot(page, {
+    setup: [
+      { kind: "skill", name: "review", detail: "", state: "connected" },
+      { kind: "agent", name: "planner", detail: "", state: "connected" },
+      { kind: "mcp", name: "gitlab", detail: "stdio", state: "discovered" },
+      { kind: "hook", name: "Stop", detail: "2", state: "connected" },
+      { kind: "settings", name: "settings.json", detail: "", state: "error" },
+    ],
+  });
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.locator("#of-env").click();
+  const box = page.locator("#of-envBox");
+  await expect(box).toBeVisible();
+  await expect(box.getByRole("listitem").filter({ hasText: "gitlab" })).toContainText("Đã phát hiện");
+  await expect(box.getByRole("listitem").filter({ hasText: "review" })).toContainText("Đã kết nối");
+  await expect(box.getByRole("listitem").filter({ hasText: "settings.json" })).toContainText("Lỗi");
+  await expect(box).toContainText("Skills");
+  await expect(box).toContainText("MCP");
+  expect((await callsTo(page, "claude_setup")).length).toBeGreaterThan(0);
+  await page.locator("#of-env").click();
+  await expect(box).toBeHidden();
+});

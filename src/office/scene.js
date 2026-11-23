@@ -15,6 +15,7 @@ import { setupSound } from "./walk/sound.js";
 import { setupEvents } from "./life/events.js";
 import { setupDeliveries } from "./game/deliveries.js";
 import { setupOrganisation } from "./game/organisation.js";
+import { setupEnvironment } from "./ui/environment.js";
 import { setupCard } from "./ui/card.js";
 import { setupMissions } from "./game/missions.js";
 import { setupEconomy } from "./game/economy.js";
@@ -434,6 +435,7 @@ export function mountOffice(root, callbacks, options) {
   setupPicking(o);
   setupDeliveries(o);
   setupOrganisation(o);
+  setupEnvironment(o);
   setupCard(o);
   setupControls(o);
   setupMusic(o);

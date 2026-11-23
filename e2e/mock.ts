@@ -8,6 +8,8 @@ export type Fake = {
   maxBusyAgents?: number;
   worktreePostCreate?: string;
   compareCommand?: string;
+  /** What `claude_setup` reads: the user's skills, agents, MCP servers, hooks, plugins. */
+  setup?: { kind: string; name: string; detail: string; state: string }[];
   /** What `claude_accounts` lists. */
   accounts?: { id: string; source: string; configDir: string; email: string | null; active: boolean }[];
   /** What `repo_scripts` guesses for any repo. */
@@ -334,6 +336,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       task_stop: () => 1,
       background_session_stop: () => null,
       system_memory: () => state.systemMemory ?? null,
+      claude_setup: () => state.setup ?? [],
       monitors_load: () => state.monitorsJson ?? null,
       monitors_save: (a) => {
         state.monitorsJson = a.json;

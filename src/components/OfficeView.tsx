@@ -267,6 +267,7 @@ export default function OfficeView({
           },
           confirm: (message) => confirmDialog(message, { kind: "warning", title: "Office" }),
           playerOrigin: () => invoke<string>("player_origin"),
+          setup: () => invoke("claude_setup"),
           // the web view has no Pointer Lock: the window holds the cursor in place and hides it while walk view looks
           pointer: async (on) => {
             const w = getCurrentWindow();
