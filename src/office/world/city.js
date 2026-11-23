@@ -19,12 +19,16 @@ export function setupCity(o) {
   const { WK, scene } = o; // realMat comes later in the setup: read it from o when the city is built
   const CITY = { data: null, loading: null, group: null, key: "" };
   // where the office stands, in the pack's metres (x east, z north, origin at the play area's centre)
-  const HQ = { e: -470, n: 60 };
+  // (its street lies on Bạch Đằng: the office's +z is east, its road ~16 m east of the footprint's middle)
+  const HQ = { e: -381, n: 40 };
   const G0 = -0.16; // the city's ground, a step below the office floor
   // where the player cannot walk in the city: buildings and water, a 1 m grid in the office's coordinates
   const HIT = { grid: null, x0: 0, z0: 0, nx: 0, nz: 0 };
   function cityBlocked(x, z) {
     if (!HIT.grid || !CITY.group?.parent) return false;
+    return gridHit(x, z);
+  }
+  function gridHit(x, z) {
     const i = Math.floor(x - HIT.x0),
       j = Math.floor(z - HIT.z0);
     return i < 0 || j < 0 || i >= HIT.nx || j >= HIT.nz ? true : HIT.grid[j * HIT.nx + i] === 1;
@@ -307,8 +311,8 @@ export function setupCity(o) {
       g.add(m);
     };
     // the river: deep green-blue, glossy, set below the banks
-    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x2c5a63, roughness: 0.06, metalness: 0.0, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.2 });
-    flatShapes(D.water, G0 - 1.1, waterM);
+    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.22, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.2, envMapIntensity: 0.55 });
+    flatShapes(D.water, G0 + 0.012, waterM); // over the paved ground plane (below it, the plane hid the river)
     flatShapes(D.green, G0 + 0.02, new THREE.MeshStandardMaterial({ color: 0x5f8546, roughness: 0.95 }));
     // roads: a pavement ribbon under each (the sidewalks and kerbs), the carriageway over it, lane marks on wide ones
     const road = bucket(),
@@ -498,6 +502,64 @@ export function setupCity(o) {
       const m = new THREE.Matrix4();
       list.forEach(([x, y, z], i) => im.setMatrixAt(i, m.makeTranslation(x, y + 0.9, z)));
       g.add(im);
+    }
+    // street trees along both kerbs of the wider streets (evergreen, as Da Nang's are) and LED lamps on the main ones,
+    // instanced: thousands of them in a few draw calls
+    const trees = [],
+      lamps = [];
+    for (const r of D.roads) {
+      if (r.w < 6 || r.bridge) continue;
+      const pts = r.pts.map(toO);
+      let acc = 0;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [ax, az] = pts[i],
+          [bx, bz] = pts[i + 1],
+          L = Math.hypot(bx - ax, bz - az);
+        if (L < 1) continue;
+        const ux = (bx - ax) / L,
+          uz = (bz - az) / L;
+        for (let d = (12 - (acc % 12)) % 12; d < L; d += 12) {
+          const n = Math.round((acc + d) / 12);
+          for (const s of [-1, 1]) {
+            const off = r.w / 2 + 1.4,
+              x = ax + ux * d - uz * off * s,
+              z = az + uz * d + ux * off * s;
+            if (inside([x, z]) || gridHit(x, z)) continue;
+            if (r.w >= 9 && n % 2 === 0) lamps.push([x, z, Math.atan2(-uz * -s, ux * -s)]);
+            else trees.push([x, z, (n * 7 + (s > 0 ? 3 : 0)) % 5]);
+          }
+        }
+        acc += L;
+      }
+    }
+    const mat4 = new THREE.Matrix4(),
+      q = new THREE.Quaternion(),
+      sc = new THREE.Vector3(),
+      ps = new THREE.Vector3();
+    if (trees.length) {
+      const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.2, 3, 6).translate(0, 1.5, 0), new THREE.MeshStandardMaterial({ color: 0x5b4636, roughness: 0.95 }), trees.length),
+        crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }), trees.length);
+      const leaf = [0x3f6b34, 0x4b7a3a, 0x355e2e, 0x5a8442, 0x46703a].map((c) => new THREE.Color(c));
+      trees.forEach(([x, z, v], i) => {
+        const k = 0.85 + (v % 3) * 0.15;
+        trunk.setMatrixAt(i, mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(k, k, k)));
+        crown.setMatrixAt(i, mat4.compose(ps.set(x, G0 + 3.6 * k, z), q.identity(), sc.set(2.1 * k, 1.7 * k, 2.1 * k)));
+        crown.setColorAt(i, leaf[v]);
+      });
+      g.add(trunk, crown);
+    }
+    if (lamps.length) {
+      const dark = new THREE.MeshStandardMaterial({ color: 0x2b2e33, roughness: 0.5, metalness: 0.5 }),
+        pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.09, 7, 6).translate(0, 3.5, 0), dark, lamps.length),
+        head = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 0.1, 1.9).translate(0, 7, 0.9), dark, lamps.length),
+        lens = new THREE.InstancedMesh(new THREE.BoxGeometry(0.26, 0.02, 0.6).translate(0, 6.94, 1.5), new THREE.MeshBasicMaterial({ color: 0xfff1d6 }), lamps.length);
+      lamps.forEach(([x, z, a], i) => {
+        mat4.compose(ps.set(x, G0, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(1, 1, 1));
+        pole.setMatrixAt(i, mat4);
+        head.setMatrixAt(i, mat4);
+        lens.setMatrixAt(i, mat4);
+      });
+      g.add(pole, head, lens);
     }
     CITY.group = g;
     scene.add(g);

@@ -7,6 +7,8 @@ import * as THREE from "three";
 // operations room (the Monitor sessions among the racks). In the middle, the departments: one per project, its teams
 // (worktrees) on benches. At the front, by the street, the cafeteria (background sessions and idle agents), the lobby
 // with the main door, and the glass meeting room. Shop decorations (phase D4) stand at the spots in `decor`.
+// the company office stands in central Da Nang (world/city.js, master plan H5)
+const CITY = "danang";
 export default (kit) => {
   const { G, M, WK, addAgent, realMat, anchors, envModel, glow, hemi, keep, kitProp, label, makeCourier, plant, scene, spot, spots, tex, toon } = kit;
   return {
@@ -29,7 +31,6 @@ export default (kit) => {
       "korean_fire_extinguisher_01",
       "fire_alarm",
       "modular_street_seating",
-      "metal_trash_can",
       "fire_hydrant",
     ],
     layout({ T, plans, st, GAP }) {
@@ -271,13 +272,23 @@ export default (kit) => {
       for (let x = x0 + 2; x < x1 - 2; x += 6) if (Math.abs(x + 1.5) > 4) add(B(3, 0.01, 0.2, x + 1.5, -0.03, zRd + RDW / 2, paint));
       for (let z = zRd + 0.6; z < zFar - 0.6; z += 1.2) add(B(3, 0.01, 0.6, 0, -0.03, z + 0.3, paint)); // the crossing, at the door
       for (const z of [zRd, zFar]) add(B(W, 0.15, 0.25, 0, -0.1, z, toon(0xc9c6bf)));
+      /** A modern LED street lamp: a slim dark pole, a flat head reaching over the road, a warm-white lens. */
+      const ledLamp = (x, z, ry) => {
+        const g = new THREE.Group();
+        g.position.set(x, 0, z);
+        g.rotation.y = ry;
+        g.add(B(0.12, 6.2, 0.12, 0, 0, 0, 0x2b2e33), B(0.12, 0.1, 1.6, 0, 6.1, 0.75, 0x2b2e33), B(0.36, 0.08, 0.7, 0, 6.05, 1.45, 0x2b2e33));
+        g.add(B(0.3, 0.02, 0.6, 0, 6.03, 1.45, glow(0xfff4dc)));
+        add(g);
+      };
       for (let x = x0 + 4; x < x1; x += 12)
         for (const [z, ry] of [
           [zRd - 0.6, Math.PI],
           [zFar + 0.6, 0],
         ])
-          if (!real("street_lamp_01", { h: 5.5 }, x, z, ry)) add(B(0.12, 5.5, 0.12, x, 0, z, steel));
-      for (let x = x0 + 10; x < x1 - 4; x += 12) real("planter_box_02", { h: 0.9 }, x, zF + PV / 2, 0);
+          ledLamp(x, z, ry + Math.PI); // the head reaches over the road
+      // modern planters: a low concrete box with a clipped shrub (the wooden crates were the old street's)
+      for (let x = x0 + 10; x < x1 - 4; x += 12) add(B(1.8, 0.55, 0.8, x, 0, zF + PV / 2, 0x9a978f), B(1.6, 0.35, 0.6, x, 0.55, zF + PV / 2, 0x4f7a3f));
       // street furniture (master plan G8.2): trees along both kerbs between the lamps, a bench and a bin by every other
       // tree, a fire hydrant near the crossing. Scanned Poly Haven pieces; the trees are the kit's (their leaves turn
       // with the season). The crossing and the doors across stay clear.
@@ -294,7 +305,7 @@ export default (kit) => {
         tree(x + 0.5, zFar + 1.3, 1.6 + ((n + 1) % 3) * 0.15);
         if (n % 2 === 0) {
           real("modular_street_seating", { w: 1.9 }, x + 2.6, zRd - 1.2, 0);
-          real("metal_trash_can", { h: 0.95 }, x - 1.6, zRd - 0.7, 0);
+          add(B(0.5, 0.95, 0.4, x - 1.6, 0, zRd - 0.7, 0x2f3338), B(0.52, 0.06, 0.42, x - 1.6, 0.95, zRd - 0.7, 0x58b36a)); // a sorting bin
         }
       }
       real("fire_hydrant", { h: 0.8 }, 5, zRd - 0.45, Math.PI / 2);
@@ -307,12 +318,26 @@ export default (kit) => {
           const right = (k + (f > 0.5 ? 1 : 0)) % 2 === 0;
           npc.push({ role: "walk", x: x0 + 3 + (W - 6) * f, z, ry: right ? Math.PI / 2 : -Math.PI / 2, x0: x0 + 3, x1: x1 - 3 });
         }
-      /** A building across the street: walls, a band of shop window or office glass to every floor, a door with E. */
+      /**
+       * What stands across the street with a door that takes E. In the city (master plan H5) the street is Bạch Đằng and
+       * the far side is the riverside promenade: a glass kiosk there, not a block that would stand on the river bank.
+       */
       const across = (ax, bx, h, wall, band, name, act, signC) => {
         const w = bx - ax,
           cx = (ax + bx) / 2;
-        add(B(w, h, AD, cx, 0, zAc + AD / 2, wall));
-        for (let f = 0.4; f < h - 1; f += 3.2) add(B(w - 1.2, f < 1 ? 2.4 : 1.8, 0.06, cx, f, zAc - 0.02, band));
+        if (CITY) {
+          const kw = Math.min(5, w - 1),
+            kd = 3.2,
+            kh = 3;
+          h = kh;
+          add(B(kw + 0.4, 0.2, kd + 0.4, cx, kh, zAc + kd / 2, steel)); // the roof
+          for (const s of [-1, 1]) add(B(0.12, kh, kd, cx + (s * kw) / 2, 0, zAc + kd / 2, steel));
+          add(B(kw, kh, 0.06, cx, 0, zAc + kd, band), B(kw - 2, kh - 0.4, 0.05, cx, 0.2, zAc, band));
+          add(B(kw, 0.5, 0.08, cx, kh - 0.5, zAc - 0.02, wall)); // the sign band over the front
+        } else {
+          add(B(w, h, AD, cx, 0, zAc + AD / 2, wall));
+          for (let f = 0.4; f < h - 1; f += 3.2) add(B(w - 1.2, f < 1 ? 2.4 : 1.8, 0.06, cx, f, zAc - 0.02, band));
+        }
         const door = B(1.8, 2.4, 0.04, cx, 0, zAc - 0.06, glow(0xf3e2b8, { transparent: true, opacity: 0.85 }));
         spot(door, name, act);
         add(door, B(2.2, 0.16, 0.5, cx, 2.5, zAc - 0.25, steel));
@@ -531,7 +556,7 @@ export default (kit) => {
         open: true,
         ceiling: H,
         pmFace: 0, // out of the CEO's door, towards the departments
-        city: "danang", // the open world round the office (world/city.js, master plan H5)
+        city: CITY, // the open world round the office (world/city.js, master plan H5)
         npc,
         frame: { x0, z0: zB, x1, z1: zF + 4, y1: H }, // the overview frames the building; the street lies in front of it
         /** The spots where shop decorations stand (phase D4): id, where, facing. */

@@ -44,7 +44,7 @@ export function setupAmbience(o) {
   const AMB_TIME = {
     morning: { sun: [0xffe2bf, 2.4], dir: [22, 16, 12], hemi: [0xd6e6ff, 0x8a7a66, 1.0], sky: 0x9fc3e6, exp: 1.08, lamp: 0.35, win: 0xcfe0ff, patch: 0.12 },
     noon: { sun: [0xfff8ee, 3.0], dir: [-4, 40, 10], hemi: [0xeaf2ff, 0x8c8070, 1.1], sky: 0x8dbbe8, exp: 1.05, lamp: 0.25, win: 0xeef4ff, patch: 0.08 },
-    afternoon: { sun: [0xffd3a0, 2.8], dir: [-18, 34, 22], hemi: [0xffe6cc, 0x6a5040, 0.95], sky: 0xd9a27c, exp: 1.12, lamp: 0.7, win: 0xffffff, patch: 0.2 },
+    afternoon: { sun: [0xffd3a0, 2.8], dir: [-18, 34, 22], hemi: [0xffe6cc, 0x6a5040, 0.95], sky: 0xa9c3da, exp: 1.12, lamp: 0.7, win: 0xffffff, patch: 0.2 },
     night: { sun: [0x8ea6ff, 0.5], dir: [-12, 30, -16], hemi: [0x2b3552, 0x15110e, 0.5], sky: 0x0c1222, exp: 1.2, lamp: 1.2, win: 0x2a3454, patch: 0 },
   };
   // grey: how far the sky and the windows go to overcast grey; fog: the map's fog distances times this

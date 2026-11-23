@@ -1311,5 +1311,5 @@ test("the street has trees and furniture, a receptionist stands at reception and
     (window as any).__walk.world.traverse((o: any) => o.userData.envId && ids.push(o.userData.envId));
     return ids;
   });
-  expect(env).toEqual(expect.arrayContaining(["modular_street_seating", "metal_trash_can", "fire_hydrant"]));
+  expect(env).toEqual(expect.arrayContaining(["modular_street_seating", "fire_hydrant"]));
 });

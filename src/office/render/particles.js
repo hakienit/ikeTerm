@@ -99,7 +99,7 @@ export function setupParticles(o) {
     PART.time.value += dt;
     // dust: a box round the player, wrapped as the player walks, drifting slowly; daytime and sun only
     // indoors only: out on the street everything is in the sun, and the motes filled the view like snow
-    const day = AMB.now && AMB.now.time !== "night" && moon.castShadow && moon.shadow.map && WK.q.level === 0 && WK.zone !== "Khu phố";
+    const day = AMB.now && AMB.now.time !== "night" && moon.castShadow && moon.shadow.map && WK.q.level === 0 && !WK.outside;
     if (day && !dust.pts.parent) scene.add(dust.pts);
     else if (!day && dust.pts.parent) dust.pts.removeFromParent();
     if (day) {
