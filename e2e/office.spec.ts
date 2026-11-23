@@ -962,6 +962,7 @@ test("a company event gathers the idle agents of each room, and never the busy o
 });
 
 test("the company office: E at the CEO's computer opens the missions, at the furniture store the shop, at the meeting table a meeting", async ({ page }) => {
+  test.setTimeout(200000);
   await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
   await page.keyboard.press("Meta+t");
   await page.getByRole("option", { name: "Claude" }).first().click();
@@ -1001,8 +1002,8 @@ test("the company office: E at the CEO's computer opens the missions, at the fur
     await near("meet", "Họp ngay");
     await page.locator("#of-c").focus();
     await page.keyboard.press("e");
-    await expect(page.locator(".lbl-say")).toBeVisible({ timeout: 15000 });
-  }).toPass({ timeout: 90000 });
+    await expect(page.locator(".lbl-say")).toBeVisible({ timeout: 30000 }); // the walk from the far room takes about 18 s
+  }).toPass({ timeout: 120000 });
   const where = await page.evaluate(() => {
     const w = (window as any).__walk,
       p = w.agents3d.find((i: any) => !i.data.helper).ch.g.getWorldPosition(new w.THREE.Vector3());

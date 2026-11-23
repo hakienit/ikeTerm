@@ -88,6 +88,7 @@ export function setupAmbience(o) {
     hemi.intensity = Tm.hemi[2] * Wt.hemi;
     renderer.toneMappingExposure = Tm.exp;
     envApply(); // the rooms of the HDRIs are photographed by day: a night falls back to the generic room
+    o.cityNight?.(night); // the city's windows, lamps and river lights (city.js)
     AMB.lamp = Tm.lamp * (Wt.grey > 0.5 && !night ? 1.6 : 1); // a dark day turns the lamps up
     for (const l of o.lights) l.intensity = (l.userData.base ??= l.intensity) * AMB.lamp;
     if (REAL.shade) REAL.shade.emissiveIntensity = 0.55 * Math.min(1.2, AMB.lamp + 0.2);

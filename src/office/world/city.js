@@ -16,6 +16,7 @@ export function setupCity(o) {
     cityBlocked: { get: () => cityBlocked, configurable: true },
     cityHeight: { get: () => cityHeight, configurable: true },
     stepCity: { get: () => stepCity, configurable: true },
+    cityNight: { get: () => applyNight, configurable: true },
     cityMap: { get: () => cityMap, configurable: true },
     CITY: { get: () => CITY, configurable: true },
   });
@@ -135,8 +136,8 @@ export function setupCity(o) {
     const parts = [];
     let s = 3;
     const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
-    for (let k = 0; k < 11; k++) {
-      const size = 2.4 + r() * 1.3,
+    for (let k = 0; k < 9; k++) {
+      const size = 2.6 + r() * 1.3,
         pl = new THREE.PlaneGeometry(size, size * 0.85);
       pl.rotateX((r() - 0.5) * 1.2);
       pl.rotateY(r() * Math.PI);
@@ -165,7 +166,36 @@ export function setupCity(o) {
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(U, 2));
     return geo;
   }
+  // night in the city (master plan H5 step 3): lit windows and shops, lamp halos and pools, the river carrying the
+  // lights, the bridges' LED lines, the dragon turning through its colours as the real one does
+  const NIGHT = { on: null, t: 0 };
+  function applyNight(night) {
+    NIGHT.on = night;
+    const k = night ? 1 : 0,
+      m = NIGHT.mats;
+    if (!m) return;
+    m.shopG.emissiveIntensity = 0.62 * k;
+    m.shopU.emissiveIntensity = 1.1 * k;
+    m.block.emissiveIntensity = 1.1 * k;
+    m.glass.emissiveIntensity = 1.2 * k;
+    NIGHT.waterM.emissiveIntensity = 0.85 * k;
+    NIGHT.railM.emissiveIntensity = 0.05 * k;
+    NIGHT.steelY.emissiveIntensity = 0.4 * k;
+    for (const ob of NIGHT.glows ?? []) ob.visible = night;
+    o.invalidate();
+  }
   function stepCity(dt) {
+    if (CITY.group) {
+      // the street's cells near the player; the overview draws them all
+      const me = WK.fly ? WK.flyPos : WK.pos;
+      for (const c of CITY.chunks ?? []) c.m.visible = !WK.on || (c.cx - me.x) ** 2 + (c.cz - me.z) ** 2 < c.far2;
+      const night = NIGHT.on;
+      if (night && WK.on) {
+        NIGHT.t += dt;
+        NIGHT.steelY.emissive.setHSL((0.11 + NIGHT.t * 0.012) % 1, 1, 0.5); // gold first, then round the colours
+        NIGHT.waterTex.offset.y = (NIGHT.t * 0.0035) % 1; // the reflections drift
+      }
+    }
     if (CITY.group && !CITY.photos && o.PPL?.ktx2) swapPhotos();
     if (CITY.fine) CITY.fine.visible = !!WK.on;
     if (!CITY.group?.parent || !WK.on || !TRAFFIC.list.length) return;
@@ -282,13 +312,14 @@ export function setupCity(o) {
       for (let x = 14; x < w - 12; x += 12) g.fillRect(x, h - 62, 3, 34);
     });
   // shopfronts along a street: four bays, each its own trade (awning, sign, goods, a half-open shutter)
-  const shopGround = () =>
+  // `lit`: what glows by night (the back-lit sign and the shop's inside), black elsewhere
+  const shopGround = (lit = false) =>
     canvasTex(1024, 256, (g, w, h) => {
       const AW = ["#c0392b", "#1f6f8b", "#e1a12b", "#2e7d4f", "#7a3f8f", "#d35400", "#34495e", "#b03a5b"];
       const SIGN = ["#f4d03f", "#ffffff", "#e74c3c", "#3498db", "#f39c12", "#ecf0f1"];
       for (let b = 0; b < 4; b++) {
         const x = b * 256;
-        g.fillStyle = "#ffffff";
+        g.fillStyle = lit ? "#000000" : "#ffffff";
         g.fillRect(x, 0, 256, h);
         // the sign board over the opening
         g.fillStyle = SIGN[(b * 5 + 1) % SIGN.length];
@@ -298,15 +329,15 @@ export function setupCity(o) {
         g.fillText(["CÀ PHÊ", "TẠP HÓA", "NHÀ HÀNG", "THỜI TRANG", "ĐIỆN THOẠI", "NHÀ THUỐC", "BÁNH MÌ", "SPA"][(b * 3 + 2) % 8], x + 22, 38);
         // the awning: a striped canvas
         for (let s = 0; s < 12; s++) {
-          g.fillStyle = s % 2 ? AW[(b * 3) % AW.length] : "#f2efe8";
+          g.fillStyle = lit ? "#0b0906" : s % 2 ? AW[(b * 3) % AW.length] : "#f2efe8";
           g.fillRect(x + 6 + s * 20, 56, 20, 26);
         }
         // the opening: a warm-lit interior with shelves and goods, a rolled shutter on top
-        g.fillStyle = "#6d6a66";
+        g.fillStyle = lit ? "#000000" : "#6d6a66";
         g.fillRect(x + 14, 84, 228, 14);
         const gi = g.createLinearGradient(0, 98, 0, h);
-        gi.addColorStop(0, "#5a4636");
-        gi.addColorStop(1, "#2a211b");
+        gi.addColorStop(0, lit ? "#ffe2b4" : "#5a4636");
+        gi.addColorStop(1, lit ? "#a87d4e" : "#2a211b");
         g.fillStyle = gi;
         g.fillRect(x + 14, 98, 228, h - 104);
         for (let r = 0; r < 4; r++) {
@@ -317,7 +348,7 @@ export function setupCity(o) {
             g.fillRect(x + 26 + k * 23, 96 + r * 34, 16, 20);
           }
         }
-        g.fillStyle = "#cfc8bd";
+        g.fillStyle = lit ? "#000000" : "#cfc8bd";
         g.fillRect(x, 0, 6, h);
         g.fillRect(x + 250, 0, 6, h);
       }
@@ -363,6 +394,57 @@ export function setupCity(o) {
       g.lineTo(0, h * 0.5);
       g.fill();
     });
+  /** Lit windows by night for a facade tile: `cols` × `rows` bays and floors, each with its own windows on or off
+   * (`wins`: the tile's windows in a 128 × 106 cell), so a street does not light up in one pattern. */
+  const litTex = (cols, rows, wins, prob, palette) => {
+    const t = canvasTex(cols * 128, rows * 106, (g, w, h) => {
+      g.fillStyle = "#000";
+      g.fillRect(0, 0, w, h);
+      for (let r = 0; r < rows; r++)
+        for (let c = 0; c < cols; c++)
+          for (const [x, y, ww, wh] of wins) {
+            if (rnd() > prob) continue;
+            const col = palette[Math.floor(rnd() * palette.length)];
+            const gr = g.createLinearGradient(0, r * 106 + y, 0, r * 106 + y + wh);
+            gr.addColorStop(0, col);
+            gr.addColorStop(1, col + "aa"); // dimmer towards the sill: curtains, furniture
+            g.fillStyle = gr;
+            g.fillRect(c * 128 + x, r * 106 + y, ww, wh);
+          }
+    });
+    t.repeat.set(1 / cols, 1 / rows);
+    return t;
+  };
+  /** A soft round glow, for the lamps' halos and their pools of light on the ground. */
+  const glowTex = () => {
+    const t = canvasTex(128, 128, (g) => {
+      const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      gr.addColorStop(0, "rgba(255,255,255,1)");
+      gr.addColorStop(0.25, "rgba(255,255,255,0.45)");
+      gr.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 128, 128);
+    });
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    return t;
+  };
+  /** The city's lights on the river by night: streaks of gold, white, blue and pink drawn out along the water. */
+  const riverTex = () => {
+    const t = canvasTex(512, 512, (g) => {
+      g.fillStyle = "#000";
+      g.fillRect(0, 0, 512, 512);
+      const cols = ["255,196,96", "255,236,200", "90,150,255", "255,96,170", "255,170,60", "120,220,255"];
+      for (let k = 0; k < 150; k++) {
+        const x = rnd() * 512,
+          y = rnd() * 512,
+          L = 30 + rnd() * 110;
+        g.fillStyle = `rgba(${cols[Math.floor(rnd() * cols.length)]},${0.2 + rnd() * 0.55})`;
+        for (let d = 0; d < L; d += 4) g.fillRect(x + Math.sin((y + d) * 0.45) * 2.2, (y + d) % 512, 3 + rnd() * 3, 2.4); // broken by ripples
+      }
+    });
+    t.repeat.set(1 / 110, 1 / 380); // the uvs are metres: drawn out across the river
+    return t;
+  };
   const roofTex = () =>
     canvasTex(128, 128, (g, w, h) => {
       g.fillStyle = "#ffffff";
@@ -477,7 +559,8 @@ export function setupCity(o) {
       g.add(m);
     };
     // the river: deep green-blue, glossy, set below the banks
-    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.22, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.2, envMapIntensity: 0.55 });
+    const waterTex = riverTex();
+    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.22, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.2, envMapIntensity: 0.55, emissive: 0xffffff, emissiveMap: waterTex, emissiveIntensity: 0 });
     flatShapes(D.water, G0 + 0.012, waterM); // over the paved ground plane (below it, the plane hid the river)
     flatShapes(D.green, G0 + 0.02, new THREE.MeshStandardMaterial({ color: 0x5f8546, roughness: 0.95 }));
     // roads: a pavement ribbon under each (the sidewalks and kerbs), the carriageway over it, lane marks on wide ones
@@ -666,7 +749,7 @@ export function setupCity(o) {
     }
     // the Dragon Bridge's dragon: a yellow steel body over the deck's middle in five arches, its head raised at the east
     // end (the real one breathes fire and water at weekends); the Hàn River Bridge's steel truss along both sides
-    const steelY = new THREE.MeshStandardMaterial({ color: 0xe7b21c, roughness: 0.38, metalness: 0.7 });
+    const steelY = new THREE.MeshStandardMaterial({ color: 0xe7b21c, roughness: 0.38, metalness: 0.7, emissive: 0xffb300, emissiveIntensity: 0 });
     // the point at t (0..1, west to east) along a bridge line, with its deck height
     const along = (br, t) => {
       if (br.pts.at(-1)[1] < br.pts[0][1]) t = 1 - t; // the office's +z is east
@@ -729,13 +812,17 @@ export function setupCity(o) {
       }
     }
     const tex = { shopG: shopGround(), shopU: shopUpper(), block: blockFacade(), glass: glassFacade(), roof: roofTex() };
+    // by night (applyNight): windows lit bay by bay, warm in homes, cooler in offices, a television's blue here and there
+    const glowOff = { emissive: 0xffffff, emissiveIntensity: 0 },
+      WARM = ["#ffd9a0", "#ffcf8a", "#ffe8c4", "#fff1dc", "#9fc4ff", "#ffc670"],
+      COOL = ["#e8f1ff", "#fff3dc", "#d5e6ff", "#ffe9c0"];
     // both faces drawn: footprints come in either winding, and a wall seen from inside a courtyard is still a wall
     const facadeM = (t, opts = {}) => new THREE.MeshStandardMaterial({ map: t, vertexColors: true, roughness: 0.85, side: THREE.DoubleSide, ...opts });
     const mats = {
-      shopG: facadeM(tex.shopG, { roughness: 0.7 }),
-      shopU: facadeM(tex.shopU),
-      block: facadeM(tex.block),
-      glass: facadeM(tex.glass, { roughness: 0.12, metalness: 0.55, envMapIntensity: 1.3 }),
+      shopG: facadeM(tex.shopG, { roughness: 0.7, emissiveMap: shopGround(true), ...glowOff }),
+      shopU: facadeM(tex.shopU, { emissiveMap: litTex(8, 8, [[23, 15, 82, 68]], 0.42, WARM), ...glowOff }),
+      block: facadeM(tex.block, { emissiveMap: litTex(8, 8, [[11, 20, 49, 56], [68, 20, 49, 56]], 0.4, WARM), ...glowOff }),
+      glass: facadeM(tex.glass, { roughness: 0.12, metalness: 0.55, envMapIntensity: 1.3, emissiveMap: litTex(4, 16, [0, 1, 2, 3].map((k) => [k * 32 + 2, 2, 28, 88]), 0.3, COOL), ...glowOff }),
       roof: facadeM(tex.roof, { roughness: 0.95 }),
     };
     for (const [k, bk] of Object.entries(B)) if (bk.p.length) g.add(meshOf(bk, mats[k], true));
@@ -748,7 +835,11 @@ export function setupCity(o) {
     if (mark.p.length) g.add(meshOf(mark, new THREE.MeshStandardMaterial({ color: 0xf1efe6, roughness: 0.6, side: THREE.DoubleSide })));
     if (deck.p.length) g.add((CITY.deckMesh = meshOf(deck, asphalt)));
     CITY.photos = !!o.PPL?.ktx2;
-    if (rail.p.length) g.add(meshOf(rail, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, side: THREE.DoubleSide })));
+    // the bridges' rails carry a blue LED line by night
+    const railM = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, side: THREE.DoubleSide, emissive: 0x2a63ff, emissiveIntensity: 0 });
+    if (rail.p.length) g.add(meshOf(rail, railM));
+    NIGHT.mats = mats;
+    Object.assign(NIGHT, { waterM, waterTex, steelY, railM });
     // the water tanks: stainless steel or blue plastic, one instanced mesh each
     for (const steel of [true, false]) {
       const list = tanks.filter((t) => t[3] === steel);
@@ -795,6 +886,27 @@ export function setupCity(o) {
       q = new THREE.Quaternion(),
       sc = new THREE.Vector3(),
       ps = new THREE.Vector3();
+    // The street's instanced things in 200 m cells, each drawn only within `far` m of the player (stepCity) and culled by
+    // the camera's view: all 21,000 trees at once halved the frame rate (measured 2026-11-23: 18 against 42 a second).
+    CITY.chunks = [];
+    const chunked = (parent, geo, mat, list, place, far, colour) => {
+      const cells = new Map();
+      for (const it of list) {
+        const k = Math.floor(it[0] / 200) + "," + Math.floor(it[1] / 200);
+        (cells.get(k) ?? cells.set(k, []).get(k)).push(it);
+      }
+      for (const [k, items] of cells) {
+        const m = new THREE.InstancedMesh(geo, mat, items.length);
+        items.forEach((it, i) => {
+          m.setMatrixAt(i, place(it));
+          if (colour) m.setColorAt(i, colour(it));
+        });
+        m.computeBoundingSphere();
+        const [cx, cz] = k.split(",").map((v) => +v * 200 + 100);
+        CITY.chunks.push({ m, cx, cz, far2: (far + 142) ** 2 }); // to the cell's far corner
+        parent.add(m);
+      }
+    };
     if (trees.length) {
       // Vietnamese street trees: the trunk's foot whitewashed to a metre
       const trunkGeo = new THREE.CylinderGeometry(0.14, 0.2, 3, 6, 6).translate(0, 1.5, 0),
@@ -806,33 +918,47 @@ export function setupCity(o) {
         tc.push(...(y < 1.1 ? lime : bark).toArray());
       }
       trunkGeo.setAttribute("color", new THREE.Float32BufferAttribute(tc, 3));
-      const trunk = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), trees.length),
-        crown = new THREE.InstancedMesh(
-          crownGeo(),
-          new THREE.MeshStandardMaterial({ map: leafTex(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.85 }),
-          trees.length,
-        );
       const leaf = [0xdfe8d2, 0xffffff, 0xc9d8bb, 0xeef3d8, 0xd5e3c3].map((c) => new THREE.Color(c)); // tints over the leaves' own greens
-      trees.forEach(([x, z, v], i) => {
-        const k = 0.85 + (v % 3) * 0.15;
-        trunk.setMatrixAt(i, mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(k, k, k)));
-        crown.setMatrixAt(i, mat4.compose(ps.set(x, G0, z), q.setFromAxisAngle(sc.set(0, 1, 0), v * 1.7 + x), sc.set(0.95 * k, 1.0 * k, 0.95 * k)));
-        crown.setColorAt(i, leaf[v]);
-      });
-      g.add(trunk, crown);
+      const kOf = (v) => 0.85 + (v % 3) * 0.15;
+      chunked(g, trunkGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), trees, ([x, z, v]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.setScalar(kOf(v))), 260);
+      chunked(
+        g,
+        crownGeo(),
+        new THREE.MeshLambertMaterial({ map: leafTex(), alphaTest: 0.45, side: THREE.DoubleSide }), // thousands of cards: the cheap shading
+        trees,
+        ([x, z, v]) => mat4.compose(ps.set(x, G0, z), q.setFromAxisAngle(sc.set(0, 1, 0), v * 1.7 + x), sc.set(0.95 * kOf(v), kOf(v), 0.95 * kOf(v))),
+        380,
+        ([, , v]) => leaf[v],
+      );
     }
     if (lamps.length) {
       const dark = new THREE.MeshStandardMaterial({ color: 0x2b2e33, roughness: 0.5, metalness: 0.5 }),
-        pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.09, 7, 6).translate(0, 3.5, 0), dark, lamps.length),
-        head = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 0.1, 1.9).translate(0, 7, 0.9), dark, lamps.length),
-        lens = new THREE.InstancedMesh(new THREE.BoxGeometry(0.26, 0.02, 0.6).translate(0, 6.94, 1.5), new THREE.MeshBasicMaterial({ color: 0xfff1d6 }), lamps.length);
-      lamps.forEach(([x, z, a], i) => {
-        mat4.compose(ps.set(x, G0, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(1, 1, 1));
-        pole.setMatrixAt(i, mat4);
-        head.setMatrixAt(i, mat4);
-        lens.setMatrixAt(i, mat4);
-      });
-      g.add(pole, head, lens);
+        at = ([x, z, a]) => mat4.compose(ps.set(x, G0, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(1, 1, 1));
+      chunked(g, new THREE.CylinderGeometry(0.07, 0.09, 7, 6).translate(0, 3.5, 0), dark, lamps, at, 300);
+      chunked(g, new THREE.BoxGeometry(0.34, 0.1, 1.9).translate(0, 7, 0.9), dark, lamps, at, 300);
+      chunked(g, new THREE.BoxGeometry(0.26, 0.02, 0.6).translate(0, 6.94, 1.5), new THREE.MeshBasicMaterial({ color: 0xfff1d6 }), lamps, at, 700);
+      // by night: a halo round each lamp's head and its pool of light on the ground (drawn, not real lights: thousands)
+      const glow = glowTex(),
+        hp = [],
+        pool = new THREE.Group(),
+        heads = lamps.map(([x, z, a]) => [x + Math.sin(a) * 1.5, z + Math.cos(a) * 1.5]);
+      for (const [lx, lz] of heads) hp.push(lx, G0 + 6.9, lz);
+      chunked(
+        pool,
+        new THREE.PlaneGeometry(17, 17).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ map: glow, color: 0xffd7a0, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false }),
+        heads,
+        ([lx, lz]) => mat4.compose(ps.set(lx, G0 + 0.1, lz), q.identity(), sc.set(1, 1, 1)),
+        260,
+      );
+      for (const m of pool.children) m.renderOrder = 2;
+      const hg = new THREE.BufferGeometry();
+      hg.setAttribute("position", new THREE.Float32BufferAttribute(hp, 3));
+      const halo = new THREE.Points(hg, new THREE.PointsMaterial({ map: glow, color: 0xffe6bd, size: 4.5, sizeAttenuation: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      halo.renderOrder = 3;
+      pool.visible = halo.visible = false;
+      g.add(pool, halo);
+      NIGHT.glows = [pool, halo];
     }
     // parked motorbikes in rows on the pavement before the shophouses, café stools here and there, concrete utility poles
     // with sagging wires along the smaller streets, traffic lights at the big crossings
@@ -875,16 +1001,15 @@ export function setupCity(o) {
           }
       }
     }
-    const inst = (geo, mat, list, place) => {
-      if (!list.length) return null;
-      const m = new THREE.InstancedMesh(geo, mat, list.length);
-      list.forEach((it, i) => m.setMatrixAt(i, place(it)));
-      fine.add(m);
-      return m;
-    };
+    const inst = (geo, mat, list, place, colour) => chunked(fine, geo, mat, list, place, 170, colour);
     const bikeCols = [0xb8bcc4, 0x23262b, 0x9b1c1c, 0x1f3f78, 0xe7e2d6, 0x5a5f66].map((c) => new THREE.Color(c));
-    const pb = inst(scooterGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.35 }), parked, ([x, z, a]) => mat4.compose(ps.set(x, G0 + 0.06, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(1, 1, 1)));
-    parked.forEach(([, , , k], i) => pb?.setColorAt(i, bikeCols[k % bikeCols.length]));
+    inst(
+      scooterGeo(),
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.35 }),
+      parked,
+      ([x, z, a]) => mat4.compose(ps.set(x, G0 + 0.06, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(1, 1, 1)),
+      ([, , , k]) => bikeCols[k % bikeCols.length],
+    );
     inst(new THREE.CylinderGeometry(0.17, 0.14, 0.42, 8).translate(0, 0.21, 0), new THREE.MeshStandardMaterial({ color: 0xc7302b, roughness: 0.6 }), stools.flatMap(([x, z]) => [[x, z], [x + 0.55, z + 0.3], [x - 0.5, z + 0.35]]), ([x, z]) => mat4.compose(ps.set(x, G0 + 0.06, z), q.identity(), sc.set(1, 1, 1)));
     inst(new THREE.CylinderGeometry(0.12, 0.17, 8.5, 6).translate(0, 4.25, 0), new THREE.MeshStandardMaterial({ color: 0xa9a59c, roughness: 0.9 }), poles, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)));
     // the wires between neighbouring poles: a few sagging lines each
@@ -978,13 +1103,24 @@ export function setupCity(o) {
       for (let i = 0; i < nc; i++) TRAFFIC.cars.setColorAt(i, carCols[i % carCols.length]);
       const shirts = [0xffffff, 0xcfe0f5, 0xf3d1d6, 0xe9dcc4, 0xd2d4d8, 0xf4ecb8].map((c) => new THREE.Color(c));
       for (let i = 0; i < nb; i++) (TRAFFIC.bikes.setColorAt(i, bikeCols[i % bikeCols.length]), TRAFFIC.riders.setColorAt(i, shirts[i % shirts.length]));
-      for (const m of [TRAFFIC.bikes, TRAFFIC.riders, TRAFFIC.cars, TRAFFIC.carGlass]) {
+      // headlights and tail lights: their own unlit meshes on the vehicles' matrices, bright enough to bloom
+      const lightM = new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(2.2, 2.2, 2.2) });
+      TRAFFIC.bikeL = new THREE.InstancedMesh(colGeo([[box3(0.2, 0.13, 0.06, 0, 1.0, 0.68), 0xfff4d6], [box3(0.16, 0.08, 0.05, 0, 0.78, -0.76), 0xff2a1a]]), lightM, Math.max(1, nb));
+      TRAFFIC.carL = new THREE.InstancedMesh(
+        colGeo([-0.62, 0.62].flatMap((x) => [[box3(0.32, 0.13, 0.05, x, 0.76, 2.22), 0xfff4d6], [box3(0.32, 0.1, 0.05, x, 0.8, -2.22), 0xff2a1a]])),
+        lightM,
+        Math.max(1, nc),
+      );
+      TRAFFIC.bikeL.instanceMatrix = TRAFFIC.bikes.instanceMatrix;
+      TRAFFIC.carL.instanceMatrix = TRAFFIC.cars.instanceMatrix;
+      for (const m of [TRAFFIC.bikes, TRAFFIC.riders, TRAFFIC.cars, TRAFFIC.carGlass, TRAFFIC.bikeL, TRAFFIC.carL]) {
         m.frustumCulled = false;
         fine.add(m);
       }
     }
     CITY.group = g;
     scene.add(g);
+    applyNight(o.AMB.now?.time === "night");
     WK.dirty = true; // the walkable bounds grow to the city
     o.invalidate();
   }
@@ -1071,9 +1207,12 @@ export function setupCity(o) {
       }
       g.dispose();
     }
+    const uv = new Float32Array((n / 3) * 2);
+    for (let i = 0; i < n / 3; i++) uv.set([p[i * 3], p[i * 3 + 2]], i * 2); // metres
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(p, 3));
     geo.setAttribute("normal", new THREE.BufferAttribute(nr, 3));
+    geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
     return geo;
   }
 }

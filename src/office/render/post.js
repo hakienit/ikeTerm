@@ -180,6 +180,10 @@ export function setupPost(o) {
     u.far.value = cam.far;
     u.focus.value = cam.position.distanceTo(lensHead.copy(o.WK.pos).setY(o.WK.pos.y + 1.2));
     u.aperture.value = o.WK.outside ? 0.04 : 0.35; // out in the city the far streets stay sharp
+    // the city by night: its lamps, windows and signs bloom
+    const nightOut = o.WK.outside && o.AMB.now?.time === "night";
+    bloom.strength = nightOut ? 0.42 : 0.16;
+    bloom.threshold = nightOut ? 0.9 : 0.95;
     u.shutter.value = 0.5;
     const c = renderer.domElement;
     u.px.value.set(1 / c.width, 1 / c.height).multiplyScalar(renderer.getPixelRatio());
@@ -345,7 +349,7 @@ export function setupPost(o) {
       lamp.target.position.copy(best).setY(0);
       lamp.target.updateMatrixWorld();
     }
-    lamp.intensity = 22 * (o.AMB.lamp ?? 1);
+    lamp.intensity = (o.WK.outside ? 6 : 22) * (o.AMB.lamp ?? 1); // outside it stands in for the nearest street lamp
   }
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.16, 0.45, 0.95);
   post.addPass(postScene);
