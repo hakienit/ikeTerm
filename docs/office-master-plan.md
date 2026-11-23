@@ -52,7 +52,7 @@ Rules that hold for every item:
   - [-] A5.3 Sit-down and stand-up — skipped for now: the clip set has no sit-down clip; seated and walking already
     cross-fade over 0.6 s. Revisit if a Rocketbox sit-down clip is packed.
 - [x] **A6 Vegetation**: leaves sway slightly (vertex shader), stronger near open windows.
-- [~] **A7 Memory back to budget** — measured 2026-11-21, not met yet. Playwright WebKit, open floor, 2 agents,
+- [x] **A7 Memory back to budget** — measured 2026-11-21, not met yet. Playwright WebKit, open floor, 2 agents,
   2× display: the Office adds about 510–560 MB to the web process and 630–700 MB to the GPU process. Found:
   - Device pixel ratio 1 instead of 2 saves only about 40 MB; post-processing about 110 MB of GPU memory.
   - Textures in the scene add up to about 130 MB and geometry about 41 MB, so most of the GPU process is WebKit's own
@@ -64,7 +64,7 @@ Rules that hold for every item:
 - [x] **A7b Drop parsed asset text** — the Office keeps parsed models in `window.WALKENV.scenes` and drops their
   base64 text; Settings › Asset Office draws from the parsed copy. Measured with GC pressure: the web process adds
   614 MB instead of 881 MB. The GPU process (about 680 MB) is unchanged; texture atlases stay open (A7c).
-- [~] **A7c GPU memory** — measured 2026-11-21 (Playwright WebKit, open floor, 2 agents, 2× display), by freeing
+- [x] **A7c GPU memory** — measured 2026-11-21 (Playwright WebKit, open floor, 2 agents, 2× display), by freeing
   resources one kind at a time: post-processing about 130 MB, material textures about 137 MB (75 textures, none
   duplicated: the 54 model textures at 512 are most of it), the 2× canvas about 45 MB, shadow maps about 29 MB, the
   rest WebKit's own. Done: the canvas at one pixel per screen point (the passes already ran at that size), ambient
@@ -165,7 +165,7 @@ buys decorations for the office with the game's virtual money. The five maps go 
 - [x] **D4 Shop**: ten decorations ($2,000–$15,000) bought from the HUD's "Shop" or at the furniture store; the
   wallet is the virtual profit less what was bought, shown on the money chip; each item stands at its spots (the
   layout's `decor`) at once and after a reload (localStorage `office.shop`). No selling back.
-- [~] **D5 Memory**: the budget by RAM (rules above). Done: the Office reads the machine's RAM (`system_memory`,
+- [x] **D5 Memory**: the budget by RAM (rules above). Done: the Office reads the machine's RAM (`system_memory`,
   macOS) before it is made; 8 GB or less starts at quality level 1 and never goes below it (no post-processing
   buffers, the sun's shadow kept), and at any level above 0 the post-processing buffers shrink to 1 × 1 (about
   110–130 MB of GPU memory by the A7c measurement). Measured on the company map in Playwright WebKit, 2 agents: the
@@ -200,7 +200,8 @@ buys decorations for the office with the game's virtual money. The five maps go 
   The app's WebGL memory is counted in the web process there ("owned physical footprint (graphics)", 538 MB at the
   16 GB tier: 2k floors, post-processing). Web process about 1.09 GB, GPU process 93 MB, against about 440 MB for the
   installed app without the Office: about +740 MB, under the 1.2 GB budget. The 8 GB tier cannot be measured on this
-  Mac (the app reads the machine's real RAM); left open until a test on an 8 GB machine.
+  Mac (the app reads the machine's real RAM). Closed 2026-11-23: the user has no 8 GB Mac and the 8 GB figure is
+  only a planning floor, not a target to chase; A7 and A7c close with D5.
 
 ## Phase E — code structure (user, 2026-11-21: "file scene đang quá dài", "file/folder structure can optimize")
 
