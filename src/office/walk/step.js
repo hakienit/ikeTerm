@@ -208,7 +208,7 @@ export function setupStep(o) {
     if (!o.reduced) WK.cam.position.y += Math.sin(WK.bobT * 2) * 0.025 * runK;
     WK.cam.lookAt(wPivot.x + wFwd.x * 4, wPivot.y - sp * 4, wPivot.z + wFwd.z * 4);
     // the field of view opens a little at a run
-    const fov = 52 + 7 * runK;
+    const fov = 60 + 7 * runK;
     if (Math.abs(WK.cam.fov - fov) > 0.05) ((WK.cam.fov += (fov - WK.cam.fov) * Math.min(1, dt * 4)), WK.cam.updateProjectionMatrix());
     // entering walk view: the camera flies down from where the overview camera was (cut with reduced motion)
     if (WK.intro) {

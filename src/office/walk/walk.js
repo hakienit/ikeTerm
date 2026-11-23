@@ -36,8 +36,8 @@ export function setupWalk(o) {
     yaw: 0, // where the body faces
     camYaw: Math.PI, // where the camera looks: 0 is -z
     pitch: 0.3,
-    dist: 6.2,
-    cur: 6.2,
+    dist: 9, // the camera sits 0.62 of it behind the shoulder: 5.6 m, room and people in view (user, 2026-11-23)
+    cur: 9,
     speed: 0,
     keys: {},
     until: 0, // keep drawing every frame until this time (mouse look, coasting to a stop)

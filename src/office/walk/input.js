@@ -124,7 +124,7 @@ export function setupInput(o) {
     "wheel",
     (e) => {
       if (!WK.on) return;
-      WK.dist = Math.max(2.2, Math.min(11, WK.dist * Math.exp(e.deltaY * 0.0012)));
+      WK.dist = Math.max(2.2, Math.min(14, WK.dist * Math.exp(e.deltaY * 0.0012)));
       walkWake();
     },
     { passive: true },

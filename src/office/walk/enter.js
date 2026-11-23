@@ -99,7 +99,7 @@ export function setupEnter(o) {
     wvBtn.textContent = tr(on ? "Đi bộ: bật" : "Đi bộ: tắt");
     if (on) {
       const r = canvas.parentElement.getBoundingClientRect();
-      WK.cam ??= new THREE.PerspectiveCamera(52, r.width / r.height, 0.15, 112); // the scene fog ends at 110: nothing beyond it shows
+      WK.cam ??= new THREE.PerspectiveCamera(60, r.width / r.height, 0.15, 112); // the scene fog ends at 110: nothing beyond it shows
       walkPlayer();
       if (WK.dirty) walkSolids();
       if (!WK.placed) walkPlace();
