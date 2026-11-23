@@ -23,6 +23,11 @@ export default (kit) => {
       "modern_wooden_cabinet",
       "projector_screen",
       "wall_clock",
+      "office_notepads",
+      "binder_notebook",
+      "book_encyclopedia_set_01",
+      "korean_fire_extinguisher_01",
+      "fire_alarm",
     ],
     layout({ T, plans, st, GAP }) {
       const STEP = 2.35, // an agent's seat along a bench (two screens)
@@ -325,6 +330,13 @@ export default (kit) => {
         if (!real("coffee_table_round_01", { w: 0.9 }, bx - 2.6, mz + 0.6)) add(B(0.9, 0.4, 0.9, bx - 2.6, 0, mz + 0.6, oak, 0.03));
         palm(ax + 0.7, bz - 0.7, 1.6);
         real("wall_clock", { w: 0.5 }, mx - 1.2, az + 0.08, 0, 2.6);
+        // scanned things on and round the desk (its top at 0.8): notepads by the screen, a set of books and a binder at
+        // the far end, the room's fire extinguisher by the door and its alarm by the clock
+        real("office_notepads", { w: 0.3 }, mx - 0.35, az + 2.55, 0.25, 0.8);
+        real("book_encyclopedia_set_01", { w: 0.45 }, mx - 2.2, az + 2.75, 0, 0.8);
+        real("binder_notebook", { w: 0.32 }, mx - 1.75, az + 2.6, -0.4, 0.8);
+        real("korean_fire_extinguisher_01", { h: 0.55 }, bx - 0.35, bz - 0.35, Math.PI);
+        real("fire_alarm", { h: 0.16 }, mx + 0.4, az + 0.1, 0, 1.45); // on the back wall: the others are glass
         roomName("Phòng CEO", mx, 3.4, bz - 0.4, "#e0b778");
         const g = new THREE.Group();
         g.position.set(mx, 0, mz);
