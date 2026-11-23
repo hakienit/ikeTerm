@@ -1214,7 +1214,7 @@ test("Cmd+J jumps to a tab and opens a worktree that has no tab", async ({ page 
   await openClaudeTab(page);
   await page.keyboard.press(`${mod}+j`);
   await page.getByRole("option", { name: /Không thuộc repo › Shell/ }).click();
-  await expect(page.locator("header").getByText("Shell")).toBeVisible();
+  await expect(page.locator("main section:visible [data-pane-header]")).toContainText("Shell");
   const before = (await callsTo(page, "pty_spawn")).length;
   await page.keyboard.press(`${mod}+j`);
   await page.getByRole("option", { name: "app › t1", exact: true }).click();
@@ -1913,6 +1913,50 @@ test("the Agents board groups Claude tabs by status, shows the end of each termi
   await expect(page.locator("main section").nth(3)).toBeHidden();
 });
 
+test("an Agents card shows the session's conversation, answers a permission prompt, and chats with the agent in place", async ({ page }) => {
+  await boot(page, {
+    agents: {
+      4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null },
+      4001: { status: "idle", sessionId: "b", name: null },
+    },
+  });
+  await setFake(page, {
+    digest: {
+      b: {
+        model: "claude-opus-5-5",
+        messages: [
+          { role: "user", text: "Fix the tests" },
+          { role: "tool", text: "Bash(npm test)" },
+          { role: "agent", text: "All 45 tests pass now." },
+        ],
+      },
+    },
+  } as any);
+  await openClaudeTab(page); // 4000
+  await openClaudeTab(page); // 4001
+  const waitingId = await spawnedId(page, 1),
+    idleId = await spawnedId(page, 2);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const idle = page.getByRole("region", { name: "Rảnh" }).getByTestId("agent-card");
+  const convo = idle.getByRole("log", { name: "Hội thoại" });
+  await expect(convo.getByText("Fix the tests")).toBeVisible({ timeout: 8000 });
+  await expect(convo.getByText("Bash(npm test)")).toBeVisible();
+  await expect(convo.getByText("All 45 tests pass now.")).toBeVisible();
+  // The waiting card answers the permission prompt with one click: "1" allows.
+  const waiting = page.getByRole("region", { name: "Cần bạn" }).getByTestId("agent-card");
+  await waiting.getByRole("button", { name: "Cho phép", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id: waitingId, data: "1" });
+  // A message typed on the card goes to that agent, and the board stays up.
+  const box = idle.getByRole("textbox", { name: /^Nhắn cho/ });
+  await box.fill("Now update the changelog");
+  await box.press("Enter");
+  await expect
+    .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args))
+    .toContainEqual({ id: idleId, data: "\x1b[200~Now update the changelog\x1b[201~" });
+  await expect(box).toHaveValue("");
+  await expect(page.getByTestId("agent-card")).toHaveCount(2);
+});
+
 test("without WebGL the Office view says so instead of breaking", async ({ page }) => {
   await boot(page);
   const toggle = page.getByRole("group", { name: "Chế độ xem" });
@@ -2258,9 +2302,6 @@ test("Cmd+B folds the sidebar into an icon rail that keeps repos, waiting dots a
   expect(logo.x).toBeGreaterThanOrEqual(80);
   expect(expand.x).toBeGreaterThan(logo.x + logo.width);
   expect(await aside.getByRole("button", { name: "Mở rộng thanh bên" }).count()).toBe(0);
-  // The breadcrumb follows the logo group on the left, not floating to the middle of the bar.
-  const crumb = (await page.locator("header span.font-medium").first().boundingBox())!;
-  expect(crumb.x).toBeLessThan(expand.x + expand.width + 60);
   // The ring on the selected repo must fit inside the rail, not be cut at its edge.
   const rail = page.getByRole("navigation", { name: "Repo" });
   const railBox = (await rail.boundingBox())!;
@@ -2552,6 +2593,54 @@ test("a monitor set to the inbox holds its events until the user sends them", as
   await expect.poll(async () => (await callsTo(page, "pty_write")).length, { timeout: 8000 }).toBe(2);
   expect((await callsTo(page, "pty_write"))[0].args).toMatchObject({ id });
   expect((await callsTo(page, "pty_write"))[0].args.data).toContain("- Mới: #8 Wrong total\n  u8");
+});
+
+test("the monitor's events and inbox are grouped by day, and the inbox can be marked read all at once", async ({ page }) => {
+  const monitor = {
+    id: "m1",
+    name: "Bug của tôi",
+    repo: "/r/app",
+    kind: "issue",
+    tool: "gitlab",
+    params: { events: "new" },
+    everySec: 3600,
+    on: false,
+    target: { sessionId: "s1", name: "x" },
+    deliver: "inbox",
+    whenClosed: "hold",
+    template: "{{events}}",
+  };
+  const now = Date.now();
+  const day = 86_400_000;
+  const old = new Date(2026, 0, 5, 9, 30).getTime();
+  const item = (id: string, at: number, text: string) => ({ id, monitorId: "m1", at, lines: [{ text }], prompt: text });
+  const event = (id: string, at: number, text: string) => ({ id, monitorId: "m1", at, text, status: "held" });
+  const monitorsJson = JSON.stringify({
+    monitors: [monitor],
+    snapshots: { m1: {} },
+    lastRun: {},
+    errors: {},
+    events: [event("e1", now, "Mới: #3 today"), event("e2", now - day, "Mới: #2 yesterday"), event("e3", old, "Mới: #1 old")],
+    inbox: [item("i1", now, "Mới: #3 today"), item("i2", now - day, "Mới: #2 yesterday"), item("i3", old, "Mới: #1 old")],
+  });
+  await boot(page, { monitorsJson });
+  await page.getByRole("button", { name: "Monitor, 3 việc cần xem" }).click();
+  const panel = page.getByRole("complementary", { name: "Monitor" });
+  const days = async () => (await panel.getByRole("heading", { level: 3 }).allTextContents()).map((t) => t.trim());
+  const oldDay = new Date(old).toLocaleDateString("vi-VN", { weekday: "short", day: "numeric", month: "numeric", year: "numeric" });
+  await panel.getByRole("tab", { name: /Sự kiện/ }).click();
+  await expect.poll(days).toEqual(["Hôm nay", "Hôm qua", oldDay]);
+  await expect(panel.getByRole("region", { name: "Hôm qua" }).getByText("Mới: #2 yesterday")).toBeVisible();
+  await panel.getByRole("tab", { name: /Hộp thư/ }).click();
+  await expect.poll(days).toEqual(["Hôm nay", "Hôm qua", oldDay]);
+  await expect(panel.getByRole("region", { name: oldDay }).getByText("Mới: #1 old")).toBeVisible();
+  await expect(panel.getByLabel("Chưa đọc")).toHaveCount(3);
+  await panel.getByRole("button", { name: "Đánh dấu đã đọc tất cả" }).click();
+  // Read items stay in the inbox, waiting to be sent, but no longer call for attention.
+  await expect(panel.getByLabel("Chưa đọc")).toHaveCount(0);
+  await expect(panel.getByText("Mới: #3 today")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Đánh dấu đã đọc tất cả" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /việc cần xem/ })).toHaveCount(0);
 });
 
 test("an Agent → agent monitor tells the test tab when the fix tab finishes, with its last answer", async ({ page }) => {
@@ -2900,7 +2989,7 @@ test("cursors: buttons and menu items point, static text shows the arrow, text f
   const cursor = (l: import("@playwright/test").Locator) => l.evaluate((el) => getComputedStyle(el).cursor);
   expect(await cursor(page.getByRole("button", { name: "Cài đặt" }).first())).toBe("pointer");
   expect(await cursor(page.locator("aside").getByText("app", { exact: true }).first())).toBe("pointer");
-  expect(await cursor(page.locator("header span").first())).toBe("default");
+  expect(await cursor(page.locator("footer span").first())).toBe("default");
   await page.keyboard.press(`${mod}+t`);
   expect(await cursor(page.getByRole("option").first())).toBe("pointer");
   expect(await cursor(page.getByRole("combobox").or(page.locator("[cmdk-input]")).first())).toBe("text");

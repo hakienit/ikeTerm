@@ -3,7 +3,6 @@ import {
   Armchair,
   Cpu,
   ChartColumn,
-  ChevronRight,
   Ellipsis,
   GitCompare,
   FileText,
@@ -17,7 +16,6 @@ import {
   TerminalSquare,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { basename } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { QuotaMenu } from "@/components/QuotaMenu";
 import type { ClaudeAccount } from "@/types";
@@ -38,9 +36,6 @@ type Props = {
   onExpand: () => void;
   view: View;
   onView: (view: View) => void;
-  repo: string | null;
-  branch: string | null;
-  tabTitle: string | null;
   grid: boolean;
   onToggleGrid: () => void;
   onUsage: () => void;
@@ -72,16 +67,13 @@ type Props = {
   busyCount: number;
 };
 
-/** Breadcrumb `repo › branch` on the left, as in Deck. The bar drags the window. */
+/** The app's top bar: views and tools on the right. The bar drags the window. */
 export function TopBar({
   collapsed,
   windowInset,
   onExpand,
   view,
   onView,
-  repo,
-  branch,
-  tabTitle,
   grid,
   onToggleGrid,
   onUsage,
@@ -140,22 +132,6 @@ export function TopBar({
             <span aria-hidden className="mx-3 h-4 w-px bg-border" />
           </div>
         )}
-        <div className="flex min-w-0 items-center gap-2 text-sm" title={repo ?? undefined}>
-          <span className="min-w-0 truncate font-medium">{repo ? basename(repo) : tr("Không thuộc repo")}</span>
-          {/* Branch and tab go first when the bar is narrow (a side panel is open); the pane header names the tab. */}
-          {branch && (
-            <span className="flex min-w-0 items-center gap-2 @max-3xl:hidden">
-              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate text-muted-foreground">{branch}</span>
-            </span>
-          )}
-          {tabTitle && (
-            <span className="flex min-w-0 items-center gap-2 @max-3xl:hidden">
-              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">{tabTitle}</span>
-            </span>
-          )}
-        </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {(needCount > 0 || busyCount > 0) && (

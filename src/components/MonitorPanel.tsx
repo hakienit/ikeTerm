@@ -1,8 +1,9 @@
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import {
   Activity,
   ArrowRight,
   Bot,
+  CheckCheck,
   ChevronDown,
   CircleAlert,
   CircleDot,
@@ -101,6 +102,31 @@ function ago(at: number | undefined): string {
   return s < 60 ? tr("vừa chạy") : s < 3600 ? tr("{n} phút trước", { n: Math.round(s / 60) }) : clock(at);
 }
 
+/** "Hôm nay", "Hôm qua", or the date: the heading of a day in the events and inbox timelines. */
+function dayLabel(at: number): string {
+  const day = (t: number) => new Date(t).setHours(0, 0, 0, 0);
+  // Rounded, so a daylight-saving day of 23 or 25 hours still counts as one.
+  const back = Math.round((day(Date.now()) - day(at)) / 86_400_000);
+  if (back === 0) return tr("Hôm nay");
+  if (back === 1) return tr("Hôm qua");
+  return new Date(at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "numeric", year: "numeric" });
+}
+
+/** Rows under a heading per day, newest day first. */
+function Timeline<T extends { id: string; at: number }>({ items, row }: { items: T[]; row: (item: T) => ReactNode }) {
+  const days = new Map<string, T[]>();
+  for (const i of [...items].sort((a, b) => b.at - a.at)) {
+    const k = dayLabel(i.at);
+    days.set(k, [...(days.get(k) ?? []), i]);
+  }
+  return [...days].map(([label, list]) => (
+    <section key={label} aria-label={label}>
+      <h3 className="sticky top-0 z-[1] -mx-3 bg-sidebar px-3.5 pt-3 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{label}</h3>
+      {list.map(row)}
+    </section>
+  ));
+}
+
 const STATUS_LABEL: Record<EventStatus, string> = { sent: "Đã gửi", queued: "Chờ tab rảnh", held: "Trong hộp thư", baseline: "Ghi mốc", error: "Lỗi" };
 const STATUS_CLASS: Record<EventStatus, string> = {
   sent: "text-state-busy",
@@ -138,6 +164,7 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, tabsOf, onC
     const m = byId(i.monitorId);
     return m && inRepo(m.repo);
   });
+  const unread = inbox.filter((i) => !i.read);
   const running = mon.monitors.filter((m) => m.on && !mon.errors[m.id]).length;
   const failed = mon.monitors.filter((m) => mon.errors[m.id]).length;
   const paused = mon.monitors.filter((m) => !m.on).length;
@@ -227,7 +254,8 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, tabsOf, onC
           [
             ["list", "Monitor", list.length, false],
             ["events", tr("Sự kiện"), events.length, false],
-            ["inbox", tr("Hộp thư"), inbox.length, true],
+            // Unread items call for attention; read ones only count.
+            ["inbox", tr("Hộp thư"), unread.length || inbox.length, unread.length > 0],
           ] as const
         ).map(([id, label, n, loud]) => (
           <button
@@ -241,7 +269,7 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, tabsOf, onC
             )}
           >
             {label}
-            {(n > 0 || !loud) && (
+            {(n > 0 || id !== "inbox") && (
               <span
                 className={cn(
                   "grid h-[18px] min-w-[18px] place-items-center rounded-full px-1 text-[11px] tabular-nums",
@@ -295,30 +323,33 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, tabsOf, onC
           (events.length === 0 ? (
             <p className="px-4 py-10 text-center text-sm text-muted-foreground">{tr("Chưa có sự kiện.")}</p>
           ) : (
-            events.map((e) => {
-              const m = byId(e.monitorId)!;
-              return (
-                <div key={e.id} className="grid grid-cols-[28px_1fr] gap-x-2.5 border-b py-2.5 last:border-0">
-                  <KindIcon kind={m.kind} className="size-7" />
-                  <div className="min-w-0">
-                    <div className="text-[13px] leading-snug break-words whitespace-pre-line">{e.text}</div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                      <ToolTag tool={m.tool} />
-                      <span>{m.name}</span>
-                      {e.target && e.status !== "baseline" && (
-                        <span className="flex items-center gap-1">
-                          <ArrowRight className="size-3" />
-                          {e.target}
-                        </span>
-                      )}
-                      <span className="flex-1" />
-                      <span className={cn("rounded-full bg-muted px-2 text-[11px] font-medium", STATUS_CLASS[e.status])}>{tr(STATUS_LABEL[e.status])}</span>
-                      <span className="font-mono tabular-nums">{clock(e.at)}</span>
+            <Timeline
+              items={events}
+              row={(e) => {
+                const m = byId(e.monitorId)!;
+                return (
+                  <div key={e.id} className="grid grid-cols-[28px_1fr] gap-x-2.5 border-b py-2.5 last:border-0">
+                    <KindIcon kind={m.kind} className="size-7" />
+                    <div className="min-w-0">
+                      <div className="text-[13px] leading-snug break-words whitespace-pre-line">{e.text}</div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                        <ToolTag tool={m.tool} />
+                        <span>{m.name}</span>
+                        {e.target && e.status !== "baseline" && (
+                          <span className="flex items-center gap-1">
+                            <ArrowRight className="size-3" />
+                            {e.target}
+                          </span>
+                        )}
+                        <span className="flex-1" />
+                        <span className={cn("rounded-full bg-muted px-2 text-[11px] font-medium", STATUS_CLASS[e.status])}>{tr(STATUS_LABEL[e.status])}</span>
+                        <span className="font-mono tabular-nums">{clock(e.at)}</span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })
+                );
+              }}
+            />
           ))}
         {tab === "inbox" &&
           (inbox.length === 0 ? (
@@ -327,56 +358,68 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, tabsOf, onC
               <span>{tr("Hộp thư trống. Sự kiện của monitor đặt Hộp thư, hoặc không tìm thấy tab đích, nằm ở đây chờ bạn gửi.")}</span>
             </div>
           ) : (
-            inbox.map((item) => {
-              const m = byId(item.monitorId)!;
-              const others = tabsOf(m.repo).filter((t) => t.title !== m.target?.name);
-              return (
-                <div key={item.id} className="grid grid-cols-[28px_1fr] gap-x-2.5 border-b py-2.5 last:border-0">
-                  <KindIcon kind={m.kind} className="size-7" />
-                  <div className="min-w-0">
-                    {item.lines.map((l, i) => (
-                      <div key={i} className="text-[13px] leading-snug break-words">
-                        {l.text}
-                      </div>
-                    ))}
-                    <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-                      <ToolTag tool={m.tool} />
-                      <span>{m.name}</span>
-                      <span className="flex-1" />
-                      <span className="font-mono tabular-nums">{clock(item.at)}</span>
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {m.target && (
-                        <Button size="xs" className="max-w-full min-w-0" title={m.target.name} onClick={() => onSend(item)}>
-                          <Send />
-                          <span className="truncate">{tr("Gửi tới {name}", { name: m.target.name })}</span>
-                        </Button>
-                      )}
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="outline" size="xs" disabled={others.length === 0}>
-                            {tr("Tab khác")}
-                            <ChevronDown />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="start">
-                          <DropdownMenuLabel>{tr("Tab Claude của {repo}", { repo: basename(m.repo) })}</DropdownMenuLabel>
-                          {others.map((t) => (
-                            <DropdownMenuItem key={t.id} onSelect={() => onSend(item, t.id)}>
+            <>
+              <div className="flex justify-end pt-1">
+                <Button variant="ghost" size="xs" disabled={unread.length === 0} onClick={() => mon.markInboxRead(unread.map((i) => i.id))}>
+                  <CheckCheck />
+                  {tr("Đánh dấu đã đọc tất cả")}
+                </Button>
+              </div>
+              <Timeline
+                items={inbox}
+                row={(item) => {
+                  const m = byId(item.monitorId)!;
+                  const others = tabsOf(m.repo).filter((t) => t.title !== m.target?.name);
+                  return (
+                    <div key={item.id} className="grid grid-cols-[28px_1fr] gap-x-2.5 border-b py-2.5 last:border-0">
+                      <KindIcon kind={m.kind} className="size-7" />
+                      <div className="min-w-0">
+                        {item.lines.map((l, i) => (
+                          <div key={i} className="text-[13px] leading-snug break-words">
+                            {l.text}
+                          </div>
+                        ))}
+                        <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                          <ToolTag tool={m.tool} />
+                          <span>{m.name}</span>
+                          <span className="flex-1" />
+                          {!item.read && <span role="img" aria-label={tr("Chưa đọc")} className="size-2 rounded-full bg-state-waiting" />}
+                          <span className="font-mono tabular-nums">{clock(item.at)}</span>
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {m.target && (
+                            <Button size="xs" className="max-w-full min-w-0" title={m.target.name} onClick={() => onSend(item)}>
                               <Send />
-                              {t.title}
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                      <Button variant="ghost" size="xs" onClick={() => mon.takeInbox(item.id)}>
-                        {tr("Bỏ qua")}
-                      </Button>
+                              <span className="truncate">{tr("Gửi tới {name}", { name: m.target.name })}</span>
+                            </Button>
+                          )}
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button variant="outline" size="xs" disabled={others.length === 0}>
+                                {tr("Tab khác")}
+                                <ChevronDown />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start">
+                              <DropdownMenuLabel>{tr("Tab Claude của {repo}", { repo: basename(m.repo) })}</DropdownMenuLabel>
+                              {others.map((t) => (
+                                <DropdownMenuItem key={t.id} onSelect={() => onSend(item, t.id)}>
+                                  <Send />
+                                  {t.title}
+                                </DropdownMenuItem>
+                              ))}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                          <Button variant="ghost" size="xs" onClick={() => mon.takeInbox(item.id)}>
+                            {tr("Bỏ qua")}
+                          </Button>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
-              );
-            })
+                  );
+                }}
+              />
+            </>
           ))}
       </div>
     </aside>

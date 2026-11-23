@@ -25,7 +25,7 @@ import {
 type ExecOutput = { code: number | null; stdout: string; stderr: string };
 
 /** Events that wait for the user to send them, as one prompt. */
-export type InboxItem = { id: string; monitorId: string; at: number; lines: Line[]; prompt: string };
+export type InboxItem = { id: string; monitorId: string; at: number; lines: Line[]; prompt: string; read?: boolean };
 
 type Store = {
   monitors: Monitor[];
@@ -214,6 +214,11 @@ export function useMonitors(cfg: Integrations, deliver: (m: Monitor, prompt: str
     /** Removes an inbox item; the caller has sent it, or the user dropped it. */
     takeInbox(id: string) {
       setStore((s) => ({ ...s, inbox: s.inbox.filter((i) => i.id !== id) }));
+    },
+    /** Marks inbox items read: they stay, waiting to be sent, but no longer count in the badge. */
+    markInboxRead(ids: string[]) {
+      const read = new Set(ids);
+      setStore((s) => ({ ...s, inbox: s.inbox.map((i) => (read.has(i.id) ? { ...i, read: true } : i)) }));
     },
     logSent(item: InboxItem, target: string) {
       setStore((s) => ({

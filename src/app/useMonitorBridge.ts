@@ -127,7 +127,7 @@ export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, 
     const t = m.on ? monitorTab(m) : undefined;
     if (t) monitorCounts[t.id] = (monitorCounts[t.id] ?? 0) + 1;
   }
-  const monitorBadge = monitors.inbox.length + Object.keys(monitors.errors).length;
+  const monitorBadge = monitors.inbox.filter((i) => !i.read).length + Object.keys(monitors.errors).length;
   const officeMonitors = monitors.monitors.map((m) => ({
     id: m.id,
     name: m.name,

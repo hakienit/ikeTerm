@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Square } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { SendHorizontal, Square } from "lucide-react";
 import { StatusPill, elapsed, queueNote, useNow } from "@/components/AgentStatus";
 import { branchOf } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,9 @@ type Props = {
   queued: Record<string, string>;
   onOpen: (tab: Tab) => void;
   onStop: (id: string) => void;
+  /** Sends a prompt to a tab now when it is idle, else queues it. */
+  onSend: (id: string, prompt: string) => void;
+  onError: (message: string) => void;
   /** Running background commands and subagents of a tab. */
   tasksOf?: (id: string) => number;
   onTasks?: () => void;
@@ -25,12 +29,84 @@ type Props = {
 
 const TAIL_LINES = 6;
 const TAIL_MS = 2000;
+/** Messages of the conversation a card shows: the last turns are enough to follow the agent. */
+const CONVO_MESSAGES = 12;
+
+type Message = { role: string; text: string };
+
+/** The end of a session's conversation: prompts on the right, answers on the left, tool calls as short lines. */
+function Conversation({ messages }: { messages: Message[] }) {
+  const log = useRef<HTMLDivElement>(null);
+  const last = messages.at(-1)?.text;
+  // Follows the newest message inside the card only; scrollIntoView would scroll the board too.
+  useEffect(() => {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [messages.length, last]);
+  return (
+    <div
+      ref={log}
+      role="log"
+      aria-label={tr("Hội thoại")}
+      className="flex max-h-72 min-h-10 flex-col gap-1.5 overflow-y-auto rounded-md bg-terminal px-3 py-2.5 text-xs leading-relaxed"
+    >
+      {messages.map((m, i) =>
+        m.role === "tool" ? (
+          <div key={i} className="truncate font-mono text-[11px] text-muted-foreground" title={m.text}>
+            ⏺ {m.text}
+          </div>
+        ) : (
+          <div
+            key={i}
+            className={cn(
+              "max-w-[92%] rounded-lg px-2.5 py-1.5 break-words whitespace-pre-wrap",
+              m.role === "user" ? "self-end bg-primary/15 text-foreground" : "self-start bg-muted text-foreground",
+            )}
+          >
+            {m.text}
+          </div>
+        ),
+      )}
+    </div>
+  );
+}
+
+/** A message box on the card: Enter sends to the agent, Shift+Enter adds a line. */
+function Composer({ title, disabled, onSend }: { title: string; disabled: boolean; onSend: (text: string) => void }) {
+  const [text, setText] = useState("");
+  const send = () => {
+    if (!text.trim()) return;
+    onSend(text.trim());
+    setText("");
+  };
+  return (
+    <div className="flex items-end gap-2">
+      <textarea
+        rows={1}
+        value={text}
+        disabled={disabled}
+        aria-label={tr("Nhắn cho {title}", { title })}
+        placeholder={tr("Nhắn cho agent… (Enter gửi, Shift+Enter xuống dòng)")}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            send();
+          }
+        }}
+        className="field-sizing-content max-h-32 min-h-8 min-w-0 flex-1 resize-none rounded-md border bg-transparent px-2.5 py-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
+      />
+      <Button size="icon-sm" disabled={disabled || !text.trim()} aria-label={tr("Gửi")} onClick={send}>
+        <SendHorizontal />
+      </Button>
+    </div>
+  );
+}
 
 /** Waiting is column 0. Busy, shell and any status Claude Code adds later are column 1. Idle, and a tab with no session yet, are column 2. */
 const columnOf = (a: AgentInfo | undefined) => (needsYou(a) ? 0 : a && a.status !== "idle" ? 1 : 2);
 
 /** Every Claude tab of the repo as a card, grouped by what the agent is doing. Opening a card returns to the terminal view. */
-export function AgentsBoard({ tabs, agents, worktrees, queued, onOpen, onStop, tasksOf, onTasks }: Props) {
+export function AgentsBoard({ tabs, agents, worktrees, queued, onOpen, onStop, onSend, onError, tasksOf, onTasks }: Props) {
   const now = useNow();
   const columns = [
     { title: tr("Cần bạn"), dot: "bg-state-waiting" },
@@ -45,6 +121,26 @@ export function AgentsBoard({ tabs, agents, worktrees, queued, onOpen, onStop, t
     [tabs.map((t) => t.id).join()],
     TAIL_MS,
   );
+  // The conversation from each session's transcript; a tab with no session yet shows the end of its terminal instead.
+  const [convos, setConvos] = useState<Record<string, Message[]>>({});
+  const sessions = tabs.flatMap((t) => (agents[t.id]?.sessionId ? [[t.id, agents[t.id].sessionId!] as const] : []));
+  usePoll(
+    () =>
+      Promise.all(
+        sessions.map(([id, sessionId]) =>
+          invoke<{ messages: Message[] } | null>("session_digest", { sessionId })
+            .then((d) => [id, d?.messages.slice(-CONVO_MESSAGES) ?? []] as const)
+            .catch(() => [id, []] as const),
+        ),
+      ).then(Object.fromEntries),
+    (next) => setConvos((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next)),
+    [sessions.join()],
+    TAIL_MS,
+  );
+  // Claude Code's permission prompt takes 1, 2 or Esc. Status is polled, so only while still waiting: else the key lands in the input.
+  const answer = (id: string, key: string) => {
+    if (agents[id]?.status === "waiting") invoke("pty_write", { id, data: key }).catch((e) => onError(String(e)));
+  };
 
   if (tabs.length === 0) {
     return (
@@ -82,9 +178,27 @@ export function AgentsBoard({ tabs, agents, worktrees, queued, onOpen, onStop, t
                   </div>
                   <p className="truncate text-xs text-muted-foreground">{[branchOf(t, worktrees), t.topic ?? agent?.name].filter(Boolean).join(" · ")}</p>
                   {i === 0 && agent?.waitingFor && <p className="truncate text-xs text-state-waiting">{agent.waitingFor}</p>}
-                  <pre className="max-h-32 min-h-10 overflow-hidden rounded-md bg-terminal px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
-                    {lines.length > 0 ? lines.join("\n") : tr("Chưa có output")}
-                  </pre>
+                  {i === 0 && agent?.status === "waiting" && /permission/i.test(agent.waitingFor ?? "") && (
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="xs" onClick={() => answer(t.id, "1")}>
+                        {tr("Cho phép")}
+                      </Button>
+                      <Button variant="outline" size="xs" onClick={() => answer(t.id, "2")}>
+                        {tr("Luôn cho phép")}
+                      </Button>
+                      <Button variant="ghost" size="xs" onClick={() => answer(t.id, "\x1b")}>
+                        {tr("Từ chối")}
+                      </Button>
+                    </div>
+                  )}
+                  {convos[t.id]?.length ? (
+                    <Conversation messages={convos[t.id]} />
+                  ) : (
+                    <pre className="max-h-32 min-h-10 overflow-hidden rounded-md bg-terminal px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
+                      {lines.length > 0 ? lines.join("\n") : tr("Chưa có output")}
+                    </pre>
+                  )}
+                  <Composer title={t.title} disabled={t.exited} onSend={(text) => onSend(t.id, text)} />
                   <div className="flex flex-wrap items-center gap-2.5">
                     {t.exited ? (
                       <span className="rounded-full bg-state-error/15 px-2 py-0.5 text-xs text-state-error">{tr("Đã thoát")}</span>

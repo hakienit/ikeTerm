@@ -672,9 +672,6 @@ export default function App() {
                 if (v === "agents") (document.activeElement as HTMLElement | null)?.blur();
                 setView(v);
               }}
-              repo={repo}
-              branch={branch}
-              tabTitle={active?.title ?? null}
               grid={grid}
               onToggleGrid={() => setGrid((g) => !g)}
               onUsage={() => openSettings("usage")}
@@ -802,6 +799,8 @@ export default function App() {
                   queued={queued}
                   onOpen={selectTab}
                   onStop={stopAgent}
+                  onSend={sendMonitorPrompt}
+                  onError={setError}
                   tasksOf={runningTasks}
                   onTasks={() => setTasksOpen(true)}
                 />
