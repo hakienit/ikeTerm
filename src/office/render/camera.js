@@ -24,8 +24,12 @@ export function setupCamera(o) {
     camera.top = VIEW;
     camera.bottom = -VIEW;
     camera.updateProjectionMatrix();
+    // One buffer pixel per screen point saves about 150 MB of GPU memory at 2×; walk view on a machine with more than
+    // 8 GB draws at the display's own density (up to 2×), sharp like a game (user, 2026-11-23)
+    const pr = WK.on && o.options.ramGB > 8.5 ? Math.min(devicePixelRatio, 2) : 1;
+    renderer.setPixelRatio(pr);
     renderer.setSize(r.width, r.height, false);
-    post.setPixelRatio(1); // the passes work at one buffer pixel per screen point: at 2× that saves about 150 MB of GPU memory
+    post.setPixelRatio(pr);
     // their buffers exist only at quality level 0, the one level that draws them (about 110 MB, master plan D5)
     if (WK.q.level) post.setSize(1, 1);
     else post.setSize(r.width, r.height);

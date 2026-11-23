@@ -106,6 +106,7 @@ export function setupEnter(o) {
   function setWalk(on) {
     if (on === WK.on || (on && !WK.pmRoom)) return;
     WK.on = on;
+    o.resize(); // walk view draws at the display's density (camera.js)
     for (const ob of REAL.ceils ?? []) ob.castShadow = on;
     for (const ob of WK.roofs ?? []) ob.visible = on; // the office's roof: outside in walk view, never over the overview
     if (WK.cam && WK.cam.far < 2600) (WK.cam.far = 2600), WK.cam.updateProjectionMatrix(); // a camera made before the city

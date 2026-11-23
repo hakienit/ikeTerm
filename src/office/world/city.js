@@ -79,7 +79,94 @@ export function setupCity(o) {
     tv = new THREE.Vector3(),
     ts = new THREE.Vector3(1, 1, 1),
     UPV = new THREE.Vector3(0, 1, 0);
+  const photoMats = () => {
+    const asphalt = o.realMat("asphalt", 1, 1),
+      paving = o.realMat("pavement", 1, 1);
+    asphalt.side = paving.side = THREE.DoubleSide;
+    return { asphalt, paving };
+  };
+  function swapPhotos() {
+    CITY.photos = true;
+    const { asphalt, paving } = photoMats();
+    if (CITY.walkMesh) CITY.walkMesh.material = paving;
+    for (const m of [CITY.roadMesh, CITY.deckMesh]) if (m) m.material = asphalt;
+    if (CITY.ground) CITY.ground.material = o.realMat("pavement", CITY.ground.userData.span, CITY.ground.userData.span);
+    o.invalidate();
+  }
+  /** A cluster of leaves on a transparent ground: the street trees' crowns are cards of it. */
+  function leafTex() {
+    const c = document.createElement("canvas");
+    c.width = c.height = 512;
+    const g = c.getContext("2d");
+    let s = 7;
+    const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    // a few twigs, then about 2,600 leaves thinning towards the rim
+    g.strokeStyle = "#4a3a2a";
+    g.lineWidth = 3;
+    for (let k = 0; k < 7; k++) {
+      g.beginPath();
+      g.moveTo(256, 300);
+      g.lineTo(256 + (r() - 0.5) * 380, 256 + (r() - 0.5) * 380);
+      g.stroke();
+    }
+    for (let k = 0; k < 2600; k++) {
+      const a = r() * Math.PI * 2,
+        d = Math.pow(r(), 0.7) * 236,
+        x = 256 + Math.cos(a) * d,
+        y = 256 + Math.sin(a) * d * 0.9;
+      const lit = 0.55 + 0.45 * (1 - (y / 512) * 0.8) * r(); // lighter on top
+      g.fillStyle = `rgb(${Math.round(40 + 50 * lit)},${Math.round(78 + 70 * lit)},${Math.round(30 + 30 * lit)})`;
+      g.save();
+      g.translate(x, y);
+      g.rotate(r() * Math.PI * 2);
+      g.beginPath();
+      g.ellipse(0, 0, 9 + r() * 5, 4 + r() * 2, 0, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  }
+  /** A crown of crossed and tilted leaf cards round (0, 3.9, 0), its normals pointing out from the middle so it shades
+   * like a round mass. */
+  function crownGeo() {
+    const parts = [];
+    let s = 3;
+    const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    for (let k = 0; k < 11; k++) {
+      const size = 2.4 + r() * 1.3,
+        pl = new THREE.PlaneGeometry(size, size * 0.85);
+      pl.rotateX((r() - 0.5) * 1.2);
+      pl.rotateY(r() * Math.PI);
+      pl.translate((r() - 0.5) * 1.8, 3.6 + r() * 1.4, (r() - 0.5) * 1.8);
+      parts.push(pl);
+    }
+    const P = [],
+      N = [],
+      U = [];
+    const v = new THREE.Vector3();
+    for (const pl of parts) {
+      const gn = pl.toNonIndexed(),
+        pos = gn.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        v.set(pos.getX(i), pos.getY(i) - 4.1, pos.getZ(i)).normalize();
+        v.y += 0.35; // the sky lights the top
+        v.normalize();
+        P.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+        N.push(v.x, v.y, v.z);
+      }
+      U.push(...gn.attributes.uv.array);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
+    geo.setAttribute("normal", new THREE.Float32BufferAttribute(N, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(U, 2));
+    return geo;
+  }
   function stepCity(dt) {
+    if (CITY.group && !CITY.photos && o.PPL?.ktx2) swapPhotos();
     if (CITY.fine) CITY.fine.visible = !!WK.on;
     if (!CITY.group?.parent || !WK.on || !TRAFFIC.list.length) return;
     const counts = { bike: 0, car: 0 };
@@ -371,7 +458,8 @@ export function setupCity(o) {
     for (const w of D.water) hitFill(w.map(toO));
     // ground: the whole area paved, the river and the parks over it
     const span = 4200;
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(span, span).rotateX(-Math.PI / 2), o.realMat("pavement", span, span));
+    const ground = (CITY.ground = new THREE.Mesh(new THREE.PlaneGeometry(span, span).rotateX(-Math.PI / 2), o.realMat("pavement", span, span)));
+    ground.userData.span = span;
     ground.position.set(cx, G0 - 0.02, cz);
     ground.receiveShadow = true;
     g.add(ground);
@@ -652,12 +740,14 @@ export function setupCity(o) {
     };
     for (const [k, bk] of Object.entries(B)) if (bk.p.length) g.add(meshOf(bk, mats[k], true));
     // the photographed asphalt and paving, repeated in metres (the ribbons' uvs are metres), drawn from either side
-    const asphalt = Object.assign(o.realMat("asphalt", 1, 1).clone(), { side: THREE.DoubleSide, vertexColors: false }),
-      paving = Object.assign(o.realMat("pavement", 1, 1).clone(), { side: THREE.DoubleSide, vertexColors: false });
-    if (walk.p.length) g.add(meshOf(walk, paving));
-    if (road.p.length) g.add(meshOf(road, asphalt));
+    // (the shared materials themselves: their photographs arrive later; built before the files are read, the stand-ins
+    // are swapped for them once they are, swapPhotos)
+    const { asphalt, paving } = photoMats();
+    if (walk.p.length) g.add((CITY.walkMesh = meshOf(walk, paving)));
+    if (road.p.length) g.add((CITY.roadMesh = meshOf(road, asphalt)));
     if (mark.p.length) g.add(meshOf(mark, new THREE.MeshStandardMaterial({ color: 0xf1efe6, roughness: 0.6, side: THREE.DoubleSide })));
-    if (deck.p.length) g.add(meshOf(deck, asphalt));
+    if (deck.p.length) g.add((CITY.deckMesh = meshOf(deck, asphalt)));
+    CITY.photos = !!o.PPL?.ktx2;
     if (rail.p.length) g.add(meshOf(rail, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, side: THREE.DoubleSide })));
     // the water tanks: stainless steel or blue plastic, one instanced mesh each
     for (const steel of [true, false]) {
@@ -717,12 +807,16 @@ export function setupCity(o) {
       }
       trunkGeo.setAttribute("color", new THREE.Float32BufferAttribute(tc, 3));
       const trunk = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), trees.length),
-        crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }), trees.length);
-      const leaf = [0x3f6b34, 0x4b7a3a, 0x355e2e, 0x5a8442, 0x46703a].map((c) => new THREE.Color(c));
+        crown = new THREE.InstancedMesh(
+          crownGeo(),
+          new THREE.MeshStandardMaterial({ map: leafTex(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.85 }),
+          trees.length,
+        );
+      const leaf = [0xdfe8d2, 0xffffff, 0xc9d8bb, 0xeef3d8, 0xd5e3c3].map((c) => new THREE.Color(c)); // tints over the leaves' own greens
       trees.forEach(([x, z, v], i) => {
         const k = 0.85 + (v % 3) * 0.15;
         trunk.setMatrixAt(i, mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(k, k, k)));
-        crown.setMatrixAt(i, mat4.compose(ps.set(x, G0 + 3.6 * k, z), q.identity(), sc.set(2.1 * k, 1.7 * k, 2.1 * k)));
+        crown.setMatrixAt(i, mat4.compose(ps.set(x, G0, z), q.setFromAxisAngle(sc.set(0, 1, 0), v * 1.7 + x), sc.set(0.95 * k, 1.0 * k, 0.95 * k)));
         crown.setColorAt(i, leaf[v]);
       });
       g.add(trunk, crown);
