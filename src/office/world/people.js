@@ -89,7 +89,7 @@ export function setupPeople(o) {
     for (const id of todo) PPL.envAsked.add(id); // a missing file is not asked for again
     return (PPL.envChain = PPL.envChain.then(async () => {
       if (!todo.length && PPL.envDone.has("materials")) return;
-      const ktx2 = await officeKTX2(renderer, ASSETS);
+      const ktx2 = await officeKTX2(renderer, ASSETS, o.options.ramGB <= 8.5);
       // the floors and walls nearest the camera at 2k where the RAM allows (master plan A4.2), read with the rest
       await Promise.all([officeEnv(ASSETS, todo), o.options.ramGB > 8.5 && officeEnvSharp(ASSETS)]);
       PPL.ktx2 = ktx2; // the materials' photographs are read from here on (envTex), every file of them in
@@ -199,7 +199,7 @@ export function setupPeople(o) {
   const personTex = (k) => {
     const url = window.WALK.tex[k];
     return (PPL.TEX[k] ??= url
-      ? (url.startsWith("data:image/ktx2") ? officeKTX2(renderer, ASSETS).then((l) => l.loadAsync(url)) : PPL.texL.loadAsync(url)).then((t) => {
+      ? (url.startsWith("data:image/ktx2") ? officeKTX2(renderer, ASSETS, o.options.ramGB <= 8.5).then((l) => l.loadAsync(url)) : PPL.texL.loadAsync(url)).then((t) => {
           t.colorSpace = THREE.SRGBColorSpace;
           warm(t);
           return t;

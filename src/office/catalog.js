@@ -356,15 +356,44 @@ export const officeEnv = (base, ids) =>
   );
 /** The 2k photographs of the materials (env/materials-2k/), for machines with 16 GB or more (master plan A4.2). */
 export const officeEnvSharp = (base) => Promise.allSettled(OFFICE_ENV.materials.map((n) => officeAsset(`${base}env/materials-2k/${n}.js`)));
-let ktx2 = null;
+let ktx2 = null,
+  ktx2Small = false;
 /**
  * The page's one reader of the scenery's textures, which are GPU-compressed (KTX2, master plan D5): transcoded in workers
  * to a format the graphics card of `renderer` reads directly, about a quarter of the memory of a decoded JPEG.
  */
-export async function officeKTX2(renderer, base = "/office/") {
+export async function officeKTX2(renderer, base = "/office/", small = false) {
+  ktx2Small ||= small;
   if (!ktx2) {
     const { KTX2Loader } = await import("three/addons/loaders/KTX2Loader.js");
-    ktx2 ??= new KTX2Loader().setTranscoderPath(`${base}basis/`).detectSupport(renderer);
+    if (ktx2) return ktx2;
+    ktx2 = new KTX2Loader().setTranscoderPath(`${base}basis/`).detectSupport(renderer);
+    // Each worker keeps its own transcoder memory (about 28 MB of WebAssembly each, 111 MB for the four measured on an
+    // 8 GB machine). The workers end 3 s after the last texture; the next one starts them again from the same source.
+    const pool = ktx2.workerPool,
+      post = pool.postMessage.bind(pool);
+    let idle;
+    pool.postMessage = (...a) => {
+      clearTimeout(idle);
+      return post(...a).finally(() => {
+        clearTimeout(idle);
+        idle = setTimeout(() => !pool.workerStatus && !pool.queue.length && pool.dispose(), 3000);
+      });
+    };
+    // Smaller textures on an 8 GB machine (the budget's rule): a texture over 512 px starts one mip level down, half
+    // the size and a quarter of the memory (floors 1k to 512, avatars 2k to 1k). A texture is made once per file, so it
+    // is cut once.
+    const create = ktx2._createTexture.bind(ktx2),
+      cut = new WeakSet();
+    ktx2._createTexture = async (...a) => {
+      const t = await create(...a);
+      if (ktx2Small && !cut.has(t) && t.mipmaps?.length > 1 && t.image.width > 512) {
+        t.mipmaps.shift();
+        t.image = { ...t.image, width: t.mipmaps[0].width, height: t.mipmaps[0].height };
+      }
+      cut.add(t);
+      return t;
+    };
   }
   return ktx2;
 }

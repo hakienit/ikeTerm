@@ -132,7 +132,8 @@ export function officeEnv(base: string): Promise<unknown>;
 /** Loads the 2k photographs of the materials under `base`env/materials-2k/ (machines with 16 GB or more). */
 export function officeEnvSharp(base: string): Promise<unknown>;
 /** The page's one KTX2 reader (the scenery's textures), set up for `renderer`'s graphics card. */
-export function officeKTX2(renderer: import("three").WebGLRenderer, base?: string): Promise<import("three/addons/loaders/KTX2Loader.js").KTX2Loader>;
+/** `small`: an 8 GB machine, textures over 512 px start one mip level down. */
+export function officeKTX2(renderer: import("three").WebGLRenderer, base?: string, small?: boolean): Promise<import("three/addons/loaders/KTX2Loader.js").KTX2Loader>;
 /** Loads the clips and the avatars `ids` (all by default) under `base`people/, each file once per page. */
 export function officePeople(base: string, ids?: string[]): Promise<unknown>;
 /**

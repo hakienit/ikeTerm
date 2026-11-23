@@ -54,7 +54,7 @@
   <p class="sub">
     Mục tiêu: Office trông gần đồ họa siêu thực AAA nhất có thể, trong giới hạn Three.js chạy trong WebView, máy tối thiểu 8 GB RAM
     và GPU WebKit khoảng 400 MB. Hiệu ứng nặng chỉ bật ở mức chất lượng 0 và tự tắt khi khung hình chậm.
-    App giữ 5 bản đồ (IT4, IT1, IT11, IT10, IT7); các bản đồ khác nằm ở <code>src/office/maps/drafts/</code>.
+    Từ 2026-11-21 app có một bản đồ game: văn phòng công ty (G1), con phố trước cửa và cửa hàng nội thất; năm bản đồ cũ và các bản đồ khác nằm ở <code>src/office/maps/drafts/</code>. Việc còn lại theo thứ tự ở <code>docs/office-master-plan.md</code>.
     Kéo thanh trắng trên mỗi ảnh để so trước và sau.
   </p>
   <div class="total"><div class="bar"><i id="totalBar"></i></div><span class="count" id="totalCount"></span></div>
@@ -67,6 +67,7 @@ const A = "assets/office-graphics/";
 const GROUPS = [
   { name: "0. Chuẩn bị", items: [
     { name: "Còn 5 bản đồ", how: "Gara, Sàn mở, Tầng phòng ban, Trụ sở hai tầng, Tầng cao ốc: năm chặng lớn lên của một công ty. 37 bản đồ khác vào drafts.", st: "done" },
+    { name: "Một bản đồ game", how: "Văn phòng công ty mở phòng theo cấp công ty, con phố đi bộ được, cửa hàng nội thất (master plan D2–D4). Năm bản đồ trên vào drafts.", st: "done" },
   ]},
   { name: "1. Lighting & Shadows", items: [
     { name: "Tone mapping ACES, bóng mềm PCF từ mặt trời", how: "Đã có từ trước.", st: "done" },
@@ -86,9 +87,9 @@ const GROUPS = [
     { name: "SSS cho da người", how: "Map đầu (mặt, cổ, tóc) dùng vật liệu physical có sheen nhẹ, cộng ánh sáng vòng qua đường tối, ngả đỏ như khi sáng xuyên qua tai, mũi. Cố ý nhẹ: mạnh hơn làm đầu trọc ửng cam.", st: "done" },
   ]},
   { name: "3. Geometry & Assets", items: [
-    { name: "Photogrammetry", how: "Model Poly Haven là ảnh scan thật; thay dần đồ vẽ bằng code bằng model scan.", st: "todo" },
-    { name: "Texture 2k ở gần camera", how: "Đồ gần dùng 2k, xa giữ 1k. Đo bộ nhớ GPU trước khi nâng.", st: "todo" },
-    { name: "High-poly", how: "LOD: model chi tiết ở gần, bản nhẹ ở xa.", st: "todo" },
+    { name: "Photogrammetry", how: "Model Poly Haven là ảnh scan thật; thay dần đồ vẽ bằng code bằng model scan.", st: "doing" },
+    { name: "Texture 2k ở gần camera", how: "Sàn, tường, đường dùng 2k trên máy từ 16 GB, 1k dưới đó (KTX2). Model giữ 512 px: đồ nội thất 2k vượt ngân sách máy 8 GB.", st: "done" },
+    { name: "High-poly", how: "Không làm: model Poly Haven đã nhẹ, khung hình tốn ở hậu kỳ chứ không ở hình học (dưới 500 draw call).", st: "skip" },
   ]},
   { name: "4. Atmosphere & Post-Processing", items: [
     { name: "Ambient occlusion (GTAO) + bloom nhẹ", how: "Bóng tiếp xúc ở góc phòng, chân bàn, dưới ghế; đèn và màn hình hơi tỏa sáng.", st: "done",
@@ -113,12 +114,12 @@ const NO_OFFICE = "Không hợp với văn phòng giả lập công ty.";
 GROUPS.push(
   W("AAA 1. Graphics & Visual Fidelity", [
     ["Photorealistic Rendering", "doing", "Mục tiêu chung của plan."],
-    ["Ultra-High Resolution Textures", "todo", "2k cho đồ gần camera; đo bộ nhớ trước."],
-    ["Physically Based Rendering (PBR)", "doing", "Người, kính xong; còn đồ vẽ bằng code."],
+    ["Ultra-High Resolution Textures", "done", "Sàn, tường, đường 2k trên máy từ 16 GB; mọi texture nén KTX2."],
+    ["Physically Based Rendering (PBR)", "done", "Người, kính, đồ vẽ bằng code (normal và roughness vi mô)."],
     ["Global Illumination (GI)", "done", "HDRI mỗi bản đồ + light probe."],
     ["Ray Tracing", "skip", "WebGL trong WebView không có ray tracing phần cứng; thay bằng SSR + probe."],
     ["Path Tracing", "skip", "Chỉ chạy offline; dùng để nướng lightmap (mục dưới)."],
-    ["Lightmap nướng sẵn", "todo", "Nướng ánh sáng gián tiếp vào texture: GI chính xác mà chạy rẻ."],
+    ["Lightmap nướng sẵn", "skip", "Máy 8 GB đã chạm ngân sách bộ nhớ; mỗi tầng thêm một texture lớn. AO và môi trường phòng giữ ánh sáng gián tiếp."],
     ["Real-Time Lighting", "done", "Mặt trời theo giờ, đèn trần, ambience."],
     ["Advanced Shadow Rendering", "done", "PCF mềm, trần đổ bóng, bóng đèn trần gần người chơi."],
     ["Ambient Occlusion", "done", "GTAO."],
@@ -127,19 +128,19 @@ GROUPS.push(
     ["Volumetric Fog", "done", "Fog theo thời tiết + nắng tán xạ."],
     ["Realistic Reflections", "done", "HDRI + kính Fresnel + SSR."],
     ["Subsurface Scattering (SSS)", "done", "Da người."],
-    ["Physically Accurate Materials", "doing", "Như PBR."],
+    ["Physically Accurate Materials", "done", "Như PBR."],
     ["Advanced Particle Effects", "done", "Bụi lơ lửng chỉ sáng nơi có nắng (thử shadow map), hơi bốc từ cốc gần người chơi, mưa chảy trên kính cửa sổ khi trời mưa. Chỉ trong đi bộ."],
     ["Fluid Simulation", "skip", NO_OFFICE],
     ["Smoke & Fire Simulation", "skip", NO_OFFICE],
     ["Destruction Physics", "skip", NO_OFFICE],
     ["Realistic Cloth Simulation", "skip", "Quần áo Rocketbox là lưới da; mô phỏng vải quá nặng cho máy 8 GB."],
     ["Hair & Fur Simulation", "skip", "Tóc Rocketbox là lớp texture; tóc sợi quá nặng."],
-    ["High-Poly 3D Models", "todo", "LOD: chi tiết ở gần, nhẹ ở xa."],
+    ["High-Poly 3D Models", "skip", "Model Poly Haven đã đủ chi tiết; LOD không cần (xem mục 3)."],
     ["Nanite / Virtualized Geometry", "skip", "Chỉ có trong Unreal; dùng LOD."],
     ["Advanced Character Modeling", "skip", "Dùng 40 avatar Rocketbox; nhân vật mới cần artist."],
     ["Facial Animation & Motion Capture", "done", "Clip mocap Rocketbox; mí mắt chớp mỗi 2,5–6 s, đầu quay về phía người chơi đứng gần (tối đa 50°)."],
     ["Realistic Skin Rendering", "done", "SSS + sheen."],
-    ["High-Fidelity Animation", "doing", "Mocap + IK tay gõ phím; còn ngồi xuống, đứng lên."],
+    ["High-Fidelity Animation", "done", "Mocap + IK tay gõ phím; ngồi và đi chuyển mượt trong 0,6 s (bộ clip không có clip ngồi xuống)."],
     ["Motion Blur", "done", "Theo camera, trong đi bộ."],
     ["Depth of Field (DOF)", "done", "Trong đi bộ."],
     ["Cinematic Color Grading", "done", "Mỗi bản đồ một grade."],
@@ -148,9 +149,9 @@ GROUPS.push(
     ["Temporal Upscaling", "skip", "Cần motion vector mỗi vật, dễ bóng ma; SMAA đủ."],
   ]),
   W("AAA 2. Environment & Exterior", [
-    ["World Design, Environmental Design, Architectural Design", "done", "5 bản đồ theo năm chặng lớn lên của công ty."],
+    ["World Design, Environmental Design, Architectural Design", "done", "Văn phòng công ty mở phòng theo cấp, con phố, cửa hàng nội thất."],
     ["Landscape Design, Terrain Design, Biome Diversity", "skip", "Bản đồ trong nhà; bên ngoài là phố."],
-    ["Vegetation Design", "doing", "Cây Poly Haven trong phòng; còn lá rung nhẹ."],
+    ["Vegetation Design", "done", "Cây Poly Haven; lá rung nhẹ, mạnh hơn gần cửa sổ mở."],
     ["Environmental Storytelling", "done", "Màn hình theo trạng thái (đỏ khi kẹt), cốc bốc hơi, cúp vàng trên bàn cho mỗi bàn giao được duyệt."],
     ["Atmospheric Conditions, Dynamic Weather, Day-Night Cycle, Seasonal Changes", "done", "Ambience có từ trước."],
     ["Realistic Water & Ocean, Terrain Deformation, Environmental Destruction", "skip", NO_OFFICE],
@@ -295,16 +296,16 @@ GROUPS.push(
     ["Dynamic Resolution, Graphics Scalability", "done", "3 mức chất lượng tự đổi; hậu kỳ chỉ ở mức cao nhất."],
     ["DLSS / FSR / XeSS, Ray Tracing Performance", "skip", "Không có trong WebGL."],
     ["Shader Optimization, CPU / GPU Optimization", "doing", "Gộp draw call (dưới 500); còn đo hậu kỳ trên máy tối thiểu."],
-    ["Memory Optimization", "doing", "Texture 512 px, hậu kỳ 1×; Office vẫn thêm khoảng 600 MB, trên ngân sách 400 MB."],
+    ["Memory Optimization", "doing", "Texture KTX2, hậu kỳ 1×; máy 8 GB dùng texture nhỏ hơn một mức (sàn 512, người 1k), worker giải mã tắt khi rảnh. Ngân sách: 600 MB máy 8 GB, 1,2 GB máy 16 GB. Đo: khoảng 690–740 MB và 1,0 GB; phần dư là bộ nhớ JavaScript của WebKit."],
     ["Asset Streaming, Loading Time Optimization", "doing", "Chỉ tải đồ của bản đồ đang mở."],
     ["Crash Stability, Bug-Free Gameplay", "doing", "e2e cho mọi bản đồ."],
     ["Cross-Platform Optimization", "todo", "Chưa đo trên Windows, Linux."],
   ]),
   W("AAA 19. Cinematic Presentation", [
     ["Lighting Composition, Color Grading", "done", "HDRI, grade mỗi bản đồ."],
-    ["Cinematic Composition, Camera Direction, Dramatic Framing", "todo", "Camera mở màn, chế độ chụp ảnh."],
+    ["Cinematic Composition, Camera Direction, Dramatic Framing", "done", "Camera bay mở màn 1,5 s, phím P chế độ chụp ảnh."],
     ["Scene Transitions", "done", "Bay mượt khi đổi chế độ."],
-    ["Facial Performance, Realistic Character Performance", "todo", "Xem mục 8."],
+    ["Facial Performance, Realistic Character Performance", "done", "Chớp mắt, nhìn người chơi, nét mặt theo trạng thái (xem mục 8)."],
     ["Motion Capture Quality", "done", "Clip mocap Rocketbox."],
     ["Cutscene Quality", "skip", "Không có cảnh cắt."],
   ]),

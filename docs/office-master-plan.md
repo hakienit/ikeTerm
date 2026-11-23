@@ -181,6 +181,14 @@ buys decorations for the office with the game's virtual money. The five maps go 
   between runs with garbage collection), about 630–730 MB against the 600 MB budget; 16 GB: about 1.0 GB against 1.2 GB.
   Left over on 8 GB is mostly the web process's own (WebKit, the JavaScript heap, three.js), not asset text (about
   18 M characters kept).
+  2026-11-23, by footprint category (Playwright WebKit, company map, 2 agents, walk view, 8 GB): the web process's
+  growth is WebKit Malloc (the JavaScript heap, about +400 MB) and WebAssembly memory (about 100 MB: typed arrays,
+  geometry 33 MB and texture data 44 MB, plus the four KTX2 transcoder workers). Asset script text loaded is 36 MB.
+  Done: the transcoder workers end 3 s after the last texture and start again on the next one; on 8 GB every KTX2
+  texture over 512 px starts one mip level down (floors and walls 1k to 512, avatars 2k to 1k: texture data 44 to
+  25 MB), the "smaller textures" of the budget rule. Measured: about 690–740 MB in all, against about 680–850 MB before
+  (runs vary by about 80 MB). Still over 600 MB; what is left is the JavaScript heap, which this measurement cannot
+  split further (WebKit gives no heap snapshot to Playwright).
 
 ## Phase E — code structure (user, 2026-11-21: "file scene đang quá dài", "file/folder structure can optimize")
 

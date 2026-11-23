@@ -1021,6 +1021,17 @@ test("an 8 GB machine keeps the Office at quality level 1, without post-processi
   await page.waitForFunction(() => (window as any).__walk?.WK.q.floor === 1, null, { timeout: 60000 });
   const r = await page.evaluate(() => ({ level: (window as any).__walk.WK.q.level, ao: (window as any).__walk.post.ao.normalRenderTarget.width }));
   expect(r).toEqual({ level: 1, ao: 1 });
+  // and smaller textures: the floors' and walls' 1k photographs (the repeated ones, anisotropy 8) start one mip level
+  // down, at 512
+  const widest = () =>
+    page.evaluate(() => {
+      let w = 0;
+      (window as any).__walk.scene.traverse((o: any) =>
+        [o.material].flat().forEach((m: any) => m?.map?.isCompressedTexture && m.map.anisotropy === 8 && (w = Math.max(w, m.map.image.width))),
+      );
+      return w;
+    });
+  await expect.poll(widest, { timeout: 60000 }).toBe(512);
 });
 
 test("a 16 GB machine starts the Office at quality level 0 with its post-processing buffers", async ({ page }) => {
@@ -1030,4 +1041,14 @@ test("a 16 GB machine starts the Office at quality level 0 with its post-process
   const r = await page.evaluate(() => ({ level: (window as any).__walk.WK.q.level, ao: (window as any).__walk.post.ao.normalRenderTarget.width }));
   expect(r.level).toBe(0);
   expect(r.ao).toBeGreaterThan(100);
+  // the floors' and walls' photographs at 2k (master plan A4.2)
+  const widest = () =>
+    page.evaluate(() => {
+      let w = 0;
+      (window as any).__walk.scene.traverse((o: any) =>
+        [o.material].flat().forEach((m: any) => m?.map?.isCompressedTexture && m.map.anisotropy === 8 && (w = Math.max(w, m.map.image.width))),
+      );
+      return w;
+    });
+  await expect.poll(widest, { timeout: 60000 }).toBe(2048);
 });
