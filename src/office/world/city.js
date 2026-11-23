@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { buildCableStay, buildDragon, dragonSteel } from "./landmarks.js";
 
 /**
  * The open world (master plan H5): central Da Nang round the Hàn river's bridges, from OpenStreetMap (© OpenStreetMap
@@ -180,7 +181,7 @@ export function setupCity(o) {
     m.glass.emissiveIntensity = 1.2 * k;
     NIGHT.waterM.emissiveIntensity = 0.85 * k;
     NIGHT.railM.emissiveIntensity = 0.05 * k;
-    NIGHT.steelY.emissiveIntensity = 0.4 * k;
+    NIGHT.steelY.emissiveIntensity = 1.1 * k; // only the scales' edges glow (landmarks.js)
     for (const ob of NIGHT.glows ?? []) ob.visible = night;
     o.invalidate();
   }
@@ -607,15 +608,42 @@ export function setupCity(o) {
     const piersM = new THREE.MeshStandardMaterial({ color: 0xbdb6a8, roughness: 0.85 });
     DECKS = [];
     const bridgeLines = [];
+    // A bridge by its tag, or by its name over the water (the Hàn River Bridge's swing span is tagged "movable").
+    const isBridge = (r, pts) => r.bridge || (/^Cầu /.test(r.name ?? "") && pts.some(([x, z]) => gridHit(x, z)));
+    // A named bridge comes in pieces (two carriageways, spans): one profile for all of them, along the line through
+    // its ends, so the deck stays up between the pieces instead of ramping down at each joint.
+    const spans = new Map();
+    for (const r of D.roads) {
+      const pts = r.pts.map(toO);
+      if (!r.name || !isBridge(r, pts)) continue;
+      const sp = spans.get(r.name) ?? spans.set(r.name, { pts: [] }).get(r.name);
+      sp.pts.push(...pts);
+      sp.w = Math.max(sp.w ?? 0, r.w);
+    }
+    for (const sp of spans.values()) {
+      // the two points farthest apart give the bridge's line
+      let best = 0;
+      for (const a of sp.pts)
+        for (const b of sp.pts) {
+          const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          if (d > best) (best = d), (sp.a = a), (sp.u = [(b[0] - a[0]) / (d || 1), (b[1] - a[1]) / (d || 1)]);
+        }
+      sp.len = best;
+      sp.rise = (p) => {
+        const s = (p[0] - sp.a[0]) * sp.u[0] + (p[1] - sp.a[1]) * sp.u[1];
+        return Math.min(8, Math.max(0, Math.min(s, sp.len - s)) * 0.12);
+      };
+    }
     for (const r of D.roads) {
       const pts = r.pts.map(toO);
       if (pts.every(inside)) continue;
-      if (r.bridge) {
+      if (isBridge(r, pts)) {
         // a bridge: its deck rises from the banks to 8 m over the water, on piers, with a rail each side
         let len = 0;
         const at = [0];
         for (let i = 1; i < pts.length; i++) at.push((len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])));
-        const yAt = (i) => Math.min(8, Math.min(at[i], len - at[i]) * 0.12);
+        const sp = spans.get(r.name);
+        const yAt = (i) => (sp ? sp.rise(pts[i]) : Math.min(8, Math.min(at[i], len - at[i]) * 0.12));
         ribbon(deck, pts, r.w + 2, G0 + 0.05, yAt);
         for (let i = 0; i < pts.length - 1; i++) DECKS.push({ a: pts[i], b: pts[i + 1], r: r.w / 2 + 0.8, ya: yAt(i), yb: yAt(i + 1) });
         bridgeLines.push({ name: r.name ?? "", pts, at, len, yAt });
@@ -649,7 +677,7 @@ export function setupCity(o) {
         for (let d = 20; d < len - 20; d += 35) {
           const i = at.findIndex((v) => v >= d),
             p = pts[Math.max(1, i)],
-            h = Math.min(8, Math.min(d, len - d) * 0.12);
+            h = yAt(Math.max(1, i));
           if (h < 3) continue;
           const pier = new THREE.Mesh(o.G.box, piersM);
           pier.scale.set(2.2, h + 1.2, r.w * 0.7);
@@ -747,69 +775,35 @@ export function setupCity(o) {
           if (i >= 0 && j >= 0 && i < HIT.nx && j < HIT.nz) HIT.grid[j * HIT.nx + i] = 0;
         }
     }
-    // the Dragon Bridge's dragon: a yellow steel body over the deck's middle in five arches, its head raised at the east
-    // end (the real one breathes fire and water at weekends); the Hàn River Bridge's steel truss along both sides
-    const steelY = new THREE.MeshStandardMaterial({ color: 0xe7b21c, roughness: 0.38, metalness: 0.7, emissive: 0xffb300, emissiveIntensity: 0 });
+    // the Dragon Bridge's dragon and the Hàn River Bridge's pylon and stays, built by hand (landmarks.js)
+    const steelY = dragonSteel();
     // the point at t (0..1, west to east) along a bridge line, with its deck height
     const along = (br, t) => {
       if (br.pts.at(-1)[1] < br.pts[0][1]) t = 1 - t; // the office's +z is east
       const d = t * br.len;
       let i = 0;
       while (i < br.pts.length - 2 && br.at[i + 1] < d) i++;
-      const s = (d - br.at[i]) / (br.at[i + 1] - br.at[i] || 1);
-      return [br.pts[i][0] + (br.pts[i + 1][0] - br.pts[i][0]) * s, br.pts[i][1] + (br.pts[i + 1][1] - br.pts[i][1]) * s, br.yAt(i) + (br.yAt(i + 1) - br.yAt(i)) * s];
+      const k = (d - br.at[i]) / (br.at[i + 1] - br.at[i] || 1);
+      return [br.pts[i][0] + (br.pts[i + 1][0] - br.pts[i][0]) * k, br.pts[i][1] + (br.pts[i + 1][1] - br.pts[i][1]) * k, br.yAt(i) + (br.yAt(i + 1) - br.yAt(i)) * k];
     };
     // the Dragon Bridge is two carriageways: the dragon runs in the median between the two longest lines
     const dragonL = bridgeLines.filter((b) => /Rồng/i.test(b.name)).sort((a, b) => b.len - a.len);
-    for (const br of bridgeLines) {
-      if (br === dragonL[0]) {
-        const twin = dragonL[1]?.len > br.len * 0.5 ? dragonL[1] : null;
-        const at = (t) => {
-          const p = along(br, t);
-          if (!twin) return p;
-          const q2 = along(twin, t);
-          return [(p[0] + q2[0]) / 2, (p[1] + q2[1]) / 2, Math.max(p[2], q2[2])];
-        };
-        const curve = [];
-        for (let k = 0; k <= 200; k++) {
-          const t = 0.08 + (k / 200) * 0.84,
-            [x, z, y] = at(t);
-          const hump = Math.abs(Math.sin(Math.PI * 5 * ((k / 200) * 1.0)));
-          curve.push(new THREE.Vector3(x, G0 + y + 1.2 + 15 * Math.pow(hump, 0.75), z));
-        }
-        const body = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curve), 600, 1.25, 12, false), steelY);
-        g.add(body);
-        // the head: a snout and two horns over the east end
-        const h = curve.at(-1),
-          dir = curve.at(-1).clone().sub(curve.at(-6)).normalize();
-        const head = new THREE.Group();
-        head.position.copy(h).add(new THREE.Vector3(0, 6, 0));
-        head.lookAt(h.clone().add(dir).add(new THREE.Vector3(0, 6.3, 0)));
-        head.add(new THREE.Mesh(new THREE.ConeGeometry(2.2, 7, 10).rotateX(Math.PI / 2).translate(0, 0, 3), steelY));
-        head.add(new THREE.Mesh(new THREE.SphereGeometry(2.6, 14, 10), steelY));
-        for (const s of [-1, 1]) head.add(new THREE.Mesh(new THREE.ConeGeometry(0.5, 4, 6).rotateX(-0.9).translate(s * 1.4, 2.6, -1.6), steelY));
-        const neck = new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(h.clone(), head.position.clone()), 4, 1.4, 10), steelY);
-        g.add(head, neck);
-      } else if (/Sông Hàn/i.test(br.name)) {
-        // the swing bridge's steel truss: a top chord and diagonals each side
-        const truss = new THREE.MeshStandardMaterial({ color: 0x6f7c86, roughness: 0.5, metalness: 0.6 });
-        for (let i = 0; i < br.pts.length - 1; i++) {
-          const a = br.pts[i],
-            b = br.pts[i + 1],
-            L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-          if (L < 60) continue;
-          const ang = -Math.atan2(b[1] - a[1], b[0] - a[0]);
-          for (const s of [-1, 1]) {
-            const ox = (-(b[1] - a[1]) / L) * s * 8,
-              oz = ((b[0] - a[0]) / L) * s * 8;
-            const chord = new THREE.Mesh(o.G.box, truss);
-            chord.scale.set(L, 0.5, 0.5);
-            chord.position.set((a[0] + b[0]) / 2 + ox, G0 + br.yAt(i) + 6, (a[1] + b[1]) / 2 + oz);
-            chord.rotation.y = ang;
-            g.add(chord);
-          }
-        }
-      }
+    if (dragonL[0]) {
+      const br = dragonL[0],
+        twin = dragonL[1]?.len > br.len * 0.5 ? dragonL[1] : null;
+      const median = (t) => {
+        const p = along(br, t);
+        if (!twin) return p;
+        const q2 = along(twin, t);
+        return [(p[0] + q2[0]) / 2, (p[1] + q2[1]) / 2, Math.max(p[2], q2[2])];
+      };
+      g.add(buildDragon(median, G0, steelY));
+      CITY.dragon = { west: median(0.05).slice(0, 2) }; // where its tail stands (e2e walks up the deck from there)
+    }
+    for (const [name, sp] of spans) {
+      if (!/Sông Hàn/i.test(name)) continue;
+      const mid = [sp.a[0] + (sp.u[0] * sp.len) / 2, sp.a[1] + (sp.u[1] * sp.len) / 2];
+      g.add(buildCableStay(mid, sp.u, G0 + 0.05 + sp.rise(mid), sp.w, Math.min(120, sp.len * 0.3)));
     }
     const tex = { shopG: shopGround(), shopU: shopUpper(), block: blockFacade(), glass: glassFacade(), roof: roofTex() };
     // by night (applyNight): windows lit bay by bay, warm in homes, cooler in offices, a television's blue here and there

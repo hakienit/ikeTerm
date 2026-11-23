@@ -1322,12 +1322,11 @@ test("the walk goes up the Dragon Bridge's deck under its dragon, and the city's
   await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done, null, { timeout: 60000 });
   await page.locator("#of-walkview").click();
   // the dragon is a tube over the bridge; its west end stands over a deck
-  await page.waitForFunction(() => { let f = false; (window as any).__walk.scene.traverse((o: any) => o.geometry?.type === "TubeGeometry" && (f = true)); return f; }, null, { timeout: 60000 });
+  await page.waitForFunction(() => (window as any).__walk.city()?.group && (window as any).__walk.city().dragon, null, { timeout: 60000 });
   const foot = await page.evaluate(() => {
     const w = (window as any).__walk;
-    let tube: any;
-    w.scene.traverse((o: any) => o.geometry?.type === "TubeGeometry" && !tube && (tube = o));
-    const a = tube.geometry.parameters.path.points[0];
+    const [ax, az] = w.city().dragon.west,
+      a = { x: ax, z: az };
     for (let off = -14; off <= 14; off += 0.5) {
       if ((w.cityHeight(a.x + off, a.z) ?? 0) < 0.5) continue;
       let z = a.z;
