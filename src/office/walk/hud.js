@@ -162,6 +162,9 @@ export function setupHud(o) {
         zone = zn.name;
         break;
       }
-    if (walkZone.textContent !== tr(zone)) walkZone.textContent = tr(zone);
+    if (walkZone.textContent !== tr(zone)) {
+      walkZone.textContent = tr(zone);
+      o.walkHint(zone);
+    }
   }
 }

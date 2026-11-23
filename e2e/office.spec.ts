@@ -1239,3 +1239,32 @@ test("a bought decoration can be picked up, carried, turned and put down anywher
   expect(back.x).toBeCloseTo(after.x, 1);
   expect(back.z).toBeCloseTo(after.z, 1);
 });
+
+test("a player who is not the CEO is greeted at reception, and each area explains itself once on the first visit", async ({ page }) => {
+  await installTauri(page, {});
+  await page.addInitScript(() => localStorage.setItem("office.role", "lead"));
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done, null, { timeout: 60000 });
+  await page.locator("#of-walkview").click();
+  const toast = page.locator("#of-walktoast");
+  await expect(toast).toContainText("chào mừng");
+  await expect(toast).toContainText("Tech Lead");
+  const goTo = (name: string) =>
+    page.evaluate((n) => {
+      const w = (window as any).__walk,
+        z = w.WK.zones.find((z: any) => z.name === n);
+      w.WK.pos.set((z.x0 + z.x1) / 2, 0, (z.z0 + z.z1) / 2);
+      w.WK.until = performance.now() + 3000;
+    }, name);
+  await goTo("Phòng họp");
+  await expect(toast).toContainText("Phòng họp:");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("office.seen") ?? "[]"))).toContain("Phòng họp");
+  // the second visit says nothing
+  await goTo("Sảnh");
+  await expect(toast).toBeHidden({ timeout: 6000 });
+  await goTo("Phòng họp");
+  await page.waitForTimeout(800);
+  await expect(toast).toBeHidden();
+});

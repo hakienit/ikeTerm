@@ -321,9 +321,12 @@ Items, in order:
   Done 2026-11-23: E near a bought floor piece picks it up, it is carried 1.4 m ahead, R turns it 45°, E puts it down;
   where each spot's piece went is kept per map in `office.decorAt.<map>`. The picture and the neon sign stay on their
   walls. A rebuild while carrying keeps it in hand; leaving walk view puts it down.
-- [ ] **G6 Reception greeting** (§3): a receptionist greets a player who starts at reception; walking near a
+- [x] **G6 Reception greeting** (§3): a receptionist greets a player who starts at reception; walking near a
   department, the war room, the meeting room or the CEO's computer for the first time shows a one-line hint of what
   it does (contextual discovery, no tutorial).
+  Done 2026-11-23: a player who starts at reception reads "Lễ tân: chào mừng <role> đến công ty!"; the first visit to
+  the CEO's office, the war room, the meeting room, the lobby, the street or any department shows one line on what it
+  is for, once (`office.seen`). No receptionist figure yet: the greeting is the walk view's toast.
 - [ ] **G7 Partners in the world** (§7): the MCP servers found by G1 appear as partner organisations in a technology
   building on the street, each with its real connection state; the in-game partnership and the real authentication
   stay separate layers.

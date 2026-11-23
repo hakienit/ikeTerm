@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { store } from "../util.js";
-import { roleOf } from "../game/role.js";
+import { ROLES, roleOf } from "../game/role.js";
 
 /**
  * Walk view: entering and leaving it, where the player starts, and changing map.
@@ -74,6 +74,8 @@ export function setupEnter(o) {
     }
     WK.cur = WK.dist;
     WK.placed = true;
+    // started at reception: the receptionist greets the player (G6), and the lobby needs no other word
+    if (!ceo && WK.reception && !f) o.walkHint("Sảnh", tr("Lễ tân: chào mừng {x} đến công ty!", { x: ROLES[roleOf(store)] }));
     walkWake(600);
   }
   /** Keeps where the player stands on this map, so the next open starts there. */

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { esc } from "../util.js";
+import { esc, store } from "../util.js";
 
 /**
  * Walk view: talking to the nearest agent, the map's spots (E), checkpoints and going to them.
@@ -15,6 +15,8 @@ export function setupTalk(o) {
     walkNearestCheckpoint: { get: () => walkNearestCheckpoint, configurable: true },
     walkNext: { get: () => walkNext, configurable: true },
     walkTalk: { get: () => walkTalk, configurable: true },
+    walkToast: { get: () => walkToast, configurable: true },
+    walkHint: { get: () => walkHint, configurable: true },
     walkToAgent: { get: () => walkToAgent, configurable: true },
     walkToCheckpoint: { get: () => walkToCheckpoint, configurable: true },
   });
@@ -157,11 +159,11 @@ export function setupTalk(o) {
     walkToAgent(need[WK.next]);
     walkToast(`${need[WK.next].data.name} · ${WK.next + 1}/${need.length}`);
   }
-  function walkToast(text) {
+  function walkToast(text, ms = 1800) {
     o.walkToastEl.textContent = text;
     o.walkToastEl.style.display = "block";
     clearTimeout(o.walkToastEl._t);
-    o.walkToastEl._t = setTimeout(() => (o.walkToastEl.style.display = "none"), 1800);
+    o.walkToastEl._t = setTimeout(() => (o.walkToastEl.style.display = "none"), ms);
   }
   function walkList(on = o.walkListEl.style.display === "none") {
     o.walkListEl.style.display = on ? "block" : "none";
@@ -173,5 +175,31 @@ export function setupTalk(o) {
         .map((c, i) => `<button data-i="${i}"><kbd>${i + 1}</kbd> ${esc(c.name)}</button>`)
         .join("");
     o.walkListEl.querySelectorAll("button").forEach((b) => (b.onclick = () => walkToCheckpoint(+b.dataset.i)));
+  }
+  // Contextual discovery (GDD v0.6 §3, master plan G6): no tutorial; the first time the player walks into an area, one
+  // line says what it is for. Kept in localStorage "office.seen", so each area explains itself once.
+  const HINTS = {
+    "Phòng CEO": "Phòng CEO: máy tính CEO mở nhiệm vụ và cấp công ty; máy trạm mở Terminal thật.",
+    "War Room": "War Room: bảng trạng thái của mọi phòng ban.",
+    "Phòng họp": "Phòng họp: E ở bàn để họp ngay với các agent đang rảnh.",
+    Sảnh: "Sảnh: lễ tân, cúp bàn giao, cửa ra phố.",
+    "Khu phố": "Khu phố: cửa hàng nội thất và tòa khách hàng.",
+  };
+  const seen = () => {
+    try {
+      return JSON.parse(store("office.seen") ?? "[]");
+    } catch {
+      return [];
+    }
+  };
+  /** `zone` (a WK.zones name) was just entered; a department is any project's room. */
+  function walkHint(zone, force) {
+    const dept = !HINTS[zone] && o.projects.some((p) => p.name === zone),
+      key = dept ? "dept" : zone,
+      text = dept ? tr("Phòng ban {x}: agent của dự án. E với một người để nói chuyện, ở bàn trống để giao việc.", { x: zone }) : HINTS[zone] && tr(HINTS[zone]);
+    const s = seen();
+    if (!text || (s.includes(key) && !force)) return;
+    store("office.seen", JSON.stringify([...new Set([...s, key])]));
+    walkToast(force ?? text, 4000);
   }
 }

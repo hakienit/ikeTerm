@@ -72,6 +72,15 @@ export const EN = {
   "Môi trường": "Environment",
   "Truy cập nhanh": "Quick access",
   "Nhấc {x} lên": "Pick up {x}",
+  "Lễ tân: chào mừng {x} đến công ty!": "Reception: welcome to the company, {x}!",
+  "Phòng ban {x}: agent của dự án. E với một người để nói chuyện, ở bàn trống để giao việc.":
+    "{x} department: the project's agents. E by someone to talk, at a free desk to give work.",
+  "Phòng CEO: máy tính CEO mở nhiệm vụ và cấp công ty; máy trạm mở Terminal thật.":
+    "CEO office: the CEO computer opens missions and the company level; the workstation opens the real terminal.",
+  "War Room: bảng trạng thái của mọi phòng ban.": "War Room: every department's state on one board.",
+  "Phòng họp: E ở bàn để họp ngay với các agent đang rảnh.": "Meeting room: E at the table meets the idle agents now.",
+  "Sảnh: lễ tân, cúp bàn giao, cửa ra phố.": "Lobby: reception, the delivery cups, the door to the street.",
+  "Khu phố: cửa hàng nội thất và tòa khách hàng.": "Street: the furniture store and the clients' building.",
   "Đặt xuống": "Put down",
   Xoay: "Turn",
   "Môi trường phát triển": "Development environment",
