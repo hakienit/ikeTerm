@@ -327,9 +327,21 @@ Items, in order:
   Done 2026-11-23: a player who starts at reception reads "Lễ tân: chào mừng <role> đến công ty!"; the first visit to
   the CEO's office, the war room, the meeting room, the lobby, the street or any department shows one line on what it
   is for, once (`office.seen`). No receptionist figure yet: the greeting is the walk view's toast.
-- [ ] **G7 Partners in the world** (§7): the MCP servers found by G1 appear as partner organisations in a technology
+- [x] **G7 Partners in the world** (§7): the MCP servers found by G1 appear as partner organisations in a technology
   building on the street, each with its real connection state; the in-game partnership and the real authentication
   stay separate layers.
+  Done 2026-11-23: "Công viên công nghệ · đối tác" stands across the street at the end of the crossing (the furniture
+  store and the clients' building made narrower for it); E at its door opens the environment panel, whose MCP section
+  says the in-game partnership and real access are separate layers. Found on the way: the walk view's dust motes
+  filled the street like snow (everything outside is in the sun); they now show indoors only. Watch:
+  `office.spec.ts:394` (the idle Office stops drawing) failed twice in whole-spec runs since G4 and passes alone.
+- [ ] **G8 NPCs, the outdoors, a wider view** (user, 2026-11-23: "bổ sung NPC và ngoại vật, môi trường. nâng tầm
+  nhìn"):
+  - G8.1 The walk camera sits higher and sees farther: a higher shoulder pivot, and fog and the far plane pushed back.
+  - G8.2 The street furnished with scanned Poly Haven models: trees along the pavements (`jacaranda_tree`), benches
+    (`modular_street_seating`), bins (`metal_trash_can`), a fire hydrant.
+  - G8.3 NPCs that are not agents: a receptionist seated at the reception desk, and pedestrians walking the two
+    pavements (Rocketbox people, walk clip), few enough to stay light.
 
 ## Skipped, with the reason
 

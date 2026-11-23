@@ -255,7 +255,7 @@ export default (kit) => {
       };
       across(
         x0 + 2,
-        x0 + 2 + Math.min(18, W * 0.38),
+        x0 + 2 + Math.min(14, W * 0.3),
         6.4,
         realMat("brick", 18, 6.4),
         glow(0xffd9a0, { transparent: true, opacity: 0.55 }),
@@ -264,7 +264,7 @@ export default (kit) => {
         "#e0a878",
       );
       across(
-        x1 - 2 - Math.min(22, W * 0.45),
+        x1 - 2 - Math.min(16, W * 0.34),
         x1 - 2,
         8,
         toon(0x3d4f63),
@@ -273,6 +273,14 @@ export default (kit) => {
         "client",
         "#8fb8ff",
       );
+      // between them, at the end of the crossing: the technology partners (master plan G7, GDD v0.6 §7). Its door
+      // opens the environment panel, whose MCP servers are the user's real partners
+      {
+        const a = x0 + 2 + Math.min(14, W * 0.3) + 1,
+          b = x1 - 2 - Math.min(16, W * 0.34) - 1,
+          w = Math.min(12, b - a, 2 * Math.min(-a, b)); // centred on the crossing
+        if (w >= 5) across(-w / 2, w / 2, 10, toon(0x2c3440), glow(0x9ff0d2, { transparent: true, opacity: 0.45 }), "Công viên công nghệ · đối tác", "partners", "#7cf0b9");
+      }
       WK.zones.push({ name: "Khu phố", x0, z0: zF, x1, z1: zAc });
       // windows along the back wall: daylight over the city (tagged, so the time of day tints them)
       const winM = keep(

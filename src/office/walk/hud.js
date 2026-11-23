@@ -162,6 +162,7 @@ export function setupHud(o) {
         zone = zn.name;
         break;
       }
+    WK.zone = zone;
     if (walkZone.textContent !== tr(zone)) {
       walkZone.textContent = tr(zone);
       o.walkHint(zone);

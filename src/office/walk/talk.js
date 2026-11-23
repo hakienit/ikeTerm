@@ -68,6 +68,7 @@ export function setupTalk(o) {
     else if (act === "shop") $("shop").click();
     else if (act === "meet") o.officeEvent("standup");
     else if (act === "work") o.callbacks.quick?.("terminal"); // the player's workstation: the real terminal (G4)
+    else if (act === "partners") $("env").click(); // the technology partners: the real MCP servers and tools (G7)
   }
   function walkTalk() {
     if (o.selected || o.monOpen) {
@@ -183,7 +184,7 @@ export function setupTalk(o) {
     "War Room": "War Room: bảng trạng thái của mọi phòng ban.",
     "Phòng họp": "Phòng họp: E ở bàn để họp ngay với các agent đang rảnh.",
     Sảnh: "Sảnh: lễ tân, cúp bàn giao, cửa ra phố.",
-    "Khu phố": "Khu phố: cửa hàng nội thất và tòa khách hàng.",
+    "Khu phố": "Khu phố: cửa hàng nội thất, công viên công nghệ (đối tác) và tòa khách hàng.",
   };
   const seen = () => {
     try {

@@ -1268,3 +1268,25 @@ test("a player who is not the CEO is greeted at reception, and each area explain
   await page.waitForTimeout(800);
   await expect(toast).toBeHidden();
 });
+
+test("the technology park across the street opens the partners: the real MCP servers", async ({ page }) => {
+  await boot(page, { setup: [{ kind: "mcp", name: "gitlab", detail: "stdio", state: "discovered" }] });
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done && (window as any).__walk.pickable?.some((p: any) => p.userData.spot?.act === "partners"), null, {
+    timeout: 60000,
+  });
+  await page.locator("#of-walkview").click();
+  await page.evaluate(() => {
+    const w = (window as any).__walk,
+      at = w.pickable.find((p: any) => p.userData.spot?.act === "partners").getWorldPosition(w.WK.pos.clone());
+    w.WK.pos.set(at.x, 0, at.z - 1.2); // the door faces the road
+    w.WK.until = performance.now() + 3000;
+  });
+  await expect(page.locator("#of-walkprompt")).toContainText("Công viên công nghệ", { timeout: 5000 });
+  await page.locator("#of-c").focus();
+  await page.keyboard.press("e");
+  const box = page.locator("#of-envBox");
+  await expect(box).toBeVisible();
+  await expect(box.getByRole("listitem").filter({ hasText: "gitlab" })).toContainText("Đã phát hiện");
+  await expect(box).toContainText("hai lớp riêng");
+});

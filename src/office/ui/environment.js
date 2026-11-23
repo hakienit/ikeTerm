@@ -31,7 +31,11 @@ export function setupEnvironment(o) {
         ? groups
             .map(
               ([label, list]) =>
-                `<h5>${tr(label)} · ${list.length}</h5><ul class="env">${list
+                `<h5>${tr(label)} · ${list.length}</h5>${
+                  label === "MCP"
+                    ? `<p class="sub">${tr("Đối tác công nghệ của công ty. Hợp tác trong game và quyền truy cập thật là hai lớp riêng: kết nối thật do Claude Code quản lý.")}</p>`
+                    : ""
+                }<ul class="env">${list
                   .map((i) => `<li data-state="${i.state}">${esc(i.name)}${i.detail ? ` <span class="sub">${esc(i.detail)}</span>` : ""} <span class="st">${tr(STATE[i.state] ?? i.state)}</span></li>`)
                   .join("")}</ul>`,
             )
