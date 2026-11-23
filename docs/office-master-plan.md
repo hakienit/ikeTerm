@@ -371,6 +371,15 @@ ngoài vẫn giả và nhỏ quá".
   curtain walls, ground-floor shops, awnings, signs), tree rows, LED lamps, bus stop, bikes, bollards, cars and buses
   driving the roads at real speeds (vehicles rule: streets only), a skyline beyond. Walkable to the edge of the
   district; GDD v0.6 §4's districts come after.
+  The city (user, 2026-11-23): central Da Nang, built from OpenStreetMap data (ODbL, credited "© OpenStreetMap
+  contributors"): the Bạch Đằng riverside on the Hàn river's west bank, the Dragon Bridge (Cầu Rồng) and the Hàn River
+  Bridge (Cầu sông Hàn). Streets, blocks, building footprints and heights come from OSM, extracted once into the asset
+  pack (the app stays offline); facades, the bridges' shapes and street furniture are drawn. Not Google's
+  photorealistic tiles: online only, paid, no modifying, the player's location sent on every run.
+  The area (user, 2026-11-23: the player does not travel far; big enough round the bridges, both banks): 16.046–16.077
+  N, 108.214–108.241 E, about 3.4 × 2.9 km: the Hàn River Bridge, the Dragon Bridge, Nguyễn Văn Trỗi and Trần Thị Lý,
+  Chợ Hàn, the pink cathedral, APEC park, Bạch Đằng and Trần Hưng Đạo; about 4,200 OSM buildings, empty blocks filled
+  with generated shophouses. Draft: `docs/ui-sandbox/2026-11-23-danang-open-world.html`.
 
 ## Skipped, with the reason
 

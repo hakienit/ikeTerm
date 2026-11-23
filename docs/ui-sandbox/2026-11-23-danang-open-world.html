@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Da Nang open world</title>
+<!-- Draft (2026-11-23), master plan H5: the open world outside the office is central Da Nang around the Hàn river's
+     bridges, both banks, built from OpenStreetMap. Maps drawn by docs/ui-sandbox/2026-11-23-danang-osm-preview.mjs. -->
+<style>
+  :root { --bg: #f4f2ee; --fg: #1d1c1a; --mut: #6b6862; --line: #dedad2; --card: #fff; --acc: #6d6cf0; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #141518; --fg: #e9e7e2; --mut: #9b978f; --line: #2c2d33; --card: #1d1e22; } }
+  :root[data-theme="dark"] { --bg: #141518; --fg: #e9e7e2; --mut: #9b978f; --line: #2c2d33; --card: #1d1e22; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.55 system-ui, -apple-system, sans-serif; }
+  main { max-width: 1160px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 28px 0 8px; }
+  .lead { color: var(--mut); margin: 0 0 12px; }
+  .two { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 860px) { .two { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .map { position: relative; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); }
+  .map img { width: 100%; display: block; }
+  .pin { position: absolute; transform: translate(-50%, -50%); padding: 2px 8px; border-radius: 999px; background: var(--acc); color: #fff; font: 600 11px system-ui; white-space: nowrap; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); }
+  .pin.hq { background: #e0a040; color: #1d1c1a; }
+  .pin.b { background: #e5484d; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--mut); font-weight: 600; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 8px 0; }
+  .fact { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .fact b { display: block; font-size: 18px; }
+  .fact span { color: var(--mut); font-size: 12px; }
+  small.src { color: var(--mut); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Open world: trung tâm Đà Nẵng, hai bờ sông Hàn</h1>
+  <p class="lead">Dữ liệu thật từ OpenStreetMap: đường, khối phố, mặt bằng tòa nhà, sông, cầu. Bản đồ lớn: vùng chọn quanh bốn cây cầu. Bên phải: vị trí vùng trong thành phố.</p>
+
+  <div class="facts">
+    <div class="fact"><b>3,4 × 2,9 km</b><span>vùng chơi, hai bờ</span></div>
+    <div class="fact"><b>4 cây cầu</b><span>Sông Hàn, Rồng, Nguyễn Văn Trỗi, Trần Thị Lý</span></div>
+    <div class="fact"><b>~4.200 tòa nhà</b><span>từ OSM, thêm nhà sinh tự động cho khối trống</span></div>
+    <div class="fact"><b>~450 m</b><span>bề rộng sông Hàn</span></div>
+  </div>
+
+  <div class="two">
+    <section class="card">
+      <h2 style="margin-top: 0">Vùng chơi</h2>
+      <div class="map">
+        <img src="assets/2026-11-23-danang-bridges-osm.jpg" alt="Bản đồ OSM vùng quanh các cây cầu sông Hàn" />
+        <span class="pin hq" style="left: 34%; top: 46%">★ Trụ sở công ty</span>
+        <span class="pin b" style="left: 57%; top: 48%">Cầu Rồng · phun lửa cuối tuần</span>
+        <span class="pin" style="left: 72%; top: 55%">Cầu Tình Yêu · cá chép hóa rồng</span>
+        <span class="pin b" style="left: 47%; top: 13%">Cầu sông Hàn · cầu quay</span>
+        <span class="pin b" style="left: 57%; top: 89%">Trần Thị Lý · cánh buồm</span>
+        <span class="pin" style="left: 37%; top: 28%">Chợ Hàn · Nhà thờ Con Gà</span>
+        <span class="pin" style="left: 30%; top: 62%">Công viên APEC</span>
+        <span class="pin" style="left: 24%; top: 73%">Bạch Đằng · đường ven sông</span>
+        <span class="pin" style="left: 83%; top: 63%">Trần Hưng Đạo · bờ đông</span>
+      </div>
+      <small class="src">© OpenStreetMap contributors (ODbL)</small>
+    </section>
+    <section class="card">
+      <h2 style="margin-top: 0">Trong thành phố</h2>
+      <div class="map"><img src="assets/2026-11-23-danang-overview-osm.jpg" alt="Toàn cảnh trung tâm Đà Nẵng, khung tím là vùng chơi" /></div>
+      <p class="lead" style="margin-top: 8px">Khung tím: vùng chơi. Mở rộng sau theo GDD v0.6 §4: biển Mỹ Khê ở phía đông, Sơn Trà phía bắc, Helio và Sun Wheel phía nam.</p>
+    </section>
+  </div>
+
+  <h2>Những gì dựng</h2>
+  <div class="card">
+    <table>
+      <tr><th>Phần</th><th>Cách dựng</th></tr>
+      <tr><td>Đường, vỉa hè, ngã tư</td><td>Đúng tuyến OSM; bề rộng theo loại đường (Bạch Đằng, Trần Hưng Đạo, 2 Tháng 9 rộng; kiệt hẹp); vạch qua đường và đèn giao thông ở ngã tư lớn.</td></tr>
+      <tr><td>Tòa nhà</td><td>Mặt bằng OSM dựng theo độ cao thật nếu có, nếu không ước theo vị trí (ven sông cao, trong kiệt thấp); mặt tiền: kính cho tòa cao, nhà phố có cửa hàng tầng trệt, mái hiên, bảng hiệu. Khối phố trống được lấp bằng nhà phố sinh tự động theo mặt đường.</td></tr>
+      <tr><td>Sông Hàn</td><td>Mặt nước phản chiếu (dùng SSR đã có), bờ kè, tàu du lịch chạy chậm trên sông.</td></tr>
+      <tr><td>Bốn cây cầu</td><td>Vẽ riêng theo dáng thật: cầu Rồng (vòm thép vàng hình rồng, đầu rồng phun lửa và nước tối cuối tuần), cầu sông Hàn (dầm thép, cầu quay), Trần Thị Lý (trụ cánh buồm, dây văng), Nguyễn Văn Trỗi (khung thép cũ, đi bộ). Đèn LED đổi màu ban đêm.</td></tr>
+      <tr><td>Điểm nhấn</td><td>Cầu Tình Yêu và tượng cá chép hóa rồng, Chợ Hàn, Nhà thờ Con Gà (màu hồng), công viên APEC (mái hình nón lá), Bảo tàng Chăm.</td></tr>
+      <tr><td>Đường phố sống</td><td>Xe máy là chính, ô tô, xe buýt, taxi chạy đúng làn với tốc độ thật; người đi bộ trên vỉa hè; hàng cây, đèn LED, quán cà phê vỉa hè. Đêm: cầu và tòa nhà lên đèn.</td></tr>
+      <tr><td>Trụ sở công ty</td><td>Một tòa trên Bạch Đằng nhìn ra cầu Rồng; văn phòng hiện tại là các tầng bên trong; cửa chính mở ra đường ven sông.</td></tr>
+    </table>
+  </div>
+
+  <h2>Chạy được trên máy thường</h2>
+  <div class="card">
+    <table>
+      <tr><th>Cách</th><th>Chi tiết</th></tr>
+      <tr><td>Dữ liệu đóng gói một lần</td><td>Script trích OSM thành các ô 250 m trong gói asset; app chạy offline, không gửi vị trí ra ngoài.</td></tr>
+      <tr><td>Tải theo ô</td><td>Ô quanh người chơi dựng chi tiết (mặt tiền, đồ phố, xe, người); ô xa chỉ còn khối nhà gộp một draw call; ngoài vùng là đường chân trời.</td></tr>
+      <tr><td>Đi lại</td><td>Người chơi ít đi xa: đi bộ trong vài khối quanh trụ sở; điểm đến nhanh trên bản đồ nhỏ (cầu Rồng, Chợ Hàn, cầu Tình Yêu…); xe máy về sau.</td></tr>
+    </table>
+  </div>
+
+  <h2>Thứ tự làm, nếu duyệt</h2>
+  <div class="card">
+    <ol>
+      <li>Script trích OSM vùng chọn thành dữ liệu ô; dựng đường, sông, khối nhà và trụ sở trên Bạch Đằng; nối với văn phòng hiện tại.</li>
+      <li>Bốn cây cầu và các điểm nhấn.</li>
+      <li>Mặt tiền, đồ phố, cây, đèn; lấp khối trống.</li>
+      <li>Xe cộ, tàu trên sông, người đi bộ; ngày đêm và đèn cầu.</li>
+    </ol>
+  </div>
+</main>
+</body>
+</html>
