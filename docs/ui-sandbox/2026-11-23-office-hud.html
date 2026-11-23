@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Office HUD draft</title>
+<!-- Draft (2026-11-23): the Office's left rail folded into a top HUD strip, a settings popover and the world itself.
+     Static mock over a real Office frame; nothing here is wired to the app. -->
+<style>
+  :root {
+    --bg: #f4f2ee;
+    --fg: #1d1c1a;
+    --mut: #6b6862;
+    --line: #dedad2;
+    --card: #fff;
+    --acc: #6d6cf0;
+    /* the HUD keeps the Office's own dark plates in both themes: it sits on the 3D scene */
+    --plate: rgba(22, 22, 28, 0.86);
+    --plateLine: rgba(255, 255, 255, 0.12);
+    --plateFg: #ecebf0;
+    --plateMut: #a3a1ad;
+    --gold: #ffd9a8;
+    --warn: #f5a524;
+    --ok: #3ecf8e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141518;
+      --fg: #e9e7e2;
+      --mut: #9b978f;
+      --line: #2c2d33;
+      --card: #1d1e22;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #141518;
+    --fg: #e9e7e2;
+    --mut: #9b978f;
+    --line: #2c2d33;
+    --card: #1d1e22;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .lead { color: var(--mut); margin: 0 0 16px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+  .tabs button { border: 1px solid var(--line); background: var(--card); color: var(--fg); padding: 6px 14px; border-radius: 999px; cursor: pointer; font: inherit; }
+  .tabs button[aria-selected="true"] { background: var(--acc); border-color: var(--acc); color: #fff; }
+
+  /* the stage: a real Office frame, 16:9-ish */
+  .stage { position: relative; aspect-ratio: 1440 / 784; width: 100%; border-radius: 12px; overflow: hidden; background: #222 url(assets/2026-11-23-office-hud-bg.jpg) center / cover; color: var(--plateFg); font-size: 12px; user-select: none; }
+  .plate { background: var(--plate); border: 1px solid var(--plateLine); border-radius: 10px; backdrop-filter: blur(6px); }
+  .chip { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--plateLine); background: rgba(255, 255, 255, 0.04); color: var(--plateFg); font: inherit; white-space: nowrap; cursor: pointer; }
+  .chip.acc { color: #b9b8ff; border-color: #7372e6; }
+  .chip .k { color: var(--plateMut); }
+  .chip.warn { color: var(--warn); border-color: rgba(245, 165, 36, 0.5); }
+  [hidden] { display: none !important; }
+
+  /* current: the left rail as it is now */
+  .rail { position: absolute; left: 1.2%; top: 2%; bottom: 2%; width: 13%; min-width: 150px; padding: 10px; display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
+  .rail .h { font-size: 10px; letter-spacing: 0.08em; color: var(--plateMut); text-transform: uppercase; margin-top: 4px; }
+  .rail .chip { width: 100%; justify-content: space-between; }
+  .minimap { position: absolute; right: 1.2%; top: 2%; width: 24%; height: 20%; padding: 8px; }
+  .minimap .map { height: 70%; border-radius: 6px; background: repeating-linear-gradient(90deg, #2b2735 0 22px, #1f1b28 22px 44px); position: relative; }
+  .minimap .map i { position: absolute; width: 8px; height: 8px; border-radius: 2px; background: var(--gold); }
+  .minimap .zone { margin-top: 4px; color: var(--plateMut); }
+
+  /* proposed: one strip along the top, the settings popover, quick access */
+  .strip { position: absolute; left: 1.2%; top: 2%; right: 26.5%; padding: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .strip .sep { width: 1px; height: 18px; background: var(--plateLine); margin: 0 2px; }
+  .strip .grow { flex: 1; }
+  .pop { position: absolute; padding: 10px; width: 260px; display: grid; gap: 6px; z-index: 3; }
+  .pop h4 { margin: 0 0 2px; font-size: 12px; }
+  .pop .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .pop .row span:first-child { color: var(--plateMut); }
+  .pop .sel { border: 1px solid var(--plateLine); border-radius: 6px; padding: 2px 8px; }
+  .pop .grp { font-size: 10px; letter-spacing: 0.08em; color: var(--plateMut); text-transform: uppercase; margin-top: 6px; }
+  .quick { width: 220px; }
+  .quick button { width: 100%; justify-content: flex-start; }
+  .prompt { position: absolute; left: 50%; bottom: 12%; transform: translateX(-50%); padding: 6px 12px; }
+  kbd { display: inline-block; min-width: 18px; padding: 0 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.14); text-align: center; font: 11px ui-monospace, monospace; }
+  .note { position: absolute; padding: 4px 8px; border-radius: 6px; background: var(--acc); color: #fff; font-size: 11px; pointer-events: none; }
+
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card h3 { margin: 0 0 6px; font-size: 14px; }
+  .card ul { margin: 0; padding-left: 18px; }
+  .card li { margin: 2px 0; }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; color: #fff; }
+  .keep { background: #1f8a5b; } .gear { background: #6d6cf0; } .world { background: #b7791f; } .drop { background: #8a8680; }
+  @media (max-width: 720px) {
+    .stage { aspect-ratio: auto; height: 520px; }
+    .strip { right: 1.2%; }
+    .note { display: none; }
+    .minimap { top: auto; bottom: 2%; width: 45%; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Office: gọn thanh trái</h1>
+  <p class="lead">Bản nháp trên một khung cảnh Office thật (sảnh, lễ tân). Bấm ⚙ và "Truy cập nhanh" trong tab Đề xuất để thử.</p>
+  <div class="tabs" role="tablist">
+    <button role="tab" aria-selected="false" data-tab="now">Hiện tại</button>
+    <button role="tab" aria-selected="true" data-tab="new">Đề xuất</button>
+  </div>
+
+  <!-- current -->
+  <section class="stage" id="now" hidden aria-label="HUD hiện tại">
+    <div class="rail plate">
+      <span class="h">Giao diện</span>
+      <span class="chip"><span class="k">Bản đồ</span> G1 · Công ty</span>
+      <span class="chip"><span class="k">PM</span> Nam · sơ mi</span>
+      <span class="chip"><span class="k">Vai</span> CEO</span>
+      <span class="chip"><span class="k">Mùa</span> Tự động</span>
+      <span class="chip"><span class="k">Thời tiết</span> Tự động</span>
+      <span class="chip"><span class="k">Giờ</span> Tự động</span>
+      <span class="chip"><span class="k">Lễ hội</span> Tự động</span>
+      <span class="chip acc">+ Giao việc</span>
+      <span class="chip">Doanh thu ảo $0 · Lãi $0</span>
+      <span class="chip">Tổ chức</span>
+      <span class="chip">Truy cập nhanh</span>
+      <span class="chip">Môi trường</span>
+      <span class="chip">Nhiệm vụ 0/3 · Cấp 1</span>
+      <span class="chip">Shop</span>
+      <span class="chip">11:20 Thứ 2, 23/11</span>
+      <span class="h">Phòng</span>
+      <span class="chip acc">Đi bộ: bật</span>
+      <span class="chip">Toàn cảnh</span>
+      <span class="chip">War Room</span>
+      <span class="chip">Sảnh</span>
+      <span class="chip">app</span>
+      <span class="chip">Phòng họp</span>
+      <span class="chip">… còn tiếp</span>
+    </div>
+    <div class="minimap plate"><div class="map"><i style="left: 30%; top: 40%"></i><i style="left: 52%; top: 62%"></i></div><div class="zone">Sảnh · Độ nhạy chuột</div></div>
+  </section>
+
+  <!-- proposed -->
+  <section class="stage" id="new" aria-label="HUD đề xuất">
+    <div class="strip plate">
+      <button class="chip" id="view" title="Toàn cảnh ↔ Đi bộ (Shift+Tab)">◉ Đi bộ</button>
+      <span class="sep"></span>
+      <span class="chip" title="Ví: lãi ảo trừ đồ đã mua">$12,400</span>
+      <button class="chip">Nhiệm vụ 2/3 · Cấp 1</button>
+      <button class="chip warn">Sự cố 1</button>
+      <span class="chip"><span class="k">CEO</span></span>
+      <span class="chip">11:20 · T2 23/11</span>
+      <span class="grow"></span>
+      <button class="chip acc">+ Giao việc</button>
+      <button class="chip" id="quickBtn" aria-expanded="false">Truy cập nhanh ▾</button>
+      <button class="chip" id="gearBtn" aria-expanded="false" title="Cài đặt">⚙</button>
+    </div>
+
+    <div class="pop plate quick" id="quick" hidden style="right: 27%; top: 10%">
+      <h4>Truy cập nhanh</h4>
+      <button class="chip">Terminal</button>
+      <button class="chip">Agents</button>
+      <button class="chip">Monitor</button>
+      <span class="grp">Cũng có trong văn phòng</span>
+      <button class="chip">Tổ chức <span class="k">· bảng War Room</span></button>
+      <button class="chip">Shop <span class="k">· cửa hàng nội thất</span></button>
+      <button class="chip">Môi trường <span class="k">· công viên công nghệ</span></button>
+    </div>
+
+    <div class="pop plate" id="gear" hidden style="right: 26.5%; top: 10%">
+      <h4>Cài đặt Office</h4>
+      <span class="grp">Bạn</span>
+      <div class="row"><span>Vai</span><span class="sel">CEO ▾</span></div>
+      <div class="row"><span>Nhân vật</span><span class="sel">Nam · sơ mi trắng ▾</span></div>
+      <span class="grp">Thế giới</span>
+      <div class="row"><span>Bản đồ</span><span class="sel">G1 · Công ty ▾</span></div>
+      <div class="row"><span>Mùa</span><span class="sel">Tự động ▾</span></div>
+      <div class="row"><span>Thời tiết</span><span class="sel">Tự động ▾</span></div>
+      <div class="row"><span>Giờ</span><span class="sel">Tự động ▾</span></div>
+      <div class="row"><span>Lễ hội</span><span class="sel">Tự động ▾</span></div>
+      <span class="grp">Âm thanh và phím</span>
+      <div class="row"><span>Âm thanh</span><span class="sel">Bật</span></div>
+      <div class="row"><span>Nhạc</span><span class="sel">♪ Mở trình phát</span></div>
+      <div class="row"><span>Độ nhạy chuột</span><span class="sel">1.0</span></div>
+      <div class="row"><span>Phím tắt</span><span class="sel">? Xem</span></div>
+    </div>
+
+    <div class="minimap plate"><div class="map"><i style="left: 30%; top: 40%"></i><i style="left: 52%; top: 62%"></i></div><div class="zone">Sảnh · bấm vào bản đồ để đi tới · phím 1–9</div></div>
+    <div class="prompt plate"><kbd>E</kbd> Nói chuyện với agent</div>
+    <span class="note" style="left: 1.2%; top: 10.5%">Không còn thanh trái: cảnh rộng hết khung</span>
+  </section>
+
+  <div class="cols">
+    <div class="card">
+      <h3><span class="tag keep">Giữ</span> Dải HUD trên</h3>
+      <ul>
+        <li>Toàn cảnh ↔ Đi bộ</li>
+        <li>Ví / lãi ảo, Nhiệm vụ · Cấp, Sự cố (chỉ khi có), vai, đồng hồ</li>
+        <li>+ Giao việc, Truy cập nhanh, ⚙</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3><span class="tag gear">⚙</span> Vào Cài đặt</h3>
+      <ul>
+        <li>Vai, nhân vật (PM)</li>
+        <li>Bản đồ (chỉ còn G1), Mùa, Thời tiết, Giờ, Lễ hội</li>
+        <li>Âm thanh, Nhạc, độ nhạy chuột, phím tắt</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3><span class="tag world">Thế giới</span> Đi tới tận nơi, hoặc Truy cập nhanh</h3>
+      <ul>
+        <li>Tổ chức → bảng War Room, tòa khách hàng</li>
+        <li>Shop → cửa hàng nội thất</li>
+        <li>Môi trường → công viên công nghệ</li>
+        <li>Nhiệm vụ → máy tính CEO (vẫn có chip trên dải)</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3><span class="tag drop">Bỏ</span> Chip Phòng</h3>
+      <ul>
+        <li>War Room, Sảnh, app, Phòng họp…: bản đồ nhỏ bấm để đi, phím 1–9, phím T</li>
+        <li>Toàn cảnh: bấm phòng trên bản đồ nhỏ để khung vào phòng đó</li>
+      </ul>
+    </div>
+  </div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  for (const b of document.querySelectorAll("[data-tab]"))
+    b.onclick = () => {
+      for (const x of document.querySelectorAll("[data-tab]")) x.setAttribute("aria-selected", String(x === b));
+      $("now").hidden = b.dataset.tab !== "now";
+      $("new").hidden = b.dataset.tab !== "new";
+    };
+  const toggle = (btn, pop, other) => {
+    btn.onclick = () => {
+      const open = pop.hidden;
+      pop.hidden = !open;
+      btn.setAttribute("aria-expanded", String(open));
+      other.hidden = true;
+    };
+  };
+  toggle($("quickBtn"), $("quick"), $("gear"));
+  toggle($("gearBtn"), $("gear"), $("quick"));
+  $("view").onclick = (e) => (e.currentTarget.textContent = e.currentTarget.textContent.includes("Đi bộ") ? "▦ Toàn cảnh" : "◉ Đi bộ");
+</script>
+</body>
+</html>
