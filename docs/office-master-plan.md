@@ -399,8 +399,17 @@ ngoài vẫn giả và nhỏ quá".
   cars driving the right-hand lanes at 8–14 m/s in walk view; the bridges' decks are walkable (they carry the player up
   their ramps), the Dragon Bridge's yellow dragon in five arches over the median with its head at the east end, the
   Hàn River Bridge's steel truss; a blue afternoon sky, a darker river; the city's buildings on the walk minimap.
-  Open: crossings' zebra marks, bus stops, varied shop signs, the dragon's fire and water show, traffic stopping at
-  the lights.
+  Step 3 done 2026-11-23 (user: as real as possible, graphics may be upgraded): walk view draws at the display's
+  density on machines over 8 GB; photographed asphalt and paving in the city; leaf-card tree crowns; the city by
+  night (windows lit bay by bay, shops and signs, lamp halos and pools, vehicle lights, lights drifting on the
+  river); the street's instanced things in 200 m cells drawn near the player.
+  Step 4 done 2026-11-23, landmarks by hand (`world/landmarks.js`): the Dragon Bridge's dragon (scaled body, three
+  arches with hangers, head with horns, mane and whiskers, tail fin; its scales' edges turn through the colours by
+  night), the Hàn River Bridge's pylon and stays, the Love Bridge (a pier with heart posts, walkable) and the
+  Carp-Dragon statue on the east bank, embankments along every water's edge (brick promenade, iron rail, globe lamps).
+  Open: shophouse facades (shutters, varied signs, balcony plants, air conditioners), riders from the people models,
+  crossings' zebra marks, bus stops, the dragon's fire and water show, traffic stopping at the lights, real
+  reflections on the river.
 
 ## Skipped, with the reason
 

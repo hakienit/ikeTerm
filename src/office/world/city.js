@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { buildCableStay, buildDragon, dragonSteel } from "./landmarks.js";
+import { buildCableStay, buildCarp, buildDragon, buildLovePier, dragonSteel, railTex } from "./landmarks.js";
 
 /**
  * The open world (master plan H5): central Da Nang round the Hàn river's bridges, from OpenStreetMap (© OpenStreetMap
@@ -59,7 +59,9 @@ export function setupCity(o) {
   let DECKS = [];
   /** The deck's height under (x, z) when it is on a bridge, else null. */
   function cityHeight(x, z) {
-    if (!CITY.group?.parent) return null;
+    return CITY.group?.parent ? cityHeightRaw(x, z) : null;
+  }
+  function cityHeightRaw(x, z) {
     let best = null;
     for (const d of DECKS) {
       const dx = d.b[0] - d.a[0],
@@ -183,6 +185,7 @@ export function setupCity(o) {
     NIGHT.railM.emissiveIntensity = 0.05 * k;
     NIGHT.steelY.emissiveIntensity = 1.1 * k; // only the scales' edges glow (landmarks.js)
     for (const ob of NIGHT.glows ?? []) ob.visible = night;
+    for (const [mat, v] of NIGHT.extra ?? []) mat.emissiveIntensity = v * k;
     o.invalidate();
   }
   function stepCity(dt) {
@@ -539,6 +542,38 @@ export function setupCity(o) {
     HIT.grid = new Uint8Array(HIT.nx * HIT.nz);
     CITY.bounds = { x0: HIT.x0 + 2, z0: HIT.z0 + 2, x1: HIT.x0 + HIT.nx - 2, z1: HIT.z0 + HIT.nz - 2 };
     for (const w of D.water) hitFill(w.map(toO));
+    // The Love Bridge and the Carp-Dragon (landmarks.js): on the east bank some 150 m north of the Dragon Bridge's head.
+    // OpenStreetMap has neither, so the bank is found from the east: the first water going west.
+    NIGHT.extra = [];
+    {
+      const shore = (n) => {
+        let [x, z] = toO([430, n]);
+        if (gridHit(x, z)) return null;
+        for (let k = 0; k < 300 && !gridHit(x, z); k++) z -= 1;
+        return gridHit(x, z) ? [x, z + 1] : null;
+      };
+      const a = shore(125),
+        c = shore(185);
+      if (a) {
+        const LEN = 58,
+          pier = buildLovePier(a, [0, -1], LEN, G0 + 0.2);
+        g.add(pier);
+        NIGHT.extra.push(...pier.userData.glow);
+        // its deck is walkable: the water under it is opened in the grid
+        const open = (x0, x1, z0, z1) => {
+          for (let z = Math.floor(z0); z <= z1; z++)
+            for (let x = Math.floor(x0); x <= x1; x++) {
+              const i = Math.floor(x - HIT.x0),
+                j = Math.floor(z - HIT.z0);
+              if (i >= 0 && j >= 0 && i < HIT.nx && j < HIT.nz) HIT.grid[j * HIT.nx + i] = 0;
+            }
+        };
+        open(a[0] - 1.8, a[0] + 1.2, a[1] - LEN, a[1] + 2);
+        open(a[0] - 4.8, a[0] + 4.2, a[1] - LEN - 10.5, a[1] - LEN);
+        CITY.pier = a;
+      }
+      if (c) g.add(buildCarp([c[0], c[1] - 9], Math.PI, G0)); // in the water, facing the river
+    }
     // ground: the whole area paved, the river and the parks over it
     const span = 4200;
     const ground = (CITY.ground = new THREE.Mesh(new THREE.PlaneGeometry(span, span).rotateX(-Math.PI / 2), o.realMat("pavement", span, span)));
@@ -953,6 +988,56 @@ export function setupCity(o) {
       pool.visible = halo.visible = false;
       g.add(pool, halo);
       NIGHT.glows = [pool, halo];
+    }
+    // The embankments: along every water's edge a paved promenade, an iron rail and globe lamps (the walks along the
+    // Hàn's two banks). The promenade's strip lies centred on the edge just under the water's level: its water half is
+    // covered, its land half shows.
+    {
+      const quay = bucket(),
+        prom = bucket(),
+        globes = [],
+        white = new THREE.Color(0xffffff);
+      for (const ring of D.water) {
+        const pts = ring.map(toO);
+        if (pts.length < 3) continue;
+        ribbon(prom, [...pts, pts[0]], 13, G0 + 0.008);
+        let run = 0;
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i],
+            b = pts[(i + 1) % pts.length],
+            L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          if (L < 0.5 || inside(a) || inside(b)) continue;
+          const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+          if (cityHeightRaw(mid[0], mid[1]) !== null) continue; // a bridge crosses the bank here
+          if (CITY.pier && Math.hypot(mid[0] - CITY.pier[0], mid[1] - CITY.pier[1]) < Math.max(4, L / 2 + 1)) continue; // the Love Bridge's way in
+          quadWall(quay, a, b, G0 + 0.02, G0 + 1.12, 0, L / 2.4, 0, 1, white, 1);
+          for (run += L; run > 26; run -= 26) globes.push([b[0], b[1]]);
+        }
+      }
+      const pavers = canvasTex(256, 256, (c2) => {
+        // brick pavers in two reds and a grey, laid in bands
+        for (let r = 0; r < 16; r++)
+          for (let k = 0; k < 8; k++) {
+            c2.fillStyle = ["#a8554a", "#9c4a40", "#b1614f", "#8d8880", "#a35347"][(r * 3 + k * 7 + (r % 2)) % 5];
+            c2.fillRect(k * 32 + (r % 2 ? 16 : 0) - 16, r * 16, 31, 15);
+            c2.fillRect(k * 32 + (r % 2 ? 16 : 0) + 240, r * 16, 31, 15);
+          }
+      });
+      pavers.repeat.set(1 / 3.2, 1 / 3.2); // the ribbons' uvs are metres
+      if (prom.p.length) g.add(meshOf(prom, new THREE.MeshStandardMaterial({ map: pavers, roughness: 0.85, side: THREE.DoubleSide })));
+      if (quay.p.length) g.add(meshOf(quay, new THREE.MeshStandardMaterial({ map: railTex(), color: 0x2a2b2f, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.6 })));
+      const at = ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1));
+      chunked(g, new THREE.CylinderGeometry(0.06, 0.09, 3.6, 6).translate(0, 1.8, 0), new THREE.MeshStandardMaterial({ color: 0x1f2023, roughness: 0.5, metalness: 0.5 }), globes, at, 260);
+      chunked(g, new THREE.SphereGeometry(0.26, 10, 8).translate(0, 3.75, 0), new THREE.MeshBasicMaterial({ color: 0xfff2d2 }), globes, at, 500);
+      if (globes.length) {
+        const hg = new THREE.BufferGeometry();
+        hg.setAttribute("position", new THREE.Float32BufferAttribute(globes.flatMap(([x, z]) => [x, G0 + 3.75, z]), 3));
+        const halo = new THREE.Points(hg, new THREE.PointsMaterial({ map: glowTex(), color: 0xffe6bd, size: 3.2, sizeAttenuation: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+        halo.renderOrder = 3;
+        halo.visible = false;
+        g.add(halo);
+        (NIGHT.glows ??= []).push(halo);
+      }
     }
     // parked motorbikes in rows on the pavement before the shophouses, café stools here and there, concrete utility poles
     // with sagging wires along the smaller streets, traffic lights at the big crossings

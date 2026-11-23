@@ -237,14 +237,15 @@ export function setupStep(o) {
     const inZ = street ? street.z0 : h.z1;
     const out = WK.pos.x < h.x0 || WK.pos.x > h.x1 || WK.pos.z < h.z0 || WK.pos.z > inZ;
     WK.lblTick = (WK.lblTick ?? 0) + 1;
-    if (out === WK.outside && WK.lblTick % 60) return; // labels made since (rebuilds) are sorted once a second
+    if (out === WK.outside && WK.lblTick % 20) return; // labels made since (rebuilds) are sorted once a second
     WK.outside = out;
     o.world.updateMatrixWorld(true);
     o.world.traverse((ob) => {
       if (!ob.isCSS2DObject) return;
       ob.getWorldPosition(wPivot);
-      const inside = wPivot.x > h.x0 - 1 && wPivot.x < h.x1 + 1 && wPivot.z > h.z0 - 1 && wPivot.z < inZ;
-      ob.element.classList.toggle("lbl-out", out && inside);
+      const inside = wPivot.x > h.x0 - 1 && wPivot.x < h.x1 + 1 && wPivot.z > h.z0 - 1 && wPivot.z < inZ,
+        far = out && Math.hypot(wPivot.x - WK.pos.x, wPivot.z - WK.pos.z) > 150; // the street's own labels, from across the river
+      ob.element.classList.toggle("lbl-out", (out && inside) || far);
     });
   }
 }

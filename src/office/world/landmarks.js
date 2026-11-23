@@ -270,3 +270,199 @@ export function buildCableStay(c, u, deckY, w, reach) {
   G.add(rod);
   return G;
 }
+
+/** An iron railing 2.4 m long and 1.1 m high on a transparent ground: rails, bars and a ring between each pair. */
+export function railTex() {
+  const t = canvasTex(256, 128, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = g.strokeStyle = "#ffffff"; // tinted by the material
+    g.fillRect(0, 6, w, 9);
+    g.fillRect(0, h - 14, w, 9);
+    g.fillRect(0, 34, w, 5);
+    g.fillRect(0, 0, 12, h); // the post
+    for (let x = 12; x < w; x += 20) g.fillRect(x + 8, 12, 5, h - 22);
+    g.lineWidth = 4;
+    for (let x = 32; x < w; x += 40) {
+      g.beginPath();
+      g.arc(x + 10, 25, 7, 0, Math.PI * 2);
+      g.stroke();
+    }
+  });
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
+ * The Love Bridge (Cầu Tình Yêu): a pier out into the Hàn river with a platform at its end, iron rails, and posts
+ * branching into red hearts that light up by night. From `a` [x, z] on the bank along `dir` for `len` metres, its
+ * deck at `y`. The group's userData.glow lists the materials city.js lights by night.
+ */
+export function buildLovePier(a, dir, len, y) {
+  const G = new THREE.Group(),
+    W = 5,
+    PL = 11; // the end platform's side
+  G.position.set(a[0], y, a[1]);
+  G.rotation.y = Math.atan2(-dir[1], dir[0]); // local +x runs out over the water
+  const planks = canvasTex(256, 256, (g) => {
+    for (let k = 0; k < 8; k++) {
+      g.fillStyle = ["#8a4a3a", "#93503d", "#7f4435", "#8e4c3a"][k % 4];
+      g.fillRect(0, k * 32, 256, 31);
+      g.fillStyle = "#4b271e";
+      g.fillRect(0, k * 32 + 31, 256, 1);
+      g.fillRect((k * 97) % 256, k * 32, 2, 31);
+    }
+  });
+  planks.colorSpace = THREE.SRGBColorSpace;
+  const wood = (rx, rz) => {
+    const t = planks.clone();
+    t.repeat.set(rx / 2, rz / 2);
+    t.needsUpdate = true;
+    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.8 });
+  };
+  const box = (w, h, d, x, yy, z, mat) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, yy, z);
+    G.add(m);
+    return m;
+  };
+  box(len, 0.3, W, len / 2, -0.15, 0, wood(len, W));
+  box(PL, 0.3, PL, len + PL / 2, -0.15, 0, wood(PL, PL));
+  const conc = new THREE.MeshStandardMaterial({ color: 0x8d8a84, roughness: 0.9 });
+  for (let x = 4; x < len + PL; x += 8) for (const z of [-W / 2 + 0.4, W / 2 - 0.4]) box(0.5, 3, 0.5, x, -1.8, z, conc);
+  // the rails: both sides of the walk, three sides of the platform
+  const rt = railTex(),
+    iron = (L) => {
+      const t = rt.clone();
+      t.repeat.set(L / 2.4, 1);
+      t.needsUpdate = true;
+      return new THREE.MeshStandardMaterial({ map: t, color: 0x1d1d20, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.6 });
+    },
+    rail = (L, x, z, ry) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(L, 1.1), iron(L));
+      m.position.set(x, 0.55, z);
+      m.rotation.y = ry;
+      G.add(m);
+    };
+  for (const s of [-1, 1]) {
+    rail(len, len / 2, (s * W) / 2, 0);
+    rail(PL, len + PL / 2, (s * PL) / 2, 0);
+    rail((PL - W) / 2, len, s * (W / 2 + (PL - W) / 4), Math.PI / 2);
+  }
+  rail(PL, len + PL, 0, Math.PI / 2);
+  // the heart posts: a pole whose branches carry red hearts, along both rails and round the platform
+  const heart = new THREE.Shape();
+  heart.moveTo(0, -0.42);
+  heart.bezierCurveTo(-0.7, 0.05, -0.42, 0.55, 0, 0.22);
+  heart.bezierCurveTo(0.42, 0.55, 0.7, 0.05, 0, -0.42);
+  const red = new THREE.MeshStandardMaterial({ color: 0xd3161c, roughness: 0.35, emissive: 0xff1a22, emissiveIntensity: 0 }),
+    dark = new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.5, metalness: 0.5 }),
+    posts = [];
+  for (let x = 6; x < len; x += 10) posts.push([x, -W / 2 + 0.25], [x, W / 2 - 0.25]);
+  for (const s of [-1, 1]) posts.push([len + PL - 0.4, s * (PL / 2 - 0.4)], [len + 0.4, s * (PL / 2 - 0.4)]);
+  const hearts = [],
+    m4 = new THREE.Matrix4(),
+    q = new THREE.Quaternion(),
+    e = new THREE.Euler();
+  const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.1, 5.6, 6).translate(0, 2.8, 0), dark, posts.length);
+  posts.forEach(([x, z], i) => {
+    pole.setMatrixAt(i, m4.makeTranslation(x, 0, z));
+    // five tiers of branches, wide in the middle: a round crown of hearts
+    for (let tier = 0; tier < 5; tier++) {
+      const yy = 2.6 + tier * 0.72,
+        r = [0.75, 1.15, 1.3, 1.0, 0.5][tier],
+        n = [5, 7, 8, 6, 3][tier];
+      for (let k = 0; k < n; k++) {
+        const ang = (k / n) * Math.PI * 2 + tier * 0.6 + i;
+        hearts.push([x + Math.cos(ang) * r, yy, z + Math.sin(ang) * r, -ang + Math.PI / 2]);
+      }
+    }
+  });
+  const hm = new THREE.InstancedMesh(new THREE.ExtrudeGeometry(heart, { depth: 0.12, bevelEnabled: false }).translate(0, 0, -0.06), red, hearts.length);
+  hearts.forEach(([x, yy, z, ry], i) => hm.setMatrixAt(i, m4.compose(new THREE.Vector3(x, yy, z), q.setFromEuler(e.set(0, ry, 0)), new THREE.Vector3(0.62, 0.62, 0.62))));
+  pole.frustumCulled = hm.frustumCulled = false;
+  G.add(pole, hm);
+  G.userData.glow = [[red, 1.6]];
+  return G;
+}
+
+/**
+ * The Carp turning into a Dragon (Cá chép hoá rồng): white marble, a carp's body rising from the waves with a
+ * dragon's head, a jet of water from its mouth. At `c` [x, z], facing `yaw`, on the level `y`.
+ */
+export function buildCarp(c, yaw, y) {
+  const G = new THREE.Group();
+  G.position.set(c[0], y, c[1]);
+  G.rotation.y = yaw;
+  const marble = new THREE.MeshStandardMaterial({ color: 0xf1efe9, roughness: 0.32, metalness: 0.05 }),
+    add = (geo, x, yy, z, rx = 0, ry = 0, rz = 0, mat = marble) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, yy, z);
+      m.rotation.set(rx, ry, rz);
+      G.add(m);
+      return m;
+    };
+  // the base: a drum with a rim of waves
+  add(new THREE.CylinderGeometry(3.2, 3.6, 1.6, 20), 0, 0.3, 0, 0, 0, 0, new THREE.MeshStandardMaterial({ color: 0xbfbab0, roughness: 0.8 }));
+  for (let k = 0; k < 12; k++) {
+    const a = (k / 12) * Math.PI * 2;
+    add(new THREE.SphereGeometry(0.9, 10, 8).scale(1, 0.7, 0.6), Math.cos(a) * 2.6, 1.2, Math.sin(a) * 2.6, 0, -a, 0);
+  }
+  // the body: an S rising to 7 m, thick in the middle, a tube of rings
+  const spine = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 1.0, -1.6),
+    new THREE.Vector3(0, 2.2, -0.2),
+    new THREE.Vector3(0, 3.6, 0.9),
+    new THREE.Vector3(0, 5.2, 0.6),
+    new THREE.Vector3(0, 6.6, 1.2),
+    new THREE.Vector3(0, 7.3, 2.4),
+  ]);
+  const N = 40,
+    SEG = 12,
+    pos = [],
+    idx = [],
+    side = new THREE.Vector3(1, 0, 0);
+  for (let k = 0; k <= N; k++) {
+    const u = k / N,
+      p = spine.getPoint(u),
+      t = spine.getTangent(u),
+      up = new THREE.Vector3().crossVectors(side, t).normalize(),
+      r = 0.5 + 0.75 * Math.sin(Math.PI * Math.min(1, u * 1.15));
+    for (let j = 0; j <= SEG; j++) {
+      const a = (j / SEG) * Math.PI * 2;
+      pos.push(p.x + Math.cos(a) * r * 0.85, p.y + up.y * Math.sin(a) * r, p.z + up.z * Math.sin(a) * r);
+    }
+    if (k < N)
+      for (let j = 0; j < SEG; j++) {
+        const a = k * (SEG + 1) + j,
+          b = a + SEG + 1;
+        idx.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+  }
+  const body = new THREE.BufferGeometry();
+  body.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  body.setIndex(idx);
+  body.computeVertexNormals();
+  G.add(new THREE.Mesh(body, marble));
+  // the tail's fan and the fins
+  for (let b = -2; b <= 2; b++) add(new THREE.ConeGeometry(0.45, 2.4, 4).scale(0.25, 1, 1), 0, 1.3 + Math.cos(b * 0.5) * 0.4, -2.3 - Math.cos(b * 0.5) * 0.5, -1.9 + b * 0.38, 0, 0);
+  for (const s of [-1, 1]) add(new THREE.ConeGeometry(0.4, 1.6, 4).scale(1, 1, 0.25), s * 1.1, 3.6, 0.9, 0, 0, -s * 1.9);
+  for (let k = 0; k < 7; k++) {
+    const p = spine.getPoint(0.2 + k * 0.1);
+    add(new THREE.ConeGeometry(0.3, 1.0, 4).scale(0.25, 1, 1), 0, p.y + 0.9, p.z - 0.75, -0.7);
+  }
+  // the dragon's head: skull, snout, open jaw, horns, whiskers
+  const h = spine.getPoint(1);
+  add(new THREE.SphereGeometry(0.95, 14, 10).scale(1, 0.95, 1.2), 0, h.y + 0.2, h.z + 0.3);
+  add(new THREE.CylinderGeometry(0.4, 0.75, 1.9, 8).rotateX(Math.PI / 2), 0, h.y + 0.3, h.z + 1.7, -0.25);
+  add(new THREE.CylinderGeometry(0.25, 0.55, 1.6, 8).rotateX(Math.PI / 2), 0, h.y - 0.5, h.z + 1.4, 0.3);
+  for (const s of [-1, 1]) {
+    const horn = new THREE.QuadraticBezierCurve3(new THREE.Vector3(s * 0.5, h.y + 0.9, h.z), new THREE.Vector3(s * 0.8, h.y + 2.0, h.z - 0.5), new THREE.Vector3(s * 0.6, h.y + 2.6, h.z - 1.5));
+    G.add(new THREE.Mesh(new THREE.TubeGeometry(horn, 10, 0.12, 6), marble));
+    const wh = new THREE.QuadraticBezierCurve3(new THREE.Vector3(s * 0.4, h.y + 0.2, h.z + 2.4), new THREE.Vector3(s * 1.2, h.y + 0.6, h.z + 3.2), new THREE.Vector3(s * 1.0, h.y + 1.5, h.z + 2.8));
+    G.add(new THREE.Mesh(new THREE.TubeGeometry(wh, 10, 0.06, 5), marble));
+  }
+  // the jet: water arcing out of the mouth into the river
+  const jet = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, h.y - 0.1, h.z + 2.4), new THREE.Vector3(0, h.y + 0.8, h.z + 7), new THREE.Vector3(0, -0.4, h.z + 13));
+  G.add(new THREE.Mesh(new THREE.TubeGeometry(jet, 24, 0.16, 6), new THREE.MeshBasicMaterial({ color: 0xdff1ff, transparent: true, opacity: 0.6 })));
+  return G;
+}
