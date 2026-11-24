@@ -52,35 +52,68 @@ export function dragonSteel() {
   return new THREE.MeshStandardMaterial({ map, emissiveMap: glow, emissive: 0xffb300, emissiveIntensity: 0, roughness: 0.36, metalness: 0.7 });
 }
 
-/** The dragon's height over the deck at u (0 the tail's tip in the west, 1 the neck's top in the east). */
-function dragonRise(u) {
-  const arch = (v, peak) => -2.5 + (peak + 2.5) * Math.pow(Math.sin(Math.PI * v), 0.85);
-  if (u < 0.1) return -2.5 + 11 * Math.pow(1 - u / 0.1, 2); // the tail curls up to its fin
-  if (u < 0.33) return arch((u - 0.1) / 0.23, 15);
-  if (u < 0.66) return arch((u - 0.33) / 0.33, 25); // the main span's arch
-  if (u < 0.87) return arch((u - 0.66) / 0.21, 15);
-  const v = (u - 0.87) / 0.13;
-  return -2.5 + 17 * v * v * (3 - 2 * v); // the neck rises to the head
+// The Dragon Bridge as built (Cầu Rồng, 2013; vi.wikipedia.org/wiki/Cầu_Rồng, hellodanang.vn, ledinside.com):
+// 666.565 m in five spans, from the west 64.15 (the tail), 128, 200 (the main span), 128 and 72 m (the head, which
+// faces east, to the sea). The body is a bundle of five steel tubes 1.2 m across bent to a radius of 130 m: over each
+// of the three middle spans it arches above the deck, and at the four piers it dips below the deck to spring from
+// them. Hangers of three steel bars carry the deck from the arches. Steel scale plates sit on the body (2,500 LED
+// points light it by night, through five colours). The head is 18 m long, after a Lý dynasty dragon; the tail is
+// 19 m, after a lotus.
+// Not found in the sources and drawn from photographs: how the five tubes sit in the bundle (here one on top, two
+// at the sides, two below), the scale plates' shape and rows, the depth of the springings below the deck.
+const BRIDGE = 666.565,
+  PIERS = [64.15, 192.15, 392.15, 520.15].map((d) => d / BRIDGE), // from the west end
+  T0 = 0.02, // the tail's tip
+  T1 = 0.955, // the neck's top, the head beyond it
+  DIP = -7.5, // the springings, below the deck
+  BR = 1.25; // the tubes' centres from the body's middle
+/** The body's middle over the deck (m) at t (0 the west end of the bridge, 1 the east end). */
+function dragonRise(t) {
+  const arc = (a, b) => {
+    const c = (b - a) * BRIDGE,
+      x = ((t - a) / (b - a) - 0.5) * c;
+    return DIP + Math.sqrt(130 * 130 - x * x) - Math.sqrt(130 * 130 - (c / 2) ** 2);
+  };
+  const ease = (v) => v * v * (3 - 2 * v);
+  if (t < PIERS[0]) {
+    // the tail: up from the first pier to lie along the median, its end lifting into the lotus fan
+    const v = (t - T0) / (PIERS[0] - T0);
+    return v > 0.4 ? 2.2 + (DIP - 2.2) * ease((v - 0.4) / 0.6) : 2.2 + 5.5 * (1 - v / 0.4) ** 2;
+  }
+  for (let i = 0; i < 3; i++) if (t < PIERS[i + 1]) return arc(PIERS[i], PIERS[i + 1]);
+  return DIP + (13 - DIP) * ease((t - PIERS[3]) / (T1 - PIERS[3])); // the neck rises to the head
 }
-const dragonGirth = (u) => (u < 0.1 ? 0.35 + 1.25 * (u / 0.1) : u > 0.9 ? 1.6 - 0.25 * ((u - 0.9) / 0.1) : 1.6);
 
 /**
- * The dragon over the Dragon Bridge's median. `at(t)` gives [x, z, deck height] at t (0 west, 1 east) along the bridge;
- * `y0` is the ground's level. Returns the group.
+ * The dragon over the Dragon Bridge's median, with the bridge's piers and lamps. `at(t)` gives [x, z, deck height] at
+ * t (0 west, 1 east) along the bridge; `y0` is the ground's level; `half` half the deck's width. Returns the group;
+ * its userData carries `mats` (what lights up with the scales by night), `breath` and `head`.
  */
-export function buildDragon(at, y0, steel) {
+export function buildDragon(at, y0, steel, half = 16) {
   const G = new THREE.Group(),
-    N = 520,
-    SEG = 14;
+    N = 560,
+    [ax0, az0] = at(0),
+    [ax1, az1] = at(1),
+    KS = Math.hypot(ax1 - ax0, az1 - az0) / BRIDGE; // this bridge's size against the real one
+  // painted steel: the tubes take the scales' night colour, dimmer
+  const tubeM = new THREE.MeshStandardMaterial({ color: 0xe0ac16, roughness: 0.42, metalness: 0.55, emissive: 0x000000, emissiveIntensity: 0 });
+  tubeM.emissive = steel.emissive; // one colour object: city.js turns it through the colours
+  // the scale plates: brighter gold, and by night the brightest thing on the bridge (the LED points sit on them)
+  const scaleM = new THREE.MeshStandardMaterial({ color: 0xf2c531, roughness: 0.3, metalness: 0.65, emissive: 0x000000, emissiveIntensity: 0, side: THREE.DoubleSide });
+  scaleM.emissive = steel.emissive;
+  G.userData.mats = [
+    [tubeM, 0.22],
+    [scaleM, 0.95],
+  ];
   // the spine and its frames (the body lies in the vertical plane of the bridge: `side` is level)
   const P = [],
     T = [],
     S = [],
     U = [];
   for (let k = 0; k <= N; k++) {
-    const u = k / N,
-      [x, z, y] = at(0.05 + u * 0.9);
-    P.push(new THREE.Vector3(x, y0 + y + 1.6 + dragonRise(u), z));
+    const t = T0 + (k / N) * (T1 - T0),
+      [x, z, y] = at(t);
+    P.push(new THREE.Vector3(x, y0 + y + dragonRise(t) * KS, z));
   }
   const up = new THREE.Vector3(0, 1, 0);
   let len = 0;
@@ -93,36 +126,45 @@ export function buildDragon(at, y0, steel) {
     U.push(new THREE.Vector3().crossVectors(s, t).normalize());
     if (k) L.push((len += P[k].distanceTo(P[k - 1])));
   }
-  // the body: a tube of the girth at each ring, its scales about 2 m long
-  const pos = [],
-    nor = [],
-    uv = [],
-    idx = [];
-  for (let k = 0; k <= N; k++) {
-    const r = dragonGirth(k / N);
-    for (let j = 0; j <= SEG; j++) {
-      const a = (j / SEG) * Math.PI * 2,
-        n = S[k]
-          .clone()
-          .multiplyScalar(Math.cos(a))
-          .addScaledVector(U[k], Math.sin(a));
-      pos.push(P[k].x + n.x * r, P[k].y + n.y * r, P[k].z + n.z * r);
-      nor.push(n.x, n.y, n.z);
-      uv.push(L[k] / 8, (j / SEG) * 2);
-    }
-    if (k < N)
-      for (let j = 0; j < SEG; j++) {
-        const a = k * (SEG + 1) + j,
-          b = a + SEG + 1;
-        idx.push(a, b, a + 1, b, b + 1, a + 1);
+  const taper = (k) => (k / N < 0.05 ? 0.3 + 0.7 * (k / N / 0.05) : 1) * KS;
+  // the body: five tubes 1.2 m across, one on top, two at the sides, two below
+  {
+    const SEG = 8,
+      pos = [],
+      nor = [],
+      idx = [];
+    [90, 162, 18, 234, 306].forEach((deg, ti) => {
+      const oa = (deg * Math.PI) / 180,
+        base = ti * (N + 1) * (SEG + 1);
+      for (let k = 0; k <= N; k++) {
+        const g = taper(k),
+          cx = P[k].x + (S[k].x * Math.cos(oa) + U[k].x * Math.sin(oa)) * BR * g,
+          cy = P[k].y + (S[k].y * Math.cos(oa) + U[k].y * Math.sin(oa)) * BR * g,
+          cz = P[k].z + (S[k].z * Math.cos(oa) + U[k].z * Math.sin(oa)) * BR * g;
+        for (let j = 0; j <= SEG; j++) {
+          const a = (j / SEG) * Math.PI * 2,
+            nx = S[k].x * Math.cos(a) + U[k].x * Math.sin(a),
+            ny = S[k].y * Math.cos(a) + U[k].y * Math.sin(a),
+            nz = S[k].z * Math.cos(a) + U[k].z * Math.sin(a);
+          pos.push(cx + nx * 0.6 * g, cy + ny * 0.6 * g, cz + nz * 0.6 * g);
+          nor.push(nx, ny, nz);
+        }
+        if (k < N)
+          for (let j = 0; j < SEG; j++) {
+            const a = base + k * (SEG + 1) + j,
+              b = a + SEG + 1;
+            idx.push(a, b, a + 1, b, b + 1, a + 1);
+          }
       }
+    });
+    const body = new THREE.BufferGeometry();
+    body.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    body.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+    body.setIndex(idx);
+    const mesh = new THREE.Mesh(body, tubeM);
+    mesh.castShadow = true;
+    G.add(mesh);
   }
-  const body = new THREE.BufferGeometry();
-  body.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  body.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
-  body.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-  body.setIndex(idx);
-  G.add(new THREE.Mesh(body, steel));
   // along the spine at d metres: the ring index
   const ringAt = (d) => {
     let k = 0;
@@ -130,38 +172,123 @@ export function buildDragon(at, y0, steel) {
     return k;
   };
   const basis = new THREE.Matrix4(),
-    m4 = new THREE.Matrix4();
+    m4 = new THREE.Matrix4(),
+    loc = new THREE.Matrix4(),
+    rot = new THREE.Matrix4();
   const frame = (k, lift) => basis.makeBasis(S[k], U[k], T[k]).setPosition(P[k].x + U[k].x * lift, P[k].y + U[k].y * lift, P[k].z + U[k].z * lift);
-  // the dorsal fin: a blade every 2.6 m
-  const fins = [];
-  for (let d = 4; d < len - 2; d += 2.6) fins.push(ringAt(d));
-  const fin = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 4).scale(0.16, 1, 1).translate(0, 0.5, 0), steel, fins.length);
-  fins.forEach((k, i) => {
-    const r = dragonGirth(k / N);
-    fin.setMatrixAt(i, m4.copy(frame(k, r * 0.9)).multiply(new THREE.Matrix4().makeScale(1, r * 1.25, r * 0.95)));
-  });
-  G.add(fin);
-  // the hangers: pairs of steel rods from the arches down to the deck
-  const rods = [];
-  for (let d = 0; d < len; d += 7) {
-    const k = ringAt(d),
-      u = k / N,
-      [, , dy] = at(0.05 + u * 0.9),
-      top = P[k].y - dragonGirth(u) * 0.8,
-      foot = y0 + dy + 0.2;
-    if (u < 0.1 || u > 0.87 || top - foot < 3) continue;
-    for (const s of [-1, 1]) rods.push([P[k].x + S[k].x * s * 1.1, foot, P[k].z + S[k].z * s * 1.1, top - foot]);
+  // the plates that tie the five tubes: one every 6 m
+  {
+    const at6 = [];
+    for (let d = 3; d < len - 2; d += 6) at6.push(ringAt(d));
+    const tie = new THREE.InstancedMesh(new THREE.CylinderGeometry(BR + 0.15, BR + 0.15, 0.08, 5).rotateX(Math.PI / 2).rotateZ(Math.PI / 10), tubeM, at6.length);
+    at6.forEach((k, i) => tie.setMatrixAt(i, m4.copy(frame(k, 0)).multiply(loc.makeScale(taper(k), taper(k), 1))));
+    tie.frustumCulled = false;
+    G.add(tie);
   }
-  const rod = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(0.09, 0.09, 1, 6).translate(0, 0.5, 0),
-    new THREE.MeshStandardMaterial({ color: 0xc9a227, roughness: 0.4, metalness: 0.8 }),
-    rods.length,
-  );
-  rods.forEach(([x, y, z, h], i) => rod.setMatrixAt(i, m4.makeScale(1, h, 1).setPosition(x, y, z)));
-  G.add(rod);
+  // the scales: steel plates on the top tube and the two side tubes, three rows staggered, leaning back to the tail
+  {
+    const plate = new THREE.Shape();
+    plate.moveTo(-0.62, 0);
+    plate.quadraticCurveTo(-0.7, 0.75, 0, 1.25);
+    plate.quadraticCurveTo(0.7, 0.75, 0.62, 0);
+    plate.closePath();
+    const geo = new THREE.ExtrudeGeometry(plate, { depth: 0.06, bevelEnabled: false }).translate(0, 0, -0.03);
+    const list = [];
+    for (let d = 5, n = 0; d < len - 1.5; d += 1.7, n++)
+      for (const [deg, off] of [
+        [90, 0],
+        [162, 0.85],
+        [18, 0.85],
+      ]) {
+        const k = ringAt(d + off);
+        if (k < N) list.push([k, (deg * Math.PI) / 180 - Math.PI / 2, 0.85 + ((n * 7) % 5) * 0.06]);
+      }
+    const sc = new THREE.InstancedMesh(geo, scaleM, list.length);
+    list.forEach(([k, a, h], i) => {
+      const g = taper(k);
+      // round the body's axis to its tube, out to the tube's back, leaning back, then its size
+      m4.copy(frame(k, 0))
+        .multiply(rot.makeRotationZ(a))
+        .multiply(loc.makeTranslation(0, (BR + 0.5) * g, 0))
+        .multiply(rot.makeRotationX(-0.75))
+        .multiply(loc.makeScale(g, h * g, g));
+      sc.setMatrixAt(i, m4);
+    });
+    sc.frustumCulled = false;
+    sc.castShadow = true;
+    G.add(sc);
+  }
+  // the hangers: three steel bars side by side every 8 m, from the arches down to the deck's median
+  {
+    const rods = [];
+    for (let d = 0; d < len; d += 8) {
+      const k = ringAt(d),
+        t = T0 + (k / N) * (T1 - T0),
+        [, , dy] = at(t),
+        top = P[k].y - BR * KS,
+        foot = y0 + dy + 0.2;
+      if (t < PIERS[0] || t > PIERS[3] || top - foot < 2.5) continue;
+      for (const s of [-0.45, 0, 0.45]) rods.push([P[k].x + S[k].x * s, foot, P[k].z + S[k].z * s, top - foot]);
+    }
+    const rod = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.05, 0.05, 1, 6).translate(0, 0.5, 0),
+      new THREE.MeshStandardMaterial({ color: 0xd8d4c6, roughness: 0.35, metalness: 0.85 }),
+      rods.length,
+    );
+    rods.forEach(([x, y, z, h], i) => rod.setMatrixAt(i, m4.makeScale(1, h, 1).setPosition(x, y, z)));
+    rod.frustumCulled = false;
+    G.add(rod);
+  }
+  // the four piers in the river: a concrete shaft to the springing, and from it two raking legs up to the deck
+  {
+    const conc = new THREE.MeshStandardMaterial({ color: 0xb9b6ad, roughness: 0.9 }),
+      box = new THREE.BoxGeometry(1, 1, 1),
+      yaw = Math.atan2(ax1 - ax0, az1 - az0),
+      put = (w, h, d, x, y, z, rx = 0) => {
+        const m = new THREE.Mesh(box, conc);
+        m.scale.set(w, h, d);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, yaw, 0, "YXZ");
+        m.castShadow = m.receiveShadow = true;
+        G.add(m);
+      };
+    for (const pt of PIERS) {
+      const [x, z, dy] = at(pt),
+        deck = y0 + dy,
+        spring = deck + DIP * KS,
+        low = y0 - 3;
+      put(half * 1.5, spring - low, 5 * KS, x, (spring + low) / 2, z);
+      put(half * 1.7, 1.2, 7 * KS, x, spring + 0.6, z); // the cap
+      for (const sd of [-1, 1]) {
+        // a leg from the cap to the deck 16 m along the bridge
+        const run = 16 * KS,
+          rise = deck - 1.4 - spring,
+          L2 = Math.hypot(run, rise);
+        for (const side of [-1, 1])
+          put(1.6, L2, 1.8, x + Math.sin(yaw) * sd * (run / 2) + Math.cos(yaw) * side * half * 0.55, spring + rise / 2 + 0.6, z + Math.cos(yaw) * sd * (run / 2) - Math.sin(yaw) * side * half * 0.55, sd * Math.atan2(run, rise));
+      }
+    }
+    // the lamps along both edges: a tall tapered pole, an arm over the carriageway, a warm lens (lit by night with the scales)
+    const lampM = new THREE.MeshBasicMaterial({ color: 0xfff1d6 }),
+      poleM = new THREE.MeshStandardMaterial({ color: 0x6a6d72, roughness: 0.5, metalness: 0.6 }),
+      spots = [];
+    for (let d = 15 * KS; d < BRIDGE * KS - 10; d += 30 * KS) {
+      const [x, z, dy] = at(d / (BRIDGE * KS));
+      for (const side of [-1, 1]) spots.push([x + Math.cos(yaw) * side * (half - 0.4), y0 + dy, z - Math.sin(yaw) * side * (half - 0.4), side]);
+    }
+    const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.12, 9, 8).translate(0, 4.5, 0), poleM, spots.length),
+      arm = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.09, 0.12).translate(-1.2, 8.95, 0), poleM, spots.length),
+      lens = new THREE.InstancedMesh(new THREE.BoxGeometry(0.7, 0.06, 0.3).translate(-2.2, 8.88, 0), lampM, spots.length);
+    spots.forEach(([x, y, z, side], i) => {
+      m4.makeRotationY(yaw + (side > 0 ? 0 : Math.PI)).setPosition(x, y, z);
+      for (const im of [pole, arm, lens]) im.setMatrixAt(i, m4);
+    });
+    for (const im of [pole, arm, lens]) ((im.frustumCulled = false), G.add(im));
+  }
   // the tail's fin: five blades fanned in the body's plane
+  // (19 m in life, after a lotus: the five blades, grown)
   const tail = new THREE.Group();
-  tail.applyMatrix4(frame(0, 0));
+  tail.applyMatrix4(frame(0, 0).multiply(new THREE.Matrix4().makeScale(1.7 * KS, 1.7 * KS, 1.7 * KS)));
   for (let b = -2; b <= 2; b++) {
     const blade = new THREE.Mesh(new THREE.ConeGeometry(0.75, 6 - Math.abs(b) * 0.8, 4).scale(0.22, 1, 1), steel);
     blade.rotation.x = -Math.PI / 2 + b * 0.42; // pointing back (-z), fanned up and down
@@ -170,7 +297,7 @@ export function buildDragon(at, y0, steel) {
   }
   G.add(tail);
   const head = dragonHead();
-  head.applyMatrix4(frame(N, 0));
+  head.applyMatrix4(frame(N, 0).multiply(new THREE.Matrix4().makeScale(1.3 * KS, 1.3 * KS, 1.3 * KS))); // 18 m long with its mane
   // The show (the real one: fire, then water, from the mouth): points flung forward from the jaws, in the head's own
   // frame. `mode` "fire" | "water" | null; the last ones fly out after it ends.
   // ponytail: 600 points on the CPU, no lighting of the bridge by the fire; a shader and a light if it reads flat.
@@ -239,7 +366,6 @@ export function buildDragon(at, y0, steel) {
     };
     G.userData.head = P[N].clone();
   }
-  fin.frustumCulled = rod.frustumCulled = false; // their instances lie along the whole bridge
   return G;
 
   /** The head, +z forward: a long snout over an open jaw, horns swept back, whiskers, a mane, lit eyes. */

@@ -461,6 +461,17 @@ ngoài vẫn giả và nhỏ quá".
   Buildings in 300 m cells were tried and dropped: more draw calls cost more than the culled triangles saved.
   The Carp-Dragon statue got carved scales (a drawn map with relief), a dorsal fin along the whole back, a mane, eyes,
   brows, nostrils, teeth, hand-like breast fins and a second ring of wave crests.
+  Step 9 done 2026-11-24 (user: the dragon and the bridge are not detailed or true to life; research it): the Dragon
+  Bridge rebuilt from its published figures (vi.wikipedia.org/wiki/Cầu_Rồng, hellodanang.vn, ledinside.com): 666.565 m
+  in spans of 64.15 (tail), 128, 200, 128 and 72 m (head, facing east); the body a bundle of five steel tubes 1.2 m
+  across on a 130 m radius, arching over the three middle spans (the main one about 39 m over the deck, the side ones
+  about 9 m) and dipping below the deck to spring from the four piers; tie plates every 6 m; scale plates in three
+  staggered rows; hangers of three bars every 8 m; four concrete piers with raking legs in place of the generic
+  piers every 35 m; lamps along both edges; the head grown to 18 m and the tail to 19 m. By night the plates and the
+  tubes take the turning colour. Drawn from photographs, not from a source: how the five tubes sit in the bundle, the
+  plates' shape, the springings' depth. Shots: `docs/ui-sandbox/2026-11-23-danang-city-shots/2026-11-24-dragon-*.jpg`.
+  Still simple: the head (not yet a Lý dynasty dragon's long crest and curled trunk), the deck (no planted median,
+  plain rails).
   Open: a queue at the lights, the traffic lights' heads facing their roads, the night sky's stars (they read as
   dotted patches), buses.
 

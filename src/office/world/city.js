@@ -296,6 +296,7 @@ export function setupCity(o) {
     NIGHT.waterM.emissiveIntensity = 0.85 * k;
     NIGHT.railM.emissiveIntensity = 0.05 * k;
     NIGHT.steelY.emissiveIntensity = 1.1 * k; // only the scales' edges glow (landmarks.js)
+    for (const [m, v] of CITY.breath?.mats ?? []) m.emissiveIntensity = v * k; // the tubes and the scale plates in the same colour
     for (const ob of NIGHT.glows ?? []) ob.visible = night;
     if (CITY.sky && scene.fog) CITY.sky.dome.material.color.copy(scene.fog.color); // the horizon is the haze's colour
     for (const [mat, v] of NIGHT.extra ?? []) mat.emissiveIntensity = v * k;
@@ -1412,7 +1413,7 @@ export function setupCity(o) {
         const yAt = (i) => (sp ? sp.rise(pts[i]) : Math.min(8, Math.min(at[i], len - at[i]) * 0.12));
         ribbon(deck, pts, r.w + 2, G0 + 0.05, yAt);
         for (let i = 0; i < pts.length - 1; i++) DECKS.push({ a: pts[i], b: pts[i + 1], r: r.w / 2 + 0.8, ya: yAt(i), yb: yAt(i + 1) });
-        bridgeLines.push({ name: r.name ?? "", pts, at, len, yAt });
+        bridgeLines.push({ name: r.name ?? "", pts, at, len, yAt, w: r.w });
         for (const s of [-1, 1]) {
           const side = pts.map((p, i) => {
             const q = pts[Math.min(i + 1, pts.length - 1)],
@@ -1440,7 +1441,8 @@ export function setupCity(o) {
           }
         }
         // piers every 35 m where the deck is high
-        for (let d = 20; d < len - 20; d += 35) {
+        // (not the Dragon Bridge: its four real piers come with the dragon, landmarks.js)
+        for (let d = 20; d < len - 20 && !/Rồng/i.test(r.name ?? ""); d += 35) {
           const i = at.findIndex((v) => v >= d),
             p = pts[Math.max(1, i)],
             h = yAt(Math.max(1, i));
@@ -1580,7 +1582,11 @@ export function setupCity(o) {
         const q2 = along(twin, t);
         return [(p[0] + q2[0]) / 2, (p[1] + q2[1]) / 2, Math.max(p[2], q2[2])];
       };
-      const dragon = buildDragon(median, G0, steelY);
+      // half the deck: from the median to a carriageway's line, and half that carriageway with its footway
+      const mid = along(br, 0.5),
+        mid2 = twin ? along(twin, 0.5) : mid,
+        halfDeck = Math.hypot(mid[0] - mid2[0], mid[1] - mid2[1]) / 2 + br.w / 2 + 1;
+      const dragon = buildDragon(median, G0, steelY, halfDeck);
       g.add(dragon);
       CITY.breath = dragon.userData;
       CITY.dragon = { west: median(0.05).slice(0, 2) }; // where its tail stands (e2e walks up the deck from there)
