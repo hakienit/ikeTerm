@@ -1,0 +1,23 @@
+[out:json][timeout:120][bbox:16.0445,108.2125,16.0785,108.2425];
+(
+  way["building"];
+  relation["building"];
+  way["highway"];
+  way["natural"="water"];
+  relation["natural"="water"];
+  way["waterway"="riverbank"];
+  way["leisure"~"park|garden|pitch|stadium"];
+  way["landuse"~"grass|recreation_ground|cemetery|religious"];
+  node["tourism"]["name"];
+  node["amenity"]["name"];
+  node["shop"]["name"];
+  way["tourism"]["name"];
+  way["amenity"]["name"];
+  node["highway"="traffic_signals"];
+  node["highway"="bus_stop"];
+  node["highway"="crossing"];
+  node["natural"="tree"];
+  way["man_made"~"pier|bridge"];
+  way["railway"];
+);
+out geom;

@@ -3,6 +3,12 @@
 // Data © OpenStreetMap contributors (ODbL). Fetch the area with Overpass ("out geom": buildings, every highway, water,
 // riverbanks, parks, landmarks), then run from the repo root:
 //   node docs/ui-sandbox/2026-11-23-danang-city-pack.mjs <osm.json> [outDir]
+// The query is docs/ui-sandbox/2026-11-24-danang-osm.overpassql; the answer it gave on 2026-11-24 is kept gzipped in
+// docs/ui-sandbox/assets/2026-11-24-danang-osm.json.gz (gunzip it to a file and pass that).
+// What OSM says and the pack keeps (2026-11-24): a building's kind (`k`: hotel, church, pagoda, school, hospital,
+// university, public, commercial, roof, stadium) and name (`n`); a road's lanes (`ln`) and one-way (`ow`); and per tile
+// the traffic signals (`s`), bus stops (`bs`, with their names), pedestrian crossings (`cr`), mapped trees (`tr`) and
+// the named places (`l`: cafés, hotels, banks, shops...).
 // Coordinates are metres: x east, z north, origin at the play area's centre. Buildings without a height get one from
 // their size (shophouses 3–6 floors, blocks 5–10, big ones 6–16; taller by the river); where OSM maps no building,
 // shophouses face every street and mid-rise blocks fill the blocks' insides (`gen`), as central Da Nang is built up.
@@ -70,16 +76,37 @@ const buildings = [],
   roads = [],
   water = [],
   green = [],
-  marks = [];
+  marks = [],
+  signals = [],
+  stops = [],
+  crossings = [],
+  trees = [];
+/** A building's kind from its own tags, or undefined for the ordinary ones. */
+const kindOf = (t) => {
+  const b = t.building;
+  if (t.amenity === "place_of_worship" || b === "church" || b === "temple" || b === "cathedral" || b === "chapel")
+    return t.religion === "christian" || b === "church" || b === "cathedral" || b === "chapel" ? "church" : "pagoda";
+  if (t.tourism === "hotel" || b === "hotel") return "hotel";
+  if (t.amenity === "hospital" || b === "hospital" || t.amenity === "clinic") return "hospital";
+  if (b === "university" || t.amenity === "university" || t.amenity === "college") return "university";
+  if (b === "school" || t.amenity === "school" || t.amenity === "kindergarten" || b === "kindergarten") return "school";
+  if (b === "government" || b === "public" || b === "civic" || t.office === "government" || t.amenity === "townhall" || t.tourism === "museum" || t.amenity === "police") return "public";
+  if (b === "commercial" || b === "retail" || b === "office" || t.shop === "mall" || t.shop === "supermarket" || t.amenity === "marketplace") return "commercial";
+  if (b === "roof") return "roof";
+  if (b === "stadium" || b === "grandstand") return "stadium";
+};
 const W = { trunk: 16, primary: 14, secondary: 11, tertiary: 9, trunk_link: 7, primary_link: 7, secondary_link: 7, tertiary_link: 7, residential: 6, unclassified: 6, living_street: 5, service: 4, pedestrian: 5, footway: 2.5 };
 let riverRings = [];
 for (const e of els) {
   const t = e.tags ?? {};
   if (e.type === "node") {
-    if (t.name && (t.tourism || t.amenity) && inArea(P(e))) {
-      const [x, z] = P(e);
-      marks.push({ name: t.name, x, z, kind: t.tourism ?? t.amenity });
-    }
+    const p = P(e);
+    if (!inArea(p)) continue;
+    if (t.name && (t.tourism || t.amenity || t.shop)) marks.push({ name: t.name, x: p[0], z: p[1], kind: t.tourism ?? t.amenity ?? t.shop });
+    if (t.highway === "traffic_signals") signals.push(p);
+    else if (t.highway === "bus_stop") stops.push([...p, ...(t.name ? [t.name] : [])]);
+    else if (t.highway === "crossing") crossings.push(p);
+    else if (t.natural === "tree") trees.push(p);
     continue;
   }
   const outer =
@@ -92,7 +119,7 @@ for (const e of els) {
     for (const pts of outer) {
       const c = centroid(pts);
       if (pts.length < 3 || !inArea(c)) continue;
-      buildings.push({ id: e.id, pts, h: t.height ? parseFloat(t.height) : t["building:levels"] ? parseFloat(t["building:levels"]) * 3.4 : null });
+      buildings.push({ id: e.id, pts, h: t.height ? parseFloat(t.height) : t["building:levels"] ? parseFloat(t["building:levels"]) * 3.4 : null, k: kindOf(t), n: t.name });
     }
   } else if (t.natural === "water" || t.waterway === "riverbank" || t.water === "river") {
     for (const pts of outer) if (pts.some((p) => inArea(p, 300))) water.push(pts), t.water === "river" || t.waterway === "riverbank" ? riverRings.push(pts) : 0;
@@ -101,7 +128,7 @@ for (const e of els) {
   }
   if (t.highway && W[t.highway] && e.geometry) {
     const pts = e.geometry.map(P);
-    if (pts.some((p) => inArea(p, 150))) roads.push({ cls: t.highway, w: W[t.highway], name: t.name, bridge: t.bridge === "yes" || undefined, pts });
+    if (pts.some((p) => inArea(p, 150))) roads.push({ cls: t.highway, w: W[t.highway], name: t.name, bridge: t.bridge === "yes" || undefined, ln: +t.lanes || undefined, ow: t.oneway === "yes" || undefined, pts });
   }
   if (t.name && (t.tourism || t.amenity || (t.bridge === "yes" && t.highway)) && e.geometry) {
     const c = centroid(e.geometry.map(P));
@@ -276,21 +303,28 @@ const T = 250,
   tiles = new Map();
 const tile = (x, z) => {
   const k = `${Math.floor(x / T)}_${Math.floor(z / T)}`;
-  if (!tiles.has(k)) tiles.set(k, { b: [], r: [], w: [], p: [], l: [] });
+  if (!tiles.has(k)) tiles.set(k, { b: [], r: [], w: [], p: [], l: [], s: [], bs: [], cr: [], tr: [] });
   return tiles.get(k);
 };
 const R1 = (pts) => pts.map(([x, z]) => [Math.round(x * 10) / 10, Math.round(z * 10) / 10]);
 for (const b of buildings) {
   const [cx, cz] = centroid(b.pts);
-  tile(cx, cz).b.push({ id: b.id, h: b.h, ...(b.gen ? { gen: 1 } : {}), pts: R1(b.pts) });
+  tile(cx, cz).b.push({ id: b.id, h: b.h, ...(b.gen ? { gen: 1 } : {}), ...(b.k ? { k: b.k } : {}), ...(b.n ? { n: b.n } : {}), pts: R1(b.pts) });
 }
 for (const r of roads) {
   const [cx, cz] = centroid(r.pts);
-  tile(cx, cz).r.push({ cls: r.cls, w: r.w, ...(r.name ? { name: r.name } : {}), ...(r.bridge ? { bridge: true } : {}), pts: R1(r.pts) });
+  tile(cx, cz).r.push({ cls: r.cls, w: r.w, ...(r.name ? { name: r.name } : {}), ...(r.bridge ? { bridge: true } : {}), ...(r.ln ? { ln: r.ln } : {}), ...(r.ow ? { ow: 1 } : {}), pts: R1(r.pts) });
 }
 for (const w of water) tile(...centroid(w)).w.push(R1(w));
 for (const g of green) tile(...centroid(g)).p.push(R1(g));
 for (const m of marks) tile(m.x, m.z).l.push(m);
+for (const [list, key] of [
+  [signals, "s"],
+  [stops, "bs"],
+  [crossings, "cr"],
+  [trees, "tr"],
+])
+  for (const p of list) tile(p[0], p[1])[key].push(p);
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 let bytes = 0;
@@ -299,10 +333,10 @@ for (const [k, v] of tiles) {
   bytes += s.length;
   fs.writeFileSync(`${out}/${k}.json`, s);
 }
-const counts = { buildings: buildings.length - gen, generated: gen, roads: roads.length, water: water.length, parks: green.length, landmarks: marks.length };
+const counts = { buildings: buildings.length - gen, generated: gen, roads: roads.length, water: water.length, parks: green.length, landmarks: marks.length, signals: signals.length, busStops: stops.length, crossings: crossings.length, trees: trees.length };
 fs.writeFileSync(
   `${out}/manifest.json`,
   JSON.stringify({ name: "Da Nang city", bbox: BB, origin: O, tile: T, tiles: [...tiles.keys()], attribution: "© OpenStreetMap contributors", counts }),
 );
 console.log(counts, tiles.size, "tiles,", (bytes / 1e6).toFixed(2), "MB");
-console.log(marks.map((m) => m.name).join(" · "));
+console.log(Object.entries(buildings.reduce((c, b) => (b.k && (c[b.k] = (c[b.k] ?? 0) + 1), c), {})));

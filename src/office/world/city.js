@@ -444,6 +444,8 @@ export function setupCity(o) {
         m.instanceColor.needsUpdate = true;
       }
   }
+  // a place's name in the colour of its kind
+  const POI_COL = { cafe: "#f0c48a", restaurant: "#f5a07a", fast_food: "#f5a07a", bar: "#d9a0f0", pub: "#d9a0f0", hotel: "#9cc8ff", hostel: "#9cc8ff", guest_house: "#9cc8ff", bank: "#8fe0b0", atm: "#8fe0b0", pharmacy: "#7fe3d0", hospital: "#ff9a9a", school: "#ffe08a", university: "#ffe08a", public: "#ffe08a", church: "#f6b8c8", pagoda: "#f0cf7a", place_of_worship: "#f0cf7a", museum: "#ffe08a", attraction: "#ffd27a", marketplace: "#ffb86b", convenience: "#b9e58a", supermarket: "#b9e58a" };
   const BIKE_FAR = 400,
     CAR_FAR = 700; // metres from the player within which the traffic is drawn
   const RIDER_YAW = 0; // the sitting clip faces +z, the way the scooter goes
@@ -496,6 +498,22 @@ export function setupCity(o) {
           if (scene.fog) (u.fogColor.value.copy(scene.fog.color), (u.fogNear.value = scene.fog.near ?? 1), (u.fogFar.value = scene.fog.far ?? 2000));
         }
       }
+      // the names of the places near the player (read once a second): up to ten within 70 m
+      if ((CITY.poiTick = (CITY.poiTick ?? 0) - dt) < 0 && CITY.pois) {
+        CITY.poiTick = 1;
+        const near = WK.on && WK.outside ? CITY.pois.filter((p) => (p.x - me.x) ** 2 + (p.z - me.z) ** 2 < 70 * 70) : [];
+        near.sort((a, b) => (a.x - me.x) ** 2 + (a.z - me.z) ** 2 - ((b.x - me.x) ** 2 + (b.z - me.z) ** 2));
+        const want = new Set(near.slice(0, 10));
+        for (const [p, l] of CITY.poiShown) if (!want.has(p)) (CITY.group.remove(l), CITY.poiShown.delete(p));
+        for (const p of want) {
+          if (CITY.poiShown.has(p)) continue;
+          const c = POI_COL[p.kind] ?? "#e8e4da",
+            l = o.label(p.name, { kind: "sign", size: 0.3, color: c, plate: "rgba(18,20,26,.82)", edge: c + "88" });
+          l.position.set(p.x, G0 + p.y, p.z);
+          CITY.group.add(l);
+          CITY.poiShown.set(p, l);
+        }
+      }
       // The Dragon Bridge's show, by night, every two minutes while the player is within sight of the head: fire in
       // bursts for 18 s, then water for 18 s (the real one: weekend evenings at nine).
       if (CITY.breath?.breath && WK.on) {
@@ -542,7 +560,8 @@ export function setupCity(o) {
       }
       if (go) v.d += v.speed * dt * v.dir;
       const L = v.road.len;
-      if (v.d > L) (v.d = L), (v.dir = -1);
+      if (v.d > L && v.road.ow) (v.d = 0), (v.i = 0); // a one-way street: in again at its start
+      else if (v.d > L) (v.d = L), (v.dir = -1);
       else if (v.d < 0) (v.d = 0), (v.dir = 1);
       // the point and heading on the road's polyline, the lane to the right of the direction of travel
       const pts = v.road.pts,
@@ -620,7 +639,8 @@ export function setupCity(o) {
       buildings = [],
       water = [],
       green = [],
-      marks = [];
+      marks = [],
+      osm = {}; // what OSM maps as points: traffic signals, bus stops, pedestrian crossings, trees
     for (const t of tiles.filter(Boolean)) {
       for (const r of t.r ?? []) {
         const k = r.pts.map((p) => p.join(",")).join(";");
@@ -630,8 +650,9 @@ export function setupCity(o) {
       water.push(...(t.w ?? []));
       green.push(...(t.p ?? []));
       marks.push(...(t.l ?? []));
+      for (const k of ["s", "bs", "cr", "tr"]) (osm[k] ??= []).push(...(t[k] ?? []));
     }
-    return (CITY.data = { man, roads, buildings, water, green, marks });
+    return (CITY.data = { man, roads, buildings, water, green, marks, signals: osm.s, stops: osm.bs, crossings: osm.cr, trees: osm.tr });
   }
 
   // ---------- facades: canvas textures, white where the building's own colour goes (vertex colours tint them) ----------
@@ -967,6 +988,43 @@ export function setupCity(o) {
       });
     });
     t.repeat.set(1 / 2, 1); // the wall's uvs count four bays a unit
+    return t;
+  };
+  // a hall (a church's nave, a pagoda, a school's or a ministry's front): plain plaster with a plinth and a cornice, one
+  // tall arched window a bay; the wall takes it once over its whole height
+  const hallFacade = () => {
+    const t = canvasTex(512, 512, (g, w, h) => {
+      g.fillStyle = "#ffffff";
+      g.fillRect(0, 0, w, h);
+      weather(g, 0, 0, w, h);
+      g.fillStyle = "#e3ded3";
+      g.fillRect(0, 0, w, 34); // the cornice
+      g.fillStyle = "#cfc9bd";
+      g.fillRect(0, h - 46, w, 46); // the plinth
+      for (const x of [128, 384]) {
+        g.fillStyle = "#d9d3c6"; // the surround
+        g.beginPath();
+        g.moveTo(x - 62, h - 80);
+        g.lineTo(x - 62, 190);
+        g.arc(x, 190, 62, Math.PI, 0);
+        g.lineTo(x + 62, h - 80);
+        g.fill();
+        const gl = g.createLinearGradient(0, 120, 0, h - 90);
+        gl.addColorStop(0, "#7f97aa");
+        gl.addColorStop(1, "#34424d");
+        g.fillStyle = gl;
+        g.beginPath();
+        g.moveTo(x - 48, h - 92);
+        g.lineTo(x - 48, 190);
+        g.arc(x, 190, 48, Math.PI, 0);
+        g.lineTo(x + 48, h - 92);
+        g.fill();
+        g.fillStyle = "#e3ded3"; // the mullions
+        g.fillRect(x - 2, 142, 4, h - 234);
+        g.fillRect(x - 48, 250, 96, 4);
+      }
+    });
+    t.repeat.set(0.5, 1); // a unit of u is 4 m: the two windows take 8 m
     return t;
   };
   // an apartment or office block: banded floors with two windows a bay, four bays each its own
@@ -1385,11 +1443,20 @@ export function setupCity(o) {
     const jKey = (p) => Math.round(p[0]) + "," + Math.round(p[1]),
       JUNC = new Map();
     {
-      const ends = new Map();
-      for (const r of D.roads) if (r.w >= 9 && !r.bridge) for (const p of r.pts) ends.set(jKey(p), (ends.get(jKey(p)) ?? 0) + 1);
-      let h = 0;
-      for (const [k, n] of ends) if (n >= 2) JUNC.set(k, h++ % 2); // half of them run the other phase
+      // where OpenStreetMap maps traffic signals (its nodes are the roads' own points); the signals of one crossing
+      // share a phase, and neighbouring crossings alternate
+      const sig = new Set(D.signals.map(jKey));
+      for (const r of D.roads)
+        if (r.w >= 6 && !r.bridge) for (const p of r.pts) if (sig.has(jKey(p))) JUNC.set(jKey(p), (Math.floor(p[0] / 60) + Math.floor(p[1] / 60)) & 1);
+      if (!sig.size) {
+        // a pack without them: the crossings of two wide roads
+        const ends = new Map();
+        for (const r of D.roads) if (r.w >= 9 && !r.bridge) for (const p of r.pts) ends.set(jKey(p), (ends.get(jKey(p)) ?? 0) + 1);
+        let h = 0;
+        for (const [k, n] of ends) if (n >= 2) JUNC.set(k, h++ % 2);
+      }
     }
+    const CROSS = new Set(D.crossings.map(jKey)); // the pedestrian crossings OSM maps, on the roads' points
     const JPTS = [...JUNC.keys()].map((k) => toO(k.split(",").map(Number)));
     /**
      * Whether the arm from crossing `j` towards `n` is clear `d` metres out: a wide road's two carriageways cross as
@@ -1458,26 +1525,36 @@ export function setupCity(o) {
       }
       ribbon(walk, pts, r.w + (r.w >= 9 ? 7 : 3), G0 + 0.03);
       ribbon(road, pts, r.w, G0 + 0.06);
-      if (r.w >= 9) {
-        // a dashed centre line: 3 m paint, 4 m gap
-        for (let i = 0; i < pts.length - 1; i++) {
-          const a = pts[i],
-            b = pts[i + 1],
-            L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-          for (let d = 0; d + 3 < L; d += 7) {
-            const t0 = d / L,
-              t1 = (d + 3) / L;
-            ribbon(
-              mark,
-              [
-                [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0],
-                [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1],
-              ],
-              0.18,
-              G0 + 0.075,
-            );
-          }
+      // the pedestrian crossings OSM maps on this road: zebra bars across it at each
+      if (r.w >= 5)
+        for (let i = 0; i < pts.length; i++) {
+          if (!CROSS.has(jKey(r.pts[i]))) continue;
+          const a = pts[Math.max(0, i - 1)],
+            b = pts[Math.min(pts.length - 1, i + 1)],
+            L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
+            ux = (b[0] - a[0]) / L,
+            uz = (b[1] - a[1]) / L;
+          for (let k = -r.w / 2 + 0.5; k <= r.w / 2 - 0.5; k += 0.9)
+            ribbon(mark, [[pts[i][0] - ux * 1.5 - uz * k, pts[i][1] - uz * 1.5 + ux * k], [pts[i][0] + ux * 1.5 - uz * k, pts[i][1] + uz * 1.5 + ux * k]], 0.45, G0 + 0.076);
         }
+      // lane lines: with OSM's lane count, a line between every two lanes (the middle one of a two-way road solid,
+      // the others dashed 3 m on, 4 m off); without it, a dashed centre line on the wide roads
+      {
+        const offs = r.ln > 1 ? [...Array(r.ln - 1)].map((_, k) => [-r.w / 2 + ((k + 1) * r.w) / r.ln, !r.ow && r.ln % 2 === 0 && k + 1 === r.ln / 2]) : r.w >= 9 && !r.ln ? [[0, false]] : [];
+        for (const [off, solid] of offs)
+          for (let i = 0; i < pts.length - 1; i++) {
+            const a = pts[i],
+              b = pts[i + 1],
+              L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+            if (L < 0.5) continue;
+            const nx = (-(b[1] - a[1]) / L) * off,
+              nz = ((b[0] - a[0]) / L) * off,
+              at = (t) => [a[0] + (b[0] - a[0]) * t + nx, a[1] + (b[1] - a[1]) * t + nz];
+            if (solid) ribbon(mark, [at(0), at(1)], 0.16, G0 + 0.075);
+            else for (let d = 0; d + 3 < L; d += 7) ribbon(mark, [at(d / L), at((d + 3) / L)], 0.15, G0 + 0.075);
+          }
+      }
+      if (r.w >= 6) {
         // each arm of a crossing: zebra bars 10.5 m out, a stop line on the arriving side behind them
         if (!r.bridge)
           for (let i = 0; i < pts.length; i++) {
@@ -1490,7 +1567,8 @@ export function setupCity(o) {
               const ux = (pts[n][0] - jx) / L,
                 uz = (pts[n][1] - jz) / L,
                 at = (d, k) => [jx + ux * d - uz * k, jz + uz * d + ux * k];
-              for (let k = -r.w / 2 + 0.5; k <= r.w / 2 - 0.5; k += 0.9) ribbon(mark, [at(ZEBRA - 1.5, k), at(ZEBRA + 1.5, k)], 0.45, G0 + 0.076);
+              // (the zebra marks: where OSM maps a crossing; only a pack without them gets them here)
+              if (!CROSS.size) for (let k = -r.w / 2 + 0.5; k <= r.w / 2 - 0.5; k += 0.9) ribbon(mark, [at(ZEBRA - 1.5, k), at(ZEBRA + 1.5, k)], 0.45, G0 + 0.076);
               // arriving traffic drives towards the crossing on its right: the side of -k here
               ribbon(mark, [at(ZEBRA + 2.6, -r.w / 4), at(ZEBRA + 2.9, -r.w / 4)], r.w / 2 - 0.4, G0 + 0.076);
             }
@@ -1498,7 +1576,10 @@ export function setupCity(o) {
       }
     }
     // buildings: shopfront strip, upper floors, roof; towers in glass
-    const B = { shopG: bucket(), shopU: bucket(), block: bucket(), glass: bucket(), roof: bucket() };
+    // the named places of OSM (its cafés, hotels, banks, shops, and the named buildings): shown by name near the player
+    const POIS = (CITY.pois = D.marks.map((m) => ({ name: m.name, kind: m.kind, x: toO([m.x, m.z])[0], z: toO([m.x, m.z])[1], y: 4.6 })).filter((m) => !inside([m.x, m.z])));
+    CITY.poiShown = new Map();
+    const B = { shopG: bucket(), shopU: bucket(), block: bucket(), hall: bucket(), glass: bucket(), roof: bucket() };
     const tanks = [];
     for (const b of D.buildings) {
       let pts = b.pts.map(toO);
@@ -1508,20 +1589,66 @@ export function setupCity(o) {
       // counter-clockwise seen from above (in x, z with z down the screen: positive area)
       if (area(pts) < 0) pts.reverse();
       const A = Math.abs(area(pts)),
-        h = Math.max(4, b.h ?? 10);
+        kind = b.k, // what OSM says the building is (the pack's kindOf)
+        h = kind === "roof" ? Math.min(6, b.h ?? 5) : Math.max(4, b.h ?? (kind === "church" ? 14 : kind === "pagoda" ? 7 : 10));
       seed = Math.abs(b.id % 100000) + 1;
-      const tower = h >= 30 || (A > 1500 && h >= 18),
-        shop = !tower && (b.gen || A < 260),
-        col = new THREE.Color(tower ? TOWER[(rnd() * TOWER.length) | 0] : PLASTER[(rnd() * PLASTER.length) | 0]);
+      // public buildings in Vietnam are painted yellow; the cathedral is the pink one; a pagoda is ochre under red tiles
+      const civic = kind === "school" || kind === "university" || kind === "hospital" || kind === "public",
+        holy = kind === "church" || kind === "pagoda",
+        tower = !holy && !civic && kind !== "roof" && (h >= 30 || (A > 1500 && h >= 18) || (kind === "hotel" && h >= 16)),
+        shop = !tower && !kind && (b.gen || A < 260),
+        col = new THREE.Color(
+          civic ? 0xf1d78a : kind === "church" ? (/chính tòa|con gà|cathedral/i.test(b.n ?? "") ? 0xf2b3c2 : 0xf3ead8) : kind === "pagoda" ? 0xe9c877 : tower ? TOWER[(rnd() * TOWER.length) | 0] : PLASTER[(rnd() * PLASTER.length) | 0],
+        );
+      const [bcx, bcz] = pts.reduce((s2, p) => [s2[0] + p[0] / pts.length, s2[1] + p[1] / pts.length], [0, 0]);
+      if (b.n) POIS.push({ name: b.n, x: bcx, z: bcz, kind: kind ?? "building", y: Math.min(h + 1.5, 9) });
+      if (kind === "church") {
+        // a bell tower over the nave with a spire and a cross
+        const tw = Math.min(6, Math.sqrt(A) * 0.3),
+          mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 });
+        const put = (geo, m, y) => {
+          const ms = new THREE.Mesh(geo, m);
+          ms.position.set(bcx, G0 + y, bcz);
+          ms.castShadow = true;
+          g.add(ms);
+        };
+        const slate = new THREE.MeshStandardMaterial({ color: 0x6f6a72, roughness: 0.7 });
+        put(new THREE.BoxGeometry(tw, h + 8, tw), mat, (h + 8) / 2);
+        put(new THREE.ConeGeometry(tw * 0.78, 11, 4).rotateY(Math.PI / 4), slate, h + 8 + 5.5);
+        put(new THREE.BoxGeometry(0.18, 2.4, 0.18), slate, h + 19 + 1.2);
+        put(new THREE.BoxGeometry(1.2, 0.18, 0.18), slate, h + 19 + 1.7);
+      } else if (kind === "pagoda") {
+        // two tiers of red tiles with wide eaves
+        const xs = pts.map((p) => p[0]),
+          zs = pts.map((p) => p[1]),
+          rx = (Math.max(...xs) - Math.min(...xs)) / 2,
+          rz = (Math.max(...zs) - Math.min(...zs)) / 2,
+          tile = new THREE.MeshStandardMaterial({ color: 0x9b3a26, roughness: 0.75 });
+        for (const [k, y, hh] of [
+          [1.25, h, 2.6],
+          [0.7, h + 3.2, 3.2],
+        ]) {
+          const ms = new THREE.Mesh(new THREE.ConeGeometry(Math.SQRT2, hh, 4).rotateY(Math.PI / 4).translate(0, hh / 2, 0), tile);
+          ms.scale.set(rx * k, 1, rz * k);
+          ms.position.set(bcx, G0 + y, bcz);
+          ms.castShadow = true;
+          g.add(ms);
+        }
+        const body = new THREE.Mesh(new THREE.BoxGeometry(rx * 1.1, 3.2, rz * 1.1), new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 }));
+        body.position.set(bcx, G0 + h + 1.6, bcz);
+        g.add(body);
+      }
       let u = 0;
       for (let i = 0; i < pts.length; i++) {
         const a = pts[i],
           c = pts[(i + 1) % pts.length],
           L = Math.hypot(c[0] - a[0], c[1] - a[1]);
-        if (L < 0.2) continue;
+        if (L < 0.2 || kind === "roof") continue; // a roof on posts has no walls
         const u0 = u / 4,
           u1 = (u + L) / 4;
-        if (tower) quadWall(B.glass, a, c, G0, G0 + h, u0, u1, 0, h / 3.4, col, 0.8);
+        if (holy) quadWall(B.hall, a, c, G0, G0 + h, u0, u1, 0, 1, col, 0.9);
+        else if (civic && h < 9) quadWall(B.hall, a, c, G0, G0 + h, u0, u1, 0, 1, col, 0.9);
+        else if (tower) quadWall(B.glass, a, c, G0, G0 + h, u0, u1, 0, h / 3.4, col, 0.8);
         else if (shop) {
           // the ground floor's shops: 4 m high, the strip of four trades shifted per building
           const off = (seed % 4) * 0.25;
@@ -1599,7 +1726,7 @@ export function setupCity(o) {
       const mid = [sp.a[0] + (sp.u[0] * sp.len) / 2, sp.a[1] + (sp.u[1] * sp.len) / 2];
       g.add(buildCableStay(mid, sp.u, G0 + 0.05 + sp.rise(mid), sp.w, Math.min(120, sp.len * 0.3)));
     }
-    const tex = { shopG: shopGround(), shopU: shopUpper(), block: blockFacade(), glass: glassFacade(), roof: roofTex() };
+    const tex = { shopG: shopGround(), shopU: shopUpper(), block: blockFacade(), hall: hallFacade(), glass: glassFacade(), roof: roofTex() };
     // by night (applyNight): windows lit bay by bay, warm in homes, cooler in offices, a television's blue here and there
     const glowOff = { emissive: 0xffffff, emissiveIntensity: 0 },
       WARM = ["#ffd9a0", "#ffcf8a", "#ffe8c4", "#fff1dc", "#9fc4ff", "#ffc670"],
@@ -1609,6 +1736,7 @@ export function setupCity(o) {
     const mats = {
       shopG: facadeM(tex.shopG, { roughness: 0.7, emissiveMap: shopGround(true), ...glowOff }),
       shopU: facadeM(tex.shopU, { emissiveMap: litTex(8, 8, [[23, 15, 82, 68]], 0.42, WARM), ...glowOff }),
+      hall: facadeM(tex.hall, { roughness: 0.9 }),
       block: facadeM(tex.block, { emissiveMap: litTex(8, 8, [[11, 20, 49, 56], [68, 20, 49, 56]], 0.4, WARM), ...glowOff }),
       glass: facadeM(tex.glass, { roughness: 0.12, metalness: 0.55, envMapIntensity: 1.3, emissiveMap: litTex(4, 16, [0, 1, 2, 3].map((k) => [k * 32 + 2, 2, 28, 88]), 0.3, COOL), ...glowOff }),
       roof: facadeM(tex.roof, { roughness: 0.95 }),
@@ -1855,8 +1983,29 @@ export function setupCity(o) {
     // bench, an advertising panel and the blue stop sign, open to the road
     {
       const stops = [];
+      // where OSM maps them: the shelter stands at the node, its open side to the nearest road
+      for (const bs of D.stops) {
+        const [x, z] = toO(bs);
+        if (inside([x, z])) continue;
+        let best = null,
+          bd = 40;
+        for (const r of D.roads) {
+          if (r.w < 6 || r.bridge) continue;
+          for (const p of r.pts) {
+            const q2 = toO(p),
+              d = Math.hypot(q2[0] - x, q2[1] - z);
+            if (d < bd) ((bd = d), (best = q2));
+          }
+        }
+        if (!best || bd < 1) continue;
+        // a stop mapped in the carriageway moves out to the kerb's side
+        const k = Math.max(0, 7 - bd) / bd,
+          sx = x + (x - best[0]) * k,
+          sz = z + (z - best[1]) * k;
+        if (!gridHit(sx, sz)) stops.push([sx, sz, Math.atan2(best[0] - sx, best[1] - sz), bs[2]]);
+      }
       let side = 1;
-      for (const r of D.roads) {
+      for (const r of D.stops.length ? [] : D.roads) {
         if (r.w < 11 || r.bridge) continue;
         const pts = r.pts.map(toO);
         let next = 120,
@@ -1931,27 +2080,32 @@ export function setupCity(o) {
         fine.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x1b1c1f })));
       }
     }
-    // traffic lights at crossings of two wide roads: a pole at two corners, one for each way, red over green
+    // traffic lights where OSM maps signals: on each road through the node a pole at the kerb to the right, its
+    // head turned to the traffic that arrives along that road, red over green
     {
       const lights = [];
       for (const r of D.roads) {
-        if (r.w < 9 || r.bridge) continue;
-        for (const p of r.pts) {
-          const h = JUNC.get(jKey(p));
-          if (h === undefined || h > 1) continue;
-          JUNC.set(jKey(p), h + 2); // once per crossing (the phase stays in the low bit)
-          const [x, z] = toO(p);
-          if (inside([x, z])) continue;
-          for (const [dx, dz, axis] of [
-            [9, 9, 0],
-            [-9, -9, 1],
-          ])
-            if (!gridHit(x + dx, z + dz)) lights.push([x + dx, z + dz, axis, h]);
+        if (r.w < 6 || r.bridge) continue;
+        const pts = r.pts.map(toO);
+        for (let i = 0; i < pts.length; i++) {
+          const h = JUNC.get(jKey(r.pts[i]));
+          if (h === undefined) continue;
+          const a = pts[Math.max(0, i - 1)],
+            b = pts[Math.min(pts.length - 1, i + 1)],
+            L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
+            ux = (b[0] - a[0]) / L,
+            uz = (b[1] - a[1]) / L,
+            x = pts[i][0] - uz * (r.w / 2 + 0.9),
+            z = pts[i][1] + ux * (r.w / 2 + 0.9);
+          if (inside([x, z]) || lights.some((l) => Math.hypot(l[0] - x, l[1] - z) < 3)) continue;
+          lights.push([x, z, Math.abs(uz) > Math.abs(ux) ? 0 : 1, h & 1, Math.atan2(-ux, -uz)]); // the head looks back along the road
         }
       }
-      const lamp = (y, hex) => inst(new THREE.SphereGeometry(0.11, 8, 6).translate(0, y, 0.16), new THREE.MeshBasicMaterial({ color: hex }), lights, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)), () => white);
-      inst(new THREE.CylinderGeometry(0.09, 0.1, 4.2, 6).translate(0, 2.1, 0), new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.5 }), lights, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)));
-      inst(new THREE.BoxGeometry(0.36, 1.1, 0.3).translate(0, 4.6, 0), new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.6 }), lights, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)));
+      const up1 = new THREE.Vector3(0, 1, 0),
+        placeL = ([x, z, , , ry]) => mat4.compose(ps.set(x, G0, z), q.setFromAxisAngle(up1, ry), sc.set(1, 1, 1));
+      const lamp = (y, hex) => inst(new THREE.SphereGeometry(0.11, 8, 6).translate(0, y, 0.16), new THREE.MeshBasicMaterial({ color: hex }), lights, placeL, () => white);
+      inst(new THREE.CylinderGeometry(0.09, 0.1, 4.2, 6).translate(0, 2.1, 0), new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.5 }), lights, placeL);
+      inst(new THREE.BoxGeometry(0.36, 1.1, 0.3).translate(0, 4.6, 0), new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.6 }), lights, placeL);
       CITY.signals = { red: lamp(4.95, 0xff3b30), green: lamp(4.25, 0x34c759) };
       CITY.sigTick = -1;
     }
@@ -1969,10 +2123,10 @@ export function setupCity(o) {
         // (+4: no stopping when arriving from the point before, +8: from the point after; armClear)
         const stopless = (i, n) => !pts[n] || !armClear(pts[i], pts[n], STOP);
         const jn =
-          r.w >= 9 && r.pts.some((p) => JUNC.has(jKey(p)))
+          r.pts.some((p) => JUNC.has(jKey(p)))
             ? r.pts.map((p, i) => (JUNC.has(jKey(p)) ? (JUNC.get(jKey(p)) % 2) + (stopless(i, i - 1) ? 4 : 0) + (stopless(i, i + 1) ? 8 : 0) : -1))
             : null;
-        roadsT.push({ pts, cum, len: cum.at(-1), w: r.w, jn });
+        roadsT.push({ pts, cum, len: cum.at(-1), w: r.w, jn, ow: !!r.ow });
       }
       TRAFFIC.list = [];
       let s = 1;
@@ -1981,7 +2135,8 @@ export function setupCity(o) {
         const n = Math.max(1, Math.round(road.len / (road.w >= 11 ? 22 : 45)));
         for (let k = 0; k < n; k++) {
           const bike = rr() < 0.82,
-            dir = rr() < 0.5 ? 1 : -1;
+            flip = rr() < 0.5,
+            dir = road.ow || flip ? 1 : -1; // a one-way street runs the way OSM draws it
           TRAFFIC.list.push({
             road,
             kind: bike ? "bike" : "car",
@@ -1989,7 +2144,8 @@ export function setupCity(o) {
             dir,
             i: 0,
             speed: bike ? 8 + rr() * 4 : 10 + rr() * 4,
-            lane: road.w / 4 + (bike ? 0.6 + rr() * 0.8 : 0),
+            // (on a one-way street the whole width is theirs)
+            lane: road.ow ? (rr() - 0.5) * (road.w - 2.4) : road.w / 4 + (bike ? 0.6 + rr() * 0.8 : 0),
             gap: rr() * 12, // how far behind the stop line it waits. ponytail: no queue; a car may wait inside another
           });
         }

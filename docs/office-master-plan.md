@@ -472,6 +472,21 @@ ngoài vẫn giả và nhỏ quá".
   plates' shape, the springings' depth. Shots: `docs/ui-sandbox/2026-11-23-danang-city-shots/2026-11-24-dragon-*.jpg`.
   Still simple: the head (not yet a Lý dynasty dragon's long crest and curled trunk), the deck (no planted median,
   plain rails).
+  Step 10 done 2026-11-24 (user: the dragon's head after the Lý dynasty's, the deck, and the other places by
+  OpenStreetMap, not the Dragon Bridge alone). The head (`dragonHead`): a lip curling up into a trunk, an open jaw
+  with fangs and a tongue, a flame crest, a mane and a beard in tapering strands, branching horns, two whiskers, the
+  heart-shaped eyes of 2015. The deck: a kerbed median with hedges and a rail (5.1 m between the carriageways in OSM,
+  6 m in life). The scale plates are left out of the occlusion pass (`userData.noAO`): it blackened them.
+  OSM, fetched again with its tags (`docs/ui-sandbox/2026-11-24-danang-osm.overpassql`, the answer gzipped in
+  `assets/`; the pack keeps kinds, names, lanes, one-ways and the mapped points): traffic lights stand where OSM maps
+  signals (94 nodes, a pole per approach, its head turned to the arriving traffic) and no longer at guessed
+  crossings; zebra marks at the 803 mapped pedestrian crossings; bus shelters at the 102 mapped stops (89 placed);
+  lane lines from the mapped lane counts; one-way streets carry traffic one way; the 1,385 named places (cafés,
+  hotels, banks, shops, named buildings) show their names within 70 m of the player, ten at a time, coloured by kind;
+  buildings take their mapped kind: churches with a bell tower, spire and cross (the cathedral pink), pagodas under two
+  tiers of red tiles, schools, hospitals, universities and public buildings in yellow, all with a hall facade of tall
+  arched windows; `building=roof` without walls.
+  Not checked by eye: the pagodas, the yellow public buildings, the lane lines and the new signal poles.
   Open: a queue at the lights, the traffic lights' heads facing their roads, the night sky's stars (they read as
   dotted patches), buses.
 
