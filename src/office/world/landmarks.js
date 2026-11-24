@@ -60,20 +60,26 @@ export function dragonSteel() {
 // them. Hangers of three steel bars carry the deck from the arches. Steel scale plates sit on the body (2,500 LED
 // points light it by night, through five colours). The head is 18 m long, after a Lý dynasty dragon; the tail is
 // 19 m, after a lotus.
-// Not found in the sources and drawn from photographs: how the five tubes sit in the bundle (here one on top, two
-// at the sides, two below), the scale plates' shape and rows, the depth of the springings below the deck.
+// Read off photographs (Wikimedia Commons, Category:Dragon Bridge (Danang), 2013–2023), not found in figures: the five
+// tubes lie side by side in a shallow arch some 6 m across, tied by plates; on their back stand big folded triangular
+// fins, one after another; the side arches top out about half as high over the deck as the main one; the hangers are
+// pairs of bars crossed in a lattice; the piers are plain rounded concrete with the yellow body coming down onto
+// them under the deck; the head and the tail are cut from flat plate, the head a crown of flame blades swept back.
+// Its paint is a clear chrome yellow.
 const BRIDGE = 666.565,
   PIERS = [64.15, 192.15, 392.15, 520.15].map((d) => d / BRIDGE), // from the west end
   T0 = 0.02, // the tail's tip
   T1 = 0.955, // the neck's top, the head beyond it
   DIP = -7.5, // the springings, below the deck
-  BR = 1.25; // the tubes' centres from the body's middle
+  TUBES = [-2.5, -1.25, 0, 1.25, 2.5].map((x) => [x, -0.12 * x * x]), // each tube's middle across the body, and how far below its crown
+  SAG = [26, 47, 26]; // the three arches' rise from their springings: 18.5 m over the deck at the sides, 39.5 m in the middle
 /** The body's middle over the deck (m) at t (0 the west end of the bridge, 1 the east end). */
 function dragonRise(t) {
-  const arc = (a, b) => {
+  const arc = (a, b, sag) => {
     const c = (b - a) * BRIDGE,
+      R = ((c / 2) ** 2 + sag * sag) / (2 * sag), // the circle through the two springings and the crown (130 m for the main span)
       x = ((t - a) / (b - a) - 0.5) * c;
-    return DIP + Math.sqrt(130 * 130 - x * x) - Math.sqrt(130 * 130 - (c / 2) ** 2);
+    return DIP + Math.sqrt(R * R - x * x) - (R - sag);
   };
   const ease = (v) => v * v * (3 - 2 * v);
   if (t < PIERS[0]) {
@@ -81,8 +87,8 @@ function dragonRise(t) {
     const v = (t - T0) / (PIERS[0] - T0);
     return v > 0.4 ? 2.2 + (DIP - 2.2) * ease((v - 0.4) / 0.6) : 2.2 + 5.5 * (1 - v / 0.4) ** 2;
   }
-  for (let i = 0; i < 3; i++) if (t < PIERS[i + 1]) return arc(PIERS[i], PIERS[i + 1]);
-  return DIP + (13 - DIP) * ease((t - PIERS[3]) / (T1 - PIERS[3])); // the neck rises to the head
+  for (let i = 0; i < 3; i++) if (t < PIERS[i + 1]) return arc(PIERS[i], PIERS[i + 1], SAG[i]);
+  return DIP + (15 - DIP) * ease((t - PIERS[3]) / (T1 - PIERS[3])); // the neck rises to the head
 }
 
 /**
@@ -97,10 +103,10 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
     [ax1, az1] = at(1),
     KS = Math.hypot(ax1 - ax0, az1 - az0) / BRIDGE; // this bridge's size against the real one
   // painted steel: the tubes take the scales' night colour, dimmer
-  const tubeM = new THREE.MeshStandardMaterial({ color: 0xe0ac16, roughness: 0.42, metalness: 0.55, emissive: 0x000000, emissiveIntensity: 0 });
+  const tubeM = new THREE.MeshStandardMaterial({ color: 0xf0b90b, roughness: 0.5, metalness: 0.15, emissive: 0x000000, emissiveIntensity: 0 });
   tubeM.emissive = steel.emissive; // one colour object: city.js turns it through the colours
   // the scale plates: brighter gold, and by night the brightest thing on the bridge (the LED points sit on them)
-  const scaleM = new THREE.MeshStandardMaterial({ color: 0xf2c531, roughness: 0.45, metalness: 0.25, emissive: 0x000000, emissiveIntensity: 0 });
+  const scaleM = new THREE.MeshStandardMaterial({ color: 0xf6c61a, roughness: 0.5, metalness: 0.12, side: THREE.DoubleSide, emissive: 0x000000, emissiveIntensity: 0 });
   scaleM.emissive = steel.emissive;
   G.userData.mats = [
     [tubeM, 0.22],
@@ -128,20 +134,19 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
     if (k) L.push((len += P[k].distanceTo(P[k - 1])));
   }
   const taper = (k) => (k / N < 0.05 ? 0.3 + 0.7 * (k / N / 0.05) : 1) * KS;
-  // the body: five tubes 1.2 m across, one on top, two at the sides, two below
+  // the body: five tubes 1.2 m across, side by side in a shallow arch
   {
     const SEG = 8,
       pos = [],
       nor = [],
       idx = [];
-    [90, 162, 18, 234, 306].forEach((deg, ti) => {
-      const oa = (deg * Math.PI) / 180,
-        base = ti * (N + 1) * (SEG + 1);
+    TUBES.forEach(([os, ou], ti) => {
+      const base = ti * (N + 1) * (SEG + 1);
       for (let k = 0; k <= N; k++) {
         const g = taper(k),
-          cx = P[k].x + (S[k].x * Math.cos(oa) + U[k].x * Math.sin(oa)) * BR * g,
-          cy = P[k].y + (S[k].y * Math.cos(oa) + U[k].y * Math.sin(oa)) * BR * g,
-          cz = P[k].z + (S[k].z * Math.cos(oa) + U[k].z * Math.sin(oa)) * BR * g;
+          cx = P[k].x + (S[k].x * os + U[k].x * ou) * g,
+          cy = P[k].y + (S[k].y * os + U[k].y * ou) * g,
+          cz = P[k].z + (S[k].z * os + U[k].z * ou) * g;
         for (let j = 0; j <= SEG; j++) {
           const a = (j / SEG) * Math.PI * 2,
             nx = S[k].x * Math.cos(a) + U[k].x * Math.sin(a),
@@ -181,66 +186,47 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
   {
     const at6 = [];
     for (let d = 3; d < len - 2; d += 6) at6.push(ringAt(d));
-    const tie = new THREE.InstancedMesh(new THREE.CylinderGeometry(BR + 0.15, BR + 0.15, 0.08, 5).rotateX(Math.PI / 2).rotateZ(Math.PI / 10), tubeM, at6.length);
+    const tie = new THREE.InstancedMesh(new THREE.BoxGeometry(6.4, 1.3, 0.1).translate(0, -0.45, 0), tubeM, at6.length);
     at6.forEach((k, i) => tie.setMatrixAt(i, m4.copy(frame(k, 0)).multiply(loc.makeScale(taper(k), taper(k), 1))));
     tie.frustumCulled = false;
     G.add(tie);
   }
-  // the scales: steel plates on the top tube and the two side tubes, three rows staggered, leaning back to the tail
+  // the fins: on the body's back a row of big folded plates, each a ridge 7.8 m wide that runs back to a point
   {
-    const plate = new THREE.Shape();
-    plate.moveTo(-0.62, 0);
-    plate.quadraticCurveTo(-0.7, 0.75, 0, 1.25);
-    plate.quadraticCurveTo(0.7, 0.75, 0.62, 0);
-    plate.closePath();
-    const geo = new THREE.ExtrudeGeometry(plate, { depth: 0.06, bevelEnabled: false }).translate(0, 0, -0.03);
+    const L0 = [-3.9, -0.5, 0.8],
+      R0 = [3.9, -0.5, 0.8],
+      top = [0, 2.3, 1.2],
+      tip = [0, 1.9, -6.6],
+      geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute([...L0, ...top, ...tip, ...top, ...R0, ...tip, ...L0, ...R0, ...top], 3));
+    geo.computeVertexNormals();
     const list = [];
-    for (let d = 5, n = 0; d < len - 1.5; d += 1.7, n++)
-      for (const [deg, off] of [
-        [90, 0],
-        [162, 0.85],
-        [18, 0.85],
-      ]) {
-        const k = ringAt(d + off);
-        if (k < N) list.push([k, (deg * Math.PI) / 180 - Math.PI / 2, 0.85 + ((n * 7) % 5) * 0.06]);
-      }
+    for (let d = 7; d < len - 3; d += 4.6) list.push(ringAt(d));
     const sc = new THREE.InstancedMesh(geo, scaleM, list.length);
-    list.forEach(([k, a, h], i) => {
-      const g = taper(k);
-      // round the body's axis to its tube, out to the tube's back, leaning back, then its size
-      m4.copy(frame(k, 0))
-        .multiply(rot.makeRotationZ(a))
-        .multiply(loc.makeTranslation(0, (BR + 0.5) * g, 0))
-        .multiply(rot.makeRotationX(-0.75))
-        .multiply(loc.makeScale(g, h * g, g));
-      sc.setMatrixAt(i, m4);
-    });
+    list.forEach((k, i) => sc.setMatrixAt(i, m4.copy(frame(k, 0.45 * taper(k))).multiply(loc.makeScale(taper(k), taper(k), taper(k)))));
     sc.frustumCulled = false;
+    sc.castShadow = true;
     sc.userData.noAO = true; // render/post.js
     G.add(sc);
   }
-  // the hangers: three steel bars side by side every 8 m, from the arches down to the deck's median
+  // the hangers: bars in two planes, crossed in a lattice, from the body down to the deck's median
   {
     const rods = [];
     for (let d = 0; d < len; d += 8) {
       const k = ringAt(d),
         t = T0 + (k / N) * (T1 - T0),
-        [, , dy] = at(t),
-        top = P[k].y - BR * KS,
-        foot = y0 + dy + 0.2;
-      if (t < PIERS[0] || t > PIERS[3] || top - foot < 2.5) continue;
-      for (const s of [-0.45, 0, 0.45]) rods.push([P[k].x + S[k].x * s, foot, P[k].z + S[k].z * s, top - foot]);
+        top = P[k].y - 1.2 * KS;
+      if (t < PIERS[0] || t > PIERS[3] || top - (y0 + at(t)[2]) < 4) continue;
+      for (const dd of [-4, 4]) {
+        const kf = ringAt(d + dd),
+          [fx, fz, fy] = at(T0 + (kf / N) * (T1 - T0));
+        for (const sd of [-1, 1]) rods.push([new THREE.Vector3(P[k].x + S[k].x * sd * 1.9 * KS, top, P[k].z + S[k].z * sd * 1.9 * KS), new THREE.Vector3(fx + S[kf].x * sd * 1.2, y0 + fy + 0.2, fz + S[kf].z * sd * 1.2)]);
+      }
     }
-    const rod = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.05, 0.05, 1, 6).translate(0, 0.5, 0),
-      new THREE.MeshStandardMaterial({ color: 0xd8d4c6, roughness: 0.35, metalness: 0.85 }),
-      rods.length,
-    );
-    rods.forEach(([x, y, z, h], i) => rod.setMatrixAt(i, m4.makeScale(1, h, 1).setPosition(x, y, z)));
-    rod.frustumCulled = false;
-    G.add(rod);
+    G.add(rodsMesh(rods, 0.07, new THREE.MeshStandardMaterial({ color: 0xe6e4dc, roughness: 0.35, metalness: 0.7 })));
   }
-  // the four piers in the river: a concrete shaft to the springing, and from it two raking legs up to the deck
+  // the four piers in the river: a rounded concrete shaft up to the springing, where the body comes down onto it, and
+  // a bearing block each side of the body up to the deck
   {
     const conc = new THREE.MeshStandardMaterial({ color: 0xb9b6ad, roughness: 0.9 }),
       box = new THREE.BoxGeometry(1, 1, 1),
@@ -258,16 +244,13 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
         deck = y0 + dy,
         spring = deck + DIP * KS,
         low = y0 - 3;
-      put(half * 1.5, spring - low, 5 * KS, x, (spring + low) / 2, z);
-      put(half * 1.7, 1.2, 7 * KS, x, spring + 0.6, z); // the cap
-      for (const sd of [-1, 1]) {
-        // a leg from the cap to the deck 16 m along the bridge
-        const run = 16 * KS,
-          rise = deck - 1.4 - spring,
-          L2 = Math.hypot(run, rise);
-        for (const side of [-1, 1])
-          put(1.6, L2, 1.8, x + Math.sin(yaw) * sd * (run / 2) + Math.cos(yaw) * side * half * 0.55, spring + rise / 2 + 0.6, z + Math.cos(yaw) * sd * (run / 2) - Math.sin(yaw) * side * half * 0.55, sd * Math.atan2(run, rise));
-      }
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 20), conc);
+      shaft.scale.set(half * 0.8, spring - low, 4.2 * KS);
+      shaft.position.set(x, (spring + low) / 2, z);
+      shaft.rotation.y = yaw;
+      shaft.castShadow = shaft.receiveShadow = true;
+      G.add(shaft);
+      for (const side of [-1, 1]) put(half * 0.36, deck - 1.2 - spring, 3 * KS, x + Math.cos(yaw) * side * half * 0.5, (deck - 1.2 + spring) / 2, z - Math.sin(yaw) * side * half * 0.5);
     }
     // The deck's median (6 m in life) between the two carriageways: a kerbed strip the dragon stands in, a clipped
     // hedge along each side of it, and at its edges the steel rail that keeps people from the hangers.
@@ -321,15 +304,35 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
     });
     for (const im of [pole, arm, lens]) ((im.frustumCulled = false), G.add(im));
   }
-  // the tail's fin: five blades fanned in the body's plane
-  // (19 m in life, after a lotus: the five blades, grown)
+  // flat plate cut to a flame: a blade one long and one wide at its foot, curved to a point
+  const flame = new THREE.Shape();
+  flame.moveTo(-0.5, 0);
+  flame.bezierCurveTo(-0.6, 0.45, -0.12, 0.6, 0.26, 1);
+  flame.bezierCurveTo(0.2, 0.62, 0.52, 0.36, 0.5, 0);
+  flame.closePath();
+  const flameG = new THREE.ExtrudeGeometry(flame, { depth: 0.1, bevelEnabled: false }).translate(0, 0, -0.05);
+  /** A flame blade in `into`, at angle `a` round the +z axis, `r` out and `z` along, leaning back by `lean`. */
+  const blade = (into, a, r, z, lean, w, l, mat = scaleM) => {
+    const piv = new THREE.Group(),
+      m = new THREE.Mesh(flameG, mat);
+    piv.rotation.z = a;
+    m.position.set(0, r, z);
+    m.rotation.x = -lean;
+    m.scale.set(w, l, 1);
+    m.castShadow = true;
+    piv.add(m);
+    into.add(piv);
+  };
+  // the tail (19 m in life, after a lotus): a fan of flame blades in the body's plane, opening up and back
   const tail = new THREE.Group();
-  tail.applyMatrix4(frame(0, 0).multiply(new THREE.Matrix4().makeScale(1.7 * KS, 1.7 * KS, 1.7 * KS)));
-  for (let b = -2; b <= 2; b++) {
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.75, 6 - Math.abs(b) * 0.8, 4).scale(0.22, 1, 1), steel);
-    blade.rotation.x = -Math.PI / 2 + b * 0.42; // pointing back (-z), fanned up and down
-    blade.position.set(0, Math.sin(b * 0.42) * 2.4, -Math.cos(b * 0.42) * 2.4);
-    tail.add(blade);
+  tail.applyMatrix4(frame(0, 0).multiply(new THREE.Matrix4().makeScale(KS, KS, KS)));
+  for (let b = -3; b <= 3; b++) {
+    const m = new THREE.Mesh(flameG, scaleM);
+    m.rotation.set(-Math.PI / 2 + 0.5 + b * 0.3, 0, 0); // back (-z) and up, fanned
+    m.rotation.y = Math.PI / 2; // the plate stands in the bridge's vertical plane
+    m.rotation.order = "XYZ";
+    m.scale.set(3.4, 11 - Math.abs(b) * 1.3, 1);
+    tail.add(m);
   }
   G.add(tail);
   const head = dragonHead();
@@ -405,9 +408,9 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
   return G;
 
   /**
-   * The head, +z forward, after the Lý dynasty's stone dragons as the bridge's own head is: a long upper lip that
-   * curls up into a trunk, an open jaw with fangs and a tongue, a flame crest over the skull, a mane and a beard in
-   * long strands, branching horns, two whiskers, and the heart-shaped eyes the bridge got in 2015 (lit red by night).
+   * The head, +z forward, as the bridge's own is (photographs): cut and folded from flat plate. A faceted skull and
+   * snout, the jaw open, and all round it a crown of flame blades swept back in three rings; two long whiskers; the
+   * heart-shaped eyes the bridge got in 2015 (lit red by night).
    */
   function dragonHead() {
     const H = new THREE.Group(),
@@ -419,76 +422,48 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
         H.add(m);
         return m;
       };
-    const V = (x, y, z) => new THREE.Vector3(x, y, z),
-      /** A strand along the points, thick at its root and thin at its end. */
-      strand = (pts, r0, r1 = r0 * 0.25, mat = steel) => {
-        const c = new THREE.CatmullRomCurve3(pts),
-          g = new THREE.TubeGeometry(c, 18, 1, 7),
-          pa = g.attributes.position,
-          q = new THREE.Vector3();
-        // TubeGeometry has one radius: each ring is drawn in to its own
-        for (let i = 0; i <= 18; i++) {
-          const mid = c.getPointAt(i / 18),
-            r = r0 + (r1 - r0) * (i / 18);
-          for (let j = 0; j <= 7; j++) {
-            const k = i * 8 + j;
-            q.fromBufferAttribute(pa, k).sub(mid).multiplyScalar(r).add(mid);
-            pa.setXYZ(k, q.x, q.y, q.z);
-          }
-        }
-        g.computeVertexNormals();
-        const m = new THREE.Mesh(g, mat);
-        m.castShadow = true;
-        H.add(m);
-      };
     const white = new THREE.MeshStandardMaterial({ color: 0xf2efe6, roughness: 0.4 }),
       red = new THREE.MeshStandardMaterial({ color: 0xb3211b, roughness: 0.5 }),
       heart = new THREE.MeshBasicMaterial({ color: 0xff4d5e }),
       dark = new THREE.MeshStandardMaterial({ color: 0x1c1a17, roughness: 0.4 });
-    add(new THREE.SphereGeometry(2.2, 20, 14).scale(1.1, 1, 1.45), steel, 0, 0.6, 0.4); // the skull
-    add(new THREE.SphereGeometry(1.5, 14, 10).scale(1.25, 0.8, 1.2), steel, 0, -0.4, -0.6); // the jowls behind the jaw
-    add(new THREE.CylinderGeometry(0.85, 1.7, 5.4, 12).rotateX(Math.PI / 2).scale(1.05, 0.8, 1), steel, 0, 0.75, 4.3, -0.1); // the upper jaw
-    // the upper lip curls up and back into a trunk
-    strand([V(0, 1.15, 6.6), V(0, 1.7, 7.9), V(0, 2.9, 8.6), V(0, 4.2, 8.2), V(0, 4.7, 7.2), V(0, 4.2, 6.6)], 0.78, 0.22);
-    for (const s of [-1, 1]) add(new THREE.SphereGeometry(0.52, 10, 8).scale(1, 0.8, 1.1), steel, s * 0.62, 1.35, 6.5); // the nostrils' swell
-    add(new THREE.CylinderGeometry(0.5, 1.35, 4.8, 12).rotateX(Math.PI / 2).scale(1, 0.7, 1), steel, 0, -1.75, 3.2, 0.44); // the lower jaw, open
-    strand([V(0, -2.75, 5.2), V(0, -2.9, 6.0), V(0, -2.4, 6.5)], 0.42, 0.16); // its lip, turned up at the tip
-    // the tongue: out of the throat, curling up at its end
-    strand([V(0, -0.9, 1.2), V(0, -1.3, 3.2), V(0, -1.2, 4.8), V(0, -0.5, 5.6)], 0.42, 0.14, red);
-    for (const s of [-1, 1]) {
-      // an eye: a heart in a deep socket under a flame brow
+    // the skull and the two jaws: faceted, as folded plate is
+    add(new THREE.CylinderGeometry(1.5, 2.6, 4.6, 6).rotateX(Math.PI / 2), tubeM, 0, 0.5, 0.2);
+    add(new THREE.CylinderGeometry(0.7, 1.7, 5.6, 5).rotateX(Math.PI / 2).scale(1.1, 0.7, 1), tubeM, 0, 0.9, 4.6, -0.08); // the upper jaw
+    add(new THREE.CylinderGeometry(0.45, 1.3, 4.6, 5).rotateX(Math.PI / 2).scale(1, 0.6, 1), tubeM, 0, -1.7, 3.4, 0.42); // the lower jaw, open
+    add(new THREE.BoxGeometry(1.2, 0.2, 3.6), red, 0, -1.0, 3.4, 0.3); // the tongue
+    // the nose: a plate curled up over the snout's tip
+    blade(H, 0, 1.0, 7.2, -0.5, 1.6, 2.6);
+    for (const sd of [-1, 1]) {
+      // an eye: a heart in a dark socket, under a brow of two blades
       const hs = new THREE.Shape();
       hs.moveTo(0, -0.42);
       hs.bezierCurveTo(-0.7, 0.05, -0.5, 0.62, 0, 0.3);
       hs.bezierCurveTo(0.5, 0.62, 0.7, 0.05, 0, -0.42);
-      add(new THREE.SphereGeometry(0.7, 12, 10), dark, s * 1.62, 1.55, 2.3);
-      add(new THREE.ExtrudeGeometry(hs, { depth: 0.08, bevelEnabled: false }), heart, s * 2.24, 1.6, 2.3, 0, (s * Math.PI) / 2);
-      for (let k = 0; k < 4; k++) add(new THREE.ConeGeometry(0.34, 2.0 - k * 0.2, 4).scale(1, 1, 0.3), steel, s * (1.75 + k * 0.05), 2.45 + k * 0.1, 2.4 - k * 0.65, -1.15 - k * 0.1, 0, -s * 0.35);
-      // the horn, swept back, with two tines
-      strand([V(s * 1.1, 2.3, 0.6), V(s * 1.8, 4.6, -0.6), V(s * 1.9, 6.4, -2.6), V(s * 1.5, 7.6, -5.0)], 0.36, 0.08);
-      strand([V(s * 1.75, 4.5, -0.6), V(s * 2.7, 5.5, -1.2), V(s * 3.2, 6.9, -2.4)], 0.22, 0.06);
-      strand([V(s * 1.85, 6.0, -2.2), V(s * 2.4, 7.4, -2.7), V(s * 2.5, 8.6, -3.6)], 0.18, 0.05);
-      // the whisker: forward from the lip, then up and back in a long curl
-      strand([V(s * 0.9, 0.9, 6.2), V(s * 2.4, 0.3, 8.6), V(s * 3.6, 2.2, 10.2), V(s * 3.4, 5.0, 9.6), V(s * 2.6, 6.2, 8.0), V(s * 2.9, 6.4, 6.6)], 0.2, 0.05);
+      add(new THREE.SphereGeometry(0.7, 12, 10), dark, sd * 1.5, 1.5, 2.3);
+      add(new THREE.ExtrudeGeometry(hs, { depth: 0.08, bevelEnabled: false }), heart, sd * 2.12, 1.55, 2.3, 0, (sd * Math.PI) / 2);
+      blade(H, -sd * 0.75, 2.2, 2.6, 1.1, 1.3, 3.6);
+      // the whisker: a long thin plate forward from the lip, turning up
+      blade(H, -sd * 1.5, 1.1, 6.2, -0.55, 0.6, 4.6);
       // fangs at the front, teeth along both jaws
-      add(new THREE.ConeGeometry(0.26, 1.5, 6), white, s * 0.78, -0.35, 5.9, Math.PI);
-      add(new THREE.ConeGeometry(0.22, 1.2, 6), white, s * 0.46, -2.0, 5.0, 0.44);
-      for (let k = 0; k < 6; k++) {
-        add(new THREE.ConeGeometry(0.15, 0.6, 5), white, s * (1.3 - k * 0.08), -0.1, 2.2 + k * 0.6, Math.PI);
-        add(new THREE.ConeGeometry(0.13, 0.5, 5), white, s * (1.02 - k * 0.07), -1.1 - k * 0.27, 2.1 + k * 0.52, 0.44);
+      add(new THREE.ConeGeometry(0.26, 1.5, 4), white, sd * 0.7, -0.2, 6.4, Math.PI);
+      add(new THREE.ConeGeometry(0.22, 1.2, 4), white, sd * 0.42, -2.1, 5.0, 0.42);
+      for (let k = 0; k < 5; k++) {
+        add(new THREE.ConeGeometry(0.15, 0.6, 4), white, sd * (1.2 - k * 0.1), 0.05, 2.6 + k * 0.7, Math.PI);
+        add(new THREE.ConeGeometry(0.13, 0.5, 4), white, sd * (0.95 - k * 0.08), -1.2 - k * 0.27, 2.2 + k * 0.55, 0.42);
       }
-      // the cheek's fins, and the mane behind them in strands that stream back, each its own wave
-      for (let k = 0; k < 3; k++) add(new THREE.ConeGeometry(0.6, 3.0 - k * 0.5, 4).scale(1, 1, 0.22), steel, s * 2.3, 0.4 - k * 0.7, -0.4 - k * 0.2, -1.25, 0, -s * (0.95 + k * 0.2));
-      for (let k = 0; k < 7; k++) {
-        const y = 2.4 - k * 0.75,
-          w = Math.sin(k * 1.7) * 0.5;
-        strand([V(s * (1.9 - k * 0.05), y, -0.8), V(s * (2.9 + w * 0.4), y + 0.5, -3.2), V(s * (2.5 - w), y - 0.2 + w, -5.8), V(s * (3.1 + w), y + 0.7, -8.2 - (k % 3) * 0.7)], 0.3, 0.05);
-      }
-      // the beard under the chin
-      for (let k = 0; k < 3; k++) strand([V(s * (0.25 + k * 0.3), -2.6, 2.6 - k * 0.5), V(s * (0.4 + k * 0.4), -4.0, 1.2 - k * 0.4), V(s * (0.3 + k * 0.5), -4.4 - k * 0.3, -1.2), V(s * (0.6 + k * 0.4), -3.6, -3.0 - k * 0.4)], 0.2, 0.04);
     }
-    // the flame crest: blades down the middle of the skull, taller towards the back
-    for (let k = 0; k < 7; k++) add(new THREE.ConeGeometry(0.55, 2.0 + k * 0.42, 4).scale(0.24, 1, 1), steel, 0, 2.9 + k * 0.16, 2.6 - k * 0.8, -0.75 - k * 0.07);
+    // the crown of flames: three rings of blades round the skull, each swept back, the back ring the longest;
+    // under the chin the blades are short (the beard)
+    for (const [z, r, lean, w, l, n, turn] of [
+      [1.6, 2.0, 1.0, 1.9, 5.0, 9, 0],
+      [0.2, 2.3, 1.12, 2.3, 7.2, 11, 0.28],
+      [-1.4, 2.2, 1.25, 2.6, 9.5, 13, 0.1],
+    ])
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2 + turn,
+          under = Math.cos(a) < -0.55; // (angle 0 is the crown of the head)
+        blade(H, a, r, z, lean, w * (under ? 0.7 : 1), l * (under ? 0.5 : 1) * (0.85 + ((k * 7) % 5) * 0.06));
+      }
     G.add(H);
     return H;
   }
