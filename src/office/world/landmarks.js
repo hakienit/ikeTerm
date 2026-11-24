@@ -287,6 +287,45 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
       }
       for (const im of [kerb, hedge, bar, post]) ((im.frustumCulled = false), (im.receiveShadow = true), G.add(im));
     }
+    // The deck's own detail (satellite and street pictures): along each outer edge a footway of red brick behind a
+    // kerb, with the yellow steel rail; on each carriageway the lane lines.
+    {
+      const brickM = new THREE.MeshStandardMaterial({ color: 0xa8584a, roughness: 0.9 }),
+        lineM = new THREE.MeshBasicMaterial({ color: 0xe9e7df }),
+        yel = new THREE.MeshStandardMaterial({ color: 0xe0ac16, roughness: 0.45, metalness: 0.5 }),
+        STEP = 6 * KS,
+        n = Math.floor((BRIDGE * KS) / STEP),
+        walk = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 0.16, 1).translate(0, 0.08, 0), brickM, n * 2),
+        bar = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 0.07, 1).translate(0, 1.15, 0), yel, n * 4),
+        post = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 1.15, 0.08).translate(0, 0.58, 0), yel, n * 4),
+        dash = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.02, 0.5).translate(0, 0.075, 0), lineM, n * 4),
+        q = new THREE.Quaternion(),
+        e = new THREE.Euler(),
+        v = new THREE.Vector3(),
+        one = new THREE.Vector3(1, 1, 1),
+        inner = gap / 2 + 0.6, // the carriageway's inner edge
+        outer = half - 2.7; // and its outer one, at the footway's kerb
+      for (let i = 0; i < n; i++) {
+        const a = at((i * STEP) / (BRIDGE * KS)),
+          b = at(((i + 1) * STEP) / (BRIDGE * KS)),
+          L2 = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]),
+          mx = (a[0] + b[0]) / 2,
+          mz = (a[1] + b[1]) / 2,
+          my = y0 + (a[2] + b[2]) / 2;
+        q.setFromEuler(e.set(-Math.atan2(b[2] - a[2], Math.hypot(b[0] - a[0], b[1] - a[1])), yaw, 0, "YXZ"));
+        [-1, 1].forEach((side, k) => {
+          const ox = Math.cos(yaw) * side,
+            oz = -Math.sin(yaw) * side,
+            put = (im, idx, off, len, px = mx, py = my, pz = mz) => im.setMatrixAt(idx, m4.compose(v.set(px + ox * off, py, pz + oz * off), q, one.set(1, 1, len)));
+          put(walk, i * 2 + k, half - 1.35, L2 + 0.02);
+          [half - 0.12, half - 0.12].forEach((off, j) => put(bar, i * 4 + k * 2 + j, off, L2 + 0.02, mx, my - j * 0.5, mz)); // the top rail and a mid rail
+          put(post, i * 4 + k * 2, half - 0.12, 1, a[0], y0 + a[2], a[1]);
+          put(post, i * 4 + k * 2 + 1, half - 0.12, 1, mx, my, mz);
+          for (let j = 0; j < 2; j++) put(dash, i * 4 + k * 2 + j, inner + ((outer - inner) * (j + 1)) / 3, 0.5); // a dash every 6 m: three lanes
+        });
+      }
+      for (const im of [walk, bar, post, dash]) ((im.frustumCulled = false), (im.receiveShadow = true), G.add(im));
+    }
     // the lamps along both edges: a tall tapered pole, an arm over the carriageway, a warm lens (lit by night with the scales)
     const lampM = new THREE.MeshBasicMaterial({ color: 0xfff1d6 }),
       poleM = new THREE.MeshStandardMaterial({ color: 0x6a6d72, roughness: 0.5, metalness: 0.6 }),
@@ -439,8 +478,8 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
       hs.moveTo(0, -0.42);
       hs.bezierCurveTo(-0.7, 0.05, -0.5, 0.62, 0, 0.3);
       hs.bezierCurveTo(0.5, 0.62, 0.7, 0.05, 0, -0.42);
-      add(new THREE.SphereGeometry(0.7, 12, 10), dark, sd * 1.5, 1.5, 2.3);
-      add(new THREE.ExtrudeGeometry(hs, { depth: 0.08, bevelEnabled: false }), heart, sd * 2.12, 1.55, 2.3, 0, (sd * Math.PI) / 2);
+      add(new THREE.SphereGeometry(0.5, 12, 10), dark, sd * 1.45, 1.5, 2.3);
+      add(new THREE.ExtrudeGeometry(hs, { depth: 0.08, bevelEnabled: false }).scale(0.75, 0.75, 1), heart, sd * 1.92, 1.52, 2.3, 0, (sd * Math.PI) / 2);
       blade(H, -sd * 0.75, 2.2, 2.6, 1.1, 1.3, 3.6);
       // the whisker: a long thin plate forward from the lip, turning up
       blade(H, -sd * 1.5, 1.1, 6.2, -0.55, 0.6, 4.6);
@@ -684,6 +723,27 @@ export function buildPier(pts, y, wet, hearts) {
   const rt = railTex();
   rt.wrapS = THREE.RepeatWrapping;
   G.add(new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ map: rt, color: 0x1d1d20, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.6 })));
+  if (hearts) {
+    // the love locks couples hang on the rail: brass, red, pink, blue, thick along the middle rail
+    const locks = canvasTex(256, 128, (g) => {
+      g.clearRect(0, 0, 256, 128);
+      let sd = 5;
+      const rnd = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
+      for (let k = 0; k < 90; k++) {
+        const x = rnd() * 250,
+          y = 40 + rnd() * 62;
+        g.strokeStyle = "#c9ccd0";
+        g.lineWidth = 1.6;
+        g.beginPath();
+        g.arc(x + 3.5, y, 3, Math.PI, 0);
+        g.stroke();
+        g.fillStyle = ["#d9a52b", "#d9a52b", "#c7302b", "#e86a9a", "#2f5fa8", "#d6d9dc"][Math.floor(rnd() * 6)];
+        g.fillRect(x, y, 7, 6);
+      }
+    });
+    locks.colorSpace = THREE.SRGBColorSpace;
+    G.add(new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ map: locks, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.4, metalness: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 })));
+  }
   const dark = new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.5, metalness: 0.5 }),
     m4 = new THREE.Matrix4(),
     q = new THREE.Quaternion(),

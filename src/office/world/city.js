@@ -2455,8 +2455,18 @@ export function setupCity(o) {
       if (prom.p.length) g.add(meshOf(prom, new THREE.MeshStandardMaterial({ map: pavers, roughness: 0.85, side: THREE.DoubleSide })));
       if (quay.p.length) g.add(meshOf(quay, new THREE.MeshStandardMaterial({ map: railTex(true), color: 0xf3f3ef, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.3 }))); // painted white, a medallion a bay
       const at = ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1));
-      chunked(g, new THREE.CylinderGeometry(0.06, 0.09, 3.6, 6).translate(0, 1.8, 0), new THREE.MeshStandardMaterial({ color: 0x1f2023, roughness: 0.5, metalness: 0.5 }), globes, at, 260);
-      chunked(g, new THREE.SphereGeometry(0.26, 10, 8).translate(0, 3.75, 0), new THREE.MeshBasicMaterial({ color: 0xfff2d2 }), globes, at, 500);
+      // the walk's lamp (pictures): a dark fluted post with four arms, a globe on each and one on top
+      // (mergeGeos gives every vertex an upward normal: the post is lit as if from above, which reads well enough)
+      const arms = [0, 1, 2, 3].map((k) => [Math.cos((k * Math.PI) / 2) * 0.62, Math.sin((k * Math.PI) / 2) * 0.62]);
+      chunked(
+        g,
+        mergeGeos([new THREE.CylinderGeometry(0.06, 0.11, 3.6, 8).translate(0, 1.8, 0), new THREE.CylinderGeometry(0.16, 0.2, 0.5, 8).translate(0, 0.25, 0), new THREE.BoxGeometry(1.3, 0.05, 0.05).translate(0, 3.05, 0), new THREE.BoxGeometry(0.05, 0.05, 1.3).translate(0, 3.05, 0), ...arms.map(([x, z]) => new THREE.CylinderGeometry(0.02, 0.02, 0.3, 5).translate(x, 3.2, z))]),
+        new THREE.MeshStandardMaterial({ color: 0x1f2023, roughness: 0.5, metalness: 0.5 }),
+        globes,
+        at,
+        260,
+      );
+      chunked(g, mergeGeos([new THREE.SphereGeometry(0.24, 10, 8).translate(0, 3.8, 0), ...arms.map(([x, z]) => new THREE.SphereGeometry(0.19, 8, 6).translate(x, 3.5, z))]), new THREE.MeshBasicMaterial({ color: 0xfff2d2 }), globes, at, 500);
       if (globes.length) {
         const hg = new THREE.BufferGeometry();
         hg.setAttribute("position", new THREE.Float32BufferAttribute(globes.flatMap(([x, z]) => [x, G0 + 3.75, z]), 3));
