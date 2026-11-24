@@ -8,7 +8,8 @@
 // What OSM says and the pack keeps (2026-11-24): a building's kind (`k`: hotel, church, pagoda, school, hospital,
 // university, public, commercial, roof, stadium) and name (`n`); a road's lanes (`ln`) and one-way (`ow`); and per tile
 // the traffic signals (`s`), bus stops (`bs`, with their names), pedestrian crossings (`cr`), mapped trees (`tr`) and
-// the named places (`l`: cafés, hotels, banks, shops...).
+// the named places (`l`: cafés, hotels, banks, shops...); the piers out over the water (`pi`: the Love Bridge, the
+// half-moon pier) and the paved squares and riverside walks mapped as areas (`pz`), each with its outline.
 // Coordinates are metres: x east, z north, origin at the play area's centre. Buildings without a height get one from
 // their size (shophouses 3–6 floors, blocks 5–10, big ones 6–16; taller by the river); where OSM maps no building,
 // shophouses face every street and mid-rise blocks fill the blocks' insides (`gen`), as central Da Nang is built up.
@@ -81,7 +82,9 @@ const buildings = [],
   signals = [],
   stops = [],
   crossings = [],
-  trees = [];
+  trees = [],
+  piers = [],
+  plazas = [];
 /** A building's kind from its own tags, or undefined for the ordinary ones. */
 const kindOf = (t) => {
   const b = t.building;
@@ -130,7 +133,10 @@ for (const e of els) {
     // a compound's grounds (a pagoda's yard, a school's): nothing is generated in them
     for (const pts of outer) if (inArea(centroid(pts))) compounds.push(pts);
   }
-  if (t.highway && W[t.highway] && e.geometry) {
+  // a pier out over the water, and a paved square or riverside walk mapped as an area: their own outlines
+  const plaza = t.highway === "pedestrian" && t.area === "yes";
+  if (t.man_made === "pier" || plaza) for (const pts of outer) if (pts.length > 2 && inArea(centroid(pts))) (plaza ? plazas : piers).push({ pts, ...(t.name ? { n: t.name } : {}) });
+  if (t.highway && W[t.highway] && e.geometry && !plaza) {
     const pts = e.geometry.map(P);
     if (pts.some((p) => inArea(p, 150))) roads.push({ cls: t.highway, w: W[t.highway], name: t.name, bridge: t.bridge === "yes" || undefined, ln: +t.lanes || undefined, ow: t.oneway === "yes" || undefined, pts });
   }
@@ -200,6 +206,7 @@ for (const w of water) fillPoly(w);
 for (const g of green) fillPoly(g);
 for (const b of buildings) fillPoly(b.pts);
 for (const c of compounds) fillPoly(c);
+for (const a of [...piers, ...plazas]) fillPoly(a.pts); // nothing is generated on a pier or a paved square
 for (const r of roads) for (let i = 0; i < r.pts.length - 1; i++) fillCapsule(r.pts[i], r.pts[i + 1], r.w / 2 + (r.w >= 5 ? 2.5 : 0.8));
 
 // ---------- heights for the buildings OSM gives none ----------
@@ -324,6 +331,11 @@ for (const w of water) tile(...centroid(w)).w.push(R1(w));
 for (const g of green) tile(...centroid(g)).p.push(R1(g));
 for (const m of marks) tile(m.x, m.z).l.push(m);
 for (const [list, key] of [
+  [piers, "pi"],
+  [plazas, "pz"],
+])
+  for (const a of list) (tile(...centroid(a.pts))[key] ??= []).push({ ...a, pts: R1(a.pts) }); // (only the tiles that have one carry the key)
+for (const [list, key] of [
   [signals, "s"],
   [stops, "bs"],
   [crossings, "cr"],
@@ -338,7 +350,7 @@ for (const [k, v] of tiles) {
   bytes += s.length;
   fs.writeFileSync(`${out}/${k}.json`, s);
 }
-const counts = { buildings: buildings.length - gen, generated: gen, roads: roads.length, water: water.length, parks: green.length, landmarks: marks.length, compounds: compounds.length, signals: signals.length, busStops: stops.length, crossings: crossings.length, trees: trees.length };
+const counts = { buildings: buildings.length - gen, generated: gen, roads: roads.length, water: water.length, parks: green.length, landmarks: marks.length, compounds: compounds.length, signals: signals.length, busStops: stops.length, crossings: crossings.length, trees: trees.length, piers: piers.length, plazas: plazas.length };
 fs.writeFileSync(
   `${out}/manifest.json`,
   JSON.stringify({ name: "Da Nang city", bbox: BB, origin: O, tile: T, tiles: [...tiles.keys()], attribution: "© OpenStreetMap contributors", counts }),

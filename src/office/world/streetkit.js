@@ -6,7 +6,8 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
  * drawn atlas: the party wall's pilaster, the doorstep, a striped awning on rods, the light-box sign that sticks out
  * over the pavement, and the trade's goods (drinks fridges, an ice-cream freezer, snack racks, crates, low tables and
  * stools, a bánh mì cart, tyres, pot plants, a menu board, the flag). Also the street's own: a no-parking sign on its
- * banded post, an electrical cabinet, a kerb stone.
+ * banded post, an electrical cabinet, a kerb stone; and the riverside walk's: a stone bench, a planter of flowers, a
+ * coconut palm.
  * ponytail: everything here is drawn in code, not scanned; nothing glows by night; the player walks through the goods.
  * The kit's frame: the origin on the wall's line at the bay's middle, +x along the wall, +z out over the pavement.
  */
@@ -29,6 +30,8 @@ const CELL = {
   bush: [1152, 512, 256, 256],
   bands: [1408, 512, 64, 256],
   awning: (i) => [1472 + i * 96, 512, 96, 128], // brown, red, blue, yellow, green
+  frond: [1152, 768, 256, 128],
+  flowers: [1408, 768, 256, 128],
   sw: (i) => [i * 40 + 4, 980, 32, 32],
 };
 const SW = { white: 0, steel: 1, plaster: 2, dark: 3, red: 4, blue: 5, wood: 6, concrete: 7, pot: 8, granite: 9, tyre: 10, chrome: 11 };
@@ -408,6 +411,47 @@ function drawAtlas(g) {
     g.fillRect(x, y, w, h);
     grime(x, y, w, h, 1);
   });
+  // a palm's frond: the rib and its leaflets, hanging a little (clear between them)
+  {
+    const [x, y, w, h] = CELL.frond;
+    g.strokeStyle = "#5c7a2c";
+    g.lineWidth = 4;
+    g.beginPath();
+    g.moveTo(x, y + h / 2);
+    g.lineTo(x + w, y + h / 2 + 6);
+    g.stroke();
+    for (let k = 0; k < 44; k++) {
+      const t = k / 44,
+        px = x + 6 + t * (w - 12),
+        len = (0.35 + 0.65 * Math.sin(Math.PI * Math.min(1, t * 1.25))) * (h / 2 - 4);
+      for (const s of [-1, 1]) {
+        g.strokeStyle = ["#2f6a2c", "#3f7a34", "#4f8f3d", "#3a7230"][(k + (s > 0 ? 1 : 0)) % 4];
+        g.lineWidth = 3.4;
+        g.beginPath();
+        g.moveTo(px, y + h / 2 + t * 6);
+        g.lineTo(px + 10, y + h / 2 + t * 6 + s * len);
+        g.stroke();
+      }
+    }
+  }
+  // a bed of flowers seen from the side (clear above the blooms)
+  {
+    const [x, y, w, h] = CELL.flowers;
+    for (let k = 0; k < 260; k++) {
+      const px = x + rnd() * w,
+        top = y + h * (0.25 + rnd() * 0.3);
+      g.strokeStyle = ["#3f7a34", "#2f6a2c", "#4f8f3d"][k % 3];
+      g.lineWidth = 3;
+      g.beginPath();
+      g.moveTo(px, y + h);
+      g.lineTo(px + (rnd() - 0.5) * 8, top);
+      g.stroke();
+      g.fillStyle = ["#e23a5a", "#f2c21a", "#f26a9a", "#ffffff", "#e2731c", "#b03ad0"][k % 6];
+      g.beginPath();
+      g.arc(px, top, 4 + rnd() * 3, 0, 7);
+      g.fill();
+    }
+  }
   SW_COL.forEach((c, i) => {
     g.fillStyle = c;
     g.fillRect(i * 40, 976, 40, 40);
@@ -499,6 +543,16 @@ export function streetKit(tex) {
     noPark: merge([tcyl(0.035, 0.035, 2.6, 0, 1.3, 0, C("bands"), 6), card(0.6, 0.6, 0, 2.5, 0.04, C("noPark"))]),
     /** An electrical cabinet on its plinth, its doors to +z. */
     cabinet: merge([tbox(0.8, 1.25, 0.4, 0, 0.83, 0, S.steel, { pz: C("cabinet") }), tbox(0.9, 0.2, 0.5, 0, 0.1, 0, S.concrete)]),
+    /** A stone bench of the riverside walk: a slab on two blocks, the sitter facing +z. */
+    bench: merge([tbox(1.8, 0.1, 0.5, 0, 0.45, 0, S.granite), ...[-0.7, 0.7].map((x) => tbox(0.14, 0.4, 0.42, x, 0.2, 0, S.concrete))]),
+    /** A granite planter full of flowers and a shrub. */
+    planter: merge([tbox(1.7, 0.5, 0.8, 0, 0.25, 0, S.granite), card(1.6, 0.55, 0, 0.75, 0.15, C("flowers")), card(1.6, 0.55, 0, 0.75, -0.15, C("flowers")), card(0.9, 0.9, 0, 0.92, 0, C("bush"), 0.3), card(0.9, 0.9, 0, 0.92, 0, C("bush"), 1.9)]),
+    /** A coconut palm: a ringed trunk and two rounds of fronds. */
+    palm: merge([
+      tcyl(0.13, 0.2, 7, 0, 3.5, 0, S.wood, 7),
+      ...Array.from({ length: 9 }, (_, k) => remap(new THREE.PlaneGeometry(3.3, 1.2), () => C("frond")).translate(1.65, 0, 0).rotateZ(-0.42).rotateY((k / 9) * Math.PI * 2).translate(0, 7, 0)),
+      ...Array.from({ length: 6 }, (_, k) => remap(new THREE.PlaneGeometry(2.8, 1.0), () => C("frond")).translate(1.4, 0, 0).rotateZ(0.3).rotateY((k / 6) * Math.PI * 2 + 0.5).translate(0, 7.1, 0)),
+    ]),
     /** A kerb stone a metre long along x (scaled to its run), its foot at the road's edge. */
     kerb: merge([tbox(1, 0.15, 0.2, 0, 0.075, 0, S.granite)]),
   };

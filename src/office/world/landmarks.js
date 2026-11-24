@@ -531,19 +531,7 @@ export function buildCableStay(c, u, deckY, w, reach) {
           b = new THREE.Vector3(c[0] + side[0] * (half - 0.6) * s + u[0] * d * dir, deckY + 1.1, c[1] + side[1] * (half - 0.6) * s + u[1] * d * dir);
         rods.push([a, b]);
       }
-  const rod = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.07, 1, 5).translate(0, 0.5, 0), steel, rods.length),
-    m4 = new THREE.Matrix4(),
-    q = new THREE.Quaternion(),
-    up = new THREE.Vector3(0, 1, 0),
-    v = new THREE.Vector3();
-  rods.forEach(([a, b], i) => {
-    v.subVectors(b, a);
-    const L = v.length();
-    q.setFromUnitVectors(up, v.normalize());
-    rod.setMatrixAt(i, m4.compose(a, q, new THREE.Vector3(1, L, 1)));
-  });
-  rod.frustumCulled = false;
-  G.add(rod);
+  G.add(rodsMesh(rods, 0.07, steel));
   return G;
 }
 
@@ -568,17 +556,66 @@ export function railTex() {
   return t;
 }
 
+/** Thin rods between pairs of points, one instanced mesh. */
+function rodsMesh(pairs, r, mat) {
+  const rod = new THREE.InstancedMesh(new THREE.CylinderGeometry(r, r, 1, 5).translate(0, 0.5, 0), mat, pairs.length),
+    m4 = new THREE.Matrix4(),
+    q = new THREE.Quaternion(),
+    up = new THREE.Vector3(0, 1, 0),
+    v = new THREE.Vector3();
+  pairs.forEach(([a, b], i) => {
+    v.subVectors(b, a);
+    const L = v.length();
+    q.setFromUnitVectors(up, v.normalize());
+    rod.setMatrixAt(i, m4.compose(a, q, new THREE.Vector3(1, L, 1)));
+  });
+  rod.frustumCulled = false;
+  return rod;
+}
+
 /**
- * The Love Bridge (Cầu Tình Yêu): a pier out into the Hàn river with a platform at its end, iron rails, and posts
- * branching into red hearts that light up by night. From `a` [x, z] on the bank along `dir` for `len` metres, its
- * deck at `y`. The group's userData.glow lists the materials city.js lights by night.
+ * The Trần Thị Lý Bridge's mast and stays ("the sail"): one concrete mast 145 m high leaning 12° to the west, 33
+ * stays in one plane down to the median of the 230 m main span east of it, and 30 back stays in two planes spread to
+ * the deck's two edges on the west side (figures: the bridge's designers, as reported 2013–2026). `c` [x, z] the
+ * mast's foot on the bridge's middle line, `east` the unit vector along the bridge to the main span, `deckY` the
+ * deck's level there, `half` from the middle line to the deck's edge.
  */
-export function buildLovePier(a, dir, len, y) {
+export function buildSailStay(c, east, deckY, half) {
   const G = new THREE.Group(),
-    W = 5,
-    PL = 11; // the end platform's side
-  G.position.set(a[0], y, a[1]);
-  G.rotation.y = Math.atan2(-dir[1], dir[0]); // local +x runs out over the water
+    conc = new THREE.MeshStandardMaterial({ color: 0xf1efe9, roughness: 0.6 }),
+    steel = new THREE.MeshStandardMaterial({ color: 0xf6f6f2, roughness: 0.35, metalness: 0.5 }),
+    side = [-east[1], east[0]],
+    H = 133, // above the deck (145 m above the water)
+    lean = Math.tan((12 * Math.PI) / 180),
+    at = (h, e = 0, s = 0) => new THREE.Vector3(c[0] - east[0] * h * lean + east[0] * e + side[0] * s, deckY + h, c[1] - east[1] * h * lean + east[1] * e + side[1] * s);
+  // the mast: a tapering shaft of four faces, on a pier that goes down into the river
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 3.6, H, 4).rotateY(Math.PI / 4).translate(0, H / 2, 0), conc);
+  mast.position.set(c[0], deckY, c[1]);
+  mast.rotation.set(0, Math.atan2(east[0], east[1]), 0);
+  mast.rotateX(-Math.atan(lean)); // (local +z is east: the head goes west)
+  mast.castShadow = true;
+  const pier = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 6.5, deckY + 14, 12).translate(0, -(deckY + 14) / 2, 0), conc);
+  pier.position.set(c[0], deckY - 1.2, c[1]);
+  G.add(mast, pier);
+  const rods = [];
+  // the main span: one plane along the median
+  for (let k = 0; k < 33; k++) rods.push([at(H * (0.44 + (0.54 * k) / 32)), new THREE.Vector3(c[0] + east[0] * (22 + k * 6.2), deckY + 0.6, c[1] + east[1] * (22 + k * 6.2))]);
+  // the back stays: two planes, out to the two edges
+  for (const s of [-1, 1])
+    for (let k = 0; k < 15; k++) rods.push([at(H * (0.46 + (0.5 * k) / 14)), new THREE.Vector3(c[0] - east[0] * (34 + k * 10.5) + side[0] * half * s, deckY + 0.6, c[1] - east[1] * (34 + k * 10.5) + side[1] * half * s)]);
+  G.add(rodsMesh(rods, 0.11, steel));
+  G.userData.glow = [];
+  return G;
+}
+
+/**
+ * A pier out over the water, from its mapped outline: a deck of planks, iron rails along the edges that stand over
+ * water, lamps; `hearts`: the Love Bridge (Cầu Tình Yêu), whose posts branch into red hearts that light up by night.
+ * `pts` the outline [x, z], `y` the deck's level, `wet(x, z)` whether that point is water.
+ * The group's userData.glow lists the materials city.js lights by night.
+ */
+export function buildPier(pts, y, wet, hearts) {
+  const G = new THREE.Group();
   const planks = canvasTex(256, 256, (g) => {
     for (let k = 0; k < 8; k++) {
       g.fillStyle = ["#8a4a3a", "#93503d", "#7f4435", "#8e4c3a"][k % 4];
@@ -589,75 +626,101 @@ export function buildLovePier(a, dir, len, y) {
     }
   });
   planks.colorSpace = THREE.SRGBColorSpace;
-  const wood = (rx, rz) => {
-    const t = planks.clone();
-    t.repeat.set(rx / 2, rz / 2);
-    t.needsUpdate = true;
-    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.8 });
-  };
-  const box = (w, h, d, x, yy, z, mat) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    m.position.set(x, yy, z);
-    G.add(m);
-    return m;
-  };
-  box(len, 0.3, W, len / 2, -0.15, 0, wood(len, W));
-  box(PL, 0.3, PL, len + PL / 2, -0.15, 0, wood(PL, PL));
-  const conc = new THREE.MeshStandardMaterial({ color: 0x8d8a84, roughness: 0.9 });
-  for (let x = 4; x < len + PL; x += 8) for (const z of [-W / 2 + 0.4, W / 2 - 0.4]) box(0.5, 3, 0.5, x, -1.8, z, conc);
-  // the rails: both sides of the walk, three sides of the platform
-  const rt = railTex(),
-    iron = (L) => {
-      const t = rt.clone();
-      t.repeat.set(L / 2.4, 1);
-      t.needsUpdate = true;
-      return new THREE.MeshStandardMaterial({ map: t, color: 0x1d1d20, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.6 });
-    },
-    rail = (L, x, z, ry) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(L, 1.1), iron(L));
-      m.position.set(x, 0.55, z);
-      m.rotation.y = ry;
-      G.add(m);
-    };
-  for (const s of [-1, 1]) {
-    rail(len, len / 2, (s * W) / 2, 0);
-    rail(PL, len + PL / 2, (s * PL) / 2, 0);
-    rail((PL - W) / 2, len, s * (W / 2 + (PL - W) / 4), Math.PI / 2);
-  }
-  rail(PL, len + PL, 0, Math.PI / 2);
-  // the heart posts: a pole whose branches carry red hearts, along both rails and round the platform
-  const heart = new THREE.Shape();
-  heart.moveTo(0, -0.42);
-  heart.bezierCurveTo(-0.7, 0.05, -0.42, 0.55, 0, 0.22);
-  heart.bezierCurveTo(0.42, 0.55, 0.7, 0.05, 0, -0.42);
-  const red = new THREE.MeshStandardMaterial({ color: 0xd3161c, roughness: 0.35, emissive: 0xff1a22, emissiveIntensity: 0 }),
-    dark = new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.5, metalness: 0.5 }),
+  planks.wrapS = planks.wrapT = THREE.RepeatWrapping;
+  planks.repeat.set(0.5, 0.5); // the deck's uvs are metres
+  // (drawn over the river's surface, which is itself pulled towards the eye: see OVER in city.js)
+  const over = { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16 };
+  const deck = new THREE.Mesh(
+    new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: 0.35, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, y - 0.35, 0),
+    new THREE.MeshStandardMaterial({ map: planks, roughness: 0.8, ...over }),
+  );
+  deck.receiveShadow = true;
+  G.add(deck);
+  // which way is out of the outline
+  let area = 0;
+  for (let i = 0; i < pts.length; i++) area += pts[i][0] * pts[(i + 1) % pts.length][1] - pts[(i + 1) % pts.length][0] * pts[i][1];
+  const sgn = area > 0 ? 1 : -1,
+    rp = [],
+    ru = [],
     posts = [];
-  for (let x = 6; x < len; x += 10) posts.push([x, -W / 2 + 0.25], [x, W / 2 - 0.25]);
-  for (const s of [-1, 1]) posts.push([len + PL - 0.4, s * (PL / 2 - 0.4)], [len + 0.4, s * (PL / 2 - 0.4)]);
-  const hearts = [],
+  let run = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i],
+      b = pts[(i + 1) % pts.length],
+      L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L < 0.3) continue;
+    const nx = ((b[1] - a[1]) / L) * sgn,
+      nz = (-(b[0] - a[0]) / L) * sgn;
+    if (!wet((a[0] + b[0]) / 2 + nx * 1.5, (a[1] + b[1]) / 2 + nz * 1.5)) continue; // the way in from the bank
+    const P = [
+        [a[0], y, a[1]],
+        [b[0], y, b[1]],
+        [b[0], y + 1.1, b[1]],
+        [a[0], y + 1.1, a[1]],
+      ],
+      U = [
+        [0, 0],
+        [L / 2.4, 0],
+        [L / 2.4, 1],
+        [0, 1],
+      ];
+    for (const k of [0, 1, 2, 0, 2, 3]) rp.push(...P[k]), ru.push(...U[k]);
+    for (run += L; run > 9; run -= 9) {
+      const t = 1 - (run - 9) / L;
+      posts.push([a[0] + (b[0] - a[0]) * Math.min(1, Math.max(0, t)) - nx * 0.3, a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, t)) - nz * 0.3]);
+    }
+  }
+  const rg = new THREE.BufferGeometry();
+  rg.setAttribute("position", new THREE.Float32BufferAttribute(rp, 3));
+  rg.setAttribute("uv", new THREE.Float32BufferAttribute(ru, 2));
+  rg.computeVertexNormals();
+  const rt = railTex();
+  rt.wrapS = THREE.RepeatWrapping;
+  G.add(new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ map: rt, color: 0x1d1d20, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.6 })));
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.5, metalness: 0.5 }),
     m4 = new THREE.Matrix4(),
     q = new THREE.Quaternion(),
     e = new THREE.Euler();
-  const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.1, 5.6, 6).translate(0, 2.8, 0), dark, posts.length);
-  posts.forEach(([x, z], i) => {
-    pole.setMatrixAt(i, m4.makeTranslation(x, 0, z));
-    // five tiers of branches, wide in the middle: a round crown of hearts
-    for (let tier = 0; tier < 5; tier++) {
-      const yy = 2.6 + tier * 0.72,
-        r = [0.75, 1.15, 1.3, 1.0, 0.5][tier],
-        n = [5, 7, 8, 6, 3][tier];
-      for (let k = 0; k < n; k++) {
-        const ang = (k / n) * Math.PI * 2 + tier * 0.6 + i;
-        hearts.push([x + Math.cos(ang) * r, yy, z + Math.sin(ang) * r, -ang + Math.PI / 2]);
+  const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.1, hearts ? 5.6 : 3.6, 6).translate(0, hearts ? 2.8 : 1.8, 0), dark, Math.max(1, posts.length));
+  posts.forEach(([x, z], i) => pole.setMatrixAt(i, m4.makeTranslation(x, y, z)));
+  pole.count = posts.length;
+  pole.frustumCulled = false;
+  G.add(pole);
+  if (hearts) {
+    // the heart posts: five tiers of branches, wide in the middle, a round crown of red hearts
+    const heart = new THREE.Shape();
+    heart.moveTo(0, -0.42);
+    heart.bezierCurveTo(-0.7, 0.05, -0.42, 0.55, 0, 0.22);
+    heart.bezierCurveTo(0.42, 0.55, 0.7, 0.05, 0, -0.42);
+    const red = new THREE.MeshStandardMaterial({ color: 0xd3161c, roughness: 0.35, emissive: 0xff1a22, emissiveIntensity: 0 }),
+      list = [];
+    posts.forEach(([x, z], i) => {
+      for (let tier = 0; tier < 5; tier++) {
+        const yy = 2.6 + tier * 0.72,
+          r = [0.75, 1.15, 1.3, 1.0, 0.5][tier],
+          n = [5, 7, 8, 6, 3][tier];
+        for (let k = 0; k < n; k++) {
+          const ang = (k / n) * Math.PI * 2 + tier * 0.6 + i;
+          list.push([x + Math.cos(ang) * r, y + yy, z + Math.sin(ang) * r, -ang + Math.PI / 2]);
+        }
       }
-    }
-  });
-  const hm = new THREE.InstancedMesh(new THREE.ExtrudeGeometry(heart, { depth: 0.12, bevelEnabled: false }).translate(0, 0, -0.06), red, hearts.length);
-  hearts.forEach(([x, yy, z, ry], i) => hm.setMatrixAt(i, m4.compose(new THREE.Vector3(x, yy, z), q.setFromEuler(e.set(0, ry, 0)), new THREE.Vector3(0.62, 0.62, 0.62))));
-  pole.frustumCulled = hm.frustumCulled = false;
-  G.add(pole, hm);
-  G.userData.glow = [[red, 1.6]];
+    });
+    const hm = new THREE.InstancedMesh(new THREE.ExtrudeGeometry(heart, { depth: 0.12, bevelEnabled: false }).translate(0, 0, -0.06), red, Math.max(1, list.length));
+    list.forEach(([x, yy, z, ry], i) => hm.setMatrixAt(i, m4.compose(new THREE.Vector3(x, yy, z), q.setFromEuler(e.set(0, ry, 0)), new THREE.Vector3(0.62, 0.62, 0.62))));
+    hm.count = list.length;
+    hm.frustumCulled = false;
+    G.add(hm);
+    G.userData.glow = [[red, 1.6]];
+  } else {
+    const lampM = new THREE.MeshStandardMaterial({ color: 0xfff2d2, emissive: 0xffe2b0, emissiveIntensity: 0 }),
+      lamp = new THREE.InstancedMesh(new THREE.SphereGeometry(0.26, 10, 8), lampM, Math.max(1, posts.length));
+    posts.forEach(([x, z], i) => lamp.setMatrixAt(i, m4.makeTranslation(x, y + 3.75, z)));
+    lamp.count = posts.length;
+    lamp.frustumCulled = false;
+    G.add(lamp);
+    G.userData.glow = [[lampM, 2]];
+  }
+  G.userData.posts = posts.length;
   return G;
 }
 

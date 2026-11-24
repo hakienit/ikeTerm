@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { streetKit } from "./streetkit.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
 import { officePeople } from "../catalog.js";
-import { buildCableStay, buildCarp, buildDragon, buildLovePier, dragonSteel, railTex } from "./landmarks.js";
+import { buildCableStay, buildCarp, buildDragon, buildPier, buildSailStay, dragonSteel, railTex } from "./landmarks.js";
 
 /**
  * The open world (master plan H5): central Da Nang round the Hàn river's bridges, from OpenStreetMap (© OpenStreetMap
@@ -42,7 +42,7 @@ export function setupCity(o) {
     return i < 0 || j < 0 || i >= HIT.nx || j >= HIT.nz ? true : HIT.grid[j * HIT.nx + i] === 1;
   }
   /** Marks a polygon's cells (scanline per 1 m row). */
-  function hitFill(pts) {
+  function hitFill(pts, v = 1) {
     const zs = pts.map((p) => p[1]);
     for (let z = Math.ceil(Math.min(...zs)) + 0.5; z <= Math.max(...zs); z += 1) {
       const xs = [];
@@ -55,7 +55,7 @@ export function setupCity(o) {
       const jz = Math.floor(z - HIT.z0);
       if (jz < 0 || jz >= HIT.nz) continue;
       for (let k = 0; k + 1 < xs.length; k += 2)
-        for (let x = Math.max(Math.ceil(xs[k] - HIT.x0), 0); x < Math.min(xs[k + 1] - HIT.x0, HIT.nx); x++) HIT.grid[jz * HIT.nx + x] = 1;
+        for (let x = Math.max(Math.ceil(xs[k] - HIT.x0), 0); x < Math.min(xs[k + 1] - HIT.x0, HIT.nx); x++) HIT.grid[jz * HIT.nx + x] = v;
     }
   }
   // the bridges' decks, for walking on them: segments with their width and the deck height at each end
@@ -624,6 +624,8 @@ export function setupCity(o) {
       water = [],
       green = [],
       marks = [],
+      piers = [],
+      plazas = [],
       osm = {}; // what OSM maps as points: traffic signals, bus stops, pedestrian crossings, trees
     for (const t of tiles.filter(Boolean)) {
       for (const r of t.r ?? []) {
@@ -634,9 +636,11 @@ export function setupCity(o) {
       water.push(...(t.w ?? []));
       green.push(...(t.p ?? []));
       marks.push(...(t.l ?? []));
+      piers.push(...(t.pi ?? []));
+      plazas.push(...(t.pz ?? []));
       for (const k of ["s", "bs", "cr", "tr"]) (osm[k] ??= []).push(...(t[k] ?? []));
     }
-    return (CITY.data = { man, roads, buildings, water, green, marks, signals: osm.s, stops: osm.bs, crossings: osm.cr, trees: osm.tr });
+    return (CITY.data = { man, roads, buildings, water, green, marks, piers, plazas, signals: osm.s, stops: osm.bs, crossings: osm.cr, trees: osm.tr });
   }
 
   // ---------- facades: canvas textures, white where the building's own colour goes (vertex colours tint them) ----------
@@ -1229,37 +1233,29 @@ export function setupCity(o) {
     HIT.grid = new Uint8Array(HIT.nx * HIT.nz);
     CITY.bounds = { x0: HIT.x0 + 2, z0: HIT.z0 + 2, x1: HIT.x0 + HIT.nx - 2, z1: HIT.z0 + HIT.nz - 2 };
     for (const w of D.water) hitFill(w.map(toO));
-    // The Love Bridge and the Carp-Dragon (landmarks.js): on the east bank some 150 m north of the Dragon Bridge's head.
-    // OpenStreetMap has neither, so the bank is found from the east: the first water going west.
+    // The piers out over the river, from their mapped outlines (landmarks.js): the Love Bridge on the east bank, by the
+    // Carp-Dragon, with its heart posts; the half-moon pier on the west bank. Their decks are walkable.
     NIGHT.extra = [];
     {
-      const shore = (n) => {
-        let [x, z] = toO([430, n]);
-        if (gridHit(x, z)) return null;
-        for (let k = 0; k < 300 && !gridHit(x, z); k++) z -= 1;
-        return gridHit(x, z) ? [x, z + 1] : null;
-      };
-      const a = shore(125),
-        c = shore(185);
-      if (a) {
-        const LEN = 58,
-          pier = buildLovePier(a, [0, -1], LEN, G0 + 0.2);
+      const carpM = D.marks.find((m) => /Ca Chep|Cá Chép/i.test(m.name)),
+        carp = carpM && toO([carpM.x, carpM.z]),
+        decks = [];
+      CITY.piers = [];
+      for (const p of D.piers ?? []) {
+        const pts = p.pts.map(toO),
+          cx = pts.reduce((t, q2) => t + q2[0], 0) / pts.length,
+          cz = pts.reduce((t, q2) => t + q2[1], 0) / pts.length,
+          love = !p.n && !!carp && Math.hypot(cx - carp[0], cz - carp[1]) < 150;
+        if (inside([cx, cz])) continue;
+        const pier = buildPier(pts, G0 + 0.2, gridHit, love);
         g.add(pier);
         NIGHT.extra.push(...pier.userData.glow);
-        // its deck is walkable: the water under it is opened in the grid
-        const open = (x0, x1, z0, z1) => {
-          for (let z = Math.floor(z0); z <= z1; z++)
-            for (let x = Math.floor(x0); x <= x1; x++) {
-              const i = Math.floor(x - HIT.x0),
-                j = Math.floor(z - HIT.z0);
-              if (i >= 0 && j >= 0 && i < HIT.nx && j < HIT.nz) HIT.grid[j * HIT.nx + i] = 0;
-            }
-        };
-        open(a[0] - 1.8, a[0] + 1.2, a[1] - LEN, a[1] + 2);
-        open(a[0] - 4.8, a[0] + 4.2, a[1] - LEN - 10.5, a[1] - LEN);
-        CITY.pier = a;
+        decks.push(pts);
+        if (love) CITY.pier = [cx, cz];
+        CITY.piers.push({ name: p.n ?? (love ? "Cầu Tình Yêu" : ""), x: cx, z: cz, pts, posts: pier.userData.posts });
       }
-      if (c) g.add(buildCarp((CITY.carpAt = [c[0], c[1] - 9]), Math.PI, G0)); // in the water, facing the river
+      for (const pts of decks) hitFill(pts, 0); // (after all are built: a pier's rails stand where its edge is over water)
+      if (carp) g.add(buildCarp((CITY.carpAt = carp), Math.PI, G0)); // where OSM maps it, facing the river
     }
     // ground: the whole area paved, the river and the parks over it
     const span = 4200;
@@ -1367,6 +1363,8 @@ export function setupCity(o) {
       }
     }
     flatShapes(D.green, G0 + 0.02, new THREE.MeshStandardMaterial({ color: 0x5f8546, roughness: 0.95, ...OVER }));
+    // the paved squares and riverside walks OSM maps as areas: pale granite
+    flatShapes((D.plazas ?? []).map((a) => a.pts), G0 + 0.026, new THREE.MeshStandardMaterial({ color: 0xa9a59c, roughness: 0.85, ...OVER }));
     // roads: a pavement ribbon under each (the sidewalks and kerbs), the carriageway over it, lane marks on wide ones
     const road = bucket(),
       walk = bucket(),
@@ -1437,6 +1435,7 @@ export function setupCity(o) {
         return Math.min(8, Math.max(0, Math.min(s, sp.len - s)) * 0.12);
       };
     }
+    CITY.spans = Object.fromEntries([...spans].map(([n, sp]) => [n, { a: sp.a, u: sp.u, len: sp.len, w: sp.w }])); // for the checks
     // the crossings of two wide roads: traffic lights stand there, zebra marks cross each arm, the traffic stops on red
     const jKey = (p) => Math.round(p[0]) + "," + Math.round(p[1]),
       JUNC = new Map();
@@ -1834,7 +1833,31 @@ export function setupCity(o) {
     for (const [name, sp] of spans) {
       if (!/Sông Hàn/i.test(name)) continue;
       const mid = [sp.a[0] + (sp.u[0] * sp.len) / 2, sp.a[1] + (sp.u[1] * sp.len) / 2];
-      g.add(buildCableStay(mid, sp.u, G0 + 0.05 + sp.rise(mid), sp.w, Math.min(120, sp.len * 0.3)));
+      g.add(buildCableStay(mid, sp.u, G0 + 0.05 + sp.rise(mid), sp.w, 61)); // its two stayed spans are 122.7 m together
+    }
+    // The Trần Thị Lý Bridge: the leaning mast stands 200 m from the west abutment, between the two carriageways
+    // (OSM names the second one "Đường Trần Thị Lý")
+    {
+      const sp = spans.get("Cầu Trần Thị Lý"),
+        twin = spans.get("Đường Trần Thị Lý");
+      if (sp && sp.len > 400) {
+        const eastward = sp.u[1] > 0 ? 1 : -1, // the office's +z is east
+          east = [sp.u[0] * eastward, sp.u[1] * eastward],
+          west = eastward > 0 ? sp.a : [sp.a[0] + sp.u[0] * sp.len, sp.a[1] + sp.u[1] * sp.len],
+          foot = [west[0] + east[0] * 200, west[1] + east[1] * 200];
+        // from this carriageway's line to its twin's, across the bridge
+        let off = [0, 0];
+        if (twin) {
+          const dx = twin.a[0] - foot[0],
+            dz = twin.a[1] - foot[1],
+            along2 = dx * east[0] + dz * east[1];
+          off = [dx - east[0] * along2, dz - east[1] * along2];
+        }
+        const gapHalf = Math.hypot(off[0], off[1]) / 2,
+          c = [foot[0] + off[0] / 2, foot[1] + off[1] / 2];
+        g.add(buildSailStay(c, east, G0 + 0.05 + sp.rise(foot), gapHalf + sp.w / 2 + 1));
+        CITY.sail = { at: c, east };
+      }
     }
     const tex = { shopG: shopGround(), shopU: shopUpper(), block: blockFacade(), hall: hallFacade(), glass: glassFacade(), roof: roofTex() };
     // by night (applyNight): windows lit bay by bay, warm in homes, cooler in offices, a television's blue here and there
@@ -1997,10 +2020,17 @@ export function setupCity(o) {
       g.add(pool, halo);
       NIGHT.glows = [pool, halo];
     }
+    const riverside = { bench: [], planter: [], palm: [] }; // what stands along the banks (set down with the street's kit)
     // The embankments: along every water's edge a paved promenade, an iron rail and globe lamps (the walks along the
     // Hàn's two banks). The promenade's strip lies centred on the edge just under the water's level: its water half is
     // covered, its land half shows.
     {
+      const pip = (pts, x, z) => {
+          let inn = false;
+          for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) if (pts[i][1] > z !== pts[j][1] > z && x < ((pts[j][0] - pts[i][0]) * (z - pts[i][1])) / (pts[j][1] - pts[i][1]) + pts[i][0]) inn = !inn;
+          return inn;
+        },
+        onPier = (x, z) => CITY.piers.some((p) => pip(p.pts, x, z));
       const quay = bucket(),
         prom = bucket(),
         globes = [],
@@ -2010,6 +2040,10 @@ export function setupCity(o) {
         if (pts.length < 3) continue;
         ribbon(prom, [...pts, pts[0]], 13, G0 + 0.008);
         let run = 0;
+        let wa = 0;
+        for (let i = 0; i < pts.length; i++) wa += pts[i][0] * pts[(i + 1) % pts.length][1] - pts[(i + 1) % pts.length][0] * pts[i][1];
+        const wsgn = wa > 0 ? 1 : -1,
+          runs = { bench: 7, planter: 17, palm: 3 };
         for (let i = 0; i < pts.length; i++) {
           const a = pts[i],
             b = pts[(i + 1) % pts.length],
@@ -2017,9 +2051,24 @@ export function setupCity(o) {
           if (L < 0.5 || inside(a) || inside(b)) continue;
           const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
           if (cityHeightRaw(mid[0], mid[1]) !== null) continue; // a bridge crosses the bank here
-          if (CITY.pier && Math.hypot(mid[0] - CITY.pier[0], mid[1] - CITY.pier[1]) < Math.max(4, L / 2 + 1)) continue; // the Love Bridge's way in
+          // (out of the water's ring is the land)
+          const nx = ((b[1] - a[1]) / L) * wsgn,
+            nz = (-(b[0] - a[0]) / L) * wsgn;
+          if (onPier(mid[0] - nx * 1.5, mid[1] - nz * 1.5)) continue; // a pier's way in
           quadWall(quay, a, b, G0 + 0.02, G0 + 1.12, 0, L / 2.4, 0, 1, white, 1);
           for (run += L; run > 26; run -= 26) globes.push([b[0], b[1]]);
+          // the walk along the bank: stone benches facing the water, planters of flowers, a row of palms
+          for (const [key, every, off] of [
+            ["bench", 19, 2.6],
+            ["planter", 31, 4.3],
+            ["palm", 14, 5.7],
+          ])
+            for (runs[key] += L; runs[key] > every; runs[key] -= every) {
+              const t = Math.min(1, Math.max(0, 1 - (runs[key] - every) / L)),
+                x = a[0] + (b[0] - a[0]) * t + nx * off,
+                z = a[1] + (b[1] - a[1]) * t + nz * off;
+              if (!gridHit(x, z) && !inside([x, z]) && !onRoad(x, z) && cityHeightRaw(x, z) === null) riverside[key].push([x, z, Math.atan2(-nx, -nz)]);
+            }
         }
       }
       const pavers = canvasTex(256, 256, (c2) => {
@@ -2175,6 +2224,8 @@ export function setupCity(o) {
           }
         }
       }
+      for (const k of ["bench", "planter", "palm"]) near(kit[k], riverside[k], turned);
+      CITY.riverside = { benches: riverside.bench.length, planters: riverside.planter.length, palms: riverside.palm.length };
       near(kit.kerb, kerbs, ([x, z, a, len]) => mat4.compose(ps.set(x, G0 + 0.02, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(len, 1, 1)));
       near(kit.noPark, signs, turned);
       near(kit.cabinet, cabinets, turned);

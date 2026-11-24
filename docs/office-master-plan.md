@@ -543,6 +543,17 @@ ngoài vẫn giả và nhỏ quá".
   Open: everything is drawn in code, not scanned (no photo materials on the props); the player walks through the
   goods; no fallen leaves, no meters and cable coils on the poles, no people at the stalls; the painted shop insides
   stay flat; the upper floors are unchanged.
+  The river, 2026-11-24 (user: the other bridges, the Bạch Đằng walk, the Hàn's banks, the Love Bridge on the east
+  bank; "trên openstreetmap không có sao?"; as far as the Trần Thị Lý Bridge, not the Nguyễn Văn Trỗi). OSM had what
+  the pack dropped: the pack now keeps the piers (`pi`) and the paved squares and walks mapped as areas (`pz`,
+  which were drawn as a road round their outline). Built from them: the Love Bridge in its own outline with heart
+  posts on the edges over water, the Carp-Dragon where OSM maps it, the half-moon pier (Cầu Bán Nguyệt) on the west
+  bank, the squares in granite. The Trần Thị Lý Bridge has its mast (145 m, leaning 12° west, 33 stays in one plane
+  to the 230 m main span, 30 back stays in two planes: `buildSailStay`); the Hàn River Bridge's stays span 61 m each
+  way. Along both banks: stone benches facing the water, planters of flowers, a row of coconut palms.
+  Open here: APEC park's kite canopy and its sculpture garden, the Cham museum, the Dragon Ship's landing, the
+  bridges' decks in their mapped outlines; the Hàn River Bridge's tower is still the plain portal (no source for its
+  true shape and height found); rerunning the pack reshuffled the generated buildings (150 tiles).
 
 ## Skipped, with the reason
 
