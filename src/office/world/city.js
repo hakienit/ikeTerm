@@ -295,9 +295,9 @@ export function setupCity(o) {
     m.block.emissiveIntensity = 1.1 * k;
     m.glass.emissiveIntensity = 1.2 * k;
     NIGHT.waterM.emissiveIntensity = 0.85 * k;
-    NIGHT.waterM.specularIntensity = night ? 0.1 : 0.45; // (the moon's glint lay on the river as a wide white patch)
-    NIGHT.waterM.clearcoat = night ? 0 : 0.18;
-    NIGHT.waterM.envMapIntensity = night ? 0.06 : 0.3; // (the sky it mirrors is the day's: by night its clouds lay on the river as a white patch)
+    // (the sun's and the moon's glint lay on the flat river as a wide white patch: the water's specular share is kept low)
+    NIGHT.waterM.clearcoat = 0;
+    NIGHT.waterM.envMapIntensity = night ? 0.06 : 0.08; // (by day too the bright part of the sky lay on the river as a wide white patch) // (the sky it mirrors is the day's: by night its clouds lay on the river as a white patch)
     NIGHT.railM.emissiveIntensity = 0.05 * k;
     NIGHT.steelY.emissiveIntensity = 1.1 * k; // only the scales' edges glow (landmarks.js)
     for (const [m, v] of CITY.breath?.mats ?? []) m.emissiveIntensity = v * k; // the tubes and the scale plates in the same colour
@@ -1333,6 +1333,7 @@ export function setupCity(o) {
     HIT.nx = Math.ceil(Math.abs(c1[0] - c0[0])) + 1;
     HIT.nz = Math.ceil(Math.abs(c1[1] - c0[1])) + 1;
     HIT.grid = new Uint8Array(HIT.nx * HIT.nz);
+    CITY.llToO = toO; // the pack's metres (x east, z north) to the scene's, for the checks
     CITY.bounds = { x0: HIT.x0 + 2, z0: HIT.z0 + 2, x1: HIT.x0 + HIT.nx - 2, z1: HIT.z0 + HIT.nz - 2 };
     for (const w of D.water) hitFill(w.map(toO));
     // The piers out over the river, from their mapped outlines (landmarks.js): the Love Bridge on the east bank, by the
@@ -1493,7 +1494,7 @@ export function setupCity(o) {
     const OVER = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 };
     // the river: deep green-blue, glossy, set below the banks
     const waterTex = riverTex();
-    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.3, metalness: 0.0, specularIntensity: 0.45, clearcoat: 0.18, clearcoatRoughness: 0.15, envMapIntensity: 0.3, emissive: 0xffffff, emissiveMap: waterTex, emissiveIntensity: 0, ...OVER });
+    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.3, metalness: 0.0, specularIntensity: 0.1, clearcoat: 0.18, clearcoatRoughness: 0.15, envMapIntensity: 0.08, emissive: 0xffffff, emissiveMap: waterTex, emissiveIntensity: 0, ...OVER });
     CITY.water = flatShapes(D.water, G0 + 0.012, waterM); // over the paved ground plane (below it, the plane hid the river)
     // The river as a mirror (quality level 0, the player near the water; stepCity): the scene drawn once more from
     // under the surface, rippled, weighed by the angle of view over the water's own green. Elsewhere the plain water.
@@ -2101,7 +2102,31 @@ export function setupCity(o) {
         halfDeck = Math.hypot(mid[0] - mid2[0], mid[1] - mid2[1]) / 2 + br.w / 2 + 1;
       // the median between the carriageways' edges (each deck is its road and a metre a side)
       const gapDeck = twin ? Math.hypot(mid[0] - mid2[0], mid[1] - mid2[1]) - (br.w + twin.w) / 2 - 2 : 0;
-      const dragon = buildDragon(median, G0, steelY, halfDeck, gapDeck);
+      // The dragon is 666 m long and lies over the river, its tail at the west bank and its head some 20 m short of the
+      // east bank (satellite pictures); OSM's bridge line is longer (the approaches). So it is laid centred on the water.
+      const rings = D.water.map((w) => w.map(toO)),
+        wet = (x, z) => rings.some((pts) => {
+          let inn = false;
+          for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) if (pts[i][1] > z !== pts[j][1] > z && x < ((pts[j][0] - pts[i][0]) * (z - pts[i][1])) / (pts[j][1] - pts[i][1]) + pts[i][0]) inn = !inn;
+          return inn;
+        });
+      let w0 = -1,
+        best = [0, 1],
+        run = 0;
+      for (let k = 0; k <= 400; k++) {
+        const p = median(k / 400),
+          on = wet(p[0], p[1]);
+        if (on && w0 < 0) w0 = k;
+        if ((!on || k === 400) && w0 >= 0) {
+          if (k - w0 > run) ((run = k - w0), (best = [w0 / 400, k / 400]));
+          w0 = -1;
+        }
+      }
+      const mid0 = (best[0] + best[1]) / 2,
+        share = Math.min(1, 666.565 / br.len),
+        onWater = (t) => median(Math.min(1, Math.max(0, mid0 + (t - 0.5) * share)));
+      CITY.dragonSpan = { water: best, share };
+      const dragon = buildDragon(onWater, G0, steelY, halfDeck, gapDeck);
       CITY.dragonDeck = { half: halfDeck, gap: gapDeck }; // for the checks
       g.add(dragon);
       CITY.breath = dragon.userData;
@@ -2133,6 +2158,31 @@ export function setupCity(o) {
         const gapHalf = Math.hypot(off[0], off[1]) / 2,
           c = [foot[0] + off[0] / 2, foot[1] + off[1] / 2];
         g.add(buildSailStay(c, east, G0 + 0.05 + sp.rise(foot), gapHalf + sp.w / 2 + 1));
+        // its deck is one slab 34.5 m wide: the strip between the two carriageways is closed
+        if (twin && gapHalf * 2 > sp.w) {
+          const slab = bucket(),
+            wide = gapHalf * 2 - sp.w + 1.6,
+            grey = new THREE.Color(0xb9b6ad),
+            line = [];
+          for (let d = 0; d <= sp.len; d += 12) {
+            const p = [west[0] + east[0] * d, west[1] + east[1] * d];
+            line.push([p[0] + off[0] / 2, p[1] + off[1] / 2, G0 + 0.02 + sp.rise(p)]);
+          }
+          const sx = -east[1] * (wide / 2),
+            sz = east[0] * (wide / 2);
+          for (let i = 0; i < line.length - 1; i++) {
+            const a = line[i],
+              b = line[i + 1],
+              P = [
+                [a[0] - sx, a[2], a[1] - sz],
+                [a[0] + sx, a[2], a[1] + sz],
+                [b[0] + sx, b[2], b[1] + sz],
+                [b[0] - sx, b[2], b[1] - sz],
+              ];
+            for (const k of [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]) (slab.p.push(...P[k]), slab.n.push(0, 1, 0), slab.u.push(0, 0), slab.c.push(grey.r, grey.g, grey.b));
+          }
+          g.add(meshOf(slab, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })));
+        }
         CITY.sail = { at: c, east };
       }
     }
