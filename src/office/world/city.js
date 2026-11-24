@@ -2029,6 +2029,21 @@ export function setupCity(o) {
       }
       for (const [x, z] of kite.userData.legs) hitFill([[x - 0.6, z - 0.6], [x + 0.6, z - 0.6], [x + 0.6, z + 0.6], [x - 0.6, z + 0.6]]);
       g.add(buildSculptures(at, G0));
+      // the park's lawns rise in low mounds round the canopy, between winding paths (satellite pictures)
+      const lawn = new THREE.MeshStandardMaterial({ color: 0x5f9548, roughness: 0.95 });
+      for (let k = 0; k < 7; k++) {
+        const a = (k / 7) * Math.PI * 2 + 0.4,
+          rr = r + 12 + (k % 3) * 7,
+          x = cx + Math.cos(a) * rr,
+          z = cz + Math.sin(a) * rr;
+        if (gridHit(x, z) || onRoad(x, z) || inside([x, z])) continue;
+        const mound = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2), lawn);
+        mound.scale.set(9 + (k % 2) * 4, 1.6 + (k % 3) * 0.5, 6 + (k % 3) * 2);
+        mound.position.set(x, G0, z);
+        mound.rotation.y = a;
+        mound.receiveShadow = true;
+        g.add(mound);
+      }
       for (const [x, z] of at) hitFill([[x - 0.7, z - 0.7], [x + 0.7, z - 0.7], [x + 0.7, z + 0.7], [x - 0.7, z + 0.7]]);
       CITY.apec = { at: [cx, cz], top: kite.userData.top, sculptures: at.length };
     }
@@ -2321,8 +2336,20 @@ export function setupCity(o) {
         weather(c2, 0, 0, 512, 512, 0.8);
       });
       pavers.repeat.set(1 / 6.4, 1 / 6.4); // the ribbons' uvs are metres
-      // the paved squares and riverside walks OSM maps as areas: the same pavers
-      flatShapes((D.plazas ?? []).map((a) => a.pts), G0 + 0.026, new THREE.MeshStandardMaterial({ map: pavers, roughness: 0.85, ...OVER }));
+      // the paved squares OSM maps as areas: a chequerboard of pale and dark granite in 10 m fields, as the square
+      // by the Dragon Bridge's west end is laid (satellite pictures)
+      const chequer = canvasTex(256, 256, (c2) => {
+        for (let r = 0; r < 2; r++)
+          for (let k = 0; k < 2; k++) {
+            c2.fillStyle = (r + k) % 2 ? "#8f8a80" : "#d9cfb8";
+            c2.fillRect(k * 128, r * 128, 128, 128);
+          }
+        c2.strokeStyle = "rgba(70,62,52,0.35)";
+        for (let k = 0; k <= 256; k += 16) (c2.strokeRect(k, 0, 0.5, 256), c2.strokeRect(0, k, 256, 0.5));
+        weather(c2, 0, 0, 256, 256, 0.7);
+      });
+      chequer.repeat.set(1 / 20, 1 / 20);
+      flatShapes((D.plazas ?? []).map((a) => a.pts), G0 + 0.026, new THREE.MeshStandardMaterial({ map: chequer, roughness: 0.85, ...OVER }));
       if (prom.p.length) g.add(meshOf(prom, new THREE.MeshStandardMaterial({ map: pavers, roughness: 0.85, side: THREE.DoubleSide })));
       if (quay.p.length) g.add(meshOf(quay, new THREE.MeshStandardMaterial({ map: railTex(true), color: 0xf3f3ef, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.3 }))); // painted white, a medallion a bay
       const at = ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1));
@@ -2567,6 +2594,32 @@ export function setupCity(o) {
             gate.rotation.y = a + Math.PI / 2;
             fine.add(gate);
             CITY.walkStreet.gates.push([gate.position.x, gate.position.z]);
+            // from the gate on, the tunnel of light the walking street is known for (pictures): white arches across
+            // the walk every 3 m, lit by night in blue, violet, pink and gold
+            {
+              const s0 = CITY.walkStreet.gates.length === 1 ? 1 : -1, // into the street from either end
+                L1 = Math.sqrt(L2),
+                ux2 = (dx / L1) * s0,
+                uz2 = (dz / L1) * s0,
+                spots = [];
+              for (let k = 0; k < 22; k++) {
+                const ax2 = gate.position.x + ux2 * (9 + k * 3),
+                  az2 = gate.position.z + uz2 * (9 + k * 3);
+                if (!gridHit(ax2, az2) && !onRoad(ax2, az2)) spots.push([ax2, az2, k]);
+              }
+              const ag = new THREE.TorusGeometry(3.6, 0.09, 6, 24, Math.PI);
+              [0x4f8bff, 0xb04dff, 0xff5fa8, 0xffc24a].forEach((col, ci) => {
+                const list = spots.filter((sp) => sp[2] % 4 === ci),
+                  mat = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.4, emissive: col, emissiveIntensity: 0 }),
+                  im = new THREE.InstancedMesh(ag, mat, Math.max(1, list.length));
+                list.forEach(([ax2, az2], i) => im.setMatrixAt(i, mat4.compose(ps.set(ax2, G0 + 0.03, az2), q.setFromAxisAngle(sc.set(0, 1, 0), Math.atan2(ux2, uz2)), sc.set(1, 1, 1))));
+                im.count = list.length;
+                im.computeBoundingSphere();
+                fine.add(im);
+                NIGHT.extra.push([mat, 2.2]);
+              });
+              CITY.walkStreet.arches = (CITY.walkStreet.arches ?? 0) + spots.length;
+            }
             // nothing of the walk stands in the gateway
             for (const k of ["bench", "planter", "palm"]) riverside[k] = riverside[k].filter(([px, pz]) => Math.hypot(px - gate.position.x, pz - gate.position.z) > 7);
           }

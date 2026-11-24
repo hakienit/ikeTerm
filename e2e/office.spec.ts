@@ -1541,7 +1541,7 @@ test("the walk goes up the Dragon Bridge's deck under its dragon, and the city's
   const b0 = await boatAt();
   await expect.poll(async () => Math.abs((await boatAt()) - b0), { timeout: 15000 }).toBeGreaterThan(2);
   // Bạch Đằng walking street on the west bank: a gate at each end, stalls between
-  expect(await page.evaluate(() => { const c = (window as any).__walk.city(); return c.walkStreet.gates.length === 2 && c.walkStreet.stalls > 15 && c.walkStreet.bulbs > 100; })).toBe(true);
+  expect(await page.evaluate(() => { const c = (window as any).__walk.city(); return c.walkStreet.gates.length === 2 && c.walkStreet.stalls > 15 && c.walkStreet.bulbs > 100 && c.walkStreet.arches > 15; })).toBe(true);
   // its people are baked once the avatars are read: seated on the benches, standing at the stalls
   await expect.poll(() => page.evaluate(() => (window as any).__walk.city().crowd?.made ?? 0), { timeout: 60000 }).toBeGreaterThan(40);
   // the street at eye level: a kit of solid things before the shop bays (each of its bay's trade), kerbs along the roads
