@@ -3,7 +3,7 @@ import { streetKit } from "./streetkit.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
 import { officePeople } from "../catalog.js";
-import { buildBoat, buildCableStay, buildCarp, buildDragon, buildKite, buildPier, buildSailStay, buildSampan, buildSculptures, dragonSteel, railTex } from "./landmarks.js";
+import { buildBoat, buildCableStay, buildCarp, buildDeckKit, buildDragon, buildKite, buildPier, buildSailStay, buildSampan, buildSculptures, dragonSteel, railTex } from "./landmarks.js";
 
 /**
  * The open world (master plan H5): central Da Nang round the Hàn river's bridges, from OpenStreetMap (© OpenStreetMap
@@ -1789,6 +1789,17 @@ export function setupCity(o) {
           const q = pts[Math.min(i + 1, pts.length - 1)];
           pier.rotation.y = -Math.atan2(q[1] - p[1], q[0] - p[0]);
           g.add(pier);
+          // its cap under the girders, and a fender at the water
+          for (const [w2, h2, y2] of [
+            [3.2, 0.9, G0 + h - 1.45],
+            [3.4, 1.0, G0 + 0.3],
+          ]) {
+            const cap = new THREE.Mesh(o.G.box, piersM);
+            cap.scale.set(w2, h2, r.w * 0.86);
+            cap.position.set(p[0], y2, p[1]);
+            cap.rotation.y = pier.rotation.y;
+            g.add(cap);
+          }
         }
         continue;
       }
@@ -2189,9 +2200,29 @@ export function setupCity(o) {
           drum.castShadow = drum.receiveShadow = true;
           g.add(drum, rail);
           CITY.terraces.push([x, z]);
+          // a ramp up from the bank side, the top paved; both carry the player (the decks' height map)
+          const rx = x + ux2 * 16.5,
+            rz = z + uz2 * 16.5,
+            ramp = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.3, Math.hypot(16, hgt) + 0.4), conc),
+            top = new THREE.Mesh(new THREE.CylinderGeometry(8.7, 8.7, 0.06, 28), new THREE.MeshStandardMaterial({ color: 0xd9a79a, roughness: 0.85 }));
+          ramp.position.set(x + ux2 * 16.6, G0 + hgt / 2 - 0.1, z + uz2 * 16.6);
+          ramp.rotation.set(Math.atan2(hgt, 16), Math.atan2(ux2, uz2), 0, "YXZ");
+          top.position.set(x, G0 + hgt + 0.03, z);
+          g.add(ramp, top);
+          DECKS.push({ a: [x, z], b: [x + ux2 * 0.01, z + uz2 * 0.01], r: 8.6, ya: hgt, yb: hgt }, { a: [x + ux2 * 8.4, z + uz2 * 8.4], b: [x + ux2 * 24.6, z + uz2 * 24.6], r: 1.7, ya: hgt, yb: 0 });
+          for (const bx of [-1, 1]) {
+            const bench = new THREE.Mesh(new THREE.BoxGeometry(2, 0.45, 0.5), conc);
+            bench.position.set(x - uz2 * bx * 5, G0 + hgt + 0.25, z + ux2 * bx * 5);
+            bench.rotation.y = Math.atan2(ux2, uz2);
+            g.add(bench);
+          }
         }
       }
       const dragon = buildDragon(onWater, G0, steelY, halfDeck, gapDeck);
+      {
+        const dl = br.len * share;
+        g.add(buildDeckKit((d) => { const p = onWater(d / dl); return [p[0], p[1], G0 + 0.04 + p[2]]; }, dl, halfDeck, G0, { deck: false }));
+      }
       CITY.dragonDeck = { half: halfDeck, gap: gapDeck }; // for the checks
       g.add(dragon);
       CITY.breath = dragon.userData;
@@ -2201,6 +2232,12 @@ export function setupCity(o) {
       if (!/Sông Hàn/i.test(name)) continue;
       const mid = [sp.a[0] + (sp.u[0] * sp.len) / 2, sp.a[1] + (sp.u[1] * sp.len) / 2];
       g.add(buildCableStay(mid, sp.u, G0 + 0.05 + sp.rise(mid), sp.w, 61)); // its two stayed spans are 122.7 m together
+      g.add(
+        buildDeckKit((d) => [sp.a[0] + sp.u[0] * d, sp.a[1] + sp.u[1] * d, G0 + 0.06 + sp.rise([sp.a[0] + sp.u[0] * d, sp.a[1] + sp.u[1] * d])], sp.len, sp.w / 2 + 1, G0, {
+          rail: 0x1f4fa8, // the bridge's blue
+          lanes: [-3.4, -0.12, 0.12, 3.4],
+        }),
+      );
     }
     // The Trần Thị Lý Bridge: the leaning mast stands 200 m from the west abutment, between the two carriageways
     // (OSM names the second one "Đường Trần Thị Lý")
@@ -2249,6 +2286,16 @@ export function setupCity(o) {
           g.add(meshOf(slab, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })));
         }
         CITY.sail = { at: c, east };
+        {
+          const half = gapHalf + sp.w / 2 + 1,
+            lane = sp.w / 6;
+          g.add(
+            buildDeckKit((d) => [west[0] + east[0] * d + off[0] / 2, west[1] + east[1] * d + off[1] / 2, G0 + 0.06 + sp.rise([west[0] + east[0] * d, west[1] + east[1] * d])], sp.len, half, G0, {
+              rail: 0xdfe3e6, // stainless
+              lanes: [-1, 1].flatMap((sd) => [sd * (gapHalf - lane), sd * (gapHalf + lane)]),
+            }),
+          );
+        }
       }
     }
     const tex = { shopG: shopGround(), shopU: shopUpper(), block: blockFacade(), hall: hallFacade(), glass: glassFacade(), roof: roofTex() };

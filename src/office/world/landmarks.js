@@ -201,7 +201,10 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
     geo.setAttribute("position", new THREE.Float32BufferAttribute([...L0, ...top, ...tip, ...top, ...R0, ...tip, ...L0, ...R0, ...top], 3));
     geo.computeVertexNormals();
     const list = [];
-    for (let d = 7; d < len - 3; d += 4.6) list.push(ringAt(d));
+    for (let d = 7; d < len - 3; d += 4.6) {
+      const k = ringAt(d);
+      if (dragonRise(T0 + (k / N) * (T1 - T0)) > 1.2) list.push(k); // (none where the body is under the deck, on its way down to a pier)
+    }
     const sc = new THREE.InstancedMesh(geo, scaleM, list.length);
     list.forEach((k, i) => sc.setMatrixAt(i, m4.copy(frame(k, 0.45 * taper(k))).multiply(loc.makeScale(taper(k), taper(k), taper(k)))));
     sc.frustumCulled = false;
@@ -550,6 +553,16 @@ export function buildCableStay(c, u, deckY, w, reach) {
   const legs = [];
   for (const al of [-11, 11]) for (const ac of [-half, half]) legs.push([at(al, ac, 0), at(0, 0, APEX)]);
   G.add(rodsMesh(legs, 0.55, blue));
+  // each leg stands in a steel shoe bolted to the deck's edge
+  for (const [foot] of legs) {
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.7, 1.7), blue);
+    shoe.position.copy(foot).setY(deckY + 0.35);
+    shoe.rotation.y = Math.atan2(u[0], u[1]);
+    G.add(shoe);
+  }
+  // tie beams between the four legs a third of the way up
+  const tie = (al, ac, y) => at(al * (1 - y / APEX), ac * (1 - y / APEX), y);
+  G.add(rodsMesh([[tie(-11, -half, 8), tie(-11, half, 8)], [tie(11, -half, 8), tie(11, half, 8)], [tie(-11, -half, 8), tie(11, -half, 8)], [tie(-11, half, 8), tie(11, half, 8)]], 0.3, blue));
   G.add(rodsMesh([[at(0, 0, APEX - 1), at(0, 0, TOP)]], 0.75, blue));
   // the spray at the mast's head
   const spray = [];
@@ -566,6 +579,21 @@ export function buildCableStay(c, u, deckY, w, reach) {
   G.add(rodsMesh(rods, 0.07, steel));
   // the pier the span turns on: a round drum with a band of openings under its cap
   const mid = at(0, 0, 0);
+  {
+    // a walkway with a rail round the cap, and four red buoys marking the two channels
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(10.8, 0.07, 5, 48), steel),
+      red = new THREE.MeshStandardMaterial({ color: 0xc7302b, roughness: 0.6 });
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(mid.x, deckY + 0.3, mid.z);
+    G.add(ring);
+    for (const al of [-1, 1])
+      for (const ac of [-1, 1]) {
+        const p = at(al * 26, ac * 18, 0),
+          buoy = new THREE.Mesh(new THREE.ConeGeometry(0.7, 2.2, 10), red);
+        buoy.position.set(p.x, 0.9, p.z);
+        G.add(buoy);
+      }
+  }
   for (const [r, h, y, mat] of [
     [9.5, deckY + 6, -2.2 - (deckY + 6) / 2, conc],
     [11, 1.6, -1.6, conc],
@@ -659,6 +687,23 @@ export function buildSailStay(c, east, deckY, half) {
   const pier = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 6.5, deckY + 14, 12).translate(0, -(deckY + 14) / 2, 0), conc);
   pier.position.set(c[0], deckY - 1.2, c[1]);
   G.add(mast, pier);
+  // the mast's foot (pictures): it stands on a steel ball bearing over a pedestal, in a well in the deck's median
+  const dark = new THREE.MeshStandardMaterial({ color: 0x3a3f45, roughness: 0.5, metalness: 0.6 }),
+    ped = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 5.2, 1.4, 20), conc),
+    ball = new THREE.Mesh(new THREE.SphereGeometry(2.6, 20, 12), dark),
+    kerb = new THREE.Mesh(new THREE.TorusGeometry(6.2, 0.25, 6, 28), conc);
+  ped.position.set(c[0], deckY + 0.7, c[1]);
+  ball.position.set(c[0], deckY + 1.6, c[1]);
+  kerb.rotation.x = Math.PI / 2;
+  kerb.position.set(c[0], deckY + 0.25, c[1]);
+  G.add(ped, ball, kerb);
+  // the joints of its casting, a ring every 12 m up the shaft
+  const rings = [];
+  for (let h = 12; h < H - 6; h += 12) {
+    const r = 3.6 + (1.7 - 3.6) * (h / H) + 0.08;
+    for (let k = 0; k < 4; k++) rings.push([at(h, Math.cos((k * Math.PI) / 2) * r * 0.72, Math.sin((k * Math.PI) / 2) * r * 0.72), at(h, Math.cos(((k + 1) * Math.PI) / 2) * r * 0.72, Math.sin(((k + 1) * Math.PI) / 2) * r * 0.72)]);
+  }
+  G.add(rodsMesh(rings, 0.09, dark));
   const rods = [];
   // the main span: one plane along the median
   for (let k = 0; k < 33; k++) rods.push([at(H * (0.44 + (0.54 * k) / 32)), new THREE.Vector3(c[0] + east[0] * (22 + k * 6.2), deckY + 0.6, c[1] + east[1] * (22 + k * 6.2))]);
@@ -1141,5 +1186,78 @@ export function buildSampan() {
   const roof = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 2.6), red);
   roof.position.set(0, 1.5, -1.8);
   G.add(hull, trim, cabin, roof);
+  return G;
+}
+
+/**
+ * What a road bridge carries besides its slab (detail plan A1–A5): under it three box girders and a cross beam every
+ * 6 m with a fascia along each edge; on it a brick footway and a two-rail parapet each side, lane lines, lamps.
+ * `at(d)` gives [x, z, y] of the deck's middle d metres along it, `len` its length, `half` half its width,
+ * `ground` the level under it. `deck: false` leaves the top alone (the Dragon Bridge dresses its own).
+ */
+export function buildDeckKit(at, len, half, ground, { deck = true, walk = 2.2, rail = 0xd9d4c8, lanes = [], lamps = true } = {}) {
+  const G = new THREE.Group(),
+    STEP = 6,
+    n = Math.max(1, Math.floor(len / STEP)),
+    m4 = new THREE.Matrix4(),
+    q = new THREE.Quaternion(),
+    e = new THREE.Euler(),
+    v = new THREE.Vector3(),
+    one = new THREE.Vector3(),
+    box = (w, h, d, y = 0) => new THREE.BoxGeometry(w, h, d).translate(0, y, 0),
+    mk = (geo, mat, count) => {
+      const im = new THREE.InstancedMesh(geo, mat, Math.max(1, count));
+      im.count = 0;
+      im.frustumCulled = false;
+      im.castShadow = im.receiveShadow = true;
+      G.add(im);
+      return im;
+    },
+    put = (im, x, y, z, sx = 1, sz = 1) => im.setMatrixAt(im.count++, m4.compose(v.set(x, y, z), q, one.set(sx, 1, sz)));
+  const conc = new THREE.MeshStandardMaterial({ color: 0xaeaba2, roughness: 0.92 }),
+    brick = new THREE.MeshStandardMaterial({ color: 0xa8584a, roughness: 0.9 }),
+    railM = new THREE.MeshStandardMaterial({ color: rail, roughness: 0.45, metalness: 0.5 }),
+    lineM = new THREE.MeshBasicMaterial({ color: 0xe9e7df }),
+    poleM = new THREE.MeshStandardMaterial({ color: 0x6a6d72, roughness: 0.5, metalness: 0.6 });
+  const girder = mk(box(1.7, 1.6, 1, -1.0), conc, n * 3),
+    cross = mk(box(1, 1.0, 0.6, -0.8), conc, n),
+    fascia = mk(box(0.35, 1.0, 1, -0.3), conc, n * 2),
+    walkI = deck ? mk(box(walk, 0.16, 1, 0.08), brick, n * 2) : null,
+    bar = deck ? mk(box(0.07, 0.07, 1), railM, n * 4) : null,
+    post = deck ? mk(box(0.08, 1.15, 0.08, 0.58), railM, n * 4) : null,
+    dash = deck ? mk(box(0.16, 0.02, 1, 0.075), lineM, n * Math.max(1, lanes.length)) : null,
+    pole = deck && lamps ? mk(new THREE.CylinderGeometry(0.07, 0.12, 9, 8).translate(0, 4.5, 0), poleM, n) : null,
+    arm = pole ? mk(new THREE.BoxGeometry(2.4, 0.09, 0.12).translate(-1.2, 8.95, 0), poleM, n) : null,
+    lens = pole ? mk(new THREE.BoxGeometry(0.7, 0.06, 0.3).translate(-2.2, 8.88, 0), new THREE.MeshBasicMaterial({ color: 0xfff1d6 }), n) : null;
+  for (let i = 0; i < n; i++) {
+    const a = at(i * STEP),
+      b = at(Math.min(len, (i + 1) * STEP)),
+      L2 = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) + 0.02,
+      mx = (a[0] + b[0]) / 2,
+      mz = (a[1] + b[1]) / 2,
+      my = (a[2] + b[2]) / 2,
+      yaw = Math.atan2(b[0] - a[0], b[1] - a[1]),
+      ox = Math.cos(yaw),
+      oz = -Math.sin(yaw);
+    q.setFromEuler(e.set(-Math.atan2(b[2] - a[2], Math.hypot(b[0] - a[0], b[1] - a[1])), yaw, 0, "YXZ"));
+    if (my - ground > 2.6) {
+      for (const k of [-0.62, 0, 0.62]) put(girder, mx + ox * half * k, my, mz + oz * half * k, 1, L2);
+      put(cross, mx, my, mz, half * 2 - 0.4, 1);
+    }
+    for (const side of [-1, 1]) {
+      put(fascia, mx + ox * side * (half + 0.1), my, mz + oz * side * (half + 0.1), 1, L2);
+      if (!deck) continue;
+      put(walkI, mx + ox * side * (half - walk / 2), my, mz + oz * side * (half - walk / 2), 1, L2);
+      for (const h of [1.15, 0.62]) put(bar, mx + ox * side * (half - 0.12), my + h, mz + oz * side * (half - 0.12), 1, L2);
+      put(post, a[0] + ox * side * (half - 0.12), a[2], a[1] + oz * side * (half - 0.12));
+      put(post, mx + ox * side * (half - 0.12), my, mz + oz * side * (half - 0.12));
+    }
+    if (deck) for (const off of lanes) put(dash, mx + ox * off, my, mz + oz * off, 1, 3);
+    if (pole && i % 5 === 2) {
+      const side = (i / 5) % 2 < 1 ? 1 : -1;
+      m4.makeRotationY(yaw + (side > 0 ? 0 : Math.PI)).setPosition(mx + ox * side * (half - 0.4), my, mz + oz * side * (half - 0.4));
+      for (const im of [pole, arm, lens]) im.setMatrixAt(im.count++, m4);
+    }
+  }
   return G;
 }
