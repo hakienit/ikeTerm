@@ -6,6 +6,8 @@
 
 Mọi việc dưới đây đã commit và push lên `main`; commit cuối `da187da`. Cây làm việc sạch, trừ ba thứ cố ý không commit: `LES-AGENT.md` (đã sửa từ trước, không đụng), `.agents/`, `docs/office-master-plan.html` (bản xem sinh ra từ `docs/office-master-plan.md`).
 
+**Bản cài 2026-11-24:** `cbfe53a` đã build và cài vào `/Applications/ikeTerm.app` (143 MB); bản cũ ở `~/.Trash/ikeTerm-old-20261124-150945.app`. Chưa mở bản cài; chưa đo `WK.q.level` trong WebKit.
+
 **Bản cài 2026-11-23:** `b44bff4` đã build và cài vào `/Applications/ikeTerm.app` (142 MB); bản cũ ở `~/.Trash/ikeTerm-old-20261123-221524.app`. Chưa mở bản cài để kiểm thành phố.
 
 **Đọc trước khi làm tiếp:** `docs/office-master-plan.md` pha H, mục H5 (ghi từng bước đã xong và phần "Open"); ảnh chụp từng bước ở `docs/ui-sandbox/2026-11-23-danang-city-shots/index.html`.
