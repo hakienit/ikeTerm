@@ -18,9 +18,14 @@ export default (kit) => {
     env: [
       "mid_century_lounge_chair",
       "coffee_table_round_01",
+      "modern_coffee_table_01",
+      "modern_coffee_table_02",
+      "modern_arm_chair_01",
+      "potted_plant_04",
+      "steel_frame_shelves_01",
+      "desk_lamp_arm_01",
       "potted_plant_02",
       "modern_ceiling_lamp_01",
-      "drawer_cabinet",
       "modern_wooden_cabinet",
       "projector_screen",
       "wall_clock",
@@ -500,6 +505,8 @@ export default (kit) => {
         if (!real("mid_century_lounge_chair", { h: 1.05 }, bx - 1.3, mz + 0.2, -Math.PI / 2 - 0.4)) chair(bx - 1.3, mz + 0.2, -Math.PI / 2);
         if (!real("mid_century_lounge_chair", { h: 1.05 }, bx - 2.5, mz + 1.7, Math.PI + 0.3)) chair(bx - 2.5, mz + 1.7, Math.PI);
         if (!real("coffee_table_round_01", { w: 0.9 }, bx - 2.6, mz + 0.6)) add(B(0.9, 0.4, 0.9, bx - 2.6, 0, mz + 0.6, oak, 0.03));
+        real("desk_lamp_arm_01", { h: 0.5 }, mx - 2.15, az + 2.15, 0.6, 0.8);
+        real("potted_plant_04", { h: 0.4 }, mx + 2.7, az + 0.45, 0, 0.82);
         if (!real("modern_wooden_cabinet", { w: 2.0 }, mx + 2.2, az + 0.45, 0)) add(B(2.0, 0.8, 0.45, mx + 2.2, 0, az + 0.45, oak, 0.02), B(2.04, 0.04, 0.5, mx + 2.2, 0.8, az + 0.45, WHITE));
         palm(ax + 0.7, bz - 0.7, 1.6);
         real("wall_clock", { w: 0.5 }, mx - 1.2, az + 0.08, 0, 2.6);
@@ -572,6 +579,19 @@ export default (kit) => {
             M(G.plane, rackM, [x, 1.15, az + 1.31], [0.9, 2.1, 1]),
             B(1.22, 0.07, 1.02, x, 2.3, az + 0.8, glow(0x5ad1ff)),
           );
+        // the duty desk by the right wall, clear of the Monitor desks: two screens with the racks' load, a chair
+        {
+          const dx = bx - 0.75,
+            dz = (az + bz) / 2 + 1.4;
+          add(B(0.8, 0.05, 2.0, dx, 0.71, dz, oak, 0.02));
+          for (const sd of [-1, 1]) add(B(0.7, 0.71, 0.05, dx, 0, dz + sd * 0.9, LEG));
+          for (const [sd, c] of [
+            [-1, 0x5ad1ff],
+            [1, 0x7cf0b9],
+          ])
+            add(B(0.04, 0.42, 0.74, dx + 0.22, 0.86, dz + sd * 0.42, 0x16161d), B(0.01, 0.36, 0.68, dx + 0.195, 0.89, dz + sd * 0.42, glow(c)), B(0.2, 0.1, 0.2, dx + 0.22, 0.76, dz + sd * 0.42, LEG));
+          chair(dx - 0.75, dz, Math.PI / 2);
+        }
         roomName("Máy chủ · AI Ops", (ax + bx) / 2, 3.4, bz - 0.4, "#5ad1ff");
       }
       // ── the meeting room at the front right ──
@@ -600,6 +620,7 @@ export default (kit) => {
           for (const sd of [-1, 1]) for (const dx of [-0.38, 0.38]) chair(sx2 + dx, sz2 + sd * 0.85, sd > 0 ? Math.PI : 0);
           add(B(1.6, 0.9, 0.05, sx2, 1.1, az + 5.14, 0x14161c), B(1.5, 0.8, 0.02, sx2, 1.15, az + 5.1, glow(0x2a3a5a))); // its screen
           real("modern_ceiling_lamp_01", { h: 0.8 }, sx2, sz2, 0, H - 0.8);
+          real("potted_plant_04", { h: 0.3 }, sx2, sz2, 0, 0.76);
           // behind it, by the street glass: a pair of armchairs for a quiet talk
           sofa(sx2, bz - 1.0, Math.PI, 2.4);
           palm(ex - 0.6, bz - 2.6, 1.4);
@@ -806,7 +827,11 @@ export default (kit) => {
           for (const sd of [-1, 1]) stool(px + 2.6 + sd * 0.62, pz + 1.7);
           // an L-shaped sofa by the street glass, a low table before it
           sofa(px - 0.6, zF - 1.2, Math.PI, 3.2, CHAR, 1.3);
-          add(B(1.1, 0.04, 0.6, px - 0.2, 0.36, zF - 2.5, oak, 0.02), B(0.9, 0.36, 0.04, px - 0.2, 0, zF - 2.5, LEG));
+          if (!real("modern_coffee_table_02", { w: 1.1 }, px - 0.2, zF - 2.6))
+            add(B(1.1, 0.04, 0.6, px - 0.2, 0.36, zF - 2.5, oak, 0.02), B(0.9, 0.36, 0.04, px - 0.2, 0, zF - 2.5, LEG));
+          real("potted_plant_04", { h: 0.35 }, px + 2.0, pz - 1.4, 0.4, 0.95); // on the island
+          real("steel_frame_shelves_01", { h: 2.0 }, x0 + 0.45, pz + LDp / 2 - 0.55, Math.PI / 2); // beside the fridge
+          palm(px - 2.7, zF - 0.9, 1.4);
           real("modern_ceiling_lamp_01", { h: 0.9 }, px + 1, pz, 0, H - 0.9);
           palm(px + LWd / 2 - 0.4, zF - 0.9, 1.6);
           // the music wall (master plan H3): a screen on the back wall that the YouTube player is mounted on
@@ -872,10 +897,12 @@ export default (kit) => {
             [x1 - FW - 0.9, -Math.PI / 2],
           ]) {
             sofa(sxx, lz + 1.4, ry, 2.5);
-            add(M(G.cyl, oak, [sxx - Math.sin(-ry) * 1.3, 0.36, lz + 1.4], [0.4, 0.04, 0.4]), M(G.cyl, LEG, [sxx - Math.sin(-ry) * 1.3, 0.18, lz + 1.4], [0.03, 0.36, 0.03]));
+            const tx = sxx - Math.sin(-ry) * 1.35; // before the sofa, towards the middle of the lobby
+            if (!real("modern_coffee_table_01", { w: 1.0 }, tx, lz + 1.4, ry + Math.PI / 2))
+              add(M(G.cyl, oak, [tx, 0.36, lz + 1.4], [0.4, 0.04, 0.4]), M(G.cyl, LEG, [tx, 0.18, lz + 1.4], [0.03, 0.36, 0.03]));
+            real("modern_arm_chair_01", { h: 0.85 }, tx - Math.sin(-ry) * 1.25, lz + 1.4, ry + Math.PI); // facing the sofa
             palm(sxx, lz - 0.4, 1.5);
           }
-          real("drawer_cabinet", { h: 1.2 }, x1 - FW - 0.5, zF - 2.0, -Math.PI / 2);
           real("wall_clock", { w: 0.5 }, lx + 2.0, zRF + 0.77, 0, 2.4);
           roomName("Sảnh · lễ tân", lx, 3.4, zRF + 1.2);
           // where a player who is not the CEO starts (master plan G2): in front of the desk, facing it

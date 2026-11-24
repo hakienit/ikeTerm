@@ -92,7 +92,7 @@ export function setupCharacter(o) {
     const id = WK.pm,
       head = o.walkRig?.human.root.getObjectByName("Bip01_Head");
     if (faces.has(id)) return void (($("face").style.backgroundImage = `url(${faces.get(id)})`), ($("face").textContent = ""));
-    if (!head || !WK.on || WK.intro) return false;
+    if (!head || !WK.on || WK.intro || WK.fly) return false; // (in free fly the camera has left the body)
     o.walkHolder.updateMatrixWorld(true);
     head.getWorldPosition(at);
     if (Math.hypot(at.x - WK.pos.x, at.z - WK.pos.z) > 1.5 || at.y - WK.pos.y < 1) return false; // not yet standing in their place

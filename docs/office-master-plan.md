@@ -381,9 +381,26 @@ ngoài vẫn giả và nhỏ quá".
   or faces away; the chip bottom right names the song and takes the player back to its floating box. Volume through
   the embed's `setVolume`: full under a speaker (two in the cafeteria, one over every room's middle), a third 14 m
   off, nothing in the street; untouched outside walk view. The player draws over the canvas, so people pass behind it.
-- [ ] **H4 Modern office**: three bands (CEO, war room, servers / open workspace with one desk cluster per department,
+- [x] **H4 Modern office**: three bands (CEO, war room, servers / open workspace with one desk cluster per department,
   planter dividers, phone booths, lockers / pantry with island and the music wall, lobby, glass meeting rooms); the
   classical and worn pieces replaced (draft's furniture board).
+  Done 2026-11-24 (`maps/company.js`; the three bands were already the map's shape, so rooms, zones and starts are
+  unchanged). Furniture drawn in one palette (light oak, white, charcoal, a green accent, slim black steel legs): a
+  shell chair on a sled frame, a modular sofa (with an L), a bar stool, a meeting table with its chairs, a one-person
+  phone booth, steel lockers, a planter divider. Pantry: a kitchen along the wall (oak cabinets, white top, wall
+  cabinets lit under, coffee machine, sink, fridge), an island with four stools, a high table, an L sofa with a low
+  table; the block seats and round tables are gone. Two glass meeting rooms where the front is 12 m wide or more: the
+  big one keeps the company's events, a small one for four beside it with a sofa by the street glass. Departments: a
+  planter between two clusters of a row, two phone booths at the back row's end, lockers at the front row's. Lobby:
+  two waiting clusters (sofa, armchair, low table, plant). CEO's office: two lounge chairs on a round rug, a low
+  cabinet, a desk lamp. War room: a real table and chairs, a light over the screen wall. Server room: a duty desk
+  with two screens by the right wall, clear of the Monitor desks. The classical `sofa_03` and the lobby's big
+  `drawer_cabinet` are no longer read. After shots: the draft, section "Sau khi làm"
+  (`docs/ui-sandbox/assets/2026-11-24-office-h4-*.jpg`). Scanned pieces: Poly Haven has no modern office furniture (no office chair, desk, locker or booth), so
+  those stay drawn; newly fetched `modern_coffee_table_02`, and the already packed `modern_arm_chair_01`,
+  `modern_coffee_table_01`, `steel_frame_shelves_01`, `desk_lamp_arm_01`, `potted_plant_04` are now used. Two plant
+  packs (`calathea_orbifolia_01`, `anthurium_botany_01`) were fetched and dropped: loose plants without pots, laid
+  out side by side.
 - [ ] **H5 A real city outside**: a street grid with crossings and traffic lights, blocks of varied buildings (glass
   curtain walls, ground-floor shops, awnings, signs), tree rows, LED lamps, bus stop, bikes, bollards, cars and buses
   driving the roads at real speeds (vehicles rule: streets only), a skyline beyond. Walkable to the edge of the

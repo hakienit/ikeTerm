@@ -77,7 +77,7 @@ export const OFFICE_ENV = {
     "Ottoman_01",
     "chinese_stool",
   ],
-  tables: ["round_wooden_table_01", "modern_coffee_table_01", "coffee_table_round_01", "side_table_01", "chinese_tea_table"],
+  tables: ["round_wooden_table_01", "modern_coffee_table_01", "modern_coffee_table_02", "coffee_table_round_01", "side_table_01", "chinese_tea_table"],
   plants: ["potted_plant_01", "potted_plant_04", "potted_plant_02", "shrub_02", "fern_02"],
   storage: ["Shelf_01", "steel_frame_shelves_03", "drawer_cabinet", "modern_wooden_cabinet", "steel_frame_shelves_01", "steel_frame_shelves_02"],
   lighting: [
