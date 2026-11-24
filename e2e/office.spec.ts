@@ -1373,4 +1373,17 @@ test("the walk goes up the Dragon Bridge's deck under its dragon, and the city's
   expect(Math.abs(c1[0] - c0[0])).toBeGreaterThan(5); // a car drove on
   expect(c1[1]).toBeGreaterThan(10); // vehicles are drawn round the player,
   expect(c1[1]).toBeLessThan(c1[2] / 3); // not the whole city's
+  // some of the traffic waits at a red light, most of it drives; the lights' lamps are there
+  const ds = () => page.evaluate(() => (window as any).__walk.city().traffic.list.map((v: any) => v.d as number));
+  const d0 = await ds();
+  await page.keyboard.down("w");
+  await page.waitForTimeout(1000);
+  await page.keyboard.up("w");
+  const waiting = (await ds()).filter((d, i) => d === d0[i]).length;
+  expect(waiting).toBeGreaterThan(0);
+  expect(waiting).toBeLessThan(d0.length / 3);
+  expect(await page.evaluate(() => (window as any).__walk.city().signals.red.length)).toBeGreaterThan(0);
+  // the riders near the player are people in street clothes, their hands on the grips
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.city().traffic.riderSets?.length), { timeout: 30000 }).toBe(4);
+  expect(await page.evaluate(() => ["Male_Adult_02", "Female_Adult_01", "Male_Adult_05", "Female_Adult_03"].every((id) => (window as any).WALK.fbx[id]))).toBe(true);
 });

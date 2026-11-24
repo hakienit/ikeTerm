@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { officePeople } from "../catalog.js";
 import { buildCableStay, buildCarp, buildDragon, buildLovePier, dragonSteel, railTex } from "./landmarks.js";
 
 /**
@@ -302,16 +303,48 @@ export function setupCity(o) {
   // Riders near the player are people (master plan H5 step 5): an avatar posed in a sitting clip, its skin baked into a
   // plain mesh once, then instanced. At most RIDERS_MAX within RIDERS_NEAR metres: an avatar is some 10,000 triangles.
   const RIDER_CLIP = "sit_table_idle_relaxed_01", // (work_table stands the avatar at its desk's place, turned)
+    RIDER_IDS = ["Male_Adult_02", "Female_Adult_01", "Male_Adult_05", "Female_Adult_03"], // street clothes, not the office's suits
+    GRIP = [0.3, 1.1, 0.46], // the handlebar's grip in the scooter's frame (scooterGeo)
+    SEAT_Z = -0.18, // the body's middle behind the scooter's
     RIDERS_MAX = 48,
     RIDERS_NEAR = 75,
     ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
   function bakeRiders() {
-    const all = Object.keys(window.WALK.fbx ?? {}),
-      casual = all.filter((id) => !/Business/.test(id)),
-      ids = (casual.length >= 3 ? casual : all).slice(0, 4);
+    const ids = RIDER_IDS.filter((id) => window.WALK.fbx?.[id]);
     if (!ids.length) throw new Error("no avatars");
     const v = new THREE.Vector3(),
       sets = [];
+    const wq = new THREE.Quaternion(),
+      pq = new THREE.Quaternion(),
+      A = new THREE.Vector3(),
+      Bv = new THREE.Vector3(),
+      Cv = new THREE.Vector3(),
+      ab = new THREE.Vector3(),
+      cb = new THREE.Vector3();
+    /** Turns `bone` by the world rotation `q`. */
+    const turn = (bone, q) => {
+      bone.parent.getWorldQuaternion(pq);
+      bone.getWorldQuaternion(wq).premultiply(q);
+      bone.quaternion.copy(pq.invert().multiply(wq));
+      bone.updateMatrixWorld(true);
+    };
+    /** Two-bone reach: bends the elbow to the target's distance, then swings the arm onto it. */
+    const reach = (upper, fore, hand, target) => {
+      upper.getWorldPosition(A);
+      fore.getWorldPosition(Bv);
+      hand.getWorldPosition(Cv);
+      const la = A.distanceTo(Bv),
+        lb = Bv.distanceTo(Cv),
+        d = Math.min(A.distanceTo(target), (la + lb) * 0.98);
+      ab.subVectors(A, Bv).normalize();
+      cb.subVectors(Cv, Bv).normalize();
+      const now = ab.angleTo(cb),
+        want = Math.acos(THREE.MathUtils.clamp((la * la + lb * lb - d * d) / (2 * la * lb), -1, 1)),
+        axis = ab.clone().cross(cb);
+      if (axis.lengthSq() > 1e-8) turn(fore, new THREE.Quaternion().setFromAxisAngle(axis.normalize(), want - now));
+      hand.getWorldPosition(Cv);
+      turn(upper, new THREE.Quaternion().setFromUnitVectors(Cv.sub(A).normalize(), target.clone().sub(A).normalize()));
+    };
     for (const id of ids) {
       const p = o.person(id);
       p.mixer.clipAction(o.personClip(RIDER_CLIP, p.restY)).play();
@@ -319,15 +352,31 @@ export function setupCity(o) {
       p.root.updateMatrixWorld(true);
       const parts = [],
         box = new THREE.Box3();
+      // where the sitting body is (before the arms move: they must not shift the seat)
       p.root.traverse((n) => {
         if (!n.isSkinnedMesh) return;
+        for (let i = 0; i < n.geometry.attributes.position.count; i += 7) box.expandByPoint(n.getVertexPosition(i, v).applyMatrix4(n.matrixWorld));
+      });
+      const c0 = box.getCenter(new THREE.Vector3());
+      // leaning to the handlebar a little, as a rider does
+      const spine = p.root.getObjectByName("Bip01_Spine1") ?? p.root.getObjectByName("Bip01_Spine");
+      if (spine) turn(spine, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.22));
+      // the hands on the grips: each arm reaches for the grip on its own side (the seating below, undone)
+      for (const side of ["L", "R"]) {
+        const [upper, fore, hand] = ["UpperArm", "Forearm", "Hand"].map((n) => p.root.getObjectByName(`Bip01_${side}_${n}`));
+        if (!upper || !fore || !hand) continue;
+        const sx = Math.sign(hand.getWorldPosition(Cv).x - c0.x) || 1;
+        reach(upper, fore, hand, new THREE.Vector3(c0.x + sx * GRIP[0], GRIP[1] - 0.4 + box.min.y + 0.04, c0.z + GRIP[2] - SEAT_Z - 0.06));
+      }
+      p.root.traverse((n) => {
+        if (!n.isSkinnedMesh) return;
+        n.skeleton.update();
         const src = n.geometry,
           pos = src.attributes.position,
           out = new Float32Array(pos.count * 3);
         for (let i = 0; i < pos.count; i++) {
           n.getVertexPosition(i, v).applyMatrix4(n.matrixWorld);
           out.set([v.x, v.y, v.z], i * 3);
-          box.expandByPoint(v);
         }
         const geo = new THREE.BufferGeometry();
         geo.setAttribute("position", new THREE.BufferAttribute(out, 3));
@@ -338,9 +387,9 @@ export function setupCity(o) {
         parts.push([geo, n.material]);
       });
       // seated on the scooter: feet on the footboard, the hips over the seat, facing the way it goes
-      const c = box.getCenter(new THREE.Vector3());
+      const c = c0;
       const meshes = parts.map(([geo, mat]) => {
-        geo.translate(-c.x, 0.4 - box.min.y, -c.z).rotateY(RIDER_YAW).translate(0, 0, -0.3);
+        geo.translate(-c.x, 0.4 - box.min.y, -c.z).rotateY(RIDER_YAW).translate(0, 0, SEAT_Z);
         const m = new THREE.InstancedMesh(geo, mat, Math.ceil(RIDERS_MAX / ids.length) + 1);
         m.count = 0;
         m.frustumCulled = false;
@@ -351,9 +400,10 @@ export function setupCity(o) {
       let hx = 0,
         hz = 0,
         hn = 0;
+      let top = 0; // of the head as it is now, leaning
+      for (const [geo] of parts) for (let a = geo.attributes.position.array, i = 1; i < a.length; i += 3) top = Math.max(top, a[i]);
       for (const [geo] of parts) {
-        const a = geo.attributes.position.array,
-          top = 0.4 + box.max.y - box.min.y;
+        const a = geo.attributes.position.array;
         for (let i = 0; i < a.length; i += 3)
           if (a[i + 1] > top - 0.1) {
             hx += a[i];
@@ -362,7 +412,7 @@ export function setupCity(o) {
           }
       }
       const helmet = new THREE.InstancedMesh(
-        new THREE.SphereGeometry(0.128, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.56).translate(hx / hn, 0.4 + box.max.y - box.min.y - 0.1, hz / hn),
+        new THREE.SphereGeometry(0.128, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.56).translate(hx / hn, top - 0.1, hz / hn),
         new THREE.MeshStandardMaterial({ color: [0xe8e8e4, 0x1d1d20, 0xb3261e, 0x2a4f8f][sets.length % 4], roughness: 0.3 }),
         Math.ceil(RIDERS_MAX / ids.length) + 1,
       );
@@ -374,6 +424,23 @@ export function setupCity(o) {
     }
     TRAFFIC.riderSets = sets;
     WK.q.grace = performance.now() + 3000;
+  }
+  const ZEBRA = 10.5, // metres from a crossing's middle to its zebra marks
+    STOP = ZEBRA + 3.6, // and to where the first vehicle waits
+    SIGNAL = 20; // seconds of green each way
+  /** Whether a crossing of phase `h` shows green to the roads of `axis` (0 north-south, 1 east-west). */
+  const greenFor = (h, axis, t) => (Math.floor(t / SIGNAL) + h + axis) % 2 === 0;
+  function signalApply() {
+    const lit = new THREE.Color(1, 1, 1),
+      off = new THREE.Color(0.1, 0.1, 0.1);
+    for (const [meshes, red] of [
+      [CITY.signals.red, true],
+      [CITY.signals.green, false],
+    ])
+      for (const m of meshes) {
+        m.userData.items.forEach(([, , axis, h], i) => m.setColorAt(i, greenFor(h, axis, TRAFFIC.t) !== red ? lit : off));
+        m.instanceColor.needsUpdate = true;
+      }
   }
   const BIKE_FAR = 400,
     CAR_FAR = 700; // metres from the player within which the traffic is drawn
@@ -408,20 +475,32 @@ export function setupCity(o) {
     }
     if (CITY.fine) CITY.fine.visible = !!WK.on;
     if (!CITY.group?.parent || !WK.on || !TRAFFIC.list.length) return;
-    if (!TRAFFIC.riderSets && !TRAFFIC.noRiders && o.PPL?.loaded && window.WALK?.clips?.[RIDER_CLIP]) {
-      try {
-        bakeRiders();
-      } catch (e) {
-        TRAFFIC.noRiders = true; // the plain figures stay
-        console.warn("city riders", e);
-      }
-    }
+    if (!TRAFFIC.riderLoad && o.PPL?.loaded && window.WALK?.clips?.[RIDER_CLIP])
+      TRAFFIC.riderLoad = o
+        .whileAlive(officePeople(o.ASSETS, RIDER_IDS))
+        .then(bakeRiders)
+        .catch((e) => console.warn("city riders", e)); // the plain figures stay
     for (const set of TRAFFIC.riderSets ?? []) set.n = 0;
     let real = 0;
     const me = WK.fly ? WK.flyPos : WK.pos;
     const counts = { bike: 0, car: 0 };
+    TRAFFIC.t = (TRAFFIC.t ?? 0) + dt;
+    if (CITY.signals && CITY.sigTick !== (CITY.sigTick = Math.floor(TRAFFIC.t / SIGNAL))) signalApply();
     for (const v of TRAFFIC.list) {
-      v.d += v.speed * dt * v.dir;
+      // red ahead: it waits behind the stop line
+      let go = true;
+      const jn = v.road.jn;
+      if (jn) {
+        const ni = v.dir > 0 ? v.i + 1 : v.i,
+          h = jn[ni];
+        if (h >= 0 && !(h & (v.dir > 0 ? 4 : 8))) {
+          const far = Math.abs(v.road.cum[ni] - v.d) - STOP - v.gap,
+            a = v.road.pts[v.i],
+            b = v.road.pts[v.i + 1];
+          go = far < 0 || far > 2 || greenFor(h & 1, Math.abs(b[1] - a[1]) > Math.abs(b[0] - a[0]) ? 0 : 1, TRAFFIC.t);
+        }
+      }
+      if (go) v.d += v.speed * dt * v.dir;
       const L = v.road.len;
       if (v.d > L) (v.d = L), (v.dir = -1);
       else if (v.d < 0) (v.d = 0), (v.dir = 1);
@@ -1185,6 +1264,26 @@ export function setupCity(o) {
         return Math.min(8, Math.max(0, Math.min(s, sp.len - s)) * 0.12);
       };
     }
+    // the crossings of two wide roads: traffic lights stand there, zebra marks cross each arm, the traffic stops on red
+    const jKey = (p) => Math.round(p[0]) + "," + Math.round(p[1]),
+      JUNC = new Map();
+    {
+      const ends = new Map();
+      for (const r of D.roads) if (r.w >= 9 && !r.bridge) for (const p of r.pts) ends.set(jKey(p), (ends.get(jKey(p)) ?? 0) + 1);
+      let h = 0;
+      for (const [k, n] of ends) if (n >= 2) JUNC.set(k, h++ % 2); // half of them run the other phase
+    }
+    const JPTS = [...JUNC.keys()].map((k) => toO(k.split(",").map(Number)));
+    /**
+     * Whether the arm from crossing `j` towards `n` is clear `d` metres out: a wide road's two carriageways cross as
+     * two points close together, and marks or a stop line there would lie inside the other one's crossing.
+     */
+    const armClear = (j, n, d) => {
+      const L = Math.hypot(n[0] - j[0], n[1] - j[1]) || 1,
+        x = j[0] + ((n[0] - j[0]) / L) * d,
+        z = j[1] + ((n[1] - j[1]) / L) * d;
+      return !JPTS.some((p) => Math.hypot(p[0] - j[0], p[1] - j[1]) > 2 && Math.hypot(p[0] - x, p[1] - z) < 16);
+    };
     for (const r of D.roads) {
       const pts = r.pts.map(toO);
       if (pts.every(inside)) continue;
@@ -1261,6 +1360,23 @@ export function setupCity(o) {
             );
           }
         }
+        // each arm of a crossing: zebra bars 10.5 m out, a stop line on the arriving side behind them
+        if (!r.bridge)
+          for (let i = 0; i < pts.length; i++) {
+            if (!JUNC.has(jKey(r.pts[i]))) continue;
+            for (const n of [i - 1, i + 1]) {
+              if (!pts[n]) continue;
+              const [jx, jz] = pts[i],
+                L = Math.hypot(pts[n][0] - jx, pts[n][1] - jz);
+              if (L < ZEBRA + 6 || !armClear(pts[i], pts[n], ZEBRA)) continue;
+              const ux = (pts[n][0] - jx) / L,
+                uz = (pts[n][1] - jz) / L,
+                at = (d, k) => [jx + ux * d - uz * k, jz + uz * d + ux * k];
+              for (let k = -r.w / 2 + 0.5; k <= r.w / 2 - 0.5; k += 0.9) ribbon(mark, [at(ZEBRA - 1.5, k), at(ZEBRA + 1.5, k)], 0.45, G0 + 0.076);
+              // arriving traffic drives towards the crossing on its right: the side of -k here
+              ribbon(mark, [at(ZEBRA + 2.6, -r.w / 4), at(ZEBRA + 2.9, -r.w / 4)], r.w / 2 - 0.4, G0 + 0.076);
+            }
+          }
       }
     }
     // buildings: shopfront strip, upper floors, roof; towers in glass
@@ -1429,8 +1545,11 @@ export function setupCity(o) {
         const k = Math.floor(it[0] / 200) + "," + Math.floor(it[1] / 200);
         (cells.get(k) ?? cells.set(k, []).get(k)).push(it);
       }
+      const made = [];
       for (const [k, items] of cells) {
         const m = new THREE.InstancedMesh(geo, mat, items.length);
+        m.userData.items = items;
+        made.push(m);
         items.forEach((it, i) => {
           m.setMatrixAt(i, place(it));
           if (colour) m.setColorAt(i, colour(it));
@@ -1440,6 +1559,7 @@ export function setupCity(o) {
         CITY.chunks.push({ m, cx, cz, far2: (far + 142) ** 2 }); // to the cell's far corner
         parent.add(m);
       }
+      return made;
     };
     // the water tanks: stainless steel or blue plastic, in the cells
     for (const steel of [true, false])
@@ -1636,32 +1756,29 @@ export function setupCity(o) {
         fine.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x1b1c1f })));
       }
     }
-    // traffic lights at crossings of two wide roads: a pole at each corner with the three lamps
+    // traffic lights at crossings of two wide roads: a pole at two corners, one for each way, red over green
     {
-      const ends = new Map(),
-        lights = [];
+      const lights = [];
       for (const r of D.roads) {
         if (r.w < 9 || r.bridge) continue;
         for (const p of r.pts) {
-          const k = p.map((v) => Math.round(v)).join(",");
-          ends.set(k, (ends.get(k) ?? 0) + 1);
+          const h = JUNC.get(jKey(p));
+          if (h === undefined || h > 1) continue;
+          JUNC.set(jKey(p), h + 2); // once per crossing (the phase stays in the low bit)
+          const [x, z] = toO(p);
+          if (inside([x, z])) continue;
+          for (const [dx, dz, axis] of [
+            [9, 9, 0],
+            [-9, -9, 1],
+          ])
+            if (!gridHit(x + dx, z + dz)) lights.push([x + dx, z + dz, axis, h]);
         }
       }
-      for (const [k, n] of ends) {
-        if (n < 2) continue;
-        const [e, nn] = k.split(",").map(Number),
-          [x, z] = toO([e, nn]);
-        if (inside([x, z])) continue;
-        for (const [dx, dz] of [
-          [9, 9],
-          [-9, -9],
-        ])
-          if (!gridHit(x + dx, z + dz)) lights.push([x + dx, z + dz]);
-      }
+      const lamp = (y, hex) => inst(new THREE.SphereGeometry(0.11, 8, 6).translate(0, y, 0.16), new THREE.MeshBasicMaterial({ color: hex }), lights, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)), () => white);
       inst(new THREE.CylinderGeometry(0.09, 0.1, 4.2, 6).translate(0, 2.1, 0), new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.5 }), lights, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)));
       inst(new THREE.BoxGeometry(0.36, 1.1, 0.3).translate(0, 4.6, 0), new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.6 }), lights, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)));
-      inst(new THREE.SphereGeometry(0.11, 8, 6).translate(0, 4.95, 0.16), new THREE.MeshBasicMaterial({ color: 0xff3b30 }), lights, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)));
-      inst(new THREE.SphereGeometry(0.11, 8, 6).translate(0, 4.25, 0.16), new THREE.MeshBasicMaterial({ color: 0x34c759 }), lights, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)));
+      CITY.signals = { red: lamp(4.95, 0xff3b30), green: lamp(4.25, 0x34c759) };
+      CITY.sigTick = -1;
     }
     // traffic: on the roads of 6 m and more; motorbikes outnumber cars as in Da Nang
     {
@@ -1673,7 +1790,14 @@ export function setupCity(o) {
         const cum = [0];
         for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
         if (cum.at(-1) < 30) continue;
-        roadsT.push({ pts, cum, len: cum.at(-1), w: r.w });
+        // its points that are crossings with lights: the phase there
+        // (+4: no stopping when arriving from the point before, +8: from the point after; armClear)
+        const stopless = (i, n) => !pts[n] || !armClear(pts[i], pts[n], STOP);
+        const jn =
+          r.w >= 9 && r.pts.some((p) => JUNC.has(jKey(p)))
+            ? r.pts.map((p, i) => (JUNC.has(jKey(p)) ? (JUNC.get(jKey(p)) % 2) + (stopless(i, i - 1) ? 4 : 0) + (stopless(i, i + 1) ? 8 : 0) : -1))
+            : null;
+        roadsT.push({ pts, cum, len: cum.at(-1), w: r.w, jn });
       }
       TRAFFIC.list = [];
       let s = 1;
@@ -1691,6 +1815,7 @@ export function setupCity(o) {
             i: 0,
             speed: bike ? 8 + rr() * 4 : 10 + rr() * 4,
             lane: road.w / 4 + (bike ? 0.6 + rr() * 0.8 : 0),
+            gap: rr() * 12, // how far behind the stop line it waits. ponytail: no queue; a car may wait inside another
           });
         }
       }

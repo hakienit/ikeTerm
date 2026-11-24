@@ -418,9 +418,12 @@ ngoài vẫn giả và nhỏ quá".
   drawn, and the roof tanks are in the 200 m cells: 0.69 million triangles, 60 frames a second plain. The effects at 2×
   still give 25, at 1× 60, so the quality steps got a first step, "thin": level 0 with every effect at one pixel per
   screen point, before the plain scene of level 1. Out in the city the governor settles there at 60.
+  Step 7 done 2026-11-24: the riders near the player wear street clothes (four `_Adult_` models read for them), lean
+  to the handlebar and hold its grips (a two-bone reach before the bake); at the crossings of two wide roads each arm
+  has zebra marks and a stop line, the lights turn every 20 s (half the crossings on the other phase) and the traffic
+  waits on red. No queue yet: each vehicle waits at its own distance behind the line.
   Scope (user, 2026-11-23): only the Da Nang game area is made real for now; other cities wait until asked.
-  Open: crossings' zebra marks, bus stops, the dragon's fire and water show, traffic stopping at the lights, real
-  reflections on the river, riders' hands on the handlebar, casual clothes for riders.
+  Open: bus stops, the dragon's fire and water show, real reflections on the river, a queue at the lights.
 
 ## Skipped, with the reason
 
