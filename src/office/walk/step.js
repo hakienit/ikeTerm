@@ -49,7 +49,9 @@ export function setupStep(o) {
     WK.flyPos.addScaledVector(WK.vel, dt);
     WK.flyPos.x = Math.max(B.x0 - 8, Math.min(B.x1 + 8, WK.flyPos.x));
     WK.flyPos.z = Math.max(B.z0 - 8, Math.min(B.z1 + 8, WK.flyPos.z));
-    WK.flyPos.y = Math.max(0.8, Math.min(Math.max(32, B.y1 + 4), WK.flyPos.y));
+    // (out in the city the flight goes up to 400 m: high enough to see a bridge whole, or the river from bank to bank)
+    WK.flyPos.y = Math.max(0.8, Math.min(Math.max(32, B.y1 + 4, WK.outside && o.CITY?.group ? 400 : 0), WK.flyPos.y));
+    if (WK.flyPos.y > 60 && wWant.lengthSq() > 0) WK.flyPos.addScaledVector(WK.vel, dt * Math.min(3, WK.flyPos.y / 60 - 1)); // and faster the higher it is
     if (WK.vel.lengthSq() > 0.01) WK.until = Math.max(WK.until, performance.now() + 250);
     WK.cam.position.copy(WK.flyPos);
     WK.cam.lookAt(WK.flyPos.x + wFwd.x, WK.flyPos.y + wFwd.y, WK.flyPos.z + wFwd.z);

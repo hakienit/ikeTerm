@@ -1146,12 +1146,13 @@ export function setupCity(o) {
   const glassFacade = () =>
     canvasTex(256, 212, (g, w, h) => {
       const gl = g.createLinearGradient(0, 0, w, h);
-      gl.addColorStop(0, "#6f8ea3");
-      gl.addColorStop(0.55, "#2f4656");
-      gl.addColorStop(1, "#486577");
+      // (pale blue: the towers by the Hàn are light glass and white, not dark blocks)
+      gl.addColorStop(0, "#b3cbdb");
+      gl.addColorStop(0.55, "#7fa2b9");
+      gl.addColorStop(1, "#98b8cb");
       g.fillStyle = gl;
       g.fillRect(0, 0, w, h);
-      g.fillStyle = "#2a3238";
+      g.fillStyle = "#e9edef"; // the floor's white band
       g.fillRect(0, h - 26, w, 26);
       g.fillStyle = "#b9c3ca";
       for (let x = 0; x <= w; x += 64) g.fillRect(x - 2, 0, 4, h);
@@ -2122,10 +2123,35 @@ export function setupCity(o) {
           w0 = -1;
         }
       }
-      const mid0 = (best[0] + best[1]) / 2,
+      const mid0 = (best[0] + best[1]) / 2 - 35 / br.len, // (35 m to the west: the tail lies on the west abutment, the head stops short of the east bank)
         share = Math.min(1, 666.565 / br.len),
         onWater = (t) => median(Math.min(1, Math.max(0, mid0 + (t - 0.5) * share)));
       CITY.dragonSpan = { water: best, share };
+      // at the east bank a round viewing terrace stands out from each side of the deck (satellite pictures): people
+      // watch the fire from them. ponytail: not walkable (the decks' height map knows only the roads).
+      {
+        const e1 = median(best[1]),
+          e0 = median(best[1] - 0.02),
+          L1 = Math.hypot(e1[0] - e0[0], e1[1] - e0[1]) || 1,
+          ux2 = (e1[0] - e0[0]) / L1,
+          uz2 = (e1[1] - e0[1]) / L1,
+          conc = new THREE.MeshStandardMaterial({ color: 0xc9c5ba, roughness: 0.85 }),
+          railM2 = new THREE.MeshStandardMaterial({ color: 0xe0ac16, roughness: 0.45, metalness: 0.4 });
+        CITY.terraces = [];
+        for (const sd of [-1, 1]) {
+          const x = e1[0] + ux2 * 14 - uz2 * sd * (halfDeck + 7),
+            z = e1[1] + uz2 * 14 + ux2 * sd * (halfDeck + 7),
+            hgt = Math.max(1.2, e1[2] + 0.1),
+            drum = new THREE.Mesh(new THREE.CylinderGeometry(9, 8.4, hgt, 28), conc),
+            rail = new THREE.Mesh(new THREE.TorusGeometry(8.8, 0.06, 5, 40), railM2);
+          drum.position.set(x, G0 + hgt / 2, z);
+          rail.rotation.x = Math.PI / 2;
+          rail.position.set(x, G0 + hgt + 1.1, z);
+          drum.castShadow = drum.receiveShadow = true;
+          g.add(drum, rail);
+          CITY.terraces.push([x, z]);
+        }
+      }
       const dragon = buildDragon(onWater, G0, steelY, halfDeck, gapDeck);
       CITY.dragonDeck = { half: halfDeck, gap: gapDeck }; // for the checks
       g.add(dragon);
@@ -2198,7 +2224,7 @@ export function setupCity(o) {
       shopU: facadeM(tex.shopU, { emissiveMap: litTex(8, 8, [[23, 15, 82, 68]], 0.42, WARM), ...glowOff }),
       hall: facadeM(tex.hall, { roughness: 0.9 }),
       block: facadeM(tex.block, { emissiveMap: litTex(8, 8, [[11, 20, 49, 56], [68, 20, 49, 56]], 0.4, WARM), ...glowOff }),
-      glass: facadeM(tex.glass, { roughness: 0.12, metalness: 0.55, envMapIntensity: 1.3, emissiveMap: litTex(4, 16, [0, 1, 2, 3].map((k) => [k * 32 + 2, 2, 28, 88]), 0.3, COOL), ...glowOff }),
+      glass: facadeM(tex.glass, { roughness: 0.2, metalness: 0.25, envMapIntensity: 1.0, emissiveMap: litTex(4, 16, [0, 1, 2, 3].map((k) => [k * 32 + 2, 2, 28, 88]), 0.3, COOL), ...glowOff }),
       roof: facadeM(tex.roof, { roughness: 0.95 }),
     };
     // the walls' u runs right to left seen from the street: the textures are mirrored so that the signs read
@@ -2710,6 +2736,28 @@ export function setupCity(o) {
         if (!inside(bed) && !gridHit(bed[0], bed[1])) {
           near(kit.flowerBed, [[bed[0], bed[1], 0]], turned);
           CITY.flowerBed = bed;
+        }
+        // Rose Square (Quảng trường Hoa Hồng) on the east bank north of the Trần Thị Lý Bridge, where the map labels
+        // it. ponytail: no picture of the square itself was found; a round paved place with beds of roses.
+        const ll = (lat, lon) => toO([(lon - m.origin.lon) * 111320 * Math.cos((m.origin.lat * Math.PI) / 180), (lat - m.origin.lat) * 110540]);
+        let rose = ll(16.05432, 108.22983);
+        for (let k = 0; k < 40 && (gridHit(rose[0], rose[1]) || onRoad(rose[0], rose[1])); k++) rose = [rose[0], rose[1] + 3]; // inland: the office's +z is east
+        if (!gridHit(rose[0], rose[1]) && !inside(rose)) {
+          const disc = new THREE.Mesh(new THREE.CircleGeometry(20, 40).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xd9cfb8, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -12 }));
+          disc.position.set(rose[0], G0 + 0.03, rose[1]);
+          disc.receiveShadow = true;
+          g.add(disc);
+          near(kit.flowerBed, [[rose[0], rose[1], 0], ...[0, 1, 2, 3, 4, 5].map((k) => [rose[0] + Math.cos(k * 1.047) * 13, rose[1] + Math.sin(k * 1.047) * 13, k])], ([x, z, k]) => mat4.compose(ps.set(x, G0 + 0.04, z), q.identity(), sc.setScalar(k === 0 && x === rose[0] ? 1 : 0.55)));
+          CITY.pois.push({ name: "Quảng trường Hoa Hồng", kind: "attraction", x: rose[0], z: rose[1], y: 4 });
+          CITY.rose = rose;
+        }
+        // places the map names that have no shape here yet
+        for (const [name, lat, lon] of [
+          ["Công viên Bờ Đông Cầu Rồng", 16.06215, 108.2306],
+          ["Bến tàu Bạch Đằng", 16.0499, 108.2241],
+        ]) {
+          const at3 = ll(lat, lon);
+          if (!inside(at3)) CITY.pois.push({ name, kind: "attraction", x: at3[0], z: at3[1], y: 4 });
         }
       }
       CITY.riverside = { benches: riverside.bench.length, planters: riverside.planter.length, palms: riverside.palm.length };
