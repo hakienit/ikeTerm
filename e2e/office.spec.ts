@@ -1383,6 +1383,8 @@ test("the walk goes up the Dragon Bridge's deck under its dragon, and the city's
   expect(waiting).toBeGreaterThan(0);
   expect(waiting).toBeLessThan(d0.length / 3);
   expect(await page.evaluate(() => (window as any).__walk.city().signals.red.length)).toBeGreaterThan(0);
+  // bus stops on the widest streets; the river has its mirror (drawn only near the water); the dragon can breathe
+  expect(await page.evaluate(() => { const c = (window as any).__walk.city(); return c.busStops > 20 && !!c.mirror && typeof c.breath.breath === "function"; })).toBe(true);
   // the riders near the player are people in street clothes, their hands on the grips
   await expect.poll(() => page.evaluate(() => (window as any).__walk.city().traffic.riderSets?.length), { timeout: 30000 }).toBe(4);
   expect(await page.evaluate(() => ["Male_Adult_02", "Female_Adult_01", "Male_Adult_05", "Female_Adult_03"].every((id) => (window as any).WALK.fbx[id]))).toBe(true);

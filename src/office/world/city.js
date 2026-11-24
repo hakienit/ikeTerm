@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { Reflector } from "three/addons/objects/Reflector.js";
 import { officePeople } from "../catalog.js";
 import { buildCableStay, buildCarp, buildDragon, buildLovePier, dragonSteel, railTex } from "./landmarks.js";
 
@@ -464,6 +465,44 @@ export function setupCity(o) {
         NIGHT.t += dt;
         NIGHT.steelY.emissive.setHSL((0.11 + NIGHT.t * 0.012) % 1, 1, 0.5); // gold first, then round the colours
         NIGHT.waterTex.offset.y = (NIGHT.t * 0.0035) % 1; // the reflections drift
+      }
+      // the river mirrors the city only where it shows and can be afforded (the nearness is read once a second)
+      if (CITY.mirror) {
+        const M = CITY.mirror;
+        if ((M.userData.tick = (M.userData.tick ?? 0) - dt) < 0) {
+          M.userData.tick = 1;
+          M.userData.close = M.userData.near.some((p) => (p[0] - me.x) ** 2 + (p[1] - me.z) ** 2 < 350 ** 2);
+        }
+        if (M.visible && WK.q.slow > 400) M.userData.rest = performance.now() + 300000; // too dear here: before the quality steps down for it
+        const on = !!WK.on && !!WK.outside && WK.q.level === 0 && M.userData.close && performance.now() > (M.userData.rest ?? 0);
+        M.visible = on;
+        CITY.water.visible = !on;
+        if (on) {
+          const u = M.material.uniforms;
+          // drawn again only when the camera has moved, and then every fourth frame: standing at the rail costs
+          // nothing, walking shows the reflection a few frames late (the ripples hide it)
+          const ud = M.userData,
+            e = WK.cam?.matrixWorld.elements;
+          ud.age = (ud.age ?? 9) + 1;
+          // (and every 90 frames anyway: the dragon's colours turn, the hour changes)
+          if (e && ud.age >= 4 && (ud.age > 90 || !(ud.seen && e.every((v, i) => Math.abs(v - ud.seen[i]) < 1e-4)))) {
+            ud.seen = e.slice();
+            ud.age = 0;
+            ud.drawn = (ud.drawn ?? 0) + 1;
+            ud.draw(o.renderer, scene, WK.cam);
+          }
+          u.time.value += dt;
+          if (scene.fog) (u.fogColor.value.copy(scene.fog.color), (u.fogNear.value = scene.fog.near ?? 1), (u.fogFar.value = scene.fog.far ?? 2000));
+        }
+      }
+      // The Dragon Bridge's show, by night, every two minutes while the player is within sight of the head: fire in
+      // bursts for 18 s, then water for 18 s (the real one: weekend evenings at nine).
+      if (CITY.breath?.breath && WK.on) {
+        const t = NIGHT.t % 120,
+          near = CITY.breath.head.distanceToSquared(me) < 900 ** 2;
+        CITY.show = night && near ? (t < 18 ? (t % 3 < 2 ? "fire" : null) : t > 20 && t < 38 ? "water" : null) : null;
+        CITY.breath.breath(dt, CITY.show);
+        if (CITY.show) o.walkWake?.(500); // the show plays on while the player stands and watches
       }
     }
     if (CITY.group && !CITY.photos && o.PPL?.ktx2) swapPhotos();
@@ -1188,11 +1227,88 @@ export function setupCity(o) {
       const m = new THREE.Mesh(mergeGeos(geos), mat);
       m.receiveShadow = true;
       g.add(m);
+      return m;
     };
     // the river: deep green-blue, glossy, set below the banks
     const waterTex = riverTex();
     const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.22, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.2, envMapIntensity: 0.55, emissive: 0xffffff, emissiveMap: waterTex, emissiveIntensity: 0 });
-    flatShapes(D.water, G0 + 0.012, waterM); // over the paved ground plane (below it, the plane hid the river)
+    CITY.water = flatShapes(D.water, G0 + 0.012, waterM); // over the paved ground plane (below it, the plane hid the river)
+    // The river as a mirror (quality level 0, the player near the water; stepCity): the scene drawn once more from
+    // under the surface, rippled, weighed by the angle of view over the water's own green. Elsewhere the plain water.
+    // ponytail: one more draw of the city, 6 to 8 ms in Chrome on the M2 whatever its size or what is hidden (measured
+    // 2026-11-24: the 16,000 buildings' vertices): 60 frames a second become about 45 at the river. It rests for five
+    // minutes when frames run long. So it is drawn again only when the camera has moved, every fourth frame (stepCity).
+    // Cells for the buildings did not help: the mirror looks at the far bank, and more draw calls cost more.
+    {
+      const geos = [],
+        near = [];
+      for (const ring of D.water) {
+        const pts = ring.map(toO);
+        if (pts.length < 3) continue;
+        geos.push(new THREE.ShapeGeometry(new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)))));
+        // points along the banks every 60 m or so (a bank is often one long edge)
+        pts.forEach((a, i) => {
+          const b = pts[(i + 1) % pts.length],
+            n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 60);
+          for (let k = 0; k < n; k++) near.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+        });
+      }
+      CITY.mirror = null;
+      if (geos.length) {
+        const mirror = new Reflector(mergeGeos(geos), {
+          multisample: 0,
+          textureWidth: 1024,
+          textureHeight: 512,
+          shader: {
+            name: "RiverMirror",
+            uniforms: {
+              color: { value: null },
+              tDiffuse: { value: null },
+              textureMatrix: { value: null },
+              time: { value: 0 },
+              deep: { value: new THREE.Color(0x163a44) },
+              fogColor: { value: new THREE.Color() },
+              fogNear: { value: 1 },
+              fogFar: { value: 2000 },
+            },
+            vertexShader: `uniform mat4 textureMatrix; varying vec4 vUv; varying vec3 vW;
+              void main() { vUv = textureMatrix * vec4(position, 1.0); vW = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+            fragmentShader: `uniform sampler2D tDiffuse; uniform vec3 deep; uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; uniform float time;
+              varying vec4 vUv; varying vec3 vW;
+              void main() {
+                vec2 rip = vec2(sin(vW.x * 0.9 + time * 1.3) + sin(vW.z * 1.7 - time * 0.9), cos(vW.z * 0.8 + time * 1.1) + sin(vW.x * 2.1 + time * 0.7));
+                vec3 toEye = cameraPosition - vW; float dist = length(toEye);
+                vec4 uv = vUv; uv.xy += rip * 0.0025 * uv.w * min(1.0, 50.0 / dist); // far ripples are finer than a pixel: they only shimmer
+                vec3 refl = texture2DProj(tDiffuse, uv).rgb;
+                float fres = 0.1 + 0.9 * pow(1.0 - max(toEye.y / dist, 0.0), 4.0);
+                vec3 col = mix(deep, refl, fres);
+                col = mix(col, fogColor, smoothstep(fogNear, fogFar, dist));
+                gl_FragColor = vec4(col, 1.0);
+                #include <tonemapping_fragment>
+                #include <colorspace_fragment>
+              }`,
+          },
+        });
+        mirror.rotation.x = -Math.PI / 2;
+        mirror.position.y = G0 + 0.012;
+        mirror.visible = false;
+        // drawn once a frame by stepCity, not by the mirror's own hook: the passes of the post-processing draw the scene
+        // again, and each of them would draw the reflection again
+        const draw = mirror.onBeforeRender;
+        mirror.onBeforeRender = () => {};
+        mirror.userData.draw = (...a) => {
+          // without the street's small things and the traffic: they are half of the draw and do not read in rippled water
+          // nor the flat ground and streets, which a river never shows from the bank
+          // nor the office and the people in it, behind its walls
+          const hide = [CITY.fine, CITY.ground, CITY.roadMesh, CITY.walkMesh, o.world].filter((ob) => ob?.visible);
+          for (const ob of hide) ob.visible = false;
+          draw.apply(mirror, a);
+          for (const ob of hide) ob.visible = true;
+        };
+        mirror.userData.near = near;
+        g.add((CITY.mirror = mirror));
+      }
+    }
     flatShapes(D.green, G0 + 0.02, new THREE.MeshStandardMaterial({ color: 0x5f8546, roughness: 0.95 }));
     // roads: a pavement ribbon under each (the sidewalks and kerbs), the carriageway over it, lane marks on wide ones
     const road = bucket(),
@@ -1464,7 +1580,9 @@ export function setupCity(o) {
         const q2 = along(twin, t);
         return [(p[0] + q2[0]) / 2, (p[1] + q2[1]) / 2, Math.max(p[2], q2[2])];
       };
-      g.add(buildDragon(median, G0, steelY));
+      const dragon = buildDragon(median, G0, steelY);
+      g.add(dragon);
+      CITY.breath = dragon.userData;
       CITY.dragon = { west: median(0.05).slice(0, 2) }; // where its tail stands (e2e walks up the deck from there)
     }
     for (const [name, sp] of spans) {
@@ -1724,6 +1842,53 @@ export function setupCity(o) {
       }
     }
     const inst = (geo, mat, list, place, colour) => chunked(fine, geo, mat, list, place, 170, colour);
+    // bus stops on the widest streets, one about every 380 m on alternating sides: a shelter with a glass back, a
+    // bench, an advertising panel and the blue stop sign, open to the road
+    {
+      const stops = [];
+      let side = 1;
+      for (const r of D.roads) {
+        if (r.w < 11 || r.bridge) continue;
+        const pts = r.pts.map(toO);
+        let next = 120,
+          acc = 0;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [ax, az] = pts[i],
+            L = Math.hypot(pts[i + 1][0] - ax, pts[i + 1][1] - az) || 1,
+            ux = (pts[i + 1][0] - ax) / L,
+            uz = (pts[i + 1][1] - az) / L;
+          for (; next < acc + L; next += 380) {
+            const d = next - acc,
+              off = r.w / 2 + 2.6,
+              x = ax + ux * d - uz * off * side,
+              z = az + uz * d + ux * off * side;
+            if (inside([x, z]) || gridHit(x, z) || JPTS.some((p) => Math.hypot(p[0] - x, p[1] - z) < 30)) continue;
+            stops.push([x, z, Math.atan2(uz * side, -ux * side)]); // +z towards the road
+            side = -side;
+          }
+          acc += L;
+        }
+      }
+      CITY.busStops = stops.length;
+      const steel = 0x3a3f45;
+      inst(
+        colGeo([
+          ...[-1.9, 1.9].map((x) => [box3(0.08, 2.5, 0.08, x, 1.25, -0.6), steel]),
+          [box3(4.3, 0.08, 1.6, 0, 2.52, -0.05), 0x1f6f8f], // the roof
+          [box3(3.7, 1.7, 0.03, 0, 1.3, -0.6), 0xa9c3cf], // the glass back
+          [box3(2.4, 0.06, 0.4, 0, 0.48, -0.32), 0x8a5a34], // the bench
+          ...[-1.0, 1.0].map((x) => [box3(0.06, 0.48, 0.36, x, 0.24, -0.32), steel]),
+          [box3(0.08, 1.9, 1.1, 1.9, 1.2, -0.05), 0xf2efe6], // the advertising panel
+          [box3(0.1, 1.3, 0.8, 1.9, 1.25, -0.05), 0xd9482b],
+          [new THREE.CylinderGeometry(0.035, 0.035, 2.8, 6).translate(-2.6, 1.4, 0.3), steel], // the stop's sign
+          [box3(0.5, 0.5, 0.04, -2.6, 2.55, 0.3), 0x1c56b0],
+          [box3(0.3, 0.16, 0.05, -2.6, 2.58, 0.3), 0xffffff],
+        ]),
+        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 }),
+        stops,
+        ([x, z, a]) => mat4.compose(ps.set(x, G0 + 0.03, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(1, 1, 1)),
+      );
+    }
     const bikeCols = [0xb8bcc4, 0x23262b, 0x9b1c1c, 0x1f3f78, 0xe7e2d6, 0x5a5f66].map((c) => new THREE.Color(c));
     inst(
       scooterGeo(),

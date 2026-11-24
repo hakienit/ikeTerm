@@ -169,7 +169,76 @@ export function buildDragon(at, y0, steel) {
     tail.add(blade);
   }
   G.add(tail);
-  dragonHead().applyMatrix4(frame(N, 0));
+  const head = dragonHead();
+  head.applyMatrix4(frame(N, 0));
+  // The show (the real one: fire, then water, from the mouth): points flung forward from the jaws, in the head's own
+  // frame. `mode` "fire" | "water" | null; the last ones fly out after it ends.
+  // ponytail: 600 points on the CPU, no lighting of the bridge by the fire; a shader and a light if it reads flat.
+  {
+    const MAXP = 600,
+      pp = new Float32Array(MAXP * 3).fill(1e6),
+      pc = new Float32Array(MAXP * 3),
+      vel = new Float32Array(MAXP * 3),
+      life = new Float32Array(MAXP),
+      span = new Float32Array(MAXP),
+      wet = new Uint8Array(MAXP);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pp, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(pc, 3));
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = 64;
+    const cx = cv.getContext("2d"),
+      gr = cx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, "rgba(255,255,255,1)");
+    gr.addColorStop(0.4, "rgba(255,255,255,0.45)");
+    gr.addColorStop(1, "rgba(255,255,255,0)");
+    cx.fillStyle = gr;
+    cx.fillRect(0, 0, 64, 64);
+    const pts = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({ size: 2.6, map: new THREE.CanvasTexture(cv), vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+    );
+    pts.frustumCulled = false;
+    pts.visible = false;
+    head.add(pts);
+    let next = 0,
+      alive = 0;
+    const hot = new THREE.Color(),
+      A = new THREE.Color(0xfff0b0),
+      B = new THREE.Color(0xff5a10),
+      W = new THREE.Color(0x9fc8e6);
+    G.userData.breath = (dt, mode) => {
+      if (!mode && !alive) return void (pts.visible = false);
+      pts.visible = true;
+      for (let n = mode ? Math.ceil(dt * 260) : 0; n > 0; n--) {
+        const i = next++ % MAXP,
+          w = mode === "water";
+        pp.set([(Math.random() - 0.5) * 0.8, -0.3 + (Math.random() - 0.5) * 0.6, 6.4], i * 3);
+        vel.set([(Math.random() - 0.5) * (w ? 5 : 6), (w ? 5 : 1) + (Math.random() - 0.5) * 5, (w ? 24 : 30) + Math.random() * 8], i * 3);
+        span[i] = life[i] = w ? 2.4 : 0.8 + Math.random() * 0.5;
+        wet[i] = +w;
+      }
+      alive = 0;
+      for (let i = 0; i < MAXP; i++) {
+        if (life[i] <= 0) continue;
+        life[i] -= dt;
+        if (life[i] <= 0) {
+          pp[i * 3 + 1] = 1e6; // out of sight
+          continue;
+        }
+        alive++;
+        const k = life[i] / span[i];
+        vel[i * 3 + 1] += (wet[i] ? -9.8 : 3) * dt; // water falls, fire rises
+        if (!wet[i]) vel[i * 3 + 2] *= 1 - dt * 1.6; // and the flame slows in the air
+        for (let a = 0; a < 3; a++) pp[i * 3 + a] += vel[i * 3 + a] * dt;
+        if (wet[i]) hot.copy(W).multiplyScalar(0.16 * Math.min(1, k * 3));
+        else hot.copy(B).lerp(A, k * k).multiplyScalar(0.3 * Math.min(1, k * 2.5)); // many overlap, and they add up
+        pc.set([hot.r, hot.g, hot.b], i * 3);
+      }
+      geo.attributes.position.needsUpdate = geo.attributes.color.needsUpdate = true;
+    };
+    G.userData.head = P[N].clone();
+  }
   fin.frustumCulled = rod.frustumCulled = false; // their instances lie along the whole bridge
   return G;
 

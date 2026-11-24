@@ -423,7 +423,15 @@ ngoài vẫn giả và nhỏ quá".
   has zebra marks and a stop line, the lights turn every 20 s (half the crossings on the other phase) and the traffic
   waits on red. No queue yet: each vehicle waits at its own distance behind the line.
   Scope (user, 2026-11-23): only the Da Nang game area is made real for now; other cities wait until asked.
-  Open: bus stops, the dragon's fire and water show, real reflections on the river, a queue at the lights.
+  Step 8 done 2026-11-24: bus stops on the widest streets (a shelter with a glass back, a bench, an advertising panel,
+  the blue sign; about 100, one every 380 m on alternating sides); the Dragon Bridge's show by night, every two minutes
+  while the head is within 900 m: fire in bursts for 18 s, then water for 18 s (600 points flung from the jaws,
+  `landmarks.js`); the river mirrors the city (three's `Reflector` with a rippled, angle-weighed water shader) at
+  quality level 0 within 350 m of the water. One draw of the mirror costs 6 to 8 ms (the 16,000 buildings), so it is
+  drawn again only when the camera has moved and then every fourth frame: 60 frames a second standing at the rail.
+  Buildings in 300 m cells were tried and dropped: more draw calls cost more than the culled triangles saved.
+  Open: a queue at the lights, the traffic lights' heads facing their roads, the night sky's stars (they read as
+  dotted patches), buses.
 
 ## Skipped, with the reason
 
