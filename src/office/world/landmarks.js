@@ -510,16 +510,72 @@ export function buildCarp(c, yaw, y) {
   const body = new THREE.BufferGeometry();
   body.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   body.setIndex(idx);
+  // scales: rows of scallops carved into the marble, round the body and along it
+  const uvs = [];
+  for (let k = 0; k <= N; k++) for (let j = 0; j <= SEG; j++) uvs.push((j / SEG) * 10, (k / N) * 22);
+  body.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   body.computeVertexNormals();
-  G.add(new THREE.Mesh(body, marble));
+  const sc = document.createElement("canvas");
+  sc.width = sc.height = 128;
+  const sx = sc.getContext("2d");
+  sx.fillStyle = "#f4f2ec";
+  sx.fillRect(0, 0, 128, 128);
+  for (const [oy, ox] of [
+    [0, 0],
+    [64, 64],
+    [128, 0],
+  ]) {
+    for (let x = ox - 128; x <= 256; x += 128) {
+      const gr = sx.createRadialGradient(x, oy - 64, 40, x, oy - 64, 92);
+      gr.addColorStop(0, "rgba(244,242,236,0)");
+      gr.addColorStop(0.82, "rgba(255,255,255,0.9)");
+      gr.addColorStop(0.93, "rgba(120,116,108,0.9)"); // the scale's shadowed edge
+      gr.addColorStop(1, "rgba(244,242,236,0)");
+      sx.fillStyle = gr;
+      sx.beginPath();
+      sx.arc(x, oy - 64, 92, 0, Math.PI * 2);
+      sx.fill();
+    }
+  }
+  const scaleT = new THREE.CanvasTexture(sc);
+  scaleT.wrapS = scaleT.wrapT = THREE.RepeatWrapping;
+  scaleT.colorSpace = THREE.SRGBColorSpace;
+  const bumpT = new THREE.CanvasTexture(sc);
+  bumpT.wrapS = bumpT.wrapT = THREE.RepeatWrapping;
+  G.add(new THREE.Mesh(body, new THREE.MeshStandardMaterial({ color: 0xffffff, map: scaleT, bumpMap: bumpT, bumpScale: 2.5, roughness: 0.38, metalness: 0.05 })));
+  // the dorsal fin: blades all along the back, tallest at the middle
+  for (let u = 0.1; u < 0.93; u += 0.045) {
+    const pt = spine.getPoint(u),
+      back = new THREE.Vector3().crossVectors(side, spine.getTangent(u)).normalize().negate(),
+      r = 0.5 + 0.75 * Math.sin(Math.PI * Math.min(1, u * 1.15)),
+      hgt = 0.7 + Math.sin(Math.PI * u) * 0.8,
+      fin = new THREE.Mesh(new THREE.ConeGeometry(0.34, hgt, 4).scale(0.22, 1, 1).translate(0, hgt / 2, 0), marble);
+    fin.position.copy(pt).addScaledVector(back, r * 0.92);
+    fin.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), back.clone().add(new THREE.Vector3(0, -0.35, 0)).normalize()); // swept back
+    G.add(fin);
+  }
+  // the head's eyes, brows, nostrils and mane (a dragon's head on a carp's body)
+  {
+    const hd = spine.getPoint(1),
+      dark = new THREE.MeshStandardMaterial({ color: 0x2a2a2c, roughness: 0.3 });
+    for (const s of [-1, 1]) {
+      add(new THREE.SphereGeometry(0.16, 10, 8), s * 0.62, hd.y + 0.55, hd.z + 0.95, 0, 0, 0, dark);
+      add(new THREE.SphereGeometry(0.3, 10, 8).scale(1, 0.55, 1.3), s * 0.6, hd.y + 0.78, hd.z + 0.9, -0.2, 0, s * 0.3); // the brow
+      add(new THREE.SphereGeometry(0.1, 8, 6), s * 0.2, hd.y + 0.45, hd.z + 2.55, 0, 0, 0, dark); // a nostril
+      for (let k = 0; k < 5; k++) add(new THREE.ConeGeometry(0.2, 1.3 - k * 0.12, 4).scale(1, 1, 0.3), s * (0.85 + k * 0.03), hd.y + 0.5 - k * 0.32, hd.z - 0.45 - k * 0.1, -1.25, 0, -s * (0.5 + k * 0.12)); // the mane
+      for (let k = 0; k < 4; k++) add(new THREE.ConeGeometry(0.06, 0.24, 5), s * (0.3 - k * 0.03), hd.y - 0.12, hd.z + 1.2 + k * 0.32, Math.PI); // teeth
+    }
+  }
+  // the breast fins, three blades each, spread like a hand
+  for (const s of [-1, 1]) for (let k = -1; k <= 1; k++) add(new THREE.ConeGeometry(0.36, 1.9, 4).scale(1, 1, 0.22), s * 1.25, 3.5 + k * 0.28, 1.0 + k * 0.3, 0.4 * k, 0, -s * (1.75 + k * 0.18));
+  // a second, higher ring of wave crests curling round the body's foot
+  for (let k = 0; k < 7; k++) {
+    const a = (k / 7) * Math.PI * 2 + 0.3;
+    add(new THREE.TorusGeometry(0.62, 0.3, 8, 14, Math.PI * 1.35), Math.cos(a) * 1.5, 1.75, Math.sin(a) * 1.5 - 0.5, 0, -a + Math.PI / 2, 0.5);
+  }
   // the tail's fan and the fins
   for (let b = -2; b <= 2; b++) add(new THREE.ConeGeometry(0.45, 2.4, 4).scale(0.25, 1, 1), 0, 1.3 + Math.cos(b * 0.5) * 0.4, -2.3 - Math.cos(b * 0.5) * 0.5, -1.9 + b * 0.38, 0, 0);
-  for (const s of [-1, 1]) add(new THREE.ConeGeometry(0.4, 1.6, 4).scale(1, 1, 0.25), s * 1.1, 3.6, 0.9, 0, 0, -s * 1.9);
-  for (let k = 0; k < 7; k++) {
-    const p = spine.getPoint(0.2 + k * 0.1);
-    add(new THREE.ConeGeometry(0.3, 1.0, 4).scale(0.25, 1, 1), 0, p.y + 0.9, p.z - 0.75, -0.7);
-  }
-  // the dragon's head: skull, snout, open jaw, horns, whiskers
+  // the head
   const h = spine.getPoint(1);
   add(new THREE.SphereGeometry(0.95, 14, 10).scale(1, 0.95, 1.2), 0, h.y + 0.2, h.z + 0.3);
   add(new THREE.CylinderGeometry(0.4, 0.75, 1.9, 8).rotateX(Math.PI / 2), 0, h.y + 0.3, h.z + 1.7, -0.25);

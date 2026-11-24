@@ -430,6 +430,8 @@ ngoài vẫn giả và nhỏ quá".
   quality level 0 within 350 m of the water. One draw of the mirror costs 6 to 8 ms (the 16,000 buildings), so it is
   drawn again only when the camera has moved and then every fourth frame: 60 frames a second standing at the rail.
   Buildings in 300 m cells were tried and dropped: more draw calls cost more than the culled triangles saved.
+  The Carp-Dragon statue got carved scales (a drawn map with relief), a dorsal fin along the whole back, a mane, eyes,
+  brows, nostrils, teeth, hand-like breast fins and a second ring of wave crests.
   Open: a queue at the lights, the traffic lights' heads facing their roads, the night sky's stars (they read as
   dotted patches), buses.
 

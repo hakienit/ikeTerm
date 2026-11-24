@@ -1206,7 +1206,7 @@ export function setupCity(o) {
         open(a[0] - 4.8, a[0] + 4.2, a[1] - LEN - 10.5, a[1] - LEN);
         CITY.pier = a;
       }
-      if (c) g.add(buildCarp([c[0], c[1] - 9], Math.PI, G0)); // in the water, facing the river
+      if (c) g.add(buildCarp((CITY.carpAt = [c[0], c[1] - 9]), Math.PI, G0)); // in the water, facing the river
     }
     // ground: the whole area paved, the river and the parks over it
     const span = 4200;
@@ -1870,6 +1870,7 @@ export function setupCity(o) {
         }
       }
       CITY.busStops = stops.length;
+      CITY.busStopsAt = stops; // for the checks
       const steel = 0x3a3f45;
       inst(
         colGeo([
