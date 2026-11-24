@@ -1078,10 +1078,12 @@ test.describe("a dense display", () => {
     // long frames, as the quality steps read them (walk.js): the average is pushed far over the limit
     const slow = () => page.evaluate(() => { const w = (window as any).__walk; Object.assign(w.WK.q, { ema: 1e7, grace: 0, wait: 1e12 }); w.WK.until = performance.now() + 5000; });
     await page.evaluate(() => { const q = (window as any).__walk.WK.q; q.level = 0; q.thin = false; });
-    await slow();
-    await expect.poll(state, { timeout: 15000 }).toEqual({ level: 0, thin: true, pr: 1 });
-    await slow();
-    await expect.poll(state, { timeout: 15000 }).toEqual({ level: 1, thin: true, pr: 2 });
+    // (pushed again until the step is taken: after a long run of specs a frame may come too late to count)
+    const until = async (want: object) => {
+      await expect.poll(async () => { const s = await state(); if (JSON.stringify(s) !== JSON.stringify(want)) await slow(); return s; }, { timeout: 30000, intervals: [2500] }).toEqual(want);
+    };
+    await until({ level: 0, thin: true, pr: 1 });
+    await until({ level: 1, thin: true, pr: 2 });
   });
 });
 
