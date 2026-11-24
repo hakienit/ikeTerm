@@ -864,9 +864,10 @@ export function buildCarp(c, yaw, y) {
 }
 
 /**
- * APEC park's canopy ("the kite flying high"): a white shell over the mapped outline, low along its two sides and
- * lifted at the two ends of its long axis, a crown in the middle. `pts` the outline [x, z], `y` the ground.
- * ponytail: its true section is not drawn from plans; the outline is the mapped one.
+ * APEC park's canopy ("the kite flying high", opened 2022): a white steel shell 11.2 m high that stands on four arched
+ * legs set 20 m by 24 m apart and reaches 12 to 13.5 m beyond them, its rim rising and falling (figures: the steel
+ * contractor's and the city's reports). Drawn over the mapped outline: `pts` [x, z], `y` the ground.
+ * ponytail: the rim's wave and the legs' flare are drawn from descriptions, not from the plans.
  */
 export function buildKite(pts, y) {
   const c = pts.reduce((s, p) => [s[0] + p[0] / pts.length, s[1] + p[1] / pts.length], [0, 0]);
@@ -883,15 +884,14 @@ export function buildKite(pts, y) {
     for (let k = 0; k < n; k++) edge.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
   }
   const R = 8,
-    top = Math.min(15, far * 0.28),
+    top = 11.2,
     pos = [],
-    idx = [];
+    idx = [],
+    rim = (p) => 6.6 + 2.4 * Math.sin(2 * (Math.atan2(p[1] - c[1], p[0] - c[0]) - th0) + 0.6), // two tips up, two down
+    high = (p, t) => top * (1 - t * t) + rim(p) * t * t;
   for (let r = 0; r <= R; r++) {
     const t = r / R;
-    for (const p of edge) {
-      const lift = 0.4 + top * 0.75 * Math.cos(Math.atan2(p[1] - c[1], p[0] - c[0]) - th0) ** 2;
-      pos.push(c[0] + (p[0] - c[0]) * t, y + top * (1 - t * t) + lift * t * t, c[1] + (p[1] - c[1]) * t);
-    }
+    for (const p of edge) pos.push(c[0] + (p[0] - c[0]) * t, y + high(p, t), c[1] + (p[1] - c[1]) * t);
   }
   const n = edge.length;
   for (let r = 0; r < R; r++)
@@ -904,11 +904,27 @@ export function buildKite(pts, y) {
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   geo.setIndex(idx);
   geo.computeVertexNormals();
-  const shell = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xf4f3ee, roughness: 0.45, metalness: 0.1, side: THREE.DoubleSide }));
+  const white = new THREE.MeshStandardMaterial({ color: 0xf4f3ee, roughness: 0.45, metalness: 0.1, side: THREE.DoubleSide });
+  const shell = new THREE.Mesh(geo, white);
   shell.castShadow = shell.receiveShadow = true;
   const G = new THREE.Group();
   G.add(shell);
-  G.userData = { at: c, top };
+  // the four legs: each flares from its foot up into the shell
+  const ux = Math.cos(th0),
+    uz = Math.sin(th0),
+    legs = [];
+  for (const a of [-12, 12])
+    for (const b of [-10, 10]) {
+      const x = c[0] + ux * a - uz * b,
+        z = c[1] + uz * a + ux * b,
+        h = top * (1 - (Math.hypot(a, b) / (far / 2)) ** 2 * 0.5); // about where the shell passes over it
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 0.55, h, 10, 1, true).translate(0, h / 2, 0), white);
+      leg.position.set(x, y, z);
+      leg.castShadow = true;
+      G.add(leg);
+      legs.push([x, z]);
+    }
+  G.userData = { at: c, top, legs };
   return G;
 }
 

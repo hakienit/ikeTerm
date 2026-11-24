@@ -6,7 +6,7 @@
 // The query is docs/ui-sandbox/2026-11-24-danang-osm.overpassql; the answer it gave on 2026-11-24 is kept gzipped in
 // docs/ui-sandbox/assets/2026-11-24-danang-osm.json.gz (gunzip it to a file and pass that).
 // What OSM says and the pack keeps (2026-11-24): a building's kind (`k`: hotel, church, pagoda, school, hospital,
-// university, public, commercial, roof, stadium) and name (`n`); a road's lanes (`ln`) and one-way (`ow`); and per tile
+// university, public, commercial, roof, stadium, museum, canopy) and name (`n`); a road's lanes (`ln`) and one-way (`ow`); and per tile
 // the traffic signals (`s`), bus stops (`bs`, with their names), pedestrian crossings (`cr`), mapped trees (`tr`) and
 // the named places (`l`: cafés, hotels, banks, shops...); the piers out over the water (`pi`: the Love Bridge, the
 // half-moon pier) and the paved squares and riverside walks mapped as areas (`pz`), each with its outline.
@@ -84,7 +84,8 @@ const buildings = [],
   crossings = [],
   trees = [],
   piers = [],
-  plazas = [];
+  plazas = [],
+  museums = [];
 /** A building's kind from its own tags, or undefined for the ordinary ones. */
 const kindOf = (t) => {
   const b = t.building;
@@ -125,6 +126,14 @@ for (const e of els) {
       const c = centroid(pts);
       if (pts.length < 3 || !inArea(c)) continue;
       buildings.push({ id: e.id, pts, h: t.height ? parseFloat(t.height) : t["building:levels"] ? parseFloat(t["building:levels"]) * 3.4 : null, k: kindOf(t), n: t.name });
+    }
+  } else if (t.tourism === "museum" && t.name && outer.length) {
+    // a museum OSM maps as its grounds only (the Cham museum, the city's museum): its house stands in their middle,
+    // on the grounds' outline drawn in to seven tenths
+    for (const pts of outer) {
+      const c = centroid(pts);
+      if (inArea(c)) museums.push({ id: e.id, pts: pts.map(([x, z]) => [c[0] + (x - c[0]) * 0.7, c[1] + (z - c[1]) * 0.7]), h: 7, k: "museum", n: t.name });
+      compounds.push(pts);
     }
   } else if (t.natural === "water" || t.waterway === "riverbank" || t.water === "river") {
     for (const pts of outer) if (pts.some((p) => inArea(p, 300))) water.push(pts), t.water === "river" || t.waterway === "riverbank" ? riverRings.push(pts) : 0;
@@ -312,6 +321,7 @@ for (let x = -HX + 8; x < HX - 8; x += 15)
   }
 
 // ---------- tiles ----------
+buildings.push(...museums); // (after the generated houses: adding them earlier would deal every generated house anew)
 const T = 250,
   tiles = new Map();
 const tile = (x, z) => {

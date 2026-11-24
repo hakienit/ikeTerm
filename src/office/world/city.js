@@ -488,6 +488,16 @@ export function setupCity(o) {
           CITY.poiShown.set(p, l);
         }
       }
+      // the tour boats out in the river go up and down their reach at a walking boat's pace (by the clock: no frame
+      // is drawn for them, they are where they should be whenever one is)
+      for (const b of CITY.cruise ?? []) {
+        const span = b.hi - b.lo,
+          d = (((performance.now() / 1000) * 2.6 + b.at * 7) % (span * 2) + span * 2) % (span * 2),
+          s2 = b.lo + (d < span ? d : span * 2 - d);
+        b.boat.position.x = b.x + b.ax * s2;
+        b.boat.position.z = b.z + b.az * s2;
+        b.boat.rotation.y = b.yaw + (d < span ? 0 : Math.PI);
+      }
       // The Dragon Bridge's show, by night, every two minutes while the player is within sight of the head: fire in
       // bursts for 18 s, then water for 18 s (the real one: weekend evenings at nine).
       if (CITY.breath?.breath && WK.on) {
@@ -1319,6 +1329,15 @@ export function setupCity(o) {
               bz = fz + dz * (d + out) + dx * along;
             if (!gridHit(bx, bz)) continue; // (water is what the grid holds so far)
             const boat = buildBoat();
+            if (along) {
+              // out in the river it cruises: up and down along the bank, 300 m each way at most, as far as there is water
+              // (under the bridges' middles, where the decks are high)
+              let lo = 0,
+                hi = 0;
+              while (hi < 300 && gridHit(bx - dz * (hi + 30), bz + dx * (hi + 30))) hi += 10;
+              while (lo > -300 && gridHit(bx - dz * (lo - 30), bz + dx * (lo - 30))) lo -= 10;
+              if (hi - lo > 60) (CITY.cruise ??= []).push({ boat, x: bx, z: bz, ax: -dz, az: dx, lo, hi, yaw: Math.atan2(-dz, dx), at: along });
+            }
             boat.position.set(bx, G0 + 0.1, bz);
             boat.rotation.y = Math.atan2(-dz, dx) + (along ? 0.15 : 0); // along the bank
             g.add(boat);
@@ -1714,6 +1733,7 @@ export function setupCity(o) {
     CITY.kinds = {};
     const B = { shopG: bucket(), shopU: bucket(), block: bucket(), hall: bucket(), glass: bucket(), roof: bucket() };
     const canopies = [];
+    CITY.cham = null;
     const bays = []; // the shophouses' ground-floor bays: x, z, facing, trade
     const tanks = [];
     for (const b of D.buildings) {
@@ -1732,7 +1752,7 @@ export function setupCity(o) {
         h = kind === "roof" ? Math.min(6, b.h ?? 5) : Math.max(4, b.h ?? (kind === "church" ? 14 : kind === "pagoda" ? 7 : 10));
       seed = Math.abs(b.id % 100000) + 1;
       // public buildings in Vietnam are painted yellow; the cathedral is the pink one; a pagoda is ochre under red tiles
-      const civic = kind === "school" || kind === "university" || kind === "hospital" || kind === "public",
+      const civic = kind === "school" || kind === "university" || kind === "hospital" || kind === "public" || kind === "museum",
         holy = kind === "church" || kind === "pagoda",
         tower = !holy && !civic && kind !== "roof" && (h >= 30 || (A > 1500 && h >= 18) || (kind === "hotel" && h >= 16)),
         shop = !tower && !kind && (b.gen || A < 260),
@@ -1800,6 +1820,43 @@ export function setupCity(o) {
         if (rooster) put(new THREE.SphereGeometry(0.35, 8, 6).scale(1, 1.1, 1.8).translate(0, 3.0, 0), darkM, tw / 2 - 0.6, 0, th + sp); // the weathercock
         // four pinnacles round the spire's foot
         for (const sx of [-1, 1]) for (const sz of [-1, 1]) put(new THREE.ConeGeometry(0.5, 3, 4).translate((sx * tw) / 2, 1.5, (sz * tw) / 2), trimM, tw / 2 - 0.6, 0, th);
+      } else if (kind === "museum" && /Điêu khắc Chăm/.test((b.n ?? "").normalize("NFC"))) {
+        // The Museum of Cham Sculpture (1915–19, Delaval and Auclair after Parmentier): a low pale-yellow house, Gothic
+        // pointed arches with the outline of Cham towers. Here: a tiled hip roof and, over the front, three stepped
+        // spires as a Cham tower's storeys diminish.
+        const xs = pts.map((p) => p[0]),
+          zs = pts.map((p) => p[1]),
+          rx = ((Math.max(...xs) - Math.min(...xs)) / 2) * 0.64,
+          rz = ((Math.max(...zs) - Math.min(...zs)) / 2) * 0.64,
+          rh = Math.min(9, Math.max(rx, rz) * 0.34), // a roof's pitch, whatever the house's size
+          tile = new THREE.MeshStandardMaterial({ color: 0x7c3a26, roughness: 0.85 }),
+          plaster = new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 });
+        const hip = new THREE.Mesh(new THREE.ConeGeometry(Math.SQRT2, rh, 4).rotateY(Math.PI / 4).translate(0, rh / 2, 0), tile);
+        hip.scale.set(rx, 1, rz);
+        hip.position.set(bcx, G0 + h, bcz);
+        hip.castShadow = true;
+        g.add(hip);
+        for (const k of [-1, 0, 1]) {
+          const sp = new THREE.Group(),
+            w0 = k ? 3.2 : 4.2;
+          for (let st = 0; st < 4; st++) {
+            const w = w0 * (1 - st * 0.2),
+              m = new THREE.Mesh(new THREE.BoxGeometry(w, 2, w), plaster);
+            m.position.y = h + 1 + st * 2;
+            m.castShadow = true;
+            sp.add(m);
+          }
+          const tip = new THREE.Mesh(new THREE.ConeGeometry(w0 * 0.24, 2.6, 4).rotateY(Math.PI / 4), plaster);
+          tip.position.y = h + 9.3;
+          sp.add(tip);
+          const foot = new THREE.Mesh(new THREE.BoxGeometry(w0 + 0.3, h, w0 + 0.3), plaster); // the tower's shaft, from the ground
+          foot.position.y = h / 2;
+          sp.add(foot);
+          // three towers before the long side
+          sp.position.set(bcx + (rx > rz ? k * rx * 0.75 : rx * 1.3), G0, bcz + (rx > rz ? rz * 1.3 : k * rz * 0.75));
+          g.add(sp);
+        }
+        (CITY.cham ??= []).push([bcx, bcz]);
       } else if (kind === "pagoda") {
         // two tiers of red tiles with wide eaves
         const xs = pts.map((p) => p[0]),
@@ -1887,6 +1944,7 @@ export function setupCity(o) {
           z = cz + Math.sin((k / 18) * Math.PI * 2) * r;
         if (!gridHit(x, z) && !onRoad(x, z) && !inside([x, z])) at.push([x, z]);
       }
+      for (const [x, z] of kite.userData.legs) hitFill([[x - 0.6, z - 0.6], [x + 0.6, z - 0.6], [x + 0.6, z + 0.6], [x - 0.6, z + 0.6]]);
       g.add(buildSculptures(at, G0));
       for (const [x, z] of at) hitFill([[x - 0.7, z - 0.7], [x + 0.7, z - 0.7], [x + 0.7, z + 0.7], [x - 0.7, z + 0.7]]);
       CITY.apec = { at: [cx, cz], top: kite.userData.top, sculptures: at.length };
