@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { streetKit } from "./streetkit.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
 import { officePeople } from "../catalog.js";
 import { buildBoat, buildCableStay, buildCarp, buildDragon, buildKite, buildPier, buildSailStay, buildSculptures, dragonSteel, railTex } from "./landmarks.js";
@@ -1758,6 +1759,11 @@ export function setupCity(o) {
         }
         continue;
       }
+      if (r.cls === "footway" || r.cls === "pedestrian") {
+        // a path for people is paved, not asphalt (they lay as black strips across the squares and the riverside walk)
+        ribbon(walk, pts, r.w, G0 + 0.03);
+        continue;
+      }
       ribbon(walk, pts, r.w + (r.w >= 9 ? 7 : 3), G0 + 0.03);
       ribbon(road, pts, r.w, G0 + 0.06);
       // Where roads meet and where one bends, a round of asphalt as wide as the road: the ribbons' square ends left
@@ -2456,11 +2462,10 @@ export function setupCity(o) {
       if (quay.p.length) g.add(meshOf(quay, new THREE.MeshStandardMaterial({ map: railTex(true), color: 0xf3f3ef, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.3 }))); // painted white, a medallion a bay
       const at = ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1));
       // the walk's lamp (pictures): a dark fluted post with four arms, a globe on each and one on top
-      // (mergeGeos gives every vertex an upward normal: the post is lit as if from above, which reads well enough)
       const arms = [0, 1, 2, 3].map((k) => [Math.cos((k * Math.PI) / 2) * 0.62, Math.sin((k * Math.PI) / 2) * 0.62]);
       chunked(
         g,
-        mergeGeos([new THREE.CylinderGeometry(0.06, 0.11, 3.6, 8).translate(0, 1.8, 0), new THREE.CylinderGeometry(0.16, 0.2, 0.5, 8).translate(0, 0.25, 0), new THREE.BoxGeometry(1.3, 0.05, 0.05).translate(0, 3.05, 0), new THREE.BoxGeometry(0.05, 0.05, 1.3).translate(0, 3.05, 0), ...arms.map(([x, z]) => new THREE.CylinderGeometry(0.02, 0.02, 0.3, 5).translate(x, 3.2, z))]),
+        mergeGeometries([new THREE.CylinderGeometry(0.06, 0.11, 3.6, 8).translate(0, 1.8, 0), new THREE.CylinderGeometry(0.16, 0.2, 0.5, 8).translate(0, 0.25, 0), new THREE.BoxGeometry(1.3, 0.05, 0.05).translate(0, 3.05, 0), new THREE.BoxGeometry(0.05, 0.05, 1.3).translate(0, 3.05, 0), ...arms.map(([x, z]) => new THREE.CylinderGeometry(0.02, 0.02, 0.3, 5).translate(x, 3.2, z))]),
         new THREE.MeshStandardMaterial({ color: 0x1f2023, roughness: 0.5, metalness: 0.5 }),
         globes,
         at,
@@ -2702,7 +2707,7 @@ export function setupCity(o) {
               board.rotation.y = rz;
               gate.add(board);
             }
-            gate.position.set(x + Math.sin(a) * 1.5, G0, z + Math.cos(a) * 1.5); // across the walk, between the planters and the rail
+            gate.position.set(x - Math.sin(a) * 2.2, G0, z - Math.cos(a) * 2.2); // across the walk, between the planters and the rail
             gate.rotation.y = a + Math.PI / 2;
             fine.add(gate);
             CITY.walkStreet.gates.push([gate.position.x, gate.position.z]);
@@ -2715,8 +2720,9 @@ export function setupCity(o) {
                 uz2 = (dz / L1) * s0,
                 spots = [];
               for (let k = 0; k < 22; k++) {
-                const ax2 = gate.position.x + ux2 * (9 + k * 3),
-                  az2 = gate.position.z + uz2 * (9 + k * 3);
+                // (in line with the gate, which stands on the walk clear of the rail)
+                const ax2 = gate.position.x - Math.sin(a) * 2.2 + ux2 * (9 + k * 3),
+                  az2 = gate.position.z - Math.cos(a) * 2.2 + uz2 * (9 + k * 3);
                 if (!gridHit(ax2, az2) && !onRoad(ax2, az2)) spots.push([ax2, az2, k]);
               }
               const ag = new THREE.TorusGeometry(3.6, 0.09, 6, 24, Math.PI);
@@ -2731,6 +2737,8 @@ export function setupCity(o) {
                 NIGHT.extra.push([mat, 2.2]);
               });
               CITY.walkStreet.arches = (CITY.walkStreet.arches ?? 0) + spots.length;
+              // no palm or planter stands inside the tunnel
+              for (const k2 of ["planter", "palm"]) riverside[k2] = riverside[k2].filter(([px, pz]) => !spots.some(([sx, sz]) => Math.hypot(px - sx, pz - sz) < 4.4));
             }
             // nothing of the walk stands in the gateway
             for (const k of ["bench", "planter", "palm"]) riverside[k] = riverside[k].filter(([px, pz]) => Math.hypot(px - gate.position.x, pz - gate.position.z) > 7);

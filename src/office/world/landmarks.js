@@ -298,13 +298,17 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
         walk = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 0.16, 1).translate(0, 0.08, 0), brickM, n * 2),
         bar = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 0.07, 1).translate(0, 1.15, 0), yel, n * 4),
         post = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 1.15, 0.08).translate(0, 0.58, 0), yel, n * 4),
-        dash = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.02, 0.5).translate(0, 0.075, 0), lineM, n * 4),
+        dash = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.02, 1).translate(0, 0.075, 0), lineM, n * 4),
+        arrowG = new THREE.ShapeGeometry(new THREE.Shape([[0, 2.6], [0.55, 1.5], [0.16, 1.5], [0.16, 0], [-0.16, 0], [-0.16, 1.5], [-0.55, 1.5]].map(([x, z]) => new THREE.Vector2(x, z)))).rotateX(Math.PI / 2).translate(0, 0.08, 0),
+        arrow = new THREE.InstancedMesh(arrowG, new THREE.MeshBasicMaterial({ color: 0xe9e7df, side: THREE.DoubleSide }), Math.ceil(n / 8) * 6),
         q = new THREE.Quaternion(),
         e = new THREE.Euler(),
         v = new THREE.Vector3(),
         one = new THREE.Vector3(1, 1, 1),
+        qa = new THREE.Quaternion(),
         inner = gap / 2 + 0.6, // the carriageway's inner edge
         outer = half - 2.7; // and its outer one, at the footway's kerb
+      let na = 0;
       for (let i = 0; i < n; i++) {
         const a = at((i * STEP) / (BRIDGE * KS)),
           b = at(((i + 1) * STEP) / (BRIDGE * KS)),
@@ -321,10 +325,17 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
           [half - 0.12, half - 0.12].forEach((off, j) => put(bar, i * 4 + k * 2 + j, off, L2 + 0.02, mx, my - j * 0.5, mz)); // the top rail and a mid rail
           put(post, i * 4 + k * 2, half - 0.12, 1, a[0], y0 + a[2], a[1]);
           put(post, i * 4 + k * 2 + 1, half - 0.12, 1, mx, my, mz);
-          for (let j = 0; j < 2; j++) put(dash, i * 4 + k * 2 + j, inner + ((outer - inner) * (j + 1)) / 3, 0.5); // a dash every 6 m: three lanes
+          for (let j = 0; j < 2; j++) put(dash, i * 4 + k * 2 + j, inner + ((outer - inner) * (j + 1)) / 3, 3); // 3 m of line, 3 m of gap: three lanes
+          // an arrow in each lane every 48 m, pointing the way that side drives (on the right)
+          if (i % 8 === 4)
+            for (let j = 0; j < 3; j++) {
+              const off = inner + ((outer - inner) * (j + 0.5)) / 3;
+              arrow.setMatrixAt(na++, m4.compose(v.set(mx + ox * off, my, mz + oz * off), qa.setFromEuler(e.set(0, yaw + (side > 0 ? Math.PI : 0), 0, "YXZ")), one.set(1, 1, 1)));
+            }
         });
       }
-      for (const im of [walk, bar, post, dash]) ((im.frustumCulled = false), (im.receiveShadow = true), G.add(im));
+      arrow.count = na;
+      for (const im of [walk, bar, post, dash, arrow]) ((im.frustumCulled = false), (im.receiveShadow = true), G.add(im));
     }
     // the lamps along both edges: a tall tapered pole, an arm over the carriageway, a warm lens (lit by night with the scales)
     const lampM = new THREE.MeshBasicMaterial({ color: 0xfff1d6 }),
@@ -465,10 +476,19 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
       red = new THREE.MeshStandardMaterial({ color: 0xb3211b, roughness: 0.5 }),
       heart = new THREE.MeshBasicMaterial({ color: 0xff4d5e }),
       dark = new THREE.MeshStandardMaterial({ color: 0x1c1a17, roughness: 0.4 });
-    // the skull and the two jaws: faceted, as folded plate is
-    add(new THREE.CylinderGeometry(1.5, 2.6, 4.6, 6).rotateX(Math.PI / 2), tubeM, 0, 0.5, 0.2);
-    add(new THREE.CylinderGeometry(0.7, 1.7, 5.6, 5).rotateX(Math.PI / 2).scale(1.1, 0.7, 1), tubeM, 0, 0.9, 4.6, -0.08); // the upper jaw
-    add(new THREE.CylinderGeometry(0.45, 1.3, 4.6, 5).rotateX(Math.PI / 2).scale(1, 0.6, 1), tubeM, 0, -1.7, 3.4, 0.42); // the lower jaw, open
+    // the skull and the two jaws: faceted, as folded plate is, and covered in scales
+    const headM = steel.clone();
+    headM.color.set(0xf6c61a);
+    headM.emissive = steel.emissive;
+    headM.metalness = 0.2;
+    headM.roughness = 0.5;
+    G.userData.mats.push([headM, 0.5]);
+    // nostrils, and a ridge of small blades down the snout
+    for (const sd of [-1, 1]) add(new THREE.SphereGeometry(0.2, 8, 6), dark, sd * 0.35, 1.25, 7.25);
+    for (let k = 0; k < 5; k++) blade(H, 0, 1.45 - k * 0.09, 2.6 + k * 0.85, 0.9, 0.5, 1.1 - k * 0.1);
+    add(new THREE.CylinderGeometry(1.5, 2.6, 4.6, 6).rotateX(Math.PI / 2), headM, 0, 0.5, 0.2);
+    add(new THREE.CylinderGeometry(0.7, 1.7, 5.6, 5).rotateX(Math.PI / 2).scale(1.1, 0.7, 1), headM, 0, 0.9, 4.6, -0.08); // the upper jaw
+    add(new THREE.CylinderGeometry(0.45, 1.3, 4.6, 5).rotateX(Math.PI / 2).scale(1, 0.6, 1), headM, 0, -1.7, 3.4, 0.42); // the lower jaw, open
     add(new THREE.BoxGeometry(1.2, 0.2, 3.6), red, 0, -1.0, 3.4, 0.3); // the tongue
     // the nose: a plate curled up over the snout's tip
     blade(H, 0, 1.0, 7.2, -0.5, 1.6, 2.6);
@@ -761,14 +781,18 @@ export function buildPier(pts, y, wet, hearts) {
     heart.bezierCurveTo(0.42, 0.55, 0.7, 0.05, 0, -0.42);
     const red = new THREE.MeshStandardMaterial({ color: 0xd3161c, roughness: 0.35, emissive: 0xff1a22, emissiveIntensity: 0 }),
       list = [];
+    // each post carries its hearts in one flat panel shaped like a heart, 2.6 m wide and 3 m high, tall over the
+    // rail (photographs): rows of hearts, all facing the same way, the panel turned a little from post to post
     posts.forEach(([x, z], i) => {
-      for (let tier = 0; tier < 5; tier++) {
-        const yy = 2.6 + tier * 0.72,
-          r = [0.75, 1.15, 1.3, 1.0, 0.5][tier],
-          n = [5, 7, 8, 6, 3][tier];
+      const ry = i * 0.9;
+      for (let r = 0; r < 8; r++) {
+        const v2 = r / 7, // 0 at the panel's foot, 1 at its top
+          half = v2 < 0.72 ? 1.3 * (v2 / 0.72) ** 0.8 : 1.3 * (0.75 + 0.25 * Math.cos(((v2 - 0.72) / 0.28) * Math.PI * 0.5)),
+          n = Math.max(1, Math.round(half / 0.36) * 2 - (r % 2));
         for (let k = 0; k < n; k++) {
-          const ang = (k / n) * Math.PI * 2 + tier * 0.6 + i;
-          list.push([x + Math.cos(ang) * r, y + yy, z + Math.sin(ang) * r, -ang + Math.PI / 2]);
+          const u = n === 1 ? 0 : (k / (n - 1) - 0.5) * 2 * half;
+          if (v2 > 0.86 && Math.abs(u) < 0.22) continue; // the notch between the two lobes
+          list.push([x + Math.cos(ry) * u, y + 2.5 + v2 * 3, z - Math.sin(ry) * u, ry]);
         }
       }
     });
