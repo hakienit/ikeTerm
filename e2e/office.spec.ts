@@ -1541,7 +1541,7 @@ test("the walk goes up the Dragon Bridge's deck under its dragon, and the city's
   const b0 = await boatAt();
   await expect.poll(async () => Math.abs((await boatAt()) - b0), { timeout: 15000 }).toBeGreaterThan(2);
   // Bạch Đằng walking street on the west bank: a gate at each end, stalls between
-  expect(await page.evaluate(() => { const c = (window as any).__walk.city(); return c.walkStreet.gates.length === 2 && c.walkStreet.stalls > 15 && c.walkStreet.bulbs > 100 && c.walkStreet.arches > 15 && !!c.flowerBed && c.yachts >= 1 && c.terraces.length === 2 && !!c.rose && c.sampans >= 2 && c.riverside.palms > 100 && c.doors > 100 && c.towerSigns > 10; })).toBe(true);
+  expect(await page.evaluate(() => { const c = (window as any).__walk.city(); return c.walkStreet.gates.length === 2 && c.walkStreet.stalls > 15 && c.walkStreet.bulbs > 100 && c.walkStreet.arches > 15 && !!c.flowerBed && c.yachts >= 1 && c.terraces.length === 2 && !!c.rose && c.sampans >= 2 && c.riverside.palms > 100 && c.doors > 100 && c.towerSigns > 10 && c.rooms > 1000; })).toBe(true);
   // its people are baked once the avatars are read: seated on the benches, standing at the stalls
   await expect.poll(() => page.evaluate(() => (window as any).__walk.city().crowd?.made ?? 0), { timeout: 60000 }).toBeGreaterThan(40);
   // a viewing terrace by the Dragon Bridge's east end carries the player

@@ -100,6 +100,12 @@ export function setupCity(o) {
     if (CITY.walkMesh) CITY.walkMesh.material = paving;
     for (const m of [CITY.roadMesh, CITY.deckMesh]) if (m) m.material = asphalt;
     if (CITY.ground) CITY.ground.material = o.realMat("pavement", CITY.ground.userData.span, CITY.ground.userData.span);
+    // the bridges' concrete and brick take the scenery's photographs (plaster stands for cast concrete)
+    for (const [kind, list] of Object.entries(CITY.photoWant ?? {})) {
+      const src = o.realMat(kind, 2, 2);
+      if (!src.map) continue;
+      for (const m of list) (Object.assign(m, { map: src.map, normalMap: src.normalMap ?? null, roughnessMap: src.roughnessMap ?? null, bumpMap: src.bumpMap ?? null, bumpScale: src.bumpScale ?? 1 }), (m.needsUpdate = true));
+    }
     o.invalidate();
   }
   /** A cluster of leaves on a transparent ground: the street trees' crowns are cards of it. */
@@ -1261,6 +1267,8 @@ export function setupCity(o) {
   // a building's tint: plaster colours of Da Nang's streets for shophouses and blocks, cool greys for towers
   const PLASTER = [0xf3efe6, 0xefe2c2, 0xe9d49a, 0xf1dcc8, 0xdde6ea, 0xe7efe0, 0xf6f4ee, 0xe3c9a8, 0xd8dde3, 0xf0e4d0];
   const PODIUM = new THREE.Color(0xdcd6ca);
+  /** The trades of the shopfront strip that stand open to the street (shopGround's `kind: "open"`). */
+  const OPEN_SHOP = new Set([0, 4, 6, 8, 10, 12, 15]);
   const TOWER = [0xdfe6ea, 0xc9d3da, 0xe8ebec, 0xbfcbd3];
   const quadWall = (B, a, b, y0, y1, u0, u1, v0, v1, col, shade) => {
     // two triangles of a wall from a to b (x, z), y0 to y1, facing out (the ring is counter-clockwise seen from above)
@@ -1680,6 +1688,9 @@ export function setupCity(o) {
       }
     };
     const piersM = new THREE.MeshStandardMaterial({ color: 0xbdb6a8, roughness: 0.85 });
+    CITY.photoWant = { plaster: [piersM], brick: [] };
+    CITY.photos = false; // (asked again for this build's materials)
+    const wantPhotos = (ob) => (CITY.photoWant.plaster.push(...ob.userData.photo.plaster), CITY.photoWant.brick.push(...ob.userData.photo.brick), ob);
     DECKS = [];
     const bridgeLines = [];
     // A bridge by its tag, or by its name over the water (the Hàn River Bridge's swing span is tagged "movable").
@@ -1927,6 +1938,7 @@ export function setupCity(o) {
     const POIS = (CITY.pois = D.marks.map((m) => ({ name: m.name, kind: m.kind, x: toO([m.x, m.z])[0], z: toO([m.x, m.z])[1], y: 4.6 })).filter((m) => !inside([m.x, m.z])));
     CITY.poiShown = new Map();
     CITY.kinds = {};
+    CITY.rooms = 0;
     const B = { shopG: bucket(), shopU: bucket(), block: bucket(), hall: bucket(), glass: bucket(), roof: bucket() };
     const canopies = [];
     const doorsAt = []; // the towers' entrances: x, z, facing
@@ -2137,7 +2149,36 @@ export function setupCity(o) {
           // the ground floor's shops: 4 m high, the strip of sixteen trades shifted per building
           const first = seed % 16,
             off = first * 0.25;
-          quadWall(B.shopG, a, c, G0, G0 + 4, u0 / 4 + off, u1 / 4 + off, 0, 1, col, 0.75);
+          // (detail plan D2) a shop open to the street is a real room 3 m deep: the wall keeps its sign band, the
+          // painted inside moves to the back, with side walls and a ceiling; the others keep the flat front
+          {
+            const P = (d2, in2 = 0) => [a[0] + ((c[0] - a[0]) * d2) / L - ((c[1] - a[1]) / L) * in2, a[1] + ((c[1] - a[1]) * d2) / L + ((c[0] - a[0]) / L) * in2],
+              U = (d2) => (u + d2) / 16 + off,
+              flat = (d0, d1) => d1 - d0 > 0.01 && quadWall(B.shopG, P(d0), P(d1), G0, G0 + 4, U(d0), U(d1), 0, 1, col, 0.75),
+              SIGN = 0.672, // of the bay's height: below it the opening
+              yS = G0 + 4 * SIGN;
+            let done = 0;
+            for (let d = (4 - (u % 4)) % 4; d + 4 <= L + 0.01; d += 4) {
+              const trade = 15 - ((Math.round((u + d) / 4) + first) % 16);
+              if (!OPEN_SHOP.has(trade) || L < 4.2) continue;
+              flat(done, d);
+              done = d + 4;
+              quadWall(B.shopG, P(d), P(d + 4), yS, G0 + 4, U(d), U(d + 4), SIGN, 1, col, 1);
+              quadWall(B.shopG, P(d, 3), P(d + 4, 3), G0, yS, U(d), U(d + 4), 0, SIGN, col, 0.75);
+              const wall = U(d) + 0.002; // the party wall's strip of the bay's picture: plain plaster
+              quadWall(B.shopG, P(d + 0.05), P(d + 0.05, 3), G0, yS, wall, wall + 0.001, 0.3, 0.5, col, 0.7);
+              quadWall(B.shopG, P(d + 3.95), P(d + 3.95, 3), G0, yS, wall, wall + 0.001, 0.3, 0.5, col, 0.7);
+              const C4 = [P(d), P(d + 4), P(d + 4, 3), P(d, 3)];
+              for (const k of [0, 1, 2, 0, 2, 3]) {
+                B.shopG.p.push(C4[k][0], yS, C4[k][1]);
+                B.shopG.n.push(0, -1, 0);
+                B.shopG.u.push(wall, 0.4);
+                B.shopG.c.push(col.r * 0.6, col.g * 0.6, col.b * 0.6);
+              }
+              CITY.rooms = (CITY.rooms ?? 0) + 1;
+            }
+            flat(done, L);
+          }
           // each whole bay of the wall: its middle, the way it faces, its trade (the street's solid things, streetkit.js)
           for (let d = (4 - (u % 4)) % 4; d + 4 <= L + 0.01; d += 4)
             bays.push([a[0] + ((c[0] - a[0]) * (d + 2)) / L, a[1] + ((c[1] - a[1]) * (d + 2)) / L, Math.atan2(c[1] - a[1], -(c[0] - a[0])), 15 - ((Math.round((u + d) / 4) + first) % 16)]); // (the rings run clockwise here: out is to the right of a to c, and the strip reads from c to a)
@@ -2362,7 +2403,7 @@ export function setupCity(o) {
       const dragon = buildDragon(onWater, G0, steelY, halfDeck, gapDeck);
       {
         const dl = br.len * share;
-        g.add(buildDeckKit((d) => { const p = onWater(d / dl); return [p[0], p[1], G0 + 0.04 + p[2]]; }, dl, halfDeck, G0, { deck: false, led: 0x2a6bff }));
+        g.add(wantPhotos(buildDeckKit((d) => { const p = onWater(d / dl); return [p[0], p[1], G0 + 0.04 + p[2]]; }, dl, halfDeck, G0, { deck: false, led: 0x2a6bff })));
         NIGHT.extra.push(...g.children.at(-1).userData.glow); // the blue line along both edges by night (pictures)
       }
       CITY.dragonDeck = { half: halfDeck, gap: gapDeck }; // for the checks
@@ -2374,12 +2415,12 @@ export function setupCity(o) {
       if (!/Sông Hàn/i.test(name)) continue;
       const mid = [sp.a[0] + (sp.u[0] * sp.len) / 2, sp.a[1] + (sp.u[1] * sp.len) / 2];
       g.add(buildCableStay(mid, sp.u, G0 + 0.05 + sp.rise(mid), sp.w, 61)); // its two stayed spans are 122.7 m together
-      g.add(
+      g.add(wantPhotos(
         buildDeckKit((d) => [sp.a[0] + sp.u[0] * d, sp.a[1] + sp.u[1] * d, G0 + 0.06 + sp.rise([sp.a[0] + sp.u[0] * d, sp.a[1] + sp.u[1] * d])], sp.len, sp.w / 2 + 1, G0, {
           rail: 0x1f4fa8, // the bridge's blue
           lanes: [-3.4, -0.12, 0.12, 3.4],
           led: 0xffb347,
-        }),
+        })),
       );
       NIGHT.extra.push(...g.children.at(-1).userData.glow);
     }
@@ -2433,12 +2474,12 @@ export function setupCity(o) {
         {
           const half = gapHalf + sp.w / 2 + 1,
             lane = sp.w / 6;
-          g.add(
+          g.add(wantPhotos(
             buildDeckKit((d) => [west[0] + east[0] * d + off[0] / 2, west[1] + east[1] * d + off[1] / 2, G0 + 0.06 + sp.rise([west[0] + east[0] * d, west[1] + east[1] * d])], sp.len, half, G0, {
               rail: 0xdfe3e6, // stainless
               lanes: [-1, 1].flatMap((sd) => [sd * (gapHalf - lane), sd * (gapHalf + lane)]),
               led: 0xff5fa8,
-            }),
+            })),
           );
           NIGHT.extra.push(...g.children.at(-1).userData.glow);
         }

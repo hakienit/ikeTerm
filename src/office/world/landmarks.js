@@ -715,6 +715,21 @@ export function buildSailStay(c, east, deckY, half) {
   for (const s of [-1, 1])
     for (let k = 0; k < 15; k++) back.push([at(H * (0.46 + (0.5 * k) / 14)), new THREE.Vector3(c[0] - east[0] * (150 + k * 3.2) + side[0] * half * s, deckY + 0.6, c[1] - east[1] * (150 + k * 3.2) + side[1] * half * s)]);
   G.add(rodsMesh(back, 0.11, red));
+  // where the stays land: a steel anchor box at each main stay's foot along the median, and the two concrete
+  // anchorages the back stays run down to
+  const boxM = new THREE.MeshStandardMaterial({ color: 0xe9e9e4, roughness: 0.5, metalness: 0.3 }),
+    anchors = new THREE.InstancedMesh(new THREE.BoxGeometry(0.7, 0.9, 1.6).translate(0, 0.45, 0), boxM, rods.length),
+    m4 = new THREE.Matrix4().makeRotationY(Math.atan2(east[0], east[1]));
+  rods.forEach(([, foot], i) => anchors.setMatrixAt(i, m4.clone().setPosition(foot.x, deckY, foot.z)));
+  anchors.frustumCulled = false;
+  G.add(anchors);
+  for (const s of [-1, 1]) {
+    const blk = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.4, 52), conc);
+    blk.position.set(c[0] - east[0] * 172 + side[0] * half * s, deckY + 0.6, c[1] - east[1] * 172 + side[1] * half * s);
+    blk.rotation.y = Math.atan2(east[0], east[1]);
+    blk.castShadow = true;
+    G.add(blk);
+  }
   G.userData.glow = [];
   return G;
 }
@@ -1146,6 +1161,12 @@ export function buildSculptures(at, y) {
       () => new THREE.TorusKnotGeometry(0.55, 0.16, 80, 10).translate(0, 0.95, 0),
       () => new THREE.ConeGeometry(0.6, 2.4, 5).translate(0, 1.2, 0),
       () => new THREE.OctahedronGeometry(0.85).translate(0, 0.95, 0),
+      // a standing figure, as a turned profile
+      () => new THREE.LatheGeometry([[0.34, 0], [0.28, 0.5], [0.4, 1.1], [0.2, 1.5], [0.34, 1.85], [0.3, 2.3], [0.12, 2.45], [0.22, 2.7], [0, 2.9]].map(([r, y]) => new THREE.Vector2(r, y)), 14),
+      // a wave: a ribbon bent over
+      () => new THREE.TorusGeometry(1.1, 0.12, 8, 30, Math.PI * 1.4).scale(1, 1, 3.2).translate(0, 0.6, 0),
+      // three stacked stones
+      () => { const g = new THREE.SphereGeometry(0.62, 10, 8).scale(1.2, 0.7, 1).translate(0, 0.44, 0); return g; },
     ];
   at.forEach(([x, z], i) => {
     const base = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.9, 1.3).translate(0, 0.45, 0), plinth),
@@ -1324,6 +1345,8 @@ export function buildDeckKit(at, len, half, ground, { deck = true, walk = 2.2, r
     // a line of LEDs along each edge (`led`: its colour), dark by day; userData.glow lists it for the night
     ledM = led ? new THREE.MeshStandardMaterial({ color: 0x30343a, roughness: 0.5, emissive: led, emissiveIntensity: 0 }) : null,
     ledI = led ? mk(box(0.1, 0.4, 1, -0.3), ledM, n * 2) : null,
+    // under it the water main that feeds the bridge's show and its hydrants, on brackets
+    pipe = led ? mk(new THREE.CylinderGeometry(0.11, 0.11, 1, 8).rotateX(Math.PI / 2).translate(0, -0.72, 0), poleM, n * 2) : null,
     walkI = deck ? mk(box(walk, 0.16, 1, 0.08), brick, n * 2) : null,
     bar = deck ? mk(box(0.07, 0.07, 1), railM, n * 4) : null,
     post = deck ? mk(box(0.08, 1.15, 0.08, 0.58), railM, n * 4) : null,
@@ -1349,6 +1372,7 @@ export function buildDeckKit(at, len, half, ground, { deck = true, walk = 2.2, r
     for (const side of [-1, 1]) {
       put(fascia, mx + ox * side * (half + 0.1), my, mz + oz * side * (half + 0.1), 1, L2);
       if (ledI) put(ledI, mx + ox * side * (half + 0.32), my, mz + oz * side * (half + 0.32), 1, L2);
+      if (pipe) put(pipe, mx + ox * side * (half + 0.42), my, mz + oz * side * (half + 0.42), 1, L2);
       if (!deck) continue;
       put(walkI, mx + ox * side * (half - walk / 2), my, mz + oz * side * (half - walk / 2), 1, L2);
       for (const h of [1.15, 0.62]) put(bar, mx + ox * side * (half - 0.12), my + h, mz + oz * side * (half - 0.12), 1, L2);
@@ -1364,5 +1388,6 @@ export function buildDeckKit(at, len, half, ground, { deck = true, walk = 2.2, r
   }
   if (ledI) ledI.castShadow = false;
   G.userData.glow = ledM ? [[ledM, 5]] : [];
+  G.userData.photo = { plaster: [conc], brick: [brick] }; // city.js gives these the scenery's photographs once they are read
   return G;
 }
