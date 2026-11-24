@@ -1353,7 +1353,31 @@ export function setupCity(o) {
         g.add(pier);
         NIGHT.extra.push(...pier.userData.glow);
         decks.push(pts);
-        if (love) CITY.pier = [cx, cz];
+        if (love) {
+          CITY.pier = [cx, cz];
+          // the yachts moored along it (satellite pictures): smaller white boats, on the water to either side
+          let far = 0,
+            ax = 1,
+            az = 0;
+          for (const a of pts) for (const b of pts) if (Math.hypot(b[0] - a[0], b[1] - a[1]) > far) ((far = Math.hypot(b[0] - a[0], b[1] - a[1])), (ax = (b[0] - a[0]) / far), (az = (b[1] - a[1]) / far));
+          CITY.yachts = 0;
+          for (const [al, sd] of [
+            [-0.2, 1],
+            [0.15, -1],
+            [0.3, 1],
+          ]) {
+            const bx = cx + ax * far * al - az * 11 * sd,
+              bz = cz + az * far * al + ax * 11 * sd;
+            if (!gridHit(bx, bz) || pts.some((q2) => Math.hypot(q2[0] - bx, q2[1] - bz) < 4)) continue; // on open water only
+            const yacht = buildBoat();
+            yacht.scale.setScalar(0.55);
+            yacht.position.set(bx, G0 + 0.08, bz);
+            yacht.rotation.y = Math.atan2(ax, az);
+            g.add(yacht);
+            NIGHT.extra.push(...yacht.userData.glow);
+            CITY.yachts++;
+          }
+        }
         CITY.piers.push({ name: p.n ?? (love ? "Cầu Tình Yêu" : ""), x: cx, z: cz, pts, posts: pier.userData.posts });
       }
       // The tour boats' landing, where OSM maps the ferry terminal: a pontoon on the nearest water, a boat moored at
@@ -2029,6 +2053,8 @@ export function setupCity(o) {
       }
       for (const [x, z] of kite.userData.legs) hitFill([[x - 0.6, z - 0.6], [x + 0.6, z - 0.6], [x + 0.6, z + 0.6], [x - 0.6, z + 0.6]]);
       g.add(buildSculptures(at, G0));
+      // two of the garden's works have their names on the map
+      ["Động cơ thịnh vượng", "Cây đời xanh tươi"].forEach((name, k) => at[k * 3] && CITY.pois.push({ name, kind: "artwork", x: at[k * 3][0], z: at[k * 3][1], y: 3.4 }));
       // the park's lawns rise in low mounds round the canopy, between winding paths (satellite pictures)
       const lawn = new THREE.MeshStandardMaterial({ color: 0x5f9548, roughness: 0.95 });
       for (let k = 0; k < 7; k++) {
@@ -2626,6 +2652,16 @@ export function setupCity(o) {
         }
       }
       for (const k of ["bench", "planter", "palm"]) near(kit[k], riverside[k], turned);
+      // the round flower bed of the square by the Dragon Bridge's west end ("Đường hoa Bạch Đằng", 16.06031 N
+      // 108.22426 E on the satellite picture)
+      {
+        const m = D.man,
+          bed = toO([(108.22426 - m.origin.lon) * 111320 * Math.cos((m.origin.lat * Math.PI) / 180), (16.06031 - m.origin.lat) * 110540]);
+        if (!inside(bed) && !gridHit(bed[0], bed[1])) {
+          near(kit.flowerBed, [[bed[0], bed[1], 0]], turned);
+          CITY.flowerBed = bed;
+        }
+      }
       CITY.riverside = { benches: riverside.bench.length, planters: riverside.planter.length, palms: riverside.palm.length };
       near(kit.kerb, kerbs, ([x, z, a, len]) => mat4.compose(ps.set(x, G0 + 0.02, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(len, 1, 1)));
       near(kit.noPark, signs, turned);

@@ -36,7 +36,7 @@ const CELL = {
 };
 const SW = { white: 0, steel: 1, plaster: 2, dark: 3, red: 4, blue: 5, wood: 6, concrete: 7, pot: 8, granite: 9, tyre: 10, chrome: 11 };
 const SW_COL = ["#f2f1ec", "#aeb3b7", "#d6cfc3", "#1d1e21", "#c7302b", "#2f5fa8", "#8a6a45", "#a9a59c", "#a5583c", "#b7b4ac", "#0f0f10", "#dfe3e6"];
-const AWN_COL = ["#7a4a2a", "#c1201a", "#3a5f8a", "#e2b21c", "#1f7a45"];
+const AWN_COL = ["#7a4a2a", "#c1201a", "#3a5f8a", "#e2b21c", "#1f7a45", "#f7f6f1"]; // (the last: the white tents of the walking street)
 /** The sixteen trades' light boxes, in the order of city.js's shopGround: [lines, ground, ink]. */
 const SIGNS = [
   [["CÀ", "PHÊ"], "#5b3a22", "#f3e3c2"],
@@ -543,11 +543,11 @@ export function streetKit(tex) {
     noPark: merge([tcyl(0.035, 0.035, 2.6, 0, 1.3, 0, C("bands"), 6), card(0.6, 0.6, 0, 2.5, 0.04, C("noPark"))]),
     /** An electrical cabinet on its plinth, its doors to +z. */
     cabinet: merge([tbox(0.8, 1.25, 0.4, 0, 0.83, 0, S.steel, { pz: C("cabinet") }), tbox(0.9, 0.2, 0.5, 0, 0.1, 0, S.concrete)]),
-    /** Night-market stalls of the walking street, three kinds: a counter under a striped awning on four poles, its front to +z. */
+    /** Night-market stalls of the walking street, three kinds: a counter under a white tent on four poles (pictures), its front to +z. */
     stalls: [
-      [1, C("cart"), () => [...crates(1.6, 0.2, 2, 1), ...stool(-1.7, 0.6), ...stool(-1.9, -0.2, S.blue)]], // bánh mì
-      [2, C("freezer"), () => [...fridge(1.75, 0, "fridgeB"), ...seating(-1.9, 1.3)]], // ice cream and drinks
-      [4, C("crate", 3), () => [...rack(-1.6, 0.1, 1.2), ...rack(1.6, 0.1, -1.2), ...boxes(0, -0.8, 2), ...plant(1.9, 1.0, 0.8)]], // snacks and souvenirs
+      [5, C("cart"), () => [...crates(1.6, 0.2, 2, 1), ...stool(-1.7, 0.6), ...stool(-1.9, -0.2, S.blue)]], // bánh mì
+      [5, C("freezer"), () => [...fridge(1.75, 0, "fridgeB"), ...seating(-1.9, 1.3)]], // ice cream and drinks
+      [5, C("crate", 3), () => [...rack(-1.6, 0.1, 1.2), ...rack(1.6, 0.1, -1.2), ...boxes(0, -0.8, 2), ...plant(1.9, 1.0, 0.8)]], // snacks and souvenirs
     ].map(([aw, front, extra]) =>
       merge([
         tbox(2.4, 0.9, 0.9, 0, 0.45, 0, S.steel, { pz: front, nz: C("crate", 3) }),
@@ -557,6 +557,14 @@ export function streetKit(tex) {
         ...extra(),
       ]),
     ),
+    /** A round flower bed 5 m across: a granite rim, flowers in rings, a shrub in the middle. */
+    flowerBed: merge([
+      tcyl(5.2, 5.2, 0.35, 0, 0.175, 0, S.granite, 28),
+      ...Array.from({ length: 14 }, (_, k) => card(2.2, 0.6, Math.cos((k / 14) * 6.283) * 4.2, 0.62, Math.sin((k / 14) * 6.283) * 4.2, C("flowers"), -(k / 14) * 6.283 + Math.PI / 2)),
+      ...Array.from({ length: 8 }, (_, k) => card(2.0, 0.6, Math.cos((k / 8) * 6.283) * 2.4, 0.68, Math.sin((k / 8) * 6.283) * 2.4, C("flowers"), -(k / 8) * 6.283 + Math.PI / 2)),
+      card(2.4, 2.2, 0, 1.4, 0, C("bush"), 0.4),
+      card(2.4, 2.2, 0, 1.4, 0, C("bush"), 2.0),
+    ]),
     /** A stone bench of the riverside walk: a slab on two blocks, the sitter facing +z. */
     bench: merge([tbox(1.8, 0.1, 0.5, 0, 0.45, 0, S.granite), ...[-0.7, 0.7].map((x) => tbox(0.14, 0.4, 0.42, x, 0.2, 0, S.concrete))]),
     /** A granite planter full of flowers and a shrub. */
