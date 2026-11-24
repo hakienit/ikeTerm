@@ -470,44 +470,53 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
 }
 
 /**
- * A cable-stayed bridge's pylon and stays (the Hàn River Bridge): two tapered legs joined by beams at the deck's middle,
- * cables fanning from them to both edges of the deck. `c` [x, z] the pylon's place, `u` [ux, uz] along the bridge,
- * `deckY` the deck's level there, `w` the deck's width, `reach` how far the stays go each way.
+ * The Hàn River Bridge's tower and stays (the swing bridge of 2000), read off photographs (Wikimedia Commons,
+ * Category:Han River Bridge): a blue steel tower of four legs that rise from the deck's two edges, spread 11 m each
+ * way along the bridge, to meet 24 m over the deck; a mast on from there to 36 m with a gilt spray at its head; stays
+ * in two planes fanning from the mast to the deck's edges over the two stayed spans (122.7 m together); and under
+ * it the round white pier the span turns on. `c` [x, z] the tower's place, `u` [ux, uz] along the bridge, `deckY` the
+ * deck's level there, `w` the deck's width, `reach` how far the stays go each way.
  */
 export function buildCableStay(c, u, deckY, w, reach) {
   const G = new THREE.Group(),
-    conc = new THREE.MeshStandardMaterial({ color: 0xe8e4da, roughness: 0.7 }),
+    blue = new THREE.MeshStandardMaterial({ color: 0x1f4fa8, roughness: 0.45, metalness: 0.4 }),
+    conc = new THREE.MeshStandardMaterial({ color: 0xe9e6de, roughness: 0.75 }),
     steel = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.35, metalness: 0.6 }),
+    gilt = new THREE.MeshStandardMaterial({ color: 0xd9b24a, roughness: 0.35, metalness: 0.7 }),
     side = [-u[1], u[0]],
-    H = 34,
-    half = w / 2 + 1.6,
-    yaw = Math.atan2(u[0], u[1]);
-  for (const s of [-1, 1]) {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.5, H + 6, 4).rotateY(Math.PI / 4), conc);
-    leg.position.set(c[0] + side[0] * half * s, deckY - 6 + (H + 6) / 2, c[1] + side[1] * half * s);
-    leg.rotation.y = yaw;
-    G.add(leg);
+    half = w / 2 + 0.6,
+    APEX = 24,
+    TOP = 36,
+    at = (al, ac, y) => new THREE.Vector3(c[0] + u[0] * al + side[0] * ac, deckY + y, c[1] + u[1] * al + side[1] * ac);
+  const legs = [];
+  for (const al of [-11, 11]) for (const ac of [-half, half]) legs.push([at(al, ac, 0), at(0, 0, APEX)]);
+  G.add(rodsMesh(legs, 0.55, blue));
+  G.add(rodsMesh([[at(0, 0, APEX - 1), at(0, 0, TOP)]], 0.75, blue));
+  // the spray at the mast's head
+  const spray = [];
+  for (let k = 0; k < 14; k++) {
+    const a = (k / 14) * Math.PI * 2,
+      out = k % 2 ? 2.6 : 1.5;
+    spray.push([at(0, 0, TOP), at(Math.cos(a) * out, Math.sin(a) * out, TOP + (k % 2 ? 3.2 : 4.6))]);
   }
-  for (const [y, t] of [
-    [H - 1.5, 1.4],
-    [H * 0.62, 1.1],
-  ]) {
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(half * 2, t, 1.6), conc);
-    beam.position.set(c[0], deckY + y, c[1]);
-    beam.rotation.y = yaw;
-    G.add(beam);
-  }
-  // the stays: each a thin rod from a leg to the deck's edge
+  spray.push([at(0, 0, TOP), at(0, 0, TOP + 5.4)]);
+  G.add(rodsMesh(spray, 0.09, gilt));
+  // the stays: eight a side in each plane
   const rods = [];
-  for (const s of [-1, 1])
-    for (const dir of [-1, 1])
-      for (let k = 1; k <= 8; k++) {
-        const d = (reach / 8) * k,
-          a = new THREE.Vector3(c[0] + side[0] * half * s, deckY + H - 2 - k * 1.5, c[1] + side[1] * half * s),
-          b = new THREE.Vector3(c[0] + side[0] * (half - 0.6) * s + u[0] * d * dir, deckY + 1.1, c[1] + side[1] * (half - 0.6) * s + u[1] * d * dir);
-        rods.push([a, b]);
-      }
+  for (const s of [-1, 1]) for (const dir of [-1, 1]) for (let k = 1; k <= 8; k++) rods.push([at(0, 0, APEX + 1 + k * 1.2), at((dir * reach * (k + 1)) / 9, s * (half - 0.4), 1.1)]);
   G.add(rodsMesh(rods, 0.07, steel));
+  // the pier the span turns on: a round drum with a band of openings under its cap
+  const mid = at(0, 0, 0);
+  for (const [r, h, y, mat] of [
+    [9.5, deckY + 6, -2.2 - (deckY + 6) / 2, conc],
+    [11, 1.6, -1.6, conc],
+    [9.7, 1.2, -4.2, new THREE.MeshStandardMaterial({ color: 0x4a5560, roughness: 0.6 })],
+  ]) {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 28), mat);
+    m.position.set(mid.x, deckY + y, mid.z);
+    m.castShadow = true;
+    G.add(m);
+  }
   return G;
 }
 

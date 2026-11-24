@@ -297,7 +297,7 @@ export function setupCity(o) {
     NIGHT.waterM.emissiveIntensity = 0.85 * k;
     NIGHT.waterM.specularIntensity = night ? 0.1 : 0.45; // (the moon's glint lay on the river as a wide white patch)
     NIGHT.waterM.clearcoat = night ? 0 : 0.18;
-    NIGHT.waterM.envMapIntensity = night ? 0.06 : 0.55; // (the sky it mirrors is the day's: by night its clouds lay on the river as a white patch)
+    NIGHT.waterM.envMapIntensity = night ? 0.06 : 0.3; // (the sky it mirrors is the day's: by night its clouds lay on the river as a white patch)
     NIGHT.railM.emissiveIntensity = 0.05 * k;
     NIGHT.steelY.emissiveIntensity = 1.1 * k; // only the scales' edges glow (landmarks.js)
     for (const [m, v] of CITY.breath?.mats ?? []) m.emissiveIntensity = v * k; // the tubes and the scale plates in the same colour
@@ -1348,7 +1348,38 @@ export function setupCity(o) {
         }
       }
       for (const pts of decks) hitFill(pts, 0); // (after all are built: a pier's rails stand where its edge is over water)
-      if (carp) g.add(buildCarp((CITY.carpAt = carp), Math.PI, G0)); // where OSM maps it, facing the river
+      if (carp) {
+        // where OSM maps it, facing the river; on its round plinth of dark stone with the name cut in it (photographs)
+        const PH = 4.6,
+          name = canvasTex(1024, 256, (c2) => {
+            c2.fillStyle = "#4a443e";
+            c2.fillRect(0, 0, 1024, 256);
+            for (let r = 0; r < 8; r++)
+              for (let k = 0; k < 17; k++) {
+                c2.fillStyle = ["#4f4942", "#453f39", "#57504a", "#3f3a35"][(r * 5 + k * 3) % 4];
+                c2.fillRect(k * 64 - (r % 2 ? 32 : 0) + 1, r * 32 + 1, 62, 30);
+              }
+            c2.fillStyle = "#f1ede2";
+            c2.textAlign = "center";
+            for (const x of [256, 768]) {
+              c2.font = "italic bold 44px serif";
+              c2.fillText("Cá chép hóa Rồng", x, 118);
+              c2.font = "bold 26px serif";
+              c2.fillText("ĐÀ NẴNG - VIỆT NAM", x, 160);
+            }
+          }),
+          stone = new THREE.MeshStandardMaterial({ map: name, roughness: 0.85 }),
+          cap = new THREE.MeshStandardMaterial({ color: 0xd9d6cd, roughness: 0.6 });
+        name.repeat.set(1, 1);
+        const drum = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3.5, PH, 32), stone);
+        drum.position.set(carp[0], G0 + PH / 2, carp[1]);
+        drum.rotation.y = Math.PI / 2;
+        const top = new THREE.Mesh(new THREE.CylinderGeometry(3.7, 3.4, 0.7, 32), cap);
+        top.position.set(carp[0], G0 + PH + 0.35, carp[1]);
+        drum.castShadow = top.castShadow = true;
+        g.add(drum, top, buildCarp((CITY.carpAt = carp), Math.PI, G0 + PH + 0.6));
+        hitFill([0, 1, 2, 3, 4, 5, 6, 7].map((k) => [carp[0] + Math.cos(k * 0.785) * 3.6, carp[1] + Math.sin(k * 0.785) * 3.6]));
+      }
     }
     // ground: the whole area paved, the river and the parks over it
     const span = 4200;
@@ -1376,7 +1407,7 @@ export function setupCity(o) {
     const OVER = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 };
     // the river: deep green-blue, glossy, set below the banks
     const waterTex = riverTex();
-    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.16, metalness: 0.0, specularIntensity: 0.45, clearcoat: 0.18, clearcoatRoughness: 0.15, envMapIntensity: 0.55, emissive: 0xffffff, emissiveMap: waterTex, emissiveIntensity: 0, ...OVER });
+    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.3, metalness: 0.0, specularIntensity: 0.45, clearcoat: 0.18, clearcoatRoughness: 0.15, envMapIntensity: 0.3, emissive: 0xffffff, emissiveMap: waterTex, emissiveIntensity: 0, ...OVER });
     CITY.water = flatShapes(D.water, G0 + 0.012, waterM); // over the paved ground plane (below it, the plane hid the river)
     // The river as a mirror (quality level 0, the player near the water; stepCity): the scene drawn once more from
     // under the surface, rippled, weighed by the angle of view over the water's own green. Elsewhere the plain water.
