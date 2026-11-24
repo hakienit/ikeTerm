@@ -85,6 +85,7 @@ export const MARKUP = `<div id="of-app">
       <p id="of-note">Kéo trái để xoay, kéo phải hoặc 2 ngón để di chuyển, cuộn để zoom. Bấm tên phòng để bay tới. Toàn bộ hình vẽ bằng code, không có asset. Chỉ vẽ khi có thay đổi, tối đa 30 fps.</p>
     </aside>
     <div id="of-labels"></div>
+    <button class="chip" id="of-nowchip" hidden></button>
     <section id="of-player" hidden aria-label="YouTube">
       <div class="main">
         <div class="grip" id="of-ytGrip" role="separator" aria-label="Kéo để đổi cỡ" title="Kéo để đổi cỡ"></div>

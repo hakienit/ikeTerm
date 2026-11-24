@@ -1067,6 +1067,41 @@ test("the player card opens the character screen: roles, outfits on the player w
   expect((await wk()).turned).toBe(false); // facing the way they did
 });
 
+test("the cafeteria's music wall: E mounts the player on the wall before the camera, the speakers set the volume, a chip takes it back", async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => localStorage.setItem("office.musicList", JSON.stringify([{ link: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", title: "Bài thử" }])));
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done, null, { timeout: 60000 });
+  await page.locator("#of-walkview").click();
+  await page.waitForFunction(() => (window as any).__walk.WK.placed && !(window as any).__walk.WK.intro);
+  // stand by the wall: E is offered there
+  await page.evaluate(() => { const k = (window as any).__walk.WK, W = k.musicWall; k.pos.set(W.x + 0.5, 0, W.z + 1.5); k.until = performance.now() + 30000; });
+  await expect(page.locator("#of-walkprompt")).toContainText("Tường nhạc");
+  await page.keyboard.press("e");
+  const player = page.locator("#of-player");
+  await expect(player).toHaveClass(/wall/);
+  await expect(player).toBeVisible();
+  // laid over the wall's screen by a transform; the player stands before it, looking at it
+  await expect.poll(() => player.evaluate((el) => (el as HTMLElement).style.transform.startsWith("matrix3d("))).toBe(true);
+  const box = await player.boundingBox();
+  expect(box!.x).toBeGreaterThan(100);
+  expect(box!.width).toBeGreaterThan(300);
+  expect(await page.evaluate(() => (window as any).__walk.WK.fp)).toBe(true);
+  // the chip says what plays; under a speaker the volume is high, farther off lower, on the street nothing
+  await expect(page.locator("#of-nowchip")).toContainText("Bài thử");
+  const vol = () => page.evaluate(() => (window as any).__walk.WK.musicVol as number);
+  await expect.poll(vol).toBeGreaterThan(80);
+  await page.keyboard.press("Escape"); // the camera goes back; the player stays on the wall
+  await expect(player).toHaveClass(/wall/);
+  await page.evaluate(() => { const k = (window as any).__walk.WK; k.pos.set(k.pos.x, 0, k.pos.z + 400); k.until = performance.now() + 30000; });
+  await expect.poll(vol, { timeout: 15000 }).toBe(0);
+  await expect(player).toBeHidden(); // out of sight of the wall it only plays
+  await page.locator("#of-nowchip").click();
+  await expect(player).not.toHaveClass(/wall/);
+  await expect(player).toBeVisible();
+  await expect(page.locator("#of-nowchip")).toBeHidden();
+});
+
 test.describe("a dense display", () => {
   test.use({ deviceScaleFactor: 2 });
   test("slow frames first take walk view to one pixel per point with its effects kept, then to the plain scene", async ({ page }) => {

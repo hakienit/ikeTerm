@@ -347,6 +347,8 @@ export const EN = {
   Bạn: "You",
   Vai: "Role",
   "Nhân vật": "Character",
+  "Tường nhạc": "Music wall",
+  "Đưa trình phát nhạc về HUD": "Bring the music player back to the HUD",
   "Trang phục": "Outfit",
   Nam: "Men",
   Nữ: "Women",

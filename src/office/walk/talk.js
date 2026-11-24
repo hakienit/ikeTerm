@@ -68,6 +68,8 @@ export function setupTalk(o) {
     else if (act === "shop") $("shop").click();
     else if (act === "meet") o.officeEvent("standup");
     else if (act === "work") o.callbacks.quick?.("terminal"); // the player's workstation: the real terminal (G4)
+    else if (act === "music")
+      o.musicWall(); // the cafeteria's music wall: the player on it, the camera before it (H3)
     else if (act === "partners") $("env").click(); // the technology partners: the real MCP servers and tools (G7)
   }
   function walkTalk() {

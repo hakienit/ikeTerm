@@ -371,9 +371,16 @@ ngoài vẫn giả và nhỏ quá".
   turns to face the camera, the cursor is given back, and a choice shows at once; Esc or a click elsewhere closes it and
   the player faces as before. The card's face is a picture taken of the player's head with a long lens (kept per
   outfit). Outfits are named, not pictured: thumbnails would need 40 renders.
-- [ ] **H3 Music wall**: today's YouTube player mounted on the cafeteria's back wall as a CSS3D object (real DOM, takes
+- [x] **H3 Music wall**: today's YouTube player mounted on the cafeteria's back wall as a CSS3D object (real DOM, takes
   clicks); E brings the camera to it, Esc backs out; ceiling speakers set the player's volume by the nearest one (off
   on the street); the HUD keeps a small now-playing chip bottom right.
+  Done 2026-11-24 (`ui/musicwall.js`, the wall and speakers in `maps/company.js`): E at the wall's screen mounts the
+  player and stands the camera before it, first person; while mounted, a `matrix3d` recomputed each frame lays the
+  real player over the screen as the walk camera sees it (no CSS3DRenderer: it would move the iframe in the DOM and
+  restart the song); Esc gives the camera back and the player stays on the wall, hidden when the wall is out of reach
+  or faces away; the chip bottom right names the song and takes the player back to its floating box. Volume through
+  the embed's `setVolume`: full under a speaker (two in the cafeteria, one over every room's middle), a third 14 m
+  off, nothing in the street; untouched outside walk view. The player draws over the canvas, so people pass behind it.
 - [ ] **H4 Modern office**: three bands (CEO, war room, servers / open workspace with one desk cluster per department,
   planter dividers, phone booths, lockers / pantry with island and the music wall, lobby, glass meeting rooms); the
   classical and worn pieces replaced (draft's furniture board).

@@ -713,6 +713,22 @@ export default (kit) => {
           sofa(px - 0.6, zF - 1.2, Math.PI, 3.0, 0x3e7a6a);
           real("modern_ceiling_lamp_01", { h: 0.9 }, px + 1, pz, 0, H - 0.9);
           palm(px + LWd / 2 - 0.4, zF - 0.9, 1.6);
+          // the music wall (master plan H3): a screen on the back wall that the YouTube player is mounted on
+          // (ui/musicwall.js), and two speakers in the ceiling
+          {
+            const wx = px - 1.2, // beside the bar cart
+              wz = pz - LDp / 2 + 0.06,
+              screen = B(3.3, 2.15, 0.05, wx, 0.55, wz, 0x0e0f12, 0.02);
+            add(screen, B(3.46, 2.31, 0.03, wx, 0.47, wz - 0.02, 0x2a2d33));
+            spot(screen, "Tường nhạc", "music");
+            WK.musicWall = { world: kit.world, x: wx, y: 1.625, z: wz, w: 3.1, nz: 1 };
+            const at = [
+              [px - 0.6, pz],
+              [px + 2.4, pz],
+            ];
+            for (const [sx, sz] of at) add(M(G.cyl, mt(0xe9e9e6), [sx, H - 0.05, sz], [0.36, 0.05, 0.36]), M(G.cyl, mt(0x1b1c1f), [sx, H - 0.08, sz], [0.27, 0.02, 0.27]));
+            WK.speakers = { world: kit.world, at, rooms: kit.roomCenters }; // and one over every room's middle
+          }
           roomName("Căng tin", px, 3.4, pz - LDp / 2 + 0.4, "#e0a878");
           kit.yard.forEach((a) => (a.room = "yard"));
           kit.yard.forEach((a, i) => addAgent(T2, a, R, -1.6 + (i % 3) * 1.6, 0.4 + Math.floor(i / 3) * 1.4, true, 40 + i));

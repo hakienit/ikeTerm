@@ -251,7 +251,9 @@ async function contract(page: Page, map: string) {
     w.walkSolids();
     // the floor plan as the player meets it: a circle of radius 0.38 against every solid rectangle of its floor
     const PR = 0.38,
-      B = WK.bounds,
+      // the office and its street: with the city round it the walkable bounds are kilometres wide
+      HB = WK.homeBounds,
+      B = HB ? { x0: Math.max(WK.bounds.x0, HB.x0 - 40), x1: Math.min(WK.bounds.x1, HB.x1 + 40), z0: Math.max(WK.bounds.z0, HB.z0 - 40), z1: Math.min(WK.bounds.z1, HB.z1 + 40) } : WK.bounds,
       free = (x: number, z: number, y = 0) =>
         x > B.x0 &&
         x < B.x1 &&
