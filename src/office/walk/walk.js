@@ -129,7 +129,7 @@ export function setupWalk(o) {
           () => {},
         );
     const p = person(WK.pm);
-    for (const n of ["idle_neutral_01", "walk_neutral", "run_neutral"]) {
+    for (const n of ["idle_neutral_01", "walk_neutral", "run_neutral", "jump_loop"]) {
       p.act[n] = p.mixer.clipAction(personClip(n, p.restY));
       p.act[n].play();
       p.act[n].setEffectiveWeight(n === "idle_neutral_01" ? 1 : 0);

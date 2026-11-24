@@ -113,7 +113,7 @@ export function setupSound(o) {
     const L = SND.live;
     SND.live = null;
     L.out.gain.setTargetAtTime(0, AC.currentTime, 0.1);
-    setTimeout(() => (L.tone.stop(), L.rain.stop(), L.out.disconnect()), 400);
+    setTimeout(() => (L.tone.stop(), L.rain.stop(), L.eng?.osc.stop(), L.out.disconnect()), 400);
   }
   /** A short burst of `buf` through a filter, at `pos` in the room (or at the listener when null). */
   function sndHit(buf, type, freq, vol, pos) {
@@ -160,8 +160,24 @@ export function setupSound(o) {
       }
     }
     L.rainG.gain.setTargetAtTime(o.AMB.now?.weather === "rain" ? 0.05 : 0, t, 0.5);
+    // a ridden scooter's engine (walk/ride.js): a low saw through a low-pass, higher and louder with the speed
+    if (WK.ride && !L.eng) {
+      const osc = Object.assign(AC.createOscillator(), { type: "sawtooth" }),
+        f = Object.assign(AC.createBiquadFilter(), { type: "lowpass" }),
+        g = AC.createGain();
+      g.gain.value = 0;
+      osc.connect(f).connect(g).connect(L.out);
+      osc.start();
+      L.eng = { osc, f, g };
+    }
+    if (L.eng) {
+      const v = Math.abs(WK.ride?.v ?? 0);
+      L.eng.g.gain.setTargetAtTime(WK.ride ? 0.03 + v * 0.004 : 0, t, 0.15);
+      L.eng.osc.frequency.setTargetAtTime(52 + v * 9, t, 0.1);
+      L.eng.f.frequency.setTargetAtTime(260 + v * 70, t, 0.1);
+    }
     // footsteps: two a stride, the floor's own sound
-    if (WK.speed > 0.3 && !WK.fly) {
+    if (WK.speed > 0.3 && !WK.fly && !WK.ride) {
       const before = SND.phase;
       SND.phase += dt * WK.speed * 1.9;
       if (Math.floor(before / Math.PI) !== Math.floor(SND.phase / Math.PI)) {

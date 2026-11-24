@@ -214,7 +214,8 @@ export function setupRail(o) {
     WK.keys[k] = true;
     // F does what is in reach: talk, a spot, on and off a scooter, onto a seat and up again. E stays its old key.
     if ((k === "f" || k === "e") && !e.repeat) walkTalk();
-    if (k === "c" && !e.repeat && !WK.fly) o.poseCrouch(); // down on the ground, again to stand (walk/pose.js); in free fly C goes down
+    if (k === "c" && !e.repeat && !WK.fly) o.poseGround("floor"); // sits down on the ground, again to stand (walk/pose.js); in free fly C goes down
+    if (k === "x" && !e.repeat && !WK.fly) o.poseGround("lie"); // lies down
     if (k === "g" && !e.repeat) o.poseWave();
     if (k === "r" && !e.repeat) o.decorTurn(); // a decoration in hand turns (G5)
     if (k === "t" && !e.repeat) walkList();

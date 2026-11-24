@@ -63,8 +63,16 @@ export const OFFICE_CLIPS = [
   "work_table",
   // the player's own (walk/pose.js, walk/ride.js)
   "sit_chair_idle_neutral_01",
-  "crouch_idle",
   "wave_01",
+  // from Quaternius' Universal Animation Library and KayKit Character Animations (both CC0), moved onto this
+  // skeleton by docs/ui-sandbox/2026-11-24-office-clip-retarget.mjs
+  "jump_loop",
+  "sit_floor_down",
+  "sit_floor_idle",
+  "sit_floor_up",
+  "lie_down",
+  "lie_idle",
+  "lie_up",
 ];
 /** The Poly Haven scenery, one file each under public/office/env/<kind of object>/; "materials" are textures, the rest models. */
 // Collected for the 20 maps of group 1 (spec 5.1) on 2026-11-18; a map lists in its `env` the ones it draws.

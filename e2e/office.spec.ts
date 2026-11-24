@@ -1099,7 +1099,7 @@ test("the cafeteria's music wall: E mounts the player on the wall before the cam
   await expect(page.locator("#of-nowchip")).toBeHidden();
 });
 
-test("the player sits on a seat, squats and waves; in the street E rides a scooter, which does not enter the office", async ({ page }) => {
+test("the player sits on a seat, sits and lies on the ground, jumps and waves; in the street E rides a scooter, which does not enter the office", async ({ page }) => {
   await boot(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
   await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done, null, { timeout: 60000 });
@@ -1122,7 +1122,15 @@ test("the player sits on a seat, squats and waves; in the street E rides a scoot
   await page.evaluate(() => { const k = (window as any).__walk.WK, z = k.zones.find((q: any) => q.name === "Lối đi"); k.pos.set(z.x0 + 6, 0, 1); k.until = performance.now() + 30000; });
   await page.waitForTimeout(400);
   await page.keyboard.press("c");
-  await expect.poll(wk).toMatchObject({ pose: "crouch", clip: "crouch_idle" });
+  await expect.poll(wk).toMatchObject({ pose: "floor", clip: "sit_floor_idle" }); // down, then sitting
+  // X from there lies down; X again gets up, and nothing moves the player until they stand
+  await page.keyboard.press("x");
+  await expect.poll(wk).toMatchObject({ pose: "lie", clip: "lie_idle" });
+  await page.keyboard.press("x");
+  await expect.poll(wk).toMatchObject({ pose: "up", clip: "lie_up" });
+  await expect.poll(async () => (await wk()).pose).toBe(null);
+  await page.keyboard.press("c");
+  await expect.poll(wk).toMatchObject({ pose: "floor" });
   await page.keyboard.down("w"); // held over a frame: the walk reads the keys once a frame
   await expect.poll(async () => (await wk()).pose).toBe(null);
   await page.keyboard.up("w");
@@ -1130,11 +1138,17 @@ test("the player sits on a seat, squats and waves; in the street E rides a scoot
   await page.keyboard.press("g");
   await expect.poll(wk).toMatchObject({ pose: "wave", clip: "wave_01" });
   await expect.poll(async () => (await wk()).pose, { timeout: 10000 }).toBe(null); // and back to standing by itself
+  // Space: in the air the body is in the jump's pose
+  await page.keyboard.down(" ");
+  await expect.poll(async () => (await wk()).clip).toBe("jump_loop");
+  await page.keyboard.up(" ");
   // out in the street, by the player's own scooter: E gets on, W rides, E gets off
   const street = await page.evaluate(() => { const k = (window as any).__walk.WK, s = k.zones.find((z: any) => z.name === "Khu phố"); k.pos.set(2.2, 0, s.z0 + 2.4); k.until = performance.now() + 30000; return s.z0 as number; });
   await expect(prompt).toContainText("Lái xe máy", { timeout: 15000 });
   await page.keyboard.press("f");
   await expect.poll(wk).toMatchObject({ ride: true, clip: "ride" });
+  // the hands are out on the grips, before the body, not on the thighs
+  await expect.poll(() => page.evaluate(() => { const w = (window as any).__walk, r = w.rig.g; return ["L", "R"].map((s) => r.parent.worldToLocal(r.getObjectByName(`Bip01_${s}_Hand`).getWorldPosition(new (w.WK.pos.constructor)())).z > 0.2).join(); })).toBe("true,true");
   // a ridden scooter stops at the office's front: put before the door facing in, it does not get in
   await page.evaluate(([z0]) => { const k = (window as any).__walk.WK; k.pos.set(0, 0, (z0 as number) + 1.5); k.yaw = Math.PI; }, [street]);
   await page.keyboard.down("w");

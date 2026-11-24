@@ -22,7 +22,7 @@ const KINDS: [Kind, string][] = [
 const SOURCE: Record<Kind, string> = {
   maps: "ikeTerm · vẽ bằng code",
   people: "Microsoft Rocketbox · MIT",
-  clips: "Microsoft Rocketbox · MIT",
+  clips: "Microsoft Rocketbox · MIT; Quaternius, KayKit · CC0",
   textures: "Poly Haven · CC0",
   models: "Poly Haven · CC0",
 };

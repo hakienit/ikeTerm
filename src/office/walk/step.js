@@ -145,9 +145,8 @@ export function setupStep(o) {
     // on a scooter (walk/ride.js) the keys are throttle, brake and steering; on foot they are where to walk
     if (WK.ride) o.rideStep(dt, ix, iz, K.shift);
     else WK.vel.lerp(wWant, 1 - Math.exp(-dt * (moving ? (run ? 4 : 9) : fast ? 5 : 13)));
-    // a jump: Space on the ground, a hop of about 40 cm; only the body and the camera rise, the floor rules stay
-    if (WK.keys[" "] && !WK.hop && !WK.jumpV && !WK.ride && !WK.pose) WK.jumpV = 2.8;
-    o.poseTuck?.(Math.min(0.55, (WK.hop ?? 0) * 2.2)); // in the air the knees come up
+    // a jump: Space on the ground, a jump of about 50 cm; only the body and the camera rise, the floor rules stay
+    if (WK.keys[" "] && !WK.hop && !WK.jumpV && !WK.ride && !WK.pose) WK.jumpV = 3.2;
     if (WK.jumpV || WK.hop) {
       WK.hop = Math.max(0, (WK.hop ?? 0) + WK.jumpV * dt);
       WK.jumpV -= 9.8 * dt;
@@ -182,20 +181,21 @@ export function setupStep(o) {
     walkHolder.rotation.set(0, WK.yaw, WK.ride?.lean ?? 0, "YXZ"); // a scooter leans into its bends (walk/ride.js)
     const rig = o.walkRig;
     if (rig?.human) {
-      // a person: idle, walk and run clips, cross-faded by speed, played at the speed the feet really move
+      // a person: idle, walk and run clips, cross-faded by speed (in the air: the jump), played at the speed the feet really move
       // (seated on a scooter: the sitting clip ride.js put on)
       const p = rig.human,
-        want = WK.ride || WK.pose ? p.cur : WK.speed < 0.25 ? "idle_neutral_01" : WK.speed > 3.1 ? "run_neutral" : "walk_neutral";
+        want = WK.ride || WK.pose ? p.cur : WK.hop ? "jump_loop" : WK.speed < 0.25 ? "idle_neutral_01" : WK.speed > 3.1 ? "run_neutral" : "walk_neutral";
       if (want !== p.cur) {
         p.act[want].enabled = true;
         p.act[want].setEffectiveWeight(1);
-        p.act[want].time = want === "idle_neutral_01" ? 0 : p.act[p.cur].time;
-        p.act[p.cur].crossFadeTo(p.act[want], 0.22, false);
+        p.act[want].time = /walk|run/.test(want) && /walk|run/.test(p.cur) ? p.act[p.cur].time : 0; // the stride carries over
+        p.act[p.cur].crossFadeTo(p.act[want], want === "jump_loop" ? 0.1 : 0.22, false);
         p.cur = want;
       }
       p.act.walk_neutral.timeScale = Math.min(1.5, Math.max(0.55, WK.speed / window.WALK.clips.walk_neutral.speed));
       p.act.run_neutral.timeScale = Math.min(1.5, Math.max(0.7, WK.speed / window.WALK.clips.run_neutral.speed));
       p.mixer.update(dt);
+      o.rideHands?.(); // on a scooter the hands go to the grips (walk/ride.js)
     }
     // camera: over the right shoulder, pulled in by high solids
     // first person (V): the eye at the head, no shoulder offset, the body hidden (master plan B5)

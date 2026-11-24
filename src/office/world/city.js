@@ -315,38 +315,8 @@ export function setupCity(o) {
     const ids = RIDER_IDS.filter((id) => window.WALK.fbx?.[id]);
     if (!ids.length) throw new Error("no avatars");
     const v = new THREE.Vector3(),
-      sets = [];
-    const wq = new THREE.Quaternion(),
-      pq = new THREE.Quaternion(),
-      A = new THREE.Vector3(),
-      Bv = new THREE.Vector3(),
-      Cv = new THREE.Vector3(),
-      ab = new THREE.Vector3(),
-      cb = new THREE.Vector3();
-    /** Turns `bone` by the world rotation `q`. */
-    const turn = (bone, q) => {
-      bone.parent.getWorldQuaternion(pq);
-      bone.getWorldQuaternion(wq).premultiply(q);
-      bone.quaternion.copy(pq.invert().multiply(wq));
-      bone.updateMatrixWorld(true);
-    };
-    /** Two-bone reach: bends the elbow to the target's distance, then swings the arm onto it. */
-    const reach = (upper, fore, hand, target) => {
-      upper.getWorldPosition(A);
-      fore.getWorldPosition(Bv);
-      hand.getWorldPosition(Cv);
-      const la = A.distanceTo(Bv),
-        lb = Bv.distanceTo(Cv),
-        d = Math.min(A.distanceTo(target), (la + lb) * 0.98);
-      ab.subVectors(A, Bv).normalize();
-      cb.subVectors(Cv, Bv).normalize();
-      const now = ab.angleTo(cb),
-        want = Math.acos(THREE.MathUtils.clamp((la * la + lb * lb - d * d) / (2 * la * lb), -1, 1)),
-        axis = ab.clone().cross(cb);
-      if (axis.lengthSq() > 1e-8) turn(fore, new THREE.Quaternion().setFromAxisAngle(axis.normalize(), want - now));
-      hand.getWorldPosition(Cv);
-      turn(upper, new THREE.Quaternion().setFromUnitVectors(Cv.sub(A).normalize(), target.clone().sub(A).normalize()));
-    };
+      sets = [],
+      Cv = new THREE.Vector3();
     for (const id of ids) {
       const p = o.person(id);
       p.mixer.clipAction(o.personClip(RIDER_CLIP, p.restY)).play();
@@ -544,9 +514,19 @@ export function setupCity(o) {
     const counts = { bike: 0, car: 0 };
     TRAFFIC.t = (TRAFFIC.t ?? 0) + dt;
     if (CITY.signals && CITY.sigTick !== (CITY.sigTick = Math.floor(TRAFFIC.t / SIGNAL))) signalApply();
+    const near = (TRAFFIC.near ??= []),
+      yield_ = !WK.fly && WK.outside;
+    near.length = 0;
     for (const v of TRAFFIC.list) {
       // red ahead: it waits behind the stop line
       let go = true;
+      // the player ahead in its lane (on foot or riding): it slows to a stop behind them
+      if (yield_ && v.x !== undefined) {
+        const dx = me.x - v.x,
+          dz = me.z - v.z,
+          ahead = dx * v.ux + dz * v.uz;
+        if (ahead > 0.5 && ahead < (v.kind === "bike" ? 6 : 9) && Math.abs(dz * v.ux - dx * v.uz) < 1.3) go = false;
+      }
       const jn = v.road.jn;
       if (jn) {
         const ni = v.dir > 0 ? v.i + 1 : v.i,
@@ -582,6 +562,9 @@ export function setupCity(o) {
       // only the vehicles near the player are drawn: every one of the city's 6,400 each frame was 5.4 of the frame's
       // 6.7 million triangles (measured 2026-11-24); a scooter 400 m off is a few pixels in the haze
       const d2 = (x - me.x) ** 2 + (z - me.z) ** 2;
+      if (d2 < 900) ((v.x = x), (v.z = z), (v.ux = ux), (v.uz = uz));
+      else v.x = undefined;
+      if (d2 < 100) near.push(x, z, v.kind === "bike" ? 1.0 : 1.9); // what a ridden scooter can run into (CITY.blocked)
       if (d2 > (v.kind === "bike" ? BIKE_FAR : CAR_FAR) ** 2) continue;
       tq.setFromAxisAngle(UPV, Math.atan2(ux, uz));
       tm.compose(tv.set(x, G0 + 0.06, z), tq, ts);
@@ -2192,6 +2175,13 @@ export function setupCity(o) {
       };
     o.cityRide = {
       y: G0 + 0.06,
+      grip: GRIP,
+      /** A vehicle of the traffic stands or drives at (x, z). ponytail: the vehicles do not queue behind each other. */
+      blocked(x, z) {
+        const n = TRAFFIC.near ?? [];
+        for (let i = 0; i < n.length; i += 3) if ((n[i] - x) ** 2 + (n[i + 1] - z) ** 2 < n[i + 2] ** 2) return true;
+        return false;
+      },
       make: rideMake,
       near(x, z, reach) {
         let best = null;
@@ -2461,4 +2451,36 @@ export function setupCity(o) {
     geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
     return geo;
   }
+}
+
+const wq = new THREE.Quaternion(),
+  pq = new THREE.Quaternion(),
+  A = new THREE.Vector3(),
+  Bv = new THREE.Vector3(),
+  Cv = new THREE.Vector3(),
+  ab = new THREE.Vector3(),
+  cb = new THREE.Vector3();
+/** Turns `bone` by the world rotation `q`. */
+export function turn(bone, q) {
+  bone.parent.getWorldQuaternion(pq);
+  bone.getWorldQuaternion(wq).premultiply(q);
+  bone.quaternion.copy(pq.invert().multiply(wq));
+  bone.updateMatrixWorld(true);
+}
+/** Two-bone reach: bends the elbow to the target's distance, then swings the arm onto it. */
+export function reach(upper, fore, hand, target) {
+  upper.getWorldPosition(A);
+  fore.getWorldPosition(Bv);
+  hand.getWorldPosition(Cv);
+  const la = A.distanceTo(Bv),
+    lb = Bv.distanceTo(Cv),
+    d = Math.min(A.distanceTo(target), (la + lb) * 0.98);
+  ab.subVectors(A, Bv).normalize();
+  cb.subVectors(Cv, Bv).normalize();
+  const now = ab.angleTo(cb),
+    want = Math.acos(THREE.MathUtils.clamp((la * la + lb * lb - d * d) / (2 * la * lb), -1, 1)),
+    axis = ab.clone().cross(cb);
+  if (axis.lengthSq() > 1e-8) turn(fore, new THREE.Quaternion().setFromAxisAngle(axis.normalize(), want - now));
+  hand.getWorldPosition(Cv);
+  turn(upper, new THREE.Quaternion().setFromUnitVectors(Cv.sub(A).normalize(), target.clone().sub(A).normalize()));
 }

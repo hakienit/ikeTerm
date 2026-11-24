@@ -58,7 +58,8 @@ export const MARKUP = `<div id="of-app">
         <dt>Chuột</dt><dd>Nhìn quanh; Esc hiện con trỏ, bấm cảnh để nhìn tiếp</dd>
         <dt>Cuộn</dt><dd>Gần / xa</dd>
         <dt><kbd>F</kbd></dt><dd>Nói chuyện, giao việc ở bàn trống, ngồi ghế, lên xuống xe máy</dd>
-        <dt><kbd>C</kbd></dt><dd>Ngồi xuống đất; bấm lại để đứng</dd>
+        <dt><kbd>C</kbd></dt><dd>Ngồi bệt xuống đất; bấm lại để đứng</dd>
+        <dt><kbd>X</kbd></dt><dd>Nằm xuống; bấm lại để đứng</dd>
         <dt><kbd>G</kbd></dt><dd>Vẫy tay</dd>
         <dt><kbd>Ctrl</kbd>+<kbd>F</kbd></dt><dd>Bay, <kbd>Space</kbd>/<kbd>C</kbd> lên xuống</dd>
         <dt><kbd>T</kbd>, <kbd>1</kbd>–<kbd>9</kbd></dt><dd>Checkpoint</dd>

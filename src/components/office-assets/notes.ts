@@ -16,7 +16,13 @@ export const CLIPS: Record<string, string> = {
   walk_neutral: "Đi bộ",
   run_neutral: "Chạy (giữ Shift)",
   sit_chair_idle_neutral_01: "Người chơi: ngồi ghế (F), ngồi trên xe máy",
-  crouch_idle: "Người chơi: ngồi xuống đất (C), co gối khi nhảy",
+  jump_loop: "Người chơi: nhảy (Space)",
+  sit_floor_down: "Người chơi: ngồi bệt xuống đất (C)",
+  sit_floor_idle: "Người chơi: ngồi bệt",
+  sit_floor_up: "Người chơi: đứng dậy từ tư thế ngồi bệt",
+  lie_down: "Người chơi: nằm xuống (X)",
+  lie_idle: "Người chơi: nằm",
+  lie_up: "Người chơi: đứng dậy từ tư thế nằm",
   wave_01: "Người chơi: vẫy tay (G)",
 };
 

@@ -906,7 +906,7 @@ export default (kit) => {
             const tx = sxx - Math.sin(-ry) * 1.35; // before the sofa, towards the middle of the lobby
             if (!real("modern_coffee_table_01", { w: 1.0 }, tx, lz + 1.4, ry + Math.PI / 2))
               add(M(G.cyl, oak, [tx, 0.36, lz + 1.4], [0.4, 0.04, 0.4]), M(G.cyl, LEG, [tx, 0.18, lz + 1.4], [0.03, 0.36, 0.03]));
-            real("modern_arm_chair_01", { h: 0.85 }, tx - Math.sin(-ry) * 1.25, lz + 1.4, ry + Math.PI); // facing the sofa
+            if (real("modern_arm_chair_01", { h: 0.85 }, tx - Math.sin(-ry) * 1.25, lz + 1.4, ry + Math.PI)) seats.push({ x: tx - Math.sin(-ry) * 1.25, z: lz + 1.4, ry: ry + Math.PI, h: 0.42 }); // facing the sofa
             palm(sxx, lz - 0.4, 1.5);
           }
           real("wall_clock", { w: 0.5 }, lx + 2.0, zRF + 0.77, 0, 2.4);

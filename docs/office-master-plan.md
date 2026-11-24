@@ -520,6 +520,16 @@ ngoài vẫn giả và nhỏ quá".
   ground" is a squat; a clip from elsewhere would need retargeting to these skeletons. The rider's hands rest on the
   thighs; the traffic does not give way and is ridden through; no engine sound; agents' desk chairs and the scanned
   armchairs are not seats.
+  Second pass, 2026-11-24 (user: "tìm trên mạng, không chỉ tìm ở rocketbox. làm các phần chưa có"). Clips from two
+  CC0 libraries moved onto the Rocketbox skeleton by `docs/ui-sandbox/2026-11-24-office-clip-retarget.mjs` (rest
+  poses aligned limb by limb, world rotations copied each frame, the hips set on the floor and sunk feet and hands
+  lifted back): the jump from Quaternius' Universal Animation Library; sitting on the floor and lying down (going
+  down, staying, getting up) from KayKit Character Animations. C now sits on the floor, X lies down, Space plays the
+  jump in the air; the squat clip is gone. The rider's hands hold the grips (two-bone reach each frame, shared with
+  the city's riders), the traffic stops behind the player and a ridden scooter brakes behind a vehicle
+  (`cityRide.blocked`), the engine is a low saw whose pitch follows the speed (`walk/sound.js`), and the lobby
+  armchair and the chairs of free desks are seats.
+  Still open: the traffic's vehicles do not queue behind each other; a seated agent's chair is theirs.
 
 ## Skipped, with the reason
 

@@ -1,11 +1,12 @@
 import * as THREE from "three";
+import { reach, turn } from "../world/city.js";
 /**
  * Riding a scooter through the city (user, 2026-11-24: "tương tác nhân vật và phương tiện để người chơi di chuyển trong
  * khu vực game"). F at a parked scooter gets on; W opens the throttle, S brakes and backs up, A and D steer, Shift rides
  * faster; F gets off and the scooter stays where it was left. One scooter waits on the pavement before the office.
  * Vehicles rule: streets only. A ridden scooter does not enter the office; the player gets off at the door.
- * ponytail: the rider's hands rest on the thighs (the sitting clip), the traffic does not give way and is passed
- * through, no engine sound. Hands on the grips need the reach of city.js's bakeRiders on the live skeleton.
+ * The rider's hands hold the grips (the arms reach for them every frame, over the sitting clip), the traffic slows
+ * behind the player (city.js) and running into a vehicle takes the speed, and the engine is heard (walk/sound.js).
  * A part of mountOffice (scene.js). `o` is the Office's context: the names this part shares with the rest of the
  * scene, as live accessors.
  */
@@ -80,7 +81,7 @@ export function setupRide(o) {
     p.cur = "ride";
     p.root.position.set(0, SEAT[0], SEAT[1]); // the hips over the seat
   }
-  const SEAT = [0.48, -0.45]; // the sitting person on the scooter: up, and back from its middle
+  const SEAT = [0.4, -0.12]; // the sitting person on the scooter: up, and back from its middle
   function rideOff() {
     if (!WK.ride) return false;
     WK.ride = null;
@@ -119,6 +120,8 @@ export function setupRide(o) {
     else if (iz < 0) R.v = Math.max(-2, R.v - (R.v > 0 ? 11 : 3) * dt);
     else R.v -= Math.sign(R.v) * Math.min(Math.abs(R.v), 2.2 * dt); // rolling to a stop
     if (R.v > top) R.v = Math.max(top, R.v - 6 * dt);
+    // a vehicle right ahead: hard on the brake, to a stop behind it
+    if (R.v > 0 && o.cityRide?.blocked(WK.pos.x + Math.sin(WK.yaw) * 1.6, WK.pos.z + Math.cos(WK.yaw) * 1.6)) R.v = Math.max(0, R.v - 30 * dt);
     // steering turns less the faster it goes; a standing scooter does not turn
     WK.yaw -= ix * Math.sign(R.v || 1) * Math.min(1, Math.abs(R.v) / 2) * (1.9 - 0.9 * Math.min(1, Math.abs(R.v) / FAST)) * dt;
     WK.vel.set(Math.sin(WK.yaw) * R.v, 0, Math.cos(WK.yaw) * R.v);
@@ -139,6 +142,20 @@ export function setupRide(o) {
     }
     if (Math.abs(R.v) > 1 && moved < Math.abs(R.v) * 0.4) R.v *= 0.2; // ran into something
   }
-  Object.assign(o, { rideNear, rideOn, rideOff, rideStep, rideAfter });
+  const RIGHT = new THREE.Vector3(),
+    TO = new THREE.Vector3(),
+    LEAN = new THREE.Quaternion();
+  /** After the clip has posed the body (walk/step.js): leaning to the handlebar, a hand on each grip. */
+  function rideHands() {
+    const p = o.walkRig?.human,
+      G = o.cityRide?.grip;
+    if (!WK.ride || !p || !G) return;
+    const B = (p.rideBones ??= Object.fromEntries(["Spine1", "L_UpperArm", "L_Forearm", "L_Hand", "R_UpperArm", "R_Forearm", "R_Hand"].map((n) => [n, p.root.getObjectByName("Bip01_" + n)])));
+    if (Object.values(B).some((b) => !b)) return;
+    o.walkHolder.updateMatrixWorld(true);
+    turn(B.Spine1, LEAN.setFromAxisAngle(RIGHT.set(1, 0, 0).transformDirection(o.walkHolder.matrixWorld), 0.42));
+    for (const [s, sx] of [["L", 1], ["R", -1]]) reach(B[s + "_UpperArm"], B[s + "_Forearm"], B[s + "_Hand"], o.walkHolder.localToWorld(TO.set(sx * G[0], G[1] + 0.06, G[2])));
+  }
+  Object.assign(o, { rideNear, rideOn, rideOff, rideStep, rideAfter, rideHands });
   o.cleanups.push(() => (WK.ride = null));
 }
