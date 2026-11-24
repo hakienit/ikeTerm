@@ -1586,7 +1586,10 @@ export function setupCity(o) {
       const mid = along(br, 0.5),
         mid2 = twin ? along(twin, 0.5) : mid,
         halfDeck = Math.hypot(mid[0] - mid2[0], mid[1] - mid2[1]) / 2 + br.w / 2 + 1;
-      const dragon = buildDragon(median, G0, steelY, halfDeck);
+      // the median between the carriageways' edges (each deck is its road and a metre a side)
+      const gapDeck = twin ? Math.hypot(mid[0] - mid2[0], mid[1] - mid2[1]) - (br.w + twin.w) / 2 - 2 : 0;
+      const dragon = buildDragon(median, G0, steelY, halfDeck, gapDeck);
+      CITY.dragonDeck = { half: halfDeck, gap: gapDeck }; // for the checks
       g.add(dragon);
       CITY.breath = dragon.userData;
       CITY.dragon = { west: median(0.05).slice(0, 2) }; // where its tail stands (e2e walks up the deck from there)

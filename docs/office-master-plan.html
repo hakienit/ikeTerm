@@ -1,0 +1,430 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Office master plan</title><style>
+:root{--bg:#f7f6f3;--fg:#1d1c1a;--mut:#6b6862;--card:#fff;--line:#e4e1da;--done:#1f8a5b;--part:#b7791f;--skip:#8a8680;--open:#3b6fd8}
+@media (prefers-color-scheme:dark){:root{--bg:#16171a;--fg:#e9e7e2;--mut:#9b978f;--card:#1f2024;--line:#2e2f34;--done:#3ecf8e;--part:#f5a524;--skip:#8a8680;--open:#7aa2f7}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,-apple-system,sans-serif}
+main{max-width:960px;margin:0 auto;padding:32px 16px 80px}
+h1{font-size:28px;margin:0 0 8px}h2{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);font-size:21px}
+a{color:var(--open)}code{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0 4px;font-size:13px}
+ul{padding-left:20px}li{margin:4px 0}
+li.st{list-style:none;margin:10px 0 10px -20px;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--c);border-radius:8px}
+li.st ul{margin-top:6px}
+.tag{display:inline-block;min-width:64px;margin-right:8px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:600;color:#fff;background:var(--c);text-align:center}
+li.done{--c:var(--done)}li.part{--c:var(--part)}li.skip{--c:var(--skip)}li.open{--c:var(--open)}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{border:1px solid var(--line);padding:6px 8px;text-align:left}
+.sum{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}.sum span{padding:6px 12px;border-radius:8px;background:var(--card);border:1px solid var(--line)}
+</style></head><body><main>
+<div class="sum" id="sum"></div><h1>Office master plan</h1>
+<p>The one reference for the Office work, started 2026-11-21. Work goes top to bottom, item by item, without stopping to
+ask; a choice the user did not make takes the default written here. Each finished item is committed and pushed on
+<code>main</code>, and its line gets <code>[x]</code> and the commit.</p>
+<p>Sources:</p>
+<ul>
+<li>Graphics: <a href="office-graphics-plan.html">office-graphics-plan.html</a>, groups 1–4 (with before/after previews) and the
+AAA criteria the user sent in 19 groups (the same page, groups &quot;AAA 1–19&quot;, each item with its status or reason to
+skip).</li>
+<li>Game: <a href="gdd/gdd-v0.1.md">gdd/gdd-v0.1.md</a>, <a href="gdd/gdd-v0.2.md">gdd/gdd-v0.2.md</a>, <a href="gdd/gdd-v0.3.md">gdd/gdd-v0.3.md</a>, and
+<a href="gdd/iketerm-office-fit.md">gdd/iketerm-office-fit.md</a> for what of it fits.</li>
+</ul>
+<p>Rules that hold for every item:</p>
+<ul>
+<li>Budget by the machine&#39;s RAM (agreed by the user 2026-11-21, after their note that 8 GB is the floor because developers run
+many other things; most machines have 16 GB): the Office adds at most about 600 MB (web + GPU) on an 8 GB machine,
+with post-processing off and smaller textures, and about 1.2 GB on 16 GB or more with every effect. The old 400 MB
+was a first guess for the web process alone. Heavy effects only at quality level 0, off below it.</li>
+<li>Real before simulated (GDD v0.3 §5.5, §9.3): game state shown from the runtime is never advanced by a clock;
+estimated numbers are labelled estimated; game money is labelled virtual.</li>
+<li>Game layer only inside the Office view (user, 2026-11-21).</li>
+<li>Revenue: virtual money from the agents&#39; commits and PRs/MRs (user, 2026-11-21); rates in <code>src/lib/ledger.ts</code>.</li>
+<li>Every item: test first where logic is involved, the related e2e only, previews into the graphics plan for visual
+items.</li>
+</ul>
+<h2>Phase A — finish the graphics</h2>
+<ul>
+<li class="st done"><span class="tag">Xong</span> <strong>A1 Camera</strong> — see the commit below (AAA 5, office-graphics-plan group 8)<ul>
+<li class="st done"><span class="tag">Xong</span> A1.1 Obstruction: walls and furniture between the camera and the player fade out.</li>
+<li class="st done"><span class="tag">Xong</span> A1.2 FOV widens a little while running; a very light camera bob on the run.</li>
+<li class="st done"><span class="tag">Xong</span> A1.3 Lock-on: talking to an agent (E) turns the camera towards it; leaving the card turns back.</li>
+<li class="st done"><span class="tag">Xong</span> A1.4 Cinematic intro: entering walk view flies in from the overview over 1.5 s (reduced motion: cut).</li>
+<li class="st done"><span class="tag">Xong</span> A1.5 Photo mode: a key hides the HUD and lets the camera orbit freely; Esc returns.</li>
+</ul>
+</li>
+<li class="st done"><span class="tag">Xong</span> <strong>A2 Screen-space reflections</strong> on glossy floors and glass, quality level 0, walk view only.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>A3 Particles</strong>: dust motes in sunlight shafts, steam over coffee cups, rain streaks on window glass in rain.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>A4 Materials and assets</strong><ul>
+<li class="st done"><span class="tag">Xong</span> A4.1 Code-drawn objects get roughness and normal detail (desks, walls, floors without Poly Haven maps).</li>
+<li class="st done"><span class="tag">Xong</span> A4.2 Textures at 2k for the nearest objects in walk view, 512 elsewhere; measure GPU memory before and after.
+Done 2026-11-21 after D5: the photographed floors, walls and street (the surfaces nearest the camera in walk view)
+at 2k on machines with 16 GB or more (<code>env/materials-2k/</code>, KTX2, read with the rest of the scenery), 1k below;
+models stay at 512. Measured (Playwright WebKit, company map, 2 agents, 16 GB): the GPU process adds about 383 MB
+with the 2k photographs, the web process about 620 MB, about 1.0 GB in all against the 1.2 GB budget. Found on the
+way: the first build, made while the photographs were still being read, kept its drawn stand-in for good, so the
+photographs were never shown; a stand-in is now kept under a key of its own.</li>
+<li class="st skip"><span class="tag">Bỏ</span> A4.3 LOD — skipped: the Poly Haven models are already 1k and light; the frame cost is in post-processing,
+not geometry (draw calls under 500, e2e).</li>
+</ul>
+</li>
+<li class="st done"><span class="tag">Xong</span> <strong>A5 Characters</strong><ul>
+<li class="st done"><span class="tag">Xong</span> A5.1 Blinking and eyes that turn to the player when near.</li>
+<li class="st done"><span class="tag">Xong</span> A5.2 Expression by status: a frown when stuck, a smile when a task finishes (head bones or a texture swap).</li>
+<li class="st skip"><span class="tag">Bỏ</span> A5.3 Sit-down and stand-up — skipped for now: the clip set has no sit-down clip; seated and walking already
+cross-fade over 0.6 s. Revisit if a Rocketbox sit-down clip is packed.</li>
+</ul>
+</li>
+<li class="st done"><span class="tag">Xong</span> <strong>A6 Vegetation</strong>: leaves sway slightly (vertex shader), stronger near open windows.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>A7 Memory back to budget</strong> — measured 2026-11-21, not met yet. Playwright WebKit, open floor, 2 agents,
+2× display: the Office adds about 510–560 MB to the web process and 630–700 MB to the GPU process. Found:<ul>
+<li>Device pixel ratio 1 instead of 2 saves only about 40 MB; post-processing about 110 MB of GPU memory.</li>
+<li>Textures in the scene add up to about 130 MB and geometry about 41 MB, so most of the GPU process is WebKit&#39;s own
+overhead per texture and program (116 textures, 61 programs).</li>
+<li>The web process holds the asset files&#39; base64 text (about 65 M characters: models 44, textures 12, clips 4,
+people 5). Dropping it after parsing breaks Settings › Asset Office, which draws its previews from the same text.</li>
+<li>Next (A7b): load assets with <code>fetch</code> into binary buffers kept once, let Settings parse from that cache, and drop
+the text; fewer, larger textures (atlases) to cut the per-texture overhead; then measure again.</li>
+</ul>
+</li>
+<li class="st done"><span class="tag">Xong</span> <strong>A7b Drop parsed asset text</strong> — the Office keeps parsed models in <code>window.WALKENV.scenes</code> and drops their
+base64 text; Settings › Asset Office draws from the parsed copy. Measured with GC pressure: the web process adds
+614 MB instead of 881 MB. The GPU process (about 680 MB) is unchanged; texture atlases stay open (A7c).</li>
+<li class="st done"><span class="tag">Xong</span> <strong>A7c GPU memory</strong> — measured 2026-11-21 (Playwright WebKit, open floor, 2 agents, 2× display), by freeing
+resources one kind at a time: post-processing about 130 MB, material textures about 137 MB (75 textures, none
+duplicated: the 54 model textures at 512 are most of it), the 2× canvas about 45 MB, shadow maps about 29 MB, the
+rest WebKit&#39;s own. Done: the canvas at one pixel per screen point (the passes already ran at that size), ambient
+occlusion and its denoise at half resolution without depth buffers, 8-bit SMAA and normal buffers, the room
+environment&#39;s PMREM generator disposed. The GPU process adds about 527 MB instead of 630–680. Still over budget;
+the next lever is compressed textures (KTX2), which belongs with the new maps of phase D (their asset list).</li>
+<li class="st skip"><span class="tag">Bỏ</span> <strong>A8 Lightmaps</strong> (after phase C, with A7c: a baked map per floor costs texture memory) (path-traced offline bake of static indirect light per map) — last in phase A; skipped with a
+note if a bake does not fit the asset budget. Skipped 2026-11-21: the 8 GB machine is already at its budget after
+D5 (630–730 MB measured against 600), and a baked map per floor is one more large texture per map that the 2k
+floors and walls of A4.2 now spend on 16 GB. The ambient occlusion and room environment light stay the indirect
+light. Revisit if a later memory cut frees room on 8 GB.</li>
+</ul>
+<h2>Phase B — the AAA criteria still open</h2>
+<ul>
+<li class="st done"><span class="tag">Xong</span> <strong>B1 Audio</strong> (AAA 13): spatial ambience by room (keyboards, air conditioning, coffee machine), footsteps by
+floor type, rain on glass, small reverb by room size. Web Audio, no new dependency; follows the Office&#39;s sound
+switch.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>B2 Movement</strong> (AAA 6): momentum (a run builds up over a second through a jog, a runner slides to a stop) and a
+jump on Space. Skipped: side-step and Foot IK need clips the pack does not have (no strafe clip; the stairs are
+ramps, so feet already follow them).</li>
+<li class="st skip"><span class="tag">Bỏ</span> <strong>B3 Interaction</strong> — skipped for now: the maps&#39; doors are open gaps with no leaf to move, and E at a free desk
+already opens the assign card (the GDD&#39;s &quot;Assign Task&quot;); sitting and doors return with C6 departments if a map
+gets real doors.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>B4 NPC reactions</strong> — heads turn to the player (A5, <code>4e462c8</code>); walkers already step round the player
+(<code>walkYield</code>). Walker-to-walker avoidance skipped: walks are short errands on separate aisles.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>B5 First-person view</strong> (AAA 15): V switches third/first person.</li>
+<li class="st part"><span class="tag">Một phần</span> <strong>B6 Accessibility and input</strong>: every effect added in phases A–C follows reduced motion (bob, fly-in, sway,
+particles, head turns) and every new control has a label and keyboard access; the HUD scales with the app&#39;s zoom.
+Remapping the walk keys is left out: it needs a key-binding page in Settings, not worth it for WASD and a few
+letters.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>B7 Environmental storytelling</strong> (AAA 2): screens show the agent&#39;s state (red when stuck), steaming mugs (A3),
+and a gold cup on an agent&#39;s desk for each approved delivery (up to 3).</li>
+<li class="st done"><span class="tag">Xong</span> <strong>B8 World persistence</strong> (AAA 3): already kept — the map (<code>office.map</code>), overview or walk (<code>office.view</code>), the
+player&#39;s place per map (<code>walkSave</code>), ambience and sound; nothing in the maps is movable.</li>
+</ul>
+<h2>Phase C — the GDD vertical slice, inside the Office</h2>
+<ul>
+<li class="st done"><span class="tag">Xong</span> <strong>C0 Execution records</strong> (v0.3 §5.1, §6.4, §8.4, §17): one run per prompt, read from the transcript every time
+the card refreshes (never stored, so it cannot disagree with the runtime and reconciles itself after a restart): the
+prompt, when, output and input tokens, tool calls. The agent card lists the newest six; &quot;Run again&quot; sends the newest
+prompt as a new run, the old one stays.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>C1 Economy, revenue</strong> — <code>d5770f1</code>: virtual revenue from agent commits and PRs/MRs, HUD chip.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>C2 Economy, cost and profit</strong>: AI cost in virtual money from the real tokens of every Claude Code session on
+the machine (the Usage view&#39;s data), at the game&#39;s rates in <code>src/lib/ledger.ts</code> (per 1,000 tokens: output 15,
+input and cache writes 3, cache reads 0.3); profit = revenue − cost; both on the HUD chip, the rule in its tooltip.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>C3 Assign and approve</strong> (v0.2 §5.1, steps 3–5): the assign card&#39;s &quot;Plan first, wait for my approval&quot; (on by
+default) asks the agent to plan and stop; once it waits idle, its card shows &quot;Approve plan&quot; / &quot;Plan again&quot;, which
+send the reply. The plan itself is read in the card&#39;s chat (the agent&#39;s own words); parsing it into a task list is
+left out, Claude Code&#39;s plans have no fixed format.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>C4 Incidents</strong> (v0.3 §13): a stuck agent opens a high incident, a tab that exits mid-work a critical one; an
+agent that moves on resolves its incident. The HUD chip &quot;Incidents n&quot; lists the open ones with Run again (Esc, then
+the newest prompt queued: a new attempt), Reassign (the newest prompt to an idle agent, same project first), Open
+tab, Close; each action is logged, the last 50 incidents kept in localStorage. Note: the long chat e2e
+(<code>office.spec.ts:30</code>) timed out once in a full run under load and passes alone.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>C5 Deliver</strong> (v0.3 §7.6): an agent that worked and stopped shows &quot;Review changes&quot; (the tab with its worktree&#39;s
+Changes panel) and &quot;Approve delivery&quot;, which records the branch, the short commit, the run&#39;s prompt, when and the
+reviewer; the last 100 deliveries in localStorage, an <code>office-delivery</code> event for missions and progression.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>C6 Employees and departments</strong> (v0.3 §3–5): the HUD&#39;s &quot;Organisation&quot; opens the org chart — departments (the
+projects), teams (their worktrees, by branch), employees (the agents, the first one the lead) with their state and
+their helpers (subagents and background tasks). One employee per tab stays: grouping several tabs into one
+employee is left out, the Office draws every tab as its own person.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>C7 Missions</strong> (v0.1 §23, v0.3 §14): three missions that complete on real actions only — The beginning (an
+agent is open), First delivery (an approved delivery, C5), First merge (an agent PR/MR merged, C1). HUD chip
+&quot;Missions d/3 · Level l&quot; with a panel.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>C8 Progression</strong> (v0.2 §9, v0.3 §14.4): the company level follows the virtual revenue: Garage and Open floor
+from the start (the Open floor is the default map), Department floor at $50,000, HQ at $200,000, Tower at
+$1,000,000. The map menu marks locked offices and does not switch to them; <code>__walk.setMap</code> (checks, map shots)
+still visits every map.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>C9 HUD and company dashboard</strong> (v0.3 §16): the HUD now carries revenue and profit (C1–C2), incidents (C4),
+the org chart (C6), missions and level (C7–C8) and the date and time (the GDD&#39;s game calendar is the real one).
+A separate dashboard card is left out: these HUD panels are it.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>C10 Office events</strong> (v0.3 §11, §13): simulated events that never touch the runtime: a standup once a day
+between 10:00 and 12:00 and a cheer when a mission completes. In each project room the idle agents (only those)
+meet in a ring at the room&#39;s middle, say a line each and go back. Lunch is left out: the same gathering again.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>C11 Client and satisfaction</strong> (v0.3 §10): each project&#39;s client is the repo; satisfaction starts at 70%, +5
+per approved delivery, −10 per incident (−15 critical) over the last 30 days, shown per department in the org chart.</li>
+</ul>
+<h2>Phase D — the game world (user, 2026-11-21)</h2>
+<p>The five office maps were made before the game; they do not fit it. Direction chosen by the user: one company office
+built for the game (GDD v0.3 §15.2, §21) plus a district outside it (GDD P5 open world), and a shop where the player
+buys decorations for the office with the game&#39;s virtual money. The five maps go to <code>src/office/maps/drafts/</code>.</p>
+<ul>
+<li class="st done"><span class="tag">Xong</span> <strong>D1 Draft</strong> — <code>b977c01</code>, <code>docs/ui-sandbox/2026-11-21-office-game-world.html</code> in <code>docs/ui-sandbox/</code>: the office&#39;s rooms (reception, CEO office, meeting room, project war room,
+one department per project, server / AI operations room for background tasks, cafeteria for idle agents) and the
+district (street, client offices, a data centre), each room with what the player does there.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>D2 Office map</strong> from the draft (<code>src/office/maps/company.js</code>, menu &quot;G1 · Công ty&quot;); the five maps moved to
+<code>src/office/maps/drafts/</code>. The company level now opens rooms of the same building (<code>LEVELS</code> in <code>scene.js</code>): the war
+room at $50,000 (a shut glass door with the price until then, and no checkpoint), the second floor at $200,000 and
+the roof at $1,000,000 (not built yet: they name the next levels). E in walk view: the CEO&#39;s computer opens the
+missions and the level, the war room&#39;s board the org chart (the board itself shows each department&#39;s agents by
+state), the meeting table starts a meeting; company events (standup, cheer) now gather everyone in the meeting
+room. The player&#39;s checkpoint is &quot;Phòng CEO&quot;.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>D3 District</strong>: the street outside the main door is part of the map and walkable: pavement, road with a
+zebra crossing, far pavement, and across it the furniture store (E opens the shop) and the clients&#39; building (E
+opens the org chart with each client&#39;s satisfaction). No vehicles yet; the café and data centre of the draft are
+left out (no job of their own beyond what the HUD shows).</li>
+<li class="st done"><span class="tag">Xong</span> <strong>D4 Shop</strong>: ten decorations ($2,000–$15,000) bought from the HUD&#39;s &quot;Shop&quot; or at the furniture store; the
+wallet is the virtual profit less what was bought, shown on the money chip; each item stands at its spots (the
+layout&#39;s <code>decor</code>) at once and after a reload (localStorage <code>office.shop</code>). No selling back.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>D5 Memory</strong>: the budget by RAM (rules above). Done: the Office reads the machine&#39;s RAM (<code>system_memory</code>,
+macOS) before it is made; 8 GB or less starts at quality level 1 and never goes below it (no post-processing
+buffers, the sun&#39;s shadow kept), and at any level above 0 the post-processing buffers shrink to 1 × 1 (about
+110–130 MB of GPU memory by the A7c measurement). Measured on the company map in Playwright WebKit, 2 agents: the
+web process adds about 540–670 MB and the GPU process about 460–500 MB; WebKit&#39;s software GPU there drops every run
+to level 2, so the 8 GB and 16 GB runs end alike and the measurement cannot show the level-0 cost.
+Done 2026-11-21, compressed textures: every scenery model, material photograph and avatar texture is KTX2 (Basis
+Universal, <code>docs/ui-sandbox/2026-11-21-office-ktx2.mjs</code>), transcoded on the device to ASTC, ETC2 or BC by three.js&#39;s
+KTX2Loader (one per page, <code>officeKTX2</code>); colour and roughness in ETC1S, normal maps in UASTC; Settings › Asset Office
+reads the same files. Files: <code>public/office/env</code> 276 → 116 MB, <code>people</code> 67 → 53 MB. Measured in Playwright WebKit
+(company map, 2 agents; this run&#39;s WebKit kept level 0 on 16 GB): with the same scene the GPU process adds about
+307 MB instead of 548 and the web process about 330–400 MB instead of 671. With the photographs now really shown
+(the stand-in fix in A4.2), 8 GB: GPU process about +287 MB, web process +340–440 MB (it moves about 100 MB
+between runs with garbage collection), about 630–730 MB against the 600 MB budget; 16 GB: about 1.0 GB against 1.2 GB.
+Left over on 8 GB is mostly the web process&#39;s own (WebKit, the JavaScript heap, three.js), not asset text (about
+18 M characters kept).
+2026-11-23, by footprint category (Playwright WebKit, company map, 2 agents, walk view, 8 GB): the web process&#39;s
+growth is WebKit Malloc (the JavaScript heap, about +400 MB) and WebAssembly memory (about 100 MB: typed arrays,
+geometry 33 MB and texture data 44 MB, plus the four KTX2 transcoder workers). Asset script text loaded is 36 MB.
+Done: the transcoder workers end 3 s after the last texture and start again on the next one; on 8 GB every KTX2
+texture over 512 px starts one mip level down (floors and walls 1k to 512, avatars 2k to 1k: texture data 44 to
+25 MB), the &quot;smaller textures&quot; of the budget rule. Measured: about 690–740 MB in all, against about 680–850 MB before
+(runs vary by about 80 MB). Still over 600 MB; what is left is the JavaScript heap, which this measurement cannot
+split further (WebKit gives no heap snapshot to Playwright).
+2026-11-23, sampled every second: the overview is flat once loaded (web about +350 MB, GPU about +285); the web
+process&#39;s WebKit Malloc then grows about 7 MB a second for as long as frames are drawn continuously (walk view,
+or the overview drawn every frame by hand), and holds at about 12 frames a second. It is not script garbage:
+Chromium&#39;s sampling heap profiler sees under 0.1 MB a second of JavaScript allocation in walk view. A 60 fps cap
+changed nothing and was left out. So the number this harness reports for walk view depends on how long it is
+measured, and WebKit here runs on a machine with more RAM than 8 GB (its collector is lazier).
+Measured in the real app the same day (the dev build, 16 GB Mac, walk view, sampled every 10 s for 3 minutes): WebKit
+Malloc rose from 470 to 744 MB, then fell to 267 MB as the collector ran; it is garbage collected late, not a leak.
+The app&#39;s WebGL memory is counted in the web process there (&quot;owned physical footprint (graphics)&quot;, 538 MB at the
+16 GB tier: 2k floors, post-processing). Web process about 1.09 GB, GPU process 93 MB, against about 440 MB for the
+installed app without the Office: about +740 MB, under the 1.2 GB budget. The 8 GB tier cannot be measured on this
+Mac (the app reads the machine&#39;s real RAM). Closed 2026-11-23: the user has no 8 GB Mac and the 8 GB figure is
+only a planning floor, not a target to chase; A7 and A7c close with D5.</li>
+</ul>
+<h2>Phase E — code structure (user, 2026-11-21: &quot;file scene đang quá dài&quot;, &quot;file/folder structure can optimize&quot;)</h2>
+<p><code>src/office/scene.js</code> had grown to 9,300 lines: one <code>mountOffice</code> closure holding every part of the Office. It is split
+by feature into files of a few hundred lines, following the LES rules <code>file-organization</code> (one owner per piece) and
+<code>architecture</code> (trace callers, verify every changed boundary). Behaviour must not change: every step runs
+<code>office.spec.ts</code> and <code>office-people.spec.ts</code>, and the whole app&#39;s checks before it is committed.</p>
+<p>Target layout of <code>src/office/</code>:</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Owns</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>scene.js</code></td>
+<td><code>mountOffice</code>: makes the renderer and the context, calls each part&#39;s setup, starts, returns the API</td>
+</tr>
+<tr>
+<td><code>markup.js</code>, <code>i18n.js</code></td>
+<td>the HUD markup; the English strings</td>
+</tr>
+<tr>
+<td><code>catalog.js</code></td>
+<td>people, clips, scenery, maps, outsides, the asset loaders (shared with Settings)</td>
+</tr>
+<tr>
+<td><code>hands.js</code></td>
+<td>the typing hands (shared with Settings)</td>
+</tr>
+<tr>
+<td><code>render/</code></td>
+<td>post-processing, lighting (HDRI, bounce light), particles, the render loop</td>
+</tr>
+<tr>
+<td><code>world/</code></td>
+<td>building a map: world, lobby, Monitor room, merged draw calls, people, materials, ambience</td>
+</tr>
+<tr>
+<td><code>walk/</code></td>
+<td>walk view: player, camera, collisions, checkpoints; the soundscape</td>
+</tr>
+<tr>
+<td><code>life/</code></td>
+<td>walks and idle moments, the courier, company events</td>
+</tr>
+<tr>
+<td><code>game/</code></td>
+<td>incidents, deliveries, organisation, missions and level, economy and shop</td>
+</tr>
+<tr>
+<td><code>ui/</code></td>
+<td>the agent card, the controls and menus</td>
+</tr>
+<tr>
+<td><code>maps/</code></td>
+<td>one file per map; <code>drafts/</code></td>
+</tr>
+</tbody></table>
+<p>How a part moves: its section becomes <code>export function setupX(o)</code> in its file; every name it shares with the rest of
+the scene goes through the context <code>o</code> as a live accessor, so behaviour is the closure&#39;s. The start (first build,
+mode) runs at the end of <code>mountOffice</code>, after every part is set up.</p>
+<ul>
+<li class="st done"><span class="tag">Xong</span> <strong>E1</strong> markup, English strings, catalogue, typing hands out of <code>scene.js</code> (9,316 to 8,184 lines).</li>
+<li class="st done"><span class="tag">Xong</span> <strong>E2</strong> the start moved to the end; local bindings named <code>o</code> renamed (<code>ob</code>) so the context is never shadowed;
+<code>game/</code> (incidents, deliveries, organisation, missions, economy and shop), <code>ui/card.js</code>, <code>life/events.js</code>,
+<code>walk/sound.js</code> (8,184 to about 7,370 lines).</li>
+<li class="st done"><span class="tag">Xong</span> <strong>E3–E4</strong> every other part: <code>world/</code>, <code>render/</code>, <code>walk/</code>, <code>life/</code>, <code>ui/</code>, <code>data/</code> (47 files, the largest
+under 500 lines); stateless helpers in <code>util.js</code>; <code>scene.js</code> 376 lines. The layout and the rules a part follows are
+in <code>src/office/README.md</code>. Found and fixed on the way: code run at setup that needed a later part (with the
+closure, hoisted functions hid it), checked statically for every part.</li>
+</ul>
+<h2>Phase F — the app&#39;s other long files (user, 2026-11-21: &quot;file dùng quá dài&quot;)</h2>
+<p>The same rule for the rest of the app, largest first, one file per commit, each checked by its specs and the whole
+e2e suite: <code>src/office/office.css</code> (1,449 lines, split by the parts of <code>src/office/</code>), <code>src/App.tsx</code> (1,774: hooks
+and panels out), <code>src/components/SettingsPage.tsx</code> (1,662: one file per settings section), <code>src-tauri/src/git.rs</code>
+(1,519: worktrees, status and diff, branches as submodules; <code>cargo test</code>), <code>src/components/Sidebar.tsx</code> (1,019).
+Not split: <code>src/lib/en.ts</code> (a dictionary) and the map files.</p>
+<ul>
+<li class="st done"><span class="tag">Xong</span> <strong>F1</strong> <code>office.css</code> imports ten files in <code>src/office/styles/</code>, in cascade order (<code>6b25569</code>); the bundled rules
+are the same 257 in the same order.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>F2</strong> <code>App.tsx</code> 1,774 to 1,039 lines: <code>src/app/</code> holds the pane (<code>Pane.tsx</code>), the status bar, the empty
+workspace, and one hook per concern (keys, pane grid, pane drag, monitors, queued prompts, background work,
+memory, notices and the primary&#39;s upstream, branch names, stored panel toggles). The keys hook reads the latest
+render through <code>useEffectEvent</code> instead of re-adding its listener.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>F3</strong> Settings: <code>src/components/settings/</code> holds the page (235 lines, was 1,662) and one file per group of
+sections. The sections with their own state (accounts, About, Agent&#39;s Claude version) now read it when they are
+shown, not when the page opens.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>F4</strong> <code>git.rs</code> became <code>src-tauri/src/git/</code>: <code>worktrees</code>, <code>diff</code>, <code>commit</code>, <code>branches</code>, <code>checks</code>, and the
+tests in two files; the commands are re-exported, so <code>lib.rs</code> is unchanged. <code>activity.rs</code> (the digest and the
+tests out) and <code>agents.rs</code> (the tests out) the same way (<code>c5ae22f</code>). <code>cargo test</code>: 98 passed.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>F5</strong> Sidebar: <code>src/components/sidebar/</code> (the tree, a repo group, a tab row, the folded rail); the helpers
+every panel used from it (<code>basename</code>, <code>tabDir</code>, <code>branchOf</code>, the primary worktree, colours, sizes) moved to
+<code>src/lib/worktrees.ts</code>.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>F6</strong> App, second pass: the worktrees and their polls (<code>useWorktrees</code>) and the saved session
+(<code>useSessionStore</code>) out; <code>App.tsx</code> 988 lines, the composition root (state, tab actions, wiring).</li>
+<li class="st done"><span class="tag">Xong</span> <strong>F7</strong> ikePreview into <code>src/components/preview/</code> (panel, file view, text views, media views, what they share);
+Settings › Asset Office into <code>src/components/office-assets/</code> (catalogue, drawing, notes).</li>
+<li class="st done"><span class="tag">Xong</span> <strong>F8</strong> The Changes panel (<code>src/components/changes/</code>, 943 lines to five files, the largest 367) and the monitor
+wizard (<code>src/components/monitor-dialog/</code>, 830 to four, the largest 287): each component&#39;s state becomes a hook in
+its file, and its parts (branch bar, file lists, open file; the wizard&#39;s steps) take that state as <code>c</code>.</li>
+</ul>
+<p>Still over 500 lines and left as they are: <code>App.tsx</code> (the root), <code>src/lib/themes.ts</code> (529, theme data),
+<code>src/lib/monitor.ts</code> (523), <code>src/office/world/build.js</code> (526), the map <code>src/office/maps/company.js</code>, and the
+dictionaries <code>src/lib/en.ts</code> and <code>src/office/i18n.js</code>.</p>
+<p>Known failure found by the whole-suite run, already there before the Office work (fails at <code>ab86607</code>):
+<code>app.spec.ts:1112</code>, the top bar overflows by about 46 px in a 1,000 px window with the Changes panel open. Fixed
+2026-11-21: below 420 px the bar moves background tasks, Monitor, the browser and ikePreview into its &quot;more tools&quot;
+menu (<code>TopBar.tsx</code>).</p>
+<h2>Phase G — GDD v0.6 first playable (user, 2026-11-23)</h2>
+<p>Source: <a href="gdd/gdd-v0.6.md">gdd/gdd-v0.6.md</a> (§13 P0, §13.1 acceptance). Section 16, multiplayer, is a later extension
+(<a href="gdd/gdd-v0.6-multiplayer.md">gdd/gdd-v0.6-multiplayer.md</a>), not in this phase. The user&#39;s decisions on where v0.6
+differs from the Office as built:</p>
+<ul>
+<li>Rooms still open with the company level (C8, D2), and the player decorates their office freely as it grows.</li>
+<li>The player chooses a role (Senior Developer, Software Architect, Tech Lead, Engineering Manager, CTO / CEO); the
+default is CEO.</li>
+<li>A CEO starts in the CEO&#39;s office; every other role at reception, or where they stood last time.</li>
+<li>The AI runtime is real (the agents are Claude Code sessions), and the terminal is ikeTerm itself: Workspace Mode is
+ikeTerm&#39;s Terminal view, Management Mode its Agents view, Immersive Mode the Office.</li>
+</ul>
+<p>Items, in order:</p>
+<ul>
+<li class="st done"><span class="tag">Xong</span> <strong>G1 Environment Discovery Center</strong> (§2.2): a Rust command reads the user&#39;s real Claude setup (skills, agents,
+MCP servers, hooks, plugins, instructions) from the config dirs ikeTerm already knows, read only; the Office shows it
+as a panel with each item&#39;s state (Discovered, Connected, Error). Nothing is imported or changed.
+Done 2026-11-23: <code>claude_setup</code> (<code>src-tauri/src/setup.rs</code>) reads ~/.claude (CLAUDE.md, skills, agents, settings&#39;
+hooks and plugins) and ~/.claude.json (user MCP servers); an MCP server shows only its transport and a hook only its
+event and count, so no command, URL, token or header reaches the page. The HUD&#39;s &quot;Môi trường&quot; opens the panel,
+grouped by kind. Project MCP servers (<code>.mcp.json</code>) and plugin skills are not read yet.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>G2 Player role</strong> (§1.2): a role picker (default CEO) in the Office&#39;s settings; the HUD shows the role; the
+start follows the role (above). The role is a starting point, not a limit: every action stays open to every role.
+Done 2026-11-23: &quot;Vai&quot; beside the character picker (<code>office.role</code>, <code>src/office/game/role.js</code>: CEO, CTO, Engineering
+Manager, Tech Lead, Software Architect, Senior Developer); the player&#39;s tag reads &quot;Bạn · <role>&quot;. A CEO always starts
+just inside the CEO&#39;s office; another role where they stood last time, else in front of the reception desk facing it
+(<code>WK.reception</code>, set by the company map).</li>
+<li class="st done"><span class="tag">Xong</span> <strong>G3 Quick Access</strong> (§10): one HUD button opens, from anywhere in the Office, the agent&#39;s tab in Terminal, the
+Agents view, or the Monitor panel; a finished background task&#39;s notice leads there too.
+Done 2026-11-23: the HUD&#39;s &quot;Truy cập nhanh&quot; opens Terminal, Agents or the Monitor panel (the Office stays open behind
+the panel); an agent&#39;s own tab stays on its card&#39;s &quot;Open tab&quot;. Left out: a notice for finished background tasks,
+which the Monitor panel already lists.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>G4 Workstation</strong> (§6): the player&#39;s own desk; E there switches to the Terminal view on the selected repo&#39;s
+tab (Workspace Mode), and back with the Office button.
+Done 2026-11-23: a second screen on the CEO&#39;s desk, &quot;Máy trạm: mở Terminal&quot; (the CEO&#39;s office is the player&#39;s room
+whatever their role); E there opens the Terminal view on the tab already selected.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>G5 Free decoration</strong> (decision above): bought decorations can be moved and turned anywhere on the floor
+(walk view: E on an item picks it up, place it with a click), kept in <code>office.shop</code>.
+Done 2026-11-23: E near a bought floor piece picks it up, it is carried 1.4 m ahead, R turns it 45°, E puts it down;
+where each spot&#39;s piece went is kept per map in <code>office.decorAt.&lt;map&gt;</code>. The picture and the neon sign stay on their
+walls. A rebuild while carrying keeps it in hand; leaving walk view puts it down.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>G6 Reception greeting</strong> (§3): a receptionist greets a player who starts at reception; walking near a
+department, the war room, the meeting room or the CEO&#39;s computer for the first time shows a one-line hint of what
+it does (contextual discovery, no tutorial).
+Done 2026-11-23: a player who starts at reception reads &quot;Lễ tân: chào mừng <role> đến công ty!&quot;; the first visit to
+the CEO&#39;s office, the war room, the meeting room, the lobby, the street or any department shows one line on what it
+is for, once (<code>office.seen</code>). No receptionist figure yet: the greeting is the walk view&#39;s toast.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>G7 Partners in the world</strong> (§7): the MCP servers found by G1 appear as partner organisations in a technology
+building on the street, each with its real connection state; the in-game partnership and the real authentication
+stay separate layers.
+Done 2026-11-23: &quot;Công viên công nghệ · đối tác&quot; stands across the street at the end of the crossing (the furniture
+store and the clients&#39; building made narrower for it); E at its door opens the environment panel, whose MCP section
+says the in-game partnership and real access are separate layers. Found on the way: the walk view&#39;s dust motes
+filled the street like snow (everything outside is in the sun); they now show indoors only. Watch:
+<code>office.spec.ts:394</code> (the idle Office stops drawing) failed twice in whole-spec runs since G4 and passes alone.</li>
+<li class="st done"><span class="tag">Xong</span> <strong>G8 NPCs, the outdoors, a wider view</strong> (user, 2026-11-23: &quot;bổ sung NPC và ngoại vật, môi trường. nâng tầm
+nhìn&quot;):<ul>
+<li>G8.1 The walk camera sits higher and sees farther: a higher shoulder pivot, and fog and the far plane pushed back.</li>
+<li>G8.2 The street furnished with scanned Poly Haven models: trees along the pavements (<code>jacaranda_tree</code>), benches
+(<code>modular_street_seating</code>), bins (<code>metal_trash_can</code>), a fire hydrant.</li>
+<li>G8.3 NPCs that are not agents: a receptionist seated at the reception desk, and pedestrians walking the two
+pavements (Rocketbox people, walk clip), few enough to stay light.
+Done 2026-11-23: the walk camera starts higher over the shoulder (pitch 0.38) and draws to 200 m, the company map&#39;s
+fog from 90 to 190 m. Along both kerbs, kit trees between the lamps (bare in winter, like the yard&#39;s), a bench
+(<code>modular_street_seating</code>) and bins (<code>metal_trash_can</code>) by every other tree, a <code>fire_hydrant</code> by the crossing; the
+big Poly Haven tree (<code>jacaranda_tree</code>) ran the pack script out of memory and was left out. <code>life/npcs.js</code>: a
+receptionist behind the desk and four passers-by (two per pavement, to the end and back), wearing avatars already
+read; they move in walk view only, which keeps drawing at 30 fps while there are NPCs (10 after a minute idle).</li>
+</ul>
+</li>
+</ul>
+<h2>Skipped, with the reason</h2>
+<p>Kept on office-graphics-plan.html (status &quot;Không làm&quot;): ray/path tracing in real time, Nanite, DLSS/FSR, temporal
+upscaling, fluid, smoke and fire, destruction, cloth and hair simulation, combat and everything built on it,
+swimming, climbing, parkour, open-world city, vehicles, wildlife, factions, simulated salaried staff, character
+creation, skill tree, difficulty levels, multiplayer, console and cloud.</p>
+<h2>Log</h2>
+<ul>
+<li>2026-11-21: plan written. C1 done before it (<code>d5770f1</code>).</li>
+<li>2026-11-21/22: phase A (A1–A6, A7b), phase B (B1, B2, B4, B5, B7, B8; B3 skipped, B6 partly) and phase C (C0–C11)
+done, each commit on <code>main</code> and named in its item. Open, in this order: A7c (GPU memory: texture atlases, shared
+PMREM targets; post-processing holds about 110 MB of it), then A4.2 (2k textures near the camera, paid for by A7c),
+then A8 (lightmaps: needs a second UV set on every code-drawn mesh and a bake step, so it is an asset-pipeline
+change). Measured on 2026-11-21 in Playwright WebKit, open floor, 2 agents: the Office adds about 614 MB to the web
+process and 680 MB to the GPU process; the budget is 400 MB.</li>
+<li>2026-11-21: A7c partly done (GPU process +527 MB, was +630–680). The user turned the Office toward the game: phase D
+replaces the five maps with one game office, a district and a decoration shop. A4.2 and A8 wait for phase D&#39;s
+assets.</li>
+<li>2026-11-21: phase D: D1 draft (<code>b977c01</code>), D2 company map, D3 street, D4 shop, D5 RAM budget (partly), with e2e
+(<code>office.spec.ts</code>, <code>office-people.spec.ts</code>: 42 passed). Next: split <code>scene.js</code> (9,300 lines) into modules (the
+user asked), then KTX2 textures.</li>
+</ul>
+
+<script>const c=k=>document.querySelectorAll('li.'+k).length;document.getElementById('sum').innerHTML=
+[['done','Xong'],['part','Một phần'],['skip','Bỏ'],['open','Chưa làm']].map(([k,l])=>'<span>'+l+': <b>'+c(k)+'</b></span>').join('');</script>
+</main></body></html>

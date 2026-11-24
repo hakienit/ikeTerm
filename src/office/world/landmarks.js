@@ -89,7 +89,7 @@ function dragonRise(t) {
  * t (0 west, 1 east) along the bridge; `y0` is the ground's level; `half` half the deck's width. Returns the group;
  * its userData carries `mats` (what lights up with the scales by night), `breath` and `head`.
  */
-export function buildDragon(at, y0, steel, half = 16) {
+export function buildDragon(at, y0, steel, half = 16, gap = 0) {
   const G = new THREE.Group(),
     N = 560,
     [ax0, az0] = at(0),
@@ -99,7 +99,7 @@ export function buildDragon(at, y0, steel, half = 16) {
   const tubeM = new THREE.MeshStandardMaterial({ color: 0xe0ac16, roughness: 0.42, metalness: 0.55, emissive: 0x000000, emissiveIntensity: 0 });
   tubeM.emissive = steel.emissive; // one colour object: city.js turns it through the colours
   // the scale plates: brighter gold, and by night the brightest thing on the bridge (the LED points sit on them)
-  const scaleM = new THREE.MeshStandardMaterial({ color: 0xf2c531, roughness: 0.3, metalness: 0.65, emissive: 0x000000, emissiveIntensity: 0, side: THREE.DoubleSide });
+  const scaleM = new THREE.MeshStandardMaterial({ color: 0xf2c531, roughness: 0.45, metalness: 0.25, emissive: 0x000000, emissiveIntensity: 0 });
   scaleM.emissive = steel.emissive;
   G.userData.mats = [
     [tubeM, 0.22],
@@ -215,7 +215,7 @@ export function buildDragon(at, y0, steel, half = 16) {
       sc.setMatrixAt(i, m4);
     });
     sc.frustumCulled = false;
-    sc.castShadow = true;
+    sc.userData.noAO = true; // render/post.js
     G.add(sc);
   }
   // the hangers: three steel bars side by side every 8 m, from the arches down to the deck's median
@@ -267,6 +267,41 @@ export function buildDragon(at, y0, steel, half = 16) {
         for (const side of [-1, 1])
           put(1.6, L2, 1.8, x + Math.sin(yaw) * sd * (run / 2) + Math.cos(yaw) * side * half * 0.55, spring + rise / 2 + 0.6, z + Math.cos(yaw) * sd * (run / 2) - Math.sin(yaw) * side * half * 0.55, sd * Math.atan2(run, rise));
       }
+    }
+    // The deck's median (6 m in life) between the two carriageways: a kerbed strip the dragon stands in, a clipped
+    // hedge along each side of it, and at its edges the steel rail that keeps people from the hangers.
+    if (gap > 1.2) {
+      const kerbM = new THREE.MeshStandardMaterial({ color: 0xcfccc4, roughness: 0.85 }),
+        hedgeM = new THREE.MeshStandardMaterial({ color: 0x4f8a45, roughness: 0.95 }),
+        railM2 = new THREE.MeshStandardMaterial({ color: 0xe0ac16, roughness: 0.45, metalness: 0.5 }),
+        STEP = 6 * KS,
+        n = Math.floor((BRIDGE * KS) / STEP),
+        kerb = new THREE.InstancedMesh(new THREE.BoxGeometry(gap + 0.5, 0.3, 1).translate(0, 0.15, 0), kerbM, n),
+        hedge = new THREE.InstancedMesh(new THREE.BoxGeometry(0.7, 0.55, 0.92).translate(0, 0.57, 0), hedgeM, n * 2),
+        bar = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, 0.06, 1).translate(0, 1.15, 0), railM2, n * 2),
+        post = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 0.9, 0.07).translate(0, 0.72, 0), railM2, n * 2),
+        q = new THREE.Quaternion(),
+        e = new THREE.Euler(),
+        v = new THREE.Vector3(),
+        one = new THREE.Vector3(1, 1, 1);
+      for (let i = 0; i < n; i++) {
+        const a = at((i * STEP) / (BRIDGE * KS)),
+          b = at(((i + 1) * STEP) / (BRIDGE * KS)),
+          L2 = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]),
+          mx = (a[0] + b[0]) / 2,
+          mz = (a[1] + b[1]) / 2,
+          my = y0 + (a[2] + b[2]) / 2;
+        q.setFromEuler(e.set(-Math.atan2(b[2] - a[2], Math.hypot(b[0] - a[0], b[1] - a[1])), yaw, 0, "YXZ")); // along the deck's slope
+        kerb.setMatrixAt(i, m4.compose(v.set(mx, my, mz), q, one.set(1, 1, L2 + 0.02)));
+        for (const [k, side] of [-1, 1].entries()) {
+          const ox = Math.cos(yaw) * side,
+            oz = -Math.sin(yaw) * side;
+          hedge.setMatrixAt(i * 2 + k, m4.compose(v.set(mx + ox * (gap / 2 - 0.55), my, mz + oz * (gap / 2 - 0.55)), q, one.set(1, 1, L2)));
+          bar.setMatrixAt(i * 2 + k, m4.compose(v.set(mx + ox * (gap / 2 + 0.1), my, mz + oz * (gap / 2 + 0.1)), q, one.set(1, 1, L2 + 0.02)));
+          post.setMatrixAt(i * 2 + k, m4.compose(v.set(a[0] + ox * (gap / 2 + 0.1), y0 + a[2], a[1] + oz * (gap / 2 + 0.1)), q, one.set(1, 1, 1)));
+        }
+      }
+      for (const im of [kerb, hedge, bar, post]) ((im.frustumCulled = false), (im.receiveShadow = true), G.add(im));
     }
     // the lamps along both edges: a tall tapered pole, an arm over the carriageway, a warm lens (lit by night with the scales)
     const lampM = new THREE.MeshBasicMaterial({ color: 0xfff1d6 }),
@@ -340,7 +375,7 @@ export function buildDragon(at, y0, steel, half = 16) {
       for (let n = mode ? Math.ceil(dt * 260) : 0; n > 0; n--) {
         const i = next++ % MAXP,
           w = mode === "water";
-        pp.set([(Math.random() - 0.5) * 0.8, -0.3 + (Math.random() - 0.5) * 0.6, 6.4], i * 3);
+        pp.set([(Math.random() - 0.5) * 0.8, -0.6 + (Math.random() - 0.5) * 0.6, 6.2], i * 3);
         vel.set([(Math.random() - 0.5) * (w ? 5 : 6), (w ? 5 : 1) + (Math.random() - 0.5) * 5, (w ? 24 : 30) + Math.random() * 8], i * 3);
         span[i] = life[i] = w ? 2.4 : 0.8 + Math.random() * 0.5;
         wet[i] = +w;
@@ -368,45 +403,91 @@ export function buildDragon(at, y0, steel, half = 16) {
   }
   return G;
 
-  /** The head, +z forward: a long snout over an open jaw, horns swept back, whiskers, a mane, lit eyes. */
+  /**
+   * The head, +z forward, after the Lý dynasty's stone dragons as the bridge's own head is: a long upper lip that
+   * curls up into a trunk, an open jaw with fangs and a tongue, a flame crest over the skull, a mane and a beard in
+   * long strands, branching horns, two whiskers, and the heart-shaped eyes the bridge got in 2015 (lit red by night).
+   */
   function dragonHead() {
     const H = new THREE.Group(),
       add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
         const m = new THREE.Mesh(geo, mat);
         m.position.set(x, y, z);
         m.rotation.set(rx, ry, rz);
+        m.castShadow = true;
         H.add(m);
         return m;
       };
+    const V = (x, y, z) => new THREE.Vector3(x, y, z),
+      /** A strand along the points, thick at its root and thin at its end. */
+      strand = (pts, r0, r1 = r0 * 0.25, mat = steel) => {
+        const c = new THREE.CatmullRomCurve3(pts),
+          g = new THREE.TubeGeometry(c, 18, 1, 7),
+          pa = g.attributes.position,
+          q = new THREE.Vector3();
+        // TubeGeometry has one radius: each ring is drawn in to its own
+        for (let i = 0; i <= 18; i++) {
+          const mid = c.getPointAt(i / 18),
+            r = r0 + (r1 - r0) * (i / 18);
+          for (let j = 0; j <= 7; j++) {
+            const k = i * 8 + j;
+            q.fromBufferAttribute(pa, k).sub(mid).multiplyScalar(r).add(mid);
+            pa.setXYZ(k, q.x, q.y, q.z);
+          }
+        }
+        g.computeVertexNormals();
+        const m = new THREE.Mesh(g, mat);
+        m.castShadow = true;
+        H.add(m);
+      };
     const white = new THREE.MeshStandardMaterial({ color: 0xf2efe6, roughness: 0.4 }),
       red = new THREE.MeshStandardMaterial({ color: 0xb3211b, roughness: 0.5 }),
-      eye = new THREE.MeshBasicMaterial({ color: 0xfff3a8 });
-    add(new THREE.SphereGeometry(2.3, 18, 14).scale(1, 0.95, 1.25), steel, 0, 0.6, 0.6); // the skull
-    add(new THREE.CylinderGeometry(0.95, 1.75, 5.2, 10).rotateX(Math.PI / 2), steel, 0, 0.75, 4.2, -0.08); // the snout
-    add(new THREE.SphereGeometry(1.05, 12, 10).scale(1.15, 0.8, 1), steel, 0, 1.0, 6.7); // the nose
-    add(new THREE.CylinderGeometry(0.6, 1.4, 4.6, 10).rotateX(Math.PI / 2), steel, 0, -1.5, 3.3, 0.42); // the lower jaw, open
-    add(new THREE.BoxGeometry(1.5, 0.25, 3.6), red, 0, -0.75, 3.2, 0.3); // the tongue
+      heart = new THREE.MeshBasicMaterial({ color: 0xff4d5e }),
+      dark = new THREE.MeshStandardMaterial({ color: 0x1c1a17, roughness: 0.4 });
+    add(new THREE.SphereGeometry(2.2, 20, 14).scale(1.1, 1, 1.45), steel, 0, 0.6, 0.4); // the skull
+    add(new THREE.SphereGeometry(1.5, 14, 10).scale(1.25, 0.8, 1.2), steel, 0, -0.4, -0.6); // the jowls behind the jaw
+    add(new THREE.CylinderGeometry(0.85, 1.7, 5.4, 12).rotateX(Math.PI / 2).scale(1.05, 0.8, 1), steel, 0, 0.75, 4.3, -0.1); // the upper jaw
+    // the upper lip curls up and back into a trunk
+    strand([V(0, 1.15, 6.6), V(0, 1.7, 7.9), V(0, 2.9, 8.6), V(0, 4.2, 8.2), V(0, 4.7, 7.2), V(0, 4.2, 6.6)], 0.78, 0.22);
+    for (const s of [-1, 1]) add(new THREE.SphereGeometry(0.52, 10, 8).scale(1, 0.8, 1.1), steel, s * 0.62, 1.35, 6.5); // the nostrils' swell
+    add(new THREE.CylinderGeometry(0.5, 1.35, 4.8, 12).rotateX(Math.PI / 2).scale(1, 0.7, 1), steel, 0, -1.75, 3.2, 0.44); // the lower jaw, open
+    strand([V(0, -2.75, 5.2), V(0, -2.9, 6.0), V(0, -2.4, 6.5)], 0.42, 0.16); // its lip, turned up at the tip
+    // the tongue: out of the throat, curling up at its end
+    strand([V(0, -0.9, 1.2), V(0, -1.3, 3.2), V(0, -1.2, 4.8), V(0, -0.5, 5.6)], 0.42, 0.14, red);
     for (const s of [-1, 1]) {
-      add(new THREE.SphereGeometry(0.42, 10, 8), eye, s * 1.55, 1.55, 2.3);
-      add(new THREE.SphereGeometry(0.75, 10, 8).scale(1, 0.6, 1.2), steel, s * 1.5, 2.0, 2.2); // the brow
-      // a horn swept back and up, a whisker curling forward
-      const horn = new THREE.QuadraticBezierCurve3(new THREE.Vector3(s * 1.2, 2.2, 0.4), new THREE.Vector3(s * 1.9, 5.2, -1.2), new THREE.Vector3(s * 1.5, 7.2, -4.2));
-      H.add(new THREE.Mesh(new THREE.TubeGeometry(horn, 14, 0.3, 8), steel));
-      const prong = new THREE.QuadraticBezierCurve3(new THREE.Vector3(s * 1.7, 4.6, -0.8), new THREE.Vector3(s * 2.6, 5.4, -1.4), new THREE.Vector3(s * 3.0, 6.6, -2.6));
-      H.add(new THREE.Mesh(new THREE.TubeGeometry(prong, 8, 0.2, 6), steel));
-      const whisker = new THREE.CubicBezierCurve3(new THREE.Vector3(s * 1.0, 0.6, 6.2), new THREE.Vector3(s * 2.6, 0.2, 8.4), new THREE.Vector3(s * 3.4, 2.6, 9.4), new THREE.Vector3(s * 2.6, 4.2, 8.2));
-      H.add(new THREE.Mesh(new THREE.TubeGeometry(whisker, 18, 0.13, 6), steel));
-      // teeth along both jaws
+      // an eye: a heart in a deep socket under a flame brow
+      const hs = new THREE.Shape();
+      hs.moveTo(0, -0.42);
+      hs.bezierCurveTo(-0.7, 0.05, -0.5, 0.62, 0, 0.3);
+      hs.bezierCurveTo(0.5, 0.62, 0.7, 0.05, 0, -0.42);
+      add(new THREE.SphereGeometry(0.7, 12, 10), dark, s * 1.62, 1.55, 2.3);
+      add(new THREE.ExtrudeGeometry(hs, { depth: 0.08, bevelEnabled: false }), heart, s * 2.24, 1.6, 2.3, 0, (s * Math.PI) / 2);
+      for (let k = 0; k < 4; k++) add(new THREE.ConeGeometry(0.34, 2.0 - k * 0.2, 4).scale(1, 1, 0.3), steel, s * (1.75 + k * 0.05), 2.45 + k * 0.1, 2.4 - k * 0.65, -1.15 - k * 0.1, 0, -s * 0.35);
+      // the horn, swept back, with two tines
+      strand([V(s * 1.1, 2.3, 0.6), V(s * 1.8, 4.6, -0.6), V(s * 1.9, 6.4, -2.6), V(s * 1.5, 7.6, -5.0)], 0.36, 0.08);
+      strand([V(s * 1.75, 4.5, -0.6), V(s * 2.7, 5.5, -1.2), V(s * 3.2, 6.9, -2.4)], 0.22, 0.06);
+      strand([V(s * 1.85, 6.0, -2.2), V(s * 2.4, 7.4, -2.7), V(s * 2.5, 8.6, -3.6)], 0.18, 0.05);
+      // the whisker: forward from the lip, then up and back in a long curl
+      strand([V(s * 0.9, 0.9, 6.2), V(s * 2.4, 0.3, 8.6), V(s * 3.6, 2.2, 10.2), V(s * 3.4, 5.0, 9.6), V(s * 2.6, 6.2, 8.0), V(s * 2.9, 6.4, 6.6)], 0.2, 0.05);
+      // fangs at the front, teeth along both jaws
+      add(new THREE.ConeGeometry(0.26, 1.5, 6), white, s * 0.78, -0.35, 5.9, Math.PI);
+      add(new THREE.ConeGeometry(0.22, 1.2, 6), white, s * 0.46, -2.0, 5.0, 0.44);
       for (let k = 0; k < 6; k++) {
-        add(new THREE.ConeGeometry(0.16, 0.6, 5), white, s * (1.25 - k * 0.09), -0.05, 2.4 + k * 0.72, Math.PI);
-        add(new THREE.ConeGeometry(0.14, 0.5, 5), white, s * (1.0 - k * 0.08), -1.15 - k * 0.26, 2.2 + k * 0.6, 0.42);
+        add(new THREE.ConeGeometry(0.15, 0.6, 5), white, s * (1.3 - k * 0.08), -0.1, 2.2 + k * 0.6, Math.PI);
+        add(new THREE.ConeGeometry(0.13, 0.5, 5), white, s * (1.02 - k * 0.07), -1.1 - k * 0.27, 2.1 + k * 0.52, 0.44);
       }
+      // the cheek's fins, and the mane behind them in strands that stream back, each its own wave
+      for (let k = 0; k < 3; k++) add(new THREE.ConeGeometry(0.6, 3.0 - k * 0.5, 4).scale(1, 1, 0.22), steel, s * 2.3, 0.4 - k * 0.7, -0.4 - k * 0.2, -1.25, 0, -s * (0.95 + k * 0.2));
+      for (let k = 0; k < 7; k++) {
+        const y = 2.4 - k * 0.75,
+          w = Math.sin(k * 1.7) * 0.5;
+        strand([V(s * (1.9 - k * 0.05), y, -0.8), V(s * (2.9 + w * 0.4), y + 0.5, -3.2), V(s * (2.5 - w), y - 0.2 + w, -5.8), V(s * (3.1 + w), y + 0.7, -8.2 - (k % 3) * 0.7)], 0.3, 0.05);
+      }
+      // the beard under the chin
+      for (let k = 0; k < 3; k++) strand([V(s * (0.25 + k * 0.3), -2.6, 2.6 - k * 0.5), V(s * (0.4 + k * 0.4), -4.0, 1.2 - k * 0.4), V(s * (0.3 + k * 0.5), -4.4 - k * 0.3, -1.2), V(s * (0.6 + k * 0.4), -3.6, -3.0 - k * 0.4)], 0.2, 0.04);
     }
-    // the mane: blades fanned round the back of the head
-    for (let k = 0; k < 9; k++) {
-      const a = -1.3 + (k / 8) * 2.6;
-      add(new THREE.ConeGeometry(0.7, 4.2, 4).scale(1, 1, 0.25), steel, Math.sin(a) * 2.2, 0.8 + Math.cos(a) * 1.9, -1.9, -1.15, 0, -a);
-    }
+    // the flame crest: blades down the middle of the skull, taller towards the back
+    for (let k = 0; k < 7; k++) add(new THREE.ConeGeometry(0.55, 2.0 + k * 0.42, 4).scale(0.24, 1, 1), steel, 0, 2.9 + k * 0.16, 2.6 - k * 0.8, -0.75 - k * 0.07);
     G.add(H);
     return H;
   }

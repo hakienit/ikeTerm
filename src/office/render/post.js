@@ -52,7 +52,8 @@ export function setupPost(o) {
   const aoHide = ao.overrideVisibility.bind(ao);
   ao.overrideVisibility = () => {
     aoHide();
-    scene.traverse((ob) => ob.isMesh && ob.material?.transparent && (ob.visible = false));
+    // (nor do thin plates set close together, userData.noAO: at half resolution they come out black)
+    scene.traverse((ob) => ob.isMesh && (ob.material?.transparent || ob.userData.noAO) && (ob.visible = false));
   };
   // The lens of the walk view, on the linear picture before the bloom, from the depth the AO pass already drew:
   // camera motion blur (each pixel's world point projected with last frame's camera gives its streak) and depth of
