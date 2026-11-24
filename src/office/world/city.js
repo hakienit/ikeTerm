@@ -422,6 +422,67 @@ export function setupCity(o) {
   const POI_COL = { cafe: "#f0c48a", restaurant: "#f5a07a", fast_food: "#f5a07a", bar: "#d9a0f0", pub: "#d9a0f0", hotel: "#9cc8ff", hostel: "#9cc8ff", guest_house: "#9cc8ff", bank: "#8fe0b0", atm: "#8fe0b0", pharmacy: "#7fe3d0", hospital: "#ff9a9a", school: "#ffe08a", university: "#ffe08a", public: "#ffe08a", church: "#f6b8c8", pagoda: "#f0cf7a", place_of_worship: "#f0cf7a", museum: "#ffe08a", attraction: "#ffd27a", marketplace: "#ffb86b", convenience: "#b9e58a", supermarket: "#b9e58a" };
   const BIKE_FAR = 400,
     CAR_FAR = 700; // metres from the player within which the traffic is drawn
+  /**
+   * The people who sit and stand along the walking street (CITY.crowd): each avatar's body posed once in a clip, its
+   * skin baked into a plain mesh, then instanced. ponytail: they do not move; walkers need a skinned crowd.
+   */
+  function bakeCrowd() {
+    const C = CITY.crowd;
+    if (!C || !CITY.fine) return;
+    const ids = RIDER_IDS.filter((id) => window.WALK.fbx?.[id]),
+      v = new THREE.Vector3(),
+      m4 = new THREE.Matrix4(),
+      up = new THREE.Vector3(0, 1, 0),
+      q4 = new THREE.Quaternion(),
+      one = new THREE.Vector3(1, 1, 1);
+    let made = 0;
+    for (const [kind, clip, lift] of [
+      ["sit", "sit_chair_idle_neutral_01", 0.04],
+      ["stand", "idle_neutral_01", 0],
+    ]) {
+      if (!window.WALK.clips?.[clip]) continue;
+      ids.forEach((id, n) => {
+        const list = C[kind].filter((_, i) => i % ids.length === n);
+        if (!list.length) return;
+        const p = o.person(id);
+        p.mixer.clipAction(o.personClip(clip, p.restY)).play();
+        p.mixer.update(0.3 + n * 0.7); // (each a little further into the clip: not all alike)
+        p.root.updateMatrixWorld(true);
+        const box = new THREE.Box3(),
+          parts = [];
+        p.root.traverse((nd) => {
+          if (!nd.isSkinnedMesh) return;
+          nd.skeleton.update();
+          const src = nd.geometry,
+            pos = src.attributes.position,
+            out = new Float32Array(pos.count * 3);
+          for (let i = 0; i < pos.count; i++) {
+            nd.getVertexPosition(i, v).applyMatrix4(nd.matrixWorld);
+            out.set([v.x, v.y, v.z], i * 3);
+            box.expandByPoint(v);
+          }
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute("position", new THREE.BufferAttribute(out, 3));
+          if (src.attributes.uv) geo.setAttribute("uv", src.attributes.uv);
+          geo.setIndex(src.index);
+          for (const gr of src.groups) geo.addGroup(gr.start, gr.count, gr.materialIndex);
+          geo.computeVertexNormals();
+          parts.push([geo, nd.material]);
+        });
+        const c = box.getCenter(new THREE.Vector3());
+        for (const [geo, mat] of parts) {
+          geo.translate(-c.x, lift - box.min.y, -c.z);
+          const m = new THREE.InstancedMesh(geo, mat, list.length);
+          list.forEach(([x, z, a], i) => m.setMatrixAt(i, m4.compose(v.set(x, G0 + 0.03, z), q4.setFromAxisAngle(up, a), one)));
+          m.computeBoundingSphere();
+          m.castShadow = true;
+          CITY.fine.add(m);
+        }
+        made += list.length;
+      });
+    }
+    CITY.crowd.made = made;
+  }
   const RIDER_YAW = 0; // the sitting clip faces +z, the way the scooter goes
   function stepCity(dt) {
     if (CITY.group) {
@@ -521,6 +582,7 @@ export function setupCity(o) {
       TRAFFIC.riderLoad = o
         .whileAlive(officePeople(o.ASSETS, RIDER_IDS))
         .then(bakeRiders)
+        .then(bakeCrowd)
         .catch((e) => console.warn("city riders", e)); // the plain figures stay
     for (const set of TRAFFIC.riderSets ?? []) set.n = 0;
     let real = 0;
@@ -1956,6 +2018,7 @@ export function setupCity(o) {
     for (const pts of canopies) {
       const kite = buildKite(pts, G0);
       g.add(kite);
+      NIGHT.extra.push(...kite.userData.glow);
       const [cx, cz] = kite.userData.at,
         r = Math.max(...pts.map((p) => Math.hypot(p[0] - cx, p[1] - cz))) + 9,
         at = [];
@@ -2403,7 +2466,6 @@ export function setupCity(o) {
           }
         }
       }
-      for (const k of ["bench", "planter", "palm"]) near(kit[k], riverside[k], turned);
       // Bạch Đằng walking street: the west bank's walk from the Dragon Bridge to the Trần Thị Lý Bridge (1.2 km; in
       // life a night market at weekends): a gate at each end, stalls along the land side of the walk.
       {
@@ -2419,7 +2481,7 @@ export function setupCity(o) {
               .filter((q2) => q2.t > 0.03 && q2.t < 0.97 && q2.off < 140)
               .sort((p1, p2) => p1.t - p2.t);
           const stalls = zone.map(({ it: [x, z, a] }) => [x - Math.sin(a) * 4.5, z - Math.cos(a) * 4.5, a]) // on the land side of the planters, facing the water.filter(([x, z]) => !gridHit(x, z) && !onRoad(x, z));
-          near(kit.stall, stalls, turned);
+          kit.stalls.forEach((geo, k) => near(geo, stalls.filter((_, i) => i % 3 === k), turned));
           const sign = canvasTex(1024, 128, (c2) => {
             c2.fillStyle = "#b3261e";
             c2.fillRect(0, 0, 1024, 128);
@@ -2433,6 +2495,59 @@ export function setupCity(o) {
             postM = new THREE.MeshStandardMaterial({ color: 0xb3261e, roughness: 0.5 });
           NIGHT.extra.push([signM, 0.9]);
           CITY.walkStreet = { stalls: stalls.length, gates: [] };
+          // the people of the walking street (baked once the avatars are read, bakeCrowd): seated on the benches of
+          // the stretch, a customer before every other stall, and a few who stand and talk along the walk
+          const inZone = (x, z) => {
+            const t = ((x - A[0]) * dx + (z - A[1]) * dz) / L2;
+            return t > 0.03 && t < 0.97 && Math.abs((x - A[0]) * dz - (z - A[1]) * dx) / Math.sqrt(L2) < 140;
+          };
+          CITY.crowd = {
+            sit: riverside.bench.filter(([x, z], i) => i % 2 === 0 && inZone(x, z)).map(([x, z, a], i) => [x + Math.cos(a) * (i % 2 ? 0.45 : -0.45), z - Math.sin(a) * (i % 2 ? 0.45 : -0.45), a]),
+            stand: [
+              ...stalls.filter((_, i) => i % 2 === 0).map(([x, z, a]) => [x + Math.sin(a) * 1.5, z + Math.cos(a) * 1.5, a + Math.PI]),
+              ...stalls.filter((_, i) => i % 5 === 1).flatMap(([x, z, a]) => [
+                [x + Math.sin(a) * 3.2 + Math.cos(a) * 6, z + Math.cos(a) * 3.2 - Math.sin(a) * 6, a + Math.PI / 2],
+                [x + Math.sin(a) * 3.2 + Math.cos(a) * 6.9, z + Math.cos(a) * 3.2 - Math.sin(a) * 6.9, a - Math.PI / 2],
+              ]),
+            ],
+          };
+          // strings of bulbs from stall to stall: a wire by day, lit by night
+          {
+            const wire = [],
+              bulbs = [];
+            for (let i = 0; i < stalls.length - 1; i++) {
+              const [ax, az, aa] = stalls[i],
+                [bx, bz] = stalls[i + 1],
+                L3 = Math.hypot(bx - ax, bz - az);
+              if (L3 > 45 || L3 < 4) continue;
+              const ox = Math.sin(aa) * 1.1,
+                oz = Math.cos(aa) * 1.1,
+                n = Math.max(4, Math.round(L3 / 1.6));
+              for (let k = 0; k <= n; k++) {
+                const t = k / n,
+                  p3 = [ax + ox + (bx - ax) * t, G0 + 2.75 - Math.sin(Math.PI * t) * 0.6, az + oz + (bz - az) * t];
+                if (k) wire.push(...bulbs.slice(-3), ...p3);
+                bulbs.push(...p3);
+                if (!k) continue;
+              }
+              bulbs.push(NaN, NaN, NaN); // (a break between two strings, taken out below)
+            }
+            const clean = [],
+              segs = [];
+            for (let k = 0; k < bulbs.length; k += 3) if (!Number.isNaN(bulbs[k])) clean.push(bulbs[k], bulbs[k + 1], bulbs[k + 2]);
+            for (let k = 0; k < wire.length; k += 6) if (!Number.isNaN(wire[k])) segs.push(...wire.slice(k, k + 6));
+            const wg = new THREE.BufferGeometry(),
+              bg = new THREE.BufferGeometry();
+            wg.setAttribute("position", new THREE.Float32BufferAttribute(segs, 3));
+            bg.setAttribute("position", new THREE.Float32BufferAttribute(clean, 3));
+            fine.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: 0x2a2a2a })));
+            const lit = new THREE.Points(bg, new THREE.PointsMaterial({ map: glowTex(), color: 0xffd9a0, size: 1.7, sizeAttenuation: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+            lit.renderOrder = 3;
+            lit.visible = false;
+            fine.add(lit);
+            (NIGHT.glows ??= []).push(lit);
+            CITY.walkStreet.bulbs = clean.length / 3;
+          }
           for (const q2 of zone.length > 1 ? [zone[0], zone.at(-1)] : []) {
             const [x, z, a] = q2.it,
               gate = new THREE.Group();
@@ -2452,9 +2567,12 @@ export function setupCity(o) {
             gate.rotation.y = a + Math.PI / 2;
             fine.add(gate);
             CITY.walkStreet.gates.push([gate.position.x, gate.position.z]);
+            // nothing of the walk stands in the gateway
+            for (const k of ["bench", "planter", "palm"]) riverside[k] = riverside[k].filter(([px, pz]) => Math.hypot(px - gate.position.x, pz - gate.position.z) > 7);
           }
         }
       }
+      for (const k of ["bench", "planter", "palm"]) near(kit[k], riverside[k], turned);
       CITY.riverside = { benches: riverside.bench.length, planters: riverside.planter.length, palms: riverside.palm.length };
       near(kit.kerb, kerbs, ([x, z, a, len]) => mat4.compose(ps.set(x, G0 + 0.02, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(len, 1, 1)));
       near(kit.noPark, signs, turned);

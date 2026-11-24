@@ -873,7 +873,9 @@ export function buildCarp(c, yaw, y) {
  * APEC park's canopy ("the kite flying high", opened 2022): a white steel shell 11.2 m high that stands on four arched
  * legs set 20 m by 24 m apart and reaches 12 to 13.5 m beyond them, its rim rising and falling (figures: the steel
  * contractor's and the city's reports). Drawn over the mapped outline: `pts` [x, z], `y` the ground.
- * ponytail: the rim's wave and the legs' flare are drawn from descriptions, not from the plans.
+ * From photographs (press pictures, 2022–2025): the shell is an open white lattice of square cells, one sees through
+ * it; its rim rises in wide arches and comes down to the ground at the legs; by night it is lit violet.
+ * ponytail: the rim's wave and the legs' flare are read off photographs, not taken from the plans.
  */
 export function buildKite(pts, y) {
   const c = pts.reduce((s, p) => [s[0] + p[0] / pts.length, s[1] + p[1] / pts.length], [0, 0]);
@@ -892,12 +894,16 @@ export function buildKite(pts, y) {
   const R = 8,
     top = 11.2,
     pos = [],
+    uv = [],
     idx = [],
-    rim = (p) => 6.6 + 2.4 * Math.sin(2 * (Math.atan2(p[1] - c[1], p[0] - c[0]) - th0) + 0.6), // two tips up, two down
+    rim = (p) => 4.6 - 3.8 * Math.cos(4 * (Math.atan2(p[1] - c[1], p[0] - c[0]) - th0)), // an arch over each side, down to the ground at the four corners where the legs are
     high = (p, t) => top * (1 - t * t) + rim(p) * t * t;
   for (let r = 0; r <= R; r++) {
     const t = r / R;
-    for (const p of edge) pos.push(c[0] + (p[0] - c[0]) * t, y + high(p, t), c[1] + (p[1] - c[1]) * t);
+    for (const p of edge) {
+      pos.push(c[0] + (p[0] - c[0]) * t, y + high(p, t), c[1] + (p[1] - c[1]) * t);
+      uv.push((c[0] + (p[0] - c[0]) * t) / 1.3, (c[1] + (p[1] - c[1]) * t) / 1.3);
+    }
   }
   const n = edge.length;
   for (let r = 0; r < R; r++)
@@ -908,9 +914,24 @@ export function buildKite(pts, y) {
     }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   geo.setIndex(idx);
   geo.computeVertexNormals();
-  const white = new THREE.MeshStandardMaterial({ color: 0xf4f3ee, roughness: 0.45, metalness: 0.1, side: THREE.DoubleSide });
+  const lattice = canvasTex(64, 64, (g) => {
+    g.clearRect(0, 0, 64, 64);
+    g.strokeStyle = "#ffffff";
+    g.lineWidth = 11;
+    for (const d of [-64, 0, 64]) {
+      g.beginPath();
+      g.moveTo(d, 0);
+      g.lineTo(d + 64, 64);
+      g.moveTo(d + 64, 0);
+      g.lineTo(d, 64);
+      g.stroke();
+    }
+  });
+  lattice.colorSpace = THREE.SRGBColorSpace;
+  const white = new THREE.MeshStandardMaterial({ map: lattice, alphaTest: 0.5, color: 0xf4f3ee, roughness: 0.45, metalness: 0.1, side: THREE.DoubleSide, emissive: 0x9a3cff, emissiveMap: lattice, emissiveIntensity: 0 });
   const shell = new THREE.Mesh(geo, white);
   shell.castShadow = shell.receiveShadow = true;
   const G = new THREE.Group();
@@ -930,7 +951,7 @@ export function buildKite(pts, y) {
       G.add(leg);
       legs.push([x, z]);
     }
-  G.userData = { at: c, top, legs };
+  G.userData = { at: c, top, legs, glow: [[white, 0.9]] };
   return G;
 }
 
