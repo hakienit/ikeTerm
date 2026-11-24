@@ -1929,6 +1929,7 @@ export function setupCity(o) {
     CITY.kinds = {};
     const B = { shopG: bucket(), shopU: bucket(), block: bucket(), hall: bucket(), glass: bucket(), roof: bucket() };
     const canopies = [];
+    const doorsAt = []; // the towers' entrances: x, z, facing
     CITY.cham = null;
     const bays = []; // the shophouses' ground-floor bays: x, z, facing, trade
     const tanks = [];
@@ -2145,28 +2146,28 @@ export function setupCity(o) {
         u += L;
       }
       if (door) {
-        // the entrance: a glass canopy on two posts over dark doors, pot plants either side
-        const E = new THREE.Group(),
-          steelM = (CITY.doorM ??= new THREE.MeshStandardMaterial({ color: 0x3a3f45, roughness: 0.4, metalness: 0.6 })),
-          glassM = (CITY.canopyM ??= new THREE.MeshStandardMaterial({ color: 0x9fc4d6, roughness: 0.15, metalness: 0.3, transparent: true, opacity: 0.6 })),
-          mk = (w, hh, d, x, y, z, mat) => {
-            const m = new THREE.Mesh(new THREE.BoxGeometry(w, hh, d), mat);
-            m.position.set(x, y, z);
-            E.add(m);
-          };
-        mk(0.2, 3.2, 5, 0.12, 1.6, 0, steelM); // the doors
-        mk(4.5, 0.12, 9, 2.3, 4.1, 0, glassM);
-        for (const z2 of [-4.2, 4.2]) mk(0.16, 4.1, 0.16, 4.3, 2.05, z2, steelM);
-        for (const z2 of [-3.2, 3.2]) {
-          mk(0.7, 0.6, 0.7, 1.0, 0.3, z2, piersM);
-          const bush = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 6), (CITY.bushM ??= new THREE.MeshStandardMaterial({ color: 0x3f7a34, roughness: 0.9 })));
-          bush.position.set(1.0, 1.0, z2);
-          E.add(bush);
+        // the entrance (set down later, instanced: one a tower was 845 groups of eight meshes, 15 ms a frame)
+        const ry = door.ry + Math.PI / 2 + ((door.x - bcx) * Math.cos(door.ry) - (door.z - bcz) * Math.sin(door.ry) > 0 ? Math.PI : 0);
+        doorsAt.push([door.x, door.z, ry]);
+        if (b.n) {
+          // its name over the door, lit by night
+          const sign = canvasTex(1024, 128, (c2) => {
+            c2.fillStyle = "#1d1f24";
+            c2.fillRect(0, 0, 1024, 128);
+            c2.fillStyle = "#f6f1e0";
+            c2.textAlign = "center";
+            c2.font = `bold ${b.n.length > 26 ? 44 : 64}px sans-serif`;
+            c2.fillText(b.n.toUpperCase().slice(0, 40), 512, 86);
+          });
+          sign.repeat.set(1, 1);
+          const sm = new THREE.MeshStandardMaterial({ map: sign, roughness: 0.6, emissive: 0xffffff, emissiveMap: sign, emissiveIntensity: 0 }),
+            board = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.12), sm);
+          board.position.set(door.x + Math.cos(ry) * 0.3, G0 + 5.2, door.z - Math.sin(ry) * 0.3);
+          board.rotation.y = ry + Math.PI / 2;
+          g.add(board);
+          NIGHT.extra.push([sm, 0.9]);
+          CITY.towerSigns = (CITY.towerSigns ?? 0) + 1;
         }
-        E.position.set(door.x, G0, door.z);
-        E.rotation.y = door.ry + Math.PI / 2 + (((door.x - bcx) * Math.cos(door.ry) - (door.z - bcz) * Math.sin(door.ry)) > 0 ? Math.PI : 0);
-        (CITY.fine ?? g).add(E);
-        CITY.doors = (CITY.doors ?? 0) + 1;
       }
       // the roof: flat, a parapet colour; shophouses keep a water tank (as Da Nang's roofs do)
       const sh = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
@@ -2361,7 +2362,8 @@ export function setupCity(o) {
       const dragon = buildDragon(onWater, G0, steelY, halfDeck, gapDeck);
       {
         const dl = br.len * share;
-        g.add(buildDeckKit((d) => { const p = onWater(d / dl); return [p[0], p[1], G0 + 0.04 + p[2]]; }, dl, halfDeck, G0, { deck: false }));
+        g.add(buildDeckKit((d) => { const p = onWater(d / dl); return [p[0], p[1], G0 + 0.04 + p[2]]; }, dl, halfDeck, G0, { deck: false, led: 0x2a6bff }));
+        NIGHT.extra.push(...g.children.at(-1).userData.glow); // the blue line along both edges by night (pictures)
       }
       CITY.dragonDeck = { half: halfDeck, gap: gapDeck }; // for the checks
       g.add(dragon);
@@ -2376,8 +2378,10 @@ export function setupCity(o) {
         buildDeckKit((d) => [sp.a[0] + sp.u[0] * d, sp.a[1] + sp.u[1] * d, G0 + 0.06 + sp.rise([sp.a[0] + sp.u[0] * d, sp.a[1] + sp.u[1] * d])], sp.len, sp.w / 2 + 1, G0, {
           rail: 0x1f4fa8, // the bridge's blue
           lanes: [-3.4, -0.12, 0.12, 3.4],
+          led: 0xffb347,
         }),
       );
+      NIGHT.extra.push(...g.children.at(-1).userData.glow);
     }
     // The Trần Thị Lý Bridge: the leaning mast stands 200 m from the west abutment, between the two carriageways
     // (OSM names the second one "Đường Trần Thị Lý")
@@ -2433,8 +2437,10 @@ export function setupCity(o) {
             buildDeckKit((d) => [west[0] + east[0] * d + off[0] / 2, west[1] + east[1] * d + off[1] / 2, G0 + 0.06 + sp.rise([west[0] + east[0] * d, west[1] + east[1] * d])], sp.len, half, G0, {
               rail: 0xdfe3e6, // stainless
               lanes: [-1, 1].flatMap((sd) => [sd * (gapHalf - lane), sd * (gapHalf + lane)]),
+              led: 0xff5fa8,
             }),
           );
+          NIGHT.extra.push(...g.children.at(-1).userData.glow);
         }
       }
     }
@@ -2970,6 +2976,22 @@ export function setupCity(o) {
       // (bollards only where the walk meets a street, not across the squares)
       riverside.bollard = riverside.bollard.filter(([x, z, a]) => onRoad(x - Math.sin(a) * 3.5, z - Math.cos(a) * 3.5));
       for (const k of ["bench", "planter", "palm", "bin", "bollard"]) near(kit[k], riverside[k], turned);
+      // the towers' entrances: a glass canopy on two posts over dark doors, a pot plant either side (local +x out)
+      inst(
+        colGeo([
+          [box3(0.2, 3.2, 5, 0.12, 1.6, 0), 0x3a3f45],
+          [box3(4.5, 0.12, 9, 2.3, 4.1, 0), 0x9fc4d6],
+          ...[-4.2, 4.2].map((z2) => [box3(0.16, 4.1, 0.16, 4.3, 2.05, z2), 0x3a3f45]),
+          ...[-3.2, 3.2].flatMap((z2) => [
+            [box3(0.7, 0.6, 0.7, 1.0, 0.3, z2), 0xbdb6a8],
+            [new THREE.SphereGeometry(0.55, 8, 6).translate(1.0, 1.0, z2), 0x3f7a34],
+          ]),
+        ]),
+        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.2 }),
+        doorsAt,
+        turned,
+      );
+      CITY.doors = doorsAt.length;
       // fishing boats lie at anchor off both banks: 22 m out from every twelfth bench, where that is open water
       {
         const rings = D.water.map((w) => w.map(toO)),
@@ -3001,16 +3023,17 @@ export function setupCity(o) {
           CITY.flowerBed = bed;
         }
         // Rose Square (Quảng trường Hoa Hồng) on the east bank north of the Trần Thị Lý Bridge, where the map labels
-        // it. ponytail: no picture of the square itself was found; a round paved place with beds of roses.
+        // it. ponytail: no picture of the square itself was found (searched twice; the satellite picture shows a small
+        // riverside garden with a round feature): a small round paved place with beds of roses.
         const ll = (lat, lon) => toO([(lon - m.origin.lon) * 111320 * Math.cos((m.origin.lat * Math.PI) / 180), (lat - m.origin.lat) * 110540]);
         let rose = ll(16.05432, 108.22983);
         for (let k = 0; k < 40 && (gridHit(rose[0], rose[1]) || onRoad(rose[0], rose[1])); k++) rose = [rose[0], rose[1] + 3]; // inland: the office's +z is east
         if (!gridHit(rose[0], rose[1]) && !inside(rose)) {
-          const disc = new THREE.Mesh(new THREE.CircleGeometry(20, 40).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xd9cfb8, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -12 }));
+          const disc = new THREE.Mesh(new THREE.CircleGeometry(11, 40).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xd9cfb8, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -12 }));
           disc.position.set(rose[0], G0 + 0.03, rose[1]);
           disc.receiveShadow = true;
           g.add(disc);
-          near(kit.flowerBed, [[rose[0], rose[1], 0], ...[0, 1, 2, 3, 4, 5].map((k) => [rose[0] + Math.cos(k * 1.047) * 13, rose[1] + Math.sin(k * 1.047) * 13, k])], ([x, z, k]) => mat4.compose(ps.set(x, G0 + 0.04, z), q.identity(), sc.setScalar(k === 0 && x === rose[0] ? 1 : 0.55)));
+          near(kit.flowerBed, [[rose[0], rose[1], 0], ...[0, 1, 2, 3].map((k) => [rose[0] + Math.cos(k * 1.571 + 0.8) * 8, rose[1] + Math.sin(k * 1.571 + 0.8) * 8, k])], ([x, z, k]) => mat4.compose(ps.set(x, G0 + 0.04, z), q.identity(), sc.setScalar(k === 0 && x === rose[0] ? 0.8 : 0.35)));
           CITY.pois.push({ name: "Quảng trường Hoa Hồng", kind: "attraction", x: rose[0], z: rose[1], y: 4 });
           CITY.rose = rose;
         }

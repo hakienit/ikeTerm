@@ -1294,7 +1294,7 @@ export function buildSampan() {
  * `at(d)` gives [x, z, y] of the deck's middle d metres along it, `len` its length, `half` half its width,
  * `ground` the level under it. `deck: false` leaves the top alone (the Dragon Bridge dresses its own).
  */
-export function buildDeckKit(at, len, half, ground, { deck = true, walk = 2.2, rail = 0xd9d4c8, lanes = [], lamps = true } = {}) {
+export function buildDeckKit(at, len, half, ground, { deck = true, walk = 2.2, rail = 0xd9d4c8, lanes = [], lamps = true, led = null } = {}) {
   const G = new THREE.Group(),
     STEP = 6,
     n = Math.max(1, Math.floor(len / STEP)),
@@ -1321,6 +1321,9 @@ export function buildDeckKit(at, len, half, ground, { deck = true, walk = 2.2, r
   const girder = mk(box(1.7, 1.6, 1, -1.0), conc, n * 3),
     cross = mk(box(1, 1.0, 0.6, -0.8), conc, n),
     fascia = mk(box(0.35, 1.0, 1, -0.3), conc, n * 2),
+    // a line of LEDs along each edge (`led`: its colour), dark by day; userData.glow lists it for the night
+    ledM = led ? new THREE.MeshStandardMaterial({ color: 0x30343a, roughness: 0.5, emissive: led, emissiveIntensity: 0 }) : null,
+    ledI = led ? mk(box(0.1, 0.4, 1, -0.3), ledM, n * 2) : null,
     walkI = deck ? mk(box(walk, 0.16, 1, 0.08), brick, n * 2) : null,
     bar = deck ? mk(box(0.07, 0.07, 1), railM, n * 4) : null,
     post = deck ? mk(box(0.08, 1.15, 0.08, 0.58), railM, n * 4) : null,
@@ -1345,6 +1348,7 @@ export function buildDeckKit(at, len, half, ground, { deck = true, walk = 2.2, r
     }
     for (const side of [-1, 1]) {
       put(fascia, mx + ox * side * (half + 0.1), my, mz + oz * side * (half + 0.1), 1, L2);
+      if (ledI) put(ledI, mx + ox * side * (half + 0.32), my, mz + oz * side * (half + 0.32), 1, L2);
       if (!deck) continue;
       put(walkI, mx + ox * side * (half - walk / 2), my, mz + oz * side * (half - walk / 2), 1, L2);
       for (const h of [1.15, 0.62]) put(bar, mx + ox * side * (half - 0.12), my + h, mz + oz * side * (half - 0.12), 1, L2);
@@ -1358,5 +1362,7 @@ export function buildDeckKit(at, len, half, ground, { deck = true, walk = 2.2, r
       for (const im of [pole, arm, lens]) im.setMatrixAt(im.count++, m4);
     }
   }
+  if (ledI) ledI.castShadow = false;
+  G.userData.glow = ledM ? [[ledM, 5]] : [];
   return G;
 }
