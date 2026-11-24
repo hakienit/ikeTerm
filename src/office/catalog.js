@@ -61,6 +61,10 @@ export const OFFICE_CLIPS = [
   "sit_table_idle_yawn",
   "walk_neutral",
   "work_table",
+  // the player's own (walk/pose.js, walk/ride.js)
+  "sit_chair_idle_neutral_01",
+  "crouch_idle",
+  "wave_01",
 ];
 /** The Poly Haven scenery, one file each under public/office/env/<kind of object>/; "materials" are textures, the rest models. */
 // Collected for the 20 maps of group 1 (spec 5.1) on 2026-11-18; a map lists in its `env` the ones it draws.

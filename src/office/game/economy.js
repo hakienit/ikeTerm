@@ -197,7 +197,7 @@ export function setupEconomy(o) {
     o.world.remove(ob);
     o.scene.add(ob);
     WK.dirty = true; // no longer in the way
-    o.walkPrompt.innerHTML = `<kbd>E</kbd> ${tr("Đặt xuống")} · <kbd>R</kbd> ${tr("Xoay")}`;
+    o.walkPrompt.innerHTML = `<kbd>F</kbd> ${tr("Đặt xuống")} · <kbd>R</kbd> ${tr("Xoay")}`;
     o.walkPrompt.style.display = "";
     decorStep();
   }

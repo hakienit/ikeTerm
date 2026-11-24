@@ -38,6 +38,7 @@ export default (kit) => {
       "fire_hydrant",
     ],
     layout({ T, plans, st, GAP }) {
+      const seats = (WK.seats = { world: kit.world, list: [] }).list; // where the player can sit (walk/pose.js): x, z, facing, seat height
       const npc = []; // people who are not agents (life/npcs.js): the street and the lobby add them as they are built
       const STEP = 2.35, // an agent's seat along a bench (two screens)
         SUB = 1.5, // a subagent's one-screen desk, beside its parent's
@@ -156,6 +157,10 @@ export default (kit) => {
         const g = grp(x, z, ry),
           n = Math.max(2, Math.round(len / 0.85)),
           mw = len / n;
+        for (let k = 0; k < n; k++) {
+          const lx = -len / 2 + mw * (k + 0.5); // each module a seat, facing the sofa's front
+          seats.push({ x: x + Math.cos(ry) * lx + Math.sin(ry) * 0.12, z: z - Math.sin(ry) * lx + Math.cos(ry) * 0.12, ry, h: 0.42 });
+        }
         g.add(B(len, 0.1, 0.9, 0, 0.06, 0, LEG)); // the plinth
         for (let k = 0; k < n; k++) {
           const mx = -len / 2 + mw * (k + 0.5);
@@ -169,6 +174,7 @@ export default (kit) => {
       /** A chair facing +z at ry 0: a shell seat and back on a slim sled frame. */
       const chair = (x, z, ry, c = CHAR) => {
         const g = grp(x, z, ry);
+        seats.push({ x, z, ry, h: 0.47 });
         g.add(B(0.46, 0.05, 0.44, 0, 0.44, 0, c, 0.02), B(0.44, 0.42, 0.05, 0, 0.5, -0.21, c, 0.02));
         for (const sd of [-1, 1]) g.add(B(0.03, 0.44, 0.03, sd * 0.2, 0, 0.18, LEG), B(0.03, 0.44, 0.03, sd * 0.2, 0, -0.18, LEG), B(0.03, 0.03, 0.44, sd * 0.2, 0, 0, LEG));
         return g;
@@ -368,7 +374,7 @@ export default (kit) => {
         tree(x, zRd - 1.1, 1.7 + (n % 3) * 0.15);
         tree(x + 0.5, zFar + 1.3, 1.6 + ((n + 1) % 3) * 0.15);
         if (n % 2 === 0) {
-          real("modular_street_seating", { w: 1.9 }, x + 2.6, zRd - 1.2, 0);
+          if (real("modular_street_seating", { w: 1.9 }, x + 2.6, zRd - 1.2, 0)) seats.push({ x: x + 2.6, z: zRd - 1.2, ry: Math.PI, h: 0.45 }); // facing the office
           add(B(0.5, 0.95, 0.4, x - 1.6, 0, zRd - 0.7, 0x2f3338), B(0.52, 0.06, 0.42, x - 1.6, 0.95, zRd - 0.7, 0x58b36a)); // a sorting bin
         }
       }

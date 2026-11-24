@@ -124,7 +124,9 @@ export function setupStep(o) {
     wRight.set(Math.cos(WK.camYaw), 0, -Math.sin(WK.camYaw));
     const ix = (K.d || K.arrowright ? 1 : 0) - (K.a || K.arrowleft ? 1 : 0),
       iz = (K.w || K.arrowup ? 1 : 0) - (K.s || K.arrowdown ? 1 : 0);
-    const moving = ix || iz,
+    // seated or squatting (walk/pose.js): a movement key or Space stands the player up first
+    if (WK.pose && (ix || iz || K[" "]) && WK.pose.kind !== "wave") o.poseStand();
+    const moving = !WK.pose && (ix || iz),
       run = moving && K.shift;
     wWant.set(0, 0, 0);
     if (moving)
@@ -140,9 +142,12 @@ export function setupStep(o) {
     WK.runAt = nowMs;
     WK.runK = run ? Math.min(1, (WK.runK ?? 0) + step) : Math.max(0, (WK.runK ?? 0) - step * 3);
     const fast = WK.vel.length() > WALK_V * 0.7;
-    WK.vel.lerp(wWant, 1 - Math.exp(-dt * (moving ? (run ? 4 : 9) : fast ? 5 : 13)));
+    // on a scooter (walk/ride.js) the keys are throttle, brake and steering; on foot they are where to walk
+    if (WK.ride) o.rideStep(dt, ix, iz, K.shift);
+    else WK.vel.lerp(wWant, 1 - Math.exp(-dt * (moving ? (run ? 4 : 9) : fast ? 5 : 13)));
     // a jump: Space on the ground, a hop of about 40 cm; only the body and the camera rise, the floor rules stay
-    if (WK.keys[" "] && !WK.hop && !WK.jumpV) WK.jumpV = 2.8;
+    if (WK.keys[" "] && !WK.hop && !WK.jumpV && !WK.ride && !WK.pose) WK.jumpV = 2.8;
+    o.poseTuck?.(Math.min(0.55, (WK.hop ?? 0) * 2.2)); // in the air the knees come up
     if (WK.jumpV || WK.hop) {
       WK.hop = Math.max(0, (WK.hop ?? 0) + WK.jumpV * dt);
       WK.jumpV -= 9.8 * dt;
@@ -151,17 +156,21 @@ export function setupStep(o) {
     }
     wFrom.x = WK.pos.x;
     wFrom.z = WK.pos.z;
-    WK.pos.addScaledVector(WK.vel, dt);
-    walkCollide(WK.pos, wFrom);
-    const floorY = walkHeight(WK.pos.x, WK.pos.z, WK.y);
+    if (WK.pose) WK.vel.set(0, 0, 0); // on a seat the player is inside a solid: nothing moves or pushes them
+    else {
+      WK.pos.addScaledVector(WK.vel, dt);
+      walkCollide(WK.pos, wFrom);
+    }
+    const floorY = WK.pose ? WK.y : walkHeight(WK.pos.x, WK.pos.z, WK.y);
     if (floorY === null) {
       // nothing to stand on there (the edge of the deck, the side of the stairs): stay
       WK.pos.x = wFrom.x;
       WK.pos.z = wFrom.z;
     } else WK.y += (floorY - WK.y) * Math.min(1, dt * 16);
+    if (WK.ride) o.rideAfter(wFrom, Math.hypot(WK.pos.x - wFrom.x, WK.pos.z - wFrom.z) / Math.max(dt, 1e-4));
     WK.speed = Math.hypot(WK.pos.x - wFrom.x, WK.pos.z - wFrom.z) / Math.max(dt, 1e-4);
     WK.pinned = moving && WK.speed < 0.2 ? WK.pinned + dt : 0;
-    if (moving) {
+    if (moving && !WK.ride) {
       let d = Math.atan2(wWant.x, wWant.z) - WK.yaw;
       d = Math.atan2(Math.sin(d), Math.cos(d));
       WK.yaw += d * (1 - Math.exp(-dt * 12));
@@ -170,12 +179,13 @@ export function setupStep(o) {
     else if (WK.moved) ((WK.moved = false), o.walkSave()); // came to rest: the next open starts here
     if (moving || WK.speed > 0.05) WK.until = Math.max(WK.until, performance.now() + 250); // coast to a stop, then rest
     walkHolder.position.set(WK.pos.x, WK.y + (WK.hop ?? 0), WK.pos.z);
-    walkHolder.rotation.y = WK.yaw;
+    walkHolder.rotation.set(0, WK.yaw, WK.ride?.lean ?? 0, "YXZ"); // a scooter leans into its bends (walk/ride.js)
     const rig = o.walkRig;
     if (rig?.human) {
       // a person: idle, walk and run clips, cross-faded by speed, played at the speed the feet really move
+      // (seated on a scooter: the sitting clip ride.js put on)
       const p = rig.human,
-        want = WK.speed < 0.25 ? "idle_neutral_01" : WK.speed > 3.1 ? "run_neutral" : "walk_neutral";
+        want = WK.ride || WK.pose ? p.cur : WK.speed < 0.25 ? "idle_neutral_01" : WK.speed > 3.1 ? "run_neutral" : "walk_neutral";
       if (want !== p.cur) {
         p.act[want].enabled = true;
         p.act[want].setEffectiveWeight(1);
@@ -192,11 +202,12 @@ export function setupStep(o) {
     const sh = WK.fp ? 0 : 0.45,
       side = sh && sh * walkSight(WK.pos.x, WK.pos.z, WK.pos.x + wRight.x * sh, WK.pos.z + wRight.z * sh);
     wPivot.copy(WK.pos).addScaledVector(wRight, side);
-    wPivot.y = WK.y + 1.55 + (WK.hop ?? 0) * 0.6;
+    WK.eyeDrop = (WK.eyeDrop ?? 0) + ((WK.pose?.eye ?? (WK.ride ? 0.25 : 0)) - (WK.eyeDrop ?? 0)) * Math.min(1, dt * 6); // seated: the camera comes down with the head
+    wPivot.y = WK.y + 1.55 - WK.eyeDrop + (WK.hop ?? 0) * 0.6;
     const cp = Math.cos(WK.pitch),
       sp = Math.sin(WK.pitch);
     // a person is small on screen: the camera sits closer; out in the city it stands farther back to show the streets
-    const far = WK.fp ? 0.05 : WK.dist * 0.62 * (WK.outside ? 1.6 : 1);
+    const far = WK.fp ? 0.05 : WK.dist * 0.62 * (WK.outside ? 1.6 : 1) * (WK.ride ? 1.25 : 1);
     let allow = far * walkSight(wPivot.x, wPivot.z, wPivot.x - wFwd.x * cp * far, wPivot.z - wFwd.z * cp * far) - 0.05;
     if (sp < 0) allow = Math.min(allow, (wPivot.y - WK.y - 0.3) / -sp);
     else if (sp > 0 && WK.lay?.ceiling) allow = Math.min(allow, ((WK.lay.ceilingAt?.(WK.y) ?? WK.lay.ceiling) - 0.4 - wPivot.y) / sp);
@@ -204,7 +215,7 @@ export function setupStep(o) {
     WK.cur = WK.cur > allow ? allow : WK.cur + (allow - WK.cur) * (1 - Math.exp(-dt * 5));
     WK.cam.position.set(wPivot.x - wFwd.x * cp * WK.cur, wPivot.y + sp * WK.cur, wPivot.z - wFwd.z * cp * WK.cur);
     // a light bob while running (none with reduced motion)
-    const runK = Math.min(1, Math.max(0, (WK.speed - 3.2) / 3));
+    const runK = WK.ride ? Math.min(1, WK.speed / 16) * 0.6 : Math.min(1, Math.max(0, (WK.speed - 3.2) / 3));
     WK.bobT = (WK.bobT ?? 0) + dt * WK.speed * 1.9;
     if (!o.reduced) WK.cam.position.y += Math.sin(WK.bobT * 2) * 0.025 * runK;
     WK.cam.lookAt(wPivot.x + wFwd.x * 4, wPivot.y - sp * 4, wPivot.z + wFwd.z * 4);

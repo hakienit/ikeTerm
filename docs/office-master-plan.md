@@ -505,6 +505,22 @@ ngoài vẫn giả và nhỏ quá".
   Open: a queue at the lights, the traffic lights' heads facing their roads, the night sky's stars (they read as
   dotted patches), buses.
 
+- [x] **H6 The player's body and a vehicle** (user, 2026-11-24: "thêm tương tác nhân vật và phương tiện để người chơi
+  di chuyển trong khu vực game"; "động tác của người chơi như chạy, nhảy, ngồi vào ghế hay ngồi dưới đất").
+  Keys (user, 2026-11-24): F does what is in reach (talk, a spot, on and off a scooter, onto a seat and up; E stays
+  as its old key), C sits down on the ground, G waves, free fly moved to Ctrl+F.
+  Done 2026-11-24. `walk/ride.js`: F at a parked scooter, or at the player's own on the pavement before the office,
+  gets on; W throttle (40 km/h, 60 with Shift), S brake and reverse, A and D steer (less the faster it goes), the
+  scooter leans into bends; F gets off and the scooter stays there. It does not enter the office (vehicles rule). The
+  prompt shows the speed. `walk/pose.js`: F sits on the seat within 1.7 m (38 in the company map: the drawn chairs
+  and sofas' modules, the street benches); C squats; G waves; a movement key, Space or the key again stands. In a
+  jump the knees tuck (a share of the squat clip while in the air). Run (Shift) and the jump (Space) were there.
+  Three Rocketbox clips fetched: `sit_chair_idle_neutral_01`, `crouch_idle`, `wave_01`.
+  Not there: Rocketbox (all 471 clips listed) has no jumping, no lying and no sitting-on-the-floor clip, so "on the
+  ground" is a squat; a clip from elsewhere would need retargeting to these skeletons. The rider's hands rest on the
+  thighs; the traffic does not give way and is ridden through; no engine sound; agents' desk chairs and the scanned
+  armchairs are not seats.
+
 ## Skipped, with the reason
 
 Kept on office-graphics-plan.html (status "Không làm"): ray/path tracing in real time, Nanite, DLSS/FSR, temporal

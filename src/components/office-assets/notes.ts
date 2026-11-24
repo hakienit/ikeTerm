@@ -15,6 +15,9 @@ export const CLIPS: Record<string, string> = {
   idle_neutral_01: "Nhân vật PM đứng yên",
   walk_neutral: "Đi bộ",
   run_neutral: "Chạy (giữ Shift)",
+  sit_chair_idle_neutral_01: "Người chơi: ngồi ghế (F), ngồi trên xe máy",
+  crouch_idle: "Người chơi: ngồi xuống đất (C), co gối khi nhảy",
+  wave_01: "Người chơi: vẫy tay (G)",
 };
 
 /** Where each Poly Haven asset in env/ stands in the Office. */

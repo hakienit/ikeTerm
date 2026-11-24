@@ -203,11 +203,19 @@ export function setupRail(o) {
       setWalk(!WK.on);
       return;
     }
+    // Ctrl+F: free fly (F alone is the key that does things, user 2026-11-24)
+    if (WK.on && e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "f" && !e.repeat) {
+      e.preventDefault();
+      walkFly(!WK.fly);
+      return void walkWake();
+    }
     if (!WK.on || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
     WK.keys[k] = true;
-    if (k === "e" && !e.repeat) walkTalk();
-    if (k === "f" && !e.repeat) walkFly(!WK.fly);
+    // F does what is in reach: talk, a spot, on and off a scooter, onto a seat and up again. E stays its old key.
+    if ((k === "f" || k === "e") && !e.repeat) walkTalk();
+    if (k === "c" && !e.repeat && !WK.fly) o.poseCrouch(); // down on the ground, again to stand (walk/pose.js); in free fly C goes down
+    if (k === "g" && !e.repeat) o.poseWave();
     if (k === "r" && !e.repeat) o.decorTurn(); // a decoration in hand turns (G5)
     if (k === "t" && !e.repeat) walkList();
     if (k === "n" && !e.repeat) walkNext();

@@ -131,7 +131,7 @@ test("with the people file, the Office seats a person for every agent and Settin
   await kinds.getByRole("button", { name: /Hoạt cảnh/ }).click();
   await expect(settings.locator("[aria-busy=false]")).toBeVisible({ timeout: 120_000 });
   const clips = settings.getByRole("region", { name: "Hoạt cảnh" });
-  await expect(clips.locator("img")).toHaveCount(13);
+  await expect(clips.locator("img")).toHaveCount(16);
   await clips.screenshot({ path: "test-results/office-assets-clips.png" });
   await clips.getByRole("button", { name: "Đi bộ" }).click();
   const player = page.getByRole("dialog").getByRole("img", { name: "Đi bộ" });

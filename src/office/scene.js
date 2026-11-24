@@ -53,6 +53,8 @@ import { setupOutside } from "./world/outside.js";
 import { setupCollide } from "./walk/collide.js";
 import { setupStep } from "./walk/step.js";
 import { setupTalk } from "./walk/talk.js";
+import { setupRide } from "./walk/ride.js";
+import { setupPose } from "./walk/pose.js";
 import { setupHud } from "./walk/hud.js";
 import { setupEnter } from "./walk/enter.js";
 import { setupRail } from "./ui/rail.js";
@@ -435,6 +437,8 @@ export function mountOffice(root, callbacks, options) {
   setupCollide(o);
   setupStep(o);
   setupTalk(o);
+  setupRide(o);
+  setupPose(o);
   setupHud(o);
   setupEnter(o);
   setupRail(o);

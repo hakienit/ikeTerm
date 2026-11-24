@@ -2175,13 +2175,42 @@ export function setupCity(o) {
       );
     }
     const bikeCols = [0xb8bcc4, 0x23262b, 0x9b1c1c, 0x1f3f78, 0xe7e2d6, 0x5a5f66].map((c) => new THREE.Color(c));
-    inst(
+    const parkedM = inst(
       scooterGeo(),
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.35 }),
       parked,
       ([x, z, a]) => mat4.compose(ps.set(x, G0 + 0.06, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(1, 1, 1)),
       ([, , , k]) => bikeCols[k % bikeCols.length],
     );
+    // the player can ride them (walk/ride.js): the nearest parked scooter, taking it out of its row, and a scooter of one's own
+    const rideGeo = scooterGeo(),
+      rideMat = (k) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.35, color: bikeCols[k % bikeCols.length] }),
+      rideMake = (k) => {
+        const m = new THREE.Mesh(rideGeo, rideMat(k));
+        m.castShadow = true;
+        return m;
+      };
+    o.cityRide = {
+      y: G0 + 0.06,
+      make: rideMake,
+      near(x, z, reach) {
+        let best = null;
+        for (const m of parkedM) {
+          if (!m.visible) continue;
+          m.userData.items.forEach((it, i) => {
+            const d = Math.hypot(it[0] - x, it[1] - z);
+            if (!it.taken && d < (best?.d ?? reach)) best = { d, m, i, x: it[0], z: it[1], yaw: it[2], k: it[3] };
+          });
+        }
+        return best;
+      },
+      take(hit) {
+        hit.m.userData.items[hit.i].taken = true;
+        hit.m.setMatrixAt(hit.i, ZERO);
+        hit.m.instanceMatrix.needsUpdate = true;
+        return rideMake(hit.k);
+      },
+    };
     inst(new THREE.CylinderGeometry(0.17, 0.14, 0.42, 8).translate(0, 0.21, 0), new THREE.MeshStandardMaterial({ color: 0xc7302b, roughness: 0.6 }), stools.flatMap(([x, z]) => [[x, z], [x + 0.55, z + 0.3], [x - 0.5, z + 0.35]]), ([x, z]) => mat4.compose(ps.set(x, G0 + 0.06, z), q.identity(), sc.set(1, 1, 1)));
     inst(new THREE.CylinderGeometry(0.12, 0.17, 8.5, 6).translate(0, 4.25, 0), new THREE.MeshStandardMaterial({ color: 0xa9a59c, roughness: 0.9 }), poles, ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1)));
     // the wires between neighbouring poles: a few sagging lines each

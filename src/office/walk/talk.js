@@ -39,6 +39,24 @@ export function setupTalk(o) {
     }
     WK.near = hit;
     const open = o.selected || o.monOpen;
+    // a scooter (walk/ride.js): riding, E gets off; on foot in the street with nothing nearer, E gets on one in reach
+    const bike = WK.ride ? null : !hit && o.rideNear?.();
+    WK.nearBike = bike || null;
+    if ((WK.ride || bike) && !open) {
+      const txt = WK.ride ? `<kbd>F</kbd> ${tr("Xuống xe")} · ${WK.rideKmh ?? 0} km/h` : `<kbd>F</kbd> ${tr("Lái xe máy")}`;
+      o.walkPrompt.style.display = "block";
+      if (o.walkPrompt.dataset.for !== txt) ((o.walkPrompt.dataset.for = txt), (o.walkPrompt.innerHTML = txt));
+      return;
+    }
+    // a seat in reach and nothing nearer to talk to: F sits (walk/pose.js); seated, F stands
+    const seat = !hit && !open && !WK.pose ? o.seatNear?.() : null;
+    WK.nearSeat = seat || null;
+    if (!hit && !open && (WK.pose?.kind === "sit" || seat)) {
+      const txt = `<kbd>F</kbd> ${tr(WK.pose ? "Đứng dậy" : "Ngồi xuống")}`;
+      o.walkPrompt.style.display = "block";
+      if (o.walkPrompt.dataset.for !== txt) ((o.walkPrompt.dataset.for = txt), (o.walkPrompt.innerHTML = txt));
+      return;
+    }
     o.walkPrompt.style.display = hit && !open ? "block" : "none";
     if (hit && !open) {
       const a = hit.userData.agent,
@@ -46,11 +64,11 @@ export function setupTalk(o) {
         sp = hit.userData.spot,
         name = sp ? sp.name : f ? f.data.free : a ? (a.data?.name ?? "") : (hit.userData.monitor.data?.name ?? hit.userData.monitor.name ?? "monitor");
       if (sp) {
-        if (o.walkPrompt.dataset.for !== name) ((o.walkPrompt.dataset.for = name), (o.walkPrompt.innerHTML = `<kbd>E</kbd> ${esc(tr(name))}`));
+        if (o.walkPrompt.dataset.for !== name) ((o.walkPrompt.dataset.for = name), (o.walkPrompt.innerHTML = `<kbd>F</kbd> ${esc(tr(name))}`));
       } else if (o.walkPrompt.dataset.for !== name) {
         o.walkPrompt.dataset.for = name;
         const wtName = f && o.projects.find((p) => p.name === name.split("|")[0])?.worktrees[+name.split("|")[1]]?.name;
-        o.walkPrompt.innerHTML = `<kbd>E</kbd> ${tr(f ? "Giao việc ở" : a ? "Nói chuyện với" : "Xem")} <b>${esc(f ? (wtName ?? "") : name)}</b>`;
+        o.walkPrompt.innerHTML = `<kbd>F</kbd> ${tr(f ? "Giao việc ở" : a ? "Nói chuyện với" : "Xem")} <b>${esc(f ? (wtName ?? "") : name)}</b>`;
       }
     }
     if (o.selected?.ch?.g && !o.selected.inYard) {
@@ -78,7 +96,11 @@ export function setupTalk(o) {
       o.showMon(null);
       return;
     }
+    if (WK.ride) return void o.rideOff();
+    if (WK.pose) return void o.poseStand(); // seated or squatting: up
     if (o.carrying) return o.decorDrop(); // a decoration in hand goes down where it is (G5)
+    if (!WK.near && WK.nearBike) return void o.rideOn(WK.nearBike);
+    if (!WK.near && WK.nearSeat) return void o.poseToggle(WK.nearSeat);
     const ob = WK.near;
     if (!ob) return;
     if (ob.userData.spot?.act === "decor") return o.decorPick(ob);

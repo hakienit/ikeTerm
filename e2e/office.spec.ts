@@ -1099,6 +1099,67 @@ test("the cafeteria's music wall: E mounts the player on the wall before the cam
   await expect(page.locator("#of-nowchip")).toBeHidden();
 });
 
+test("the player sits on a seat, squats and waves; in the street E rides a scooter, which does not enter the office", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done, null, { timeout: 60000 });
+  await page.locator("#of-walkview").click();
+  await page.waitForFunction(() => (window as any).__walk.city()?.group && (window as any).__walk.WK.placed && !(window as any).__walk.WK.intro, null, { timeout: 60000 });
+  const wk = () => page.evaluate(() => { const k = (window as any).__walk.WK; return { pose: k.pose?.kind ?? null, ride: !!k.ride, x: k.pos.x as number, z: k.pos.z as number, speed: k.speed as number, clip: (window as any).__walk.rig?.human?.cur as string }; });
+  const prompt = page.locator("#of-walkprompt");
+  // a sofa's seat in reach: F sits on it, facing its front; F again stands where the player stood
+  const seat = await page.evaluate(() => { const k = (window as any).__walk.WK, s = k.seats.list.find((q: any) => q.h === 0.42); k.pos.set(s.x + Math.sin(s.ry) * 1.2, 0, s.z + Math.cos(s.ry) * 1.2); k.until = performance.now() + 30000; return { x: s.x as number, z: s.z as number }; });
+  await expect(prompt).toContainText("Ngồi xuống");
+  await page.locator("#of-c").focus();
+  await page.keyboard.press("f");
+  await expect.poll(wk).toMatchObject({ pose: "sit", clip: "sit_chair_idle_neutral_01" });
+  expect(Math.hypot((await wk()).x - seat.x, (await wk()).z - seat.z)).toBeLessThan(0.05);
+  await expect(prompt).toContainText("Đứng dậy");
+  await page.keyboard.press("f");
+  await expect.poll(async () => (await wk()).pose).toBe(null);
+  expect(Math.hypot((await wk()).x - seat.x, (await wk()).z - seat.z)).toBeGreaterThan(0.6);
+  // no seat near: C squats; a movement key stands the player up
+  await page.evaluate(() => { const k = (window as any).__walk.WK, z = k.zones.find((q: any) => q.name === "Lối đi"); k.pos.set(z.x0 + 6, 0, 1); k.until = performance.now() + 30000; });
+  await page.waitForTimeout(400);
+  await page.keyboard.press("c");
+  await expect.poll(wk).toMatchObject({ pose: "crouch", clip: "crouch_idle" });
+  await page.keyboard.down("w"); // held over a frame: the walk reads the keys once a frame
+  await expect.poll(async () => (await wk()).pose).toBe(null);
+  await page.keyboard.up("w");
+  await page.waitForTimeout(600);
+  await page.keyboard.press("g");
+  await expect.poll(wk).toMatchObject({ pose: "wave", clip: "wave_01" });
+  await expect.poll(async () => (await wk()).pose, { timeout: 10000 }).toBe(null); // and back to standing by itself
+  // out in the street, by the player's own scooter: E gets on, W rides, E gets off
+  const street = await page.evaluate(() => { const k = (window as any).__walk.WK, s = k.zones.find((z: any) => z.name === "Khu phố"); k.pos.set(2.2, 0, s.z0 + 2.4); k.until = performance.now() + 30000; return s.z0 as number; });
+  await expect(prompt).toContainText("Lái xe máy", { timeout: 15000 });
+  await page.keyboard.press("f");
+  await expect.poll(wk).toMatchObject({ ride: true, clip: "ride" });
+  // a ridden scooter stops at the office's front: put before the door facing in, it does not get in
+  await page.evaluate(([z0]) => { const k = (window as any).__walk.WK; k.pos.set(0, 0, (z0 as number) + 1.5); k.yaw = Math.PI; }, [street]);
+  await page.keyboard.down("w");
+  await page.waitForTimeout(2500);
+  await page.keyboard.up("w");
+  expect((await wk()).z).toBeGreaterThan(street - 0.5);
+  // along the street it gets up to speed
+  await page.evaluate(([z0]) => { const k = (window as any).__walk.WK; k.pos.set(-12, 0, (z0 as number) + 9); k.yaw = Math.PI / 2; k.ride.v = 0; }, [street]);
+  const x0 = (await wk()).x;
+  await page.keyboard.down("w");
+  await page.waitForTimeout(3000);
+  expect((await wk()).speed).toBeGreaterThan(8);
+  await page.keyboard.up("w");
+  expect((await wk()).x - x0).toBeGreaterThan(12);
+  await expect(prompt).toContainText("km/h");
+  await page.keyboard.press("f");
+  await expect.poll(wk).toMatchObject({ ride: false, clip: "idle_neutral_01" });
+  // free fly is Ctrl+F now
+  await page.keyboard.press("Control+f");
+  expect(await page.evaluate(() => (window as any).__walk.WK.fly)).toBe(true);
+  await page.keyboard.press("Control+f");
+  await expect.poll(() => page.evaluate(() => (window as any).__walk.WK.fly)).toBe(false); // landing fades over a moment
+  await expect(prompt).toContainText("Lái xe máy"); // the scooter stays where it was left
+});
+
 test.describe("a dense display", () => {
   test.use({ deviceScaleFactor: 2 });
   test("slow frames first take walk view to one pixel per point with its effects kept, then to the plain scene", async ({ page }) => {
