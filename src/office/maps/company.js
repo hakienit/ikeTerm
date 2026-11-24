@@ -16,7 +16,6 @@ export default (kit) => {
     hdri: "artist_workshop",
     grade: { tint: [0.99, 1, 1.03], lift: [0, 0, 0.006], sat: 1.04, contrast: 1.06 }, // daylight through the street front
     env: [
-      "sofa_03",
       "mid_century_lounge_chair",
       "coffee_table_round_01",
       "potted_plant_02",
@@ -134,18 +133,78 @@ export default (kit) => {
         pl.position.set(x, 0, z);
         add(pl);
       };
-      const sofa = (x, z, ry, len, c = 0x5f6b7a) => {
+      // ── modern furniture, drawn (master plan H4): one palette (light oak, white, charcoal, a green accent), one kind
+      // of leg (slim black steel). The scanned classical pieces (the chesterfield sofa, the block seats) are gone. ──
+      const CHAR = 0x4a4f58, // charcoal fabric
+        WHITE = 0xf4f2ec,
+        LEG = toon(0x1d1f23);
+      /** A group at (x, z) turned by ry, added to the floor. */
+      const grp = (x, z, ry = 0) => {
         const g = new THREE.Group();
         g.position.set(x, 0, z);
         g.rotation.y = ry;
-        const m = envModel("sofa_03", { w: len });
-        if (m) g.add(m);
-        else {
-          g.add(B(len, 0.34, 0.9, 0, 0.12, 0, c, 0.03), B(len, 0.55, 0.2, 0, 0.4, -0.38, c, 0.03));
-          for (const sd of [-1, 1]) g.add(B(0.22, 0.5, 0.9, sd * (len / 2 - 0.11), 0.2, 0, c, 0.03));
-        }
         add(g);
+        return g;
       };
+      /** A modular sofa `len` long, its back at -z: seat modules, back cushions, a low arm each end, an accent pillow; `chaise` (m) turns one end into an L. */
+      const sofa = (x, z, ry, len, c = CHAR, chaise = 0) => {
+        const g = grp(x, z, ry),
+          n = Math.max(2, Math.round(len / 0.85)),
+          mw = len / n;
+        g.add(B(len, 0.1, 0.9, 0, 0.06, 0, LEG)); // the plinth
+        for (let k = 0; k < n; k++) {
+          const mx = -len / 2 + mw * (k + 0.5);
+          g.add(B(mw - 0.03, 0.26, 0.86, mx, 0.16, 0.02, c, 0.03), B(mw - 0.06, 0.36, 0.2, mx, 0.42, -0.33, c, 0.03));
+        }
+        for (const sd of [-1, 1]) g.add(B(0.14, 0.46, 0.9, sd * (len / 2 + 0.07), 0.16, 0, c, 0.03));
+        g.add(B(0.4, 0.34, 0.14, -len / 2 + 0.4, 0.44, -0.16, 0x58b36a, 0.02)); // the accent pillow
+        if (chaise) g.add(B(mw, 0.1, chaise, len / 2 - mw / 2, 0.06, 0.45 + chaise / 2, LEG), B(mw - 0.03, 0.26, chaise, len / 2 - mw / 2, 0.16, 0.45 + chaise / 2, c, 0.03));
+        return g;
+      };
+      /** A chair facing +z at ry 0: a shell seat and back on a slim sled frame. */
+      const chair = (x, z, ry, c = CHAR) => {
+        const g = grp(x, z, ry);
+        g.add(B(0.46, 0.05, 0.44, 0, 0.44, 0, c, 0.02), B(0.44, 0.42, 0.05, 0, 0.5, -0.21, c, 0.02));
+        for (const sd of [-1, 1]) g.add(B(0.03, 0.44, 0.03, sd * 0.2, 0, 0.18, LEG), B(0.03, 0.44, 0.03, sd * 0.2, 0, -0.18, LEG), B(0.03, 0.03, 0.44, sd * 0.2, 0, 0, LEG));
+        return g;
+      };
+      /** A bar stool: a round seat on one steel post with a foot ring. */
+      const stool = (x, z, c = CHAR) =>
+        add(M(G.cyl, mt(c), [x, 0.74, z], [0.19, 0.06, 0.19]), M(G.cyl, LEG, [x, 0.37, z], [0.025, 0.74, 0.025]), M(G.cyl, LEG, [x, 0.01, z], [0.2, 0.02, 0.2]), M(G.cyl, LEG, [x, 0.3, z], [0.15, 0.015, 0.15]));
+      /** A meeting table `len` long along x with its chairs: oak top, a black steel frame, `n` chairs a side and one at each end. */
+      const meetTable = (mx, mz, len, n) => {
+        const top = B(len, 0.05, 1.3, mx, 0.71, mz, oak, 0.02);
+        add(top, B(len - 0.9, 0.04, 0.06, mx, 0.67, mz, LEG));
+        for (const sd of [-1, 1]) add(B(0.06, 0.67, 1.0, mx + sd * (len / 2 - 0.5), 0, mz, LEG));
+        for (let k = 0; k < n; k++) for (const sd of [-1, 1]) chair(mx - len / 2 + (len / n) * (k + 0.5), mz + sd * 1.0, sd > 0 ? Math.PI : 0);
+        for (const sd of [-1, 1]) chair(mx + sd * (len / 2 + 0.38), mz, (-sd * Math.PI) / 2);
+        return top;
+      };
+      /** A one-person phone booth, its glass door at +z of ry 0: a dark frame, an acoustic back in a colour, a shelf and a stool. */
+      const booth = (x, z, ry, c) => {
+        const g = grp(x, z, ry);
+        g.add(B(1.3, 0.08, 1.3, 0, 2.3, 0, LEG), B(1.3, 0.04, 1.3, 0, 0, 0, 0x3a3d46)); // roof and floor
+        g.add(B(1.3, 2.3, 0.06, 0, 0, -0.62, c, 0.02)); // the acoustic back
+        for (const sd of [-1, 1]) g.add(B(0.06, 2.3, 1.3, sd * 0.62, 0, 0, gl), B(0.07, 2.3, 0.07, sd * 0.62, 0, 0.62, LEG), B(0.07, 2.3, 0.07, sd * 0.62, 0, -0.62, LEG));
+        g.add(B(0.62, 2.3, 0.04, -0.3, 0, 0.62, gl)); // the fixed half of the front; the door half stands open
+        g.add(B(0.9, 0.04, 0.34, 0, 1.02, -0.42, oak), B(1.0, 0.03, 0.2, 0, 2.24, 0, glow(0xfff1d6))); // shelf, light
+        g.add(M(G.cyl, mt(CHAR), [0, 0.6, 0.05], [0.17, 0.06, 0.17]), M(G.cyl, LEG, [0, 0.3, 0.05], [0.025, 0.6, 0.025]));
+        return g;
+      };
+      /** A row of `n` steel lockers along x, their doors at +z of ry 0, one in five in the accent colour. */
+      const lockers = (x, z, ry, n) => {
+        const g = grp(x, z, ry);
+        g.add(B(n * 0.42 + 0.04, 1.9, 0.5, 0, 0.08, 0, 0x8a8f9c, 0.02), B(n * 0.42 + 0.04, 0.08, 0.46, 0, 0, 0, LEG));
+        for (let k = 0; k < n; k++)
+          for (const [y, hh] of [
+            [0.12, 0.9],
+            [1.06, 0.9],
+          ])
+            g.add(B(0.38, hh, 0.02, -(n * 0.42) / 2 + 0.21 + k * 0.42, y, 0.26, (k * 2 + (y > 1 ? 1 : 0)) % 5 === 0 ? 0x58b36a : 0xc9ccd2), B(0.03, 0.1, 0.02, -(n * 0.42) / 2 + 0.36 + k * 0.42, y + hh / 2, 0.275, LEG));
+        return g;
+      };
+      /** A low planter that parts two clusters: a white box `len` long along z with a clipped hedge. */
+      const divider = (x, z, len) => add(B(0.5, 0.6, len, x, 0, z, WHITE, 0.02), B(0.42, 0.42, len - 0.1, x, 0.6, z, 0x4e8b4e));
       /** A glass room from (ax, az) to (bx, bz), with a door gap in one side ("n", "s", "e", "w") at `at`. */
       const DW = 1.4;
       const glassRoom = (ax, az, bx, bz, h, door, at, floor) => {
@@ -436,9 +495,12 @@ export default (kit) => {
         shelf.position.set(ax + 0.45, 0, mz - 0.4);
         shelf.rotation.y = Math.PI / 2;
         add(shelf);
-        const lounge = real("mid_century_lounge_chair", { h: 1.05 }, bx - 1.4, mz + 0.4, -Math.PI / 2 - 0.4);
-        if (!lounge) sofa(bx - 1.2, mz, -Math.PI / 2, 2.2, 0x7f9bb5);
+        // guests: two lounge chairs and a round table on a rug by the glass, a low cabinet along the back wall
+        add(M(G.cyl, mt(0xd9d4c8), [bx - 2.4, 0.03, mz + 0.5], [1.9, 0.02, 1.9]));
+        if (!real("mid_century_lounge_chair", { h: 1.05 }, bx - 1.3, mz + 0.2, -Math.PI / 2 - 0.4)) chair(bx - 1.3, mz + 0.2, -Math.PI / 2);
+        if (!real("mid_century_lounge_chair", { h: 1.05 }, bx - 2.5, mz + 1.7, Math.PI + 0.3)) chair(bx - 2.5, mz + 1.7, Math.PI);
         if (!real("coffee_table_round_01", { w: 0.9 }, bx - 2.6, mz + 0.6)) add(B(0.9, 0.4, 0.9, bx - 2.6, 0, mz + 0.6, oak, 0.03));
+        if (!real("modern_wooden_cabinet", { w: 2.0 }, mx + 2.2, az + 0.45, 0)) add(B(2.0, 0.8, 0.45, mx + 2.2, 0, az + 0.45, oak, 0.02), B(2.04, 0.04, 0.5, mx + 2.2, 0.8, az + 0.45, WHITE));
         palm(ax + 0.7, bz - 0.7, 1.6);
         real("wall_clock", { w: 0.5 }, mx - 1.2, az + 0.08, 0, 2.6);
         // scanned things on and round the desk (its top at 0.8): notepads by the screen, a set of books and a binder at
@@ -464,9 +526,8 @@ export default (kit) => {
           mz = (az + bz) / 2;
         glassRoom(ax, az, bx, bz, 2.9, "s", mx, 0x3c4656);
         const len = Math.min(6, bx - ax - 3);
-        add(B(len, 0.06, 1.6, mx, 0.72, mz + 0.4, oak, 0.02), B(len - 1, 0.72, 0.9, mx, 0, mz + 0.4, steel));
-        for (let k = 0; k < Math.floor(len / 1.1); k++)
-          for (const sd of [-1, 1]) add(B(0.48, 0.46, 0.48, mx - len / 2 + 0.6 + k * 1.1, 0, mz + 0.4 + sd * 1.15, 0x5f6b7a, 0.04));
+        meetTable(mx, mz + 0.4, len, Math.max(2, Math.min(4, Math.floor(len / 1.2)))); // ten seats when the room is wide enough
+        add(B(Math.min(6.4, bx - ax - 1), 0.05, 0.06, mx, 2.92, az + 0.14, glow(0x7cf0b9))); // the light over the screen wall
         // the board: drawn again from the agents' states (status below)
         war.cv = Object.assign(document.createElement("canvas"), { width: 512, height: 256 });
         war.tex = new THREE.CanvasTexture(war.cv);
@@ -516,19 +577,33 @@ export default (kit) => {
       // ── the meeting room at the front right ──
       let meeting;
       {
+        // two glass rooms (master plan H4): the big one for eight, where the company's events meet, and beside it
+        // a small one for four when the front is wide enough
         const ax = x1 - FW,
-          bx = x1 - 0.3,
+          ex = x1 - 0.3,
+          two = ex - ax >= 12,
+          bx = two ? ex - 4.4 : ex,
           az = zRF,
           bz = zF - 0.4,
           mx = (ax + bx) / 2,
           mz = (az + bz) / 2;
         glassRoom(ax, az, bx, bz, 2.9, "n", ax + 1.4, 0x4a5568);
-        const len = Math.min(5.6, bx - ax - 4),
-          table = B(len, 0.06, 1.6, mx, 0.72, mz, oak);
+        const len = Math.min(4.8, bx - ax - 4),
+          table = meetTable(mx, mz, len, 3);
         spot(table, "Họp ngay", "meet");
-        add(table, B(len - 1, 0.72, 0.9, mx, 0, mz, steel));
-        for (let k = 0; k < Math.floor(len / 1.1); k++)
-          for (const sd of [-1, 1]) add(B(0.48, 0.46, 0.48, mx - len / 2 + 0.6 + k * 1.1, 0, mz + sd * 1.15, 0x5f6b7a, 0.04));
+        if (two) {
+          const sx2 = (bx + ex) / 2,
+            sz2 = az + 2.6;
+          glassRoom(bx + 0.2, az, ex, az + 5.2, 2.9, "n", sx2, 0x4a5568);
+          const t2 = B(1.5, 0.05, 1.0, sx2, 0.71, sz2, oak, 0.02);
+          add(t2, M(G.cyl, LEG, [sx2, 0.35, sz2], [0.05, 0.7, 0.05]), M(G.cyl, LEG, [sx2, 0.01, sz2], [0.35, 0.02, 0.35]));
+          for (const sd of [-1, 1]) for (const dx of [-0.38, 0.38]) chair(sx2 + dx, sz2 + sd * 0.85, sd > 0 ? Math.PI : 0);
+          add(B(1.6, 0.9, 0.05, sx2, 1.1, az + 5.14, 0x14161c), B(1.5, 0.8, 0.02, sx2, 1.15, az + 5.1, glow(0x2a3a5a))); // its screen
+          real("modern_ceiling_lamp_01", { h: 0.8 }, sx2, sz2, 0, H - 0.8);
+          // behind it, by the street glass: a pair of armchairs for a quiet talk
+          sofa(sx2, bz - 1.0, Math.PI, 2.4);
+          palm(ex - 0.6, bz - 2.6, 1.4);
+        }
         if (!real("projector_screen", { h: 2.0 }, bx - 0.6, mz, -Math.PI / 2))
           add(B(0.06, 1.4, 2.6, bx - 0.1, 1.0, mz, 0x14161c), B(0.04, 1.2, 2.4, bx - 0.14, 1.1, mz, glow(0x2a3a5a)));
         for (const dx of [-1, 1]) real("modern_ceiling_lamp_01", { h: 0.9 }, mx + dx, mz, 0, H - 0.9);
@@ -537,10 +612,10 @@ export default (kit) => {
           name: "Phòng họp",
           pos: new THREE.Vector3(mx, 0.6, mz),
           zoom: 1.5,
-          meet: [len / 2 + 1.0, 1.75],
+          meet: [len / 2 + 1.0, 1.6],
           via: [new THREE.Vector3(ax + 1.4, 0, az - 1.2), new THREE.Vector3(ax + 1.4, 0, az + 1.0)],
         }; // company events meet here, in through the door
-        WK.zones.push({ name: "Phòng họp", x0: ax, z0: az, x1: bx, z1: bz });
+        WK.zones.push({ name: "Phòng họp", x0: ax, z0: az, x1: ex, z1: bz });
       }
       const caf = { x: x0 + FW / 2, z: (zRF + zF) / 2, w: FW - 1.0, d: FD - 1.0 };
       return {
@@ -685,6 +760,21 @@ export default (kit) => {
               sofa: [new THREE.Vector3(caf.x - 0.7, 0, zF - 2.2), new THREE.Vector3(caf.x + 0.7, 0, zF - 2.2)],
             });
           }
+          // between two clusters of a row, a planter divider along the half away from the aisle; at the rows' right
+          // end the phone booths (back row) and the lockers (front row)
+          for (const [row, far] of [
+            [back, -1],
+            [front, 1],
+          ])
+            row.slice(0, -1).forEach((h) => {
+              const len = Math.max(1.6, h.d * 0.55),
+                edge = far < 0 ? -1.4 - h.d : GAP + 1.4 + h.d; // the cluster's side away from the aisle
+              divider(h.x + h.w + GAPH / 2, edge - (far * len) / 2, len);
+            });
+          const endB = back.length ? back.at(-1).x + back.at(-1).w + 1.9 : x0 + 2,
+            endF = front.length ? front.at(-1).x + front.at(-1).w + 1.9 : x0 + 2;
+          if (x1 - endB >= 1.6) for (const [k, c] of [0x7c7cf5, 0x2bb7a3].entries()) booth(x1 - 0.8, -2.2 - k * 1.5, -Math.PI / 2, c);
+          if (x1 - endF >= 1.2) lockers(x1 - 0.3, GAP + 1.4 + Math.min(dFP - 1.4, 3.6) / 2, -Math.PI / 2, Math.max(4, Math.floor(Math.min(dFP - 1.4, 3.6) / 0.42)));
           WK.zones.push({ name: "Lối đi", x0, z0: 0, x1, z1: GAP });
           kit.roomCenters.push(meeting);
         },
@@ -693,24 +783,30 @@ export default (kit) => {
           const px = R.position.x,
             pz = R.position.z;
           add(B(LWd, 0.012, LDp, px, 0, pz, 0x9a8a72));
-          // the counter along the left wall: coffee machine, cups, a fridge
-          add(B(0.8, 1.0, LDp - 3, x0 + 0.5, 0, pz - 0.8, 0x2f3b3a, 0.02), B(0.9, 0.06, LDp - 2.8, x0 + 0.5, 1.0, pz - 0.8, oak));
-          for (let k = 0; k < 4; k++)
-            add(M(G.cyl, toon([0xf2c14e, 0xd9534f, 0x7fd6a6, 0xf5f3ee][k]), [x0 + 0.5, 1.18, pz - 1.8 + k * 0.42], [0.13, 0.3, 0.13]));
-          add(B(0.9, 2.1, 0.9, x0 + 0.55, 0, pz + LDp / 2 - 1.6, 0xdfe3e6, 0.02));
+          // the kitchen along the left wall: oak cabinets under a white top, wall cabinets over it, a coffee machine,
+          // cups, a sink, a tall steel fridge
+          {
+            const cl = LDp - 3,
+              cz = pz - 0.8;
+            add(B(0.62, 0.9, cl, x0 + 0.42, 0, cz, oak, 0.02), B(0.68, 0.05, cl + 0.04, x0 + 0.44, 0.9, cz, WHITE), B(0.6, 0.08, cl, x0 + 0.44, 0, cz, LEG));
+            for (let z = cz - cl / 2 + 0.3; z < cz + cl / 2; z += 0.6) add(B(0.02, 0.5, 0.03, x0 + 0.74, 0.3, z, LEG)); // the doors' pulls
+            add(B(0.36, 0.6, cl, x0 + 0.29, 1.55, cz, WHITE, 0.02), B(0.3, 0.02, cl - 0.1, x0 + 0.3, 1.52, cz, glow(0xfff1d6))); // wall cabinets, lit under
+            add(B(0.34, 0.42, 0.3, x0 + 0.4, 0.95, cz - cl / 2 + 0.5, 0x1d1f23, 0.02), B(0.1, 0.12, 0.1, x0 + 0.52, 0.95, cz - cl / 2 + 0.5, 0xd9d4c8)); // the coffee machine
+            for (let k = 0; k < 4; k++) add(M(G.cyl, toon([0xf2c14e, 0xd9534f, 0x7fd6a6, 0xf5f3ee][k]), [x0 + 0.5, 1.0, cz - cl / 2 + 1.1 + k * 0.2], [0.07, 0.1, 0.07]));
+            add(B(0.4, 0.02, 0.6, x0 + 0.46, 0.94, cz + cl / 2 - 0.9, 0xb9bcc0), M(G.cyl, LEG, [x0 + 0.26, 1.1, cz + cl / 2 - 0.9], [0.02, 0.3, 0.02])); // the sink
+            add(B(0.75, 2.0, 0.8, x0 + 0.5, 0, pz + LDp / 2 - 1.6, 0xc9ccd2, 0.02), B(0.02, 1.2, 0.03, x0 + 0.89, 0.6, pz + LDp / 2 - 1.35, LEG));
+          }
           const cart = kitProp(T2, "bar");
           cart.position.set(px + 1.2, 0, pz - LDp / 2 + 0.9);
           add(cart);
-          // round tables with chairs, and a sofa by the window
-          for (const [tx, tz] of [
-            [px - 0.6, pz - 1.2],
-            [px + 2.4, pz - 1.2],
-            [px + 2.4, pz + 1.6],
-          ]) {
-            add(M(G.cyl, oak, [tx, 0.72, tz], [0.55, 0.05, 0.55], [0, 0, 0], 0.04), M(G.cyl, steel, [tx, 0.36, tz], [0.06, 0.72, 0.06]));
-            for (const a of [0, Math.PI]) add(B(0.42, 0.45, 0.42, tx + Math.cos(a) * 0.85, 0, tz + Math.sin(a) * 0.85, 0x6b7a8c, 0.03));
-          }
-          sofa(px - 0.6, zF - 1.2, Math.PI, 3.0, 0x3e7a6a);
+          // the island: a white top on an oak body, four stools along its open side; a high table for two beside it
+          add(B(2.8, 0.9, 0.9, px + 0.9, 0, pz - 1.4, oak, 0.02), B(3.0, 0.05, 1.1, px + 0.9, 0.9, pz - 1.4, WHITE), B(2.7, 0.08, 0.8, px + 0.9, 0, pz - 1.4, LEG));
+          for (let k = 0; k < 4; k++) stool(px - 0.15 + k * 0.7, pz - 0.6);
+          add(M(G.cyl, mt(WHITE), [px + 2.6, 1.02, pz + 1.7], [0.42, 0.04, 0.42]), M(G.cyl, LEG, [px + 2.6, 0.51, pz + 1.7], [0.03, 1.02, 0.03]), M(G.cyl, LEG, [px + 2.6, 0.01, pz + 1.7], [0.3, 0.02, 0.3]));
+          for (const sd of [-1, 1]) stool(px + 2.6 + sd * 0.62, pz + 1.7);
+          // an L-shaped sofa by the street glass, a low table before it
+          sofa(px - 0.6, zF - 1.2, Math.PI, 3.2, CHAR, 1.3);
+          add(B(1.1, 0.04, 0.6, px - 0.2, 0.36, zF - 2.5, oak, 0.02), B(0.9, 0.36, 0.04, px - 0.2, 0, zF - 2.5, LEG));
           real("modern_ceiling_lamp_01", { h: 0.9 }, px + 1, pz, 0, H - 0.9);
           palm(px + LWd / 2 - 0.4, zF - 0.9, 1.6);
           // the music wall (master plan H3): a screen on the back wall that the YouTube player is mounted on
@@ -770,7 +866,15 @@ export default (kit) => {
           // the trophy cabinet: the delivery cups and mission medals of the HUD (B7) have a home here
           add(B(2.4, 1.9, 0.5, x1 - FW - 1.6, 0, zRF + 0.6, walnut, 0.02), B(2.2, 1.6, 0.04, x1 - FW - 1.6, 0.15, zRF + 0.86, gl));
           for (let k = 0; k < 3; k++) add(M(G.cyl, toon(0xe8b84a), [x1 - FW - 2.3 + k * 0.7, 1.15, zRF + 0.6], [0.1, 0.3, 0.1]));
-          sofa(x0 + FW + 1.4, lz + 1.2, Math.PI / 2, 2.6, 0x5f6b7a);
+          // two waiting clusters, one each side of the way in: a sofa against the room beside it, a low table, a plant
+          for (const [sxx, ry] of [
+            [x0 + FW + 0.9, Math.PI / 2],
+            [x1 - FW - 0.9, -Math.PI / 2],
+          ]) {
+            sofa(sxx, lz + 1.4, ry, 2.5);
+            add(M(G.cyl, oak, [sxx - Math.sin(-ry) * 1.3, 0.36, lz + 1.4], [0.4, 0.04, 0.4]), M(G.cyl, LEG, [sxx - Math.sin(-ry) * 1.3, 0.18, lz + 1.4], [0.03, 0.36, 0.03]));
+            palm(sxx, lz - 0.4, 1.5);
+          }
           real("drawer_cabinet", { h: 1.2 }, x1 - FW - 0.5, zF - 2.0, -Math.PI / 2);
           real("wall_clock", { w: 0.5 }, lx + 2.0, zRF + 0.77, 0, 2.4);
           roomName("Sảnh · lễ tân", lx, 3.4, zRF + 1.2);

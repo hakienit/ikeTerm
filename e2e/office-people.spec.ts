@@ -83,10 +83,12 @@ test("with the people file, the Office seats a person for every agent and Settin
   // walk view reads the PM's own avatar when it needs it
   await page.locator("#of-walkview").click();
   await expect.poll(() => page.evaluate(() => (window as any).__walk.rig?.human?.id)).toBe(await page.evaluate(() => (window as any).__walk.WK.pm));
-  expect((await read()).length).toBe((await worn()).length + 1);
+  // (and, with the city round the company office, the four street-clothes avatars of the riders: world/city.js)
+  const riders = ["Male_Adult_02", "Female_Adult_01", "Male_Adult_05", "Female_Adult_03"];
+  await expect.poll(async () => (await read()).length, { timeout: 30000 }).toBe(new Set([...(await worn()), await page.evaluate(() => (window as any).__walk.WK.pm as string), ...riders]).size);
   await page.locator("#of-walkview").click();
 
-  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("button", { name: "Cài đặt", exact: true }).click();
   const settings = page.getByRole("region", { name: "Cài đặt" });
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Asset Office" }).click();
   const kinds = settings.getByRole("group", { name: "Loại asset" });
@@ -206,6 +208,7 @@ test("ambience: four menus change the light and the decorations without a rebuil
   const amb = () => page.evaluate(() => (window as any).__walk.AMB.now);
   const world = () => page.evaluate(() => (window as any).__walk.world.uuid);
   const pick = async (menu: string, option: string) => {
+    if (await page.locator("#of-gearBox").isHidden()) await page.locator("#of-gear").click(); // the menus live under ⚙ (master plan H1)
     await page.locator(`#of-${menu} .dd-btn`).click();
     await page.locator(`#of-${menu}-menu`).getByRole("option", { name: option, exact: true }).click(); // "Tự động" carries the same word as a hint
   };
