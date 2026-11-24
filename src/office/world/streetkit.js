@@ -565,6 +565,10 @@ export function streetKit(tex) {
       card(2.4, 2.2, 0, 1.4, 0, C("bush"), 0.4),
       card(2.4, 2.2, 0, 1.4, 0, C("bush"), 2.0),
     ]),
+    /** A litter bin of the riverside walk: two green drums on a steel stand. */
+    bin: merge([tcyl(0.2, 0.17, 0.62, -0.24, 0.5, 0, C("awning", 4), 10), tcyl(0.2, 0.17, 0.62, 0.24, 0.5, 0, C("awning", 3), 10), tbox(0.06, 0.9, 0.06, 0, 0.45, 0, S.steel), tbox(0.8, 0.04, 0.3, 0, 0.16, 0, S.steel)]),
+    /** A stone bollard at the walk's edge to the street. */
+    bollard: merge([tcyl(0.13, 0.16, 0.7, 0, 0.35, 0, S.granite, 10), tcyl(0.17, 0.13, 0.1, 0, 0.75, 0, S.granite, 10)]),
     /** A stone bench of the riverside walk: a slab on two blocks, the sitter facing +z. */
     bench: merge([tbox(1.8, 0.1, 0.5, 0, 0.45, 0, S.granite), ...[-0.7, 0.7].map((x) => tbox(0.14, 0.4, 0.42, x, 0.2, 0, S.concrete))]),
     /** A granite planter full of flowers and a shrub. */

@@ -478,7 +478,7 @@ export function buildDragon(at, y0, steel, half = 16, gap = 0) {
       dark = new THREE.MeshStandardMaterial({ color: 0x1c1a17, roughness: 0.4 });
     // the skull and the two jaws: faceted, as folded plate is, and covered in scales
     const headM = steel.clone();
-    headM.color.set(0xf6c61a);
+    headM.color.set(0xffe9a0); // (over the scale map: as bright as the body's yellow)
     headM.emissive = steel.emissive;
     headM.metalness = 0.2;
     headM.roughness = 0.5;
@@ -1124,5 +1124,22 @@ export function buildBoat() {
     [glass, 1.4],
     [gold, 0.5],
   ];
+  return G;
+}
+
+/** A small wooden fishing boat of the Hàn: a blue hull with red trim, a low cabin aft. Its bow to +z. */
+export function buildSampan() {
+  const G = new THREE.Group(),
+    blue = new THREE.MeshStandardMaterial({ color: 0x2f6ea8, roughness: 0.8 }),
+    red = new THREE.MeshStandardMaterial({ color: 0xb3261e, roughness: 0.8 }),
+    wood = new THREE.MeshStandardMaterial({ color: 0x9a7a52, roughness: 0.9 });
+  const plan = new THREE.Shape([[-0.9, -3.4], [0.9, -3.4], [1.05, 1.2], [0.5, 3.4], [0, 4.2], [-0.5, 3.4], [-1.05, 1.2]].map(([x, z]) => new THREE.Vector2(x, -z)));
+  const hull = new THREE.Mesh(new THREE.ExtrudeGeometry(plan, { depth: 0.75, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, -0.3, 0), blue);
+  const trim = new THREE.Mesh(new THREE.ExtrudeGeometry(plan, { depth: 0.1, bevelEnabled: false }).rotateX(-Math.PI / 2).scale(1.04, 1, 1.02).translate(0, 0.45, 0), red);
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.9, 2.2), wood);
+  cabin.position.set(0, 1.0, -1.8);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 2.6), red);
+  roof.position.set(0, 1.5, -1.8);
+  G.add(hull, trim, cabin, roof);
   return G;
 }

@@ -3,7 +3,7 @@ import { streetKit } from "./streetkit.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
 import { officePeople } from "../catalog.js";
-import { buildBoat, buildCableStay, buildCarp, buildDragon, buildKite, buildPier, buildSailStay, buildSculptures, dragonSteel, railTex } from "./landmarks.js";
+import { buildBoat, buildCableStay, buildCarp, buildDragon, buildKite, buildPier, buildSailStay, buildSampan, buildSculptures, dragonSteel, railTex } from "./landmarks.js";
 
 /**
  * The open world (master plan H5): central Da Nang round the Hàn river's bridges, from OpenStreetMap (© OpenStreetMap
@@ -500,6 +500,7 @@ export function setupCity(o) {
       const me = WK.fly ? WK.flyPos : WK.pos;
       for (const c of CITY.chunks ?? []) c.m.visible = !WK.on || (c.cx - me.x) ** 2 + (c.cz - me.z) ** 2 < c.far2;
       const night = NIGHT.on;
+      if (CITY.ripples && WK.on) ((CITY.ripples.offset.x = (CITY.ripples.offset.x + dt * 0.035) % 1), (CITY.ripples.offset.y = (CITY.ripples.offset.y + dt * 0.02) % 1));
       if (night && WK.on) {
         NIGHT.t += dt;
         NIGHT.steelY.emissive.setHSL((0.11 + NIGHT.t * 0.012) % 1, 1, 0.5); // gold first, then round the colours
@@ -1496,7 +1497,39 @@ export function setupCity(o) {
     const OVER = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 };
     // the river: deep green-blue, glossy, set below the banks
     const waterTex = riverTex();
-    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.3, metalness: 0.0, specularIntensity: 0.1, clearcoat: 0.18, clearcoatRoughness: 0.15, envMapIntensity: 0.08, emissive: 0xffffff, emissiveMap: waterTex, emissiveIntensity: 0, ...OVER });
+    // the river's surface: small waves as a normal map (sums of whole-number sines, so it tiles), drifting (stepCity)
+    const ripples = canvasTex(256, 256, (c2) => {
+      const img = c2.createImageData(256, 256),
+        W = [
+          [2, 1, 1],
+          [-1, 3, 0.8],
+          [5, 3, 0.4],
+          [3, -7, 0.3],
+          [11, 4, 0.12],
+          [-8, 9, 0.1],
+        ];
+      for (let y = 0; y < 256; y++)
+        for (let x = 0; x < 256; x++) {
+          let dx = 0,
+            dy = 0;
+          for (const [fx, fy, amp] of W) {
+            const c = Math.cos(((x * fx + y * fy) / 256) * Math.PI * 2) * amp;
+            dx += c * fx;
+            dy += c * fy;
+          }
+          const k = (y * 256 + x) * 4,
+            n = Math.hypot(dx * 0.09, dy * 0.09, 1);
+          img.data[k] = 128 - ((dx * 0.09) / n) * 127;
+          img.data[k + 1] = 128 - ((dy * 0.09) / n) * 127;
+          img.data[k + 2] = (1 / n) * 255;
+          img.data[k + 3] = 255;
+        }
+      c2.putImageData(img, 0, 0);
+    });
+    ripples.colorSpace = THREE.NoColorSpace;
+    ripples.repeat.set(1 / 31, 1 / 31); // the uvs are metres
+    CITY.ripples = ripples;
+    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.3, metalness: 0.0, specularIntensity: 0.1, normalMap: ripples, normalScale: new THREE.Vector2(0.4, 0.4), clearcoat: 0.18, clearcoatRoughness: 0.15, envMapIntensity: 0.08, emissive: 0xffffff, emissiveMap: waterTex, emissiveIntensity: 0, ...OVER });
     CITY.water = flatShapes(D.water, G0 + 0.012, waterM); // over the paved ground plane (below it, the plane hid the river)
     // The river as a mirror (quality level 0, the player near the water; stepCity): the scene drawn once more from
     // under the surface, rippled, weighed by the angle of view over the water's own green. Elsewhere the plain water.
@@ -2379,7 +2412,7 @@ export function setupCity(o) {
       g.add(pool, halo);
       NIGHT.glows = [pool, halo];
     }
-    const riverside = { bench: [], planter: [], palm: [] }; // what stands along the banks (set down with the street's kit)
+    const riverside = { bench: [], planter: [], palm: [], bin: [], bollard: [] }; // what stands along the banks (set down with the street's kit)
     // The embankments: along every water's edge a paved promenade, an iron rail and globe lamps (the walks along the
     // Hàn's two banks). The promenade's strip lies centred on the edge just under the water's level: its water half is
     // covered, its land half shows.
@@ -2402,7 +2435,7 @@ export function setupCity(o) {
         let wa = 0;
         for (let i = 0; i < pts.length; i++) wa += pts[i][0] * pts[(i + 1) % pts.length][1] - pts[(i + 1) % pts.length][0] * pts[i][1];
         const wsgn = wa > 0 ? 1 : -1,
-          runs = { bench: 7, planter: 17, palm: 3 };
+          runs = { bench: 7, planter: 17, palm: 3, bin: 23, bollard: 0 };
         for (let i = 0; i < pts.length; i++) {
           const a = pts[i],
             b = pts[(i + 1) % pts.length],
@@ -2421,6 +2454,8 @@ export function setupCity(o) {
             ["bench", 19, 2.6],
             ["planter", 31, 4.3],
             ["palm", 14, 5.7],
+            ["bin", 47, 3.4],
+            ["bollard", 3, 13.6],
           ])
             for (runs[key] += L; runs[key] > every; runs[key] -= every) {
               const t = Math.min(1, Math.max(0, 1 - (runs[key] - every) / L)),
@@ -2745,7 +2780,30 @@ export function setupCity(o) {
           }
         }
       }
-      for (const k of ["bench", "planter", "palm"]) near(kit[k], riverside[k], turned);
+      // (bollards only where the walk meets a street, not across the squares)
+      riverside.bollard = riverside.bollard.filter(([x, z, a]) => onRoad(x - Math.sin(a) * 3.5, z - Math.cos(a) * 3.5));
+      for (const k of ["bench", "planter", "palm", "bin", "bollard"]) near(kit[k], riverside[k], turned);
+      // fishing boats lie at anchor off both banks: 22 m out from every twelfth bench, where that is open water
+      {
+        const rings = D.water.map((w) => w.map(toO)),
+          wet = (x, z) => rings.some((pts) => {
+            let inn = false;
+            for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) if (pts[i][1] > z !== pts[j][1] > z && x < ((pts[j][0] - pts[i][0]) * (z - pts[i][1])) / (pts[j][1] - pts[i][1]) + pts[i][0]) inn = !inn;
+            return inn;
+          });
+        CITY.sampans = 0;
+        riverside.bench.forEach(([x, z, a], i) => {
+          if (i % 12 !== 5) return;
+          const bx = x + Math.sin(a) * 22,
+            bz = z + Math.cos(a) * 22;
+          if (!wet(bx, bz) || cityHeightRaw(bx, bz) !== null || CITY.piers.some((p) => Math.hypot(p.x - bx, p.z - bz) < 60)) return;
+          const boat = buildSampan();
+          boat.position.set(bx, G0 + 0.05, bz);
+          boat.rotation.y = a + Math.PI / 2 + (i % 5) * 0.2;
+          fine.add(boat);
+          CITY.sampans++;
+        });
+      }
       // the round flower bed of the square by the Dragon Bridge's west end ("Đường hoa Bạch Đằng", 16.06031 N
       // 108.22426 E on the satellite picture)
       {
