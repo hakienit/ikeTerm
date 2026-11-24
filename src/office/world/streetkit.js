@@ -543,6 +543,16 @@ export function streetKit(tex) {
     noPark: merge([tcyl(0.035, 0.035, 2.6, 0, 1.3, 0, C("bands"), 6), card(0.6, 0.6, 0, 2.5, 0.04, C("noPark"))]),
     /** An electrical cabinet on its plinth, its doors to +z. */
     cabinet: merge([tbox(0.8, 1.25, 0.4, 0, 0.83, 0, S.steel, { pz: C("cabinet") }), tbox(0.9, 0.2, 0.5, 0, 0.1, 0, S.concrete)]),
+    /** A night-market stall of the walking street: a counter under a striped awning on four poles, its front to +z. */
+    stall: merge([
+      tbox(2.4, 0.9, 0.9, 0, 0.45, 0, S.steel, { pz: C("cart"), nz: C("crate", 3) }),
+      ...[-1.25, 1.25].flatMap((x) => [-0.7, 0.9].map((z) => tbox(0.05, 2.5, 0.05, x, 1.25, z, S.steel))),
+      remap(new THREE.BoxGeometry(2.9, 0.04, 2.1), () => C("awning", 1)).rotateX(0.18).translate(0, 2.55, 0.1),
+      tbox(2.9, 0.26, 0.03, 0, 2.3, 1.14, C("awning", 1)),
+      ...crates(1.6, 0.2, 2, 1),
+      ...stool(-1.7, 0.6),
+      ...stool(-1.9, -0.2, S.blue),
+    ]),
     /** A stone bench of the riverside walk: a slab on two blocks, the sitter facing +z. */
     bench: merge([tbox(1.8, 0.1, 0.5, 0, 0.45, 0, S.granite), ...[-0.7, 0.7].map((x) => tbox(0.14, 0.4, 0.42, x, 0.2, 0, S.concrete))]),
     /** A granite planter full of flowers and a shrub. */

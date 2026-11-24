@@ -1487,8 +1487,6 @@ export function setupCity(o) {
       }
     }
     flatShapes(D.green, G0 + 0.02, new THREE.MeshStandardMaterial({ color: 0x5f8546, roughness: 0.95, ...OVER }));
-    // the paved squares and riverside walks OSM maps as areas: pale granite
-    flatShapes((D.plazas ?? []).map((a) => a.pts), G0 + 0.026, new THREE.MeshStandardMaterial({ color: 0xa9a59c, roughness: 0.85, ...OVER }));
     // roads: a pavement ribbon under each (the sidewalks and kerbs), the carriageway over it, lane marks on wide ones
     const road = bucket(),
       walk = bucket(),
@@ -1852,41 +1850,32 @@ export function setupCity(o) {
         // four pinnacles round the spire's foot
         for (const sx of [-1, 1]) for (const sz of [-1, 1]) put(new THREE.ConeGeometry(0.5, 3, 4).translate((sx * tw) / 2, 1.5, (sz * tw) / 2), trimM, tw / 2 - 0.6, 0, th);
       } else if (kind === "museum" && /Điêu khắc Chăm/.test((b.n ?? "").normalize("NFC"))) {
-        // The Museum of Cham Sculpture (1915–19, Delaval and Auclair after Parmentier): a low pale-yellow house, Gothic
-        // pointed arches with the outline of Cham towers. Here: a tiled hip roof and, over the front, three stepped
-        // spires as a Cham tower's storeys diminish.
-        const xs = pts.map((p) => p[0]),
-          zs = pts.map((p) => p[1]),
-          rx = ((Math.max(...xs) - Math.min(...xs)) / 2) * 0.64,
-          rz = ((Math.max(...zs) - Math.min(...zs)) / 2) * 0.64,
-          rh = Math.min(9, Math.max(rx, rz) * 0.34), // a roof's pitch, whatever the house's size
-          tile = new THREE.MeshStandardMaterial({ color: 0x7c3a26, roughness: 0.85 }),
-          plaster = new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 });
-        const hip = new THREE.Mesh(new THREE.ConeGeometry(Math.SQRT2, rh, 4).rotateY(Math.PI / 4).translate(0, rh / 2, 0), tile);
-        hip.scale.set(rx, 1, rz);
-        hip.position.set(bcx, G0 + h, bcz);
-        hip.castShadow = true;
-        g.add(hip);
-        for (const k of [-1, 0, 1]) {
-          const sp = new THREE.Group(),
-            w0 = k ? 3.2 : 4.2;
-          for (let st = 0; st < 4; st++) {
-            const w = w0 * (1 - st * 0.2),
-              m = new THREE.Mesh(new THREE.BoxGeometry(w, 2, w), plaster);
-            m.position.y = h + 1 + st * 2;
-            m.castShadow = true;
-            sp.add(m);
-          }
-          const tip = new THREE.Mesh(new THREE.ConeGeometry(w0 * 0.24, 2.6, 4).rotateY(Math.PI / 4), plaster);
-          tip.position.y = h + 9.3;
-          sp.add(tip);
-          const foot = new THREE.Mesh(new THREE.BoxGeometry(w0 + 0.3, h, w0 + 0.3), plaster); // the tower's shaft, from the ground
-          foot.position.y = h / 2;
-          sp.add(foot);
-          // three towers before the long side
-          sp.position.set(bcx + (rx > rz ? k * rx * 0.75 : rx * 1.3), G0, bcz + (rx > rz ? rz * 1.3 : k * rz * 0.75));
-          g.add(sp);
+        // The Museum of Cham Sculpture (1915–19, Delaval and Auclair after Parmentier), as photographs show it: one
+        // storey of ochre-yellow plaster on a moulded plinth, a flat parapet, and along the parapet small finials
+        // shaped like the top of a Cham tower. (No tiled roof shows, and it has no towers.)
+        const finial = new THREE.LatheGeometry(
+            [
+              [0.34, 0],
+              [0.34, 0.3],
+              [0.2, 0.36],
+              [0.3, 0.6],
+              [0.16, 0.95],
+              [0, 1.15],
+            ].map(([r, y]) => new THREE.Vector2(r, y)),
+            8,
+          ),
+          plaster = new THREE.MeshStandardMaterial({ color: 0xd9b45c, roughness: 0.85 }),
+          at2 = [];
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i],
+            c = pts[(i + 1) % pts.length],
+            n = Math.max(1, Math.round(Math.hypot(c[0] - a[0], c[1] - a[1]) / 6));
+          for (let k = 0; k < n; k++) at2.push([a[0] + ((c[0] - a[0]) * k) / n, a[1] + ((c[1] - a[1]) * k) / n]);
         }
+        const fm = new THREE.InstancedMesh(finial, plaster, at2.length);
+        at2.forEach(([x, z], i) => fm.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, G0 + h, z)));
+        fm.castShadow = true;
+        g.add(fm);
         (CITY.cham ??= []).push([bcx, bcz]);
       } else if (kind === "pagoda") {
         // two tiers of red tiles with wide eaves
@@ -2222,7 +2211,7 @@ export function setupCity(o) {
       for (const ring of D.water) {
         const pts = ring.map(toO);
         if (pts.length < 3) continue;
-        ribbon(prom, [...pts, pts[0]], 13, G0 + 0.008);
+        ribbon(prom, [...pts, pts[0]], 30, G0 + 0.008); // 15 m of walk on the land side (streets and houses lie over it where they are)
         let run = 0;
         let wa = 0;
         for (let i = 0; i < pts.length; i++) wa += pts[i][0] * pts[(i + 1) % pts.length][1] - pts[(i + 1) % pts.length][0] * pts[i][1];
@@ -2255,18 +2244,24 @@ export function setupCity(o) {
             }
         }
       }
-      const pavers = canvasTex(256, 256, (c2) => {
-        // brick pavers in two reds and a grey, laid in bands
+      // the walk's paving as on the Hàn's banks (photographs): square concrete pavers, pink fields between grey bands
+      const pavers = canvasTex(512, 512, (c2) => {
         for (let r = 0; r < 16; r++)
-          for (let k = 0; k < 8; k++) {
-            c2.fillStyle = ["#a8554a", "#9c4a40", "#b1614f", "#8d8880", "#a35347"][(r * 3 + k * 7 + (r % 2)) % 5];
-            c2.fillRect(k * 32 + (r % 2 ? 16 : 0) - 16, r * 16, 31, 15);
-            c2.fillRect(k * 32 + (r % 2 ? 16 : 0) + 240, r * 16, 31, 15);
+          for (let k = 0; k < 16; k++) {
+            const grey = r % 8 === 0 || k % 8 === 0;
+            c2.fillStyle = grey ? ["#9a9a98", "#8f8f8d", "#a3a3a0"][(r * 3 + k * 5) % 3] : ["#d9a79a", "#d39d90", "#deb0a3", "#cf9789"][(r * 7 + k * 3) % 4];
+            c2.fillRect(k * 32, r * 32, 31, 31);
+            c2.fillStyle = "rgba(60,50,45,0.5)";
+            c2.fillRect(k * 32 + 31, r * 32, 1, 32);
+            c2.fillRect(k * 32, r * 32 + 31, 32, 1);
           }
+        weather(c2, 0, 0, 512, 512, 0.8);
       });
-      pavers.repeat.set(1 / 3.2, 1 / 3.2); // the ribbons' uvs are metres
+      pavers.repeat.set(1 / 6.4, 1 / 6.4); // the ribbons' uvs are metres
+      // the paved squares and riverside walks OSM maps as areas: the same pavers
+      flatShapes((D.plazas ?? []).map((a) => a.pts), G0 + 0.026, new THREE.MeshStandardMaterial({ map: pavers, roughness: 0.85, ...OVER }));
       if (prom.p.length) g.add(meshOf(prom, new THREE.MeshStandardMaterial({ map: pavers, roughness: 0.85, side: THREE.DoubleSide })));
-      if (quay.p.length) g.add(meshOf(quay, new THREE.MeshStandardMaterial({ map: railTex(), color: 0x2a2b2f, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.6 })));
+      if (quay.p.length) g.add(meshOf(quay, new THREE.MeshStandardMaterial({ map: railTex(true), color: 0xf3f3ef, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.3 }))); // painted white, a medallion a bay
       const at = ([x, z]) => mat4.compose(ps.set(x, G0, z), q.identity(), sc.set(1, 1, 1));
       chunked(g, new THREE.CylinderGeometry(0.06, 0.09, 3.6, 6).translate(0, 1.8, 0), new THREE.MeshStandardMaterial({ color: 0x1f2023, roughness: 0.5, metalness: 0.5 }), globes, at, 260);
       chunked(g, new THREE.SphereGeometry(0.26, 10, 8).translate(0, 3.75, 0), new THREE.MeshBasicMaterial({ color: 0xfff2d2 }), globes, at, 500);
@@ -2409,6 +2404,57 @@ export function setupCity(o) {
         }
       }
       for (const k of ["bench", "planter", "palm"]) near(kit[k], riverside[k], turned);
+      // Bạch Đằng walking street: the west bank's walk from the Dragon Bridge to the Trần Thị Lý Bridge (1.2 km; in
+      // life a night market at weekends): a gate at each end, stalls along the land side of the walk.
+      {
+        const west = (sp) => (sp ? (sp.u[1] > 0 ? sp.a : [sp.a[0] + sp.u[0] * sp.len, sp.a[1] + sp.u[1] * sp.len]) : null),
+          A = west(spans.get("Cầu Rồng")),
+          Bq = west(spans.get("Cầu Trần Thị Lý"));
+        if (A && Bq) {
+          const dx = Bq[0] - A[0],
+            dz = Bq[1] - A[1],
+            L2 = dx * dx + dz * dz,
+            zone = [...riverside.planter, ...riverside.bench.map(([x, z, a]) => [x - Math.sin(a) * 1.7, z - Math.cos(a) * 1.7, a])]
+              .map((it) => ({ it, t: ((it[0] - A[0]) * dx + (it[1] - A[1]) * dz) / L2, off: Math.abs((it[0] - A[0]) * dz - (it[1] - A[1]) * dx) / Math.sqrt(L2) }))
+              .filter((q2) => q2.t > 0.03 && q2.t < 0.97 && q2.off < 140)
+              .sort((p1, p2) => p1.t - p2.t);
+          const stalls = zone.map(({ it: [x, z, a] }) => [x - Math.sin(a) * 4.5, z - Math.cos(a) * 4.5, a]) // on the land side of the planters, facing the water.filter(([x, z]) => !gridHit(x, z) && !onRoad(x, z));
+          near(kit.stall, stalls, turned);
+          const sign = canvasTex(1024, 128, (c2) => {
+            c2.fillStyle = "#b3261e";
+            c2.fillRect(0, 0, 1024, 128);
+            c2.fillStyle = "#ffe14a";
+            c2.font = "bold 76px sans-serif";
+            c2.textAlign = "center";
+            c2.fillText("PHỐ ĐI BỘ BẠCH ĐẰNG", 512, 90);
+          });
+          sign.repeat.set(1, 1);
+          const signM = new THREE.MeshStandardMaterial({ map: sign, roughness: 0.6, emissive: 0xffffff, emissiveMap: sign, emissiveIntensity: 0 }),
+            postM = new THREE.MeshStandardMaterial({ color: 0xb3261e, roughness: 0.5 });
+          NIGHT.extra.push([signM, 0.9]);
+          CITY.walkStreet = { stalls: stalls.length, gates: [] };
+          for (const q2 of zone.length > 1 ? [zone[0], zone.at(-1)] : []) {
+            const [x, z, a] = q2.it,
+              gate = new THREE.Group();
+            for (const sx of [-4.5, 4.5]) {
+              const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, 5, 0.4), postM);
+              post.position.set(sx, 2.5, 0);
+              post.castShadow = true;
+              gate.add(post);
+            }
+            for (const rz of [0, Math.PI]) {
+              const board = new THREE.Mesh(new THREE.PlaneGeometry(9.4, 1.2), signM);
+              board.position.set(0, 4.5, rz ? -0.03 : 0.03);
+              board.rotation.y = rz;
+              gate.add(board);
+            }
+            gate.position.set(x + Math.sin(a) * 1.5, G0, z + Math.cos(a) * 1.5); // across the walk, between the planters and the rail
+            gate.rotation.y = a + Math.PI / 2;
+            fine.add(gate);
+            CITY.walkStreet.gates.push([gate.position.x, gate.position.z]);
+          }
+        }
+      }
       CITY.riverside = { benches: riverside.bench.length, planters: riverside.planter.length, palms: riverside.palm.length };
       near(kit.kerb, kerbs, ([x, z, a, len]) => mat4.compose(ps.set(x, G0 + 0.02, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(len, 1, 1)));
       near(kit.noPark, signs, turned);

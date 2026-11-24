@@ -132,7 +132,7 @@ for (const e of els) {
     // on the grounds' outline drawn in to seven tenths
     for (const pts of outer) {
       const c = centroid(pts);
-      if (inArea(c)) museums.push({ id: e.id, pts: pts.map(([x, z]) => [c[0] + (x - c[0]) * 0.7, c[1] + (z - c[1]) * 0.7]), h: 7, k: "museum", n: t.name });
+      if (inArea(c)) museums.push({ id: e.id, pts: pts.map(([x, z]) => [c[0] + (x - c[0]) * 0.7, c[1] + (z - c[1]) * 0.7]), h: 5.5, k: "museum", n: t.name });
       compounds.push(pts);
     }
   } else if (t.natural === "water" || t.waterway === "riverbank" || t.water === "river") {

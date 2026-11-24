@@ -520,15 +520,33 @@ export function buildCableStay(c, u, deckY, w, reach) {
   return G;
 }
 
-/** An iron railing 2.4 m long and 1.1 m high on a transparent ground: rails, bars and a ring between each pair. */
-export function railTex() {
+/**
+ * A railing 2.4 m long and 1.1 m high on a transparent ground: rails, bars and a ring between each pair (the piers'
+ * iron); `medallion`: the Hàn's riverside rail instead, a round plate with a bird in the middle of the bay.
+ */
+export function railTex(medallion = false) {
   const t = canvasTex(256, 128, (g, w, h) => {
     g.clearRect(0, 0, w, h);
     g.fillStyle = g.strokeStyle = "#ffffff"; // tinted by the material
     g.fillRect(0, 6, w, 9);
     g.fillRect(0, h - 14, w, 9);
+    g.fillRect(0, 0, 14, h); // the post
+    if (medallion) {
+      for (let x = 14; x < w; x += 13) if (Math.abs(x + 2 - 135) > 34) g.fillRect(x + 6, 12, 4, h - 22);
+      g.beginPath();
+      g.arc(135, 64, 30, 0, Math.PI * 2);
+      g.fill();
+      g.globalCompositeOperation = "destination-out"; // the bird, cut out of the plate
+      g.beginPath();
+      g.moveTo(113, 70);
+      g.quadraticCurveTo(128, 44, 150, 50);
+      g.quadraticCurveTo(138, 58, 158, 66);
+      g.quadraticCurveTo(140, 84, 113, 70);
+      g.fill();
+      g.globalCompositeOperation = "source-over";
+      return;
+    }
     g.fillRect(0, 34, w, 5);
-    g.fillRect(0, 0, 12, h); // the post
     for (let x = 12; x < w; x += 20) g.fillRect(x + 8, 12, 5, h - 22);
     g.lineWidth = 4;
     for (let x = 32; x < w; x += 40) {
@@ -560,8 +578,8 @@ function rodsMesh(pairs, r, mat) {
 
 /**
  * The Trần Thị Lý Bridge's mast and stays ("the sail"): one concrete mast 145 m high leaning 12° to the west, 33
- * stays in one plane down to the median of the 230 m main span east of it, and 30 back stays in two planes spread to
- * the deck's two edges on the west side (figures: the bridge's designers, as reported 2013–2026). `c` [x, z] the
+ * stays in one plane down to the median of the 230 m main span east of it, and 30 red back stays in two planes down
+ * to an anchorage at the deck's two edges on the west side (figures: the bridge's designers, as reported 2013–2026). `c` [x, z] the
  * mast's foot on the bridge's middle line, `east` the unit vector along the bridge to the main span, `deckY` the
  * deck's level there, `half` from the middle line to the deck's edge.
  */
@@ -585,10 +603,14 @@ export function buildSailStay(c, east, deckY, half) {
   const rods = [];
   // the main span: one plane along the median
   for (let k = 0; k < 33; k++) rods.push([at(H * (0.44 + (0.54 * k) / 32)), new THREE.Vector3(c[0] + east[0] * (22 + k * 6.2), deckY + 0.6, c[1] + east[1] * (22 + k * 6.2))]);
-  // the back stays: two planes, out to the two edges
-  for (const s of [-1, 1])
-    for (let k = 0; k < 15; k++) rods.push([at(H * (0.46 + (0.5 * k) / 14)), new THREE.Vector3(c[0] - east[0] * (34 + k * 10.5) + side[0] * half * s, deckY + 0.6, c[1] - east[1] * (34 + k * 10.5) + side[1] * half * s)]);
   G.add(rodsMesh(rods, 0.11, steel));
+  // the back stays (photographs): painted red, in two planes, steep and close together, all down to one anchorage
+  // at the deck's two edges some 150 to 195 m west of the mast
+  const back = [],
+    red = new THREE.MeshStandardMaterial({ color: 0xe0563a, roughness: 0.45, metalness: 0.3 });
+  for (const s of [-1, 1])
+    for (let k = 0; k < 15; k++) back.push([at(H * (0.46 + (0.5 * k) / 14)), new THREE.Vector3(c[0] - east[0] * (150 + k * 3.2) + side[0] * half * s, deckY + 0.6, c[1] - east[1] * (150 + k * 3.2) + side[1] * half * s)]);
+  G.add(rodsMesh(back, 0.11, red));
   G.userData.glow = [];
   return G;
 }
