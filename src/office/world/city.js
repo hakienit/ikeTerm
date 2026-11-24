@@ -295,6 +295,9 @@ export function setupCity(o) {
     m.block.emissiveIntensity = 1.1 * k;
     m.glass.emissiveIntensity = 1.2 * k;
     NIGHT.waterM.emissiveIntensity = 0.85 * k;
+    NIGHT.waterM.specularIntensity = night ? 0.1 : 0.45; // (the moon's glint lay on the river as a wide white patch)
+    NIGHT.waterM.clearcoat = night ? 0 : 0.18;
+    NIGHT.waterM.envMapIntensity = night ? 0.06 : 0.55; // (the sky it mirrors is the day's: by night its clouds lay on the river as a white patch)
     NIGHT.railM.emissiveIntensity = 0.05 * k;
     NIGHT.steelY.emissiveIntensity = 1.1 * k; // only the scales' edges glow (landmarks.js)
     for (const [m, v] of CITY.breath?.mats ?? []) m.emissiveIntensity = v * k; // the tubes and the scale plates in the same colour
@@ -1124,17 +1127,44 @@ export function setupCity(o) {
     return t;
   };
   /** The city's lights on the river by night: streaks of gold, white, blue and pink drawn out along the water. */
+  // The lights of the far bank on the water by night, where the river is not a mirror (stepCity): columns of light
+  // drawn out across the river, each broken by the ripples into soft dashes that widen and fade away from the light.
   const riverTex = () => {
-    const t = canvasTex(512, 512, (g) => {
+    const t = canvasTex(1024, 1024, (g) => {
       g.fillStyle = "#000";
-      g.fillRect(0, 0, 512, 512);
-      const cols = ["255,196,96", "255,236,200", "90,150,255", "255,96,170", "255,170,60", "120,220,255"];
-      for (let k = 0; k < 150; k++) {
-        const x = rnd() * 512,
-          y = rnd() * 512,
-          L = 30 + rnd() * 110;
-        g.fillStyle = `rgba(${cols[Math.floor(rnd() * cols.length)]},${0.2 + rnd() * 0.55})`;
-        for (let d = 0; d < L; d += 4) g.fillRect(x + Math.sin((y + d) * 0.45) * 2.2, (y + d) % 512, 3 + rnd() * 3, 2.4); // broken by ripples
+      g.fillRect(0, 0, 1024, 1024);
+      g.globalCompositeOperation = "lighter";
+      const cols = ["255,196,96", "255,236,200", "90,150,255", "255,96,170", "255,170,60", "120,220,255", "255,214,150", "255,226,180"];
+      for (let k = 0; k < 170; k++) {
+        const x = rnd() * 1024,
+          y = rnd() * 1024,
+          L = 70 + rnd() * 260,
+          c = cols[Math.floor(rnd() * cols.length)],
+          a0 = 0.25 + rnd() * 0.5,
+          w0 = 5 + rnd() * 9;
+        for (let d = 0; d < L; d += 3.5 + rnd() * 3.5) {
+          const f = d / L,
+            rx = w0 * (0.7 + f * 1.3) * (0.6 + rnd() * 0.8),
+            ry = 1.6 + rnd() * 1.4,
+            cx = x + Math.sin((y + d) * 0.21) * 3 + (rnd() - 0.5) * 5,
+            a = a0 * (1 - f) ** 1.3 * (0.45 + rnd() * 0.55);
+          // (drawn three times, so that a dash over the canvas's edge comes round: the texture repeats)
+          for (const oy of [-1024, 0, 1024])
+            for (const ox of [-1024, 0, 1024]) {
+              const px = cx + ox,
+                py = ((y + d) % 1024) + oy;
+              if (px < -40 || px > 1064 || py < -8 || py > 1032) continue;
+              g.save();
+              g.translate(px, py);
+              g.scale(rx, ry);
+              const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+              gr.addColorStop(0, `rgba(${c},${a})`);
+              gr.addColorStop(1, `rgba(${c},0)`);
+              g.fillStyle = gr;
+              g.fillRect(-1, -1, 2, 2);
+              g.restore();
+            }
+        }
       }
     });
     t.repeat.set(1 / 110, 1 / 380); // the uvs are metres: drawn out across the river
@@ -1327,7 +1357,7 @@ export function setupCity(o) {
     const OVER = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 };
     // the river: deep green-blue, glossy, set below the banks
     const waterTex = riverTex();
-    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.22, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.2, envMapIntensity: 0.55, emissive: 0xffffff, emissiveMap: waterTex, emissiveIntensity: 0, ...OVER });
+    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.16, metalness: 0.0, specularIntensity: 0.45, clearcoat: 0.18, clearcoatRoughness: 0.15, envMapIntensity: 0.55, emissive: 0xffffff, emissiveMap: waterTex, emissiveIntensity: 0, ...OVER });
     CITY.water = flatShapes(D.water, G0 + 0.012, waterM); // over the paved ground plane (below it, the plane hid the river)
     // The river as a mirror (quality level 0, the player near the water; stepCity): the scene drawn once more from
     // under the surface, rippled, weighed by the angle of view over the water's own green. Elsewhere the plain water.
