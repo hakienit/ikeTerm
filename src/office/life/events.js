@@ -24,7 +24,7 @@ export function setupEvents(o) {
     // through its door) gathers everyone there; otherwise each project room meets at its own middle
     const meet = o.roomCenters.find((r) => r.meet);
     for (const rc of meet ? [meet] : o.roomCenters) {
-      const crew = o.agents3d.filter((i) => !i.data.helper && i.status === "idle" && (meet || i.data.room === rc.name) && !onTrip(i)),
+      const crew = o.agents3d.filter((i) => !i.data.helper && i.status === "idle" && (meet || i.data.room === rc.name)),
         [rx, rz] = rc.meet ?? [1.1, 1.1];
       crew.forEach((it, k) => {
         const a = (k / Math.max(1, crew.length)) * Math.PI * 2,
@@ -32,11 +32,19 @@ export function setupEvents(o) {
             .clone()
             .setY(0)
             .add(new THREE.Vector3(Math.cos(a) * rx, 0, Math.sin(a) * rz));
-        walk(it, [...(rc.via ?? []), at], () => {
-          faceTo(it, rc.pos.clone().setY(0), 6);
-          later(() => talk(it, tr(EVENT_LINES[kind][(k + n) % EVENT_LINES[kind].length])), 600 + k * 1300);
-          return kind === "standup" ? 8 + crew.length * 1.4 : 5;
-        });
+        const line = tr(EVENT_LINES[kind][(k + n) % EVENT_LINES[kind].length]);
+        // someone out on an errand of their own (coffee, the cat) comes when it is over: asked again each second for a
+        // minute. Dropped, a meeting called while the one idle agent was away gathered nobody.
+        const go = (tries) => {
+          if (!o.agents3d.includes(it) || it.status !== "idle") return; // rebuilt away, or back at work
+          if (onTrip(it)) return void (tries > 0 && later(() => go(tries - 1), 1000));
+          walk(it, [...(rc.via ?? []), at], () => {
+            faceTo(it, rc.pos.clone().setY(0), 6);
+            later(() => talk(it, line), 600 + k * 1300);
+            return kind === "standup" ? 8 + crew.length * 1.4 : 5;
+          });
+        };
+        go(60);
         n++;
       });
     }

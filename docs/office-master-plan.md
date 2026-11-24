@@ -486,7 +486,18 @@ ngoài vẫn giả và nhỏ quá".
   buildings take their mapped kind: churches with a bell tower, spire and cross (the cathedral pink), pagodas under two
   tiers of red tiles, schools, hospitals, universities and public buildings in yellow, all with a hall facade of tall
   arched windows; `building=roof` without walls.
-  Not checked by eye: the pagodas, the yellow public buildings, the lane lines and the new signal poles.
+  Step 11 done 2026-11-24, the rest checked by eye and what that showed put right: the river's brown patch by night
+  was the paved ground showing through the water (3 cm apart, the depth buffer cannot tell them apart from a few
+  hundred metres): water, parks and the mirror now win by a polygon offset. Trees, lamps, poles, parked scooters, bus
+  stops and signal poles no longer stand in a road that crosses theirs (`ROADG`, the carriageways on the collision
+  grid); lane lines stop 11 m short of where roads meet. A pagoda's roof covers its hall (9 m at most), not the whole
+  compound. A church has a pitched tile roof along its nave and, at the end nearest a street, a bell tower with
+  belfry openings, corner trim, a spire and a cross (the cathedral's taller, with its weathercock). A company event
+  now waits a minute for an agent out on an errand of its own instead of dropping them (`life/events.js`): the meeting
+  check that failed one run in six passes on one press of E. Frame rate out in the city after all of it (Chrome, M2,
+  2×): 60 plain and 60 at level 0 thin, 30 at level 0 full density; 0.89 million triangles.
+  Still wrong, seen in the shots: generated shophouses can stand inside a mapped compound (a pagoda's yard); where
+  narrow roads cross wide ones the pavement ribbons leave beige islands in the junction.
   Open: a queue at the lights, the traffic lights' heads facing their roads, the night sky's stars (they read as
   dotted patches), buses.
 

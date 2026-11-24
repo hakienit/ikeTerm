@@ -1288,9 +1288,12 @@ export function setupCity(o) {
       g.add(m);
       return m;
     };
+    // The water and the parks lie 3 cm over the paved ground: from a few hundred metres the depth buffer cannot tell them
+    // apart, and the paving showed through the river in blocks (found 2026-11-24). They win the depth test by an offset.
+    const OVER = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 };
     // the river: deep green-blue, glossy, set below the banks
     const waterTex = riverTex();
-    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.22, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.2, envMapIntensity: 0.55, emissive: 0xffffff, emissiveMap: waterTex, emissiveIntensity: 0 });
+    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x1f4b56, roughness: 0.22, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.2, envMapIntensity: 0.55, emissive: 0xffffff, emissiveMap: waterTex, emissiveIntensity: 0, ...OVER });
     CITY.water = flatShapes(D.water, G0 + 0.012, waterM); // over the paved ground plane (below it, the plane hid the river)
     // The river as a mirror (quality level 0, the player near the water; stepCity): the scene drawn once more from
     // under the surface, rippled, weighed by the angle of view over the water's own green. Elsewhere the plain water.
@@ -1348,6 +1351,7 @@ export function setupCity(o) {
               }`,
           },
         });
+        Object.assign(mirror.material, OVER);
         mirror.rotation.x = -Math.PI / 2;
         mirror.position.y = G0 + 0.012;
         mirror.visible = false;
@@ -1368,7 +1372,7 @@ export function setupCity(o) {
         g.add((CITY.mirror = mirror));
       }
     }
-    flatShapes(D.green, G0 + 0.02, new THREE.MeshStandardMaterial({ color: 0x5f8546, roughness: 0.95 }));
+    flatShapes(D.green, G0 + 0.02, new THREE.MeshStandardMaterial({ color: 0x5f8546, roughness: 0.95, ...OVER }));
     // roads: a pavement ribbon under each (the sidewalks and kerbs), the carriageway over it, lane marks on wide ones
     const road = bucket(),
       walk = bucket(),
@@ -1457,6 +1461,33 @@ export function setupCity(o) {
       }
     }
     const CROSS = new Set(D.crossings.map(jKey)); // the pedestrian crossings OSM maps, on the roads' points
+    // Where the carriageways lie, on the collision grid's cells: a tree, a lamp or a parked scooter set along one
+    // road's kerb must not stand in the road that crosses it (they did, at every junction; seen 2026-11-24).
+    const ROADG = new Uint8Array(HIT.nx * HIT.nz);
+    for (const r of D.roads) {
+      if (r.w < 5) continue;
+      const pts = r.pts.map(toO);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [ax, az] = pts[i],
+          L = Math.hypot(pts[i + 1][0] - ax, pts[i + 1][1] - az) || 1,
+          ux = (pts[i + 1][0] - ax) / L,
+          uz = (pts[i + 1][1] - az) / L;
+        for (let d = 0; d <= L; d += 0.7)
+          for (let k = -r.w / 2; k <= r.w / 2; k += 0.7) {
+            const ci = Math.floor(ax + ux * d - uz * k - HIT.x0),
+              cj = Math.floor(az + uz * d + ux * k - HIT.z0);
+            if (ci >= 0 && cj >= 0 && ci < HIT.nx && cj < HIT.nz) ROADG[cj * HIT.nx + ci] = 1;
+          }
+      }
+    }
+    const onRoad = (x, z) => {
+      const ci = Math.floor(x - HIT.x0),
+        cj = Math.floor(z - HIT.z0);
+      return ci >= 0 && cj >= 0 && ci < HIT.nx && cj < HIT.nz && ROADG[cj * HIT.nx + ci] === 1;
+    };
+    // the points where roads meet (a point of two roads or more): lane lines stop short of them
+    const MEET = new Map();
+    for (const r of D.roads) if (r.w >= 5) for (const p of new Set(r.pts.map(jKey))) MEET.set(p, (MEET.get(p) ?? 0) + 1);
     const JPTS = [...JUNC.keys()].map((k) => toO(k.split(",").map(Number)));
     /**
      * Whether the arm from crossing `j` towards `n` is clear `d` metres out: a wide road's two carriageways cross as
@@ -1541,6 +1572,7 @@ export function setupCity(o) {
       // the others dashed 3 m on, 4 m off); without it, a dashed centre line on the wide roads
       {
         const offs = r.ln > 1 ? [...Array(r.ln - 1)].map((_, k) => [-r.w / 2 + ((k + 1) * r.w) / r.ln, !r.ow && r.ln % 2 === 0 && k + 1 === r.ln / 2]) : r.w >= 9 && !r.ln ? [[0, false]] : [];
+        const meets = offs.length ? pts.filter((_, i) => MEET.get(jKey(r.pts[i])) > 1) : [];
         for (const [off, solid] of offs)
           for (let i = 0; i < pts.length - 1; i++) {
             const a = pts[i],
@@ -1550,8 +1582,14 @@ export function setupCity(o) {
             const nx = (-(b[1] - a[1]) / L) * off,
               nz = ((b[0] - a[0]) / L) * off,
               at = (t) => [a[0] + (b[0] - a[0]) * t + nx, a[1] + (b[1] - a[1]) * t + nz];
-            if (solid) ribbon(mark, [at(0), at(1)], 0.16, G0 + 0.075);
-            else for (let d = 0; d + 3 < L; d += 7) ribbon(mark, [at(d / L), at((d + 3) / L)], 0.15, G0 + 0.075);
+            // pieces of 3 m (a solid line end to end, a dashed one every 7 m), none within 11 m of a junction
+            for (let d = 0; d < L; d += solid ? 3 : 7) {
+              const e = Math.min(L, d + 3),
+                mx = a[0] + ((b[0] - a[0]) * (d + e)) / 2 / L,
+                mz = a[1] + ((b[1] - a[1]) * (d + e)) / 2 / L;
+              if (e - d < 1 || meets.some((m) => Math.hypot(m[0] - mx, m[1] - mz) < 11)) continue;
+              ribbon(mark, [at(d / L), at(e / L)], solid ? 0.16 : 0.15, G0 + 0.075);
+            }
           }
       }
       if (r.w >= 6) {
@@ -1579,6 +1617,7 @@ export function setupCity(o) {
     // the named places of OSM (its cafés, hotels, banks, shops, and the named buildings): shown by name near the player
     const POIS = (CITY.pois = D.marks.map((m) => ({ name: m.name, kind: m.kind, x: toO([m.x, m.z])[0], z: toO([m.x, m.z])[1], y: 4.6 })).filter((m) => !inside([m.x, m.z])));
     CITY.poiShown = new Map();
+    CITY.kinds = {};
     const B = { shopG: bucket(), shopU: bucket(), block: bucket(), hall: bucket(), glass: bucket(), roof: bucket() };
     const tanks = [];
     for (const b of D.buildings) {
@@ -1602,30 +1641,75 @@ export function setupCity(o) {
         );
       const [bcx, bcz] = pts.reduce((s2, p) => [s2[0] + p[0] / pts.length, s2[1] + p[1] / pts.length], [0, 0]);
       if (b.n) POIS.push({ name: b.n, x: bcx, z: bcz, kind: kind ?? "building", y: Math.min(h + 1.5, 9) });
+      if (kind) ((CITY.kinds ??= {})[kind] ??= []).push({ x: bcx, z: bcz, name: b.n ?? kind }); // for the checks
       if (kind === "church") {
-        // a bell tower over the nave with a spire and a cross
-        const tw = Math.min(6, Math.sqrt(A) * 0.3),
-          mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 });
-        const put = (geo, m, y) => {
+        // A church as Da Nang's are built (the pink cathedral of 1923 the model): a pitched tile roof along the nave, and
+        // at the front, the end nearest a street, one bell tower with louvred openings, a tall spire and a cross (the
+        // cathedral's carries its rooster), white trim at the corners and under the eaves.
+        let li = 0,
+          ll = 0;
+        pts.forEach((p, i) => {
+          const q2 = pts[(i + 1) % pts.length],
+            d = Math.hypot(q2[0] - p[0], q2[1] - p[1]);
+          if (d > ll) ((ll = d), (li = i));
+        });
+        const q0 = pts[li],
+          q1 = pts[(li + 1) % pts.length],
+          ax = (q1[0] - q0[0]) / ll,
+          az = (q1[1] - q0[1]) / ll,
+          along = pts.map((p) => (p[0] - bcx) * ax + (p[1] - bcz) * az),
+          across = pts.map((p) => -(p[0] - bcx) * az + (p[1] - bcz) * ax),
+          half = (Math.max(...along) - Math.min(...along)) / 2,
+          wide = (Math.max(...across) - Math.min(...across)) / 2,
+          ends = [1, -1].map((sd) => [bcx + ax * half * sd, bcz + az * half * sd, sd]),
+          toRoad = ([x, z]) => Math.min(...D.roads.filter((r) => r.w >= 6).map((r) => Math.min(...r.pts.map((p) => Math.hypot(toO(p)[0] - x, toO(p)[1] - z))))),
+          front = toRoad(ends[0]) <= toRoad(ends[1]) ? ends[0] : ends[1],
+          yaw = Math.atan2(ax, az),
+          rooster = /chính tòa|con gà|cathedral/i.test(b.n ?? ""),
+          wallM = new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 }),
+          trimM = new THREE.MeshStandardMaterial({ color: 0xfbf6ee, roughness: 0.8 }),
+          tileM = new THREE.MeshStandardMaterial({ color: 0x8d4a3a, roughness: 0.8 }),
+          darkM = new THREE.MeshStandardMaterial({ color: 0x3a3338, roughness: 0.6 });
+        /** A box w (across) × hh × d (along) at `f` metres along the nave from the front and `sd` across, its foot at y. */
+        const put = (geo, m, f, sd, y) => {
           const ms = new THREE.Mesh(geo, m);
-          ms.position.set(bcx, G0 + y, bcz);
+          ms.position.set(front[0] - ax * front[2] * f - az * sd, G0 + y, front[1] - az * front[2] * f + ax * sd);
+          ms.rotation.y = yaw;
           ms.castShadow = true;
           g.add(ms);
+          return ms;
         };
-        const slate = new THREE.MeshStandardMaterial({ color: 0x6f6a72, roughness: 0.7 });
-        put(new THREE.BoxGeometry(tw, h + 8, tw), mat, (h + 8) / 2);
-        put(new THREE.ConeGeometry(tw * 0.78, 11, 4).rotateY(Math.PI / 4), slate, h + 8 + 5.5);
-        put(new THREE.BoxGeometry(0.18, 2.4, 0.18), slate, h + 19 + 1.2);
-        put(new THREE.BoxGeometry(1.2, 0.18, 0.18), slate, h + 19 + 1.7);
+        // the nave's roof: a prism along it
+        const gable = new THREE.Shape([new THREE.Vector2(-wide - 0.4, 0), new THREE.Vector2(wide + 0.4, 0), new THREE.Vector2(0, wide * 0.75)]);
+        put(new THREE.ExtrudeGeometry(gable, { depth: half * 2, bevelEnabled: false }).translate(0, 0, -half), tileM, half, 0, h);
+        put(new THREE.BoxGeometry(wide * 2 + 0.5, 0.5, half * 2 + 0.3).translate(0, 0.25, 0), trimM, half, 0, h - 0.5); // the eaves' band
+        // the tower at the front, a third of the nave's width
+        const tw = Math.max(3.5, Math.min(7, wide * 0.7)),
+          th = h + (rooster ? 22 : 12);
+        put(new THREE.BoxGeometry(tw, th, tw).translate(0, th / 2, 0), wallM, tw / 2 - 0.6, 0, 0);
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) put(new THREE.BoxGeometry(0.5, th, 0.5).translate((sx * tw) / 2, th / 2, (sz * tw) / 2), trimM, tw / 2 - 0.6, 0, 0); // corner trim
+        for (const y of [h + 1, th - 0.6]) put(new THREE.BoxGeometry(tw + 0.7, 0.5, tw + 0.7).translate(0, 0.25, 0), trimM, tw / 2 - 0.6, 0, y); // string courses
+        put(new THREE.BoxGeometry(tw * 0.42, 4.2, tw + 0.14).translate(0, 2.1, 0), darkM, tw / 2 - 0.6, 0, th - 6.5); // the belfry's openings, front and back
+        put(new THREE.BoxGeometry(tw + 0.14, 4.2, tw * 0.42).translate(0, 2.1, 0), darkM, tw / 2 - 0.6, 0, th - 6.5); // and to the sides
+        put(new THREE.BoxGeometry(tw * 0.5, Math.min(5, h * 0.5), 0.3).translate(0, Math.min(5, h * 0.5) / 2, 0), darkM, -0.62, 0, 0); // the door
+        put(new THREE.CylinderGeometry(tw * 0.22, tw * 0.22, 0.2, 16).rotateX(Math.PI / 2), trimM, -0.66, 0, Math.min(h - 1.5, 8.5)); // the rose window
+        const sp = rooster ? 16 : 9;
+        put(new THREE.ConeGeometry(tw * 0.72, sp, 4).rotateY(Math.PI / 4).translate(0, sp / 2, 0), darkM, tw / 2 - 0.6, 0, th);
+        put(new THREE.BoxGeometry(0.16, 2.6, 0.16).translate(0, 1.3, 0), darkM, tw / 2 - 0.6, 0, th + sp);
+        put(new THREE.BoxGeometry(1.3, 0.16, 0.16).translate(0, 1.7, 0), darkM, tw / 2 - 0.6, 0, th + sp);
+        if (rooster) put(new THREE.SphereGeometry(0.35, 8, 6).scale(1, 1.1, 1.8).translate(0, 3.0, 0), darkM, tw / 2 - 0.6, 0, th + sp); // the weathercock
+        // four pinnacles round the spire's foot
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) put(new THREE.ConeGeometry(0.5, 3, 4).translate((sx * tw) / 2, 1.5, (sz * tw) / 2), trimM, tw / 2 - 0.6, 0, th);
       } else if (kind === "pagoda") {
         // two tiers of red tiles with wide eaves
         const xs = pts.map((p) => p[0]),
           zs = pts.map((p) => p[1]),
-          rx = (Math.max(...xs) - Math.min(...xs)) / 2,
-          rz = (Math.max(...zs) - Math.min(...zs)) / 2,
-          tile = new THREE.MeshStandardMaterial({ color: 0x9b3a26, roughness: 0.75 });
+          // (the hall, not the whole compound OSM draws: 9 m at most from the middle, and inside the footprint's box)
+          rx = Math.min(9, ((Math.max(...xs) - Math.min(...xs)) / 2) * 0.7),
+          rz = Math.min(9, ((Math.max(...zs) - Math.min(...zs)) / 2) * 0.7),
+          tile = new THREE.MeshStandardMaterial({ color: 0x8a2f1f, roughness: 0.8 });
         for (const [k, y, hh] of [
-          [1.25, h, 2.6],
+          [1.12, h, 2.6],
           [0.7, h + 3.2, 3.2],
         ]) {
           const ms = new THREE.Mesh(new THREE.ConeGeometry(Math.SQRT2, hh, 4).rotateY(Math.PI / 4).translate(0, hh / 2, 0), tile);
@@ -1779,7 +1863,7 @@ export function setupCity(o) {
             const off = r.w / 2 + 1.4,
               x = ax + ux * d - uz * off * s,
               z = az + uz * d + ux * off * s;
-            if (inside([x, z]) || gridHit(x, z)) continue;
+            if (inside([x, z]) || gridHit(x, z) || onRoad(x, z)) continue;
             if (r.w >= 9 && n % 2 === 0) lamps.push([x, z, Math.atan2(-uz * -s, ux * -s)]);
             else trees.push([x, z, (n * 7 + (s > 0 ? 3 : 0)) % 5]);
           }
@@ -1962,7 +2046,7 @@ export function setupCity(o) {
             const off = r.w / 2 + (r.w >= 9 ? 2.9 : 1.1),
               x = ax + ux * d - uz * off * s,
               z = az + uz * d + ux * off * s;
-            if (inside([x, z]) || gridHit(x, z)) continue;
+            if (inside([x, z]) || gridHit(x, z) || onRoad(x, z)) continue;
             // a frontage within a step: shops behind the pavement
             if (!gridHit(x - uz * s * 2.2, z + ux * s * 2.2)) continue;
             const k = (pn * 13 + (s > 0 ? 7 : 0)) % 23;
@@ -1974,7 +2058,7 @@ export function setupCity(o) {
           for (let d = 15; d < L; d += 30) {
             const x = ax + ux * d - uz * (r.w / 2 + 0.6),
               z = az + uz * d + ux * (r.w / 2 + 0.6);
-            if (!inside([x, z]) && !gridHit(x, z)) poles.push([x, z]);
+            if (!inside([x, z]) && !gridHit(x, z) && !onRoad(x, z)) poles.push([x, z]);
           }
       }
     }
@@ -1987,22 +2071,37 @@ export function setupCity(o) {
       for (const bs of D.stops) {
         const [x, z] = toO(bs);
         if (inside([x, z])) continue;
+        // the nearest carriageway: the foot of the perpendicular on its nearest piece, and that road's width
         let best = null,
           bd = 40;
         for (const r of D.roads) {
           if (r.w < 6 || r.bridge) continue;
+          let prev = null;
           for (const p of r.pts) {
-            const q2 = toO(p),
-              d = Math.hypot(q2[0] - x, q2[1] - z);
-            if (d < bd) ((bd = d), (best = q2));
+            const cur = toO(p);
+            if (prev && Math.abs(cur[0] - x) + Math.abs(cur[1] - z) < 400) {
+              const vx = cur[0] - prev[0],
+                vz = cur[1] - prev[1],
+                t = Math.max(0, Math.min(1, ((x - prev[0]) * vx + (z - prev[1]) * vz) / (vx * vx + vz * vz || 1))),
+                fx = prev[0] + vx * t,
+                fz = prev[1] + vz * t,
+                d = Math.hypot(fx - x, fz - z);
+              if (d < bd) ((bd = d), (best = [fx, fz, r.w]));
+            }
+            prev = cur;
           }
         }
-        if (!best || bd < 1) continue;
-        // a stop mapped in the carriageway moves out to the kerb's side
-        const k = Math.max(0, 7 - bd) / bd,
-          sx = x + (x - best[0]) * k,
-          sz = z + (z - best[1]) * k;
-        if (!gridHit(sx, sz)) stops.push([sx, sz, Math.atan2(best[0] - sx, best[1] - sz), bs[2]]);
+        if (!best) continue;
+        // the shelter stands on the pavement, 2.6 m off the kerb, on the side OSM maps the stop (to the right of the
+        // travel there when it is mapped on the centre line)
+        let nx = x - best[0],
+          nz = z - best[1];
+        const nl = Math.hypot(nx, nz);
+        if (nl < 0.5) continue;
+        const off = best[2] / 2 + 2.6,
+          sx = best[0] + (nx / nl) * off,
+          sz = best[1] + (nz / nl) * off;
+        if (!gridHit(sx, sz) && !onRoad(sx, sz)) stops.push([sx, sz, Math.atan2(best[0] - sx, best[1] - sz), bs[2]]);
       }
       let side = 1;
       for (const r of D.stops.length ? [] : D.roads) {
@@ -2097,7 +2196,7 @@ export function setupCity(o) {
             uz = (b[1] - a[1]) / L,
             x = pts[i][0] - uz * (r.w / 2 + 0.9),
             z = pts[i][1] + ux * (r.w / 2 + 0.9);
-          if (inside([x, z]) || lights.some((l) => Math.hypot(l[0] - x, l[1] - z) < 3)) continue;
+          if (inside([x, z]) || onRoad(x, z) || lights.some((l) => Math.hypot(l[0] - x, l[1] - z) < 3)) continue;
           lights.push([x, z, Math.abs(uz) > Math.abs(ux) ? 0 : 1, h & 1, Math.atan2(-ux, -uz)]); // the head looks back along the road
         }
       }

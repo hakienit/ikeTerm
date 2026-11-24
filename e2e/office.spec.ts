@@ -996,23 +996,20 @@ test("the company office: E at the CEO's computer opens the missions, at the fur
   await page.locator("#of-c").focus();
   await page.keyboard.press("e");
   await expect(page.locator("#of-shopBox")).toBeVisible();
-  // the idle agent walks to the meeting room and says its line there; an agent out on an errand of its own is left
-  // out, so E is pressed again (at the table again) until it is back
+  // the idle agent walks to the meeting room and says its line there; out on an errand of its own when E is pressed,
+  // it comes when the errand is over (life/events.js): one press is enough
   const where = () =>
     page.evaluate(() => {
       const w = (window as any).__walk,
         p = w.agents3d.find((i: any) => !i.data.helper).ch.g.getWorldPosition(new w.THREE.Vector3());
       return w.WK.zones.find((z: any) => p.x >= z.x0 && p.x <= z.x1 && p.z >= z.z0 && p.z <= z.z1)?.name;
     });
-  await expect(async () => {
-    await near("meet", "Họp ngay");
-    await page.locator("#of-c").focus();
-    await page.keyboard.press("e");
-    // in the meeting room (the walk from the far room takes about 18 s), and speaking there: a line of its own
-    // chatter in another room does not count
-    await expect.poll(where, { timeout: 30000 }).toBe("Phòng họp");
-    await expect(page.locator(".lbl-say")).toBeVisible({ timeout: 15000 });
-  }).toPass({ timeout: 120000 });
+  await near("meet", "Họp ngay");
+  await page.locator("#of-c").focus();
+  await page.keyboard.press("e");
+  // in the meeting room (an errand may run 40 s, the walk from the far room about 18 s), and speaking there
+  await expect.poll(where, { timeout: 90000 }).toBe("Phòng họp");
+  await expect(page.locator(".lbl-say")).toBeVisible({ timeout: 20000 });
   expect(await where()).toBe("Phòng họp");
 });
 
