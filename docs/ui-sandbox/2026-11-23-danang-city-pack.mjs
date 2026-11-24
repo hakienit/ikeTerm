@@ -96,7 +96,7 @@ const kindOf = (t) => {
   if (b === "school" || t.amenity === "school" || t.amenity === "kindergarten" || b === "kindergarten") return "school";
   if (b === "government" || b === "public" || b === "civic" || t.office === "government" || t.amenity === "townhall" || t.tourism === "museum" || t.amenity === "police") return "public";
   if (b === "commercial" || b === "retail" || b === "office" || t.shop === "mall" || t.shop === "supermarket" || t.amenity === "marketplace") return "commercial";
-  if (b === "roof") return "roof";
+  if (b === "roof") return t.tourism === "attraction" ? "canopy" : "roof"; // (APEC park's kite canopy is the one roof that is a sight)
   if (b === "stadium" || b === "grandstand") return "stadium";
 };
 const W = { trunk: 16, primary: 14, secondary: 11, tertiary: 9, trunk_link: 7, primary_link: 7, secondary_link: 7, tertiary_link: 7, residential: 6, unclassified: 6, living_street: 5, service: 4, pedestrian: 5, footway: 2.5 };
@@ -107,6 +107,7 @@ for (const e of els) {
     const p = P(e);
     if (!inArea(p)) continue;
     if (t.name && (t.tourism || t.amenity || t.shop)) marks.push({ name: t.name, x: p[0], z: p[1], kind: t.tourism ?? t.amenity ?? t.shop });
+    else if (t.amenity === "ferry_terminal") marks.push({ name: "Bến tàu du lịch sông Hàn", x: p[0], z: p[1], kind: "ferry_terminal" }); // (OSM has only its English name)
     if (t.highway === "traffic_signals") signals.push(p);
     else if (t.highway === "bus_stop") stops.push([...p, ...(t.name ? [t.name] : [])]);
     else if (t.highway === "crossing") crossings.push(p);

@@ -1534,6 +1534,8 @@ test("the walk goes up the Dragon Bridge's deck under its dragon, and the city's
   // the river: both mapped piers in their own outlines (the Love Bridge with its heart posts), the Trần Thị Lý Bridge's
   // leaning mast, and the walk along the banks (benches, planters, palms)
   expect(await page.evaluate(() => { const c = (window as any).__walk.city(); return c.piers.length === 2 && c.piers.some((p: any) => p.name === "Cầu Tình Yêu" && p.posts > 8) && !!c.sail && c.riverside.palms > 100 && c.riverside.benches > 100; })).toBe(true);
+  // APEC park's canopy with its sculptures, and the tour boats at their landing
+  expect(await page.evaluate(() => { const c = (window as any).__walk.city(); return c.apec.sculptures > 8 && c.apec.top > 6 && c.boats.length >= 1 && !!c.landing; })).toBe(true);
   // the street at eye level: a kit of solid things before the shop bays (each of its bay's trade), kerbs along the roads
   expect(await page.evaluate(() => { const c = (window as any).__walk.city(); return c.bays > 10000 && c.kerbs > 5000 && c.baysAt.every((b: number[]) => b[3] >= 0 && b[3] < 16); })).toBe(true);
   // the riders near the player are people in street clothes, their hands on the grips

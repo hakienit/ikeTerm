@@ -551,7 +551,10 @@ ngoài vẫn giả và nhỏ quá".
   bank, the squares in granite. The Trần Thị Lý Bridge has its mast (145 m, leaning 12° west, 33 stays in one plane
   to the 230 m main span, 30 back stays in two planes: `buildSailStay`); the Hàn River Bridge's stays span 61 m each
   way. Along both banks: stone benches facing the water, planters of flowers, a row of coconut palms.
-  Open here: APEC park's kite canopy and its sculpture garden, the Cham museum, the Dragon Ship's landing, the
+  Then: APEC park's kite canopy as a white shell over its mapped outline with a ring of sculptures on plinths
+  (`buildKite`, `buildSculptures`; the pack marks the one roof that is a sight as `canopy`), and the tour boats'
+  landing where OSM maps the ferry terminal: a pontoon and boats whose windows light by night (`buildBoat`).
+  Open here: the canopy's true section, the real sculptures, the Cham museum's own look, the
   bridges' decks in their mapped outlines; the Hàn River Bridge's tower is still the plain portal (no source for its
   true shape and height found); rerunning the pack reshuffled the generated buildings (150 tiles).
 

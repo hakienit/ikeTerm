@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { streetKit } from "./streetkit.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
 import { officePeople } from "../catalog.js";
-import { buildCableStay, buildCarp, buildDragon, buildPier, buildSailStay, dragonSteel, railTex } from "./landmarks.js";
+import { buildBoat, buildCableStay, buildCarp, buildDragon, buildKite, buildPier, buildSailStay, buildSculptures, dragonSteel, railTex } from "./landmarks.js";
 
 /**
  * The open world (master plan H5): central Da Nang round the Hàn river's bridges, from OpenStreetMap (© OpenStreetMap
@@ -1254,6 +1254,50 @@ export function setupCity(o) {
         if (love) CITY.pier = [cx, cz];
         CITY.piers.push({ name: p.n ?? (love ? "Cầu Tình Yêu" : ""), x: cx, z: cz, pts, posts: pier.userData.posts });
       }
+      // The tour boats' landing, where OSM maps the ferry terminal: a pontoon on the nearest water, a boat moored at
+      // it and two more lying out in the river.
+      const ferry = D.marks.find((m) => m.kind === "ferry_terminal");
+      if (ferry) {
+        const [fx, fz] = toO([ferry.x, ferry.z]);
+        let best = null;
+        for (let k = 0; k < 16 && !inside([fx, fz]); k++) {
+          const dx = Math.cos((k / 16) * Math.PI * 2),
+            dz = Math.sin((k / 16) * Math.PI * 2);
+          for (let d = 2; d < 90; d += 1)
+            if (gridHit(fx + dx * d, fz + dz * d)) {
+              if (!best || d < best.d) best = { d, dx, dz };
+              break;
+            }
+        }
+        if (best) {
+          const { d, dx, dz } = best,
+            yaw = Math.atan2(-dz, dx), // local +x out over the water
+            px = fx + dx * (d + 3.5),
+            pz = fz + dz * (d + 3.5);
+          const pontoon = new THREE.Mesh(new THREE.BoxGeometry(7, 0.7, 20), new THREE.MeshStandardMaterial({ color: 0x8d9296, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16 }));
+          pontoon.position.set(px, G0 + 0.05, pz);
+          pontoon.rotation.y = yaw;
+          g.add(pontoon);
+          decks.push([[-3.5, -10], [3.5, -10], [3.5, 10], [-3.5, 10]].map(([lx, lz]) => [px + dx * lx - dz * lz, pz + dz * lx + dx * lz]));
+          CITY.boats = [];
+          for (const [out, along] of [
+            [10, 0],
+            [70, -60],
+            [95, 80],
+          ]) {
+            const bx = fx + dx * (d + out) - dz * along,
+              bz = fz + dz * (d + out) + dx * along;
+            if (!gridHit(bx, bz)) continue; // (water is what the grid holds so far)
+            const boat = buildBoat();
+            boat.position.set(bx, G0 + 0.1, bz);
+            boat.rotation.y = Math.atan2(-dz, dx) + (along ? 0.15 : 0); // along the bank
+            g.add(boat);
+            NIGHT.extra.push(...boat.userData.glow);
+            CITY.boats.push([bx, bz]);
+          }
+          CITY.landing = [px, pz];
+        }
+      }
       for (const pts of decks) hitFill(pts, 0); // (after all are built: a pier's rails stand where its edge is over water)
       if (carp) g.add(buildCarp((CITY.carpAt = carp), Math.PI, G0)); // where OSM maps it, facing the river
     }
@@ -1639,12 +1683,17 @@ export function setupCity(o) {
     CITY.poiShown = new Map();
     CITY.kinds = {};
     const B = { shopG: bucket(), shopU: bucket(), block: bucket(), hall: bucket(), glass: bucket(), roof: bucket() };
+    const canopies = [];
     const bays = []; // the shophouses' ground-floor bays: x, z, facing, trade
     const tanks = [];
     for (const b of D.buildings) {
       let pts = b.pts.map(toO);
       if (pts.length > 2 && pts[0][0] === pts.at(-1)[0] && pts[0][1] === pts.at(-1)[1]) pts = pts.slice(0, -1);
       if (pts.length < 3 || pts.some(inside)) continue;
+      if (b.k === "canopy") {
+        canopies.push(pts); // APEC park's kite: an open shell one walks under (landmarks.js), not a house
+        continue;
+      }
       hitFill(pts);
       // counter-clockwise seen from above (in x, z with z down the screen: positive area)
       if (area(pts) < 0) pts.reverse();
@@ -1795,6 +1844,22 @@ export function setupCity(o) {
             j = Math.floor(z - HIT.z0);
           if (i >= 0 && j >= 0 && i < HIT.nx && j < HIT.nz) HIT.grid[j * HIT.nx + i] = 0;
         }
+    }
+    // APEC park: the kite canopy over its mapped outline, and round it the garden of sculptures on their plinths
+    for (const pts of canopies) {
+      const kite = buildKite(pts, G0);
+      g.add(kite);
+      const [cx, cz] = kite.userData.at,
+        r = Math.max(...pts.map((p) => Math.hypot(p[0] - cx, p[1] - cz))) + 9,
+        at = [];
+      for (let k = 0; k < 18; k++) {
+        const x = cx + Math.cos((k / 18) * Math.PI * 2) * r,
+          z = cz + Math.sin((k / 18) * Math.PI * 2) * r;
+        if (!gridHit(x, z) && !onRoad(x, z) && !inside([x, z])) at.push([x, z]);
+      }
+      g.add(buildSculptures(at, G0));
+      for (const [x, z] of at) hitFill([[x - 0.7, z - 0.7], [x + 0.7, z - 0.7], [x + 0.7, z + 0.7], [x - 0.7, z + 0.7]]);
+      CITY.apec = { at: [cx, cz], top: kite.userData.top, sculptures: at.length };
     }
     // the Dragon Bridge's dragon and the Hàn River Bridge's pylon and stays, built by hand (landmarks.js)
     const steelY = dragonSteel();

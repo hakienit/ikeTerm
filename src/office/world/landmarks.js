@@ -2,7 +2,8 @@ import * as THREE from "three";
 
 /**
  * Da Nang's landmarks, built by hand where OpenStreetMap only has a line (master plan H5 step 4): the Dragon Bridge's
- * steel dragon and the Hàn River Bridge's pylon and stay cables. Pure builders: city.js gives each the line it stands
+ * steel dragon, the Hàn River Bridge's pylon and stay cables, the Trần Thị Lý Bridge's mast, the piers, APEC park's
+ * canopy and sculptures, the river's tour boats. Pure builders: city.js gives each the line it stands
  * on and adds the group they return.
  */
 
@@ -859,5 +860,142 @@ export function buildCarp(c, yaw, y) {
   // the jet: water arcing out of the mouth into the river
   const jet = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, h.y - 0.1, h.z + 2.4), new THREE.Vector3(0, h.y + 0.8, h.z + 7), new THREE.Vector3(0, -0.4, h.z + 13));
   G.add(new THREE.Mesh(new THREE.TubeGeometry(jet, 24, 0.16, 6), new THREE.MeshBasicMaterial({ color: 0xdff1ff, transparent: true, opacity: 0.6 })));
+  return G;
+}
+
+/**
+ * APEC park's canopy ("the kite flying high"): a white shell over the mapped outline, low along its two sides and
+ * lifted at the two ends of its long axis, a crown in the middle. `pts` the outline [x, z], `y` the ground.
+ * ponytail: its true section is not drawn from plans; the outline is the mapped one.
+ */
+export function buildKite(pts, y) {
+  const c = pts.reduce((s, p) => [s[0] + p[0] / pts.length, s[1] + p[1] / pts.length], [0, 0]);
+  // the long axis: through the two points farthest apart
+  let far = 0,
+    th0 = 0;
+  for (const a of pts) for (const b of pts) if (Math.hypot(b[0] - a[0], b[1] - a[1]) > far) ((far = Math.hypot(b[0] - a[0], b[1] - a[1])), (th0 = Math.atan2(b[1] - a[1], b[0] - a[0])));
+  // the outline in steps of 3 m at most
+  const edge = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i],
+      b = pts[(i + 1) % pts.length],
+      n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3));
+    for (let k = 0; k < n; k++) edge.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+  }
+  const R = 8,
+    top = Math.min(15, far * 0.28),
+    pos = [],
+    idx = [];
+  for (let r = 0; r <= R; r++) {
+    const t = r / R;
+    for (const p of edge) {
+      const lift = 0.4 + top * 0.75 * Math.cos(Math.atan2(p[1] - c[1], p[0] - c[0]) - th0) ** 2;
+      pos.push(c[0] + (p[0] - c[0]) * t, y + top * (1 - t * t) + lift * t * t, c[1] + (p[1] - c[1]) * t);
+    }
+  }
+  const n = edge.length;
+  for (let r = 0; r < R; r++)
+    for (let k = 0; k < n; k++) {
+      const a = r * n + k,
+        b = r * n + ((k + 1) % n);
+      idx.push(a, a + n, b, b, a + n, b + n);
+    }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const shell = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xf4f3ee, roughness: 0.45, metalness: 0.1, side: THREE.DoubleSide }));
+  shell.castShadow = shell.receiveShadow = true;
+  const G = new THREE.Group();
+  G.add(shell);
+  G.userData = { at: c, top };
+  return G;
+}
+
+/** A garden of sculptures on granite plinths (APEC park's): one at each of `at` [x, z], on the level `y`. */
+export function buildSculptures(at, y) {
+  const G = new THREE.Group(),
+    plinth = new THREE.MeshStandardMaterial({ color: 0x9d9a92, roughness: 0.8 }),
+    mats = [
+      new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.4, metalness: 0.8 }), // bronze
+      new THREE.MeshStandardMaterial({ color: 0xf1efe9, roughness: 0.35 }), // marble
+      new THREE.MeshStandardMaterial({ color: 0xc9ced3, roughness: 0.2, metalness: 0.9 }), // steel
+    ],
+    forms = [
+      () => new THREE.SphereGeometry(0.75, 20, 14).translate(0, 0.75, 0),
+      () => new THREE.TorusGeometry(0.8, 0.22, 12, 28).translate(0, 1.02, 0),
+      () => new THREE.CylinderGeometry(0.28, 0.5, 2.6, 4, 6).translate(0, 1.3, 0),
+      () => new THREE.TorusKnotGeometry(0.55, 0.16, 80, 10).translate(0, 0.95, 0),
+      () => new THREE.ConeGeometry(0.6, 2.4, 5).translate(0, 1.2, 0),
+      () => new THREE.OctahedronGeometry(0.85).translate(0, 0.95, 0),
+    ];
+  at.forEach(([x, z], i) => {
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.9, 1.3).translate(0, 0.45, 0), plinth),
+      form = forms[i % forms.length]();
+    if (i % forms.length === 2) {
+      // a shaft twisted a quarter turn from foot to head
+      const p = form.attributes.position;
+      for (let k = 0; k < p.count; k++) {
+        const a = (p.getY(k) / 2.6) * (Math.PI / 2),
+          px = p.getX(k),
+          pz = p.getZ(k);
+        p.setXYZ(k, px * Math.cos(a) - pz * Math.sin(a), p.getY(k), px * Math.sin(a) + pz * Math.cos(a));
+      }
+      form.computeVertexNormals();
+    }
+    const work = new THREE.Mesh(form, mats[i % mats.length]);
+    work.position.y = 0.9;
+    work.rotation.y = i * 1.3;
+    const one = new THREE.Group();
+    one.add(base, work);
+    one.position.set(x, y, z);
+    base.castShadow = work.castShadow = true;
+    G.add(one);
+  });
+  return G;
+}
+
+/**
+ * A tour boat of the Hàn (the "dragon ships" that take visitors along the river by night): a white hull, two decks of
+ * windows that light up, a canopy on top, a gilded prow. Its bow to +z, its waterline at the group's level.
+ * The group's userData.glow lists the materials city.js lights by night.
+ */
+export function buildBoat() {
+  const G = new THREE.Group(),
+    white = new THREE.MeshStandardMaterial({ color: 0xf2f1ec, roughness: 0.5 }),
+    hullM = new THREE.MeshStandardMaterial({ color: 0x8a1f1c, roughness: 0.6 }),
+    glass = new THREE.MeshStandardMaterial({ color: 0x1c2f44, roughness: 0.15, metalness: 0.4, emissive: 0xffd9a0, emissiveIntensity: 0 }),
+    gold = new THREE.MeshStandardMaterial({ color: 0xd9a52b, roughness: 0.35, metalness: 0.7, emissive: 0xffb03a, emissiveIntensity: 0 });
+  const plan = new THREE.Shape([
+    [-2.7, -11],
+    [2.7, -11],
+    [2.9, 5],
+    [1.6, 9.5],
+    [0, 12],
+    [-1.6, 9.5],
+    [-2.9, 5],
+  ].map(([x, z]) => new THREE.Vector2(x, -z)));
+  const hull = new THREE.Mesh(new THREE.ExtrudeGeometry(plan, { depth: 1.7, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, -0.5, 0), hullM);
+  const band = new THREE.Mesh(new THREE.ExtrudeGeometry(plan, { depth: 0.5, bevelEnabled: false }).rotateX(-Math.PI / 2).scale(1.02, 1, 1.01).translate(0, 0.75, 0), white);
+  G.add(hull, band);
+  const box = (w, h, d, yy, z, mat) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(0, yy, z);
+    m.castShadow = true;
+    G.add(m);
+  };
+  box(5.0, 2.4, 15, 2.45, -2.5, white);
+  box(5.06, 1.1, 14.2, 2.6, -2.5, glass);
+  box(4.5, 2.2, 10.5, 4.75, -3.5, white);
+  box(4.56, 1.0, 9.8, 4.9, -3.5, glass);
+  box(5.2, 0.14, 12.5, 6.1, -3.2, hullM); // the canopy over the top deck
+  box(0.5, 1.6, 0.5, 2.2, 10.2, gold); // the prow's neck
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.8, 6).rotateX(Math.PI / 2.6), gold);
+  head.position.set(0, 3.2, 10.8);
+  G.add(head);
+  G.userData.glow = [
+    [glass, 1.4],
+    [gold, 0.5],
+  ];
   return G;
 }
