@@ -26,7 +26,8 @@ export function setupCamera(o) {
     camera.updateProjectionMatrix();
     // One buffer pixel per screen point saves about 150 MB of GPU memory at 2×; walk view on a machine with more than
     // 8 GB draws at the display's own density (up to 2×), sharp like a game (user, 2026-11-23)
-    const pr = WK.on && o.options.ramGB > 8.5 ? Math.min(devicePixelRatio, 2) : 1;
+    // (not while the effects of quality level 0 are too dear at that density: "thin", walk.js)
+    const pr = WK.on && o.options.ramGB > 8.5 && !(WK.q.level === 0 && WK.q.thin) ? Math.min(devicePixelRatio, 2) : 1;
     renderer.setPixelRatio(pr);
     renderer.setSize(r.width, r.height, false);
     post.setPixelRatio(pr);

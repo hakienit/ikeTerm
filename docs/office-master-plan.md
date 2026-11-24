@@ -412,6 +412,12 @@ ngoài vẫn giả và nhỏ quá".
   with helmets; scooters and cars from extruded side profiles; tree crowns lit as round masses, casting shade; a sky
   dome with clouds, stars by night; the sun's shadows follow the player through the city (also one quality level
   down); the quality governor ignores the hitch of the city's build.
+  Step 6 done 2026-11-24, frame rate out in the city (measured in Chrome on the M2, 16 GB, at 2×): the plain scene drew
+  6.7 million triangles a frame at 37 frames a second, 5.4 million of them the city's 6,400 vehicles, and the effects
+  of quality level 0 took it to 17. Now only the traffic within 400 m (scooters) and 700 m (cars) of the player is
+  drawn, and the roof tanks are in the 200 m cells: 0.69 million triangles, 60 frames a second plain. The effects at 2×
+  still give 25, at 1× 60, so the quality steps got a first step, "thin": level 0 with every effect at one pixel per
+  screen point, before the plain scene of level 1. Out in the city the governor settles there at 60.
   Scope (user, 2026-11-23): only the Da Nang game area is made real for now; other cities wait until asked.
   Open: crossings' zebra marks, bus stops, the dragon's fire and water show, traffic stopping at the lights, real
   reflections on the river, riders' hands on the handlebar, casual clothes for riders.

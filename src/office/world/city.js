@@ -78,6 +78,7 @@ export function setupCity(o) {
   }
   // traffic (master plan H5): motorbikes and cars on the roads, in the right-hand lane, at real speeds; walk view only
   const TRAFFIC = { list: [], bikes: null, riders: null, cars: null, carGlass: null };
+  CITY.traffic = TRAFFIC; // for the checks
   const tm = new THREE.Matrix4(),
     tq = new THREE.Quaternion(),
     tv = new THREE.Vector3(),
@@ -374,6 +375,8 @@ export function setupCity(o) {
     TRAFFIC.riderSets = sets;
     WK.q.grace = performance.now() + 3000;
   }
+  const BIKE_FAR = 400,
+    CAR_FAR = 700; // metres from the player within which the traffic is drawn
   const RIDER_YAW = 0; // the sitting clip faces +z, the way the scooter goes
   function stepCity(dt) {
     if (CITY.group) {
@@ -438,15 +441,21 @@ export function setupCity(o) {
         lane = v.lane;
       const x = a[0] + (b[0] - a[0]) * t - uz * lane,
         z = a[1] + (b[1] - a[1]) * t + ux * lane;
+      // only the vehicles near the player are drawn: every one of the city's 6,400 each frame was 5.4 of the frame's
+      // 6.7 million triangles (measured 2026-11-24); a scooter 400 m off is a few pixels in the haze
+      const d2 = (x - me.x) ** 2 + (z - me.z) ** 2;
+      if (d2 > (v.kind === "bike" ? BIKE_FAR : CAR_FAR) ** 2) continue;
       tq.setFromAxisAngle(UPV, Math.atan2(ux, uz));
       tm.compose(tv.set(x, G0 + 0.06, z), tq, ts);
       const mesh = v.kind === "bike" ? TRAFFIC.bikes : TRAFFIC.cars;
       mesh.setMatrixAt(counts[v.kind], tm);
+      mesh.setColorAt(counts[v.kind], v.col); // its own colour, whichever slot it is drawn in this frame
       if (v.kind === "car") TRAFFIC.carGlass.setMatrixAt(counts.car, tm);
       else {
+        TRAFFIC.riders.setColorAt(counts.bike, v.shirt);
         // near the player a rider is a person (bakeRiders), farther off the plain figure
         const sets = TRAFFIC.riderSets,
-          near = sets && real < RIDERS_MAX && (x - me.x) ** 2 + (z - me.z) ** 2 < RIDERS_NEAR ** 2;
+          near = sets && real < RIDERS_MAX && d2 < RIDERS_NEAR ** 2;
         if (near) {
           const set = sets[real % sets.length];
           for (const m of set.meshes) m.setMatrixAt(set.n, tm);
@@ -457,6 +466,9 @@ export function setupCity(o) {
       }
       counts[v.kind]++;
     }
+    TRAFFIC.bikes.count = TRAFFIC.riders.count = TRAFFIC.bikeL.count = counts.bike;
+    TRAFFIC.cars.count = TRAFFIC.carGlass.count = TRAFFIC.carL.count = counts.car;
+    for (const m of [TRAFFIC.bikes, TRAFFIC.cars, TRAFFIC.riders]) m.instanceColor.needsUpdate = true;
     TRAFFIC.bikes.instanceMatrix.needsUpdate = true;
     TRAFFIC.cars.instanceMatrix.needsUpdate = true;
     TRAFFIC.carGlass.instanceMatrix.needsUpdate = true;
@@ -1375,19 +1387,6 @@ export function setupCity(o) {
     if (rail.p.length) g.add(meshOf(rail, railM));
     NIGHT.mats = mats;
     Object.assign(NIGHT, { waterM, waterTex, steelY, railM });
-    // the water tanks: stainless steel or blue plastic, one instanced mesh each
-    for (const steel of [true, false]) {
-      const list = tanks.filter((t) => t[3] === steel);
-      if (!list.length) continue;
-      const im = new THREE.InstancedMesh(
-        new THREE.CylinderGeometry(0.55, 0.55, 1.3, 14).rotateZ(Math.PI / 2),
-        new THREE.MeshStandardMaterial({ color: steel ? 0xd7dade : 0x2f6fb3, roughness: steel ? 0.25 : 0.5, metalness: steel ? 0.85 : 0 }),
-        list.length,
-      );
-      const m = new THREE.Matrix4();
-      list.forEach(([x, y, z], i) => im.setMatrixAt(i, m.makeTranslation(x, y + 0.9, z)));
-      g.add(im);
-    }
     // street trees along both kerbs of the wider streets (evergreen, as Da Nang's are) and LED lamps on the main ones,
     // instanced: thousands of them in a few draw calls
     const trees = [],
@@ -1442,6 +1441,16 @@ export function setupCity(o) {
         parent.add(m);
       }
     };
+    // the water tanks: stainless steel or blue plastic, in the cells
+    for (const steel of [true, false])
+      chunked(
+        g,
+        new THREE.CylinderGeometry(0.55, 0.55, 1.3, 10).rotateZ(Math.PI / 2),
+        new THREE.MeshStandardMaterial({ color: steel ? 0xd7dade : 0x2f6fb3, roughness: steel ? 0.25 : 0.5, metalness: steel ? 0.85 : 0 }),
+        tanks.filter((t) => t[3] === steel).map(([x, y, z]) => [x, z, y]), // chunked reads x and z first
+        ([x, z, y]) => mat4.makeTranslation(x, y + 0.9, z),
+        500,
+      );
     if (trees.length) {
       // Vietnamese street trees: the trunk's foot whitewashed to a metre
       const trunkGeo = new THREE.CylinderGeometry(0.14, 0.2, 3, 6, 6).translate(0, 1.5, 0),
@@ -1696,6 +1705,11 @@ export function setupCity(o) {
       for (let i = 0; i < nc; i++) TRAFFIC.cars.setColorAt(i, carCols[i % carCols.length]);
       const shirts = [0xffffff, 0xcfe0f5, 0xf3d1d6, 0xe9dcc4, 0xd2d4d8, 0xf4ecb8].map((c) => new THREE.Color(c));
       for (let i = 0; i < nb; i++) (TRAFFIC.bikes.setColorAt(i, bikeCols[i % bikeCols.length]), TRAFFIC.riders.setColorAt(i, shirts[i % shirts.length]));
+      let nth = 0;
+      for (const v of TRAFFIC.list) {
+        v.col = (v.kind === "bike" ? bikeCols : carCols)[nth % 6];
+        v.shirt = shirts[nth++ % 6];
+      }
       // headlights and tail lights: their own unlit meshes on the vehicles' matrices, bright enough to bloom
       const lightM = new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(2.2, 2.2, 2.2) });
       TRAFFIC.bikeL = new THREE.InstancedMesh(colGeo([[box3(0.2, 0.13, 0.06, 0, 1.0, 0.68), 0xfff4d6], [box3(0.16, 0.08, 0.05, 0, 0.78, -0.76), 0xff2a1a]]), lightM, Math.max(1, nb));

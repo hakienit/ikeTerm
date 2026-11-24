@@ -1,4 +1,4 @@
-# Handoff: ikeTerm (cập nhật 2026-11-23)
+# Handoff: ikeTerm (cập nhật 2026-11-24)
 
 Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi tới mục 2026-11-09 đến 2026-11-16.
 
@@ -21,7 +21,7 @@ Mọi việc dưới đây đã commit và push lên `main`; commit cuối `da18
 - Chế độ đi bộ vẽ ở mật độ điểm ảnh của màn hình (tối đa 2×) trên máy trên 8 GB.
 
 **Còn mở, theo thứ tự đề xuất:**
-1. Người dùng vẫn thấy "nhựa, không thật". Chưa đo được trong app thật: trên máy test, mức chất lượng 0 (có hậu kỳ) chỉ đạt khoảng 30 khung/giây ngoài phố nên bộ điều chỉnh (`walk/walk.js`, `WK.q`) hạ xuống mức 1, mất đổ bóng tiếp xúc và toả sáng. Việc đầu tiên: build và cài app, đo `WK.q.level` khi đứng ngoài phố trên máy người dùng, rồi cắt chi phí hậu kỳ ngoài phố cho mức 0 trụ được.
+1. Người dùng vẫn thấy "nhựa, không thật". **Đã đo và sửa 2026-11-24 (chưa commit, chưa cài):** gốc không phải hậu kỳ mà là hình học: mỗi khung vẽ 6,7 triệu tam giác, 5,4 triệu là 6.400 xe của cả thành phố. Giờ chỉ vẽ xe trong 400 m (xe máy) và 700 m (ô tô) quanh người chơi (`BIKE_FAR`, `CAR_FAR` trong `city.js`), bồn nước mái chia ô 200 m: còn 0,69 triệu tam giác, cảnh trơn 60 khung/giây. Hậu kỳ ở 2× vẫn chỉ 25 khung/giây, ở 1× được 60, nên bộ điều chỉnh có thêm nấc đầu "thin" (`WK.q.thin`, `walk/walk.js`, `render/camera.js`): mức 0 giữ mọi hiệu ứng nhưng vẽ 1 điểm ảnh mỗi điểm màn hình, rồi mới tới mức 1. Ngoài phố nó đứng ở mức 0 thin, 60 khung/giây (đo trong Chrome trên M2 16 GB, màn 2×). Còn lại: build, cài, xem trong app thật (WebKit) mức nào trụ được; nếu muốn mức 0 ở 2× thì phải cho các pass toàn màn hình (volume, lens, bloom) chạy nửa độ phân giải.
 2. Người lái xe còn để tay trên đùi và mặc đồ công sở. Clip `work_table` có tay đưa ra trước nhưng làm người đứng lệch khỏi xe (đã thử, đã bỏ).
 3. Vạch qua đường, trạm xe buýt, xe dừng đèn đỏ, màn phun lửa phun nước của Cầu Rồng, phản chiếu thật trên sông (hiện là vệt sáng vẽ sẵn).
 4. Tượng Cá chép còn thô khi nhìn gần.

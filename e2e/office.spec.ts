@@ -1044,6 +1044,24 @@ test("the shop sells decorations for the virtual profit; what is bought stands i
   await expect.poll(placed, { timeout: 20000 }).toBe(2);
 });
 
+test.describe("a dense display", () => {
+  test.use({ deviceScaleFactor: 2 });
+  test("slow frames first take walk view to one pixel per point with its effects kept, then to the plain scene", async ({ page }) => {
+    await boot(page, { systemMemory: { totalBytes: 16 * 1024 ** 3, freePercent: 40 } });
+    await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+    await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done, null, { timeout: 60000 });
+    await page.locator("#of-walkview").click();
+    const state = () => page.evaluate(() => { const w = (window as any).__walk; return { level: w.WK.q.level, thin: !!w.WK.q.thin, pr: w.renderer.getPixelRatio() }; });
+    // long frames, as the quality steps read them (walk.js): the average is pushed far over the limit
+    const slow = () => page.evaluate(() => { const w = (window as any).__walk; Object.assign(w.WK.q, { ema: 1e7, grace: 0, wait: 1e12 }); w.WK.until = performance.now() + 5000; });
+    await page.evaluate(() => { const q = (window as any).__walk.WK.q; q.level = 0; q.thin = false; });
+    await slow();
+    await expect.poll(state, { timeout: 15000 }).toEqual({ level: 0, thin: true, pr: 1 });
+    await slow();
+    await expect.poll(state, { timeout: 15000 }).toEqual({ level: 1, thin: true, pr: 2 });
+  });
+});
+
 test("an 8 GB machine keeps the Office at quality level 1, without post-processing buffers", async ({ page }) => {
   await boot(page, { systemMemory: { totalBytes: 8 * 1024 ** 3, freePercent: 40 } });
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
@@ -1343,7 +1361,8 @@ test("the walk goes up the Dragon Bridge's deck under its dragon, and the city's
     return false;
   });
   expect(foot).toBe(true);
-  const cars = () => page.evaluate(() => { let m: any; (window as any).__walk.scene.traverse((o: any) => o.isInstancedMesh && o.geometry.attributes.color && o.count > 500 && o.count < 3000 && (m = o)); return [m.instanceMatrix.array[12], m.instanceMatrix.array[14]]; });
+  // the traffic's own state: only the vehicles near the player are drawn
+  const cars = () => page.evaluate(() => { const t = (window as any).__walk.city().traffic, v = t.list.find((v: any) => v.kind === "car"); return [v.d, t.cars.count + t.bikes.count, t.list.length]; });
   const c0 = await cars();
   await page.keyboard.down("w");
   await page.waitForTimeout(4000);
@@ -1351,5 +1370,7 @@ test("the walk goes up the Dragon Bridge's deck under its dragon, and the city's
   const y = await page.evaluate(() => (window as any).__walk.WK.y);
   expect(y).toBeGreaterThan(0.15); // standing on the rising deck, not the river
   const c1 = await cars();
-  expect(Math.hypot(c1[0] - c0[0], c1[1] - c0[1])).toBeGreaterThan(5); // a car drove on
+  expect(Math.abs(c1[0] - c0[0])).toBeGreaterThan(5); // a car drove on
+  expect(c1[1]).toBeGreaterThan(10); // vehicles are drawn round the player,
+  expect(c1[1]).toBeLessThan(c1[2] / 3); // not the whole city's
 });

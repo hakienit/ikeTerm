@@ -69,15 +69,18 @@ export function setupWalk(o) {
     o.invalidate();
   };
 
-  // Quality steps down by itself (spec 7.3). Level 1 draws at device pixel ratio 1; level 2 also draws walk view at 30
-  // frames per second. Down after one second of long frames; up again after `wait` of short work, and the wait doubles
+  // Quality steps down by itself (spec 7.3). First level 0 goes "thin": every effect stays, at one pixel per screen
+  // point (at 2× the effects alone took the city from 60 frames a second to 25, measured 2026-11-24). Level 1 draws
+  // the plain scene; level 2 also draws walk view at 30 frames per second. Down after one second of long frames; up again after `wait` of short work, and the wait doubles
   // each time a step up is undone at once, so a slow machine settles instead of flickering between levels.
   Object.assign(WK.q, { ema: 16, work: 2, slow: 0, calm: 0, last: 0, wait: 20000, upAt: -1e9 });
-  function walkSetQuality(level) {
+  const rung = (level, thin) => (level === 0 && !thin ? -1 : level);
+  function walkSetQuality(level, thin = true) {
     const q = WK.q;
-    if (level < q.level) q.upAt = performance.now();
+    if (rung(level, thin) < rung(q.level, q.thin)) q.upAt = performance.now();
     else if (performance.now() - q.upAt < 10000) q.wait = Math.min(q.wait * 2, 300000); // the step up did not hold
     q.level = level;
+    q.thin = thin;
     q.slow = q.calm = 0;
     q.ema = 16;
     q.work = Math.min(q.work, 6);
@@ -97,8 +100,9 @@ export function setupWalk(o) {
     // a one-off hitch (the city being built, the riders baked) is not a slow machine: it is not counted
     q.slow = performance.now() > (q.grace ?? 0) && ((q.level < 2 && q.ema > 24) || q.work > 14) ? q.slow + gap : 0;
     q.calm = q.work < 6 && (q.level === 2 || q.ema < 19) ? q.calm + gap : 0;
-    if (q.slow > 1000 && q.level < 2) walkSetQuality(q.level + 1);
+    if (q.slow > 1000 && q.level < 2) walkSetQuality(q.level === 0 && !q.thin ? 0 : q.level + 1);
     else if (q.calm > q.wait && q.level > (q.floor ?? 0)) walkSetQuality(q.level - 1);
+    else if (q.calm > q.wait && q.level === 0 && q.thin) walkSetQuality(0, false);
   }
 
   // ---------- walk view: the player ----------
