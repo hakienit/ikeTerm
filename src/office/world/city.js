@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { streetKit } from "./streetkit.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
 import { officePeople } from "../catalog.js";
 import { buildCableStay, buildCarp, buildDragon, buildLovePier, dragonSteel, railTex } from "./landmarks.js";
@@ -792,7 +793,9 @@ export function setupCity(o) {
   // pavement, a shuttered shop, phones, a pharmacy, phở, clothes, a motorbike repairer, a minimart.
   // `lit`: what glows by night (the back-lit signs and the shops' insides), black elsewhere.
   const shopGround = (lit = false) => {
-    const t = canvasTex(2048, 256, (g, W, h) => {
+    const t = canvasTex(8192, 512, (g) => {
+      const h = 256;
+      g.scale(2, 2); // drawn on a 256-pixel bay, kept at twice that: lettering one can read from the pavement
       const SHOPS = [
         { name: "CÀ PHÊ MUỐI", sub: "Trà · Sinh tố", sign: "#5b3a22", ink: "#f3e3c2", kind: "open", in0: "#6a4a30", in1: "#2c1f16", awn: "#7a4a2a" },
         { name: "TẠP HÓA CÔ BA", sub: "", sign: "#e8e2d2", ink: "#b3261e", kind: "shutter" },
@@ -802,6 +805,14 @@ export function setupCity(o) {
         { name: "THỜI TRANG", sub: "Sale 50%", sign: "#1c1c1c", ink: "#f0d9b0", kind: "glass", in0: "#efe7dc", in1: "#b9a996", dolls: true },
         { name: "SỬA XE MÁY", sub: "Rửa xe · Thay nhớt", sign: "#f2c21a", ink: "#1d1d1d", kind: "open", in0: "#4a4640", in1: "#1b1a18", awn: "#3a5f8a", tyres: true },
         { name: "SIÊU THỊ MINI", sub: "Mở cửa 24/7", sign: "#12813f", ink: "#ffffff", kind: "glass", in0: "#f6f6ee", in1: "#c7cbb7", shelves: true },
+        { name: "BÁNH MÌ CÔ LAN", sub: "Patê · Chả · Trứng", sign: "#f2c21a", ink: "#b3261e", kind: "open", in0: "#8a7a5a", in1: "#33291c", awn: "#e2b21c" },
+        { name: "TRÀ SỮA · KEM", sub: "Mua 2 tặng 1", sign: "#e86a9a", ink: "#ffffff", kind: "glass", in0: "#fff1f5", in1: "#e3c2cd" },
+        { name: "BÚN RIÊU CUA", sub: "Bánh đa cua · Miến trộn", sign: "#c1201a", ink: "#ffffff", kind: "open", in0: "#86694a", in1: "#35271b", awn: "#c1201a", stall: true },
+        { name: "CẮT TÓC NAM", sub: "Gội · Cạo · Nhuộm", sign: "#1f3f78", ink: "#ffffff", kind: "glass", in0: "#eef2f6", in1: "#b9c3cf" },
+        { name: "TẠP HÓA MINH ANH", sub: "Bia · Nước ngọt · Thuốc lá", sign: "#1f7a45", ink: "#fff3c2", kind: "open", in0: "#77705f", in1: "#2a261d", awn: "#1f7a45", shelves: true },
+        { name: "VÀNG BẠC KIM THÀNH", sub: "Mua bán · Cầm đồ", sign: "#b3261e", ink: "#ffd84a", kind: "glass", in0: "#fff6d6", in1: "#d9c486", shelves: true },
+        { name: "PHOTOCOPY · IN ẤN", sub: "In màu · Ép plastic", sign: "#1c56b0", ink: "#ffe14a", kind: "glass", in0: "#f2f5f9", in1: "#c2ccd8" },
+        { name: "CƠM TẤM SƯỜN BÌ", sub: "Cơm gà · Canh chua", sign: "#e2731c", ink: "#ffffff", kind: "open", in0: "#8a6f4c", in1: "#372a1c", awn: "#e2b21c", stall: true },
       ];
       SHOPS.forEach((s, b) => {
         const x = b * 256;
@@ -817,7 +828,7 @@ export function setupCity(o) {
           g.lineWidth = 2;
           g.strokeRect(x + 9, 7, 238, 48);
           g.fillStyle = s.ink;
-          g.font = `bold ${s.name.length > 11 ? 22 : 27}px sans-serif`;
+          g.font = `bold ${s.name.length > 15 ? 18 : s.name.length > 11 ? 22 : 27}px sans-serif`;
           g.textAlign = "center";
           g.fillText(s.name, x + 128, s.sub ? 32 : 40);
           if (s.sub) {
@@ -903,7 +914,7 @@ export function setupCity(o) {
               g.fillStyle = "#3a3a3a";
               g.fillRect(ox + dx - 9, top + 110, 18, 42);
             }
-          if (s.kind === "open" && !s.tyres) {
+          if (s.kind === "open" && !s.tyres && !s.shelves) {
             // low tables and stools just inside, a counter at the back
             g.fillStyle = "#5a4634";
             g.fillRect(ox + 130, top + 50, 90, 46);
@@ -970,7 +981,7 @@ export function setupCity(o) {
         g.fillRect(x, h - 8, 256, 8);
       });
     });
-    t.repeat.set(1 / 2, 1); // the wall's uvs count four bays a unit
+    t.repeat.set(1 / 4, 1); // the wall's uvs count four bays a unit, the strip holds sixteen
     return t;
   };
   // a hall (a church's nave, a pagoda, a school's or a ministry's front): plain plaster with a plinth and a cornice, one
@@ -1629,6 +1640,7 @@ export function setupCity(o) {
     CITY.poiShown = new Map();
     CITY.kinds = {};
     const B = { shopG: bucket(), shopU: bucket(), block: bucket(), hall: bucket(), glass: bucket(), roof: bucket() };
+    const bays = []; // the shophouses' ground-floor bays: x, z, facing, trade
     const tanks = [];
     for (const b of D.buildings) {
       let pts = b.pts.map(toO);
@@ -1744,9 +1756,13 @@ export function setupCity(o) {
         else if (civic && h < 9) quadWall(B.hall, a, c, G0, G0 + h, u0, u1, 0, 1, col, 0.9);
         else if (tower) quadWall(B.glass, a, c, G0, G0 + h, u0, u1, 0, h / 3.4, col, 0.8);
         else if (shop) {
-          // the ground floor's shops: 4 m high, the strip of four trades shifted per building
-          const off = (seed % 4) * 0.25;
+          // the ground floor's shops: 4 m high, the strip of sixteen trades shifted per building
+          const first = seed % 16,
+            off = first * 0.25;
           quadWall(B.shopG, a, c, G0, G0 + 4, u0 / 4 + off, u1 / 4 + off, 0, 1, col, 0.75);
+          // each whole bay of the wall: its middle, the way it faces, its trade (the street's solid things, streetkit.js)
+          for (let d = (4 - (u % 4)) % 4; d + 4 <= L + 0.01; d += 4)
+            bays.push([a[0] + ((c[0] - a[0]) * (d + 2)) / L, a[1] + ((c[1] - a[1]) * (d + 2)) / L, Math.atan2(c[1] - a[1], -(c[0] - a[0])), 15 - ((Math.round((u + d) / 4) + first) % 16)]); // (the rings run clockwise here: out is to the right of a to c, and the strip reads from c to a)
           quadWall(B.shopU, a, c, G0 + 4, G0 + h, u0, u1, 0, (h - 4) / 3.3, col, 1);
         } else quadWall(B.block, a, c, G0, G0 + h, u0, u1, 0, h / 3.3, col, 0.78);
         u += L;
@@ -1888,10 +1904,10 @@ export function setupCity(o) {
     // The street's instanced things in 200 m cells, each drawn only within `far` m of the player (stepCity) and culled by
     // the camera's view: all 21,000 trees at once halved the frame rate (measured 2026-11-23: 18 against 42 a second).
     CITY.chunks = [];
-    const chunked = (parent, geo, mat, list, place, far, colour) => {
+    const chunked = (parent, geo, mat, list, place, far, colour, cell = 200) => {
       const cells = new Map();
       for (const it of list) {
-        const k = Math.floor(it[0] / 200) + "," + Math.floor(it[1] / 200);
+        const k = Math.floor(it[0] / cell) + "," + Math.floor(it[1] / cell);
         (cells.get(k) ?? cells.set(k, []).get(k)).push(it);
       }
       const made = [];
@@ -1904,8 +1920,8 @@ export function setupCity(o) {
           if (colour) m.setColorAt(i, colour(it));
         });
         m.computeBoundingSphere();
-        const [cx, cz] = k.split(",").map((v) => +v * 200 + 100);
-        CITY.chunks.push({ m, cx, cz, far2: (far + 142) ** 2 }); // to the cell's far corner
+        const [cx, cz] = k.split(",").map((v) => +v * cell + cell / 2);
+        CITY.chunks.push({ m, cx, cz, far2: (far + cell * 0.71) ** 2 }); // to the cell's far corner
         parent.add(m);
       }
       return made;
@@ -2073,6 +2089,97 @@ export function setupCity(o) {
       }
     }
     const inst = (geo, mat, list, place, colour) => chunked(fine, geo, mat, list, place, 170, colour);
+    // The street at eye level (streetkit.js): before every shop bay that has pavement its trade's solid things, a kerb
+    // along every carriageway, no-parking signs and electrical cabinets. In cells of 50 m, drawn within some 110 m.
+    {
+      const kit = streetKit(canvasTex);
+      // by night the shops' own light falls on what stands before them (and the light boxes glow)
+      Object.assign(kit.mat, { emissive: new THREE.Color(0xffffff), emissiveMap: kit.mat.map, emissiveIntensity: 0 });
+      NIGHT.extra.push([kit.mat, 0.22]);
+      const near = (geo, list, place) => chunked(fine, geo, kit.mat, list, place, 75, null, 50).forEach((m) => ((m.castShadow = true), (m.receiveShadow = true))),
+        turned = ([x, z, a]) => mat4.compose(ps.set(x, G0 + 0.03, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(1, 1, 1));
+      const open = bays.filter(([x, z, a]) => {
+        const px = x + Math.sin(a) * 1.3,
+          pz = z + Math.cos(a) * 1.3;
+        // pavement before it, and more than a gap between two houses
+        return !inside([px, pz]) && !gridHit(px, pz) && !onRoad(px, pz) && !gridHit(x + Math.sin(a) * 3, z + Math.cos(a) * 3);
+      });
+      // OSM draws some houses twice (a building and its part), their bays out of step: of two bays that overlap on
+      // one frontage the one farther out stays
+      {
+        const cells = new Map(),
+          key = (x, z) => Math.floor(x / 4) + "," + Math.floor(z / 4),
+          out = (b) => b[0] * Math.sin(b[2]) + b[1] * Math.cos(b[2]);
+        open.sort((p, r) => out(r) - out(p)); // (only bays facing the same way are compared: `out` orders them)
+        const kept = [];
+        for (const b of open) {
+          let clash = false;
+          for (let i = -1; i <= 1 && !clash; i++)
+            for (let j = -1; j <= 1 && !clash; j++)
+              for (const o2 of cells.get(key(b[0] + i * 4, b[1] + j * 4)) ?? [])
+                if (Math.hypot(o2[0] - b[0], o2[1] - b[1]) < 3.4 && Math.cos(o2[2] - b[2]) > 0.9) {
+                  clash = true;
+                  break;
+                }
+          if (clash) continue;
+          kept.push(b);
+          const k = key(b[0], b[1]);
+          (cells.get(k) ?? cells.set(k, []).get(k)).push(b);
+        }
+        open.length = 0;
+        open.push(...kept);
+      }
+      kit.trades.forEach((geo, t) => near(geo, open.filter((b) => b[3] === t), turned));
+      CITY.bays = open.length;
+      CITY.baysAt = open; // for the checks
+      const kerbs = [],
+        signs = [],
+        cabinets = [];
+      let n = 0;
+      for (const r of D.roads) {
+        if (r.bridge || r.w < 5) continue;
+        const pts = r.pts.map(toO);
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [ax, az] = pts[i],
+            [bx, bz] = pts[i + 1],
+            L = Math.hypot(bx - ax, bz - az);
+          if (L < 2) continue;
+          const ux = (bx - ax) / L,
+            uz = (bz - az) / L,
+            yaw = Math.atan2(-uz, ux);
+          for (const s of [-1, 1]) {
+            // pavement beside the carriageway here? (not another road, not the office's own ground)
+            const free = (d, off) => {
+              const x = ax + ux * d - uz * off * s,
+                z = az + uz * d + ux * off * s;
+              return !inside([x, z]) && !onRoad(x, z) && [x, z];
+            };
+            let from = null;
+            for (let d = 0; d <= L + 1.99; d += 2) {
+              const ok = d <= L && free(Math.min(d, L), r.w / 2 + 1.2);
+              if (ok && from === null) from = d;
+              if (!ok && from !== null) {
+                const to = Math.min(d - 2, L),
+                  mid = (from + to) / 2;
+                if (to - from >= 2) kerbs.push([ax + ux * mid - uz * (r.w / 2 + 0.08) * s, az + uz * mid + ux * (r.w / 2 + 0.08) * s, yaw, to - from]);
+                from = null;
+              }
+            }
+            for (let d = 9; d < L - 4; d += 14) {
+              n++;
+              const at = n % 3 === 0 && free(d, r.w / 2 + 0.5);
+              if (at && !gridHit(at[0], at[1])) signs.push([at[0], at[1], Math.atan2(-ux * s, -uz * s)]); // read by who drives up on this side
+              const cb = n % 9 === 4 && free(d, r.w / 2 + 0.75);
+              if (cb && !gridHit(cb[0], cb[1])) cabinets.push([cb[0], cb[1], Math.atan2(uz * s, -ux * s)]); // its doors to the road
+            }
+          }
+        }
+      }
+      near(kit.kerb, kerbs, ([x, z, a, len]) => mat4.compose(ps.set(x, G0 + 0.02, z), q.setFromAxisAngle(sc.set(0, 1, 0), a), sc.set(len, 1, 1)));
+      near(kit.noPark, signs, turned);
+      near(kit.cabinet, cabinets, turned);
+      CITY.kerbs = kerbs.length;
+    }
     // bus stops on the widest streets, one about every 380 m on alternating sides: a shelter with a glass back, a
     // bench, an advertising panel and the blue stop sign, open to the road
     {

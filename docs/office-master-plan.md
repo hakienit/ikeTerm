@@ -530,6 +530,19 @@ ngoài vẫn giả và nhỏ quá".
   (`cityRide.blocked`), the engine is a low saw whose pitch follows the speed (`walk/sound.js`), and the lobby
   armchair and the chairs of free desks are seats.
   Still open: the traffic's vehicles do not queue behind each other; a seated agent's chair is theirs.
+- [ ] **H7 The street at eye level** (user, 2026-11-24, with a reference: a hand-built Hanoi block in Unreal, where
+  the likeness comes from what stands within 30 m of the player; "dựng ngay đi, chân thật nhất có thể").
+  First pass done 2026-11-24. `world/streetkit.js`: one drawn atlas and, for each of the sixteen trades of the
+  shopfront strip, a merged kit of solid things set before every shop bay that has pavement (about 75,000 bays, in
+  cells of 50 m, drawn within some 110 m): the party wall's pilaster, the doorstep, a striped awning, the light-box
+  sign that sticks out, and the trade's goods (drinks fridges, an ice-cream freezer, snack racks, crates, boxes, low
+  tables and stools, a bánh mì cart, tyres, a grill, pot plants, a menu board, the flag). Kerbs along every
+  carriageway, no-parking signs on banded posts, electrical cabinets. The shopfront strip is drawn at twice the
+  detail and holds sixteen trades instead of eight. By night the kit takes the shops' light. Cost measured in the
+  test browser: about 0.5 ms a frame.
+  Open: everything is drawn in code, not scanned (no photo materials on the props); the player walks through the
+  goods; no fallen leaves, no meters and cable coils on the poles, no people at the stalls; the painted shop insides
+  stay flat; the upper floors are unchanged.
 
 ## Skipped, with the reason
 
