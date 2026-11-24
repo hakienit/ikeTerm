@@ -753,8 +753,10 @@ export function buildPier(pts, y, wet, hearts) {
   const sgn = area > 0 ? 1 : -1,
     rp = [],
     ru = [],
-    posts = [];
-  let run = 0;
+    posts = [],
+    piles = [];
+  let run = 0,
+    entry = null;
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i],
       b = pts[(i + 1) % pts.length],
@@ -762,7 +764,11 @@ export function buildPier(pts, y, wet, hearts) {
     if (L < 0.3) continue;
     const nx = ((b[1] - a[1]) / L) * sgn,
       nz = (-(b[0] - a[0]) / L) * sgn;
-    if (!wet((a[0] + b[0]) / 2 + nx * 1.5, (a[1] + b[1]) / 2 + nz * 1.5)) continue; // the way in from the bank
+    if (!wet((a[0] + b[0]) / 2 + nx * 1.5, (a[1] + b[1]) / 2 + nz * 1.5)) {
+      if (L > (entry?.L ?? 2)) entry = { L, x: (a[0] + b[0]) / 2, z: (a[1] + b[1]) / 2, ry: Math.atan2(-(b[1] - a[1]), b[0] - a[0]) };
+      continue; // the way in from the bank
+    }
+    for (let d = 1; d < L; d += 5) piles.push([a[0] + ((b[0] - a[0]) * d) / L - nx * 0.5, a[1] + ((b[1] - a[1]) * d) / L - nz * 0.5]);
     const P = [
         [a[0], y, a[1]],
         [b[0], y, b[1]],
@@ -855,6 +861,40 @@ export function buildPier(pts, y, wet, hearts) {
     lamp.frustumCulled = false;
     G.add(lamp);
     G.userData.glow = [[lampM, 2]];
+  }
+  // the concrete piles it stands on, along its edges over the water
+  {
+    const pm = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.22, 3.4, 8).translate(0, -1.9, 0), new THREE.MeshStandardMaterial({ color: 0x8d8a84, roughness: 0.9 }), Math.max(1, piles.length));
+    piles.forEach(([x, z], i) => pm.setMatrixAt(i, m4.makeTranslation(x, y, z)));
+    pm.count = piles.length;
+    pm.frustumCulled = false;
+    G.add(pm);
+  }
+  // the Love Bridge's way in: a gate of two posts under one big red heart
+  if (hearts && entry) {
+    const gate = new THREE.Group(),
+      hs = new THREE.Shape(),
+      redG = G.userData.glow[0][0];
+    hs.moveTo(0, -0.42);
+    hs.bezierCurveTo(-0.7, 0.05, -0.42, 0.55, 0, 0.22);
+    hs.bezierCurveTo(0.42, 0.55, 0.7, 0.05, 0, -0.42);
+    const hole = new THREE.Path();
+    hole.moveTo(0, -0.26);
+    hole.bezierCurveTo(-0.5, 0.06, -0.3, 0.42, 0, 0.14);
+    hole.bezierCurveTo(0.3, 0.42, 0.5, 0.06, 0, -0.26);
+    hs.holes.push(hole);
+    const big = new THREE.Mesh(new THREE.ExtrudeGeometry(hs, { depth: 0.08, bevelEnabled: false }).translate(0, 0, -0.04), redG);
+    big.scale.setScalar(4.4);
+    big.position.y = 4.4;
+    gate.add(big);
+    for (const sx of [-1.7, 1.7]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 3.2, 8).translate(0, 1.6, 0), dark);
+      post.position.x = sx;
+      gate.add(post);
+    }
+    gate.position.set(entry.x, y, entry.z);
+    gate.rotation.y = entry.ry;
+    G.add(gate);
   }
   G.userData.posts = posts.length;
   return G;
@@ -1065,7 +1105,13 @@ export function buildKite(pts, y) {
   shell.castShadow = shell.receiveShadow = true;
   const G = new THREE.Group();
   G.add(shell);
-  // the four legs: each flares from its foot up into the shell
+  // the four legs: each flares from its foot up into the shell, the same open lattice (one sees through them)
+  const legTex = lattice.clone();
+  legTex.repeat.set(9, 5);
+  legTex.needsUpdate = true;
+  const legM = white.clone();
+  legM.map = legM.emissiveMap = legTex;
+  legM.emissive = white.emissive;
   const ux = Math.cos(th0),
     uz = Math.sin(th0),
     legs = [];
@@ -1074,13 +1120,13 @@ export function buildKite(pts, y) {
       const x = c[0] + ux * a - uz * b,
         z = c[1] + uz * a + ux * b,
         h = top * (1 - (Math.hypot(a, b) / (far / 2)) ** 2 * 0.5); // about where the shell passes over it
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 0.55, h, 10, 1, true).translate(0, h / 2, 0), white);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 0.5, h, 14, 1, true).translate(0, h / 2, 0), legM);
       leg.position.set(x, y, z);
       leg.castShadow = true;
       G.add(leg);
       legs.push([x, z]);
     }
-  G.userData = { at: c, top, legs, glow: [[white, 0.9]] };
+  G.userData = { at: c, top, legs, glow: [[white, 0.9], [legM, 0.9]] };
   return G;
 }
 
@@ -1136,7 +1182,18 @@ export function buildBoat() {
   const G = new THREE.Group(),
     white = new THREE.MeshStandardMaterial({ color: 0xf2f1ec, roughness: 0.5 }),
     hullM = new THREE.MeshStandardMaterial({ color: 0x8a1f1c, roughness: 0.6 }),
-    glass = new THREE.MeshStandardMaterial({ color: 0x1c2f44, roughness: 0.15, metalness: 0.4, emissive: 0xffd9a0, emissiveIntensity: 0 }),
+    panes = canvasTex(256, 64, (g) => {
+      // a row of windows in white frames
+      g.fillStyle = "#f2f1ec";
+      g.fillRect(0, 0, 256, 64);
+      for (let k = 0; k < 8; k++) {
+        g.fillStyle = "#1c2f44";
+        g.fillRect(k * 32 + 4, 10, 24, 44);
+        g.fillStyle = "rgba(255,255,255,0.18)";
+        g.fillRect(k * 32 + 4, 10, 24, 12);
+      }
+    }),
+    glass = new THREE.MeshStandardMaterial({ map: panes, roughness: 0.25, metalness: 0.2, emissive: 0xffd9a0, emissiveMap: panes, emissiveIntensity: 0 }),
     gold = new THREE.MeshStandardMaterial({ color: 0xd9a52b, roughness: 0.35, metalness: 0.7, emissive: 0xffb03a, emissiveIntensity: 0 });
   const plan = new THREE.Shape([
     [-2.7, -11],
@@ -1162,6 +1219,48 @@ export function buildBoat() {
   box(4.56, 1.0, 9.8, 4.9, -3.5, glass);
   box(5.2, 0.14, 12.5, 6.1, -3.2, hullM); // the canopy over the top deck
   box(0.5, 1.6, 0.5, 2.2, 10.2, gold); // the prow's neck
+  panes.colorSpace = THREE.SRGBColorSpace;
+  panes.repeat.set(2, 1);
+  // rails round the fore deck, the top deck and the stern; a mast with the flag; benches up top; life rings
+  const steel = new THREE.MeshStandardMaterial({ color: 0xdfe3e6, roughness: 0.3, metalness: 0.7 }),
+    V = (x, y, z) => new THREE.Vector3(x, y, z),
+    loop = (pts, y, h) => {
+      const out = [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [ax, az] = pts[i],
+          [bx, bz] = pts[i + 1];
+        out.push([V(ax, y + h, az), V(bx, y + h, bz)], [V(ax, y + h / 2, az), V(bx, y + h / 2, bz)], [V(ax, y, az), V(ax, y + h, az)]);
+      }
+      return out;
+    };
+  G.add(
+    rodsMesh(
+      [
+        ...loop([[-2.5, 5], [-1.5, 9.4], [0, 11.6], [1.5, 9.4], [2.5, 5]], 1.25, 0.95),
+        ...loop([[-2.25, -8.7], [-2.25, 1.7], [2.25, 1.7], [2.25, -8.7], [-2.25, -8.7]], 5.85, 0.0),
+        ...loop([[-2.6, -10.8], [2.6, -10.8]], 1.25, 0.95),
+        [V(0, 6.1, -1), V(0, 9.2, -1)],
+        ...[-2.5, 2.5].flatMap((x) => [-8, -3, 2].map((z) => [V(x, 6.1, z), V(x, 3.6, z)])), // the canopy's posts
+      ],
+      0.035,
+      steel,
+    ),
+  );
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.8), new THREE.MeshStandardMaterial({ color: 0xda251d, side: THREE.DoubleSide, roughness: 0.8 }));
+  flag.position.set(0, 8.7, -1.65);
+  flag.rotation.y = Math.PI / 2;
+  G.add(flag);
+  for (const sd of [-1, 1]) {
+    for (const z of [-7, -1]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.09, 6, 14), new THREE.MeshStandardMaterial({ color: 0xe2501c, roughness: 0.6 }));
+      ring.position.set(sd * 2.56, 2.2, z);
+      ring.rotation.y = Math.PI / 2;
+      G.add(ring);
+    }
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.45, 8), hullM);
+    bench.position.set(sd * 1.6, 3.9, -3.4);
+    G.add(bench);
+  }
   const head = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.8, 6).rotateX(Math.PI / 2.6), gold);
   head.position.set(0, 3.2, 10.8);
   G.add(head);

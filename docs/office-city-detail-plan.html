@@ -17,6 +17,7 @@ p.lead { color:var(--muted); margin:0 0 6px; max-width:75ch; }
 .item h3 { margin:0 0 6px; font-size:16px; }
 .tag { display:inline-block; font-size:12px; border:1px solid currentColor; border-radius:99px; padding:0 8px; margin-left:6px; vertical-align:2px; }
 .hi { color:var(--hi); } .mid { color:var(--mid); } .wait { color:var(--wait); } .todo { color:var(--todo); }
+.pair { display:grid; grid-template-columns:1fr 1fr; gap:6px; } .pair figure { margin:0; } .pair figcaption { font-size:12px; color:var(--muted); } .ok { color:#1f7a45; } @media (prefers-color-scheme: dark) { .ok { color:#7fd6a0; } }
 dl { margin:0; } dt { font-weight:600; margin-top:8px; } dd { margin:0; color:var(--muted); }
 dialog { padding:0; border:0; background:transparent; max-width:96vw; } dialog img { max-width:96vw; max-height:92vh; display:block; border-radius:8px; } dialog::backdrop { background:rgba(0,0,0,.85); }
 </style>
@@ -25,72 +26,72 @@ dialog { padding:0; border:0; background:transparent; max-width:96vw; } dialog i
 <main>
 <h1>Kế hoạch làm chi tiết khu sông Hàn</h1>
 <p class="lead">Lập ngày 24/11/2026 từ 20 ảnh chụp cận cảnh trong app. Mỗi mục có ảnh hiện trạng, chỗ còn thô và việc sẽ làm. Bấm vào ảnh để phóng to.</p>
-<p class="lead">Thứ tự đề xuất: các mục ưu tiên Cao trước, theo nhóm A, D, B, C. Trạng thái mọi mục hiện là chưa làm.</p>
+<p class="lead">Thứ tự đề xuất: các mục ưu tiên Cao trước, theo nhóm A, D, B, C. Đã làm 13 trên 15 mục (24/11/2026); còn B4 chờ ảnh và D2 chưa làm nội thất.</p>
 
 <h2>A. Gầm và mặt các cây cầu</h2>
 <section class="item" id="A1">
-  <img src="ui-sandbox/2026-11-24-city-detail-plan/01-dragon-body.jpg" alt="Hiện trạng: Gầm Cầu Rồng" loading="lazy">
+  <div class="pair"><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/01-dragon-body.jpg" alt="Hiện trạng: Gầm Cầu Rồng" loading="lazy"><figcaption>Trước</figcaption></figure><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/after-A1.jpg" alt="Sau khi làm" loading="lazy"><figcaption>Sau</figcaption></figure></div>
   <div>
-    <h3>A1. Gầm Cầu Rồng <span class="tag hi">Ưu tiên: Cao</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Gầm cầu là một mặt đen phẳng, không có dầm. Thân rồng chui xuống dưới mặt cầu lộ ra thành các tấm vàng trơn.</dd><dt>Sẽ làm</dt><dd>Thêm dầm hộp và dầm ngang dưới bản mặt cầu, gối cầu trên trụ, vật liệu bê tông có vệt nước. Thân rồng ở đoạn dưới mặt cầu có bản giằng và chân đế thép.</dd></dl>
+    <h3>A1. Gầm Cầu Rồng <span class="tag hi">Ưu tiên: Cao</span> <span class="tag ok">Đã làm 24/11</span></h3>
+    <dl><dt>Hiện trạng</dt><dd>Gầm cầu là một mặt đen phẳng, không có dầm. Thân rồng chui xuống dưới mặt cầu lộ ra thành các tấm vàng trơn.</dd><dt>Sẽ làm</dt><dd>Thêm dầm hộp và dầm ngang dưới bản mặt cầu, gối cầu trên trụ, vật liệu bê tông có vệt nước. Thân rồng ở đoạn dưới mặt cầu có bản giằng và chân đế thép.</dd><dt>Đã làm</dt><dd>Dầm hộp và dầm ngang dưới bản mặt cầu, gờ mép cầu; vây rồng không còn ở đoạn chui dưới mặt cầu.</dd></dl>
   </div>
 </section>
 <section class="item" id="A2">
-  <img src="ui-sandbox/2026-11-24-city-detail-plan/02-dragon-pier.jpg" alt="Hiện trạng: Trụ và mép Cầu Rồng nhìn từ bờ" loading="lazy">
+  <div class="pair"><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/02-dragon-pier.jpg" alt="Hiện trạng: Trụ và mép Cầu Rồng nhìn từ bờ" loading="lazy"><figcaption>Trước</figcaption></figure><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/after-A2.jpg" alt="Sau khi làm" loading="lazy"><figcaption>Sau</figcaption></figure></div>
   <div>
-    <h3>A2. Trụ và mép Cầu Rồng nhìn từ bờ <span class="tag hi">Ưu tiên: Cao</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Trụ gần như không thấy, mép cầu là một dải xám mỏng. Chưa có dàn đèn LED và ống phun nước dọc mép.</dd><dt>Sẽ làm</dt><dd>Trụ có mũ trụ và thân vát theo ảnh thật; mép cầu có gờ chắn, hộp kỹ thuật, dãy đèn chiếu; chân trụ có bệ chống va.</dd></dl>
+    <h3>A2. Trụ và mép Cầu Rồng nhìn từ bờ <span class="tag hi">Ưu tiên: Cao</span> <span class="tag ok">Đã làm 24/11</span></h3>
+    <dl><dt>Hiện trạng</dt><dd>Trụ gần như không thấy, mép cầu là một dải xám mỏng. Chưa có dàn đèn LED và ống phun nước dọc mép.</dd><dt>Sẽ làm</dt><dd>Trụ có mũ trụ và thân vát theo ảnh thật; mép cầu có gờ chắn, hộp kỹ thuật, dãy đèn chiếu; chân trụ có bệ chống va.</dd><dt>Đã làm</dt><dd>Trụ có mũ trụ, gờ mép cầu hai bên. Chưa có dàn đèn LED và ống phun nước.</dd></dl>
   </div>
 </section>
 <section class="item" id="A3">
-  <img src="ui-sandbox/2026-11-24-city-detail-plan/05-han-deck.jpg" alt="Hiện trạng: Mặt cầu Sông Hàn" loading="lazy">
+  <div class="pair"><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/05-han-deck.jpg" alt="Hiện trạng: Mặt cầu Sông Hàn" loading="lazy"><figcaption>Trước</figcaption></figure><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/after-A3.jpg" alt="Sau khi làm" loading="lazy"><figcaption>Sau</figcaption></figure></div>
   <div>
-    <h3>A3. Mặt cầu Sông Hàn <span class="tag hi">Ưu tiên: Cao</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Mặt cầu là nhựa trơn: không vạch làn, không lề đi bộ, không lan can, không đèn. Chân tháp cắm thẳng vào mặt đường.</dd><dt>Sẽ làm</dt><dd>Lề đi bộ hai bên có lan can thép xanh, vạch làn, bệ chân tháp bằng thép có bu lông, đèn cầu, hộp neo cáp dọc mép.</dd></dl>
+    <h3>A3. Mặt cầu Sông Hàn <span class="tag hi">Ưu tiên: Cao</span> <span class="tag ok">Đã làm 24/11</span></h3>
+    <dl><dt>Hiện trạng</dt><dd>Mặt cầu là nhựa trơn: không vạch làn, không lề đi bộ, không lan can, không đèn. Chân tháp cắm thẳng vào mặt đường.</dd><dt>Sẽ làm</dt><dd>Lề đi bộ hai bên có lan can thép xanh, vạch làn, bệ chân tháp bằng thép có bu lông, đèn cầu, hộp neo cáp dọc mép.</dd><dt>Đã làm</dt><dd>Lề gạch đỏ, lan can thép xanh, vạch làn và vạch đôi giữa, đèn cầu, đế thép ở chân tháp, giằng ngang giữa bốn chân.</dd></dl>
   </div>
 </section>
 <section class="item" id="A4">
-  <img src="ui-sandbox/2026-11-24-city-detail-plan/06-han-pier.jpg" alt="Hiện trạng: Trụ quay cầu Sông Hàn" loading="lazy">
+  <div class="pair"><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/06-han-pier.jpg" alt="Hiện trạng: Trụ quay cầu Sông Hàn" loading="lazy"><figcaption>Trước</figcaption></figure><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/after-A4.jpg" alt="Sau khi làm" loading="lazy"><figcaption>Sau</figcaption></figure></div>
   <div>
-    <h3>A4. Trụ quay cầu Sông Hàn <span class="tag mid">Ưu tiên: Vừa</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Trụ quay là khối trắng trơn; các trụ khác là hộp xám.</dd><dt>Sẽ làm</dt><dd>Trụ quay có vành ray, cửa sổ phòng máy, lan can vòng; trụ thường có mũ và vát cạnh; thêm phao báo luồng.</dd></dl>
+    <h3>A4. Trụ quay cầu Sông Hàn <span class="tag mid">Ưu tiên: Vừa</span> <span class="tag ok">Đã làm 24/11</span></h3>
+    <dl><dt>Hiện trạng</dt><dd>Trụ quay là khối trắng trơn; các trụ khác là hộp xám.</dd><dt>Sẽ làm</dt><dd>Trụ quay có vành ray, cửa sổ phòng máy, lan can vòng; trụ thường có mũ và vát cạnh; thêm phao báo luồng.</dd><dt>Đã làm</dt><dd>Vành lan can quanh mũ trụ quay, bốn phao đỏ báo luồng, mũ và bệ chống va ở các trụ thường.</dd></dl>
   </div>
 </section>
 <section class="item" id="A5">
-  <img src="ui-sandbox/2026-11-24-city-detail-plan/07-ttl-mast.jpg" alt="Hiện trạng: Mặt cầu và chân tháp Trần Thị Lý" loading="lazy">
+  <div class="pair"><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/07-ttl-mast.jpg" alt="Hiện trạng: Mặt cầu và chân tháp Trần Thị Lý" loading="lazy"><figcaption>Trước</figcaption></figure><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/after-A5.jpg" alt="Sau khi làm" loading="lazy"><figcaption>Sau</figcaption></figure></div>
   <div>
-    <h3>A5. Mặt cầu và chân tháp Trần Thị Lý <span class="tag hi">Ưu tiên: Cao</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Mặt cầu trơn, không lan can, không đèn. Chân tháp là cột trắng trơn, dây văng cắm thẳng xuống nhựa.</dd><dt>Sẽ làm</dt><dd>Dải phân cách giữa có hộp neo cáp, lan can inox hai bên, lề đi bộ, đèn; chân tháp có khớp cầu và bệ như ảnh thật; tháp có cửa thang và các đốt.</dd></dl>
+    <h3>A5. Mặt cầu và chân tháp Trần Thị Lý <span class="tag hi">Ưu tiên: Cao</span> <span class="tag ok">Đã làm 24/11</span></h3>
+    <dl><dt>Hiện trạng</dt><dd>Mặt cầu trơn, không lan can, không đèn. Chân tháp là cột trắng trơn, dây văng cắm thẳng xuống nhựa.</dd><dt>Sẽ làm</dt><dd>Dải phân cách giữa có hộp neo cáp, lan can inox hai bên, lề đi bộ, đèn; chân tháp có khớp cầu và bệ như ảnh thật; tháp có cửa thang và các đốt.</dd><dt>Đã làm</dt><dd>Lề, lan can inox, vạch làn, đèn; chân tháp đứng trên khớp cầu thép và bệ; các đốt đúc trên thân tháp. Chưa có hộp neo cáp.</dd></dl>
   </div>
 </section>
 <section class="item" id="A6">
-  <img src="ui-sandbox/2026-11-24-city-detail-plan/19-terrace.jpg" alt="Hiện trạng: Sân ngắm ở mố đông Cầu Rồng" loading="lazy">
+  <div class="pair"><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/19-terrace.jpg" alt="Hiện trạng: Sân ngắm ở mố đông Cầu Rồng" loading="lazy"><figcaption>Trước</figcaption></figure><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/after-A6.jpg" alt="Sau khi làm" loading="lazy"><figcaption>Sau</figcaption></figure></div>
   <div>
-    <h3>A6. Sân ngắm ở mố đông Cầu Rồng <span class="tag mid">Ưu tiên: Vừa</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Là một trống bê tông trơn, không lên được.</dd><dt>Sẽ làm</dt><dd>Bậc thang và dốc lên, lan can, ghế, nền lát; cho người chơi đi lên được.</dd></dl>
+    <h3>A6. Sân ngắm ở mố đông Cầu Rồng <span class="tag mid">Ưu tiên: Vừa</span> <span class="tag ok">Đã làm 24/11</span></h3>
+    <dl><dt>Hiện trạng</dt><dd>Là một trống bê tông trơn, không lên được.</dd><dt>Sẽ làm</dt><dd>Bậc thang và dốc lên, lan can, ghế, nền lát; cho người chơi đi lên được.</dd><dt>Đã làm</dt><dd>Dốc lên, mặt sân lát, ghế; người chơi đi lên được (chưa thử bằng test đi bộ).</dd></dl>
   </div>
 </section>
 
 <h2>B. Hai bờ sông</h2>
 <section class="item" id="B1">
-  <img src="ui-sandbox/2026-11-24-city-detail-plan/18-landing.jpg" alt="Hiện trạng: Bến tàu và tàu du lịch" loading="lazy">
+  <div class="pair"><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/18-landing.jpg" alt="Hiện trạng: Bến tàu và tàu du lịch" loading="lazy"><figcaption>Trước</figcaption></figure><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/after-B1.jpg" alt="Sau khi làm" loading="lazy"><figcaption>Sau</figcaption></figure></div>
   <div>
-    <h3>B1. Bến tàu và tàu du lịch <span class="tag hi">Ưu tiên: Cao</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Tàu là các hộp trắng xếp chồng; cầu phao là một tấm xám.</dd><dt>Sẽ làm</dt><dd>Tàu có cửa sổ từng ô, lan can boong, ghế, mái bạt, đầu rồng ở mũi; cầu phao có cọc neo, cầu dẫn, mái che, quầy vé.</dd></dl>
+    <h3>B1. Bến tàu và tàu du lịch <span class="tag hi">Ưu tiên: Cao</span> <span class="tag ok">Đã làm 24/11</span></h3>
+    <dl><dt>Hiện trạng</dt><dd>Tàu là các hộp trắng xếp chồng; cầu phao là một tấm xám.</dd><dt>Sẽ làm</dt><dd>Tàu có cửa sổ từng ô, lan can boong, ghế, mái bạt, đầu rồng ở mũi; cầu phao có cọc neo, cầu dẫn, mái che, quầy vé.</dd><dt>Đã làm</dt><dd>Tàu có cửa sổ từng ô, lan can boong, cột cờ, phao cứu sinh, ghế boong trên; bến có cọc neo, cầu dẫn, quầy vé mái đỏ.</dd></dl>
   </div>
 </section>
 <section class="item" id="B2">
-  <img src="ui-sandbox/2026-11-24-city-detail-plan/13-love-entrance.jpg" alt="Hiện trạng: Cầu Tình Yêu nhìn từ sông" loading="lazy">
+  <div class="pair"><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/13-love-entrance.jpg" alt="Hiện trạng: Cầu Tình Yêu nhìn từ sông" loading="lazy"><figcaption>Trước</figcaption></figure><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/after-B2.jpg" alt="Sau khi làm" loading="lazy"><figcaption>Sau</figcaption></figure></div>
   <div>
-    <h3>B2. Cầu Tình Yêu nhìn từ sông <span class="tag mid">Ưu tiên: Vừa</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Trụ cầu dưới sàn chưa có; lối vào chưa có cổng.</dd><dt>Sẽ làm</dt><dd>Cọc bê tông dưới sàn, cổng chào hình tim ở lối vào, đèn dây, bệ chụp ảnh.</dd></dl>
+    <h3>B2. Cầu Tình Yêu nhìn từ sông <span class="tag mid">Ưu tiên: Vừa</span> <span class="tag ok">Đã làm 24/11</span></h3>
+    <dl><dt>Hiện trạng</dt><dd>Trụ cầu dưới sàn chưa có; lối vào chưa có cổng.</dd><dt>Sẽ làm</dt><dd>Cọc bê tông dưới sàn, cổng chào hình tim ở lối vào, đèn dây, bệ chụp ảnh.</dd><dt>Đã làm</dt><dd>Cọc bê tông dưới sàn, cổng trái tim lớn ở lối vào.</dd></dl>
   </div>
 </section>
 <section class="item" id="B3">
-  <img src="ui-sandbox/2026-11-24-city-detail-plan/09-walk-furniture.jpg" alt="Hiện trạng: Đồ đạc phố đi bộ" loading="lazy">
+  <div class="pair"><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/09-walk-furniture.jpg" alt="Hiện trạng: Đồ đạc phố đi bộ" loading="lazy"><figcaption>Trước</figcaption></figure><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/after-B3.jpg" alt="Sau khi làm" loading="lazy"><figcaption>Sau</figcaption></figure></div>
   <div>
-    <h3>B3. Đồ đạc phố đi bộ <span class="tag mid">Ưu tiên: Vừa</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Ghế, thùng rác, quầy đã có nhưng vật liệu trơn, quầy trống hàng ở mặt sau.</dd><dt>Sẽ làm</dt><dd>Vật liệu ảnh chụp cho đá và thép, hàng hóa trên quầy, biển giá, dù che, thêm xe đẩy và người bán.</dd></dl>
+    <h3>B3. Đồ đạc phố đi bộ <span class="tag mid">Ưu tiên: Vừa</span> <span class="tag ok">Đã làm 24/11</span></h3>
+    <dl><dt>Hiện trạng</dt><dd>Ghế, thùng rác, quầy đã có nhưng vật liệu trơn, quầy trống hàng ở mặt sau.</dd><dt>Sẽ làm</dt><dd>Vật liệu ảnh chụp cho đá và thép, hàng hóa trên quầy, biển giá, dù che, thêm xe đẩy và người bán.</dd><dt>Đã làm</dt><dd>Hàng hóa và bảng giá trên quầy. Vật liệu vẫn vẽ bằng code.</dd></dl>
   </div>
 </section>
 <section class="item" id="B4">
@@ -103,40 +104,40 @@ dialog { padding:0; border:0; background:transparent; max-width:96vw; } dialog i
 
 <h2>C. Công viên APEC và bảo tàng</h2>
 <section class="item" id="C1">
-  <img src="ui-sandbox/2026-11-24-city-detail-plan/10-apec-under.jpg" alt="Hiện trạng: Chân mái cánh diều" loading="lazy">
+  <div class="pair"><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/10-apec-under.jpg" alt="Hiện trạng: Chân mái cánh diều" loading="lazy"><figcaption>Trước</figcaption></figure><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/after-C1.jpg" alt="Sau khi làm" loading="lazy"><figcaption>Sau</figcaption></figure></div>
   <div>
-    <h3>C1. Chân mái cánh diều <span class="tag hi">Ưu tiên: Cao</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Chân mái là một nón trắng đặc rất lớn, che hết tầm nhìn dưới mái.</dd><dt>Sẽ làm</dt><dd>Chân vòm bằng lưới thép hở như phần mái, xòe dần lên; nền dưới mái lát đá, có hồ nước cạn và bậc ngồi.</dd></dl>
+    <h3>C1. Chân mái cánh diều <span class="tag hi">Ưu tiên: Cao</span> <span class="tag ok">Đã làm 24/11</span></h3>
+    <dl><dt>Hiện trạng</dt><dd>Chân mái là một nón trắng đặc rất lớn, che hết tầm nhìn dưới mái.</dd><dt>Sẽ làm</dt><dd>Chân vòm bằng lưới thép hở như phần mái, xòe dần lên; nền dưới mái lát đá, có hồ nước cạn và bậc ngồi.</dd><dt>Đã làm</dt><dd>Chân mái là lưới thép hở; dưới mái có nền lát và hồ nước cạn.</dd></dl>
   </div>
 </section>
 <section class="item" id="C2">
-  <img src="ui-sandbox/2026-11-24-city-detail-plan/11-apec-sculpture.jpg" alt="Hiện trạng: Vườn tượng" loading="lazy">
+  <div class="pair"><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/11-apec-sculpture.jpg" alt="Hiện trạng: Vườn tượng" loading="lazy"><figcaption>Trước</figcaption></figure><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/after-C2.jpg" alt="Sau khi làm" loading="lazy"><figcaption>Sau</figcaption></figure></div>
   <div>
-    <h3>C2. Vườn tượng <span class="tag mid">Ưu tiên: Vừa</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Tượng là khối hình học trên bệ xám; nền là một mảng xanh phẳng.</dd><dt>Sẽ làm</dt><dd>Lối đi uốn lượn, thảm cỏ có viền, bảng tên tác phẩm; tượng dựng theo ảnh từng tác phẩm.</dd></dl>
+    <h3>C2. Vườn tượng <span class="tag mid">Ưu tiên: Vừa</span> <span class="tag ok">Đã làm 24/11</span></h3>
+    <dl><dt>Hiện trạng</dt><dd>Tượng là khối hình học trên bệ xám; nền là một mảng xanh phẳng.</dd><dt>Sẽ làm</dt><dd>Lối đi uốn lượn, thảm cỏ có viền, bảng tên tác phẩm; tượng dựng theo ảnh từng tác phẩm.</dd><dt>Đã làm</dt><dd>Đường vòng lát đá quanh vườn tượng, bốn lối vào mái, bảng tên trước mỗi tượng. Tượng vẫn là khối hình học.</dd></dl>
   </div>
 </section>
 <section class="item" id="C3">
-  <img src="ui-sandbox/2026-11-24-city-detail-plan/12-cham-front.jpg" alt="Hiện trạng: Bảo tàng Chăm" loading="lazy">
+  <div class="pair"><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/12-cham-front.jpg" alt="Hiện trạng: Bảo tàng Chăm" loading="lazy"><figcaption>Trước</figcaption></figure><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/after-C3.jpg" alt="Sau khi làm" loading="lazy"><figcaption>Sau</figcaption></figure></div>
   <div>
-    <h3>C3. Bảo tàng Chăm <span class="tag mid">Ưu tiên: Vừa</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Chỉ có tường bao với cửa vòm; bên trong rỗng, mái phẳng.</dd><dt>Sẽ làm</dt><dd>Sân trong, hành lang cột, mái ngói thấp, vài bệ tượng Chăm; hình nhà theo ảnh vệ tinh thay cho đường viền khu đất.</dd></dl>
+    <h3>C3. Bảo tàng Chăm <span class="tag mid">Ưu tiên: Vừa</span> <span class="tag ok">Đã làm 24/11</span></h3>
+    <dl><dt>Hiện trạng</dt><dd>Chỉ có tường bao với cửa vòm; bên trong rỗng, mái phẳng.</dd><dt>Sẽ làm</dt><dd>Sân trong, hành lang cột, mái ngói thấp, vài bệ tượng Chăm; hình nhà theo ảnh vệ tinh thay cho đường viền khu đất.</dd><dt>Đã làm</dt><dd>Mái ngói dốc sau tường chắn mái, các hiện vật đá trên bệ quanh nhà. Bên trong vẫn rỗng.</dd></dl>
   </div>
 </section>
 
 <h2>D. Phố và nhà</h2>
 <section class="item" id="D1">
-  <img src="ui-sandbox/2026-11-24-city-detail-plan/15-tower-base.jpg" alt="Hiện trạng: Chân các tòa tháp" loading="lazy">
+  <div class="pair"><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/15-tower-base.jpg" alt="Hiện trạng: Chân các tòa tháp" loading="lazy"><figcaption>Trước</figcaption></figure><figure><img src="ui-sandbox/2026-11-24-city-detail-plan/after-D1.jpg" alt="Sau khi làm" loading="lazy"><figcaption>Sau</figcaption></figure></div>
   <div>
-    <h3>D1. Chân các tòa tháp <span class="tag hi">Ưu tiên: Cao</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Tháp là khối kính mọc thẳng từ vỉa hè: không sảnh, không khối đế, không biển tên.</dd><dt>Sẽ làm</dt><dd>Khối đế 2–3 tầng, sảnh có mái đón, biển tên (Hilton, Vinpearl, Novotel), bậc thềm, cây chậu.</dd></dl>
+    <h3>D1. Chân các tòa tháp <span class="tag hi">Ưu tiên: Cao</span> <span class="tag ok">Đã làm 24/11</span></h3>
+    <dl><dt>Hiện trạng</dt><dd>Tháp là khối kính mọc thẳng từ vỉa hè: không sảnh, không khối đế, không biển tên.</dd><dt>Sẽ làm</dt><dd>Khối đế 2–3 tầng, sảnh có mái đón, biển tên (Hilton, Vinpearl, Novotel), bậc thềm, cây chậu.</dd><dt>Đã làm</dt><dd>Khối đế hai tầng ốp đá nhô ra 0,8 m; lối vào có mái kính, cửa và chậu cây ở mặt dài nhất. Chưa có biển tên.</dd></dl>
   </div>
 </section>
 <section class="item" id="D2">
   <img src="ui-sandbox/2026-11-24-city-detail-plan/16-shop-street.jpg" alt="Hiện trạng: Bên trong tiệm" loading="lazy">
   <div>
     <h3>D2. Bên trong tiệm <span class="tag mid">Ưu tiên: Vừa</span> <span class="tag todo">Chưa làm</span></h3>
-    <dl><dt>Hiện trạng</dt><dd>Mặt tiền là hình vẽ; đi qua tường thì bên trong là hộp rỗng.</dd><dt>Sẽ làm</dt><dd>Chặn người chơi đi xuyên tường nhà; các tiệm mở cửa có nội thất nông 3 m thật (quầy, kệ, bàn).</dd></dl>
+    <dl><dt>Hiện trạng</dt><dd>Mặt tiền là hình vẽ; đi qua tường thì bên trong là hộp rỗng.</dd><dt>Sẽ làm</dt><dd>Chặn người chơi đi xuyên tường nhà; các tiệm mở cửa có nội thất nông 3 m thật (quầy, kệ, bàn).</dd><dt>Ghi chú</dt><dd>Khi đi bộ, người chơi đã bị tường nhà chặn; ảnh này chụp ở chế độ bay nên máy lọt vào trong. Nội thất tiệm chưa làm.</dd></dl>
   </div>
 </section>
 

@@ -1260,6 +1260,7 @@ export function setupCity(o) {
   const bucket = () => ({ p: [], n: [], u: [], c: [] });
   // a building's tint: plaster colours of Da Nang's streets for shophouses and blocks, cool greys for towers
   const PLASTER = [0xf3efe6, 0xefe2c2, 0xe9d49a, 0xf1dcc8, 0xdde6ea, 0xe7efe0, 0xf6f4ee, 0xe3c9a8, 0xd8dde3, 0xf0e4d0];
+  const PODIUM = new THREE.Color(0xdcd6ca);
   const TOWER = [0xdfe6ea, 0xc9d3da, 0xe8ebec, 0xbfcbd3];
   const quadWall = (B, a, b, y0, y1, u0, u1, v0, v1, col, shade) => {
     // two triangles of a wall from a to b (x, z), y0 to y1, facing out (the ring is counter-clockwise seen from above)
@@ -1408,6 +1409,34 @@ export function setupCity(o) {
           pontoon.position.set(px, G0 + 0.05, pz);
           pontoon.rotation.y = yaw;
           g.add(pontoon);
+          {
+            // the landing's own: mooring piles at its corners, a gangway to the bank, a ticket booth under a red roof
+            const steelM = new THREE.MeshStandardMaterial({ color: 0x4a5560, roughness: 0.6, metalness: 0.4 }),
+              L3 = new THREE.Group();
+            L3.position.set(px, G0, pz);
+            L3.rotation.y = yaw;
+            for (const lx of [-3.2, 3.2])
+              for (const lz of [-9.5, 9.5]) {
+                const pile = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 4.4, 8), steelM);
+                pile.position.set(lx, 0.6, lz);
+                L3.add(pile);
+              }
+            const gang = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.12, 2), new THREE.MeshStandardMaterial({ color: 0x9a7a52, roughness: 0.9 }));
+            gang.position.set(-6, 0.42, 0);
+            const booth = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.4, 3), new THREE.MeshStandardMaterial({ color: 0xf2f1ec, roughness: 0.7 })),
+              win = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.9, 1.8), new THREE.MeshStandardMaterial({ color: 0x1c2f44, roughness: 0.2 })),
+              roof = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.16, 3.8), new THREE.MeshStandardMaterial({ color: 0xb3261e, roughness: 0.6 }));
+            booth.position.set(-1.8, 1.6, -6.5);
+            win.position.set(-0.58, 1.9, -6.5);
+            roof.position.set(-1.6, 2.9, -6.5);
+            L3.add(gang, booth, win, roof);
+            for (const lz of [-10, 10]) {
+              const rl = new THREE.Mesh(new THREE.BoxGeometry(7, 0.06, 0.06), steelM);
+              rl.position.set(0, 1.45, lz);
+              L3.add(rl);
+            }
+            g.add(L3);
+          }
           decks.push([[-3.5, -10], [3.5, -10], [3.5, 10], [-3.5, 10]].map(([lx, lz]) => [px + dx * lx - dz * lz, pz + dz * lx + dx * lz]));
           CITY.boats = [];
           for (const [out, along] of [
@@ -2010,6 +2039,39 @@ export function setupCity(o) {
             n = Math.max(1, Math.round(Math.hypot(c[0] - a[0], c[1] - a[1]) / 6));
           for (let k = 0; k < n; k++) at2.push([a[0] + ((c[0] - a[0]) * k) / n, a[1] + ((c[1] - a[1]) * k) / n]);
         }
+        {
+          // a low hipped roof of brown tiles behind the parapet: the outline drawn in, 2.4 m up
+          const rp2 = [],
+            K = 0.55,
+            top = h + 2.4;
+          for (let i = 0; i < pts.length; i++) {
+            const a = pts[i],
+              c = pts[(i + 1) % pts.length],
+              ai = [bcx + (a[0] - bcx) * K, bcz + (a[1] - bcz) * K],
+              ci = [bcx + (c[0] - bcx) * K, bcz + (c[1] - bcz) * K];
+            rp2.push(a[0], G0 + h + 0.1, a[1], c[0], G0 + h + 0.1, c[1], ci[0], G0 + top, ci[1], a[0], G0 + h + 0.1, a[1], ci[0], G0 + top, ci[1], ai[0], G0 + top, ai[1]);
+            rp2.push(bcx, G0 + top, bcz, ai[0], G0 + top, ai[1], ci[0], G0 + top, ci[1]);
+          }
+          const rg2 = new THREE.BufferGeometry();
+          rg2.setAttribute("position", new THREE.Float32BufferAttribute(rp2, 3));
+          rg2.computeVertexNormals();
+          const tiles = new THREE.Mesh(rg2, new THREE.MeshStandardMaterial({ color: 0x8a4a30, roughness: 0.85, side: THREE.DoubleSide }));
+          tiles.castShadow = true;
+          g.add(tiles);
+          // Cham sandstone pieces on plinths along the garden before it
+          const stone = new THREE.MeshStandardMaterial({ color: 0xb08a66, roughness: 0.9 });
+          at2.filter((_, i) => i % 3 === 0).forEach(([x, z], i) => {
+            const ox2 = x + ((x - bcx) / Math.hypot(x - bcx, z - bcz)) * 5,
+              oz2 = z + ((z - bcz) / Math.hypot(x - bcx, z - bcz)) * 5;
+            if (gridHit(ox2, oz2) || onRoad(ox2, oz2)) return;
+            const base = new THREE.Mesh(new THREE.BoxGeometry(1, 0.8, 1), stone),
+              piece = new THREE.Mesh(i % 2 ? new THREE.CylinderGeometry(0.28, 0.42, 1.3, 8) : new THREE.ConeGeometry(0.5, 1.5, 4), stone);
+            base.position.set(ox2, G0 + 0.4, oz2);
+            piece.position.set(ox2, G0 + 1.5, oz2);
+            base.castShadow = piece.castShadow = true;
+            g.add(base, piece);
+          });
+        }
         const fm = new THREE.InstancedMesh(finial, plaster, at2.length);
         at2.forEach(([x, z], i) => fm.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, G0 + h, z)));
         fm.castShadow = true;
@@ -2037,7 +2099,8 @@ export function setupCity(o) {
         body.position.set(bcx, G0 + h + 1.6, bcz);
         g.add(body);
       }
-      let u = 0;
+      let u = 0,
+        door = null; // a tower's longest front: its entrance
       for (let i = 0; i < pts.length; i++) {
         const a = pts[i],
           c = pts[(i + 1) % pts.length],
@@ -2047,7 +2110,28 @@ export function setupCity(o) {
           u1 = (u + L) / 4;
         if (holy) quadWall(B.hall, a, c, G0, G0 + h, u0, u1, 0, 1, col, 0.9);
         else if (civic && h < 9) quadWall(B.hall, a, c, G0, G0 + h, u0, u1, 0, 1, col, 0.9);
-        else if (tower) quadWall(B.glass, a, c, G0, G0 + h, u0, u1, 0, h / 3.4, col, 0.8);
+        else if (tower) {
+          // a tower stands on a podium of two floors in pale stone, 0.8 m proud of the glass (detail plan D1)
+          quadWall(B.glass, a, c, G0 + 7, G0 + h, u0, u1, 0, (h - 7) / 3.4, col, 0.8);
+          const out = (p) => [p[0] + ((p[0] - bcx) / (Math.hypot(p[0] - bcx, p[1] - bcz) || 1)) * 0.8, p[1] + ((p[1] - bcz) / (Math.hypot(p[0] - bcx, p[1] - bcz) || 1)) * 0.8],
+            pa = out(a),
+            pc = out(c);
+          quadWall(B.hall, pa, pc, G0, G0 + 7, u0, u1, 0, 1, PODIUM, 0.85);
+          // its ledge
+          for (const k of [0, 1, 2, 0, 2, 3]) {
+            const P = [
+              [pa[0], G0 + 7, pa[1]],
+              [pc[0], G0 + 7, pc[1]],
+              [c[0], G0 + 7, c[1]],
+              [a[0], G0 + 7, a[1]],
+            ][k];
+            B.roof.p.push(...P);
+            B.roof.n.push(0, 1, 0);
+            B.roof.u.push(P[0] / 4, P[2] / 4);
+            B.roof.c.push(0.82, 0.8, 0.76);
+          }
+          if (L > (door?.L ?? 8)) door = { L, x: (pa[0] + pc[0]) / 2, z: (pa[1] + pc[1]) / 2, ry: Math.atan2(pc[0] - pa[0], pc[1] - pa[1]) };
+        }
         else if (shop) {
           // the ground floor's shops: 4 m high, the strip of sixteen trades shifted per building
           const first = seed % 16,
@@ -2059,6 +2143,30 @@ export function setupCity(o) {
           quadWall(B.shopU, a, c, G0 + 4, G0 + h, u0, u1, 0, (h - 4) / 3.3, col, 1);
         } else quadWall(B.block, a, c, G0, G0 + h, u0, u1, 0, h / 3.3, col, 0.78);
         u += L;
+      }
+      if (door) {
+        // the entrance: a glass canopy on two posts over dark doors, pot plants either side
+        const E = new THREE.Group(),
+          steelM = (CITY.doorM ??= new THREE.MeshStandardMaterial({ color: 0x3a3f45, roughness: 0.4, metalness: 0.6 })),
+          glassM = (CITY.canopyM ??= new THREE.MeshStandardMaterial({ color: 0x9fc4d6, roughness: 0.15, metalness: 0.3, transparent: true, opacity: 0.6 })),
+          mk = (w, hh, d, x, y, z, mat) => {
+            const m = new THREE.Mesh(new THREE.BoxGeometry(w, hh, d), mat);
+            m.position.set(x, y, z);
+            E.add(m);
+          };
+        mk(0.2, 3.2, 5, 0.12, 1.6, 0, steelM); // the doors
+        mk(4.5, 0.12, 9, 2.3, 4.1, 0, glassM);
+        for (const z2 of [-4.2, 4.2]) mk(0.16, 4.1, 0.16, 4.3, 2.05, z2, steelM);
+        for (const z2 of [-3.2, 3.2]) {
+          mk(0.7, 0.6, 0.7, 1.0, 0.3, z2, piersM);
+          const bush = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 6), (CITY.bushM ??= new THREE.MeshStandardMaterial({ color: 0x3f7a34, roughness: 0.9 })));
+          bush.position.set(1.0, 1.0, z2);
+          E.add(bush);
+        }
+        E.position.set(door.x, G0, door.z);
+        E.rotation.y = door.ry + Math.PI / 2 + (((door.x - bcx) * Math.cos(door.ry) - (door.z - bcz) * Math.sin(door.ry)) > 0 ? Math.PI : 0);
+        (CITY.fine ?? g).add(E);
+        CITY.doors = (CITY.doors ?? 0) + 1;
       }
       // the roof: flat, a parapet colour; shophouses keep a water tank (as Da Nang's roofs do)
       const sh = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
@@ -2105,6 +2213,38 @@ export function setupCity(o) {
       }
       for (const [x, z] of kite.userData.legs) hitFill([[x - 0.6, z - 0.6], [x + 0.6, z - 0.6], [x + 0.6, z + 0.6], [x - 0.6, z + 0.6]]);
       g.add(buildSculptures(at, G0));
+      {
+        // under the canopy a paved floor with a shallow pool; round it a ring path through the sculpture garden,
+        // four paths in to the canopy, a name plate before each work
+        const pave = new THREE.MeshStandardMaterial({ color: 0xcfc8b8, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -12 }),
+          flat = (geo, mat, y) => {
+            const m = new THREE.Mesh(geo.rotateX(-Math.PI / 2), mat);
+            m.position.set(cx, G0 + y, cz);
+            m.receiveShadow = true;
+            g.add(m);
+          };
+        flat(new THREE.CircleGeometry(r - 7, 48), pave, 0.03);
+        flat(new THREE.RingGeometry(r + 2.2, r + 5, 64), pave, 0.03);
+        flat(new THREE.CircleGeometry(4.5, 32), new THREE.MeshStandardMaterial({ color: 0x3f8fa8, roughness: 0.1, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -20 }), 0.04);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.22, 6, 40).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x9d9a92, roughness: 0.8 }));
+        rim.position.set(cx, G0 + 0.2, cz);
+        g.add(rim);
+        for (let k = 0; k < 4; k++) {
+          const a2 = (k / 4) * Math.PI * 2 + 0.6,
+            path = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 13).rotateX(-Math.PI / 2), pave);
+          path.position.set(cx + Math.cos(a2) * (r - 2), G0 + 0.03, cz + Math.sin(a2) * (r - 2));
+          path.rotation.y = -a2 + Math.PI / 2;
+          g.add(path);
+        }
+        const plate = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.05, 0.35).translate(0, 0.72, 0), new THREE.MeshStandardMaterial({ color: 0x1d1d20, roughness: 0.4, metalness: 0.6 }), at.length),
+          stand = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.03, 0.03, 0.7, 6).translate(0, 0.35, 0), new THREE.MeshStandardMaterial({ color: 0x6a6d72, roughness: 0.5, metalness: 0.6 }), at.length);
+        at.forEach(([x, z], i) => {
+          const m = new THREE.Matrix4().makeRotationY(Math.atan2(cx - x, cz - z)).setPosition(x + ((cx - x) / r) * 1.3, G0, z + ((cz - z) / r) * 1.3);
+          plate.setMatrixAt(i, m);
+          stand.setMatrixAt(i, m);
+        });
+        g.add(plate, stand);
+      }
       // two of the garden's works have their names on the map
       ["Động cơ thịnh vượng", "Cây đời xanh tươi"].forEach((name, k) => at[k * 3] && CITY.pois.push({ name, kind: "artwork", x: at[k * 3][0], z: at[k * 3][1], y: 3.4 }));
       // the park's lawns rise in low mounds round the canopy, between winding paths (satellite pictures)

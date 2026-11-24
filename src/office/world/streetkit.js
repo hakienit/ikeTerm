@@ -551,6 +551,9 @@ export function streetKit(tex) {
     ].map(([aw, front, extra]) =>
       merge([
         tbox(2.4, 0.9, 0.9, 0, 0.45, 0, S.steel, { pz: front, nz: C("crate", 3) }),
+        // goods laid out on the counter, a price card standing behind them
+        ...[-0.85, -0.3, 0.25, 0.8].map((x, k) => tbox(0.42, 0.16, 0.5, x, 0.98, 0.1, C("crate", k % 3))),
+        card(0.5, 0.34, 0.9, 1.25, -0.3, C("board")),
         ...[-1.25, 1.25].flatMap((x) => [-0.7, 0.9].map((z) => tbox(0.05, 2.5, 0.05, x, 1.25, z, S.steel))),
         remap(new THREE.BoxGeometry(2.9, 0.04, 2.1), () => C("awning", aw)).rotateX(0.18).translate(0, 2.55, 0.1),
         tbox(2.9, 0.26, 0.03, 0, 2.3, 1.14, C("awning", aw)),
