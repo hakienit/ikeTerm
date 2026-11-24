@@ -1472,7 +1472,8 @@ export function setupCity(o) {
           L = Math.hypot(pts[i + 1][0] - ax, pts[i + 1][1] - az) || 1,
           ux = (pts[i + 1][0] - ax) / L,
           uz = (pts[i + 1][1] - az) / L;
-        for (let d = 0; d <= L; d += 0.7)
+        // (half a width past each end: the round of asphalt where roads meet)
+        for (let d = -r.w / 2; d <= L + r.w / 2; d += 0.7)
           for (let k = -r.w / 2; k <= r.w / 2; k += 0.7) {
             const ci = Math.floor(ax + ux * d - uz * k - HIT.x0),
               cj = Math.floor(az + uz * d + ux * k - HIT.z0);
@@ -1556,6 +1557,32 @@ export function setupCity(o) {
       }
       ribbon(walk, pts, r.w + (r.w >= 9 ? 7 : 3), G0 + 0.03);
       ribbon(road, pts, r.w, G0 + 0.06);
+      // Where roads meet and where one bends, a round of asphalt as wide as the road: the ribbons' square ends left
+      // wedges of pavement in the middle of the junctions (seen 2026-11-24).
+      for (let i = 0; i < pts.length; i++) {
+        const meet = MEET.get(jKey(r.pts[i])) > 1,
+          a = pts[i - 1],
+          b = pts[i + 1],
+          bend = a && b && Math.abs(Math.atan2(b[1] - pts[i][1], b[0] - pts[i][0]) - Math.atan2(pts[i][1] - a[1], pts[i][0] - a[0])) > 0.2;
+        if (!meet && !bend) continue;
+        const [cx, cz] = pts[i],
+          R = r.w / 2;
+        for (let k = 0; k < 10; k++) {
+          const a0 = (k / 10) * Math.PI * 2,
+            a1 = ((k + 1) / 10) * Math.PI * 2;
+          // (wound to face up, as the ribbons are)
+          for (const [x, z] of [
+            [cx, cz],
+            [cx + Math.cos(a1) * R, cz + Math.sin(a1) * R],
+            [cx + Math.cos(a0) * R, cz + Math.sin(a0) * R],
+          ]) {
+            road.p.push(x, G0 + 0.06, z);
+            road.n.push(0, 1, 0);
+            road.u.push(x - cx + R, z - cz);
+            road.c.push(1, 1, 1);
+          }
+        }
+      }
       // the pedestrian crossings OSM maps on this road: zebra bars across it at each
       if (r.w >= 5)
         for (let i = 0; i < pts.length; i++) {

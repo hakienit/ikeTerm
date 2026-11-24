@@ -496,8 +496,12 @@ ngoài vẫn giả và nhỏ quá".
   now waits a minute for an agent out on an errand of its own instead of dropping them (`life/events.js`): the meeting
   check that failed one run in six passes on one press of E. Frame rate out in the city after all of it (Chrome, M2,
   2×): 60 plain and 60 at level 0 thin, 30 at level 0 full density; 0.89 million triangles.
-  Still wrong, seen in the shots: generated shophouses can stand inside a mapped compound (a pagoda's yard); where
-  narrow roads cross wide ones the pavement ribbons leave beige islands in the junction.
+  Step 12 done 2026-11-24: the pack keeps 64 compounds (the grounds of pagodas, schools, hospitals, markets, car
+  parks, museums) and generates nothing in them (about 500 fewer generated houses); a round of asphalt where roads
+  meet and where one bends closes the wedges the ribbons' square ends left; a bus shelter stands on the pavement
+  2.6 m off the kerb of the nearest carriageway, on the side OSM maps it (87 of 102 placed).
+  Left as they are: the paved islands between slip lanes at the big junctions (junctions have them). Not seen in a
+  shot: the hospitals (towers stood in the way).
   Open: a queue at the lights, the traffic lights' heads facing their roads, the night sky's stars (they read as
   dotted patches), buses.
 

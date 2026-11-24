@@ -77,6 +77,7 @@ const buildings = [],
   water = [],
   green = [],
   marks = [],
+  compounds = [],
   signals = [],
   stops = [],
   crossings = [],
@@ -125,6 +126,9 @@ for (const e of els) {
     for (const pts of outer) if (pts.some((p) => inArea(p, 300))) water.push(pts), t.water === "river" || t.waterway === "riverbank" ? riverRings.push(pts) : 0;
   } else if (t.leisure || t.landuse === "grass" || t.landuse === "recreation_ground") {
     for (const pts of outer) if (inArea(centroid(pts))) green.push(pts);
+  } else if (/^(place_of_worship|school|kindergarten|university|college|hospital|marketplace|parking|fuel|townhall|police)$/.test(t.amenity ?? "") || /^(religious|cemetery|military)$/.test(t.landuse ?? "") || t.tourism === "museum") {
+    // a compound's grounds (a pagoda's yard, a school's): nothing is generated in them
+    for (const pts of outer) if (inArea(centroid(pts))) compounds.push(pts);
   }
   if (t.highway && W[t.highway] && e.geometry) {
     const pts = e.geometry.map(P);
@@ -195,6 +199,7 @@ function fillCapsule(a, b, r) {
 for (const w of water) fillPoly(w);
 for (const g of green) fillPoly(g);
 for (const b of buildings) fillPoly(b.pts);
+for (const c of compounds) fillPoly(c);
 for (const r of roads) for (let i = 0; i < r.pts.length - 1; i++) fillCapsule(r.pts[i], r.pts[i + 1], r.w / 2 + (r.w >= 5 ? 2.5 : 0.8));
 
 // ---------- heights for the buildings OSM gives none ----------
@@ -333,7 +338,7 @@ for (const [k, v] of tiles) {
   bytes += s.length;
   fs.writeFileSync(`${out}/${k}.json`, s);
 }
-const counts = { buildings: buildings.length - gen, generated: gen, roads: roads.length, water: water.length, parks: green.length, landmarks: marks.length, signals: signals.length, busStops: stops.length, crossings: crossings.length, trees: trees.length };
+const counts = { buildings: buildings.length - gen, generated: gen, roads: roads.length, water: water.length, parks: green.length, landmarks: marks.length, compounds: compounds.length, signals: signals.length, busStops: stops.length, crossings: crossings.length, trees: trees.length };
 fs.writeFileSync(
   `${out}/manifest.json`,
   JSON.stringify({ name: "Da Nang city", bbox: BB, origin: O, tile: T, tiles: [...tiles.keys()], attribution: "© OpenStreetMap contributors", counts }),

@@ -1110,12 +1110,24 @@ test.describe("a dense display", () => {
     // long frames, as the quality steps read them (walk.js): the average is pushed far over the limit
     const slow = () => page.evaluate(() => { const w = (window as any).__walk; Object.assign(w.WK.q, { ema: 1e7, grace: 0, wait: 1e12 }); w.WK.until = performance.now() + 5000; });
     await page.evaluate(() => { const q = (window as any).__walk.WK.q; q.level = 0; q.thin = false; });
-    // (pushed again until the step is taken: after a long run of specs a frame may come too late to count)
-    const until = async (want: object) => {
-      await expect.poll(async () => { const s = await state(); if (JSON.stringify(s) !== JSON.stringify(want)) await slow(); return s; }, { timeout: 30000, intervals: [2500] }).toEqual(want);
+    // Every state the view passes through is noted: on a machine busy with a long run of specs the frames are slow in
+    // earnest, and the next step down can follow by itself before a poll has read this one.
+    await page.evaluate(() => {
+      const w = window as any;
+      w.__seen = [];
+      setInterval(() => {
+        const s = `${w.__walk.WK.q.level},${!!w.__walk.WK.q.thin},${w.__walk.renderer.getPixelRatio()}`;
+        if (w.__seen.at(-1) !== s) w.__seen.push(s);
+      }, 30);
+    });
+    const seen = () => page.evaluate(() => (window as any).__seen as string[]);
+    const until = async (want: string) => {
+      await expect.poll(async () => { const l = await seen(); if (!l.includes(want)) await slow(); return l; }, { timeout: 30000, intervals: [2500] }).toContain(want);
     };
-    await until({ level: 0, thin: true, pr: 1 });
-    await until({ level: 1, thin: true, pr: 2 });
+    await until("0,true,1");
+    await until("1,true,2");
+    const l = await seen();
+    expect(l.indexOf("0,true,1")).toBeLessThan(l.indexOf("1,true,2")); // thin first, then the plain scene
   });
 });
 
