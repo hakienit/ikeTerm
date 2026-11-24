@@ -131,3 +131,45 @@
   margin: 6px 0;
   font-size: 12px;
 }
+
+/* the character screen (master plan H2): roles as cards, outfits as a grid; the person shows in the scene beside it */
+.office-root #of-charBox {
+  max-height: calc(100% - 130px);
+}
+.office-root #of-charBox .char-roles,
+.office-root #of-charBox .char-grid {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.office-root #of-charBox .char-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.office-root #of-charBox button {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--text, #eee) 18%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.office-root #of-charBox button span {
+  font-size: 11px;
+  opacity: 0.75;
+}
+.office-root #of-charBox button[aria-checked="true"] {
+  border-color: #ffd9a8;
+  background: color-mix(in srgb, #ffd9a8 14%, transparent);
+}
+.office-root #of-charBox button:focus-visible {
+  outline: 2px solid var(--acc, #8b7cf6);
+  outline-offset: 1px;
+}
+.office-root #of-charBox .sub {
+  margin: 6px 0 0;
+  opacity: 0.7;
+}

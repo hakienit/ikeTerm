@@ -25,10 +25,9 @@ export function setupQuick(o) {
     gear.hidden = which !== "gear";
     $("quick").setAttribute("aria-expanded", String(which === "quick"));
     $("gear").setAttribute("aria-expanded", String(which === "gear"));
-    $("player-card").setAttribute("aria-expanded", String(which === "gear"));
   };
   $("quick").onclick = () => show(box.hidden ? "quick" : null);
-  $("gear").onclick = $("player-card").onclick = () => show(gear.hidden ? "gear" : null);
+  $("gear").onclick = () => show(gear.hidden ? "gear" : null);
   box.onclick = (e) => {
     const b = e.target.closest("button");
     if (!b) return;
@@ -38,12 +37,14 @@ export function setupQuick(o) {
   };
   o.onDoc("keydown", (e) => e.key === "Escape" && show(null));
   o.onDoc("pointerdown", (e) => {
-    if (!e.target.closest?.("#of-quickBox, #of-gearBox, #of-quick, #of-gear, #of-player-card, .dd-menu, [role=listbox]")) show(null);
+    if (!e.target.closest?.("#of-quickBox, #of-gearBox, #of-quick, #of-gear, .dd-menu, [role=listbox]")) show(null);
   });
-  /** The player card: role and wallet (the wallet chip lives in it); the face comes with the character screen (H2). */
+  /** The player card: role and wallet (the wallet chip lives in it); the face is a picture of the person (ui/character.js). */
   o.hudCard = () => {
     $("pname").textContent = tr("Bạn");
     $("prole").textContent = ROLES[o.WK.role ?? roleOf(store)];
+    $("face").style.backgroundImage = "";
     $("face").textContent = (o.PEOPLE[o.WK.pm]?.[0] ?? "").startsWith("Nữ") ? "♀" : "♂";
+    o.portraitSoon?.();
   };
 }

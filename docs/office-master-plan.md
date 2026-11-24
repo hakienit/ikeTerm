@@ -365,7 +365,12 @@ ngoài vẫn giả và nhỏ quá".
   (role, wallet; the face comes with H2); the map menu shows only when more than one map is in use; the walk minimap
   is round and turns with the camera (`walk/hud.js`), with agents and passers-by on it and room names upright; the
   timeline moves up a row on a narrow view so it does not cover the action bar.
-- [ ] **H2 Character screen**: outfit grid with a live full-body preview, the six roles with what each starts as.
+- [x] **H2 Character screen**: outfit grid with a live full-body preview, the six roles with what each starts as.
+  Done 2026-11-24 (`ui/character.js`): the player card opens it. The six roles as cards with what each starts as; the
+  40 outfits as a grid, men and women. The preview is the real person in the scene: walk view comes on, the player
+  turns to face the camera, the cursor is given back, and a choice shows at once; Esc or a click elsewhere closes it and
+  the player faces as before. The card's face is a picture taken of the player's head with a long lens (kept per
+  outfit). Outfits are named, not pictured: thumbnails would need 40 renders.
 - [ ] **H3 Music wall**: today's YouTube player mounted on the cafeteria's back wall as a CSS3D object (real DOM, takes
   clicks); E brings the camera to it, Esc backs out; ceiling speakers set the player's volume by the nearest one (off
   on the street); the HUD keeps a small now-playing chip bottom right.

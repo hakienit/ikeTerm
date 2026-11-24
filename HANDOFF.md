@@ -25,7 +25,7 @@ Mọi việc dưới đây đã commit và push lên `main`; commit cuối `da18
 2. Xong 2026-11-24: người lái gần người chơi mặc đồ thường (4 mô hình `_Adult_`, `RIDER_IDS`), ngả về trước, tay nắm ghi đông (IK hai khớp trong `bakeRiders`).
 3. Xong 2026-11-24: vạch qua đường, vạch dừng, đèn đổi pha 20 giây, xe dừng đèn đỏ (`JUNC`, `greenFor`, `signalApply` trong `city.js`). Chưa có hàng chờ: mỗi xe dừng ở khoảng cách riêng sau vạch. Trạm xe buýt, màn phun lửa rồi phun nước của Cầu Rồng (ban đêm, mỗi 2 phút, `CITY.show`) và gương sông thật (`CITY.mirror`, `Reflector`) cũng xong 2026-11-24. Gương tốn 6 đến 8 ms mỗi lần vẽ nên chỉ vẽ lại khi máy quay động, mỗi 4 khung; chỉ bật ở mức 0, trong 350 m quanh nước. Đã thử chia nhà theo ô 300 m: chậm hơn, đã bỏ. Còn thô: sao trên trời đêm hiện thành mảng chấm, đầu đèn giao thông chưa quay về phía đường.
 4. Xong 2026-11-24: tượng Cá chép có vảy chạm nổi, vây lưng, bờm, mắt, răng, vây ngực, thêm vòng sóng (`buildCarp`).
-5. Các mục H2 đến H4 của pha H chưa làm: màn hình nhân vật có chân dung, tường nhạc, nội thất văn phòng hiện đại.
+5. H2 xong 2026-11-24: bấm thẻ người chơi mở màn hình nhân vật (`ui/character.js`): 6 vai, 40 trang phục, người chơi quay mặt về máy quay để xem trực tiếp, thẻ có chân dung chụp từ cảnh. Còn H3 (tường nhạc) và H4 (nội thất văn phòng hiện đại) chưa làm.
 
 **Cạm bẫy đã gặp:**
 - Không dùng `ctx.filter` (blur) trên canvas 2D để vẽ texture: làm sập tiến trình đồ hoạ của Chrome, màn hình Office trắng xoá.

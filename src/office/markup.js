@@ -5,7 +5,7 @@ export const MARKUP = `<div id="of-app">
     <div id="of-loading" role="status" hidden>Đang tải văn phòng…</div>
     <nav id="of-hud" aria-label="Office">
       <!-- top left: the player (master plan H1); it opens the character settings -->
-      <button id="of-player-card" class="hud-card" aria-expanded="false" aria-controls="of-gearBox" title="Nhân vật và vai">
+      <button id="of-player-card" class="hud-card" aria-expanded="false" aria-controls="of-charBox" title="Nhân vật và vai">
         <span class="face" id="of-face" aria-hidden="true"></span>
         <span class="who"><b id="of-pname"></b> <span class="role" id="of-prole"></span></span>
         <span class="chip" id="of-money" role="status" hidden></span>
@@ -46,6 +46,7 @@ export const MARKUP = `<div id="of-app">
 <aside id="of-envBox" class="inc" hidden aria-label="Môi trường phát triển"></aside>
     <aside id="of-missionBox" class="inc" hidden aria-label="Nhiệm vụ"></aside>
     <aside id="of-shopBox" class="inc" hidden aria-label="Shop"></aside>
+    <aside id="of-charBox" class="inc" hidden aria-label="Nhân vật"></aside>
     <aside id="of-legend" hidden aria-labelledby="of-keysH">
       <h4 id="of-keysH">Phím tắt</h4>
       <dl class="keys">

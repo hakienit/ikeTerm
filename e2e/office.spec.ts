@@ -1044,6 +1044,29 @@ test("the shop sells decorations for the virtual profit; what is bought stands i
   await expect.poll(placed, { timeout: 20000 }).toBe(2);
 });
 
+test("the player card opens the character screen: roles, outfits on the player who turns to the camera, a portrait on the card", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done, null, { timeout: 60000 });
+  const wk = () => page.evaluate(() => { const k = (window as any).__walk.WK; return { on: k.on as boolean, pm: k.pm as string, role: k.role as string, turned: Math.abs(Math.cos(k.yaw - k.camYaw) - 1) < 1e-6 }; });
+  await page.locator("#of-player-card").click();
+  const box = page.locator("#of-charBox");
+  await expect(box).toBeVisible();
+  await expect(box.getByRole("radio")).toHaveCount(6 + 40); // six roles, every outfit
+  // walk view comes on, and the player faces the camera
+  await expect.poll(async () => { const s = await wk(); return s.on && s.turned; }, { timeout: 15000 }).toBe(true);
+  await box.getByRole("radio", { name: /Tech Lead/ }).click();
+  await expect(page.locator("#of-prole")).toHaveText("Tech Lead");
+  await box.getByRole("radio", { name: "hoodie", exact: true }).click();
+  await expect.poll(async () => (await wk()).pm).toBe("Male_Adult_04");
+  await expect(box.getByRole("radio", { name: "hoodie", exact: true })).toHaveAttribute("aria-checked", "true");
+  // the card's face is a picture of the person
+  await expect.poll(() => page.evaluate(() => (document.querySelector("#of-face") as HTMLElement).style.backgroundImage.startsWith('url("data:image/jpeg')), { timeout: 30000 }).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  expect((await wk()).turned).toBe(false); // facing the way they did
+});
+
 test.describe("a dense display", () => {
   test.use({ deviceScaleFactor: 2 });
   test("slow frames first take walk view to one pixel per point with its effects kept, then to the plain scene", async ({ page }) => {
