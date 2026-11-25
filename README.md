@@ -44,6 +44,10 @@ Click a row to open that session's flow. When the repo runs a Workflow script, t
 
 ![Agents view](docs/assets/03-agents.png)
 
+### Quick actions
+
+The ⚡ button in the top bar opens a side panel for the active Claude tab. Its actions are saved prompts: one sends right away (queued while the agent works), another types into the input so you can edit it before Enter. Every-repo actions come first, then the ones you keep for the current repo, then Claude Code's own `/compact`, `/clear`, `/cost` and a stop button. Prompts can use `{{branch}}`, `{{repo}}` and `{{tab}}`. Add, edit, delete and drag to reorder right in the panel; they are the `snippets` in `config.json`. `⌘⇧1`–`⌘⇧9` run the first nine (`Ctrl+Shift+Alt` elsewhere); macOS keeps `⌘⇧3`–`⌘⇧5` for screenshots unless you turn those off.
+
 ### One prompt, many agents
 
 - **Send to many tabs.** Idle agents get the prompt now. Busy agents queue it and receive it when they turn idle. An optional steer mode sends it right away.

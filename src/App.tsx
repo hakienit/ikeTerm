@@ -5,6 +5,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ConfirmHost, confirmDialog } from "@/components/ConfirmHost";
 import { BrowserPanel } from "@/components/BrowserPanel";
+import { QuickActionsPanel, type QuickRun } from "@/components/QuickActionsPanel";
+import { actionsFor, fill, modeOf } from "@/lib/quickActions";
 import { PreviewPanel } from "@/components/preview/PreviewPanel";
 import { ChangesPanel } from "@/components/changes/ChangesPanel";
 import { MonitorPanel } from "@/components/MonitorPanel";
@@ -519,6 +521,8 @@ export default function App() {
   const [monitorOpen, toggleMonitor] = useStoredToggle("iketerm.monitorOpen");
   // a link opened in ikeTerm's browser from a terminal opens the panel, and a file shown in ikePreview its own
   const [browserOpen, toggleBrowser] = useStoredToggle("iketerm.browserOpen", "iketerm:browse");
+  const [quickOpen, toggleQuick] = useStoredToggle("iketerm.quickOpen");
+  const [quickRecent, setQuickRecent] = useState<QuickRun[]>([]);
   const [previewOpen, togglePreview] = useStoredToggle("iketerm.previewOpen", "iketerm:preview");
   const {
     monitors,
@@ -540,6 +544,25 @@ export default function App() {
   const active = shown.find((t) => t.id === activeId);
   /** What ⌘D opens: the preset without a command, else the first one. */
   const shellPreset = presets.find((p) => p.command.length === 0) ?? presets[0];
+
+  /** A quick action for the active Claude tab: sent (queued while it works) or typed into its input, with variables filled in. */
+  function runQuick(s: Snippet) {
+    if (!active || active.command.length === 0 || active.exited) return;
+    const text = fill(s.text, { branch: branchOf(active, worktrees), repo: active.repo, tab: active.title });
+    if (modeOf(s) === "send") sendMonitorPrompt(active.id, text);
+    else {
+      invoke("pty_write", { id: active.id, data: bracketedPaste(text) }).catch((e) => setError(String(e)));
+      terminals.get(active.id)?.focus();
+    }
+    setQuickRecent((r) => [{ at: Date.now(), name: s.name, tab: active.title }, ...r].slice(0, 10));
+  }
+  async function saveSnippets(next: Snippet[]) {
+    try {
+      applyConfig(await invoke<LoadedConfig>("save_config", { patch: { snippets: next } }));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
 
   // Review comments go to a Claude tab in the same worktree as the Changes panel: the active one if it fits, else the first.
   const changesPath = active ? tabDir(active) : repo;
@@ -608,6 +631,11 @@ export default function App() {
     setJumpOpen,
     setNewPaneOpen,
     setSearchOpen,
+    runQuick: (n) => {
+      const s = actionsFor(snippets, active?.repo ?? null).all[n - 1];
+      if (s) runQuick(s);
+      return !!s;
+    },
   });
 
   return (
@@ -692,6 +720,8 @@ export default function App() {
               onToggleMonitor={toggleMonitor}
               browser={browserOpen}
               onToggleBrowser={toggleBrowser}
+              quick={quickOpen}
+              onToggleQuick={toggleQuick}
               preview={previewOpen}
               onTogglePreview={togglePreview}
               monitorBadge={monitorBadge}
@@ -865,6 +895,22 @@ export default function App() {
             />
           )}
           {previewOpen && view !== "office" && !settingsOpen && <PreviewPanel onClose={togglePreview} />}
+          {quickOpen && view !== "office" && !settingsOpen && (
+            <QuickActionsPanel
+              tab={active}
+              agent={active ? agents[active.id] : undefined}
+              branch={active ? branchOf(active, worktrees) : null}
+              snippets={snippets}
+              recent={quickRecent}
+              onSave={saveSnippets}
+              onRun={runQuick}
+              onKey={(data) =>
+                active && agents[active.id]?.status === "waiting" && invoke("pty_write", { id: active.id, data }).catch((e) => setError(String(e)))
+              }
+              onStop={() => active && stopAgent(active.id)}
+              onClose={toggleQuick}
+            />
+          )}
           {browserOpen && view !== "office" && !settingsOpen && <BrowserPanel pids={shown.flatMap((t) => (t.pid ? [t.pid] : []))} onClose={toggleBrowser} />}
         </div>
         <JumpDialog

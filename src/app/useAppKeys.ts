@@ -40,6 +40,8 @@ export type AppKeys = {
   setJumpOpen: (open: boolean) => void;
   setNewPaneOpen: (open: boolean) => void;
   setSearchOpen: (open: boolean) => void;
+  /** Runs the active tab's nth quick action; false when there is none. */
+  runQuick: (n: number) => boolean;
 };
 
 /** The app's shortcuts (⌘ on macOS, Ctrl+Shift elsewhere), caught in the capture phase so the terminal never sees them. */
@@ -100,6 +102,8 @@ export function useAppKeys(k: AppKeys) {
       k.splitPane(k.shellPreset, k.active);
     } else if (e.code === "KeyF" && k.activeId) {
       k.setSearchOpen(true);
+    } else if (digit && (isMac ? e.shiftKey : e.altKey) && k.runQuick(Number(digit[1]))) {
+      // ⌘⇧1–9 (Ctrl+Shift+Alt+1–9 elsewhere, where Ctrl+Shift+1–9 picks a tab): the active tab's quick actions
     } else if (digit && k.shown[Number(digit[1]) - 1]) {
       k.setActiveId(k.shown[Number(digit[1]) - 1].id);
     } else {

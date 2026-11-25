@@ -36,7 +36,16 @@ export type ShellInfo = { cwd: string | null; command: string | null };
 /** CPU in percent of one core and resident memory, summed over a tab's process tree. */
 export type TabUsage = { cpu: number; rssKb: number };
 
-export type Snippet = { name: string; text: string };
+/** A saved prompt. The Quick actions panel adds how it goes out, an icon, and the repo it belongs to. */
+export type Snippet = {
+  name: string;
+  text: string;
+  /** "send" submits it (queued while the agent works); "type" or missing types it and leaves Enter to you. */
+  mode?: "send" | "type";
+  icon?: string;
+  /** A repo path: the action shows only for that repo's tabs. Missing: every repo. */
+  scope?: string;
+};
 
 export type Worktree = { path: string; branch: string | null; isMain: boolean; prunable: boolean };
 

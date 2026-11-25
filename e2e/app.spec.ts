@@ -2093,6 +2093,57 @@ test("a session's monitors show as chips and in its Links strip; held events go 
   await expect(drawer).toBeHidden();
 });
 
+test("the Quick actions panel sends or types the active tab's actions, runs them on ⌘⇧1–9, and adds or deletes them in config.json", async ({ page }) => {
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    snippets: [
+      { name: "Tiếp tục", text: "tiếp tục", mode: "send", icon: "▶" },
+      { name: "Gõ commit", text: "Commit {{tab}}" },
+      { name: "Chỉ app", text: "app only", mode: "send", scope: "/r/app" },
+      { name: "Repo khác", text: "other", mode: "send", scope: "/r/other" },
+    ],
+  } as any);
+  await openClaudeTab(page);
+  const id = await spawnedId(page, 1);
+  await page.getByRole("button", { name: "Thao tác nhanh" }).click();
+  const panel = page.getByRole("complementary", { name: "Thao tác nhanh" });
+  await expect(panel.getByRole("region", { name: "Hằng ngày" }).getByRole("button")).toHaveCount(3); // two actions and the + button
+  await expect(panel.getByRole("button", { name: "Chỉ app", exact: true })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Repo khác", exact: true })).toHaveCount(0);
+  const writes = async () => (await callsTo(page, "pty_write")).map((c) => c.args);
+  // "send" pastes the prompt and presses Enter; an old snippet with no mode only types it, variables filled in.
+  await panel.getByRole("button", { name: "Tiếp tục", exact: true }).click();
+  await expect.poll(writes).toContainEqual({ id, data: "\x1b[200~tiếp tục\x1b[201~" });
+  await expect.poll(writes).toContainEqual({ id, data: "\r" });
+  const before = (await writes()).length;
+  await panel.getByRole("button", { name: "Gõ commit", exact: true }).click();
+  await expect.poll(async () => (await writes()).slice(before)).toEqual([{ id, data: expect.stringMatching(/^\x1b\[200~Commit .+\x1b\[201~$/) }]);
+  // ⌘⇧3 runs the third: the repo's own action comes after every-repo ones.
+  await page.keyboard.press("Meta+Shift+Digit3");
+  await expect.poll(writes).toContainEqual({ id, data: "\x1b[200~app only\x1b[201~" });
+  await expect(panel.getByRole("region", { name: "Gần đây" })).toContainText("Chỉ app");
+  // ⌘1 without Shift still picks the repo's first tab (this Claude tab) and sends nothing. The send's Enter comes 200 ms
+  // after its paste, so it is waited for first.
+  await expect.poll(async () => (await writes()).at(-1)?.data).toBe("\r");
+  const sent = (await writes()).length;
+  await page.keyboard.press("Meta+Digit1");
+  await page.waitForTimeout(300);
+  expect((await writes()).length).toBe(sent);
+  // Add one: it is saved to config.json and shows at once.
+  await panel.getByRole("button", { name: "Thêm thao tác" }).click();
+  const form = panel.getByRole("form", { name: "Thêm thao tác" });
+  await form.getByLabel("Tên").fill("Chạy test");
+  await form.getByLabel("Prompt").fill("run the tests");
+  await form.getByRole("button", { name: "Lưu" }).click();
+  await expect(panel.getByRole("button", { name: "Chạy test", exact: true })).toBeVisible();
+  const saved = async () => ((await callsTo(page, "save_config")).at(-1)?.args.patch.snippets ?? []).map((x: { name: string }) => x.name);
+  await expect.poll(saved).toEqual(["Tiếp tục", "Gõ commit", "Chỉ app", "Repo khác", "Chạy test"]);
+  // Edit mode deletes; the other repo's action stays saved though it is not shown here.
+  await panel.getByRole("button", { name: "Sửa", exact: true }).click();
+  await panel.getByRole("button", { name: "Xoá Gõ commit" }).click();
+  await expect.poll(saved).toEqual(["Tiếp tục", "Chỉ app", "Repo khác", "Chạy test"]);
+});
+
 test("without WebGL the Office view says so instead of breaking", async ({ page }) => {
   await boot(page);
   const toggle = page.getByRole("group", { name: "Chế độ xem" });

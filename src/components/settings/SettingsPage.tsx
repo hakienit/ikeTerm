@@ -78,7 +78,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
       const next = await invoke<LoadedConfig>("save_config", {
         patch: {
           presets: form.presets.map((p) => ({ name: p.name.trim(), command: splitArgs(p.text) })),
-          snippets: form.snippets.map((s) => ({ name: s.name.trim(), text: s.text })),
+          snippets: form.snippets.map((s) => ({ ...s, name: s.name.trim() })),
           worktreeRoot: form.worktreeRoot.trim() || null,
           worktreePostCreate: form.postCreate.trim(),
           compareCommand: form.compare.trim(),

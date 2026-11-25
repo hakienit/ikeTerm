@@ -44,6 +44,10 @@ Bấm một dòng để mở flow của session đó. Khi repo chạy Workflow s
 
 ![Agents](docs/assets/03-agents.png)
 
+### Thao tác nhanh
+
+Nút ⚡ trên thanh trên mở một panel bên phải cho tab Claude đang chọn. Mỗi thao tác là một prompt đã lưu: loại gửi ngay (agent đang chạy thì xếp hàng), hoặc loại gõ vào ô nhập để bạn sửa rồi tự Enter. Thao tác dùng ở mọi repo đứng trước, rồi tới thao tác riêng của repo hiện tại, rồi các lệnh của Claude Code `/compact`, `/clear`, `/cost` và nút dừng. Prompt dùng được `{{branch}}`, `{{repo}}`, `{{tab}}`. Thêm, sửa, xoá và kéo đổi thứ tự ngay trong panel; dữ liệu là `snippets` trong `config.json`. `⌘⇧1`–`⌘⇧9` chạy chín thao tác đầu (`Ctrl+Shift+Alt` trên hệ khác); macOS giữ `⌘⇧3`–`⌘⇧5` cho chụp màn hình, trừ khi bạn tắt chúng.
+
 ### Một prompt, nhiều agent
 
 - **Gửi tới nhiều tab.** Agent rảnh nhận ngay. Agent bận xếp hàng và nhận khi rảnh. Có tùy chọn nhắn ngay (steer).

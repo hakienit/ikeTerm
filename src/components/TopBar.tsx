@@ -7,6 +7,7 @@ import {
   GitCompare,
   FileText,
   Globe,
+  Zap,
   History,
   LayoutDashboard,
   LayoutGrid,
@@ -57,6 +58,9 @@ type Props = {
   onToggleMonitor: () => void;
   browser: boolean;
   onToggleBrowser: () => void;
+  /** The Quick actions panel for the active tab. */
+  quick: boolean;
+  onToggleQuick: () => void;
   preview: boolean;
   onTogglePreview: () => void;
   /** Inbox items plus failing monitors: what the Monitor panel wants you to look at. */
@@ -92,6 +96,8 @@ export function TopBar({
   onToggleMonitor,
   browser,
   onToggleBrowser,
+  quick,
+  onToggleQuick,
   preview,
   onTogglePreview,
   monitorBadge,
@@ -220,6 +226,9 @@ export function TopBar({
             <Button variant="ghost" size="icon-sm" aria-pressed={browser} aria-label={tr("Trình duyệt")} title={tr("Trình duyệt")} onClick={onToggleBrowser}>
               <Globe />
             </Button>
+            <Button variant="ghost" size="icon-sm" aria-pressed={quick} aria-label={tr("Thao tác nhanh")} title={tr("Thao tác nhanh")} onClick={onToggleQuick}>
+              <Zap />
+            </Button>
             <Button
               variant="ghost"
               size="icon-sm"
@@ -279,6 +288,10 @@ export function TopBar({
                 <DropdownMenuItem onSelect={onToggleBrowser}>
                   <Globe />
                   {tr("Trình duyệt")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={onToggleQuick}>
+                  <Zap />
+                  {tr("Thao tác nhanh")}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={onTogglePreview}>
                   <FileText />

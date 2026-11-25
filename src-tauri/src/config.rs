@@ -14,11 +14,19 @@ pub struct Preset {
     pub command: Vec<String>,
 }
 
-/// A saved prompt that can be typed into the active tab.
+/// A saved prompt: typed into the active tab, or sent from the Quick actions panel.
 #[derive(Serialize, Deserialize)]
 pub struct Snippet {
     pub name: String,
     pub text: String,
+    /// "send" submits it (queued while the agent works); "type" or missing types it and leaves Enter to you.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// A repo path: the action shows only for that repo's tabs. Missing: every repo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 /// Settings for "Hỏi Claude". Missing keys use the defaults.
@@ -258,6 +266,16 @@ mod tests {
         let home = std::path::Path::new("/Users/me");
         // Tests build with debug assertions, like `tauri dev`.
         assert_eq!(default_root(home), home.join("iketerm-dev").join("workspaces"));
+    }
+
+    #[test]
+    fn snippets_keep_quick_action_fields_and_old_ones_still_read() {
+        let file = parse_config(r#"{"presets":[{"name":"Shell"}],"snippets":[{"name":"Hi","text":"hi"},{"name":"Test","text":"run tests","mode":"send","icon":"🧪","scope":"/r/app"}]}"#).unwrap();
+        assert!(file.snippets[0].mode.is_none());
+        assert_eq!(file.snippets[1].mode.as_deref(), Some("send"));
+        assert_eq!(file.snippets[1].scope.as_deref(), Some("/r/app"));
+        // an old snippet is written back without the new keys
+        assert_eq!(serde_json::to_string(&file.snippets[0]).unwrap(), r#"{"name":"Hi","text":"hi"}"#);
     }
 
     #[test]
