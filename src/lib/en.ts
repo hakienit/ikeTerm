@@ -1378,4 +1378,12 @@ export const en: Record<string, string> = {
   "Bước chưa có việc": "A step has no task",
   "Vòng sửa dùng người sửa không tồn tại": "A fix loop uses a fixer that does not exist",
   "Vòng sửa phải từ 1 đến 5 lần": "A fix loop must be 1 to 5 rounds",
+  "Cách sửa": "Edit as",
+  "Biểu mẫu": "Form",
+  "Sơ đồ": "Diagram",
+  "chờ tôi": "waits for me",
+  "tự động": "automatic",
+  "Thêm chặng với role": "Add a stage with a role",
+  "Sơ đồ workflow": "Workflow diagram",
+  "Bấm một chặng trên sơ đồ để sửa. Kéo chặng lên hoặc xuống để đổi thứ tự.": "Click a stage in the diagram to edit it. Drag a stage up or down to reorder.",
 };

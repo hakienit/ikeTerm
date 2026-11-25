@@ -3200,6 +3200,59 @@ test("a workflow is stages of steps; an unsound one cannot be saved, and a sound
   expect(saved.stages).toMatchObject([{ name: "Build", arrangement: "sequence", mode: "auto", gate: "Approve the build", fixLoop: { max: 2 }, steps: [{ role: "dev", task: "Build it. {{task}}" }] }]);
 });
 
+test("the diagram and the form edit one workflow: a change in either shows in the other", async ({ page }) => {
+  await boot(page);
+  await openOwnLibrary(page, "Workflows");
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  const editor = page.getByRole("region", { name: "Bug fix, reproduction first" });
+  await editor.getByRole("group", { name: "Cách sửa" }).getByRole("button", { name: "Sơ đồ" }).click();
+  // every stage is a node of the diagram
+  const canvas = editor.getByTestId("workflow-canvas");
+  for (const [i, name] of ["Triage", "Root cause", "Fix", "Verify", "Watch"].entries()) await expect(canvas.getByRole("group", { name: `Chặng ${i + 1}: ${name}` })).toBeVisible();
+  await expect(canvas).toContainText("⛨ Approve the fix and open the merge request");
+  // a click opens the stage beside the diagram; renaming it renames the node
+  await canvas.getByRole("group", { name: "Chặng 3: Fix" }).click();
+  await canvas.scrollIntoViewIfNeeded();
+  await editor.getByLabel("Tên chặng 3").fill("Repair");
+  await expect(canvas.getByRole("group", { name: "Chặng 3: Repair" })).toBeVisible();
+  // moving it down in the side panel reorders the chain
+  await editor.getByRole("button", { name: "Xuống" }).click();
+  await expect(canvas.getByRole("group", { name: "Chặng 4: Repair" })).toBeVisible();
+  // a stage added from the bar, with its role
+  await editor.getByRole("group", { name: "Thêm chặng với role" }).getByRole("button", { name: "Technical Writer" }).click();
+  await expect(canvas.getByRole("group", { name: /^Chặng 6:/ })).toBeVisible();
+  // the form shows the same workflow: the rename, the new order and the new stage
+  await editor.getByRole("group", { name: "Cách sửa" }).getByRole("button", { name: "Biểu mẫu" }).click();
+  await expect(editor.getByLabel("Tên chặng 4")).toHaveValue("Repair");
+  await expect(editor.getByLabel("Tên chặng 3")).toHaveValue("Verify");
+  await expect(editor.getByLabel("Role của bước 1").last()).toBeVisible();
+  // and a change made in the form is in the diagram
+  await editor.getByLabel("Tên chặng 1").fill("Intake");
+  await editor.getByRole("group", { name: "Cách sửa" }).getByRole("button", { name: "Sơ đồ" }).click();
+  await expect(editor.getByTestId("workflow-canvas").getByRole("group", { name: "Chặng 1: Intake" })).toBeVisible();
+});
+
+test("dragging a stage node down the diagram reorders the stages", async ({ page }) => {
+  await boot(page);
+  await openOwnLibrary(page, "Workflows");
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  const editor = page.getByRole("region", { name: "Bug fix, reproduction first" });
+  await editor.getByRole("group", { name: "Cách sửa" }).getByRole("button", { name: "Sơ đồ" }).click();
+  const canvas = editor.getByTestId("workflow-canvas");
+  const first = canvas.getByRole("group", { name: "Chặng 1: Triage" });
+  const last = canvas.getByRole("group", { name: "Chặng 5: Watch" });
+  await expect(last).toBeVisible();
+  const from = (await first.boundingBox())!;
+  const to = (await last.boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2, (from.y + to.y) / 2, { steps: 8 });
+  await page.mouse.move(from.x + from.width / 2, to.y + to.height + 40, { steps: 8 });
+  await page.mouse.up();
+  await expect(canvas.getByRole("group", { name: "Chặng 5: Triage" })).toBeVisible();
+  await expect(canvas.getByRole("group", { name: "Chặng 1: Root cause" })).toBeVisible();
+});
+
 test("roles are bound to a repo's own agents by name, and the choice is saved per repo", async ({ page }) => {
   const agent = (name: string) => ({ kind: "agent", name, description: "", whenToUse: null, phases: [], path: `/r/app/.claude/agents/${name}.md` });
   await boot(page, { library: { "/r/app": { items: [agent("qa-engineer"), agent("code-reviewer"), agent("solution-architect")], orchestration: null } } });
