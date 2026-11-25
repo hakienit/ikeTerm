@@ -12,6 +12,8 @@ export type Fake = {
   setup?: { kind: string; name: string; detail: string; state: string }[];
   /** The agent library by repo path (or "global"): what `library_list` answers. */
   library?: Record<string, { items: any[]; orchestration: { signals: string[] } | null }>;
+  /** The saved gate rules, as the JSON text `gates_load` answers. */
+  gateRules?: string | null;
   /** What `claude_accounts` lists. */
   accounts?: { id: string; source: string; configDir: string; email: string | null; active: boolean }[];
   /** What `repo_scripts` guesses for any repo. */
@@ -342,6 +344,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       background_session_stop: () => null,
       system_memory: () => state.systemMemory ?? null,
       claude_setup: () => state.setup ?? [],
+      gates_load: () => state.gateRules ?? null,
+      gates_save: (a) => ((state.gateRules = a.json), null),
       library_list: (a) => state.library?.[a.scope === "global" ? "global" : a.repo] ?? { items: [], orchestration: null },
       monitors_load: () => state.monitorsJson ?? null,
       monitors_save: (a) => {

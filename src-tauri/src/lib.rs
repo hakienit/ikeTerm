@@ -128,6 +128,8 @@ pub fn run() {
             accounts::claude_accounts,
             setup::claude_setup,
             library::library_list,
+            library::gates_load,
+            library::gates_save,
             accounts::account_add,
             quota::account_quotas,
             agents::agent_status,

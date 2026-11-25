@@ -200,6 +200,8 @@ export type WorkflowRun = {
   phases: string[];
   agents: WorkflowAgent[];
   updated: number | null;
+  /** What the script returned when it ended, trimmed. A repo's gates are fields of it. Null while running or when failed. */
+  result?: unknown;
 };
 
 /** One prompt of a session and the work until the next one, read from its transcript. */

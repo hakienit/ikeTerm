@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workflow gates draft</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --shell: #8b8bf7; --error: #f87171; --idle: #6b6b80; --review: #60a5fa;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 1px solid var(--line); color: var(--mut); padding: 4px 11px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--card); color: var(--text); border-color: #3a3a55; }
+  .screen { display: none; padding: 16px; }
+  .screen.on { display: block; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  button.b.ghost { border-color: transparent; background: none; color: var(--mut); }
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px; border-radius: 999px; font-size: 11px; white-space: nowrap; cursor: pointer; }
+  .chip.gate { color: var(--waiting); background: color-mix(in srgb, var(--waiting) 14%, transparent); border: 1px solid color-mix(in srgb, var(--waiting) 40%, transparent); }
+  .chip.git { color: var(--review); background: color-mix(in srgb, var(--review) 12%, transparent); }
+  select, input, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  textarea { width: 100%; resize: vertical; }
+  .hint { font-size: 11.5px; color: var(--mut); }
+
+  /* board */
+  .board { display: grid; grid-template-columns: repeat(4, minmax(230px, 1fr)); gap: 12px; align-items: start; }
+  .col { background: color-mix(in srgb, var(--card) 55%, transparent); border-radius: 12px; padding: 6px; min-width: 0; }
+  .col h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px; font-size: 13px; }
+  .col h2 .count { margin-left: auto; font-weight: 400; color: var(--mut); }
+  .col .empty { padding: 14px 8px; color: var(--mut); font-size: 12px; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
+  .card { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; margin-bottom: 6px; cursor: pointer; }
+  .card.gate { border-color: color-mix(in srgb, var(--waiting) 55%, var(--line)); background: color-mix(in srgb, var(--waiting) 6%, var(--card)); }
+  .card .top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .card .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .time { margin-left: auto; font-size: 11px; color: var(--mut); }
+  .card .meta { display: flex; gap: 6px; color: var(--mut); font-size: 11px; margin-top: 2px; }
+  .card .what { margin-top: 6px; font-size: 12px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .card .row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; align-items: center; }
+  .quote { border-left: 2px solid var(--waiting); padding-left: 8px; color: color-mix(in srgb, var(--text) 85%, transparent); }
+
+  /* terminal fake */
+  .term { background: #0a0a0e; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; max-width: 760px; }
+  .term .bar { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; background: var(--side); font-size: 12px; }
+  .term pre { margin: 0; padding: 12px; font-size: 12px; color: #c9c9d6; white-space: pre-wrap; }
+  .term .input { margin: 0 12px 12px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-family: ui-monospace, monospace; font-size: 12px; background: var(--bg); white-space: pre-wrap; }
+  .term .input .caret { display: inline-block; width: 7px; height: 14px; background: var(--text); vertical-align: -2px; animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* flow */
+  .flowhead { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .strip { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 14px; align-items: center; }
+  .phases { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .phasecol { background: color-mix(in srgb, var(--card) 55%, transparent); border-radius: 12px; padding: 8px; }
+  .phasecol h3 { margin: 0 0 8px; font-size: 12px; color: var(--mut); font-weight: 500; }
+  .acard { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; margin-bottom: 6px; font-size: 12px; display: flex; gap: 7px; align-items: center; }
+  .gatecard { border: 1px dashed color-mix(in srgb, var(--waiting) 55%, var(--line)); background: color-mix(in srgb, var(--waiting) 7%, transparent); border-radius: 8px; padding: 8px 10px; font-size: 12px; }
+  .gatecard b { color: var(--waiting); }
+  .drawer { position: relative; margin-top: 14px; border: 1px solid var(--line); background: var(--side); border-radius: 12px; padding: 14px; max-width: 760px; }
+  .drawer h3 { margin: 0 0 8px; font-size: 14px; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; font-size: 12.5px; }
+  .kv dt { color: var(--mut); }
+  .kv dd { margin: 0; overflow-wrap: anywhere; }
+  pre.json { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 11.5px; max-height: 260px; overflow: auto; margin: 8px 0 0; white-space: pre-wrap; }
+  pre.json .k { color: #9fb4ff; } pre.json .s { color: #b6e3a4; } pre.json .gatev { color: var(--waiting); font-weight: 600; }
+
+  /* rule editor */
+  .detail { border: 1px solid var(--line); border-radius: 12px; padding: 16px; max-width: 780px; background: var(--card); }
+  .detail h2 { margin: 0 0 4px; font-size: 15px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--review) 14%, transparent); color: var(--review); font-weight: 400; }
+  .rules { margin-top: 14px; display: grid; gap: 10px; }
+  .rule { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--bg); }
+  .rule .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .rule .head b { font-size: 13px; }
+  .when { font-size: 12px; color: var(--mut); }
+  .when code, .tpl code { font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--text); background: var(--card); border-radius: 5px; padding: 0 5px; }
+  .tpl { font-size: 12px; margin-top: 6px; display: grid; gap: 4px; }
+  .tpl div { display: grid; grid-template-columns: 74px 1fr; gap: 8px; }
+  .form { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 10px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  label.l { display: block; font-size: 12px; color: var(--mut); margin-bottom: 3px; }
+  .act { border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: grid; gap: 6px; }
+  .test { border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12px; }
+  .ok { color: var(--busy); }
+
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--line); padding: 7px 14px; border-radius: 10px; font-size: 12px; display: none; z-index: 5; }
+  @media (max-width: 1060px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } .phases { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 620px) { .board, .phases, .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div id="note">
+  <b>Draft mục 3b (2026-11-26): gate của workflow.</b> Một workflow trả về "đang chờ gate" (ví dụ <span class="mono">status = GATE1</span>) khi script kết thúc; bạn duyệt rồi chạy lại.
+  <b>Luật gate</b> do bạn khai báo trong ikeTerm (theo repo + workflow, không ghi vào repo) nói trường nào của <span class="mono">.result</span> nghĩa là gate nào.
+  Gặp gate, thẻ vào cột <b>Cần bạn</b> kèm nhãn, nút <b>điền sẵn prompt chạy tiếp</b> (bạn đọc, sửa, tự Enter; app không bao giờ tự gửi lời duyệt) và <b>Xem kết quả</b>.
+  Flow của session có chip gate. Chỉ gate trong kết quả run; gate ở skill hay file ticket để phần sau. Dữ liệu mẫu.
+</div>
+<div class="tabs" role="group" aria-label="Màn hình">
+  <button data-s="board" aria-pressed="true">1. Board: thẻ ở gate</button>
+  <button data-s="term" aria-pressed="false">2. Prompt điền sẵn</button>
+  <button data-s="flow" aria-pressed="false">3. Flow: chip gate + kết quả</button>
+  <button data-s="rule" aria-pressed="false">4. Luật gate (Thư viện)</button>
+</div>
+
+<!-- 1 board -->
+<section class="screen on" id="s-board">
+  <div class="board">
+    <section class="col"><h2><span class="dot" style="background:var(--waiting)"></span>Cần bạn<span class="count">2</span></h2>
+      <article class="card gate" tabindex="0">
+        <div class="top"><span class="dot" style="background:var(--waiting)"></span><span class="title">Xuất CSV bảng đơn hàng</span><span class="time">6 ph</span></div>
+        <div class="meta"><span>hba-fe</span><span class="mono">feat/orders-csv</span></div>
+        <div class="row"><span class="chip gate" data-t="Mở flow của session">⛨ Chờ duyệt kế hoạch</span><span class="mono mut">hba-run</span></div>
+        <div class="what quote">Kế hoạch: thêm <span class="mono">exportCsv()</span> vào OrdersTable, 3 file, rủi ro HIGH. Cần duyệt trước khi build.</div>
+        <div class="row">
+          <button class="b primary" data-fill="approve">Duyệt…</button>
+          <button class="b" data-fill="reject">Từ chối…</button>
+          <button class="b ghost" data-go="flow">Xem kết quả</button>
+        </div>
+      </article>
+      <article class="card" tabindex="0">
+        <div class="top"><span class="dot" style="background:var(--waiting)"></span><span class="title">Sửa lỗi đăng nhập SSO</span><span class="time">2 ph</span></div>
+        <div class="meta"><span>hba-fe</span><span class="mono">fix/sso-redirect</span></div>
+        <div class="what" style="color:var(--waiting)">Chờ quyền · Bash: npm run test</div>
+        <div class="row"><button class="b primary">Cho phép</button><button class="b">Luôn cho phép</button><button class="b ghost">Từ chối</button></div>
+      </article>
+    </section>
+    <section class="col"><h2><span class="dot" style="background:var(--busy)"></span>Đang chạy<span class="count">1</span></h2>
+      <article class="card" tabindex="0"><div class="top"><span class="dot" style="background:var(--busy)"></span><span class="title">Refactor monitor</span><span class="time">4 ph</span></div>
+        <div class="meta"><span>ikeTerm</span><span class="mono">refactor/monitor</span></div>
+        <div class="what">Deliver · 2 agent đang chạy</div></article>
+    </section>
+    <section class="col"><h2><span class="dot" style="background:var(--review)"></span>Chờ review<span class="count">1</span></h2>
+      <article class="card" tabindex="0"><div class="top"><span class="dot" style="background:var(--idle)"></span><span class="title">Bảng phân quyền</span><span class="time">18 ph</span></div>
+        <div class="meta"><span>aurora-admin</span><span class="mono">feat/roles</span></div>
+        <div class="row"><span class="chip git">7 file chưa commit</span></div></article>
+    </section>
+    <section class="col"><h2><span class="dot" style="background:var(--idle)"></span>Xong<span class="count">1</span></h2>
+      <article class="card" tabindex="0"><div class="top"><span class="dot" style="background:var(--idle)"></span><span class="title">Docs đối thủ</span><span class="time">1 g</span></div>
+        <div class="meta"><span>ikeTerm</span><span class="mono">main</span></div>
+        <div class="what">Run <span class="mono">les-squad</span> xong, không có luật gate nên hiện Xong.</div></article>
+    </section>
+  </div>
+  <p class="hint" style="margin-top:14px">Gate hết hiệu lực khi tab đã nhận lượt mới sau run (bạn đã Enter prompt chạy tiếp) hoặc có run mới hơn. Thẻ về cột Đang chạy.</p>
+</section>
+
+<!-- 2 prefilled prompt -->
+<section class="screen" id="s-term">
+  <p class="hint" style="max-width:760px">Bấm <b>Duyệt…</b> trên thẻ: app mở tab Claude của session và điền sẵn prompt vào ô nhập. Bạn đọc, sửa rồi tự nhấn Enter. Lời duyệt là lời của bạn; app không gửi.</p>
+  <div class="term" role="group" aria-label="Tab Claude">
+    <div class="bar"><span class="dot" style="background:var(--waiting)"></span><b>Xuất CSV bảng đơn hàng</b><span class="mut">hba-fe · feat/orders-csv</span></div>
+    <pre>● Workflow hba-run đã kết thúc ở Gate 1.
+  stage: gate1 · status: GATE1
+  Kế hoạch: thêm exportCsv() vào OrdersTable, 3 file, rủi ro HIGH.</pre>
+    <div class="input" id="termInput"><span id="termText">duyệt plan. Chạy lại hba-run với gate1="approved" và build = plan.build của run wf_f0f2675c.</span><span class="caret"></span></div>
+  </div>
+  <p class="hint" style="margin-top:10px">Mẫu nằm trong luật gate (bước 4), có biến <span class="mono">{{result.status}}</span> <span class="mono">{{result.plan.title}}</span> <span class="mono">{{runId}}</span> <span class="mono">{{workflow}}</span>. Mỗi luật có tối đa ba nút.</p>
+</section>
+
+<!-- 3 flow -->
+<section class="screen" id="s-flow">
+  <div class="flowhead">
+    <button class="b ghost" data-go="board">← Agents</button>
+    <b style="font-size:15px">Xuất CSV bảng đơn hàng</b><span class="mut">hba-fe · feat/orders-csv</span>
+    <span style="flex:1"></span>
+    <button class="b" data-t="Mở terminal">⌘ Mở terminal</button>
+  </div>
+  <div class="strip"><span class="mut">Gate</span>
+    <span class="chip gate" data-open="gate">⛨ Chờ duyệt kế hoạch · Gate 1</span>
+    <button class="b primary" data-fill="approve">Duyệt…</button>
+    <button class="b" data-fill="reject">Từ chối…</button>
+    <button class="b ghost" data-open="gate">Xem kết quả</button>
+  </div>
+  <div class="phases">
+    <div class="phasecol"><h3>Diagnose</h3><div class="acard"><span class="dot" style="background:var(--busy)"></span>investigate-1</div><div class="acard"><span class="dot" style="background:var(--busy)"></span>confirm</div></div>
+    <div class="phasecol"><h3>Plan</h3><div class="acard"><span class="dot" style="background:var(--busy)"></span>spec</div><div class="acard"><span class="dot" style="background:var(--busy)"></span>plan</div><div class="acard"><span class="dot" style="background:var(--busy)"></span>check</div>
+      <div class="gatecard"><b>⛨ Gate 1</b> · chờ bạn<div class="mut" style="margin-top:2px">status = GATE1 · run wf_f0f2675c</div></div></div>
+    <div class="phasecol"><h3>Deliver</h3><div class="mut" style="font-size:12px;padding:6px">Chưa chạy: chờ Gate 1.</div></div>
+    <div class="phasecol"><h3>Retro</h3><div class="mut" style="font-size:12px;padding:6px">Chưa chạy.</div></div>
+  </div>
+  <div class="drawer" id="gateDrawer" style="display:none">
+    <h3>Kết quả của run wf_f0f2675c</h3>
+    <dl class="kv">
+      <dt>Luật khớp</dt><dd>Chờ duyệt kế hoạch (<span class="mono">status = GATE1</span>)</dd>
+      <dt>Hiện</dt><dd class="quote">Kế hoạch: thêm exportCsv() vào OrdersTable, 3 file, rủi ro HIGH.</dd>
+    </dl>
+    <pre class="json"><span class="k">"stage"</span>: <span class="s">"gate1"</span>,
+<span class="k">"status"</span>: <span class="gatev">"GATE1"</span>,
+<span class="k">"plan"</span>: {
+  <span class="k">"title"</span>: <span class="s">"Xuất CSV bảng đơn hàng"</span>,
+  <span class="k">"risk"</span>: <span class="s">"HIGH"</span>,
+  <span class="k">"files"</span>: [<span class="s">"OrdersTable.tsx"</span>, <span class="s">"exportCsv.ts"</span>, <span class="s">"orders.test.ts"</span>],
+  <span class="k">"build"</span>: [ … 3 mục ]
+},
+<span class="k">"revision"</span>: 0</pre>
+    <div class="hint" style="margin-top:8px">Kết quả dài được cắt (chuỗi 4000 ký tự, mảng 50 phần tử). Chỉ để đọc trước khi duyệt.</div>
+    <div class="row" style="margin-top:10px;display:flex;gap:6px"><button class="b primary" data-fill="approve">Duyệt…</button><button class="b" data-fill="reject">Từ chối…</button><button class="b ghost" data-close="gate">Đóng</button></div>
+  </div>
+</section>
+
+<!-- 4 rules -->
+<section class="screen" id="s-rule">
+  <div class="detail">
+    <h2>hba-run <span class="pill">Repo · hba-fe</span> <span class="pill" style="color:var(--waiting);background:color-mix(in srgb,var(--waiting) 14%,transparent)">chạy qua lead</span></h2>
+    <div class="mut">HBA end-to-end run of one task between human gates: diagnose, plan, deliver, retro</div>
+
+    <h3 style="margin:16px 0 0;font-size:13px">Luật gate <span class="mut" style="font-weight:400">· lưu trong ikeTerm, không ghi vào repo</span></h3>
+    <div class="rules" id="rules"></div>
+    <div style="margin-top:10px"><button class="b" id="addRule">+ Thêm luật</button></div>
+
+    <div class="form" id="form" style="display:none">
+      <div class="grid2">
+        <div><label class="l">Nhãn hiện trên thẻ</label><input id="fLabel" value="Chờ duyệt kế hoạch" style="width:100%"></div>
+        <div><label class="l">Hiện dòng này của kết quả (tuỳ chọn)</label><input id="fShow" value="plan.summary" class="mono" style="width:100%"></div>
+      </div>
+      <div class="grid2">
+        <div><label class="l">Khi trường của kết quả</label><input id="fField" value="status" class="mono" style="width:100%"></div>
+        <div><label class="l">bằng</label><input id="fEq" value="GATE1" class="mono" style="width:100%"></div>
+      </div>
+      <div>
+        <label class="l">Nút chạy tiếp (tối đa 3). Prompt điền vào ô nhập, bạn sửa rồi Enter</label>
+        <div class="act"><input value="Duyệt" style="width:160px"><textarea rows="2">duyệt plan. Chạy lại {{workflow}} với gate1="approved" và build = plan.build của run {{runId}}.</textarea></div>
+        <div class="act" style="margin-top:6px"><input value="Từ chối" style="width:160px"><textarea rows="2">Từ chối plan của run {{runId}}. Lý do: </textarea></div>
+      </div>
+      <div class="test"><b>Thử với kết quả mẫu</b> · <span class="mut">dán .result của một run đã xong</span><br>
+        <span class="ok">✓ Khớp</span> · hiện: “Kế hoạch: thêm exportCsv() vào OrdersTable…” · biến <span class="mono">{{result.plan.title}}</span> = “Xuất CSV bảng đơn hàng”</div>
+      <div style="display:flex;gap:8px"><button class="b primary" data-t="Đã lưu luật">Lưu luật</button><button class="b ghost" id="cancelRule">Hủy</button></div>
+    </div>
+    <p class="hint" style="margin-top:14px">Không có luật thì run xong chỉ hiện Xong. Tên trường do repo tự đặt (HBA dùng <span class="mono">stage</span> và <span class="mono">status</span>); ikeTerm không đoán.</p>
+  </div>
+</section>
+<div id="toast" role="status"></div>
+
+<script>
+const RULES = [
+  { label: "Chờ duyệt kế hoạch", field: "status", eq: "GATE1", show: "plan.summary", actions: ["Duyệt", "Từ chối"] },
+  { label: "Cần PM trả lời", field: "status", eq: "NEEDS_PM", show: "question", actions: ["Trả lời…"] },
+];
+const $ = (id) => document.getElementById(id);
+function toast(t) { $("toast").textContent = t; $("toast").style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => ($("toast").style.display = "none"), 1800); }
+function renderRules() {
+  $("rules").innerHTML = RULES.map((r) => `<div class="rule"><div class="head"><b>${r.label}</b><span style="flex:1"></span><button class="b ghost" data-t="Sửa luật">Sửa</button><button class="b ghost" data-t="Xoá luật">Xoá</button></div>
+    <div class="when">Khi <code>${r.field}</code> = <code>${r.eq}</code>${r.show ? ` · hiện <code>${r.show}</code>` : ""}</div>
+    <div class="tpl">${r.actions.map((a) => `<div><span class="mut">Nút</span><span>${a}</span></div>`).join("")}</div></div>`).join("");
+}
+document.addEventListener("click", (e) => {
+  const s = e.target.closest("[data-s]"); if (s) { document.querySelectorAll("[data-s]").forEach((b) => b.setAttribute("aria-pressed", b === s)); document.querySelectorAll(".screen").forEach((x) => x.classList.toggle("on", x.id === "s-" + s.dataset.s)); return; }
+  const g = e.target.closest("[data-go]"); if (g) return document.querySelector(`[data-s="${g.dataset.go}"]`).click();
+  const f = e.target.closest("[data-fill]");
+  if (f) { $("termText").textContent = f.dataset.fill === "approve" ? 'duyệt plan. Chạy lại hba-run với gate1="approved" và build = plan.build của run wf_f0f2675c.' : "Từ chối plan của run wf_f0f2675c. Lý do: "; document.querySelector('[data-s="term"]').click(); return toast("Điền vào ô nhập của tab, chưa gửi"); }
+  const o = e.target.closest("[data-open]"); if (o) { $("gateDrawer").style.display = "block"; return; }
+  const c = e.target.closest("[data-close]"); if (c) { $("gateDrawer").style.display = "none"; return; }
+  if (e.target.id === "addRule") { $("form").style.display = "grid"; return; }
+  if (e.target.id === "cancelRule") { $("form").style.display = "none"; return; }
+  const t = e.target.closest("[data-t]"); if (t) toast(t.dataset.t);
+});
+renderRules();
+</script>
+</body>
+</html>

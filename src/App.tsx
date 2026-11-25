@@ -40,6 +40,7 @@ import { tr, useLang } from "@/lib/i18n";
 import { freshCommand, isClaudeCommand } from "@/lib/session";
 import { bracketedPaste, submitPrompt } from "@/lib/paste";
 import { autoName } from "@/lib/workspaceName";
+import { useGateRules } from "@/lib/useGateRules";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals } from "@/lib/terminals";
 import { useAgents, useSessionInfo, useSessionActivity, useShellInfo, useTabUsage } from "@/lib/tracking";
@@ -145,6 +146,7 @@ export default function App() {
   const [renaming, setRenaming] = useState<Tab | null>(null);
   const [newTaskRepo, setNewTaskRepo] = useState<string | null>(null);
   const [runTarget, setRunTarget] = useState<RunTarget | null>(null);
+  const { rules: gateRules, save: saveGateRules } = useGateRules();
   /** The active tab's repo workflows for the quick actions panel, left out where the repo's lead picks them. */
   const [quickWorkflows, setQuickWorkflows] = useState<{ name: string; description: string }[]>([]);
 
@@ -910,6 +912,13 @@ export default function App() {
                   onStopBackground={(b) => void stopBackground(b)}
                   worktreeStatus={worktreeStatus}
                   onRunWorkflow={(r) => setRunTarget({ repo: r ?? repo })}
+                  gateRules={gateRules}
+                  onFill={(tab, text) => {
+                    selectTab(tab);
+                    setView("terminal");
+                    invoke("pty_write", { id: tab.id, data: bracketedPaste(text) }).catch((e) => setError(String(e)));
+                    terminals.get(tab.id)?.focus();
+                  }}
                   onChanges={(tab) => {
                     selectTab(tab);
                     setChangesOpen(true);
@@ -1110,6 +1119,8 @@ export default function App() {
           initialSection={settingsSection}
           repos={recent}
           onRunWorkflow={(repo, workflow) => setRunTarget({ repo, workflow })}
+          gateRules={gateRules}
+          onSaveGateRules={saveGateRules}
           onSignIn={(configDir) => {
             // A new account signs in in its own tab, like Orca's Add account.
             setSettingsOpen(false);

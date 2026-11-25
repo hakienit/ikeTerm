@@ -376,6 +376,19 @@ pub fn library_list(app: tauri::AppHandle, scope: String, repo: Option<String>) 
     }
 }
 
+/// The gate rules the user declared, as the page wrote them (JSON text). They live in ikeTerm's data folder and are
+/// never written into a repo.
+#[tauri::command(async)]
+pub fn gates_load(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    Ok(fs::read_to_string(crate::state::data_dir(&app)?.join("gate-rules.json")).ok())
+}
+
+// Sync on purpose, like monitors_save: writes keep their order.
+#[tauri::command]
+pub fn gates_save(app: tauri::AppHandle, json: String) -> Result<(), String> {
+    crate::state::write_atomic(&crate::state::data_dir(&app)?.join("gate-rules.json"), &json)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

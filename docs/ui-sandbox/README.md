@@ -469,3 +469,13 @@ only; buttons show a toast.
 to the repo's lead. The run dialog picks repo, workflow, the task, where (new worktree or an open tab), how (prefill or
 send now), shows the exact prompt, and for a LES repo's new worktree offers `les team on`. A third screen shows the three
 entry points: Agents view toolbar, the New task dialog's Workflow field, and the quick actions panel. Sample data only.
+
+`2026-11-26-workflow-gates.html`: draft for part 3b of item 3. A workflow script cannot wait for a person: a gate is a
+value the run returns (for example `status = GATE1`), and the lead reruns it with new args after the person approves.
+The user declares gate rules in ikeTerm, per repo and workflow (never written into the repo): which field of the run's
+`.result` means which gate, a label, a line of the result to show, and up to three buttons with a prompt template
+(`{{workflow}}`, `{{runId}}`, `{{result.path}}`). A session whose newest run matches a rule goes to the "Cần bạn" column
+with the label, the quoted line, the buttons and "Xem kết quả"; a button opens the session's tab and types the
+prompt into its input (never sends it: an approval must be the user's own words). The session's flow gets a gate chip,
+a gate card after the phase that returned it, and a drawer with the trimmed result. Four screens: board, the prefilled
+input, the flow, the rule editor in the Library. Sample data only.

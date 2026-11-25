@@ -363,3 +363,24 @@ fn real_claude_bg_exec_is_listed_by_id_and_stopped() {
     let id = probe.id.clone().unwrap();
     assert!(crate::claude::claude_output(&["stop", &id], Some(&claude), std::time::Duration::from_secs(15)).is_some());
 }
+
+#[test]
+fn a_finished_run_keeps_its_result_trimmed_so_a_gate_can_be_read_from_it() {
+    let long = "x".repeat(9000);
+    let many: Vec<u32> = (0..200).collect();
+    let v: serde_json::Value = serde_json::json!({
+        "runId": "wf_1", "workflowName": "hba-run", "status": "completed",
+        "result": { "stage": "gate1", "status": "GATE1", "plan": { "title": "CSV", "text": long, "build": many, "deep": { "a": { "b": { "c": { "d": { "e": { "f": { "g": { "h": 1 } } } } } } } } } }
+    });
+    let run = workflows::finished_run(&v);
+    let r = run.result.unwrap();
+    assert_eq!((r["stage"].as_str(), r["status"].as_str(), r["plan"]["title"].as_str()), (Some("gate1"), Some("GATE1"), Some("CSV")), "short values are kept as they are");
+    assert_eq!(r["plan"]["text"].as_str().unwrap().chars().count(), 4000, "a long string is cut");
+    assert_eq!(r["plan"]["build"].as_array().unwrap().len(), 50, "a long array is cut");
+    assert!(r["plan"]["deep"]["a"]["b"]["c"]["d"]["e"]["f"]["g"].is_null(), "very deep values are dropped");
+    // a failed run has no result
+    let failed = workflows::finished_run(&serde_json::json!({ "runId": "wf_2", "status": "failed", "result": null }));
+    assert!(failed.result.is_none());
+    // a run saved without one
+    assert!(workflows::finished_run(&serde_json::json!({ "runId": "wf_3" })).result.is_none());
+}

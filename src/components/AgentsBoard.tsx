@@ -19,6 +19,7 @@ import {
   type FlowColumn,
 } from "@/lib/agentFlow";
 import { tr } from "@/lib/i18n";
+import { activeGate, type GateRule, type GateView } from "@/lib/gates";
 import { tail } from "@/lib/terminals";
 import { usePoll } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
@@ -67,6 +68,16 @@ type Props = {
   onChanges?: (tab: Tab) => void;
   /** Opens the run-workflow dialog, on the repo of the "this repo" scope when there is one. */
   onRunWorkflow?: (repo: string | null) => void;
+  /** The user's gate rules: a session whose newest workflow run returned a gate waits for them. */
+  gateRules?: GateRule[];
+  /** Opens a tab and types the text into its input, without sending it: an approval must be the user's own words. */
+  onFill?: (tab: Tab, text: string) => void;
+};
+
+/** When the session's latest prompt was sent, from its transcript (ms), or null. */
+const lastPromptAt = (d: SessionDigest | undefined) => {
+  const times = (d?.runs ?? []).map((r) => Date.parse(r.started)).filter((t) => !Number.isNaN(t));
+  return times.length ? Math.max(...times) : null;
 };
 
 type Column = "you" | "run" | "review" | "done";
@@ -244,7 +255,7 @@ export function AgentsBoard(props: Props) {
     }
   };
   const [hideIdle, setHideIdle] = useState(false);
-  const [selected, setSelected] = useState<{ tab: string; link: string | null } | null>(null);
+  const [selected, setSelected] = useState<{ tab: string; link: string | null; gate?: boolean } | null>(null);
   const [digests, setDigests] = useState<Record<string, SessionDigest>>({});
   const sessions = tabs.flatMap((t) => (agents[t.id]?.sessionId ? [[t.id, agents[t.id].sessionId!] as const] : []));
   usePoll(
@@ -265,6 +276,9 @@ export function AgentsBoard(props: Props) {
     [props.links, tabs, agents, digests],
   );
   const actOf = (t: Tab) => activity[agents[t.id]?.sessionId ?? ""];
+  /** The gate a tab's newest workflow run holds, by the user's rules. */
+  const gateOf = (t: Tab): GateView | null =>
+    t.exited || !props.gateRules?.length ? null : activeGate(props.gateRules, t.repo, actOf(t)?.workflows ?? [], lastPromptAt(digests[t.id]));
   // Claude Code's permission prompt takes 1, 2 or Esc. Status is polled, so only while still waiting: else the key lands in the input.
   const answer = (id: string, key: string) => {
     if (agents[id]?.status === "waiting") invoke("pty_write", { id, data: key }).catch((e) => onError(String(e)));
@@ -344,6 +358,9 @@ export function AgentsBoard(props: Props) {
         digest={digests[tab.id]}
         links={links}
         initialLink={selected?.link ?? null}
+        initialGate={!!selected?.gate}
+        gate={gateOf(tab)}
+        onFill={(text) => props.onFill?.(tab, text)}
         now={now}
         branch={branchOf(tab, worktrees)}
         queued={tab.id in queued}
@@ -369,7 +386,7 @@ export function AgentsBoard(props: Props) {
   const columnOf = (t: Tab): Column => {
     const a = agents[t.id];
     if (t.exited) return "done";
-    if (needsYou(a)) return "you";
+    if (needsYou(a) || gateOf(t)) return "you";
     if (rank(a) === 1) return "run";
     const git = props.worktreeStatus?.[tabDir(t) ?? ""];
     return git && (git.changed > 0 || (git.ahead ?? 0) > 0) ? "review" : "done";
@@ -393,9 +410,10 @@ export function AgentsBoard(props: Props) {
           ? tr("{phase} · {count} agent đang chạy", { phase: phase.title, count: phase.cards.filter((c) => c.state === "running").length })
           : (digests[t.id]?.runs.at(-1)?.prompt ?? "");
     const git = columnOf(t) === "review" ? props.worktreeStatus?.[tabDir(t) ?? ""] : undefined;
+    const gate = gateOf(t);
     const ins = links.filter((l) => l.to.tabId === t.id),
       outs = links.filter((l) => l.from.tabId === t.id);
-    const openFlow = (link: string | null = null) => setSelected({ tab: t.id, link });
+    const openFlow = (link: string | null = null, showGate = false) => setSelected({ tab: t.id, link, gate: showGate });
     return (
       <article
         key={t.id}
@@ -403,7 +421,7 @@ export function AgentsBoard(props: Props) {
         aria-label={t.title}
         className={cn(
           "group relative mb-1.5 flex flex-col gap-1 rounded-lg border bg-card px-2.5 py-2",
-          needsYou(agent) && "border-state-waiting/50 bg-state-waiting/6",
+          (needsYou(agent) || gate) && "border-state-waiting/50 bg-state-waiting/6",
         )}
       >
         <button
@@ -427,8 +445,30 @@ export function AgentsBoard(props: Props) {
             {t.repo && <span className="truncate">{basename(t.repo)}</span>}
             <span className="truncate font-mono">{run?.name || branchOf(t, worktrees) || ""}</span>
           </span>
-          {note && <span className={cn("line-clamp-2 text-xs", needsYou(agent) ? "text-state-waiting" : "text-foreground/85")}>{note}</span>}
+          {gate ? (
+            <>
+              <span className="flex min-w-0 items-center gap-1.5 text-[11px]">
+                <span className="rounded-full border border-state-waiting/40 bg-state-waiting/14 px-2 py-0.5 text-state-waiting">⛨ {gate.rule.label}</span>
+                <span className="truncate font-mono text-muted-foreground">{gate.workflow}</span>
+              </span>
+              {gate.shown && <span className="line-clamp-3 border-l-2 border-state-waiting pl-2 text-xs text-foreground/85">{gate.shown}</span>}
+            </>
+          ) : (
+            note && <span className={cn("line-clamp-2 text-xs", needsYou(agent) ? "text-state-waiting" : "text-foreground/85")}>{note}</span>
+          )}
         </button>
+        {gate && (
+          <span className="relative z-10 flex flex-wrap items-center gap-1.5 pt-1">
+            {gate.actions.map((a, i) => (
+              <Button key={a.label} size="xs" variant={i === 0 ? "default" : "outline"} onClick={() => props.onFill?.(t, a.prompt)}>
+                {a.label}…
+              </Button>
+            ))}
+            <Button size="xs" variant="ghost" onClick={() => openFlow(null, true)}>
+              {tr("Xem kết quả")}
+            </Button>
+          </span>
+        )}
         {(permission(t) || git || ins.length + outs.length > 0 || t.id in queued) && (
           <span className="relative z-10 flex flex-wrap items-center gap-1.5 pt-1">
             {permission(t)}
@@ -602,9 +642,12 @@ export function AgentsBoard(props: Props) {
                       return i === all.length - 1 && live ? "running" : src === "you" ? "done" : src;
                     });
                 const phase = run && workflowColumns(run).find((c) => c.state === "running");
+                const gate = gateOf(t);
                 const note = t.exited
                   ? tr("Đã thoát")
-                  : needsYou(agent)
+                  : gate
+                    ? `⛨ ${gate.rule.label}`
+                    : needsYou(agent)
                     ? (agent?.waitingFor ?? tr("Cần bạn"))
                     : phase
                       ? tr("{phase} · {count} agent đang chạy", { phase: phase.title, count: phase.cards.filter((c) => c.state === "running").length })
@@ -691,6 +734,12 @@ type FlowProps = {
   digest: SessionDigest | undefined;
   links: FlowLink[];
   initialLink: string | null;
+  /** Opens on the gate's result. */
+  initialGate: boolean;
+  /** The gate the session's newest workflow run holds, or null. */
+  gate: GateView | null;
+  /** Types a prompt into the session's input for the user to read and send. */
+  onFill: (text: string) => void;
   now: number;
   branch: string | null;
   queued: boolean;
@@ -716,7 +765,7 @@ function SessionFlow(p: FlowProps) {
   const { tab, agent, act, digest, links, now } = p;
   const runs = act?.workflows ?? [];
   const [picked, setPicked] = useState<string | null>(null);
-  const [sel, setSel] = useState<string | null>(p.initialLink ? `link:${p.initialLink}` : null);
+  const [sel, setSel] = useState<string | null>(p.initialLink ? `link:${p.initialLink}` : p.initialGate ? "gate" : null);
   const [chat, setChat] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
   const run = runs.find((r) => r.id === (picked ?? liveRun(runs)?.id));
@@ -731,7 +780,8 @@ function SessionFlow(p: FlowProps) {
   const ins = links.filter((l) => l.to.tabId === tab.id),
     outs = links.filter((l) => l.from.tabId === tab.id);
   const held = ins.reduce((n, l) => n + l.events.filter((e) => e.status === "held").length, 0);
-  const open = !!(chosenCard || chosenLink || chat);
+  const showGate = sel === "gate" && !!p.gate;
+  const open = !!(chosenCard || chosenLink || chat || showGate);
   const close = () => {
     setSel(null);
     setChat(false);
@@ -819,6 +869,20 @@ function SessionFlow(p: FlowProps) {
           {p.open}
         </span>
       </div>
+      {p.gate && (
+        <div role="group" aria-label={tr("Gate")} className="flex flex-wrap items-center gap-2 px-4 pt-2.5 text-xs">
+          <span className="text-muted-foreground">Gate</span>
+          <span className="rounded-full border border-state-waiting/40 bg-state-waiting/14 px-2.5 py-0.5 text-state-waiting">⛨ {p.gate.rule.label}</span>
+          {p.gate.actions.map((a, i) => (
+            <Button key={a.label} size="xs" variant={i === 0 ? "default" : "outline"} onClick={() => p.onFill(a.prompt)}>
+              {a.label}…
+            </Button>
+          ))}
+          <Button size="xs" variant="ghost" data-drawer-toggle aria-pressed={showGate} onClick={() => setSel((s) => (s === "gate" ? null : "gate"))}>
+            {tr("Xem kết quả")}
+          </Button>
+        </div>
+      )}
       <div role="group" aria-label={tr("Luồng")} className="flex flex-wrap items-center gap-2 px-4 pt-2.5 text-xs">
         <Button size="xs" variant={run ? "outline" : "default"} aria-pressed={!run} onClick={() => pickRun(null)}>
           {tr("Theo prompt")}
@@ -919,6 +983,13 @@ function SessionFlow(p: FlowProps) {
               ))}
             </section>
           ))}
+          {p.gate && run?.id === p.gate.runId && (
+            <section data-flow-col aria-label={tr("Gate")} className="flex w-60 shrink-0 flex-col gap-1 rounded-xl border border-dashed border-state-waiting/55 bg-state-waiting/7 p-2.5 text-xs">
+              <b className="text-state-waiting">⛨ {p.gate.rule.label}</b>
+              <span className="text-muted-foreground">{tr("chờ bạn · run {id}", { id: p.gate.runId })}</span>
+              {p.gate.shown && <span className="line-clamp-4 border-l-2 border-state-waiting pl-2">{p.gate.shown}</span>}
+            </section>
+          )}
           {run && (
             <WorkflowLines
               edges={edges}
@@ -953,7 +1024,9 @@ function SessionFlow(p: FlowProps) {
             open ? "translate-x-0" : "invisible translate-x-full",
           )}
         >
-          {chosenLink ? (
+          {showGate && p.gate ? (
+            <GateDetail gate={p.gate} onClose={close} onFill={p.onFill} />
+          ) : chosenLink ? (
             <LinkDetail link={chosenLink} tabId={tab.id} now={now} onClose={close} onLink={p.onLink} onFlow={p.onFlow} />
           ) : chosenCard ? (
             <CardDetail
@@ -1125,6 +1198,43 @@ const STATUS_PILL: Record<string, string> = {
   error: "bg-state-error/14 text-state-error",
 };
 const statusWord = (s: string) => ({ sent: tr("đã gửi"), queued: tr("xếp hàng"), held: tr("giữ"), error: tr("lỗi") })[s] ?? s;
+
+/** What a gate's run returned, trimmed, with the rule that matched and the buttons to prefill the next prompt. */
+function GateDetail({ gate, onClose, onFill }: { gate: GateView; onClose: () => void; onFill: (text: string) => void }) {
+  return (
+    <>
+      <div className="flex items-center gap-2">
+        <h3 className="flex-1 text-sm font-medium">{tr("Kết quả của run {id}", { id: gate.runId })}</h3>
+        <Button variant="ghost" size="xs" onClick={onClose}>
+          {tr("Đóng")}
+        </Button>
+      </div>
+      <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5 text-xs">
+        <dt className="text-muted-foreground">{tr("Luật khớp")}</dt>
+        <dd>
+          {gate.rule.label} <span className="font-mono text-[11px] text-muted-foreground">({gate.rule.field} = {gate.rule.equals})</span>
+        </dd>
+        {gate.shown && (
+          <>
+            <dt className="text-muted-foreground">{tr("Hiện")}</dt>
+            <dd className="border-l-2 border-state-waiting pl-2">{gate.shown}</dd>
+          </>
+        )}
+      </dl>
+      <pre aria-label={tr("Kết quả")} className="max-h-80 overflow-auto rounded-md border bg-background p-2.5 font-mono text-[11.5px] break-words whitespace-pre-wrap">
+        {JSON.stringify(gate.result, null, 2)}
+      </pre>
+      <p className="text-[11px] text-muted-foreground">{tr("Kết quả dài được cắt. Chỉ để đọc trước khi duyệt.")}</p>
+      <div className="flex flex-wrap gap-2">
+        {gate.actions.map((a, i) => (
+          <Button key={a.label} size="xs" variant={i === 0 ? "default" : "outline"} onClick={() => onFill(a.prompt)}>
+            {a.label}…
+          </Button>
+        ))}
+      </div>
+    </>
+  );
+}
 
 function LinkDetail(props: { link: FlowLink; tabId: string; now: number; onClose: () => void; onLink?: Props["onLink"]; onFlow: FlowProps["onFlow"] }) {
   const { link: l, now } = props;

@@ -29,6 +29,9 @@ pub struct WorkflowRun {
     pub phases: Vec<String>,
     pub agents: Vec<WorkflowAgent>,
     pub updated: Option<u64>,
+    /// What the script returned when it ended, trimmed (see `trim_result`). A repo's gates (a plan waiting for approval,
+    /// a question for the person) are fields of it; their names are the repo's own.
+    pub result: Option<Value>,
 }
 
 #[derive(Serialize, Debug, PartialEq, Default)]
@@ -49,6 +52,25 @@ pub struct WorkflowAgent {
     pub last_tool: Option<String>,
     pub prompt: Option<String>,
     pub result: Option<String>,
+}
+
+/// Longest string, longest array and deepest nesting kept of a run's result.
+const RESULT_STRING: usize = 4000;
+const RESULT_ITEMS: usize = 50;
+const RESULT_DEPTH: usize = 8;
+
+/// A run's result cut to a size the app can poll: long strings and arrays are shortened, very deep values dropped.
+/// The result is only read, and only to match a gate rule and show it.
+pub(super) fn trim_result(v: &Value, depth: usize) -> Value {
+    if depth > RESULT_DEPTH {
+        return Value::Null;
+    }
+    match v {
+        Value::String(t) if t.chars().count() > RESULT_STRING => Value::String(t.chars().take(RESULT_STRING).collect()),
+        Value::Array(a) => Value::Array(a.iter().take(RESULT_ITEMS).map(|x| trim_result(x, depth + 1)).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), trim_result(x, depth + 1))).collect()),
+        other => other.clone(),
+    }
 }
 
 fn s(v: &Value) -> Option<String> {
@@ -131,6 +153,7 @@ pub(super) fn finished_run(v: &Value) -> WorkflowRun {
         phases,
         agents,
         updated: None,
+        result: Some(&v["result"]).filter(|r| !r.is_null()).map(|r| trim_result(r, 0)),
     }
 }
 

@@ -3058,6 +3058,101 @@ test("a repo whose hooks police Workflow gets the task as plain text for its lea
   await expect(dialog.getByLabel("Prompt sẽ gửi")).toContainText('Chạy workflow "deploy"');
 });
 
+const gateRule = {
+  id: "g1",
+  repo: "/r/app",
+  workflow: "feature",
+  label: "Chờ duyệt kế hoạch",
+  field: "status",
+  equals: "GATE1",
+  show: "plan.summary",
+  actions: [
+    { label: "Duyệt", prompt: 'duyệt plan. Chạy lại {{workflow}} với gate1="approved" cho run {{runId}}.' },
+    { label: "Từ chối", prompt: "Từ chối run {{runId}}. Lý do: " },
+  ],
+};
+const gateRun = (over: object = {}) => ({
+  id: "wf_1",
+  name: "feature",
+  status: "completed",
+  summary: "",
+  phases: ["Plan"],
+  agents: [],
+  updated: Date.parse("2026-11-25T10:00:00Z"),
+  result: { stage: "gate1", status: "GATE1", plan: { summary: "3 file, rủi ro HIGH" } },
+  ...over,
+});
+
+test("a rule declared in the Library holds a finished run at its gate", async ({ page }) => {
+  await boot(page, { library: featureLibrary });
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("button", { name: "Thư viện agent" }).click();
+  const detail = page.getByRole("region", { name: "feature", exact: true });
+  await detail.getByRole("button", { name: "+ Thêm luật" }).click();
+  await detail.getByLabel("Nhãn hiện trên thẻ").fill("Chờ duyệt kế hoạch");
+  await detail.getByLabel(/Hiện dòng này/).fill("plan.summary");
+  await detail.getByLabel("bằng", { exact: true }).fill("GATE1");
+  await detail.getByLabel("Prompt của nút 1").fill("duyệt {{runId}}");
+  await detail.getByLabel("Kết quả mẫu").fill('{"status":"GATE1","plan":{"summary":"3 file"}}');
+  await expect(detail.getByRole("status")).toContainText("Khớp");
+  await expect(detail.getByRole("status")).toContainText("3 file");
+  await detail.getByLabel("Kết quả mẫu").fill('{"status":"DONE"}');
+  await expect(detail.getByRole("status")).toContainText("Không khớp");
+  await detail.getByRole("button", { name: "Lưu luật" }).click();
+  await expect.poll(async () => (await callsTo(page, "gates_save")).length).toBe(1);
+  const saved = JSON.parse((await callsTo(page, "gates_save"))[0].args.json);
+  expect(saved).toMatchObject([{ repo: "/r/app", workflow: "feature", field: "status", equals: "GATE1", show: "plan.summary", label: "Chờ duyệt kế hoạch" }]);
+  expect(saved[0].actions).toEqual([{ label: "Duyệt", prompt: "duyệt {{runId}}" }]);
+  await expect(detail.getByRole("region", { name: "Luật gate" })).toContainText("Chờ duyệt kế hoạch");
+});
+
+test("a session at a gate waits in Cần bạn, its button types the prompt without sending it, and a newer prompt ends the gate", async ({ page }) => {
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    gateRules: JSON.stringify([gateRule]),
+    activity: { s1: { subagents: [], tasks: [], workflows: [gateRun()] } },
+    digest: { s1: { model: null, messages: [], runs: [{ id: "u1", prompt: "go", started: "2026-11-25T09:59:00Z", last: "2026-11-25T10:00:00Z", outputTokens: 1, inputTokens: 1, tools: 1 }] } },
+  });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Board" }).click();
+  const you = page.locator("main").getByRole("region", { name: "Cần bạn", exact: true });
+  await expect(you.getByTestId("agent-card")).toHaveCount(1, { timeout: 8000 });
+  await expect(you).toContainText("Chờ duyệt kế hoạch");
+  await expect(you).toContainText("3 file, rủi ro HIGH");
+  // the button types the prompt for the user: bracketed paste, no Enter
+  await you.getByRole("button", { name: "Duyệt…" }).click();
+  const id = await spawnedId(page, 1);
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id, data: '\x1b[200~duyệt plan. Chạy lại feature với gate1="approved" cho run wf_1.\x1b[201~' });
+  expect((await callsTo(page, "pty_write")).some((c) => c.args.data === "\r")).toBe(false);
+  // the user's own prompt after the run ends the gate: the card leaves Cần bạn
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await setFake(page, {
+    digest: { s1: { model: null, messages: [], runs: [{ id: "u2", prompt: "duyệt plan", started: "2026-11-25T10:05:00Z", last: "2026-11-25T10:05:00Z", outputTokens: 1, inputTokens: 1, tools: 1 }] } },
+  });
+  await expect(you.getByTestId("agent-card")).toHaveCount(0, { timeout: 8000 });
+});
+
+test("a gate's flow view shows its card and result, and a run with no matching rule is just done", async ({ page }) => {
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    gateRules: JSON.stringify([gateRule]),
+    activity: { s1: { subagents: [], tasks: [], workflows: [gateRun()] } },
+  });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByTestId("agent-row").click({ position: { x: 600, y: 10 } });
+  const strip = page.getByRole("group", { name: "Gate", exact: true });
+  await expect(strip).toContainText("Chờ duyệt kế hoạch");
+  await strip.getByRole("button", { name: "Xem kết quả" }).click();
+  const drawer = page.getByRole("complementary", { name: "Chi tiết" });
+  await expect(drawer).toContainText("wf_1");
+  await expect(drawer.getByLabel("Kết quả")).toContainText('"status": "GATE1"');
+  // another value: no rule matches, so no gate
+  await setFake(page, { activity: { s1: { subagents: [], tasks: [], workflows: [gateRun({ result: { status: "DONE" } })] } } });
+  await expect(strip).toHaveCount(0, { timeout: 8000 });
+});
+
 test("a narrow pane header keeps its title, status and close button inside the pane", async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 600 });
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "s1", name: null } }, tabUsage: { 4000: { cpu: 15, rssKb: 407552 } } });

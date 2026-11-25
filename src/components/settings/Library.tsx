@@ -5,6 +5,8 @@ import { Input } from "@/components/ui/input";
 import { basename } from "@/lib/worktrees";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { GateRules } from "@/components/settings/GateRules";
+import type { GateRule } from "@/lib/gates";
 import type { Library, LibItem } from "@/types";
 
 type Scope = "repo" | "global" | "iketerm";
@@ -32,6 +34,9 @@ type Props = {
   /** Opens the run dialog on a repo, with a workflow picked (null: the repo's lead gets a plain request). */
   onRun: (repo: string, workflow: string | null) => void;
   onError: (message: string) => void;
+  /** The user's gate rules and how to save the whole list. */
+  gateRules: GateRule[];
+  onSaveGateRules: (next: GateRule[]) => Promise<void>;
 };
 
 /**
@@ -39,7 +44,7 @@ type Props = {
  * from the repo and never written. A repo that runs its agents itself shows its workflows to read; the run button
  * then only sends the task to its lead as plain text.
  */
-export function LibrarySection({ repos, repo, onRun, onError }: Props) {
+export function LibrarySection({ repos, repo, onRun, onError, gateRules, onSaveGateRules }: Props) {
   const [scope, setScope] = useState<Scope>("repo");
   const [target, setTarget] = useState(repo && repos.includes(repo) ? repo : (repos[0] ?? ""));
   const [kind, setKind] = useState<KindId>("workflow");
@@ -138,13 +143,31 @@ export function LibrarySection({ repos, repo, onRun, onError }: Props) {
             </li>
           ))}
         </ul>
-        {item && <Detail item={item} scope={scope} repo={target} lead={lead} onRun={onRun} onError={onError} />}
+        {item && <Detail item={item} scope={scope} repo={target} lead={lead} onRun={onRun} onError={onError} gateRules={gateRules} onSaveGateRules={onSaveGateRules} />}
       </div>
     </div>
   );
 }
 
-function Detail({ item, scope, repo, lead, onRun, onError }: { item: LibItem; scope: Scope; repo: string; lead: boolean; onRun: Props["onRun"]; onError: Props["onError"] }) {
+function Detail({
+  item,
+  scope,
+  repo,
+  lead,
+  onRun,
+  onError,
+  gateRules,
+  onSaveGateRules,
+}: {
+  item: LibItem;
+  scope: Scope;
+  repo: string;
+  lead: boolean;
+  onRun: Props["onRun"];
+  onError: Props["onError"];
+  gateRules: GateRule[];
+  onSaveGateRules: Props["onSaveGateRules"];
+}) {
   const workflow = item.kind === "workflow";
   return (
     <section aria-label={item.name} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4">
@@ -204,6 +227,7 @@ function Detail({ item, scope, repo, lead, onRun, onError }: { item: LibItem; sc
           {tr("Mở file")}
         </Button>
       </div>
+      {workflow && scope === "repo" && <GateRules key={item.name + repo} repo={repo} workflow={item.name} rules={gateRules} onSave={onSaveGateRules} onError={onError} />}
     </section>
   );
 }
