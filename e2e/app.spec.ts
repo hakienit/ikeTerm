@@ -3153,6 +3153,75 @@ test("a gate's flow view shows its card and result, and a run with no matching r
   await expect(strip).toHaveCount(0, { timeout: 8000 });
 });
 
+async function openOwnLibrary(page: Page, kind: "Workflows" | "Agents") {
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("button", { name: "Thư viện agent" }).click();
+  await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "ikeTerm" }).click();
+  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: new RegExp(`^${kind}`) }).click();
+}
+const savedFramework = async (page: Page) => JSON.parse((await callsTo(page, "framework_save")).at(-1)!.args.json);
+
+test("ikeTerm's own library starts with the shipped roles and workflows, and an edited role is saved", async ({ page }) => {
+  await boot(page);
+  await openOwnLibrary(page, "Agents");
+  const list = page.getByRole("list", { name: "Danh sách" });
+  await expect(list.getByRole("button")).toHaveCount(19);
+  await expect(list.getByRole("button", { name: /^QA \/ QC Engineer/ })).toBeVisible();
+  await list.getByRole("button", { name: /^QA \/ QC Engineer/ }).click();
+  const editor = page.getByRole("region", { name: "QA / QC Engineer" });
+  await editor.getByLabel("Chỉ dẫn").fill("You are QA. Test everything twice.");
+  await editor.getByRole("button", { name: "Lưu role" }).click();
+  await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
+  const fw = await savedFramework(page);
+  expect(fw.roles.find((r: any) => r.id === "qa").instruction).toBe("You are QA. Test everything twice.");
+  expect(fw.roles).toHaveLength(19);
+  expect(fw.workflows.length).toBeGreaterThanOrEqual(5);
+});
+
+test("a workflow is stages of steps; an unsound one cannot be saved, and a sound one is", async ({ page }) => {
+  await boot(page);
+  await openOwnLibrary(page, "Workflows");
+  await page.getByRole("button", { name: "+ Workflow mới" }).click();
+  const editor = page.getByRole("region", { name: "Workflow mới" });
+  await editor.getByLabel("Tên", { exact: true }).fill("Mini");
+  const mini = page.getByRole("region", { name: "Mini" }); // the editor is named after the workflow
+  // the blank stage has no name and its step has no task
+  await expect(mini.getByRole("alert")).toContainText("Có chặng chưa có tên.");
+  await expect(mini.getByRole("button", { name: "Lưu workflow" })).toBeDisabled();
+  await mini.getByLabel("Tên chặng 1").fill("Build");
+  await mini.getByLabel("Việc của bước 1").fill("Build it. {{task}}");
+  await mini.getByLabel("Role của bước 1").selectOption({ label: "Developer" });
+  await mini.getByLabel("Gate của chặng 1").fill("Approve the build");
+  await mini.getByRole("checkbox", { name: "Vòng sửa" }).check();
+  await expect(mini.getByRole("alert")).toHaveCount(0);
+  await mini.getByRole("button", { name: "Lưu workflow" }).click();
+  await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
+  const saved = (await savedFramework(page)).workflows.find((w: any) => w.name === "Mini");
+  expect(saved.stages).toMatchObject([{ name: "Build", arrangement: "sequence", mode: "auto", gate: "Approve the build", fixLoop: { max: 2 }, steps: [{ role: "dev", task: "Build it. {{task}}" }] }]);
+});
+
+test("roles are bound to a repo's own agents by name, and the choice is saved per repo", async ({ page }) => {
+  const agent = (name: string) => ({ kind: "agent", name, description: "", whenToUse: null, phases: [], path: `/r/app/.claude/agents/${name}.md` });
+  await boot(page, { library: { "/r/app": { items: [agent("qa-engineer"), agent("code-reviewer"), agent("solution-architect")], orchestration: null } } });
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("button", { name: "Thư viện agent" }).click();
+  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Agents/ }).click();
+  const table = page.getByRole("region", { name: "Ghép role với agent của repo" });
+  await expect(table.getByRole("button", { name: "Gợi ý: qa-engineer" })).toBeVisible();
+  await expect(table.getByRole("button", { name: "Gợi ý: code-reviewer" })).toBeVisible();
+  await table.getByRole("button", { name: /^Dùng \d+ gợi ý/ }).click();
+  await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
+  const bindings = (await savedFramework(page)).bindings;
+  expect(bindings).toEqual(expect.arrayContaining([
+    { repo: "/r/app", role: "qa", agent: "qa-engineer" },
+    { repo: "/r/app", role: "reviewer", agent: "code-reviewer" },
+    { repo: "/r/app", role: "sa", agent: "solution-architect" },
+  ]));
+  await expect(table.getByLabel("Agent của repo cho role QA / QC Engineer")).toHaveValue("qa-engineer");
+  // a role with no agent by that name stays unbound
+  await expect(table.getByLabel("Agent của repo cho role Live Tester")).toHaveValue("");
+});
+
 test("a narrow pane header keeps its title, status and close button inside the pane", async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 600 });
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "s1", name: null } }, tabUsage: { 4000: { cpu: 15, rssKb: 407552 } } });

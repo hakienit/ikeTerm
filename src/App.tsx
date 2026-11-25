@@ -41,6 +41,7 @@ import { freshCommand, isClaudeCommand } from "@/lib/session";
 import { bracketedPaste, submitPrompt } from "@/lib/paste";
 import { autoName } from "@/lib/workspaceName";
 import { useGateRules } from "@/lib/useGateRules";
+import { useFramework } from "@/lib/useFramework";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals } from "@/lib/terminals";
 import { useAgents, useSessionInfo, useSessionActivity, useShellInfo, useTabUsage } from "@/lib/tracking";
@@ -147,6 +148,7 @@ export default function App() {
   const [newTaskRepo, setNewTaskRepo] = useState<string | null>(null);
   const [runTarget, setRunTarget] = useState<RunTarget | null>(null);
   const { rules: gateRules, save: saveGateRules } = useGateRules();
+  const { fw: framework, save: saveFramework, restore: restoreFramework } = useFramework();
   /** The active tab's repo workflows for the quick actions panel, left out where the repo's lead picks them. */
   const [quickWorkflows, setQuickWorkflows] = useState<{ name: string; description: string }[]>([]);
 
@@ -1121,6 +1123,9 @@ export default function App() {
           onRunWorkflow={(repo, workflow) => setRunTarget({ repo, workflow })}
           gateRules={gateRules}
           onSaveGateRules={saveGateRules}
+          framework={framework}
+          onSaveFramework={saveFramework}
+          onRestoreFramework={restoreFramework}
           onSignIn={(configDir) => {
             // A new account signs in in its own tab, like Orca's Add account.
             setSettingsOpen(false);

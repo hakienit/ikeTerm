@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Framework builder draft</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --review: #60a5fa; --error: #f87171; --idle: #6b6b80; --pm: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .tabs button, .seg button { background: none; border: 1px solid var(--line); color: var(--mut); padding: 4px 11px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tabs button[aria-pressed="true"], .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); border-color: #3a3a55; }
+  .seg { display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { border: 0; }
+  .screen { display: none; padding: 16px; }
+  .screen.on { display: block; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 4px 11px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  button.b.ghost { border-color: transparent; background: none; color: var(--mut); }
+  select, input, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  textarea { width: 100%; resize: vertical; }
+  label.l { display: block; font-size: 12px; color: var(--mut); margin-bottom: 3px; }
+  .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; display: inline-block; }
+  .pill.scope { color: var(--review); background: color-mix(in srgb, var(--review) 14%, transparent); }
+  .pill.gate { color: var(--waiting); background: color-mix(in srgb, var(--waiting) 14%, transparent); border: 1px solid color-mix(in srgb, var(--waiting) 40%, transparent); }
+  .pill.ok { color: var(--busy); background: color-mix(in srgb, var(--busy) 14%, transparent); }
+  .pill.none { color: var(--mut); background: var(--card); border: 1px dashed var(--line); }
+  .chip { display: inline-flex; gap: 4px; align-items: center; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; font-size: 11.5px; background: var(--bg); }
+  .chip.on { border-color: var(--acc); color: var(--text); background: color-mix(in srgb, var(--acc) 12%, transparent); cursor: pointer; }
+  .hint { font-size: 11.5px; color: var(--mut); }
+
+  .settings { display: grid; grid-template-columns: 200px 1fr; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; min-height: 640px; }
+  .snav { background: var(--side); padding: 12px 8px; border-right: 1px solid var(--line); }
+  .snav .g { font-size: 11px; color: var(--mut); text-transform: uppercase; letter-spacing: .05em; margin: 12px 8px 4px; }
+  .snav a { display: block; padding: 5px 9px; border-radius: 7px; color: var(--mut); font-size: 12.5px; }
+  .snav a.on { background: var(--card); color: var(--text); }
+  .smain { padding: 18px 20px; min-width: 0; }
+  .smain h1 { margin: 0 0 2px; font-size: 17px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }
+  .two { display: grid; grid-template-columns: minmax(200px, 270px) 1fr; gap: 14px; align-items: start; }
+  .list { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .item { padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .item:last-child { border-bottom: 0; }
+  .item.on { background: var(--card); box-shadow: inset 2px 0 var(--acc); }
+  .item .n { font-weight: 600; }
+  .item .d { font-size: 11.5px; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .detail { border: 1px solid var(--line); border-radius: 10px; padding: 16px; background: var(--card); min-width: 0; }
+  .detail h2 { margin: 0 0 10px; font-size: 15px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .form { display: grid; gap: 11px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+
+  /* workflow builder */
+  .flow { display: grid; gap: 0; }
+  .stage { position: relative; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); padding: 12px; }
+  .stage .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .stage .head b { font-size: 13.5px; }
+  .stage .num { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-size: 11px; color: var(--mut); background: var(--card); }
+  .steps { display: grid; gap: 6px; }
+  .steps.par { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+  .step { border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; background: var(--card); }
+  .step .r { font-weight: 600; font-size: 12.5px; display: flex; gap: 6px; align-items: center; }
+  .step .t { font-size: 12px; color: var(--mut); margin-top: 2px; }
+  .arrow { text-align: center; color: var(--mut); padding: 3px 0; font-size: 12px; }
+  .gateline { text-align: center; padding: 5px 0; }
+  .start, .end { border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; text-align: center; font-weight: 600; }
+  .start { background: color-mix(in srgb, var(--review) 10%, var(--bg)); }
+  .pm { background: color-mix(in srgb, var(--pm) 12%, var(--bg)); border-color: color-mix(in srgb, var(--pm) 40%, var(--line)); text-align: center; border-radius: 12px; padding: 9px 12px; font-weight: 600; }
+  .end { background: color-mix(in srgb, var(--busy) 10%, var(--bg)); }
+  .loop { font-size: 11.5px; color: var(--mut); border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 6px; }
+
+  /* binding table */
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 12.5px; vertical-align: middle; }
+  th { color: var(--mut); font-weight: 500; font-size: 11.5px; }
+  .warn { border: 1px solid color-mix(in srgb, var(--waiting) 45%, var(--line)); background: color-mix(in srgb, var(--waiting) 7%, transparent); border-radius: 10px; padding: 8px 11px; font-size: 12px; }
+  .warn b { color: var(--waiting); }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--line); padding: 7px 14px; border-radius: 10px; font-size: 12px; display: none; z-index: 5; }
+  @media (max-width: 760px) { .settings { grid-template-columns: 1fr; } .snav { display: none; } .two { grid-template-columns: 1fr; } .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div id="note">
+  <b>Draft mục 3c1 (2026-11-26): kho role và trình tạo workflow của ikeTerm.</b>
+  Phạm vi <b>ikeTerm</b> trong Thư viện thôi trống: có <b>Roles</b> (BA, SA, Dev, QA, Tester, Code Review…) và <b>Workflows</b> do ikeTerm sở hữu, lưu trong ikeTerm, dùng được ở mọi repo.
+  Workflow = dãy <b>chặng</b>; chặng gồm các bước (role + việc), chạy tuần tự hoặc song song, có vòng sửa; giữa chặng có <b>gate</b> người duyệt (khớp 3b).
+  Tab Claude là PM/Orchestrator. Mỗi repo có <b>bảng ghép role</b> với agent của repo (gợi ý theo tên). Chỉ soạn và lưu; chạy ở 3c2. Dữ liệu mẫu.
+</div>
+<div class="tabs" role="group" aria-label="Màn hình">
+  <button data-s="roles" aria-pressed="true">1. Roles của ikeTerm</button>
+  <button data-s="wf" aria-pressed="false">2. Trình tạo workflow</button>
+  <button data-s="bind" aria-pressed="false">3. Ghép role theo repo</button>
+</div>
+
+<!-- 1 roles -->
+<section class="screen on" id="s-roles">
+  <div class="settings">
+    <nav class="snav"><div class="g">Agent và worktree</div><a>Agent</a><a>Tài khoản</a><a class="on">Thư viện agent</a><a>Worktree</a><a>Preset</a></nav>
+    <div class="smain">
+      <h1>Thư viện agent</h1>
+      <div class="bar">
+        <div class="seg"><button aria-pressed="false">Repo</button><button aria-pressed="false">Global</button><button aria-pressed="true">ikeTerm</button></div>
+        <div class="seg"><button aria-pressed="false">Workflows 1</button><button aria-pressed="false">Skills 0</button><button aria-pressed="true">Agents 6</button><button aria-pressed="false">Rules 1</button><button aria-pressed="false">MCP 4</button></div>
+        <span style="flex:1"></span><button class="b primary" data-t="Role mới">+ Role mới</button>
+      </div>
+      <div class="two">
+        <div class="list" id="roleList"></div>
+        <div class="detail" id="roleDetail"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 2 workflow -->
+<section class="screen" id="s-wf">
+  <div style="display:grid;grid-template-columns:minmax(0,520px) minmax(260px,1fr);gap:18px;align-items:start;max-width:1100px">
+    <div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+        <input value="Ticket → MR → test live" style="font-weight:600;min-width:260px"> <span class="pill scope">ikeTerm</span>
+        <span style="flex:1"></span><button class="b" data-t="Lưu workflow">Lưu</button>
+      </div>
+      <div class="flow">
+        <div class="start">Yêu cầu của người dùng · ticket</div><div class="arrow">↓</div>
+        <div class="pm">PM / Orchestrator · tab Claude của bạn</div><div class="arrow">↓</div>
+
+        <div class="stage"><div class="head"><span class="num">1</span><b>Phân tích</b><span class="pill none">song song</span><span class="pill ok">tự động</span><span style="flex:1"></span><button class="b ghost" data-t="Sửa chặng">Sửa</button></div>
+          <div class="steps par"><div class="step"><div class="r">BA <span class="pill ok">ghép: product-analyst</span></div><div class="t">Viết spec từ ticket, tiêu chí chấp nhận</div></div>
+          <div class="step"><div class="r">SA <span class="pill ok">ghép: solution-architect</span></div><div class="t">Tách task theo owner, rủi ro</div></div></div></div>
+        <div class="gateline"><span class="pill gate">⛨ Gate 1 · Duyệt spec và kế hoạch</span></div>
+
+        <div class="stage"><div class="head"><span class="num">2</span><b>Build</b><span class="pill none">tuần tự</span><span class="pill ok">tự động</span></div>
+          <div class="steps"><div class="step"><div class="r">Dev <span class="pill ok">ghép: frontend-engineer</span></div><div class="t">Làm theo kế hoạch, commit nhỏ trên worktree</div></div></div></div>
+        <div class="arrow">↓</div>
+
+        <div class="stage"><div class="head"><span class="num">3</span><b>Kiểm tra</b><span class="pill none">song song</span><span class="pill ok">tự động</span></div>
+          <div class="steps par"><div class="step"><div class="r">QA / QC <span class="pill ok">ghép: qa-engineer</span></div><div class="t">Chạy unit, e2e, ánh xạ tiêu chí chấp nhận</div></div>
+          <div class="step"><div class="r">Code Review <span class="pill none">chưa ghép</span></div><div class="t">Review diff, mỗi phát hiện có phản biện</div></div></div>
+          <div class="loop">↻ Vòng sửa: còn phát hiện nặng thì Dev sửa rồi kiểm lại, tối đa <b>2</b> vòng</div></div>
+        <div class="gateline"><span class="pill gate">⛨ Gate 2 · Duyệt kết quả và merge request</span></div>
+
+        <div class="stage"><div class="head"><span class="num">4</span><b>Test live</b><span class="pill none">tuần tự</span><span class="pill gate">chờ tôi</span></div>
+          <div class="steps"><div class="step"><div class="r">Tester <span class="pill none">chưa ghép</span></div><div class="t">Mở website đã deploy, chạy kịch bản, ghi bằng chứng (MCP: playwright)</div></div></div></div>
+        <div class="arrow">↓</div>
+        <div class="end">Website chạy được + source code + báo cáo test · đóng ticket</div>
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px"><button class="b" data-t="Thêm chặng">+ Thêm chặng</button><button class="b ghost" data-t="Dùng mẫu khác">Dùng mẫu khác</button></div>
+    </div>
+    <div class="detail">
+      <h2>Chặng 3 · Kiểm tra</h2>
+      <div class="form">
+        <div class="grid2"><div><label class="l">Tên chặng</label><input value="Kiểm tra" style="width:100%"></div>
+          <div><label class="l">Cách chạy các bước</label><select style="width:100%"><option>Song song</option><option>Tuần tự</option></select></div></div>
+        <div><label class="l">Khi chạy</label><div class="seg"><button aria-pressed="true">Tự động (một script)</button><button aria-pressed="false">Chờ tôi bấm chạy</button></div></div>
+        <div><label class="l">Các bước</label>
+          <div class="steps"><div class="step"><div class="r">QA / QC</div><div class="t">Chạy unit, e2e, ánh xạ tiêu chí chấp nhận</div></div><div class="step"><div class="r">Code Review</div><div class="t">Review diff…</div></div><button class="b" data-t="Thêm bước">+ Thêm bước</button></div></div>
+        <div class="grid2"><div><label class="l">Vòng sửa (tuỳ chọn)</label><select style="width:100%"><option>Có, tối đa 2 vòng</option><option>Không</option></select></div>
+          <div><label class="l">Người sửa</label><select style="width:100%"><option>Dev</option></select></div></div>
+        <div><label class="l">Gate sau chặng</label><label style="display:flex;gap:6px;align-items:center;font-size:12.5px"><input type="checkbox" checked> Dừng để tôi duyệt: <input value="Duyệt kết quả và merge request" style="flex:1"></label>
+          <div class="hint" style="margin-top:4px">Script của ikeTerm trả về <span class="mono">status: "GATE"</span> kèm tên gate, nên luật gate (3b) tạo sẵn, không cần khai báo.</div></div>
+        <div class="hint">Việc của bước dùng biến <span class="mono">{{task}}</span> <span class="mono">{{ticket}}</span> <span class="mono">{{prev}}</span> (kết quả chặng trước).</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 binding -->
+<section class="screen" id="s-bind">
+  <div class="detail" style="max-width:860px">
+    <h2>Ghép role với agent của repo <span class="pill scope">Repo · test-bench</span></h2>
+    <div class="mut" style="font-size:12.5px;margin-bottom:10px">Role đã ghép chạy bằng agent của repo (giữ model, tool, skill repo đã khai); chỉ dẫn của role ikeTerm được nối thêm vào prompt. Chưa ghép thì chạy bằng chỉ dẫn và model của role ikeTerm.</div>
+    <table>
+      <thead><tr><th>Role ikeTerm</th><th>Agent của repo</th><th>Model · effort (của repo)</th><th></th></tr></thead>
+      <tbody id="bindRows"></tbody>
+    </table>
+    <div class="hint" style="margin-top:10px">Gợi ý theo tên: qa → qa-engineer, review → code-reviewer, sa → solution-architect, ba → product-analyst, dev → frontend-engineer / backend-engineer. Bạn xác nhận từng dòng.</div>
+    <div class="warn" style="margin-top:12px"><b>Repo tự điều phối (hba-fe):</b> ở đó hook chỉ cho agent <span class="mono">hba-*</span> và đòi team mode do PM bật. ikeTerm không sinh script ở repo như vậy mà gửi brief cho lead, trừ khi bạn tự bật chế độ này. Bảng ghép vẫn dùng được để brief gọi đúng tên role.</div>
+  </div>
+</section>
+<div id="toast" role="status"></div>
+
+<script>
+const ROLES = [
+  { n: "PM / Orchestrator", d: "Tab Claude của bạn: điều phối, không làm thay", pm: true },
+  { n: "BA", d: "Phân tích yêu cầu, viết spec, tiêu chí chấp nhận" },
+  { n: "SA", d: "Kiến trúc, tách task, đánh giá rủi ro" },
+  { n: "Dev", d: "Hiện thực theo kế hoạch" },
+  { n: "QA / QC", d: "Kiểm thử, ánh xạ tiêu chí, cổng chất lượng" },
+  { n: "Tester", d: "Test live trên website đã deploy" },
+  { n: "Code Review", d: "Review diff độc lập" },
+];
+const DETAIL = { "QA / QC": { ins: "Làm việc theo spec và diff được giao. Ánh xạ từng tiêu chí chấp nhận sang một test ở tầng thấp nhất chứng minh được. Chỉ sửa file test; không đổi mã sản phẩm để test qua. Báo cáo test fail kèm lệnh chạy lại.", model: "sonnet", effort: "high", mcp: ["playwright", "gitlab"], avoid: ["figma"], inp: "spec, diff, URL môi trường", out: "báo cáo test, danh sách lỗi theo mức độ", done: "mọi tiêu chí có test; lỗi nặng đã báo" } };
+const ALL_MCP = ["playwright", "gitlab", "figma", "claude-in-chrome"];
+let sel = 4;
+const $ = (id) => document.getElementById(id);
+function toast(t) { $("toast").textContent = t; $("toast").style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => ($("toast").style.display = "none"), 1800); }
+function renderRoles() {
+  $("roleList").innerHTML = ROLES.map((r, i) => `<div class="item ${i === sel ? "on" : ""}" data-i="${i}"><div class="n">${r.n}${r.pm ? ' <span class="pill scope">PM</span>' : ""}</div><div class="d">${r.d}</div></div>`).join("");
+  const r = ROLES[sel], x = DETAIL[r.n] || { ins: r.d + ". (chỉ dẫn mẫu)", model: "opus", effort: "medium", mcp: [], avoid: [], inp: "", out: "", done: "" };
+  $("roleDetail").innerHTML = `<h2>${r.n} <span class="pill scope">ikeTerm</span></h2><div class="form">
+    <div class="grid2"><div><label class="l">Tên</label><input value="${r.n}" style="width:100%"></div><div><label class="l">Model · effort (khi chưa ghép với agent của repo)</label><div style="display:flex;gap:6px"><select><option>${x.model}</option><option>opus</option><option>haiku</option></select><select><option>${x.effort}</option><option>medium</option><option>low</option></select></div></div></div>
+    <div><label class="l">Chỉ dẫn</label><textarea rows="5">${x.ins}</textarea></div>
+    <div class="grid2"><div><label class="l">Đầu vào</label><input value="${x.inp}" style="width:100%"></div><div><label class="l">Đầu ra</label><input value="${x.out}" style="width:100%"></div></div>
+    <div><label class="l">Tiêu chí xong</label><input value="${x.done}" style="width:100%"></div>
+    <div><label class="l">MCP nên dùng (chỉ dẫn trong prompt, không đổi cấu hình MCP của bạn)</label><div class="chips">${ALL_MCP.map((m) => `<span class="chip ${x.mcp.includes(m) ? "on" : ""}" data-chip>${x.mcp.includes(m) ? "✓ " : ""}${m}</span>`).join("")}</div>
+      <div class="hint" style="margin-top:4px">Danh sách lấy từ thư viện MCP của repo và Global. Không dùng: ${x.avoid.join(", ") || "—"}.</div></div>
+    <div style="display:flex;gap:8px"><button class="b primary" data-t="Đã lưu role">Lưu</button><button class="b ghost" data-t="Đã nhân đôi">Nhân đôi</button><button class="b ghost" data-t="Đã xoá">Xoá</button></div></div>`;
+}
+const BIND = [["BA", "product-analyst", "sonnet · high", true], ["SA", "solution-architect", "opus · high", true], ["Dev", "frontend-engineer", "sonnet · high", true], ["QA / QC", "qa-engineer", "sonnet · high", true], ["Tester", "", "", false], ["Code Review", "code-reviewer", "sonnet · high", true]];
+const AGENTS = ["backend-engineer", "code-reviewer", "devops-engineer", "frontend-engineer", "product-analyst", "qa-engineer", "security-reviewer", "solution-architect", "tech-researcher"];
+$("bindRows").innerHTML = BIND.map(([r, a, m, ok]) => `<tr><td><b>${r}</b></td><td><select>${["", ...AGENTS].map((x) => `<option ${x === a ? "selected" : ""}>${x || "— chưa ghép —"}</option>`).join("")}</select> ${ok ? '<span class="pill ok">gợi ý khớp tên</span>' : ""}</td><td class="mut">${m || "model của role ikeTerm"}</td><td>${ok ? "" : '<span class="pill none">chạy bằng chỉ dẫn ikeTerm</span>'}</td></tr>`).join("");
+document.addEventListener("click", (e) => {
+  const s = e.target.closest("[data-s]"); if (s) { document.querySelectorAll("[data-s]").forEach((b) => b.setAttribute("aria-pressed", b === s)); document.querySelectorAll(".screen").forEach((x) => x.classList.toggle("on", x.id === "s-" + s.dataset.s)); return; }
+  const i = e.target.closest(".item[data-i]"); if (i) { sel = +i.dataset.i; return renderRoles(); }
+  const c = e.target.closest("[data-chip]"); if (c) { c.classList.toggle("on"); return; }
+  const t = e.target.closest("[data-t]"); if (t) toast(t.dataset.t);
+});
+renderRoles();
+</script>
+</body>
+</html>

@@ -479,3 +479,13 @@ with the label, the quoted line, the buttons and "Xem kết quả"; a button ope
 prompt into its input (never sends it: an approval must be the user's own words). The session's flow gets a gate chip,
 a gate card after the phase that returned it, and a drawer with the trimmed result. Four screens: board, the prefilled
 input, the flow, the rule editor in the Library. Sample data only.
+
+`2026-11-26-framework-builder.html`: draft for part 3c1 of item 3. The Library's "ikeTerm" scope stops being empty: Roles
+(BA, SA, Dev, QA/QC, Tester, Code Review, and the PM/Orchestrator that is the user's own Claude tab) with an
+instruction, model and effort, MCP servers to use or avoid (a hint in the prompt; ikeTerm never edits MCP config),
+inputs, outputs and a done criterion; and ikeTerm-owned Workflows made of stages. A stage has steps (a role and its
+task), runs sequentially or in parallel, automatic (one Workflow script) or on the user's click, may have a fix loop,
+and may end in a gate (an ikeTerm script returns a known gate result, so no rule is needed). A per-repo table binds
+each role to an agent the repo already has (`.claude/agents`), suggested by name: a bound role runs as that agent
+(its model, tools, skills) with the role's instruction appended; an unbound one runs on the role's own instruction
+and model. A repo that orchestrates itself gets a brief for its lead, not a script. Sample data only.

@@ -130,6 +130,8 @@ pub fn run() {
             library::library_list,
             library::gates_load,
             library::gates_save,
+            library::framework_load,
+            library::framework_save,
             accounts::account_add,
             quota::account_quotas,
             agents::agent_status,

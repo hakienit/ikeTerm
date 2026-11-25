@@ -5,7 +5,10 @@ import { Input } from "@/components/ui/input";
 import { basename } from "@/lib/worktrees";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { FrameworkPanel } from "@/components/settings/FrameworkPanel";
 import { GateRules } from "@/components/settings/GateRules";
+import { RoleBindings } from "@/components/settings/RoleBindings";
+import type { Framework } from "@/lib/framework";
 import type { GateRule } from "@/lib/gates";
 import type { Library, LibItem } from "@/types";
 
@@ -37,6 +40,10 @@ type Props = {
   /** The user's gate rules and how to save the whole list. */
   gateRules: GateRule[];
   onSaveGateRules: (next: GateRule[]) => Promise<void>;
+  /** ikeTerm's own roles, workflows and per-repo role bindings. */
+  framework: Framework;
+  onSaveFramework: (next: Framework) => Promise<void>;
+  onRestoreFramework: () => Promise<void>;
 };
 
 /**
@@ -44,7 +51,7 @@ type Props = {
  * from the repo and never written. A repo that runs its agents itself shows its workflows to read; the run button
  * then only sends the task to its lead as plain text.
  */
-export function LibrarySection({ repos, repo, onRun, onError, gateRules, onSaveGateRules }: Props) {
+export function LibrarySection({ repos, repo, onRun, onError, gateRules, onSaveGateRules, framework, onSaveFramework, onRestoreFramework }: Props) {
   const [scope, setScope] = useState<Scope>("repo");
   const [target, setTarget] = useState(repo && repos.includes(repo) ? repo : (repos[0] ?? ""));
   const [kind, setKind] = useState<KindId>("workflow");
@@ -67,7 +74,23 @@ export function LibrarySection({ repos, repo, onRun, onError, gateRules, onSaveG
     };
   }, [scope, target, onError]);
 
-  const count = (id: KindId) => lib.items.filter((i) => (KINDS.find((k) => k.id === id)!.kinds as readonly string[]).includes(i.kind)).length;
+  const [globalMcp, setGlobalMcp] = useState<string[]>([]);
+  useEffect(() => {
+    invoke<Library>("library_list", { scope: "global", repo: null }).then(
+      (g) => setGlobalMcp(g.items.filter((i) => i.kind === "mcp").map((i) => i.name)),
+      () => {},
+    );
+  }, []);
+  const mcpNames = [...new Set([...globalMcp, ...lib.items.filter((i) => i.kind === "mcp").map((i) => i.name)])];
+  const own = scope === "iketerm";
+  const count = (id: KindId) =>
+    own
+      ? id === "workflow"
+        ? framework.workflows.length
+        : id === "agent"
+          ? framework.roles.length
+          : 0
+      : lib.items.filter((i) => (KINDS.find((k) => k.id === id)!.kinds as readonly string[]).includes(i.kind)).length;
   const list = useMemo(() => {
     const kinds = KINDS.find((k) => k.id === kind)!.kinds as readonly string[];
     const q = query.trim().toLowerCase();
@@ -107,44 +130,79 @@ export function LibrarySection({ repos, repo, onRun, onError, gateRules, onSaveG
             </button>
           ))}
         </div>
-        <Input aria-label={tr("Lọc")} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("Lọc theo tên hoặc mô tả")} className="h-8 min-w-40 max-w-64 flex-1" />
+        <Input
+          aria-label={tr("Lọc")}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={tr("Lọc theo tên hoặc mô tả")}
+          className="h-8 min-w-40 max-w-64 flex-1"
+        />
       </div>
 
       {lead && lib.orchestration && (
         <div role="note" className="rounded-xl border border-state-waiting/45 bg-state-waiting/8 px-3 py-2.5 text-xs leading-relaxed">
           <b className="text-state-waiting">{tr("Repo có vẻ tự điều phối.")}</b>{" "}
-          {tr("Lead của repo tự chọn workflow: ikeTerm gợi ý gửi việc dạng văn bản thường, không gọi tên workflow, không gõ lệnh chế độ hay lời duyệt thay bạn.")}{" "}
+          {tr(
+            "Lead của repo tự chọn workflow: ikeTerm gợi ý gửi việc dạng văn bản thường, không gọi tên workflow, không gõ lệnh chế độ hay lời duyệt thay bạn.",
+          )}{" "}
           <span className="text-muted-foreground">{tr("Nhận ra từ: {signals}", { signals: lib.orchestration.signals.join(" · ") })}</span>
         </div>
       )}
 
-      <div className="grid grid-cols-[minmax(14rem,19rem)_1fr] items-start gap-3 max-md:grid-cols-1">
-        <ul className="overflow-hidden rounded-xl border bg-card" aria-label={tr("Danh sách")}>
-          {list.length === 0 && (
-            <li className="px-3 py-3 text-xs text-muted-foreground">
-              {query
-                ? tr("Không mục nào khớp.")
-                : scope === "iketerm"
-                  ? tr("Chưa có. Workflow, skill, agent, rule và MCP của ikeTerm tạo ở phần sau.")
-                  : tr("Không có mục nào.")}
-            </li>
+      {scope === "repo" && kind === "agent" && (
+        <RoleBindings
+          fw={framework}
+          repo={target}
+          agents={lib.items.filter((i) => i.kind === "agent").map((i) => i.name)}
+          save={onSaveFramework}
+          onError={onError}
+        />
+      )}
+      {own && (kind === "workflow" || kind === "agent") ? (
+        <FrameworkPanel fw={framework} kind={kind} query={query} mcpNames={mcpNames} save={onSaveFramework} restore={onRestoreFramework} onError={onError} />
+      ) : (
+        <div className="grid grid-cols-[minmax(14rem,19rem)_1fr] items-start gap-3 max-md:grid-cols-1">
+          <ul className="overflow-hidden rounded-xl border bg-card" aria-label={tr("Danh sách")}>
+            {list.length === 0 && (
+              <li className="px-3 py-3 text-xs text-muted-foreground">
+                {query
+                  ? tr("Không mục nào khớp.")
+                  : scope === "iketerm"
+                    ? tr("Chưa có. Workflow, skill, agent, rule và MCP của ikeTerm tạo ở phần sau.")
+                    : tr("Không có mục nào.")}
+              </li>
+            )}
+            {list.map((i) => (
+              <li key={i.path + i.name} className="border-b last:border-b-0">
+                <button
+                  type="button"
+                  aria-current={i === item}
+                  onClick={() => setPicked(i.path + i.name)}
+                  className={cn(
+                    "flex w-full cursor-pointer flex-col gap-0.5 px-3 py-2 text-left hover:bg-muted/50",
+                    i === item && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]",
+                  )}
+                >
+                  <span className="truncate text-[13px] font-semibold">{i.name}</span>
+                  <span className="truncate text-xs text-muted-foreground">{i.description}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {item && (
+            <Detail
+              item={item}
+              scope={scope}
+              repo={target}
+              lead={lead}
+              onRun={onRun}
+              onError={onError}
+              gateRules={gateRules}
+              onSaveGateRules={onSaveGateRules}
+            />
           )}
-          {list.map((i) => (
-            <li key={i.path + i.name} className="border-b last:border-b-0">
-              <button
-                type="button"
-                aria-current={i === item}
-                onClick={() => setPicked(i.path + i.name)}
-                className={cn("flex w-full cursor-pointer flex-col gap-0.5 px-3 py-2 text-left hover:bg-muted/50", i === item && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]")}
-              >
-                <span className="truncate text-[13px] font-semibold">{i.name}</span>
-                <span className="truncate text-xs text-muted-foreground">{i.description}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        {item && <Detail item={item} scope={scope} repo={target} lead={lead} onRun={onRun} onError={onError} gateRules={gateRules} onSaveGateRules={onSaveGateRules} />}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -177,7 +235,12 @@ function Detail({
           {scope === "repo" ? `Repo · ${basename(repo)}` : scope === "global" ? "Global" : "ikeTerm"}
         </span>
         {workflow && (
-          <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-normal", lead ? "bg-state-waiting/15 text-state-waiting" : "bg-state-busy/15 text-state-busy")}>
+          <span
+            className={cn(
+              "rounded-full px-2 py-0.5 text-[11px] font-normal",
+              lead ? "bg-state-waiting/15 text-state-waiting" : "bg-state-busy/15 text-state-busy",
+            )}
+          >
             {lead ? tr("chạy qua lead") : tr("chạy trực tiếp")}
           </span>
         )}
@@ -214,7 +277,9 @@ function Detail({
       </dl>
       {item.kind === "mcp" && (
         <p className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs text-muted-foreground">
-          {tr("ikeTerm chỉ hiện tên và kiểu kết nối. Lệnh chạy, URL, tham số, biến môi trường và header (có thể chứa token) không bao giờ rời máy chủ MCP của bạn.")}
+          {tr(
+            "ikeTerm chỉ hiện tên và kiểu kết nối. Lệnh chạy, URL, tham số, biến môi trường và header (có thể chứa token) không bao giờ rời máy chủ MCP của bạn.",
+          )}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
@@ -223,11 +288,17 @@ function Detail({
             {tr("Chạy…")}
           </Button>
         )}
-        <Button size="sm" variant="outline" onClick={() => invoke("open_with", { text: item.path, base: null, with: "default" }).catch((e) => onError(String(e)))}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => invoke("open_with", { text: item.path, base: null, with: "default" }).catch((e) => onError(String(e)))}
+        >
           {tr("Mở file")}
         </Button>
       </div>
-      {workflow && scope === "repo" && <GateRules key={item.name + repo} repo={repo} workflow={item.name} rules={gateRules} onSave={onSaveGateRules} onError={onError} />}
+      {workflow && scope === "repo" && (
+        <GateRules key={item.name + repo} repo={repo} workflow={item.name} rules={gateRules} onSave={onSaveGateRules} onError={onError} />
+      )}
     </section>
   );
 }

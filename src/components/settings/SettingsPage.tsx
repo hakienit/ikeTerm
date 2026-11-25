@@ -7,6 +7,7 @@ import { AccountsSection } from "@/components/settings/Accounts";
 import { AppearanceSection } from "@/components/settings/Appearance";
 import { AgentSection, PresetsSection, SnippetsSection, WorktreeSection } from "@/components/settings/ConfigSections";
 import { initial, parseEnv, problem } from "@/components/settings/form";
+import type { Framework } from "@/lib/framework";
 import type { GateRule } from "@/lib/gates";
 import { Integrations } from "@/components/settings/Integrations";
 import { LibrarySection } from "@/components/settings/Library";
@@ -44,6 +45,10 @@ type Props = {
   /** The user's gate rules and how to save them. */
   gateRules: GateRule[];
   onSaveGateRules: (next: GateRule[]) => Promise<void>;
+  /** ikeTerm's own roles, workflows and role bindings. */
+  framework: Framework;
+  onSaveFramework: (next: Framework) => Promise<void>;
+  onRestoreFramework: () => Promise<void>;
 };
 
 /**
@@ -51,7 +56,7 @@ type Props = {
  * Appearance, Terminal, Notifications and the Office slider are per-machine preferences that apply at once.
  * The rest edits config.json; a save bar shows while there are unsaved changes. Keys the form does not show stay as they are.
  */
-export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitchAccount, initialSection = "appearance", repos, onRunWorkflow, gateRules, onSaveGateRules }: Props) {
+export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitchAccount, initialSection = "appearance", repos, onRunWorkflow, gateRules, onSaveGateRules, framework, onSaveFramework, onRestoreFramework }: Props) {
   const [section, setSection] = useState<Section>(initialSection);
   const [query, setQuery] = useState("");
   const [saved, setSaved] = useState(() => initial(config));
@@ -124,7 +129,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
     shortcuts: <ShortcutsSection />,
     agent: <AgentSection form={form} set={set} />,
     accounts: <AccountsSection config={config} onSignIn={onSignIn} onSwitchAccount={onSwitchAccount} onError={setError} />,
-    library: <LibrarySection repos={repos} repo={repo} onRun={onRunWorkflow} onError={setError} gateRules={gateRules} onSaveGateRules={onSaveGateRules} />,
+    library: <LibrarySection repos={repos} repo={repo} onRun={onRunWorkflow} onError={setError} gateRules={gateRules} onSaveGateRules={onSaveGateRules} framework={framework} onSaveFramework={onSaveFramework} onRestoreFramework={onRestoreFramework} />,
     worktree: <WorktreeSection form={form} set={set} repo={repo} />,
     presets: <PresetsSection form={form} set={set} />,
     snippets: <SnippetsSection form={form} set={set} />,

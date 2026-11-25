@@ -389,6 +389,19 @@ pub fn gates_save(app: tauri::AppHandle, json: String) -> Result<(), String> {
     crate::state::write_atomic(&crate::state::data_dir(&app)?.join("gate-rules.json"), &json)
 }
 
+/// ikeTerm's own framework (roles, workflows and the per-repo bindings), as the page wrote it (JSON text). It is the
+/// same for every repo and is never written into one.
+#[tauri::command(async)]
+pub fn framework_load(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    Ok(fs::read_to_string(crate::state::data_dir(&app)?.join("framework.json")).ok())
+}
+
+// Sync on purpose, like monitors_save: writes keep their order.
+#[tauri::command]
+pub fn framework_save(app: tauri::AppHandle, json: String) -> Result<(), String> {
+    crate::state::write_atomic(&crate::state::data_dir(&app)?.join("framework.json"), &json)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
