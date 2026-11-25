@@ -1,8 +1,19 @@
 # Handoff: ikeTerm (cập nhật 2026-11-25)
 
-Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi mục 2026-11-23, rồi tới mục 2026-11-09 đến 2026-11-16.
+Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi mục 2026-11-25 (Agents view), rồi mục 2026-11-23, rồi tới mục 2026-11-09 đến 2026-11-16.
 
-## Mới nhất (2026-11-25): Agents view theo workflow của repo, có liên kết
+## Mới nhất (2026-11-25, lượt 2): Thao tác nhanh
+
+Commit `d83e1a4`, đã push lên `main`. Draft đã duyệt: `docs/ui-sandbox/2026-11-25-quick-actions.html`.
+
+**Bản cài 2026-11-25 (lần 3):** `d83e1a4` đã build và cài vào `/Applications/ikeTerm.app` (143 MB); bản cũ ở `~/.Trash/ikeTerm-old-20261125-140515.app`. Chưa mở bản cài để thử pane.
+
+- **Pane phải cho tab đang active** (`src/components/QuickActionsPanel.tsx`), bật bằng nút ⚡ trên thanh trên (`iketerm.quickOpen`). Nhóm: Hằng ngày (mọi repo), Repo hiện tại, Lệnh Claude Code (`/compact`, `/clear`, `/cost`, Dừng lượt), Gần đây (chỉ trong phiên app, không lưu).
+- **Thao tác = `snippets` trong `config.json`** với field tùy chọn `mode` (`send` gửi ngay, đang chạy thì xếp hàng; `type` hoặc thiếu thì gõ vào ô nhập), `icon`, `scope` (đường dẫn repo; thiếu = mọi repo). Snippet cũ vẫn gõ như hộp chọn snippet. Trang Settings giờ giữ các field mới khi lưu (trước đây nó viết lại chỉ `name`/`text`). Biến `{{branch}}`, `{{repo}}`, `{{tab}}` (`src/lib/quickActions.ts`).
+- **Phím:** ⌘⇧1–9 chạy chín thao tác đầu theo thứ tự trên pane (`runQuick` trong `useAppKeys.ts`); Windows/Linux là Ctrl+Shift+Alt+1–9 vì Ctrl+Shift+1–9 đã chọn tab. ⌘1–9 vẫn chọn tab. macOS giữ ⌘⇧3–5 cho chụp màn hình nên ba phím đó không tới app trừ khi người dùng tắt.
+- **Còn mở:** chưa thử trong Claude Code thật việc dán `/compact` rồi Enter có chạy như lệnh slash; bộ mẫu ("Dùng bộ mẫu") viết tiếng Việt kể cả khi app tiếng Anh; menu hành động nhanh ở Agents view (hướng 2 cũ) giờ là pane này.
+
+## 2026-11-25: Agents view theo workflow của repo, có liên kết
 
 Commit `2d180ae` và `d2ae8a4`, đã push lên `main`.
 
