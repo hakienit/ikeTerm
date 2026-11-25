@@ -4,7 +4,9 @@
 
 ## Mới nhất (2026-11-25): Agents view theo workflow của repo, có liên kết
 
-Commit `2d180ae`, đã push lên `main`.
+Commit `2d180ae` và `d2ae8a4`, đã push lên `main`.
+
+**Bản cài 2026-11-25 (lần 2):** `d2ae8a4` đã build và cài vào `/Applications/ikeTerm.app` (143 MB); bản cũ ở `~/.Trash/ikeTerm-old-20261125-124826.app`. Chưa mở bản cài.
 
 **Bản cài 2026-11-25:** `2d180ae` đã build và cài vào `/Applications/ikeTerm.app` (143 MB, 0.1.7, không updater); bản cũ ở `~/.Trash/ikeTerm-old-20261125-123136.app`. Chưa mở bản cài để thử Agents view với Claude Code thật.
 
@@ -12,6 +14,7 @@ Commit `2d180ae`, đã push lên `main`.
 - **Tổng quan:** mọi session của mọi repo, gom theo repo, cần bạn lên đầu. Bấm cả dòng để mở flow; dừng là icon pause; nút Mở chuyển lên header của flow (icon terminal). Chip dưới dòng: monitor nguồn ngoài, agent → agent, SendMessage; vàng là event giữ, đỏ là lỗi.
 - **Flow một session:** có Workflow run thì cột là phase do script khai báo, đọc từ `<session>/workflows/<run>.json` (run xong) hoặc `subagents/workflows/<run>/journal.jsonl` + `agent-*.meta.json` (run đang chạy), ở `src-tauri/src/activity/workflows.rs`. Không có script thì mỗi cột là một prompt, ghi nguồn (bạn gõ, monitor, session khác), kèm thẻ subagent, SendMessage, chuyển tiếp. Dải Liên kết vẽ vào/ra của session. Ngăn kéo phải mặc định đóng; mở khi bấm thẻ, liên kết, nút Hội thoại; đóng khi bấm ra ngoài hoặc Esc.
 - **Đường nối:** `src/lib/flowRoute.ts` định tuyến từ vị trí đo được (cổng riêng mỗi cạnh card, làn riêng mỗi khe), không đè card, không chồng, không cắt; `flowRoute.check.ts` kiểm hình học. Ai nhận kết quả của ai, lần thử, vòng lặp được suy từ thứ tự agent trong run (`workflowGraph` ở `src/lib/agentFlow.ts`), vì file run không ghi điều đó.
+- **Dừng / Tiếp tục (`d2ae8a4`):** nút dừng là icon vuông như header pane (icon pause cũ gợi ý resume mà Claude Code không có). Agent rảnh (xong lượt hoặc vừa dừng) thì đúng chỗ đó là ▶ Tiếp tục, gửi prompt "tiếp tục" ("continue" khi app tiếng Anh) qua đường gửi/xếp hàng sẵn có. Menu hành động nhanh (prompt soạn sẵn, sửa trong Settings) là feat lớn, để sau.
 - **Còn mở:** prompt do monitor gửi được gắn với monitor theo thời gian (hai monitor bắn cùng tab trong vài giây có thể nhầm); SendMessage chỉ thành liên kết khi `to` trùng tên tab, tên agent hoặc session id của tab đang mở, chưa kiểm phía nhận ghi gì; ảnh `docs/assets/03-agents.png` chưa chụp lại; `cargo fmt` chưa chạy (máy không có rustfmt). Test Office `a hidden Office does not redraw…` fail một lần trong lượt chạy cả bộ, chạy riêng 4 lần đều pass.
 
 ## 2026-11-23: Office thành game, open world Đà Nẵng
