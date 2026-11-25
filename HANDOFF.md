@@ -2,7 +2,15 @@
 
 Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi mục 2026-11-25 (Agents view), rồi mục 2026-11-23, rồi tới mục 2026-11-09 đến 2026-11-16.
 
-## Mới nhất (2026-11-25, lượt 2): Thao tác nhanh
+## Mới nhất (2026-11-25, lượt 3): Office hết lag, văn phòng ra khỏi giữa đường
+
+Commit `09f7341`, đã push lên `main`. **Bản cài 2026-11-25 (lần 4):** `09f7341` đã build và cài vào `/Applications/ikeTerm.app` (143 MB); bản cũ ở `~/.Trash/ikeTerm-old-20261125-174539.app`. Chưa mở bản cài.
+
+- **Lag:** đồ đạc vỉa hè (ô 50 m × 16 loại tiệm) sinh ~45.000 InstancedMesh; ô xa chỉ ẩn nên mỗi khung `updateMatrixWorld` và `CSS2DRenderer` vẫn duyệt hết (đi bộ 50–70 ms/khung). Giờ ô xa được gỡ khỏi cây scene (`stepCity`), đi bộ 60 khung/giây ở WebKit và Chromium (Playwright, M2).
+- **Vị trí:** `HQ` dời từ n 40 lên n 110: Bạch Đằng thẳng suốt mặt tiền, không hẻm cắt qua văn phòng (trước: đường bẻ 8,6° ở đầu nam, hẻm đâm vào tường tây). Đường của văn phòng rộng 14 m (`RDW`) cho khớp Bạch Đằng.
+- **Còn mở:** khựng ~0,5 s một lần khi bộ điều chỉnh đổi mức chất lượng.
+
+## 2026-11-25, lượt 2: Thao tác nhanh
 
 Commit `d83e1a4`, đã push lên `main`. Draft đã duyệt: `docs/ui-sandbox/2026-11-25-quick-actions.html`.
 
@@ -31,6 +39,8 @@ Commit `2d180ae` và `d2ae8a4`, đã push lên `main`.
 ## 2026-11-23: Office thành game, open world Đà Nẵng
 
 Mọi việc dưới đây đã commit và push lên `main`; commit cuối `da187da`. Cây làm việc sạch, trừ ba thứ cố ý không commit: `LES-AGENT.md` (đã sửa từ trước, không đụng), `.agents/`, `docs/office-master-plan.html` (bản xem sinh ra từ `docs/office-master-plan.md`).
+
+**Bản cài 2026-11-25:** `f67e820` đã build và cài vào `/Applications/ikeTerm.app` (143 MB); bản cũ ở `~/.Trash/ikeTerm-old-20261125-085233.app`. Chưa mở bản cài; chưa đo khung hình trong WebKit.
 
 **Bản cài 2026-11-24:** `cbfe53a` đã build và cài vào `/Applications/ikeTerm.app` (143 MB); bản cũ ở `~/.Trash/ikeTerm-old-20261124-150945.app`. Chưa mở bản cài; chưa đo `WK.q.level` trong WebKit.
 
