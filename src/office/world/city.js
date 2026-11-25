@@ -28,8 +28,10 @@ export function setupCity(o) {
   const { WK, scene } = o; // realMat comes later in the setup: read it from o when the city is built
   const CITY = { data: null, loading: null, group: null, key: "" };
   // where the office stands, in the pack's metres (x east, z north, origin at the play area's centre)
-  // (its street lies on Bạch Đằng: the office's +z is east, its road ~16 m east of the footprint's middle)
-  const HQ = { e: -381, n: 40 };
+  // (its street lies on Bạch Đằng: the office's +z is east, its road ~16 m east of the footprint's middle). At n 110
+  // Bạch Đằng runs straight along the whole front and no alley crosses the footprint; at n 40 the street bent 8.6°
+  // at the office's south end and an alley ran into its west wall.
+  const HQ = { e: -381, n: 110 };
   const G0 = -0.16; // the city's ground, a step below the office floor
   // where the player cannot walk in the city: buildings and water, a 1 m grid in the office's coordinates
   const HIT = { grid: null, x0: 0, z0: 0, nx: 0, nz: 0 };
@@ -502,9 +504,14 @@ export function setupCity(o) {
         CITY.sky.dome.position.set(eye.x, -30, eye.z);
         CITY.sky.stars.position.set(eye.x, 0, eye.z);
       }
-      // the street's cells near the player; the overview draws them all
+      // the street's cells near the player; the overview draws them all (but the fine group, hidden there). A far cell
+      // leaves the scene graph, not only the picture: some 45,000 small meshes walked by every frame's matrix update and
+      // label pass took the walk view to 50–70 ms a frame (measured 2026-11-25).
       const me = WK.fly ? WK.flyPos : WK.pos;
-      for (const c of CITY.chunks ?? []) c.m.visible = !WK.on || (c.cx - me.x) ** 2 + (c.cz - me.z) ** 2 < c.far2;
+      for (const c of CITY.chunks ?? []) {
+        const on = WK.on ? (c.cx - me.x) ** 2 + (c.cz - me.z) ** 2 < c.far2 : c.p !== CITY.fine;
+        if (on !== (c.m.parent === c.p)) on ? c.p.add(c.m) : c.m.removeFromParent();
+      }
       const night = NIGHT.on;
       if (CITY.ripples && WK.on) ((CITY.ripples.offset.x = (CITY.ripples.offset.x + dt * 0.035) % 1), (CITY.ripples.offset.y = (CITY.ripples.offset.y + dt * 0.02) % 1));
       if (night && WK.on) {
@@ -2570,7 +2577,8 @@ export function setupCity(o) {
         });
         m.computeBoundingSphere();
         const [cx, cz] = k.split(",").map((v) => +v * cell + cell / 2);
-        CITY.chunks.push({ m, cx, cz, far2: (far + cell * 0.71) ** 2 }); // to the cell's far corner
+        m.matrixAutoUpdate = false; // the instances carry their places; the mesh itself never moves
+        CITY.chunks.push({ m, p: parent, cx, cz, far2: (far + cell * 0.71) ** 2 }); // to the cell's far corner
         parent.add(m);
       }
       return made;

@@ -329,7 +329,7 @@ export default (kit) => {
       // the road with a zebra crossing, the far pavement, and across it the furniture store (the shop) and the clients'
       // building. No vehicles: the street is quiet (vehicles rule: only on a street, never indoors). ──
       const PV = 4, // pavement
-        RDW = 10, // the road
+        RDW = 14, // the road: Bạch Đằng's mapped width, so the city's carriageway meets it edge to edge
         zRd = zF + PV,
         zFar = zRd + RDW,
         zAc = zFar + PV, // the buildings across

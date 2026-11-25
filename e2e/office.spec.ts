@@ -1481,6 +1481,35 @@ test("the street has trees and furniture, a receptionist stands at reception and
   expect(env).toEqual(expect.arrayContaining(["modular_street_seating", "fire_hydrant"]));
 });
 
+test("the office stands beside a straight Bạch Đằng with no street under it, and far street things leave the scene", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
+  await page.waitForFunction(() => (window as any).__walk?.WK.batch?.done, null, { timeout: 60000 });
+  await page.locator("#of-walkview").click();
+  await page.waitForFunction(() => (window as any).__walk.city()?.group?.parent, null, { timeout: 60000 });
+  const r = await page.evaluate(() => {
+    const w = (window as any).__walk,
+      c = w.city(),
+      [x0, x1, z0, z1] = c.key.split(",").map(Number),
+      under: number[] = [],
+      bd: number[] = [];
+    for (const road of c.data.roads)
+      for (let i = 0; i < road.pts.length - 1; i++)
+        for (let t = 0; t <= 1; t += 0.05) {
+          const [x, z] = c.llToO([road.pts[i][0] + t * (road.pts[i + 1][0] - road.pts[i][0]), road.pts[i][1] + t * (road.pts[i + 1][1] - road.pts[i][1])]);
+          if (x < x0 || x > x1 || z < z0 || z > z1) continue; // the footprint: rooms, street, the kiosks across
+          (road.w >= 14 ? bd : under).push(z);
+        }
+    let n = 0;
+    w.scene.traverse(() => n++);
+    return { under: under.length, bd: bd.length, bend: Math.max(...bd) - Math.min(...bd), n };
+  });
+  expect(r.under).toBe(0); // no alley or footway runs into the office
+  expect(r.bd).toBeGreaterThan(0); // Bạch Đằng is its street,
+  expect(r.bend).toBeLessThan(1); // straight along its whole front
+  expect(r.n).toBeLessThan(10000); // the street things of far cells are off the scene graph (45,000 tiny meshes walked every frame)
+});
+
 test("the walk goes up the Dragon Bridge's deck under its dragon, and the city's traffic drives", async ({ page }) => {
   test.setTimeout(120000);
   await boot(page);
