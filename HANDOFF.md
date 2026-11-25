@@ -1,8 +1,20 @@
-# Handoff: ikeTerm (cập nhật 2026-11-24)
+# Handoff: ikeTerm (cập nhật 2026-11-25)
 
-Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi tới mục 2026-11-09 đến 2026-11-16.
+Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi mục 2026-11-23, rồi tới mục 2026-11-09 đến 2026-11-16.
 
-## Mới nhất (2026-11-23): Office thành game, open world Đà Nẵng
+## Mới nhất (2026-11-25): Agents view theo workflow của repo, có liên kết
+
+Commit `2d180ae`, đã push lên `main`.
+
+**Bản cài 2026-11-25:** `2d180ae` đã build và cài vào `/Applications/ikeTerm.app` (143 MB, 0.1.7, không updater); bản cũ ở `~/.Trash/ikeTerm-old-20261125-123136.app`. Chưa mở bản cài để thử Agents view với Claude Code thật.
+
+- **Hướng đã chốt:** Agents view đi theo workflow của chính repo, không ép một pipeline cố định kiểu Multica. Draft đã duyệt: `docs/ui-sandbox/2026-11-25-agents-final.html` (hai draft trước `agents-flow`, `agents-links` giữ để so sánh).
+- **Tổng quan:** mọi session của mọi repo, gom theo repo, cần bạn lên đầu. Bấm cả dòng để mở flow; dừng là icon pause; nút Mở chuyển lên header của flow (icon terminal). Chip dưới dòng: monitor nguồn ngoài, agent → agent, SendMessage; vàng là event giữ, đỏ là lỗi.
+- **Flow một session:** có Workflow run thì cột là phase do script khai báo, đọc từ `<session>/workflows/<run>.json` (run xong) hoặc `subagents/workflows/<run>/journal.jsonl` + `agent-*.meta.json` (run đang chạy), ở `src-tauri/src/activity/workflows.rs`. Không có script thì mỗi cột là một prompt, ghi nguồn (bạn gõ, monitor, session khác), kèm thẻ subagent, SendMessage, chuyển tiếp. Dải Liên kết vẽ vào/ra của session. Ngăn kéo phải mặc định đóng; mở khi bấm thẻ, liên kết, nút Hội thoại; đóng khi bấm ra ngoài hoặc Esc.
+- **Đường nối:** `src/lib/flowRoute.ts` định tuyến từ vị trí đo được (cổng riêng mỗi cạnh card, làn riêng mỗi khe), không đè card, không chồng, không cắt; `flowRoute.check.ts` kiểm hình học. Ai nhận kết quả của ai, lần thử, vòng lặp được suy từ thứ tự agent trong run (`workflowGraph` ở `src/lib/agentFlow.ts`), vì file run không ghi điều đó.
+- **Còn mở:** prompt do monitor gửi được gắn với monitor theo thời gian (hai monitor bắn cùng tab trong vài giây có thể nhầm); SendMessage chỉ thành liên kết khi `to` trùng tên tab, tên agent hoặc session id của tab đang mở, chưa kiểm phía nhận ghi gì; ảnh `docs/assets/03-agents.png` chưa chụp lại; `cargo fmt` chưa chạy (máy không có rustfmt). Test Office `a hidden Office does not redraw…` fail một lần trong lượt chạy cả bộ, chạy riêng 4 lần đều pass.
+
+## 2026-11-23: Office thành game, open world Đà Nẵng
 
 Mọi việc dưới đây đã commit và push lên `main`; commit cuối `da187da`. Cây làm việc sạch, trừ ba thứ cố ý không commit: `LES-AGENT.md` (đã sửa từ trước, không đụng), `.agents/`, `docs/office-master-plan.html` (bản xem sinh ra từ `docs/office-master-plan.md`).
 
