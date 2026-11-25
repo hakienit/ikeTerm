@@ -1904,6 +1904,14 @@ test("the Agents overview lists Claude sessions by repo with waiting ones first,
   await running.getByRole("button", { name: /^Dừng/ }).click();
   await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toEqual([{ id: busyId, data: "\x1b" }]);
   await expect(rows).toHaveCount(3);
+  // An idle agent has a continue button in the same spot: it sends "tiếp tục", since Claude Code has no resume.
+  const idleId = await spawnedId(page, 3);
+  await rows
+    .nth(2)
+    .getByRole("button", { name: /^Tiếp tục/ })
+    .click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id: idleId, data: "\x1b[200~tiếp tục\x1b[201~" });
+  await expect(running.getByRole("button", { name: /^Tiếp tục/ })).toHaveCount(0);
   // A click on the row opens the session's flow. The drawer is shut until asked; with no digest it shows the terminal's end.
   await running.click({ position: { x: 600, y: 10 } });
   const drawer = page.getByRole("complementary", { name: "Chi tiết" });

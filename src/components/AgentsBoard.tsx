@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeft, MessageSquare, Pause, Plus, SendHorizontal, SquareTerminal } from "lucide-react";
+import { ArrowLeft, MessageSquare, Play, Plus, SendHorizontal, Square, SquareTerminal } from "lucide-react";
 import { StatusPill, elapsed, queueNote, statusLabel, useNow } from "@/components/AgentStatus";
 import { LINE_COLORS, LinkGraph, WorkflowLines } from "@/components/agents/FlowLines";
 import { basename, branchOf } from "@/lib/worktrees";
@@ -254,9 +254,26 @@ export function AgentsBoard(props: Props) {
           title={tr("Dừng agent")}
           onClick={() => onStop(t.id)}
         >
-          <Pause />
+          <Square />
         </Button>
       )
+    );
+  };
+  /** Stop while the agent works; once it is idle (done, or stopped), the same spot sends "continue": Claude Code has no resume. */
+  const control = (t: Tab) => {
+    const a = agents[t.id];
+    if (!a || t.exited || a.status !== "idle") return stop(t);
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="text-muted-foreground hover:text-state-busy"
+        aria-label={tr("Tiếp tục {title}", { title: t.title })}
+        title={tr("Tiếp tục")}
+        onClick={() => onSend(t.id, tr("tiếp tục"))}
+      >
+        <Play />
+      </Button>
     );
   };
 
@@ -293,7 +310,7 @@ export function AgentsBoard(props: Props) {
         onLink={props.onLink}
         onNewMonitor={props.onNewMonitor}
         permission={permission(tab)}
-        stop={stop(tab)}
+        stop={control(tab)}
         open={
           <Button variant="ghost" size="icon-sm" aria-label={tr("Mở {title}", { title: tab.title })} title={tr("Mở terminal")} onClick={() => onOpen(tab)}>
             <SquareTerminal />
@@ -423,7 +440,7 @@ export function AgentsBoard(props: Props) {
                           {tr("1 prompt chờ")}
                         </span>
                       )}
-                      {stop(t)}
+                      {control(t)}
                     </span>
                     {ins.length + outs.length > 0 && (
                       <span className="relative z-10 flex basis-full flex-wrap gap-1.5 pl-4">

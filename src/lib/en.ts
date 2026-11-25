@@ -1180,4 +1180,7 @@ export const en: Record<string, string> = {
   "nhận khi": "gets it when",
   "không có liên kết vào": "no link in",
   "không có liên kết ra": "no link out",
+  "Tiếp tục {title}": "Continue {title}",
+  "Tiếp tục": "Continue",
+  "tiếp tục": "continue",
 };

@@ -265,7 +265,7 @@ const evList = (l) => `<ul class="evs">${l.events.map((e) => `<li><time>${fmtAgo
 const color = { waiting: "var(--waiting)", busy: "var(--busy)", idle: "var(--idle)" };
 const rank = { waiting: 0, busy: 1, idle: 2 };
 
-const PAUSE = '<button class="ib stop" aria-label="Dừng agent" title="Dừng agent"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3" height="11" rx="1"/><rect x="9.5" y="2.5" width="3" height="11" rx="1"/></svg></button>';
+const PAUSE = '<button class="ib stop" aria-label="Dừng agent" title="Dừng agent"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>';
 const ICON_TERM = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6.5l2 1.75-2 1.75M8.5 10h3"/></svg>';
 let state = { view: "ov", scope: "all", hideIdle: false, session: null, run: null, sel: null, chat: false };
 function note() {
