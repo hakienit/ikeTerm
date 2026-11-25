@@ -16,6 +16,8 @@ export type Fake = {
   gateRules?: string | null;
   /** ikeTerm's saved framework, as the JSON text `framework_load` answers. Absent: the first run, from the shipped set. */
   framework?: string | null;
+  /** The saved jobs of ikeTerm's own workflows, as the JSON text `jobs_load` answers. */
+  jobs?: string | null;
   /** What `claude_accounts` lists. */
   accounts?: { id: string; source: string; configDir: string; email: string | null; active: boolean }[];
   /** What `repo_scripts` guesses for any repo. */
@@ -346,6 +348,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       background_session_stop: () => null,
       system_memory: () => state.systemMemory ?? null,
       claude_setup: () => state.setup ?? [],
+      runs_dir: () => "/data/runs",
+      job_write_script: (a) => `/data/runs/${a.job}/stage-${a.stage}.js`,
+      jobs_load: () => state.jobs ?? null,
+      jobs_save: (a) => ((state.jobs = a.json), null),
       framework_load: () => state.framework ?? null,
       framework_save: (a) => ((state.framework = a.json), null),
       gates_load: () => state.gateRules ?? null,

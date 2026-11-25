@@ -7,6 +7,7 @@ mod config;
 mod dock;
 mod git;
 mod lang;
+mod jobs;
 mod library;
 mod monitor;
 mod open;
@@ -132,6 +133,10 @@ pub fn run() {
             library::gates_save,
             library::framework_load,
             library::framework_save,
+            jobs::runs_dir,
+            jobs::job_write_script,
+            jobs::jobs_load,
+            jobs::jobs_save,
             accounts::account_add,
             quota::account_quotas,
             agents::agent_status,

@@ -42,6 +42,9 @@ import { bracketedPaste, submitPrompt } from "@/lib/paste";
 import { autoName } from "@/lib/workspaceName";
 import { useGateRules } from "@/lib/useGateRules";
 import { useFramework } from "@/lib/useFramework";
+import { useJobs } from "@/lib/useJobs";
+import { jobStages, manualPrompt, prevResult, rejectPrompt, stagePrompt, type Job, type JobDo, type RunLike } from "@/lib/jobs";
+import { stageScript } from "@/lib/stageScript";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals } from "@/lib/terminals";
 import { useAgents, useSessionInfo, useSessionActivity, useShellInfo, useTabUsage } from "@/lib/tracking";
@@ -149,6 +152,7 @@ export default function App() {
   const [runTarget, setRunTarget] = useState<RunTarget | null>(null);
   const { rules: gateRules, save: saveGateRules } = useGateRules();
   const { fw: framework, save: saveFramework, restore: restoreFramework } = useFramework();
+  const { jobs, add: addJob, patch: patchJob } = useJobs();
   /** The active tab's repo workflows for the quick actions panel, left out where the repo's lead picks them. */
   const [quickWorkflows, setQuickWorkflows] = useState<{ name: string; description: string }[]>([]);
 
@@ -481,11 +485,68 @@ export default function App() {
   function runWorkflow(r: WorkflowRun) {
     setSettingsOpen(false);
     setView("terminal");
+    // A run of an ikeTerm workflow: its first script is written before the prompt that names it can be sent.
+    const script = r.job?.script;
+    const ready = script
+      ? invoke("job_write_script", { job: r.job!.job.id, stage: script.stage, source: script.source }).then(() => undefined)
+      : Promise.resolve();
+    void ready.then(
+      () => deliver(r),
+      (e) => setError(String(e)),
+    );
+  }
+
+  /** Every Workflow run of every session: a job finds its stages here by the run's name. */
+  const jobRuns = useMemo<RunLike[]>(
+    () =>
+      Object.values(activity).flatMap((a) =>
+        (a.workflows ?? []).map((w) => ({ id: w.id, name: w.name, status: w.status, updated: w.updated, result: w.result })),
+      ),
+    [activity],
+  );
+
+  /** A button of a job. Each one only types a prompt for the user to read and send, or records what the user decided. */
+  async function doJob(job: Job, d: JobDo) {
+    const typeInto = (text: string) => {
+      const tab = claudeTabs.find((t) => job.cwd !== null && tabDir(t) === job.cwd);
+      if (!tab) return setError(tr("Không thấy tab của job. Mở lại tab ở {path}.", { path: job.cwd ?? "?" }));
+      selectTab(tab);
+      setView("terminal");
+      invoke("pty_write", { id: tab.id, data: bracketedPaste(text) }).catch((e) => setError(String(e)));
+      terminals.get(tab.id)?.focus();
+    };
+    try {
+      const stages = jobStages(job, jobRuns);
+      if (d.type === "run") {
+        const source = stageScript(job.workflow, d.stage, {
+          job: job.id,
+          task: job.task,
+          ticket: job.ticket,
+          prev: prevResult(job, stages, d.stage, tr),
+          roles: job.roles,
+          agentFor: (id) => job.agents[id] ?? null,
+        });
+        const path = await invoke<string>("job_write_script", { job: job.id, stage: d.stage + 1, source });
+        typeInto(stagePrompt(tr, job, d.stage, path));
+      } else if (d.type === "ask") {
+        if (d.approve !== undefined) await patchJob(job.id, { approved: [...job.approved, job.workflow.stages[d.approve].id] });
+        typeInto(manualPrompt(tr, job, d.stage));
+      } else if (d.type === "approve") await patchJob(job.id, { approved: [...job.approved, job.workflow.stages[d.stage].id] });
+      else if (d.type === "reject") typeInto(rejectPrompt(tr, job, d.stage));
+      else if (d.type === "manual-done") await patchJob(job.id, { manualDone: [...job.manualDone, job.workflow.stages[d.stage].id] });
+      else await patchJob(job.id, { closed: true });
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  function deliver(r: WorkflowRun) {
     if (r.where.kind === "tab") {
       const id = r.where.tabId;
       const tab = tabs.find((t) => t.id === id);
       if (!tab) return;
       selectTab(tab);
+      if (r.job) void addJob({ ...r.job.job, cwd: tabDir(tab) }).catch((e) => setError(String(e)));
       if (r.how === "send") sendMonitorPrompt(id, r.prompt);
       else {
         invoke("pty_write", { id, data: bracketedPaste(r.prompt) }).catch((e) => setError(String(e)));
@@ -499,15 +560,19 @@ export default function App() {
       async (path) => {
         setNotice(null);
         setAutoBranches((b) => ({ ...b, [path]: { repo: r.repo, branch: name } }));
+        if (r.job) void addJob({ ...r.job.job, cwd: path }).catch((e) => setError(String(e)));
         // A workflow can be missing in a new worktree: git does not carry files it ignores. Say so instead of failing quietly.
         if (r.workflow) {
           const lib = await invoke<{ items: { kind: string; name: string }[] }>("library_list", { scope: "repo", repo: path }).catch(() => null);
           if (lib && !lib.items.some((i) => i.kind === "workflow" && i.name === r.workflow)) {
             setError(
-              tr('Workflow "{name}" không có trong worktree mới {path}: git không mang theo file bị bỏ qua. Thêm lệnh tạo lại nó vào "lệnh sau khi tạo worktree" trong Cài đặt.', {
-                name: r.workflow,
-                path: basename(path),
-              }),
+              tr(
+                'Workflow "{name}" không có trong worktree mới {path}: git không mang theo file bị bỏ qua. Thêm lệnh tạo lại nó vào "lệnh sau khi tạo worktree" trong Cài đặt.',
+                {
+                  name: r.workflow,
+                  path: basename(path),
+                },
+              ),
             );
           }
         }
@@ -605,7 +670,9 @@ export default function App() {
     if (!quickOpen || !quickRepo) return setQuickWorkflows([]);
     let live = true;
     invoke<Library>("library_list", { scope: "repo", repo: quickRepo }).then(
-      (lib) => live && setQuickWorkflows(lib.orchestration ? [] : lib.items.filter((i) => i.kind === "workflow").map((i) => ({ name: i.name, description: i.description }))),
+      (lib) =>
+        live &&
+        setQuickWorkflows(lib.orchestration ? [] : lib.items.filter((i) => i.kind === "workflow").map((i) => ({ name: i.name, description: i.description }))),
       () => live && setQuickWorkflows([]),
     );
     return () => {
@@ -915,6 +982,9 @@ export default function App() {
                   worktreeStatus={worktreeStatus}
                   onRunWorkflow={(r) => setRunTarget({ repo: r ?? repo })}
                   gateRules={gateRules}
+                  jobs={jobs}
+                  jobRuns={jobRuns}
+                  onJob={(job, d) => void doJob(job, d)}
                   onFill={(tab, text) => {
                     selectTab(tab);
                     setView("terminal");
@@ -1106,7 +1176,14 @@ export default function App() {
             void openRepo();
           }}
         />
-        <RunWorkflowDialog target={runTarget} repos={recent} claudeTabs={claudeTabs} onClose={() => setRunTarget(null)} onRun={runWorkflow} />
+        <RunWorkflowDialog
+          target={runTarget}
+          repos={recent}
+          claudeTabs={claudeTabs}
+          onClose={() => setRunTarget(null)}
+          onRun={runWorkflow}
+          framework={framework}
+        />
         <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
         <StatusFooter repo={repo} branch={branch} memory={memory} busyCount={busyCount} maxBusy={maxBusy} tabCount={shown.length} />
       </div>

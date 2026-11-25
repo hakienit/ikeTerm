@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workflow jobs draft</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --review: #60a5fa; --error: #f87171; --idle: #6b6b80;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 1px solid var(--line); color: var(--mut); padding: 4px 11px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--card); color: var(--text); border-color: #3a3a55; }
+  .screen { display: none; padding: 16px; }
+  .screen.on { display: block; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  button.b.ghost { border-color: transparent; background: none; color: var(--mut); }
+  select, input, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  textarea { width: 100%; resize: vertical; }
+  .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; display: inline-block; border: 1px solid var(--line); color: var(--mut); }
+  .pill.gate { color: var(--waiting); border-color: color-mix(in srgb, var(--waiting) 40%, transparent); background: color-mix(in srgb, var(--waiting) 14%, transparent); }
+  .pill.ok { color: var(--busy); border-color: color-mix(in srgb, var(--busy) 35%, transparent); }
+  .pill.run { color: var(--busy); border-color: transparent; background: color-mix(in srgb, var(--busy) 15%, transparent); }
+  .pill.bad { color: var(--error); border-color: color-mix(in srgb, var(--error) 40%, transparent); }
+  .hint { font-size: 11.5px; color: var(--mut); }
+  /* dialog */
+  .dialog { max-width: 640px; margin: 0 auto; background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .dialog h3 { margin: 0 0 4px; font-size: 15px; }
+  .step { position: relative; padding-left: 30px; margin-top: 15px; }
+  .step::before { counter-increment: st; content: counter(st); position: absolute; left: 0; top: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--card); border: 1px solid var(--line); color: var(--mut); font-size: 11px; display: grid; place-items: center; }
+  .steps { counter-reset: st; }
+  .step > .l { font-size: 12.5px; font-weight: 600; margin-bottom: 6px; display: block; }
+  .seg { display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--mut); padding: 4px 12px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  .stages { display: grid; gap: 4px; margin-top: 6px; }
+  .stg { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font-size: 12px; background: var(--bg); }
+  .stg .n { color: var(--mut); width: 16px; }
+  .stg.first { border-color: var(--acc); }
+  pre.prompt { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; white-space: pre-wrap; font-size: 12px; margin: 0; max-height: 210px; overflow: auto; }
+  .warn { border: 1px solid color-mix(in srgb, var(--waiting) 45%, var(--line)); background: color-mix(in srgb, var(--waiting) 7%, transparent); border-radius: 10px; padding: 8px 11px; font-size: 12px; }
+  .warn b { color: var(--waiting); }
+  /* board */
+  .board { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+  .col { background: color-mix(in srgb, var(--card) 55%, transparent); border-radius: 12px; padding: 6px; }
+  .col h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px; font-size: 13px; }
+  .col h2 .count { margin-left: auto; font-weight: 400; color: var(--mut); }
+  .col .empty { padding: 14px 8px; color: var(--mut); font-size: 12px; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; margin-bottom: 6px; }
+  .card.gate { border-color: color-mix(in srgb, var(--waiting) 55%, var(--line)); background: color-mix(in srgb, var(--waiting) 6%, var(--card)); }
+  .card .top { display: flex; align-items: center; gap: 7px; }
+  .card .title { font-weight: 600; }
+  .card .time { margin-left: auto; font-size: 11px; color: var(--mut); }
+  .card .meta { display: flex; gap: 6px; color: var(--mut); font-size: 11px; margin-top: 2px; }
+  .card .row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; align-items: center; }
+  .quote { border-left: 2px solid var(--waiting); padding-left: 8px; font-size: 12px; margin-top: 6px; }
+  .prog { display: flex; gap: 3px; margin-top: 7px; }
+  .prog span { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+  .prog .done { background: var(--busy); } .prog .now { background: var(--waiting); } .prog .run { background: var(--busy); opacity: .55; } .prog .bad { background: var(--error); }
+  .prog-l { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--mut); margin-top: 2px; }
+  /* flow */
+  .flowhead { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .jobbar { border: 1px solid var(--line); border-radius: 12px; background: var(--side); padding: 10px 12px; margin-bottom: 12px; }
+  .jobstages { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 8px; }
+  .js { border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; background: var(--bg); font-size: 12px; }
+  .js b { display: block; }
+  .js.done { border-color: color-mix(in srgb, var(--busy) 45%, var(--line)); }
+  .js.now { border-color: var(--waiting); background: color-mix(in srgb, var(--waiting) 7%, var(--bg)); }
+  .js .s { font-size: 11px; color: var(--mut); margin-top: 2px; }
+  .term { background: #0a0a0e; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; max-width: 780px; margin-top: 12px; }
+  .term .bar { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; background: var(--side); font-size: 12px; }
+  .term .input { margin: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-family: ui-monospace, monospace; font-size: 12px; background: var(--bg); white-space: pre-wrap; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--line); padding: 7px 14px; border-radius: 10px; font-size: 12px; display: none; z-index: 5; }
+  @media (max-width: 1060px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } .jobstages { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 620px) { .board, .jobstages { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div id="note">
+  <b>Draft mục 3c2 (2026-11-26): chạy workflow của ikeTerm.</b>
+  Mỗi <b>chặng tự động</b> là <b>một script Workflow</b> ikeTerm sinh ra và ghi vào <span class="mono">~/.iketerm/runs/&lt;job&gt;/</span> (không ghi vào repo); prompt chỉ nêu <span class="mono">scriptPath</span> để bạn mở đọc trước khi Enter.
+  Mỗi lần chạy là một <b>job</b> (workflow, repo, tab, việc, ticket); tiến độ từng chặng đọc từ bản ghi run của Claude Code; xong chặng thì thẻ có nút <b>điền sẵn prompt chạy chặng tiếp</b> (app không tự gửi).
+  Repo tự điều phối: không sinh script, gửi <b>brief văn bản</b> cho lead. Dữ liệu mẫu.
+</div>
+<div class="tabs" role="group" aria-label="Màn hình">
+  <button data-s="dlg" aria-pressed="true">1. Hộp thoại chạy</button>
+  <button data-s="board" aria-pressed="false">2. Board: thẻ job</button>
+  <button data-s="flow" aria-pressed="false">3. Flow: tiến độ job + prompt chặng tiếp</button>
+  <button data-s="lead" aria-pressed="false">4. Repo tự điều phối: brief</button>
+</div>
+
+<section class="screen on" id="s-dlg">
+  <div class="dialog steps" role="dialog" aria-label="Chạy workflow">
+    <h3>Chạy workflow</h3>
+    <div class="mut" style="font-size:12px">Workflow của repo hoặc workflow của ikeTerm.</div>
+    <div class="step"><span class="l">Nguồn và workflow</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <div class="seg"><button aria-pressed="false">Của repo</button><button aria-pressed="true">Của ikeTerm</button></div>
+        <select><option>hba-fe</option><option selected>test-bench</option></select>
+        <select style="min-width:240px"><option selected>Ticket → MR → live test → close</option><option>Bug fix, reproduction first</option><option>Merge request review</option></select>
+      </div>
+      <div class="stages">
+        <div class="stg first"><span class="n">1</span><b>Spec and plan</b><span class="pill">tuần tự</span><span class="pill ok">tự động</span><span class="mut">BA, SA</span><span class="pill gate">⛨ Approve the spec and the plan</span></div>
+        <div class="stg"><span class="n">2</span><b>Build</b><span class="pill">tuần tự</span><span class="pill ok">tự động</span><span class="mut">Developer</span></div>
+        <div class="stg"><span class="n">3</span><b>Verify</b><span class="pill">song song</span><span class="pill ok">tự động</span><span class="mut">QA, Reviewer, Security · ↻ ≤2</span><span class="pill gate">⛨ Approve the result</span></div>
+        <div class="stg"><span class="n">4</span><b>Live test</b><span class="pill">tuần tự</span><span class="pill gate">chờ tôi</span><span class="mut">Live Tester</span></div>
+        <div class="stg"><span class="n">5</span><b>Close</b><span class="pill">tuần tự</span><span class="pill ok">tự động</span><span class="mut">Product Owner</span><span class="pill gate">⛨ Close the ticket</span></div>
+      </div>
+      <div class="hint" style="margin-top:6px">Role ghép với agent của repo: BA → product-analyst, SA → solution-architect, Developer → frontend-engineer, QA → qa-engineer, Reviewer → code-reviewer. Chưa ghép: Security, Live Tester, Product Owner chạy bằng chỉ dẫn ikeTerm.</div></div>
+    <div class="step"><span class="l">Ticket (tuỳ chọn) và việc cần làm</span>
+      <div style="display:flex;gap:8px;margin-bottom:6px"><input value="TB-214" style="width:120px"><span class="mut" style="align-self:center;font-size:12px">dán mã hoặc link Jira / GitLab / GitHub</span></div>
+      <textarea rows="3">Thêm nút xuất CSV cho bảng đơn hàng, giữ bộ lọc hiện tại</textarea></div>
+    <div class="step"><span class="l">Chạy ở đâu và cách gửi</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><select><option>Worktree mới + tab Claude mới</option><option>Tab Claude đang mở: Claude · feat/orders</option></select><select><option>Điền vào ô nhập, tôi tự Enter</option><option>Gửi ngay</option></select></div></div>
+    <div class="step"><span class="l">Prompt sẽ gửi (chặng 1 của 5)</span>
+<pre class="prompt">Chạy chặng 1 "Spec and plan" của workflow "Ticket → MR → live test → close" (job a1b2c3).
+Dùng công cụ Workflow với scriptPath:
+  /Users/you/.iketerm/runs/a1b2c3/stage-1.js
+Không truyền args. Khi chạy xong, báo cáo kết quả của run rồi DỪNG. Không tự chạy chặng khác, không duyệt gate thay tôi.</pre>
+      <div class="hint" style="margin-top:5px">Script đã ghi ở trên. Mở file để đọc: <a style="color:var(--acc);cursor:pointer" data-t="Mở stage-1.js">stage-1.js</a></div></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button class="b" data-t="Hủy">Hủy</button><button class="b primary" data-t="Tạo job và điền prompt">Tạo job</button></div>
+  </div>
+</section>
+
+<section class="screen" id="s-board">
+  <div class="board">
+    <section class="col"><h2><span class="dot" style="background:var(--waiting)"></span>Cần bạn<span class="count">1</span></h2>
+      <article class="card gate">
+        <div class="top"><span class="dot" style="background:var(--waiting)"></span><span class="title">Xuất CSV bảng đơn hàng</span><span class="time">4 ph</span></div>
+        <div class="meta"><span>test-bench</span><span class="mono">feat/csv</span><span class="pill">TB-214</span></div>
+        <div style="margin-top:6px"><span class="pill gate">⛨ Approve the spec and the plan</span> <span class="mono mut">Ticket → MR → live test → close</span></div>
+        <div class="prog"><span class="done"></span><span class="now"></span><span></span><span></span><span></span></div>
+        <div class="prog-l"><span>1 Spec ✓ gate</span><span>chặng 1/5</span></div>
+        <div class="quote">SA: 3 file, rủi ro HIGH. BA: 6 tiêu chí chấp nhận, 1 câu hỏi mở.</div>
+        <div class="row"><button class="b primary" data-fill="next">Duyệt, chạy chặng 2…</button><button class="b" data-fill="reject">Từ chối…</button><button class="b ghost" data-go="flow">Xem job</button></div>
+      </article></section>
+    <section class="col"><h2><span class="dot" style="background:var(--busy)"></span>Đang chạy<span class="count">1</span></h2>
+      <article class="card"><div class="top"><span class="dot" style="background:var(--busy)"></span><span class="title">Sửa lỗi đăng nhập</span><span class="time">2 ph</span></div>
+        <div class="meta"><span>test-bench</span><span class="mono">fix/sso</span></div>
+        <div style="margin-top:6px"><span class="pill run">Verify đang chạy · vòng sửa 1/2</span></div>
+        <div class="prog"><span class="done"></span><span class="done"></span><span class="done"></span><span class="run"></span><span></span></div>
+        <div class="prog-l"><span>Bug fix, reproduction first</span><span>chặng 4/5</span></div></article></section>
+    <section class="col"><h2><span class="dot" style="background:var(--review)"></span>Chờ review<span class="count">0</span></h2><div class="empty">Không có thay đổi chờ xem</div></section>
+    <section class="col"><h2><span class="dot" style="background:var(--idle)"></span>Xong<span class="count">1</span></h2>
+      <article class="card"><div class="top"><span class="dot" style="background:var(--idle)"></span><span class="title">Docs đối thủ</span><span class="time">1 g</span></div>
+        <div style="margin-top:6px"><span class="pill ok">Job xong · 5/5</span></div>
+        <div class="prog"><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span></div></article></section>
+  </div>
+  <p class="hint" style="margin-top:12px">Thẻ job ở Cần bạn khi chặng vừa xong dừng ở gate, hoặc còn lỗi nặng sau vòng sửa cuối (status DEFECTS_LEFT), hoặc run lỗi. Chặng tự động không có gate: thẻ ở Chờ review hoặc Xong tuỳ git, với nút "Chạy chặng tiếp…".</p>
+</section>
+
+<section class="screen" id="s-flow">
+  <div class="flowhead"><button class="b ghost" data-go="board">← Agents</button><b style="font-size:15px">Xuất CSV bảng đơn hàng</b><span class="mut">test-bench · feat/csv</span><span class="pill">TB-214</span><span style="flex:1"></span><button class="b" data-t="Mở terminal">⌘ Mở terminal</button></div>
+  <div class="jobbar">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Job a1b2c3</b><span class="mut">Ticket → MR → live test → close</span><span style="flex:1"></span><button class="b ghost" data-t="Mở thư mục script">Mở thư mục script</button></div>
+    <div class="jobstages">
+      <div class="js done"><b>1 Spec and plan</b><div class="s">xong · ⛨ chờ bạn duyệt</div></div>
+      <div class="js"><b>2 Build</b><div class="s">chưa chạy</div></div>
+      <div class="js"><b>3 Verify</b><div class="s">chưa chạy · ↻ ≤2</div></div>
+      <div class="js"><b>4 Live test</b><div class="s">chờ bạn bấm</div></div>
+      <div class="js"><b>5 Close</b><div class="s">chưa chạy</div></div>
+    </div>
+    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="b primary" data-fill="next">Duyệt, chạy chặng 2…</button><button class="b" data-fill="reject">Từ chối, làm lại chặng 1…</button></div>
+  </div>
+  <div class="hint">Bấm một nút: app mở tab, ghi script chặng tiếp (chặng 1 đã xong nên kết quả của nó được đưa vào script chặng 2 làm <span class="mono">{{prev}}</span>) và điền prompt vào ô nhập.</div>
+  <div class="term"><div class="bar"><span class="dot" style="background:var(--waiting)"></span><b>Xuất CSV bảng đơn hàng</b><span class="mut">test-bench · feat/csv</span></div>
+    <div class="input" id="termText">Chạy chặng 2 "Build" của workflow "Ticket → MR → live test → close" (job a1b2c3).
+Dùng công cụ Workflow với scriptPath:
+  /Users/you/.iketerm/runs/a1b2c3/stage-2.js
+Không truyền args. Khi chạy xong, báo cáo kết quả của run rồi DỪNG. Không tự chạy chặng khác, không duyệt gate thay tôi.</div></div>
+</section>
+
+<section class="screen" id="s-lead">
+  <div class="dialog" role="dialog" aria-label="Gửi brief cho lead" style="max-width:700px">
+    <h3>Gửi việc cho lead</h3>
+    <div class="warn" style="margin:8px 0"><b>Repo có vẻ tự điều phối (hook trên Workflow, lệnh chỉ người gõ).</b> ikeTerm không sinh script và không gõ lệnh chế độ hay lời duyệt thay bạn. Brief mô tả workflow để lead chạy theo quy trình của repo.</div>
+    <div class="hint" style="margin-bottom:6px">Prompt sẽ gửi</div>
+<pre class="prompt">Việc: Thêm nút xuất CSV cho bảng đơn hàng, giữ bộ lọc hiện tại (ticket TB-214).
+
+Quy trình đề xuất "Ticket → MR → live test → close", theo thứ tự. Hãy chạy theo cách repo này vận hành agent, và hỏi tôi ở mỗi gate:
+1. Spec and plan: BA (product-analyst) viết spec; SA (solution-architect) tách task. Gate: duyệt spec và kế hoạch.
+2. Build: Developer (frontend-engineer) làm theo kế hoạch.
+3. Verify (song song): QA (qa-engineer), Reviewer (code-reviewer), Security. Vòng sửa tối đa 2. Gate: duyệt kết quả.
+4. Live test: Live Tester walk tiêu chí trên site đã deploy. Chờ tôi bấm.
+5. Close: Product Owner chấp nhận hoặc từ chối. Gate: đóng ticket.
+Chỉ dẫn từng role: …(rút gọn)
+Không duyệt gate thay tôi, không push hay merge.</pre>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="b" data-t="Hủy">Hủy</button><button class="b primary" data-t="Điền vào ô nhập">Điền cho lead</button></div>
+  </div>
+</section>
+<div id="toast" role="status"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+function toast(t) { $("toast").textContent = t; $("toast").style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => ($("toast").style.display = "none"), 1800); }
+document.addEventListener("click", (e) => {
+  const s = e.target.closest("[data-s]"); if (s) { document.querySelectorAll("[data-s]").forEach((b) => b.setAttribute("aria-pressed", b === s)); document.querySelectorAll(".screen").forEach((x) => x.classList.toggle("on", x.id === "s-" + s.dataset.s)); return; }
+  const g = e.target.closest("[data-go]"); if (g) return document.querySelector(`[data-s="${g.dataset.go}"]`).click();
+  const f = e.target.closest("[data-fill]"); if (f) { document.querySelector('[data-s="flow"]').click(); return toast("Điền vào ô nhập của tab, chưa gửi"); }
+  const t = e.target.closest("[data-t]"); if (t) toast(t.dataset.t);
+});
+</script>
+</body>
+</html>

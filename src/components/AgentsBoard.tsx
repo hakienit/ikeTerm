@@ -19,7 +19,9 @@ import {
   type FlowColumn,
 } from "@/lib/agentFlow";
 import { tr } from "@/lib/i18n";
+import { JobBar, JobButtons, JobStrip, jobLabel, jobQuote, jobView, needsYouJob, type JobView } from "@/components/JobPanel";
 import { activeGate, type GateRule, type GateView } from "@/lib/gates";
+import type { Job, JobDo, RunLike } from "@/lib/jobs";
 import { tail } from "@/lib/terminals";
 import { usePoll } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
@@ -72,6 +74,10 @@ type Props = {
   gateRules?: GateRule[];
   /** Opens a tab and types the text into its input, without sending it: an approval must be the user's own words. */
   onFill?: (tab: Tab, text: string) => void;
+  /** Jobs of ikeTerm's own workflows, and every Workflow run they read their stages from. */
+  jobs?: Job[];
+  jobRuns?: RunLike[];
+  onJob?: (job: Job, d: JobDo) => void;
 };
 
 /** When the session's latest prompt was sent, from its transcript (ms), or null. */
@@ -276,6 +282,12 @@ export function AgentsBoard(props: Props) {
     [props.links, tabs, agents, digests],
   );
   const actOf = (t: Tab) => activity[agents[t.id]?.sessionId ?? ""];
+  /** The job of ikeTerm's own workflow running in a tab: the newest one not closed, found by the tab's folder. */
+  const jobOf = (t: Tab): JobView | null => {
+    const dir = tabDir(t);
+    const job = (props.jobs ?? []).filter((j) => !j.closed && dir !== null && j.cwd === dir).sort((a, b) => b.createdAt - a.createdAt)[0];
+    return job ? jobView(job, props.jobRuns ?? []) : null;
+  };
   /** The gate a tab's newest workflow run holds, by the user's rules. */
   const gateOf = (t: Tab): GateView | null =>
     t.exited || !props.gateRules?.length ? null : activeGate(props.gateRules, t.repo, actOf(t)?.workflows ?? [], lastPromptAt(digests[t.id]));
@@ -359,7 +371,9 @@ export function AgentsBoard(props: Props) {
         links={links}
         initialLink={selected?.link ?? null}
         initialGate={!!selected?.gate}
-        gate={gateOf(tab)}
+        gate={jobOf(tab) ? null : gateOf(tab)}
+        job={jobOf(tab)}
+        onJob={(job, d) => props.onJob?.(job, d)}
         onFill={(text) => props.onFill?.(tab, text)}
         now={now}
         branch={branchOf(tab, worktrees)}
@@ -386,7 +400,7 @@ export function AgentsBoard(props: Props) {
   const columnOf = (t: Tab): Column => {
     const a = agents[t.id];
     if (t.exited) return "done";
-    if (needsYou(a) || gateOf(t)) return "you";
+    if (needsYou(a) || gateOf(t) || needsYouJob(jobOf(t))) return "you";
     if (rank(a) === 1) return "run";
     const git = props.worktreeStatus?.[tabDir(t) ?? ""];
     return git && (git.changed > 0 || (git.ahead ?? 0) > 0) ? "review" : "done";
@@ -410,7 +424,8 @@ export function AgentsBoard(props: Props) {
           ? tr("{phase} · {count} agent đang chạy", { phase: phase.title, count: phase.cards.filter((c) => c.state === "running").length })
           : (digests[t.id]?.runs.at(-1)?.prompt ?? "");
     const git = columnOf(t) === "review" ? props.worktreeStatus?.[tabDir(t) ?? ""] : undefined;
-    const gate = gateOf(t);
+    const jv = jobOf(t);
+    const gate = jv ? null : gateOf(t);
     const ins = links.filter((l) => l.to.tabId === t.id),
       outs = links.filter((l) => l.from.tabId === t.id);
     const openFlow = (link: string | null = null, showGate = false) => setSelected({ tab: t.id, link, gate: showGate });
@@ -421,7 +436,7 @@ export function AgentsBoard(props: Props) {
         aria-label={t.title}
         className={cn(
           "group relative mb-1.5 flex flex-col gap-1 rounded-lg border bg-card px-2.5 py-2",
-          (needsYou(agent) || gate) && "border-state-waiting/50 bg-state-waiting/6",
+          (needsYou(agent) || gate || needsYouJob(jv)) && "border-state-waiting/50 bg-state-waiting/6",
         )}
       >
         <button
@@ -457,6 +472,32 @@ export function AgentsBoard(props: Props) {
             note && <span className={cn("line-clamp-2 text-xs", needsYou(agent) ? "text-state-waiting" : "text-foreground/85")}>{note}</span>
           )}
         </button>
+        {jv && (
+          <span className="relative z-10 grid gap-1.5 pt-1">
+            <span className="flex min-w-0 items-center gap-1.5 text-[11px]">
+              <span
+                className={cn(
+                  "max-w-full truncate rounded-full border px-2 py-0.5",
+                  needsYouJob(jv) ? "border-state-waiting/40 bg-state-waiting/14 text-state-waiting" : "text-muted-foreground",
+                )}
+              >
+                {jobLabel(jv)}
+              </span>
+              {jv.job.ticket && <span className="shrink-0 rounded-full border px-1.5 text-[10px] whitespace-nowrap text-muted-foreground">{jv.job.ticket}</span>}
+            </span>
+            <JobBar v={jv} />
+            <span className="truncate text-[10.5px] text-muted-foreground">{jv.job.workflow.name}</span>
+            {needsYouJob(jv) && jobQuote(jv) && (
+              <span className="line-clamp-3 border-l-2 border-state-waiting pl-2 text-xs whitespace-pre-line text-foreground/85">{jobQuote(jv)}</span>
+            )}
+            <span className="flex flex-wrap items-center gap-1.5">
+              <JobButtons v={jv} onDo={(job, d) => props.onJob?.(job, d)} />
+              <Button size="xs" variant="ghost" onClick={() => openFlow()}>
+                {tr("Xem job")}
+              </Button>
+            </span>
+          </span>
+        )}
         {gate && (
           <span className="relative z-10 flex flex-wrap items-center gap-1.5 pt-1">
             {gate.actions.map((a, i) => (
@@ -507,7 +548,12 @@ export function AgentsBoard(props: Props) {
   const backgroundCard = (b: BackgroundSession) => {
     const name = b.name ?? b.sessionId.slice(0, 8);
     return (
-      <article key={b.sessionId} data-testid="agent-card" aria-label={name} className="group relative mb-1.5 flex flex-col gap-1 rounded-lg border bg-card px-2.5 py-2">
+      <article
+        key={b.sessionId}
+        data-testid="agent-card"
+        aria-label={name}
+        className="group relative mb-1.5 flex flex-col gap-1 rounded-lg border bg-card px-2.5 py-2"
+      >
         <span className="flex min-w-0 items-center gap-2">
           <span aria-hidden className={cn("size-2 shrink-0 rounded-full", b.status === "waiting" ? "bg-state-waiting" : "bg-state-busy")} />
           <span className="truncate text-[13px] font-semibold">{name}</span>
@@ -612,116 +658,117 @@ export function AgentsBoard(props: Props) {
         </div>
         {layout === "list" && groups.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có session nào khớp bộ lọc.")}</p>}
         {layout === "board" && board()}
-        {layout === "list" && groups.map((g) => {
-          const name = g.repo ? basename(g.repo) : tr("Không thuộc repo");
-          const waiting = g.tabs.filter((t) => rank(agents[t.id]) === 0).length;
-          const working = g.tabs.filter((t) => rank(agents[t.id]) === 1).length;
-          return (
-            <section key={g.repo ?? ""} aria-label={name} className="flex flex-col gap-1 rounded-xl bg-card/60 p-1.5">
-              <h2 className="flex flex-wrap items-center gap-2 px-2.5 py-2 text-sm font-semibold">
-                {name}
-                {g.repo && <span className="truncate text-xs font-normal text-muted-foreground">{g.repo}</span>}
-                <span className="ml-auto flex gap-1.5 text-xs font-normal">
-                  {waiting > 0 && (
-                    <span className="rounded-full bg-state-waiting/15 px-2 py-0.5 text-state-waiting">{tr("{count} cần bạn", { count: waiting })}</span>
-                  )}
-                  {working > 0 && (
-                    <span className="rounded-full bg-state-busy/15 px-2 py-0.5 text-state-busy">{tr("{count} đang chạy", { count: working })}</span>
-                  )}
-                </span>
-              </h2>
-              {g.tabs.map((t) => {
-                const agent = agents[t.id];
-                const run = liveRun(actOf(t)?.workflows);
-                const turns = digests[t.id]?.runs ?? [];
-                const live = rank(agent) < 2 && !t.exited;
-                const states: string[] = run
-                  ? workflowColumns(run).map((c) => c.state)
-                  : turns.slice(-BAR_TURNS).map((r, i, all) => {
-                      const src = promptSource(r, t.id, links).kind;
-                      return i === all.length - 1 && live ? "running" : src === "you" ? "done" : src;
-                    });
-                const phase = run && workflowColumns(run).find((c) => c.state === "running");
-                const gate = gateOf(t);
-                const note = t.exited
-                  ? tr("Đã thoát")
-                  : gate
-                    ? `⛨ ${gate.rule.label}`
-                    : needsYou(agent)
-                    ? (agent?.waitingFor ?? tr("Cần bạn"))
-                    : phase
-                      ? tr("{phase} · {count} agent đang chạy", { phase: phase.title, count: phase.cards.filter((c) => c.state === "running").length })
-                      : (turns.at(-1)?.prompt ?? "");
-                const ins = links.filter((l) => l.to.tabId === t.id),
-                  outs = links.filter((l) => l.from.tabId === t.id);
-                const openFlow = (link: string | null = null) => setSelected({ tab: t.id, link });
-                return (
-                  <article
-                    key={t.id}
-                    data-testid="agent-row"
-                    className={cn(
-                      "relative flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg px-2.5 py-2 hover:bg-card",
-                      needsYou(agent) && "bg-state-waiting/8",
+        {layout === "list" &&
+          groups.map((g) => {
+            const name = g.repo ? basename(g.repo) : tr("Không thuộc repo");
+            const waiting = g.tabs.filter((t) => rank(agents[t.id]) === 0).length;
+            const working = g.tabs.filter((t) => rank(agents[t.id]) === 1).length;
+            return (
+              <section key={g.repo ?? ""} aria-label={name} className="flex flex-col gap-1 rounded-xl bg-card/60 p-1.5">
+                <h2 className="flex flex-wrap items-center gap-2 px-2.5 py-2 text-sm font-semibold">
+                  {name}
+                  {g.repo && <span className="truncate text-xs font-normal text-muted-foreground">{g.repo}</span>}
+                  <span className="ml-auto flex gap-1.5 text-xs font-normal">
+                    {waiting > 0 && (
+                      <span className="rounded-full bg-state-waiting/15 px-2 py-0.5 text-state-waiting">{tr("{count} cần bạn", { count: waiting })}</span>
                     )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => openFlow()}
-                      aria-label={tr("Xem flow của {title}", { title: t.title })}
-                      className="grid min-w-0 flex-1 basis-96 cursor-pointer after:absolute after:inset-0 after:rounded-lg after:content-[''] grid-cols-[minmax(6rem,9rem)_minmax(5rem,8rem)_minmax(4rem,12rem)_1fr_auto] items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:grid-cols-[1fr_auto]"
+                    {working > 0 && (
+                      <span className="rounded-full bg-state-busy/15 px-2 py-0.5 text-state-busy">{tr("{count} đang chạy", { count: working })}</span>
+                    )}
+                  </span>
+                </h2>
+                {g.tabs.map((t) => {
+                  const agent = agents[t.id];
+                  const run = liveRun(actOf(t)?.workflows);
+                  const turns = digests[t.id]?.runs ?? [];
+                  const live = rank(agent) < 2 && !t.exited;
+                  const states: string[] = run
+                    ? workflowColumns(run).map((c) => c.state)
+                    : turns.slice(-BAR_TURNS).map((r, i, all) => {
+                        const src = promptSource(r, t.id, links).kind;
+                        return i === all.length - 1 && live ? "running" : src === "you" ? "done" : src;
+                      });
+                  const phase = run && workflowColumns(run).find((c) => c.state === "running");
+                  const gate = gateOf(t);
+                  const note = t.exited
+                    ? tr("Đã thoát")
+                    : gate
+                      ? `⛨ ${gate.rule.label}`
+                      : needsYou(agent)
+                        ? (agent?.waitingFor ?? tr("Cần bạn"))
+                        : phase
+                          ? tr("{phase} · {count} agent đang chạy", { phase: phase.title, count: phase.cards.filter((c) => c.state === "running").length })
+                          : (turns.at(-1)?.prompt ?? "");
+                  const ins = links.filter((l) => l.to.tabId === t.id),
+                    outs = links.filter((l) => l.from.tabId === t.id);
+                  const openFlow = (link: string | null = null) => setSelected({ tab: t.id, link });
+                  return (
+                    <article
+                      key={t.id}
+                      data-testid="agent-row"
+                      className={cn(
+                        "relative flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg px-2.5 py-2 hover:bg-card",
+                        needsYou(agent) && "bg-state-waiting/8",
+                      )}
                     >
-                      <span className="flex min-w-0 items-center gap-2">
-                        {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
-                        <span
-                          aria-hidden
-                          className={cn(
-                            "size-2 shrink-0 rounded-full",
-                            needsYou(agent) ? "bg-state-waiting" : rank(agent) === 1 ? "bg-state-busy" : "bg-muted-foreground",
-                          )}
-                        />
-                        <span className="truncate text-sm font-medium">{t.title}</span>
-                      </span>
-                      <span className="truncate font-mono text-xs text-muted-foreground max-md:hidden">{run?.name || branchOf(t, worktrees) || ""}</span>
-                      <span className="max-md:hidden">
-                        <Bar states={states} />
-                      </span>
-                      <span
-                        className={cn("truncate text-xs max-md:col-span-2 max-md:row-start-2", needsYou(agent) ? "text-state-waiting" : "text-foreground/85")}
+                      <button
+                        type="button"
+                        onClick={() => openFlow()}
+                        aria-label={tr("Xem flow của {title}", { title: t.title })}
+                        className="grid min-w-0 flex-1 basis-96 cursor-pointer after:absolute after:inset-0 after:rounded-lg after:content-[''] grid-cols-[minmax(6rem,9rem)_minmax(5rem,8rem)_minmax(4rem,12rem)_1fr_auto] items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:grid-cols-[1fr_auto]"
                       >
-                        {note}
-                      </span>
-                      <span className="text-right text-xs text-muted-foreground tabular-nums max-md:col-start-2 max-md:row-start-1">
-                        {elapsed(agent?.since, now)}
-                      </span>
-                    </button>
-                    <span className="relative z-10 flex items-center gap-2">
-                      {permission(t)}
-                      {t.id in queued && (
+                        <span className="flex min-w-0 items-center gap-2">
+                          {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "size-2 shrink-0 rounded-full",
+                              needsYou(agent) ? "bg-state-waiting" : rank(agent) === 1 ? "bg-state-busy" : "bg-muted-foreground",
+                            )}
+                          />
+                          <span className="truncate text-sm font-medium">{t.title}</span>
+                        </span>
+                        <span className="truncate font-mono text-xs text-muted-foreground max-md:hidden">{run?.name || branchOf(t, worktrees) || ""}</span>
+                        <span className="max-md:hidden">
+                          <Bar states={states} />
+                        </span>
                         <span
-                          title={agent ? queueNote(agent.status) : undefined}
-                          className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell"
+                          className={cn("truncate text-xs max-md:col-span-2 max-md:row-start-2", needsYou(agent) ? "text-state-waiting" : "text-foreground/85")}
                         >
-                          {tr("1 prompt chờ")}
+                          {note}
+                        </span>
+                        <span className="text-right text-xs text-muted-foreground tabular-nums max-md:col-start-2 max-md:row-start-1">
+                          {elapsed(agent?.since, now)}
+                        </span>
+                      </button>
+                      <span className="relative z-10 flex items-center gap-2">
+                        {permission(t)}
+                        {t.id in queued && (
+                          <span
+                            title={agent ? queueNote(agent.status) : undefined}
+                            className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell"
+                          >
+                            {tr("1 prompt chờ")}
+                          </span>
+                        )}
+                        {control(t)}
+                      </span>
+                      {ins.length + outs.length > 0 && (
+                        <span className="relative z-10 flex basis-full flex-wrap gap-1.5 pl-4">
+                          {ins.map((l) => (
+                            <LinkChip key={`in-${l.id}`} link={l} dir="in" now={now} onClick={() => openFlow(l.id)} />
+                          ))}
+                          {outs.map((l) => (
+                            <LinkChip key={`out-${l.id}`} link={l} dir="out" now={now} onClick={() => openFlow(l.id)} />
+                          ))}
                         </span>
                       )}
-                      {control(t)}
-                    </span>
-                    {ins.length + outs.length > 0 && (
-                      <span className="relative z-10 flex basis-full flex-wrap gap-1.5 pl-4">
-                        {ins.map((l) => (
-                          <LinkChip key={`in-${l.id}`} link={l} dir="in" now={now} onClick={() => openFlow(l.id)} />
-                        ))}
-                        {outs.map((l) => (
-                          <LinkChip key={`out-${l.id}`} link={l} dir="out" now={now} onClick={() => openFlow(l.id)} />
-                        ))}
-                      </span>
-                    )}
-                  </article>
-                );
-              })}
-            </section>
-          );
-        })}
+                    </article>
+                  );
+                })}
+              </section>
+            );
+          })}
       </div>
     </div>
   );
@@ -740,6 +787,9 @@ type FlowProps = {
   gate: GateView | null;
   /** Types a prompt into the session's input for the user to read and send. */
   onFill: (text: string) => void;
+  /** The job of ikeTerm's own workflow running in this tab, and its buttons. */
+  job: JobView | null;
+  onJob: (job: Job, d: JobDo) => void;
   now: number;
   branch: string | null;
   queued: boolean;
@@ -869,6 +919,7 @@ function SessionFlow(p: FlowProps) {
           {p.open}
         </span>
       </div>
+      {p.job && <JobStrip v={p.job} onDo={p.onJob} />}
       {p.gate && (
         <div role="group" aria-label={tr("Gate")} className="flex flex-wrap items-center gap-2 px-4 pt-2.5 text-xs">
           <span className="text-muted-foreground">Gate</span>
@@ -984,7 +1035,11 @@ function SessionFlow(p: FlowProps) {
             </section>
           ))}
           {p.gate && run?.id === p.gate.runId && (
-            <section data-flow-col aria-label={tr("Gate")} className="flex w-60 shrink-0 flex-col gap-1 rounded-xl border border-dashed border-state-waiting/55 bg-state-waiting/7 p-2.5 text-xs">
+            <section
+              data-flow-col
+              aria-label={tr("Gate")}
+              className="flex w-60 shrink-0 flex-col gap-1 rounded-xl border border-dashed border-state-waiting/55 bg-state-waiting/7 p-2.5 text-xs"
+            >
               <b className="text-state-waiting">⛨ {p.gate.rule.label}</b>
               <span className="text-muted-foreground">{tr("chờ bạn · run {id}", { id: p.gate.runId })}</span>
               {p.gate.shown && <span className="line-clamp-4 border-l-2 border-state-waiting pl-2">{p.gate.shown}</span>}
@@ -1212,7 +1267,10 @@ function GateDetail({ gate, onClose, onFill }: { gate: GateView; onClose: () => 
       <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5 text-xs">
         <dt className="text-muted-foreground">{tr("Luật khớp")}</dt>
         <dd>
-          {gate.rule.label} <span className="font-mono text-[11px] text-muted-foreground">({gate.rule.field} = {gate.rule.equals})</span>
+          {gate.rule.label}{" "}
+          <span className="font-mono text-[11px] text-muted-foreground">
+            ({gate.rule.field} = {gate.rule.equals})
+          </span>
         </dd>
         {gate.shown && (
           <>
@@ -1221,7 +1279,10 @@ function GateDetail({ gate, onClose, onFill }: { gate: GateView; onClose: () => 
           </>
         )}
       </dl>
-      <pre aria-label={tr("Kết quả")} className="max-h-80 overflow-auto rounded-md border bg-background p-2.5 font-mono text-[11.5px] break-words whitespace-pre-wrap">
+      <pre
+        aria-label={tr("Kết quả")}
+        className="max-h-80 overflow-auto rounded-md border bg-background p-2.5 font-mono text-[11.5px] break-words whitespace-pre-wrap"
+      >
         {JSON.stringify(gate.result, null, 2)}
       </pre>
       <p className="text-[11px] text-muted-foreground">{tr("Kết quả dài được cắt. Chỉ để đọc trước khi duyệt.")}</p>

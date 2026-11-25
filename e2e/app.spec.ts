@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { callsTo, emit, finishDownload, installTauri, setFake, type Fake } from "./mock";
+import { newJob } from "../src/lib/jobs";
+import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
 
 const mod = "Meta";
 
@@ -3273,6 +3275,114 @@ test("roles are bound to a repo's own agents by name, and the choice is saved pe
   await expect(table.getByLabel("Agent của repo cho role QA / QC Engineer")).toHaveValue("qa-engineer");
   // a role with no agent by that name stays unbound
   await expect(table.getByLabel("Agent của repo cho role Live Tester")).toHaveValue("");
+});
+
+const featureWf = SEED_WORKFLOWS.find((w) => w.id === "feature-delivery")!;
+const testJob = (over: object = {}) => ({
+  ...newJob({ id: "a1b2c3", workflow: featureWf, roles: SEED_ROLES, agents: { ba: "product-analyst" }, repo: "/r/app", cwd: "/r/app", task: "Add CSV export", ticket: "TB-214", at: Date.parse("2026-11-26T09:00:00Z") }),
+  ...over,
+});
+const stageRun = (n: number, result: object, over: object = {}) => ({ id: `wf_${n}`, name: `ike-a1b2c3-${n}`, status: "completed", summary: "", phases: [], agents: [], updated: Date.parse("2026-11-26T10:00:00Z") + n, result, ...over });
+
+test("an ikeTerm workflow starts as a job: its first script is written, and the prompt that names it is typed, not sent", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("button", { name: "Chạy workflow" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("group", { name: "Nguồn workflow" }).getByRole("button", { name: "Của ikeTerm" }).click();
+  await dialog.getByLabel("Workflow của ikeTerm").selectOption({ label: "Ticket → MR → live test → close" });
+  const stages = dialog.getByRole("list", { name: "Các chặng" });
+  await expect(stages.getByRole("listitem")).toHaveCount(5);
+  await expect(stages.getByRole("listitem").nth(3)).toContainText("chờ tôi");
+  await dialog.getByLabel("Ticket", { exact: true }).fill("TB-214");
+  await dialog.getByRole("textbox").last().fill("Add CSV export");
+  await dialog.getByRole("radio", { name: /Tab Claude đang mở/ }).check();
+  const prompt = dialog.getByLabel("Prompt sẽ gửi");
+  await expect(prompt).toContainText('Chạy chặng 1 "Spec and plan"');
+  await expect(prompt).toContainText("/data/runs/");
+  await expect(prompt).toContainText("/stage-1.js");
+  await expect(prompt).toContainText("không duyệt gate thay tôi");
+  await dialog.getByRole("button", { name: "Chạy", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "job_write_script")).length).toBe(1);
+  const wrote = (await callsTo(page, "job_write_script"))[0].args;
+  expect(wrote.stage).toBe(1);
+  expect(wrote.source).toContain(`"name": "ike-${wrote.job}-1"`);
+  expect(wrote.source).toContain("Add CSV export");
+  const jobs = JSON.parse((await callsTo(page, "jobs_save")).at(-1)!.args.json);
+  expect(jobs).toMatchObject([{ id: wrote.job, repo: "/r/app", task: "Add CSV export", ticket: "TB-214", closed: false }]);
+  // the prompt is typed into the tab for the user: bracketed paste, no Enter
+  const id = await spawnedId(page, 1);
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => String(c.args.data)).join("")).toContain(`/data/runs/${wrote.job}/stage-1.js`);
+  expect((await callsTo(page, "pty_write")).some((c) => c.args.id === id && c.args.data === "\r")).toBe(false);
+});
+
+test("a job at its gate waits in Cần bạn; approving writes the next stage's script with the earlier result, and only types the prompt", async ({ page }) => {
+  const gate = stageRun(1, { ikeJob: "a1b2c3", ikeStage: featureWf.stages[0].id, status: "GATE", gate: "Approve the spec and the plan", results: [{ role: "Business Analyst", summary: "6 acceptance criteria", findings: [] }, { role: "Solution Architect", summary: "3 files, risk HIGH", findings: [] }] });
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([testJob()]), activity: { s1: { subagents: [], tasks: [], workflows: [gate] } } });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Board" }).click();
+  const you = page.locator("main").getByRole("region", { name: "Cần bạn", exact: true });
+  await expect(you.getByTestId("agent-card")).toHaveCount(1, { timeout: 8000 });
+  await expect(you).toContainText("Approve the spec and the plan");
+  await expect(you).toContainText("TB-214");
+  await expect(you).toContainText("Business Analyst: 6 acceptance criteria");
+  await you.getByRole("button", { name: "Duyệt, chạy chặng 2…" }).click();
+  await expect.poll(async () => (await callsTo(page, "job_write_script")).length).toBe(1);
+  const wrote = (await callsTo(page, "job_write_script"))[0].args;
+  expect([wrote.job, wrote.stage]).toEqual(["a1b2c3", 2]);
+  expect(wrote.source).toContain('"name": "ike-a1b2c3-2"');
+  expect(wrote.source).toContain("6 acceptance criteria"); // the earlier stage's result reaches {{prev}}
+  const id = await spawnedId(page, 1);
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id, data: expect.stringContaining("/data/runs/a1b2c3/stage-2.js") });
+  expect((await callsTo(page, "pty_write")).some((c) => c.args.data === "\r")).toBe(false);
+  // a rejection types only the start of a sentence for the user to finish (the first button opened the tab: back to the board)
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await you.getByRole("button", { name: "Từ chối…" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data)).toContain('\x1b[200~Từ chối kết quả của chặng 1 "Spec and plan" (job a1b2c3). Lý do: \x1b[201~');
+});
+
+test("a job's manual stage is marked done by the user, and the job's flow shows every stage", async ({ page }) => {
+  const done = (n: number, status: string, gate?: string) => stageRun(n, { ikeJob: "a1b2c3", status, gate: gate ?? null, results: [] });
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    jobs: JSON.stringify([testJob()]),
+    activity: { s1: { subagents: [], tasks: [], workflows: [done(3, "DONE"), done(2, "DONE"), done(1, "GATE", "g")] } },
+  });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByTestId("agent-row").click({ position: { x: 600, y: 10 } });
+  const strip = page.getByRole("region", { name: "Job a1b2c3" });
+  await expect(strip.getByRole("listitem")).toHaveCount(5, { timeout: 8000 });
+  await expect(strip.getByRole("listitem").nth(3)).toContainText("chờ bạn");
+  await strip.getByRole("button", { name: "Đánh dấu chặng 4 xong" }).click();
+  await expect.poll(async () => (await callsTo(page, "jobs_save")).length).toBe(1);
+  expect(JSON.parse((await callsTo(page, "jobs_save"))[0].args.json)[0].manualDone).toEqual([featureWf.stages[3].id]);
+  // the live test done, the next stage can run
+  await expect(strip.getByRole("button", { name: "Chạy chặng 5…" })).toBeVisible();
+  expect(await callsTo(page, "job_write_script")).toEqual([]);
+});
+
+test("a repo that seems to orchestrate itself gets the ikeTerm workflow as a text brief, with no script and no job", async ({ page }) => {
+  await boot(page, {
+    library: { "/r/app": { items: [{ kind: "agent", name: "qa-engineer", description: "", whenToUse: null, phases: [], path: "/r/app/.claude/agents/qa-engineer.md" }], orchestration: { signals: ["hook PreToolUse Agent|Workflow"] } } },
+  });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("button", { name: "Chạy workflow" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("group", { name: "Nguồn workflow" }).getByRole("button", { name: "Của ikeTerm" }).click();
+  await dialog.getByRole("textbox").last().fill("Add CSV export");
+  const prompt = dialog.getByLabel("Prompt sẽ gửi");
+  await expect(prompt).toContainText('Quy trình đề xuất "Ticket → MR → live test → close"');
+  await expect(prompt).toContainText("Spec and plan");
+  await expect(prompt).toContainText("Không duyệt gate thay tôi");
+  await expect(prompt).not.toContainText("scriptPath");
+  await dialog.getByRole("button", { name: "Gửi cho lead" }).click();
+  await page.waitForTimeout(500);
+  expect(await callsTo(page, "job_write_script")).toEqual([]);
+  expect(await callsTo(page, "jobs_save")).toEqual([]);
 });
 
 test("a narrow pane header keeps its title, status and close button inside the pane", async ({ page }) => {

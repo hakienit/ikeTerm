@@ -489,3 +489,11 @@ and may end in a gate (an ikeTerm script returns a known gate result, so no rule
 each role to an agent the repo already has (`.claude/agents`), suggested by name: a bound role runs as that agent
 (its model, tools, skills) with the role's instruction appended; an unbound one runs on the role's own instruction
 and model. A repo that orchestrates itself gets a brief for its lead, not a script. Sample data only.
+
+`2026-11-26-workflow-jobs.html`: draft for part 3c2 of item 3, running an ikeTerm workflow. Each automatic stage is one
+Workflow script that ikeTerm generates and writes under `~/.iketerm/runs/<job>/` (never into a repo); the prompt only
+names the `scriptPath`, so the user can open and read it before Enter. Every run is a job (workflow, repo, tab, task,
+ticket); each stage's progress is read from Claude Code's own run records; a finished stage gives the job card a button
+that types the next stage's prompt, never sends it. A repo that seems to orchestrate itself gets a text brief for its
+lead instead of a script. Four screens: the run dialog (source, stages, ticket and task, where, the exact prompt), the
+board's job card, the flow's job strip with the next prompt, and the brief for a self-orchestrating repo. Sample data only.

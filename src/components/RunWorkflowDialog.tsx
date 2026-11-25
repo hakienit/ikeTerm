@@ -2,7 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { bindingFor, newId, workflowProblems, type Framework } from "@/lib/framework";
+import { briefPrompt, manualPrompt, newJob, stagePrompt, type Job } from "@/lib/jobs";
+import { stageScript } from "@/lib/stageScript";
 import { tr } from "@/lib/i18n";
 import { workflowPrompt } from "@/lib/workflowPrompt";
 import { basename } from "@/lib/worktrees";
@@ -17,6 +21,8 @@ export type WorkflowRun = {
   how: "fill" | "send";
   /** The workflow this run starts, so a new worktree can be checked for it (null: the task goes to the repo's lead). */
   workflow: string | null;
+  /** A run of one of ikeTerm's own workflows: the job to keep, and the first stage's script to write before the prompt goes. */
+  job?: { job: Job; script: { stage: number; source: string } | null };
 };
 
 export type RunTarget = {
@@ -35,6 +41,8 @@ type Props = {
   claudeTabs: Tab[];
   onClose: () => void;
   onRun: (run: WorkflowRun) => void;
+  /** ikeTerm's own roles, workflows and role bindings. */
+  framework: Framework;
 };
 
 const option = "flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5 py-2 has-checked:border-ring has-checked:bg-muted/50";
@@ -56,17 +64,27 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
  * is the prompt sent. The user picks where (a new worktree or an open Claude tab) and whether it is typed for them to
  * check or sent at once. ikeTerm never types an approval or a mode command for the user.
  */
-export function RunWorkflowDialog({ target, repos, claudeTabs, onClose, onRun }: Props) {
+export function RunWorkflowDialog({ target, repos, claudeTabs, onClose, onRun, framework }: Props) {
   return (
     <Dialog open={target !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-xl">
-        {target && <Form key={`${target.repo}|${target.workflow}|${target.tabId}`} target={target} repos={repos} claudeTabs={claudeTabs} onClose={onClose} onRun={onRun} />}
+        {target && (
+          <Form
+            key={`${target.repo}|${target.workflow}|${target.tabId}`}
+            target={target}
+            repos={repos}
+            claudeTabs={claudeTabs}
+            onClose={onClose}
+            onRun={onRun}
+            framework={framework}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );
 }
 
-function Form({ target, repos, claudeTabs, onClose, onRun }: Omit<Props, "target"> & { target: RunTarget }) {
+function Form({ target, repos, claudeTabs, onClose, onRun, framework }: Omit<Props, "target"> & { target: RunTarget }) {
   const [repo, setRepo] = useState(target.repo && repos.includes(target.repo) ? target.repo : (repos[0] ?? ""));
   const [lib, setLib] = useState<Library>({ items: [], orchestration: null });
   const [workflow, setWorkflow] = useState(target.workflow ?? "");
@@ -77,6 +95,16 @@ function Form({ target, repos, claudeTabs, onClose, onRun }: Omit<Props, "target
   const [how, setHow] = useState<"fill" | "send">("fill");
   /** Send the task as plain text to the repo's lead. Starts on when the repo seems to orchestrate itself; the user decides. */
   const [toLead, setToLead] = useState<boolean | null>(null);
+  /** The repo's own workflows, or the ones ikeTerm owns (stages of roles, one script per stage). */
+  const [source, setSource] = useState<"repo" | "iketerm">("repo");
+  const [ownId, setOwnId] = useState("");
+  const [ticket, setTicket] = useState("");
+  const [runsDir, setRunsDir] = useState("~/.iketerm/runs");
+  const jobId = useMemo(() => newId(), []);
+  const startedAt = useMemo(() => Date.now(), []);
+  useEffect(() => {
+    invoke<string>("runs_dir").then(setRunsDir, () => {});
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -95,15 +123,58 @@ function Form({ target, repos, claudeTabs, onClose, onRun }: Omit<Props, "target
   const picked = workflows.find((w) => w.name === workflow) ?? workflows[0];
   const tab = tabsOfRepo.find((t) => t.id === tabId) ?? tabsOfRepo[0];
   const where2 = where === "tab" && tab ? "tab" : "new";
+  const own = source === "iketerm";
+  const ownWorkflows = framework.workflows.filter((w) => workflowProblems(w, framework.roles).length === 0);
+  const ownPicked = ownWorkflows.find((w) => w.id === ownId) ?? ownWorkflows[0];
+  const repoAgents = lib.items.filter((i) => i.kind === "agent").map((i) => i.name);
+  /** The repo agent bound to each role, kept only while the repo still has it. */
+  const agents = Object.fromEntries(
+    framework.roles.map((r) => [
+      r.id,
+      (() => {
+        const a = bindingFor(framework, repo, r.id);
+        return a && repoAgents.includes(a) ? a : null;
+      })(),
+    ]),
+  );
+  const job: Job | null =
+    own && ownPicked && !lead
+      ? newJob({ id: jobId, workflow: ownPicked, roles: framework.roles, agents, repo, cwd: null, task: task.trim(), ticket: ticket.trim(), at: startedAt })
+      : null;
+  const firstScript =
+    job && job.workflow.stages[0].mode !== "manual"
+      ? stageScript(job.workflow, 0, { job: job.id, task: job.task, ticket: job.ticket, prev: "", roles: job.roles, agentFor: (id) => job.agents[id] ?? null })
+      : null;
   const prompt = useMemo(
-    () => (lead ? task.trim() : picked ? workflowPrompt(tr, { name: picked.name, whenToUse: picked.whenToUse }, task) : ""),
-    [lead, picked, task],
+    () =>
+      own
+        ? !ownPicked || task.trim() === ""
+          ? ""
+          : job
+            ? job.workflow.stages[0].mode === "manual"
+              ? manualPrompt(tr, job, 0)
+              : stagePrompt(tr, job, 0, `${runsDir}/${job.id}/stage-1.js`)
+            : briefPrompt(tr, { workflow: ownPicked, roles: framework.roles, agents, task: task.trim(), ticket: ticket.trim() })
+        : lead
+          ? task.trim()
+          : picked
+            ? workflowPrompt(tr, { name: picked.name, whenToUse: picked.whenToUse }, task)
+            : "",
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [own, ownPicked, job?.id, lead, picked, task, ticket, runsDir, repo, JSON.stringify(agents)],
   );
   const ready = prompt !== "" && task.trim() !== "" && !!repo;
 
   function submit() {
     if (!ready) return;
-    onRun({ repo, prompt, where: where2 === "tab" && tab ? { kind: "tab", tabId: tab.id } : { kind: "new" }, how, workflow: lead ? null : (picked?.name ?? null) });
+    onRun({
+      repo,
+      prompt,
+      where: where2 === "tab" && tab ? { kind: "tab", tabId: tab.id } : { kind: "new" },
+      how,
+      workflow: lead || own ? null : (picked?.name ?? null),
+      job: job ? { job, script: firstScript ? { stage: 1, source: firstScript } : null } : undefined,
+    });
     onClose();
   }
 
@@ -122,6 +193,19 @@ function Form({ target, repos, claudeTabs, onClose, onRun }: Omit<Props, "target
       >
         <Step n={1} title={tr("Repo và workflow")}>
           <div className="flex flex-wrap items-center gap-2">
+            <div role="group" aria-label={tr("Nguồn workflow")} className="inline-flex rounded-lg border p-0.5">
+              {(["repo", "iketerm"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={source === v}
+                  onClick={() => setSource(v)}
+                  className="rounded-md px-2.5 py-0.5 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+                >
+                  {v === "repo" ? tr("Của repo") : tr("Của ikeTerm")}
+                </button>
+              ))}
+            </div>
             <select aria-label={tr("Repo")} value={repo} onChange={(e) => setRepo(e.target.value)} className="h-8 rounded-lg border bg-background px-2 text-xs">
               {repos.map((r) => (
                 <option key={r} value={r}>
@@ -129,8 +213,27 @@ function Form({ target, repos, claudeTabs, onClose, onRun }: Omit<Props, "target
                 </option>
               ))}
             </select>
-            {!lead && workflows.length > 0 && (
-              <select aria-label="Workflow" value={picked?.name ?? ""} onChange={(e) => setWorkflow(e.target.value)} className="h-8 rounded-lg border bg-background px-2 text-xs">
+            {own && ownWorkflows.length > 0 && !lead && (
+              <select
+                aria-label={tr("Workflow của ikeTerm")}
+                value={ownPicked?.id ?? ""}
+                onChange={(e) => setOwnId(e.target.value)}
+                className="h-8 max-w-64 rounded-lg border bg-background px-2 text-xs"
+              >
+                {ownWorkflows.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {!own && !lead && workflows.length > 0 && (
+              <select
+                aria-label="Workflow"
+                value={picked?.name ?? ""}
+                onChange={(e) => setWorkflow(e.target.value)}
+                className="h-8 rounded-lg border bg-background px-2 text-xs"
+              >
                 {workflows.map((w) => (
                   <option key={w.name} value={w.name}>
                     {w.name}
@@ -139,21 +242,57 @@ function Form({ target, repos, claudeTabs, onClose, onRun }: Omit<Props, "target
               </select>
             )}
           </div>
-          {!lead && picked?.whenToUse && <span className="text-[11.5px] text-muted-foreground">whenToUse: {picked.whenToUse}</span>}
-          {!lead && workflows.length === 0 && <span className="text-xs text-state-error">{tr("Repo này chưa có workflow nào.")}</span>}
+          {!own && !lead && picked?.whenToUse && <span className="text-[11.5px] text-muted-foreground">whenToUse: {picked.whenToUse}</span>}
+          {!own && !lead && workflows.length === 0 && <span className="text-xs text-state-error">{tr("Repo này chưa có workflow nào.")}</span>}
+          {own && ownWorkflows.length === 0 && (
+            <span className="text-xs text-state-error">{tr("ikeTerm chưa có workflow hợp lệ nào. Tạo hoặc sửa trong Thư viện agent.")}</span>
+          )}
+          {own && ownPicked && !lead && (
+            <ol aria-label={tr("Các chặng")} className="grid gap-1 text-xs">
+              {ownPicked.stages.map((s, i) => (
+                <li key={s.id} className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-background px-2 py-1">
+                  <span className="w-4 text-muted-foreground">{i + 1}</span>
+                  <b>{s.name}</b>
+                  <span className="text-muted-foreground">
+                    {s.steps.map((p) => framework.roles.find((r) => r.id === p.role)?.name ?? "?").join(s.arrangement === "parallel" ? " ‖ " : " → ")}
+                  </span>
+                  {s.fixLoop && <span className="text-muted-foreground">↻ ≤{s.fixLoop.max}</span>}
+                  {s.mode === "manual" && (
+                    <span className="rounded-full border border-state-waiting/40 px-1.5 text-[10px] text-state-waiting">{tr("chờ tôi")}</span>
+                  )}
+                  {s.gate.trim() && (
+                    <span className="rounded-full border border-state-waiting/40 bg-state-waiting/14 px-1.5 text-[10px] text-state-waiting">⛨ {s.gate}</span>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
           {lib.orchestration && (
             <div role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2.5 py-2 text-xs leading-relaxed">
               <b className="text-state-waiting">{tr("Repo có vẻ tự điều phối.")}</b>{" "}
-              {tr("Lead của repo tự chọn workflow: ikeTerm gợi ý gửi việc dạng văn bản thường, không gọi tên workflow, không gõ lệnh chế độ hay lời duyệt thay bạn.")}{" "}
+              {tr(
+                "Lead của repo tự chọn workflow: ikeTerm gợi ý gửi việc dạng văn bản thường, không gọi tên workflow, không gõ lệnh chế độ hay lời duyệt thay bạn.",
+              )}{" "}
               <span className="text-muted-foreground">{tr("Nhận ra từ: {signals}", { signals: lib.orchestration.signals.join(" · ") })}</span>
             </div>
           )}
           <label className="flex items-center gap-2 text-xs">
             <input type="checkbox" checked={lead} onChange={(e) => setToLead(e.target.checked)} />
-            {tr("Gửi việc dạng văn bản thường cho lead của repo (không gọi tên workflow)")}
+            {own
+              ? tr("Gửi brief văn bản cho lead của repo (không sinh script)")
+              : tr("Gửi việc dạng văn bản thường cho lead của repo (không gọi tên workflow)")}
           </label>
         </Step>
-        <Step n={2} title={tr("Việc cần làm")}>
+        <Step n={2} title={own ? tr("Ticket (tuỳ chọn) và việc cần làm") : tr("Việc cần làm")}>
+          {own && (
+            <Input
+              aria-label={tr("Ticket")}
+              value={ticket}
+              onChange={(e) => setTicket(e.target.value)}
+              placeholder={tr("Mã hoặc link ticket, ví dụ TB-214")}
+              className="mb-1.5 max-w-72"
+            />
+          )}
           <Textarea autoFocus rows={3} value={task} onChange={(e) => setTask(e.target.value)} placeholder={tr("Việc agent cần làm")} />
         </Step>
         <Step n={3} title={tr("Chạy ở đâu")}>
@@ -172,7 +311,12 @@ function Form({ target, repos, claudeTabs, onClose, onRun }: Omit<Props, "target
                 {tabsOfRepo.length === 0 ? tr("Repo này chưa có tab Claude nào đang mở.") : tr("Gửi ngay nếu tab rảnh, xếp hàng nếu tab đang bận.")}
               </span>
               {where2 === "tab" && tabsOfRepo.length > 0 && (
-                <select aria-label={tr("Tab")} value={tab?.id ?? ""} onChange={(e) => setTabId(e.target.value)} className="h-8 rounded-lg border bg-background px-2 text-xs">
+                <select
+                  aria-label={tr("Tab")}
+                  value={tab?.id ?? ""}
+                  onChange={(e) => setTabId(e.target.value)}
+                  className="h-8 rounded-lg border bg-background px-2 text-xs"
+                >
                   {tabsOfRepo.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.title}
