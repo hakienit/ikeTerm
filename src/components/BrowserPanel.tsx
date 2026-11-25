@@ -78,6 +78,10 @@ export function BrowserPanel({ pids, onClose }: Props) {
   /** What the user is typing in the address bar; null shows the tab's URL. */
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The page that was open when the app last died. No page opens until Rust has answered, so a page that kills the app
+   * is never loaded again by the restore at launch (the app would die at every start). */
+  const [checked, setChecked] = useState(false);
+  const [crashed, setCrashed] = useState<string | null>(null);
   const covered = useOverlayOpen();
   const ports = Object.values(useListeningPorts(pids))
     .flat()
@@ -115,7 +119,25 @@ export function BrowserPanel({ pids, onClose }: Props) {
     return () => void un.then((f) => f());
   }, []);
 
-  const shown = !!active.url && !covered;
+  useEffect(() => {
+    invoke<[string, string] | null>("browser_last_crash")
+      .catch(() => null)
+      .then((last) => {
+        if (last) {
+          const [id, url] = last;
+          // that tab (and any other holding the same page) starts empty; the address stays in the note
+          setSaved((s) => {
+            const next = { ...s, tabs: s.tabs.map((t) => (t.id === id || t.url === url ? { ...t, url: "", title: "" } : t)) };
+            localStorage.setItem(TABS_KEY, JSON.stringify(next));
+            return next;
+          });
+          setCrashed(url);
+        }
+        setChecked(true);
+      });
+  }, []);
+
+  const shown = checked && !!active.url && !covered;
   useEffect(() => {
     if (!shown || !box.current) return;
     const el = box.current;
@@ -275,6 +297,16 @@ export function BrowserPanel({ pids, onClose }: Props) {
               :{p.port} <span className="text-muted-foreground">{p.command}</span>
             </Button>
           ))}
+        </div>
+      )}
+      {crashed && (
+        <div role="alert" className="flex shrink-0 items-start gap-2 border-b bg-state-waiting/10 py-1.5 pr-2 pl-3 text-xs">
+          <span className="min-w-0 flex-1 break-words">
+            {tr("ikeTerm đã thoát đột ngột khi trang {url} đang mở. Trang đó không tự mở lại. Nhập lại địa chỉ nếu bạn muốn thử lần nữa.", { url: crashed })}
+          </span>
+          <Button variant="ghost" size="icon-xs" aria-label={tr("Ẩn thông báo")} onClick={() => setCrashed(null)}>
+            <X />
+          </Button>
         </div>
       )}
       {error && (

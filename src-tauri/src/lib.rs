@@ -7,6 +7,7 @@ mod config;
 mod dock;
 mod git;
 mod lang;
+mod library;
 mod monitor;
 mod open;
 mod device_import;
@@ -126,6 +127,7 @@ pub fn run() {
             git::repo_scripts,
             accounts::claude_accounts,
             setup::claude_setup,
+            library::library_list,
             accounts::account_add,
             quota::account_quotas,
             agents::agent_status,
@@ -161,6 +163,7 @@ pub fn run() {
             browser::browser_bounds,
             browser::browser_hide,
             browser::browser_close,
+            browser::browser_last_crash,
             browser::browser_go,
             activity::background_sessions,
             activity::session_digest,
@@ -179,6 +182,11 @@ pub fn run() {
             monitor::monitors_load,
             monitor::monitors_save,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running ikeTerm");
+        .build(tauri::generate_context!())
+        .expect("error while building ikeTerm")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                browser::clear_marker_on_exit(app);
+            }
+        });
 }

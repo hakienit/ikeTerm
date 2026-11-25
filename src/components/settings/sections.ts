@@ -6,6 +6,7 @@ import {
   FolderGit2,
   Info,
   Keyboard,
+  Library,
   MessageSquareText,
   Palette,
   Plug,
@@ -23,6 +24,7 @@ export type Section =
   | "shortcuts"
   | "agent"
   | "accounts"
+  | "library"
   | "usage"
   | "worktree"
   | "presets"
@@ -51,6 +53,12 @@ export const GROUPS: { label: string; sections: { id: Section; label: string; ic
         label: "Usage",
         icon: ChartColumn,
         description: "Token đã dùng, không phải tiền. Không có số quota còn lại. Ước lượng từ transcript của Claude Code.",
+      },
+      {
+        id: "library",
+        label: "Thư viện agent",
+        icon: Library,
+        description: "Workflow, skill, agent, rule và MCP mà Claude Code dùng, theo repo, toàn máy và của ikeTerm. Chỉ xem: ikeTerm không sửa file của repo.",
       },
       { id: "worktree", label: "Worktree", icon: FolderGit2, description: "Nơi tạo worktree mới và lệnh chạy cho nó." },
       { id: "presets", label: "Preset", icon: TerminalSquare, description: "Loại tab trong menu +. Dấu nháy giữ khoảng trắng trong một tham số." },

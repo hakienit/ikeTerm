@@ -8,6 +8,7 @@ import { AppearanceSection } from "@/components/settings/Appearance";
 import { AgentSection, PresetsSection, SnippetsSection, WorktreeSection } from "@/components/settings/ConfigSections";
 import { initial, parseEnv, problem } from "@/components/settings/form";
 import { Integrations } from "@/components/settings/Integrations";
+import { LibrarySection } from "@/components/settings/Library";
 import { AboutSection, AssetsSection, NotificationsSection, ShortcutsSection, TerminalSection } from "@/components/settings/Prefs";
 import { GROUPS, SECTIONS, type Section } from "@/components/settings/sections";
 import { Query } from "@/components/settings/ui";
@@ -35,6 +36,10 @@ type Props = {
   onSwitchAccount: (configDir: string | null, name: string) => void;
   /** The section to open on. Usage opens from the top bar and from ⌘⇧U. */
   initialSection?: Section;
+  /** Repos the agent library can show. */
+  repos: string[];
+  /** Opens the run dialog on a repo's workflow (null: send the task to the repo's lead). */
+  onRunWorkflow: (repo: string, workflow: string | null) => void;
 };
 
 /**
@@ -42,7 +47,7 @@ type Props = {
  * Appearance, Terminal, Notifications and the Office slider are per-machine preferences that apply at once.
  * The rest edits config.json; a save bar shows while there are unsaved changes. Keys the form does not show stay as they are.
  */
-export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitchAccount, initialSection = "appearance" }: Props) {
+export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitchAccount, initialSection = "appearance", repos, onRunWorkflow }: Props) {
   const [section, setSection] = useState<Section>(initialSection);
   const [query, setQuery] = useState("");
   const [saved, setSaved] = useState(() => initial(config));
@@ -115,6 +120,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
     shortcuts: <ShortcutsSection />,
     agent: <AgentSection form={form} set={set} />,
     accounts: <AccountsSection config={config} onSignIn={onSignIn} onSwitchAccount={onSwitchAccount} onError={setError} />,
+    library: <LibrarySection repos={repos} repo={repo} onRun={onRunWorkflow} onError={setError} />,
     worktree: <WorktreeSection form={form} set={set} repo={repo} />,
     presets: <PresetsSection form={form} set={set} />,
     snippets: <SnippetsSection form={form} set={set} />,
@@ -125,7 +131,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
   const sectionView = (id: Section) => {
     const s = SECTIONS.find((x) => x.id === id)!;
     return (
-      <section key={id} aria-labelledby={`settings-${id}`} className={cn("flex flex-col gap-4", id !== "usage" && "[&:not(:has([data-setting-row]))]:hidden")}>
+      <section key={id} aria-labelledby={`settings-${id}`} className={cn("flex flex-col gap-4", id !== "usage" && id !== "library" && "[&:not(:has([data-setting-row]))]:hidden")}>
         <header className="flex flex-col gap-1">
           <h2 id={`settings-${id}`} className="text-lg font-semibold">
             {tr(s.label)}
@@ -200,10 +206,10 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
                 className={cn(
                   "mx-auto flex flex-col gap-10 px-8 py-8 [&:not(:has([data-setting-row]))_[data-empty]]:block",
                   // the asset catalogue is a wall of pictures: it takes the width the other sections leave empty
-                  !searching && section === "assets" ? "max-w-6xl" : "max-w-3xl",
+                  !searching && (section === "assets" || section === "library") ? "max-w-6xl" : "max-w-3xl",
                 )}
               >
-                {searching ? SECTIONS.map((s) => sectionView(s.id)) : sectionView(section)}
+                {searching ? SECTIONS.filter((s) => s.id !== "library").map((s) => sectionView(s.id)) : sectionView(section)}
                 <p data-empty className="hidden text-sm text-muted-foreground">
                   {tr("Không có cài đặt nào khớp.")}
                 </p>

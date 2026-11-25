@@ -295,7 +295,7 @@ test("Settings > Agent: Claude Code's version, default arguments and environment
   await boot(page);
   await page.getByRole("button", { name: "Cài đặt" }).click();
   const settings = page.getByRole("region", { name: "Cài đặt" });
-  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent" }).click();
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
   await expect(settings).toContainText("2.1.301");
   await settings.getByRole("button", { name: "Dò lại" }).click();
   await expect.poll(async () => (await callsTo(page, "claude_version")).length).toBeGreaterThan(1);
@@ -2961,6 +2961,103 @@ test("the Agents board sorts sessions into four state columns, with --bg session
   await expect(page.getByRole("complementary", { name: "Panel thay đổi" })).toBeVisible();
 });
 
+const workflowItem = (name: string, whenToUse: string) => ({ kind: "workflow", name, description: `${name} workflow`, whenToUse, phases: [{ title: "Plan", detail: "" }], path: `/r/app/.claude/workflows/${name}.js` });
+
+test("the agent library lists a repo's workflows and runs one in a new worktree with the standard prompt", async ({ page }) => {
+  await boot(page, {
+    library: {
+      "/r/app": {
+        items: [
+          workflowItem("feature", "After approval. Args: { ticket }"),
+          { kind: "mcp", name: "gitlab", description: "stdio", whenToUse: null, phases: [], path: "/r/app/.mcp.json" },
+        ],
+        orchestration: null,
+      },
+    },
+  });
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("button", { name: "Thư viện agent" }).click();
+  const detail = page.getByRole("region", { name: "feature" });
+  await expect(detail.getByText("After approval. Args: { ticket }")).toBeVisible();
+  await expect(detail.getByText("chạy trực tiếp")).toBeVisible();
+  // MCP shows its name and kind, never more
+  await page.getByRole("button", { name: /^MCP/ }).click();
+  await expect(page.getByRole("region", { name: "gitlab" }).getByText("stdio").first()).toBeVisible();
+  await page.getByRole("button", { name: /^Workflows/ }).click();
+  await detail.getByRole("button", { name: "Chạy…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Chạy workflow" });
+  await dialog.getByRole("textbox").fill("Thêm nút xuất CSV");
+  await expect(dialog.getByLabel("Prompt sẽ gửi")).toHaveText(
+    'Chạy workflow "feature" của repo bằng công cụ Workflow (name: "feature").\nViệc cần làm: Thêm nút xuất CSV\nDựng args đúng theo whenToUse của workflow: After approval. Args: { ticket }\nThiếu thông tin bắt buộc cho args thì hỏi tôi trước khi chạy, không đoán.',
+  );
+  await dialog.getByRole("button", { name: "Chạy", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "worktree_add")).length).toBe(1);
+});
+
+const featureLibrary = { "/r/app": { items: [workflowItem("feature", "After approval. Args: { ticket }")], orchestration: null } };
+
+test("the New workspace dialog can start a workflow of the repo with the first prompt as its task", async ({ page }) => {
+  // the new Claude tab is the first Claude terminal, so its pid is 4000; its session file means Claude is up
+  await boot(page, { library: featureLibrary, agents: { 4000: { status: "idle", sessionId: "s2", name: null } } });
+  await page.getByRole("button", { name: "Workspace mới trong app" }).click({ force: true });
+  await page.getByPlaceholder(/dán link Jira/).fill("csv-export");
+  await page.getByRole("combobox", { name: /Workflow/ }).selectOption("feature");
+  // a workflow needs its task
+  await expect(page.getByRole("button", { name: /Tạo workspace/ })).toBeDisabled();
+  await page.getByPlaceholder("Việc agent làm đầu tiên trong workspace này").fill("Thêm nút xuất CSV");
+  await page.getByRole("button", { name: /Tạo workspace/ }).click();
+  await expect.poll(async () => (await callsTo(page, "worktree_add")).length).toBe(1);
+  await expect
+    .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data).join(""))
+    .toContain('Chạy workflow "feature"');
+});
+
+test("the quick actions panel lists the repo's workflows and runs one in the active tab", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, library: featureLibrary });
+  await openClaudeTab(page);
+  await page.getByRole("button", { name: "Thao tác nhanh" }).click();
+  const panel = page.getByRole("complementary", { name: "Thao tác nhanh" });
+  await expect(panel.getByRole("region", { name: "Workflow của repo" })).toContainText("feature");
+  await panel.getByRole("button", { name: "Chạy workflow feature" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("Thêm nút xuất CSV");
+  // the active tab is the place: no new worktree
+  await expect(dialog.getByRole("radio", { name: /Tab Claude đang mở/ })).toBeChecked();
+  await dialog.getByRole("button", { name: "Chạy", exact: true }).click();
+  const id = await spawnedId(page, 1);
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args))
+    .toContainEqual({ id, data: expect.stringContaining('Chạy workflow "feature"') });
+  expect(await callsTo(page, "worktree_add")).toEqual([]);
+});
+
+test("the Agents view's Run workflow button opens the run dialog on the repo", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, library: featureLibrary });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("button", { name: "Chạy workflow" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Chạy workflow" })).toBeVisible();
+  await expect(dialog.getByText("whenToUse: After approval. Args: { ticket }")).toBeVisible();
+});
+
+test("a repo whose hooks police Workflow gets the task as plain text for its lead, and the user can flip that", async ({ page }) => {
+  await boot(page, {
+    library: { "/r/app": { items: [workflowItem("deploy", "Args: { env }")], orchestration: { signals: ["hook PreToolUse Agent|Workflow", "/team chỉ người gõ"] } } },
+  });
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("button", { name: "Thư viện agent" }).click();
+  await expect(page.getByRole("note")).toContainText("Repo có vẻ tự điều phối.");
+  await expect(page.getByRole("note")).toContainText("hook PreToolUse Agent|Workflow");
+  await page.getByRole("region", { name: "deploy" }).getByRole("button", { name: "Chạy…" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Gửi việc cho lead" })).toBeVisible();
+  await dialog.getByRole("textbox").fill("Sửa lỗi đăng nhập");
+  // plain text: no workflow named, no args rule
+  await expect(dialog.getByLabel("Prompt sẽ gửi")).toHaveText("Sửa lỗi đăng nhập");
+  await dialog.getByRole("checkbox", { name: /văn bản thường/ }).uncheck();
+  await expect(dialog.getByLabel("Prompt sẽ gửi")).toContainText('Chạy workflow "deploy"');
+});
+
 test("a narrow pane header keeps its title, status and close button inside the pane", async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 600 });
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "s1", name: null } }, tabUsage: { 4000: { cpu: 15, rssKb: 407552 } } });
@@ -3295,6 +3392,37 @@ test("dragging a pane divider resizes the terminals once, when the drag ends", a
   await expect(page.locator(`[data-pane="${id}"] .xterm-rows`)).toContainText("repaint-after-resize");
   await page.waitForTimeout(500);
   expect(await resizes()).toBe(before + 2);
+});
+
+test("after a crash with a Browser page open, the panel does not load that page again and says why", async ({ page }) => {
+  await installTauri(page, { browserCrash: ["t1", "http://localhost:5199/"] });
+  // the saved state of the dead run: the panel open on that page
+  await page.addInitScript(() => {
+    localStorage.setItem("iketerm.browserOpen", "1");
+    localStorage.setItem("iketerm.browserTabs", JSON.stringify({ tabs: [{ id: "t1", url: "http://localhost:5199/", title: "" }], active: "t1" }));
+  });
+  await page.goto("/");
+  const panel = page.getByRole("complementary", { name: "Trình duyệt" });
+  await expect(panel.getByRole("alert")).toContainText("http://localhost:5199/");
+  await page.waitForTimeout(800);
+  expect(await callsTo(page, "browser_show")).toEqual([]);
+  // the address is empty, and the user can type it again on purpose
+  const address = panel.getByRole("textbox", { name: "Địa chỉ" });
+  await expect(address).toHaveValue("");
+  await address.fill("http://localhost:5199/");
+  await address.press("Enter");
+  await expect.poll(async () => (await callsTo(page, "browser_show")).at(-1)?.args.url).toBe("http://localhost:5199/");
+});
+
+test("a clean last run restores the Browser page as before", async ({ page }) => {
+  await installTauri(page, {});
+  await page.addInitScript(() => {
+    localStorage.setItem("iketerm.browserOpen", "1");
+    localStorage.setItem("iketerm.browserTabs", JSON.stringify({ tabs: [{ id: "t1", url: "http://localhost:5199/", title: "" }], active: "t1" }));
+  });
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "browser_show")).at(-1)?.args.url).toBe("http://localhost:5199/");
+  await expect(page.getByRole("complementary", { name: "Trình duyệt" }).getByRole("alert")).toHaveCount(0);
 });
 
 test("the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs", async ({ page }) => {

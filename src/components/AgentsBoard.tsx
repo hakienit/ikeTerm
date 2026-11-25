@@ -65,6 +65,8 @@ type Props = {
   worktreeStatus?: Record<string, WorktreeStatus>;
   /** Opens the Changes panel of a tab's worktree. */
   onChanges?: (tab: Tab) => void;
+  /** Opens the run-workflow dialog, on the repo of the "this repo" scope when there is one. */
+  onRunWorkflow?: (repo: string | null) => void;
 };
 
 type Column = "you" | "run" | "review" | "done";
@@ -561,6 +563,12 @@ export function AgentsBoard(props: Props) {
             {tr("Ẩn session rảnh quá 1 giờ")}
           </label>
           <span className="ml-auto text-xs text-muted-foreground">{tr("{shown}/{total} session", { shown: shown.length, total: tabs.length })}</span>
+          {props.onRunWorkflow && (
+            <Button size="sm" onClick={() => props.onRunWorkflow?.(scope === "repo" ? repo : null)}>
+              <Play data-icon="inline-start" />
+              {tr("Chạy workflow")}
+            </Button>
+          )}
         </div>
         {layout === "list" && groups.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có session nào khớp bộ lọc.")}</p>}
         {layout === "board" && board()}

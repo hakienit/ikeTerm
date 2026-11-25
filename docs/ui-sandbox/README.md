@@ -461,3 +461,11 @@ uncommitted files or unpushed commits), Xong (idle and clean, or the tab exited)
 sessions without a tab; a card shows repo, branch, what it does or waits for, time in that state, permission buttons,
 a git chip that opens the Changes panel, and link chips. Hover shows stop or continue and open terminal. Sample data
 only; buttons show a toast.
+
+`2026-11-25-agent-library.html`: draft for part 3a of item 3 (an agent library in ikeTerm). A Settings page,
+"Thư viện agent", lists workflows, skills, agents, rules and MCP servers (name and transport only, never a command, URL or token) by scope: Repo (read from the repo, never written), Global
+(`~/.claude`) and ikeTerm (empty until part 3c). Read-only; only workflows run. A repo that orchestrates itself (hba-fe:
+`.hba-agents/` and a Workflow hook; LES: `LES-AGENT.md`) is detected, and its Run button only sends the task as plain text
+to the repo's lead. The run dialog picks repo, workflow, the task, where (new worktree or an open tab), how (prefill or
+send now), shows the exact prompt, and for a LES repo's new worktree offers `les team on`. A third screen shows the three
+entry points: Agents view toolbar, the New task dialog's Workflow field, and the quick actions panel. Sample data only.

@@ -36,6 +36,43 @@ pub fn normalize(input: &str) -> Result<Url, String> {
     }
 }
 
+/// Written while a browser page exists, removed when the last one closes or the app exits cleanly. One left behind at
+/// launch means the app died with a page open: the page that was created last is the suspect.
+const MARKER: &str = "browser-live.json";
+
+fn write_marker(dir: &std::path::Path, id: &str, url: &str) {
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(dir.join(MARKER), serde_json::json!({ "id": id, "url": url }).to_string());
+}
+
+pub fn clear_marker(dir: &std::path::Path) {
+    let _ = std::fs::remove_file(dir.join(MARKER));
+}
+
+/// The (tab id, URL) of a marker left by the last run, removing it.
+fn take_marker(dir: &std::path::Path) -> Option<(String, String)> {
+    let text = std::fs::read_to_string(dir.join(MARKER)).ok()?;
+    clear_marker(dir);
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    Some((v.get("id")?.as_str()?.to_string(), v.get("url")?.as_str()?.to_string()))
+}
+
+static LAST_CRASH: std::sync::OnceLock<Option<(String, String)>> = std::sync::OnceLock::new();
+
+/// The browser page that was open when the app last died (tab id and URL), or None after a clean exit. The panel asks
+/// before it opens any page, and closes the one named here instead of loading it again. Answers the same all run long.
+#[tauri::command]
+pub fn browser_last_crash(app: AppHandle) -> Option<(String, String)> {
+    LAST_CRASH.get_or_init(|| crate::state::data_dir(&app).ok().and_then(|d| take_marker(&d))).clone()
+}
+
+/// Called when the app exits: a clean exit leaves no marker.
+pub fn clear_marker_on_exit(app: &AppHandle) {
+    if let Ok(dir) = crate::state::data_dir(app) {
+        clear_marker(&dir);
+    }
+}
+
 /// Webview label of a browser tab. Ids come from the panel and must be letters, digits, `-` or `_`.
 fn label(id: &str) -> Result<String, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -73,6 +110,7 @@ pub fn browser_show(app: AppHandle, id: String, url: String, x: f64, y: f64, wid
         return w.show().map_err(|e| e.to_string());
     }
     let url = normalize(&url)?;
+    let (tab_id_for_marker, url_for_marker) = (id.clone(), url.clone());
     let window = app.get_window("main").ok_or("no main window")?;
     let titles = app.clone();
     let popups = app.clone();
@@ -90,6 +128,10 @@ pub fn browser_show(app: AppHandle, id: String, url: String, x: f64, y: f64, wid
             }
             NewWindowResponse::Deny
         });
+    // Marked before the page loads: if loading it kills the app, the next launch knows which page it was.
+    if let Ok(dir) = crate::state::data_dir(&app) {
+        write_marker(&dir, &tab_id_for_marker, url_for_marker.as_str());
+    }
     window
         .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(width.max(1.0), height.max(1.0)))
         .map_err(|e| e.to_string())?;
@@ -136,10 +178,14 @@ pub fn browser_hide(app: AppHandle) {
 /// Closes tab `id` and frees its page.
 #[tauri::command]
 pub fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
-    match tab(&app, &id)? {
+    let closed = match tab(&app, &id)? {
         Some(w) => w.close().map_err(|e| e.to_string()),
         None => Ok(()),
+    };
+    if !app.webviews().keys().any(|l| l.starts_with(PREFIX) && *l != format!("{PREFIX}{id}")) {
+        clear_marker_on_exit(&app);
     }
+    closed
 }
 
 /// `back`, `forward`, `reload` or `devtools`.
@@ -177,6 +223,24 @@ mod tests {
         assert_eq!(normalize("file:///Users/a/docs/x.html").unwrap().as_str(), "file:///Users/a/docs/x.html");
         assert_eq!(normalize("/Users/a/docs/my map.html").unwrap().as_str(), "file:///Users/a/docs/my%20map.html");
         assert!(normalize("~/x.html").unwrap().as_str().ends_with("/x.html"));
+    }
+
+    #[test]
+    fn a_marker_left_behind_means_the_last_run_died_with_a_browser_page_open() {
+        let dir = std::env::temp_dir().join(format!("iketerm-browser-marker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(super::take_marker(&dir), None, "a clean start has no marker");
+        super::write_marker(&dir, "t1", "http://localhost:5199/");
+        super::write_marker(&dir, "t2", "https://example.com/a?b=1");
+        assert_eq!(super::take_marker(&dir), Some(("t2".to_string(), "https://example.com/a?b=1".to_string())), "the page created last");
+        assert_eq!(super::take_marker(&dir), None, "taking it removes it");
+        super::write_marker(&dir, "t3", "http://x/");
+        super::clear_marker(&dir);
+        assert_eq!(super::take_marker(&dir), None, "a clean exit removes it");
+        std::fs::write(dir.join(super::MARKER), "not json").unwrap();
+        assert_eq!(super::take_marker(&dir), None, "a damaged marker is ignored");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

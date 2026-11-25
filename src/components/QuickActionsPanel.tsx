@@ -37,6 +37,10 @@ type Props = {
   onKey: (data: string) => void;
   onStop: () => void;
   onClose: () => void;
+  /** Workflows of the active tab's repo that ikeTerm may start (none for a repo that orchestrates itself). */
+  workflows?: { name: string; description: string }[];
+  /** Opens the run dialog on the active tab with this workflow picked. */
+  onRunWorkflow?: (workflow: string) => void;
 };
 
 /**
@@ -184,6 +188,22 @@ export function QuickActionsPanel(p: Props) {
         )}
         {section(tr("Hằng ngày"), groups.daily, 0, undefined)}
         {repo && section(tr("Repo {name}", { name: basename(repo) }), groups.repo, groups.daily.length, repo)}
+        {claude && p.workflows && p.workflows.length > 0 && (
+          <section aria-label={tr("Workflow của repo")} className="flex flex-col gap-1.5">
+            <h4 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Workflow của repo")}</h4>
+            {p.workflows.map((w) => (
+              <div key={w.name} className="flex items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-semibold">{w.name}</span>
+                  <span className="block truncate text-[11px] text-muted-foreground">{w.description}</span>
+                </span>
+                <Button size="xs" variant="outline" aria-label={tr("Chạy workflow {name}", { name: w.name })} onClick={() => p.onRunWorkflow?.(w.name)}>
+                  {tr("Chạy…")}
+                </Button>
+              </div>
+            ))}
+          </section>
+        )}
         <section aria-label={tr("Lệnh Claude Code")} className="flex flex-col gap-1.5">
           <h4 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Lệnh Claude Code")}</h4>
           <div className="grid grid-cols-2 gap-1.5">

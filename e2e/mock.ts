@@ -10,6 +10,8 @@ export type Fake = {
   compareCommand?: string;
   /** What `claude_setup` reads: the user's skills, agents, MCP servers, hooks, plugins. */
   setup?: { kind: string; name: string; detail: string; state: string }[];
+  /** The agent library by repo path (or "global"): what `library_list` answers. */
+  library?: Record<string, { items: any[]; orchestration: { signals: string[] } | null }>;
   /** What `claude_accounts` lists. */
   accounts?: { id: string; source: string; configDir: string; email: string | null; active: boolean }[];
   /** What `repo_scripts` guesses for any repo. */
@@ -66,6 +68,8 @@ export type Fake = {
   monitorsJson?: string | null;
   /** Browser tab id -> the URL its webview shows, for `browser_url`. */
   browserUrls?: Record<string, string>;
+  /** [tab id, URL] of the browser page open when the app last died: what `browser_last_crash` answers. */
+  browserCrash?: [string, string] | null;
 };
 
 export type Call = { cmd: string; args: Record<string, any> };
@@ -320,6 +324,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
               ],
             }
           : {},
+      browser_last_crash: () => state.browserCrash ?? null,
       browser_show: () => null,
       browser_navigate: (a: any) => {
         if (/^(javascript|data):/.test(a.url)) throw `${a.url.split(":")[0]}: only http, https and file open in the browser panel`;
@@ -337,6 +342,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       background_session_stop: () => null,
       system_memory: () => state.systemMemory ?? null,
       claude_setup: () => state.setup ?? [],
+      library_list: (a) => state.library?.[a.scope === "global" ? "global" : a.repo] ?? { items: [], orchestration: null },
       monitors_load: () => state.monitorsJson ?? null,
       monitors_save: (a) => {
         state.monitorsJson = a.json;

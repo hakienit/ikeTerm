@@ -257,3 +257,19 @@ export type FlowLink = {
   events: { at: number; text: string; status: "sent" | "queued" | "held" | "error" }[];
   monitorId?: string;
 };
+
+/** One workflow, skill, command, agent, rule or MCP server the agent library lists. Read from disk, never written. */
+export type LibItem = {
+  kind: "workflow" | "skill" | "command" | "agent" | "rule" | "mcp";
+  name: string;
+  description: string;
+  /** A workflow's `meta.whenToUse`: when to run it and the args it takes. */
+  whenToUse: string | null;
+  phases: { title: string; detail: string }[];
+  path: string;
+};
+
+/** Signs that a repo runs its agents by itself (hooks on Workflow or prompts, person-only commands), for the user to read. */
+export type Orchestration = { signals: string[] };
+
+export type Library = { items: LibItem[]; orchestration: Orchestration | null };

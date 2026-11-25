@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent library draft</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --error: #f87171; --review: #60a5fa;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .tabs button, .seg button { background: none; border: 1px solid var(--line); color: var(--mut); padding: 4px 11px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tabs button[aria-pressed="true"], .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); border-color: #3a3a55; }
+  .seg { display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { border: 0; }
+  .screen { display: none; padding: 16px; }
+  .screen.on { display: block; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; display: inline-block; }
+  .pill.lead { color: var(--waiting); background: color-mix(in srgb, var(--waiting) 15%, transparent); }
+  .pill.direct { color: var(--busy); background: color-mix(in srgb, var(--busy) 14%, transparent); }
+  .pill.scope { color: var(--review); background: color-mix(in srgb, var(--review) 14%, transparent); }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  .warn { border: 1px solid color-mix(in srgb, var(--waiting) 45%, var(--line)); background: color-mix(in srgb, var(--waiting) 7%, transparent); border-radius: 10px; padding: 9px 11px; font-size: 12px; }
+  .warn b { color: var(--waiting); }
+
+  /* settings */
+  .settings { display: grid; grid-template-columns: 210px 1fr; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; min-height: 620px; }
+  .snav { background: var(--side); padding: 12px 8px; border-right: 1px solid var(--line); }
+  .snav .g { font-size: 11px; color: var(--mut); text-transform: uppercase; letter-spacing: .05em; margin: 12px 8px 4px; }
+  .snav a { display: block; padding: 5px 9px; border-radius: 7px; color: var(--mut); text-decoration: none; font-size: 12.5px; }
+  .snav a.on { background: var(--card); color: var(--text); }
+  .smain { padding: 18px 20px; min-width: 0; }
+  .smain h1 { margin: 0 0 2px; font-size: 17px; }
+  .lib { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; gap: 14px; margin-top: 14px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+  select, input, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  textarea { width: 100%; resize: vertical; }
+  .list { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .item { padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; transition: background .12s; }
+  .item:last-child { border-bottom: 0; }
+  .item:hover { background: color-mix(in srgb, var(--card) 80%, transparent); }
+  .item.on { background: var(--card); box-shadow: inset 2px 0 var(--acc); }
+  .item .n { font-weight: 600; display: flex; gap: 6px; align-items: center; }
+  .item .d { font-size: 11.5px; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .detail { border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; position: sticky; top: 12px; align-self: start; }
+  .summary { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--mut); font-size: 12px; margin-top: 10px; }
+  .summary b { color: var(--text); font-weight: 600; }
+  .search { flex: 1; min-width: 160px; max-width: 280px; }
+  .hint { font-size: 11.5px; color: var(--mut); margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--card) 70%, transparent); }
+  .steps { counter-reset: st; }
+  .step { position: relative; padding-left: 30px; margin-top: 16px; }
+  .step::before { counter-increment: st; content: counter(st); position: absolute; left: 0; top: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--card); border: 1px solid var(--line); color: var(--mut); font-size: 11px; display: grid; place-items: center; }
+  .step > .l { font-size: 12.5px; font-weight: 600; margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; margin-top: 6px; cursor: pointer; }
+  .opt:has(input:checked) { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 8%, transparent); }
+  .opt input { margin-top: 3px; }
+  .opt .t { font-size: 12.5px; }
+  .opt .s { font-size: 11.5px; color: var(--mut); }
+  .copy { font-weight: 400; }
+  .detail h2 { margin: 0; font-size: 15px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; margin-top: 12px; font-size: 12.5px; }
+  .kv dt { color: var(--mut); }
+  .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .phases { display: flex; flex-wrap: wrap; gap: 6px; }
+  .phase { border: 1px solid var(--line); border-radius: 8px; padding: 3px 9px; font-size: 12px; }
+  .phase span { color: var(--mut); font-size: 11px; }
+  .actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+
+  /* dialog */
+  .dialog { max-width: 620px; margin: 0 auto; background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .dialog h3 { margin: 0 0 4px; font-size: 15px; }
+  .field { margin-top: 12px; }
+  .field label.l { display: block; font-size: 12px; color: var(--mut); margin-bottom: 4px; }
+  .radio { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; }
+  pre.prompt { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; white-space: pre-wrap; font-size: 12px; margin: 0; }
+
+  /* entry points */
+  .mock { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 14px; }
+  .mock h4 { margin: 0 0 8px; font-size: 12px; color: var(--mut); font-weight: 500; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .qa { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-top: 6px; display: flex; gap: 8px; align-items: center; }
+  .qa .t { font-weight: 600; }
+
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--line); padding: 7px 14px; border-radius: 10px; font-size: 12px; display: none; }
+  @media (max-width: 760px) {
+    .settings { grid-template-columns: 1fr; }
+    .snav { display: none; }
+    .lib { grid-template-columns: 1fr; }
+    .kv { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div id="note">
+  <b>Draft mục 3a (2026-11-25): Thư viện agent.</b> Trang mới trong Cài đặt liệt kê <b>workflows, skills, agents, rules và MCP</b> theo ba phạm vi:
+  <b>Repo</b> (đọc từ repo, không bao giờ ghi), <b>Global</b> (~/.claude) và <b>ikeTerm</b> (của app, trống tới phần 3c). 3a chỉ xem; chỉ workflow chạy được.
+  Repo tự điều phối (hba-fe, LES) được nhận ra tự động: nút Chạy chỉ gửi việc dạng thường cho lead của repo. Dữ liệu mẫu.
+</div>
+<div class="tabs" role="group" aria-label="Màn hình">
+  <button data-s="lib" aria-pressed="true">Cài đặt › Thư viện agent</button>
+  <button data-s="run" aria-pressed="false">Hộp thoại chạy workflow</button>
+  <button data-s="entry" aria-pressed="false">Ba chỗ bấm chạy</button>
+</div>
+
+<section class="screen on" id="s-lib">
+  <div class="settings">
+    <nav class="snav">
+      <div class="g">Chung</div><a>Giao diện</a><a>Terminal</a><a>Thông báo</a><a>Phím tắt</a>
+      <div class="g">Agent và worktree</div><a>Agent</a><a>Tài khoản</a><a class="on">Thư viện agent</a><a>Worktree</a><a>Preset</a><a>Prompt đã lưu</a>
+      <div class="g">Khác</div><a>Tích hợp</a><a>Giới thiệu</a>
+    </nav>
+    <div class="smain">
+      <h1>Thư viện agent</h1>
+      <div class="mut" style="font-size:12.5px">Mọi workflow, skill, agent và rule mà Claude Code dùng, theo repo, toàn máy (Global) và của ikeTerm. Chỉ xem: ikeTerm không sửa file của repo.</div>
+      <div class="bar">
+        <div class="seg" role="group" aria-label="Phạm vi" id="scope"></div>
+        <select id="repo" aria-label="Repo"></select>
+        <div class="seg" role="group" aria-label="Loại" id="kind"></div>
+        <input class="search" id="q" type="search" placeholder="Lọc theo tên hoặc mô tả" aria-label="Lọc">
+      </div>
+      <div class="summary" id="summary"></div>
+      <div id="orch" style="margin-top:12px"></div>
+      <div class="lib">
+        <div class="list" id="list"></div>
+        <div class="detail" id="detail"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="screen" id="s-run">
+  <div class="dialog steps" role="dialog" aria-label="Chạy workflow">
+    <h3>Chạy workflow</h3>
+    <div class="mut" style="font-size:12px">Mở từ Thư viện, Agents view, hộp thoại Tạo task hoặc Thao tác nhanh.</div>
+    <div class="step"><span class="l">Repo và workflow</span>
+      <div class="row"><select id="rRepo"></select><span id="rWfBox"><select id="rWf"></select></span></div>
+      <div id="rWhen" class="mut" style="font-size:11.5px;margin-top:6px"></div>
+      <div id="rOrch" style="margin-top:8px"></div></div>
+    <div class="step"><span class="l">Việc cần làm</span><textarea id="rTask" rows="3">Thêm nút xuất CSV cho bảng đơn hàng, giữ bộ lọc hiện tại</textarea></div>
+    <div class="step"><span class="l">Chạy ở đâu</span>
+      <label class="opt"><input type="radio" name="where" value="new" checked><span><span class="t">Worktree mới + tab Claude mới</span><br><span class="s">Tách biệt với việc đang làm. Mặc định.</span></span></label>
+      <label class="opt"><input type="radio" name="where" value="tab"><span><span class="t">Tab Claude đang mở của repo</span><br><span class="s">Gửi ngay nếu tab rảnh, xếp hàng nếu tab đang bận.</span></span></label>
+      <div id="rTab" style="margin-top:6px;display:none"><select><option>Claude · feat/orders</option><option>Claude (2) · main</option></select></div>
+      <div id="rLes" style="margin-top:8px"></div></div>
+    <div class="step"><span class="l">Cách gửi</span>
+      <label class="opt"><input type="radio" name="how" value="fill" checked><span><span class="t">Điền vào ô nhập</span><br><span class="s">Bạn đọc prompt rồi tự nhấn Enter.</span></span></label>
+      <label class="opt"><input type="radio" name="how" value="send"><span><span class="t">Gửi ngay</span><br><span class="s">Prompt đi luôn. Dùng khi bạn đã biết prompt đúng.</span></span></label></div>
+    <div class="step"><span class="l">Prompt sẽ gửi <button class="b copy" data-t="Đã chép prompt">Chép</button></span><pre class="prompt" id="rPrompt"></pre></div>
+    <div class="actions" style="justify-content:flex-end"><button class="b" data-t="Đóng">Hủy</button><button class="b primary" id="rGo">Chạy</button></div>
+  </div>
+</section>
+
+<section class="screen" id="s-entry">
+  <div class="mock"><h4>1. Agents view: nút trên thanh công cụ</h4>
+    <div class="row"><div class="seg"><button aria-pressed="false">Danh sách</button><button aria-pressed="true">Board</button></div><div class="seg"><button aria-pressed="true">Tất cả repo</button><button aria-pressed="false">Repo này</button></div><span style="flex:1"></span><button class="b primary" data-go="run">▶ Chạy workflow</button></div>
+  </div>
+  <div class="mock"><h4>2. Hộp thoại Tạo task: thêm ô Workflow (tuỳ chọn)</h4>
+    <div class="field"><label class="l">Prompt đầu tiên</label><textarea rows="2">Thêm nút xuất CSV cho bảng đơn hàng</textarea></div>
+    <div class="field"><label class="l">Workflow (tuỳ chọn)</label><select><option>Không dùng workflow</option><option selected>feature · test-bench</option><option>bugfix · test-bench</option><option>review · test-bench</option></select>
+      <div class="mut" style="font-size:11.5px;margin-top:4px">Prompt đầu tiên thành "việc cần làm" của workflow. Ở repo tự điều phối, ô này ẩn và prompt gửi thẳng cho lead.</div></div>
+  </div>
+  <div class="mock"><h4>3. Thao tác nhanh (⚡): nhóm "Workflow của repo" cho tab đang chọn</h4>
+    <div class="mut" style="font-size:12px">Bấm thì mở hộp thoại chạy với tab này là nơi chạy, cách gửi mặc định "Điền vào ô nhập".</div>
+    <div class="qa"><span class="t">feature</span><span class="mut">Plan → Build → Verify → Fix</span><span style="flex:1"></span><button class="b" data-go="run">Chạy…</button></div>
+    <div class="qa"><span class="t">bugfix</span><span class="mut">Reproduce → Fix → Verify</span><span style="flex:1"></span><button class="b" data-go="run">Chạy…</button></div>
+    <div class="qa"><span class="t">review</span><span class="mut">Review → Skeptic</span><span style="flex:1"></span><button class="b" data-go="run">Chạy…</button></div>
+  </div>
+</section>
+<div id="toast" role="status"></div>
+
+<script>
+// Sample library. orch: how the repo orchestrates itself (detected), null when it does not.
+const REPOS = {
+  "test-bench": { orch: null, items: {
+    workflows: [
+      { name: "feature", desc: "Ticket đã qua Gate 1: Plan, Build song song theo owner, Verify (qa, security, review), Fix tối đa 2 vòng", when: "Run only after Gate 1 approved the ticket. Args: { ticket }", phases: [["Plan","architect"],["Build","theo owner"],["Verify","qa · security · review"],["Fix","≤ 2 vòng"]], src: ".claude/workflows/feature.js" },
+      { name: "bugfix", desc: "Tái hiện lỗi, sửa, kiểm lại", when: "A bug report with steps. Args: { ticket, symptom }", phases: [["Reproduce",""],["Fix",""],["Verify",""]], src: ".claude/workflows/bugfix.js" },
+      { name: "review", desc: "Review diff, mỗi phát hiện có một skeptic phản biện", when: "Args: { target }", phases: [["Review",""],["Skeptic","mỗi phát hiện một agent"]], src: ".claude/workflows/review.js" },
+    ],
+    skills: [{ name: "ticket", desc: "EM tạo ticket, product-analyst viết spec, dừng ở Gate 1", src: ".claude/skills/ticket/SKILL.md" }, { name: "ship", desc: "Gate 2: PM chấp nhận rồi mới push", src: ".claude/skills/ship/SKILL.md" }, { name: "goal", desc: "Nhiều ticket: một Gate 1, chạy feature lần lượt, một Gate 2", src: ".claude/skills/goal/SKILL.md" }],
+    agents: [{ name: "product-analyst", desc: "Viết spec cho ticket", src: ".claude/agents/product-analyst.md" }, { name: "qa", desc: "Kiểm thử", src: ".claude/agents/qa.md" }],
+    rules: [{ name: "CLAUDE.md", desc: "EM là lead; chỉ EM sửa board; không commit private/", src: "CLAUDE.md" }],
+    mcp: [{ name: "playwright", desc: "stdio", src: ".mcp.json", note: "Test live trên website" }, { name: "gitlab", desc: "stdio", src: "~/.claude.json (project)", note: "Ticket và merge request" }],
+  } },
+  "hba-fe": { orch: { kind: "HBA", signals: [".hba-agents/", "hook PreToolUse chặn Workflow khi team mode tắt", "/team chỉ PM gõ (disable-model-invocation)"] }, items: {
+    workflows: [
+      { name: "hba-run", desc: "Điểm vào mặc định của team HBA: diagnose, plan, deliver, retro", when: "Team mode ON, after intake. Args: task, worktree, risk, taskFolder…", phases: [["Diagnose",""],["Plan","Gate 1 nếu HIGH"],["Deliver","build · verify · fix"],["Retro",""]], src: ".claude/workflows/hba-run.js (sinh từ .hba-agents)" },
+      { name: "hba-plan", desc: "Spec, tham vấn song song, plan, kiểm", when: "Team mode ON… MEDIUM/HIGH", phases: [["Spec",""],["Consult",""],["Plan",""],["Check",""]], src: ".claude/workflows/hba-plan.js" },
+      { name: "hba-deliver", desc: "Build, verify, fix tới khi hết blocker/high", when: "Team mode ON… after Gate 1", phases: [["Build",""],["Verify",""],["Fix","≤ 3 vòng"]], src: ".claude/workflows/hba-deliver.js" },
+    ],
+    skills: [{ name: "team (command)", desc: "PM only: bật/tắt team mode", src: ".claude/commands/team.md" }],
+    agents: [{ name: "hba-frontend-engineer", desc: "Role HBA", src: ".claude/agents/" }, { name: "hba-qa-engineer", desc: "Role HBA", src: ".claude/agents/" }],
+    rules: [{ name: ".hba-agents/rules/git.md", desc: "Một worktree mỗi session, nhánh <prefix>/<desc> từ origin/develop", src: ".hba-agents/rules/git.md" }],
+    mcp: [{ name: "gitlab", desc: "stdio", src: ".mcp.json" }],
+  } },
+  "ikeTerm": { orch: { kind: "LES", signals: ["LES-AGENT.md", "les-squad.js do `les team on` cài, không có trong git"] }, les: true, items: {
+    workflows: [{ name: "les-squad", desc: "Architecture plan, owner delivers, QA + Review song song, Challenge, sửa tối đa 2 vòng", when: "R1 multi-step or R2 the Lead has classified. Args: {task, acceptance, risk?, owner?}", phases: [["Plan","architecture"],["Deliver","owner"],["Verify","qa · review"],["Challenge",""]], src: ".claude/workflows/les-squad.js (git exclude)" }],
+    skills: [], agents: [{ name: "les-engineering", desc: "LES department", src: ".claude/agents/les-engineering.md" }],
+    rules: [{ name: "LES-AGENT.md", desc: "Dùng LES ở ~/.les-agents", src: "LES-AGENT.md" }],
+    mcp: [],
+  } },
+};
+const GLOBAL = { workflows: [], skills: [{ name: "brainstorming", desc: "Khám phá ý định trước khi làm", src: "~/.claude/skills/brainstorming" }, { name: "tdd", desc: "Test trước", src: "~/.claude/skills/tdd" }], agents: [{ name: "code-reviewer", desc: "Review độc lập", src: "~/.claude/agents/code-reviewer.md" }], rules: [{ name: "CLAUDE.md", desc: "Chỉ dẫn toàn máy", src: "~/.claude/CLAUDE.md" }], mcp: [{ name: "figma", desc: "http", src: "~/.claude.json" }, { name: "claude-in-chrome", desc: "stdio", src: "~/.claude.json" }] };
+const KINDS = [["workflows", "Workflows"], ["skills", "Skills"], ["agents", "Agents"], ["rules", "Rules"], ["mcp", "MCP"]];
+const st = { scope: "repo", repo: "test-bench", kind: "workflows", sel: 0, q: "" };
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const $ = (id) => document.getElementById(id);
+function toast(t) { $("toast").textContent = t; $("toast").style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => ($("toast").style.display = "none"), 1800); }
+
+function items() { return st.scope === "repo" ? REPOS[st.repo].items : st.scope === "global" ? GLOBAL : { workflows: [], skills: [], agents: [], rules: [], mcp: [] }; }
+const match = (x) => !st.q || (x.name + " " + x.desc).toLowerCase().includes(st.q.toLowerCase());
+function orchBox(repo) {
+  const o = REPOS[repo].orch;
+  return o ? `<div class="warn"><b>Repo tự điều phối (${o.kind}).</b> Lead của repo tự chọn workflow; ikeTerm chỉ gửi việc dạng văn bản thường, không gọi tên workflow, không gõ /team hay lời duyệt thay bạn. Nhận ra từ: ${o.signals.map(esc).join(" · ")}.</div>` : "";
+}
+function renderLib() {
+  $("scope").innerHTML = [["repo", "Repo"], ["global", "Global"], ["iketerm", "ikeTerm"]].map(([k, l]) => `<button data-scope="${k}" aria-pressed="${st.scope === k}">${l}</button>`).join("");
+  $("repo").style.display = st.scope === "repo" ? "" : "none";
+  $("repo").innerHTML = Object.keys(REPOS).map((r) => `<option value="${r}" ${r === st.repo ? "selected" : ""}>${r}${REPOS[r].orch ? " · tự điều phối (" + REPOS[r].orch.kind + ")" : ""}</option>`).join("");
+  const it = items();
+  $("kind").innerHTML = KINDS.map(([k, l]) => `<button data-kind="${k}" aria-pressed="${st.kind === k}">${l} <span class="mut">${it[k].length}</span></button>`).join("");
+  $("summary").innerHTML = KINDS.map(([k, l]) => `<span><b>${it[k].length}</b> ${l}</span>`).join("");
+  $("orch").innerHTML = st.scope === "repo" ? orchBox(st.repo) : "";
+  const list = it[st.kind].filter(match);
+  if (!list.length) {
+    $("list").innerHTML = `<div class="item mut" style="cursor:default">${st.q ? "Không mục nào khớp." : st.scope === "iketerm" ? "Chưa có. Workflow, skill, agent, rule và MCP của ikeTerm tạo ở phần 3c." : "Không có mục nào."}</div>`;
+    $("detail").innerHTML = `<div class="mut">Chọn một mục để xem chi tiết.</div>`;
+    return;
+  }
+  st.sel = Math.min(st.sel, list.length - 1);
+  $("list").innerHTML = list.map((x, i) => `<div class="item ${i === st.sel ? "on" : ""}" data-i="${i}"><div class="n">${esc(x.name)}</div><div class="d">${esc(x.desc)}</div></div>`).join("");
+  const x = list[st.sel];
+  const scopePill = `<span class="pill scope">${st.scope === "repo" ? "Repo · " + st.repo : st.scope === "global" ? "Global" : "ikeTerm"}</span>`;
+  const o = st.scope === "repo" && REPOS[st.repo].orch;
+  const wf = st.kind === "workflows", mcp = st.kind === "mcp";
+  $("detail").innerHTML = `<h2>${esc(x.name)} ${scopePill} ${wf ? (o ? `<span class="pill lead">chạy qua lead</span>` : `<span class="pill direct">chạy trực tiếp</span>`) : ""}</h2>
+    <div class="mut" style="margin-top:4px">${esc(x.desc)}</div>
+    <dl class="kv">
+      ${x.when ? `<dt>whenToUse</dt><dd class="mono">${esc(x.when)}</dd>` : ""}
+      ${x.phases ? `<dt>Phase</dt><dd class="phases">${x.phases.map(([t, d]) => `<span class="phase">${esc(t)}${d ? ` <span>${esc(d)}</span>` : ""}</span>`).join("")}</dd>` : ""}
+      ${mcp ? `<dt>Kết nối</dt><dd>${esc(x.desc)}</dd>` : ""}
+      ${x.note ? `<dt>Dùng cho</dt><dd>${esc(x.note)}</dd>` : ""}
+      <dt>File nguồn</dt><dd class="mono">${esc(x.src)}</dd>
+    </dl>
+    ${mcp ? `<div class="hint">ikeTerm chỉ hiện tên và kiểu kết nối. Lệnh chạy, URL, tham số, biến môi trường và header (có thể chứa token) không bao giờ rời máy chủ MCP của bạn.</div>` : ""}
+    ${wf && o ? `<div class="hint">Repo này tự điều phối: nút bên dưới chỉ gửi việc dạng văn bản cho lead. Workflow này do lead gọi, không phải ikeTerm.</div>` : ""}
+    <div class="actions">${wf ? `<button class="b primary" data-go="run">${o ? "Gửi việc cho lead…" : "Chạy…"}</button>` : ""}<button class="b" data-t="Mở file trong editor">Mở file</button></div>`;
+}
+
+const REPO_OF = () => $("rRepo").value;
+function renderRun() {
+  if (!$("rRepo").options.length) $("rRepo").innerHTML = Object.keys(REPOS).map((r) => `<option>${r}</option>`).join("");
+  const repo = REPO_OF(), R = REPOS[repo];
+  const prev = $("rWf").value;
+  $("rWf").innerHTML = R.items.workflows.map((w) => `<option ${w.name === prev ? "selected" : ""}>${w.name}</option>`).join("");
+  const w = R.items.workflows.find((x) => x.name === $("rWf").value) || R.items.workflows[0];
+  $("rWfBox").style.display = R.orch ? "none" : "";
+  $("rWhen").textContent = R.orch ? "Lead của repo tự chọn workflow." : "whenToUse: " + w.when;
+  $("rOrch").innerHTML = orchBox(repo);
+  const newWt = document.querySelector("input[name=where]:checked").value === "new";
+  $("rTab").style.display = newWt ? "none" : "";
+  $("rLes").innerHTML = R.les && newWt ? `<div class="warn"><b>Worktree mới thiếu les-squad và agent les-*</b> (git không giữ chúng). <label style="display:flex;gap:6px;margin-top:6px"><input type="checkbox" checked> Chạy <span class="mono">les team on</span> trong worktree mới sau khi tạo</label></div>` : "";
+  const task = $("rTask").value.trim();
+  $("rPrompt").textContent = R.orch
+    ? task
+    : `Chạy workflow "${w.name}" của repo bằng công cụ Workflow (name: "${w.name}").\nViệc cần làm: ${task}\nDựng args đúng theo whenToUse của workflow: ${w.when}\nThiếu thông tin bắt buộc cho args thì hỏi tôi trước khi chạy, không đoán.`;
+  $("rGo").textContent = R.orch ? "Gửi cho lead" : "Chạy";
+  $("rGo").disabled = !task;
+  $("rGo").style.opacity = task ? 1 : .45;
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  const s = t.closest("[data-s]"); if (s) { document.querySelectorAll("[data-s]").forEach((b) => b.setAttribute("aria-pressed", b === s)); document.querySelectorAll(".screen").forEach((x) => x.classList.toggle("on", x.id === "s-" + s.dataset.s)); if (s.dataset.s === "run") renderRun(); return; }
+  const g = t.closest("[data-go]"); if (g) { document.querySelector('[data-s="run"]').click(); if (st.scope === "repo") { $("rRepo").value = st.repo; renderRun(); } return; }
+  const sc = t.closest("[data-scope]"); if (sc) { st.scope = sc.dataset.scope; st.sel = 0; return renderLib(); }
+  const k = t.closest("[data-kind]"); if (k) { st.kind = k.dataset.kind; st.sel = 0; return renderLib(); }
+  const i = t.closest(".item[data-i]"); if (i) { st.sel = +i.dataset.i; return renderLib(); }
+  const tt = t.closest("[data-t]"); if (tt) return toast(tt.dataset.t);
+  if (t.id === "rGo") toast(document.querySelector("input[name=how]:checked").value === "fill" ? "Điền prompt vào ô nhập của tab" : "Gửi prompt (xếp hàng nếu tab bận)");
+});
+$("q").addEventListener("input", (e) => { st.q = e.target.value; st.sel = 0; renderLib(); });
+$("repo").addEventListener("change", (e) => { st.repo = e.target.value; st.sel = 0; renderLib(); });
+["rRepo", "rWf", "rTask"].forEach((id) => $(id).addEventListener("input", renderRun));
+document.querySelectorAll("input[name=where]").forEach((r) => r.addEventListener("change", renderRun));
+renderLib();
+</script>
+</body>
+</html>

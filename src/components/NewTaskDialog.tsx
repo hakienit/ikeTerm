@@ -18,8 +18,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { tr } from "@/lib/i18n";
 import { isClaudeCommand } from "@/lib/session";
 import { autoName, workspaceName } from "@/lib/workspaceName";
+import { workflowPrompt } from "@/lib/workflowPrompt";
 import { cn } from "@/lib/utils";
-import type { Preset, Worktree } from "@/types";
+import type { Library, Preset, Worktree } from "@/types";
 
 export type NewWorkspace = {
   repo: string;
@@ -71,6 +72,9 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
   );
   const [makeDefault, setMakeDefault] = useState(false);
   const [prompt, setPrompt] = useState("");
+  /** A workflow of the repo to start with the prompt as its task; "" starts none. Not offered where the repo's lead picks it. */
+  const [workflow, setWorkflow] = useState("");
+  const [library, setLibrary] = useState<Library | null>(null);
   const [advanced, setAdvanced] = useState(false);
   /** Used when the name is left empty, as Orca does; picked once per open so the preview does not change. */
   const [fallback, setFallback] = useState("");
@@ -122,11 +126,27 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
     setOpen(false);
   };
 
+  useEffect(() => {
+    setWorkflow("");
+    setLibrary(null);
+    if (!repo) return;
+    let live = true;
+    invoke<Library>("library_list", { scope: "repo", repo }).then(
+      (next) => live && setLibrary(next),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [repo]);
+  const workflows = library && !library.orchestration ? library.items.filter((i) => i.kind === "workflow") : [];
+  const chosenWorkflow = workflows.find((w) => w.name === workflow);
+
   const typed = workspaceName(name);
   const slug = typed.name ? typed : { name: fallback, branch: fallback };
   const chosen = presets[agent];
   const claude = chosen ? isClaudeCommand(chosen.command) : false;
-  const ready = !!repo && slug.name !== "" && !!chosen && baseKnown;
+  const ready = !!repo && slug.name !== "" && !!chosen && baseKnown && (!chosenWorkflow || prompt.trim() !== "");
   function submit() {
     if (!ready) return;
     if (makeDefault) localStorage.setItem(AGENT_KEY, chosen.name);
@@ -136,7 +156,7 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
       branch: branch.trim() || slug.branch,
       base: startFrom,
       preset: chosen,
-      prompt: claude ? prompt.trim() : "",
+      prompt: !claude ? "" : chosenWorkflow ? workflowPrompt(tr, { name: chosenWorkflow.name, whenToUse: chosenWorkflow.whenToUse }, prompt) : prompt.trim(),
       setup,
       auto: !typed.name && !branch.trim(),
     });
@@ -145,7 +165,7 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
 
   return (
     <Dialog open={initialRepo !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg" onEscapeKeyDown={(e) => listOpen && (e.preventDefault(), setOpen(false))}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-lg" onEscapeKeyDown={(e) => listOpen && (e.preventDefault(), setOpen(false))}>
         <DialogHeader>
           <DialogTitle>{tr("Workspace mới")}</DialogTitle>
           <DialogDescription>{tr("Một worktree và nhánh mới, rồi mở agent trong đó.")}</DialogDescription>
@@ -302,6 +322,24 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
             <label className="grid gap-1.5">
               <span className="text-[12.5px] font-medium">{tr("Prompt đầu (tuỳ chọn)")}</span>
               <Textarea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={tr("Việc agent làm đầu tiên trong workspace này")} />
+            </label>
+          )}
+          {claude && workflows.length > 0 && (
+            <label className="grid gap-1.5">
+              <span className="text-[12.5px] font-medium">
+                {tr("Workflow")} <span className="font-normal text-muted-foreground">{tr("(tuỳ chọn)")}</span>
+              </span>
+              <select value={workflow} onChange={(e) => setWorkflow(e.target.value)} className="h-9 rounded-lg border bg-background px-2 text-sm">
+                <option value="">{tr("Không dùng workflow")}</option>
+                {workflows.map((w) => (
+                  <option key={w.name} value={w.name}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+              <span className="text-xs text-muted-foreground">
+                {chosenWorkflow ? tr("Prompt đầu thành việc cần làm của workflow này.") : tr("Chọn để prompt đầu chạy workflow của repo.")}
+              </span>
             </label>
           )}
           <div>

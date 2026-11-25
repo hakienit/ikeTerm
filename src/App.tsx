@@ -19,6 +19,7 @@ import { FanOutDialog } from "@/components/FanOutDialog";
 import { JumpDialog } from "@/components/JumpDialog";
 import { AskPanel } from "@/components/AskPanel";
 import { NewTaskDialog, type NewWorkspace } from "@/components/NewTaskDialog";
+import { RunWorkflowDialog, type RunTarget, type WorkflowRun } from "@/components/RunWorkflowDialog";
 import { SnippetDialog } from "@/components/SnippetDialog";
 import { SearchBar } from "@/components/SearchBar";
 import { QuickLaunch } from "@/components/QuickLaunch";
@@ -37,7 +38,8 @@ import { Toaster } from "@/components/Toaster";
 import { toast } from "@/lib/toast";
 import { tr, useLang } from "@/lib/i18n";
 import { freshCommand, isClaudeCommand } from "@/lib/session";
-import { bracketedPaste } from "@/lib/paste";
+import { bracketedPaste, submitPrompt } from "@/lib/paste";
+import { autoName } from "@/lib/workspaceName";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals } from "@/lib/terminals";
 import { useAgents, useSessionInfo, useSessionActivity, useShellInfo, useTabUsage } from "@/lib/tracking";
@@ -61,6 +63,7 @@ import { useSessionStore } from "@/app/useSessionStore";
 import { useWorktrees } from "@/app/useWorktrees";
 import {
   needsYou,
+  type Library,
   type LoadedConfig,
   type PastSession,
   type ClaudeAccount,
@@ -141,6 +144,9 @@ export default function App() {
   const [collapsed, toggleCollapsed] = useStoredToggle("iketerm.sidebarCollapsed");
   const [renaming, setRenaming] = useState<Tab | null>(null);
   const [newTaskRepo, setNewTaskRepo] = useState<string | null>(null);
+  const [runTarget, setRunTarget] = useState<RunTarget | null>(null);
+  /** The active tab's repo workflows for the quick actions panel, left out where the repo's lead picks them. */
+  const [quickWorkflows, setQuickWorkflows] = useState<{ name: string; description: string }[]>([]);
 
   const agents = useAgents(rawTabs);
   // The agent list drops a tab once its process exits; the tab keeps its session id so Reopen resumes it.
@@ -211,11 +217,14 @@ export default function App() {
   // Prompts waiting for a new Claude tab to start. A session file means Claude is up (after the trust prompt, if the folder is new).
   // The prompt is pasted, never submitted: the user presses Enter.
   const pendingPrompts = useRef<Record<string, string>>({});
+  /** Tabs whose waiting prompt is submitted too, not only pasted (a workflow run the user chose to send at once). */
+  const submitPending = useRef<Set<string>>(new Set());
   useEffect(() => {
     for (const [id, prompt] of Object.entries(pendingPrompts.current)) {
       if (!agents[id]) continue;
       delete pendingPrompts.current[id];
-      invoke("pty_write", { id, data: bracketedPaste(prompt) }).catch((e) => setError(String(e)));
+      if (submitPending.current.delete(id)) submitPrompt(id, prompt).catch((e) => setError(String(e)));
+      else invoke("pty_write", { id, data: bracketedPaste(prompt) }).catch((e) => setError(String(e)));
     }
   }, [agents]);
 
@@ -445,7 +454,7 @@ export default function App() {
     name: string,
     branch: string,
     prompt?: string,
-    { base = null, preset, setup: runSetup = true }: { base?: string | null; preset?: Preset; setup?: boolean } = {},
+    { base = null, preset, setup: runSetup = true, submit = false }: { base?: string | null; preset?: Preset; setup?: boolean; submit?: boolean } = {},
   ): Promise<string> {
     const wt = await invoke<Worktree>("worktree_add", { repo: target, name, branch, base });
     await refreshWorktrees(target);
@@ -457,8 +466,53 @@ export default function App() {
       addTab({ name: "Setup", command }, target, wt.path);
     }
     const id = addTab(preset ?? presets.find((p) => p.command.length > 0) ?? presets[0], target, wt.path);
-    if (prompt) pendingPrompts.current[id] = prompt;
+    if (prompt) {
+      pendingPrompts.current[id] = prompt;
+      if (submit) submitPending.current.add(id);
+    }
     return wt.path;
+  }
+
+  /** Runs a workflow (or a plain task for a repo's lead) in a new worktree or an open Claude tab, as the run dialog chose. */
+  function runWorkflow(r: WorkflowRun) {
+    setSettingsOpen(false);
+    setView("terminal");
+    if (r.where.kind === "tab") {
+      const id = r.where.tabId;
+      const tab = tabs.find((t) => t.id === id);
+      if (!tab) return;
+      selectTab(tab);
+      if (r.how === "send") sendMonitorPrompt(id, r.prompt);
+      else {
+        invoke("pty_write", { id, data: bracketedPaste(r.prompt) }).catch((e) => setError(String(e)));
+        terminals.get(id)?.focus();
+      }
+      return;
+    }
+    const name = autoName((worktrees[r.repo] ?? []).map((w) => basename(w.path)));
+    setNotice(tr("Đang tạo workspace {name}…", { name }));
+    createTask(r.repo, name, name, r.prompt, { submit: r.how === "send" }).then(
+      async (path) => {
+        setNotice(null);
+        setAutoBranches((b) => ({ ...b, [path]: { repo: r.repo, branch: name } }));
+        // A workflow can be missing in a new worktree: git does not carry files it ignores. Say so instead of failing quietly.
+        if (r.workflow) {
+          const lib = await invoke<{ items: { kind: string; name: string }[] }>("library_list", { scope: "repo", repo: path }).catch(() => null);
+          if (lib && !lib.items.some((i) => i.kind === "workflow" && i.name === r.workflow)) {
+            setError(
+              tr('Workflow "{name}" không có trong worktree mới {path}: git không mang theo file bị bỏ qua. Thêm lệnh tạo lại nó vào "lệnh sau khi tạo worktree" trong Cài đặt.', {
+                name: r.workflow,
+                path: basename(path),
+              }),
+            );
+          }
+        }
+      },
+      (e) => {
+        setNotice(null);
+        setError(tr("Không tạo được workspace {name}: {error}", { name, error: String(e) }));
+      },
+    );
   }
 
   // Branches ikeTerm named itself take the session's title once a Claude tab there has one.
@@ -542,6 +596,18 @@ export default function App() {
   } = useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError });
 
   const active = shown.find((t) => t.id === activeId);
+  const quickRepo = active?.repo ?? null;
+  useEffect(() => {
+    if (!quickOpen || !quickRepo) return setQuickWorkflows([]);
+    let live = true;
+    invoke<Library>("library_list", { scope: "repo", repo: quickRepo }).then(
+      (lib) => live && setQuickWorkflows(lib.orchestration ? [] : lib.items.filter((i) => i.kind === "workflow").map((i) => ({ name: i.name, description: i.description }))),
+      () => live && setQuickWorkflows([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [quickOpen, quickRepo]);
   /** What ⌘D opens: the preset without a command, else the first one. */
   const shellPreset = presets.find((p) => p.command.length === 0) ?? presets[0];
 
@@ -843,6 +909,7 @@ export default function App() {
                   background={background}
                   onStopBackground={(b) => void stopBackground(b)}
                   worktreeStatus={worktreeStatus}
+                  onRunWorkflow={(r) => setRunTarget({ repo: r ?? repo })}
                   onChanges={(tab) => {
                     selectTab(tab);
                     setChangesOpen(true);
@@ -916,6 +983,8 @@ export default function App() {
               }
               onStop={() => active && stopAgent(active.id)}
               onClose={toggleQuick}
+              workflows={quickWorkflows}
+              onRunWorkflow={(workflow) => active && setRunTarget({ repo: active.repo, workflow, tabId: active.id })}
             />
           )}
           {browserOpen && view !== "office" && !settingsOpen && <BrowserPanel pids={shown.flatMap((t) => (t.pid ? [t.pid] : []))} onClose={toggleBrowser} />}
@@ -1026,6 +1095,7 @@ export default function App() {
             void openRepo();
           }}
         />
+        <RunWorkflowDialog target={runTarget} repos={recent} claudeTabs={claudeTabs} onClose={() => setRunTarget(null)} onRun={runWorkflow} />
         <QuickLaunch open={launchOpen} onOpenChange={setLaunchOpen} presets={presets} repos={recent} onLaunch={addTab} />
         <StatusFooter repo={repo} branch={branch} memory={memory} busyCount={busyCount} maxBusy={maxBusy} tabCount={shown.length} />
       </div>
@@ -1038,6 +1108,8 @@ export default function App() {
           onClose={() => setSettingsOpen(false)}
           onSwitchAccount={(configDir, name) => void switchAccount(configDir, name)}
           initialSection={settingsSection}
+          repos={recent}
+          onRunWorkflow={(repo, workflow) => setRunTarget({ repo, workflow })}
           onSignIn={(configDir) => {
             // A new account signs in in its own tab, like Orca's Add account.
             setSettingsOpen(false);
