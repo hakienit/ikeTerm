@@ -231,7 +231,10 @@ export type ListeningPort = {
 /** A live Claude session no terminal runs, such as `claude --bg`. */
 export type BackgroundSession = {
   sessionId: string;
-  pid: number;
+  /** Claude Code's short id for `claude attach` and `claude stop`, when `claude agents --json` answered. */
+  id?: string | null;
+  /** Unknown for some sessions, such as a `claude --bg --exec` job. */
+  pid: number | null;
   cwd: string;
   name: string | null;
   status: string | null;

@@ -284,3 +284,82 @@ fn digest_runs_mark_monitor_prompts_and_keep_send_message_calls() {
     assert!(!runs[1].monitor);
     assert_eq!(runs[0].sent, [SentMessage { to: "apam".into(), text: "need the staging token".into() }]);
 }
+
+#[test]
+fn agents_json_keeps_background_rows_with_their_short_id() {
+    let out = r#"[{"id":"5ebabc99","cwd":"/w/figeca","kind":"background","startedAt":1795572320605,"sessionId":"5ebabc99-9990","name":"Review","state":"working","pid":7,"status":"busy"},
+                  {"pid":51344,"cwd":"/r","kind":"interactive","startedAt":1,"sessionId":"25bbc474","name":"tab","status":"busy"}]"#;
+    let rows = parse_agents_json(out).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].id.as_deref(), rows[0].pid, rows[0].session_id.as_deref()), (Some("5ebabc99"), Some(7), Some("5ebabc99-9990")));
+    assert!(parse_agents_json("[]").unwrap().is_empty());
+    // an older claude that does not know the flag prints text: the caller falls back to the files
+    assert!(parse_agents_json("error: unknown option '--json'").is_none());
+}
+
+#[test]
+fn session_stamp_changes_when_a_session_file_or_the_roster_changes() {
+    let dir = temp("stamp");
+    let sessions = dir.join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let empty = session_stamp(&dir);
+    fs::write(sessions.join("7.json"), "{}").unwrap();
+    let one = session_stamp(&dir);
+    assert_ne!(empty, one);
+    fs::write(sessions.join("7.abc.key"), "").unwrap();
+    assert_eq!(session_stamp(&dir), one, "key files are not sessions");
+    fs::create_dir_all(dir.join("daemon")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    fs::write(dir.join("daemon").join("roster.json"), "{}").unwrap();
+    assert_ne!(session_stamp(&dir), one);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Needs a real `claude` (2.1.x with agent view). Run: `cargo test real_claude_agents_json -- --ignored`.
+#[test]
+#[ignore]
+fn real_claude_agents_json_answers_and_is_cached() {
+    let claude = PathBuf::from(std::env::var("HOME").unwrap()).join(".claude");
+    let started = std::time::Instant::now();
+    assert!(agents_json(&claude, false).is_some(), "claude agents --json did not answer");
+    let first = started.elapsed();
+    let again = std::time::Instant::now();
+    assert!(agents_json(&claude, false).is_some());
+    assert!(again.elapsed() < first / 4, "the second call should come from the cache");
+}
+
+#[test]
+fn a_json_row_without_a_pid_is_live_while_working_or_blocked() {
+    // as `claude agents --json` printed a running `claude --bg --exec` job: id and state, no pid
+    let rows = parse_agents_json(
+        r#"[{"id":"75d84dc0","cwd":"/r","kind":"background","sessionId":"s-exec","name":"probe","state":"working"},
+            {"id":"aa11","cwd":"/r","kind":"background","sessionId":"s-ask","state":"blocked"},
+            {"id":"5ebabc99","cwd":"/w","kind":"background","sessionId":"s-done","state":"done"},
+            {"id":"bb22","cwd":"/r","kind":"background","sessionId":"s-pid","state":"done","pid":7,"status":"idle"},
+            {"id":"cc33","cwd":"/r","kind":"background","sessionId":"s-gone","state":"working","pid":8,"status":"busy"}]"#,
+    )
+    .unwrap();
+    let live = live_sessions(rows, &HashSet::from([7]));
+    let got: Vec<_> = live.iter().map(|s| (s.session_id.as_str(), s.id.as_deref(), s.pid, s.status.as_deref())).collect();
+    assert_eq!(
+        got,
+        [
+            ("s-exec", Some("75d84dc0"), None, Some("busy")),
+            ("s-ask", Some("aa11"), None, Some("waiting")),
+            ("s-pid", Some("bb22"), Some(7), Some("idle")),
+        ]
+    );
+}
+
+/// Needs a real `claude` and a live `claude --bg --exec 'sleep 120'` started in the account of CLAUDE_CONFIG_DIR.
+/// Run: `cargo test real_claude_bg_exec -- --ignored`. Stops that session.
+#[test]
+#[ignore]
+fn real_claude_bg_exec_is_listed_by_id_and_stopped() {
+    let claude = PathBuf::from(std::env::var("CLAUDE_CONFIG_DIR").unwrap());
+    let live = live_sessions(agents_json(&claude, true).unwrap(), &HashSet::new());
+    let probe = live.iter().find(|s| s.name.as_deref() == Some("iketerm-json-probe")).expect("the probe session is listed");
+    assert_eq!((probe.pid, probe.status.as_deref()), (None, Some("busy")));
+    let id = probe.id.clone().unwrap();
+    assert!(crate::claude::claude_output(&["stop", &id], Some(&claude), std::time::Duration::from_secs(15)).is_some());
+}

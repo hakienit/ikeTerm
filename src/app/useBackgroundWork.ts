@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { tr } from "@/lib/i18n";
 import { useBackgroundSessions } from "@/lib/tracking";
-import type { Activity, AgentInfo, Tab } from "@/types";
+import type { Activity, AgentInfo, BackgroundSession, Tab } from "@/types";
 
 /** Background work: the commands and subagents each agent tab runs, and `--bg` sessions with no tab, with ways to stop them. */
 export function useBackgroundWork(
@@ -30,11 +30,11 @@ export function useBackgroundWork(
       setError(String(e));
     }
   }
-  async function stopBackground(pid: number) {
+  async function stopBackground(session: BackgroundSession) {
     const ok = await confirmDialog(tr("Dừng phiên Claude chạy nền này? Việc đang làm dở sẽ bị ngắt."), { title: tr("Dừng phiên"), kind: "warning" }).catch(
       () => false,
     );
-    if (ok) await invoke("background_session_stop", { pid }).catch((e) => setError(String(e)));
+    if (ok) await invoke("background_session_stop", { id: session.id ?? null, pid: session.pid }).catch((e) => setError(String(e)));
   }
   /** Subagents still running, by tab id, for the sidebar. */
   const runningSubagents = useMemo(

@@ -2912,6 +2912,19 @@ test("the background work panel lists a tab's running command and stops only tha
   await expect(page.getByText("Đã dừng lệnh nền b7.")).toBeVisible();
 });
 
+test("a background session that Claude Code lists without a pid is stopped by its short id", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "s1", name: null } } });
+  await page.evaluate(() => {
+    // as `claude agents --json` reports a running `claude --bg --exec` job: an id and no pid
+    (window as any).__fake.state.background = [{ sessionId: "bg1", id: "75d84dc0", pid: null, cwd: "/r", name: "probe", status: "busy" }];
+  });
+  await openClaudeTab(page);
+  await page.getByRole("button", { name: "Tác vụ nền (1)" }).click({ timeout: 15000 });
+  await page.getByRole("complementary", { name: "Tác vụ nền" }).getByRole("button", { name: "Dừng phiên probe" }).click();
+  await answer(page, true);
+  await expect.poll(async () => (await callsTo(page, "background_session_stop")).map((c) => c.args)).toEqual([{ id: "75d84dc0", pid: null }]);
+});
+
 test("a narrow pane header keeps its title, status and close button inside the pane", async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 600 });
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "s1", name: null } }, tabUsage: { 4000: { cpu: 15, rssKb: 407552 } } });

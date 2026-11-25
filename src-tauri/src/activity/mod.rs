@@ -60,7 +60,10 @@ pub struct ListeningPort {
 #[serde(rename_all = "camelCase")]
 pub struct BackgroundSession {
     pub session_id: String,
-    pub pid: u32,
+    /// Claude Code's short id (`claude attach <id>`, `claude stop <id>`), known when `claude agents --json` answered.
+    pub id: Option<String>,
+    /// Unknown for some rows of `claude agents --json`, such as a `claude --bg --exec` job.
+    pub pid: Option<u32>,
     pub cwd: String,
     pub name: Option<String>,
     pub status: Option<String>,
@@ -77,15 +80,19 @@ struct SubagentMeta {
     tool_use_id: Option<String>,
 }
 
-#[derive(Deserialize, Default)]
+/// A `sessions/<pid>.json` file, a roster worker, or a row of `claude agents --json`: they share these fields.
+#[derive(Deserialize, Default, Clone)]
 #[serde(default, rename_all = "camelCase")]
 struct SessionFile {
+    id: Option<String>,
     pid: Option<u32>,
     session_id: Option<String>,
     cwd: Option<String>,
     kind: Option<String>,
     name: Option<String>,
     status: Option<String>,
+    /// `claude agents --json` only: working, blocked, done, failed or stopped.
+    state: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -363,9 +370,17 @@ pub fn task_stop(pid: u32, task: String) -> Result<usize, String> {
     Ok(targets.len())
 }
 
-/// Ends a `claude --bg` session that no tab runs, with SIGTERM. Only a pid that has a Claude session file is accepted.
+/// Ends a session that no tab runs: `claude stop <id>` when Claude Code gave its short id, else SIGTERM to its pid.
+/// Only a pid that has a Claude session file is accepted.
 #[tauri::command(async)]
-pub fn background_session_stop(app: AppHandle, pid: u32) -> Result<(), String> {
+pub fn background_session_stop(app: AppHandle, id: Option<String>, pid: Option<u32>) -> Result<(), String> {
+    if let Some(id) = id.filter(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_alphanumeric())) {
+        let (claude, set_dir) = active_claude_dir(&app)?;
+        return crate::claude::claude_output(&["stop", &id], set_dir.then_some(claude.as_path()), std::time::Duration::from_secs(15))
+            .map(|_| ())
+            .ok_or_else(|| crate::lang::tr("Claude Code không dừng được phiên này.", "Claude Code could not stop this session."));
+    }
+    let pid = pid.ok_or_else(|| crate::lang::tr("Phiên không có id hay pid.", "The session has no id or pid."))?;
     if cfg!(windows) {
         return Err(crate::lang::tr("Chưa có trên Windows.", "Not available on Windows yet."));
     }
@@ -404,34 +419,96 @@ fn is_session_file(name: &str) -> bool {
     name.strip_suffix(".json").is_some_and(|pid| !pid.is_empty() && pid.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// Live Claude sessions that no terminal runs: `claude --bg` workers and other non-interactive kinds.
+/// Non-interactive sessions from Claude Code's own files: `sessions/<pid>.json` and the supervisor's roster.
+/// Not a stable interface, so only the fallback when `claude agents --json` does not answer.
+fn session_files(claude: &Path) -> Vec<SessionFile> {
+    let mut files: Vec<SessionFile> = fs::read_dir(claude.join("sessions"))
+        .map(|d| d.flatten().filter(|e| is_session_file(&e.file_name().to_string_lossy())).map(|e| e.path()).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|p| serde_json::from_str(&fs::read_to_string(p).ok()?).ok())
+        .filter(|f: &SessionFile| f.kind.as_deref() != Some("interactive"))
+        .collect();
+    if let Some(roster) = fs::read_to_string(claude.join("daemon").join("roster.json")).ok().and_then(|t| serde_json::from_str::<Roster>(&t).ok()) {
+        files.extend(roster.workers.into_values());
+    }
+    files
+}
+
+/// Non-interactive rows of `claude agents --json`, or None when the output is not that JSON (an older `claude`).
+fn parse_agents_json(out: &str) -> Option<Vec<SessionFile>> {
+    let rows: Vec<SessionFile> = serde_json::from_str(out.trim()).ok()?;
+    Some(rows.into_iter().filter(|r| r.kind.as_deref() != Some("interactive")).collect())
+}
+
+/// Changes whenever Claude Code writes a session file or the supervisor's roster: newest modified time and file count.
+fn session_stamp(claude: &Path) -> (u64, usize) {
+    let mut files: Vec<PathBuf> = fs::read_dir(claude.join("sessions"))
+        .map(|d| d.flatten().filter(|e| is_session_file(&e.file_name().to_string_lossy())).map(|e| e.path()).collect())
+        .unwrap_or_default();
+    files.push(claude.join("daemon").join("roster.json"));
+    (files.iter().filter_map(|f| modified_ms(f)).max().unwrap_or(0), files.len())
+}
+
+type AgentsCache = HashMap<PathBuf, ((u64, usize), Option<Vec<SessionFile>>)>;
+static AGENTS: std::sync::Mutex<Option<AgentsCache>> = std::sync::Mutex::new(None);
+
+/// `claude agents --json` for one account, the supported way to read session state from outside Claude Code.
+/// It costs about 0.2 s of CPU, so it runs again only when `session_stamp` changed. None means fall back to the files.
+fn agents_json(claude: &Path, set_dir: bool) -> Option<Vec<SessionFile>> {
+    let stamp = session_stamp(claude);
+    if let Some((was, rows)) = AGENTS.lock().ok()?.get_or_insert_with(HashMap::new).get(claude)
+        && *was == stamp
+    {
+        return rows.clone();
+    }
+    let out = crate::claude::claude_output(&["agents", "--json"], set_dir.then_some(claude), std::time::Duration::from_secs(10));
+    let rows = out.and_then(|o| parse_agents_json(&o));
+    AGENTS.lock().ok()?.get_or_insert_with(HashMap::new).insert(claude.to_path_buf(), (stamp, rows.clone()));
+    rows
+}
+
+/// The config dir of the account claude tabs run with, and whether it needs CLAUDE_CONFIG_DIR (the system one does not).
+fn active_claude_dir(app: &AppHandle) -> Result<(PathBuf, bool), String> {
+    let config = crate::config::load_config(app.clone());
+    let dirs = crate::accounts::claude_dirs(app)?;
+    match crate::accounts::launch_config_dir(true, config.claude_accounts, config.claude_account.as_deref(), &dirs).ok().flatten() {
+        Some(dir) => Ok((dir, true)),
+        None => Ok((dirs[0].clone(), false)),
+    }
+}
+
+/// Which non-interactive sessions are still live, and their status. A row of `claude agents --json` without a pid
+/// counts while its state is working or blocked; any row with a pid counts while that process runs.
+fn live_sessions(files: Vec<SessionFile>, alive: &HashSet<u32>) -> Vec<BackgroundSession> {
+    let mut seen = HashSet::new();
+    files
+        .into_iter()
+        .filter_map(|f| {
+            let session_id = f.session_id?;
+            let live = match f.pid {
+                Some(pid) => alive.contains(&pid),
+                None => matches!(f.state.as_deref(), Some("working" | "blocked")),
+            };
+            let status = f.status.or_else(|| match f.state.as_deref() {
+                Some("blocked") => Some("waiting".into()),
+                Some("working") => Some("busy".into()),
+                _ => None,
+            });
+            (live && seen.insert(session_id.clone())).then_some(BackgroundSession { session_id, id: f.id, pid: f.pid, cwd: f.cwd.unwrap_or_default(), name: f.name, status })
+        })
+        .take(MAX_ITEMS)
+        .collect()
+}
+
+/// Live Claude sessions that no terminal runs, of the account in use: `claude --bg` workers and other non-interactive kinds.
 /// The frontend drops the ones it already shows as tabs.
 #[tauri::command(async)]
 pub fn background_sessions(app: AppHandle) -> Result<Vec<BackgroundSession>, String> {
     let alive: HashSet<u32> = run("ps", &["-Ao", "pid="]).lines().filter_map(|l| l.trim().parse().ok()).collect();
-    let mut files: Vec<SessionFile> = vec![];
-    for claude in crate::accounts::claude_dirs(&app)? {
-        files.extend(
-            fs::read_dir(claude.join("sessions"))
-                .map(|d| d.flatten().filter(|e| is_session_file(&e.file_name().to_string_lossy())).map(|e| e.path()).collect::<Vec<_>>())
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|p| serde_json::from_str(&fs::read_to_string(p).ok()?).ok())
-                .filter(|f: &SessionFile| f.kind.as_deref() != Some("interactive")),
-        );
-        if let Some(roster) = fs::read_to_string(claude.join("daemon").join("roster.json")).ok().and_then(|t| serde_json::from_str::<Roster>(&t).ok()) {
-            files.extend(roster.workers.into_values());
-        }
-    }
-    let mut seen = HashSet::new();
-    Ok(files
-        .into_iter()
-        .filter_map(|f| {
-            let (pid, session_id) = (f.pid?, f.session_id?);
-            (alive.contains(&pid) && seen.insert(session_id.clone())).then_some(BackgroundSession { session_id, pid, cwd: f.cwd.unwrap_or_default(), name: f.name, status: f.status })
-        })
-        .take(MAX_ITEMS)
-        .collect())
+    let (claude, set_dir) = active_claude_dir(&app)?;
+    let files = agents_json(&claude, set_dir).unwrap_or_else(|| session_files(&claude));
+    Ok(live_sessions(files, &alive))
 }
 
 mod digest;

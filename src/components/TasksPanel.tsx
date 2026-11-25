@@ -19,7 +19,7 @@ type Props = {
   /** Esc to the agent: ends its turn, which also stops the subagents it runs. */
   onStopTurn: (id: string) => void;
   onStopTask: (tab: Tab, taskId: string) => Promise<void>;
-  onStopBackground: (pid: number) => Promise<void>;
+  onStopBackground: (session: BackgroundSession) => Promise<void>;
   onClose: () => void;
 };
 
@@ -152,7 +152,7 @@ export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, 
                   className="text-state-error"
                   disabled={stopping === b.sessionId}
                   aria-label={tr("Dừng phiên {name}", { name: b.name ?? b.sessionId.slice(0, 8) })}
-                  onClick={() => void stop(b.sessionId, () => onStopBackground(b.pid))}
+                  onClick={() => void stop(b.sessionId, () => onStopBackground(b))}
                 >
                   {stopping === b.sessionId ? <LoaderCircle className="animate-spin" /> : <CircleStop />}
                 </Button>

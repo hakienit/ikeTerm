@@ -83,6 +83,35 @@ fn is_tested(version: &str) -> bool {
     TESTED.contains(&major_minor.as_str())
 }
 
+/// Runs `claude <args>` for one account (None: the system one) and returns its stdout.
+/// None when it fails, exits non-zero, or runs past `timeout` (it is killed then).
+pub(crate) fn claude_output(args: &[&str], config_dir: Option<&std::path::Path>, timeout: Duration) -> Option<String> {
+    let mut cmd = claude_base();
+    if let Some(dir) = config_dir {
+        cmd.env("CLAUDE_CONFIG_DIR", dir);
+    }
+    let mut child = cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut pipe = child.stdout.take()?;
+    let reader = thread::spawn(move || {
+        let mut out = String::new();
+        pipe.read_to_string(&mut out).ok().map(|_| out)
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        if let Some(status) = child.try_wait().ok()? {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let out = reader.join().ok()??;
+    status.success().then_some(out)
+}
+
 /// The installed Claude Code version, or None when `claude` is missing or answers something else.
 #[tauri::command(async)]
 pub fn claude_version() -> Option<ClaudeVersion> {
