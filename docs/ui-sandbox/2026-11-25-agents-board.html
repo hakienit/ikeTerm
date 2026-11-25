@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agents board draft</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --shell: #8b8bf7; --error: #f87171; --idle: #6b6b80;
+    --ext: #38bdf8; --a2a: #3ecf8e; --msg: #c084fc; --review: #60a5fa;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; }
+  .seg { display: inline-flex; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--mut); padding: 4px 12px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  label.chk { display: flex; gap: 6px; align-items: center; color: var(--mut); font-size: 12px; }
+  .spacer { flex: 1; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; white-space: nowrap; cursor: pointer; }
+  .chip.ext { color: var(--ext); background: color-mix(in srgb, var(--ext) 12%, transparent); }
+  .chip.a2a { color: var(--a2a); background: color-mix(in srgb, var(--a2a) 12%, transparent); }
+  .chip.msg { color: var(--msg); background: color-mix(in srgb, var(--msg) 12%, transparent); }
+  .chip.git { color: var(--review); background: color-mix(in srgb, var(--review) 12%, transparent); }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 2px 9px; font: inherit; font-size: 11px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  button.b.ghost { border-color: transparent; background: none; color: var(--mut); }
+  button.icon { background: none; border: 0; color: var(--mut); cursor: pointer; width: 24px; height: 24px; border-radius: 6px; font-size: 13px; }
+  button.icon:hover { background: var(--line); color: var(--text); }
+
+  /* board */
+  .board { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 12px; padding: 0 16px 24px; align-items: start; }
+  .col { background: color-mix(in srgb, var(--card) 55%, transparent); border-radius: 12px; padding: 6px; min-width: 0; }
+  .col h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 8px 10px; font-size: 13px; }
+  .col h2 .count { margin-left: auto; font-weight: 400; }
+  .col .empty { padding: 14px 8px; color: var(--mut); font-size: 12px; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
+  .card { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; margin-bottom: 6px; cursor: pointer; }
+  .card:hover { border-color: #3a3a55; }
+  .card.waiting { border-color: color-mix(in srgb, var(--waiting) 55%, var(--line)); background: color-mix(in srgb, var(--waiting) 6%, var(--card)); }
+  .card .top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .card .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .card .time { margin-left: auto; font-size: 11px; color: var(--mut); font-variant-numeric: tabular-nums; flex: none; }
+  .card .meta { display: flex; gap: 6px; align-items: center; margin-top: 2px; color: var(--mut); font-size: 11px; min-width: 0; }
+  .card .meta span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .what { margin-top: 6px; font-size: 12px; color: color-mix(in srgb, var(--text) 85%, transparent); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .card.waiting .what { color: var(--waiting); }
+  .card .row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; align-items: center; }
+  .card .acts { position: absolute; top: 5px; right: 5px; display: none; gap: 2px; background: var(--card); border-radius: 6px; }
+  .card:hover .acts, .card:focus-within .acts { display: flex; }
+  .card:hover .time, .card:focus-within .time { visibility: hidden; }
+  .tag { font-size: 10px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--line); color: var(--mut); }
+
+  /* list (today's view, simplified) */
+  .list { padding: 0 16px 24px; display: grid; gap: 12px; max-width: 1100px; }
+  .grp { background: color-mix(in srgb, var(--card) 55%, transparent); border-radius: 12px; padding: 6px; }
+  .grp h2 { margin: 0; padding: 8px; font-size: 13px; display: flex; gap: 8px; align-items: center; }
+  .li { display: grid; grid-template-columns: minmax(8rem, 12rem) minmax(5rem, 8rem) 1fr auto; gap: 12px; align-items: center; padding: 7px 10px; border-radius: 8px; }
+  .li:hover { background: var(--card); }
+  .li .t { display: flex; gap: 8px; align-items: center; font-weight: 500; overflow: hidden; white-space: nowrap; }
+  .li .n { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--line); padding: 7px 14px; border-radius: 10px; font-size: 12px; display: none; }
+
+  @media (max-width: 1060px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 620px) {
+    .board { grid-template-columns: 1fr; }
+    .li { grid-template-columns: 1fr auto; }
+    .li .b2 { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="note">
+  <b>Draft mục 2 (2026-11-25): board theo trạng thái.</b> Agents view thêm nút <b>Danh sách | Board</b>; app nhớ lựa chọn.
+  Bốn cột suy từ trạng thái thật: <b>Cần bạn</b> (chờ quyền hoặc trả lời), <b>Đang chạy</b> (busy hoặc lệnh nền),
+  <b>Chờ review</b> (rảnh, worktree còn thay đổi chưa commit hoặc commit chưa push), <b>Xong</b> (rảnh và sạch, hoặc tab đã thoát).
+  Không kéo thả. Thẻ gồm tab Claude và phiên <span class="mono">--bg</span> không có tab. Bấm thẻ mở flow như bấm dòng.
+  Dữ liệu mẫu, không đọc gì thật.
+</div>
+
+<div class="bar">
+  <div class="seg" role="group" aria-label="Cách xem">
+    <button type="button" data-view="list" aria-pressed="false">Danh sách</button>
+    <button type="button" data-view="board" aria-pressed="true">Board</button>
+  </div>
+  <div class="seg" role="group" aria-label="Phạm vi">
+    <button type="button" data-scope="all" aria-pressed="true">Tất cả repo</button>
+    <button type="button" data-scope="repo" aria-pressed="false">Repo này</button>
+  </div>
+  <label class="chk"><input type="checkbox" id="hide"> Ẩn session rảnh quá 1 giờ</label>
+  <span class="spacer"></span>
+  <span class="mut" id="count" style="font-size:12px"></span>
+</div>
+
+<main id="view"></main>
+<div id="toast" role="status"></div>
+
+<script>
+const COLS = [
+  { key: "you", title: "Cần bạn", color: "var(--waiting)", empty: "Không ai chờ bạn" },
+  { key: "run", title: "Đang chạy", color: "var(--busy)", empty: "Không agent nào đang chạy" },
+  { key: "review", title: "Chờ review", color: "var(--review)", empty: "Không có thay đổi chờ xem" },
+  { key: "done", title: "Xong", color: "var(--idle)", empty: "Chưa có" },
+];
+// Sample sessions. `git`: uncommitted files and unpushed commits of the tab's worktree.
+const S = [
+  { id: 1, title: "Sửa lỗi đăng nhập SSO", repo: "hba-fe", branch: "fix/sso-redirect", status: "waiting", waitingFor: "permission prompt", what: "Bash: npm run test -- sso.spec.ts", since: 2, links: [{ k: "ext", t: "← Jira HBA-812" }] },
+  { id: 2, title: "Review develop", repo: "hba-fe", branch: "figeca", status: "waiting", waitingFor: "input needed", what: "Hỏi: giữ API cũ cho mobile hay bỏ luôn?", since: 9, links: [{ k: "a2a", t: "→ test-bench" }] },
+  { id: 3, title: "Agents board", repo: "ikeTerm", branch: "main", status: "busy", what: "Implement · 2 agent đang chạy", since: 4, phase: true, links: [] },
+  { id: 4, title: "flaky-test-fix", repo: "ikeTerm", branch: "", status: "busy", bg: true, what: "Phiên nền (--bg), không có tab", since: 12, links: [] },
+  { id: 5, title: "npm run dev", repo: "aurora-admin", branch: "feat/table", status: "shell", what: "Lệnh nền đang chạy: vite (cổng 5173)", since: 31, links: [] },
+  { id: 6, title: "Bảng phân quyền", repo: "aurora-admin", branch: "feat/roles", status: "idle", what: "Đã thêm cột quyền và test", since: 18, git: { files: 7, unpushed: 0 }, links: [{ k: "msg", t: "SendMessage → hba-fe" }] },
+  { id: 7, title: "Refactor monitor", repo: "ikeTerm", branch: "refactor/monitor", status: "idle", what: "Xong 3 commit, chưa push", since: 42, git: { files: 0, unpushed: 3 }, links: [] },
+  { id: 8, title: "Docs đối thủ", repo: "ikeTerm", branch: "main", status: "idle", what: "Đã viết báo cáo 2026-11-25", since: 75, git: { files: 0, unpushed: 0 }, links: [] },
+  { id: 9, title: "Thử login", repo: "pet-tracker", branch: "", status: "exited", what: "Đã thoát", since: 130, links: [] },
+];
+const state = { view: "board", scope: "all", hide: false };
+try { state.view = localStorage.getItem("agents-view") || "board"; } catch {}
+
+const col = (s) =>
+  s.status === "waiting" ? "you"
+  : s.status === "busy" || s.status === "shell" ? "run"
+  : s.status === "idle" && s.git && (s.git.files || s.git.unpushed) ? "review"
+  : "done";
+const dotColor = (s) => ({ waiting: "var(--waiting)", busy: "var(--busy)", shell: "var(--shell)" })[s.status] || "var(--idle)";
+const ago = (m) => (m < 60 ? m + " ph" : Math.floor(m / 60) + " g " + (m % 60) + " ph");
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+function toast(t) { const el = document.getElementById("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => (el.style.display = "none"), 1800); }
+
+function shown() {
+  return S.filter((s) => state.scope === "all" || s.repo === "ikeTerm").filter((s) => !(state.hide && (s.status === "idle" || s.status === "exited") && s.since > 60));
+}
+
+function card(s) {
+  const perm = s.status === "waiting" && /permission/.test(s.waitingFor)
+    ? `<div class="row"><button class="b primary" data-act="Cho phép">Cho phép</button><button class="b" data-act="Luôn cho phép">Luôn cho phép</button><button class="b ghost" data-act="Từ chối">Từ chối</button></div>` : "";
+  const git = s.git && (s.git.files || s.git.unpushed)
+    ? `<span class="chip git" data-act="Mở panel Thay đổi" title="Mở panel Thay đổi">${[s.git.files ? s.git.files + " file chưa commit" : "", s.git.unpushed ? s.git.unpushed + " commit chưa push" : ""].filter(Boolean).join(" · ")}</span>` : "";
+  const links = s.links.map((l) => `<span class="chip ${l.k}" data-act="Mở flow, chọn liên kết">${esc(l.t)}</span>`).join("");
+  const chips = git || links ? `<div class="row">${git}${links}</div>` : "";
+  const ctl = s.status === "exited" ? "" : s.status === "idle"
+    ? `<button class="icon" title="Tiếp tục" aria-label="Tiếp tục ${esc(s.title)}" data-act="Gửi “tiếp tục”">▶</button>`
+    : `<button class="icon" title="Dừng" aria-label="Dừng ${esc(s.title)}" data-act="${s.bg ? "claude stop <id>" : "Dừng agent (Esc)"}">■</button>`;
+  const open = s.bg ? "" : `<button class="icon" title="Mở terminal" aria-label="Mở ${esc(s.title)}" data-act="Mở tab terminal">⌘</button>`;
+  return `<article class="card ${s.status === "waiting" ? "waiting" : ""}" tabindex="0" aria-label="${esc(s.title)}" data-open="${s.id}">
+    <div class="top"><span class="dot" style="background:${dotColor(s)}"></span><span class="title">${esc(s.title)}</span><span class="time">${ago(s.since)}</span></div>
+    <div class="meta"><span>${esc(s.repo)}</span>${s.branch ? `<span class="mono">${esc(s.branch)}</span>` : ""}${s.bg ? `<span class="tag">--bg</span>` : ""}</div>
+    <div class="what">${esc(s.status === "waiting" ? (s.waitingFor === "permission prompt" ? "Chờ quyền · " : "Chờ trả lời · ") + s.what : s.what)}</div>
+    ${perm}${chips}
+    <div class="acts">${ctl}${open}</div>
+  </article>`;
+}
+
+function board(list) {
+  return `<div class="board">${COLS.map((c) => {
+    const cards = list.filter((s) => col(s) === c.key).sort((a, b) => b.since - a.since);
+    return `<section class="col" aria-label="${c.title}"><h2><span class="dot" style="background:${c.color}"></span>${c.title}<span class="count mut">${cards.length}</span></h2>
+      ${cards.length ? cards.map(card).join("") : `<div class="empty">${c.empty}</div>`}</section>`;
+  }).join("")}</div>`;
+}
+
+function listView(list) {
+  const repos = [...new Set(list.map((s) => s.repo))];
+  return `<div class="list">${repos.map((r) => `<section class="grp"><h2>${esc(r)}</h2>${list.filter((s) => s.repo === r).map((s) =>
+    `<div class="li" data-open="${s.id}"><span class="t"><span class="dot" style="background:${dotColor(s)}"></span>${esc(s.title)}</span><span class="mono mut b2">${esc(s.branch)}</span><span class="n">${esc(s.what)}</span><span class="mut" style="font-size:11px">${ago(s.since)}</span></div>`).join("")}</section>`).join("")}
+    <p class="mut" style="font-size:12px">Danh sách hiện tại giữ nguyên (vẽ gọn ở đây để so sánh).</p></div>`;
+}
+
+function render() {
+  const list = shown();
+  document.getElementById("view").innerHTML = state.view === "board" ? board(list) : listView(list);
+  document.getElementById("count").textContent = `${list.length}/${S.length} session`;
+  document.querySelectorAll("[data-view]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === state.view));
+  document.querySelectorAll("[data-scope]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.scope === state.scope));
+}
+
+document.addEventListener("click", (e) => {
+  const v = e.target.closest("[data-view]");
+  if (v) { state.view = v.dataset.view; try { localStorage.setItem("agents-view", state.view); } catch {} return render(); }
+  const sc = e.target.closest("[data-scope]");
+  if (sc) { state.scope = sc.dataset.scope; return render(); }
+  const act = e.target.closest("[data-act]");
+  if (act) { e.stopPropagation(); return toast(act.dataset.act); }
+  const o = e.target.closest("[data-open]");
+  if (o) toast("Mở flow của “" + S.find((s) => s.id == o.dataset.open).title + "”");
+});
+document.addEventListener("keydown", (e) => {
+  const o = e.target.closest && e.target.closest(".card[data-open]");
+  if (o && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toast("Mở flow của “" + S.find((s) => s.id == o.dataset.open).title + "”"); }
+});
+document.getElementById("hide").addEventListener("change", (e) => { state.hide = e.target.checked; render(); });
+render();
+</script>
+</body>
+</html>

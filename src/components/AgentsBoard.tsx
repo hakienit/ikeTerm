@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, MessageSquare, Play, Plus, SendHorizontal, Square, SquareTerminal } from "lucide-react";
 import { StatusPill, elapsed, queueNote, statusLabel, useNow } from "@/components/AgentStatus";
 import { LINE_COLORS, LinkGraph, WorkflowLines } from "@/components/agents/FlowLines";
-import { basename, branchOf } from "@/lib/worktrees";
+import { basename, branchOf, tabDir } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import {
@@ -22,7 +22,18 @@ import { tr } from "@/lib/i18n";
 import { tail } from "@/lib/terminals";
 import { usePoll } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
-import { needsYou, type Activity, type AgentInfo, type FlowLink, type FlowState, type SessionDigest, type Tab, type Worktree } from "@/types";
+import {
+  needsYou,
+  type Activity,
+  type AgentInfo,
+  type BackgroundSession,
+  type FlowLink,
+  type FlowState,
+  type SessionDigest,
+  type Tab,
+  type Worktree,
+  type WorktreeStatus,
+} from "@/types";
 
 type Props = {
   /** Claude tabs of every repo. */
@@ -47,7 +58,23 @@ type Props = {
   /** Running background commands and subagents of a tab. */
   tasksOf?: (id: string) => number;
   onTasks?: () => void;
+  /** `--bg` sessions no tab runs: cards on the board. */
+  background?: BackgroundSession[];
+  onStopBackground?: (session: BackgroundSession) => void;
+  /** Changed files and ahead count by worktree path: an idle tab with either waits for review. */
+  worktreeStatus?: Record<string, WorktreeStatus>;
+  /** Opens the Changes panel of a tab's worktree. */
+  onChanges?: (tab: Tab) => void;
 };
+
+type Column = "you" | "run" | "review" | "done";
+const COLUMNS: { key: Column; title: string; dot: string; empty: string }[] = [
+  { key: "you", title: "Cần bạn", dot: "bg-state-waiting", empty: "Không ai chờ bạn" },
+  { key: "run", title: "Đang chạy", dot: "bg-state-busy", empty: "Không agent nào đang chạy" },
+  { key: "review", title: "Chờ review", dot: "bg-state-shell", empty: "Không có thay đổi chờ xem" },
+  { key: "done", title: "Xong", dot: "bg-muted-foreground", empty: "Chưa có" },
+];
+const LAYOUT_KEY = "iketerm.agentsLayout";
 
 const TAIL_LINES = 6;
 const POLL_MS = 2000;
@@ -199,6 +226,21 @@ export function AgentsBoard(props: Props) {
   const { tabs, repo, agents, worktrees, queued, activity, onOpen, onStop, onSend, onError, tasksOf, onTasks } = props;
   const now = useNow();
   const [scope, setScope] = useState<"all" | "repo">("all");
+  const [layout, setLayout] = useState<"list" | "board">(() => {
+    try {
+      return localStorage.getItem(LAYOUT_KEY) === "board" ? "board" : "list";
+    } catch {
+      return "list";
+    }
+  });
+  const pickLayout = (next: "list" | "board") => {
+    setLayout(next);
+    try {
+      localStorage.setItem(LAYOUT_KEY, next);
+    } catch {
+      // the choice is only a convenience
+    }
+  };
   const [hideIdle, setHideIdle] = useState(false);
   const [selected, setSelected] = useState<{ tab: string; link: string | null } | null>(null);
   const [digests, setDigests] = useState<Record<string, SessionDigest>>({});
@@ -277,7 +319,8 @@ export function AgentsBoard(props: Props) {
     );
   };
 
-  if (tabs.length === 0) {
+  const background = (props.background ?? []).filter((b) => scope === "all" || (repo !== null && (b.cwd === repo || b.cwd.startsWith(repo + "/"))));
+  if (tabs.length === 0 && background.length === 0) {
     return (
       <Empty className="absolute inset-0 bg-background">
         <EmptyHeader>
@@ -320,6 +363,162 @@ export function AgentsBoard(props: Props) {
     );
   }
 
+  /** The column of a tab: waiting on you, working, idle with changes to review (uncommitted or unpushed), or done. */
+  const columnOf = (t: Tab): Column => {
+    const a = agents[t.id];
+    if (t.exited) return "done";
+    if (needsYou(a)) return "you";
+    if (rank(a) === 1) return "run";
+    const git = props.worktreeStatus?.[tabDir(t) ?? ""];
+    return git && (git.changed > 0 || (git.ahead ?? 0) > 0) ? "review" : "done";
+  };
+  const gitNote = (git: WorktreeStatus) =>
+    [
+      git.changed > 0 ? tr("{count} file chưa commit", { count: git.changed }) : "",
+      (git.ahead ?? 0) > 0 ? tr("{count} commit chưa push", { count: git.ahead ?? 0 }) : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  const tabCard = (t: Tab) => {
+    const agent = agents[t.id];
+    const run = liveRun(actOf(t)?.workflows);
+    const phase = run && workflowColumns(run).find((c) => c.state === "running");
+    const note = t.exited
+      ? tr("Đã thoát")
+      : needsYou(agent)
+        ? (agent?.waitingFor ?? tr("Cần bạn"))
+        : phase
+          ? tr("{phase} · {count} agent đang chạy", { phase: phase.title, count: phase.cards.filter((c) => c.state === "running").length })
+          : (digests[t.id]?.runs.at(-1)?.prompt ?? "");
+    const git = columnOf(t) === "review" ? props.worktreeStatus?.[tabDir(t) ?? ""] : undefined;
+    const ins = links.filter((l) => l.to.tabId === t.id),
+      outs = links.filter((l) => l.from.tabId === t.id);
+    const openFlow = (link: string | null = null) => setSelected({ tab: t.id, link });
+    return (
+      <article
+        key={t.id}
+        data-testid="agent-card"
+        aria-label={t.title}
+        className={cn(
+          "group relative mb-1.5 flex flex-col gap-1 rounded-lg border bg-card px-2.5 py-2",
+          needsYou(agent) && "border-state-waiting/50 bg-state-waiting/6",
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => openFlow()}
+          aria-label={tr("Xem flow của {title}", { title: t.title })}
+          className="flex min-w-0 cursor-pointer flex-col gap-1 text-left outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
+            <span
+              aria-hidden
+              className={cn("size-2 shrink-0 rounded-full", needsYou(agent) ? "bg-state-waiting" : rank(agent) === 1 ? "bg-state-busy" : "bg-muted-foreground")}
+            />
+            <span className="truncate text-[13px] font-semibold">{t.title}</span>
+            <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums group-focus-within:invisible group-hover:invisible">
+              {elapsed(agent?.since, now)}
+            </span>
+          </span>
+          <span className="flex min-w-0 gap-1.5 text-[11px] text-muted-foreground">
+            {t.repo && <span className="truncate">{basename(t.repo)}</span>}
+            <span className="truncate font-mono">{run?.name || branchOf(t, worktrees) || ""}</span>
+          </span>
+          {note && <span className={cn("line-clamp-2 text-xs", needsYou(agent) ? "text-state-waiting" : "text-foreground/85")}>{note}</span>}
+        </button>
+        {(permission(t) || git || ins.length + outs.length > 0 || t.id in queued) && (
+          <span className="relative z-10 flex flex-wrap items-center gap-1.5 pt-1">
+            {permission(t)}
+            {t.id in queued && (
+              <span title={agent ? queueNote(agent.status) : undefined} className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell">
+                {tr("1 prompt chờ")}
+              </span>
+            )}
+            {git && (
+              <button
+                type="button"
+                onClick={() => props.onChanges?.(t)}
+                title={tr("Mở panel Thay đổi")}
+                className="cursor-pointer rounded-full bg-state-shell/12 px-2 py-0.5 text-[11px] text-state-shell"
+              >
+                {gitNote(git)}
+              </button>
+            )}
+            {ins.map((l) => (
+              <LinkChip key={`in-${l.id}`} link={l} dir="in" now={now} onClick={() => openFlow(l.id)} />
+            ))}
+            {outs.map((l) => (
+              <LinkChip key={`out-${l.id}`} link={l} dir="out" now={now} onClick={() => openFlow(l.id)} />
+            ))}
+          </span>
+        )}
+        <span className="absolute top-1 right-1 z-10 hidden items-center rounded-md bg-card group-focus-within:flex group-hover:flex">
+          {control(t)}
+          <Button variant="ghost" size="icon-sm" aria-label={tr("Mở {title}", { title: t.title })} title={tr("Mở terminal")} onClick={() => onOpen(t)}>
+            <SquareTerminal />
+          </Button>
+        </span>
+      </article>
+    );
+  };
+  const backgroundCard = (b: BackgroundSession) => {
+    const name = b.name ?? b.sessionId.slice(0, 8);
+    return (
+      <article key={b.sessionId} data-testid="agent-card" aria-label={name} className="group relative mb-1.5 flex flex-col gap-1 rounded-lg border bg-card px-2.5 py-2">
+        <span className="flex min-w-0 items-center gap-2">
+          <span aria-hidden className={cn("size-2 shrink-0 rounded-full", b.status === "waiting" ? "bg-state-waiting" : "bg-state-busy")} />
+          <span className="truncate text-[13px] font-semibold">{name}</span>
+        </span>
+        <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+          <span className="truncate">{basename(b.cwd)}</span>
+          <span className="rounded border px-1 font-mono text-[10px]">--bg</span>
+        </span>
+        <span className="text-xs text-foreground/85">{tr("Phiên nền, không có tab")}</span>
+        {props.onStopBackground && (
+          <span className="absolute top-1 right-1 hidden rounded-md bg-card group-focus-within:flex group-hover:flex">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground hover:text-state-error"
+              aria-label={tr("Dừng phiên {name}", { name })}
+              title={tr("Dừng phiên")}
+              onClick={() => props.onStopBackground?.(b)}
+            >
+              <Square />
+            </Button>
+          </span>
+        )}
+      </article>
+    );
+  };
+  /** Four columns by state, never dragged: the state is Claude Code's and git's. The longest in its state comes first. */
+  const board = () => {
+    const cards = shown.map((t) => ({ column: columnOf(t), since: agents[t.id]?.since ?? Infinity, node: tabCard(t) }));
+    for (const b of background) cards.push({ column: b.status === "waiting" ? "you" : "run", since: Infinity, node: backgroundCard(b) });
+    return (
+      <div className="grid grid-cols-4 items-start gap-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
+        {COLUMNS.map((c) => {
+          const list = cards.filter((x) => x.column === c.key).sort((a, b) => a.since - b.since);
+          return (
+            <section key={c.key} aria-label={tr(c.title)} className="min-w-0 rounded-xl bg-card/60 p-1.5">
+              <h2 className="flex items-center gap-2 px-2 pt-1.5 pb-2.5 text-sm font-semibold">
+                <span aria-hidden className={cn("size-2 rounded-full", c.dot)} />
+                {tr(c.title)}
+                <span className="ml-auto text-xs font-normal text-muted-foreground">{list.length}</span>
+              </h2>
+              {list.length > 0 ? (
+                list.map((x) => x.node)
+              ) : (
+                <p className="rounded-lg border border-dashed px-2 py-3.5 text-center text-xs text-muted-foreground">{tr(c.empty)}</p>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    );
+  };
+
   const shown = tabs
     .filter((t) => scope === "all" || t.repo === repo)
     .filter((t) => !(hideIdle && rank(agents[t.id]) === 2 && now - (agents[t.id]?.since ?? 0) > IDLE_HIDE_MS));
@@ -329,8 +528,21 @@ export function AgentsBoard(props: Props) {
   }));
   return (
     <div className="absolute inset-0 overflow-auto bg-background p-4">
-      <div className="mx-auto flex max-w-6xl flex-col gap-4">
+      <div className={cn("mx-auto flex flex-col gap-4", layout === "list" && "max-w-6xl")}>
         <div className="flex flex-wrap items-center gap-3">
+          <div role="group" aria-label={tr("Cách xem")} className="inline-flex rounded-lg border p-0.5">
+            {(["list", "board"] as const).map((l) => (
+              <button
+                key={l}
+                type="button"
+                aria-pressed={layout === l}
+                onClick={() => pickLayout(l)}
+                className="rounded-md px-3 py-1 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+              >
+                {l === "list" ? tr("Danh sách") : tr("Board")}
+              </button>
+            ))}
+          </div>
           <div role="group" aria-label={tr("Phạm vi")} className="inline-flex rounded-lg border p-0.5">
             {(["all", "repo"] as const).map((s) => (
               <button
@@ -350,8 +562,9 @@ export function AgentsBoard(props: Props) {
           </label>
           <span className="ml-auto text-xs text-muted-foreground">{tr("{shown}/{total} session", { shown: shown.length, total: tabs.length })}</span>
         </div>
-        {groups.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có session nào khớp bộ lọc.")}</p>}
-        {groups.map((g) => {
+        {layout === "list" && groups.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có session nào khớp bộ lọc.")}</p>}
+        {layout === "board" && board()}
+        {layout === "list" && groups.map((g) => {
           const name = g.repo ? basename(g.repo) : tr("Không thuộc repo");
           const waiting = g.tabs.filter((t) => rank(agents[t.id]) === 0).length;
           const working = g.tabs.filter((t) => rank(agents[t.id]) === 1).length;

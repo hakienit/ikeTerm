@@ -840,6 +840,13 @@ export default function App() {
                   onError={setError}
                   tasksOf={runningTasks}
                   onTasks={() => setTasksOpen(true)}
+                  background={background}
+                  onStopBackground={(b) => void stopBackground(b)}
+                  worktreeStatus={worktreeStatus}
+                  onChanges={(tab) => {
+                    selectTab(tab);
+                    setChangesOpen(true);
+                  }}
                 />
               )}
               {view === "terminal" && visible.length === 0 && (

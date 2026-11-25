@@ -453,3 +453,11 @@ and the ways to open it). Sample data only; nothing reads files.
 
 Known gaps: no real parsing or highlighting (the samples are written out); the split, tab close and mode toggles are
 drawn but only the tabs and the menu work; not checked on a narrow window beyond the stacked layout.
+
+`2026-11-25-agents-board.html`: draft for item 2 of the Multica proposals (`docs/competitors/2026-11-25.md`). The Agents view
+gets a Danh sách | Board switch, remembered. The board has four columns derived from real state, never dragged: Cần bạn
+(waiting on permission or an answer), Đang chạy (busy or a background command), Chờ review (idle, and the worktree has
+uncommitted files or unpushed commits), Xong (idle and clean, or the tab exited). Cards are Claude tabs and `--bg`
+sessions without a tab; a card shows repo, branch, what it does or waits for, time in that state, permission buttons,
+a git chip that opens the Changes panel, and link chips. Hover shows stop or continue and open terminal. Sample data
+only; buttons show a toast.

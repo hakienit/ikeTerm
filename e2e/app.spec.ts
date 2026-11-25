@@ -2925,6 +2925,42 @@ test("a background session that Claude Code lists without a pid is stopped by it
   await expect.poll(async () => (await callsTo(page, "background_session_stop")).map((c) => c.args)).toEqual([{ id: "75d84dc0", pid: null }]);
 });
 
+test("the Agents board sorts sessions into four state columns, with --bg sessions and the worktree's changes to review", async ({ page }) => {
+  await boot(page, {
+    agents: {
+      4000: { status: "busy", sessionId: "a", name: null },
+      4001: { status: "waiting", waitingFor: "permission prompt", sessionId: "b", name: null },
+      4002: { status: "idle", sessionId: "c", name: null },
+    },
+    worktreeStatus: { "/r/app": { changed: 2, ahead: 1, behind: 0 } },
+    background: [{ sessionId: "bg1", id: "75d84dc0", pid: null, cwd: "/r/app", name: "probe", status: "busy" }],
+  });
+  await openClaudeTab(page);
+  await openClaudeTab(page);
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Board" }).click();
+  const column = (name: string) => page.locator("main").getByRole("region", { name, exact: true });
+  await expect(column("Cần bạn").getByTestId("agent-card")).toHaveCount(1, { timeout: 8000 });
+  await expect(column("Cần bạn")).toContainText("permission prompt");
+  await expect(column("Cần bạn").getByRole("button", { name: "Cho phép", exact: true })).toBeVisible();
+  // the busy tab and the --bg session that no tab runs
+  await expect(column("Đang chạy").getByTestId("agent-card")).toHaveCount(2);
+  await expect(column("Xong")).toContainText("Chưa có");
+  // the idle tab's worktree has uncommitted files and an unpushed commit: it waits for review, and the chip opens the Changes panel
+  const review = column("Chờ review");
+  await expect(review.getByTestId("agent-card")).toHaveCount(1);
+  // the board is remembered
+  expect(await page.evaluate(() => localStorage.getItem("iketerm.agentsLayout"))).toBe("board");
+  const probe = column("Đang chạy").getByRole("article", { name: "probe" });
+  await probe.hover();
+  await probe.getByRole("button", { name: "Dừng phiên probe" }).click();
+  await answer(page, true);
+  await expect.poll(async () => (await callsTo(page, "background_session_stop")).map((c) => c.args)).toEqual([{ id: "75d84dc0", pid: null }]);
+  await review.getByRole("button", { name: "2 file chưa commit · 1 commit chưa push" }).click();
+  await expect(page.getByRole("complementary", { name: "Panel thay đổi" })).toBeVisible();
+});
+
 test("a narrow pane header keeps its title, status and close button inside the pane", async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 600 });
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "s1", name: null } }, tabUsage: { 4000: { cpu: 15, rssKb: 407552 } } });
