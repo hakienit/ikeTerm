@@ -12,7 +12,8 @@ test("with WebGL on, the Agents board's Open button reaches the tab", async ({ p
   await page.getByRole("option", { name: "Claude" }).first().click();
   const toggle = page.getByRole("group", { name: "Chế độ xem" });
   await toggle.getByRole("button", { name: "Agents" }).click();
-  await page.getByTestId("agent-card").getByRole("button", { name: /^Mở/ }).click({ timeout: 5000 });
-  await expect(page.getByTestId("agent-card")).toHaveCount(0);
+  await page.getByTestId("agent-row").click({ timeout: 5000 });
+  await page.getByRole("button", { name: /^Mở / }).click({ timeout: 5000 });
+  await expect(page.getByTestId("agent-row")).toHaveCount(0);
   await expect(toggle.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
 });

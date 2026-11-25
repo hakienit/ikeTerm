@@ -139,6 +139,8 @@ export type Subagent = {
   background: boolean;
   finished: boolean;
   lastActivity: number | null;
+  /** The Agent tool call that started it: matches a `DigestRun.agentCalls` entry when the main session asked for it. */
+  toolUseId?: string | null;
 };
 
 /** A background Bash or Monitor command and its last printed lines. */
@@ -154,7 +156,62 @@ export type BackgroundTask = {
 export type Activity = {
   subagents: Subagent[];
   tasks: BackgroundTask[];
+  /** The session's Workflow runs, newest first. */
+  workflows?: WorkflowRun[];
 };
+
+/** "running", "done", "failed", or "stopped" when its run ended first. */
+export type FlowState = "running" | "done" | "failed" | "stopped" | "queued";
+
+/** One agent a Workflow script ran. */
+export type WorkflowAgent = {
+  id: string;
+  label: string;
+  agentType: string;
+  phase: string;
+  state: FlowState;
+  model: string | null;
+  tokens: number | null;
+  toolCalls: number | null;
+  durationMs: number | null;
+  lastTool: string | null;
+  /** 1 for the first try; Claude Code runs an agent again after a failure. */
+  attempt?: number | null;
+  prompt: string | null;
+  result: string | null;
+};
+
+/** A Workflow run: phases as the repo's script declares them, and the agents each ran. */
+export type WorkflowRun = {
+  id: string;
+  name: string;
+  /** "running", "completed", "failed", "killed", or "stopped". */
+  status: string;
+  summary: string;
+  phases: string[];
+  agents: WorkflowAgent[];
+  updated: number | null;
+};
+
+/** One prompt of a session and the work until the next one, read from its transcript. */
+export type DigestRun = {
+  id: string;
+  prompt: string;
+  started: string;
+  last: string;
+  outputTokens: number;
+  inputTokens: number;
+  tools: number;
+  agentCalls?: string[];
+  /** An ikeTerm monitor sent the prompt (it carries a `<monitor-event>` block). */
+  monitor?: boolean;
+  /** SendMessage calls in the run. */
+  sent?: { to: string; text: string }[];
+};
+
+export type DigestMessage = { role: string; text: string };
+
+export type SessionDigest = { model: string | null; messages: DigestMessage[]; runs: DigestRun[] };
 
 export type ListeningPort = {
   port: number;
@@ -169,4 +226,22 @@ export type BackgroundSession = {
   cwd: string;
   name: string | null;
   status: string | null;
+};
+
+/** One end of a link: a session tab, or a monitor's outside source. */
+export type LinkEnd = { tabId: string | null; label: string; sub: string };
+
+/** What reaches or leaves a session: a monitor from outside (`ext`), an agent → agent monitor (`a2a`), or a SendMessage (`msg`). */
+export type FlowLink = {
+  id: string;
+  kind: "ext" | "a2a" | "msg";
+  name: string;
+  on: boolean;
+  from: LinkEnd;
+  to: LinkEnd;
+  /** Agent → agent: the source state that fires it ("đã xong lượt"…). */
+  when?: string;
+  /** Newest first. */
+  events: { at: number; text: string; status: "sent" | "queued" | "held" | "error" }[];
+  monitorId?: string;
 };

@@ -190,3 +190,97 @@ fn session_files_are_pid_json_only() {
     assert!(!is_session_file("x.json"));
     assert!(!is_session_file(".json"));
 }
+
+#[test]
+fn script_phases_reads_the_meta_titles_only() {
+    let script = "export const meta = {\n  name: 'x',\n  phases: [\n    { title: \"Plan\", detail: \"a\" },\n    { title: 'Deliver' },\n    { title: `Verify` },\n  ],\n}\nphase('Plan')\nagent({ title: 'not a phase' })\n";
+    assert_eq!(workflows::script_phases(script), ["Plan", "Deliver", "Verify"]);
+    assert!(workflows::script_phases("no meta").is_empty());
+}
+
+#[test]
+fn finished_run_lists_phases_in_order_and_maps_agent_states() {
+    let v: serde_json::Value = serde_json::from_str(
+        r#"{"runId":"wf_1","workflowName":"hba-run","status":"killed","summary":"s",
+        "phases":[{"title":"Plan"},{"title":"Deliver"}],
+        "workflowProgress":[
+          {"type":"workflow_phase","index":1,"title":"Plan"},
+          {"type":"workflow_phase","index":3,"title":"▸ hba-deliver","kind":"child"},
+          {"type":"workflow_agent","agentId":"a1","label":"build","agentType":"hba-frontend-engineer","phaseTitle":"▸ hba-deliver","state":"done","attempt":2,"tokens":10,"toolCalls":2,"durationMs":5,"lastToolSummary":"Edit x"},
+          {"type":"workflow_agent","agentId":"a2","label":"qa","phaseTitle":"▸ hba-deliver","state":"progress"},
+          {"type":"workflow_agent","agentId":"a3","label":"review","phaseTitle":"Review","state":"error"}]}"#,
+    )
+    .unwrap();
+    let run = workflows::finished_run(&v);
+    assert_eq!(run.phases, ["Plan", "Deliver", "▸ hba-deliver", "Review"]);
+    let states: Vec<&str> = run.agents.iter().map(|a| a.state.as_str()).collect();
+    // the run was killed, so the agent still in progress stopped with it
+    assert_eq!(states, ["done", "stopped", "failed"]);
+    assert_eq!(run.agents[0].last_tool.as_deref(), Some("Edit x"));
+    assert_eq!(run.agents[0].tokens, Some(10));
+    assert_eq!(run.agents[0].attempt, Some(2));
+}
+
+#[test]
+fn workflow_runs_read_a_live_run_from_its_journal_and_a_finished_one_from_its_file() {
+    let dir = temp("workflows");
+    let live = dir.join("subagents/workflows/wf_live");
+    fs::create_dir_all(&live).unwrap();
+    fs::create_dir_all(dir.join("workflows/scripts")).unwrap();
+    fs::write(dir.join("workflows/scripts/les-squad-wf_live.js"), "export const meta = {\n  phases: [{ title: 'Plan' }, { title: 'Verify' }],\n}\n").unwrap();
+    fs::write(live.join("agent-a1.meta.json"), r#"{"agentType":"les-architecture","pickedEffortModel":"claude-opus-5-5"}"#).unwrap();
+    fs::write(live.join("agent-a2.meta.json"), r#"{"agentType":"les-qa"}"#).unwrap();
+    fs::write(
+        live.join("agent-a2.jsonl"),
+        r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"npm test"}}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        live.join("journal.jsonl"),
+        [
+            r#"{"type":"launched"}"#,
+            r#"{"type":"started","agentId":"a1","label":"plan","phase":"Plan"}"#,
+            r#"{"type":"result","agentId":"a1","result":"ok"}"#,
+            r#"{"type":"started","agentId":"a2","label":"qa","phase":"Verify"}"#,
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    fs::write(dir.join("workflows/wf_old.json"), r#"{"runId":"wf_old","workflowName":"les-squad","status":"completed","phases":[{"title":"Plan"}]}"#).unwrap();
+    let runs = workflows::workflow_runs(&dir);
+    assert_eq!(runs.len(), 2);
+    let run = runs.iter().find(|r| r.id == "wf_live").unwrap();
+    assert_eq!((run.name.as_str(), run.status.as_str()), ("les-squad", "running"));
+    assert_eq!(run.phases, ["Plan", "Verify"]);
+    assert_eq!(run.agents.iter().map(|a| (a.agent_type.as_str(), a.state.as_str())).collect::<Vec<_>>(), [("les-architecture", "done"), ("les-qa", "running")]);
+    assert_eq!(run.agents[0].model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(run.agents[1].last_tool.as_deref(), Some("Bash(npm test)"));
+    assert_eq!(runs.iter().find(|r| r.id == "wf_old").unwrap().status, "completed");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn digest_runs_keep_the_ids_of_their_agent_calls() {
+    let lines = [
+        r#"{"type":"user","uuid":"u1","message":{"role":"user","content":"review it"}}"#,
+        r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_a","name":"Agent","input":{}},{"type":"tool_use","id":"toolu_b","name":"Bash","input":{}}]}}"#,
+    ]
+    .join("\n");
+    let runs = digest(&lines).runs;
+    assert_eq!(runs[0].agent_calls, ["toolu_a"]);
+    assert_eq!(runs[0].tools, 2);
+}
+
+#[test]
+fn digest_runs_mark_monitor_prompts_and_keep_send_message_calls() {
+    let lines = [
+        r#"{"type":"user","uuid":"u1","message":{"role":"user","content":"CI failed\n<monitor-event>\n- pipeline 12\n</monitor-event>"}}"#,
+        r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"SendMessage","input":{"to":"apam","message":"need the staging token"}}]}}"#,
+        r#"{"type":"user","uuid":"u2","message":{"role":"user","content":"thanks"}}"#,
+    ]
+    .join("\n");
+    let runs = digest(&lines).runs;
+    assert!(runs[0].monitor);
+    assert!(!runs[1].monitor);
+    assert_eq!(runs[0].sent, [SentMessage { to: "apam".into(), text: "need the staging token".into() }]);
+}

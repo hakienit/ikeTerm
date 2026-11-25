@@ -1878,7 +1878,7 @@ test("the pane header names the status, stops a busy agent from the pane, and sa
   await expect(pane.getByRole("button", { name: "Dừng Claude trong pane" })).toHaveCount(0);
 });
 
-test("the Agents board groups Claude tabs by status, shows the end of each terminal, and opens or stops a tab", async ({ page }) => {
+test("the Agents overview lists Claude sessions by repo with waiting ones first, and opens, stops or shows the flow of a tab", async ({ page }) => {
   await boot(page, {
     agents: {
       4000: { status: "busy", sessionId: "a", name: null },
@@ -1892,33 +1892,52 @@ test("the Agents board groups Claude tabs by status, shows the end of each termi
   const busyId = await spawnedId(page, 1);
   await emit(page, `pty-data:${busyId}`, "compiling\r\nrunning 45 tests\r\n");
   const toggle = page.getByRole("group", { name: "Chế độ xem" });
-  await expect(toggle.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByTestId("agent-card")).toHaveCount(0);
+  await expect(page.getByTestId("agent-row")).toHaveCount(0);
   await toggle.getByRole("button", { name: "Agents" }).click();
   await expect(toggle.getByRole("button", { name: "Agents" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByTestId("agent-card")).toHaveCount(3, { timeout: 8000 });
-  await expect(page.getByRole("region", { name: "Cần bạn" }).getByTestId("agent-card")).toContainText("permission prompt");
-  const running = page.getByRole("region", { name: "Đang chạy" }).getByTestId("agent-card");
-  await expect(running).toHaveCount(1);
-  await expect(running).toContainText("running 45 tests", { timeout: 8000 });
-  await expect(page.getByRole("region", { name: "Rảnh" }).getByTestId("agent-card")).toHaveCount(1);
-  // Stop sends Esc and leaves the board up. Open returns to that tab's terminal.
+  const rows = page.getByRole("region", { name: "app" }).getByTestId("agent-row");
+  await expect(rows).toHaveCount(3, { timeout: 8000 });
+  await expect(rows.first()).toContainText("permission prompt");
+  await expect(page.getByRole("region", { name: "app" }).getByText("1 cần bạn")).toBeVisible();
+  // The pause icon sends Esc and leaves the board up.
+  const running = rows.nth(1);
   await running.getByRole("button", { name: /^Dừng/ }).click();
   await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toEqual([{ id: busyId, data: "\x1b" }]);
-  await expect(page.getByTestId("agent-card")).toHaveCount(3);
-  await running.getByRole("button", { name: /^Mở/ }).click();
-  await expect(page.getByTestId("agent-card")).toHaveCount(0);
+  await expect(rows).toHaveCount(3);
+  // A click on the row opens the session's flow. The drawer is shut until asked; with no digest it shows the terminal's end.
+  await running.click({ position: { x: 600, y: 10 } });
+  const drawer = page.getByRole("complementary", { name: "Chi tiết" });
+  await expect(drawer).toBeHidden();
+  await page.getByRole("button", { name: "Hội thoại" }).click();
+  await expect(drawer.getByText("running 45 tests")).toBeVisible({ timeout: 8000 });
+  // The terminal icon in the flow's header returns to that tab's terminal.
+  await page.getByRole("button", { name: /^Mở / }).click();
+  await expect(page.getByTestId("agent-row")).toHaveCount(0);
   await expect(toggle.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("main section").nth(1)).toBeVisible();
   await expect(page.locator("main section").nth(3)).toBeHidden();
 });
 
-test("an Agents card shows the session's conversation, answers a permission prompt, and chats with the agent in place", async ({ page }) => {
+test("a session's flow follows its repo's Workflow run, else its prompts, and the side panel chats with the agent", async ({ page }) => {
   await boot(page, {
     agents: {
       4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null },
       4001: { status: "idle", sessionId: "b", name: null },
     },
+  });
+  const wfAgent = (id: string, label: string, phase: string, state: string, lastTool: string | null = null) => ({
+    id,
+    label,
+    agentType: `hba-${id}`,
+    phase,
+    state,
+    model: "claude-sonnet-5-5",
+    tokens: 1200,
+    toolCalls: 3,
+    durationMs: 4000,
+    lastTool,
+    prompt: null,
+    result: null,
   });
   await setFake(page, {
     digest: {
@@ -1929,6 +1948,41 @@ test("an Agents card shows the session's conversation, answers a permission prom
           { role: "tool", text: "Bash(npm test)" },
           { role: "agent", text: "All 45 tests pass now." },
         ],
+        runs: [
+          {
+            id: "u1",
+            prompt: "Fix the tests",
+            started: "2026-11-25T10:00:00Z",
+            last: "2026-11-25T10:02:00Z",
+            outputTokens: 900,
+            inputTokens: 5000,
+            tools: 4,
+            agentCalls: ["toolu_1"],
+          },
+        ],
+      },
+    },
+    activity: {
+      a: {
+        subagents: [],
+        tasks: [],
+        workflows: [
+          {
+            id: "wf_1",
+            name: "hba-run",
+            status: "running",
+            summary: "fix a typo",
+            phases: ["Plan", "Verify", "Retro"],
+            agents: [wfAgent("architect", "plan it", "Plan", "done"), wfAgent("qa", "verify it", "Verify", "running", "Bash(pnpm test:e2e)")],
+            updated: null,
+          },
+        ],
+      },
+      b: {
+        subagents: [
+          { id: "s1", agentType: "Explore", description: "Find the failing test", background: false, finished: true, lastActivity: null, toolUseId: "toolu_1" },
+        ],
+        tasks: [],
       },
     },
   } as any);
@@ -1937,24 +1991,98 @@ test("an Agents card shows the session's conversation, answers a permission prom
   const waitingId = await spawnedId(page, 1),
     idleId = await spawnedId(page, 2);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
-  const idle = page.getByRole("region", { name: "Rảnh" }).getByTestId("agent-card");
-  const convo = idle.getByRole("log", { name: "Hội thoại" });
-  await expect(convo.getByText("Fix the tests")).toBeVisible({ timeout: 8000 });
+  const rows = page.getByTestId("agent-row");
+  // The waiting row answers the permission prompt with one click: "1" allows. A running Workflow names its phase.
+  await expect(rows.first()).toContainText("permission prompt", { timeout: 8000 });
+  await rows.first().getByRole("button", { name: "Cho phép", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id: waitingId, data: "1" });
+  await expect(rows.first()).toContainText("hba-run");
+  // The idle session has no Workflow: one column per prompt, with the subagent that prompt started.
+  await rows
+    .nth(1)
+    .getByRole("button", { name: /^Xem flow của/ })
+    .click();
+  const prompt = page.getByRole("region", { name: "Fix the tests" });
+  await expect(prompt.getByTestId("flow-card")).toHaveCount(2, { timeout: 8000 });
+  await expect(prompt).toContainText("Agent chính");
+  await expect(prompt).toContainText("Find the failing test");
+  await expect(page.getByRole("log", { name: "Hội thoại" })).toBeHidden();
+  await page.getByRole("button", { name: "Hội thoại" }).click();
+  const convo = page.getByRole("log", { name: "Hội thoại" });
   await expect(convo.getByText("Bash(npm test)")).toBeVisible();
   await expect(convo.getByText("All 45 tests pass now.")).toBeVisible();
-  // The waiting card answers the permission prompt with one click: "1" allows.
-  const waiting = page.getByRole("region", { name: "Cần bạn" }).getByTestId("agent-card");
-  await waiting.getByRole("button", { name: "Cho phép", exact: true }).click();
-  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id: waitingId, data: "1" });
-  // A message typed on the card goes to that agent, and the board stays up.
-  const box = idle.getByRole("textbox", { name: /^Nhắn cho/ });
+  const box = page.getByRole("textbox", { name: /^Nhắn cho/ });
   await box.fill("Now update the changelog");
   await box.press("Enter");
   await expect
     .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args))
     .toContainEqual({ id: idleId, data: "\x1b[200~Now update the changelog\x1b[201~" });
   await expect(box).toHaveValue("");
-  await expect(page.getByTestId("agent-card")).toHaveCount(2);
+  // The waiting session runs a Workflow: its phases are the columns, in the script's order, and a card shows its agent.
+  await page.getByRole("button", { name: "Tổng quan" }).click();
+  await rows
+    .first()
+    .getByRole("button", { name: /^Xem flow của/ })
+    .click();
+  await expect(page.getByRole("group", { name: "Luồng" }).getByRole("button", { name: /hba-run/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("section[aria-label] h3")).toHaveText([/Plan/, /Verify/, /Retro/]);
+  // A line from the planner to the QA agent that took its result, with an arrow head.
+  await expect(page.locator("svg[aria-hidden] path[marker-end]")).toHaveCount(1);
+  await page.getByRole("region", { name: "Verify" }).getByTestId("flow-card").click();
+  await expect(page.getByText("hba-qa · claude-sonnet-5-5 · Đang chạy")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Chi tiết" })).toContainText("Bash(pnpm test:e2e)");
+  // "By prompt" shows the same session's prompts instead.
+  await page.getByRole("button", { name: "Theo prompt" }).click();
+  await expect(page.getByRole("region", { name: "Verify" })).toHaveCount(0);
+});
+
+test("a session's monitors show as chips and in its Links strip; held events go out from the drawer, which shuts on Esc or a click outside", async ({
+  page,
+}) => {
+  const at = Date.now() - 60_000;
+  const monitor = {
+    id: "m1",
+    name: "CI develop",
+    repo: "/r/app",
+    kind: "ci",
+    tool: "gitlab",
+    params: { events: "failed" },
+    everySec: 86400,
+    on: true,
+    target: { sessionId: "s1", name: "Claude" },
+    deliver: "inbox",
+    whenClosed: "hold",
+    template: "{{events}}",
+  };
+  const monitorsJson = JSON.stringify({
+    monitors: [monitor],
+    snapshots: { m1: {} },
+    lastRun: { m1: Date.now() },
+    errors: {},
+    events: [{ id: "e1", monitorId: "m1", at, text: "Pipeline 12 failed", status: "held" }],
+    inbox: [{ id: "i1", monitorId: "m1", at, lines: [{ text: "Pipeline 12 failed" }], prompt: "CI failed: pipeline 12" }],
+  });
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, monitorsJson });
+  await openClaudeTab(page);
+  const id = await spawnedId(page, 1);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const chip = page.getByTestId("agent-row").getByRole("button", { name: /CI develop/ });
+  await expect(chip).toContainText("1 giữ", { timeout: 8000 });
+  // The chip opens the flow with its link picked: the drawer lists the monitor's events.
+  await chip.click();
+  const drawer = page.getByRole("complementary", { name: "Chi tiết" });
+  await expect(drawer).toContainText("Pipeline 12 failed");
+  await expect(page.getByRole("img", { name: /^Liên kết vào và ra của/ })).toBeVisible();
+  await drawer.getByRole("button", { name: "Gửi event giữ" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data).join("")).toContain("CI failed: pipeline 12");
+  expect((await callsTo(page, "pty_write"))[0].args.id).toBe(id);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  // The Conversation button opens it again; a click on the empty board shuts it.
+  await page.getByRole("button", { name: "Hội thoại" }).click();
+  await expect(drawer).toBeVisible();
+  await page.getByText("Không có workflow: mỗi cột là một prompt").click();
+  await expect(drawer).toBeHidden();
 });
 
 test("without WebGL the Office view says so instead of breaking", async ({ page }) => {

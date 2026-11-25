@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agents flow draft</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --shell: #8b8bf7; --error: #f87171; --idle: #6b6b80; --term: #0a0a0e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #app { display: grid; grid-template-rows: 48px auto 1fr; height: 100%; }
+  header { display: flex; align-items: center; gap: 10px; overflow-x: auto; white-space: nowrap; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--side); }
+  .seg { display: inline-flex; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--mut); padding: 5px 12px; border-radius: 8px; font: inherit; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  .seg button:disabled { cursor: default; opacity: .6; }
+  .spacer { flex: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--mut); font-size: 12px; white-space: nowrap; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
+  #note { overflow-wrap: anywhere; padding: 8px 14px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); font-weight: 600; }
+  main { position: relative; min-height: 0; overflow: auto; }
+  .view { display: none; min-height: 100%; }
+  .view.on { display: grid; }
+  aside.detail { border-left: 1px solid var(--line); background: var(--side); padding: 14px; overflow: auto; }
+  aside h3 { margin: 0 0 2px; font-size: 14px; }
+  .sub { color: var(--mut); font-size: 12px; }
+  .sec { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut); margin: 14px 0 6px; }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+
+  /* A · Flow */
+  #flow { grid-template-columns: 1fr 320px; }
+  .lanes { padding: 14px; min-width: 0; overflow-x: auto; }
+  .axis { display: grid; grid-template-columns: 180px 1fr; font-size: 11px; color: var(--mut); margin-bottom: 6px; }
+  .axis .ticks { position: relative; height: 16px; }
+  .axis .ticks span { position: absolute; transform: translateX(-50%); }
+  .lane { display: grid; grid-template-columns: 180px 1fr; align-items: center; min-height: 34px; border-top: 1px solid var(--line); }
+  .lane.child { min-height: 24px; border-top: 0; }
+  .lane .name { display: flex; align-items: center; gap: 6px; padding-right: 10px; min-width: 0; }
+  .lane .name span.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lane.child .name { padding-left: 18px; color: var(--mut); font-size: 12px; }
+  .lane.child .name::before { content: "└"; color: var(--line); margin-right: 2px; }
+  .track { position: relative; height: 22px; min-width: 640px; }
+  .lane.child .track { height: 14px; }
+  .seg-bar { position: absolute; top: 4px; bottom: 4px; border-radius: 4px; cursor: pointer; }
+  .seg-bar:hover, .seg-bar.sel { outline: 2px solid var(--text); outline-offset: 1px; }
+  .seg-bar.busy { background: color-mix(in srgb, var(--busy) 70%, transparent); }
+  .seg-bar.waiting { background: var(--waiting); }
+  .seg-bar.shell { background: color-mix(in srgb, var(--shell) 70%, transparent); }
+  .seg-bar.idle { background: var(--line); }
+  .seg-bar.sub { background: color-mix(in srgb, var(--acc) 55%, transparent); top: 2px; bottom: 2px; }
+  .seg-bar.live::after { content: ""; position: absolute; right: -3px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--text); animation: pulse 1.2s infinite; }
+  .tick { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,.35); pointer-events: none; }
+  .spawn { position: absolute; width: 1px; border-left: 1px dashed var(--acc); pointer-events: none; }
+  .now { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--error); }
+  @keyframes pulse { 50% { opacity: .2; } }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+  .events { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+  .events li { display: grid; grid-template-columns: 44px 1fr; gap: 6px; font-size: 12px; }
+  .events time { color: var(--mut); font-variant-numeric: tabular-nums; }
+  .events code { font-size: 11px; color: var(--mut); }
+  .q { background: var(--term); border-radius: 8px; padding: 8px 10px; font-size: 12px; }
+
+  /* B · Pipeline */
+  #pipe { grid-template-columns: 1fr 340px; }
+  .board { padding: 14px; display: grid; grid-template-rows: auto 1fr; gap: 12px; min-width: 0; overflow-x: auto; }
+  .wf { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--mut); }
+  .wf .arrow { color: var(--line); }
+  .cols { display: grid; grid-template-columns: repeat(5, minmax(190px, 1fr)); gap: 12px; }
+  .col { background: color-mix(in srgb, var(--card) 60%, transparent); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 280px; }
+  .col.drop { outline: 2px dashed var(--acc); }
+  .col h2 { margin: 0; font-size: 12px; font-weight: 500; color: var(--mut); display: flex; align-items: center; gap: 6px; }
+  .owner { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--mut); padding: 6px 8px; border: 1px dashed var(--line); border-radius: 8px; }
+  .owner b { color: var(--text); font-weight: 500; }
+  .item { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; cursor: grab; }
+  .item.sel { border-color: var(--acc); }
+  .item .id { font-size: 11px; color: var(--mut); font-family: ui-monospace, monospace; }
+  .item .title { font-size: 13px; }
+  .item .meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--mut); }
+  .badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; }
+  .badge.working { background: color-mix(in srgb, var(--busy) 20%, transparent); color: var(--busy); }
+  .badge.waiting { background: color-mix(in srgb, var(--waiting) 20%, transparent); color: var(--waiting); }
+  .feed { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  .feed > li { display: grid; grid-template-columns: 14px 1fr; gap: 8px; font-size: 12px; }
+  .feed > li > .dot { margin-top: 5px; }
+  .feed .when { color: var(--mut); font-size: 11px; }
+  .plan { margin: 4px 0 0; padding-left: 0; list-style: none; display: grid; gap: 2px; }
+  .handoff { background: var(--term); border-radius: 8px; padding: 8px 10px; font-size: 12px; color: var(--mut); white-space: pre-wrap; }
+  .tag { font-family: ui-monospace, monospace; font-size: 11px; }
+
+  /* Tổng quan */
+  .ovwrap { padding: 14px; display: grid; gap: 12px; align-content: start; max-width: 1100px; width: 100%; }
+  .ovbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .repo { background: color-mix(in srgb, var(--card) 60%, transparent); border-radius: 12px; padding: 6px; margin-bottom: 12px; }
+  .repo h2 { margin: 0; padding: 8px 10px; font-size: 13px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+  .repo h2 .sub { font-weight: 400; }
+  .srow { display: grid; grid-template-columns: 14px 110px 150px minmax(140px, 220px) 1fr 52px; gap: 10px; align-items: center; padding: 9px 10px; border-radius: 8px; cursor: pointer; }
+  .srow:hover { background: var(--card); }
+  .srow.wait { background: color-mix(in srgb, var(--waiting) 8%, transparent); }
+  .srow .wfn { font-family: ui-monospace, monospace; font-size: 12px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .srow .what { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .srow .what.waiting { color: var(--waiting); }
+  .srow time { font-size: 12px; color: var(--mut); text-align: right; font-variant-numeric: tabular-nums; }
+  .pbar { display: flex; gap: 3px; }
+  .pbar i { flex: 1; height: 8px; border-radius: 2px; background: var(--line); }
+  .pbar i.done { background: color-mix(in srgb, var(--busy) 55%, transparent); }
+  .pbar i.run { background: var(--busy); animation: pulse 1.2s infinite; }
+  .pbar i.fail { background: var(--error); }
+  .pbar.turns i { flex: 0 0 8px; }
+  @media (max-width: 860px) {
+    .srow { grid-template-columns: 14px 1fr 52px; }
+    .srow .wfn, .srow .pbar { display: none; }
+    .srow .what { grid-column: 2 / -1; grid-row: 2; }
+  }
+
+  .cmp { padding: 14px; display: grid; gap: 14px; grid-template-columns: 1fr 1fr; align-content: start; }
+  .cmp section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .cmp h3 { margin: 0 0 8px; font-size: 14px; }
+  .cmp ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+  .cmp .k { color: var(--mut); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin: 10px 0 4px; }
+
+  @media (max-width: 860px) {
+    #flow, #pipe { grid-template-columns: 1fr; }
+    aside.detail { border-left: 0; border-top: 1px solid var(--line); }
+    .cmp { grid-template-columns: 1fr; }
+    .axis, .lane { grid-template-columns: 120px 1fr; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <b>ikeTerm</b>
+    <div class="seg" role="group" aria-label="View">
+      <button disabled>Terminal</button>
+      <button aria-pressed="true" disabled>Agents</button>
+      <button disabled>Office</button>
+    </div>
+    <div class="seg" role="group" aria-label="Phương án">
+      <button data-v="ov" aria-pressed="true">Tổng quan</button>
+      <button data-v="flow" aria-pressed="false">A · Flow (dữ liệu sẵn có)</button>
+      <button data-v="pipe" aria-pressed="false">B · Workflow của repo</button>
+      <button data-v="cmp" aria-pressed="false">So sánh</button>
+    </div>
+    <span class="spacer"></span>
+    <span class="chip"><span class="dot" style="background:var(--waiting)"></span>1 cần bạn</span>
+    <span class="chip"><span class="dot" style="background:var(--busy)"></span>2 đang chạy</span>
+  </header>
+  <div id="note"></div>
+  <main>
+    <!-- Tổng quan -->
+    <div id="ov" class="view on">
+      <div class="ovwrap">
+        <div class="ovbar">
+          <div class="seg" role="group" aria-label="Phạm vi">
+            <button data-scope="all" aria-pressed="true">Tất cả repo</button>
+            <button data-scope="cur" aria-pressed="false">Repo hiện tại (hba-fe)</button>
+          </div>
+          <label class="sub"><input type="checkbox" id="hideIdle"> Ẩn session idle &gt; 1 giờ</label>
+          <span class="spacer"></span>
+          <span class="sub" id="ovCount"></span>
+        </div>
+        <div id="ovList"></div>
+      </div>
+    </div>
+
+    <!-- A -->
+    <div id="flow" class="view">
+      <div class="lanes">
+        <div class="axis"><div></div><div class="ticks" id="ticks"></div></div>
+        <div id="laneList"></div>
+        <div class="legend">
+          <span class="chip"><span class="dot" style="background:var(--busy)"></span>busy (turn)</span>
+          <span class="chip"><span class="dot" style="background:var(--waiting)"></span>chờ bạn</span>
+          <span class="chip"><span class="dot" style="background:var(--shell)"></span>shell / background</span>
+          <span class="chip"><span class="dot" style="background:var(--acc)"></span>subagent</span>
+          <span class="chip"><span class="dot" style="background:var(--line)"></span>idle</span>
+          <span class="chip">│ tool call</span>
+          <span class="chip" style="color:var(--error)">│ bây giờ</span>
+        </div>
+      </div>
+      <aside class="detail" id="flowDetail"></aside>
+    </div>
+
+    <!-- B -->
+    <div id="pipe" class="view">
+      <div class="board">
+        <div class="wf" id="wf"></div>
+        <div class="cols" id="cols"></div>
+      </div>
+      <aside class="detail" id="pipeDetail"></aside>
+    </div>
+
+    <!-- So sánh -->
+    <div id="cmp" class="view">
+      <div class="cmp">
+        <section>
+          <h3>A · Flow</h3>
+          <div class="k">Trả lời câu hỏi</div>
+          <ul><li>Agent nào đang làm gì, đã làm gì trong 1 giờ qua?</li><li>Agent spawn subagent / background task nào, còn chạy không?</li><li>Chỗ nào chờ bạn, chờ bao lâu?</li></ul>
+          <div class="k">Dữ liệu</div>
+          <ul><li>Có sẵn: status hook, <span class="tag">session_digest</span>, <span class="tag">activity/subagents</span>, tasks.</li><li>Thêm: lưu lịch sử đổi status theo thời gian (hiện chỉ có <span class="tag">since</span>).</li></ul>
+          <div class="k">Chi phí</div>
+          <ul><li>Chủ yếu frontend, 1 component mới cạnh <span class="tag">AgentsBoard</span>.</li><li>Rủi ro thấp (R1), không đổi cách agent chạy.</li></ul>
+        </section>
+        <section>
+          <h3>B · Workflow của repo</h3>
+          <div class="k">Trả lời câu hỏi</div>
+          <ul><li>Workflow nào đang chạy, đang ở phase nào?</li><li>Phase đó có những agent nào (role, model), ai xong, ai lỗi?</li><li>Tốn bao nhiêu token, bao lâu?</li></ul>
+          <div class="k">Dữ liệu</div>
+          <ul><li>Có sẵn trên đĩa: <span class="tag">&lt;session&gt;/workflows/wf_*.json</span> (phases, workflowProgress: agentType, state, tokens, lastToolSummary).</li><li>Tuỳ repo: telemetry riêng (HBA: <span class="tag">status</span>, <span class="tag">roles</span>) để tô thêm.</li></ul>
+          <div class="k">Chi phí</div>
+          <ul><li>1 lệnh Rust đọc file run, 1 view frontend.</li><li>R1: chỉ đọc, không đổi cách agent chạy. Không có model pipeline riêng.</li></ul>
+        </section>
+        <section style="grid-column:1/-1">
+          <h3>Đề xuất</h3>
+          <ul><li>Bỏ pipeline cố định kiểu Multica: flow lấy từ workflow của chính repo.</li><li>A và B là hai mức zoom của cùng dữ liệu: A thấy mọi session theo thời gian; B mở một workflow run thành phase và agent.</li><li>Trong A, workflow run là làn con; bấm vào mở B.</li></ul>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+const NOTES = {
+  flow: "<b>A · Flow</b>: mỗi tab Claude một làn theo thời gian (60 phút gần nhất). Subagent và background task là làn con, tách từ lúc spawn. Bấm một đoạn để xem chi tiết.",
+  pipe: "<b>B · Workflow của repo</b>: không có pipeline cố định. Cột là phase do workflow script của repo khai báo (ví dụ <code>hba-run.js</code>), thẻ là agent chạy trong phase đó. Bấm thẻ để xem prompt, tool cuối và kết quả.",
+  cmp: "<b>So sánh</b> hai hướng.",
+};
+document.querySelectorAll("[data-v]").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("[data-v]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === b.dataset.v));
+  document.getElementById("note").innerHTML = NOTES[b.dataset.v];
+});
+NOTES.ov = "<b>Tổng quan</b>: mọi repo, mọi session đang mở hoặc chạy nền, mỗi session một dòng. Thanh là phase của run mới nhất (theo script của repo) hoặc số prompt nếu repo không có script. Bấm một dòng để mở B cho session đó.";
+document.getElementById("note").innerHTML = NOTES.ov;
+
+/* ---------- Tổng quan ---------- */
+// One row per open or background session; only the newest run is read, and only when its file's mtime changes.
+const repos = [
+  { name: "hba-fe", path: "~/Documents/vinova/HBA/hba-fe", sessions: [
+    { name: "figeca", status: "busy", wf: "hba-run", phases: ["done", "done", "done", "run", "", ""], what: "Verify · 2 agent đang chạy", ago: "12p", run: 0 },
+    { name: "saithe", status: "waiting", wf: null, turns: 5, what: "Chờ bạn: Permission Bash(pnpm test)", ago: "3p", run: 2 },
+    { name: "review-231", status: "idle", wf: "hba-review", phases: ["fail", "done", "done"], what: "Xong · 1 agent lỗi (lens: code)", ago: "40p", run: 1 },
+    { name: "eval-E52", status: "idle", wf: "hba-run", phases: ["done", "done", "done", "done", "done", "done"], what: "Xong", ago: "5h", run: 0 },
+  ] },
+  { name: "ikeTerm", path: "~/iketerm/workspaces/ikeTerm", sessions: [
+    { name: "apam", status: "busy", wf: null, turns: 3, what: "prompt #3 · les-review, les-scout đang chạy", ago: "2p", run: 2 },
+    { name: "sekoh", status: "waiting", wf: null, turns: 8, what: "Hỏi: giữ nút Reset không?", ago: "6p", run: 2 },
+    { name: "office-city", status: "busy", wf: null, turns: 14, what: "prompt #14 · vite build (bg)", ago: "1p", run: 2 },
+    { name: "docs", status: "idle", wf: null, turns: 2, what: "Idle", ago: "3h", run: 2 },
+  ] },
+  { name: "hba-be", path: "~/Documents/vinova/HBA/hba-be", sessions: [
+    { name: "api-leave", status: "shell", wf: null, turns: 4, what: "Chạy nền: pnpm test:watch", ago: "20p", run: 2 },
+  ] },
+];
+const rank = { waiting: 0, busy: 1, shell: 1, idle: 2 };
+const ovState = { scope: "all", hideIdle: false };
+const hours = (ago) => ago.endsWith("h") ? parseFloat(ago) : 0;
+function renderOv() {
+  let shown = 0, total = 0;
+  const html = repos
+    .filter((r) => ovState.scope === "all" || r.name === "hba-fe")
+    .map((r) => {
+      const ss = r.sessions.filter((s) => !(ovState.hideIdle && s.status === "idle" && hours(s.ago) > 1)).sort((a, b) => rank[a.status] - rank[b.status]);
+      total += r.sessions.length; shown += ss.length;
+      if (!ss.length) return "";
+      const waiting = ss.filter((s) => s.status === "waiting").length, running = ss.filter((s) => s.status === "busy" || s.status === "shell").length;
+      const rows = ss.map((s) => {
+        const bar = s.wf
+          ? `<div class="pbar" title="phase của ${s.wf}">${s.phases.map((p) => `<i class="${{ done: "done", run: "run", fail: "fail" }[p] || ""}"></i>`).join("")}</div>`
+          : `<div class="pbar turns" title="${s.turns} prompt">${Array.from({ length: Math.min(s.turns, 14) }, (_, i) => `<i class="${i === s.turns - 1 && s.status !== "idle" ? "run" : "done"}"></i>`).join("")}</div>`;
+        return `<div class="srow${s.status === "waiting" ? " wait" : ""}" data-open="${s.run}" tabindex="0" role="button">
+          <span class="dot" style="background:${stateColor[s.status === "busy" ? "busy" : s.status]}"></span>
+          <b style="font-weight:500">${s.name}</b>
+          <span class="wfn">${s.wf ? s.wf : "(không script)"}</span>
+          ${bar}
+          <span class="what${s.status === "waiting" ? " waiting" : ""}">${s.what}</span>
+          <time>${s.ago}</time></div>`;
+      }).join("");
+      return `<section class="repo"><h2>${r.name} <span class="sub">${r.path}</span><span class="spacer"></span>${waiting ? `<span class="chip"><span class="dot" style="background:var(--waiting)"></span>${waiting} cần bạn</span>` : ""}${running ? `<span class="chip"><span class="dot" style="background:var(--busy)"></span>${running} chạy</span>` : ""}</h2>${rows}</section>`;
+    }).join("");
+  document.getElementById("ovList").innerHTML = html;
+  document.getElementById("ovCount").textContent = `${shown}/${total} session`;
+  document.querySelectorAll("#ovList .srow").forEach((row) => {
+    const open = () => { runIdx = +row.dataset.open; selAgent = 0; renderPipe(); document.querySelector('[data-v="pipe"]').click(); };
+    row.onclick = open;
+    row.onkeydown = (e) => { if (e.key === "Enter") open(); };
+  });
+}
+document.querySelectorAll("[data-scope]").forEach((b) => b.onclick = () => {
+  ovState.scope = b.dataset.scope;
+  document.querySelectorAll("[data-scope]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  renderOv();
+});
+document.getElementById("hideIdle").onchange = (e) => { ovState.hideIdle = e.target.checked; renderOv(); };
+
+/* ---------- A ---------- */
+const SPAN = 60; // minutes shown; x = minute from start
+const lanes = [
+  { id: "t1", title: "api · rate limit", status: "busy", segs: [
+      { s: 2, e: 14, k: "busy", what: "Thêm middleware rate limit", tools: [3, 5, 8, 11, 13] },
+      { s: 14, e: 22, k: "idle" },
+      { s: 22, e: 41, k: "busy", what: "Viết test cho 429", tools: [24, 27, 30, 35, 39] },
+      { s: 41, e: 44, k: "waiting", what: "Permission: Bash(npm test)" },
+      { s: 44, e: 60, k: "busy", what: "Sửa test fail, chạy lại", tools: [46, 49, 52, 57], live: true },
+    ], children: [
+      { title: "Explore · tìm middleware", k: "sub", s: 4, e: 9 },
+      { title: "npm test (bg)", k: "shell", s: 47, e: 60, live: true },
+      { title: "workflow hba-run · Verify", k: "sub", s: 30, e: 60, live: true },
+    ] },
+  { id: "t2", title: "web · settings page", status: "waiting", segs: [
+      { s: 0, e: 18, k: "busy", what: "Dựng form settings", tools: [2, 6, 9, 12, 16] },
+      { s: 18, e: 31, k: "idle" },
+      { s: 31, e: 52, k: "busy", what: "Review UI theo guideline", tools: [33, 37, 42, 47] },
+      { s: 52, e: 60, k: "waiting", what: "Hỏi: giữ nút Reset không?", live: true },
+    ], children: [
+      { title: "les-review · a11y", k: "sub", s: 34, e: 45 },
+      { title: "les-qa · e2e settings", k: "sub", s: 38, e: 50 },
+    ] },
+  { id: "t3", title: "office · bridges", status: "busy", segs: [
+      { s: 10, e: 60, k: "busy", what: "Detail plan D2: lamps trên cầu", tools: [12, 18, 22, 29, 33, 40, 48, 55], live: true },
+    ], children: [
+      { title: "vite build (bg)", k: "shell", s: 25, e: 31 },
+      { title: "general-purpose · fetch models", k: "sub", s: 42, e: 60, live: true },
+    ] },
+  { id: "t4", title: "docs · README", status: "idle", segs: [
+      { s: 0, e: 8, k: "busy", what: "Cập nhật README.vi", tools: [2, 5] },
+      { s: 8, e: 60, k: "idle" },
+    ], children: [] },
+];
+const pct = (m) => (m / SPAN * 100) + "%";
+const ticks = document.getElementById("ticks");
+for (let m = 0; m <= SPAN; m += 10) ticks.insertAdjacentHTML("beforeend", `<span style="left:${pct(m)}">${m === SPAN ? "bây giờ" : "-" + (SPAN - m) + "p"}</span>`);
+const stateColor = { busy: "var(--busy)", waiting: "var(--waiting)", idle: "var(--idle)", shell: "var(--shell)", sub: "var(--acc)" };
+const laneList = document.getElementById("laneList");
+let selBar = null;
+for (const l of lanes) {
+  const row = document.createElement("div");
+  row.className = "lane";
+  row.innerHTML = `<div class="name"><span class="dot" style="background:${stateColor[l.status]}"></span><span class="t">${l.title}</span></div><div class="track"></div>`;
+  const track = row.querySelector(".track");
+  for (const s of l.segs) {
+    const bar = document.createElement("div");
+    bar.className = `seg-bar ${s.k}${s.live ? " live" : ""}`;
+    bar.style.left = pct(s.s); bar.style.width = pct(s.e - s.s);
+    bar.title = s.what || "idle";
+    bar.onclick = () => select(bar, l, s);
+    track.append(bar);
+    for (const t of s.tools || []) track.insertAdjacentHTML("beforeend", `<div class="tick" style="left:${pct(t)}"></div>`);
+  }
+  track.insertAdjacentHTML("beforeend", `<div class="now" style="left:100%"></div>`);
+  laneList.append(row);
+  for (const c of l.children) {
+    const cr = document.createElement("div");
+    cr.className = "lane child";
+    cr.innerHTML = `<div class="name"><span class="t">${c.title}</span></div><div class="track"><div class="spawn" style="left:${pct(c.s)};top:-14px;height:14px"></div></div>`;
+    const bar = document.createElement("div");
+    bar.className = `seg-bar ${c.k}${c.live ? " live" : ""}`;
+    bar.style.left = pct(c.s); bar.style.width = pct(c.e - c.s);
+    bar.title = c.title;
+    bar.onclick = () => select(bar, l, { s: c.s, e: c.e, k: c.k, what: c.title, child: true, live: c.live });
+    cr.querySelector(".track").append(bar);
+    laneList.append(cr);
+  }
+}
+function select(bar, lane, s) {
+  selBar?.classList.remove("sel"); bar.classList.add("sel"); selBar = bar;
+  const label = { busy: "Turn", waiting: "Chờ bạn", idle: "Idle", shell: "Background task", sub: "Subagent" }[s.k];
+  const tools = (s.tools || []).map((t, i) => `<li><time>-${SPAN - t}p</time><span><code>${["Read", "Grep", "Edit", "Bash", "Write", "Edit", "Bash", "Read"][i % 8]}</code> ${["src/middleware/rate.ts", "\"rateLimit\"", "src/api/server.ts", "npm test -- rate", "tests/rate.test.ts", "src/api/errors.ts", "npm test", "logs/test.txt"][i % 8]}</span></li>`).join("");
+  document.getElementById("flowDetail").innerHTML = `
+    <h3>${lane.title}</h3>
+    <div class="sub">${label} · -${SPAN - s.s}p → ${s.live ? "đang chạy" : "-" + (SPAN - s.e) + "p"} · ${s.e - s.s} phút</div>
+    ${s.what ? `<div class="sec">${s.child ? "Việc" : "Prompt"}</div><div class="q">${s.what}</div>` : ""}
+    ${tools ? `<div class="sec">Tool call</div><ul class="events">${tools}</ul>` : ""}
+    ${s.k === "waiting" ? `<div class="sec">Trả lời</div><div style="display:flex;gap:6px"><button class="b primary">Cho phép</button><button class="b">Luôn cho phép</button><button class="b">Từ chối</button></div>` : ""}
+    <div class="sec">Thao tác</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="b">Mở terminal</button><button class="b">Nhắn agent</button>${s.what?.startsWith("workflow") ? `<button class="b primary" onclick="document.querySelector('[data-v=pipe]').click()">Mở workflow run</button>` : ""}${s.live ? '<button class="b">Dừng</button>' : ""}</div>`;
+}
+const first = laneList.querySelector(".seg-bar.waiting");
+first.click();
+
+/* ---------- B ---------- */
+// Mirrors ~/.claude/projects/<repo>/<session>/workflows/wf_*.json: the repo's own script declares phases; progress lists agents per phase.
+const runs = [
+  { id: "wf_1c1d5316", name: "hba-run", summary: "fix-leave-title-typo, risk LOW", status: "running", session: "hba-fe · figeca",
+    phases: ["Diagnose", "Plan", "▸ hba-deliver · Build", "▸ hba-deliver · Verify", "▸ hba-deliver · Fix", "Retro"],
+    agents: [
+      { phase: 0, type: "hba-researcher", label: "diagnose: leave title", state: "done", model: "sonnet-5.5", tokens: 31200, tools: 11, ms: 41000, last: "Grep \"leaveTitle\" → 3 file", prompt: "Reproduce the wrong title on Leave page; find root cause.", result: "{\"cause\":\"i18n key typo in leave.json\"}" },
+      { phase: 1, type: "hba-solution-architect", label: "plan: LOW, 1 file", state: "done", model: "sonnet-5.5", tokens: 18400, tools: 6, ms: 22000, last: "Read .hba-agents/rules/route-manifest.md", prompt: "Plan fix for i18n key typo. Risk tier?", result: "{\"risk\":\"LOW\",\"files\":[\"src/locales/en/leave.json\"]}" },
+      { phase: 2, type: "hba-frontend-engineer", label: "frontend-engineer: fix-leave-title-typo", state: "done", model: "sonnet-5.5", tokens: 46340, tools: 8, ms: 25239, last: "Rules read: rules/domain/web/ui.md applied", prompt: "Task fix-leave-title-typo, risk LOW. Worktree: …", result: "{\"changed\":1,\"tests\":\"red→green\"}" },
+      { phase: 3, type: "hba-qa-engineer", label: "qa: leave page e2e", state: "running", model: "sonnet-5.5", tokens: 22800, tools: 9, ms: 61000, last: "Bash pnpm test:e2e leave.spec.ts", prompt: "Verify acceptance: Leave page title reads 'Leave requests'.", result: "" },
+      { phase: 3, type: "hba-code-reviewer", label: "review: diff vs spec", state: "running", model: "opus-5.5", tokens: 15100, tools: 5, ms: 38000, last: "Read src/locales/en/leave.json", prompt: "Review the diff against the plan; findings only.", result: "" },
+      { phase: 4, type: "hba-frontend-engineer", label: "fix findings", state: "queued", model: "sonnet-5.5" },
+      { phase: 5, type: "hba-researcher", label: "retro: lesson?", state: "queued", model: "haiku-5.5" },
+    ] },
+  { id: "wf_6bdb8cd4", name: "hba-review", summary: "MR !231 review", status: "completed", session: "hba-fe · figeca",
+    phases: ["Lenses", "Verify", "Report"],
+    agents: [
+      { phase: 0, type: "hba-security-reviewer", label: "lens: security", state: "done", model: "opus-5.5", tokens: 52000, tools: 14, ms: 90000, last: "Grep \"dangerouslySetInnerHTML\"" },
+      { phase: 0, type: "hba-ux-reviewer", label: "lens: UX", state: "done", model: "sonnet-5.5", tokens: 33000, tools: 10, ms: 70000, last: "Read src/pages/settings.tsx" },
+      { phase: 0, type: "hba-code-reviewer", label: "lens: code", state: "failed", model: "sonnet-5.5", tokens: 9000, tools: 3, ms: 12000, last: "error: context limit" },
+      { phase: 1, type: "hba-code-reviewer", label: "verify 4 findings", state: "done", model: "opus-5.5", tokens: 21000, tools: 7, ms: 41000, last: "StructuredOutput" },
+      { phase: 2, type: "quick", label: "write report", state: "done", model: "haiku-5.5", tokens: 6000, tools: 2, ms: 9000, last: "Write mr-review.md" },
+    ] },
+  // No workflow script: rebuilt from the session transcript. Column = one prompt (turn); cards = main agent + Agent tool calls
+  // (meta.json toolUseId links each subagent to its turn, spawnDepth gives nesting), background commands from tasks.
+  { id: "derived", derived: true, name: "apam · ikeTerm (không có script)", summary: "Tự dựng từ transcript: cột = prompt, thẻ = agent", status: "running", session: "ikeTerm · apam",
+    phases: ["#1 Agents view làm theo multica?", "#2 vẽ draft cả hai", "#3 dùng B, repo không có script?"],
+    agents: [
+      { phase: 0, type: "main", label: "Agent chính", state: "done", model: "opus-5.5", tokens: 21000, tools: 6, ms: 95000, last: "WebFetch multica.ai", prompt: "phần Agents view có thể làm theo cái này không…", result: "Đề xuất 2 hướng, chờ chọn", mix: "Bash×3 · WebFetch×1 · Read×2" },
+      { phase: 1, type: "main", label: "Agent chính", state: "done", model: "opus-5.5", tokens: 64000, tools: 14, ms: 410000, last: "Read b.png", prompt: "vẽ draft cả hai để so sánh", result: "docs/ui-sandbox/2026-11-25-agents-flow.html", mix: "Write×1 · Bash×9 · Read×4" },
+      { phase: 1, type: "shell", label: "node shot.mjs (playwright)", state: "done", model: "bash", tokens: 0, tools: 0, ms: 14000, last: "errors: none" },
+      { phase: 2, type: "main", label: "Agent chính", state: "running", model: "opus-5.5", tokens: 30000, tools: 5, ms: 120000, last: "Bash cat subagents/*.meta.json", prompt: "dùng B, repo không có workflow script thì sao?", mix: "Bash×4 · Edit×1" },
+      { phase: 2, type: "Explore", label: "Tìm transcript fields", state: "done", model: "haiku-5.5", tokens: 12400, tools: 9, ms: 31000, last: "Grep \"toolUseId\"", prompt: "Find which transcript fields link subagents to turns" },
+      { phase: 2, type: "les-review", label: "Review draft B", state: "running", model: "opus-5.5", tokens: 8800, tools: 4, ms: 22000, last: "Read 2026-11-25-agents-flow.html", prompt: "Review the fallback view" },
+      { phase: 2, type: "les-scout", label: "↳ đếm phase trong wf_*.json", state: "running", model: "haiku-5.5", tokens: 3100, tools: 2, ms: 9000, last: "Bash ls workflows/", depth: 2, prompt: "spawned by les-review" },
+    ] },
+];
+const stateColor2 = { done: "var(--busy)", running: "var(--busy)", queued: "var(--idle)", failed: "var(--error)" };
+const stateText = { done: "Xong", running: "● Đang chạy", queued: "Đang chờ", failed: "Lỗi" };
+let runIdx = 0, selAgent = 3;
+const k = (n) => n >= 1000 ? (n / 1000).toFixed(1) + "k" : n;
+const sec = (ms) => ms >= 60000 ? Math.round(ms / 60000) + "p" : Math.round(ms / 1000) + "s";
+function renderPipe() {
+  const run = runs[runIdx];
+  document.getElementById("wf").innerHTML = "Workflow run:" + runs.map((r, i) => `<button class="b${i === runIdx ? " primary" : ""}" data-run="${i}">${r.name} · ${r.status === "running" ? "đang chạy" : "xong"}</button>`).join("") +
+    `<span class="spacer"></span><span class="chip">${run.derived ? "không có script: cột = prompt, dựng từ transcript" : `phase do <span class="tag">${run.name}.js</span> của repo khai báo`}</span>`;
+  document.querySelectorAll("[data-run]").forEach((b) => b.onclick = () => { runIdx = +b.dataset.run; selAgent = 0; renderPipe(); });
+  const cols = document.getElementById("cols");
+  cols.style.gridTemplateColumns = `repeat(${run.phases.length}, minmax(180px, 1fr))`;
+  cols.innerHTML = "";
+  run.phases.forEach((p, i) => {
+    const mine = run.agents.map((a, j) => [a, j]).filter(([a]) => a.phase === i);
+    const st = mine.some(([a]) => a.state === "running") ? "running" : mine.some(([a]) => a.state === "failed") ? "failed" : mine.every(([a]) => a.state === "done") ? "done" : "queued";
+    const col = document.createElement("section");
+    col.className = "col";
+    const [parent, child] = p.split(" · ");
+    col.innerHTML = `<h2><span class="dot" style="background:${stateColor2[st]}"></span>${child ? `<span class="tag">${parent}</span>&nbsp;${child}` : p} · ${mine.length}</h2>`;
+    for (const [a, j] of mine) {
+      const c = document.createElement("article");
+      c.className = "item" + (j === selAgent ? " sel" : "");
+      if (a.depth > 1) c.style.marginLeft = "14px";
+      if (a.type === "main") c.style.borderLeft = "3px solid var(--acc)";
+      c.style.cursor = "pointer";
+      c.onclick = () => { selAgent = j; renderPipe(); };
+      const badge = a.state === "running" ? '<span class="badge working">● Đang chạy</span>' : a.state === "failed" ? '<span class="badge" style="background:color-mix(in srgb,var(--error) 20%,transparent);color:var(--error)">Lỗi</span>' : a.state === "queued" ? '<span class="badge" style="color:var(--mut)">Đang chờ</span>' : '<span class="badge" style="color:var(--mut)">✓ Xong</span>';
+      c.innerHTML = `<div class="id">${a.type}</div><div class="title">${a.label}</div>${a.last ? `<div class="sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">⏺ ${a.last}</div>` : ""}<div class="meta">${badge}<span class="spacer"></span>${a.tokens ? k(a.tokens) + " tok · " + sec(a.ms) : a.model}</div>`;
+      col.append(c);
+    }
+    cols.append(col);
+  });
+  renderAgent();
+}
+function renderAgent() {
+  const run = runs[runIdx], a = run.agents[selAgent];
+  const total = run.agents.reduce((s, x) => s + (x.tokens || 0), 0);
+  document.getElementById("pipeDetail").innerHTML = `
+    <div class="sub tag">${run.id} · ${run.session}</div>
+    <h3>${run.name}</h3>
+    <div class="sub">${run.summary} · ${run.agents.length} agent · ${k(total)} tok</div>
+    <div class="sec">Agent</div>
+    <div><b>${a.label}</b></div>
+    <div class="sub"><span class="tag">${a.type}</span> · ${a.model} · ${stateText[a.state]}${a.tokens ? ` · ${a.tools} tool · ${sec(a.ms)}` : ""}</div>
+    ${a.prompt ? `<div class="sec">Prompt</div><div class="handoff">${a.prompt}</div>` : ""}
+    ${a.last ? `<div class="sec">Tool cuối</div><div class="sub">⏺ ${a.last}</div>` : ""}
+    ${a.mix ? `<div class="sec">Tool trong turn</div><div class="sub tag">${a.mix}</div>` : ""}
+    ${a.result ? `<div class="sec">Kết quả</div><div class="handoff tag">${a.result}</div>` : ""}
+    <div style="display:flex;gap:6px;margin-top:12px;flex-wrap:wrap"><button class="b">Xem transcript agent</button><button class="b">Mở terminal session</button>${run.status === "running" ? '<button class="b">Dừng run</button>' : ""}</div>
+    <div class="sec">Nguồn</div>
+    <div class="sub">${run.derived
+      ? 'Repo không có workflow script. Cột dựng từ prompt trong transcript; subagent gắn vào turn qua <span class="tag">toolUseId</span>, lồng nhau qua <span class="tag">spawnDepth</span> (<span class="tag">subagents/*.meta.json</span>); lệnh nền từ tasks.'
+      : `Phase và agent đọc từ <span class="tag">&lt;session&gt;/workflows/${run.id}.json</span>. Repo khác có script khác thì thấy phase khác; ikeTerm không định nghĩa bước nào.`}</div>`;
+}
+renderPipe();
+renderOv();
+</script>
+</body>
+</html>

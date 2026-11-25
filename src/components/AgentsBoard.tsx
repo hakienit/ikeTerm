@@ -1,22 +1,44 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { SendHorizontal, Square } from "lucide-react";
-import { StatusPill, elapsed, queueNote, useNow } from "@/components/AgentStatus";
-import { branchOf } from "@/lib/worktrees";
+import { ArrowLeft, MessageSquare, Pause, Plus, SendHorizontal, SquareTerminal } from "lucide-react";
+import { StatusPill, elapsed, queueNote, statusLabel, useNow } from "@/components/AgentStatus";
+import { LINE_COLORS, LinkGraph, WorkflowLines } from "@/components/agents/FlowLines";
+import { basename, branchOf } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import {
+  eventsSince,
+  linkTone,
+  liveRun,
+  messageLinks,
+  promptSource,
+  sessionColumns,
+  workflowColumns,
+  workflowGraph,
+  type FlowCard,
+  type FlowColumn,
+} from "@/lib/agentFlow";
 import { tr } from "@/lib/i18n";
 import { tail } from "@/lib/terminals";
 import { usePoll } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
-import { needsYou, type AgentInfo, type Tab, type Worktree } from "@/types";
+import { needsYou, type Activity, type AgentInfo, type FlowLink, type FlowState, type SessionDigest, type Tab, type Worktree } from "@/types";
 
 type Props = {
-  /** Claude tabs of the selected repo. */
+  /** Claude tabs of every repo. */
   tabs: Tab[];
+  /** The repo picked in the sidebar: the "this repo" scope. */
+  repo: string | null;
   agents: Record<string, AgentInfo>;
   worktrees: Record<string, Worktree[]>;
   queued: Record<string, string>;
+  /** Subagents, background commands and Workflow runs per session id. */
+  activity: Record<string, Activity>;
+  /** Monitor links (outside source → session, agent → agent). SendMessage links are read here from the transcripts. */
+  links?: FlowLink[];
+  /** Sends a monitor's held events, turns it on or off, or opens it in the editor. */
+  onLink?: (monitorId: string, action: "send" | "toggle" | "edit") => void;
+  onNewMonitor?: () => void;
   onOpen: (tab: Tab) => void;
   onStop: (id: string) => void;
   /** Sends a prompt to a tab now when it is idle, else queues it. */
@@ -28,17 +50,34 @@ type Props = {
 };
 
 const TAIL_LINES = 6;
-const TAIL_MS = 2000;
-/** Messages of the conversation a card shows: the last turns are enough to follow the agent. */
+const POLL_MS = 2000;
+/** Messages of the conversation the session panel shows: the last turns are enough to follow the agent. */
 const CONVO_MESSAGES = 12;
+/** Prompts the overview bar shows for a session without a Workflow run. */
+const BAR_TURNS = 14;
+/** "Hide idle" hides a session idle for longer than this. */
+const IDLE_HIDE_MS = 60 * 60_000;
 
 type Message = { role: string; text: string };
+
+const STATE_BAR: Record<FlowState, string> = {
+  running: "bg-state-busy motion-safe:animate-pulse",
+  done: "bg-state-busy/45",
+  failed: "bg-state-error",
+  stopped: "bg-muted-foreground/45",
+  queued: "bg-border",
+};
+const stateLabel = (s: FlowState) => ({ running: tr("Đang chạy"), done: tr("Xong"), failed: tr("Lỗi"), stopped: tr("Đã dừng"), queued: tr("Chưa chạy") })[s];
+const kilo = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+const duration = (ms: number) => (ms >= 60_000 ? tr("{n} phút", { n: Math.round(ms / 60_000) }) : `${Math.max(1, Math.round(ms / 1000))}s`);
+/** Waiting first, then working, then idle: the order a session needs attention in. */
+const rank = (a: AgentInfo | undefined) => (needsYou(a) ? 0 : a && a.status !== "idle" ? 1 : 2);
 
 /** The end of a session's conversation: prompts on the right, answers on the left, tool calls as short lines. */
 function Conversation({ messages }: { messages: Message[] }) {
   const log = useRef<HTMLDivElement>(null);
   const last = messages.at(-1)?.text;
-  // Follows the newest message inside the card only; scrollIntoView would scroll the board too.
+  // Follows the newest message inside the panel only; scrollIntoView would scroll the board too.
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [messages.length, last]);
@@ -47,7 +86,7 @@ function Conversation({ messages }: { messages: Message[] }) {
       ref={log}
       role="log"
       aria-label={tr("Hội thoại")}
-      className="flex max-h-72 min-h-10 flex-col gap-1.5 overflow-y-auto rounded-md bg-terminal px-3 py-2.5 text-xs leading-relaxed"
+      className="flex min-h-10 flex-1 flex-col gap-1.5 overflow-y-auto rounded-md bg-terminal px-3 py-2.5 text-xs leading-relaxed"
     >
       {messages.map((m, i) =>
         m.role === "tool" ? (
@@ -70,7 +109,7 @@ function Conversation({ messages }: { messages: Message[] }) {
   );
 }
 
-/** A message box on the card: Enter sends to the agent, Shift+Enter adds a line. */
+/** A message box: Enter sends to the agent, Shift+Enter adds a line. */
 function Composer({ title, disabled, onSend }: { title: string; disabled: boolean; onSend: (text: string) => void }) {
   const [text, setText] = useState("");
   const send = () => {
@@ -101,45 +140,124 @@ function Composer({ title, disabled, onSend }: { title: string; disabled: boolea
     </div>
   );
 }
-
-/** Waiting is column 0. Busy, shell and any status Claude Code adds later are column 1. Idle, and a tab with no session yet, are column 2. */
-const columnOf = (a: AgentInfo | undefined) => (needsYou(a) ? 0 : a && a.status !== "idle" ? 1 : 2);
-
-/** Every Claude tab of the repo as a card, grouped by what the agent is doing. Opening a card returns to the terminal view. */
-export function AgentsBoard({ tabs, agents, worktrees, queued, onOpen, onStop, onSend, onError, tasksOf, onTasks }: Props) {
-  const now = useNow();
-  const columns = [
-    { title: tr("Cần bạn"), dot: "bg-state-waiting" },
-    { title: tr("Đang chạy"), dot: "bg-state-busy" },
-    { title: tr("Rảnh"), dot: "bg-muted-foreground" },
-  ];
-  const [tails, setTails] = useState<Record<string, string[]>>({});
-  // The terminals stay mounted while this board is up, so their buffers are readable for every tab.
-  usePoll(
-    () => Promise.resolve(Object.fromEntries(tabs.map((t) => [t.id, tail(t.id, TAIL_LINES)]))),
-    (next) => setTails((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next)),
-    [tabs.map((t) => t.id).join()],
-    TAIL_MS,
+/** The flow of one session as small blocks: a Workflow run's phases, else its prompts, coloured by who sent each. */
+function Bar({ states }: { states: string[] }) {
+  return (
+    <span className="flex min-w-0 gap-[3px]" aria-hidden>
+      {states.map((s, i) => (
+        <i
+          key={i}
+          className={cn(
+            "h-2 min-w-1.5 flex-1 rounded-[2px]",
+            states.length > 8 && "max-w-2",
+            s === "ext" ? "bg-sky-400" : s === "a2a" ? "bg-transparent ring-[1.5px] ring-state-busy ring-inset" : STATE_BAR[s as FlowState],
+          )}
+        />
+      ))}
+    </span>
   );
-  // The conversation from each session's transcript; a tab with no session yet shows the end of its terminal instead.
-  const [convos, setConvos] = useState<Record<string, Message[]>>({});
+}
+
+const TONE_CHIP: Record<string, string> = {
+  ext: "bg-sky-400/12 text-sky-500 dark:text-sky-300",
+  a2a: "bg-state-busy/12 text-state-busy",
+  msg: "bg-violet-400/14 text-violet-500 dark:text-violet-300",
+  held: "bg-state-waiting/14 text-state-waiting",
+  error: "bg-state-error/14 text-state-error",
+};
+const DAY = 86_400_000;
+
+/** One link under a session row: who sends to it (←) or whom it sends to (→), coloured by the link's worst event. */
+function LinkChip({ link, dir, now, onClick }: { link: FlowLink; dir: "in" | "out"; now: number; onClick: () => void }) {
+  const other = dir === "in" ? link.from.label : link.to.label;
+  const held = link.events.filter((e) => e.status === "held").length;
+  const tone = linkTone(link);
+  const label =
+    link.kind === "ext"
+      ? tr("← {name} · {count} event", { name: other, count: eventsSince(link, now - DAY) })
+      : `${dir === "in" ? "←" : "→"} ${other}${link.when ? ` · ${link.when}` : ""}`;
+  return (
+    <button
+      type="button"
+      title={link.name}
+      onClick={onClick}
+      className={cn("rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap hover:brightness-110", TONE_CHIP[tone], !link.on && "opacity-50")}
+    >
+      {link.kind === "msg" && "✉ "}
+      {label}
+      {held > 0 && ` · ${tr("{count} giữ", { count: held })}`}
+      {tone === "error" && ` · ${tr("lỗi")}`}
+      {!link.on && ` · ${tr("tắt")}`}
+    </button>
+  );
+}
+
+/** Every Claude session of every repo, one row each, grouped by repo. A row opens that session's flow: the phases its
+ * repo's Workflow script declares, or its prompts when the repo has no script, plus what links it to monitors and other
+ * sessions. */
+export function AgentsBoard(props: Props) {
+  const { tabs, repo, agents, worktrees, queued, activity, onOpen, onStop, onSend, onError, tasksOf, onTasks } = props;
+  const now = useNow();
+  const [scope, setScope] = useState<"all" | "repo">("all");
+  const [hideIdle, setHideIdle] = useState(false);
+  const [selected, setSelected] = useState<{ tab: string; link: string | null } | null>(null);
+  const [digests, setDigests] = useState<Record<string, SessionDigest>>({});
   const sessions = tabs.flatMap((t) => (agents[t.id]?.sessionId ? [[t.id, agents[t.id].sessionId!] as const] : []));
   usePoll(
     () =>
       Promise.all(
         sessions.map(([id, sessionId]) =>
-          invoke<{ messages: Message[] } | null>("session_digest", { sessionId })
-            .then((d) => [id, d?.messages.slice(-CONVO_MESSAGES) ?? []] as const)
-            .catch(() => [id, []] as const),
+          invoke<SessionDigest | null>("session_digest", { sessionId })
+            .then((d) => [id, { model: d?.model ?? null, messages: d?.messages.slice(-CONVO_MESSAGES) ?? [], runs: d?.runs ?? [] }] as const)
+            .catch(() => [id, { model: null, messages: [], runs: [] }] as const),
         ),
       ).then(Object.fromEntries),
-    (next) => setConvos((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next)),
+    (next) => setDigests((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next)),
     [sessions.join()],
-    TAIL_MS,
+    POLL_MS,
   );
+  const links = useMemo(
+    () => [...(props.links ?? []), ...messageLinks(tabs, agents, Object.fromEntries(Object.entries(digests).map(([id, d]) => [id, d.runs])))],
+    [props.links, tabs, agents, digests],
+  );
+  const actOf = (t: Tab) => activity[agents[t.id]?.sessionId ?? ""];
   // Claude Code's permission prompt takes 1, 2 or Esc. Status is polled, so only while still waiting: else the key lands in the input.
   const answer = (id: string, key: string) => {
     if (agents[id]?.status === "waiting") invoke("pty_write", { id, data: key }).catch((e) => onError(String(e)));
+  };
+  const permission = (t: Tab) =>
+    agents[t.id]?.status === "waiting" &&
+    /permission/i.test(agents[t.id]?.waitingFor ?? "") && (
+      <span className="flex flex-wrap gap-2">
+        <Button size="xs" onClick={() => answer(t.id, "1")}>
+          {tr("Cho phép")}
+        </Button>
+        <Button variant="outline" size="xs" onClick={() => answer(t.id, "2")}>
+          {tr("Luôn cho phép")}
+        </Button>
+        <Button variant="ghost" size="xs" onClick={() => answer(t.id, "\x1b")}>
+          {tr("Từ chối")}
+        </Button>
+      </span>
+    );
+  const stop = (t: Tab) => {
+    const a = agents[t.id];
+    return (
+      a &&
+      !t.exited &&
+      (a.status === "busy" || a.status === "shell" || needsYou(a)) && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="text-muted-foreground hover:text-state-error"
+          aria-label={tr("Dừng {title} trên bảng", { title: t.title })}
+          title={tr("Dừng agent")}
+          onClick={() => onStop(t.id)}
+        >
+          <Pause />
+        </Button>
+      )
+    );
   };
 
   if (tabs.length === 0) {
@@ -152,92 +270,671 @@ export function AgentsBoard({ tabs, agents, worktrees, queued, onOpen, onStop, o
       </Empty>
     );
   }
-  const sorted = [...tabs].sort((a, b) => (agents[a.id]?.since ?? Infinity) - (agents[b.id]?.since ?? Infinity));
+
+  const tab = tabs.find((t) => t.id === selected?.tab);
+  if (tab) {
+    return (
+      <SessionFlow
+        key={tab.id}
+        tab={tab}
+        agent={agents[tab.id]}
+        act={actOf(tab)}
+        digest={digests[tab.id]}
+        links={links}
+        initialLink={selected?.link ?? null}
+        now={now}
+        branch={branchOf(tab, worktrees)}
+        queued={tab.id in queued}
+        tasks={tasksOf?.(tab.id) ?? 0}
+        onTasks={onTasks}
+        onBack={() => setSelected(null)}
+        onFlow={(id, link) => setSelected({ tab: id, link })}
+        onSend={(text) => onSend(tab.id, text)}
+        onLink={props.onLink}
+        onNewMonitor={props.onNewMonitor}
+        permission={permission(tab)}
+        stop={stop(tab)}
+        open={
+          <Button variant="ghost" size="icon-sm" aria-label={tr("Mở {title}", { title: tab.title })} title={tr("Mở terminal")} onClick={() => onOpen(tab)}>
+            <SquareTerminal />
+          </Button>
+        }
+      />
+    );
+  }
+
+  const shown = tabs
+    .filter((t) => scope === "all" || t.repo === repo)
+    .filter((t) => !(hideIdle && rank(agents[t.id]) === 2 && now - (agents[t.id]?.since ?? 0) > IDLE_HIDE_MS));
+  const groups = [...new Set(shown.map((t) => t.repo))].map((r) => ({
+    repo: r,
+    tabs: shown.filter((t) => t.repo === r).sort((a, b) => rank(agents[a.id]) - rank(agents[b.id]) || (agents[a.id]?.since ?? 0) - (agents[b.id]?.since ?? 0)),
+  }));
   return (
-    <div className="absolute inset-0 grid grid-cols-3 gap-4 overflow-auto bg-background p-4">
-      {columns.map((col, i) => {
-        const cards = sorted.filter((t) => columnOf(agents[t.id]) === i);
-        return (
-          <section key={col.title} aria-label={col.title} className="flex min-h-0 min-w-0 flex-col gap-3 rounded-xl bg-card/60 p-3.5">
-            <h2 className="flex items-center gap-2 px-1 text-xs font-medium text-muted-foreground">
-              <span className={cn("size-2 rounded-full", col.dot)} />
-              {col.title} · {cards.length}
-            </h2>
-            {cards.map((t) => {
-              const agent = agents[t.id];
-              const lines = tails[t.id] ?? [];
-              return (
-                <article
-                  key={t.id}
-                  data-testid="agent-card"
-                  className={cn("flex flex-col gap-3 rounded-lg border bg-card p-4", i === 0 && "border-state-waiting/50")}
-                >
-                  <div className="flex items-baseline gap-3">
-                    <h3 className="min-w-0 flex-1 truncate text-sm font-medium">{t.title}</h3>
-                    <span className="shrink-0 text-xs text-muted-foreground">{elapsed(agent?.since, now)}</span>
-                  </div>
-                  <p className="truncate text-xs text-muted-foreground">{[branchOf(t, worktrees), t.topic ?? agent?.name].filter(Boolean).join(" · ")}</p>
-                  {i === 0 && agent?.waitingFor && <p className="truncate text-xs text-state-waiting">{agent.waitingFor}</p>}
-                  {i === 0 && agent?.status === "waiting" && /permission/i.test(agent.waitingFor ?? "") && (
-                    <div className="flex flex-wrap gap-2">
-                      <Button size="xs" onClick={() => answer(t.id, "1")}>
-                        {tr("Cho phép")}
-                      </Button>
-                      <Button variant="outline" size="xs" onClick={() => answer(t.id, "2")}>
-                        {tr("Luôn cho phép")}
-                      </Button>
-                      <Button variant="ghost" size="xs" onClick={() => answer(t.id, "\x1b")}>
-                        {tr("Từ chối")}
-                      </Button>
-                    </div>
+    <div className="absolute inset-0 overflow-auto bg-background p-4">
+      <div className="mx-auto flex max-w-6xl flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div role="group" aria-label={tr("Phạm vi")} className="inline-flex rounded-lg border p-0.5">
+            {(["all", "repo"] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                aria-pressed={scope === s}
+                onClick={() => setScope(s)}
+                className="rounded-md px-3 py-1 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+              >
+                {s === "all" ? tr("Tất cả repo") : tr("Repo này")}
+              </button>
+            ))}
+          </div>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <input type="checkbox" checked={hideIdle} onChange={(e) => setHideIdle(e.target.checked)} />
+            {tr("Ẩn session rảnh quá 1 giờ")}
+          </label>
+          <span className="ml-auto text-xs text-muted-foreground">{tr("{shown}/{total} session", { shown: shown.length, total: tabs.length })}</span>
+        </div>
+        {groups.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có session nào khớp bộ lọc.")}</p>}
+        {groups.map((g) => {
+          const name = g.repo ? basename(g.repo) : tr("Không thuộc repo");
+          const waiting = g.tabs.filter((t) => rank(agents[t.id]) === 0).length;
+          const working = g.tabs.filter((t) => rank(agents[t.id]) === 1).length;
+          return (
+            <section key={g.repo ?? ""} aria-label={name} className="flex flex-col gap-1 rounded-xl bg-card/60 p-1.5">
+              <h2 className="flex flex-wrap items-center gap-2 px-2.5 py-2 text-sm font-semibold">
+                {name}
+                {g.repo && <span className="truncate text-xs font-normal text-muted-foreground">{g.repo}</span>}
+                <span className="ml-auto flex gap-1.5 text-xs font-normal">
+                  {waiting > 0 && (
+                    <span className="rounded-full bg-state-waiting/15 px-2 py-0.5 text-state-waiting">{tr("{count} cần bạn", { count: waiting })}</span>
                   )}
-                  {convos[t.id]?.length ? (
-                    <Conversation messages={convos[t.id]} />
-                  ) : (
-                    <pre className="max-h-32 min-h-10 overflow-hidden rounded-md bg-terminal px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
-                      {lines.length > 0 ? lines.join("\n") : tr("Chưa có output")}
-                    </pre>
+                  {working > 0 && (
+                    <span className="rounded-full bg-state-busy/15 px-2 py-0.5 text-state-busy">{tr("{count} đang chạy", { count: working })}</span>
                   )}
-                  <Composer title={t.title} disabled={t.exited} onSend={(text) => onSend(t.id, text)} />
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    {t.exited ? (
-                      <span className="rounded-full bg-state-error/15 px-2 py-0.5 text-xs text-state-error">{tr("Đã thoát")}</span>
-                    ) : (
-                      agent && <StatusPill agent={agent} className="text-xs" />
+                </span>
+              </h2>
+              {g.tabs.map((t) => {
+                const agent = agents[t.id];
+                const run = liveRun(actOf(t)?.workflows);
+                const turns = digests[t.id]?.runs ?? [];
+                const live = rank(agent) < 2 && !t.exited;
+                const states: string[] = run
+                  ? workflowColumns(run).map((c) => c.state)
+                  : turns.slice(-BAR_TURNS).map((r, i, all) => {
+                      const src = promptSource(r, t.id, links).kind;
+                      return i === all.length - 1 && live ? "running" : src === "you" ? "done" : src;
+                    });
+                const phase = run && workflowColumns(run).find((c) => c.state === "running");
+                const note = t.exited
+                  ? tr("Đã thoát")
+                  : needsYou(agent)
+                    ? (agent?.waitingFor ?? tr("Cần bạn"))
+                    : phase
+                      ? tr("{phase} · {count} agent đang chạy", { phase: phase.title, count: phase.cards.filter((c) => c.state === "running").length })
+                      : (turns.at(-1)?.prompt ?? "");
+                const ins = links.filter((l) => l.to.tabId === t.id),
+                  outs = links.filter((l) => l.from.tabId === t.id);
+                const openFlow = (link: string | null = null) => setSelected({ tab: t.id, link });
+                return (
+                  <article
+                    key={t.id}
+                    data-testid="agent-row"
+                    className={cn(
+                      "relative flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg px-2.5 py-2 hover:bg-card",
+                      needsYou(agent) && "bg-state-waiting/8",
                     )}
-                    {t.id in queued && (
-                      <span title={agent ? queueNote(agent.status) : undefined} className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell">
-                        {tr("1 prompt chờ")}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openFlow()}
+                      aria-label={tr("Xem flow của {title}", { title: t.title })}
+                      className="grid min-w-0 flex-1 basis-96 cursor-pointer after:absolute after:inset-0 after:rounded-lg after:content-[''] grid-cols-[minmax(6rem,9rem)_minmax(5rem,8rem)_minmax(4rem,12rem)_1fr_auto] items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:grid-cols-[1fr_auto]"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "size-2 shrink-0 rounded-full",
+                            needsYou(agent) ? "bg-state-waiting" : rank(agent) === 1 ? "bg-state-busy" : "bg-muted-foreground",
+                          )}
+                        />
+                        <span className="truncate text-sm font-medium">{t.title}</span>
+                      </span>
+                      <span className="truncate font-mono text-xs text-muted-foreground max-md:hidden">{run?.name || branchOf(t, worktrees) || ""}</span>
+                      <span className="max-md:hidden">
+                        <Bar states={states} />
+                      </span>
+                      <span
+                        className={cn("truncate text-xs max-md:col-span-2 max-md:row-start-2", needsYou(agent) ? "text-state-waiting" : "text-foreground/85")}
+                      >
+                        {note}
+                      </span>
+                      <span className="text-right text-xs text-muted-foreground tabular-nums max-md:col-start-2 max-md:row-start-1">
+                        {elapsed(agent?.since, now)}
+                      </span>
+                    </button>
+                    <span className="relative z-10 flex items-center gap-2">
+                      {permission(t)}
+                      {t.id in queued && (
+                        <span
+                          title={agent ? queueNote(agent.status) : undefined}
+                          className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell"
+                        >
+                          {tr("1 prompt chờ")}
+                        </span>
+                      )}
+                      {stop(t)}
+                    </span>
+                    {ins.length + outs.length > 0 && (
+                      <span className="relative z-10 flex basis-full flex-wrap gap-1.5 pl-4">
+                        {ins.map((l) => (
+                          <LinkChip key={`in-${l.id}`} link={l} dir="in" now={now} onClick={() => openFlow(l.id)} />
+                        ))}
+                        {outs.map((l) => (
+                          <LinkChip key={`out-${l.id}`} link={l} dir="out" now={now} onClick={() => openFlow(l.id)} />
+                        ))}
                       </span>
                     )}
-                    {(tasksOf?.(t.id) ?? 0) > 0 && (
-                      <button
-                        type="button"
-                        className="rounded-full bg-state-busy/15 px-2 py-0.5 text-xs text-state-busy hover:bg-state-busy/25"
-                        title={tr("Lệnh nền và subagent đang chạy. Bấm để xem và dừng.")}
-                        onClick={onTasks}
-                      >
-                        {tr("{count} tác vụ nền", { count: tasksOf!(t.id) })}
-                      </button>
-                    )}
-                    <span className="ml-auto flex gap-2">
-                      {agent && !t.exited && (agent.status === "busy" || agent.status === "shell" || needsYou(agent)) && (
-                        <Button variant="ghost" size="sm" aria-label={tr("Dừng {title} trên bảng", { title: t.title })} onClick={() => onStop(t.id)}>
-                          <Square data-icon="inline-start" />
-                          {tr("Dừng")}
-                        </Button>
-                      )}
-                      <Button variant="outline" size="sm" aria-label={tr("Mở {title}", { title: t.title })} onClick={() => onOpen(t)}>
-                        {tr("Mở")}
-                      </Button>
-                    </span>
-                  </div>
-                </article>
-              );
-            })}
-          </section>
-        );
-      })}
+                  </article>
+                );
+              })}
+            </section>
+          );
+        })}
+      </div>
     </div>
+  );
+}
+
+type FlowProps = {
+  tab: Tab;
+  agent: AgentInfo | undefined;
+  act: Activity | undefined;
+  digest: SessionDigest | undefined;
+  links: FlowLink[];
+  initialLink: string | null;
+  now: number;
+  branch: string | null;
+  queued: boolean;
+  tasks: number;
+  onTasks?: () => void;
+  onBack: () => void;
+  /** Opens another session's flow, with one of its links picked. */
+  onFlow: (tabId: string, link: string | null) => void;
+  onSend: (text: string) => void;
+  onLink?: Props["onLink"];
+  onNewMonitor?: () => void;
+  permission: ReactNode;
+  stop: ReactNode;
+  open: ReactNode;
+};
+
+/**
+ * One session's flow. The Links strip shows what feeds it and what it feeds. The board is a column per phase of the picked
+ * Workflow run, with lines between the agents, or a column per prompt with who sent it. The side drawer opens on a picked
+ * card or link, or the Conversation button, and shuts on a click outside or Esc.
+ */
+function SessionFlow(p: FlowProps) {
+  const { tab, agent, act, digest, links, now } = p;
+  const runs = act?.workflows ?? [];
+  const [picked, setPicked] = useState<string | null>(null);
+  const [sel, setSel] = useState<string | null>(p.initialLink ? `link:${p.initialLink}` : null);
+  const [chat, setChat] = useState(false);
+  const [hover, setHover] = useState<string | null>(null);
+  const run = runs.find((r) => r.id === (picked ?? liveRun(runs)?.id));
+  const live = !!agent && agent.status !== "idle" && !tab.exited;
+  const columns: FlowColumn[] = run
+    ? workflowColumns(run)
+    : sessionColumns(digest?.runs ?? [], act?.subagents ?? [], act?.tasks ?? [], live, { tabId: tab.id, links });
+  const edges = run ? workflowGraph(run).edges : [];
+  const cards = columns.flatMap((c) => c.cards);
+  const chosenCard = sel?.startsWith("card:") ? cards.find((c) => c.key === sel.slice(5)) : undefined;
+  const chosenLink = sel?.startsWith("link:") ? links.find((l) => l.id === sel.slice(5)) : undefined;
+  const ins = links.filter((l) => l.to.tabId === tab.id),
+    outs = links.filter((l) => l.from.tabId === tab.id);
+  const held = ins.reduce((n, l) => n + l.events.filter((e) => e.status === "held").length, 0);
+  const open = !!(chosenCard || chosenLink || chat);
+  const close = () => {
+    setSel(null);
+    setChat(false);
+  };
+  const drawer = useRef<HTMLElement>(null);
+  const board = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (!drawer.current?.contains(t) && !t.closest("[data-flow-card], [data-link-node], [data-drawer-toggle], svg g")) close();
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && close();
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  const [lines, setLines] = useState<string[]>([]);
+  usePoll(
+    () => Promise.resolve(tail(tab.id, TAIL_LINES)),
+    (next) => setLines((prev) => (prev.join("\n") === next.join("\n") ? prev : next)),
+    [tab.id],
+    POLL_MS,
+  );
+  // Brings the running column, else the newest, into view: older prompts and finished phases scroll off to the left.
+  const focus = columns.findIndex((c) => c.state === "running");
+  useEffect(() => {
+    const el = board.current;
+    const cols = el?.querySelectorAll<HTMLElement>("[data-flow-col]");
+    const target = cols?.[focus < 0 ? cols.length - 1 : focus];
+    if (el && target) el.scrollLeft = Math.max(0, target.offsetLeft + target.offsetWidth - el.clientWidth + 16);
+  }, [focus, columns.length, run?.id]);
+  const pickRun = (id: string | null) => {
+    setPicked(id ?? "");
+    setSel(null);
+  };
+  const pickCard = (key: string) => setSel((s) => (s === `card:${key}` ? null : `card:${key}`));
+  const pickLink = (id: string) => setSel((s) => (s === `link:${id}` ? null : `link:${id}`));
+  const runLabel = (s: string) => (s === "running" ? tr("Đang chạy") : s === "completed" ? tr("Xong") : s === "stopped" ? tr("Đã dừng") : tr("Lỗi"));
+  return (
+    <div className="absolute inset-0 flex flex-col bg-background">
+      <div className="flex flex-wrap items-center gap-2.5 border-b px-4 py-2.5">
+        <Button variant="ghost" size="sm" onClick={p.onBack}>
+          <ArrowLeft data-icon="inline-start" />
+          {tr("Tổng quan")}
+        </Button>
+        <h2 className="truncate text-sm font-medium">{tab.title}</h2>
+        <span className="truncate text-xs text-muted-foreground">{[tab.repo && basename(tab.repo), p.branch].filter(Boolean).join(" · ")}</span>
+        {tab.exited ? (
+          <span className="rounded-full bg-state-error/15 px-2 py-0.5 text-xs text-state-error">{tr("Đã thoát")}</span>
+        ) : (
+          agent && <StatusPill agent={agent} className="text-xs" />
+        )}
+        {p.queued && <span className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell">{tr("1 prompt chờ")}</span>}
+        {p.tasks > 0 && (
+          <button
+            type="button"
+            className="rounded-full bg-state-busy/15 px-2 py-0.5 text-xs text-state-busy hover:bg-state-busy/25"
+            title={tr("Lệnh nền và subagent đang chạy. Bấm để xem và dừng.")}
+            onClick={p.onTasks}
+          >
+            {tr("{count} tác vụ nền", { count: p.tasks })}
+          </button>
+        )}
+        <span className="ml-auto flex flex-wrap items-center gap-2">
+          {needsYou(agent) && agent?.waitingFor && <span className="max-w-64 truncate text-xs text-state-waiting">{agent.waitingFor}</span>}
+          {p.permission}
+          <Button
+            variant={chat ? "secondary" : "outline"}
+            size="sm"
+            data-drawer-toggle
+            aria-pressed={chat}
+            onClick={() => {
+              setChat((c) => !c);
+              setSel(null);
+            }}
+          >
+            <MessageSquare data-icon="inline-start" />
+            {tr("Hội thoại")}
+          </Button>
+          {p.stop}
+          {p.open}
+        </span>
+      </div>
+      <div role="group" aria-label={tr("Luồng")} className="flex flex-wrap items-center gap-2 px-4 pt-2.5 text-xs">
+        <Button size="xs" variant={run ? "outline" : "default"} aria-pressed={!run} onClick={() => pickRun(null)}>
+          {tr("Theo prompt")}
+        </Button>
+        {runs.map((r) => (
+          <Button
+            key={r.id}
+            size="xs"
+            variant={r === run ? "default" : "outline"}
+            aria-pressed={r === run}
+            title={r.summary || undefined}
+            onClick={() => pickRun(r.id)}
+          >
+            {r.name || r.id} · {runLabel(r.status)}
+          </Button>
+        ))}
+        <span className="ml-auto text-muted-foreground">
+          {run ? tr("Phase do workflow {name} của repo khai báo", { name: run.name || run.id }) : tr("Không có workflow: mỗi cột là một prompt")}
+        </span>
+      </div>
+      <details open={ins.length + outs.length > 0} className="group mx-4 mt-2.5 rounded-xl border bg-card/40">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2 text-xs [&::-webkit-details-marker]:hidden">
+          <span className="text-muted-foreground transition-transform group-open:rotate-90">▸</span>
+          <b className="font-medium">{tr("Liên kết")}</b>
+          <span className="text-muted-foreground">
+            {tr("{ins} vào · {outs} ra · {count} event 24 giờ", {
+              ins: ins.length,
+              outs: outs.length,
+              count: [...ins, ...outs].reduce((n, l) => n + eventsSince(l, now - DAY), 0),
+            })}
+          </span>
+          {held > 0 && (
+            <span className="rounded-full bg-state-waiting/14 px-2 py-0.5 text-state-waiting">{tr("{count} event giữ chờ bạn", { count: held })}</span>
+          )}
+          {p.onNewMonitor && (
+            <Button
+              size="xs"
+              variant="outline"
+              className="ml-auto"
+              onClick={(e) => {
+                e.preventDefault();
+                p.onNewMonitor?.();
+              }}
+            >
+              <Plus data-icon="inline-start" />
+              {tr("Monitor cho session này")}
+            </Button>
+          )}
+        </summary>
+        <div className="px-2 pb-2">
+          <LinkGraph
+            me={{
+              title: tab.title,
+              sub: agent?.waitingFor ?? (agent ? statusLabel(agent.status) : ""),
+              dot: needsYou(agent) ? "var(--color-state-waiting)" : live ? "var(--color-state-busy)" : "var(--color-muted-foreground)",
+            }}
+            ins={ins}
+            outs={outs}
+            picked={chosenLink?.id ?? null}
+            now={now}
+            onPick={pickLink}
+          />
+        </div>
+      </details>
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div ref={board} className={cn("relative flex h-full min-w-0 items-start overflow-auto px-4 pt-2.5 pb-16", run ? "gap-12" : "gap-3")}>
+          {columns.length === 0 && <p className="text-sm text-muted-foreground">{tr("Session chưa có prompt nào.")}</p>}
+          {columns.map((c, i) => (
+            <section
+              key={`${i}-${c.title}`}
+              data-flow-col
+              aria-label={c.title || tr("Đang chạy")}
+              className="flex w-60 shrink-0 flex-col gap-2 rounded-xl bg-card/60 p-2.5"
+            >
+              <h3 className="flex items-start gap-2 px-1 text-xs font-medium text-muted-foreground">
+                <span aria-hidden className={cn("mt-1 size-2 shrink-0 rounded-full", STATE_BAR[c.state])} />
+                <span className="line-clamp-2" title={c.title}>
+                  {run || !c.title ? c.title : `#${i + 1} ${c.title}`}
+                </span>
+                <span className="ml-auto shrink-0">{c.cards.length}</span>
+              </h3>
+              {c.source &&
+                (c.source.kind === "you" ? (
+                  <span className="rounded-md bg-card px-2 py-1 text-[11px] text-muted-foreground">{tr("Bạn gõ")}</span>
+                ) : (
+                  <button
+                    type="button"
+                    data-link-node={c.source.linkId}
+                    onClick={() => c.source?.linkId && pickLink(c.source.linkId)}
+                    className={cn("truncate rounded-md px-2 py-1 text-left text-[11px]", c.source.kind === "a2a" ? TONE_CHIP.a2a : TONE_CHIP.ext)}
+                    title={c.source.text}
+                  >
+                    ← {c.source.text}
+                  </button>
+                ))}
+              {c.cards.map((k) => (
+                <FlowCardView key={k.key} card={k} selected={sel === `card:${k.key}`} onClick={() => pickCard(k.key)} onHover={run ? setHover : undefined} />
+              ))}
+            </section>
+          ))}
+          {run && (
+            <WorkflowLines
+              edges={edges}
+              focus={hover ?? (chosenCard?.key || null)}
+              layout={columns.map((c) => c.cards.map((k) => `${k.key}:${k.state}`).join(",")).join("|")}
+            />
+          )}
+        </div>
+        {run && (
+          <div className="pointer-events-none absolute right-4 bottom-2 left-4 flex flex-wrap gap-4 text-[11px] text-muted-foreground">
+            {(
+              [
+                ["next", tr("chuyển kết quả")],
+                ["retry", tr("thử lại sau lỗi")],
+                ["loop", tr("vòng lặp quay lại")],
+                ["live", tr("đang chạy")],
+              ] as const
+            ).map(([k, label]) => (
+              <span key={k} className="inline-flex items-center gap-1.5">
+                <i className="inline-block h-[3px] w-5 rounded" style={{ background: `linear-gradient(90deg, ${LINE_COLORS[k][0]}, ${LINE_COLORS[k][1]})` }} />
+                {label}
+              </span>
+            ))}
+          </div>
+        )}
+        <aside
+          ref={drawer}
+          aria-label={tr("Chi tiết")}
+          aria-hidden={!open}
+          className={cn(
+            "absolute top-0 right-0 bottom-0 z-30 flex w-[22rem] max-w-full flex-col gap-3 overflow-auto border-l bg-sidebar p-4 shadow-2xl transition-transform duration-200",
+            open ? "translate-x-0" : "invisible translate-x-full",
+          )}
+        >
+          {chosenLink ? (
+            <LinkDetail link={chosenLink} tabId={tab.id} now={now} onClose={close} onLink={p.onLink} onFlow={p.onFlow} />
+          ) : chosenCard ? (
+            <CardDetail
+              card={chosenCard}
+              edges={edges}
+              cards={cards}
+              link={links.find((l) => l.id === chosenCard.linkId)}
+              onClose={close}
+              onPickCard={(key) => setSel(`card:${key}`)}
+              onPickLink={(id) => setSel(`link:${id}`)}
+            />
+          ) : (
+            open && (
+              <>
+                <div className="flex items-center gap-2">
+                  <h3 className="flex-1 text-sm font-medium">{tr("Hội thoại")}</h3>
+                  <Button variant="ghost" size="xs" onClick={close}>
+                    {tr("Đóng")}
+                  </Button>
+                </div>
+                {digest?.messages.length ? (
+                  <Conversation messages={digest.messages} />
+                ) : (
+                  <pre className="min-h-10 overflow-hidden rounded-md bg-terminal px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
+                    {lines.length > 0 ? lines.join("\n") : tr("Chưa có output")}
+                  </pre>
+                )}
+                <Composer title={tab.title} disabled={tab.exited} onSend={p.onSend} />
+              </>
+            )
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function FlowCardView({
+  card,
+  selected,
+  onClick,
+  onHover,
+}: {
+  card: FlowCard;
+  selected: boolean;
+  onClick: () => void;
+  onHover?: (key: string | null) => void;
+}) {
+  const stats = [card.tokens ? `${kilo(card.tokens)} tok` : "", card.durationMs ? duration(card.durationMs) : ""].filter(Boolean).join(" · ");
+  const kind = card.kind === "main" ? tr("Agent chính") : card.kind === "send" ? "SendMessage" : card.kind === "handoff" ? tr("→ chuyển tiếp") : card.type;
+  return (
+    <button
+      type="button"
+      data-testid="flow-card"
+      data-flow-card={card.key}
+      aria-pressed={selected}
+      onClick={onClick}
+      onMouseEnter={onHover && (() => onHover(card.key))}
+      onMouseLeave={onHover && (() => onHover(null))}
+      className={cn(
+        "relative z-30 flex flex-col gap-1 rounded-lg border bg-card p-2.5 text-left transition-[border-color,box-shadow,transform] outline-none hover:-translate-y-px hover:shadow-lg focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:border-primary",
+        card.kind === "main" && "border-l-[3px] border-l-primary/70",
+        card.kind === "send" && "border-violet-400/55",
+        card.kind === "handoff" && "border-dashed border-state-busy/55",
+        card.state === "failed" && "border-state-error/50",
+        card.state === "running" && "border-state-busy/55 shadow-[0_0_0_3px] shadow-state-busy/12",
+      )}
+    >
+      <span className="truncate font-mono text-[11px] text-muted-foreground">
+        {kind}
+        {card.round ? ` · ${tr("vòng {n}", { n: card.round })}` : ""}
+        {card.attempt && card.attempt > 1 ? ` · ${tr("lần {n}", { n: card.attempt })}` : ""}
+      </span>
+      <span className="line-clamp-2 text-sm">{card.title}</span>
+      {card.last && <span className="truncate text-[11px] text-muted-foreground">⏺ {card.last}</span>}
+      <span className="flex items-center gap-2 text-[11px] text-muted-foreground">
+        <span
+          className={cn(
+            "rounded-full px-1.5",
+            card.state === "running" && "bg-state-busy/15 text-state-busy",
+            card.state === "failed" && "bg-state-error/15 text-state-error",
+          )}
+        >
+          {stateLabel(card.state)}
+        </span>
+        <span className="ml-auto tabular-nums">{stats || card.model}</span>
+      </span>
+    </button>
+  );
+}
+
+const Block = ({ label, text }: { label: string; text: string | null | undefined }) =>
+  text ? (
+    <div className="flex flex-col gap-1">
+      <span className="text-[11px] tracking-wide text-muted-foreground uppercase">{label}</span>
+      <p className="rounded-md bg-terminal px-2.5 py-2 text-xs break-words whitespace-pre-wrap">{text}</p>
+    </div>
+  ) : null;
+
+function Head({ title, onClose }: { title: string; onClose: () => void }) {
+  return (
+    <div className="flex items-start gap-2">
+      <h3 className="min-w-0 flex-1 text-sm font-medium break-words">{title}</h3>
+      <Button variant="ghost" size="xs" onClick={onClose}>
+        {tr("Đóng")}
+      </Button>
+    </div>
+  );
+}
+
+function CardDetail(props: {
+  card: FlowCard;
+  edges: ReturnType<typeof workflowGraph>["edges"];
+  cards: FlowCard[];
+  link: FlowLink | undefined;
+  onClose: () => void;
+  onPickCard: (key: string) => void;
+  onPickLink: (id: string) => void;
+}) {
+  const { card } = props;
+  const facts = [
+    card.kind === "main" ? tr("Agent chính") : card.type,
+    card.model,
+    stateLabel(card.state),
+    card.round ? tr("vòng {n}", { n: card.round }) : "",
+    card.attempt && card.attempt > 1 ? tr("lần {n}", { n: card.attempt }) : "",
+    card.tools ? tr("{count} tool", { count: card.tools }) : "",
+    card.tokens ? `${kilo(card.tokens)} tok` : "",
+    card.durationMs ? duration(card.durationMs) : "",
+  ].filter(Boolean);
+  const name = (key: string) => props.cards.find((c) => c.key === key)?.title ?? key;
+  const from = props.edges.filter((e) => e.to === card.key),
+    to = props.edges.filter((e) => e.from === card.key);
+  return (
+    <>
+      <Head title={card.title} onClose={props.onClose} />
+      <p className="text-xs text-muted-foreground">{facts.join(" · ")}</p>
+      {card.kind !== "main" && <Block label={tr("Prompt")} text={card.prompt} />}
+      <Block label={tr("Tool cuối")} text={card.last} />
+      <Block label={tr("Kết quả")} text={card.result} />
+      {from.length + to.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <span className="text-[11px] tracking-wide text-muted-foreground uppercase">{tr("Liên kết")}</span>
+          {from.map((e) => (
+            <Button key={`f-${e.from}`} variant="ghost" size="xs" className="justify-start" onClick={() => props.onPickCard(e.from)}>
+              ← {tr("nhận từ {name}", { name: name(e.from) })}
+            </Button>
+          ))}
+          {to.map((e) => (
+            <Button key={`t-${e.to}`} variant="ghost" size="xs" className="justify-start" onClick={() => props.onPickCard(e.to)}>
+              → {tr("chuyển cho {name}", { name: name(e.to) })}
+            </Button>
+          ))}
+        </div>
+      )}
+      {props.link && (
+        <Button variant="outline" size="xs" className="self-start" onClick={() => props.onPickLink(props.link!.id)}>
+          {props.link.name}
+        </Button>
+      )}
+    </>
+  );
+}
+
+const STATUS_PILL: Record<string, string> = {
+  sent: "bg-state-busy/14 text-state-busy",
+  queued: "bg-state-shell/14 text-state-shell",
+  held: "bg-state-waiting/14 text-state-waiting",
+  error: "bg-state-error/14 text-state-error",
+};
+const statusWord = (s: string) => ({ sent: tr("đã gửi"), queued: tr("xếp hàng"), held: tr("giữ"), error: tr("lỗi") })[s] ?? s;
+
+function LinkDetail(props: { link: FlowLink; tabId: string; now: number; onClose: () => void; onLink?: Props["onLink"]; onFlow: FlowProps["onFlow"] }) {
+  const { link: l, now } = props;
+  const kind = { ext: tr("monitor nguồn ngoài"), a2a: tr("monitor agent → agent"), msg: tr("SendMessage trong transcript") }[l.kind];
+  const other = l.to.tabId === props.tabId ? l.from : l.to;
+  const held = l.events.some((e) => e.status === "held");
+  return (
+    <>
+      <Head title={l.name} onClose={props.onClose} />
+      <p className="text-xs text-muted-foreground">
+        {l.from.label} → {l.to.label} · {kind}
+        {!l.on && ` · ${tr("đang tắt")}`}
+      </p>
+      <span className="text-[11px] tracking-wide text-muted-foreground uppercase">
+        {tr("{count} event trong 24 giờ", { count: eventsSince(l, now - DAY) })}
+      </span>
+      <ul className="flex flex-col gap-2">
+        {l.events.slice(0, 30).map((e, i) => (
+          <li key={i} className="grid grid-cols-[3rem_1fr_auto] items-baseline gap-2 text-xs">
+            <time className="text-muted-foreground tabular-nums">{elapsed(e.at, now) || tr("vừa xong")}</time>
+            <span className="break-words">{e.text}</span>
+            <span className={cn("rounded-full px-1.5 text-[11px]", STATUS_PILL[e.status])}>{statusWord(e.status)}</span>
+          </li>
+        ))}
+        {l.events.length === 0 && <li className="text-xs text-muted-foreground">{tr("Chưa có event.")}</li>}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        {l.monitorId && held && (
+          <Button size="xs" onClick={() => props.onLink?.(l.monitorId!, "send")}>
+            {tr("Gửi event giữ")}
+          </Button>
+        )}
+        {l.monitorId && (
+          <>
+            <Button size="xs" variant="outline" onClick={() => props.onLink?.(l.monitorId!, "toggle")}>
+              {l.on ? tr("Tắt monitor") : tr("Bật monitor")}
+            </Button>
+            <Button size="xs" variant="outline" onClick={() => props.onLink?.(l.monitorId!, "edit")}>
+              {tr("Sửa")}
+            </Button>
+          </>
+        )}
+        {other.tabId && other.tabId !== props.tabId && (
+          <Button size="xs" variant="outline" onClick={() => props.onFlow(other.tabId!, l.id)}>
+            {tr("Mở flow {name}", { name: other.label })}
+          </Button>
+        )}
+      </div>
+    </>
   );
 }

@@ -9,7 +9,7 @@ import { notifyDone, notifyOn } from "@/lib/notify";
 import { submitPrompt } from "@/lib/paste";
 import { isClaudeCommand } from "@/lib/session";
 import { useMonitors, type InboxItem } from "@/lib/useMonitors";
-import type { AgentInfo, LoadedConfig, Preset, Tab } from "@/types";
+import type { AgentInfo, FlowLink, LoadedConfig, Preset, Tab } from "@/types";
 
 type Deps = {
   config: LoadedConfig | null;
@@ -143,6 +143,40 @@ export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, 
     deliver: m.deliver,
     last: monitors.lastRun[m.id] ? clock(monitors.lastRun[m.id]) : null,
   }));
+  // Links for the Agents view: what each monitor sends from where to which session, with its events.
+  const sourceTab = (m: Monitor) =>
+    claudeTabs.find(
+      (t) => t.repo === m.repo && (m.params.source === agents[t.id]?.sessionId || m.params.source === t.title || m.params.sourceName === t.title),
+    );
+  const WHEN: Record<string, string> = { idle: tr("đã xong lượt"), waiting: tr("đang cần bạn"), stuck: tr("có thể đang kẹt") };
+  const flowLinks: FlowLink[] = monitors.monitors.map((m) => {
+    const target = monitorTab(m);
+    const src = m.kind === "agent" ? sourceTab(m) : undefined;
+    return {
+      id: m.id,
+      monitorId: m.id,
+      kind: m.kind === "agent" ? "a2a" : "ext",
+      name: m.name,
+      on: m.on,
+      when: m.kind === "agent" ? WHEN[m.params.when ?? "idle"] : undefined,
+      from:
+        m.kind === "agent"
+          ? { tabId: src?.id ?? null, label: src?.title ?? m.params.sourceName ?? m.params.source ?? "?", sub: tr("agent → agent") }
+          : { tabId: null, label: m.name, sub: TOOL_NAME[m.tool] },
+      to: { tabId: target?.id ?? null, label: target?.title ?? m.target?.name ?? "—", sub: m.deliver === "inbox" ? tr("vào hộp thư") : tr("gửi thẳng") },
+      events: monitors.events
+        .filter((e) => e.monitorId === m.id && e.status !== "baseline")
+        .map((e) => ({ at: e.at, text: e.text, status: e.status as FlowLink["events"][number]["status"] })),
+    };
+  });
+  /** What the Agents view asks of a monitor link. */
+  function linkAction(monitorId: string, action: "send" | "toggle" | "edit") {
+    const m = monitors.monitors.find((x) => x.id === monitorId);
+    if (!m) return;
+    if (action === "toggle") monitors.toggle(m.id);
+    else if (action === "edit") setMonitorEdit(m);
+    else for (const item of monitors.inbox.filter((i) => i.monitorId === m.id)) sendInbox(item);
+  }
   const officeMonitorEvents = monitors.events
     .filter((e) => e.status !== "baseline")
     .slice(0, 50)
@@ -163,5 +197,7 @@ export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, 
     monitorBadge,
     officeMonitors,
     officeMonitorEvents,
+    flowLinks,
+    linkAction,
   };
 }

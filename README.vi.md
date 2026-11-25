@@ -38,9 +38,11 @@ Panel **Monitor** (nút nhịp tim trên thanh trên cùng) theo dõi Jira, GitL
 
 ### Bảng Agents
 
-Bấm nút **Terminal | Agents** ở thanh trên. Bảng có ba cột theo trạng thái. Mỗi thẻ hiện vài dòng cuối của terminal, kèm nút Mở và nút Dừng.
+Bấm nút **Terminal | Agents** ở thanh trên. Trang tổng quan liệt kê mọi session Claude của mọi repo, mỗi session một dòng, gom theo repo, session cần bạn lên đầu. Dưới mỗi dòng là chip liên kết: monitor gửi vào session, monitor agent → agent, và SendMessage giữa các session.
 
-![Bảng Agents ba cột](docs/assets/03-agents.png)
+Bấm một dòng để mở flow của session đó. Khi repo chạy Workflow script, mỗi cột là một phase do script khai báo, đường nối cho thấy agent nào nhận kết quả của agent nào, lần thử lại sau lỗi, và vòng lặp Fix → Verify. Không có script thì mỗi cột là một prompt, ghi rõ ai gửi. Dải Liên kết ở trên cho thấy gì đi vào và đi ra khỏi session. Ngăn kéo bên phải mở khi bấm thẻ, liên kết hoặc nút Hội thoại, và đóng khi bấm ra ngoài hoặc Esc.
+
+![Agents](docs/assets/03-agents.png)
 
 ### Một prompt, nhiều agent
 

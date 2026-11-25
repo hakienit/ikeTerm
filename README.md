@@ -38,9 +38,11 @@ The **Monitor** panel (pulse button in the top bar) watches Jira, GitLab, GitHub
 
 ### Agents board
 
-Switch **Terminal | Agents** in the top bar. The board has three columns by state. Each card shows the last lines of the terminal, with Open and Stop buttons.
+Switch **Terminal | Agents** in the top bar. The overview lists every Claude session of every repo, one row each, grouped by repo, with the sessions that need you first. Under a row, chips show its links: monitors that send to it, agent → agent monitors, and SendMessage calls between sessions.
 
-![Agents board with three columns](docs/assets/03-agents.png)
+Click a row to open that session's flow. When the repo runs a Workflow script, the columns are the phases the script declares and lines show which agent took whose result, a retry after a failure, and a Fix → Verify loop. Without a script, each column is one prompt, labelled with who sent it. The Links strip above shows what feeds the session and what it feeds. The side drawer opens on a card, a link or the Conversation button, and shuts on a click outside or Esc.
+
+![Agents view](docs/assets/03-agents.png)
 
 ### One prompt, many agents
 

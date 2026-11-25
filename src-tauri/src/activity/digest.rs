@@ -41,9 +41,21 @@ pub struct Run {
     /// Input tokens including cache reads and writes: what the model read over the run.
     pub input_tokens: u64,
     pub tools: u64,
+    /// Ids of the Agent tool calls in the run: a subagent's `toolUseId` names the run that started it.
+    pub agent_calls: Vec<String>,
+    /// The prompt carries a `<monitor-event>` block: an ikeTerm monitor sent it, not the user.
+    pub monitor: bool,
+    /// SendMessage calls the agent made in the run: to whom, and the start of what it said.
+    pub sent: Vec<SentMessage>,
     /// The last reply counted, so a reply split over several lines counts once.
     #[serde(skip)]
     last_reply: Option<String>,
+}
+
+#[derive(Serialize, Debug, PartialEq, Clone)]
+pub struct SentMessage {
+    pub to: String,
+    pub text: String,
 }
 
 #[derive(Serialize, Debug, PartialEq, Clone)]
@@ -102,7 +114,14 @@ pub(super) fn digest(lines: &str) -> SessionDigest {
         };
         let at = v["timestamp"].as_str().unwrap_or("").to_string();
         if let Some(p) = prompt.filter(|p| !p.trim().is_empty() && !p.starts_with('<')) {
-            d.runs.push(Run { id: v["uuid"].as_str().unwrap_or("").to_string(), prompt: p.chars().take(160).collect(), started: at.clone(), last: at.clone(), ..Run::default() });
+            d.runs.push(Run {
+                id: v["uuid"].as_str().unwrap_or("").to_string(),
+                monitor: p.contains("<monitor-event>"),
+                prompt: p.chars().take(160).collect(),
+                started: at.clone(),
+                last: at.clone(),
+                ..Run::default()
+            });
         } else if kind == "assistant" {
             if let Some(r) = d.runs.last_mut() {
                 let u = &msg["usage"];
@@ -113,7 +132,17 @@ pub(super) fn digest(lines: &str) -> SessionDigest {
                     r.output_tokens += u["output_tokens"].as_u64().unwrap_or(0);
                     r.input_tokens += ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| u[k].as_u64()).sum::<u64>();
                 }
-                r.tools += msg["content"].as_array().map_or(0, |b| b.iter().filter(|x| x["type"] == "tool_use").count() as u64);
+                for b in msg["content"].as_array().into_iter().flatten().filter(|x| x["type"] == "tool_use") {
+                    r.tools += 1;
+                    match b["name"].as_str() {
+                        Some("Agent" | "Task") => r.agent_calls.extend(b["id"].as_str().map(String::from)),
+                        Some("SendMessage") => r.sent.push(SentMessage {
+                            to: b["input"]["to"].as_str().unwrap_or("").to_string(),
+                            text: ["message", "summary"].iter().find_map(|k| b["input"][k].as_str()).unwrap_or("").chars().take(200).collect(),
+                        }),
+                        _ => {}
+                    }
+                }
                 if !at.is_empty() {
                     r.last = at;
                 }

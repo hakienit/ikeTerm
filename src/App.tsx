@@ -533,6 +533,8 @@ export default function App() {
     monitorBadge,
     officeMonitors,
     officeMonitorEvents,
+    flowLinks,
+    linkAction,
   } = useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError });
 
   const active = shown.find((t) => t.id === activeId);
@@ -793,7 +795,12 @@ export default function App() {
               )}
               {view === "agents" && (
                 <AgentsBoard
-                  tabs={shown.filter((t) => t.command.length > 0)}
+                  tabs={agentTabs}
+                  repo={repo}
+                  activity={activity}
+                  links={flowLinks}
+                  onLink={linkAction}
+                  onNewMonitor={() => setMonitorEdit("new")}
                   agents={agents}
                   worktrees={worktrees}
                   queued={queued}

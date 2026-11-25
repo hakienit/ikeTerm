@@ -26,6 +26,8 @@ pub struct Subagent {
     pub background: bool,
     pub finished: bool,
     pub last_activity: Option<u64>,
+    /// The Agent tool call that started it, so it can be placed under the prompt that asked for it.
+    pub tool_use_id: Option<String>,
 }
 
 /// A background command (Bash `run_in_background` or Monitor) and the last lines it printed.
@@ -44,6 +46,7 @@ pub struct Task {
 pub struct Activity {
     pub subagents: Vec<Subagent>,
     pub tasks: Vec<Task>,
+    pub workflows: Vec<WorkflowRun>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -71,6 +74,7 @@ struct SubagentMeta {
     description: Option<String>,
     request_shape: Option<String>,
     finished: Option<bool>,
+    tool_use_id: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -140,6 +144,7 @@ fn subagents(session_dir: &Path) -> Vec<Subagent> {
                 description: m.description.unwrap_or_default(),
                 background: m.request_shape.as_deref() == Some("background"),
                 finished: m.finished.unwrap_or(quiet),
+                tool_use_id: m.tool_use_id,
             })
         })
         .collect()
@@ -316,7 +321,8 @@ pub fn session_activity(app: AppHandle, sessions: HashMap<String, u32>) -> Resul
                 Some(r) => tasks(&r.join(project.file_name()?).join(&id).join("tasks"), &open, &transcript),
                 None => vec![],
             };
-            Some((id.clone(), Activity { subagents: subagents(&project.join(&id)), tasks }))
+            let dir = project.join(&id);
+            Some((id.clone(), Activity { subagents: subagents(&dir), tasks, workflows: workflows::workflow_runs(&dir) }))
         })
         .collect())
 }
@@ -429,7 +435,9 @@ pub fn background_sessions(app: AppHandle) -> Result<Vec<BackgroundSession>, Str
 }
 
 mod digest;
+mod workflows;
 #[cfg(test)]
 mod tests;
 
 pub use digest::*;
+use workflows::WorkflowRun;
