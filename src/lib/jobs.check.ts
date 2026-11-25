@@ -84,6 +84,7 @@ eq(prevResult(j, jobStages(j, [huge]), 1).length <= 6100, true, "a very long res
 const p = stagePrompt(say, j, 1, "/home/u/.iketerm/runs/a1b2c3/stage-2.js");
 eq(p.includes("/home/u/.iketerm/runs/a1b2c3/stage-2.js") && p.includes("scriptPath") && p.includes("Build") && p.includes("a1b2c3"), true, "the prompt names the path, the stage and the job");
 eq(/dừng/i.test(p) && /không duyệt gate thay tôi/i.test(p), true, "it tells Claude to stop and not to approve for the user");
+eq(/từ chối scriptPath/.test(p) && /đừng đọc file bằng cách khác/.test(p), true, "if Workflow refuses the path, Claude stops instead of working around it");
 eq(stagePrompt((k, v) => translate("en", k, v), j, 0, "/x.js").includes("scriptPath"), true, "in English too");
 eq(rejectPrompt(say, j, 0).includes("Spec and plan") && rejectPrompt(say, j, 0).endsWith("Lý do: "), true, "a rejection leaves the reason to the user");
 const m = manualPrompt(say, j, 3);

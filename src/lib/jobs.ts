@@ -116,6 +116,7 @@ export function stagePrompt(say: Say, job: Job, index: number, path: string): st
     say("Dùng công cụ Workflow với scriptPath:"),
     `  ${path}`,
     say("Không truyền args. Khi chạy xong, báo cáo kết quả của run rồi DỪNG. Không tự chạy chặng khác, không duyệt gate thay tôi."),
+    say("Nếu Workflow từ chối scriptPath (file ngoài thư mục làm việc), báo tôi rồi DỪNG: đừng đọc file bằng cách khác hay dán nội dung vào script."),
   ].join("\n");
 }
 

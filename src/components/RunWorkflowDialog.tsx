@@ -347,6 +347,11 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework }: Omit<Pro
           <pre aria-label={tr("Prompt sẽ gửi")} className="max-h-40 overflow-auto rounded-lg border bg-background p-2.5 font-mono text-xs whitespace-pre-wrap">
             {prompt || tr("(nhập việc cần làm)")}
           </pre>
+          {job && firstScript && (
+            <p className="text-[11.5px] text-muted-foreground">
+              {tr("Tab không chạy ở chế độ bỏ qua quyền thì cần cho phép đọc thư mục script một lần: gõ /add-dir {dir} trong tab.", { dir: runsDir })}
+            </p>
+          )}
         </Step>
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose}>

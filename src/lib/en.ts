@@ -1437,4 +1437,6 @@ export const en: Record<string, string> = {
   "còn lỗi nặng": "blocking findings left",
   "xong": "done",
   "bạn đã làm": "you did it",
+  "Nếu Workflow từ chối scriptPath (file ngoài thư mục làm việc), báo tôi rồi DỪNG: đừng đọc file bằng cách khác hay dán nội dung vào script.": "If Workflow refuses the scriptPath (the file is outside the working directory), tell me and STOP: do not read the file another way or paste its content into a script.",
+  "Tab không chạy ở chế độ bỏ qua quyền thì cần cho phép đọc thư mục script một lần: gõ /add-dir {dir} trong tab.": "A tab that does not skip permissions needs to be allowed to read the script folder once: type /add-dir {dir} in the tab.",
 };
