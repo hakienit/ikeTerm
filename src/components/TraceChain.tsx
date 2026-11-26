@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { PickSelect } from "@/components/PickSelect";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -119,7 +120,7 @@ export function TraceChain({
         {links.map((l) => {
           const href = l.url ? safeUrl(l.url) : null;
           return (
-            <li key={l.key} className={cn("min-w-0 rounded-lg border bg-background px-2 py-1.5", TONE[l.state])} data-link={l.key} data-state={l.state}>
+            <Card as="li" tone="inset" key={l.key} className={cn("min-w-0 rounded-lg px-2 py-1.5", TONE[l.state])} data-link={l.key} data-state={l.state}>
               <b className="flex items-center gap-1">
                 <span className="truncate">{l.label}</span>
                 {l.source && <span className="rounded border px-1 text-(length:--text-2xs) font-normal text-muted-foreground">{SOURCE[l.source]}</span>}
@@ -159,17 +160,12 @@ export function TraceChain({
                   )}
                 </div>
               )}
-            </li>
+            </Card>
           );
         })}
       </ol>
       {job.closed && !hasReopened(job) && (
-        <div
-          className={cn(
-            "flex flex-wrap items-center gap-2 rounded-lg border px-2 py-1.5",
-            looksReopened(job) ? "border-state-error/40 bg-state-error/8" : "border-dashed",
-          )}
-        >
+        <Card tone={looksReopened(job) ? "error" : "dashed"} className="flex flex-wrap items-center gap-2 rounded-lg px-2 py-1.5">
           <span>
             {looksReopened(job)
               ? tr("Ticket {ticket} đang mở lại sau khi job đóng.", { ticket: job.ticket })
@@ -178,7 +174,7 @@ export function TraceChain({
           <Button size="xs" variant="outline" onClick={() => onDo(job, { type: "reopened" })}>
             {tr("Ghi nhận: ticket bị mở lại")}
           </Button>
-        </div>
+        </Card>
       )}
       {job.ticket && (!job.checks?.ticket || job.checks.ticket.by === "tay") && (
         <div className="flex flex-wrap items-center gap-1.5">

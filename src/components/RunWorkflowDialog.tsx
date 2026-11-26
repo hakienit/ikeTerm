@@ -1,12 +1,16 @@
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { CodeBlock } from "@/components/ui/code-block";
+import { Alert } from "@/components/ui/alert";
 import { PickSelect } from "@/components/PickSelect";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { RadioCard, RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { bindingFor, newId, workflowProblems, type Framework } from "@/lib/framework";
 import { briefPrompt, manualPrompt, newJob, stagePrompt, type Job } from "@/lib/jobs";
@@ -66,8 +70,6 @@ type Props = {
   /** Reads a ticket's title and text from its key or link, for the "from the ticket" button. */
   onFetchTicket?: (repo: string, input: string) => Promise<{ title: string; body: string; url: string; key: string } | null>;
 };
-
-const option = "flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5 py-2 has-checked:border-ring has-checked:bg-muted/50";
 
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
   return (
@@ -256,21 +258,15 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
       >
         <Step n={1} title={tr("Repo và workflow")}>
           <div className="flex flex-wrap items-center gap-2">
-            <div role="group" aria-label={tr("Nguồn workflow")} className="inline-flex rounded-lg border p-0.5">
-              {(["repo", "iketerm"] as const).map((v) => (
-                <Button
-                  variant="segment"
-                  size="xs"
-                  key={v}
-                  type="button"
-                  aria-pressed={source === v}
-                  onClick={() => setSource(v)}
-                  className="rounded-md px-2.5 py-0.5 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
-                >
-                  {v === "repo" ? tr("Của repo") : tr("Của ikeTerm")}
-                </Button>
-              ))}
-            </div>
+            <Segmented
+              label={tr("Nguồn workflow")}
+              value={source}
+              onChange={setSource}
+              options={[
+                ["repo", tr("Của repo")],
+                ["iketerm", tr("Của ikeTerm")],
+              ]}
+            />
             <PickSelect label={tr("Repo")} className="w-44" value={repo} onChange={setRepo} options={repos.map((r) => [r, basename(r)] as const)} />
             {own && ownWorkflows.length > 0 && !lead && (
               <PickSelect
@@ -299,7 +295,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
           {own && ownPicked && !lead && (
             <ol aria-label={tr("Các chặng")} className="grid gap-1 text-xs">
               {ownPicked.stages.map((s, i) => (
-                <li key={s.id} className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-background px-2 py-1">
+                <Card as="li" tone="inset" key={s.id} className="flex flex-wrap items-center gap-1.5 rounded-lg px-2 py-1">
                   <span className="w-4 text-muted-foreground">{i + 1}</span>
                   <b>{s.name}</b>
                   <span className="text-muted-foreground">
@@ -319,7 +315,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
                       ⛨ {s.gate}
                     </Badge>
                   )}
-                </li>
+                </Card>
               ))}
             </ol>
           )}
@@ -329,7 +325,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
               {usedRoles
                 .filter((id) => refsOf(id).length > 0)
                 .map((id) => (
-                  <div key={id} className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-background px-2 py-1">
+                  <Card tone="inset" key={id} className="flex flex-wrap items-center gap-1.5 rounded-lg px-2 py-1">
                     <span className="font-medium">{framework.roles.find((r) => r.id === id)?.name ?? id}</span>
                     {refsOf(id).map((r) => (
                       <span
@@ -342,23 +338,25 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
                         {r.name} · {r.scope === "iketerm" ? "ikeTerm" : r.scope === "global" ? "global" : "repo"}
                       </span>
                     ))}
-                  </div>
+                  </Card>
                 ))}
               {read.missing.length > 0 && (
-                <span className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2 py-1 text-state-waiting">
+                <Card tone="warning" className="rounded-lg px-2 py-1 text-state-waiting">
                   {tr("Không đọc được skill: {names}. Chặng vẫn chạy, không có chúng.", { names: read.missing.map((m) => m.name).join(", ") })}
-                </span>
+                </Card>
               )}
             </div>
           )}
           {lib.orchestration && (
-            <div role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2.5 py-2 text-xs leading-relaxed">
-              <b className="text-state-waiting">{tr("Repo có vẻ tự điều phối.")}</b>{" "}
-              {tr(
-                "Lead của repo tự chọn workflow: ikeTerm gợi ý gửi việc dạng văn bản thường, không gọi tên workflow, không gõ lệnh chế độ hay lời duyệt thay bạn.",
-              )}{" "}
-              <span className="text-muted-foreground">{tr("Nhận ra từ: {signals}", { signals: lib.orchestration.signals.join(" · ") })}</span>
-            </div>
+            <Alert variant="warning" role="note" className="text-xs leading-relaxed">
+              <div>
+                <b className="text-state-waiting">{tr("Repo có vẻ tự điều phối.")}</b>{" "}
+                {tr(
+                  "Lead của repo tự chọn workflow: ikeTerm gợi ý gửi việc dạng văn bản thường, không gọi tên workflow, không gõ lệnh chế độ hay lời duyệt thay bạn.",
+                )}{" "}
+                <span className="text-muted-foreground">{tr("Nhận ra từ: {signals}", { signals: lib.orchestration.signals.join(" · ") })}</span>
+              </div>
+            </Alert>
           )}
           <label className="flex items-center gap-2 text-xs">
             <Checkbox checked={lead} onCheckedChange={(v) => setToLead(v === true)} />
@@ -403,9 +401,9 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
             </div>
           )}
           {target.assignedAt ? (
-            <span role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2 py-1 text-xs text-state-waiting">
+            <Card tone="warning" role="note" className="rounded-lg px-2 py-1 text-xs text-state-waiting">
               {tr("Ticket này đã giao ngày {date}. Chạy tiếp sẽ tạo thêm một lần giao mới.", { date: new Date(target.assignedAt).toLocaleString() })}
-            </span>
+            </Card>
           ) : null}
           {(ticket.trim() !== "" || target.ticket !== undefined) && (
             <span className="text-(length:--text-caption) text-muted-foreground">
@@ -416,14 +414,14 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
         </Step>
         <Step n={3} title={tr("Chạy ở đâu")}>
           <RadioGroup value={where2} onValueChange={(v) => setWhere(v as "new" | "tab")}>
-            <label className={option}>
+            <RadioCard>
               <RadioGroupItem value="new" />
               <span className="grid text-(length:--text-compact)">
                 {tr("Worktree mới + tab Claude mới")}
                 <span className="text-(length:--text-caption) text-muted-foreground">{tr("Tách biệt với việc đang làm. Mặc định.")}</span>
               </span>
-            </label>
-            <label className={cn(option, tabsOfRepo.length === 0 && "pointer-events-none opacity-50")}>
+            </RadioCard>
+            <RadioCard>
               <RadioGroupItem value="tab" disabled={tabsOfRepo.length === 0} />
               <span className="grid gap-1 text-(length:--text-compact)">
                 {tr("Tab Claude đang mở của repo")}
@@ -434,26 +432,26 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
                   <PickSelect label={tr("Tab")} value={tab?.id ?? ""} onChange={setTabId} options={tabsOfRepo.map((t) => [t.id, t.title] as const)} />
                 )}
               </span>
-            </label>
+            </RadioCard>
           </RadioGroup>
         </Step>
         <Step n={4} title={tr("Cách gửi")}>
           <RadioGroup value={how} onValueChange={(v) => setHow(v as "fill" | "send" | "empty")}>
-            <label className={option}>
+            <RadioCard>
               <RadioGroupItem value="fill" />
               <span className="grid text-(length:--text-compact)">
                 {tr("Điền vào ô nhập")}
                 <span className="text-(length:--text-caption) text-muted-foreground">{tr("Bạn đọc prompt rồi tự nhấn Enter.")}</span>
               </span>
-            </label>
-            <label className={option}>
+            </RadioCard>
+            <RadioCard>
               <RadioGroupItem value="send" />
               <span className="grid text-(length:--text-compact)">
                 {tr("Gửi ngay")}
                 <span className="text-(length:--text-caption) text-muted-foreground">{tr("Prompt đi luôn. Dùng khi bạn đã biết prompt đúng.")}</span>
               </span>
-            </label>
-            <label className={option}>
+            </RadioCard>
+            <RadioCard>
               <RadioGroupItem value="empty" />
               <span className="grid text-(length:--text-compact)">
                 {tr("Chỉ mở tab trống")}
@@ -461,13 +459,13 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
                   {tr("Không gõ gì vào tab; prompt được chép vào clipboard để bạn dán khi muốn.")}
                 </span>
               </span>
-            </label>
+            </RadioCard>
           </RadioGroup>
         </Step>
         <Step n={5} title={tr("Prompt sẽ gửi")}>
-          <pre aria-label={tr("Prompt sẽ gửi")} className="max-h-40 overflow-auto rounded-lg border bg-background p-2.5 font-mono text-xs whitespace-pre-wrap">
+          <CodeBlock aria-label={tr("Prompt sẽ gửi")} className="max-h-40">
             {prompt || tr("(nhập việc cần làm)")}
-          </pre>
+          </CodeBlock>
           {job && firstScript && (
             <p className="text-(length:--text-caption) text-muted-foreground">
               {tr("Tab không chạy ở chế độ bỏ qua quyền thì cần cho phép đọc thư mục script một lần: gõ /add-dir {dir} trong tab.", { dir: runsDir })}

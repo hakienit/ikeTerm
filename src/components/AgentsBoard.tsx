@@ -1,4 +1,6 @@
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { CodeBlock } from "@/components/ui/code-block";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, ChevronRight, MessageSquare, Play, Plus, Square, SquareTerminal } from "lucide-react";
@@ -139,7 +141,7 @@ function Bar({ states }: { states: string[] }) {
           className={cn(
             "h-2 min-w-1.5 flex-1 rounded-[2px]",
             states.length > 8 && "max-w-2",
-            s === "ext" ? "bg-sky-400" : s === "a2a" ? "bg-transparent ring-[1.5px] ring-state-busy ring-inset" : STATE_BAR[s as FlowState],
+            s === "ext" ? "bg-(--flow-ext)" : s === "a2a" ? "bg-transparent ring-[1.5px] ring-state-busy ring-inset" : STATE_BAR[s as FlowState],
           )}
         />
       ))}
@@ -148,9 +150,9 @@ function Bar({ states }: { states: string[] }) {
 }
 
 const TONE_CHIP: Record<string, string> = {
-  ext: "bg-sky-400/12 text-sky-500 dark:text-sky-300",
+  ext: "bg-(--flow-ext)/12 text-(--flow-ext)",
   a2a: "bg-state-busy/12 text-state-busy",
-  msg: "bg-violet-400/14 text-violet-500 dark:text-violet-300",
+  msg: "bg-(--flow-msg)/14 text-(--flow-msg)",
   held: "bg-state-waiting/14 text-state-waiting",
   error: "bg-state-error/14 text-state-error",
 };
@@ -393,14 +395,13 @@ export function AgentsBoard(props: Props) {
       outs = links.filter((l) => l.from.tabId === t.id);
     const openFlow = (link: string | null = null, showGate = false) => setSelected({ tab: t.id, link, gate: showGate });
     return (
-      <article
+      <Card
+        as="article"
         key={t.id}
         data-testid="agent-card"
         aria-label={t.title}
-        className={cn(
-          "group relative mb-1.5 flex flex-col gap-1 rounded-lg border bg-card px-2.5 py-2",
-          (needsYou(agent) || gate || needsYouJob(jv)) && "border-state-waiting/50 bg-state-waiting/6",
-        )}
+        className="group relative mb-1.5 flex flex-col gap-1 rounded-lg px-2.5 py-2"
+        tone={needsYou(agent) || gate || needsYouJob(jv) ? "warning" : "default"}
       >
         <Button
           variant="row"
@@ -428,7 +429,7 @@ export function AgentsBoard(props: Props) {
           {gate ? (
             <>
               <span className="flex min-w-0 items-center gap-1.5 text-(length:--text-caption)">
-                <Badge variant="secondary" className="border border-state-waiting/40 bg-state-waiting/14 px-2 py-0.5 text-state-waiting">
+                <Badge variant="waiting" className="border border-state-waiting/40">
                   ⛨ {gate.rule.label}
                 </Badge>
                 <span className="truncate font-mono text-muted-foreground">{gate.workflow}</span>
@@ -485,21 +486,16 @@ export function AgentsBoard(props: Props) {
           <span className="relative z-10 flex flex-wrap items-center gap-1.5 pt-1">
             {permission(t)}
             {t.id in queued && (
-              <span title={agent ? queueNote(agent.status) : undefined} className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell">
+              <Badge variant="shell" title={agent ? queueNote(agent.status) : undefined} className="text-xs">
                 {tr("1 prompt chờ")}
-              </span>
+              </Badge>
             )}
             {git && (
-              <Button
-                variant="ghost"
-                size="xs"
-                type="button"
-                onClick={() => props.onChanges?.(t)}
-                title={tr("Mở panel Thay đổi")}
-                className="h-auto font-normal cursor-pointer rounded-full bg-state-shell/12 px-2 py-0.5 text-(length:--text-caption) text-state-shell"
-              >
-                {gitNote(git)}
-              </Button>
+              <Badge asChild variant="shell" className="cursor-pointer hover:bg-state-shell/25">
+                <button type="button" onClick={() => props.onChanges?.(t)} title={tr("Mở panel Thay đổi")}>
+                  {gitNote(git)}
+                </button>
+              </Badge>
             )}
             {ins.map((l) => (
               <LinkChip key={`in-${l.id}`} link={l} dir="in" now={now} onClick={() => openFlow(l.id)} />
@@ -515,17 +511,18 @@ export function AgentsBoard(props: Props) {
             <SquareTerminal />
           </Button>
         </span>
-      </article>
+      </Card>
     );
   };
   const backgroundCard = (b: BackgroundSession) => {
     const name = b.name ?? b.sessionId.slice(0, 8);
     return (
-      <article
+      <Card
+        as="article"
         key={b.sessionId}
         data-testid="agent-card"
         aria-label={name}
-        className="group relative mb-1.5 flex flex-col gap-1 rounded-lg border bg-card px-2.5 py-2"
+        className="group relative mb-1.5 flex flex-col gap-1 rounded-lg px-2.5 py-2"
       >
         <span className="flex min-w-0 items-center gap-2">
           <span aria-hidden className={cn("size-2 shrink-0 rounded-full", b.status === "waiting" ? "bg-state-waiting" : "bg-state-busy")} />
@@ -562,7 +559,7 @@ export function AgentsBoard(props: Props) {
             </Button>
           </span>
         )}
-      </article>
+      </Card>
     );
   };
   /** Four columns by state, never dragged: the state is Claude Code's and git's. The longest in its state comes first. */
@@ -583,7 +580,9 @@ export function AgentsBoard(props: Props) {
               {list.length > 0 ? (
                 list.map((x) => x.node)
               ) : (
-                <p className="rounded-lg border border-dashed px-2 py-3.5 text-center text-xs text-muted-foreground">{tr(c.empty)}</p>
+                <Card tone="dashed" className="rounded-lg px-2 py-3.5 text-center text-xs text-muted-foreground">
+                  {tr(c.empty)}
+                </Card>
               )}
             </section>
           );
@@ -659,16 +658,8 @@ export function AgentsBoard(props: Props) {
                   {name}
                   {g.repo && <span className="truncate text-xs font-normal text-muted-foreground">{g.repo}</span>}
                   <span className="ml-auto flex gap-1.5 text-xs font-normal">
-                    {waiting > 0 && (
-                      <Badge variant="secondary" className="bg-state-waiting/15 px-2 py-0.5 text-state-waiting">
-                        {tr("{count} cần bạn", { count: waiting })}
-                      </Badge>
-                    )}
-                    {working > 0 && (
-                      <Badge variant="secondary" className="bg-state-busy/15 px-2 py-0.5 text-state-busy">
-                        {tr("{count} đang chạy", { count: working })}
-                      </Badge>
-                    )}
+                    {waiting > 0 && <Badge variant="waiting">{tr("{count} cần bạn", { count: waiting })}</Badge>}
+                    {working > 0 && <Badge variant="busy">{tr("{count} đang chạy", { count: working })}</Badge>}
                   </span>
                 </h2>
                 {g.tabs.map((t) => {
@@ -740,12 +731,9 @@ export function AgentsBoard(props: Props) {
                       <span className="relative z-10 flex items-center gap-2">
                         {permission(t)}
                         {t.id in queued && (
-                          <span
-                            title={agent ? queueNote(agent.status) : undefined}
-                            className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell"
-                          >
+                          <Badge variant="shell" title={agent ? queueNote(agent.status) : undefined} className="text-xs">
                             {tr("1 prompt chờ")}
-                          </span>
+                          </Badge>
                         )}
                         {control(t)}
                       </span>
@@ -886,28 +874,23 @@ function SessionFlow(p: FlowProps) {
         <h2 className="truncate text-sm font-medium">{tab.title}</h2>
         <span className="truncate text-xs text-muted-foreground">{[tab.repo && basename(tab.repo), p.branch].filter(Boolean).join(" · ")}</span>
         {tab.exited ? (
-          <Badge variant="secondary" className="bg-state-error/15 px-2 py-0.5 text-xs text-state-error">
+          <Badge variant="error" className="text-xs">
             {tr("Đã thoát")}
           </Badge>
         ) : (
           agent && <StatusPill agent={agent} className="text-xs" />
         )}
         {p.queued && (
-          <Badge variant="secondary" className="bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell">
+          <Badge variant="shell" className="text-xs">
             {tr("1 prompt chờ")}
           </Badge>
         )}
         {p.tasks > 0 && (
-          <Button
-            variant="ghost"
-            size="xs"
-            type="button"
-            className="h-auto font-normal rounded-full bg-state-busy/15 px-2 py-0.5 text-xs text-state-busy hover:bg-state-busy/25"
-            title={tr("Lệnh nền và subagent đang chạy. Bấm để xem và dừng.")}
-            onClick={p.onTasks}
-          >
-            {tr("{count} tác vụ nền", { count: p.tasks })}
-          </Button>
+          <Badge asChild variant="busy" className="cursor-pointer hover:bg-state-busy/25">
+            <button type="button" title={tr("Lệnh nền và subagent đang chạy. Bấm để xem và dừng.")} onClick={p.onTasks}>
+              {tr("{count} tác vụ nền", { count: p.tasks })}
+            </button>
+          </Badge>
         )}
         <span className="ml-auto flex flex-wrap items-center gap-2">
           {needsYou(agent) && agent?.waitingFor && <span className="max-w-64 truncate text-xs text-state-waiting">{agent.waitingFor}</span>}
@@ -933,7 +916,7 @@ function SessionFlow(p: FlowProps) {
       {p.gate && (
         <div role="group" aria-label={tr("Gate")} className="flex flex-wrap items-center gap-2 px-4 pt-2.5 text-xs">
           <span className="text-muted-foreground">Gate</span>
-          <Badge variant="secondary" className="border border-state-waiting/40 bg-state-waiting/14 px-2.5 py-0.5 text-state-waiting">
+          <Badge variant="waiting" className="border border-state-waiting/40">
             ⛨ {p.gate.rule.label}
           </Badge>
           {p.gate.actions.map((a, i) => (
@@ -966,45 +949,43 @@ function SessionFlow(p: FlowProps) {
           {run ? tr("Phase do workflow {name} của repo khai báo", { name: run.name || run.id }) : tr("Không có workflow: mỗi cột là một prompt")}
         </span>
       </div>
-      <Collapsible defaultOpen={ins.length + outs.length > 0} className="group mx-4 mt-2.5 rounded-xl border bg-card/40">
-        <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
-          <CollapsibleTrigger className="flex cursor-pointer flex-wrap items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
-            <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
-            <b className="font-medium">{tr("Liên kết")}</b>
-            <span className="text-muted-foreground">
-              {tr("{ins} vào · {outs} ra · {count} event 24 giờ", {
-                ins: ins.length,
-                outs: outs.length,
-                count: [...ins, ...outs].reduce((n, l) => n + eventsSince(l, now - DAY), 0),
-              })}
-            </span>
-            {held > 0 && (
-              <Badge variant="secondary" className="bg-state-waiting/14 px-2 py-0.5 text-state-waiting">
-                {tr("{count} event giữ chờ bạn", { count: held })}
-              </Badge>
+      <Collapsible asChild defaultOpen={ins.length + outs.length > 0}>
+        <Card className="group mx-4 mt-2.5 bg-card/40">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
+            <CollapsibleTrigger className="flex cursor-pointer flex-wrap items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+              <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+              <b className="font-medium">{tr("Liên kết")}</b>
+              <span className="text-muted-foreground">
+                {tr("{ins} vào · {outs} ra · {count} event 24 giờ", {
+                  ins: ins.length,
+                  outs: outs.length,
+                  count: [...ins, ...outs].reduce((n, l) => n + eventsSince(l, now - DAY), 0),
+                })}
+              </span>
+              {held > 0 && <Badge variant="waiting">{tr("{count} event giữ chờ bạn", { count: held })}</Badge>}
+            </CollapsibleTrigger>
+            {p.onNewMonitor && (
+              <Button size="xs" variant="outline" className="ml-auto" onClick={() => p.onNewMonitor?.()}>
+                <Plus data-icon="inline-start" />
+                {tr("Monitor cho session này")}
+              </Button>
             )}
-          </CollapsibleTrigger>
-          {p.onNewMonitor && (
-            <Button size="xs" variant="outline" className="ml-auto" onClick={() => p.onNewMonitor?.()}>
-              <Plus data-icon="inline-start" />
-              {tr("Monitor cho session này")}
-            </Button>
-          )}
-        </div>
-        <CollapsibleContent className="px-2 pb-2">
-          <LinkGraph
-            me={{
-              title: tab.title,
-              sub: agent?.waitingFor ?? (agent ? statusLabel(agent.status) : ""),
-              dot: needsYou(agent) ? "var(--color-state-waiting)" : live ? "var(--color-state-busy)" : "var(--color-muted-foreground)",
-            }}
-            ins={ins}
-            outs={outs}
-            picked={chosenLink?.id ?? null}
-            now={now}
-            onPick={pickLink}
-          />
-        </CollapsibleContent>
+          </div>
+          <CollapsibleContent className="px-2 pb-2">
+            <LinkGraph
+              me={{
+                title: tab.title,
+                sub: agent?.waitingFor ?? (agent ? statusLabel(agent.status) : ""),
+                dot: needsYou(agent) ? "var(--color-state-waiting)" : live ? "var(--color-state-busy)" : "var(--color-muted-foreground)",
+              }}
+              ins={ins}
+              outs={outs}
+              picked={chosenLink?.id ?? null}
+              now={now}
+              onPick={pickLink}
+            />
+          </CollapsibleContent>
+        </Card>
       </Collapsible>
       <div className="min-h-0 flex-1 overflow-hidden">
         <div ref={board} className={cn("relative flex h-full min-w-0 items-start overflow-auto px-4 pt-2.5 pb-16", run ? "gap-12" : "gap-3")}>
@@ -1048,15 +1029,18 @@ function SessionFlow(p: FlowProps) {
             </section>
           ))}
           {p.gate && run?.id === p.gate.runId && (
-            <section
+            <Card
+              as="section"
+              tone="warning"
+              size="sm"
               data-flow-col
               aria-label={tr("Gate")}
-              className="flex w-60 shrink-0 flex-col gap-1 rounded-xl border border-dashed border-state-waiting/55 bg-state-waiting/7 p-2.5 text-xs"
+              className="flex w-60 shrink-0 flex-col gap-1 border-dashed text-xs"
             >
               <b className="text-state-waiting">⛨ {p.gate.rule.label}</b>
               <span className="text-muted-foreground">{tr("chờ bạn · run {id}", { id: p.gate.runId })}</span>
               {p.gate.shown && <span className="line-clamp-4 border-l-2 border-state-waiting pl-2">{p.gate.shown}</span>}
-            </section>
+            </Card>
           )}
           {run && (
             <WorkflowLines
@@ -1125,9 +1109,7 @@ function SessionFlow(p: FlowProps) {
                 busy={agent?.status === "busy" && !tab.exited}
                 state={
                   tab.exited ? (
-                    <Badge variant="secondary" className="bg-state-error/15 px-2 py-0.5 text-state-error">
-                      {tr("Đã thoát")}
-                    </Badge>
+                    <Badge variant="error">{tr("Đã thoát")}</Badge>
                   ) : agent ? (
                     <>
                       <StatusPill agent={agent} className="text-xs" />
@@ -1164,7 +1146,7 @@ function FlowCardView({
   const kind = card.kind === "main" ? tr("Agent chính") : card.kind === "send" ? "SendMessage" : card.kind === "handoff" ? tr("→ chuyển tiếp") : card.type;
   return (
     <Button
-      variant="row"
+      variant="card"
       size="row"
       type="button"
       data-testid="flow-card"
@@ -1174,9 +1156,9 @@ function FlowCardView({
       onMouseEnter={onHover && (() => onHover(card.key))}
       onMouseLeave={onHover && (() => onHover(null))}
       className={cn(
-        "font-normal hover:bg-card aria-pressed:bg-card relative z-30 flex flex-col gap-1 rounded-lg border bg-card p-2.5 text-left transition-[border-color,box-shadow,transform] outline-none hover:-translate-y-px hover:shadow-lg focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:border-primary",
+        "relative z-30 rounded-lg p-2.5 transition-[border-color,box-shadow,transform] hover:-translate-y-px hover:shadow-lg focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:bg-card",
         card.kind === "main" && "border-l-[3px] border-l-primary/70",
-        card.kind === "send" && "border-violet-400/55",
+        card.kind === "send" && "border-(--flow-msg)/55",
         card.kind === "handoff" && "border-dashed border-state-busy/55",
         card.state === "failed" && "border-state-error/50",
         card.state === "running" && "border-state-busy/55 shadow-[0_0_0_3px] shadow-state-busy/12",
@@ -1311,12 +1293,9 @@ function GateDetail({ gate, onClose, onFill }: { gate: GateView; onClose: () => 
           </>
         )}
       </dl>
-      <pre
-        aria-label={tr("Kết quả")}
-        className="max-h-80 overflow-auto rounded-md border bg-background p-2.5 font-mono text-(length:--text-caption) break-words whitespace-pre-wrap"
-      >
+      <CodeBlock aria-label={tr("Kết quả")} className="max-h-80 rounded-md text-(length:--text-caption) break-words">
         {JSON.stringify(gate.result, null, 2)}
-      </pre>
+      </CodeBlock>
       <p className="text-(length:--text-caption) text-muted-foreground">{tr("Kết quả dài được cắt. Chỉ để đọc trước khi duyệt.")}</p>
       <div className="flex flex-wrap gap-2">
         {gate.actions.map((a, i) => (

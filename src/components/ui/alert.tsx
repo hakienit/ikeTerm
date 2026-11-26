@@ -8,6 +8,10 @@ const alertVariants = cva(
     variants: {
       variant: {
         default: "bg-card text-card-foreground",
+        /** A note that something needs the reader's care. Border and tint only; the text color is the caller's. */
+        warning: "border-state-waiting/45 bg-state-waiting/8",
+        error: "border-state-error/40 bg-state-error/8",
+        success: "border-state-busy/35 bg-state-busy/6",
         destructive: "bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 *:[svg]:text-current",
       },
     },

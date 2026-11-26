@@ -23,7 +23,7 @@ export function StatusFooter({ repo, branch, memory: { system, tabsBytes, memLev
         )}
         {system && (
           <span
-            className={cn("flex items-center gap-1", memLevel === "warn" && "text-amber-500", memLevel === "danger" && "text-state-error")}
+            className={cn("flex items-center gap-1", memLevel === "warn" && "text-state-waiting", memLevel === "danger" && "text-state-error")}
             title={tr(
               "RAM của mọi tab (agent, subagent, lệnh nền, dev server) và phần RAM còn trống của máy. Cảnh báo khi các tab dùng quá nửa RAM hoặc máy còn dưới 20%.",
             )}
@@ -39,7 +39,7 @@ export function StatusFooter({ repo, branch, memory: { system, tabsBytes, memLev
         )}
         {busyCount > maxBusy && (
           <span
-            className="flex items-center gap-1 text-amber-500"
+            className="flex items-center gap-1 text-state-waiting"
             title={tr("Nhiều agent chạy cùng lúc dùng quota nhanh hơn. Ngưỡng maxBusyAgents trong config.json.")}
           >
             <TriangleAlert className="size-3.5" />

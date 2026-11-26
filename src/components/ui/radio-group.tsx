@@ -26,4 +26,18 @@ function RadioGroupItem({ className, size = "default", ...props }: React.Compone
   );
 }
 
-export { RadioGroup, RadioGroupItem };
+/** An option that is a whole bordered row: the radio, then its text. The picked row is tinted; a disabled one dims. Put it inside a RadioGroup. */
+function RadioCard({ className, ...props }: React.ComponentProps<"label">) {
+  return (
+    <label
+      data-slot="radio-card"
+      className={cn(
+        "flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5 py-2 transition-colors has-disabled:pointer-events-none has-disabled:opacity-50 has-aria-checked:border-ring has-aria-checked:bg-muted/50",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export { RadioGroup, RadioGroupItem, RadioCard };

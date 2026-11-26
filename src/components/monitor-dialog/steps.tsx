@@ -1,4 +1,6 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CodeBlock } from "@/components/ui/code-block";
+import { Card } from "@/components/ui/card";
 /** The monitor wizard's short steps: project, kind, tool, target and delivery, test run. */
 import { Check, CircleAlert, FolderGit2, Inbox, LoaderCircle, Send, ShieldAlert } from "lucide-react";
 import { basename } from "@/lib/worktrees";
@@ -220,7 +222,7 @@ export function TargetStep({ c }: { c: MonitorDialogState }) {
             </AlertDescription>
           </Alert>
           {m.kind === "issue" && (
-            <div role="group" aria-label={tr("Tự giao việc")} className="grid gap-2 rounded-xl border p-3">
+            <Card size="default" role="group" aria-label={tr("Tự giao việc")} className="grid gap-2 ">
               <label className="flex items-center gap-2 text-sm font-medium">
                 <Checkbox checked={!!assign?.on} onCheckedChange={(v) => setAssign({ on: v === true })} />
                 {tr("Tự giao việc cho issue mới")}
@@ -269,13 +271,13 @@ export function TargetStep({ c }: { c: MonitorDialogState }) {
                     {tr("việc chạy cùng lúc")}
                   </label>
                   {assign.how === "send" && (
-                    <p role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2 py-1 text-xs text-state-waiting">
+                    <Alert variant="warning" role="note" className="text-xs text-state-waiting">
                       {tr("Rủi ro: chữ trong issue đi thẳng vào agent mà bạn chưa đọc.")}
-                    </p>
+                    </Alert>
                   )}
                 </div>
               )}
-            </div>
+            </Card>
           )}
         </div>
       )}
@@ -318,7 +320,7 @@ export function TestStep({ c }: { c: MonitorDialogState }) {
                 {tr("Tìm thấy {n} item.", { n: run.items.length })}
               </p>
               {run.items.length > 0 && (
-                <div className="overflow-hidden rounded-xl border">
+                <Card className="overflow-hidden">
                   <Table className="w-full text-(length:--text-compact)">
                     <TableHeader className="bg-card text-muted-foreground">
                       <TableRow>
@@ -335,18 +337,18 @@ export function TestStep({ c }: { c: MonitorDialogState }) {
                       ))}
                     </TableBody>
                   </Table>
-                </div>
+                </Card>
               )}
               <div className="grid gap-1.5">
                 <Label>{tr("Prompt mẫu cho lần có sự kiện")}</Label>
-                <pre className="rounded-xl border bg-terminal p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+                <CodeBlock className="rounded-xl bg-terminal leading-relaxed">
                   {buildPrompt(
                     { ...m, name },
                     [{ text: run.items[0]?.title ?? tr("(sự kiện)"), url: run.items[0]?.url }],
                     tr(TOOL_NAME[m.tool]),
                     basename(m.repo),
                   )}
-                </pre>
+                </CodeBlock>
               </div>
             </>
           )}

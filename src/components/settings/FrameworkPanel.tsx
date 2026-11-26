@@ -1,4 +1,6 @@
 import { Badge } from "@/components/ui/badge";
+import { Alert } from "@/components/ui/alert";
+import { Card } from "@/components/ui/card";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
@@ -122,7 +124,7 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
         )}
       </div>
       <div className="grid grid-cols-[minmax(14rem,19rem)_1fr] items-start gap-3 max-md:grid-cols-1">
-        <ul className="overflow-hidden rounded-xl border bg-card" aria-label={tr("Danh sách")}>
+        <Card as="ul" className="overflow-hidden" aria-label={tr("Danh sách")}>
           {items.length === 0 && <li className="px-3 py-3 text-xs text-muted-foreground">{q ? tr("Không mục nào khớp.") : tr("Không có mục nào.")}</li>}
           {items.map((i) => (
             <li key={i.id} className="border-b last:border-b-0">
@@ -139,7 +141,7 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
               </Button>
             </li>
           ))}
-        </ul>
+        </Card>
         {shownRole && (
           <RoleEditor
             key={shownRole.id}
@@ -225,10 +227,10 @@ function RoleEditor({
   const valid = r.name.trim() !== "" && r.instruction.trim() !== "";
   const dirty = JSON.stringify(r) !== JSON.stringify(initial);
   return (
-    <section aria-label={r.name || tr("Role mới")} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4">
+    <Card as="section" size="lg" aria-label={r.name || tr("Role mới")} className="flex min-w-0 flex-col gap-3">
       <h3 className="flex flex-wrap items-center gap-2 text-(length:--text-md) font-semibold">
         {r.name || tr("Role mới")}{" "}
-        <Badge variant="secondary" className="bg-state-shell/15 px-2 py-0.5 text-(length:--text-caption) font-normal text-state-shell">
+        <Badge variant="shell" className="text-(length:--text-caption) font-normal">
           ikeTerm
         </Badge>
         {r.builtin && <span className={cn(pill, "font-normal text-muted-foreground")}>{tr("mẫu")}</span>}
@@ -323,7 +325,7 @@ function RoleEditor({
           </>
         )}
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -360,10 +362,10 @@ function WorkflowEditor({
   const roleName = (id: string) => roles.find((r) => r.id === id)?.name ?? "?";
 
   return (
-    <section aria-label={w.name || tr("Workflow mới")} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4">
+    <Card as="section" size="lg" aria-label={w.name || tr("Workflow mới")} className="flex min-w-0 flex-col gap-3">
       <h3 className="flex flex-wrap items-center gap-2 text-(length:--text-md) font-semibold">
         {w.name || tr("Workflow mới")}{" "}
-        <Badge variant="secondary" className="bg-state-shell/15 px-2 py-0.5 text-(length:--text-caption) font-normal text-state-shell">
+        <Badge variant="shell" className="text-(length:--text-caption) font-normal">
           ikeTerm
         </Badge>
         {w.builtin && <span className={cn(pill, "font-normal text-muted-foreground")}>{tr("mẫu")}</span>}
@@ -392,9 +394,9 @@ function WorkflowEditor({
       {view === "diagram" && <WorkflowCanvas workflow={w} roles={roles} onChange={setW} selected={selectedStage} onSelect={setSelectedStage} />}
       {view === "form" && (
         <div className="grid gap-0 text-xs">
-          <div className="rounded-xl border bg-state-shell/8 px-3 py-2 text-center font-semibold">{tr("Yêu cầu của người dùng · ticket")}</div>
+          <Card className="bg-state-shell/8 px-3 py-2 text-center font-semibold">{tr("Yêu cầu của người dùng · ticket")}</Card>
           <div className="py-1 text-center text-muted-foreground">↓</div>
-          <div className="rounded-xl border border-ring/40 bg-ring/8 px-3 py-2 text-center font-semibold">{tr("PM / Orchestrator · tab Claude của bạn")}</div>
+          <Card className="border-ring/40 bg-ring/8 px-3 py-2 text-center font-semibold">{tr("PM / Orchestrator · tab Claude của bạn")}</Card>
           {w.stages.map((s, i) => (
             <div key={s.id} className="grid gap-0">
               <div className="py-1 text-center text-muted-foreground">↓</div>
@@ -409,7 +411,7 @@ function WorkflowEditor({
               />
               {s.gate.trim() !== "" && (
                 <div className="py-1.5 text-center">
-                  <Badge variant="secondary" className="border border-state-waiting/40 bg-state-waiting/14 px-2.5 py-0.5 text-state-waiting">
+                  <Badge variant="waiting" className="border border-state-waiting/40">
                     ⛨ {s.gate}
                   </Badge>
                 </div>
@@ -417,9 +419,7 @@ function WorkflowEditor({
             </div>
           ))}
           <div className="py-1 text-center text-muted-foreground">↓</div>
-          <div className="rounded-xl border bg-state-busy/8 px-3 py-2 text-center font-semibold">
-            {tr("Website chạy được + source code + báo cáo test · đóng ticket")}
-          </div>
+          <Card className="bg-state-busy/8 px-3 py-2 text-center font-semibold">{tr("Website chạy được + source code + báo cáo test · đóng ticket")}</Card>
         </div>
       )}
       {view === "form" && (
@@ -433,11 +433,13 @@ function WorkflowEditor({
         {tr("Việc của bước dùng biến {{task}} {{ticket}} {{prev}} (kết quả của chặng hoặc bước trước).")}
       </p>
       {problems.length > 0 && (
-        <ul role="alert" className="list-disc rounded-lg border border-state-error/40 bg-state-error/8 py-2 pr-3 pl-7 text-xs text-state-error">
-          {problems.map((p) => (
-            <li key={p}>{p}</li>
-          ))}
-        </ul>
+        <Alert variant="error" role="alert" className="text-xs text-state-error">
+          <ul className="list-disc pl-4">
+            {problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </Alert>
       )}
       <p className="text-(length:--text-caption) text-muted-foreground">
         {w.stages.map((s) => `${s.name || "?"} (${s.steps.map((st) => roleName(st.role)).join(s.arrangement === "parallel" ? " ‖ " : " → ")})`).join("  ›  ")}
@@ -474,6 +476,6 @@ function WorkflowEditor({
           </>
         )}
       </div>
-    </section>
+    </Card>
   );
 }

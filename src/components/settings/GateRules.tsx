@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -89,7 +90,7 @@ export function GateRules({
         <p className="text-xs text-muted-foreground">{tr("Chưa có luật: run xong chỉ hiện Xong. Tên trường do repo tự đặt, ikeTerm không đoán.")}</p>
       )}
       {mine.map((r) => (
-        <div key={r.id} className="rounded-lg border bg-background px-3 py-2 text-xs">
+        <Card tone="inset" key={r.id} className="rounded-lg px-3 py-2 text-xs">
           <div className="flex items-center gap-2">
             <b className="text-(length:--text-compact)">{r.label}</b>
             {r.repo === null && (
@@ -122,7 +123,7 @@ export function GateRules({
             )}
             {r.actions.length > 0 && <> · {r.actions.map((a) => a.label).join(", ")}</>}
           </div>
-        </div>
+        </Card>
       ))}
       {!draft && (
         <div>
@@ -132,7 +133,7 @@ export function GateRules({
         </div>
       )}
       {draft && (
-        <div className="grid gap-3 rounded-lg border bg-background p-3">
+        <Card tone="inset" className="grid gap-3 rounded-lg p-3">
           <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
             <label className="grid gap-1 text-xs text-muted-foreground">
               {tr("Nhãn hiện trên thẻ")}
@@ -158,7 +159,7 @@ export function GateRules({
               })}
             </span>
             {draft.actions.map((a, i) => (
-              <div key={i} className="grid gap-1.5 rounded-lg border p-2">
+              <Card key={i} className="grid gap-1.5 rounded-lg p-2">
                 <div className="flex items-center gap-2">
                   <Input
                     className="w-40"
@@ -176,7 +177,7 @@ export function GateRules({
                   value={a.prompt}
                   onChange={(e) => setAction(i, { prompt: e.target.value })}
                 />
-              </div>
+              </Card>
             ))}
             {draft.actions.length < MAX_ACTIONS && (
               <div>
@@ -196,7 +197,7 @@ export function GateRules({
           </label>
           {parsed.error && <p className="text-xs text-state-error">{parsed.error}</p>}
           {test !== null && (
-            <div role="status" className="rounded-lg border border-dashed px-2.5 py-2 text-xs">
+            <Card tone="dashed" role="status" className="rounded-lg px-2.5 py-2 text-xs">
               {test ? (
                 <>
                   <b className="text-state-busy">✓ {tr("Khớp")}</b>
@@ -218,7 +219,7 @@ export function GateRules({
                   {JSON.stringify(pathGet(parsed.value, draft.field) ?? null)}
                 </>
               )}
-            </div>
+            </Card>
           )}
           <div className="flex gap-2">
             <Button type="button" size="sm" disabled={!valid} onClick={() => void save()}>
@@ -228,7 +229,7 @@ export function GateRules({
               {tr("Hủy")}
             </Button>
           </div>
-        </div>
+        </Card>
       )}
     </section>
   );

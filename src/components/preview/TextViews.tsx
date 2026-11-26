@@ -17,13 +17,13 @@ import { preview } from "@/components/preview/common";
 
 export const DIFF_CLASS = {
   file: "pt-2 font-medium text-foreground",
-  hunk: "bg-cyan-400/10 text-cyan-300",
-  add: "bg-emerald-400/10 text-emerald-200",
-  del: "bg-red-400/10 text-red-200",
+  hunk: "bg-state-shell/10 text-state-shell",
+  add: "bg-state-busy/10 text-state-busy",
+  del: "bg-state-error/10 text-state-error",
   "": "text-muted-foreground",
 };
 
-export const LOG_CLASS = { e: "bg-red-400/10 text-red-300", w: "text-amber-300", i: "", "": "" };
+export const LOG_CLASS = { e: "bg-state-error/10 text-state-error", w: "text-state-waiting", i: "", "": "" };
 
 /** Highlighted code with line numbers; the line from the path is marked and scrolled to. */
 export function CodeView({ text, path, line }: { text: string; path: string; line: number | null }) {
@@ -162,13 +162,13 @@ export function JsonView({ text, path }: { text: string; path: string }) {
 }
 
 function JsonNode({ name, value, depth }: { name?: string; value: unknown; depth: number }) {
-  const key = name !== undefined && <span className="text-sky-300">{JSON.stringify(name)}</span>;
+  const key = name !== undefined && <span className="text-state-shell">{JSON.stringify(name)}</span>;
   if (value === null || typeof value !== "object")
     return (
       <div className="pl-4">
         {key}
         {key && ": "}
-        <span className={typeof value === "string" ? "text-emerald-300" : "text-amber-300"}>{JSON.stringify(value)}</span>
+        <span className={typeof value === "string" ? "text-state-busy" : "text-state-waiting"}>{JSON.stringify(value)}</span>
       </div>
     );
   const entries = Array.isArray(value) ? value.map((v, i) => [String(i), v] as const) : Object.entries(value);
@@ -281,8 +281,8 @@ export function SideBySideView({ text }: { text: string }) {
       key="t"
       className={cn(
         "h-auto w-1/2 px-2 py-0 align-top whitespace-pre",
-        side?.kind === "del" && "bg-red-400/10 text-red-200",
-        side?.kind === "add" && "bg-emerald-400/10 text-emerald-200",
+        side?.kind === "del" && "bg-state-error/10 text-state-error",
+        side?.kind === "add" && "bg-state-busy/10 text-state-busy",
         !side && "bg-muted/30",
       )}
     >

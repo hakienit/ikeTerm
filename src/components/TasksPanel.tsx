@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Card } from "@/components/ui/card";
 import { Bot, CircleStop, Cpu, LoaderCircle, Square, TerminalSquare, X } from "lucide-react";
 import { attachable } from "@/lib/attach";
 import { basename } from "@/lib/worktrees";
@@ -80,7 +81,7 @@ export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, 
           </div>
         )}
         {rows.map(({ tab, tasks, subs }) => (
-          <section key={tab.id} aria-label={tab.title} className="my-2 rounded-xl border bg-card p-2.5">
+          <Card as="section" size="sm" key={tab.id} aria-label={tab.title} className="my-2">
             <div className="flex items-center gap-2">
               <Button
                 variant="link"
@@ -142,7 +143,7 @@ export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, 
                 {tr("Dừng lượt và subagent")}
               </Button>
             )}
-          </section>
+          </Card>
         ))}
         {background.length > 0 && (
           <>
@@ -150,7 +151,7 @@ export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, 
               {tr("Phiên chạy nền (--bg)")}
             </div>
             {background.map((b) => (
-              <div key={b.sessionId} className="my-1.5 flex items-center gap-2 rounded-xl border bg-card p-2.5 text-xs">
+              <Card size="sm" key={b.sessionId} className="my-1.5 flex items-center gap-2 text-xs">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-(length:--text-compact) font-semibold">{b.name ?? b.sessionId.slice(0, 8)}</span>
                   <span className="block truncate text-muted-foreground">
@@ -176,7 +177,7 @@ export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, 
                 >
                   {stopping === b.sessionId ? <LoaderCircle className="animate-spin" /> : <CircleStop />}
                 </Button>
-              </div>
+              </Card>
             ))}
           </>
         )}

@@ -913,8 +913,8 @@ test("Changes panel lists changed files and shows a colored diff of the selected
   await page.getByRole("button", { name: "src/a.ts", exact: true }).click();
   const diff = page.getByLabel("Diff src/a.ts");
   await expect(diff).toContainText("+new line");
-  await expect(diff.getByText("+new line")).toHaveClass(/text-green-400/);
-  await expect(diff.getByText("-old")).toHaveClass(/text-red-400/);
+  await expect(diff.getByText("+new line")).toHaveClass(/text-state-busy/);
+  await expect(diff.getByText("-old")).toHaveClass(/text-state-error/);
   // The whitespace toggle asks git for `-w` and turns off again.
   const ws = page.getByRole("button", { name: "Bỏ khoảng trắng" });
   await ws.click();
@@ -1090,7 +1090,7 @@ test("the diff can show old and new side by side", async ({ page }) => {
   const diff = page.getByLabel("Diff src/a.ts");
   await expect(diff.getByTestId("diff-left")).toHaveText(["keep", "old", " "]);
   await expect(diff.getByTestId("diff-right")).toHaveText(["keep", "new", "more"]);
-  await expect(diff.getByTestId("diff-left").nth(1)).toHaveClass(/text-red-400/);
+  await expect(diff.getByTestId("diff-left").nth(1)).toHaveClass(/text-state-error/);
 });
 
 test("the diff starts at its first hunk, wraps long lines, and the panel resizes", async ({ page }) => {
@@ -1606,12 +1606,12 @@ test("an agent waiting on the user shows in the tab row, repo row, top bar and p
   await expect(page.getByRole("img", { name: "Cần bạn" }).first()).toBeVisible();
   await expect(page.getByTestId("agent-line").first()).toContainText("cần bạn");
   await expect(page.locator("aside").getByText("1 cần bạn", { exact: true }).first()).toBeVisible();
-  await expect(page.locator("section.border-amber-500")).toHaveCount(1);
+  await expect(page.locator("section.border-state-waiting")).toHaveCount(1);
   await expect.poll(async () => (await callsTo(page, "notification")).length, { timeout: 8000 }).toBe(1);
   expect((await callsTo(page, "notification"))[0].args.body).toContain("cần bạn");
   // Focusing the waiting tab clears the border. Staying in the same state sends no second notice.
-  await page.locator("section.border-amber-500 > div").first().click();
-  await expect(page.locator("section.border-amber-500")).toHaveCount(0);
+  await page.locator("section.border-state-waiting > div").first().click();
+  await expect(page.locator("section.border-state-waiting")).toHaveCount(0);
   await page.waitForTimeout(4000);
   expect(await callsTo(page, "notification")).toHaveLength(1);
 });
@@ -1638,9 +1638,9 @@ test("the next-waiting shortcut focuses the tab that waits on the user and does 
   await setFake(page, {
     agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null }, 4001: { status: "busy", sessionId: "b", name: null } },
   });
-  await expect(page.locator("section.border-amber-500")).toHaveCount(1, { timeout: 8000 });
+  await expect(page.locator("section.border-state-waiting")).toHaveCount(1, { timeout: 8000 });
   await page.keyboard.press(`${mod}+Shift+n`);
-  await expect(page.locator("section.border-amber-500")).toHaveCount(0);
+  await expect(page.locator("section.border-state-waiting")).toHaveCount(0);
 });
 
 test("grid panes resize by dragging a divider, keep their ratio when the window resizes, and reset on double-click", async ({ page }) => {

@@ -1,4 +1,6 @@
 import { Activity, BellOff, Cpu, GitBranch, RotateCw, Sparkles, Square, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { AgentDot, StatusPill, queueNote } from "@/components/AgentStatus";
 import { TabIcon } from "@/components/sidebar/TabRow";
 import { basename, loadPrimary, primaryOf, tabDir, worktreeColor } from "@/lib/worktrees";
@@ -62,19 +64,20 @@ export function Pane(p: PaneProps) {
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <section
+        <Card
+          as="section"
           data-pane={t.id}
           style={isShown ? { order: p.index } : undefined}
           onMouseDown={p.onActivate}
           className={cn(
-            "min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-terminal",
+            "min-h-0 min-w-0 flex-col overflow-hidden bg-terminal",
             p.dragging && "select-none",
             p.dragged && "opacity-60",
             p.dropTarget && "ring-2 ring-primary",
             isShown ? "flex" : "hidden",
             p.tall && "row-span-2",
             p.active && p.count > 1 && "border-ring shadow-[inset_0_2px_0_var(--primary)]",
-            needsYou(agent) && !p.active && "border-amber-500 shadow-[0_0_0_1px_var(--color-amber-500)]",
+            needsYou(agent) && !p.active && "border-state-waiting shadow-[0_0_0_1px_var(--color-state-waiting)]",
           )}
         >
           <div
@@ -126,7 +129,9 @@ export function Pane(p: PaneProps) {
               </span>
             )}
             {t.exited ? (
-              <span className="shrink-0 rounded-full bg-state-error/15 px-2 py-0.5 text-state-error">{tr("Đã thoát")}</span>
+              <Badge variant="error" className="shrink-0">
+                {tr("Đã thoát")}
+              </Badge>
             ) : (
               agent && (
                 <>
@@ -136,12 +141,9 @@ export function Pane(p: PaneProps) {
               )
             )}
             {p.queued && (
-              <span
-                title={agent ? queueNote(agent.status) : undefined}
-                className="shrink-0 rounded-full bg-state-shell/15 px-2 py-0.5 text-state-shell @max-[500px]:hidden"
-              >
+              <Badge variant="shell" title={agent ? queueNote(agent.status) : undefined} className="shrink-0 @max-[500px]:hidden">
                 {tr("1 prompt chờ")}
-              </span>
+              </Badge>
             )}
             {!t.exited && agent && (agent.status === "busy" || agent.status === "shell" || needsYou(agent)) && (
               <Button
@@ -193,7 +195,7 @@ export function Pane(p: PaneProps) {
             />
           </div>
           {info?.contextUsed != null && <ContextBar used={info.contextUsed} />}
-        </section>
+        </Card>
       </ContextMenuTrigger>
       <ContextMenuContent>
         {p.presets.map((preset) => (

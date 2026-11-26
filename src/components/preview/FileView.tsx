@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, Folder } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { OpenWithMenu, type OpenTarget } from "@/components/OpenWithMenu";
-import { cn } from "@/lib/utils";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import { MIME, diffKind, extOf, kindOf, logLevel, sizeText, type PreviewKind } from "@/lib/preview";
@@ -87,21 +87,13 @@ export function FileView({ tab }: { tab: PreviewTab }) {
           {tr("đang theo dõi")}
         </Badge>
         {modes.length > 0 && (
-          <div role="group" aria-label={tr("Cách xem")} className="flex shrink-0 rounded-md border bg-background p-px">
-            {modes.map((m, i) => (
-              <Button
-                variant="segment"
-                size="xs"
-                key={m}
-                type="button"
-                aria-pressed={mode === i}
-                className={cn("rounded px-2 text-xs", mode === i ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground")}
-                onClick={() => setMode(i)}
-              >
-                {tr(m)}
-              </Button>
-            ))}
-          </div>
+          <Segmented
+            label={tr("Cách xem")}
+            value={String(mode)}
+            onChange={(v) => setMode(Number(v))}
+            options={modes.map((m, i) => [String(i), tr(m)] as const)}
+            className="shrink-0"
+          />
         )}
         <Button variant="outline" size="xs" onClick={openMenu}>
           {tr("Mở bằng…")}

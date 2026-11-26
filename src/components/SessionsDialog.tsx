@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronLeft, GitBranch, Search, SquareTerminal, Trash2 } from "lucide-react";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { tr } from "@/lib/i18n";
 import { isClaudeCommand } from "@/lib/session";
@@ -190,9 +190,11 @@ export function SessionsDialog({ repo, dir, worktrees, tabs, agents, onOpen, onR
         </div>
         <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] max-sm:grid-cols-1">
           <div className={cn("flex min-h-0 flex-col pr-2 pl-4", detail && "max-sm:hidden")}>
-            <label className="flex h-9 items-center gap-2 rounded-lg border border-primary bg-background px-2.5 text-muted-foreground">
-              <Search className="size-3.5 shrink-0" />
-              <Input
+            <InputGroup className="h-9 rounded-lg border-primary bg-background">
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+              <InputGroupInput
                 autoFocus
                 aria-label={tr("Tìm session")}
                 aria-controls="sessions-list"
@@ -200,9 +202,9 @@ export function SessionsDialog({ repo, dir, worktrees, tabs, agents, onOpen, onR
                 placeholder={tr("Tìm theo tên, thư mục, nhánh")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className="h-auto bg-transparent text-sm"
+                className="text-sm"
               />
-            </label>
+            </InputGroup>
             <Segmented value={scope} onChange={setScope} label={tr("Phạm vi")} options={scopes.map(([id, label]) => [id, label] as const)} className="my-2" />
             <div ref={listRef} id="sessions-list" role="listbox" aria-label={tr("Sessions")} className="min-h-0 flex-1 overflow-y-auto pb-2">
               {rows.length === 0 && (

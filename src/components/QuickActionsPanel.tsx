@@ -5,7 +5,7 @@ import { StatusPill, elapsed, useNow } from "@/components/AgentStatus";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { RadioCard, RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";
 import { ICONS, STARTER, VARS, actionsFor, fill, modeOf, move } from "@/lib/quickActions";
@@ -176,7 +176,7 @@ export function QuickActionsPanel(p: Props) {
         </Card>
         {!claude && p.tab && <p className="text-xs text-muted-foreground">{tr("Tab này không chạy Claude. Chọn một tab Claude để dùng thao tác nhanh.")}</p>}
         {claude && needsYou(p.agent) && /permission/i.test(p.agent?.waitingFor ?? "") && (
-          <div className="flex flex-col gap-1.5 rounded-lg border border-state-waiting/35 bg-state-waiting/10 px-2.5 py-2 text-xs">
+          <Card tone="warning" className="flex flex-col gap-1.5 rounded-lg px-2.5 py-2 text-xs">
             <span className="text-state-waiting">{p.agent?.waitingFor}</span>
             <span className="flex flex-wrap gap-1.5">
               <Button size="xs" onClick={() => p.onKey("1")}>
@@ -189,15 +189,15 @@ export function QuickActionsPanel(p: Props) {
                 {tr("Từ chối")}
               </Button>
             </span>
-          </div>
+          </Card>
         )}
         {p.snippets.length === 0 && (
-          <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+          <Card tone="dashed" className="flex flex-col items-start gap-2 rounded-lg p-3 text-xs text-muted-foreground">
             {tr("Chưa có thao tác nào. Thêm thao tác bạn dùng hằng ngày, hoặc bắt đầu từ bộ mẫu.")}
             <Button size="xs" variant="outline" onClick={() => save(STARTER)}>
               {tr("Dùng bộ mẫu")}
             </Button>
-          </div>
+          </Card>
         )}
         {section(tr("Hằng ngày"), groups.daily, 0, undefined)}
         {repo && section(tr("Repo {name}", { name: basename(repo) }), groups.repo, groups.daily.length, repo)}
@@ -205,7 +205,7 @@ export function QuickActionsPanel(p: Props) {
           <section aria-label={tr("Workflow của repo")} className="flex flex-col gap-1.5">
             <h4 className="text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">{tr("Workflow của repo")}</h4>
             {p.workflows.map((w) => (
-              <div key={w.name} className="flex items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5">
+              <Card key={w.name} className="flex items-center gap-2 rounded-lg px-2.5 py-1.5">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-(length:--text-compact) font-semibold">{w.name}</span>
                   <span className="block truncate text-(length:--text-caption) text-muted-foreground">{w.description}</span>
@@ -213,7 +213,7 @@ export function QuickActionsPanel(p: Props) {
                 <Button size="xs" variant="outline" aria-label={tr("Chạy workflow {name}", { name: w.name })} onClick={() => p.onRunWorkflow?.(w.name)}>
                   {tr("Chạy…")}
                 </Button>
-              </div>
+              </Card>
             ))}
           </section>
         )}
@@ -303,8 +303,6 @@ function ActionForm(props: {
     return () => document.removeEventListener("keydown", esc);
   }, [onCancel]);
   const ok = d.name.trim() && d.text.trim();
-  const choice = (checked: boolean) =>
-    cn("flex cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 text-xs", checked && "border-primary bg-primary/10");
   return (
     <form
       aria-label={props.isNew ? tr("Thêm thao tác") : tr("Sửa thao tác")}
@@ -351,28 +349,28 @@ function ActionForm(props: {
       <div className="flex flex-col gap-1 text-xs">
         <span className="text-muted-foreground">{tr("Cách gửi")}</span>
         <RadioGroup value={d.mode} onValueChange={(v) => setD({ ...d, mode: v as "send" | "type" })}>
-          <label className={cn("flex items-center gap-2", choice(d.mode !== "type"))}>
+          <RadioCard className="items-center gap-2 rounded-md px-2 py-1.5 text-xs">
             <RadioGroupItem value="send" />
             {tr("Gửi ngay (đang chạy thì xếp hàng)")}
-          </label>
-          <label className={cn("flex items-center gap-2", choice(d.mode === "type"))}>
+          </RadioCard>
+          <RadioCard className="items-center gap-2 rounded-md px-2 py-1.5 text-xs">
             <RadioGroupItem value="type" />
             {tr("Gõ vào ô nhập, tôi tự Enter")}
-          </label>
+          </RadioCard>
         </RadioGroup>
       </div>
       {props.repo && (
         <div className="flex flex-col gap-1 text-xs">
           <span className="text-muted-foreground">{tr("Dùng ở")}</span>
           <RadioGroup value={d.scope || "all"} onValueChange={(v) => setD({ ...d, scope: v === "all" ? undefined : props.repo! })}>
-            <label className={cn("flex items-center gap-2", choice(!d.scope))}>
+            <RadioCard className="items-center gap-2 rounded-md px-2 py-1.5 text-xs">
               <RadioGroupItem value="all" />
               {tr("Mọi repo")}
-            </label>
-            <label className={cn("flex items-center gap-2", choice(!!d.scope))}>
+            </RadioCard>
+            <RadioCard className="items-center gap-2 rounded-md px-2 py-1.5 text-xs">
               <RadioGroupItem value="repo" />
               {tr("Chỉ repo {name}", { name: basename(props.repo) })}
-            </label>
+            </RadioCard>
           </RadioGroup>
         </div>
       )}

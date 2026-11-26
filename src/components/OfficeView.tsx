@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { Floating } from "@/components/ui/floating";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -334,9 +335,9 @@ export default function OfficeView({
     >
       <div ref={host} className="absolute inset-0" />
       {data.projects.length > ROOMS_WARN && !roomsOk && (
-        <div
+        <Floating
           role="status"
-          className="absolute top-3 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-3 rounded-lg border border-amber-500/50 bg-popover/95 px-3 py-2 text-xs shadow-lg"
+          className="absolute top-3 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-3 border-state-waiting/50 bg-popover/95 px-3 py-2 text-xs"
         >
           <span>
             {tr("Office đang có {n} phòng: trên {warn} repo Office nặng hơn, nhất là trên máy 8 GB. ikeTerm giữ tối đa {max} repo.", {
@@ -355,7 +356,7 @@ export default function OfficeView({
           >
             ✕
           </Button>
-        </div>
+        </Floating>
       )}
       {failed && (
         <div role="alert" className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-muted-foreground">

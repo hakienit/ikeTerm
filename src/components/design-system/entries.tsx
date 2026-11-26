@@ -5,6 +5,9 @@ import { ChatLog } from "@/components/Chat";
 import { PickSelect } from "@/components/PickSelect";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Card, CardDescription, CardTitle } from "@/components/ui/card";
+import { CodeBlock } from "@/components/ui/code-block";
+import { Floating } from "@/components/ui/floating";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -12,7 +15,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { RadioCard, RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -96,7 +99,7 @@ function ToggleDemo({ kind, label, disabled, size = "default" }: { kind: string;
 }
 
 const stat = (v: string, tone: string) => (
-  <div className="w-56 rounded-xl border bg-card p-3">
+  <Card size="default" className="w-56">
     <div
       className={cn(
         "text-2xl font-bold",
@@ -108,7 +111,7 @@ const stat = (v: string, tone: string) => (
       {v}
     </div>
     <div className="text-xs text-muted-foreground">{tr("Tỷ lệ lỗi · mục tiêu dưới {target}", { target: "1,0%" })}</div>
-  </div>
+  </Card>
 );
 
 const SAMPLE_CHAT = [
@@ -341,7 +344,11 @@ export const ENTRIES: Entry[] = [
     group: "Component",
     label: "Badge",
     intro: "Nhãn ngắn cho trạng thái hoặc phân loại. Màu trạng thái agent đi qua token state-*.",
-    controls: [select("variant", ["default", "secondary", "outline", "destructive"]), select("size", SIZES3, "default"), text("Chữ", "In Progress")],
+    controls: [
+      select("variant", ["default", "secondary", "outline", "destructive", "waiting", "busy", "shell", "error"]),
+      select("size", SIZES3, "default"),
+      text("Chữ", "In Progress"),
+    ],
     render: (v) => (
       <Badge variant={v.variant as "default"} size={v.size as "default"}>
         {String(v["Chữ"])}
@@ -356,12 +363,8 @@ export const ENTRIES: Entry[] = [
       {
         good: true,
         title: "Nên",
-        text: "Tông trạng thái qua token.",
-        node: (
-          <Badge variant="outline" className="border-state-waiting/50 text-state-waiting">
-            In Progress
-          </Badge>
-        ),
+        text: "Tông trạng thái: variant waiting, busy, shell, error.",
+        node: <Badge variant="waiting">In Progress</Badge>,
       },
       {
         good: false,
@@ -381,7 +384,7 @@ export const ENTRIES: Entry[] = [
     label: "Alert",
     intro: "Thông báo nằm trong trang, không chặn thao tác.",
     controls: [
-      select("variant", ["default", "destructive"]),
+      select("variant", ["default", "destructive", "warning", "error", "success"]),
       text("Tiêu đề", "Nội dung do người khác viết"),
       text("Nội dung", "Đọc trước khi giao: agent nhận nó như một phần của prompt."),
     ],
@@ -405,6 +408,101 @@ export const ENTRIES: Entry[] = [
         ),
       },
     ],
+  },
+  {
+    id: "card",
+    group: "Component",
+    label: "Card",
+    intro: "Mặt phẳng gom nội dung: bo góc, viền. tone chọn nền; as chọn thẻ HTML (section, article, aside, ul, li).",
+    controls: [
+      select("tone", ["default", "inset", "dashed", "warning", "success", "error"]),
+      select("size", ["none", "sm", "default", "lg"], "default"),
+      text("Tiêu đề", "Job 3"),
+    ],
+    render: (v) => (
+      <Card tone={v.tone as "default"} size={v.size === "none" ? undefined : (v.size as "default")} className="w-72">
+        <CardTitle>{String(v["Tiêu đề"])}</CardTitle>
+        <CardDescription>{tr("Các chặng của workflow chạy theo thứ tự.")}</CardDescription>
+      </Card>
+    ),
+    code: (v) =>
+      `<Card${attrs([
+        ["tone", v.tone, "default"],
+        ["size", v.size === "none" ? "" : v.size],
+      ])}>\n  <CardTitle>${v["Tiêu đề"]}</CardTitle>\n  <CardDescription>…</CardDescription>\n</Card>`,
+    matrix: () => (
+      <div className="grid grid-cols-2 gap-3">
+        {(["default", "inset", "dashed", "warning", "success", "error"] as const).map((t) => (
+          <Card key={t} tone={t} size="sm" className="w-40 text-xs">
+            {t}
+          </Card>
+        ))}
+      </div>
+    ),
+    guide: [
+      {
+        good: true,
+        title: "Nên",
+        text: "inset cho ô đặt trong một Card khác; dashed cho chỗ đang chờ dữ liệu.",
+        node: (
+          <Card tone="dashed" size="sm" className="w-56 text-center text-xs text-muted-foreground">
+            Chưa có.
+          </Card>
+        ),
+      },
+      {
+        good: false,
+        title: "Không nên",
+        text: "Tự viết rounded-xl border bg-card: lệch khi đổi theme hay thang chữ.",
+        node: <div className="w-56 rounded-xl border bg-card p-2.5 text-xs">Chưa có.</div>,
+      },
+    ],
+  },
+  {
+    id: "radiocard",
+    group: "Component",
+    label: "RadioCard",
+    intro: "Lựa chọn là cả một hàng có viền: radio, tên và một dòng giải thích. Hàng được chọn sáng viền; hàng bị tắt mờ đi.",
+    controls: [bool("disabled")],
+    render: (v) => (
+      <RadioGroup defaultValue="a" className="w-80">
+        {[
+          ["a", "Điền vào ô nhập", "Bạn đọc prompt rồi tự nhấn Enter."],
+          ["b", "Gửi ngay", "Prompt đi luôn."],
+        ].map(([id, name, note]) => (
+          <RadioCard key={id}>
+            <RadioGroupItem value={id} disabled={v.disabled === true && id === "b"} />
+            <span className="grid text-(length:--text-compact)">
+              {name}
+              <span className="text-(length:--text-caption) text-muted-foreground">{note}</span>
+            </span>
+          </RadioCard>
+        ))}
+      </RadioGroup>
+    ),
+    code: () =>
+      `<RadioGroup value={v} onValueChange={setV}>\n  <RadioCard>\n    <RadioGroupItem value="a" />\n    <span>…</span>\n  </RadioCard>\n</RadioGroup>`,
+    guide: [],
+  },
+  {
+    id: "floating",
+    group: "Component",
+    label: "Floating",
+    intro: "Mặt nổi trên app mà không phải dialog hay menu: toast, banner, bóng đi theo con trỏ khi kéo.",
+    controls: [text("Chữ", "Đã chép vào clipboard")],
+    render: (v) => <Floating className="w-72 px-3 py-2 text-xs">{String(v["Chữ"])}</Floating>,
+    code: (v) => `<Floating className="px-3 py-2 text-xs">${v["Chữ"]}</Floating>`,
+    guide: [],
+  },
+  {
+    id: "codeblock",
+    group: "Component",
+    label: "CodeBlock",
+    intro: "Chữ giữ xuống dòng và có thể dài: prompt, lệnh, log. Cuộn khi vượt chiều cao tối đa (max-h-*).",
+    controls: [text("Nội dung", 'Chạy workflow "feature" của repo.\nViệc cần làm: thêm nút xuất CSV')],
+    render: (v) => <CodeBlock className="max-h-32 w-96">{String(v["Nội dung"])}</CodeBlock>,
+    code: () => `<CodeBlock className="max-h-40">{prompt}</CodeBlock>`,
+    guide: [],
   },
   {
     id: "table",
@@ -504,7 +602,7 @@ export const ENTRIES: Entry[] = [
     controls: [text("Số", "0,8%"), select("tông", ["busy", "waiting", "error", "none"])],
     render: (v) => stat(String(v["Số"]), String(v["tông"])),
     code: (v) =>
-      `<div className="rounded-xl border bg-card p-3">\n  <div className="text-2xl font-bold ${v["tông"] === "none" ? "" : `text-state-${v["tông"]}`}">${v["Số"]}</div>\n  <div className="text-xs text-muted-foreground">…</div>\n</div>`,
+      `<Card size="default">\n  <div className="text-2xl font-bold ${v["tông"] === "none" ? "" : `text-state-${v["tông"]}`}">${v["Số"]}</div>\n  <div className="text-xs text-muted-foreground">…</div>\n</div>`,
     guide: [],
   },
   {

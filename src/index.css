@@ -175,6 +175,28 @@
   --text-caption: 0.6875rem;
   --text-compact: 0.8125rem;
   --text-md: 0.9375rem;
+  /* Colors that name a thing, not a state: the kind of a monitor, the tool it watches, a flow between agents, and code. The same in every theme. */
+  --kind-issue: #4c9aff;
+  --kind-review: #8b8bf7;
+  --kind-ci: #fc6d26;
+  --kind-error: #a78bfa;
+  --kind-local: #3ecf8e;
+  --kind-cron: #b48aff;
+  --kind-agent: #5ad1e6;
+  --kind-custom: #9a9aa8;
+  --tool-github: #c9d1d9;
+  --flow-ext: #38bdf8;
+  --flow-msg: #a78bfa;
+  --flow-ext-light: #7dd3fc;
+  --flow-warm: #fb923c;
+  --flow-gold: #facc15;
+  --code-comment: #7f848e;
+  --code-string: #98c379;
+  --code-keyword: #c678dd;
+  --code-number: #d19a66;
+  --code-function: #61afef;
+  --code-type: #e5c07b;
+  --code-heading: #e06c75;
   --scroll-thumb: color-mix(in oklab, var(--foreground) 14%, transparent);
   --scroll-thumb-hover: color-mix(in oklab, var(--foreground) 30%, transparent);
 }

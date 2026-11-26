@@ -2,6 +2,7 @@ import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { PickSelect } from "@/components/PickSelect";
 import { useState } from "react";
@@ -61,21 +62,12 @@ export function QualityPanel({
     <div className="@container grid gap-4">
       <div className="flex flex-wrap items-center gap-3">
         <b className="text-base">{tr("Chất lượng")}</b>
-        <div role="group" aria-label={tr("Cửa sổ")} className="inline-flex rounded-lg border p-0.5">
-          {WINDOWS.map((d) => (
-            <Button
-              variant="segment"
-              size="xs"
-              key={d}
-              type="button"
-              aria-pressed={days === d}
-              onClick={() => setDays(d)}
-              className="rounded-md px-3 py-1 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
-            >
-              {tr("{n} ngày", { n: d })}
-            </Button>
-          ))}
-        </div>
+        <Segmented
+          label={tr("Cửa sổ")}
+          value={String(days)}
+          onChange={(v) => setDays(Number(v) as (typeof WINDOWS)[number])}
+          options={WINDOWS.map((d) => [String(d), tr("{n} ngày", { n: d })] as const)}
+        />
         <PickSelect
           label={tr("Repo")}
           className="w-48"
@@ -199,25 +191,21 @@ export function QualityPanel({
           <p className="pt-1 text-xs text-muted-foreground">{tr("Chưa có job nào trong cửa sổ này.")}</p>
         ) : (
           listed.map((j) => (
-            <Collapsible
-              key={j.id}
-              open={isOpen(j)}
-              onOpenChange={(o) => setShownJobs((s) => ({ ...s, [j.id]: o }))}
-              className="mt-1 rounded-xl border bg-card/40 px-3 py-2 text-xs"
-              data-job={j.id}
-            >
-              <CollapsibleTrigger className="flex w-full cursor-pointer flex-wrap items-center gap-1.5 text-left">
-                <b>{j.task.slice(0, 70) || j.id}</b> <span className="text-muted-foreground">{basename(j.repo)}</span>{" "}
-                {j.ticket && (
-                  <Badge variant="outline" className="border px-2 text-muted-foreground">
-                    {j.ticket}
-                  </Badge>
-                )}{" "}
-                <span className="text-muted-foreground">{j.closed ? tr("đã đóng") : tr("chưa đóng")}</span>
-              </CollapsibleTrigger>
-              <CollapsibleContent className="pt-2">
-                <TraceChain job={j} stages={jobStages(j, jobRuns)} onDo={onDo} hasMonitor={monitoredRepos ? monitoredRepos.includes(j.repo) : true} />
-              </CollapsibleContent>
+            <Collapsible asChild key={j.id} open={isOpen(j)} onOpenChange={(o) => setShownJobs((s) => ({ ...s, [j.id]: o }))}>
+              <Card className="mt-1 bg-card/40 px-3 py-2 text-xs" data-job={j.id}>
+                <CollapsibleTrigger className="flex w-full cursor-pointer flex-wrap items-center gap-1.5 text-left">
+                  <b>{j.task.slice(0, 70) || j.id}</b> <span className="text-muted-foreground">{basename(j.repo)}</span>{" "}
+                  {j.ticket && (
+                    <Badge variant="outline" className="border px-2 text-muted-foreground">
+                      {j.ticket}
+                    </Badge>
+                  )}{" "}
+                  <span className="text-muted-foreground">{j.closed ? tr("đã đóng") : tr("chưa đóng")}</span>
+                </CollapsibleTrigger>
+                <CollapsibleContent className="pt-2">
+                  <TraceChain job={j} stages={jobStages(j, jobRuns)} onDo={onDo} hasMonitor={monitoredRepos ? monitoredRepos.includes(j.repo) : true} />
+                </CollapsibleContent>
+              </Card>
             </Collapsible>
           ))
         )}

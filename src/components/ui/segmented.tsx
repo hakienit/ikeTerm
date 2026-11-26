@@ -18,13 +18,15 @@ function Segmented<T extends string>({
 }: {
   value: T;
   onChange: (value: T) => void;
-  options: readonly (readonly [T, React.ReactNode])[] | readonly { value: T; label: React.ReactNode; title?: string; disabled?: boolean }[];
+  options: readonly (readonly [T, React.ReactNode])[] | readonly { value: T; label: React.ReactNode; title?: string; ariaLabel?: string; disabled?: boolean }[];
   label: string;
   size?: "xs" | "sm" | "default" | "lg";
   className?: string;
 }) {
   const items = (options as readonly unknown[]).map((o) =>
-    Array.isArray(o) ? { value: o[0] as T, label: o[1] as React.ReactNode } : (o as { value: T; label: React.ReactNode; title?: string; disabled?: boolean }),
+    Array.isArray(o)
+      ? { value: o[0] as T, label: o[1] as React.ReactNode }
+      : (o as { value: T; label: React.ReactNode; title?: string; ariaLabel?: string; disabled?: boolean }),
   );
   const root = React.useRef<HTMLDivElement>(null);
   const [box, setBox] = React.useState<Box | null>(null);
@@ -80,6 +82,7 @@ function Segmented<T extends string>({
           size={size}
           aria-pressed={value === o.value}
           title={"title" in o ? o.title : undefined}
+          aria-label={"ariaLabel" in o ? o.ariaLabel : undefined}
           disabled={"disabled" in o ? o.disabled : undefined}
           onClick={() => onChange(o.value)}
         >

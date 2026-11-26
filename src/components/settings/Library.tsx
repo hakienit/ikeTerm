@@ -1,4 +1,6 @@
 import { Badge } from "@/components/ui/badge";
+import { Alert } from "@/components/ui/alert";
+import { Card } from "@/components/ui/card";
 import { PickSelect } from "@/components/PickSelect";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -183,13 +185,15 @@ export function LibrarySection({
       </div>
 
       {lead && lib.orchestration && (
-        <div role="note" className="rounded-xl border border-state-waiting/45 bg-state-waiting/8 px-3 py-2.5 text-xs leading-relaxed">
-          <b className="text-state-waiting">{tr("Repo có vẻ tự điều phối.")}</b>{" "}
-          {tr(
-            "Lead của repo tự chọn workflow: ikeTerm gợi ý gửi việc dạng văn bản thường, không gọi tên workflow, không gõ lệnh chế độ hay lời duyệt thay bạn.",
-          )}{" "}
-          <span className="text-muted-foreground">{tr("Nhận ra từ: {signals}", { signals: lib.orchestration.signals.join(" · ") })}</span>
-        </div>
+        <Alert variant="warning" role="note" className="text-xs leading-relaxed">
+          <div>
+            <b className="text-state-waiting">{tr("Repo có vẻ tự điều phối.")}</b>{" "}
+            {tr(
+              "Lead của repo tự chọn workflow: ikeTerm gợi ý gửi việc dạng văn bản thường, không gọi tên workflow, không gõ lệnh chế độ hay lời duyệt thay bạn.",
+            )}{" "}
+            <span className="text-muted-foreground">{tr("Nhận ra từ: {signals}", { signals: lib.orchestration.signals.join(" · ") })}</span>
+          </div>
+        </Alert>
       )}
 
       {scope === "repo" && kind === "agent" && (
@@ -223,7 +227,7 @@ export function LibrarySection({
         />
       ) : (
         <div className="grid grid-cols-[minmax(14rem,19rem)_1fr] items-start gap-3 max-md:grid-cols-1">
-          <ul className="overflow-hidden rounded-xl border bg-card" aria-label={tr("Danh sách")}>
+          <Card as="ul" className="overflow-hidden" aria-label={tr("Danh sách")}>
             {list.length === 0 && (
               <li className="px-3 py-3 text-xs text-muted-foreground">
                 {query
@@ -260,7 +264,7 @@ export function LibrarySection({
                 </Button>
               </li>
             ))}
-          </ul>
+          </Card>
           {kind === "skill" && scope !== "repo" && (
             <div className="col-span-full">
               <Button size="sm" variant="outline" onClick={onNewSkill}>
@@ -313,10 +317,10 @@ function Detail({
 }) {
   const workflow = item.kind === "workflow";
   return (
-    <section aria-label={item.name} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4">
+    <Card as="section" size="lg" aria-label={item.name} className="flex min-w-0 flex-col gap-3">
       <h3 className="flex flex-wrap items-center gap-2 text-(length:--text-md) font-semibold">
         {item.name}
-        <Badge variant="secondary" className="bg-state-shell/15 px-2 py-0.5 text-(length:--text-caption) font-normal text-state-shell">
+        <Badge variant="shell" className="text-(length:--text-caption) font-normal">
           {scope === "repo" ? `Repo · ${basename(repo)}` : scope === "global" ? "Global" : "ikeTerm"}
         </Badge>
         {workflow && (
@@ -373,10 +377,10 @@ function Detail({
             <dt className="text-muted-foreground">Phase</dt>
             <dd className="flex flex-wrap gap-1.5">
               {item.phases.map((p) => (
-                <span key={p.title} title={p.detail} className="rounded-lg border px-2 py-0.5 text-xs">
+                <Badge key={p.title} variant="outline" title={p.detail}>
                   {p.title}
                   {p.detail && <span className="ml-1 text-(length:--text-caption) text-muted-foreground">{p.detail}</span>}
-                </span>
+                </Badge>
               ))}
             </dd>
           </>
@@ -414,6 +418,6 @@ function Detail({
       {workflow && scope === "repo" && (
         <GateRules key={item.name + repo} repo={repo} workflow={item.name} rules={gateRules} onSave={onSaveGateRules} onError={onError} />
       )}
-    </section>
+    </Card>
   );
 }

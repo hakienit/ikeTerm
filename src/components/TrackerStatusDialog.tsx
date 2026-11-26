@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
@@ -51,13 +52,13 @@ export function TrackerStatusDialog({ repo, ticket, status, jira, onClose, onDon
         {env === null ? (
           <p className="text-xs text-muted-foreground">{tr("Đang kiểm tra…")}</p>
         ) : lines ? (
-          <div role="group" aria-label={tr("Sẽ làm")} className="grid gap-1 rounded-lg border border-state-waiting/50 bg-state-waiting/8 p-2.5 text-xs">
+          <Card tone="warning" role="group" aria-label={tr("Sẽ làm")} className="grid gap-1 rounded-lg p-2.5 text-xs">
             {lines.map((l) => (
               <code key={l} className="break-words">
                 {l}
               </code>
             ))}
-          </div>
+          </Card>
         ) : (
           <p className="text-xs text-state-waiting">
             {tr("ikeTerm chưa đặt được trạng thái “{status}” cho ticket này: Jira cần cài ở Cài đặt › Tích hợp; GitHub và GitLab chỉ có open hoặc closed.", {

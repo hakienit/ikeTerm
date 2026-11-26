@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { useMemo } from "react";
 import {
   Background,
@@ -15,6 +16,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { StageEditor } from "@/components/settings/StageEditor";
 import { newId, type FrameworkWorkflow, type Role, type Stage } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
@@ -34,10 +36,10 @@ const roleName = (roles: Role[], id: string) => roles.find((r) => r.id === id)?.
 function StageNode({ data }: NodeProps<Node<StageData>>) {
   const { stage: s, index, roles, selected } = data;
   return (
-    <div
+    <Card
       role="group"
       aria-label={`${tr("Chặng")} ${index + 1}: ${s.name || "?"}`}
-      className={cn("grid gap-1.5 rounded-xl border bg-card px-3 py-2 text-xs shadow-sm", selected ? "border-ring ring-2 ring-ring/40" : "border-border")}
+      className={cn("grid gap-1.5 px-3 py-2 text-xs shadow-sm", selected ? "border-ring ring-2 ring-ring/40" : "border-border")}
       style={{ width: WIDTH, minHeight: stageHeight(s) - 16 }}
     >
       <Handle type="target" position={Position.Top} isConnectable={false} className="opacity-0" />
@@ -58,10 +60,10 @@ function StageNode({ data }: NodeProps<Node<StageData>>) {
       </div>
       <div className={cn("grid gap-1", s.arrangement === "parallel" && "grid-cols-2")}>
         {s.steps.map((p) => (
-          <div key={p.id} className="min-w-0 rounded-lg border bg-background px-2 py-1">
+          <Card tone="inset" key={p.id} className="min-w-0 rounded-lg px-2 py-1">
             <div className="truncate font-semibold">{roleName(roles, p.role)}</div>
             <div className="truncate text-(length:--text-caption) text-muted-foreground">{p.task}</div>
-          </div>
+          </Card>
         ))}
       </div>
       {s.fixLoop && (
@@ -70,16 +72,16 @@ function StageNode({ data }: NodeProps<Node<StageData>>) {
         </div>
       )}
       <Handle type="source" position={Position.Bottom} isConnectable={false} className="opacity-0" />
-    </div>
+    </Card>
   );
 }
 
 /** The fixed ends of the chain: the request, the PM / Orchestrator (the user's Claude tab) and the result. */
 function CapNode({ data }: NodeProps<Node<CapData>>) {
   return (
-    <div
+    <Card
       className={cn(
-        "rounded-xl border px-3 py-2 text-center text-xs font-semibold",
+        "px-3 py-2 text-center text-xs font-semibold",
         data.tone === "start" && "bg-state-shell/8",
         data.tone === "pm" && "border-ring/40 bg-ring/8",
         data.tone === "end" && "bg-state-busy/8",
@@ -89,7 +91,7 @@ function CapNode({ data }: NodeProps<Node<CapData>>) {
       <Handle type="target" position={Position.Top} isConnectable={false} className="opacity-0" />
       {data.label}
       <Handle type="source" position={Position.Bottom} isConnectable={false} className="opacity-0" />
-    </div>
+    </Card>
   );
 }
 
@@ -201,7 +203,7 @@ export function WorkflowCanvas({ workflow: w, roles, onChange, selected, onSelec
         ))}
       </div>
       <div className="grid grid-cols-1 items-start gap-3 @4xl:grid-cols-[minmax(0,1fr)_26rem]">
-        <div data-testid="workflow-canvas" className="h-[42rem] overflow-hidden rounded-xl border bg-background" aria-label={tr("Sơ đồ workflow")}>
+        <Card tone="inset" data-testid="workflow-canvas" className="h-[42rem] overflow-hidden" aria-label={tr("Sơ đồ workflow")}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -224,7 +226,7 @@ export function WorkflowCanvas({ workflow: w, roles, onChange, selected, onSelec
             <Background variant={BackgroundVariant.Dots} gap={18} />
             <Controls showInteractive={false} />
           </ReactFlow>
-        </div>
+        </Card>
         <div>
           {index >= 0 ? (
             <StageEditor
@@ -238,9 +240,9 @@ export function WorkflowCanvas({ workflow: w, roles, onChange, selected, onSelec
               onDelete={() => (onChange({ ...w, stages: stages.filter((_, j) => j !== index) }), onSelect(null))}
             />
           ) : (
-            <p className="rounded-xl border border-dashed p-4 text-xs text-muted-foreground">
-              {tr("Bấm một chặng trên sơ đồ để sửa. Kéo chặng lên hoặc xuống để đổi thứ tự.")}
-            </p>
+            <Empty className="border p-4">
+              <EmptyDescription className="text-xs">{tr("Bấm một chặng trên sơ đồ để sửa. Kéo chặng lên hoặc xuống để đổi thứ tự.")}</EmptyDescription>
+            </Empty>
           )}
         </div>
       </div>

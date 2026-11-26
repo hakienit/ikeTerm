@@ -1,11 +1,14 @@
 import { Badge } from "@/components/ui/badge";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Card as Surface } from "@/components/ui/card";
+import { Alert } from "@/components/ui/alert";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { PickSelect } from "@/components/PickSelect";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, RefreshCw, Search, TerminalSquare } from "lucide-react";
 import { Markdown } from "@/components/Chat";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { assignedTo, jiraProject, type AssignStore } from "@/lib/assign";
 import { tr } from "@/lib/i18n";
@@ -215,7 +218,7 @@ export function TasksView({
             : "@3xl:grid-cols-[12rem_minmax(0,1fr)]",
         )}
       >
-        <aside aria-label={tr("Bộ lọc việc")} className="flex flex-col gap-1.5 rounded-xl border bg-card p-4 text-xs @3xl:sticky @3xl:top-[3.25rem]">
+        <Surface as="aside" size="lg" aria-label={tr("Bộ lọc việc")} className="flex flex-col gap-1.5 text-xs @3xl:sticky @3xl:top-[3.25rem]">
           <b className="px-1 text-sm">{tr("Việc")}</b>
           <Segmented
             value={layout}
@@ -275,33 +278,39 @@ export function TasksView({
           <span className="px-1 text-(length:--text-caption) text-muted-foreground">
             {at ? tr("Đọc lúc {time}. Tự đọc lại khi Monitor issue của repo chạy.", { time: new Date(at).toLocaleTimeString() }) : tr("Chưa đọc.")}
           </span>
-        </aside>
+        </Surface>
 
         {layout === "list" && (
           <>
             <section aria-label={tr("Danh sách việc")} className="flex min-w-0 flex-col gap-1">
-              <label className="sticky top-[3.25rem] z-10 mb-1 flex items-center gap-2 rounded-lg border bg-card px-3 shadow-[0_-12px_0_var(--background)]">
-                <Search className="size-3.5 text-muted-foreground" />
-                <Input
+              <InputGroup className="sticky top-[3.25rem] z-10 mb-1 rounded-lg bg-card shadow-[0_-12px_0_var(--background)]">
+                <InputGroupAddon>
+                  <Search />
+                </InputGroupAddon>
+                <InputGroupInput
                   aria-label={tr("Tìm việc")}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={tr("Tìm theo mã hoặc tiêu đề")}
-                  className="h-8 bg-transparent text-xs"
+                  className="text-xs"
                 />
-                <span className="text-(length:--text-caption) text-muted-foreground">{listed.length}</span>
-              </label>
+                <InputGroupAddon align="inline-end" className="text-(length:--text-caption)">
+                  {listed.length}
+                </InputGroupAddon>
+              </InputGroup>
               {errors.map((e) => (
-                <p key={e} role="alert" className="rounded-lg border border-state-error/40 px-2.5 py-1.5 text-xs text-state-error">
+                <Alert key={e} variant="error" className="text-xs text-state-error">
                   {e}
-                </p>
+                </Alert>
               ))}
               {listed.length === 0 && !loading && (
-                <p className="rounded-xl border border-dashed p-4 text-xs text-muted-foreground">
-                  {query
-                    ? tr("Không việc nào khớp.")
-                    : tr("Không có việc nào. Cần Jira ở Cài đặt › Tích hợp, hoặc repo GitHub/GitLab có gh/glab đã đăng nhập.")}
-                </p>
+                <Empty className="border p-4">
+                  <EmptyDescription className="text-xs">
+                    {query
+                      ? tr("Không việc nào khớp.")
+                      : tr("Không có việc nào. Cần Jira ở Cài đặt › Tích hợp, hoặc repo GitHub/GitLab có gh/glab đã đăng nhập.")}
+                  </EmptyDescription>
+                </Empty>
               )}
               {listed.map((t) => {
                 const a = assignedTo(assigns, assignKey(repoOf(t), t.key));
@@ -346,9 +355,10 @@ export function TasksView({
               )}
             </section>
 
-            <section
+            <Surface
+              as="section"
               aria-label={tr("Chi tiết việc")}
-              className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card @3xl:col-start-2 @6xl:sticky @6xl:top-[3.25rem] @6xl:col-start-3 @6xl:row-start-1 @6xl:max-h-[calc(100vh-10.5rem)]"
+              className="flex min-w-0 flex-col overflow-hidden @3xl:col-start-2 @6xl:sticky @6xl:top-[3.25rem] @6xl:col-start-3 @6xl:row-start-1 @6xl:max-h-[calc(100vh-10.5rem)]"
             >
               {!current ? (
                 <p className="p-4 text-xs text-muted-foreground">{tr("Chọn một việc ở bên trái.")}</p>
@@ -391,7 +401,7 @@ export function TasksView({
                       )}
                     </dl>
                     {given && (
-                      <div className="grid gap-1.5 rounded-lg border border-state-busy/35 bg-state-busy/6 p-2.5 text-xs">
+                      <Surface tone="success" className="grid gap-1.5 rounded-lg p-2.5 text-xs">
                         <div className="flex flex-wrap items-center gap-2">
                           <b className="text-state-busy">{tr("Đã giao")}</b>
                           <span className="text-muted-foreground">{new Date(given.at).toLocaleString()}</span>
@@ -407,11 +417,11 @@ export function TasksView({
                         </div>
                         {currentJob && <JobBar v={currentJob} />}
                         {currentJob && <span className="text-muted-foreground">{jobLabel(currentJob)}</span>}
-                      </div>
+                      </Surface>
                     )}
-                    <p role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2.5 py-1.5 text-xs text-state-waiting">
+                    <Alert variant="warning" role="note" className="text-xs text-state-waiting">
                       {tr("Nội dung do người khác viết. Đọc trước khi giao: agent nhận nó như một phần của prompt.")}
-                    </p>
+                    </Alert>
                     <div aria-label={tr("Mô tả")} role="region" className="min-w-0 overflow-x-auto text-foreground">
                       {text ? (
                         text.value?.body ? (
@@ -431,7 +441,7 @@ export function TasksView({
                   </div>
                 </>
               )}
-            </section>
+            </Surface>
           </>
         )}
         {layout === "board" && (
@@ -441,9 +451,9 @@ export function TasksView({
             className="grid min-w-0 grid-cols-1 items-start gap-2.5 @3xl:grid-cols-[14rem_repeat(var(--cols),minmax(11rem,1fr))]"
           >
             {errors.map((e) => (
-              <p key={e} role="alert" className="col-span-full rounded-lg border border-state-error/40 px-2.5 py-1.5 text-xs text-state-error">
+              <Surface tone="error" key={e} role="alert" className="col-span-full rounded-lg px-2.5 py-1.5 text-xs text-state-error">
                 {e}
-              </p>
+              </Surface>
             ))}
             <div role="region" aria-label={tr("Phiên chưa gắn việc")} className="rounded-xl bg-card/60 p-1.5">
               <h3 className="flex items-center gap-2 px-2 py-1.5 text-(length:--text-compact) font-semibold">
@@ -451,12 +461,12 @@ export function TasksView({
                 <span className="ml-auto font-normal text-muted-foreground">{loose.length}</span>
               </h3>
               {loose.length === 0 && (
-                <p className="rounded-lg border border-dashed px-2 py-3 text-center text-(length:--text-caption) text-muted-foreground">
+                <Surface tone="dashed" className="rounded-lg px-2 py-3 text-center text-(length:--text-caption) text-muted-foreground">
                   {tr("Mọi phiên đã gắn việc.")}
-                </p>
+                </Surface>
               )}
               {loose.map((x) => (
-                <article key={x.key} aria-label={x.title} className="mb-1.5 grid gap-1 rounded-lg border bg-card px-2.5 py-2 text-xs">
+                <Surface as="article" key={x.key} aria-label={x.title} className="mb-1.5 grid gap-1 rounded-lg px-2.5 py-2 text-xs">
                   <span className="flex items-center gap-2">
                     <span aria-hidden className={cn("size-2 rounded-full", x.waiting ? "bg-state-waiting" : "bg-state-busy")} />
                     <b className="truncate text-(length:--text-compact)">{x.title}</b>
@@ -491,7 +501,7 @@ export function TasksView({
                       {tr("Gắn vào việc…")}
                     </Button>
                   )}
-                </article>
+                </Surface>
               ))}
             </div>
             {columns.map((col) => {
@@ -543,12 +553,15 @@ export function TasksView({
                     )}
                   </div>
                   {list.length === 0 && (
-                    <p className="rounded-lg border border-dashed px-2 py-3 text-center text-(length:--text-caption) text-muted-foreground">{tr("Chưa có.")}</p>
+                    <Surface tone="dashed" className="rounded-lg px-2 py-3 text-center text-(length:--text-caption) text-muted-foreground">
+                      {tr("Chưa có.")}
+                    </Surface>
                   )}
                   {list.map((c) => {
                     const v = c.job ? jobView(c.job, jobRuns) : null;
                     return (
-                      <article
+                      <Surface
+                        as="article"
                         key={idOf(c.ticket) + c.repo}
                         aria-label={`${c.ticket.key} ${c.ticket.title}`}
                         data-ticket={c.ticket.key}
@@ -560,7 +573,7 @@ export function TasksView({
                         }}
                         onDragEnd={() => (setDragging(null), setOver(null))}
                         className={cn(
-                          "mb-1.5 grid cursor-grab gap-1.5 rounded-lg border bg-card px-2.5 py-2 text-xs active:cursor-grabbing",
+                          "mb-1.5 grid cursor-grab gap-1.5 rounded-lg px-2.5 py-2 text-xs active:cursor-grabbing",
                           c.needsYou && "border-state-waiting/60 bg-state-waiting/6",
                         )}
                       >
@@ -596,7 +609,7 @@ export function TasksView({
                             </Button>
                           )}
                         </span>
-                      </article>
+                      </Surface>
                     );
                   })}
                 </div>

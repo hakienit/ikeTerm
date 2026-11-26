@@ -1,4 +1,5 @@
 import { PickSelect } from "@/components/PickSelect";
+import { Card } from "@/components/ui/card";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -57,7 +58,7 @@ export function BoardColumnsDialog({ repo, initial, framework, onClose, onSave }
         </DialogHeader>
         <div className="grid gap-3">
           {cols.map((c, i) => (
-            <section key={c.id} aria-label={c.name || tr("Cột mới")} className="grid gap-2 rounded-xl border p-3 text-xs">
+            <Card as="section" size="default" key={c.id} aria-label={c.name || tr("Cột mới")} className="grid gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <Input aria-label={tr("Tên cột")} className="h-8 w-44" value={c.name} onChange={(e) => set(i, { name: e.target.value })} />
                 <PickSelect
@@ -110,7 +111,7 @@ export function BoardColumnsDialog({ repo, initial, framework, onClose, onSave }
                   />
                 </label>
               </div>
-              <div className="grid gap-2 rounded-lg border bg-background/40 p-2">
+              <Card tone="inset" className="grid gap-2 rounded-lg p-2">
                 <label className="grid gap-1">
                   {tr("Việc xử lý khi thả thẻ vào")}
                   <PickSelect
@@ -199,8 +200,8 @@ export function BoardColumnsDialog({ repo, initial, framework, onClose, onSave }
                     )}
                   </div>
                 )}
-              </div>
-            </section>
+              </Card>
+            </Card>
           ))}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={() => setCols((cs) => [...cs, newColumn(newId(), "")])}>

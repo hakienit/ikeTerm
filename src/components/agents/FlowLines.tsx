@@ -5,17 +5,17 @@ import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { FlowLink } from "@/types";
 
-/** Line colours, start → end of the gradient. Readable on both themes. */
+/** Line colours, start → end of the gradient: theme tokens, so a line reads on every theme. */
 export const LINE_COLORS: Record<string, [string, string]> = {
-  next: ["#7c7cf5", "#38bdf8"],
-  retry: ["#f87171", "#fb923c"],
-  loop: ["#f59e0b", "#facc15"],
-  live: ["#3ecf8e", "#38bdf8"],
-  ext: ["#38bdf8", "#7dd3fc"],
-  a2a: ["#3ecf8e", "#38bdf8"],
-  msg: ["#c084fc", "#7c7cf5"],
-  held: ["#f59e0b", "#facc15"],
-  error: ["#f87171", "#fb923c"],
+  next: ["var(--state-shell)", "var(--flow-ext)"],
+  retry: ["var(--state-error)", "var(--flow-warm)"],
+  loop: ["var(--state-waiting)", "var(--flow-gold)"],
+  live: ["var(--state-busy)", "var(--flow-ext)"],
+  ext: ["var(--flow-ext)", "var(--flow-ext-light)"],
+  a2a: ["var(--state-busy)", "var(--flow-ext)"],
+  msg: ["var(--flow-msg)", "var(--state-shell)"],
+  held: ["var(--state-waiting)", "var(--flow-gold)"],
+  error: ["var(--state-error)", "var(--flow-warm)"],
 };
 
 /** Gradient, arrow head and glow defs for one line. The gradient is in user space: a bounding-box one draws nothing on a flat line. */

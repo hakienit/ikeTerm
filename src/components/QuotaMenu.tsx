@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Floating } from "@/components/ui/floating";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronRight, ChartColumn, RefreshCw, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -154,11 +155,7 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
         ))}
       </Button>
       {open && (
-        <div
-          role="dialog"
-          aria-label={tr("Tài khoản & quota")}
-          className="absolute right-0 z-50 mt-1 w-[26rem] rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg"
-        >
+        <Floating role="dialog" aria-label={tr("Tài khoản & quota")} className="absolute right-0 z-50 mt-1 w-[26rem] rounded-xl p-3">
           <div className="flex items-center justify-between pb-2">
             <span className="text-sm font-medium">{tr("Quota")}</span>
             {readAt > 0 && (
@@ -215,7 +212,7 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
             </span>
             <ChevronRight className="size-4" />
           </Button>
-        </div>
+        </Floating>
       )}
     </div>
   );

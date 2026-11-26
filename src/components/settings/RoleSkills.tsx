@@ -1,4 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableRow } from "@/components/ui/table";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
@@ -26,7 +27,7 @@ export function RoleSkills({
   const set = (role: string, names: string[]) =>
     void save({ ...fw, repoSkills: { ...fw.repoSkills, [repo]: { ...mine, [role]: names } } }).catch((e) => onError(String(e)));
   return (
-    <section aria-label={tr("Skill của repo cho từng role")} className="flex flex-col gap-2 rounded-xl border bg-card p-3">
+    <Card as="section" size="default" aria-label={tr("Skill của repo cho từng role")} className="flex flex-col gap-2">
       <h4 className="text-(length:--text-compact) font-semibold">{tr("Skill của repo cho từng role")}</h4>
       <p className="text-xs text-muted-foreground">
         {tr("Chỉ các lần chạy trong repo này mang theo các skill này. Nội dung được nhúng vào prompt của bước, role chưa ghép agent cũng nhận.")}
@@ -60,6 +61,6 @@ export function RoleSkills({
           })}
         </TableBody>
       </Table>
-    </section>
+    </Card>
   );
 }

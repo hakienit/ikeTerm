@@ -97,7 +97,11 @@ export function BranchBar({ c }: { c: ChangesState }) {
         </div>
       )}
       {branches?.merging && (
-        <div role="status" aria-label={tr("Đang merge")} className="flex shrink-0 items-center gap-2 border-b bg-amber-500/10 px-4 py-2 text-xs text-amber-500">
+        <div
+          role="status"
+          aria-label={tr("Đang merge")}
+          className="flex shrink-0 items-center gap-2 border-b bg-state-waiting/10 px-4 py-2 text-xs text-state-waiting"
+        >
           <span className="min-w-0 flex-1">{tr("Đang merge. Sửa file xung đột, stage rồi commit.")}</span>
           <Button variant="outline" size="xs" disabled={running !== null} onClick={() => void abortMerge()}>
             {tr("Hủy merge")}

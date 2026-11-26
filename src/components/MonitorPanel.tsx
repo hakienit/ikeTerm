@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
+import { Card } from "@/components/ui/card";
 import {
   Activity,
   ArrowRight,
@@ -46,23 +47,23 @@ import { cn } from "@/lib/utils";
 
 /** Look of each kind and tool, shared with the dialog. Colours stay the same in every theme, like the Office desks. */
 export const KIND_META: Record<MonitorKind | "error" | "local" | "agent", { label: string; icon: LucideIcon; color: string }> = {
-  issue: { label: "Issue / ticket", icon: CircleDot, color: "#4c9aff" },
-  review: { label: "Review", icon: Eye, color: "#8b8bf7" },
-  ci: { label: "CI/CD", icon: GitMerge, color: "#fc6d26" },
-  error: { label: "Lỗi runtime", icon: CircleAlert, color: "#a78bfa" },
-  local: { label: "Local", icon: Code, color: "#3ecf8e" },
-  cron: { label: "Lịch", icon: Clock, color: "#b48aff" },
-  agent: { label: "Agent → agent", icon: Bot, color: "#5ad1e6" },
-  custom: { label: "Tuỳ chỉnh", icon: Code, color: "#9a9aa8" },
+  issue: { label: "Issue / ticket", icon: CircleDot, color: "var(--kind-issue)" },
+  review: { label: "Review", icon: Eye, color: "var(--kind-review)" },
+  ci: { label: "CI/CD", icon: GitMerge, color: "var(--kind-ci)" },
+  error: { label: "Lỗi runtime", icon: CircleAlert, color: "var(--kind-error)" },
+  local: { label: "Local", icon: Code, color: "var(--kind-local)" },
+  cron: { label: "Lịch", icon: Clock, color: "var(--kind-cron)" },
+  agent: { label: "Agent → agent", icon: Bot, color: "var(--kind-agent)" },
+  custom: { label: "Tuỳ chỉnh", icon: Code, color: "var(--kind-custom)" },
 };
 export const TOOL_COLOR: Record<MonitorTool, string> = {
-  jira: "#4c9aff",
-  gitlab: "#fc6d26",
-  github: "#c9d1d9",
-  sentry: "#a78bfa",
-  cron: "#b48aff",
-  shell: "#3ecf8e",
-  agent: "#5ad1e6",
+  jira: "var(--kind-issue)",
+  gitlab: "var(--kind-ci)",
+  github: "var(--tool-github)",
+  sentry: "var(--kind-error)",
+  cron: "var(--kind-cron)",
+  shell: "var(--kind-local)",
+  agent: "var(--kind-agent)",
 };
 
 export function KindIcon({ kind, dot, className }: { kind: keyof typeof KIND_META; dot?: string; className?: string }) {
@@ -468,9 +469,10 @@ function MonitorRow({ m, mon, onEdit, onLog }: { m: Monitor; mon: Monitors; onEd
   const dot = error ? "var(--state-error)" : m.on ? "var(--state-busy)" : "var(--muted-foreground)";
   const summary = monitorSummary(m);
   return (
-    <div
+    <Card
+      size="sm"
       className={cn(
-        "my-1.5 grid grid-cols-[32px_1fr_auto] gap-x-2.5 gap-y-0.5 rounded-xl border bg-card p-2.5 transition-colors hover:border-foreground/20",
+        "my-1.5 grid grid-cols-[32px_1fr_auto] gap-x-2.5 gap-y-0.5 transition-colors hover:border-foreground/20",
         !m.on && "opacity-60",
         error && "border-state-error/45",
       )}
@@ -540,6 +542,6 @@ function MonitorRow({ m, mon, onEdit, onLog }: { m: Monitor; mon: Monitors; onEd
           </Button>
         </div>
       )}
-    </div>
+    </Card>
   );
 }

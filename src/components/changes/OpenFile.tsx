@@ -172,7 +172,7 @@ export function OpenFile({ c }: { c: ChangesState }) {
                 <div className="grid grid-cols-2 gap-x-2">
                   {sideBySide(diffBody(diff)).map((row, i) =>
                     row.left?.kind === "meta" ? (
-                      <div key={i} className="col-span-2 whitespace-pre-wrap break-all text-blue-400">
+                      <div key={i} className="col-span-2 whitespace-pre-wrap break-all text-state-shell">
                         {row.left.text}
                       </div>
                     ) : (
@@ -182,8 +182,8 @@ export function OpenFile({ c }: { c: ChangesState }) {
                           data-testid={j === 0 ? "diff-left" : "diff-right"}
                           className={cn(
                             "min-w-0 whitespace-pre-wrap break-all",
-                            l?.kind === "add" && "bg-green-500/15 text-green-400",
-                            l?.kind === "del" && "bg-red-500/15 text-red-400",
+                            l?.kind === "add" && "bg-state-busy/15 text-state-busy",
+                            l?.kind === "del" && "bg-state-error/15 text-state-error",
                           )}
                         >
                           {l ? l.text.slice(1) || " " : " "}
@@ -211,9 +211,9 @@ export function OpenFile({ c }: { c: ChangesState }) {
                           // Long lines wrap at the panel edge, so nothing hides off to the right.
                           "whitespace-pre-wrap break-all",
                           commentable && "cursor-pointer hover:bg-sidebar-accent",
-                          line.kind === "add" && "bg-green-500/15 text-green-400",
-                          line.kind === "del" && "bg-red-500/15 text-red-400",
-                          line.text.startsWith("@@") && "text-blue-400",
+                          line.kind === "add" && "bg-state-busy/15 text-state-busy",
+                          line.kind === "del" && "bg-state-error/15 text-state-error",
+                          line.text.startsWith("@@") && "text-state-shell",
                         )}
                       >
                         {hunk >= 0 && hunks && current && (
@@ -247,7 +247,7 @@ export function OpenFile({ c }: { c: ChangesState }) {
                         />
                       )}
                       {mine && editing !== k && (
-                        <div className="my-0.5 flex items-start gap-1.5 rounded bg-amber-500/15 px-2 py-1 font-sans text-xs whitespace-normal text-amber-300">
+                        <div className="my-0.5 flex items-start gap-1.5 rounded bg-state-waiting/15 px-2 py-1 font-sans text-xs whitespace-normal text-state-waiting">
                           <MessageSquarePlus className="mt-0.5 size-3 shrink-0" />
                           <span className="min-w-0 flex-1">{mine.text}</span>
                           <Button

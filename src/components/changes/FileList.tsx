@@ -50,9 +50,9 @@ export function SourcesTree({ c }: { c: ChangesState }) {
                     <>
                       <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground transition-transform", expanded.has(r.path) && "rotate-90")} />
                       {expanded.has(r.path) ? (
-                        <FolderOpen aria-hidden className="size-3.5 shrink-0 text-sky-400/80" />
+                        <FolderOpen aria-hidden className="size-3.5 shrink-0 text-state-shell/80" />
                       ) : (
-                        <Folder aria-hidden className="size-3.5 shrink-0 text-sky-400/80" />
+                        <Folder aria-hidden className="size-3.5 shrink-0 text-state-shell/80" />
                       )}
                     </>
                   ) : (
@@ -62,7 +62,7 @@ export function SourcesTree({ c }: { c: ChangesState }) {
                     </>
                   )}
                   <span className={cn("min-w-0 flex-1 truncate", r.kind === "file" && COLOR[status(r.path) ?? ""])}>{r.name}</span>
-                  {r.kind === "dir" && dirty(r.path) && <span className="size-1.5 shrink-0 rounded-full bg-amber-500" aria-label={tr("có file đã đổi")} />}
+                  {r.kind === "dir" && dirty(r.path) && <span className="size-1.5 shrink-0 rounded-full bg-state-waiting" aria-label={tr("có file đã đổi")} />}
                   {r.kind === "file" && status(r.path) && <span className={cn("font-mono", COLOR[status(r.path)!])}>{status(r.path)}</span>}
                 </Button>
               </li>

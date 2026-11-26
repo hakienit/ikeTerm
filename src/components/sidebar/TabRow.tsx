@@ -1,4 +1,5 @@
 import { Activity, BellOff, Bot, ListX, Sparkles, Square, TerminalSquare, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { AgentDot, elapsed, queueNote, statusLabel, stuckNote } from "@/components/AgentStatus";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
@@ -77,7 +78,7 @@ export function TabRow({
           )}
           {agent && !tab.exited && stuckNote(agent, now) && (
             <span
-              className="mt-0.5 block truncate text-xs text-amber-500"
+              className="mt-0.5 block truncate text-xs text-state-waiting"
               title={tr("Transcript không đổi trong lúc agent chạy. Một lệnh build hay test dài cũng trông như vậy. Bấm Dừng nếu nó kẹt thật.")}
             >
               {stuckNote(agent, now)}
@@ -85,13 +86,15 @@ export function TabRow({
           )}
         </span>
         {subagents > 0 && (
-          <span
+          <Badge
+            variant="shell"
+            size="sm"
             title={tr("{count} subagent đang chạy", { count: subagents })}
-            className="mt-0.5 flex shrink-0 items-center gap-0.5 rounded-[5px] bg-state-shell/15 px-1 text-(length:--text-caption) text-state-shell tabular-nums"
+            className="mt-0.5 flex shrink-0 items-center gap-0.5 px-1 tabular-nums"
           >
             <Bot className="size-3" />
             {subagents}
-          </span>
+          </Badge>
         )}
         {monitors > 0 && (
           <span

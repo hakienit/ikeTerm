@@ -1,13 +1,13 @@
 import { PickSelect } from "@/components/PickSelect";
+import { CodeBlock } from "@/components/ui/code-block";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { RadioCard, RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { jobStages, type Job, type RunLike } from "@/lib/jobs";
 import { tr } from "@/lib/i18n";
 import { skillPrompt, type SkillPlace } from "@/lib/skillPrompt";
-import { cn } from "@/lib/utils";
 import { basename } from "@/lib/worktrees";
 import type { Tab } from "@/types";
 
@@ -79,13 +79,13 @@ export function SkillDialog({ job, jobRuns, tab, tabs, onClose, onFill }: Props)
           <b className="text-sm">{tr("Skill lưu ở đâu")}</b>
           <RadioGroup value={place} onValueChange={(v) => setPlace(v as SkillPlace)} aria-label={tr("Skill lưu ở đâu")}>
             {options.map((o) => (
-              <label key={o.id} className={cn("flex cursor-pointer items-start gap-2 rounded-xl border p-2.5", place === o.id && "border-ring bg-ring/8")}>
+              <RadioCard key={o.id}>
                 <RadioGroupItem value={o.id} className="mt-0.5" />
                 <span>
                   <b>{o.name}</b> <code className="break-all text-(length:--text-caption)">{o.path}</code>
                   <span className="block text-muted-foreground">{o.note}</span>
                 </span>
-              </label>
+              </RadioCard>
             ))}
           </RadioGroup>
           <span className="text-muted-foreground">
@@ -98,9 +98,9 @@ export function SkillDialog({ job, jobRuns, tab, tabs, onClose, onFill }: Props)
         </section>
         <section className="grid gap-1 text-xs">
           <b className="text-sm">{tr("Prompt sẽ điền vào tab")}</b>
-          <pre aria-label={tr("Prompt sẽ điền vào tab")} className="max-h-56 overflow-auto rounded-lg border bg-background p-2 whitespace-pre-wrap">
+          <CodeBlock aria-label={tr("Prompt sẽ điền vào tab")} className="max-h-56">
             {text}
-          </pre>
+          </CodeBlock>
         </section>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>

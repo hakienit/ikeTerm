@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Floating } from "@/components/ui/floating";
 import { officeOn as readOfficeOn, onOfficeOn } from "@/lib/officeMode";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -1579,16 +1580,12 @@ export default function App() {
           />
         )}
         {sideDrag && (
-          <div
-            aria-hidden
-            className="pointer-events-none fixed z-50 rounded-lg border bg-popover px-2.5 py-1.5 text-xs shadow-lg"
-            style={{ left: sideDrag.x + 12, top: sideDrag.y + 8 }}
-          >
+          <Floating aria-hidden className="pointer-events-none fixed z-50 px-2.5 py-1.5 text-xs" style={{ left: sideDrag.x + 12, top: sideDrag.y + 8 }}>
             {sideDrag.tab.title}
             <span className="ml-2 text-muted-foreground">
               {!sideDrag.grid ? tr("thả vào lưới pane") : sideDrag.over ? tr("thay pane này") : tr("thêm pane mới")}
             </span>
-          </div>
+          </Floating>
         )}
         <RenameDialog tab={renaming} onClose={() => setRenaming(null)} onRename={(id, name) => patchTab(id, { name: name || null })} />
         <NewTaskDialog

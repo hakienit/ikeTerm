@@ -1,5 +1,7 @@
 import { PickSelect } from "@/components/PickSelect";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -30,7 +32,7 @@ export function StageEditor({
 }) {
   const setStep = (k: number, p: Partial<Step>) => onChange({ steps: s.steps.map((x, j) => (j === k ? { ...x, ...p } : x)) });
   return (
-    <div role="group" aria-label={`${tr("Chặng")} ${index + 1}`} className="grid gap-2.5 rounded-xl border bg-background p-3">
+    <Card tone="inset" size="default" role="group" aria-label={`${tr("Chặng")} ${index + 1}`} className="grid gap-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="grid size-5 place-items-center rounded-full border bg-card text-(length:--text-caption) text-muted-foreground">{index + 1}</span>
         <Input
@@ -50,21 +52,15 @@ export function StageEditor({
             ["parallel", tr("Song song")],
           ]}
         />
-        <div role="group" aria-label={tr("Khi chạy")} className="inline-flex rounded-lg border p-0.5">
-          {(["auto", "manual"] as const).map((m) => (
-            <Button
-              variant="segment"
-              size="xs"
-              key={m}
-              type="button"
-              aria-pressed={s.mode === m}
-              onClick={() => onChange({ mode: m })}
-              className="rounded-md px-2.5 py-0.5 text-(length:--text-caption) text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
-            >
-              {m === "auto" ? tr("Tự động") : tr("Chờ tôi bấm chạy")}
-            </Button>
-          ))}
-        </div>
+        <Segmented
+          label={tr("Khi chạy")}
+          value={s.mode}
+          onChange={(mode) => onChange({ mode })}
+          options={[
+            ["auto", tr("Tự động")],
+            ["manual", tr("Chờ tôi bấm chạy")],
+          ]}
+        />
         <span className="flex-1" />
         <Button size="xs" variant="ghost" aria-label={tr("Lên")} disabled={index === 0} onClick={() => onMove(-1)}>
           ↑
@@ -78,7 +74,7 @@ export function StageEditor({
       </div>
       <div className={cn("grid gap-2", s.arrangement === "parallel" && "grid-cols-[repeat(auto-fit,minmax(15rem,1fr))]")}>
         {s.steps.map((st, k) => (
-          <div key={st.id} className="grid gap-1.5 rounded-lg border bg-card p-2">
+          <Card key={st.id} className="grid gap-1.5 rounded-lg p-2">
             <div className="flex items-center gap-2">
               <PickSelect
                 label={tr("Role của bước {n}", { n: k + 1 })}
@@ -98,7 +94,7 @@ export function StageEditor({
               </Button>
             </div>
             <Textarea rows={2} aria-label={tr("Việc của bước {n}", { n: k + 1 })} value={st.task} onChange={(e) => setStep(k, { task: e.target.value })} />
-          </div>
+          </Card>
         ))}
         <div>
           <Button size="xs" variant="outline" onClick={() => onChange({ steps: [...s.steps, { id: newId(), role: roles[0]?.id ?? "", task: "" }] })}>
@@ -149,6 +145,6 @@ export function StageEditor({
           placeholder={tr("Duyệt kết quả")}
         />
       </label>
-    </div>
+    </Card>
   );
 }

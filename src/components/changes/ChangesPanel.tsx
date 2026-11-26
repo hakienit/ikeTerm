@@ -70,7 +70,7 @@ export function ChangesPanel(props: Props) {
               {(["sources", "changes"] as const).map((m) => (
                 <Button key={m} variant="ghost" size="xs" className="flex-1" aria-pressed={mode === m} onClick={() => setMode(m)}>
                   {m === "sources" ? "Sources" : "Changes"}
-                  {m === "changes" && changes && changes.length > 0 && <span className="text-amber-500 tabular-nums">{changes.length}</span>}
+                  {m === "changes" && changes && changes.length > 0 && <span className="text-state-waiting tabular-nums">{changes.length}</span>}
                 </Button>
               ))}
             </div>

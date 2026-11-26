@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { TraceChain } from "@/components/TraceChain";
 import { jobActions, jobProgress, jobStages, type Job, type JobAction, type JobDo, type JobStage, type JobStatus, type RunLike } from "@/lib/jobs";
@@ -102,7 +103,7 @@ const STATE_TEXT: Record<JobStage["state"], string> = {
 /** The job in a session's flow: its stages, where each stands, and the buttons. */
 export function JobStrip({ v, onDo, hasMonitor }: { v: JobView; onDo: (job: Job, d: JobDo) => void; hasMonitor?: boolean }) {
   return (
-    <section aria-label={tr("Job {id}", { id: v.job.id })} className="mx-4 mt-2.5 grid gap-2 rounded-xl border bg-card/40 px-3 py-2.5 text-xs">
+    <Card as="section" aria-label={tr("Job {id}", { id: v.job.id })} className="mx-4 mt-2.5 grid gap-2 bg-card/40 px-3 py-2.5 text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <b className="text-(length:--text-compact)">{tr("Job {id}", { id: v.job.id })}</b>
         <span className="text-muted-foreground">{v.job.workflow.name}</span>
@@ -115,10 +116,12 @@ export function JobStrip({ v, onDo, hasMonitor }: { v: JobView; onDo: (job: Job,
       </div>
       <ol aria-label={tr("Chặng")} className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-1.5">
         {v.stages.map((s) => (
-          <li
+          <Card
+            as="li"
+            tone="inset"
             key={s.id}
             className={cn(
-              "rounded-lg border bg-background px-2 py-1.5",
+              "rounded-lg px-2 py-1.5",
               (s.state === "gate" || s.state === "defects") && "border-state-waiting",
               s.state === "done" && "border-state-busy/45",
               s.state === "failed" && "border-state-error",
@@ -128,7 +131,7 @@ export function JobStrip({ v, onDo, hasMonitor }: { v: JobView; onDo: (job: Job,
               {s.index + 1} {s.name}
             </b>
             <span className="text-(length:--text-caption) text-muted-foreground">{tr(STATE_TEXT[s.state])}</span>
-          </li>
+          </Card>
         ))}
       </ol>
       {v.actions.length > 0 && (
@@ -137,6 +140,6 @@ export function JobStrip({ v, onDo, hasMonitor }: { v: JobView; onDo: (job: Job,
         </div>
       )}
       <TraceChain job={v.job} stages={v.stages} onDo={onDo} hasMonitor={hasMonitor} />
-    </section>
+    </Card>
   );
 }

@@ -1,4 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Card } from "@/components/ui/card";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { basename } from "@/lib/worktrees";
@@ -76,10 +77,10 @@ export function UsagePanel() {
                 ["Cache đọc", sum(shown, "cacheRead")],
               ] as const
             ).map(([name, n]) => (
-              <div key={name} className="rounded-lg border bg-muted/40 px-4 py-3">
+              <Card key={name} className="rounded-lg bg-muted/40 px-4 py-3">
                 <p className="text-xs text-muted-foreground">{tr(name)}</p>
                 <p className="text-lg font-semibold tabular-nums">{name === "Lượt" ? n : fmt.format(n)}</p>
-              </div>
+              </Card>
             ))}
           </div>
           <UsageTable

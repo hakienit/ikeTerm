@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { Floating } from "@/components/ui/floating";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
@@ -20,11 +21,11 @@ export function Toaster() {
       {list.map((t) => {
         const { icon: Icon, className } = LOOK[t.kind];
         return (
-          <div
+          <Floating
             key={t.id}
             role={t.kind === "error" ? "alert" : "status"}
             data-kind={t.kind}
-            className="pointer-events-auto flex animate-in items-start gap-2 rounded-lg border bg-popover py-2 pr-1.5 pl-3 text-sm text-popover-foreground shadow-lg fade-in slide-in-from-bottom-2"
+            className="pointer-events-auto flex animate-in items-start gap-2 py-2 pr-1.5 pl-3 text-sm fade-in slide-in-from-bottom-2"
           >
             <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", className)} />
             <p className={cn("max-h-48 min-w-0 flex-1 overflow-auto text-xs leading-5 whitespace-pre-wrap", t.kind === "error" && "text-destructive")}>
@@ -33,7 +34,7 @@ export function Toaster() {
             <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng")} onClick={() => toast.dismiss(t.id)}>
               <X />
             </Button>
-          </div>
+          </Floating>
         );
       })}
     </div>

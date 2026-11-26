@@ -1,4 +1,6 @@
 import { Table, TableBody, TableCell, TableHead, TableRow } from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { PickSelect } from "@/components/PickSelect";
 import { Button } from "@/components/ui/button";
 import { bindingFor, suggestAgent, type Framework } from "@/lib/framework";
@@ -31,7 +33,7 @@ export function RoleBindings({
     .flatMap((r) => (bindingFor(fw, repo, r.id) ? [] : [[r.id, suggestAgent(r, agents)] as const]))
     .filter((x): x is readonly [string, string] => x[1] !== null);
   return (
-    <section aria-label={tr("Ghép role với agent của repo")} className="flex flex-col gap-2 rounded-xl border bg-card p-3">
+    <Card as="section" size="default" aria-label={tr("Ghép role với agent của repo")} className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <h4 className="text-(length:--text-compact) font-semibold">{tr("Ghép role với agent của repo")}</h4>
         <span className="flex-1" />
@@ -69,15 +71,11 @@ export function RoleBindings({
                   {bound ? (
                     tr("model theo agent của repo")
                   ) : hint ? (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      type="button"
-                      className="h-auto font-normal cursor-pointer rounded-full bg-state-busy/14 px-2 py-0.5 text-state-busy"
-                      onClick={() => set(r.id, hint)}
-                    >
-                      {tr("Gợi ý: {agent}", { agent: hint })}
-                    </Button>
+                    <Badge asChild variant="busy" className="cursor-pointer hover:bg-state-busy/25">
+                      <button type="button" onClick={() => set(r.id, hint)}>
+                        {tr("Gợi ý: {agent}", { agent: hint })}
+                      </button>
+                    </Badge>
                   ) : (
                     tr("chạy bằng chỉ dẫn ikeTerm")
                   )}
@@ -87,6 +85,6 @@ export function RoleBindings({
           })}
         </TableBody>
       </Table>
-    </section>
+    </Card>
   );
 }

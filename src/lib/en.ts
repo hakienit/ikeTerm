@@ -1799,6 +1799,7 @@ export const en: Record<string, string> = {
   "Đọc trước khi giao: agent nhận nó như một phần của prompt.": "Read it before giving: the agent takes it as part of the prompt.",
   "Không đọc được tracker.": "Could not read the tracker.",
   "Nội dung mở ra khi bấm.": "Content that opens on click.",
+  "Các chặng của workflow chạy theo thứ tự.": "The workflow stages run in order.",
   "Chưa có việc": "No tasks yet",
   "Ticket được giao cho bạn sẽ hiện ở đây.": "Tickets assigned to you show here.",
   "Ô số liệu": "Figure tile",
@@ -1853,7 +1854,7 @@ export const en: Record<string, string> = {
   "Bọc trong Label để bấm vào chữ cũng chọn.": "Wrap in a Label so clicking the text picks too.",
   "Nhãn ngắn cho trạng thái hoặc phân loại. Màu trạng thái agent đi qua token state-*.":
     "A short tag for a state or category. Agent state colors go through the state-* tokens.",
-  "Tông trạng thái qua token.": "State tone through a token.",
+  "Tông trạng thái: variant waiting, busy, shell, error.": "State tone: variant waiting, busy, shell or error.",
   "Mã màu viết thẳng: lệch khi đổi theme.": "A color code written in place: it drifts when the theme changes.",
   "Thông báo nằm trong trang, không chặn thao tác.": "A notice inside the page that does not block work.",
   "Một ý, nói rõ việc cần làm tiếp.": "One idea, saying what to do next.",

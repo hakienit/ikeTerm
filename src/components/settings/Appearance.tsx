@@ -143,7 +143,7 @@ function Themes() {
               aria-label={`${name}. ${tagline}`}
               onClick={() => pick(t.id)}
               className={cn(
-                "p-0 flex flex-col gap-2.5 rounded-xl border p-3 text-left transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                "flex-col items-stretch gap-2.5 rounded-xl p-3 text-left transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
                 on && "border-primary bg-primary/10 ring-1 ring-primary hover:bg-primary/10",
               )}
             >

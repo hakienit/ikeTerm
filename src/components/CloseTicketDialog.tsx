@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { Card } from "@/components/ui/card";
+import { CodeBlock } from "@/components/ui/code-block";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -78,16 +80,16 @@ export function CloseTicketDialog({ job, jobRuns, jira, onClose, onFill, onClose
             </Button>
           ))}
         </div>
-        <section aria-label={tr("Cách A")} className={cn("grid gap-2 rounded-xl border p-3 text-xs", via === "claude" ? "order-1" : "order-2")}>
+        <Card as="section" size="default" aria-label={tr("Cách A")} className={cn("grid gap-2 text-xs", via === "claude" ? "order-1" : "order-2")}>
           <b className="text-sm">{tr("Cách A: soạn prompt để tab Claude đóng")}</b>
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg border bg-background p-2">{prompt}</pre>
+          <CodeBlock className="max-h-40">{prompt}</CodeBlock>
           <div>
             <Button size="sm" onClick={() => (onFill(job, prompt), onClose())}>
               {tr("Điền vào tab…")}
             </Button>
           </div>
-        </section>
-        <section aria-label={tr("Cách B")} className={cn("grid gap-2 rounded-xl border p-3 text-xs", via === "integration" ? "order-1" : "order-2")}>
+        </Card>
+        <Card as="section" size="default" aria-label={tr("Cách B")} className={cn("grid gap-2 text-xs", via === "integration" ? "order-1" : "order-2")}>
           <b className="text-sm">{tr("Cách B: ikeTerm đóng qua Tích hợp")}</b>
           {!lines ? (
             <p className="text-muted-foreground">
@@ -108,14 +110,14 @@ export function CloseTicketDialog({ job, jobRuns, jira, onClose, onFill, onClose
                 <Input value={comment} onChange={(e) => (setComment(e.target.value), setConfirm(false))} />
               </label>
               {confirm && (
-                <div role="group" aria-label={tr("Sẽ làm")} className="grid gap-1 rounded-lg border border-state-waiting/50 bg-state-waiting/8 p-2">
+                <Card tone="warning" role="group" aria-label={tr("Sẽ làm")} className="grid gap-1 rounded-lg p-2">
                   <b>{tr("Sẽ làm đúng những việc này:")}</b>
                   {lines.map((l) => (
                     <code key={l} className="break-words">
                       {l}
                     </code>
                   ))}
-                </div>
+                </Card>
               )}
               {live !== "pass" && <p className="text-state-waiting">{tr('Cần test live đạt. Đánh dấu "Đạt" ở phần Truy vết khi bạn đã kiểm.')}</p>}
               {error && <p className="text-state-error">{tr("Không đóng được: {error}", { error })}</p>}
@@ -137,7 +139,7 @@ export function CloseTicketDialog({ job, jobRuns, jira, onClose, onFill, onClose
               </div>
             </>
           )}
-        </section>
+        </Card>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             {tr("Đóng hộp thoại")}

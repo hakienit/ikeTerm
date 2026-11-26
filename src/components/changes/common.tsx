@@ -6,29 +6,29 @@ import { cn } from "@/lib/utils";
 import type { Worktree } from "@/types";
 
 export const COLOR: Record<string, string> = {
-  M: "text-amber-500",
-  A: "text-green-500",
-  D: "text-red-500",
-  R: "text-blue-400",
-  U: "text-red-500",
+  M: "text-state-waiting",
+  A: "text-state-busy",
+  D: "text-state-error",
+  R: "text-state-shell",
+  U: "text-state-error",
   "?": "text-muted-foreground",
 };
 
 export const MARK: Record<Mark, string> = {
-  add: "shadow-[inset_3px_0_0_var(--color-green-500)]",
-  mod: "shadow-[inset_3px_0_0_var(--color-blue-400)]",
-  del: "shadow-[inset_6px_2px_0_-1px_var(--color-red-500)]",
+  add: "shadow-[inset_3px_0_0_var(--color-state-busy)]",
+  mod: "shadow-[inset_3px_0_0_var(--color-state-shell)]",
+  del: "shadow-[inset_6px_2px_0_-1px_var(--color-state-error)]",
 };
 
-// One Dark colours, the usual IDE dark palette.
+// The code colors in index.css (One Dark, the usual IDE dark palette).
 export const TOKEN: Record<string, string> = {
-  com: "text-[#7f848e] italic",
-  str: "text-[#98c379]",
-  kw: "text-[#c678dd]",
-  num: "text-[#d19a66]",
-  fn: "text-[#61afef]",
-  type: "text-[#e5c07b]",
-  head: "font-semibold text-[#e06c75]",
+  com: "text-(--code-comment) italic",
+  str: "text-(--code-string)",
+  kw: "text-(--code-keyword)",
+  num: "text-(--code-number)",
+  fn: "text-(--code-function)",
+  type: "text-(--code-type)",
+  head: "font-semibold text-(--code-heading)",
 };
 
 export const ICON: Record<FileType["icon"], typeof FileCode> = {

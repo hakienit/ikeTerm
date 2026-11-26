@@ -41,7 +41,7 @@ export function AgentSection({ form, set }: FormProps) {
               ) : claude ? (
                 <>
                   <span className="font-mono">{claude.version}</span>
-                  <span className={cn("ml-2 text-xs", claude.tested ? "text-muted-foreground" : "text-amber-500")}>
+                  <span className={cn("ml-2 text-xs", claude.tested ? "text-muted-foreground" : "text-state-waiting")}>
                     {claude.tested ? tr("đã kiểm với ikeTerm") : tr("chưa kiểm với ikeTerm")}
                   </span>
                 </>

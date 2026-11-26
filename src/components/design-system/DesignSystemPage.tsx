@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Card } from "@/components/ui/card";
 import { ArrowLeft } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Switch } from "@/components/ui/switch";
@@ -16,7 +17,11 @@ import { cn } from "@/lib/utils";
 
 const RULES: [string, string][] = [
   ["Không HTML thuần cho thứ bấm hoặc nhập", "button, select, table, checkbox, radio đều đi qua component trong src/components/ui."],
-  ["Hàng, thẻ bấm được: Button row", "Căn trái, xuống dòng, nền khi aria-pressed hoặc aria-current."],
+  [
+    "Mặt phẳng: Card; hàng chọn: RadioCard",
+    "Không tự viết rounded-xl border bg-card. Card có tone (inset, dashed, warning, success, error); RadioCard cho hàng radio; Alert cho ghi chú; Badge cho nhãn trạng thái.",
+  ],
+  ["Hàng, thẻ bấm được: Button row hoặc card", "Căn trái, xuống dòng, nền khi aria-pressed hoặc aria-current."],
   ["Vài lựa chọn: Segmented; danh sách dài: PickSelect", "Segmented tự xuống dòng khi hẹp, không tràn khung."],
   ["Một nút chính mỗi màn hình", "Nút khác dùng outline, ghost hoặc secondary."],
   ["Màu qua token", "bg-card, text-muted-foreground, text-state-busy… để mọi theme đúng."],
@@ -27,6 +32,7 @@ const RULES: [string, string][] = [
 const COLORS: [string, string][] = [
   ["Bề mặt", "background card popover muted border primary foreground muted-foreground destructive"],
   ["Trạng thái agent", "state-busy state-waiting state-shell state-error"],
+  ["Màu gọi tên (cùng mọi theme)", "kind-* loại monitor, tool-github, flow-* luồng giữa agent, code-* màu code"],
 ];
 const STATIC = [
   { id: "rules", group: "Token", label: "Quy tắc dùng" },
@@ -110,16 +116,16 @@ function ComponentPage({ e }: { e: Entry }) {
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-8 py-5">
           {tab === "see" && <Stage bg={bg}>{e.render(vals)}</Stage>}
-          {tab === "matrix" && <div className="rounded-xl border bg-card p-2">{e.matrix?.()}</div>}
+          {tab === "matrix" && <Card className="p-2">{e.matrix?.()}</Card>}
           {tab === "code" && (
-            <div className="relative rounded-xl border bg-card">
+            <Card className="relative">
               <Button size="xs" variant="outline" className="absolute top-2 right-2" onClick={() => copy(code)}>
                 {tr("Chép")}
               </Button>
               <pre className="overflow-x-auto p-4 pr-20 font-mono text-xs leading-6" aria-label={tr("Code mẫu")}>
                 {code}
               </pre>
-            </div>
+            </Card>
           )}
           {tab === "guide" && (
             <div className="grid gap-3 @2xl:grid-cols-2">
@@ -191,14 +197,14 @@ function Swatch({ n }: { n: string }) {
 function TypePage() {
   return (
     <Doc crumb="Token" title="Chữ, bo góc, khoảng cách" lead="Một thang dùng chung cho cả app, kể cả thanh cuộn.">
-      <div className="flex flex-col gap-1 rounded-xl border bg-card p-4">
+      <Card size="lg" className="flex flex-col gap-1">
         <span className="text-lg font-semibold">text-lg · {tr("Tiêu đề trang")}</span>
         <span className="text-base font-semibold">text-base · {tr("Tiêu đề khối")}</span>
         <span className="text-sm">text-sm · {tr("Nội dung")}</span>
         <span className="text-xs text-muted-foreground">text-xs · {tr("Chú thích")}</span>
         <span className="font-mono text-xs">font-mono · HBA-569</span>
-      </div>
-      <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4">
+      </Card>
+      <Card size="lg" className="flex flex-wrap items-end gap-3">
         {["rounded-md", "rounded-lg", "rounded-xl", "rounded-full"].map((r) => (
           <div key={r} className="flex flex-col items-center gap-1">
             <div className={`size-12 border bg-muted ${r}`} />
@@ -211,12 +217,12 @@ function TypePage() {
             <code className="text-(length:--text-caption) text-muted-foreground">p-{n}</code>
           </div>
         ))}
-      </div>
-      <div className="h-28 overflow-y-auto rounded-xl border bg-card p-3 text-xs text-muted-foreground" aria-label={tr("Mẫu thanh cuộn")} tabIndex={0}>
+      </Card>
+      <Card size="default" className="h-28 overflow-y-auto text-xs text-muted-foreground" aria-label={tr("Mẫu thanh cuộn")} tabIndex={0}>
         {Array.from({ length: 14 }, (_, i) => (
           <p key={i}>{tr("Thanh cuộn chung của app, dòng {n}", { n: i + 1 })}</p>
         ))}
-      </div>
+      </Card>
     </Doc>
   );
 }
@@ -231,7 +237,7 @@ function MotionPage() {
   const [go, setGo] = useState(false);
   return (
     <Doc crumb="Token" title="Chuyển động" lead="Ba tốc độ và một đường cong cho cả app. Người bật giảm chuyển động trong hệ thống thì mọi hiệu ứng tắt.">
-      <section aria-label={tr("Tốc độ")} className="flex flex-col gap-3 rounded-xl border bg-card p-4">
+      <Card as="section" size="lg" aria-label={tr("Tốc độ")} className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold">{tr("Tốc độ")}</h2>
           <Button size="xs" variant="outline" onClick={() => setGo((g) => !g)}>
@@ -259,8 +265,8 @@ function MotionPage() {
           </div>
         ))}
         <code className="text-(length:--text-caption) text-muted-foreground">ease-out: cubic-bezier(0.2, 0, 0, 1)</code>
-      </section>
-      <section aria-label={tr("Hiệu ứng có sẵn")} className="grid gap-3 rounded-xl border bg-card p-4 @2xl:grid-cols-2">
+      </Card>
+      <Card as="section" size="lg" aria-label={tr("Hiệu ứng có sẵn")} className="grid gap-3 @2xl:grid-cols-2">
         <h2 className="text-sm font-semibold @2xl:col-span-2">{tr("Hiệu ứng có sẵn")}</h2>
         <Collapsible className="rounded-lg border px-3 py-2 text-sm">
           <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 text-left">
@@ -274,7 +280,7 @@ function MotionPage() {
           <Checkbox defaultChecked aria-label={tr("Mẫu Checkbox")} />
           animate-pop
         </div>
-      </section>
+      </Card>
     </Doc>
   );
 }
@@ -351,13 +357,13 @@ export function DesignSystemPage({ onClose }: { onClose: () => void }) {
           <Doc crumb="Token" title="Quy tắc dùng" lead="Áp cho mọi màn hình của ikeTerm. Review giao diện đối chiếu với danh sách này.">
             <ol className="flex flex-col gap-2">
               {RULES.map(([h, p], i) => (
-                <li key={h} className="grid grid-cols-[1.75rem_1fr] gap-3 rounded-xl border bg-card p-4">
+                <Card as="li" size="lg" key={h} className="grid grid-cols-[1.75rem_1fr] gap-3">
                   <span className="grid size-6 place-items-center rounded-full bg-muted text-xs text-muted-foreground">{i + 1}</span>
                   <div>
                     <b className="text-sm">{tr(h)}</b>
                     <p className="text-xs text-muted-foreground">{tr(p)}</p>
                   </div>
-                </li>
+                </Card>
               ))}
             </ol>
           </Doc>

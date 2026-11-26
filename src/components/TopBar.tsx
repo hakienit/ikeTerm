@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { QuotaMenu } from "@/components/QuotaMenu";
 import type { ClaudeAccount } from "@/types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -157,8 +158,12 @@ export function TopBar({
             <span className="text-muted-foreground">/ {tr("{count} đang chạy", { count: busyCount })}</span>
           </span>
         )}
-        <div role="group" aria-label={tr("Chế độ xem")} className="flex rounded-lg border p-0.5">
-          {(
+        <Segmented
+          label={tr("Chế độ xem")}
+          size="sm"
+          value={view}
+          onChange={onView}
+          options={(
             [
               ["terminal", "Terminal", TerminalSquare],
               ["agents", "Agents", LayoutDashboard],
@@ -166,14 +171,19 @@ export function TopBar({
             ] as const
           )
             .filter(([v]) => office || v !== "office")
-            .map(([v, name, Icon]) => (
-              <Button key={v} variant="ghost" size="sm" aria-pressed={view === v} aria-label={name} title={name} onClick={() => onView(v)}>
-                {/* A narrow bar keeps only the icon. */}
-                <Icon className="hidden @max-2xl:block" />
-                <span className="@max-2xl:hidden">{name}</span>
-              </Button>
-            ))}
-        </div>
+            .map(([value, name, Icon]) => ({
+              value,
+              title: name,
+              ariaLabel: name,
+              label: (
+                <>
+                  {/* A narrow bar keeps only the icon. */}
+                  <Icon className="hidden @max-2xl:block" />
+                  <span className="@max-2xl:hidden">{name}</span>
+                </>
+              ),
+            }))}
+        />
         <Button
           variant="ghost"
           size="icon-sm"

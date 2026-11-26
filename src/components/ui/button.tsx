@@ -20,6 +20,8 @@ const buttonVariants = cva(
         link: "text-primary underline-offset-4 hover:underline",
         /** A whole row or card that is clickable: left-aligned, several lines, the row's own layout inside. */
         row: "h-auto w-full cursor-pointer justify-start text-left font-normal whitespace-normal hover:bg-muted/50 aria-pressed:bg-primary/10 aria-[current=true]:bg-primary/10 aria-[current=page]:bg-primary/10 active:not-aria-[haspopup]:translate-none",
+        /** A whole card that is clickable: a bordered card surface with several lines of its own layout inside. */
+        card: "h-auto w-full cursor-pointer flex-col items-start justify-start gap-1 rounded-xl border-border bg-card text-left font-normal whitespace-normal hover:border-ring hover:bg-card aria-pressed:border-primary aria-pressed:bg-primary/10 active:not-aria-[haspopup]:translate-none",
         /** An option of a segmented control: muted until picked. */
         segment: "relative text-muted-foreground hover:text-foreground aria-pressed:text-primary group-data-[measured=false]/seg:aria-pressed:bg-primary/15",
       },

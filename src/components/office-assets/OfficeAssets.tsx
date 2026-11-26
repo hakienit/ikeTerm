@@ -99,13 +99,13 @@ function Grid({
             </Button>
           )}
           <Button
-            variant="row"
+            variant="card"
             size="row"
             type="button"
             onClick={() => onOpen(it)}
             aria-label={tr(it.name)}
             title={`${tr(it.name)} · ${it.id}`}
-            className="p-0 flex w-full flex-col overflow-hidden rounded-lg border bg-muted/40 text-left outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+            className="gap-0 overflow-hidden rounded-lg bg-muted/40 p-0 hover:bg-muted/40"
           >
             <img src={it.src} alt="" loading="lazy" className={cn("w-full object-cover", wide ? "aspect-[4/3]" : "aspect-[2/3]")} />
             <span className="flex flex-col gap-0.5 px-2 py-1.5">

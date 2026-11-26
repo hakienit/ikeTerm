@@ -1,9 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group";
 import { ChevronRight, ImagePlus, MessageSquare, SendHorizontal, SquareTerminal, Wrench, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
-import { Textarea } from "@/components/ui/textarea";
 import { hosts, terminals } from "@/lib/terminals";
 import { shellQuote } from "@/lib/shellQuote";
 import { marked } from "marked";
@@ -266,7 +266,7 @@ export function Composer({ title, disabled, onSend }: { title: string; disabled:
         </div>
       )}
       {error && <p className="text-(length:--text-caption) text-state-error">{error}</p>}
-      <div className="flex items-end gap-1.5 rounded-xl border bg-background px-1.5 py-1.5 focus-within:ring-2 focus-within:ring-ring/40">
+      <InputGroup className="h-auto items-end gap-1.5 rounded-xl bg-background p-1.5">
         <Button
           size="icon-sm"
           variant="ghost"
@@ -288,7 +288,7 @@ export function Composer({ title, disabled, onSend }: { title: string; disabled:
             e.target.value = "";
           }}
         />
-        <Textarea
+        <InputGroupTextarea
           rows={1}
           value={text}
           disabled={disabled}
@@ -308,12 +308,12 @@ export function Composer({ title, disabled, onSend }: { title: string; disabled:
               send();
             }
           }}
-          className="max-h-40 min-h-8 resize-none bg-transparent px-1 py-1.5 text-xs disabled:opacity-50"
+          className="max-h-40 min-h-8 px-1 py-1.5 text-xs disabled:opacity-50"
         />
         <Button size="icon-sm" disabled={disabled || (!text.trim() && pics.length === 0)} aria-label={tr("Gửi")} onClick={send}>
           <SendHorizontal />
         </Button>
-      </div>
+      </InputGroup>
     </div>
   );
 }

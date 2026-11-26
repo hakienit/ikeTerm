@@ -168,7 +168,7 @@ export function RepoGroup({
           <span className="min-w-0 flex-1 truncate">{label}</span>
         </Button>
         {waiting > 0 && (
-          <Badge className="shrink-0 bg-amber-500 text-black tabular-nums" title={tr("{count} agent cần bạn", { count: waiting })}>
+          <Badge className="shrink-0 bg-state-waiting text-black tabular-nums" title={tr("{count} agent cần bạn", { count: waiting })}>
             {tr("{count} cần bạn", { count: waiting })}
           </Badge>
         )}
@@ -252,9 +252,9 @@ export function RepoGroup({
                       </span>
                     )}
                     {rank(w) === 0 && (
-                      <span className="shrink-0 rounded-[5px] bg-state-waiting/15 px-1.5 py-0.5 text-(length:--text-2xs) text-state-waiting">
+                      <Badge variant="waiting" size="sm" className="shrink-0">
                         {tr("cần bạn")}
-                      </span>
+                      </Badge>
                     )}
                     {view.gitMeta && <StatusText status={worktreeStatus[w.path]} />}
                     {view.gitMeta && worktreeDisk[w.path] !== undefined && (
@@ -267,7 +267,7 @@ export function RepoGroup({
                       </span>
                     )}
                     {w.prunable && (
-                      <Badge variant="outline" className="shrink-0 text-amber-500">
+                      <Badge variant="outline" className="shrink-0 text-state-waiting">
                         {tr("thư mục mất")}
                       </Badge>
                     )}
@@ -375,7 +375,7 @@ function StatusText({ status }: { status: WorktreeStatus | undefined }) {
   const parts = [status.changed > 0 && `±${status.changed}`, status.ahead && `↑${status.ahead}`, status.behind && `↓${status.behind}`].filter(Boolean);
   if (parts.length === 0) return null;
   return (
-    <span className="shrink-0 tabular-nums text-amber-500/80" title={tr("File đã đổi, commit ahead/behind upstream")}>
+    <span className="shrink-0 tabular-nums text-state-waiting/80" title={tr("File đã đổi, commit ahead/behind upstream")}>
       {parts.join(" ")}
     </span>
   );
