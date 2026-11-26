@@ -4988,3 +4988,109 @@ test("Settings > Appearance: the interface scale and density apply to the whole 
   await page.reload();
   await expect.poll(root).toMatchObject({ font: "20px", spacing: "0.2125rem" });
 });
+
+test("Settings > Appearance: every theme card shows its mini app at the card's full width, and the picked one is marked", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const group = page.getByRole("region", { name: "Cài đặt" }).getByRole("radiogroup", { name: "Chủ đề" });
+  const cards = group.getByRole("radio");
+  expect(await cards.count()).toBeGreaterThanOrEqual(7);
+  // The mini app is the card's first child: a button that centers its items shrinks it to a pill.
+  const widths = await cards.evaluateAll((els) =>
+    els.map((el) => ({ card: el.getBoundingClientRect().width, mini: (el.firstElementChild as HTMLElement).getBoundingClientRect().width })),
+  );
+  for (const w of widths) expect(w.mini).toBeGreaterThan(w.card * 0.8);
+  await cards.nth(1).click();
+  await expect(cards.nth(1)).toHaveAttribute("aria-checked", "true");
+  await expect(cards.nth(0)).toHaveAttribute("aria-checked", "false");
+});
+
+test("the design system page documents Card tones, RadioCard, Floating and CodeBlock, and the state variants of Badge and Alert", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Design system", exact: true }).click();
+  await settings.getByRole("button", { name: "Mở Design system" }).click();
+  const ds = page.getByRole("region", { name: "Trang Design system" });
+  const tree = ds.getByRole("navigation", { name: "Mục design system" });
+  for (const name of ["Card", "RadioCard", "Floating", "CodeBlock"]) await expect(tree.getByRole("button", { name, exact: true })).toBeVisible();
+  await tree.getByRole("button", { name: "Card", exact: true }).click();
+  await ds.getByRole("group", { name: "Mục của component" }).getByRole("button", { name: "Variant × size" }).click();
+  for (const tone of ["default", "inset", "dashed", "warning", "success", "error"]) await expect(ds.getByText(tone, { exact: true }).first()).toBeVisible();
+  await tree.getByRole("button", { name: "Badge", exact: true }).click();
+  await pick(ds.getByLabel("variant", { exact: true }), "busy");
+  await ds.getByRole("group", { name: "Mục của component" }).getByRole("button", { name: "Code" }).click();
+  await expect(ds.getByLabel("Code mẫu")).toContainText('variant="busy"');
+  await tree.getByRole("button", { name: "Alert", exact: true }).click();
+  await pick(ds.getByLabel("variant", { exact: true }), "warning");
+  await ds.getByRole("group", { name: "Mục của component" }).getByRole("button", { name: "Code" }).click();
+  await expect(ds.getByLabel("Code mẫu")).toContainText('variant="warning"');
+  await tree.getByRole("button", { name: "Quy tắc dùng" }).click();
+  await expect(ds.getByText("Mặt phẳng: Card; hàng chọn: RadioCard")).toBeVisible();
+});
+
+test("RadioCard: the picked option of the run dialog is marked by its border, and a disabled one dims on the design system page", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("button", { name: "Chạy workflow" }).click();
+  const dialog = page.getByRole("dialog");
+  const how = dialog.getByRole("radiogroup").last();
+  const border = (name: RegExp) =>
+    how
+      .locator('[data-slot="radio-card"]')
+      .filter({ hasText: name })
+      .evaluate((el) => getComputedStyle(el).borderTopColor);
+  await how.getByRole("radio", { name: /Gửi ngay/ }).click();
+  await expect(how.getByRole("radio", { name: /Gửi ngay/ })).toHaveAttribute("aria-checked", "true");
+  expect(await border(/Gửi ngay/)).not.toBe(await border(/Điền vào ô nhập/));
+  await page.keyboard.press("Escape");
+  // the design system page: the "disabled" switch dims the second card
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Design system", exact: true }).click();
+  await settings.getByRole("button", { name: "Mở Design system" }).click();
+  const ds = page.getByRole("region", { name: "Trang Design system" });
+  await ds.getByRole("navigation", { name: "Mục design system" }).getByRole("button", { name: "RadioCard", exact: true }).click();
+  const cards = ds.locator('[data-slot="radio-card"]');
+  await expect(cards.nth(1)).toHaveCSS("opacity", "1");
+  await ds.getByLabel("disabled", { exact: true }).click();
+  await expect(cards.nth(1)).toHaveCSS("opacity", "0.5");
+  await expect(cards.nth(0)).toHaveCSS("opacity", "1");
+});
+
+for (const scale of [85, 125] as const) {
+  test(`Monitor panel and its wizard, and the main dialogs, stay inside the window at ${scale}%`, async ({ page }) => {
+    await page.addInitScript((s) => localStorage.setItem("iketerm.uiScale", String(s)), scale);
+    await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+    const inside = async (scope: ReturnType<Page["locator"]>) => {
+      const b = await scope.boundingBox();
+      const v = page.viewportSize()!;
+      expect(b!.x).toBeGreaterThanOrEqual(0);
+      expect(b!.y).toBeGreaterThanOrEqual(0);
+      expect(b!.x + b!.width).toBeLessThanOrEqual(v.width + 1);
+      expect(b!.y + b!.height).toBeLessThanOrEqual(v.height + 1);
+      // nothing in the scope pushes it sideways
+      expect(await scope.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    };
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe(`${(16 * scale) / 100}px`);
+    await page.getByRole("button", { name: "Monitor", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Monitor" });
+    await expect(panel.getByText(/Chưa có monitor/)).toBeVisible();
+    await panel.getByRole("button", { name: "Monitor", exact: true }).first().click();
+    const dialog = page.getByRole("dialog");
+    await inside(dialog);
+    await dialog.getByRole("radio", { name: /app/ }).click();
+    await dialog.getByRole("button", { name: "Tiếp" }).click();
+    await inside(dialog);
+    await dialog.getByRole("radio", { name: /CI\/CD/ }).click();
+    await dialog.getByRole("button", { name: "Tiếp" }).click();
+    await inside(dialog);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Workspace mới trong app" }).click({ force: true });
+    await inside(page.getByRole("dialog"));
+    await page.keyboard.press("Escape");
+    await page.keyboard.press(`${mod}+j`);
+    await inside(page.getByRole("dialog"));
+  });
+}
