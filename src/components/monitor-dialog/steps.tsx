@@ -1,8 +1,11 @@
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 /** The monitor wizard's short steps: project, kind, tool, target and delivery, test run. */
 import { Check, CircleAlert, FolderGit2, Inbox, LoaderCircle, Send, ShieldAlert } from "lucide-react";
 import { basename } from "@/lib/worktrees";
 import { KIND_META, KindIcon, TOOL_COLOR } from "@/components/MonitorPanel";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -110,9 +113,9 @@ export function ToolStep({ c }: { c: MonitorDialogState }) {
           {KINDS.find((k) => k.id === m.kind)!.tools.some((t) => !ready[t]) && (
             <p className="mt-3 text-xs text-muted-foreground">
               {tr("Thiếu tool?")}{" "}
-              <button type="button" className="text-primary underline-offset-4 hover:underline" onClick={onSettings}>
+              <Button type="button" variant="link" size="default" className="text-primary p-0 h-auto text-xs" onClick={onSettings}>
                 {tr("Mở Cài đặt › Tích hợp")}
-              </button>
+              </Button>
             </p>
           )}
         </>
@@ -126,7 +129,9 @@ export function TargetStep({ c }: { c: MonitorDialogState }) {
   const { m, param, risky, set, skipsPermissions, step, tabs, targetTab, workflows } = c;
   const assign = m.assign;
   const setAssign = (patch: Partial<NonNullable<typeof assign>>) =>
-    set({ assign: { on: false, how: "fill", choice: workflows?.[0] ? { source: "iketerm", id: workflows[0].id } : { source: "lead" }, max: 2, ...assign, ...patch } });
+    set({
+      assign: { on: false, how: "fill", choice: workflows?.[0] ? { source: "iketerm", id: workflows[0].id } : { source: "lead" }, max: 2, ...assign, ...patch },
+    });
   return (
     <>
       {step === 4 && (
@@ -217,11 +222,11 @@ export function TargetStep({ c }: { c: MonitorDialogState }) {
           {m.kind === "issue" && (
             <div role="group" aria-label={tr("Tự giao việc")} className="grid gap-2 rounded-xl border p-3">
               <label className="flex items-center gap-2 text-sm font-medium">
-                <input type="checkbox" checked={!!assign?.on} onChange={(e) => setAssign({ on: e.target.checked })} />
+                <Checkbox checked={!!assign?.on} onCheckedChange={(v) => setAssign({ on: v === true })} />
                 {tr("Tự giao việc cho issue mới")}
               </label>
               <p className="text-xs text-muted-foreground">
-                {tr("Mỗi issue mới tự tạo worktree và tab như \"Giao cho agent\", không cần bấm. Tắt mặc định. Issue vượt giới hạn nằm lại trong Hộp thư.")}
+                {tr('Mỗi issue mới tự tạo worktree và tab như "Giao cho agent", không cần bấm. Tắt mặc định. Issue vượt giới hạn nằm lại trong Hộp thư.')}
               </p>
               {assign?.on && (
                 <div className="grid gap-2">
@@ -230,7 +235,10 @@ export function TargetStep({ c }: { c: MonitorDialogState }) {
                       <Label>{tr("Workflow")}</Label>
                       <Select
                         value={assign.choice.source === "iketerm" ? assign.choice.id : "lead"}
-                        options={[...(workflows ?? []).map((w) => [w.id, w.name] as [string, string]), ["lead", tr("Gửi việc cho lead của repo")] as [string, string]]}
+                        options={[
+                          ...(workflows ?? []).map((w) => [w.id, w.name] as [string, string]),
+                          ["lead", tr("Gửi việc cho lead của repo")] as [string, string],
+                        ]}
                         onChange={(v) => setAssign({ choice: v === "lead" ? { source: "lead" } : { source: "iketerm", id: v } })}
                       />
                     </div>
@@ -249,7 +257,15 @@ export function TargetStep({ c }: { c: MonitorDialogState }) {
                   </div>
                   <label className="flex items-center gap-2 text-xs">
                     {tr("Tối đa")}
-                    <Input type="number" min={1} max={10} className="w-16" aria-label={tr("Số việc chạy cùng lúc")} value={assign.max} onChange={(e) => setAssign({ max: Math.max(1, Math.min(10, Number(e.target.value) || 1)) })} />
+                    <Input
+                      type="number"
+                      min={1}
+                      max={10}
+                      className="w-16"
+                      aria-label={tr("Số việc chạy cùng lúc")}
+                      value={assign.max}
+                      onChange={(e) => setAssign({ max: Math.max(1, Math.min(10, Number(e.target.value) || 1)) })}
+                    />
                     {tr("việc chạy cùng lúc")}
                   </label>
                   {assign.how === "send" && (
@@ -303,22 +319,22 @@ export function TestStep({ c }: { c: MonitorDialogState }) {
               </p>
               {run.items.length > 0 && (
                 <div className="overflow-hidden rounded-xl border">
-                  <table className="w-full text-[12.5px]">
-                    <thead className="bg-card text-muted-foreground">
-                      <tr>
-                        <th className="px-2.5 py-1.5 text-left font-medium">{tr("Tiêu đề")}</th>
-                        <th className="px-2.5 py-1.5 text-left font-medium">{tr("Trạng thái")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
+                  <Table className="w-full text-[12.5px]">
+                    <TableHeader className="bg-card text-muted-foreground">
+                      <TableRow>
+                        <TableHead className="px-2.5 py-1.5 text-left font-medium">{tr("Tiêu đề")}</TableHead>
+                        <TableHead className="px-2.5 py-1.5 text-left font-medium">{tr("Trạng thái")}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
                       {run.items.slice(0, 8).map((i) => (
-                        <tr key={i.id} className="border-t">
-                          <td className="px-2.5 py-1.5">{i.title}</td>
-                          <td className="px-2.5 py-1.5 text-muted-foreground">{i.state.split("|")[0]}</td>
-                        </tr>
+                        <TableRow key={i.id} className="border-t">
+                          <TableCell className="px-2.5 py-1.5">{i.title}</TableCell>
+                          <TableCell className="px-2.5 py-1.5 text-muted-foreground">{i.state.split("|")[0]}</TableCell>
+                        </TableRow>
                       ))}
-                    </tbody>
-                  </table>
+                    </TableBody>
+                  </Table>
                 </div>
               )}
               <div className="grid gap-1.5">

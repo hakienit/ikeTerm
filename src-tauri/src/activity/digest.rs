@@ -65,6 +65,8 @@ pub struct DigestMessage {
     pub text: String,
     /// Pictures the user attached, as `data:` URLs. Only small ones are kept, a few per message.
     pub images: Vec<String>,
+    /// When the line was written (the transcript's ISO time), when it says.
+    pub at: Option<String>,
 }
 
 /// Biggest picture kept (base64 length) and most pictures kept per message: a digest is polled, so it stays small.
@@ -161,22 +163,23 @@ pub(super) fn digest(lines: &str) -> SessionDigest {
                 }
             }
         }
+        let stamp = v["timestamp"].as_str().map(String::from);
         match &msg["content"] {
-            serde_json::Value::String(t) if kind == "user" => d.messages.push(DigestMessage { role: "user", text: t.clone(), images: vec![] }),
+            serde_json::Value::String(t) if kind == "user" => d.messages.push(DigestMessage { role: "user", text: t.clone(), images: vec![], at: stamp.clone() }),
             serde_json::Value::Array(blocks) => {
                 // the pictures of a user line ride with its text, as one message
                 let images: Vec<String> = if kind == "user" { blocks.iter().filter(|b| b["type"] == "image").filter_map(image_url).take(MAX_IMAGES).collect() } else { vec![] };
                 let mut images = Some(images);
                 for b in blocks {
                     match b["type"].as_str() {
-                        Some("text") => d.messages.push(DigestMessage { role: if kind == "user" { "user" } else { "agent" }, text: b["text"].as_str().unwrap_or("").to_string(), images: images.take().unwrap_or_default() }),
-                        Some("tool_use") => d.messages.push(DigestMessage { role: "tool", text: tool_line(b), images: vec![] }),
+                        Some("text") => d.messages.push(DigestMessage { role: if kind == "user" { "user" } else { "agent" }, text: b["text"].as_str().unwrap_or("").to_string(), images: images.take().unwrap_or_default(), at: stamp.clone() }),
+                        Some("tool_use") => d.messages.push(DigestMessage { role: "tool", text: tool_line(b), images: vec![], at: stamp.clone() }),
                         _ => {}
                     }
                 }
                 // pictures with no text next to them still show
                 if let Some(images) = images.filter(|i| !i.is_empty()) {
-                    d.messages.push(DigestMessage { role: "user", text: String::new(), images });
+                    d.messages.push(DigestMessage { role: "user", text: String::new(), images, at: stamp.clone() });
                 }
             }
             _ => {}

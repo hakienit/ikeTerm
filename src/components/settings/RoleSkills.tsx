@@ -1,3 +1,4 @@
+import { Table, TableBody, TableCell, TableHead, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
@@ -30,16 +31,16 @@ export function RoleSkills({
       <p className="text-xs text-muted-foreground">
         {tr("Chỉ các lần chạy trong repo này mang theo các skill này. Nội dung được nhúng vào prompt của bước, role chưa ghép agent cũng nhận.")}
       </p>
-      <table className="w-full text-xs">
-        <tbody>
+      <Table className="w-full text-xs">
+        <TableBody>
           {fw.roles.map((r) => {
             const on = mine[r.id] ?? [];
             return (
-              <tr key={r.id} className="border-t">
-                <th scope="row" className="w-40 py-1.5 pr-3 text-left align-top font-medium">
+              <TableRow key={r.id} className="border-t">
+                <TableHead scope="row" className="w-40 py-1.5 pr-3 text-left align-top font-medium">
                   {r.name}
-                </th>
-                <td className="flex flex-wrap gap-1.5 py-1.5">
+                </TableHead>
+                <TableCell className="flex flex-wrap gap-1.5 py-1.5 whitespace-normal">
                   {[...new Set([...skills, ...on])].map((n) => (
                     <Button
                       key={n}
@@ -53,12 +54,12 @@ export function RoleSkills({
                       {n}
                     </Button>
                   ))}
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             );
           })}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </section>
   );
 }

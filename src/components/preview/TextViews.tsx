@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 /** Views of text: code with highlighting, markdown, JSON as a tree, CSV as a table, log and diff lines, side by side. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -5,6 +7,8 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/common";
 import { browse } from "@/components/BrowserPanel";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
@@ -116,15 +120,17 @@ export function MarkdownView({ text, path }: { text: string; path: string }) {
         >
           <div className="mb-1 font-medium text-foreground">{tr("Mục lục")}</div>
           {toc.map((h) => (
-            <button
+            <Button
+              variant="row"
+              size="row"
               key={h.id}
               type="button"
-              className="block w-full truncate py-0.5 text-left hover:text-foreground"
+              className="h-auto rounded-none px-0 block w-full truncate py-0.5 text-left hover:text-foreground"
               style={{ paddingLeft: (h.level - 1) * 8 }}
               onClick={() => box.current?.querySelector(`#${h.id}`)?.scrollIntoView({ behavior: "smooth" })}
             >
               {h.text}
-            </button>
+            </Button>
           ))}
         </nav>
       )}
@@ -168,17 +174,19 @@ function JsonNode({ name, value, depth }: { name?: string; value: unknown; depth
   const entries = Array.isArray(value) ? value.map((v, i) => [String(i), v] as const) : Object.entries(value);
   const [open, close] = Array.isArray(value) ? ["[", "]"] : ["{", "}"];
   return (
-    <details open={depth < 2} className={depth ? "pl-4" : ""}>
-      <summary className="cursor-pointer marker:text-muted-foreground">
+    <Collapsible open={depth < 2} className={depth ? "pl-4" : ""}>
+      <CollapsibleTrigger className="cursor-pointer">
         {key}
         {key && ": "}
         {open} <span className="text-muted-foreground">{tr("{count} mục", { count: entries.length })}</span>
-      </summary>
-      {entries.map(([k, v]) => (
-        <JsonNode key={k} name={Array.isArray(value) ? undefined : k} value={v} depth={depth + 1} />
-      ))}
-      <div>{close}</div>
-    </details>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        {entries.map(([k, v]) => (
+          <JsonNode key={k} name={Array.isArray(value) ? undefined : k} value={v} depth={depth + 1} />
+        ))}
+        <div>{close}</div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -203,47 +211,43 @@ export function CsvView({ text, sep }: { text: string; sep: string }) {
   return (
     <>
       <div className="sticky top-0 z-20 flex items-center gap-2 border-b bg-background px-2.5 py-1.5">
-        <input
-          aria-label={tr("Lọc hàng")}
-          placeholder={tr("Lọc hàng…")}
-          className="h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
+        <Input aria-label={tr("Lọc hàng")} placeholder={tr("Lọc hàng…")} className="h-7 text-xs" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
           {Math.min(shown.length, MAX)} / {body.length}
         </span>
       </div>
-      <table className="min-w-full border-separate border-spacing-0 text-xs">
-        <thead>
-          <tr>
-            <th className="sticky top-[41px] left-0 z-10 border-r border-b bg-sidebar px-2 py-1.5 text-right font-mono font-normal text-muted-foreground">#</th>
+      <Table containerClassName="overflow-visible" className="min-w-full border-separate border-spacing-0 text-xs">
+        <TableHeader>
+          <TableRow className="border-0 hover:bg-transparent">
+            <TableHead className="sticky top-[41px] left-0 z-10 h-auto border-r border-b bg-sidebar px-2 py-1.5 text-right font-mono font-normal text-muted-foreground">
+              #
+            </TableHead>
             {head.map((h, c) => (
-              <th
+              <TableHead
                 key={c}
                 aria-sort={sort?.col === c ? (sort.desc ? "descending" : "ascending") : undefined}
-                className="sticky top-[41px] cursor-pointer border-r border-b bg-card px-3 py-1.5 text-left font-medium whitespace-nowrap"
+                className="sticky top-[41px] h-auto cursor-pointer border-r border-b bg-card px-3 py-1.5 text-left font-medium whitespace-nowrap"
                 onClick={() => setSort((s) => (s?.col === c ? (s.desc ? null : { col: c, desc: true }) : { col: c, desc: false }))}
               >
                 {h}
                 {sort?.col === c && (sort.desc ? " ▾" : " ▴")}
-              </th>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {shown.slice(0, MAX).map(({ r, i }) => (
-            <tr key={i} className="hover:bg-muted/40">
-              <td className="sticky left-0 border-r border-b bg-sidebar px-2 py-1 text-right font-mono text-muted-foreground">{i + 1}</td>
+            <TableRow key={i} className="border-0 hover:bg-muted/40">
+              <TableCell className="sticky left-0 border-r border-b bg-sidebar px-2 py-1 text-right font-mono text-muted-foreground">{i + 1}</TableCell>
               {head.map((_, c) => (
-                <td key={c} className={cn("border-r border-b px-3 py-1 whitespace-nowrap", numeric[c] && "text-right font-mono tabular-nums")}>
+                <TableCell key={c} className={cn("border-r border-b px-3 py-1 whitespace-nowrap", numeric[c] && "text-right font-mono tabular-nums")}>
                   {r[c]}
-                </td>
+                </TableCell>
               ))}
-            </tr>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </>
   );
 }
@@ -270,39 +274,39 @@ export function LinesView({ text, classOf, tail = false }: { text: string; class
 export function SideBySideView({ text }: { text: string }) {
   const rows = useMemo(() => sideBySide(text), [text]);
   const cell = (side: DiffSide) => [
-    <td key="n" className="w-10 border-r px-2 text-right text-muted-foreground/50 select-none">
+    <TableCell key="n" className="h-auto w-10 border-r px-2 py-0 align-top text-right text-muted-foreground/50 select-none">
       {side?.n}
-    </td>,
-    <td
+    </TableCell>,
+    <TableCell
       key="t"
       className={cn(
-        "w-1/2 px-2 whitespace-pre",
+        "h-auto w-1/2 px-2 py-0 align-top whitespace-pre",
         side?.kind === "del" && "bg-red-400/10 text-red-200",
         side?.kind === "add" && "bg-emerald-400/10 text-emerald-200",
         !side && "bg-muted/30",
       )}
     >
       {side?.text ?? ""}
-    </td>,
+    </TableCell>,
   ];
   return (
-    <table className="min-w-full border-collapse font-mono text-xs leading-5">
-      <tbody>
+    <Table containerClassName="overflow-visible" className="min-w-full border-collapse font-mono text-xs leading-5">
+      <TableBody>
         {rows.map((r, i) =>
           "head" in r ? (
-            <tr key={i}>
-              <td colSpan={4} className={cn("px-3 whitespace-pre", DIFF_CLASS[r.kind])}>
+            <TableRow key={i} className="border-0 hover:bg-transparent">
+              <TableCell colSpan={4} className={cn("h-auto px-3 py-0 whitespace-pre", DIFF_CLASS[r.kind])}>
                 {r.head}
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ) : (
-            <tr key={i}>
+            <TableRow key={i} className="border-0 hover:bg-transparent">
               {cell(r.left)}
               {cell(r.right)}
-            </tr>
+            </TableRow>
           ),
         )}
-      </tbody>
-    </table>
+      </TableBody>
+    </Table>
   );
 }

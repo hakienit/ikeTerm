@@ -25,15 +25,14 @@ export function MonitorDialog(props: Props) {
           <ol className="grid gap-0.5">
             {STEPS.map((s, i) => (
               <li key={s}>
-                <button
+                <Button
                   type="button"
+                  variant="row"
+                  size="row"
                   disabled={i > step}
                   aria-current={i === step ? "step" : undefined}
                   onClick={() => setStep(i)}
-                  className={cn(
-                    "flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] text-muted-foreground enabled:hover:text-foreground disabled:opacity-70",
-                    i === step && "bg-muted text-foreground",
-                  )}
+                  className={cn("flex w-full items-center gap-2.5", i === step && "bg-muted text-foreground")}
                 >
                   <span
                     className={cn(
@@ -45,7 +44,7 @@ export function MonitorDialog(props: Props) {
                     {i < step ? <Check className="size-3" /> : i + 1}
                   </span>
                   {tr(s)}
-                </button>
+                </Button>
               </li>
             ))}
           </ol>

@@ -1,10 +1,16 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Wrench } from "lucide-react";
+import { ChevronRight, ImagePlus, MessageSquare, SendHorizontal, SquareTerminal, Wrench, X } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
+import { Textarea } from "@/components/ui/textarea";
+import { hosts, terminals } from "@/lib/terminals";
+import { shellQuote } from "@/lib/shellQuote";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/common";
 import { browse } from "@/components/BrowserPanel";
-import { chatItems, safeImage, splitCall, type ChatItem, type ChatMessage } from "@/lib/chatMessages";
+import { chatItems, clockOf, safeImage, splitCall, type ChatItem, type ChatMessage } from "@/lib/chatMessages";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
@@ -69,15 +75,16 @@ function Pictures({ images, onZoom }: { images: string[]; onZoom: (src: string) 
   return (
     <div className="mb-1.5 flex flex-wrap gap-1.5">
       {shown.map((src, i) => (
-        <button
+        <Button
           key={i}
           type="button"
+          variant="ghost"
+          className="cursor-zoom-in overflow-hidden rounded-lg border border-border p-0 h-auto hover:bg-transparent"
           aria-label={tr("Mở ảnh {n}", { n: i + 1 })}
           onClick={() => onZoom(src)}
-          className="cursor-zoom-in overflow-hidden rounded-lg border"
         >
           <img src={src} alt={tr("Ảnh đính kèm {n}", { n: i + 1 })} className="max-h-28 max-w-40 object-cover" />
-        </button>
+        </Button>
       ))}
     </div>
   );
@@ -90,15 +97,17 @@ function Tools({ calls }: { calls: string[] }) {
   return (
     <div className="self-start text-[11px] text-muted-foreground">
       {calls.length > 3 && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="default"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="mb-0.5 flex cursor-pointer items-center gap-1 hover:text-foreground"
+          className="mb-0.5 h-auto gap-1 p-0 text-[11px] hover:text-foreground"
         >
           <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
           {open ? tr("Thu gọn {n} lệnh", { n: calls.length }) : tr("{n} lệnh, hiện 2 lệnh cuối", { n: calls.length })}
-        </button>
+        </Button>
       )}
       {shown.map((c, i) => {
         const { name, args } = splitCall(c);
@@ -116,16 +125,41 @@ function Tools({ calls }: { calls: string[] }) {
 
 function Item({ item, onZoom }: { item: ChatItem; onZoom: (src: string) => void }) {
   if (item.kind === "tools") return <Tools calls={item.calls} />;
+  const time = clockOf(item.at);
   if (item.kind === "user")
     return (
-      <div className="max-w-[92%] self-end rounded-2xl rounded-br-md bg-primary/15 px-3 py-2 text-foreground">
-        <Pictures images={item.images} onZoom={onZoom} />
-        {item.text.trim() && <Markdown text={item.text} />}
+      <div className="flex max-w-[92%] flex-col items-end gap-0.5 self-end">
+        <div className="rounded-2xl rounded-br-md bg-primary/15 px-3 py-2 text-foreground">
+          <Pictures images={item.images} onZoom={onZoom} />
+          {item.text.trim() && <Markdown text={item.text} />}
+        </div>
+        {time && <time className="px-1 text-[10px] text-muted-foreground">{time}</time>}
       </div>
     );
   return (
-    <div className="self-stretch px-0.5 text-foreground">
+    <div className="flex flex-col gap-0.5 self-stretch px-0.5 text-foreground">
       <Markdown text={item.text} />
+      {time && <time className="text-[10px] text-muted-foreground">{time}</time>}
+    </div>
+  );
+}
+
+/** Three dots while the agent works on a turn. */
+function Typing() {
+  return (
+    <div
+      role="status"
+      aria-label={tr("Agent đang làm")}
+      className="flex items-center gap-1.5 self-start rounded-full bg-muted px-3 py-2 text-[11px] text-muted-foreground"
+    >
+      {[0, 1, 2].map((i) => (
+        <span
+          key={i}
+          className="size-1.5 animate-bounce rounded-full bg-muted-foreground motion-reduce:animate-none"
+          style={{ animationDelay: `${i * 120}ms` }}
+        />
+      ))}
+      <span className="ml-1">{tr("đang làm…")}</span>
     </div>
   );
 }
@@ -134,7 +168,7 @@ function Item({ item, onZoom }: { item: ChatItem; onZoom: (src: string) => void 
  * The conversation of a session, as a chat: the user's messages in bubbles on the right with their pictures, the agent's
  * replies as rich text, tool calls as a quiet list. It follows the newest message inside its own box.
  */
-export function ChatLog({ messages }: { messages: ChatMessage[] }) {
+export function ChatLog({ messages, busy = false }: { messages: ChatMessage[]; busy?: boolean }) {
   const log = useRef<HTMLDivElement>(null);
   const items = useMemo(() => chatItems(messages), [messages]);
   const last = messages.at(-1)?.text;
@@ -142,7 +176,7 @@ export function ChatLog({ messages }: { messages: ChatMessage[] }) {
   // Follows newest message inside the panel only; scrollIntoView would scroll the board too.
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [messages.length, last]);
+  }, [messages.length, last, busy]);
   useEffect(() => {
     if (!zoom) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), setZoom(null));
@@ -151,16 +185,18 @@ export function ChatLog({ messages }: { messages: ChatMessage[] }) {
   }, [zoom]);
   return (
     <>
-      <div
-        ref={log}
-        role="log"
-        aria-label={tr("Hội thoại")}
-        className="flex min-h-10 flex-1 flex-col gap-2.5 overflow-y-auto rounded-xl border bg-terminal px-3 py-3 text-xs"
-      >
-        {items.length === 0 && <p className="m-auto text-muted-foreground">{tr("Chưa có tin nhắn.")}</p>}
+      <div ref={log} role="log" aria-label={tr("Hội thoại")} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4 text-xs">
+        {items.length === 0 && !busy && (
+          <div className="m-auto grid justify-items-center gap-2 text-center text-muted-foreground">
+            <MessageSquare className="size-6 opacity-50" />
+            <p>{tr("Chưa có tin nhắn.")}</p>
+            <p className="text-[11px]">{tr("Nhắn ở dưới để bắt đầu, hoặc chuyển sang CLI để xem terminal.")}</p>
+          </div>
+        )}
         {items.map((it, i) => (
           <Item key={i} item={it} onZoom={setZoom} />
         ))}
+        {busy && <Typing />}
       </div>
       {zoom && safeImage(zoom) && (
         <div role="dialog" aria-label={tr("Ảnh")} className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-6" onClick={() => setZoom(null)}>
@@ -168,5 +204,230 @@ export function ChatLog({ messages }: { messages: ChatMessage[] }) {
         </div>
       )}
     </>
+  );
+}
+
+const isMac = navigator.platform.startsWith("Mac");
+
+/** A message box: Enter sends, Shift+Enter adds a line; pictures pasted, dropped or picked are saved and sent as file paths. */
+export function Composer({ title, disabled, onSend }: { title: string; disabled: boolean; onSend: (text: string) => void }) {
+  const [text, setText] = useState("");
+  const [pics, setPics] = useState<{ path: string; url: string }[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const add = async (files: File[]) => {
+    setError(null);
+    for (const f of files.filter((x) => /^image\/(png|jpeg|gif|webp)$/.test(x.type))) {
+      try {
+        // Claude Code reads a picture by its path: it is saved in ikeTerm's paste folder, as a terminal paste is
+        const path = await invoke<string>("save_clipboard_image", new Uint8Array(await f.arrayBuffer()), { headers: { type: f.type } });
+        setPics((ps) => [...ps, { path, url: URL.createObjectURL(f) }]);
+      } catch (e) {
+        setError(String(e));
+      }
+    }
+  };
+  const send = () => {
+    const paths = pics.map((p) => shellQuote(p.path, !isMac)).join(" ");
+    const body = [text.trim(), paths].filter(Boolean).join("\n");
+    if (!body) return;
+    onSend(body);
+    pics.forEach((p) => URL.revokeObjectURL(p.url));
+    setPics([]);
+    setText("");
+  };
+  return (
+    <div
+      className="grid shrink-0 gap-2 border-t px-4 py-3"
+      onDragOver={(e) => e.dataTransfer.types.includes("Files") && e.preventDefault()}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        void add([...e.dataTransfer.files]);
+      }}
+    >
+      {pics.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {pics.map((p, i) => (
+            <span key={p.path} className="relative">
+              <img src={p.url} alt={tr("Ảnh đính kèm {n}", { n: i + 1 })} className="size-12 rounded-md border object-cover" />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={tr("Bỏ ảnh {n}", { n: i + 1 })}
+                onClick={() => (URL.revokeObjectURL(p.url), setPics((ps) => ps.filter((x) => x !== p)))}
+                className="absolute -top-1.5 -right-1.5 border bg-background text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3" />
+              </Button>
+            </span>
+          ))}
+        </div>
+      )}
+      {error && <p className="text-[11px] text-state-error">{error}</p>}
+      <div className="flex items-end gap-1.5 rounded-xl border bg-background px-1.5 py-1.5 focus-within:ring-2 focus-within:ring-ring/40">
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          disabled={disabled}
+          aria-label={tr("Đính kèm ảnh")}
+          title={tr("Đính kèm ảnh")}
+          onClick={() => file.current?.click()}
+        >
+          <ImagePlus />
+        </Button>
+        <input
+          ref={file}
+          type="file"
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          multiple
+          hidden
+          onChange={(e) => {
+            void add([...(e.target.files ?? [])]);
+            e.target.value = "";
+          }}
+        />
+        <Textarea
+          rows={1}
+          value={text}
+          disabled={disabled}
+          aria-label={tr("Nhắn cho {title}", { title })}
+          placeholder={tr("Nhắn cho agent… (Enter gửi, Shift+Enter xuống dòng)")}
+          onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+            if (imgs.length) {
+              e.preventDefault();
+              void add(imgs);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              send();
+            }
+          }}
+          className="max-h-40 min-h-8 resize-none bg-transparent px-1 py-1.5 text-xs disabled:opacity-50"
+        />
+        <Button size="icon-sm" disabled={disabled || (!text.trim() && pics.length === 0)} aria-label={tr("Gửi")} onClick={send}>
+          <SendHorizontal />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The tab's own terminal, borrowed into this box while it shows and put back in its pane after, as the Office chat card does.
+ * Typing goes to the real session. A tab whose terminal is not up says so.
+ */
+function BorrowedTerminal({ tabId }: { tabId: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    const host = hosts.get(tabId);
+    const home = host?.parentElement;
+    if (!host || !home || !box.current) {
+      setMissing(true);
+      return;
+    }
+    box.current.appendChild(host);
+    terminals.get(tabId)?.focus();
+    return () => {
+      home.appendChild(host);
+    };
+  }, [tabId]);
+  return (
+    <div ref={box} aria-label={tr("Terminal của phiên")} className="min-h-0 flex-1 overflow-hidden bg-terminal p-2 [&>*]:h-full">
+      {missing && <p className="p-4 text-xs text-muted-foreground">{tr("Terminal của tab này chưa mở.")}</p>}
+    </div>
+  );
+}
+
+const MODE_KEY = "iketerm.conversationMode";
+
+/**
+ * A session's conversation in two ways. Chat: messages as a chat app shows them, the agent's state, and a box to write in.
+ * CLI: the session's own terminal, live, in the drawer. The last way picked is remembered.
+ */
+export function ConversationPane(p: {
+  tabId: string;
+  title: string;
+  messages: ChatMessage[];
+  busy: boolean;
+  /** The agent's state as a short pill, with what it waits for. */
+  state: React.ReactNode;
+  /** Answers to a permission prompt, and the Stop button, when they apply. */
+  permission: React.ReactNode;
+  stop: React.ReactNode;
+  canSend: boolean;
+  onSend: (text: string) => void;
+  onClose: () => void;
+}) {
+  const [mode, setMode] = useState<"chat" | "cli">(() => {
+    try {
+      return localStorage.getItem(MODE_KEY) === "cli" ? "cli" : "chat";
+    } catch {
+      return "chat";
+    }
+  });
+  const pick = (m: "chat" | "cli") => {
+    setMode(m);
+    try {
+      localStorage.setItem(MODE_KEY, m);
+    } catch {
+      // only a convenience
+    }
+  };
+  return (
+    <section aria-label={tr("Hội thoại")} className="-m-4 flex min-h-0 flex-1 flex-col">
+      <header className="grid shrink-0 gap-2 border-b px-4 py-3">
+        <div className="flex items-center gap-2">
+          <h3 className="min-w-0 flex-1 truncate text-sm font-semibold">{p.title}</h3>
+          <Segmented
+            value={mode}
+            onChange={pick}
+            label={tr("Cách xem hội thoại")}
+            options={
+              [
+                [
+                  "chat",
+                  <>
+                    <MessageSquare className="size-3.5" />
+                    {tr("Chat")}
+                  </>,
+                ],
+                [
+                  "cli",
+                  <>
+                    <SquareTerminal className="size-3.5" />
+                    CLI
+                  </>,
+                ],
+              ] as const
+            }
+            size="xs"
+          />
+          <Button variant="ghost" size="icon-sm" aria-label={tr("Đóng hội thoại")} onClick={p.onClose}>
+            <X />
+          </Button>
+        </div>
+        <div className="flex min-h-7 flex-wrap items-center gap-2 text-xs">
+          {p.state}
+          <span className="flex-1" />
+          {p.permission}
+          {p.stop}
+        </div>
+      </header>
+      {mode === "chat" ? (
+        <>
+          <ChatLog messages={p.messages} busy={p.busy} />
+          <Composer title={p.title} disabled={!p.canSend} onSend={p.onSend} />
+        </>
+      ) : (
+        <BorrowedTerminal tabId={p.tabId} />
+      )}
+    </section>
   );
 }

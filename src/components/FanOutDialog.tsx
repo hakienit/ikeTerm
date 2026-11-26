@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { tr } from "@/lib/i18n";
@@ -60,7 +61,7 @@ export function FanOutDialog({ open, onOpenChange, targets, onQueue, onSent }: P
           {targets.map((t) => (
             <li key={t.id}>
               <label className="flex items-center gap-3 text-sm">
-                <input type="checkbox" checked={picked(t)} onChange={(e) => setOverrides((o) => ({ ...o, [t.id]: e.target.checked }))} />
+                <Checkbox checked={picked(t)} onCheckedChange={(v) => setOverrides((o) => ({ ...o, [t.id]: v === true }))} />
                 <span className="min-w-0 flex-1 truncate">{t.label}</span>
                 {t.status && <span className="text-xs text-muted-foreground">{t.status}</span>}
               </label>
@@ -68,7 +69,7 @@ export function FanOutDialog({ open, onOpenChange, targets, onQueue, onSent }: P
           ))}
         </ul>
         <label className="flex items-center gap-3 text-sm">
-          <input type="checkbox" checked={steer} onChange={(e) => setSteer(e.target.checked)} />
+          <Checkbox checked={steer} onCheckedChange={(v) => setSteer(v === true)} />
           {tr("Nhắn ngay cho agent đang chạy (steer), không chờ rảnh")}
         </label>
         {error && <p className="text-sm text-destructive">{error}</p>}

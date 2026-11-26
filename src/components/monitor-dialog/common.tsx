@@ -158,14 +158,16 @@ export function Choice({
   tag?: string;
 }) {
   return (
-    <button
+    <Button
       type="button"
+      variant="row"
+      size="row"
       role="radio"
       aria-checked={checked}
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "grid grid-cols-[auto_1fr] items-start gap-x-2.5 gap-y-0.5 rounded-xl border bg-card p-3 text-left transition-colors outline-none hover:border-foreground/25 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-45",
+        "grid grid-cols-[auto_1fr] items-start gap-x-2.5 gap-y-0.5 transition-colors",
         checked && "border-primary bg-primary/10 ring-1 ring-primary hover:border-primary",
       )}
     >
@@ -175,7 +177,7 @@ export function Choice({
         {tag && <span className="rounded-[5px] bg-muted px-1.5 text-[10.5px] font-medium text-muted-foreground">{tag}</span>}
       </span>
       <span className="text-xs leading-snug text-muted-foreground">{desc}</span>
-    </button>
+    </Button>
   );
 }
 

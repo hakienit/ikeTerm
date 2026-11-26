@@ -82,7 +82,9 @@ function Grid({
       {items.map((it) => (
         <li key={it.id} className="relative">
           {onChoose && (
-            <button
+            <Button
+              variant="ghost"
+              size="icon-xs"
               type="button"
               onClick={() => onChoose(it)}
               aria-pressed={chosen!.includes(it.key!)}
@@ -94,21 +96,23 @@ function Grid({
               )}
             >
               {chosen!.includes(it.key!) && <Check className="size-4" />}
-            </button>
+            </Button>
           )}
-          <button
+          <Button
+            variant="row"
+            size="row"
             type="button"
             onClick={() => onOpen(it)}
             aria-label={tr(it.name)}
             title={`${tr(it.name)} · ${it.id}`}
-            className="flex w-full flex-col overflow-hidden rounded-lg border bg-muted/40 text-left outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+            className="p-0 flex w-full flex-col overflow-hidden rounded-lg border bg-muted/40 text-left outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
           >
             <img src={it.src} alt="" loading="lazy" className={cn("w-full object-cover", wide ? "aspect-[4/3]" : "aspect-[2/3]")} />
             <span className="flex flex-col gap-0.5 px-2 py-1.5">
               <span className="line-clamp-2 min-h-8 text-xs leading-4 font-medium">{tr(it.name)}</span>
               <code className="truncate text-[11px] text-muted-foreground">{it.id}</code>
             </span>
-          </button>
+          </Button>
         </li>
       ))}
     </ul>

@@ -1,8 +1,11 @@
+import { PickSelect } from "@/components/PickSelect";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { bindingFor, newId, workflowProblems, type Framework } from "@/lib/framework";
 import { briefPrompt, manualPrompt, newJob, stagePrompt, type Job } from "@/lib/jobs";
@@ -251,7 +254,9 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
           <div className="flex flex-wrap items-center gap-2">
             <div role="group" aria-label={tr("Nguồn workflow")} className="inline-flex rounded-lg border p-0.5">
               {(["repo", "iketerm"] as const).map((v) => (
-                <button
+                <Button
+                  variant="segment"
+                  size="xs"
                   key={v}
                   type="button"
                   aria-pressed={source === v}
@@ -259,43 +264,27 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
                   className="rounded-md px-2.5 py-0.5 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
                 >
                   {v === "repo" ? tr("Của repo") : tr("Của ikeTerm")}
-                </button>
+                </Button>
               ))}
             </div>
-            <select aria-label={tr("Repo")} value={repo} onChange={(e) => setRepo(e.target.value)} className="h-8 rounded-lg border bg-background px-2 text-xs">
-              {repos.map((r) => (
-                <option key={r} value={r}>
-                  {basename(r)}
-                </option>
-              ))}
-            </select>
+            <PickSelect label={tr("Repo")} className="w-44" value={repo} onChange={setRepo} options={repos.map((r) => [r, basename(r)] as const)} />
             {own && ownWorkflows.length > 0 && !lead && (
-              <select
-                aria-label={tr("Workflow của ikeTerm")}
+              <PickSelect
+                label={tr("Workflow của ikeTerm")}
+                className="max-w-64"
                 value={ownPicked?.id ?? ""}
-                onChange={(e) => setOwnId(e.target.value)}
-                className="h-8 max-w-64 rounded-lg border bg-background px-2 text-xs"
-              >
-                {ownWorkflows.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setOwnId}
+                options={ownWorkflows.map((w) => [w.id, w.name] as const)}
+              />
             )}
             {!own && !lead && workflows.length > 0 && (
-              <select
-                aria-label="Workflow"
+              <PickSelect
+                label="Workflow"
+                className="max-w-64"
                 value={picked?.name ?? ""}
-                onChange={(e) => setWorkflow(e.target.value)}
-                className="h-8 rounded-lg border bg-background px-2 text-xs"
-              >
-                {workflows.map((w) => (
-                  <option key={w.name} value={w.name}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setWorkflow}
+                options={workflows.map((w) => [w.name, w.name] as const)}
+              />
             )}
           </div>
           {!own && !lead && picked?.whenToUse && <span className="text-[11.5px] text-muted-foreground">whenToUse: {picked.whenToUse}</span>}
@@ -361,7 +350,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
             </div>
           )}
           <label className="flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={lead} onChange={(e) => setToLead(e.target.checked)} />
+            <Checkbox checked={lead} onCheckedChange={(v) => setToLead(v === true)} />
             {own
               ? tr("Gửi brief văn bản cho lead của repo (không sinh script)")
               : tr("Gửi việc dạng văn bản thường cho lead của repo (không gọi tên workflow)")}
@@ -408,64 +397,59 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
             </span>
           ) : null}
           {(ticket.trim() !== "" || target.ticket !== undefined) && (
-            <span className="text-[11.5px] text-muted-foreground">{tr("Nội dung ticket do người khác viết: đọc trước khi gửi, agent nhận nó như một phần của prompt.")}</span>
+            <span className="text-[11.5px] text-muted-foreground">
+              {tr("Nội dung ticket do người khác viết: đọc trước khi gửi, agent nhận nó như một phần của prompt.")}
+            </span>
           )}
           <Textarea autoFocus rows={3} value={task} onChange={(e) => setTask(e.target.value)} placeholder={tr("Việc agent cần làm")} />
         </Step>
         <Step n={3} title={tr("Chạy ở đâu")}>
-          <label className={option}>
-            <input type="radio" name="where" className="mt-1" checked={where2 === "new"} onChange={() => setWhere("new")} />
-            <span className="grid text-[12.5px]">
-              {tr("Worktree mới + tab Claude mới")}
-              <span className="text-[11.5px] text-muted-foreground">{tr("Tách biệt với việc đang làm. Mặc định.")}</span>
-            </span>
-          </label>
-          <label className={cn(option, tabsOfRepo.length === 0 && "pointer-events-none opacity-50")}>
-            <input type="radio" name="where" className="mt-1" disabled={tabsOfRepo.length === 0} checked={where2 === "tab"} onChange={() => setWhere("tab")} />
-            <span className="grid gap-1 text-[12.5px]">
-              {tr("Tab Claude đang mở của repo")}
-              <span className="text-[11.5px] text-muted-foreground">
-                {tabsOfRepo.length === 0 ? tr("Repo này chưa có tab Claude nào đang mở.") : tr("Gửi ngay nếu tab rảnh, xếp hàng nếu tab đang bận.")}
+          <RadioGroup value={where2} onValueChange={(v) => setWhere(v as "new" | "tab")}>
+            <label className={option}>
+              <RadioGroupItem value="new" />
+              <span className="grid text-[12.5px]">
+                {tr("Worktree mới + tab Claude mới")}
+                <span className="text-[11.5px] text-muted-foreground">{tr("Tách biệt với việc đang làm. Mặc định.")}</span>
               </span>
-              {where2 === "tab" && tabsOfRepo.length > 0 && (
-                <select
-                  aria-label={tr("Tab")}
-                  value={tab?.id ?? ""}
-                  onChange={(e) => setTabId(e.target.value)}
-                  className="h-8 rounded-lg border bg-background px-2 text-xs"
-                >
-                  {tabsOfRepo.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.title}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </span>
-          </label>
+            </label>
+            <label className={cn(option, tabsOfRepo.length === 0 && "pointer-events-none opacity-50")}>
+              <RadioGroupItem value="tab" disabled={tabsOfRepo.length === 0} />
+              <span className="grid gap-1 text-[12.5px]">
+                {tr("Tab Claude đang mở của repo")}
+                <span className="text-[11.5px] text-muted-foreground">
+                  {tabsOfRepo.length === 0 ? tr("Repo này chưa có tab Claude nào đang mở.") : tr("Gửi ngay nếu tab rảnh, xếp hàng nếu tab đang bận.")}
+                </span>
+                {where2 === "tab" && tabsOfRepo.length > 0 && (
+                  <PickSelect label={tr("Tab")} value={tab?.id ?? ""} onChange={setTabId} options={tabsOfRepo.map((t) => [t.id, t.title] as const)} />
+                )}
+              </span>
+            </label>
+          </RadioGroup>
         </Step>
         <Step n={4} title={tr("Cách gửi")}>
-          <label className={option}>
-            <input type="radio" name="how" className="mt-1" checked={how === "fill"} onChange={() => setHow("fill")} />
-            <span className="grid text-[12.5px]">
-              {tr("Điền vào ô nhập")}
-              <span className="text-[11.5px] text-muted-foreground">{tr("Bạn đọc prompt rồi tự nhấn Enter.")}</span>
-            </span>
-          </label>
-          <label className={option}>
-            <input type="radio" name="how" className="mt-1" checked={how === "send"} onChange={() => setHow("send")} />
-            <span className="grid text-[12.5px]">
-              {tr("Gửi ngay")}
-              <span className="text-[11.5px] text-muted-foreground">{tr("Prompt đi luôn. Dùng khi bạn đã biết prompt đúng.")}</span>
-            </span>
-          </label>
-          <label className={option}>
-            <input type="radio" name="how" className="mt-1" checked={how === "empty"} onChange={() => setHow("empty")} />
-            <span className="grid text-[12.5px]">
-              {tr("Chỉ mở tab trống")}
-              <span className="text-[11.5px] text-muted-foreground">{tr("Không gõ gì vào tab; prompt được chép vào clipboard để bạn dán khi muốn.")}</span>
-            </span>
-          </label>
+          <RadioGroup value={how} onValueChange={(v) => setHow(v as "fill" | "send" | "empty")}>
+            <label className={option}>
+              <RadioGroupItem value="fill" />
+              <span className="grid text-[12.5px]">
+                {tr("Điền vào ô nhập")}
+                <span className="text-[11.5px] text-muted-foreground">{tr("Bạn đọc prompt rồi tự nhấn Enter.")}</span>
+              </span>
+            </label>
+            <label className={option}>
+              <RadioGroupItem value="send" />
+              <span className="grid text-[12.5px]">
+                {tr("Gửi ngay")}
+                <span className="text-[11.5px] text-muted-foreground">{tr("Prompt đi luôn. Dùng khi bạn đã biết prompt đúng.")}</span>
+              </span>
+            </label>
+            <label className={option}>
+              <RadioGroupItem value="empty" />
+              <span className="grid text-[12.5px]">
+                {tr("Chỉ mở tab trống")}
+                <span className="text-[11.5px] text-muted-foreground">{tr("Không gõ gì vào tab; prompt được chép vào clipboard để bạn dán khi muốn.")}</span>
+              </span>
+            </label>
+          </RadioGroup>
         </Step>
         <Step n={5} title={tr("Prompt sẽ gửi")}>
           <pre aria-label={tr("Prompt sẽ gửi")} className="max-h-40 overflow-auto rounded-lg border bg-background p-2.5 font-mono text-xs whitespace-pre-wrap">

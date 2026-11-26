@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -344,9 +345,16 @@ export default function OfficeView({
               max: MAX_REPOS,
             })}
           </span>
-          <button type="button" className="text-muted-foreground hover:text-foreground" aria-label={tr("Đóng")} onClick={() => setRoomsOk(true)}>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            type="button"
+            className="text-muted-foreground hover:text-foreground"
+            aria-label={tr("Đóng")}
+            onClick={() => setRoomsOk(true)}
+          >
             ✕
-          </button>
+          </Button>
         </div>
       )}
       {failed && (

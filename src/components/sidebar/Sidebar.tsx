@@ -213,7 +213,9 @@ export function Sidebar({
             <Kbd className="ml-auto normal-case">{isMac ? "⌘⇧N" : "Ctrl⇧N"}</Kbd>
           </p>
           {waiting.map((t) => (
-            <button
+            <Button
+              variant="row"
+              size="row"
               key={t.id}
               type="button"
               onClick={() => onSelectTab(t)}
@@ -234,7 +236,7 @@ export function Sidebar({
                   {[agents[t.id].waitingFor ?? tr("Cần bạn"), elapsed(agents[t.id].since, now)].filter(Boolean).join(" · ")}
                 </span>
               </span>
-            </button>
+            </Button>
           ))}
         </section>
       )}

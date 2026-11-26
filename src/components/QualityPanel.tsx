@@ -1,3 +1,8 @@
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { PickSelect } from "@/components/PickSelect";
 import { useState } from "react";
 import { TraceChain } from "@/components/TraceChain";
 import { jobStages, type Job, type JobDo, type RunLike } from "@/lib/jobs";
@@ -36,12 +41,13 @@ export function QualityPanel({
   const repos = [...new Set(jobs.map((j) => j.repo))];
   const q = quality(jobs, Date.now(), days, repo || undefined);
   const over = q.rate !== null && q.rate > TARGET;
+  /** Jobs whose trace is shown: the open ones by default, and any the user opened. */
+  const [shownJobs, setShownJobs] = useState<Record<string, boolean>>({});
+  const isOpen = (j: Job) => shownJobs[j.id] ?? !j.closed;
   /** Opens a job's trace in the list below and scrolls to it. */
   const openJob = (id: string) => {
-    const el = document.querySelector<HTMLDetailsElement>(`[data-job="${id}"]`);
-    if (!el) return;
-    el.open = true;
-    el.scrollIntoView({ block: "center" });
+    setShownJobs((s) => ({ ...s, [id]: true }));
+    requestAnimationFrame(() => document.querySelector(`[data-job="${id}"]`)?.scrollIntoView({ block: "center" }));
   };
   // Every job still open, and those closed in the window: the place to mark a live test, close a ticket or record a reopened one
   // for a job whose tab is gone.
@@ -56,7 +62,9 @@ export function QualityPanel({
         <b className="text-base">{tr("Chất lượng")}</b>
         <div role="group" aria-label={tr("Cửa sổ")} className="inline-flex rounded-lg border p-0.5">
           {WINDOWS.map((d) => (
-            <button
+            <Button
+              variant="segment"
+              size="xs"
               key={d}
               type="button"
               aria-pressed={days === d}
@@ -64,17 +72,16 @@ export function QualityPanel({
               className="rounded-md px-3 py-1 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
             >
               {tr("{n} ngày", { n: d })}
-            </button>
+            </Button>
           ))}
         </div>
-        <select aria-label={tr("Repo")} className="rounded-md border bg-background px-2 py-1 text-xs" value={repo} onChange={(e) => setRepo(e.target.value)}>
-          <option value="">{tr("Tất cả repo")}</option>
-          {repos.map((r) => (
-            <option key={r} value={r}>
-              {basename(r)}
-            </option>
-          ))}
-        </select>
+        <PickSelect
+          label={tr("Repo")}
+          className="w-48"
+          value={repo}
+          onChange={setRepo}
+          options={[["", tr("Tất cả repo")], ...repos.map((r) => [r, basename(r)] as const)]}
+        />
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3">
         <div className="rounded-xl border bg-card p-3" data-kpi="rate">
@@ -99,38 +106,49 @@ export function QualityPanel({
         </div>
       </div>
       <div className="grid gap-4 @4xl:grid-cols-2">
-        <table className="w-full text-xs">
-          <caption className="pb-1 text-left text-sm font-semibold">{tr("Theo nguyên nhân")}</caption>
-          <tbody>
-            {CAUSES.map((k) => (
-              <tr key={k} className="border-b">
-                <td className="py-1.5">{tr(CAUSE_TEXT[k])}</td>
-                <td className="py-1.5 text-right">{q.byCause[k]}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <table className="w-full text-xs">
-          <caption className="pb-1 text-left text-sm font-semibold">{tr("Theo repo")}</caption>
-          <thead>
-            <tr className="text-left text-muted-foreground">
-              <th className="py-1 font-normal">{tr("Repo")}</th>
-              <th className="py-1 text-right font-normal">{tr("Đóng")}</th>
-              <th className="py-1 text-right font-normal">{tr("Lỗi")}</th>
-              <th className="py-1 text-right font-normal">{tr("Tỷ lệ")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {q.byRepo.map((r) => (
-              <tr key={r.repo} className="border-b">
-                <td className="py-1.5">{basename(r.repo)}</td>
-                <td className="py-1.5 text-right">{r.closed}</td>
-                <td className="py-1.5 text-right">{r.failed}</td>
-                <td className="py-1.5 text-right">{pct(r.failed / r.closed)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <section className="rounded-xl border bg-card p-3">
+          <Table aria-label={tr("Theo nguyên nhân")} className="text-xs">
+            <TableCaption className="mt-0 mb-2 text-left text-sm font-semibold text-foreground caption-top">{tr("Theo nguyên nhân")}</TableCaption>
+            <TableBody>
+              {CAUSES.map((k) => (
+                <TableRow key={k}>
+                  <TableCell>{tr(CAUSE_TEXT[k])}</TableCell>
+                  <TableCell className="text-right tabular-nums">{q.byCause[k]}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </section>
+        <section className="rounded-xl border bg-card p-3">
+          <Table aria-label={tr("Theo repo")} className="text-xs">
+            <TableCaption className="mt-0 mb-2 text-left text-sm font-semibold text-foreground caption-top">{tr("Theo repo")}</TableCaption>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{tr("Repo")}</TableHead>
+                <TableHead className="text-right">{tr("Đóng")}</TableHead>
+                <TableHead className="text-right">{tr("Lỗi")}</TableHead>
+                <TableHead className="text-right">{tr("Tỷ lệ")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {q.byRepo.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={4} className="text-muted-foreground">
+                    {tr("Chưa có job nào đóng trong cửa sổ này.")}
+                  </TableCell>
+                </TableRow>
+              )}
+              {q.byRepo.map((r) => (
+                <TableRow key={r.repo}>
+                  <TableCell>{basename(r.repo)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.closed}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.failed}</TableCell>
+                  <TableCell className="text-right tabular-nums">{pct(r.failed / r.closed)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </section>
       </div>
       <p className="text-xs text-muted-foreground">
         {tr("Một job chỉ tính một lần, dù dính nhiều nguyên nhân; nguyên nhân hiện là cái nặng nhất. Job lỗi nào chưa đóng nằm ngoài tỷ lệ cho tới khi đóng.")}
@@ -140,26 +158,38 @@ export function QualityPanel({
         {q.recent.length === 0 ? (
           <p className="pt-1 text-xs text-muted-foreground">{tr("Không có job lỗi trong cửa sổ này.")}</p>
         ) : (
-          <table className="mt-1 w-full text-xs">
-            <tbody>
+          <Table aria-label={tr("Job lỗi gần đây")} className="mt-1 text-xs">
+            <TableHeader>
+              <TableRow>
+                <TableHead>{tr("Job")}</TableHead>
+                <TableHead>{tr("Repo")}</TableHead>
+                <TableHead>{tr("Nguyên nhân")}</TableHead>
+                <TableHead>{tr("Ticket")}</TableHead>
+                <TableHead>{tr("Trạng thái")}</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {q.recent.map(({ job, cause }) => (
-                <tr key={job.id} className="border-b">
-                  <td className="py-1.5">{job.task.slice(0, 60) || job.id}</td>
-                  <td className="py-1.5">{basename(job.repo)}</td>
-                  <td className="py-1.5">
-                    <span className="rounded-full border border-state-error/40 px-2 text-state-error">{tr(CAUSE_TEXT[causeOf(job) ?? cause])}</span>
-                  </td>
-                  <td className="py-1.5 text-muted-foreground">{job.ticket}</td>
-                  <td className="py-1.5 text-muted-foreground">{job.closed ? tr("đã đóng") : tr("chưa đóng")}</td>
-                  <td className="py-1.5 text-right">
-                    <button type="button" className="text-ring underline" onClick={() => openJob(job.id)}>
+                <TableRow key={job.id}>
+                  <TableCell className="max-w-72 truncate">{job.task.slice(0, 80) || job.id}</TableCell>
+                  <TableCell>{basename(job.repo)}</TableCell>
+                  <TableCell>
+                    <Badge variant="outline" className="border-state-error/40 text-state-error">
+                      {tr(CAUSE_TEXT[causeOf(job) ?? cause])}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="font-mono text-muted-foreground">{job.ticket}</TableCell>
+                  <TableCell className="text-muted-foreground">{job.closed ? tr("đã đóng") : tr("chưa đóng")}</TableCell>
+                  <TableCell className="text-right">
+                    <Button size="xs" variant="ghost" onClick={() => openJob(job.id)}>
                       {tr("Mở")}
-                    </button>
-                  </td>
-                </tr>
+                    </Button>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         )}
       </div>
       <div>
@@ -168,16 +198,22 @@ export function QualityPanel({
           <p className="pt-1 text-xs text-muted-foreground">{tr("Chưa có job nào trong cửa sổ này.")}</p>
         ) : (
           listed.map((j) => (
-            <details key={j.id} open={!j.closed} className="mt-1 rounded-xl border bg-card/40 px-3 py-2 text-xs" data-job={j.id}>
-              <summary className="cursor-pointer">
+            <Collapsible
+              key={j.id}
+              open={isOpen(j)}
+              onOpenChange={(o) => setShownJobs((s) => ({ ...s, [j.id]: o }))}
+              className="mt-1 rounded-xl border bg-card/40 px-3 py-2 text-xs"
+              data-job={j.id}
+            >
+              <CollapsibleTrigger className="flex w-full cursor-pointer flex-wrap items-center gap-1.5 text-left">
                 <b>{j.task.slice(0, 70) || j.id}</b> <span className="text-muted-foreground">{basename(j.repo)}</span>{" "}
                 {j.ticket && <span className="rounded-full border px-2 text-muted-foreground">{j.ticket}</span>}{" "}
                 <span className="text-muted-foreground">{j.closed ? tr("đã đóng") : tr("chưa đóng")}</span>
-              </summary>
-              <div className="pt-2">
+              </CollapsibleTrigger>
+              <CollapsibleContent className="pt-2">
                 <TraceChain job={j} stages={jobStages(j, jobRuns)} onDo={onDo} hasMonitor={monitoredRepos ? monitoredRepos.includes(j.repo) : true} />
-              </div>
-            </details>
+              </CollapsibleContent>
+            </Collapsible>
           ))
         )}
       </div>

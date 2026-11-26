@@ -70,24 +70,28 @@ export function PreviewPanel({ onClose }: { onClose: () => void }) {
                 t.id === active?.id ? "bg-primary/20 text-primary" : "text-muted-foreground hover:bg-muted",
               )}
             >
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="default"
                 role="tab"
                 aria-selected={t.id === active?.id}
                 title={t.path}
-                className="min-w-0 truncate pl-2"
+                className="min-w-0 truncate pl-2 h-auto p-0 text-xs"
                 onClick={() => update((s) => ({ ...s, active: t.id }))}
               >
                 {baseName(t.path)}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-xs"
                 aria-label={tr("Đóng tab {name}", { name: baseName(t.path) })}
-                className="mx-0.5 grid size-4 shrink-0 place-items-center rounded opacity-60 hover:bg-muted hover:opacity-100"
+                className="mx-0.5 opacity-60 hover:opacity-100"
                 onClick={() => close(t.id)}
               >
                 <X className="size-3" />
-              </button>
+              </Button>
             </div>
           ))}
           {saved.tabs.length === 0 && <span className="px-1 text-sm font-medium">ikePreview</span>}

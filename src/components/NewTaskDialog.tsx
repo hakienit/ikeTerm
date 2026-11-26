@@ -1,8 +1,10 @@
+import { PickSelect } from "@/components/PickSelect";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, ChevronDown, FolderGit2, FolderPlus, GitBranch, GitBranchPlus } from "lucide-react";
 import { basename, primaryOf } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
@@ -298,23 +300,22 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
             <legend className="mb-1.5 text-[12.5px] font-medium">Agent</legend>
             <div role="radiogroup" aria-label="Agent" className="flex flex-wrap gap-1.5">
               {presets.map((p, i) => (
-                <button
+                <Button
                   key={p.name}
                   type="button"
+                  variant="outline"
+                  size="default"
                   role="radio"
                   aria-checked={agent === i}
                   onClick={() => setAgent(i)}
-                  className={cn(
-                    "rounded-lg border px-3 py-1.5 text-[13px] transition-colors hover:border-foreground/25",
-                    agent === i && "border-primary bg-primary/10 ring-1 ring-primary",
-                  )}
+                  className={cn("text-[13px] transition-colors", agent === i && "border-primary bg-primary/10 ring-1 ring-primary")}
                 >
                   {p.command.length === 0 ? tr("Terminal trống") : p.name}
-                </button>
+                </Button>
               ))}
             </div>
             <label className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-              <input type="checkbox" className="size-3.5 accent-primary" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} />
+              <Checkbox checked={makeDefault} onCheckedChange={(v) => setMakeDefault(v === true)} />
               {tr("Đặt làm mặc định")}
             </label>
           </fieldset>
@@ -329,33 +330,34 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
               <span className="text-[12.5px] font-medium">
                 {tr("Workflow")} <span className="font-normal text-muted-foreground">{tr("(tuỳ chọn)")}</span>
               </span>
-              <select value={workflow} onChange={(e) => setWorkflow(e.target.value)} className="h-9 rounded-lg border bg-background px-2 text-sm">
-                <option value="">{tr("Không dùng workflow")}</option>
-                {workflows.map((w) => (
-                  <option key={w.name} value={w.name}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
+              <PickSelect
+                label={tr("Workflow")}
+                size="default"
+                value={workflow}
+                onChange={setWorkflow}
+                options={[["", tr("Không dùng workflow")], ...workflows.map((w) => [w.name, w.name] as const)]}
+              />
               <span className="text-xs text-muted-foreground">
                 {chosenWorkflow ? tr("Prompt đầu thành việc cần làm của workflow này.") : tr("Chọn để prompt đầu chạy workflow của repo.")}
               </span>
             </label>
           )}
           <div>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="default"
               aria-expanded={advanced}
               onClick={() => setAdvanced((v) => !v)}
-              className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+              className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground h-auto p-0"
             >
               <ChevronDown className={cn("size-3.5 transition-transform", !advanced && "-rotate-90")} />
               {tr("Nâng cao")}
-            </button>
+            </Button>
             {advanced && (
               <div className="mt-2 grid gap-3 rounded-xl border bg-card p-3">
                 <label className="flex items-center gap-2 text-[13px]">
-                  <input type="checkbox" className="size-4 accent-primary" checked={setup} onChange={(e) => setSetup(e.target.checked)} />
+                  <Checkbox checked={setup} onCheckedChange={(v) => setSetup(v === true)} />
                   {tr("Chạy lệnh cài đặt của repo sau khi tạo")}
                 </label>
               </div>

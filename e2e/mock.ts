@@ -374,7 +374,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return null;
       },
       monitor_exec: (a) => {
-        const line = a.argv.join(" ");
+        // a curl request names its URL in its config on stdin
+        const line = [...a.argv, ...(a.stdin ? [a.stdin] : [])].join(" ");
         const failed = Object.entries(state.execFail ?? {}).find(([re]) => new RegExp(re).test(line));
         if (failed) return { code: 1, stdout: "", stderr: failed[1] };
         const hit = Object.entries(state.exec ?? {}).find(([re]) => new RegExp(re).test(line));

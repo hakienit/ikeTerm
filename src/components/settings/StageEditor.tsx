@@ -1,11 +1,11 @@
+import { PickSelect } from "@/components/PickSelect";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { MAX_FIX_ROUNDS, newId, type Role, type Stage, type Step } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-
-const select = "h-8 rounded-lg border bg-background px-2 text-xs";
 
 /**
  * One stage of a workflow: its name, how its steps run, the steps, a fix loop and a gate. The form lists these one under
@@ -40,18 +40,21 @@ export function StageEditor({
           onChange={(e) => onChange({ name: e.target.value })}
           placeholder={tr("Tên chặng")}
         />
-        <select
-          aria-label={tr("Cách chạy các bước")}
-          className={select}
+        <PickSelect
+          label={tr("Cách chạy các bước")}
+          className="w-40"
           value={s.arrangement}
-          onChange={(e) => onChange({ arrangement: e.target.value as Stage["arrangement"] })}
-        >
-          <option value="sequence">{tr("Tuần tự")}</option>
-          <option value="parallel">{tr("Song song")}</option>
-        </select>
+          onChange={(v) => onChange({ arrangement: v as Stage["arrangement"] })}
+          options={[
+            ["sequence", tr("Tuần tự")],
+            ["parallel", tr("Song song")],
+          ]}
+        />
         <div role="group" aria-label={tr("Khi chạy")} className="inline-flex rounded-lg border p-0.5">
           {(["auto", "manual"] as const).map((m) => (
-            <button
+            <Button
+              variant="segment"
+              size="xs"
               key={m}
               type="button"
               aria-pressed={s.mode === m}
@@ -59,7 +62,7 @@ export function StageEditor({
               className="rounded-md px-2.5 py-0.5 text-[11px] text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
             >
               {m === "auto" ? tr("Tự động") : tr("Chờ tôi bấm chạy")}
-            </button>
+            </Button>
           ))}
         </div>
         <span className="flex-1" />
@@ -77,19 +80,13 @@ export function StageEditor({
         {s.steps.map((st, k) => (
           <div key={st.id} className="grid gap-1.5 rounded-lg border bg-card p-2">
             <div className="flex items-center gap-2">
-              <select
-                aria-label={tr("Role của bước {n}", { n: k + 1 })}
-                className={select}
+              <PickSelect
+                label={tr("Role của bước {n}", { n: k + 1 })}
+                className="w-48"
                 value={st.role}
-                onChange={(e) => setStep(k, { role: e.target.value })}
-              >
-                {!roles.some((r) => r.id === st.role) && <option value={st.role}>?</option>}
-                {roles.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setStep(k, { role: v })}
+                options={[...(roles.some((r) => r.id === st.role) ? [] : [[st.role, "?"] as const]), ...roles.map((r) => [r.id, r.name] as const)]}
+              />
               <span className="flex-1" />
               <Button
                 size="xs"
@@ -111,27 +108,21 @@ export function StageEditor({
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-1.5">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={s.fixLoop !== null}
-            onChange={(e) => onChange({ fixLoop: e.target.checked ? { fixer: s.steps[0]?.role ?? roles[0]?.id ?? "", max: 2 } : null })}
+            onCheckedChange={(v) => onChange({ fixLoop: v === true ? { fixer: s.steps[0]?.role ?? roles[0]?.id ?? "", max: 2 } : null })}
           />
           {tr("Vòng sửa")}
         </label>
         {s.fixLoop && (
           <>
-            <select
-              aria-label={tr("Người sửa")}
-              className={select}
+            <PickSelect
+              label={tr("Người sửa")}
+              className="w-48"
               value={s.fixLoop.fixer}
-              onChange={(e) => onChange({ fixLoop: { ...s.fixLoop!, fixer: e.target.value } })}
-            >
-              {roles.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => onChange({ fixLoop: { ...s.fixLoop!, fixer: v } })}
+              options={roles.map((r) => [r.id, r.name] as const)}
+            />
             <label className="flex items-center gap-1.5">
               {tr("tối đa")}
               <Input

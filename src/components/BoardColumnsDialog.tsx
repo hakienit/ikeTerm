@@ -1,6 +1,8 @@
+import { PickSelect } from "@/components/PickSelect";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -24,7 +26,6 @@ const ROLES: { id: Column; label: string }[] = [
   { id: "review", label: "Chờ duyệt" },
   { id: "done", label: "Xong" },
 ];
-const select = "h-8 w-full rounded-lg border bg-background px-2 text-xs";
 
 /**
  * The columns of one repo's Tasks board, each with what dropping a card there does: run one of ikeTerm's workflows, type an
@@ -59,19 +60,13 @@ export function BoardColumnsDialog({ repo, initial, framework, onClose, onSave }
             <section key={c.id} aria-label={c.name || tr("Cột mới")} className="grid gap-2 rounded-xl border p-3 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <Input aria-label={tr("Tên cột")} className="h-8 w-44" value={c.name} onChange={(e) => set(i, { name: e.target.value })} />
-                <select
-                  aria-label={tr("Vai trò")}
-                  className={`${select} !w-40`}
+                <PickSelect
+                  label={tr("Vai trò")}
+                  className="w-40"
                   value={c.role ?? ""}
-                  onChange={(e) => set(i, { role: (e.target.value || null) as Column | null })}
-                >
-                  <option value="">{tr("(không có vai trò)")}</option>
-                  {ROLES.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {tr(r.label)}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => set(i, { role: (v || null) as Column | null })}
+                  options={[["", tr("(không có vai trò)")], ...ROLES.map((r) => [r.id, tr(r.label)] as const)]}
+                />
                 <span className="flex-1" />
                 <Button size="icon-xs" variant="ghost" aria-label={tr("Đưa cột lên")} disabled={i === 0} onClick={() => move(i, -1)}>
                   <ArrowUp />
@@ -118,78 +113,56 @@ export function BoardColumnsDialog({ repo, initial, framework, onClose, onSave }
               <div className="grid gap-2 rounded-lg border bg-background/40 p-2">
                 <label className="grid gap-1">
                   {tr("Việc xử lý khi thả thẻ vào")}
-                  <select
-                    aria-label={tr("Việc xử lý")}
-                    className={select}
+                  <PickSelect
+                    label={tr("Việc xử lý")}
                     value={c.handler.kind}
-                    onChange={(e) =>
+                    onChange={(v) =>
                       set(i, {
                         handler:
-                          e.target.value === "workflow"
+                          v === "workflow"
                             ? { kind: "workflow", choice: workflows[0] ? { source: "iketerm", id: workflows[0].id } : { source: "lead" }, stage: null }
-                            : e.target.value === "prompt"
+                            : v === "prompt"
                               ? { kind: "prompt", text: "" }
                               : { kind: "none" },
                       })
                     }
-                  >
-                    <option value="none">{tr("Không")}</option>
-                    <option value="workflow">{tr("Workflow của ikeTerm")}</option>
-                    <option value="prompt">{tr("Chỉ dẫn gõ vào tab của thẻ")}</option>
-                  </select>
+                    options={[
+                      ["none", tr("Không")],
+                      ["workflow", tr("Workflow của ikeTerm")],
+                      ["prompt", tr("Chỉ dẫn gõ vào tab của thẻ")],
+                    ]}
+                  />
                 </label>
                 {c.handler.kind === "workflow" && (
                   <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
                     <label className="grid gap-1">
                       {tr("Workflow")}
-                      <select
-                        aria-label={tr("Workflow của cột")}
-                        className={select}
+                      <PickSelect
+                        label={tr("Workflow của cột")}
                         value={c.handler.choice.source === "iketerm" ? c.handler.choice.id : "lead"}
-                        onChange={(e) =>
-                          set(i, {
-                            handler: {
-                              kind: "workflow",
-                              choice: e.target.value === "lead" ? { source: "lead" } : { source: "iketerm", id: e.target.value },
-                              stage: null,
-                            },
-                          })
+                        onChange={(v) =>
+                          set(i, { handler: { kind: "workflow", choice: v === "lead" ? { source: "lead" } : { source: "iketerm", id: v }, stage: null } })
                         }
-                      >
-                        {workflows.map((w) => (
-                          <option key={w.id} value={w.id}>
-                            {w.name}
-                          </option>
-                        ))}
-                        <option value="lead">{tr("Gửi việc cho lead của repo")}</option>
-                      </select>
+                        options={[...workflows.map((w) => [w.id, w.name] as const), ["lead", tr("Gửi việc cho lead của repo")] as const]}
+                      />
                     </label>
                     {c.handler.choice.source === "iketerm" && (
                       <label className="grid gap-1">
                         {tr("Với thẻ đã có job")}
-                        <select
-                          aria-label={tr("Chặng cho thẻ đã có job")}
-                          className={select}
+                        <PickSelect
+                          label={tr("Chặng cho thẻ đã có job")}
                           value={c.handler.stage === null ? "" : String(c.handler.stage)}
-                          onChange={(e) =>
-                            set(i, {
-                              handler: {
-                                ...(c.handler as Extract<BoardColumn["handler"], { kind: "workflow" }>),
-                                stage: e.target.value === "" ? null : Number(e.target.value),
-                              },
-                            })
+                          onChange={(v) =>
+                            set(i, { handler: { ...(c.handler as Extract<BoardColumn["handler"], { kind: "workflow" }>), stage: v === "" ? null : Number(v) } })
                           }
-                        >
-                          <option value="">{tr("Giao lại từ đầu")}</option>
-                          {(
-                            workflows.find((w) => c.handler.kind === "workflow" && c.handler.choice.source === "iketerm" && w.id === c.handler.choice.id)
-                              ?.stages ?? []
-                          ).map((s, n) => (
-                            <option key={s.id} value={n}>
-                              {tr("Chạy chặng {n}: {name}", { n: n + 1, name: s.name })}
-                            </option>
-                          ))}
-                        </select>
+                          options={[
+                            ["", tr("Giao lại từ đầu")],
+                            ...(
+                              workflows.find((w) => c.handler.kind === "workflow" && c.handler.choice.source === "iketerm" && w.id === c.handler.choice.id)
+                                ?.stages ?? []
+                            ).map((s, n) => [String(n), tr("Chạy chặng {n}: {name}", { n: n + 1, name: s.name })] as const),
+                          ]}
+                        />
                       </label>
                     )}
                   </div>
@@ -206,7 +179,7 @@ export function BoardColumnsDialog({ repo, initial, framework, onClose, onSave }
                 {c.handler.kind !== "none" && (
                   <div className="flex flex-wrap items-center gap-3">
                     <label className="flex items-center gap-2">
-                      <input type="checkbox" checked={c.auto} onChange={(e) => set(i, { auto: e.target.checked })} />
+                      <Checkbox checked={c.auto} onCheckedChange={(v) => set(i, { auto: v === true })} />
                       {tr("Tự chạy khi tracker đổi ticket sang trạng thái khớp")}
                     </label>
                     {c.auto && (

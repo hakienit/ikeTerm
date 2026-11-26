@@ -2,6 +2,7 @@
 import { basename } from "@/lib/worktrees";
 import { KIND_META } from "@/components/MonitorPanel";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -200,13 +201,12 @@ export function ParamsStep({ c }: { c: MonitorDialogState }) {
               <div className="grid gap-0.5 rounded-xl border bg-card p-1">
                 {eventChoices(m.kind, m.tool).map(([key, label, hint]) => (
                   <label key={key} className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-[13px] hover:bg-muted">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 size-4 accent-primary"
+                    <Checkbox
+                      className="mt-0.5"
                       checked={events.has(key)}
-                      onChange={(e) => {
+                      onCheckedChange={(v) => {
                         const next = new Set(events);
-                        if (e.target.checked) next.add(key);
+                        if (v === true) next.add(key);
                         else next.delete(key);
                         param("events", [...next].join(","));
                       }}

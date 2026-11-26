@@ -18,6 +18,10 @@ const buttonVariants = cva(
         destructive:
           "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
         link: "text-primary underline-offset-4 hover:underline",
+        /** A whole row or card that is clickable: left-aligned, several lines, the row's own layout inside. */
+        row: "h-auto w-full cursor-pointer justify-start text-left font-normal whitespace-normal hover:bg-muted/50 aria-pressed:bg-muted aria-[current=true]:bg-muted active:not-aria-[haspopup]:translate-none",
+        /** An option of a segmented control: muted until picked. */
+        segment: "text-muted-foreground hover:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground",
       },
       size: {
         default: "h-8 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
@@ -28,6 +32,8 @@ const buttonVariants = cva(
         "icon-xs": "size-6 rounded-[min(var(--radius-md),10px)] in-data-[slot=button-group]:rounded-lg [&_svg:not([class*='size-'])]:size-3",
         "icon-sm": "size-7 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg",
         "icon-lg": "size-9",
+        /** Padding of a row or card button; its height follows its content. */
+        row: "h-auto gap-2 px-2.5 py-2",
       },
     },
     defaultVariants: {

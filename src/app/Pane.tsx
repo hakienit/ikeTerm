@@ -105,9 +105,11 @@ export function Pane(p: PaneProps) {
             )}
             {t.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
             {p.tasks > 0 && (
-              <button
+              <Button
                 type="button"
-                className="flex shrink-0 items-center gap-1 rounded-[5px] bg-state-busy/15 px-1.5 py-0.5 text-[11px] text-state-busy hover:bg-state-busy/25"
+                variant="outline"
+                size="xs"
+                className="flex shrink-0 items-center gap-1 bg-state-busy/15 text-state-busy hover:bg-state-busy/25"
                 aria-label={tr("{count} tác vụ nền", { count: p.tasks })}
                 title={tr("Lệnh nền và subagent đang chạy. Bấm để xem và dừng.")}
                 onClick={p.onTasks}
@@ -115,7 +117,7 @@ export function Pane(p: PaneProps) {
                 <Cpu className="size-3" />
                 <span className="@max-[560px]:hidden">{tr("{count} tác vụ nền", { count: p.tasks })}</span>
                 <span className="@min-[560px]:hidden">{p.tasks}</span>
-              </button>
+              </Button>
             )}
             {p.monitors > 0 && (
               <span className="flex shrink-0 items-center gap-1 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-[11px] text-primary @max-[560px]:hidden">

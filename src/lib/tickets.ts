@@ -30,20 +30,50 @@ const JQL: Record<TicketScope, string> = {
 };
 
 /** The request that lists open tickets of one source and scope, or null when this repo has no such tool. */
-export function listRequest(source: TicketSource, env: Env, scope: TicketScope): Request | null {
+export const PAGE_SIZE = 50;
+/** One page of a list: its number from 0, and for Jira Cloud the token the previous page gave. */
+export type Page = { n: number; token?: string };
+
+/** The request that lists one page of open tickets of one source and scope, or null when this repo has no such tool. */
+export function listRequest(source: TicketSource, env: Env, scope: TicketScope, page: Page = { n: 0 }): Request | null {
+  const size = PAGE_SIZE;
   if (source === "jira") {
     if (!env.jira) return null;
-    const q = `jql=${enc(JQL[scope])}&fields=summary,status,labels,assignee,updated&maxResults=50`;
-    return jiraRequest(env.jira, env.jira.flavor === "cloud" ? `/search/jql?${q}` : `/search?${q}`);
+    const q = `jql=${enc(JQL[scope])}&fields=summary,status,labels,assignee,updated&maxResults=${size}`;
+    if (env.jira.flavor === "cloud") return jiraRequest(env.jira, `/search/jql?${q}${page.token ? `&nextPageToken=${enc(page.token)}` : ""}`);
+    return jiraRequest(env.jira, `/search?${q}&startAt=${page.n * size}`);
   }
   if (source === "github") {
     if (env.host !== "github") return null;
     const who = scope === "assigned" ? ["--assignee", "@me"] : scope === "created" ? ["--author", "@me"] : [];
-    return { argv: ["gh", "issue", "list", "--state", "open", "--limit", "50", ...who, "--json", "number,title,url,labels,state,assignees,updatedAt"] };
+    // gh has no page: each page asks for everything up to it, and the earlier ones are dropped by the caller
+    return {
+      argv: [
+        "gh",
+        "issue",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        String((page.n + 1) * size),
+        ...who,
+        "--json",
+        "number,title,url,labels,state,assignees,updatedAt",
+      ],
+    };
   }
   if (env.host !== "gitlab") return null;
   const gl = { assigned: "assigned_to_me", created: "created_by_me", open: "all" }[scope];
-  return { argv: ["glab", "api", `projects/:fullpath/issues?scope=${gl}&state=opened&per_page=50`] };
+  return { argv: ["glab", "api", `projects/:fullpath/issues?scope=${gl}&state=opened&per_page=${size}&page=${page.n + 1}`] };
+}
+
+/** What follows a Jira page: Cloud gives a token, Server a count. Null when this was the last page. */
+export function jiraNext(stdout: string, page: Page): Page | null {
+  const o = json(stdout) as { nextPageToken?: unknown; isLast?: unknown; total?: unknown; issues?: unknown[] } | null;
+  if (!o) return null;
+  if (typeof o.nextPageToken === "string" && o.isLast !== true) return { n: page.n + 1, token: o.nextPageToken };
+  if (typeof o.total === "number" && (page.n + 1) * PAGE_SIZE < o.total) return { n: page.n + 1 };
+  return null;
 }
 
 const json = (text: string): unknown => {

@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Check } from "lucide-react";
 import { basename } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { LANGS, setLang, tr, useLang } from "@/lib/i18n";
 import { BACKDROP_IMAGES, BACKDROP_VIDEOS, applyBackdrop } from "@/lib/backdrop";
 import { applyDockIcon } from "@/lib/logo";
@@ -84,7 +85,9 @@ function Themes() {
           const tagline =
             t.id === CUSTOM_THEME ? tr(t.tagline, { base: THEMES.find((b) => b.id === (custom.base ?? DEFAULT_THEME))?.name ?? "" }) : tr(t.tagline);
           return (
-            <button
+            <Button
+              variant="row"
+              size="row"
               key={t.id}
               type="button"
               role="radio"
@@ -92,7 +95,7 @@ function Themes() {
               aria-label={`${name}. ${tagline}`}
               onClick={() => pick(t.id)}
               className={cn(
-                "flex flex-col gap-2.5 rounded-xl border p-3 text-left transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                "p-0 flex flex-col gap-2.5 rounded-xl border p-3 text-left transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
                 on && "border-primary bg-primary/10 ring-1 ring-primary hover:bg-primary/10",
               )}
             >
@@ -114,7 +117,7 @@ function Themes() {
                 </span>
               </span>
               <span className="text-xs text-muted-foreground">{tagline}</span>
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -168,10 +171,10 @@ function CustomTheme({ value: c, onChange: save }: { value: Custom; onChange: (c
         <div className="grid flex-1 grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-4 gap-y-2">
           {CUSTOM_COLORS.map((k) => (
             <label key={k} className="flex items-center gap-2 text-[13px]">
-              <input
+              <Input
                 type="color"
                 aria-label={tr(COLOR_NAMES[k])}
-                className="h-7 w-10 shrink-0 cursor-pointer rounded-md border bg-transparent p-0.5"
+                className="h-7 w-10 cursor-pointer p-0.5"
                 value={c.colors?.[k] ?? base.palette[k]}
                 onChange={(e) => save({ ...c, colors: { ...c.colors, [k]: e.target.value } })}
               />
@@ -185,12 +188,12 @@ function CustomTheme({ value: c, onChange: save }: { value: Custom; onChange: (c
         {/* Normal colors on the first row, their bright ones below, as terminals list them. */}
         <div className="grid grid-cols-8 gap-1.5">
           {ANSI_COLORS.map((k) => (
-            <input
+            <Input
               key={k}
               type="color"
               aria-label={`ANSI ${k}`}
               title={k}
-              className="h-7 w-9 cursor-pointer rounded-md border bg-transparent p-0.5"
+              className="h-7 w-9 cursor-pointer p-0.5"
               value={c.ansi?.[k] ?? (base.terminal[k] as string)}
               onChange={(e) => save({ ...c, ansi: { ...c.ansi, [k]: e.target.value } })}
             />
@@ -232,11 +235,11 @@ function CustomTheme({ value: c, onChange: save }: { value: Custom; onChange: (c
       </div>
       <label className="flex flex-wrap items-center gap-2">
         <span className="w-24 text-[13px]">{tr("Bo góc")}</span>
-        <input
+        <Input
           type="range"
           min={0}
           max={16}
-          className="w-40 accent-primary"
+          className="w-40"
           value={c.radius ?? base.radius}
           onChange={(e) => save({ ...c, radius: Number(e.target.value) })}
         />
@@ -287,13 +290,13 @@ function CustomTheme({ value: c, onChange: save }: { value: Custom; onChange: (c
       </div>
       <label className="flex flex-wrap items-center gap-2">
         <span className="w-24 text-[13px]">{tr("Độ đặc nền")}</span>
-        <input
+        <Input
           type="range"
           min={30}
           max={100}
           step={5}
           aria-label={tr("Độ đặc nền")}
-          className="w-40 accent-primary"
+          className="w-40"
           value={Math.round((c.opacity ?? 1) * 100)}
           onChange={(e) => save({ ...c, opacity: Number(e.target.value) < 100 ? Number(e.target.value) / 100 : undefined })}
         />

@@ -82,9 +82,15 @@ export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, 
         {rows.map(({ tab, tasks, subs }) => (
           <section key={tab.id} aria-label={tab.title} className="my-2 rounded-xl border bg-card p-2.5">
             <div className="flex items-center gap-2">
-              <button type="button" className="min-w-0 flex-1 truncate text-left text-[13px] font-semibold hover:underline" onClick={() => onOpen(tab)}>
+              <Button
+                variant="link"
+                size="xs"
+                type="button"
+                className="h-auto justify-start p-0 text-foreground min-w-0 flex-1 truncate text-left text-[13px] font-semibold hover:underline"
+                onClick={() => onOpen(tab)}
+              >
                 {tab.title}
-              </button>
+              </Button>
               {tab.repo && <span className="shrink-0 text-xs text-muted-foreground">{basename(tab.repo)}</span>}
               {usage[tab.id] && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{usageText(usage[tab.id])}</span>}
             </div>
@@ -149,7 +155,13 @@ export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, 
                     {basename(b.cwd)} · {b.status ?? "?"}
                   </span>
                 </span>
-                <Button size="xs" variant="outline" disabled={!attachable(b)} aria-label={tr("Mở phiên {name} trong tab", { name: b.name ?? b.sessionId.slice(0, 8) })} onClick={() => onOpenBackground(b)}>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!attachable(b)}
+                  aria-label={tr("Mở phiên {name} trong tab", { name: b.name ?? b.sessionId.slice(0, 8) })}
+                  onClick={() => onOpenBackground(b)}
+                >
                   {tr("Mở")}
                 </Button>
                 <Button

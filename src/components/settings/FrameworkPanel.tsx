@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { StageEditor } from "@/components/settings/StageEditor";
@@ -124,18 +125,17 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
           {items.length === 0 && <li className="px-3 py-3 text-xs text-muted-foreground">{q ? tr("Không mục nào khớp.") : tr("Không có mục nào.")}</li>}
           {items.map((i) => (
             <li key={i.id} className="border-b last:border-b-0">
-              <button
+              <Button
                 type="button"
+                variant="row"
+                size="row"
                 aria-current={i.id === current?.id}
                 onClick={() => (setRole(null), setWf(null), setPicked(i.id))}
-                className={cn(
-                  "flex w-full cursor-pointer flex-col gap-0.5 px-3 py-2 text-left hover:bg-muted/50",
-                  i.id === current?.id && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]",
-                )}
+                className={cn("flex flex-col gap-0.5", i.id === current?.id && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]")}
               >
                 <span className="truncate text-[13px] font-semibold">{i.name || tr("(chưa đặt tên)")}</span>
                 <span className="truncate text-xs text-muted-foreground">{i.text}</span>
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
@@ -184,16 +184,18 @@ function Chips({
   return (
     <div className="flex flex-wrap gap-1.5">
       {names.map((n) => (
-        <button
+        <Button
           key={n}
           type="button"
+          variant="outline"
+          size="xs"
           aria-pressed={on.includes(n)}
           onClick={() => onChange(on.includes(n) ? on.filter((x) => x !== n) : [...on, n])}
-          className={cn(pill, "cursor-pointer text-muted-foreground aria-pressed:border-ring aria-pressed:bg-ring/10 aria-pressed:text-foreground")}
+          className={cn(pill, "text-muted-foreground aria-pressed:border-ring aria-pressed:bg-ring/10 aria-pressed:text-foreground")}
         >
           {on.includes(n) ? "✓ " : ""}
           {label(n)}
-        </button>
+        </Button>
       ))}
       {names.length === 0 && <span className="text-xs text-muted-foreground">{empty ?? tr("Chưa thấy MCP nào trong thư viện.")}</span>}
     </div>
@@ -367,19 +369,17 @@ function WorkflowEditor({
           <Input value={w.description} onChange={(e) => setW({ ...w, description: e.target.value })} />
         </label>
       </div>
-      <div role="group" aria-label={tr("Cách sửa")} className="inline-flex w-fit rounded-lg border p-0.5">
-        {(["form", "diagram"] as const).map((v) => (
-          <button
-            key={v}
-            type="button"
-            aria-pressed={view === v}
-            onClick={() => setView(v)}
-            className="rounded-md px-3 py-1 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
-          >
-            {v === "form" ? tr("Biểu mẫu") : tr("Sơ đồ")}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        value={view}
+        onChange={setView}
+        label={tr("Cách sửa")}
+        options={
+          [
+            ["form", tr("Biểu mẫu")],
+            ["diagram", tr("Sơ đồ")],
+          ] as const
+        }
+      />
       {view === "diagram" && <WorkflowCanvas workflow={w} roles={roles} onChange={setW} selected={selectedStage} onSelect={setSelectedStage} />}
       {view === "form" && (
         <div className="grid gap-0 text-xs">

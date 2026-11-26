@@ -127,7 +127,14 @@ function Timeline<T extends { id: string; at: number }>({ items, row }: { items:
   ));
 }
 
-const STATUS_LABEL: Record<EventStatus, string> = { sent: "Đã gửi", queued: "Chờ tab rảnh", held: "Trong hộp thư", baseline: "Ghi mốc", error: "Lỗi", assigned: "Đã giao cho agent" };
+const STATUS_LABEL: Record<EventStatus, string> = {
+  sent: "Đã gửi",
+  queued: "Chờ tab rảnh",
+  held: "Trong hộp thư",
+  baseline: "Ghi mốc",
+  error: "Lỗi",
+  assigned: "Đã giao cho agent",
+};
 const STATUS_CLASS: Record<EventStatus, string> = {
   sent: "text-state-busy",
   queued: "text-state-waiting",
@@ -261,13 +268,15 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, t
             ["inbox", tr("Hộp thư"), unread.length || inbox.length, unread.length > 0],
           ] as const
         ).map(([id, label, n, loud]) => (
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             key={id}
             role="tab"
             aria-selected={tab === id}
             onClick={() => setTab(id)}
             className={cn(
-              "-mb-px flex shrink-0 items-center gap-1.5 border-b-2 whitespace-nowrap border-transparent px-1.5 py-2 text-[13px] font-medium text-muted-foreground hover:text-foreground",
+              "h-auto rounded-none hover:bg-transparent -mb-px flex shrink-0 items-center gap-1.5 border-b-2 whitespace-nowrap border-transparent px-1.5 py-2 text-[13px] font-medium text-muted-foreground hover:text-foreground",
               tab === id && "border-primary text-foreground",
             )}
           >
@@ -282,7 +291,7 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, t
                 {n}
               </span>
             )}
-          </button>
+          </Button>
         ))}
       </div>
       <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-4">

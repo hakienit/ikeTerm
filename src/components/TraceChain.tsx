@@ -1,3 +1,4 @@
+import { PickSelect } from "@/components/PickSelect";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw } from "lucide-react";
@@ -42,19 +43,14 @@ function SkillPick({ job, onDo }: { job: Job; onDo: (job: Job, d: JobDo) => void
     );
   return (
     <span className="inline-flex items-center gap-1.5">
-      <select
-        aria-label={tr("Skill đã tạo")}
-        className="h-6 rounded-md border bg-background px-1.5 text-xs"
+      <PickSelect
+        label={tr("Skill đã tạo")}
+        className="h-6 w-56"
         value={pick}
-        onChange={(e) => setPick(e.target.value)}
-      >
-        <option value="">{opts.length ? tr("Chọn skill vừa tạo…") : tr("Chưa thấy skill mới trong Thư viện")}</option>
-        {opts.map((o) => (
-          <option key={`${o.place}:${o.name}`} value={`${o.place}:${o.name}`}>
-            {o.name} · {o.place === "global" ? "global" : "ikeTerm"}
-          </option>
-        ))}
-      </select>
+        placeholder={opts.length ? tr("Chọn skill vừa tạo…") : tr("Chưa thấy skill mới trong Thư viện")}
+        onChange={setPick}
+        options={opts.map((o) => [`${o.place}:${o.name}`, `${o.name} · ${o.place === "global" ? "global" : "ikeTerm"}`] as const)}
+      />
       <Button
         size="xs"
         variant="outline"

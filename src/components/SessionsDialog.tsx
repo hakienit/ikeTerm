@@ -3,7 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { ChevronLeft, GitBranch, Search, SquareTerminal, Trash2 } from "lucide-react";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { tr } from "@/lib/i18n";
 import { isClaudeCommand } from "@/lib/session";
@@ -190,7 +192,7 @@ export function SessionsDialog({ repo, dir, worktrees, tabs, agents, onOpen, onR
           <div className={cn("flex min-h-0 flex-col pr-2 pl-4", detail && "max-sm:hidden")}>
             <label className="flex h-9 items-center gap-2 rounded-lg border border-primary bg-background px-2.5 text-muted-foreground">
               <Search className="size-3.5 shrink-0" />
-              <input
+              <Input
                 autoFocus
                 aria-label={tr("Tìm session")}
                 aria-controls="sessions-list"
@@ -198,22 +200,10 @@ export function SessionsDialog({ repo, dir, worktrees, tabs, agents, onOpen, onR
                 placeholder={tr("Tìm theo tên, thư mục, nhánh")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+                className="h-auto bg-transparent text-sm"
               />
             </label>
-            <div role="group" aria-label={tr("Phạm vi")} className="my-2 inline-flex w-fit flex-wrap gap-0.5 rounded-lg border bg-background p-0.5">
-              {scopes.map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={scope === id}
-                  onClick={() => setScope(id)}
-                  className={cn("rounded-md px-2.5 py-0.5 text-xs text-muted-foreground", scope === id && "bg-muted text-foreground")}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Segmented value={scope} onChange={setScope} label={tr("Phạm vi")} options={scopes.map(([id, label]) => [id, label] as const)} className="my-2" />
             <div ref={listRef} id="sessions-list" role="listbox" aria-label={tr("Sessions")} className="min-h-0 flex-1 overflow-y-auto pb-2">
               {rows.length === 0 && (
                 <p className="grid h-full place-items-center px-4 text-center text-sm text-muted-foreground">
@@ -268,10 +258,16 @@ export function SessionsDialog({ repo, dir, worktrees, tabs, agents, onOpen, onR
           >
             {row && (
               <>
-                <button type="button" onClick={() => setDetail(false)} className="mb-2 hidden items-center gap-1 text-xs text-muted-foreground max-sm:flex">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="default"
+                  onClick={() => setDetail(false)}
+                  className="mb-2 hidden items-center gap-1 text-xs text-muted-foreground max-sm:flex h-auto p-0"
+                >
                   <ChevronLeft className="size-3.5" />
                   {tr("Danh sách")}
-                </button>
+                </Button>
                 <div className="flex items-start gap-2">
                   <h3 className="min-w-0 flex-1 text-[15px] font-semibold break-words">{row.title}</h3>
                   {row.past && (

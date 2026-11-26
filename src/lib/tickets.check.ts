@@ -17,7 +17,7 @@ eq(
 );
 eq(listRequest("github", gh, "created")?.argv.slice(7, 9), ["--author", "@me"], "gh created");
 eq(listRequest("github", gh, "open")?.argv.includes("--assignee"), false, "gh all open");
-eq(listRequest("gitlab", gl, "assigned")?.argv[2], "projects/:fullpath/issues?scope=assigned_to_me&state=opened&per_page=50", "glab assigned");
+eq(listRequest("gitlab", gl, "assigned")?.argv[2], "projects/:fullpath/issues?scope=assigned_to_me&state=opened&per_page=50&page=1", "glab assigned");
 eq(listRequest("gitlab", gl, "open")?.argv[2].includes("scope=all"), true, "glab all");
 eq(
   [listRequest("github", gl, "assigned"), listRequest("gitlab", gh, "assigned"), listRequest("jira", gh, "assigned")],
@@ -120,6 +120,45 @@ eq(
   ["tb-1", "tb-1-2", "tb-1-3"],
   "a name that is taken gets a number",
 );
-eq(parseList("github", gh, JSON.stringify([{ number: 5, title: "T", url: "u", state: "OPEN", labels: [], assignees: [{ login: "ike" }], updatedAt: "2026-11-30T01:00:00Z" }]), "/r")[0], { key: "#5", title: "T", url: "u", state: "open", source: "github", repo: "/r", labels: [], assignee: "ike", updated: "2026-11-30T01:00:00Z" }, "assignee and update time when known");
-eq(parseList("jira", gl, JSON.stringify({ issues: [{ key: "A-1", fields: { summary: "S", status: { name: "To Do" }, assignee: { displayName: "Ike Ha" }, updated: "2026-11-30T02:00:00.000+0700" } }] }), null)[0].assignee, "Ike Ha", "jira assignee");
+eq(
+  parseList(
+    "github",
+    gh,
+    JSON.stringify([{ number: 5, title: "T", url: "u", state: "OPEN", labels: [], assignees: [{ login: "ike" }], updatedAt: "2026-11-30T01:00:00Z" }]),
+    "/r",
+  )[0],
+  { key: "#5", title: "T", url: "u", state: "open", source: "github", repo: "/r", labels: [], assignee: "ike", updated: "2026-11-30T01:00:00Z" },
+  "assignee and update time when known",
+);
+eq(
+  parseList(
+    "jira",
+    gl,
+    JSON.stringify({
+      issues: [
+        { key: "A-1", fields: { summary: "S", status: { name: "To Do" }, assignee: { displayName: "Ike Ha" }, updated: "2026-11-30T02:00:00.000+0700" } },
+      ],
+    }),
+    null,
+  )[0].assignee,
+  "Ike Ha",
+  "jira assignee",
+);
+// pages
+import { jiraNext } from "./tickets.ts";
+eq(listRequest("github", gh, "open", { n: 2 })?.argv.slice(5, 7), ["--limit", "150"], "gh asks for everything up to the page");
+eq(listRequest("gitlab", gl, "open", { n: 1 })?.argv[2].endsWith("per_page=50&page=2"), true, "glab page 2");
+eq(listRequest("jira", gl, "open", { n: 1, token: "abc=" })!.stdin!.includes("&nextPageToken=abc%3D"), true, "jira cloud token");
+eq(listRequest("jira", { jira: { ...jira, flavor: "server" }, host: null }, "open", { n: 2 })!.stdin!.includes("&startAt=100"), true, "jira server startAt");
+eq(
+  [
+    jiraNext('{"nextPageToken":"t","isLast":false}', { n: 0 }),
+    jiraNext('{"nextPageToken":"t","isLast":true}', { n: 0 }),
+    jiraNext('{"total":120}', { n: 1 }),
+    jiraNext('{"total":120}', { n: 2 }),
+    jiraNext("x", { n: 0 }),
+  ],
+  [{ n: 1, token: "t" }, null, { n: 2 }, null, null],
+  "what follows a jira page",
+);
 console.log("tickets ok");

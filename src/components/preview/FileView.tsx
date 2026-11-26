@@ -87,7 +87,9 @@ export function FileView({ tab }: { tab: PreviewTab }) {
         {modes.length > 0 && (
           <div role="group" aria-label={tr("Cách xem")} className="flex shrink-0 rounded-md border bg-background p-px">
             {modes.map((m, i) => (
-              <button
+              <Button
+                variant="segment"
+                size="xs"
                 key={m}
                 type="button"
                 aria-pressed={mode === i}
@@ -95,7 +97,7 @@ export function FileView({ tab }: { tab: PreviewTab }) {
                 onClick={() => setMode(i)}
               >
                 {tr(m)}
-              </button>
+              </Button>
             ))}
           </div>
         )}

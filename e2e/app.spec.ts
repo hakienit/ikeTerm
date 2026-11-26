@@ -5,6 +5,12 @@ import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
 
 const mod = "Meta";
 
+/** Picks an option of the design system's Select: its trigger is a combobox, its list opens in a popover. */
+async function pick(trigger: ReturnType<Page["getByLabel"]>, option: string | RegExp) {
+  await trigger.click();
+  await trigger.page().getByRole("option", { name: option }).click();
+}
+
 async function boot(page: Page, fake: Fake = {}) {
   await installTauri(page, fake);
   await page.goto("/");
@@ -1914,12 +1920,18 @@ test("the Agents overview lists Claude sessions by repo with waiting ones first,
     .click();
   await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id: idleId, data: "\x1b[200~tiếp tục\x1b[201~" });
   await expect(running.getByRole("button", { name: /^Tiếp tục/ })).toHaveCount(0);
-  // A click on the row opens the session's flow. The drawer is shut until asked; with no digest it shows the terminal's end.
+  // A click on the row opens the session's flow. The drawer is shut until asked; with no messages Chat is a clean empty
+  // state (never the raw terminal), and CLI shows the terminal itself.
   await running.click({ position: { x: 600, y: 10 } });
   const drawer = page.getByRole("complementary", { name: "Chi tiết" });
   await expect(drawer).toBeHidden();
   await page.getByRole("button", { name: "Hội thoại" }).click();
-  await expect(drawer.getByText("running 45 tests")).toBeVisible({ timeout: 8000 });
+  // this agent is busy: the chat shows it working, its state and the Stop button
+  await expect(drawer.getByRole("status", { name: "Agent đang làm" })).toBeVisible({ timeout: 8000 });
+  await expect(drawer.getByText("running 45 tests")).toHaveCount(0);
+  await drawer.getByRole("group", { name: "Cách xem hội thoại" }).getByRole("button", { name: "CLI" }).click();
+  await expect(drawer.getByLabel("Terminal của phiên").locator(".xterm")).toBeVisible();
+  await drawer.getByRole("group", { name: "Cách xem hội thoại" }).getByRole("button", { name: "Chat" }).click();
   // The terminal icon in the flow's header returns to that tab's terminal.
   await page.getByRole("button", { name: /^Mở / }).click();
   await expect(page.getByTestId("agent-row")).toHaveCount(0);
@@ -2091,7 +2103,9 @@ test("a session's monitors show as chips and in its Links strip; held events go 
   // The Conversation button opens it again; a click on the empty board shuts it.
   await page.getByRole("button", { name: "Hội thoại" }).click();
   await expect(drawer).toBeVisible();
-  await page.getByText("Không có workflow: mỗi cột là một prompt").click();
+  // the drawer now runs the whole height on the right, so the click lands on the empty board to its left
+  const board = (await page.getByText("Không có workflow: mỗi cột là một prompt").boundingBox())!;
+  await page.mouse.click(board.x - 400, board.y + 300);
   await expect(drawer).toBeHidden();
 });
 
@@ -2963,7 +2977,14 @@ test("the Agents board sorts sessions into four state columns, with --bg session
   await expect(page.getByRole("complementary", { name: "Panel thay đổi" })).toBeVisible();
 });
 
-const workflowItem = (name: string, whenToUse: string) => ({ kind: "workflow", name, description: `${name} workflow`, whenToUse, phases: [{ title: "Plan", detail: "" }], path: `/r/app/.claude/workflows/${name}.js` });
+const workflowItem = (name: string, whenToUse: string) => ({
+  kind: "workflow",
+  name,
+  description: `${name} workflow`,
+  whenToUse,
+  phases: [{ title: "Plan", detail: "" }],
+  path: `/r/app/.claude/workflows/${name}.js`,
+});
 
 test("the agent library lists a repo's workflows and runs one in a new worktree with the standard prompt", async ({ page }) => {
   await boot(page, {
@@ -3003,15 +3024,13 @@ test("the New workspace dialog can start a workflow of the repo with the first p
   await boot(page, { library: featureLibrary, agents: { 4000: { status: "idle", sessionId: "s2", name: null } } });
   await page.getByRole("button", { name: "Workspace mới trong app" }).click({ force: true });
   await page.getByPlaceholder(/dán link Jira/).fill("csv-export");
-  await page.getByRole("combobox", { name: /Workflow/ }).selectOption("feature");
+  await pick(page.getByRole("combobox", { name: /Workflow/ }), "feature");
   // a workflow needs its task
   await expect(page.getByRole("button", { name: /Tạo workspace/ })).toBeDisabled();
   await page.getByPlaceholder("Việc agent làm đầu tiên trong workspace này").fill("Thêm nút xuất CSV");
   await page.getByRole("button", { name: /Tạo workspace/ }).click();
   await expect.poll(async () => (await callsTo(page, "worktree_add")).length).toBe(1);
-  await expect
-    .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data).join(""))
-    .toContain('Chạy workflow "feature"');
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data).join("")).toContain('Chạy workflow "feature"');
 });
 
 test("the quick actions panel lists the repo's workflows and runs one in the active tab", async ({ page }) => {
@@ -3027,7 +3046,8 @@ test("the quick actions panel lists the repo's workflows and runs one in the act
   await expect(dialog.getByRole("radio", { name: /Tab Claude đang mở/ })).toBeChecked();
   await dialog.getByRole("button", { name: "Chạy", exact: true }).click();
   const id = await spawnedId(page, 1);
-  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args))
+  await expect
+    .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args))
     .toContainEqual({ id, data: expect.stringContaining('Chạy workflow "feature"') });
   expect(await callsTo(page, "worktree_add")).toEqual([]);
 });
@@ -3044,7 +3064,9 @@ test("the Agents view's Run workflow button opens the run dialog on the repo", a
 
 test("a repo whose hooks police Workflow gets the task as plain text for its lead, and the user can flip that", async ({ page }) => {
   await boot(page, {
-    library: { "/r/app": { items: [workflowItem("deploy", "Args: { env }")], orchestration: { signals: ["hook PreToolUse Agent|Workflow", "/team chỉ người gõ"] } } },
+    library: {
+      "/r/app": { items: [workflowItem("deploy", "Args: { env }")], orchestration: { signals: ["hook PreToolUse Agent|Workflow", "/team chỉ người gõ"] } },
+    },
   });
   await page.getByRole("button", { name: "Cài đặt" }).click();
   await page.getByRole("button", { name: "Thư viện agent" }).click();
@@ -3113,7 +3135,13 @@ test("a session at a gate waits in Cần bạn, its button types the prompt with
     agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
     gateRules: JSON.stringify([gateRule]),
     activity: { s1: { subagents: [], tasks: [], workflows: [gateRun()] } },
-    digest: { s1: { model: null, messages: [], runs: [{ id: "u1", prompt: "go", started: "2026-11-25T09:59:00Z", last: "2026-11-25T10:00:00Z", outputTokens: 1, inputTokens: 1, tools: 1 }] } },
+    digest: {
+      s1: {
+        model: null,
+        messages: [],
+        runs: [{ id: "u1", prompt: "go", started: "2026-11-25T09:59:00Z", last: "2026-11-25T10:00:00Z", outputTokens: 1, inputTokens: 1, tools: 1 }],
+      },
+    },
   });
   await openClaudeTab(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
@@ -3125,12 +3153,20 @@ test("a session at a gate waits in Cần bạn, its button types the prompt with
   // the button types the prompt for the user: bracketed paste, no Enter
   await you.getByRole("button", { name: "Duyệt…" }).click();
   const id = await spawnedId(page, 1);
-  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id, data: '\x1b[200~duyệt plan. Chạy lại feature với gate1="approved" cho run wf_1.\x1b[201~' });
+  await expect
+    .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args))
+    .toContainEqual({ id, data: '\x1b[200~duyệt plan. Chạy lại feature với gate1="approved" cho run wf_1.\x1b[201~' });
   expect((await callsTo(page, "pty_write")).some((c) => c.args.data === "\r")).toBe(false);
   // the user's own prompt after the run ends the gate: the card leaves Cần bạn
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await setFake(page, {
-    digest: { s1: { model: null, messages: [], runs: [{ id: "u2", prompt: "duyệt plan", started: "2026-11-25T10:05:00Z", last: "2026-11-25T10:05:00Z", outputTokens: 1, inputTokens: 1, tools: 1 }] } },
+    digest: {
+      s1: {
+        model: null,
+        messages: [],
+        runs: [{ id: "u2", prompt: "duyệt plan", started: "2026-11-25T10:05:00Z", last: "2026-11-25T10:05:00Z", outputTokens: 1, inputTokens: 1, tools: 1 }],
+      },
+    },
   });
   await expect(you.getByTestId("agent-card")).toHaveCount(0, { timeout: 8000 });
 });
@@ -3159,7 +3195,10 @@ async function openOwnLibrary(page: Page, kind: "Workflows" | "Agents") {
   await page.getByRole("button", { name: "Cài đặt" }).click();
   await page.getByRole("button", { name: "Thư viện agent" }).click();
   await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "ikeTerm" }).click();
-  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: new RegExp(`^${kind}`) }).click();
+  await page
+    .getByRole("group", { name: "Loại" })
+    .getByRole("button", { name: new RegExp(`^${kind}`) })
+    .click();
 }
 const savedFramework = async (page: Page) => JSON.parse((await callsTo(page, "framework_save")).at(-1)!.args.json);
 
@@ -3192,25 +3231,38 @@ test("a workflow is stages of steps; an unsound one cannot be saved, and a sound
   await expect(mini.getByRole("button", { name: "Lưu workflow" })).toBeDisabled();
   await mini.getByLabel("Tên chặng 1").fill("Build");
   await mini.getByLabel("Việc của bước 1").fill("Build it. {{task}}");
-  await mini.getByLabel("Role của bước 1").selectOption({ label: "Developer" });
+  await pick(mini.getByLabel("Role của bước 1"), "Developer");
   await mini.getByLabel("Gate của chặng 1").fill("Approve the build");
   await mini.getByRole("checkbox", { name: "Vòng sửa" }).check();
   await expect(mini.getByRole("alert")).toHaveCount(0);
   await mini.getByRole("button", { name: "Lưu workflow" }).click();
   await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
   const saved = (await savedFramework(page)).workflows.find((w: any) => w.name === "Mini");
-  expect(saved.stages).toMatchObject([{ name: "Build", arrangement: "sequence", mode: "auto", gate: "Approve the build", fixLoop: { max: 2 }, steps: [{ role: "dev", task: "Build it. {{task}}" }] }]);
+  expect(saved.stages).toMatchObject([
+    {
+      name: "Build",
+      arrangement: "sequence",
+      mode: "auto",
+      gate: "Approve the build",
+      fixLoop: { max: 2 },
+      steps: [{ role: "dev", task: "Build it. {{task}}" }],
+    },
+  ]);
 });
 
 test("the diagram and the form edit one workflow: a change in either shows in the other", async ({ page }) => {
   await boot(page);
   await openOwnLibrary(page, "Workflows");
-  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  await page
+    .getByRole("list", { name: "Danh sách" })
+    .getByRole("button", { name: /^Bug fix, reproduction first/ })
+    .click();
   const editor = page.getByRole("region", { name: "Bug fix, reproduction first" });
   await editor.getByRole("group", { name: "Cách sửa" }).getByRole("button", { name: "Sơ đồ" }).click();
   // every stage is a node of the diagram
   const canvas = editor.getByTestId("workflow-canvas");
-  for (const [i, name] of ["Triage", "Root cause", "Fix", "Verify", "Watch"].entries()) await expect(canvas.getByRole("group", { name: `Chặng ${i + 1}: ${name}` })).toBeVisible();
+  for (const [i, name] of ["Triage", "Root cause", "Fix", "Verify", "Watch"].entries())
+    await expect(canvas.getByRole("group", { name: `Chặng ${i + 1}: ${name}` })).toBeVisible();
   await expect(canvas).toContainText("⛨ Approve the fix and open the merge request");
   // a click opens the stage beside the diagram; renaming it renames the node
   await canvas.getByRole("group", { name: "Chặng 3: Fix" }).click();
@@ -3237,7 +3289,10 @@ test("the diagram and the form edit one workflow: a change in either shows in th
 test("dragging a stage node down the diagram reorders the stages", async ({ page }) => {
   await boot(page);
   await openOwnLibrary(page, "Workflows");
-  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  await page
+    .getByRole("list", { name: "Danh sách" })
+    .getByRole("button", { name: /^Bug fix, reproduction first/ })
+    .click();
   const editor = page.getByRole("region", { name: "Bug fix, reproduction first" });
   await editor.getByRole("group", { name: "Cách sửa" }).getByRole("button", { name: "Sơ đồ" }).click();
   const canvas = editor.getByTestId("workflow-canvas");
@@ -3260,29 +3315,54 @@ test("roles are bound to a repo's own agents by name, and the choice is saved pe
   await boot(page, { library: { "/r/app": { items: [agent("qa-engineer"), agent("code-reviewer"), agent("solution-architect")], orchestration: null } } });
   await page.getByRole("button", { name: "Cài đặt" }).click();
   await page.getByRole("button", { name: "Thư viện agent" }).click();
-  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Agents/ }).click();
+  await page
+    .getByRole("group", { name: "Loại" })
+    .getByRole("button", { name: /^Agents/ })
+    .click();
   const table = page.getByRole("region", { name: "Ghép role với agent của repo" });
   await expect(table.getByRole("button", { name: "Gợi ý: qa-engineer" })).toBeVisible();
   await expect(table.getByRole("button", { name: "Gợi ý: code-reviewer" })).toBeVisible();
   await table.getByRole("button", { name: /^Dùng \d+ gợi ý/ }).click();
   await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
   const bindings = (await savedFramework(page)).bindings;
-  expect(bindings).toEqual(expect.arrayContaining([
-    { repo: "/r/app", role: "qa", agent: "qa-engineer" },
-    { repo: "/r/app", role: "reviewer", agent: "code-reviewer" },
-    { repo: "/r/app", role: "sa", agent: "solution-architect" },
-  ]));
-  await expect(table.getByLabel("Agent của repo cho role QA / QC Engineer")).toHaveValue("qa-engineer");
+  expect(bindings).toEqual(
+    expect.arrayContaining([
+      { repo: "/r/app", role: "qa", agent: "qa-engineer" },
+      { repo: "/r/app", role: "reviewer", agent: "code-reviewer" },
+      { repo: "/r/app", role: "sa", agent: "solution-architect" },
+    ]),
+  );
+  await expect(table.getByLabel("Agent của repo cho role QA / QC Engineer")).toContainText("qa-engineer");
   // a role with no agent by that name stays unbound
-  await expect(table.getByLabel("Agent của repo cho role Live Tester")).toHaveValue("");
+  await expect(table.getByLabel("Agent của repo cho role Live Tester")).toContainText("— chưa ghép —");
 });
 
 const featureWf = SEED_WORKFLOWS.find((w) => w.id === "feature-delivery")!;
 const testJob = (over: object = {}) => ({
-  ...newJob({ id: "a1b2c3", workflow: featureWf, roles: SEED_ROLES, agents: { ba: "product-analyst" }, repo: "/r/app", cwd: "/r/app", task: "Add CSV export", ticket: "TB-214", at: Date.parse("2026-11-26T09:00:00Z") }),
+  ...newJob({
+    id: "a1b2c3",
+    workflow: featureWf,
+    roles: SEED_ROLES,
+    agents: { ba: "product-analyst" },
+    repo: "/r/app",
+    cwd: "/r/app",
+    task: "Add CSV export",
+    ticket: "TB-214",
+    at: Date.parse("2026-11-26T09:00:00Z"),
+  }),
   ...over,
 });
-const stageRun = (n: number, result: object, over: object = {}) => ({ id: `wf_${n}`, name: `ike-a1b2c3-${n}`, status: "completed", summary: "", phases: [], agents: [], updated: Date.parse("2026-11-26T10:00:00Z") + n, result, ...over });
+const stageRun = (n: number, result: object, over: object = {}) => ({
+  id: `wf_${n}`,
+  name: `ike-a1b2c3-${n}`,
+  status: "completed",
+  summary: "",
+  phases: [],
+  agents: [],
+  updated: Date.parse("2026-11-26T10:00:00Z") + n,
+  result,
+  ...over,
+});
 
 test("an ikeTerm workflow starts as a job: its first script is written, and the prompt that names it is typed, not sent", async ({ page }) => {
   await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
@@ -3291,7 +3371,7 @@ test("an ikeTerm workflow starts as a job: its first script is written, and the 
   await page.getByRole("button", { name: "Chạy workflow" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("group", { name: "Nguồn workflow" }).getByRole("button", { name: "Của ikeTerm" }).click();
-  await dialog.getByLabel("Workflow của ikeTerm").selectOption({ label: "Ticket → MR → live test → close" });
+  await pick(dialog.getByLabel("Workflow của ikeTerm"), "Ticket → MR → live test → close");
   const stages = dialog.getByRole("list", { name: "Các chặng" });
   await expect(stages.getByRole("listitem")).toHaveCount(5);
   await expect(stages.getByRole("listitem").nth(3)).toContainText("chờ tôi");
@@ -3318,8 +3398,21 @@ test("an ikeTerm workflow starts as a job: its first script is written, and the 
 });
 
 test("a job at its gate waits in Cần bạn; approving writes the next stage's script with the earlier result, and only types the prompt", async ({ page }) => {
-  const gate = stageRun(1, { ikeJob: "a1b2c3", ikeStage: featureWf.stages[0].id, status: "GATE", gate: "Approve the spec and the plan", results: [{ role: "Business Analyst", summary: "6 acceptance criteria", findings: [] }, { role: "Solution Architect", summary: "3 files, risk HIGH", findings: [] }] });
-  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([testJob()]), activity: { s1: { subagents: [], tasks: [], workflows: [gate] } } });
+  const gate = stageRun(1, {
+    ikeJob: "a1b2c3",
+    ikeStage: featureWf.stages[0].id,
+    status: "GATE",
+    gate: "Approve the spec and the plan",
+    results: [
+      { role: "Business Analyst", summary: "6 acceptance criteria", findings: [] },
+      { role: "Solution Architect", summary: "3 files, risk HIGH", findings: [] },
+    ],
+  });
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    jobs: JSON.stringify([testJob()]),
+    activity: { s1: { subagents: [], tasks: [], workflows: [gate] } },
+  });
   await openClaudeTab(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Board" }).click();
@@ -3335,12 +3428,16 @@ test("a job at its gate waits in Cần bạn; approving writes the next stage's 
   expect(wrote.source).toContain('"name": "ike-a1b2c3-2"');
   expect(wrote.source).toContain("6 acceptance criteria"); // the earlier stage's result reaches {{prev}}
   const id = await spawnedId(page, 1);
-  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id, data: expect.stringContaining("/data/runs/a1b2c3/stage-2.js") });
+  await expect
+    .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args))
+    .toContainEqual({ id, data: expect.stringContaining("/data/runs/a1b2c3/stage-2.js") });
   expect((await callsTo(page, "pty_write")).some((c) => c.args.data === "\r")).toBe(false);
   // a rejection types only the start of a sentence for the user to finish (the first button opened the tab: back to the board)
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await you.getByRole("button", { name: "Từ chối…" }).click();
-  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data)).toContain('\x1b[200~Từ chối kết quả của chặng 1 "Spec and plan" (job a1b2c3). Lý do: \x1b[201~');
+  await expect
+    .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data))
+    .toContain('\x1b[200~Từ chối kết quả của chặng 1 "Spec and plan" (job a1b2c3). Lý do: \x1b[201~');
 });
 
 test("a job's manual stage is marked done by the user, and the job's flow shows every stage", async ({ page }) => {
@@ -3366,7 +3463,12 @@ test("a job's manual stage is marked done by the user, and the job's flow shows 
 
 test("a repo that seems to orchestrate itself gets the ikeTerm workflow as a text brief, with no script and no job", async ({ page }) => {
   await boot(page, {
-    library: { "/r/app": { items: [{ kind: "agent", name: "qa-engineer", description: "", whenToUse: null, phases: [], path: "/r/app/.claude/agents/qa-engineer.md" }], orchestration: { signals: ["hook PreToolUse Agent|Workflow"] } } },
+    library: {
+      "/r/app": {
+        items: [{ kind: "agent", name: "qa-engineer", description: "", whenToUse: null, phases: [], path: "/r/app/.claude/agents/qa-engineer.md" }],
+        orchestration: { signals: ["hook PreToolUse Agent|Workflow"] },
+      },
+    },
   });
   await openClaudeTab(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
@@ -3807,7 +3909,22 @@ test("the Browser panel opens a dev port, follows a single-page app's URL, and k
 });
 
 // ---------- 3c3: the trace of a job, closing its ticket, and the failure rate ----------
-const gh = { exec: { "git remote get-url": "git@github.com:o/r.git", "gh issue view 12": { number: 12, state: "OPEN", title: "CSV", url: "https://github.com/o/r/issues/12" }, "gh pr list --head feat/csv": [{ number: 482, state: "MERGED", mergedAt: "2026-11-27T01:00:00Z", url: "https://github.com/o/r/pull/482", statusCheckRollup: [{ conclusion: "SUCCESS" }], reviewDecision: "APPROVED" }] } };
+const gh = {
+  exec: {
+    "git remote get-url": "git@github.com:o/r.git",
+    "gh issue view 12": { number: 12, state: "OPEN", title: "CSV", url: "https://github.com/o/r/issues/12" },
+    "gh pr list --head feat/csv": [
+      {
+        number: 482,
+        state: "MERGED",
+        mergedAt: "2026-11-27T01:00:00Z",
+        url: "https://github.com/o/r/pull/482",
+        statusCheckRollup: [{ conclusion: "SUCCESS" }],
+        reviewDecision: "APPROVED",
+      },
+    ],
+  },
+};
 const openJobStrip = async (page: Page) => {
   await openClaudeTab(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
@@ -3817,7 +3934,12 @@ const openJobStrip = async (page: Page) => {
 
 test("a job's trace shows what the stages reported and what the lookups found, each with its source, and a failed live test counts once", async ({ page }) => {
   const built = stageRun(2, { ikeJob: "a1b2c3", status: "DONE", trace: { commit: "9f3c2ab", branch: "feat/csv" }, results: [] });
-  await boot(page, { ...gh, agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([testJob({ ticket: "#12", branch: "feat/csv" })]), activity: { s1: { subagents: [], tasks: [], workflows: [built] } } });
+  await boot(page, {
+    ...gh,
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    jobs: JSON.stringify([testJob({ ticket: "#12", branch: "feat/csv" })]),
+    activity: { s1: { subagents: [], tasks: [], workflows: [built] } },
+  });
   const strip = await openJobStrip(page);
   const trace = strip.getByRole("region", { name: "Truy vết" });
   const link = (key: string) => trace.locator(`[data-link="${key}"]`);
@@ -3838,7 +3960,9 @@ test("a job's trace shows what the stages reported and what the lookups found, e
   await expect(link("live")).toHaveAttribute("data-state", "bad");
   await trace.getByRole("button", { name: "Không đạt" }).click();
   await trace.getByRole("button", { name: "Không đạt" }).click();
-  await expect.poll(async () => JSON.parse((await callsTo(page, "jobs_save")).at(-1)!.args.json)[0].incidents?.map((i: any) => i.kind)).toEqual(["live-failed"]);
+  await expect
+    .poll(async () => JSON.parse((await callsTo(page, "jobs_save")).at(-1)!.args.json)[0].incidents?.map((i: any) => i.kind))
+    .toEqual(["live-failed"]);
   // it shows in Chất lượng as a failed job that is not closed, outside the rate
   await page.getByRole("button", { name: "Tổng quan" }).click();
   await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Chất lượng" }).click();
@@ -3846,8 +3970,14 @@ test("a job's trace shows what the stages reported and what the lookups found, e
   await expect(page.locator('[data-kpi="rate"]')).toContainText("—");
 });
 
-test("closing a ticket: the prompt is only typed; ikeTerm's own way needs a passing live test, shows the exact action, and runs nothing until confirmed", async ({ page }) => {
-  await boot(page, { ...gh, agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([testJob({ ticket: "#12", branch: "feat/csv" })]) });
+test("closing a ticket: the prompt is only typed; ikeTerm's own way needs a passing live test, shows the exact action, and runs nothing until confirmed", async ({
+  page,
+}) => {
+  await boot(page, {
+    ...gh,
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    jobs: JSON.stringify([testJob({ ticket: "#12", branch: "feat/csv" })]),
+  });
   const strip = await openJobStrip(page);
   const trace = strip.getByRole("region", { name: "Truy vết" });
   await trace.getByRole("button", { name: "Đóng ticket…" }).click();
@@ -3871,7 +4001,9 @@ test("closing a ticket: the prompt is only typed; ikeTerm's own way needs a pass
   await dialog.getByRole("button", { name: "Xác nhận và chạy" }).click();
   await expect.poll(async () => (await writes()).length).toBe(1);
   expect((await writes())[0].args).toMatchObject({ cwd: "/r/app", argv: ["gh", "issue", "close", "12", "--comment", expect.stringContaining("job a1b2c3")] });
-  await expect.poll(async () => JSON.parse((await callsTo(page, "jobs_save")).at(-1)!.args.json)[0]).toMatchObject({ closed: true, closedAt: expect.any(Number) });
+  await expect
+    .poll(async () => JSON.parse((await callsTo(page, "jobs_save")).at(-1)!.args.json)[0])
+    .toMatchObject({ closed: true, closedAt: expect.any(Number) });
 });
 
 test("the Chất lượng tab shows failed jobs over closed jobs in the window, by cause and repo, and says when there are too few jobs", async ({ page }) => {
@@ -3879,7 +4011,18 @@ test("the Chất lượng tab shows failed jobs over closed jobs in the window, 
   const closed = (id: string, over: object = {}) => testJob({ id, closed: true, closedAt: Date.now() - DAY, ...over });
   await boot(page, {
     agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
-    jobs: JSON.stringify([closed("c1"), closed("c2"), closed("c3", { repo: "/r/other", incidents: [{ kind: "rejected", at: 1 }, { kind: "live-failed", at: 2 }] }), closed("c4", { closedAt: Date.now() - 40 * DAY })]),
+    jobs: JSON.stringify([
+      closed("c1"),
+      closed("c2"),
+      closed("c3", {
+        repo: "/r/other",
+        incidents: [
+          { kind: "rejected", at: 1 },
+          { kind: "live-failed", at: 2 },
+        ],
+      }),
+      closed("c4", { closedAt: Date.now() - 40 * DAY }),
+    ]),
   });
   await openClaudeTab(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
@@ -3899,7 +4042,7 @@ test("a job whose tab is gone is still reachable from Chất lượng: a reopene
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Chất lượng" }).click();
   await expect(page.locator('[data-kpi="counts"]')).toContainText("0 / 1");
-  await page.locator('[data-job="a1b2c3"] summary').click();
+  await page.locator('[data-job="a1b2c3"]').locator('[data-slot="collapsible-trigger"]').click();
   await page.locator('[data-job="a1b2c3"]').getByRole("button", { name: "Ghi nhận: ticket bị mở lại" }).click();
   await expect(page.locator('[data-kpi="counts"]')).toContainText("1 / 1");
   await expect(page.getByRole("table").first()).toContainText("Ticket mở lại");
@@ -3907,8 +4050,26 @@ test("a job whose tab is gone is still reachable from Chất lượng: a reopene
 });
 
 test("a Monitor run of the job's repo makes the job's ticket and merge request be looked at again", async ({ page }) => {
-  const monitor = { id: "m1", name: "Issues", repo: "/r/app", kind: "issue", tool: "github", params: { events: "new" }, everySec: 15, on: true, target: null, deliver: "inbox", whenClosed: "hold", template: "{{events}}" };
-  await boot(page, { ...gh, agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([testJob({ ticket: "#12", branch: "feat/csv" })]), monitorsJson: JSON.stringify({ monitors: [monitor], snapshots: {}, lastRun: {}, errors: {}, events: [], inbox: [] }) });
+  const monitor = {
+    id: "m1",
+    name: "Issues",
+    repo: "/r/app",
+    kind: "issue",
+    tool: "github",
+    params: { events: "new" },
+    everySec: 15,
+    on: true,
+    target: null,
+    deliver: "inbox",
+    whenClosed: "hold",
+    template: "{{events}}",
+  };
+  await boot(page, {
+    ...gh,
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    jobs: JSON.stringify([testJob({ ticket: "#12", branch: "feat/csv" })]),
+    monitorsJson: JSON.stringify({ monitors: [monitor], snapshots: {}, lastRun: {}, errors: {}, events: [], inbox: [] }),
+  });
   await openClaudeTab(page);
   const looks = async () => (await callsTo(page, "monitor_exec")).filter((c) => c.args.argv.join(" ").startsWith("gh issue view 12")).length;
   // once when the job first shows, and again when the monitor has run (the 30 s throttle does not hide that cue)
@@ -3949,7 +4110,11 @@ test("a repo with no issue or CI monitor offers to make one, and the Monitor wiz
 });
 
 test("the way a repo closes tickets by default is kept with ikeTerm's own data", async ({ page }) => {
-  await boot(page, { ...gh, agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([testJob({ ticket: "#12", branch: "feat/csv" })]) });
+  await boot(page, {
+    ...gh,
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    jobs: JSON.stringify([testJob({ ticket: "#12", branch: "feat/csv" })]),
+  });
   const strip = await openJobStrip(page);
   await strip.getByRole("region", { name: "Truy vết" }).getByRole("button", { name: "Đóng ticket…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "B: ikeTerm qua Tích hợp" }).click();
@@ -3958,20 +4123,40 @@ test("the way a repo closes tickets by default is kept with ikeTerm's own data",
 
 test("a failed job in the list opens its trace, and the Monitors' snapshots stand in when a lookup says nothing", async ({ page }) => {
   const DAY = 86_400_000;
-  const monitor = { id: "m1", name: "Issues", repo: "/r/app", kind: "issue", tool: "github", params: { events: "new" }, everySec: 3600, on: true, target: null, deliver: "inbox", whenClosed: "hold", template: "{{events}}" };
+  const monitor = {
+    id: "m1",
+    name: "Issues",
+    repo: "/r/app",
+    kind: "issue",
+    tool: "github",
+    params: { events: "new" },
+    everySec: 3600,
+    on: true,
+    target: null,
+    deliver: "inbox",
+    whenClosed: "hold",
+    template: "{{events}}",
+  };
   await boot(page, {
     exec: { "git remote get-url": "git@github.com:o/r.git" },
     agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
-    monitorsJson: JSON.stringify({ monitors: [monitor], snapshots: { m1: { "#12": { state: "|0", title: "#12 CSV" } } }, lastRun: { m1: Date.now() }, errors: {}, events: [], inbox: [] }),
+    monitorsJson: JSON.stringify({
+      monitors: [monitor],
+      snapshots: { m1: { "#12": { state: "|0", title: "#12 CSV" } } },
+      lastRun: { m1: Date.now() },
+      errors: {},
+      events: [],
+      inbox: [],
+    }),
     jobs: JSON.stringify([testJob({ ticket: "#12", closed: true, closedAt: Date.now() - DAY, incidents: [{ kind: "rejected", at: Date.now() - DAY }] })]),
   });
   await openClaudeTab(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Chất lượng" }).click();
   const job = page.locator('[data-job="a1b2c3"]');
-  await expect(job).not.toHaveJSProperty("open", true);
+  await expect(job).toHaveAttribute("data-state", "closed");
   await page.getByRole("table").last().getByRole("button", { name: "Mở" }).click();
-  await expect(job).toHaveJSProperty("open", true);
+  await expect(job).toHaveAttribute("data-state", "open");
   // the gh lookup printed nothing useful; the issue monitor lists #12 as open
   await expect(job.locator('[data-link="ticket"]')).toContainText("#12 · open", { timeout: 8000 });
 });
@@ -3996,7 +4181,9 @@ test("a quick action turns a tab's work into a skill: the user picks where, only
   await expect(prompt).toContainText("~/.claude/skills/<tên>/SKILL.md");
   await dialog.getByRole("button", { name: "Điền vào tab…" }).click();
   const id = await spawnedId(page, 1);
-  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id, data: expect.stringContaining("~/.claude/skills/<tên>/SKILL.md") });
+  await expect
+    .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args))
+    .toContainEqual({ id, data: expect.stringContaining("~/.claude/skills/<tên>/SKILL.md") });
   expect((await callsTo(page, "pty_write")).some((c) => c.args.data === "\r")).toBe(false);
 });
 
@@ -4012,13 +4199,16 @@ test("a finished job's prompt carries the job, and the user records the skill by
   await boot(page, {
     agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
     jobs: JSON.stringify([testJob({ incidents: [{ kind: "live-failed", at: 1 }], closed: true, closedAt: Date.now() })]),
-    library: { iketerm: { items: [skillItem("export-csv", "/data/skills/export-csv/SKILL.md")], orchestration: null }, global: { items: [skillItem("review-checklist", "/h/.claude/skills/review-checklist/SKILL.md")], orchestration: null } },
+    library: {
+      iketerm: { items: [skillItem("export-csv", "/data/skills/export-csv/SKILL.md")], orchestration: null },
+      global: { items: [skillItem("review-checklist", "/h/.claude/skills/review-checklist/SKILL.md")], orchestration: null },
+    },
   });
   // a closed job is not on the tab's strip any more; it is reached from Chất lượng
   await openClaudeTab(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Chất lượng" }).click();
-  await page.locator('[data-job="a1b2c3"] summary').click();
+  await page.locator('[data-job="a1b2c3"]').locator('[data-slot="collapsible-trigger"]').click();
   const trace = page.locator('[data-job="a1b2c3"]').getByRole("region", { name: "Truy vết" });
   await trace.getByRole("button", { name: "Biến thành skill…" }).click();
   const dialog = page.getByRole("dialog", { name: "Biến việc này thành skill" });
@@ -4031,9 +4221,9 @@ test("a finished job's prompt carries the job, and the user records the skill by
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Chất lượng" }).click();
   const again = page.locator('[data-job="a1b2c3"]');
-  await again.locator("summary").click();
+  await again.locator('[data-slot="collapsible-trigger"]').click();
   await again.getByRole("button", { name: "Ghi nhận skill đã tạo…" }).click();
-  await again.getByLabel("Skill đã tạo").selectOption("iketerm:export-csv");
+  await pick(again.getByLabel("Skill đã tạo"), "export-csv · ikeTerm");
   await again.getByRole("button", { name: "Ghi nhận", exact: true }).click();
   await expect(again).toContainText("đã rút: export-csv (ikeTerm)");
   expect(JSON.parse((await callsTo(page, "jobs_save")).at(-1)!.args.json)[0].skills).toMatchObject([{ name: "export-csv", place: "iketerm" }]);
@@ -4043,11 +4233,16 @@ test("ikeTerm's Library lists its own skills, labels the one a job produced, and
   await boot(page, {
     agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
     jobs: JSON.stringify([testJob({ skills: [{ name: "export-csv", place: "iketerm", at: 1 }] })]),
-    library: { iketerm: { items: [skillItem("export-csv", "/data/skills/export-csv/SKILL.md"), skillItem("other", "/data/skills/other/SKILL.md")], orchestration: null } },
+    library: {
+      iketerm: { items: [skillItem("export-csv", "/data/skills/export-csv/SKILL.md"), skillItem("other", "/data/skills/other/SKILL.md")], orchestration: null },
+    },
   });
   await openClaudeTab(page);
   await openOwnLibrary(page, "Agents");
-  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Skills/ }).click();
+  await page
+    .getByRole("group", { name: "Loại" })
+    .getByRole("button", { name: /^Skills/ })
+    .click();
   const list = page.getByRole("list", { name: "Danh sách" });
   await expect(list.getByRole("button")).toHaveCount(2);
   await expect(list.getByRole("button", { name: /export-csv/ })).toContainText("từ job a1b2c3");
@@ -4060,8 +4255,20 @@ test("ikeTerm's Library lists its own skills, labels the one a job produced, and
 });
 
 // ---------- Item 4b: skills assigned to roles ----------
-const skilledFramework = (roleSkills: object[] = [{ scope: "iketerm", name: "spec-style" }, { scope: "global", name: "gone-skill" }], repoSkills: object = { "/r/app": { ba: ["fe-conventions"] } }) =>
-  JSON.stringify({ version: 1, roles: SEED_ROLES.map((r) => (r.id === "ba" ? { ...r, skills: roleSkills } : r)), workflows: SEED_WORKFLOWS, bindings: [], repoSkills });
+const skilledFramework = (
+  roleSkills: object[] = [
+    { scope: "iketerm", name: "spec-style" },
+    { scope: "global", name: "gone-skill" },
+  ],
+  repoSkills: object = { "/r/app": { ba: ["fe-conventions"] } },
+) =>
+  JSON.stringify({
+    version: 1,
+    roles: SEED_ROLES.map((r) => (r.id === "ba" ? { ...r, skills: roleSkills } : r)),
+    workflows: SEED_WORKFLOWS,
+    bindings: [],
+    repoSkills,
+  });
 const skillLibs = {
   iketerm: { items: [skillItem("spec-style", "/data/skills/spec-style/SKILL.md")], orchestration: null },
   global: { items: [skillItem("review-checklist", "/h/.claude/skills/review-checklist/SKILL.md")], orchestration: null },
@@ -4071,7 +4278,10 @@ const skillLibs = {
 test("a role carries skills of ikeTerm's library or the global folder, chosen in its editor and saved with the framework", async ({ page }) => {
   await boot(page, { library: skillLibs });
   await openOwnLibrary(page, "Agents");
-  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Developer/ }).click();
+  await page
+    .getByRole("list", { name: "Danh sách" })
+    .getByRole("button", { name: /^Developer/ })
+    .click();
   const editor = page.getByRole("region", { name: "Developer" });
   const group = editor.getByRole("group", { name: "Skill của role" });
   // only the two libraries a role may use: no repo skill is offered here
@@ -4080,22 +4290,33 @@ test("a role carries skills of ikeTerm's library or the global folder, chosen in
   await group.getByRole("button", { name: "review-checklist · global" }).click();
   await editor.getByRole("button", { name: "Lưu role" }).click();
   await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
-  expect((await savedFramework(page)).roles.find((r: any) => r.id === "dev").skills).toEqual([{ scope: "iketerm", name: "spec-style" }, { scope: "global", name: "review-checklist" }]);
+  expect((await savedFramework(page)).roles.find((r: any) => r.id === "dev").skills).toEqual([
+    { scope: "iketerm", name: "spec-style" },
+    { scope: "global", name: "review-checklist" },
+  ]);
 });
 
 test("a repo's own skills are given to roles in that repo's table only, and a role with no agent of the repo can have them", async ({ page }) => {
   await boot(page, { library: skillLibs });
   await page.getByRole("button", { name: "Cài đặt" }).click();
   await page.getByRole("button", { name: "Thư viện agent" }).click();
-  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Agents/ }).click();
+  await page
+    .getByRole("group", { name: "Loại" })
+    .getByRole("button", { name: /^Agents/ })
+    .click();
   const table = page.getByRole("region", { name: "Skill của repo cho từng role" });
   await expect(table).toContainText("Developer");
-  await table.getByRole("row", { name: /^Developer/ }).getByRole("button", { name: "fe-conventions" }).click();
+  await table
+    .getByRole("row", { name: /^Developer/ })
+    .getByRole("button", { name: "fe-conventions" })
+    .click();
   await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
   expect((await savedFramework(page)).repoSkills).toEqual({ "/r/app": { dev: ["fe-conventions"] } });
 });
 
-test("a workflow run embeds the text of each role's skills read from their files, says which could not be read, and the job keeps the list", async ({ page }) => {
+test("a workflow run embeds the text of each role's skills read from their files, says which could not be read, and the job keeps the list", async ({
+  page,
+}) => {
   await boot(page, {
     agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
     framework: skilledFramework(),
@@ -4106,7 +4327,7 @@ test("a workflow run embeds the text of each role's skills read from their files
   await page.getByRole("button", { name: "Chạy workflow" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("group", { name: "Nguồn workflow" }).getByRole("button", { name: "Của ikeTerm" }).click();
-  await dialog.getByLabel("Workflow của ikeTerm").selectOption({ label: "Ticket → MR → live test → close" });
+  await pick(dialog.getByLabel("Workflow của ikeTerm"), "Ticket → MR → live test → close");
   const skills = dialog.getByRole("group", { name: "Skill sẽ nhúng" });
   await expect(skills).toContainText("spec-style · ikeTerm");
   await expect(skills).toContainText("fe-conventions · repo");
@@ -4130,7 +4351,10 @@ test("a global skill can be imported into ikeTerm's library, and the Library say
   await page.getByRole("button", { name: "Cài đặt" }).click();
   await page.getByRole("button", { name: "Thư viện agent" }).click();
   await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "Global" }).click();
-  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Skills/ }).click();
+  await page
+    .getByRole("group", { name: "Loại" })
+    .getByRole("button", { name: /^Skills/ })
+    .click();
   const detail = page.getByRole("region", { name: "review-checklist" });
   await expect(detail).toContainText("Role Business Analyst");
   await detail.getByRole("button", { name: "Nhập vào ikeTerm" }).click();
@@ -4140,7 +4364,9 @@ test("a global skill can be imported into ikeTerm's library, and the Library say
 // ---------- Item 5: open a background session as a tab ----------
 const bgSession = (over: object = {}) => ({ sessionId: "bg1", id: "75d84dc0", pid: 4999, cwd: "/r/app", name: "probe", status: "busy", ...over });
 
-test("a background session opens as a Shell tab that types claude attach, shows the session's own status, and no longer sits on the board as a card of its own", async ({ page }) => {
+test("a background session opens as a Shell tab that types claude attach, shows the session's own status, and no longer sits on the board as a card of its own", async ({
+  page,
+}) => {
   await boot(page, { background: [bgSession()], agents: { 4999: { status: "busy", sessionId: "bg1", name: "probe" } } });
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Board" }).click();
@@ -4154,7 +4380,9 @@ test("a background session opens as a Shell tab that types claude attach, shows 
   expect(spawn.command).toEqual([]);
   const id = await spawnedId(page, before);
   // the attach command is typed once, with the Enter, into that shell
-  await expect.poll(async () => (await callsTo(page, "pty_write")).filter((c) => c.args.id === id).map((c) => c.args.data)).toEqual(["claude attach 75d84dc0\r"]);
+  await expect
+    .poll(async () => (await callsTo(page, "pty_write")).filter((c) => c.args.id === id).map((c) => c.args.data))
+    .toEqual(["claude attach 75d84dc0\r"]);
   // back on the board, the tab shows the session: its status comes from the background session, and the --bg card is gone
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await expect(page.getByRole("article", { name: "probe", exact: true })).toHaveCount(0);
@@ -4206,7 +4434,9 @@ const openTasks = async (page: Page) => {
   await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Việc", exact: true }).click();
 };
 
-test("the Tasks pane lists tickets read with gh, shows the text, and giving one opens the dialog with its text and a worktree name from the ticket", async ({ page }) => {
+test("the Tasks pane lists tickets read with gh, shows the text, and giving one opens the dialog with its text and a worktree name from the ticket", async ({
+  page,
+}) => {
   await boot(page, { exec: ghTasks, agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
   await openTasks(page);
   const row = page.getByRole("button", { name: /#12/ }).first();
@@ -4220,7 +4450,9 @@ test("the Tasks pane lists tickets read with gh, shows the text, and giving one 
   await page.getByRole("button", { name: "Giao cho agent…" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("Ticket")).toHaveValue("#12");
-  await expect(dialog.getByRole("textbox").last()).toHaveValue(/Crash khi tải file lớn \(#12\)\nhttps:\/\/github.com\/o\/r\/issues\/12\n\nSteps: upload a 2 GB file\./);
+  await expect(dialog.getByRole("textbox").last()).toHaveValue(
+    /Crash khi tải file lớn \(#12\)\nhttps:\/\/github.com\/o\/r\/issues\/12\n\nSteps: upload a 2 GB file\./,
+  );
   await dialog.getByRole("checkbox", { name: /Gửi việc dạng văn bản thường cho lead/ }).check();
   await dialog.getByRole("button", { name: "Gửi cho lead" }).click();
   // a worktree named after the ticket, and the assignment kept
@@ -4229,7 +4461,12 @@ test("the Tasks pane lists tickets read with gh, shows the text, and giving one 
 });
 
 test("a ticket already given says so when it is given again", async ({ page }) => {
-  const store = JSON.stringify({ version: 1, assignments: [{ key: "/r/app|#12", repo: "/r/app", ticket: "#12", at: Date.parse("2026-11-28T09:00:00Z"), how: "fill" }], lastWorkflow: {}, jiraRepo: {} });
+  const store = JSON.stringify({
+    version: 1,
+    assignments: [{ key: "/r/app|#12", repo: "/r/app", ticket: "#12", at: Date.parse("2026-11-28T09:00:00Z"), how: "fill" }],
+    lastWorkflow: {},
+    jiraRepo: {},
+  });
   await boot(page, { exec: ghTasks, assign: store });
   await openTasks(page);
   await expect(page.getByRole("button", { name: /#12/ }).first()).toContainText("đã giao", { timeout: 8000 });
@@ -4239,16 +4476,48 @@ test("a ticket already given says so when it is given again", async ({ page }) =
   await expect(page.getByRole("dialog").getByRole("note")).toContainText("Ticket này đã giao ngày");
 });
 
-const issueMonitor = (over: object = {}) => ({ id: "m1", name: "Issues", repo: "/r/app", kind: "issue", tool: "github", params: { events: "new" }, everySec: 15, on: true, target: null, deliver: "inbox", whenClosed: "hold", template: "{{events}}", ...over });
+const issueMonitor = (over: object = {}) => ({
+  id: "m1",
+  name: "Issues",
+  repo: "/r/app",
+  kind: "issue",
+  tool: "github",
+  params: { events: "new" },
+  everySec: 15,
+  on: true,
+  target: null,
+  deliver: "inbox",
+  whenClosed: "hold",
+  template: "{{events}}",
+  ...over,
+});
 
 test("an issue event in the Monitor inbox can be given to an agent from its card", async ({ page }) => {
-  const line = { text: "Mới: #12 Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", item: { id: "#12", title: "#12 Crash khi tải file lớn", fresh: true } };
+  const line = {
+    text: "Mới: #12 Crash khi tải file lớn",
+    url: "https://github.com/o/r/issues/12",
+    item: { id: "#12", title: "#12 Crash khi tải file lớn", fresh: true },
+  };
   await boot(page, {
     exec: ghTasks,
-    monitorsJson: JSON.stringify({ monitors: [issueMonitor()], snapshots: { m1: { "#12": { state: "|0", title: "#12 Crash khi tải file lớn" } } }, lastRun: { m1: Date.now() + 3_600_000 }, errors: {}, events: [], inbox: [{ id: "i1", monitorId: "m1", at: Date.now(), lines: [line], prompt: "x" }] }),
+    monitorsJson: JSON.stringify({
+      monitors: [issueMonitor()],
+      snapshots: { m1: { "#12": { state: "|0", title: "#12 Crash khi tải file lớn" } } },
+      lastRun: { m1: Date.now() + 3_600_000 },
+      errors: {},
+      events: [],
+      inbox: [{ id: "i1", monitorId: "m1", at: Date.now(), lines: [line], prompt: "x" }],
+    }),
   });
-  await page.getByRole("button", { name: /^Monitor/ }).first().click({ timeout: 15000 });
-  await page.getByRole("tab", { name: /Hộp thư/ }).or(page.getByRole("button", { name: /^Hộp thư/ })).first().click();
+  await page
+    .getByRole("button", { name: /^Monitor/ })
+    .first()
+    .click({ timeout: 15000 });
+  await page
+    .getByRole("tab", { name: /Hộp thư/ })
+    .or(page.getByRole("button", { name: /^Hộp thư/ }))
+    .first()
+    .click();
   await page.getByRole("button", { name: "Giao cho agent…" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("Ticket")).toHaveValue("#12", { timeout: 8000 });
@@ -4279,13 +4548,20 @@ test("a Monitor set to give new issues by itself makes a worktree and records it
   expect((await callsTo(page, "pty_write")).some((c) => String(c.args.data).includes("Crash khi tải file lớn"))).toBe(false);
 });
 
-test("the Tasks board puts each ticket in a column by where giving it stands, filters what waits for the user, and links a loose session to a ticket", async ({ page }) => {
+test("the Tasks board puts each ticket in a column by where giving it stands, filters what waits for the user, and links a loose session to a ticket", async ({
+  page,
+}) => {
   const gate = stageRun(1, { ikeJob: "a1b2c3", ikeStage: featureWf.stages[0].id, status: "GATE", gate: "Approve the spec and the plan", results: [] });
   const list = [
     { number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", state: "OPEN", labels: [] },
     { number: 13, title: "Bộ lọc ngày lệch múi giờ", url: "https://github.com/o/r/issues/13", state: "OPEN", labels: [] },
   ];
-  const store = JSON.stringify({ version: 1, assignments: [{ key: "/r/app|#12", repo: "/r/app", ticket: "#12", at: Date.now() - 1000, how: "fill", jobId: "a1b2c3" }], lastWorkflow: {}, jiraRepo: {} });
+  const store = JSON.stringify({
+    version: 1,
+    assignments: [{ key: "/r/app|#12", repo: "/r/app", ticket: "#12", at: Date.now() - 1000, how: "fill", jobId: "a1b2c3" }],
+    lastWorkflow: {},
+    jiraRepo: {},
+  });
   await boot(page, {
     exec: { ...ghTasks, "issue list": list },
     assign: store,
@@ -4312,13 +4588,17 @@ test("the Tasks board puts each ticket in a column by where giving it stands, fi
   const loose = board.getByRole("region", { name: "Phiên chưa gắn việc" });
   await expect(loose).toContainText("loose one");
   await loose.getByRole("button", { name: "Gắn vào việc…" }).click();
-  await loose.getByLabel("Việc để gắn").selectOption({ index: 1 });
+  await pick(loose.getByLabel("Việc để gắn"), /^#13 /);
   await loose.getByRole("button", { name: "Gắn", exact: true }).click();
-  await expect.poll(async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json).assignments.find((a: any) => a.cwd === "/w/other")?.key).toBe("/r/app|#13");
+  await expect
+    .poll(async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json).assignments.find((a: any) => a.cwd === "/w/other")?.key)
+    .toBe("/r/app|#13");
   await expect(column("Đang làm")).toContainText("#13");
 });
 
-test("the conversation drawer reads like a chat: markdown, framed code with Copy, pictures, folded tool calls, and a width the user drags", async ({ page }) => {
+test("the conversation drawer reads like a chat: markdown, framed code with Copy, pictures, folded tool calls, and a width the user drags", async ({
+  page,
+}) => {
   const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
   await setFake(page, {
@@ -4331,9 +4611,23 @@ test("the conversation drawer reads like a chat: markdown, framed code with Copy
           { role: "tool", text: "Read(b.ts)" },
           { role: "tool", text: "Edit(b.ts)" },
           { role: "tool", text: "Bash(npm test)" },
-          { role: "agent", text: "## Result\n\nAll **45** tests pass:\n\n- `a.ts` fixed\n- [docs](https://example.com/docs)\n\n```ts\nconst x = 1;\n```\n<img src=x onerror=\"window.__pwned = 1\">" },
+          {
+            role: "agent",
+            text: '## Result\n\nAll **45** tests pass:\n\n- `a.ts` fixed\n- [docs](https://example.com/docs)\n\n```ts\nconst x = 1;\n```\n<img src=x onerror="window.__pwned = 1">',
+          },
         ],
-        runs: [{ id: "u1", prompt: "Look", started: "2026-11-25T10:00:00Z", last: "2026-11-25T10:01:00Z", outputTokens: 1, inputTokens: 1, tools: 4, agentCalls: [] }],
+        runs: [
+          {
+            id: "u1",
+            prompt: "Look",
+            started: "2026-11-25T10:00:00Z",
+            last: "2026-11-25T10:01:00Z",
+            outputTokens: 1,
+            inputTokens: 1,
+            tools: 4,
+            agentCalls: [],
+          },
+        ],
       },
     },
   } as any);
@@ -4365,6 +4659,12 @@ test("the conversation drawer reads like a chat: markdown, framed code with Copy
   await expect(convo.getByTitle("Read(a.ts)")).toHaveCount(0);
   await convo.getByRole("button", { name: /4 lệnh/ }).click();
   await expect(convo.getByTitle("Read(a.ts)")).toBeVisible();
+  // CLI shows the session's own terminal, borrowed from its pane, and gives it back when it closes
+  await page.getByRole("group", { name: "Cách xem hội thoại" }).getByRole("button", { name: "CLI" }).click();
+  await expect(page.getByLabel("Terminal của phiên").locator(".xterm")).toBeVisible();
+  await page.getByRole("group", { name: "Cách xem hội thoại" }).getByRole("button", { name: "Chat" }).click();
+  await expect(page.getByLabel("Terminal của phiên")).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("iketerm.conversationMode"))).toBe("chat");
   // the drawer's width is dragged from its left edge and kept
   const drawer = page.getByRole("complementary", { name: "Chi tiết" });
   const before = (await drawer.boundingBox())!.width;
@@ -4378,7 +4678,17 @@ test("the conversation drawer reads like a chat: markdown, framed code with Copy
 });
 
 // ---------- Item 7: board columns with handlers ----------
-const colOf = (id: string, name: string, over: object = {}) => ({ id, name, role: null, statuses: [], handler: { kind: "none" }, setStatus: "", auto: false, max: 2, ...over });
+const colOf = (id: string, name: string, over: object = {}) => ({
+  id,
+  name,
+  role: null,
+  statuses: [],
+  handler: { kind: "none" },
+  setStatus: "",
+  auto: false,
+  max: 2,
+  ...over,
+});
 const boardFw = (cols: object[]) => JSON.stringify({ version: 1, roles: SEED_ROLES, workflows: SEED_WORKFLOWS, bindings: [], boards: { "/r/app": cols } });
 const twoIssues = [
   { number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", state: "OPEN", labels: [] },
@@ -4392,35 +4702,59 @@ const openBoard = async (page: Page) => {
 const card = (board: ReturnType<Page["locator"]>, key: string) => board.locator(`[data-ticket="${key}"]`);
 
 test("dropping a card on a column that carries a workflow opens the Give dialog on that workflow", async ({ page }) => {
-  const cols = [colOf("todo", "Chưa giao", { role: "todo" }), colOf("work", "Đang làm", { role: "doing", handler: { kind: "workflow", choice: { source: "iketerm", id: "feature-delivery" }, stage: null } })];
+  const cols = [
+    colOf("todo", "Chưa giao", { role: "todo" }),
+    colOf("work", "Đang làm", { role: "doing", handler: { kind: "workflow", choice: { source: "iketerm", id: "feature-delivery" }, stage: null } }),
+  ];
   await boot(page, { exec: { ...ghTasks, "issue list": twoIssues }, framework: boardFw(cols) });
   const board = await openBoard(page);
   await expect(board.getByRole("region", { name: "Đang làm", exact: true })).toContainText("▶ Ticket → MR → live test → close", { timeout: 8000 });
   await card(board, "#13").dragTo(board.getByRole("region", { name: "Đang làm", exact: true }));
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("Ticket")).toHaveValue("#13");
-  await expect(dialog.getByLabel("Workflow của ikeTerm")).toHaveValue("feature-delivery");
+  await expect(dialog.getByLabel("Workflow của ikeTerm")).toContainText("Ticket → MR → live test → close");
   // the card is in the column the user chose, kept in ikeTerm's data
   await expect.poll(async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json).placed).toEqual({ "/r/app|#13": "work" });
 });
 
 test("dropping a card on a column with an instruction types it into the card's tab, unsent", async ({ page }) => {
-  const cols = [colOf("todo", "Chưa giao", { role: "todo" }), colOf("work", "Đang làm", { role: "doing" }), colOf("rev", "Cần review", { handler: { kind: "prompt", text: "Review the diff of this branch." } })];
-  const store = JSON.stringify({ version: 1, assignments: [{ key: "/r/app|#12", repo: "/r/app", ticket: "#12", at: Date.now() - 1000, how: "fill", cwd: "/r/app" }], lastWorkflow: {}, jiraRepo: {} });
-  await boot(page, { exec: { ...ghTasks, "issue list": twoIssues }, framework: boardFw(cols), assign: store, agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  const cols = [
+    colOf("todo", "Chưa giao", { role: "todo" }),
+    colOf("work", "Đang làm", { role: "doing" }),
+    colOf("rev", "Cần review", { handler: { kind: "prompt", text: "Review the diff of this branch." } }),
+  ];
+  const store = JSON.stringify({
+    version: 1,
+    assignments: [{ key: "/r/app|#12", repo: "/r/app", ticket: "#12", at: Date.now() - 1000, how: "fill", cwd: "/r/app" }],
+    lastWorkflow: {},
+    jiraRepo: {},
+  });
+  await boot(page, {
+    exec: { ...ghTasks, "issue list": twoIssues },
+    framework: boardFw(cols),
+    assign: store,
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+  });
   await openClaudeTab(page);
   const board = await openBoard(page);
   await expect(card(board, "#12")).toBeVisible({ timeout: 8000 });
   await card(board, "#12").dragTo(board.getByRole("region", { name: "Cần review", exact: true }));
   const id = await spawnedId(page, 1);
-  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id, data: "\x1b[200~Review the diff of this branch.\x1b[201~" });
+  await expect
+    .poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args))
+    .toContainEqual({ id, data: "\x1b[200~Review the diff of this branch.\x1b[201~" });
   expect((await callsTo(page, "pty_write")).some((c) => c.args.data === "\r")).toBe(false);
 });
 
 test("a column that sets a status asks first, does exactly that once on confirmation, and a refusal leaves the card where it was", async ({ page }) => {
   const cols = [colOf("todo", "Chưa giao", { role: "todo" }), colOf("done", "Xong", { role: "done", setStatus: "closed" })];
   const store = JSON.stringify({ version: 1, assignments: [], lastWorkflow: {}, jiraRepo: {}, statusWrites: true });
-  await boot(page, { exec: { ...ghTasks, "issue list": twoIssues }, execFail: { "gh issue close 13": "HTTP 403: Must have admin rights" }, framework: boardFw(cols), assign: store });
+  await boot(page, {
+    exec: { ...ghTasks, "issue list": twoIssues },
+    execFail: { "gh issue close 13": "HTTP 403: Must have admin rights" },
+    framework: boardFw(cols),
+    assign: store,
+  });
   const board = await openBoard(page);
   await expect(card(board, "#13")).toBeVisible({ timeout: 8000 });
   await card(board, "#13").dragTo(board.getByRole("region", { name: "Xong", exact: true }));
@@ -4458,13 +4792,15 @@ test("the columns of a repo are edited in a dialog and kept in ikeTerm's own dat
   await expect(dialog.getByRole("region", { name: "Đang làm" })).toBeVisible();
   await dialog.getByRole("button", { name: "Thêm cột" }).click();
   await dialog.getByRole("region", { name: "Cột mới" }).getByLabel("Tên cột").fill("Test live");
-  await dialog.getByRole("region", { name: "Test live" }).getByLabel("Việc xử lý", { exact: true }).selectOption("prompt");
+  await pick(dialog.getByRole("region", { name: "Test live" }).getByLabel("Việc xử lý", { exact: true }), "Chỉ dẫn gõ vào tab của thẻ");
   // a prompt column needs its text before it can be saved
   await expect(dialog.getByRole("alert")).toContainText("Cột có chỉ dẫn nhưng chưa viết: Test live");
   await expect(dialog.getByRole("button", { name: "Lưu" })).toBeDisabled();
   await dialog.getByRole("region", { name: "Test live" }).getByLabel("Chỉ dẫn của cột").fill("Walk the criteria on the live site.");
   await dialog.getByRole("button", { name: "Lưu" }).click();
-  await expect.poll(async () => (await savedFramework(page)).boards["/r/app"].map((c: any) => c.name)).toEqual(["Chưa giao", "Đang làm", "Chờ duyệt", "Xong", "Test live"]);
+  await expect
+    .poll(async () => (await savedFramework(page)).boards["/r/app"].map((c: any) => c.name))
+    .toEqual(["Chưa giao", "Đang làm", "Chờ duyệt", "Xong", "Test live"]);
   await expect(page.getByRole("region", { name: "Bảng việc" }).getByRole("region", { name: "Test live", exact: true })).toContainText("⌨");
 });
 
@@ -4476,7 +4812,9 @@ test("confirming a status moves the card, and only that command ran", async ({ p
   await expect(card(board, "#13")).toBeVisible({ timeout: 8000 });
   await card(board, "#13").dragTo(board.getByRole("region", { name: "Xong", exact: true }));
   await page.getByRole("dialog").getByRole("button", { name: "Xác nhận và chạy" }).click();
-  await expect.poll(async () => (await callsTo(page, "monitor_exec")).filter((c) => c.args.argv.includes("close")).map((c) => c.args.argv)).toEqual([["gh", "issue", "close", "13"]]);
+  await expect
+    .poll(async () => (await callsTo(page, "monitor_exec")).filter((c) => c.args.argv.includes("close")).map((c) => c.args.argv))
+    .toEqual([["gh", "issue", "close", "13"]]);
   await expect(board.getByRole("region", { name: "Xong", exact: true })).toContainText("#13");
   await expect.poll(async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json).placed).toEqual({ "/r/app|#13": "done" });
   // nothing else was written to the tracker: no comment, no label, no edit
@@ -4485,16 +4823,49 @@ test("confirming a status moves the card, and only that command ran", async ({ p
 
 test("a column set to run by itself acts when the tracker moves a ticket into its status, under its cap", async ({ page }) => {
   test.setTimeout(75_000);
-  const cols = [colOf("todo", "Chưa giao", { role: "todo", statuses: ["open"] }), colOf("qa", "Test live", { statuses: ["closed"], handler: { kind: "workflow", choice: { source: "lead" }, stage: null }, auto: true, max: 1 })];
-  const monitor = { id: "m1", name: "Issues", repo: "/r/app", kind: "issue", tool: "github", params: { events: "new" }, everySec: 15, on: true, target: null, deliver: "inbox", whenClosed: "hold", template: "{{events}}" };
-  const issue = (n: number, state: string) => ({ number: n, title: `Issue ${n}`, url: `https://github.com/o/r/issues/${n}`, state, labels: [], comments: [], author: { login: "x" } });
+  const cols = [
+    colOf("todo", "Chưa giao", { role: "todo", statuses: ["open"] }),
+    colOf("qa", "Test live", { statuses: ["closed"], handler: { kind: "workflow", choice: { source: "lead" }, stage: null }, auto: true, max: 1 }),
+  ];
+  const monitor = {
+    id: "m1",
+    name: "Issues",
+    repo: "/r/app",
+    kind: "issue",
+    tool: "github",
+    params: { events: "new" },
+    everySec: 15,
+    on: true,
+    target: null,
+    deliver: "inbox",
+    whenClosed: "hold",
+    template: "{{events}}",
+  };
+  const issue = (n: number, state: string) => ({
+    number: n,
+    title: `Issue ${n}`,
+    url: `https://github.com/o/r/issues/${n}`,
+    state,
+    labels: [],
+    comments: [],
+    author: { login: "x" },
+  });
   await boot(page, {
     exec: { ...ghTasks, "issue list": [issue(12, "OPEN"), issue(13, "OPEN")] },
     framework: boardFw(cols),
-    monitorsJson: JSON.stringify({ monitors: [monitor], snapshots: { m1: { "#12": { state: "|0", title: "#12 Issue 12" }, "#13": { state: "|0", title: "#13 Issue 13" } } }, lastRun: {}, errors: {}, events: [], inbox: [] }),
+    monitorsJson: JSON.stringify({
+      monitors: [monitor],
+      snapshots: { m1: { "#12": { state: "|0", title: "#12 Issue 12" }, "#13": { state: "|0", title: "#13 Issue 13" } } },
+      lastRun: {},
+      errors: {},
+      events: [],
+      inbox: [],
+    }),
   });
   // the first read is only noted: nothing happens for tickets already in their status
-  await expect.poll(async () => (await callsTo(page, "monitor_exec")).filter((c) => c.args.argv.slice(0, 3).join(" ") === "gh issue list").length, { timeout: 20000 }).toBeGreaterThan(0);
+  await expect
+    .poll(async () => (await callsTo(page, "monitor_exec")).filter((c) => c.args.argv.slice(0, 3).join(" ") === "gh issue list").length, { timeout: 20000 })
+    .toBeGreaterThan(0);
   expect(await callsTo(page, "worktree_add")).toEqual([]);
   // then the tracker moves both tickets into the column's status: the cap of 1 lets one through
   await setFake(page, { exec: { ...ghTasks, "issue list": [issue(12, "CLOSED"), issue(13, "CLOSED")] } });
@@ -4502,4 +4873,29 @@ test("a column set to run by itself acts when the tracker moves a ticket into it
   const saved = async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json);
   await expect.poll(async () => Object.values((await saved()).placed ?? {})).toEqual(["qa"]);
   expect((await saved()).assignments.filter((a: any) => a.auto).length).toBe(1);
+});
+
+test("the Tasks list loads the next page when its end comes into view, the toolbar and search stay in sight, and a Jira ticket with no repo says so", async ({
+  page,
+}) => {
+  const many = (from: number, n: number) =>
+    Array.from({ length: n }, (_, i) => ({ key: `HBA-${from + i}`, fields: { summary: `Ticket ${from + i}`, status: { name: "To Do" }, labels: [] } }));
+  await boot(page, {
+    jira: { host: "acme.atlassian.net", flavor: "cloud", email: "a@b.c" },
+    exec: {
+      "git remote get-url": "git@github.com:o/r.git",
+      "nextPageToken=p2": { issues: many(51, 10), isLast: true },
+      "search/jql": { issues: many(1, 50), nextPageToken: "p2", isLast: false },
+    },
+  } as any);
+  await page.setViewportSize({ width: 1500, height: 800 });
+  await openTasks(page);
+  const list = page.getByRole("region", { name: "Danh sách việc" });
+  await expect(list.locator("[data-ticket]")).toHaveCount(50, { timeout: 8000 });
+  await expect(page.getByRole("region", { name: "Chi tiết việc" })).toContainText("chưa gắn repo");
+  await list.locator('[data-ticket="HBA-50"]').scrollIntoViewIfNeeded();
+  await expect(list.locator("[data-ticket]")).toHaveCount(60, { timeout: 8000 });
+  // after scrolling, the way of looking and the search box are still on screen
+  await expect(page.getByRole("group", { name: "Cách xem", exact: true })).toBeInViewport();
+  await expect(page.getByRole("textbox", { name: "Tìm việc" })).toBeInViewport();
 });

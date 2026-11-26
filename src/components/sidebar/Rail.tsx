@@ -59,7 +59,9 @@ export function Rail({ groups, repo, tabs, agents, waitingCount, onSelectRepo, o
             .sort((a, b) => (RANK_BADGE[a.status] ?? 2) - (RANK_BADGE[b.status] ?? 2))[0];
           const badge = urgent && (needsYou(urgent) || urgent.status === "busy") ? urgent : undefined;
           return (
-            <button
+            <Button
+              variant="row"
+              size="row"
               key={g.path ?? "none"}
               type="button"
               aria-label={`${g.label}, ${tr("{count} tab", { count: mine.length })}`}
@@ -67,7 +69,7 @@ export function Rail({ groups, repo, tabs, agents, waitingCount, onSelectRepo, o
               title={g.path ?? g.label}
               onClick={() => onSelectRepo(g.path)}
               className={cn(
-                "relative flex size-10 shrink-0 items-center justify-center rounded-xl bg-sidebar-accent text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground",
+                "p-0 relative flex size-10 shrink-0 items-center justify-center rounded-xl bg-sidebar-accent text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground",
                 g.path === repo && "text-foreground outline-2 outline-offset-2 outline-primary",
               )}
             >
@@ -77,7 +79,7 @@ export function Rail({ groups, repo, tabs, agents, waitingCount, onSelectRepo, o
                   <AgentDot agent={badge} />
                 </span>
               )}
-            </button>
+            </Button>
           );
         })}
       </nav>

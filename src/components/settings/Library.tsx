@@ -1,7 +1,9 @@
+import { PickSelect } from "@/components/PickSelect";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
 import { basename } from "@/lib/worktrees";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -30,8 +32,6 @@ const KINDS = [
 ] as const;
 type KindId = (typeof KINDS)[number]["id"];
 const EMPTY: Library = { items: [], orchestration: null };
-
-const seg = "rounded-md px-3 py-1 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground";
 
 type Props = {
   repos: string[];
@@ -154,34 +154,24 @@ export function LibrarySection({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div role="group" aria-label={tr("Phạm vi")} className="inline-flex rounded-lg border p-0.5">
-          {SCOPES.map((s) => (
-            <button key={s.id} type="button" aria-pressed={scope === s.id} onClick={() => setScope(s.id)} className={seg}>
-              {s.label}
-            </button>
-          ))}
-        </div>
+        <Segmented value={scope} onChange={setScope} label={tr("Phạm vi")} options={SCOPES.map((s) => [s.id, s.label] as const)} />
         {scope === "repo" && (
-          <select
-            aria-label={tr("Repo")}
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
-            className="h-8 max-w-56 rounded-lg border bg-background px-2 text-xs"
-          >
-            {repos.map((r) => (
-              <option key={r} value={r}>
-                {basename(r)}
-              </option>
-            ))}
-          </select>
+          <PickSelect label={tr("Repo")} className="max-w-56" value={target} onChange={setTarget} options={repos.map((r) => [r, basename(r)] as const)} />
         )}
-        <div role="group" aria-label={tr("Loại")} className="inline-flex rounded-lg border p-0.5">
-          {KINDS.map((k) => (
-            <button key={k.id} type="button" aria-pressed={kind === k.id} onClick={() => setKind(k.id)} className={seg}>
-              {k.label} <span className="text-muted-foreground/70">{count(k.id)}</span>
-            </button>
-          ))}
-        </div>
+        <Segmented
+          value={kind}
+          onChange={setKind}
+          label={tr("Loại")}
+          options={KINDS.map(
+            (k) =>
+              [
+                k.id,
+                <>
+                  {k.label} <span className="text-muted-foreground/70">{count(k.id)}</span>
+                </>,
+              ] as const,
+          )}
+        />
         <Input
           aria-label={tr("Lọc")}
           value={query}
@@ -244,14 +234,13 @@ export function LibrarySection({
             )}
             {list.map((i) => (
               <li key={i.path + i.name} className="border-b last:border-b-0">
-                <button
+                <Button
                   type="button"
+                  variant="row"
+                  size="row"
                   aria-current={i === item}
                   onClick={() => setPicked(i.path + i.name)}
-                  className={cn(
-                    "flex w-full cursor-pointer flex-col gap-0.5 px-3 py-2 text-left hover:bg-muted/50",
-                    i === item && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]",
-                  )}
+                  className={cn("flex w-full flex-col gap-0.5", i === item && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]")}
                 >
                   <span className="flex items-center gap-1.5">
                     <span className="truncate text-[13px] font-semibold">{i.name}</span>
@@ -267,7 +256,7 @@ export function LibrarySection({
                     )}
                   </span>
                   <span className="truncate text-xs text-muted-foreground">{i.description}</span>
-                </button>
+                </Button>
               </li>
             ))}
           </ul>

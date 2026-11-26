@@ -59,26 +59,23 @@ export function OpenFile({ c }: { c: ChangesState }) {
                   f === file ? "bg-terminal text-foreground shadow-[inset_0_2px_0_var(--primary)]" : "text-muted-foreground",
                 )}
               >
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="default"
                   role="tab"
                   aria-selected={f === file}
                   title={f}
-                  className="flex items-center gap-1.5 py-1.5 pr-1 pl-3"
+                  className="flex items-center gap-1.5 h-auto px-3 py-1.5"
                   onClick={() => setFile(f)}
                 >
                   <FileIcon name={basename(f)} />
                   <span className={cn(status(f) && COLOR[status(f)!])}>{basename(f)}</span>
                   {status(f) && <span className={cn("font-mono", COLOR[status(f)!])}>{status(f)}</span>}
-                </button>
-                <button
-                  type="button"
-                  aria-label={tr("Đóng {file}", { file: f })}
-                  className="mr-1 rounded px-1 hover:bg-sidebar-accent"
-                  onClick={() => closeFile(f)}
-                >
+                </Button>
+                <Button type="button" variant="ghost" size="icon-xs" aria-label={tr("Đóng {file}", { file: f })} className="mr-1" onClick={() => closeFile(f)}>
                   <X className="size-3" />
-                </button>
+                </Button>
               </div>
             ))}
           </div>
@@ -253,14 +250,16 @@ export function OpenFile({ c }: { c: ChangesState }) {
                         <div className="my-0.5 flex items-start gap-1.5 rounded bg-amber-500/15 px-2 py-1 font-sans text-xs whitespace-normal text-amber-300">
                           <MessageSquarePlus className="mt-0.5 size-3 shrink-0" />
                           <span className="min-w-0 flex-1">{mine.text}</span>
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon-xs"
                             aria-label={tr("Xóa nhận xét")}
                             className="shrink-0 opacity-70 hover:opacity-100"
                             onClick={() => setComments((c) => c.filter((x) => x !== mine))}
                           >
                             <X className="size-3" />
-                          </button>
+                          </Button>
                         </div>
                       )}
                     </div>

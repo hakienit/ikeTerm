@@ -1,3 +1,4 @@
+import { Table, TableBody, TableCell, TableHead, TableRow } from "@/components/ui/table";
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { Bell, Check, Minus, Plus } from "lucide-react";
@@ -168,25 +169,25 @@ export function ShortcutsSection() {
   return (
     <Card>
       <SettingRow title={tr("Phím tắt")} description={tr("Phím tắt chỉ chạy khi trang Cài đặt đóng.")} keywords="keyboard shortcut phim tat hotkey" stacked>
-        <table className="w-full text-sm">
+        <Table className="w-full text-sm">
           {SHORTCUTS.map((g) => (
-            <tbody key={g.group}>
-              <tr>
-                <th colSpan={2} className="pt-3 pb-1 text-left text-xs font-medium text-muted-foreground">
+            <TableBody key={g.group}>
+              <TableRow>
+                <TableHead colSpan={2} className="pt-3 pb-1 text-left text-xs font-medium text-muted-foreground">
                   {tr(g.group)}
-                </th>
-              </tr>
+                </TableHead>
+              </TableRow>
               {g.items.map(([what, keys]) => (
-                <tr key={what} className="border-t first:border-t-0">
-                  <td className="py-1.5">{tr(what)}</td>
-                  <td className="py-1.5 text-right">
+                <TableRow key={what} className="border-t first:border-t-0">
+                  <TableCell className="py-1.5">{tr(what)}</TableCell>
+                  <TableCell className="py-1.5 text-right">
                     <Kbd>{keys}</Kbd>
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
+            </TableBody>
           ))}
-        </table>
+        </Table>
       </SettingRow>
     </Card>
   );

@@ -53,9 +53,11 @@ export function TabRow({
         active && "bg-sidebar-accent text-foreground shadow-[inset_2px_0_0_var(--primary)]",
       )}
     >
-      <button
+      <Button
+        variant="row"
+        size="row"
         type="button"
-        className="flex min-w-0 flex-1 items-start gap-2.5 py-2.5 text-left"
+        className="p-0 hover:bg-transparent flex min-w-0 flex-1 items-start gap-2.5 py-2.5 text-left"
         title={`${tab.title}\n${tr("Bấm đúp để đổi tên. Kéo vào lưới pane để mở cạnh nhau.")}`}
         onClick={() => onSelect(tab)}
         onPointerDown={onDrag ? (e) => onDrag(tab, e) : undefined}
@@ -102,7 +104,7 @@ export function TabRow({
         )}
         {tab.muted && <BellOff role="img" aria-label={tr("Đã tắt thông báo")} className="size-3.5 shrink-0" />}
         <span className="mt-0.5 flex shrink-0">{tab.exited ? <span className="text-xs">{tr("đã thoát")}</span> : <AgentDot agent={agent} />}</span>
-      </button>
+      </Button>
       {/* Hover actions float over the row's end, so they take no width from the name. Invisible, they take no clicks either. */}
       <div
         className={cn(

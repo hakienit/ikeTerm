@@ -1,7 +1,9 @@
+import { PickSelect } from "@/components/PickSelect";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { jobStages, type Job, type RunLike } from "@/lib/jobs";
 import { tr } from "@/lib/i18n";
 import { skillPrompt, type SkillPlace } from "@/lib/skillPrompt";
@@ -63,28 +65,29 @@ export function SkillDialog({ job, jobRuns, tab, tabs, onClose, onFill }: Props)
           ) : (
             <label className="flex items-center gap-2">
               {tr("Việc vừa làm của tab")}
-              <select className="h-8 rounded-lg border bg-background px-2" value={picked} onChange={(e) => setPicked(e.target.value)}>
-                {tabs.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.repo ? `${basename(t.repo)} · ` : ""}
-                    {t.title}
-                  </option>
-                ))}
-              </select>
+              <PickSelect
+                label={tr("Việc vừa làm của tab")}
+                className="w-64"
+                value={picked}
+                onChange={setPicked}
+                options={tabs.map((t) => [t.id, `${t.repo ? `${basename(t.repo)} · ` : ""}${t.title}`] as const)}
+              />
             </label>
           )}
         </section>
-        <section role="radiogroup" aria-label={tr("Skill lưu ở đâu")} className="grid gap-1.5 text-xs">
+        <section className="grid gap-1.5 text-xs">
           <b className="text-sm">{tr("Skill lưu ở đâu")}</b>
-          {options.map((o) => (
-            <label key={o.id} className={cn("flex cursor-pointer items-start gap-2 rounded-xl border p-2.5", place === o.id && "border-ring bg-ring/8")}>
-              <input type="radio" name="skill-place" className="mt-0.5" checked={place === o.id} onChange={() => setPlace(o.id)} />
-              <span>
-                <b>{o.name}</b> <code className="break-all text-[11px]">{o.path}</code>
-                <span className="block text-muted-foreground">{o.note}</span>
-              </span>
-            </label>
-          ))}
+          <RadioGroup value={place} onValueChange={(v) => setPlace(v as SkillPlace)} aria-label={tr("Skill lưu ở đâu")}>
+            {options.map((o) => (
+              <label key={o.id} className={cn("flex cursor-pointer items-start gap-2 rounded-xl border p-2.5", place === o.id && "border-ring bg-ring/8")}>
+                <RadioGroupItem value={o.id} className="mt-0.5" />
+                <span>
+                  <b>{o.name}</b> <code className="break-all text-[11px]">{o.path}</code>
+                  <span className="block text-muted-foreground">{o.note}</span>
+                </span>
+              </label>
+            ))}
+          </RadioGroup>
           <span className="text-muted-foreground">
             {place === "iketerm"
               ? tr("Tab không bỏ qua quyền thì Claude Code hỏi quyền ghi ngoài thư mục làm việc, hoặc gõ /add-dir {dir} trong tab một lần.", {

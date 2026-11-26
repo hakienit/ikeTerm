@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { fillTemplate, pathGet, ruleMatches, type GateAction, type GateRule } from "@/lib/gates";
@@ -26,7 +27,19 @@ const blank = (workflow: string): Draft => ({
  * three buttons that prefill a prompt. A repo names its own fields, so ikeTerm guesses none. Saved in ikeTerm, never
  * in the repo.
  */
-export function GateRules({ repo, workflow, rules, onSave, onError }: { repo: string; workflow: string; rules: GateRule[]; onSave: (next: GateRule[]) => Promise<void>; onError: (m: string) => void }) {
+export function GateRules({
+  repo,
+  workflow,
+  rules,
+  onSave,
+  onError,
+}: {
+  repo: string;
+  workflow: string;
+  rules: GateRule[];
+  onSave: (next: GateRule[]) => Promise<void>;
+  onError: (m: string) => void;
+}) {
   const mine = rules.filter((r) => r.workflow === workflow && (r.repo === repo || r.repo === null));
   const [draft, setDraft] = useState<Draft | null>(null);
   const [sample, setSample] = useState("");
@@ -71,7 +84,9 @@ export function GateRules({ repo, workflow, rules, onSave, onError }: { repo: st
       <h4 className="text-[13px] font-semibold">
         {tr("Luật gate")} <span className="font-normal text-muted-foreground">· {tr("lưu trong ikeTerm, không ghi vào repo")}</span>
       </h4>
-      {mine.length === 0 && !draft && <p className="text-xs text-muted-foreground">{tr("Chưa có luật: run xong chỉ hiện Xong. Tên trường do repo tự đặt, ikeTerm không đoán.")}</p>}
+      {mine.length === 0 && !draft && (
+        <p className="text-xs text-muted-foreground">{tr("Chưa có luật: run xong chỉ hiện Xong. Tên trường do repo tự đặt, ikeTerm không đoán.")}</p>
+      )}
       {mine.map((r) => (
         <div key={r.id} className="rounded-lg border bg-background px-3 py-2 text-xs">
           <div className="flex items-center gap-2">
@@ -133,17 +148,29 @@ export function GateRules({ repo, workflow, rules, onSave, onError }: { repo: st
           </div>
           <div className="grid gap-2">
             <span className="text-xs text-muted-foreground">
-              {tr("Nút chạy tiếp (tối đa {max}). Prompt điền vào ô nhập, bạn sửa rồi Enter. Biến: {{workflow}} {{runId}} {{result.đường.dẫn}}", { max: MAX_ACTIONS })}
+              {tr("Nút chạy tiếp (tối đa {max}). Prompt điền vào ô nhập, bạn sửa rồi Enter. Biến: {{workflow}} {{runId}} {{result.đường.dẫn}}", {
+                max: MAX_ACTIONS,
+              })}
             </span>
             {draft.actions.map((a, i) => (
               <div key={i} className="grid gap-1.5 rounded-lg border p-2">
                 <div className="flex items-center gap-2">
-                  <Input className="w-40" aria-label={tr("Tên nút {n}", { n: i + 1 })} value={a.label} onChange={(e) => setAction(i, { label: e.target.value })} />
+                  <Input
+                    className="w-40"
+                    aria-label={tr("Tên nút {n}", { n: i + 1 })}
+                    value={a.label}
+                    onChange={(e) => setAction(i, { label: e.target.value })}
+                  />
                   <Button type="button" size="xs" variant="ghost" onClick={() => patch({ actions: draft.actions.filter((_, j) => j !== i) })}>
                     {tr("Bỏ nút")}
                   </Button>
                 </div>
-                <Textarea rows={2} aria-label={tr("Prompt của nút {n}", { n: i + 1 })} value={a.prompt} onChange={(e) => setAction(i, { prompt: e.target.value })} />
+                <Textarea
+                  rows={2}
+                  aria-label={tr("Prompt của nút {n}", { n: i + 1 })}
+                  value={a.prompt}
+                  onChange={(e) => setAction(i, { prompt: e.target.value })}
+                />
               </div>
             ))}
             {draft.actions.length < MAX_ACTIONS && (
@@ -155,7 +182,7 @@ export function GateRules({ repo, workflow, rules, onSave, onError }: { repo: st
             )}
           </div>
           <label className="flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={draft.everyRepo} onChange={(e) => patch({ everyRepo: e.target.checked })} />
+            <Checkbox checked={draft.everyRepo} onCheckedChange={(v) => patch({ everyRepo: v === true })} />
             {tr("Áp dụng cho mọi repo có workflow cùng tên")}
           </label>
           <label className="grid gap-1 text-xs text-muted-foreground">
@@ -182,7 +209,8 @@ export function GateRules({ repo, workflow, rules, onSave, onError }: { repo: st
                 </>
               ) : (
                 <>
-                  <b className="text-state-error">✕ {tr("Không khớp")}</b> · <code className="font-mono">{draft.field}</code> = {JSON.stringify(pathGet(parsed.value, draft.field) ?? null)}
+                  <b className="text-state-error">✕ {tr("Không khớp")}</b> · <code className="font-mono">{draft.field}</code> ={" "}
+                  {JSON.stringify(pathGet(parsed.value, draft.field) ?? null)}
                 </>
               )}
             </div>

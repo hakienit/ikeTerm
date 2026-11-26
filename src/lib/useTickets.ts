@@ -1,11 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { tr } from "@/lib/i18n";
 import type { JiraConfig, Monitor } from "@/lib/monitor";
-import { detailRequest, listRequest, parseDetail, parseList, type Ticket, type TicketDetail, type TicketScope, type TicketSource } from "@/lib/tickets";
+import {
+  detailRequest,
+  jiraNext,
+  listRequest,
+  parseDetail,
+  parseList,
+  PAGE_SIZE,
+  type Page,
+  type Ticket,
+  type TicketDetail,
+  type TicketScope,
+  type TicketSource,
+} from "@/lib/tickets";
 import { ticketRef } from "@/lib/trace";
 import { envOf, execIn } from "@/lib/useJobTrace";
 
 const MAX_REPOS = 12;
+/** At most this many pages of 50 of one list. */
+const MAX_PAGES = 10;
 const SOURCES: TicketSource[] = ["github", "gitlab"];
 
 /** Runs one request and returns its text, or throws the reason. */
@@ -40,6 +54,10 @@ export function useTickets({
   const [errors, setErrors] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [at, setAt] = useState<number | null>(null);
+  /** Pages read of each list; scrolling to the end asks for one more while a list may hold more. */
+  const [pages, setPages] = useState(1);
+  const [more, setMore] = useState(false);
+  useEffect(() => setPages(1), [scope]);
   const token = useRef(0);
   const reposKey = repos.slice(0, MAX_REPOS).join("|");
   const cue = useMemo(() => monitors.filter((m) => m.on && m.kind === "issue").reduce((n, m) => Math.max(n, lastRun[m.id] ?? 0), 0), [monitors, lastRun]);
@@ -49,12 +67,27 @@ export function useTickets({
     setLoading(true);
     const found: Ticket[] = [];
     const errs: string[] = [];
+    let full = false;
     const jobs: Promise<void>[] = repos.slice(0, MAX_REPOS).map(async (repo) => {
       try {
         const env = await envOf(repo, jira);
         for (const source of SOURCES) {
-          const req = listRequest(source, env, scope);
-          if (req) found.push(...parseList(source, env, await run(repo, req), repo));
+          if (source === "github") {
+            const req = listRequest(source, env, scope, { n: pages - 1 });
+            if (!req) continue;
+            const got = parseList(source, env, await run(repo, req), repo);
+            found.push(...got);
+            if (got.length >= pages * PAGE_SIZE) full = true;
+            continue;
+          }
+          for (let n = 0; n < pages; n++) {
+            const req = listRequest(source, env, scope, { n });
+            if (!req) break;
+            const got = parseList(source, env, await run(repo, req), repo);
+            found.push(...got);
+            if (got.length < PAGE_SIZE) break;
+            if (n === pages - 1) full = true;
+          }
         }
       } catch (e) {
         errs.push(`${repo.split("/").pop()}: ${e instanceof Error ? e.message : String(e)}`);
@@ -64,8 +97,15 @@ export function useTickets({
       jobs.push(
         (async () => {
           try {
-            const req = listRequest("jira", { jira, host: null }, scope);
-            if (req) found.push(...parseList("jira", { jira, host: null }, await run(repos[0] ?? "", req), null));
+            let page: Page | null = { n: 0 };
+            while (page && page.n < pages) {
+              const req = listRequest("jira", { jira, host: null }, scope, page);
+              if (!req) break;
+              const out = await run(repos[0] ?? "", req);
+              found.push(...parseList("jira", { jira, host: null }, out, null));
+              page = jiraNext(out, page);
+            }
+            if (page) full = true;
           } catch (e) {
             errs.push(`Jira: ${e instanceof Error ? e.message : String(e)}`);
           }
@@ -74,16 +114,20 @@ export function useTickets({
     }
     await Promise.all(jobs);
     if (mine !== token.current) return; // a newer read has started
-    setTickets(found);
+    // a ticket read twice (gh re-reads earlier pages) is listed once
+    const seen = new Set<string>();
+    setTickets(found.filter((t) => !seen.has(`${t.source}|${t.repo}|${t.key}`) && !!seen.add(`${t.source}|${t.repo}|${t.key}`)));
+    setMore(full && pages < MAX_PAGES);
     setErrors(errs);
     setAt(Date.now());
     setLoading(false);
-  }, [reposKey, jira, scope]);
+  }, [reposKey, jira, scope, pages]);
 
   useEffect(() => {
     if (active) void load();
   }, [active, load, cue]);
-  return { tickets, errors, loading, at, reload: load };
+  const loadMore = useCallback(() => setPages((p) => (more && p < MAX_PAGES ? p + 1 : p)), [more]);
+  return { tickets, errors, loading, at, reload: load, more, loadMore };
 }
 
 /** The title and text of a ticket given as a key or a link, read with the tool of the repo (Jira through Integrations). */

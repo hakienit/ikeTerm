@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { Pencil, Plus, Square, Trash2, X, Zap } from "lucide-react";
 import { StatusPill, elapsed, useNow } from "@/components/AgentStatus";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";
 import { ICONS, STARTER, VARS, actionsFor, fill, modeOf, move } from "@/lib/quickActions";
@@ -81,14 +84,16 @@ export function QuickActionsPanel(p: Props) {
         }}
         className={cn("relative min-w-0", sorting && "cursor-grab")}
       >
-        <button
+        <Button
           type="button"
+          variant="row"
+          size="row"
           disabled={!claude || sorting}
           aria-label={s.name}
           title={fill(s.text, vars)}
           onClick={() => p.onRun(s)}
           className={cn(
-            "grid w-full min-w-0 grid-cols-[22px_1fr] items-center gap-x-2 rounded-lg border bg-card px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default",
+            "grid grid-cols-[22px_1fr] gap-x-2",
             claude && !sorting ? "transition-transform hover:-translate-y-px hover:border-primary/55" : !sorting && "opacity-60",
             sorting && "pointer-events-none border-dashed",
           )}
@@ -99,7 +104,7 @@ export function QuickActionsPanel(p: Props) {
           <span className="truncate pr-5 text-[12.5px]">{s.name}</span>
           <span className="truncate pr-5 text-[10.5px] text-muted-foreground">{hint}</span>
           {n !== null && !editing && <kbd className="absolute top-1.5 right-2 font-mono text-[10px] text-muted-foreground">{quickKey(n)}</kbd>}
-        </button>
+        </Button>
         {sorting && (
           <span className="absolute top-1 right-1 flex gap-0.5">
             <Button variant="ghost" size="icon-xs" aria-label={tr("Sửa {name}", { name: s.name })} onClick={() => open(index, s)}>
@@ -206,15 +211,15 @@ export function QuickActionsPanel(p: Props) {
             ))}
           </section>
         )}
-{claude && p.onSkill && (
-  <section aria-label={tr("Skill")} className="flex flex-col gap-1.5">
-    <h4 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Tab này")}</h4>
-    <Button size="sm" variant="outline" className="h-auto justify-start gap-2 py-2" onClick={p.onSkill}>
-      <span aria-hidden>✨</span>
-      {tr("Biến việc này thành skill…")}
-    </Button>
-  </section>
-)}
+        {claude && p.onSkill && (
+          <section aria-label={tr("Skill")} className="flex flex-col gap-1.5">
+            <h4 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Tab này")}</h4>
+            <Button size="sm" variant="outline" className="h-auto justify-start gap-2 py-2" onClick={p.onSkill}>
+              <span aria-hidden>✨</span>
+              {tr("Biến việc này thành skill…")}
+            </Button>
+          </section>
+        )}
         <section aria-label={tr("Lệnh Claude Code")} className="flex flex-col gap-1.5">
           <h4 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Lệnh Claude Code")}</h4>
           <div className="grid grid-cols-2 gap-1.5">
@@ -231,17 +236,19 @@ export function QuickActionsPanel(p: Props) {
             {p.recent.slice(0, 5).map((r, i) => {
               const s = [...p.snippets, ...COMMANDS].find((x) => x.name === r.name);
               return (
-                <button
+                <Button
                   key={i}
                   type="button"
+                  variant="ghost"
+                  size="default"
                   disabled={!s || !claude}
                   onClick={() => s && p.onRun(s)}
-                  className="grid grid-cols-[3rem_1fr_auto] items-baseline gap-2 rounded-md px-1.5 py-1 text-left text-xs hover:bg-card disabled:opacity-50"
+                  className="grid grid-cols-[3rem_1fr_auto] items-baseline gap-2 h-auto p-1.5"
                 >
                   <time className="text-[11px] text-muted-foreground tabular-nums">{elapsed(r.at, now) || tr("vừa xong")}</time>
                   <span className="truncate">{r.name}</span>
                   <span className="truncate text-[11px] text-muted-foreground">{r.tab}</span>
-                </button>
+                </Button>
               );
             })}
           </section>
@@ -304,72 +311,63 @@ function ActionForm(props: {
       <h4 className="text-sm font-semibold">{props.isNew ? tr("Thêm thao tác") : tr("Sửa thao tác")}</h4>
       <label className="flex flex-col gap-1 text-xs">
         <span className="text-muted-foreground">{tr("Tên")}</span>
-        <input
-          autoFocus
-          value={d.name}
-          onChange={(e) => setD({ ...d, name: e.target.value })}
-          className="rounded-md border bg-background px-2 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-        />
+        <Input autoFocus value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} />
       </label>
       <div className="flex flex-col gap-1 text-xs">
         <span className="text-muted-foreground">{tr("Icon")}</span>
         <span className="flex flex-wrap gap-1">
           {ICONS.map((i) => (
-            <button
+            <Button
               key={i}
               type="button"
+              variant="outline"
+              size="xs"
               aria-pressed={d.icon === i}
               onClick={() => setD({ ...d, icon: i })}
-              className="size-7 rounded-md border bg-background aria-pressed:border-primary aria-pressed:bg-primary/14"
+              className="size-7 p-0"
             >
               {i}
-            </button>
+            </Button>
           ))}
         </span>
       </div>
       <label className="flex flex-col gap-1 text-xs">
         <span className="text-muted-foreground">{tr("Prompt")}</span>
-        <textarea
-          id="quick-text"
-          value={d.text}
-          onChange={(e) => setD({ ...d, text: e.target.value })}
-          className="min-h-20 resize-y rounded-md border bg-background px-2 py-1.5 font-mono outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-        />
+        <Textarea id="quick-text" value={d.text} onChange={(e) => setD({ ...d, text: e.target.value })} className="resize-y font-mono" />
       </label>
       <span className="flex flex-wrap gap-1">
         {VARS.map((v) => (
-          <button
-            key={v}
-            type="button"
-            onClick={() => setD({ ...d, text: d.text + v })}
-            className="rounded bg-primary/12 px-1.5 py-0.5 font-mono text-[11px] text-primary"
-          >
+          <Button key={v} type="button" variant="outline" size="xs" onClick={() => setD({ ...d, text: d.text + v })} className="font-mono text-primary">
             {v}
-          </button>
+          </Button>
         ))}
       </span>
       <div className="flex flex-col gap-1 text-xs">
         <span className="text-muted-foreground">{tr("Cách gửi")}</span>
-        <label className={choice(d.mode !== "type")}>
-          <input type="radio" name="quick-mode" checked={d.mode !== "type"} onChange={() => setD({ ...d, mode: "send" })} />
-          {tr("Gửi ngay (đang chạy thì xếp hàng)")}
-        </label>
-        <label className={choice(d.mode === "type")}>
-          <input type="radio" name="quick-mode" checked={d.mode === "type"} onChange={() => setD({ ...d, mode: "type" })} />
-          {tr("Gõ vào ô nhập, tôi tự Enter")}
-        </label>
+        <RadioGroup value={d.mode} onValueChange={(v) => setD({ ...d, mode: v as "send" | "type" })}>
+          <label className={cn("flex items-center gap-2", choice(d.mode !== "type"))}>
+            <RadioGroupItem value="send" />
+            {tr("Gửi ngay (đang chạy thì xếp hàng)")}
+          </label>
+          <label className={cn("flex items-center gap-2", choice(d.mode === "type"))}>
+            <RadioGroupItem value="type" />
+            {tr("Gõ vào ô nhập, tôi tự Enter")}
+          </label>
+        </RadioGroup>
       </div>
       {props.repo && (
         <div className="flex flex-col gap-1 text-xs">
           <span className="text-muted-foreground">{tr("Dùng ở")}</span>
-          <label className={choice(!d.scope)}>
-            <input type="radio" name="quick-scope" checked={!d.scope} onChange={() => setD({ ...d, scope: undefined })} />
-            {tr("Mọi repo")}
-          </label>
-          <label className={choice(!!d.scope)}>
-            <input type="radio" name="quick-scope" checked={!!d.scope} onChange={() => setD({ ...d, scope: props.repo! })} />
-            {tr("Chỉ repo {name}", { name: basename(props.repo) })}
-          </label>
+          <RadioGroup value={d.scope || "all"} onValueChange={(v) => setD({ ...d, scope: v === "all" ? undefined : props.repo! })}>
+            <label className={cn("flex items-center gap-2", choice(!d.scope))}>
+              <RadioGroupItem value="all" />
+              {tr("Mọi repo")}
+            </label>
+            <label className={cn("flex items-center gap-2", choice(!!d.scope))}>
+              <RadioGroupItem value="repo" />
+              {tr("Chỉ repo {name}", { name: basename(props.repo) })}
+            </label>
+          </RadioGroup>
         </div>
       )}
       <div className="flex flex-col gap-1 text-xs">

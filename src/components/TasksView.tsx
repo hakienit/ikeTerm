@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { PickSelect } from "@/components/PickSelect";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, RefreshCw, Search, TerminalSquare } from "lucide-react";
 import { Markdown } from "@/components/Chat";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
 import { assignedTo, jiraProject, type AssignStore } from "@/lib/assign";
 import { tr } from "@/lib/i18n";
 import type { JiraConfig, Monitor } from "@/lib/monitor";
@@ -63,13 +68,16 @@ function StatePill({ state }: { state: string }) {
     : /progress|review|doing|testing|qa|đang/.test(s)
       ? "border-state-waiting/45 text-state-waiting"
       : "text-muted-foreground";
-  return state ? <span className={cn("shrink-0 rounded-full border px-2 py-px text-[10.5px] whitespace-nowrap", tone)}>{state}</span> : null;
+  return state ? (
+    <Badge variant="outline" className={cn("shrink-0 text-[10.5px] whitespace-nowrap", tone)}>
+      {state}
+    </Badge>
+  ) : null;
 }
 
-/** Jira's `[text|url]` links as markdown links, so they can be clicked. */
-const wikiLinks = (text: string) => text.replace(/\[([^\]|\n]+)\|(https?:[^\]\s]+)\]/g, "[$1]($2)");
-
-const side = "cursor-pointer rounded-lg px-2 py-1.5 text-left text-[12.5px] aria-pressed:bg-muted hover:bg-muted/50";
+/** Jira wiki markup the description may carry, as markdown: `[text|url]` links and `h1.`–`h6.` headings. */
+const wikiLinks = (text: string) =>
+  text.replace(/\[([^\]|\n]+)\|(https?:[^\]\s]+)\]/g, "[$1]($2)").replace(/^h([1-6])\.\s+/gm, (_, n: string) => `${"#".repeat(Math.min(6, Number(n) + 2))} `);
 
 /**
  * The tasks of the user, as in Orca's Tasks page: open tickets of Jira, GitHub and GitLab, each with a way to give it to an
@@ -114,11 +122,27 @@ export function TasksView({
   };
   const [needOnly, setNeedOnly] = useState(false);
   const [linking, setLinking] = useState<{ key: string; ticket: string } | null>(null);
-  const { tickets, errors, loading, at, reload } = useTickets({ repos, jira, scope, active, monitors, lastRun });
-  const repoOf = (t: Ticket) => t.repo ?? assigns.jiraRepo[jiraProject(t.key) ?? ""] ?? repos[0] ?? "";
+  const { tickets, errors, loading, at, reload, more, loadMore } = useTickets({ repos, jira, scope, active, monitors, lastRun });
+  /** The repo a ticket belongs to: its own (GitHub, GitLab), or the one a Jira project was last given in. Null: not known yet. */
+  const knownRepo = (t: Ticket): string | null => t.repo ?? assigns.jiraRepo[jiraProject(t.key) ?? ""] ?? null;
+  /** The repo to act in: the known one, else the first open repo (the Give dialog lets the user change it). */
+  const repoOf = (t: Ticket) => knownRepo(t) ?? repos[0] ?? "";
+  const repoText = (t: Ticket) => {
+    const r = knownRepo(t);
+    return r ? basename(r) : tr("chưa gắn repo");
+  };
   const shown = tickets.filter((t) => sources[t.source] && (!repoFilter || repoOf(t) === repoFilter));
   const [pick, setPick] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  // The end of the list in sight asks for the next page, while the lists may hold more.
+  const sentinel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !more || loading) return;
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && loadMore(), { rootMargin: "200px" });
+    io.observe(el);
+    return () => io.disconnect();
+  });
   const q = query.trim().toLowerCase();
   const listed = q ? shown.filter((t) => `${t.key} ${t.title}`.toLowerCase().includes(q)) : shown;
   const statusOf = (j: Job) => jobView(j, jobRuns).progress.status;
@@ -191,21 +215,20 @@ export function TasksView({
             : "@3xl:grid-cols-[12rem_minmax(0,1fr)]",
         )}
       >
-        <aside aria-label={tr("Bộ lọc việc")} className="flex flex-col gap-1 rounded-xl border bg-card p-2.5 text-xs @3xl:sticky @3xl:top-0">
+        <aside aria-label={tr("Bộ lọc việc")} className="flex flex-col gap-1.5 rounded-xl border bg-card p-4 text-xs @3xl:sticky @3xl:top-[3.25rem]">
           <b className="px-1 text-sm">{tr("Việc")}</b>
-          <div role="group" aria-label={tr("Cách xem việc")} className="mt-1 inline-flex w-fit rounded-lg border p-0.5">
-            {(["list", "board"] as const).map((l) => (
-              <button
-                key={l}
-                type="button"
-                aria-pressed={layout === l}
-                onClick={() => pickLayout(l)}
-                className="rounded-md px-2.5 py-0.5 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
-              >
-                {l === "list" ? tr("Danh sách") : tr("Bảng")}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            value={layout}
+            onChange={pickLayout}
+            label={tr("Cách xem việc")}
+            options={
+              [
+                ["list", tr("Danh sách")],
+                ["board", tr("Bảng")],
+              ] as const
+            }
+            className="mt-1"
+          />
           {layout === "board" && (
             <Button
               size="xs"
@@ -223,33 +246,28 @@ export function TasksView({
               {tr("Cần bạn")} · {needing(cards).length}
             </Button>
           )}
-          <span className="mt-1 px-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Phạm vi")}</span>
-          {SCOPES.map((s) => (
-            <button key={s.id} type="button" aria-pressed={scope === s.id} onClick={() => setScope(s.id)} className={side}>
-              {tr(s.label)}
-            </button>
-          ))}
-          <span className="mt-2 px-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Nguồn")}</span>
+          <Segmented
+            value={scope}
+            onChange={setScope}
+            label={tr("Phạm vi")}
+            options={SCOPES.map((s) => [s.id, tr(s.label)] as const)}
+            size="sm"
+            className="mt-3"
+          />
+          <span className="mt-3 px-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Nguồn")}</span>
           {(Object.keys(SOURCE_NAME) as TicketSource[]).map((k) => (
-            <label key={k} className="flex items-center gap-2 px-1 py-0.5">
-              <input type="checkbox" checked={sources[k]} onChange={(e) => setSources({ ...sources, [k]: e.target.checked })} />
+            <label key={k} className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-muted/50">
+              <Checkbox checked={sources[k]} onCheckedChange={(v) => setSources({ ...sources, [k]: v === true })} />
               {SOURCE_NAME[k]} <span className="text-muted-foreground">{tickets.filter((t) => t.source === k).length}</span>
             </label>
           ))}
-          <span className="mt-2 px-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Repo")}</span>
-          <select
-            aria-label={tr("Repo")}
-            className="h-8 rounded-lg border bg-background px-2"
+          <span className="mt-3 px-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Repo")}</span>
+          <PickSelect
+            label={tr("Repo")}
             value={repoFilter}
-            onChange={(e) => setRepoFilter(e.target.value)}
-          >
-            <option value="">{tr("Tất cả repo")}</option>
-            {repos.map((r) => (
-              <option key={r} value={r}>
-                {basename(r)}
-              </option>
-            ))}
-          </select>
+            onChange={setRepoFilter}
+            options={[["", tr("Tất cả repo")], ...repos.map((r) => [r, basename(r)] as const)]}
+          />
           <Button size="xs" variant="outline" className="mt-2 w-fit" onClick={() => void reload()} disabled={loading}>
             <RefreshCw data-icon="inline-start" className={cn(loading && "animate-spin")} />
             {tr("Tải lại")}
@@ -262,14 +280,14 @@ export function TasksView({
         {layout === "list" && (
           <>
             <section aria-label={tr("Danh sách việc")} className="flex min-w-0 flex-col gap-1">
-              <label className="mb-1 flex items-center gap-2 rounded-lg border bg-card px-2.5">
+              <label className="sticky top-[3.25rem] z-10 mb-1 flex items-center gap-2 rounded-lg border bg-card px-3 shadow-[0_-12px_0_var(--background)]">
                 <Search className="size-3.5 text-muted-foreground" />
-                <input
+                <Input
                   aria-label={tr("Tìm việc")}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={tr("Tìm theo mã hoặc tiêu đề")}
-                  className="h-8 min-w-0 flex-1 bg-transparent text-xs outline-none"
+                  className="h-8 bg-transparent text-xs"
                 />
                 <span className="text-[11px] text-muted-foreground">{listed.length}</span>
               </label>
@@ -288,14 +306,16 @@ export function TasksView({
               {listed.map((t) => {
                 const a = assignedTo(assigns, assignKey(repoOf(t), t.key));
                 return (
-                  <button
+                  <Button
                     key={idOf(t)}
                     type="button"
+                    variant="row"
+                    size="row"
                     aria-current={t === current}
                     data-ticket={t.key}
                     onClick={() => setPick(idOf(t))}
                     className={cn(
-                      "grid cursor-pointer grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-x-2 rounded-lg border px-2.5 py-1.5 text-left hover:bg-muted/50",
+                      "grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-x-2 border",
                       t === current ? "border-ring/70 bg-muted/60" : "border-transparent bg-card",
                     )}
                   >
@@ -303,7 +323,7 @@ export function TasksView({
                     <span className="min-w-0">
                       <span className="line-clamp-1 text-[12.5px] font-medium">{t.title}</span>
                       <span className="block truncate text-[11px] text-muted-foreground">
-                        {SOURCE_NAME[t.source]} · {basename(repoOf(t)) || "—"}
+                        {SOURCE_NAME[t.source]} · {repoText(t)}
                         {t.assignee && ` · ${t.assignee}`}
                         {t.labels.length > 0 && ` · ${t.labels.join(", ")}`}
                       </span>
@@ -316,88 +336,95 @@ export function TasksView({
                       )}
                       <StatePill state={t.state} />
                     </span>
-                  </button>
+                  </Button>
                 );
               })}
+              {more && !q && (
+                <div ref={sentinel} className="py-3 text-center text-[11px] text-muted-foreground">
+                  {loading ? tr("Đang tải thêm…") : tr("Cuộn để tải thêm")}
+                </div>
+              )}
             </section>
 
             <section
               aria-label={tr("Chi tiết việc")}
-              className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 @3xl:col-start-2 @6xl:sticky @6xl:top-0 @6xl:col-start-3 @6xl:row-start-1 @6xl:max-h-[calc(100vh-9.5rem)] @6xl:overflow-auto"
+              className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card @3xl:col-start-2 @6xl:sticky @6xl:top-[3.25rem] @6xl:col-start-3 @6xl:row-start-1 @6xl:max-h-[calc(100vh-10.5rem)]"
             >
               {!current ? (
-                <p className="text-xs text-muted-foreground">{tr("Chọn một việc ở bên trái.")}</p>
+                <p className="p-4 text-xs text-muted-foreground">{tr("Chọn một việc ở bên trái.")}</p>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-sm font-semibold">{current.key}</span>
-                    <StatePill state={current.state} />
-                    <span className="text-xs text-muted-foreground">{SOURCE_NAME[current.source]}</span>
-                    <span className="flex-1" />
-                    {safeUrl(current.url) && (
-                      <Button size="xs" variant="ghost" asChild>
-                        <a href={safeUrl(current.url)!} target="_blank" rel="noreferrer">
-                          <ExternalLink data-icon="inline-start" />
-                          {tr("Mở link")}
-                        </a>
-                      </Button>
-                    )}
-                  </div>
-                  <h3 className="text-base leading-snug font-semibold">{current.title}</h3>
-                  <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-                    <dt className="text-muted-foreground">{tr("Repo")}</dt>
-                    <dd className="truncate">{basename(repoOf(current)) || "—"}</dd>
-                    <dt className="text-muted-foreground">{tr("Người được giao")}</dt>
-                    <dd className="truncate">{current.assignee ?? "—"}</dd>
-                    <dt className="text-muted-foreground">{tr("Cập nhật")}</dt>
-                    <dd>{current.updated && !Number.isNaN(Date.parse(current.updated)) ? new Date(current.updated).toLocaleString() : "—"}</dd>
-                    {current.labels.length > 0 && (
-                      <>
-                        <dt className="text-muted-foreground">{tr("Nhãn")}</dt>
-                        <dd className="flex flex-wrap gap-1">
-                          {current.labels.map((l) => (
-                            <span key={l} className="rounded-full border px-2 text-[11px] text-muted-foreground">
-                              {l}
-                            </span>
-                          ))}
-                        </dd>
-                      </>
-                    )}
-                  </dl>
-                  {given && (
-                    <div className="grid gap-1.5 rounded-lg border border-state-busy/35 bg-state-busy/6 p-2.5 text-xs">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <b className="text-state-busy">{tr("Đã giao")}</b>
-                        <span className="text-muted-foreground">{new Date(given.at).toLocaleString()}</span>
-                        {given.jobId && <span className="font-mono text-muted-foreground">job {given.jobId}</span>}
-                        {given.cwd && <span className="truncate font-mono text-muted-foreground">{basename(given.cwd)}</span>}
-                        <span className="flex-1" />
-                        {currentCard && (
-                          <Button size="xs" variant="outline" onClick={() => onOpenJob(currentCard)}>
-                            <TerminalSquare data-icon="inline-start" />
-                            {tr("Mở tab")}
-                          </Button>
-                        )}
-                      </div>
-                      {currentJob && <JobBar v={currentJob} />}
-                      {currentJob && <span className="text-muted-foreground">{jobLabel(currentJob)}</span>}
+                  <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-sm font-semibold">{current.key}</span>
+                      <StatePill state={current.state} />
+                      <span className="text-xs text-muted-foreground">{SOURCE_NAME[current.source]}</span>
+                      <span className="flex-1" />
+                      {safeUrl(current.url) && (
+                        <Button size="xs" variant="ghost" asChild>
+                          <a href={safeUrl(current.url)!} target="_blank" rel="noreferrer">
+                            <ExternalLink data-icon="inline-start" />
+                            {tr("Mở link")}
+                          </a>
+                        </Button>
+                      )}
                     </div>
-                  )}
-                  <p role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2.5 py-1.5 text-xs text-state-waiting">
-                    {tr("Nội dung do người khác viết. Đọc trước khi giao: agent nhận nó như một phần của prompt.")}
-                  </p>
-                  <div aria-label={tr("Mô tả")} role="region" className="min-w-0 text-foreground">
-                    {text ? (
-                      text.value?.body ? (
-                        <Markdown text={wikiLinks(text.value.body)} />
-                      ) : (
-                        <p className="text-xs text-muted-foreground">{tr("(không có mô tả)")}</p>
-                      )
-                    ) : (
-                      <p className="text-xs text-muted-foreground">{detail?.error ?? tr("Đang đọc…")}</p>
+                    <h3 className="text-base leading-snug font-semibold">{current.title}</h3>
+                    <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+                      <dt className="text-muted-foreground">{tr("Repo")}</dt>
+                      <dd className={cn("truncate", !knownRepo(current) && "text-muted-foreground")}>{repoText(current)}</dd>
+                      <dt className="text-muted-foreground">{tr("Người được giao")}</dt>
+                      <dd className="truncate">{current.assignee ?? "—"}</dd>
+                      <dt className="text-muted-foreground">{tr("Cập nhật")}</dt>
+                      <dd>{current.updated && !Number.isNaN(Date.parse(current.updated)) ? new Date(current.updated).toLocaleString() : "—"}</dd>
+                      {current.labels.length > 0 && (
+                        <>
+                          <dt className="text-muted-foreground">{tr("Nhãn")}</dt>
+                          <dd className="flex flex-wrap gap-1">
+                            {current.labels.map((l) => (
+                              <span key={l} className="rounded-full border px-2 text-[11px] text-muted-foreground">
+                                {l}
+                              </span>
+                            ))}
+                          </dd>
+                        </>
+                      )}
+                    </dl>
+                    {given && (
+                      <div className="grid gap-1.5 rounded-lg border border-state-busy/35 bg-state-busy/6 p-2.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <b className="text-state-busy">{tr("Đã giao")}</b>
+                          <span className="text-muted-foreground">{new Date(given.at).toLocaleString()}</span>
+                          {given.jobId && <span className="font-mono text-muted-foreground">job {given.jobId}</span>}
+                          {given.cwd && <span className="truncate font-mono text-muted-foreground">{basename(given.cwd)}</span>}
+                          <span className="flex-1" />
+                          {currentCard && (
+                            <Button size="xs" variant="outline" onClick={() => onOpenJob(currentCard)}>
+                              <TerminalSquare data-icon="inline-start" />
+                              {tr("Mở tab")}
+                            </Button>
+                          )}
+                        </div>
+                        {currentJob && <JobBar v={currentJob} />}
+                        {currentJob && <span className="text-muted-foreground">{jobLabel(currentJob)}</span>}
+                      </div>
                     )}
+                    <p role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2.5 py-1.5 text-xs text-state-waiting">
+                      {tr("Nội dung do người khác viết. Đọc trước khi giao: agent nhận nó như một phần của prompt.")}
+                    </p>
+                    <div aria-label={tr("Mô tả")} role="region" className="min-w-0 overflow-x-auto text-foreground">
+                      {text ? (
+                        text.value?.body ? (
+                          <Markdown text={wikiLinks(text.value.body)} />
+                        ) : (
+                          <p className="text-xs text-muted-foreground">{tr("(không có mô tả)")}</p>
+                        )
+                      ) : (
+                        <p className="text-xs text-muted-foreground">{detail?.error ?? tr("Đang đọc…")}</p>
+                      )}
+                    </div>
                   </div>
-                  <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap gap-2 border-t bg-card px-4 py-3">
+                  <div className="flex shrink-0 flex-wrap gap-2 border-t bg-card px-4 py-3">
                     <Button size="sm" onClick={() => onAssign(current, text?.value ?? null, repoOf(current))}>
                       {given ? tr("Giao lại…") : tr("Giao cho agent…")}
                     </Button>
@@ -436,22 +463,17 @@ export function TasksView({
                     {x.repo ? basename(x.repo) : basename(x.cwd)} · {x.kind === "tab" ? tr("tab") : tr("nền")}
                   </span>
                   {linking?.key === x.key ? (
-                    <span className="flex gap-1">
-                      <select
-                        aria-label={tr("Việc để gắn")}
-                        className="h-6 min-w-0 flex-1 rounded-md border bg-background px-1 text-xs"
+                    <span className="grid gap-1.5">
+                      <PickSelect
+                        label={tr("Việc để gắn")}
                         value={linking.ticket}
-                        onChange={(e) => setLinking({ key: x.key, ticket: e.target.value })}
-                      >
-                        <option value="">{tr("Chọn việc…")}</option>
-                        {toLink.map((c) => (
-                          <option key={idOf(c.ticket)} value={idOf(c.ticket)}>
-                            {c.ticket.key} {c.ticket.title}
-                          </option>
-                        ))}
-                      </select>
+                        placeholder={tr("Chọn việc…")}
+                        onChange={(v) => setLinking({ key: x.key, ticket: v })}
+                        options={toLink.map((c) => [idOf(c.ticket), `${c.ticket.key} ${c.ticket.title}`] as const)}
+                      />
                       <Button
                         size="xs"
+                        className="w-fit"
                         disabled={!linking.ticket}
                         onClick={() => {
                           const c = toLink.find((k) => idOf(k.ticket) === linking.ticket);
@@ -532,10 +554,16 @@ export function TasksView({
                           c.needsYou && "border-state-waiting/60 bg-state-waiting/6",
                         )}
                       >
-                        <button type="button" className="cursor-pointer text-left" onClick={() => (setPick(idOf(c.ticket)), pickLayout("list"))}>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="default"
+                          className="justify-start gap-0 h-auto p-0"
+                          onClick={() => (setPick(idOf(c.ticket)), pickLayout("list"))}
+                        >
                           <span className="font-mono text-[11px] text-muted-foreground">{c.ticket.key}</span>
                           <span className="block text-[12.5px] font-semibold">{c.ticket.title}</span>
-                        </button>
+                        </Button>
                         <span className="text-[11px] text-muted-foreground">
                           {c.fromRecord ? basename(c.repo) : `${SOURCE_NAME[c.ticket.source]} · ${basename(c.repo) || "—"}`}
                           {c.ticket.labels.length > 0 && ` · ${c.ticket.labels.join(", ")}`}

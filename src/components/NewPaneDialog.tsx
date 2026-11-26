@@ -25,18 +25,20 @@ type Props = {
 
 function Choice({ checked, onClick, children }: { checked: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button
+    <Button
+      variant="row"
+      size="row"
       type="button"
       role="radio"
       aria-checked={checked}
       onClick={onClick}
       className={cn(
-        "flex min-w-0 flex-col items-start gap-0.5 rounded-xl border bg-card px-3 py-2.5 text-left text-[13px] transition-colors outline-none hover:border-foreground/25 focus-visible:ring-3 focus-visible:ring-ring/50",
+        "h-auto flex-col items-start flex min-w-0 flex-col items-start gap-0.5 rounded-xl border bg-card px-3 py-2.5 text-left text-[13px] transition-colors outline-none hover:border-foreground/25 focus-visible:ring-3 focus-visible:ring-ring/50",
         checked && "border-primary bg-primary/10 ring-1 ring-primary hover:border-primary",
       )}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 

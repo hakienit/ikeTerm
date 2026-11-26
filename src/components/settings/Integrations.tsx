@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -41,7 +42,17 @@ function authSummary(tool: string, s: ToolStatus | null): ReactNode {
 }
 
 /** Jira site and token for monitors, and whether glab and gh are signed in. The token goes straight to the keychain. */
-export function Integrations({ config, onSaved, statusWrites, onStatusWrites }: { config: LoadedConfig; onSaved: (config: LoadedConfig) => void; statusWrites: boolean; onStatusWrites: (on: boolean) => void }) {
+export function Integrations({
+  config,
+  onSaved,
+  statusWrites,
+  onStatusWrites,
+}: {
+  config: LoadedConfig;
+  onSaved: (config: LoadedConfig) => void;
+  statusWrites: boolean;
+  onStatusWrites: (on: boolean) => void;
+}) {
   const [jira, setJira] = useState<JiraConfig>(config.jira ?? { host: "", flavor: "cloud", email: "" });
   const [token, setToken] = useState("");
   const [saved, setSaved] = useState<boolean | null>(null);
@@ -159,11 +170,13 @@ export function Integrations({ config, onSaved, statusWrites, onStatusWrites }: 
       <Card title={tr("Ghi lên tracker")}>
         <SettingRow
           title={tr("Cho ikeTerm đặt trạng thái ticket")}
-          description={tr("Khi bạn kéo một thẻ sang cột có \"đặt trạng thái\", ikeTerm hỏi rồi đặt trạng thái đó trên Jira, hoặc đóng hoặc mở lại issue GitHub, GitLab. Tắt thì cột chỉ đổi chỗ trong ikeTerm. Cần token có quyền ghi.")}
+          description={tr(
+            'Khi bạn kéo một thẻ sang cột có "đặt trạng thái", ikeTerm hỏi rồi đặt trạng thái đó trên Jira, hoặc đóng hoặc mở lại issue GitHub, GitLab. Tắt thì cột chỉ đổi chỗ trong ikeTerm. Cần token có quyền ghi.',
+          )}
           keywords="tracker status write jira close reopen"
         >
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={statusWrites} onChange={(e) => onStatusWrites(e.target.checked)} aria-label={tr("Cho ikeTerm đặt trạng thái ticket")} />
+            <Checkbox checked={statusWrites} onCheckedChange={(v) => onStatusWrites(v === true)} aria-label={tr("Cho ikeTerm đặt trạng thái ticket")} />
             {statusWrites ? tr("Bật") : tr("Tắt")}
           </label>
         </SettingRow>

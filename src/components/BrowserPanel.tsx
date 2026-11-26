@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, ArrowRight, Bug, Globe, Plus, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";
 import { useListeningPorts } from "@/lib/tracking";
@@ -235,9 +236,9 @@ export function BrowserPanel({ pids, onClose }: Props) {
             go(draft ?? active.url);
           }}
         >
-          <input
+          <Input
             aria-label={tr("Địa chỉ")}
-            className="h-7 w-full rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-7 text-xs"
             placeholder="localhost:5173"
             spellCheck={false}
             value={draft ?? active.url}
@@ -245,7 +246,7 @@ export function BrowserPanel({ pids, onClose }: Props) {
               setDraft(e.target.value);
               setError(null);
             }}
-            onFocus={(e) => e.target.select()}
+            onFocus={(e) => e.currentTarget.select()}
             onBlur={() => setDraft(null)}
             onKeyDown={(e) => e.key === "Escape" && setDraft(null)}
           />
@@ -266,17 +267,28 @@ export function BrowserPanel({ pids, onClose }: Props) {
               t.id === active.id ? "bg-primary/20 text-primary" : "text-muted-foreground hover:bg-muted",
             )}
           >
-            <button type="button" role="tab" aria-selected={t.id === active.id} title={t.url} className="min-w-0 truncate pl-2" onClick={() => select(t.id)}>
-              {tabName(t)}
-            </button>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="default"
+              role="tab"
+              aria-selected={t.id === active.id}
+              title={t.url}
+              className="min-w-0 truncate pl-2 h-auto p-0 text-xs"
+              onClick={() => select(t.id)}
+            >
+              {tabName(t)}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
               aria-label={tr("Đóng tab {name}", { name: tabName(t) })}
-              className="mx-0.5 grid size-4 shrink-0 place-items-center rounded opacity-60 hover:bg-muted hover:opacity-100"
+              className="mx-0.5 opacity-60 hover:opacity-100"
               onClick={() => close(t.id)}
             >
               <X className="size-3" />
-            </button>
+            </Button>
           </div>
         ))}
         <Button variant="ghost" size="icon-xs" aria-label={tr("Tab trình duyệt mới")} onClick={add}>

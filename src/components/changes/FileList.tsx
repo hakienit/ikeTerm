@@ -27,16 +27,15 @@ export function SourcesTree({ c }: { c: ChangesState }) {
             {files && rows.length === 0 && <li className="px-2 py-1 text-muted-foreground">{tr("Không thấy file")}</li>}
             {rows.map((r) => (
               <li key={r.kind + r.path}>
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="default"
                   title={r.path}
                   aria-expanded={r.kind === "dir" ? expanded.has(r.path) : undefined}
                   aria-current={r.kind === "file" && r.path === file ? "true" : undefined}
                   style={{ paddingLeft: 8 + r.depth * 12 }}
-                  className={cn(
-                    "flex w-full items-center gap-1.5 rounded-md py-0.5 pr-2 text-left hover:bg-sidebar-accent",
-                    r.path === file && "bg-sidebar-accent",
-                  )}
+                  className={cn("flex w-full items-center gap-1.5 h-auto py-0.5 pr-2 text-left", r.path === file && "bg-sidebar-accent")}
                   onClick={() =>
                     r.kind === "dir"
                       ? setExpanded((x) => {
@@ -65,7 +64,7 @@ export function SourcesTree({ c }: { c: ChangesState }) {
                   <span className={cn("min-w-0 flex-1 truncate", r.kind === "file" && COLOR[status(r.path) ?? ""])}>{r.name}</span>
                   {r.kind === "dir" && dirty(r.path) && <span className="size-1.5 shrink-0 rounded-full bg-amber-500" aria-label={tr("có file đã đổi")} />}
                   {r.kind === "file" && status(r.path) && <span className={cn("font-mono", COLOR[status(r.path)!])}>{status(r.path)}</span>}
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
@@ -155,8 +154,10 @@ export function ChangesList({ c }: { c: ChangesState }) {
                         c.path === file && side === g.key && shown === "diff" && "bg-sidebar-accent",
                       )}
                     >
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="default"
                         title={c.path}
                         aria-label={c.path}
                         aria-pressed={c.path === file && side === g.key && shown === "diff"}
@@ -165,14 +166,14 @@ export function ChangesList({ c }: { c: ChangesState }) {
                             ? closeFile(c.path)
                             : openFile(c.path, "diff", g.key === "staged" ? "staged" : "unstaged")
                         }
-                        className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-left text-xs"
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs h-auto p-1"
                       >
                         <span className={cn("w-3 shrink-0 font-mono", COLOR[c.status])}>{c.status}</span>
                         <span className="min-w-0 flex-1 truncate">
                           {basename(c.path)}
                           <span className="ml-2 text-muted-foreground">{c.path.slice(0, c.path.length - basename(c.path).length)}</span>
                         </span>
-                      </button>
+                      </Button>
                       {g.key === "unstaged" && c.status !== "U" && (
                         <Button
                           variant="ghost"

@@ -62,7 +62,26 @@ type Props = {
  * Appearance, Terminal, Notifications and the Office slider are per-machine preferences that apply at once.
  * The rest edits config.json; a save bar shows while there are unsaved changes. Keys the form does not show stay as they are.
  */
-export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitchAccount, initialSection = "appearance", repos, onRunWorkflow, gateRules, onSaveGateRules, framework, onSaveFramework, onRestoreFramework, jobs, onNewSkill, statusWrites, onStatusWrites }: Props) {
+export function SettingsPage({
+  config,
+  repo,
+  onSaved,
+  onClose,
+  onSignIn,
+  onSwitchAccount,
+  initialSection = "appearance",
+  repos,
+  onRunWorkflow,
+  gateRules,
+  onSaveGateRules,
+  framework,
+  onSaveFramework,
+  onRestoreFramework,
+  jobs,
+  onNewSkill,
+  statusWrites,
+  onStatusWrites,
+}: Props) {
   const [section, setSection] = useState<Section>(initialSection);
   const [query, setQuery] = useState("");
   const [saved, setSaved] = useState(() => initial(config));
@@ -135,7 +154,21 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
     shortcuts: <ShortcutsSection />,
     agent: <AgentSection form={form} set={set} />,
     accounts: <AccountsSection config={config} onSignIn={onSignIn} onSwitchAccount={onSwitchAccount} onError={setError} />,
-    library: <LibrarySection repos={repos} repo={repo} onRun={onRunWorkflow} onError={setError} gateRules={gateRules} onSaveGateRules={onSaveGateRules} framework={framework} onSaveFramework={onSaveFramework} onRestoreFramework={onRestoreFramework} jobs={jobs} onNewSkill={onNewSkill} />,
+    library: (
+      <LibrarySection
+        repos={repos}
+        repo={repo}
+        onRun={onRunWorkflow}
+        onError={setError}
+        gateRules={gateRules}
+        onSaveGateRules={onSaveGateRules}
+        framework={framework}
+        onSaveFramework={onSaveFramework}
+        onRestoreFramework={onRestoreFramework}
+        jobs={jobs}
+        onNewSkill={onNewSkill}
+      />
+    ),
     worktree: <WorktreeSection form={form} set={set} repo={repo} />,
     presets: <PresetsSection form={form} set={set} />,
     snippets: <SnippetsSection form={form} set={set} />,
@@ -146,7 +179,11 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
   const sectionView = (id: Section) => {
     const s = SECTIONS.find((x) => x.id === id)!;
     return (
-      <section key={id} aria-labelledby={`settings-${id}`} className={cn("flex flex-col gap-4", id !== "usage" && id !== "library" && "[&:not(:has([data-setting-row]))]:hidden")}>
+      <section
+        key={id}
+        aria-labelledby={`settings-${id}`}
+        className={cn("flex flex-col gap-4", id !== "usage" && id !== "library" && "[&:not(:has([data-setting-row]))]:hidden")}
+      >
         <header className="flex flex-col gap-1">
           <h2 id={`settings-${id}`} className="text-lg font-semibold">
             {tr(s.label)}
@@ -187,7 +224,9 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
             <div key={g.label} className="flex flex-col gap-0.5">
               <span className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">{tr(g.label)}</span>
               {g.sections.map((s) => (
-                <button
+                <Button
+                  variant="row"
+                  size="row"
                   key={s.id}
                   type="button"
                   aria-current={!searching && s.id === section ? "page" : undefined}
@@ -202,7 +241,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
                 >
                   <s.icon className="size-4 shrink-0" />
                   {tr(s.label)}
-                </button>
+                </Button>
               ))}
             </div>
           ))}

@@ -1,3 +1,4 @@
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { basename } from "@/lib/worktrees";
@@ -81,21 +82,21 @@ export function UsagePanel() {
               </div>
             ))}
           </div>
-          <Table
+          <UsageTable
             title={tr("Theo worktree")}
             head="Worktree"
             groups={byWorktree.slice(0, MAX_ROWS)}
             label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""}`}
             hint={(rs) => rs[0].cwd}
           />
-          <Table
+          <UsageTable
             title={tr("Theo session")}
             head="Session"
             groups={bySession.slice(0, MAX_ROWS)}
             label={(rs) => `${basename(rs[0].cwd)}${rs[0].branch ? ` · ${rs[0].branch}` : ""} · ${rs[0].sessionId.slice(0, 8)}`}
             hint={(rs) => rs[0].sessionId}
           />
-          <Table title={tr("Theo model")} head="Model" groups={byModel} label={(rs) => rs[0].model} />
+          <UsageTable title={tr("Theo model")} head="Model" groups={byModel} label={(rs) => rs[0].model} />
         </>
       )}
     </div>
@@ -110,36 +111,36 @@ type TableProps = {
   hint?: (rows: UsageRow[]) => string;
 };
 
-function Table({ title, head, groups, label, hint }: TableProps) {
+function UsageTable({ title, head, groups, label, hint }: TableProps) {
   return (
     <section className="flex flex-col gap-1.5">
       <h3 className="text-sm font-medium">{title}</h3>
-      <table className="w-full text-xs tabular-nums">
-        <thead className="text-left text-muted-foreground">
-          <tr>
-            <th className="py-1.5 font-normal">{head}</th>
-            <th className="text-right font-normal">{tr("Lượt")}</th>
-            <th className="text-right font-normal">Input</th>
-            <th className="text-right font-normal">Output</th>
-            <th className="text-right font-normal">{tr("Cache tạo")}</th>
-            <th className="text-right font-normal">{tr("Cache đọc")}</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table className="w-full text-xs tabular-nums">
+        <TableHeader className="text-left text-muted-foreground">
+          <TableRow>
+            <TableHead className="py-1.5 font-normal">{head}</TableHead>
+            <TableHead className="text-right font-normal">{tr("Lượt")}</TableHead>
+            <TableHead className="text-right font-normal">Input</TableHead>
+            <TableHead className="text-right font-normal">Output</TableHead>
+            <TableHead className="text-right font-normal">{tr("Cache tạo")}</TableHead>
+            <TableHead className="text-right font-normal">{tr("Cache đọc")}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {groups.map(([key, rs]) => (
-            <tr key={key} className="border-t hover:bg-muted/40">
-              <td className="max-w-64 truncate py-2" title={hint?.(rs)}>
+            <TableRow key={key} className="border-t hover:bg-muted/40">
+              <TableCell className="max-w-64 truncate py-2" title={hint?.(rs)}>
                 {label(rs)}
-              </td>
-              <td className="text-right">{sum(rs, "turns")}</td>
-              <td className="text-right">{fmt.format(sum(rs, "input"))}</td>
-              <td className="text-right">{fmt.format(sum(rs, "output"))}</td>
-              <td className="text-right">{fmt.format(sum(rs, "cacheCreate"))}</td>
-              <td className="text-right">{fmt.format(sum(rs, "cacheRead"))}</td>
-            </tr>
+              </TableCell>
+              <TableCell className="text-right">{sum(rs, "turns")}</TableCell>
+              <TableCell className="text-right">{fmt.format(sum(rs, "input"))}</TableCell>
+              <TableCell className="text-right">{fmt.format(sum(rs, "output"))}</TableCell>
+              <TableCell className="text-right">{fmt.format(sum(rs, "cacheCreate"))}</TableCell>
+              <TableCell className="text-right">{fmt.format(sum(rs, "cacheRead"))}</TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </section>
   );
 }

@@ -118,12 +118,14 @@ export function PdfView({ bytes }: { bytes: ArrayBuffer }) {
     <div className="flex h-full">
       <div aria-label={tr("Trang")} className="w-28 shrink-0 space-y-3 overflow-auto border-r bg-sidebar p-3">
         {Array.from({ length: count }, (_, i) => (
-          <button
+          <Button
+            variant="row"
+            size="row"
             key={i}
             type="button"
             aria-label={tr("Trang {n}", { n: i + 1 })}
             aria-current={at === i + 1}
-            className="block w-full text-center"
+            className="p-0 justify-center block w-full text-center"
             onClick={() => go(i + 1)}
           >
             <PdfCanvas
@@ -133,7 +135,7 @@ export function PdfView({ bytes }: { bytes: ArrayBuffer }) {
               className={cn("w-full rounded-sm bg-white", at === i + 1 ? "ring-2 ring-primary ring-offset-2 ring-offset-sidebar" : "opacity-70")}
             />
             <span className="text-[11px] text-muted-foreground">{i + 1}</span>
-          </button>
+          </Button>
         ))}
       </div>
       <div

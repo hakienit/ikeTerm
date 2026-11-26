@@ -162,9 +162,7 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
           <div className="flex items-center justify-between pb-2">
             <span className="text-sm font-medium">{tr("Quota")}</span>
             {readAt > 0 && (
-              <span className="ml-auto mr-1 text-xs text-muted-foreground tabular-nums">
-                {ago ? tr("{time} trước", { time: ago }) : tr("vừa xong")}
-              </span>
+              <span className="ml-auto mr-1 text-xs text-muted-foreground tabular-nums">{ago ? tr("{time} trước", { time: ago }) : tr("vừa xong")}</span>
             )}
             <Button
               variant="ghost"
@@ -206,17 +204,17 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
               {statusText(currentQuota) && <span className="text-xs text-muted-foreground">{statusText(currentQuota)}</span>}
             </div>
           )}
-          <button type="button" onClick={onDetails} className="mt-2 flex w-full items-center justify-between rounded-md px-2 py-2 text-sm hover:bg-muted">
+          <Button type="button" variant="ghost" size="default" onClick={onDetails} className="mt-2 w-full items-center justify-between text-sm h-auto p-2">
             {tr("Usage details & history")}
             <ChevronRight className="size-4" />
-          </button>
-          <button type="button" onClick={onManage} className="flex w-full items-center justify-between rounded-md px-2 py-2 text-sm hover:bg-muted">
+          </Button>
+          <Button type="button" variant="ghost" size="default" onClick={onManage} className="w-full items-center justify-between text-sm h-auto p-2">
             <span className="flex items-center gap-2">
               <Users className="size-4" />
               {tr("Manage Accounts…")}
             </span>
             <ChevronRight className="size-4" />
-          </button>
+          </Button>
         </div>
       )}
     </div>

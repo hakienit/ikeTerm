@@ -157,15 +157,16 @@ export function RepoGroup({
         >
           <ChevronDown className={cn("transition-transform", collapsed && "-rotate-90")} />
         </Button>
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          className="flex min-w-0 flex-1 items-center gap-2.5 h-auto p-2.5"
           title={path ?? tr("Tab mở ngoài repo")}
           onClick={() => onSelectRepo(path)}
-          className="flex min-w-0 flex-1 items-center gap-2.5 py-2.5 text-left"
         >
           <Icon className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{label}</span>
-        </button>
+        </Button>
         {waiting > 0 && (
           <Badge className="shrink-0 bg-amber-500 text-black tabular-nums" title={tr("{count} agent cần bạn", { count: waiting })}>
             {tr("{count} cần bạn", { count: waiting })}
@@ -231,14 +232,16 @@ export function RepoGroup({
                 >
                   <div className="group relative ml-4 flex items-center gap-2 rounded-md pr-2.5 pl-3 text-xs text-muted-foreground hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent">
                     <span aria-hidden className="size-2 shrink-0 rounded-[3px]" style={{ background: worktreeColor(w.path, w === primary) }} />
-                    <button
+                    <Button
                       type="button"
-                      className="min-w-0 flex-1 truncate py-2.5 text-left text-foreground/90"
+                      variant="ghost"
+                      size="default"
+                      className="min-w-0 flex-1 truncate h-auto p-2.5 text-foreground/90"
                       title={`${w.branch ?? "(detached)"}\n${w.path}\n${tr("Mở hoặc chuyển tới worktree. Chuột phải để xem thêm.")}`}
                       onClick={() => onOpenWorktree(path, w)}
                     >
                       {w.branch ?? "(detached)"}
-                    </button>
+                    </Button>
                     {w === primary && (
                       <span
                         title={tr("Worktree chính của repo")}
@@ -272,15 +275,17 @@ export function RepoGroup({
               </div>
             ))}
       {!collapsed && foldable && (
-        <button
+        <Button
           type="button"
-          className="ml-4 flex items-center gap-2 rounded-md py-2 pr-2.5 pl-3 text-left text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+          variant="ghost"
+          size="sm"
+          className="ml-4 flex items-center gap-2 h-auto px-3 py-2 text-xs"
           aria-expanded={showEmpty}
           onClick={() => setShowEmpty((v) => !v)}
         >
           <ChevronDown className={cn("size-3.5 transition-transform", !showEmpty && "-rotate-90")} />
           {showEmpty ? tr("Ẩn {count} worktree không có tab", { count: empty.length }) : tr("Hiện {count} worktree không có tab", { count: empty.length })}
-        </button>
+        </Button>
       )}
     </div>
   );
