@@ -1,8 +1,11 @@
 import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Job, JobDo, JobStage } from "@/lib/jobs";
+import type { SkillPlace } from "@/lib/skillPrompt";
+import type { Library } from "@/types";
 import { tr } from "@/lib/i18n";
 import { hasReopened, looksReopened, safeUrl, traceOf, troubles, type LinkSource, type LinkState } from "@/lib/trace";
 import { cn } from "@/lib/utils";
@@ -14,6 +17,60 @@ const TONE: Record<LinkState, string> = {
   none: "border-dashed",
 };
 const SOURCE: Record<Exclude<LinkSource, null>, string> = { result: "result", monitor: "monitor", tay: "tay" };
+
+/** The user's own word for which skill a job produced: a real file in a library, chosen from the list, never guessed. */
+function SkillPick({ job, onDo }: { job: Job; onDo: (job: Job, d: JobDo) => void }) {
+  const [opts, setOpts] = useState<{ name: string; place: SkillPlace }[] | null>(null);
+  const [pick, setPick] = useState("");
+  const load = async () => {
+    const [own, global] = await Promise.all(
+      (["iketerm", "global"] as const).map((scope) =>
+        invoke<Library>("library_list", { scope, repo: null }).catch(() => ({ items: [], orchestration: null }) as Library),
+      ),
+    );
+    const list = [
+      ...own.items.filter((i) => i.kind === "skill").map((i) => ({ name: i.name, place: "iketerm" as const })),
+      ...global.items.filter((i) => i.kind === "skill").map((i) => ({ name: i.name, place: "global" as const })),
+    ];
+    setOpts(list.filter((o) => !(job.skills ?? []).some((s) => s.name === o.name && s.place === o.place)));
+  };
+  if (!opts)
+    return (
+      <Button size="xs" variant="outline" onClick={() => void load()}>
+        {tr("Ghi nhận skill đã tạo…")}
+      </Button>
+    );
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <select
+        aria-label={tr("Skill đã tạo")}
+        className="h-6 rounded-md border bg-background px-1.5 text-xs"
+        value={pick}
+        onChange={(e) => setPick(e.target.value)}
+      >
+        <option value="">{opts.length ? tr("Chọn skill vừa tạo…") : tr("Chưa thấy skill mới trong Thư viện")}</option>
+        {opts.map((o) => (
+          <option key={`${o.place}:${o.name}`} value={`${o.place}:${o.name}`}>
+            {o.name} · {o.place === "global" ? "global" : "ikeTerm"}
+          </option>
+        ))}
+      </select>
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={!pick}
+        onClick={() => {
+          const [place, ...name] = pick.split(":");
+          onDo(job, { type: "skill-link", name: name.join(":"), place: place as SkillPlace });
+          setOpts(null);
+          setPick("");
+        }}
+      >
+        {tr("Ghi nhận")}
+      </Button>
+    </span>
+  );
+}
 
 const ago = (at: number) => {
   const min = Math.max(0, Math.round((Date.now() - at) / 60_000));
@@ -39,6 +96,8 @@ export function TraceChain({
   const [paste, setPaste] = useState<{ key: "ticket" | "mr" | "branch"; value: string } | null>(null);
   const links = traceOf(job, stages, tr);
   const bad = troubles(links);
+  // The work is done: every stage finished, or the job closed. Only then is there something to learn from.
+  const canSkill = job.closed || (stages.length > 0 && stages.every((x) => x.state === "done" || x.state === "manual-done"));
   return (
     <section aria-label={tr("Truy vết")} className="grid gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -145,6 +204,22 @@ export function TraceChain({
           <Button size="xs" variant="outline" onClick={() => onDo(job, { type: "new-monitor" })}>
             {tr("Tạo monitor cho repo này")}
           </Button>
+        </div>
+      )}
+      {(canSkill || (job.skills ?? []).length > 0) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-muted-foreground">{tr("Skill")}:</span>
+          {canSkill && (
+            <Button size="xs" variant="outline" onClick={() => onDo(job, { type: "skill" })}>
+              {tr("Biến thành skill…")}
+            </Button>
+          )}
+          {(job.skills ?? []).map((k) => (
+            <span key={`${k.place}:${k.name}`} className="rounded-full border border-state-busy/40 px-2 text-state-busy">
+              {tr("đã rút: {name} ({place})", { name: k.name, place: k.place === "global" ? "global" : "ikeTerm" })}
+            </span>
+          ))}
+          {canSkill && <SkillPick job={job} onDo={onDo} />}
         </div>
       )}
       <div className="flex flex-wrap items-center gap-1.5">

@@ -41,6 +41,8 @@ type Props = {
   workflows?: { name: string; description: string }[];
   /** Opens the run dialog on the active tab with this workflow picked. */
   onRunWorkflow?: (workflow: string) => void;
+  /** Opens the "turn this work into a skill" dialog on the active tab. */
+  onSkill?: () => void;
 };
 
 /**
@@ -204,6 +206,15 @@ export function QuickActionsPanel(p: Props) {
             ))}
           </section>
         )}
+{claude && p.onSkill && (
+  <section aria-label={tr("Skill")} className="flex flex-col gap-1.5">
+    <h4 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Tab này")}</h4>
+    <Button size="sm" variant="outline" className="h-auto justify-start gap-2 py-2" onClick={p.onSkill}>
+      <span aria-hidden>✨</span>
+      {tr("Biến việc này thành skill…")}
+    </Button>
+  </section>
+)}
         <section aria-label={tr("Lệnh Claude Code")} className="flex flex-col gap-1.5">
           <h4 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Lệnh Claude Code")}</h4>
           <div className="grid grid-cols-2 gap-1.5">

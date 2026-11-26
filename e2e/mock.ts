@@ -16,6 +16,8 @@ export type Fake = {
   gateRules?: string | null;
   /** ikeTerm's saved framework, as the JSON text `framework_load` answers. Absent: the first run, from the shipped set. */
   framework?: string | null;
+  /** What `skill_body` answers, by `scope:name`; a skill not listed is gone. */
+  skillBodies?: Record<string, string>;
   /** The saved jobs of ikeTerm's own workflows, as the JSON text `jobs_load` answers. */
   jobs?: string | null;
   /** What `claude_accounts` lists. */
@@ -356,7 +358,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       framework_save: (a) => ((state.framework = a.json), null),
       gates_load: () => state.gateRules ?? null,
       gates_save: (a) => ((state.gateRules = a.json), null),
-      library_list: (a) => state.library?.[a.scope === "global" ? "global" : a.repo] ?? { items: [], orchestration: null },
+      library_list: (a) => state.library?.[a.scope === "global" ? "global" : a.scope === "iketerm" ? "iketerm" : a.repo] ?? { items: [], orchestration: null },
+      skills_dir: () => "/data/skills",
+      skill_body: (a) => (state.skillBodies && `${a.scope}:${a.name}` in state.skillBodies ? { name: a.name, text: state.skillBodies[`${a.scope}:${a.name}`], path: "/x/SKILL.md" } : null),
+      skill_import: (a) => `/data/skills/${a.name}`,
       monitors_load: () => state.monitorsJson ?? null,
       monitors_save: (a) => {
         state.monitorsJson = a.json;

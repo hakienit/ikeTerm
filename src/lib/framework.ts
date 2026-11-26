@@ -24,6 +24,8 @@ export type Role = {
   done: string;
   /** Words that find the role's agent in a repo by name (`qa` finds `qa-engineer`, `hba-qa-engineer`). */
   keys: string[];
+  /** Skills of ikeTerm's library or the global `~/.claude/skills` that every run of the role carries into its prompt. */
+  skills?: { scope: "iketerm" | "global"; name: string }[];
   /** Shipped with ikeTerm: restored by "Khôi phục mẫu" if deleted. */
   builtin?: boolean;
 };
@@ -51,7 +53,15 @@ export type Binding = { repo: string; role: string; agent: string };
 
 /** How a repo's tickets are closed by default: the Claude tab is asked, or ikeTerm does it with Integrations. */
 export type CloseVia = "claude" | "integration";
-export type Framework = { version: 1; roles: Role[]; workflows: FrameworkWorkflow[]; bindings: Binding[]; closeVia?: Record<string, CloseVia> };
+export type Framework = {
+  version: 1;
+  roles: Role[];
+  workflows: FrameworkWorkflow[];
+  bindings: Binding[];
+  closeVia?: Record<string, CloseVia>;
+  /** A repo's own skills, by repo then role: only runs in that repo carry them. */
+  repoSkills?: Record<string, Record<string, string[]>>;
+};
 
 export const MAX_FIX_ROUNDS = 5;
 export const emptyFramework = (): Framework => ({ version: 1, roles: [], workflows: [], bindings: [] });

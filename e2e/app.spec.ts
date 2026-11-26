@@ -3975,3 +3975,164 @@ test("a failed job in the list opens its trace, and the Monitors' snapshots stan
   // the gh lookup printed nothing useful; the issue monitor lists #12 as open
   await expect(job.locator('[data-link="ticket"]')).toContainText("#12 · open", { timeout: 8000 });
 });
+
+// ---------- Item 4: turn finished work into a skill ----------
+const skillItem = (name: string, path: string) => ({ kind: "skill", name, description: `${name} skill`, whenToUse: null, phases: [], path });
+
+test("a quick action turns a tab's work into a skill: the user picks where, only a prompt is typed, and nothing goes into a repo", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  await openClaudeTab(page);
+  await page.getByRole("button", { name: "Thao tác nhanh" }).click();
+  await page.getByRole("complementary", { name: "Thao tác nhanh" }).getByRole("button", { name: "Biến việc này thành skill…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Biến việc này thành skill" });
+  // the choice is ikeTerm's library or the global folder: there is no repo option
+  await expect(dialog.getByRole("radio")).toHaveCount(2);
+  await expect(dialog.getByRole("radio", { name: /Thư viện của ikeTerm/ })).toBeChecked();
+  const prompt = dialog.getByLabel("Prompt sẽ điền vào tab");
+  await expect(prompt).toContainText("/data/skills/<tên>/SKILL.md");
+  await expect(prompt).toContainText("CHƯA ghi file");
+  await expect(prompt).toContainText("Không ghi vào thư mục repo, không commit, không push.");
+  await dialog.getByRole("radio", { name: /Global của Claude Code/ }).check();
+  await expect(prompt).toContainText("~/.claude/skills/<tên>/SKILL.md");
+  await dialog.getByRole("button", { name: "Điền vào tab…" }).click();
+  const id = await spawnedId(page, 1);
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id, data: expect.stringContaining("~/.claude/skills/<tên>/SKILL.md") });
+  expect((await callsTo(page, "pty_write")).some((c) => c.args.data === "\r")).toBe(false);
+});
+
+test("a job that is still being worked on does not offer the skill yet", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([testJob()]) });
+  const strip = await openJobStrip(page);
+  const trace = strip.getByRole("region", { name: "Truy vết" });
+  await expect(trace).toBeVisible();
+  await expect(trace.getByRole("button", { name: "Biến thành skill…" })).toHaveCount(0);
+});
+
+test("a finished job's prompt carries the job, and the user records the skill by picking a real file", async ({ page }) => {
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    jobs: JSON.stringify([testJob({ incidents: [{ kind: "live-failed", at: 1 }], closed: true, closedAt: Date.now() })]),
+    library: { iketerm: { items: [skillItem("export-csv", "/data/skills/export-csv/SKILL.md")], orchestration: null }, global: { items: [skillItem("review-checklist", "/h/.claude/skills/review-checklist/SKILL.md")], orchestration: null } },
+  });
+  // a closed job is not on the tab's strip any more; it is reached from Chất lượng
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Chất lượng" }).click();
+  await page.locator('[data-job="a1b2c3"] summary').click();
+  const trace = page.locator('[data-job="a1b2c3"]').getByRole("region", { name: "Truy vết" });
+  await trace.getByRole("button", { name: "Biến thành skill…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Biến việc này thành skill" });
+  await expect(dialog.getByLabel("Prompt sẽ điền vào tab")).toContainText("job a1b2c3, ticket TB-214");
+  await expect(dialog.getByLabel("Prompt sẽ điền vào tab")).toContainText("test live không đạt");
+  await dialog.getByRole("button", { name: "Điền vào tab…" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => String(c.args.data)).join("")).toContain("Rút việc vừa làm (job a1b2c3");
+  expect((await callsTo(page, "pty_write")).some((c) => c.args.data === "\r")).toBe(false);
+  // back on the job: pick the file that now exists
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Chất lượng" }).click();
+  const again = page.locator('[data-job="a1b2c3"]');
+  await again.locator("summary").click();
+  await again.getByRole("button", { name: "Ghi nhận skill đã tạo…" }).click();
+  await again.getByLabel("Skill đã tạo").selectOption("iketerm:export-csv");
+  await again.getByRole("button", { name: "Ghi nhận", exact: true }).click();
+  await expect(again).toContainText("đã rút: export-csv (ikeTerm)");
+  expect(JSON.parse((await callsTo(page, "jobs_save")).at(-1)!.args.json)[0].skills).toMatchObject([{ name: "export-csv", place: "iketerm" }]);
+});
+
+test("ikeTerm's Library lists its own skills, labels the one a job produced, and starts the dialog with a tab to choose", async ({ page }) => {
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    jobs: JSON.stringify([testJob({ skills: [{ name: "export-csv", place: "iketerm", at: 1 }] })]),
+    library: { iketerm: { items: [skillItem("export-csv", "/data/skills/export-csv/SKILL.md"), skillItem("other", "/data/skills/other/SKILL.md")], orchestration: null } },
+  });
+  await openClaudeTab(page);
+  await openOwnLibrary(page, "Agents");
+  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Skills/ }).click();
+  const list = page.getByRole("list", { name: "Danh sách" });
+  await expect(list.getByRole("button")).toHaveCount(2);
+  await expect(list.getByRole("button", { name: /export-csv/ })).toContainText("từ job a1b2c3");
+  await expect(list.getByRole("button", { name: /other/ })).not.toContainText("từ job");
+  await page.getByRole("button", { name: "Tạo skill mới từ một việc…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Biến việc này thành skill" });
+  await expect(dialog.getByRole("combobox")).toBeVisible();
+  await dialog.getByRole("button", { name: "Điền vào tab…" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => String(c.args.data)).join("")).toContain("trong tab này");
+});
+
+// ---------- Item 4b: skills assigned to roles ----------
+const skilledFramework = (roleSkills: object[] = [{ scope: "iketerm", name: "spec-style" }, { scope: "global", name: "gone-skill" }], repoSkills: object = { "/r/app": { ba: ["fe-conventions"] } }) =>
+  JSON.stringify({ version: 1, roles: SEED_ROLES.map((r) => (r.id === "ba" ? { ...r, skills: roleSkills } : r)), workflows: SEED_WORKFLOWS, bindings: [], repoSkills });
+const skillLibs = {
+  iketerm: { items: [skillItem("spec-style", "/data/skills/spec-style/SKILL.md")], orchestration: null },
+  global: { items: [skillItem("review-checklist", "/h/.claude/skills/review-checklist/SKILL.md")], orchestration: null },
+  "/r/app": { items: [skillItem("fe-conventions", "/r/app/.claude/skills/fe-conventions/SKILL.md")], orchestration: null },
+};
+
+test("a role carries skills of ikeTerm's library or the global folder, chosen in its editor and saved with the framework", async ({ page }) => {
+  await boot(page, { library: skillLibs });
+  await openOwnLibrary(page, "Agents");
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Developer/ }).click();
+  const editor = page.getByRole("region", { name: "Developer" });
+  const group = editor.getByRole("group", { name: "Skill của role" });
+  // only the two libraries a role may use: no repo skill is offered here
+  await expect(group.getByRole("button")).toHaveText(["spec-style · ikeTerm", "review-checklist · global"]);
+  await group.getByRole("button", { name: "spec-style · ikeTerm" }).click();
+  await group.getByRole("button", { name: "review-checklist · global" }).click();
+  await editor.getByRole("button", { name: "Lưu role" }).click();
+  await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
+  expect((await savedFramework(page)).roles.find((r: any) => r.id === "dev").skills).toEqual([{ scope: "iketerm", name: "spec-style" }, { scope: "global", name: "review-checklist" }]);
+});
+
+test("a repo's own skills are given to roles in that repo's table only, and a role with no agent of the repo can have them", async ({ page }) => {
+  await boot(page, { library: skillLibs });
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("button", { name: "Thư viện agent" }).click();
+  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Agents/ }).click();
+  const table = page.getByRole("region", { name: "Skill của repo cho từng role" });
+  await expect(table).toContainText("Developer");
+  await table.getByRole("row", { name: /^Developer/ }).getByRole("button", { name: "fe-conventions" }).click();
+  await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
+  expect((await savedFramework(page)).repoSkills).toEqual({ "/r/app": { dev: ["fe-conventions"] } });
+});
+
+test("a workflow run embeds the text of each role's skills read from their files, says which could not be read, and the job keeps the list", async ({ page }) => {
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    framework: skilledFramework(),
+    skillBodies: { "iketerm:spec-style": "Always write criteria as Given/When/Then.", "repo:fe-conventions": "Use the design tokens." },
+  });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("button", { name: "Chạy workflow" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("group", { name: "Nguồn workflow" }).getByRole("button", { name: "Của ikeTerm" }).click();
+  await dialog.getByLabel("Workflow của ikeTerm").selectOption({ label: "Ticket → MR → live test → close" });
+  const skills = dialog.getByRole("group", { name: "Skill sẽ nhúng" });
+  await expect(skills).toContainText("spec-style · ikeTerm");
+  await expect(skills).toContainText("fe-conventions · repo");
+  await expect(skills).toContainText("Không đọc được skill: gone-skill");
+  await dialog.getByLabel("Ticket", { exact: true }).fill("TB-214");
+  await dialog.getByRole("textbox").last().fill("Add CSV export");
+  await dialog.getByRole("radio", { name: /Tab Claude đang mở/ }).check();
+  await dialog.getByRole("button", { name: "Chạy", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "job_write_script")).length).toBe(1);
+  const wrote = (await callsTo(page, "job_write_script"))[0].args;
+  expect(wrote.source).toContain("### spec-style (iketerm)\\nAlways write criteria as Given/When/Then.");
+  expect(wrote.source).toContain("### fe-conventions (repo)\\nUse the design tokens.");
+  expect(wrote.source).not.toContain("gone-skill\\n");
+  const job = JSON.parse((await callsTo(page, "jobs_save")).at(-1)!.args.json)[0];
+  expect(job.roleSkills.ba.map((s: any) => `${s.scope}:${s.name}`)).toEqual(["iketerm:spec-style", "global:gone-skill", "repo:fe-conventions"]);
+  expect(job.roleSkills.dev).toBeUndefined();
+});
+
+test("a global skill can be imported into ikeTerm's library, and the Library says which roles use a skill", async ({ page }) => {
+  await boot(page, { library: skillLibs, framework: skilledFramework([{ scope: "global", name: "review-checklist" }]) });
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("button", { name: "Thư viện agent" }).click();
+  await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "Global" }).click();
+  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Skills/ }).click();
+  const detail = page.getByRole("region", { name: "review-checklist" });
+  await expect(detail).toContainText("Role Business Analyst");
+  await detail.getByRole("button", { name: "Nhập vào ikeTerm" }).click();
+  await expect.poll(async () => (await callsTo(page, "skill_import")).map((c) => c.args)).toEqual([{ name: "review-checklist" }]);
+});

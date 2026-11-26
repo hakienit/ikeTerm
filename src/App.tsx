@@ -47,6 +47,9 @@ import { useJobTrace } from "@/lib/useJobTrace";
 import { addIncident, numberOf, observe, ticketRef, validBranch } from "@/lib/trace";
 import { closeViaFor } from "@/lib/framework";
 import { CloseTicketDialog } from "@/components/CloseTicketDialog";
+import { SkillDialog } from "@/components/SkillDialog";
+import { withSkill } from "@/lib/skillPrompt";
+import { readSkills, skillsOf } from "@/lib/skillTexts";
 import { jobStages, manualPrompt, prevResult, rejectPrompt, stagePrompt, type Job, type JobDo, type RunLike } from "@/lib/jobs";
 import { stageScript } from "@/lib/stageScript";
 import { shellQuote } from "@/lib/shellQuote";
@@ -514,10 +517,25 @@ export default function App() {
   function typeIntoJob(job: Job, text: string) {
     const tab = claudeTabs.find((t) => job.cwd !== null && tabDir(t) === job.cwd);
     if (!tab) return setError(tr("Không thấy tab của job. Mở lại tab ở {path}.", { path: job.cwd ?? "?" }));
+    typeIntoTab(tab, text);
+  }
+
+  /** Types text into a tab's input, unsent, and brings the tab forward. */
+  function typeIntoTab(tab: Tab, text: string) {
+    setSettingsOpen(false);
     selectTab(tab);
     setView("terminal");
     invoke("pty_write", { id: tab.id, data: bracketedPaste(text) }).catch((e) => setError(String(e)));
     terminals.get(tab.id)?.focus();
+  }
+
+  /** The skills of the roles of one stage, read from their files now (the list of skills per role is the job's own). */
+  async function jobSkills(job: Job, stage: number) {
+    const st = job.workflow.stages[stage];
+    const roles = [...new Set([...st.steps.map((x) => x.role), ...(st.fixLoop ? [st.fixLoop.fixer] : [])])];
+    const refsOf = (id: string) => job.roleSkills?.[id] ?? [];
+    const read = await readSkills(job.repo, roles.flatMap(refsOf));
+    return { skillsFor: skillsOf(read, refsOf), missing: read.missing };
   }
 
   async function doJob(job: Job, d: JobDo) {
@@ -525,6 +543,7 @@ export default function App() {
     try {
       const stages = jobStages(job, jobRuns);
       if (d.type === "run") {
+        const { skillsFor, missing } = await jobSkills(job, d.stage);
         const source = stageScript(job.workflow, d.stage, {
           job: job.id,
           task: job.task,
@@ -532,12 +551,16 @@ export default function App() {
           prev: prevResult(job, stages, d.stage, tr),
           roles: job.roles,
           agentFor: (id) => job.agents[id] ?? null,
+          skillsFor,
         });
         const path = await invoke<string>("job_write_script", { job: job.id, stage: d.stage + 1, source });
+        if (missing.length) setNotice(tr("Không đọc được skill: {names}. Chặng vẫn chạy, không có chúng.", { names: missing.map((m) => m.name).join(", ") }));
         typeInto(stagePrompt(tr, job, d.stage, path));
       } else if (d.type === "ask") {
         if (d.approve !== undefined) await patchJob(job.id, { approved: [...job.approved, job.workflow.stages[d.approve].id] });
-        typeInto(manualPrompt(tr, job, d.stage));
+        const { skillsFor, missing } = await jobSkills(job, d.stage);
+        if (missing.length) setNotice(tr("Không đọc được skill: {names}. Chặng vẫn chạy, không có chúng.", { names: missing.map((m) => m.name).join(", ") }));
+        typeInto(manualPrompt(tr, job, d.stage, skillsFor));
       } else if (d.type === "approve") await patchJob(job.id, { approved: [...job.approved, job.workflow.stages[d.stage].id] });
       else if (d.type === "reject") {
         await patchJob(job.id, (j) => addIncident(j, "rejected", Date.now(), j.workflow.stages[d.stage].id));
@@ -569,6 +592,8 @@ export default function App() {
           checks: { ...(j.checks ?? {}), at: Date.now(), ticket: { key: j.ticket, state: d.done ? tr("đã đóng") : tr("đang mở"), done: d.done, by: "tay" } },
           ...(d.done ? { ticketDoneAt: Date.now() } : {}),
         }));
+      else if (d.type === "skill") setSkillDlg({ job, tab: null });
+      else if (d.type === "skill-link") await patchJob(job.id, (j) => withSkill(j, { name: d.name, place: d.place, at: Date.now() }));
       else if (d.type === "new-monitor") {
         setMonitorSeed({ repo: job.repo });
         setMonitorEdit("new");
@@ -713,6 +738,8 @@ export default function App() {
   // ---------- Job trace: look up each job's ticket and merge request with the Integrations tools ----------
   const jobTrace = useJobTrace({ jobs, patch: patchJob, jobRuns, jira: config?.jira ?? null, worktrees, monitors: monitors.monitors, lastRun: monitors.lastRun, snapshots: monitors.snapshots });
   const [closingJob, setClosingJob] = useState<string | null>(null);
+  /** The "turn work into a skill" dialog: from a job, from a tab, or (both null) from the Library with a tab to choose. */
+  const [skillDlg, setSkillDlg] = useState<{ job: Job | null; tab: Tab | null } | null>(null);
   const [monitorSeed, setMonitorSeed] = useState<{ repo: string } | null>(null);
   const monitoredRepos = useMemo(() => [...new Set(monitors.monitors.filter((m) => m.on && ["issue", "review", "ci"].includes(m.kind)).map((m) => m.repo))], [monitors.monitors]);
   // What a stage reported, and each failed stage run, are written into the job: the run records are Claude Code's and may go.
@@ -1124,6 +1151,7 @@ export default function App() {
               onClose={toggleQuick}
               workflows={quickWorkflows}
               onRunWorkflow={(workflow) => active && setRunTarget({ repo: active.repo, workflow, tabId: active.id })}
+              onSkill={() => active && setSkillDlg({ job: null, tab: active })}
             />
           )}
           {browserOpen && view !== "office" && !settingsOpen && <BrowserPanel pids={shown.flatMap((t) => (t.pid ? [t.pid] : []))} onClose={toggleBrowser} />}
@@ -1235,6 +1263,16 @@ export default function App() {
             void openRepo();
           }}
         />
+        {skillDlg && (
+          <SkillDialog
+            job={skillDlg.job}
+            jobRuns={jobRuns}
+            tab={skillDlg.tab}
+            tabs={claudeTabs}
+            onClose={() => setSkillDlg(null)}
+            onFill={(tab, job, text) => (job ? typeIntoJob(job, text) : tab && typeIntoTab(tab, text))}
+          />
+        )}
         {closingJob && jobs.find((j) => j.id === closingJob) && (
           <CloseTicketDialog
             job={jobs.find((j) => j.id === closingJob)!}
@@ -1282,6 +1320,8 @@ export default function App() {
           framework={framework}
           onSaveFramework={saveFramework}
           onRestoreFramework={restoreFramework}
+          jobs={jobs}
+          onNewSkill={() => setSkillDlg({ job: null, tab: null })}
           onSignIn={(configDir) => {
             // A new account signs in in its own tab, like Orca's Add account.
             setSettingsOpen(false);

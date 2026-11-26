@@ -11,6 +11,7 @@ import type { Framework } from "@/lib/framework";
 import type { GateRule } from "@/lib/gates";
 import { Integrations } from "@/components/settings/Integrations";
 import { LibrarySection } from "@/components/settings/Library";
+import type { Job } from "@/lib/jobs";
 import { AboutSection, AssetsSection, NotificationsSection, ShortcutsSection, TerminalSection } from "@/components/settings/Prefs";
 import { GROUPS, SECTIONS, type Section } from "@/components/settings/sections";
 import { Query } from "@/components/settings/ui";
@@ -49,6 +50,8 @@ type Props = {
   framework: Framework;
   onSaveFramework: (next: Framework) => Promise<void>;
   onRestoreFramework: () => Promise<void>;
+  jobs: Job[];
+  onNewSkill: () => void;
 };
 
 /**
@@ -56,7 +59,7 @@ type Props = {
  * Appearance, Terminal, Notifications and the Office slider are per-machine preferences that apply at once.
  * The rest edits config.json; a save bar shows while there are unsaved changes. Keys the form does not show stay as they are.
  */
-export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitchAccount, initialSection = "appearance", repos, onRunWorkflow, gateRules, onSaveGateRules, framework, onSaveFramework, onRestoreFramework }: Props) {
+export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitchAccount, initialSection = "appearance", repos, onRunWorkflow, gateRules, onSaveGateRules, framework, onSaveFramework, onRestoreFramework, jobs, onNewSkill }: Props) {
   const [section, setSection] = useState<Section>(initialSection);
   const [query, setQuery] = useState("");
   const [saved, setSaved] = useState(() => initial(config));
@@ -129,7 +132,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
     shortcuts: <ShortcutsSection />,
     agent: <AgentSection form={form} set={set} />,
     accounts: <AccountsSection config={config} onSignIn={onSignIn} onSwitchAccount={onSwitchAccount} onError={setError} />,
-    library: <LibrarySection repos={repos} repo={repo} onRun={onRunWorkflow} onError={setError} gateRules={gateRules} onSaveGateRules={onSaveGateRules} framework={framework} onSaveFramework={onSaveFramework} onRestoreFramework={onRestoreFramework} />,
+    library: <LibrarySection repos={repos} repo={repo} onRun={onRunWorkflow} onError={setError} gateRules={gateRules} onSaveGateRules={onSaveGateRules} framework={framework} onSaveFramework={onSaveFramework} onRestoreFramework={onRestoreFramework} jobs={jobs} onNewSkill={onNewSkill} />,
     worktree: <WorktreeSection form={form} set={set} repo={repo} />,
     presets: <PresetsSection form={form} set={set} />,
     snippets: <SnippetsSection form={form} set={set} />,

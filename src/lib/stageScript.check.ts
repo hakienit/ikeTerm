@@ -60,6 +60,19 @@ eq(traced.calls[0].prompt.includes("return them in trace"), true, "the prompt as
 eq(Object.keys(traced.calls[0].opts.schema.properties.trace.properties), ["branch", "commit", "mr", "liveTest", "report"], "the trace schema");
 eq((await run(spec, () => ({ summary: "ok", findings: [] }))).result.trace, {}, "no trace reported: an empty one");
 
+// the skills of a role are put into the prompt of each step that runs it (and of the fixer), nowhere else
+const skilled = await run(
+  stageScript(wf, 2, ctx({ skillsFor: (id) => (id === "dev" ? [{ name: "export-csv", scope: "iketerm", text: "Always keep the filters." }] : []) })),
+  ({ prompt }) => ({ summary: prompt.includes("Fix these findings") ? "fixed" : "ok", findings: [] }),
+);
+eq(skilled.calls.every((c: any) => !c.prompt.includes("Always keep the filters.")), true, "the steps of QA, reviewer and security carry no skill");
+const fixed2 = await run(stageScript(wf, 2, ctx({ skillsFor: (id) => (id === "dev" ? [{ name: "export-csv", scope: "iketerm", text: "Always keep the filters." }] : []) })), ({ prompt }) => (prompt.includes("Fix these findings") ? { summary: "fixed", findings: [] } : { summary: "bad", findings: [{ severity: "blocker", text: "broken" }] }));
+const fixCall = fixed2.calls.find((c: any) => c.prompt.includes("Fix these findings"))!;
+eq(fixCall.prompt.includes("Skills for this role") && fixCall.prompt.includes("### export-csv (iketerm)\nAlways keep the filters."), true, "the fixer's step carries its role's skills");
+const build = await run(stageScript(wf, 1, ctx({ skillsFor: () => [{ name: "export-csv", scope: "global", text: "Say \"hi\" `x` ${y}" }] })), () => ({ summary: "ok", findings: [] }));
+eq(build.calls[0].prompt.includes('### export-csv (global)\nSay "hi" `x` ${y}'), true, "a skill's text reaches the prompt as data, quotes and all");
+eq((await run(stageScript(wf, 1, ctx()), () => ({ summary: "ok", findings: [] }))).calls[0].prompt.includes("Skills for this role"), false, "no skills: no block");
+
 // a bound role runs as the repo's agent, which keeps its own model and effort; the role's instruction is still added
 const bound = await run(stageScript(wf, 0, ctx({ agentFor: (id) => (id === "ba" ? "product-analyst" : null) })), () => ({ summary: "ok", findings: [] }));
 eq([bound.calls[0].opts.agentType, bound.calls[0].opts.model, bound.calls[0].opts.effort], ["product-analyst", undefined, undefined], "a bound role: the repo agent, no model or effort of ours");

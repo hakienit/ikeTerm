@@ -1,4 +1,5 @@
 import type { FrameworkWorkflow, Role, Stage, Step } from "./framework.ts";
+import { embedSkills, type SkillText } from "./roleSkills.ts";
 
 /** What a stage's script needs to be written: the job, the user's words and the previous stage's result. */
 export type StageContext = {
@@ -10,12 +11,14 @@ export type StageContext = {
   roles: Role[];
   /** The repo's own agent bound to a role, or null: a bound role runs as that agent and keeps its model and tools. */
   agentFor: (roleId: string) => string | null;
+  /** The skills of a role, read from their files just now: their text goes into the prompt of each step that runs the role. */
+  skillsFor?: (roleId: string) => SkillText[];
 };
 
 /** The name of a stage's run: how a job finds the run in Claude Code's records. */
 export const stageName = (job: string, index: number) => `ike-${job}-${index + 1}`;
 
-type StepData = { label: string; agentType: string | null; model: string | null; effort: string | null; instruction: string; mcp: string[]; avoid: string[]; task: string };
+type StepData = { label: string; agentType: string | null; model: string | null; effort: string | null; instruction: string; mcp: string[]; avoid: string[]; task: string; skills: string };
 
 const fill = (text: string, c: StageContext) => text.replaceAll("{{task}}", c.task).replaceAll("{{ticket}}", c.ticket).replaceAll("{{prev}}", c.prev);
 
@@ -32,6 +35,7 @@ function stepData(step: Step, c: StageContext, task?: string): StepData {
     mcp: role?.mcp ?? [],
     avoid: role?.avoidMcp ?? [],
     task: task ?? fill(step.task, c),
+    skills: embedSkills(c.skillsFor?.(step.role) ?? []).text,
   };
 }
 
@@ -73,6 +77,7 @@ const RUNNER = `const RESULT = {
 function stepPrompt(step, extra) {
   return [
     step.instruction,
+    step.skills ? "Skills for this role (read them and follow them when they apply):\\n\\n" + step.skills : "",
     step.mcp.length ? "Prefer these MCP servers when they fit: " + step.mcp.join(", ") + "." : "",
     step.avoid.length ? "Do not use these MCP servers: " + step.avoid.join(", ") + "." : "",
     "Task:\\n" + step.task,

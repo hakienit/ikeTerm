@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skills for roles draft</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --review: #60a5fa; --error: #f87171; --idle: #6b6b80;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 1px solid var(--line); color: var(--mut); padding: 4px 11px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--card); color: var(--text); border-color: #3a3a55; }
+  .screen { display: none; padding: 16px; }
+  .screen.on { display: block; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  button.b.ghost { border-color: transparent; background: none; color: var(--mut); }
+  select, input, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  textarea { width: 100%; resize: vertical; }
+  .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; display: inline-block; border: 1px solid var(--line); color: var(--mut); }
+  .pill.gate { color: var(--waiting); border-color: color-mix(in srgb, var(--waiting) 40%, transparent); background: color-mix(in srgb, var(--waiting) 14%, transparent); }
+  .pill.ok { color: var(--busy); border-color: color-mix(in srgb, var(--busy) 35%, transparent); }
+  .pill.run { color: var(--busy); border-color: transparent; background: color-mix(in srgb, var(--busy) 15%, transparent); }
+  .pill.bad { color: var(--error); border-color: color-mix(in srgb, var(--error) 40%, transparent); }
+  .hint { font-size: 11.5px; color: var(--mut); }
+  /* dialog */
+  .dialog { max-width: 640px; margin: 0 auto; background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .dialog h3 { margin: 0 0 4px; font-size: 15px; }
+  .step { position: relative; padding-left: 30px; margin-top: 15px; }
+  .step::before { counter-increment: st; content: counter(st); position: absolute; left: 0; top: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--card); border: 1px solid var(--line); color: var(--mut); font-size: 11px; display: grid; place-items: center; }
+  .steps { counter-reset: st; }
+  .step > .l { font-size: 12.5px; font-weight: 600; margin-bottom: 6px; display: block; }
+  .seg { display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--mut); padding: 4px 12px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  .stages { display: grid; gap: 4px; margin-top: 6px; }
+  .stg { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font-size: 12px; background: var(--bg); }
+  .stg .n { color: var(--mut); width: 16px; }
+  .stg.first { border-color: var(--acc); }
+  pre.prompt { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; white-space: pre-wrap; font-size: 12px; margin: 0; max-height: 210px; overflow: auto; }
+  .warn { border: 1px solid color-mix(in srgb, var(--waiting) 45%, var(--line)); background: color-mix(in srgb, var(--waiting) 7%, transparent); border-radius: 10px; padding: 8px 11px; font-size: 12px; }
+  .warn b { color: var(--waiting); }
+  /* board */
+  .board { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+  .col { background: color-mix(in srgb, var(--card) 55%, transparent); border-radius: 12px; padding: 6px; }
+  .col h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px; font-size: 13px; }
+  .col h2 .count { margin-left: auto; font-weight: 400; color: var(--mut); }
+  .col .empty { padding: 14px 8px; color: var(--mut); font-size: 12px; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; margin-bottom: 6px; }
+  .card.gate { border-color: color-mix(in srgb, var(--waiting) 55%, var(--line)); background: color-mix(in srgb, var(--waiting) 6%, var(--card)); }
+  .card .top { display: flex; align-items: center; gap: 7px; }
+  .card .title { font-weight: 600; }
+  .card .time { margin-left: auto; font-size: 11px; color: var(--mut); }
+  .card .meta { display: flex; gap: 6px; color: var(--mut); font-size: 11px; margin-top: 2px; }
+  .card .row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; align-items: center; }
+  .quote { border-left: 2px solid var(--waiting); padding-left: 8px; font-size: 12px; margin-top: 6px; }
+  .prog { display: flex; gap: 3px; margin-top: 7px; }
+  .prog span { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+  .prog .done { background: var(--busy); } .prog .now { background: var(--waiting); } .prog .run { background: var(--busy); opacity: .55; } .prog .bad { background: var(--error); }
+  .prog-l { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--mut); margin-top: 2px; }
+  /* flow */
+  .flowhead { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .jobbar { border: 1px solid var(--line); border-radius: 12px; background: var(--side); padding: 10px 12px; margin-bottom: 12px; }
+  .jobstages { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 8px; }
+  .js { border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; background: var(--bg); font-size: 12px; }
+  .js b { display: block; }
+  .js.done { border-color: color-mix(in srgb, var(--busy) 45%, var(--line)); }
+  .js.now { border-color: var(--waiting); background: color-mix(in srgb, var(--waiting) 7%, var(--bg)); }
+  .js .s { font-size: 11px; color: var(--mut); margin-top: 2px; }
+  .term { background: #0a0a0e; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; max-width: 780px; margin-top: 12px; }
+  .term .bar { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; background: var(--side); font-size: 12px; }
+  .term .input { margin: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-family: ui-monospace, monospace; font-size: 12px; background: var(--bg); white-space: pre-wrap; }
+  @media (max-width: 1060px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } .jobstages { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 620px) { .board, .jobstages { grid-template-columns: 1fr; } }
+  .chain { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 8px; }
+  .nd { border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; background: var(--bg); font-size: 12px; min-width: 0; }
+  .nd b { display: block; } .nd .s { font-size: 11px; color: var(--mut); margin-top: 2px; overflow-wrap: anywhere; }
+  .nd.ok { border-color: color-mix(in srgb, var(--busy) 45%, var(--line)); }
+  .nd.bad { border-color: color-mix(in srgb, var(--error) 55%, var(--line)); background: color-mix(in srgb, var(--error) 7%, var(--bg)); }
+  .nd.wait { border-color: var(--waiting); background: color-mix(in srgb, var(--waiting) 7%, var(--bg)); }
+  .nd.no { border-style: dashed; }
+  .src { font-size: 10px; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; color: var(--mut); margin-left: 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 6px 9px; border-bottom: 1px solid var(--line); }
+  th { color: var(--mut); font-weight: 500; font-size: 11.5px; }
+  .kpi { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .kpi > div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .kpi .v { font-size: 24px; font-weight: 700; } .kpi .k { font-size: 11.5px; color: var(--mut); }
+  .bar2 { height: 8px; border-radius: 4px; background: var(--line); position: relative; margin-top: 6px; }
+  .bar2 i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--busy); }
+  .bar2 u { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--waiting); }
+  .cmd { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-family: ui-monospace, monospace; font-size: 12px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--line); padding: 7px 14px; border-radius: 10px; font-size: 12px; display: none; z-index: 5; }
+  @media (max-width: 1000px) { .chain { grid-template-columns: repeat(2, 1fr); } .kpi { grid-template-columns: repeat(2, 1fr); } .grid2 { grid-template-columns: 1fr; } }
+  .qa { width: 340px; background: var(--side); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .qa h4 { margin: 12px 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); }
+  .qa .act { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; margin-bottom: 4px; background: var(--bg); font-size: 12.5px; }
+  .opt { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; }
+  .opt[aria-checked="true"] { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 8%, transparent); }
+  .lib { display: grid; grid-template-columns: 260px 1fr; gap: 12px; max-width: 900px; }
+  .lib .list { border: 1px solid var(--line); border-radius: 12px; padding: 6px; background: var(--side); }
+  .lib .it { padding: 6px 9px; border-radius: 8px; font-size: 12.5px; }
+  .lib .it.on { background: var(--card); }
+  @media (max-width: 800px) { .lib { grid-template-columns: 1fr; } }
+  .chip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 12px; background: var(--bg); margin: 0 6px 6px 0; }
+  .chip button { background: none; border: 0; color: var(--mut); cursor: pointer; font-size: 13px; }
+  .tag { font-size: 10px; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; color: var(--mut); }
+  .tag.rp { color: var(--waiting); border-color: color-mix(in srgb, var(--waiting) 45%, transparent); }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--mut); font-weight: 500; font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div id="note">
+  <b>Draft mục 4b (2026-11-28): gán skill cho role, như Multica gán skill cho agent.</b>
+  Skill gán cho <b>role</b> của ikeTerm. Khi ikeTerm sinh script một chặng, nó <b>nhúng nội dung SKILL.md</b> của các skill của role đó vào prompt của bước: agent chắc chắn có, không cần Claude Code tự nạp, không ghi gì vào repo hay <span class="mono">~/.claude</span>.
+  Skill <b>ikeTerm và global</b> gán cho mọi role. Skill <b>của repo</b> chỉ gán trong bảng ghép role với agent của <b>đúng repo đó</b>. Skill của repo và global được <b>nạp tại chỗ</b> (đọc đúng file mỗi lần sinh script của một chặng); skill <b>global</b> có thêm nút <b>Nhập vào ikeTerm</b> để đóng băng một bản sao. Nội dung skill cũng vào <b>prompt chặng thủ công</b> và <b>brief cho lead</b> của repo tự điều phối. Dữ liệu mẫu.
+</div>
+<div class="tabs" role="group" aria-label="Màn hình">
+  <button data-s="role" aria-pressed="true">1. Role: skill dùng chung</button>
+  <button data-s="repo" aria-pressed="false">2. Repo: skill của repo</button>
+  <button data-s="run" aria-pressed="false">3. Hộp thoại chạy workflow</button>
+  <button data-s="lib" aria-pressed="false">4. Thư viện: skill dùng bởi ai</button>
+</div>
+
+<section class="screen on" id="s-role">
+  <div class="dialog" style="max-width:760px"><h3>Role: Developer</h3>
+    <div class="hint">Thư viện › ikeTerm › Agents. Bên dưới phần Chỉ dẫn.</div>
+    <div class="step steps"><span class="l">Skill của role</span>
+      <div>
+        <span class="chip">export-csv-with-filters <span class="tag">ikeTerm</span> <span class="mut">1,2k</span> <button aria-label="Bỏ" data-t="Bỏ skill">×</button></span>
+        <span class="chip">review-checklist <span class="tag">global</span> <span class="mut">0,8k</span> <button aria-label="Bỏ" data-t="Bỏ skill">×</button></span>
+        <span class="chip">release-notes <span class="tag">ikeTerm</span> <span class="mut warn" style="padding:0;border:0;background:none;color:var(--waiting)">9,4k · sẽ bị cắt</span> <button aria-label="Bỏ" data-t="Bỏ skill">×</button></span>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:4px"><select style="min-width:260px"><option>Thêm skill…</option><optgroup label="ikeTerm"><option>date-filter-pitfalls</option></optgroup><optgroup label="Global"><option>commit-style</option></optgroup></select><button class="b" data-t="Đã thêm">Thêm</button></div>
+      <div class="hint" style="margin-top:6px">Chỉ hiện skill của ikeTerm và global: dùng được ở mọi repo. Skill của repo gán ở bảng ghép role của repo (màn 2). Mỗi skill nhúng tối đa 6000 ký tự, mỗi bước tối đa 12000; phần dư bị cắt và báo trong prompt.</div></div>
+  </div>
+</section>
+
+<section class="screen" id="s-repo">
+  <div class="dialog" style="max-width:900px"><h3>Ghép role với agent của repo: hba-fe</h3>
+    <table><tr><th>Role</th><th>Agent của repo</th><th>Skill của repo (chỉ repo này)</th></tr>
+      <tr><td>Developer</td><td><select><option>frontend-engineer</option></select></td><td><span class="chip">fe-conventions <span class="tag rp">repo</span> <button aria-label="Bỏ" data-t="Bỏ">×</button></span><br><select><option>Thêm skill của repo…</option><option>api-client-usage</option></select></td></tr>
+      <tr><td>QA / QC Engineer</td><td><select><option>qa-engineer</option></select></td><td><span class="mut">chưa có</span><br><select><option>Thêm skill của repo…</option><option>fe-conventions</option><option>api-client-usage</option></select></td></tr>
+      <tr><td>Security Engineer</td><td><select><option>(chưa ghép)</option></select></td><td><span class="mut">Role chưa ghép agent vẫn nhận skill của repo.</span></td></tr></table>
+    <div class="hint" style="margin-top:8px">Một job của repo khác không nhận các skill này. Job lấy ảnh chụp ghép role và skill lúc bắt đầu, như đang làm với agent.</div>
+  </div>
+</section>
+
+<section class="screen" id="s-run">
+  <div class="dialog steps" style="max-width:760px"><h3>Chạy workflow</h3>
+    <div class="step"><span class="l">Role và skill sẽ dùng</span>
+      <table><tr><th>Role</th><th>Agent</th><th>Skill nhúng</th></tr>
+        <tr><td>Developer</td><td>frontend-engineer</td><td>export-csv-with-filters <span class="tag">ikeTerm</span>, review-checklist <span class="tag">global</span>, fe-conventions <span class="tag rp">repo</span></td></tr>
+        <tr><td>QA</td><td>qa-engineer</td><td><span class="mut">không có</span></td></tr></table>
+      <div class="warn" style="margin-top:8px"><b>Skill không đọc được:</b> "date-filter-pitfalls" (ikeTerm) đã bị xóa. Chặng vẫn chạy, không nhúng skill đó.</div></div>
+    <div class="step"><span class="l">Script chặng 2 (đọc trước khi gửi)</span>
+      <div class="hint" style="margin-bottom:6px">Cùng khối "Skills for this role" xuất hiện ở prompt chặng thủ công (nhờ tab Claude làm) và ở brief cho lead của repo tự điều phối.</div>
+<pre class="prompt">…Role: Developer. Chỉ dẫn: You are the Developer…
+
+Skills for this role (read them and follow them when they apply):
+### export-csv-with-filters
+…nội dung SKILL.md (1,2k)…
+### fe-conventions
+…
+Task: Build the tasks of the approved plan…</pre></div>
+  </div>
+</section>
+
+<section class="screen" id="s-lib">
+  <div class="dialog" style="max-width:760px"><h3>export-csv-with-filters <span class="tag">ikeTerm</span></h3>
+    <div class="hint">Xuất CSV giữ bộ lọc hiện tại: các bước và bẫy hay gặp.</div>
+    <div class="step steps"><span class="l">Dùng bởi</span>
+      <div><span class="chip">Role Developer</span><span class="chip">Role QA</span></div>
+      <div class="hint">Từ job a1b2c3. Claude Code không tự nạp skill này, nhưng chặng nào chạy role trên đều nhúng nó.</div></div>
+    <div class="step"><span class="l">Skill global (review-checklist)</span>
+      <div class="hint">Nạp tại chỗ từ <span class="mono">~/.claude/skills/review-checklist</span>: sửa file thì chặng sau dùng bản mới.</div>
+      <div style="margin-top:6px"><button class="b" data-t="Đã nhập một bản sao vào thư viện ikeTerm">Nhập vào ikeTerm</button> <span class="hint">Chép cả thư mục skill vào thư mục dữ liệu của ikeTerm. Bản chép độc lập, có nhãn "nhập từ global", không đổi theo nguồn. Skill của repo không có nút này.</span></div></div>
+    <div class="step"><span class="l">Skill của repo (fe-conventions, hba-fe)</span>
+      <div class="hint">Dùng bởi: Developer của hba-fe (agent frontend-engineer). Không gán được cho role ở repo khác.</div></div>
+  </div>
+</section>
+<div id="toast" role="status"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+function toast(t) { $("toast").textContent = t; $("toast").style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => ($("toast").style.display = "none"), 1800); }
+document.addEventListener("click", (e) => {
+  const s = e.target.closest("[data-s]"); if (s) { document.querySelectorAll(".tabs [data-s]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.s === s.dataset.s)); document.querySelectorAll(".screen").forEach((x) => x.classList.toggle("on", x.id === "s-" + s.dataset.s)); return; }
+  const t = e.target.closest("[data-t]"); if (t) toast(t.dataset.t);
+});
+</script>
+</body>
+</html>

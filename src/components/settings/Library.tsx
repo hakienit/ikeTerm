@@ -8,7 +8,10 @@ import { cn } from "@/lib/utils";
 import { FrameworkPanel } from "@/components/settings/FrameworkPanel";
 import { GateRules } from "@/components/settings/GateRules";
 import { RoleBindings } from "@/components/settings/RoleBindings";
+import { RoleSkills } from "@/components/settings/RoleSkills";
 import type { Framework } from "@/lib/framework";
+import type { Job } from "@/lib/jobs";
+import { skillSources } from "@/lib/skillPrompt";
 import type { GateRule } from "@/lib/gates";
 import type { Library, LibItem } from "@/types";
 
@@ -44,6 +47,10 @@ type Props = {
   framework: Framework;
   onSaveFramework: (next: Framework) => Promise<void>;
   onRestoreFramework: () => Promise<void>;
+  /** Jobs: a skill a job produced carries its job's id. */
+  jobs: Job[];
+  /** Opens the "turn work into a skill" dialog with a tab to choose. */
+  onNewSkill: () => void;
 };
 
 /**
@@ -51,13 +58,27 @@ type Props = {
  * from the repo and never written. A repo that runs its agents itself shows its workflows to read; the run button
  * then only sends the task to its lead as plain text.
  */
-export function LibrarySection({ repos, repo, onRun, onError, gateRules, onSaveGateRules, framework, onSaveFramework, onRestoreFramework }: Props) {
+export function LibrarySection({
+  repos,
+  repo,
+  onRun,
+  onError,
+  gateRules,
+  onSaveGateRules,
+  framework,
+  onSaveFramework,
+  onRestoreFramework,
+  jobs,
+  onNewSkill,
+}: Props) {
   const [scope, setScope] = useState<Scope>("repo");
   const [target, setTarget] = useState(repo && repos.includes(repo) ? repo : (repos[0] ?? ""));
   const [kind, setKind] = useState<KindId>("workflow");
   const [query, setQuery] = useState("");
   const [lib, setLib] = useState<Library>(EMPTY);
   const [picked, setPicked] = useState<string | null>(null);
+  /** Bumped after an import, so both lists are read again. */
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (scope === "repo" && !target) return setLib(EMPTY);
@@ -72,8 +93,20 @@ export function LibrarySection({ repos, repo, onRun, onError, gateRules, onSaveG
     return () => {
       live = false;
     };
-  }, [scope, target, onError]);
+  }, [scope, target, onError, reload]);
 
+  /** Skills a role may carry: ikeTerm's own library and the global one. */
+  const [skillChoices, setSkillChoices] = useState<{ scope: "iketerm" | "global"; name: string }[]>([]);
+  useEffect(() => {
+    Promise.all(
+      (["iketerm", "global"] as const).map((sc) =>
+        invoke<Library>("library_list", { scope: sc, repo: null }).then(
+          (l) => l.items.filter((i) => i.kind === "skill").map((i) => ({ scope: sc, name: i.name })),
+          () => [],
+        ),
+      ),
+    ).then((lists) => setSkillChoices(lists.flat()));
+  }, [reload]);
   const [globalMcp, setGlobalMcp] = useState<string[]>([]);
   useEffect(() => {
     invoke<Library>("library_list", { scope: "global", repo: null }).then(
@@ -89,7 +122,9 @@ export function LibrarySection({ repos, repo, onRun, onError, gateRules, onSaveG
         ? framework.workflows.length
         : id === "agent"
           ? framework.roles.length
-          : 0
+          : id === "skill"
+            ? lib.items.filter((i) => i.kind === "skill").length
+            : 0
       : lib.items.filter((i) => (KINDS.find((k) => k.id === id)!.kinds as readonly string[]).includes(i.kind)).length;
   const list = useMemo(() => {
     const kinds = KINDS.find((k) => k.id === kind)!.kinds as readonly string[];
@@ -98,6 +133,23 @@ export function LibrarySection({ repos, repo, onRun, onError, gateRules, onSaveG
   }, [lib, kind, query]);
   const item = list.find((i) => i.path + i.name === picked) ?? list[0];
   const lead = scope === "repo" && lib.orchestration !== null;
+  /** The roles that carry a skill: in the repo's table, or in the role itself for ikeTerm's and the global ones. */
+  const usedBy = (i: LibItem): string[] =>
+    i.kind !== "skill"
+      ? []
+      : scope === "repo"
+        ? framework.roles.filter((r) => framework.repoSkills?.[target]?.[r.id]?.includes(i.name)).map((r) => r.name)
+        : framework.roles.filter((r) => r.skills?.some((k) => k.scope === (scope === "global" ? "global" : "iketerm") && k.name === i.name)).map((r) => r.name);
+  const importSkill = (name: string) =>
+    invoke<string>("skill_import", { name }).then(
+      () => setReload((n) => n + 1),
+      (e) => onError(String(e)),
+    );
+  /** Skills the user confirmed came out of a job, by name, for the two libraries ikeTerm may write into. */
+  const sources = useMemo(
+    () => (scope === "repo" ? new Map<string, string[]>() : skillSources(jobs, scope === "global" ? "global" : "iketerm")),
+    [jobs, scope],
+  );
 
   return (
     <div className="flex flex-col gap-3">
@@ -158,8 +210,26 @@ export function LibrarySection({ repos, repo, onRun, onError, gateRules, onSaveG
           onError={onError}
         />
       )}
+      {scope === "repo" && kind === "agent" && (
+        <RoleSkills
+          fw={framework}
+          repo={target}
+          skills={lib.items.filter((i) => i.kind === "skill").map((i) => i.name)}
+          save={onSaveFramework}
+          onError={onError}
+        />
+      )}
       {own && (kind === "workflow" || kind === "agent") ? (
-        <FrameworkPanel fw={framework} kind={kind} query={query} mcpNames={mcpNames} save={onSaveFramework} restore={onRestoreFramework} onError={onError} />
+        <FrameworkPanel
+          fw={framework}
+          kind={kind}
+          query={query}
+          mcpNames={mcpNames}
+          skillChoices={skillChoices}
+          save={onSaveFramework}
+          restore={onRestoreFramework}
+          onError={onError}
+        />
       ) : (
         <div className="grid grid-cols-[minmax(14rem,19rem)_1fr] items-start gap-3 max-md:grid-cols-1">
           <ul className="overflow-hidden rounded-xl border bg-card" aria-label={tr("Danh sách")}>
@@ -183,15 +253,36 @@ export function LibrarySection({ repos, repo, onRun, onError, gateRules, onSaveG
                     i === item && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]",
                   )}
                 >
-                  <span className="truncate text-[13px] font-semibold">{i.name}</span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate text-[13px] font-semibold">{i.name}</span>
+                    {i.kind === "skill" && i.origin && (
+                      <span className="shrink-0 rounded-full border px-1.5 text-[10px] font-normal text-muted-foreground">
+                        {tr("nhập từ {src}", { src: i.origin })}
+                      </span>
+                    )}
+                    {i.kind === "skill" && sources.has(i.name) && (
+                      <span className="shrink-0 rounded-full border border-state-busy/40 px-1.5 text-[10px] font-normal text-state-busy">
+                        {tr("từ job {ids}", { ids: sources.get(i.name)!.slice(0, 3).join(", ") })}
+                      </span>
+                    )}
+                  </span>
                   <span className="truncate text-xs text-muted-foreground">{i.description}</span>
                 </button>
               </li>
             ))}
           </ul>
+          {kind === "skill" && scope !== "repo" && (
+            <div className="col-span-full">
+              <Button size="sm" variant="outline" onClick={onNewSkill}>
+                {tr("Tạo skill mới từ một việc…")}
+              </Button>
+            </div>
+          )}
           {item && (
             <Detail
               item={item}
+              usedBy={usedBy(item)}
+              onImport={scope === "global" && item.kind === "skill" ? () => void importSkill(item.name) : undefined}
               scope={scope}
               repo={target}
               lead={lead}
@@ -209,6 +300,8 @@ export function LibrarySection({ repos, repo, onRun, onError, gateRules, onSaveG
 
 function Detail({
   item,
+  usedBy,
+  onImport,
   scope,
   repo,
   lead,
@@ -218,6 +311,8 @@ function Detail({
   onSaveGateRules,
 }: {
   item: LibItem;
+  usedBy: string[];
+  onImport?: () => void;
   scope: Scope;
   repo: string;
   lead: boolean;
@@ -246,6 +341,36 @@ function Detail({
         )}
       </h3>
       {item.description && <p className="text-sm text-muted-foreground">{item.description}</p>}
+      {item.kind === "skill" && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-muted-foreground">{tr("Dùng bởi")}:</span>
+          {usedBy.length === 0 ? (
+            <span className="text-muted-foreground">{tr("chưa role nào")}</span>
+          ) : (
+            usedBy.map((n) => (
+              <span key={n} className="rounded-full border px-2">
+                {tr("Role {name}", { name: n })}
+              </span>
+            ))
+          )}
+          {onImport && (
+            <Button size="xs" variant="outline" className="ml-auto" onClick={onImport}>
+              {tr("Nhập vào ikeTerm")}
+            </Button>
+          )}
+        </div>
+      )}
+      {onImport && (
+        <p className="text-xs text-muted-foreground">
+          {tr("Skill global được đọc tại chỗ mỗi lần chạy. Nhập vào ikeTerm chép một bản độc lập, không đổi theo nguồn.")}
+        </p>
+      )}
+      {scope === "repo" && item.kind === "skill" && (
+        <p className="text-xs text-muted-foreground">{tr("Skill của repo chỉ gán được cho role trong bảng ghép của repo này.")}</p>
+      )}
+      {scope === "iketerm" && item.kind === "skill" && (
+        <p className="text-xs text-muted-foreground">{tr("Claude Code không tự nạp skill của ikeTerm. Để dùng, nhắc tab Claude đọc file này rồi làm theo.")}</p>
+      )}
       <dl className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-1.5 text-[12.5px]">
         {item.whenToUse && (
           <>

@@ -1,6 +1,7 @@
 // The trace of a job, from ticket to merge request to live test and close, and the failure rate over closed jobs.
 // Pure code, no Tauri: src/lib/trace.check.ts runs it under node.
 import type { Job, JobStage } from "./jobs.ts";
+import type { JobSkill } from "./skillPrompt.ts";
 
 type Say = (key: string, params?: Record<string, string | number>) => string;
 
@@ -30,6 +31,8 @@ export type JobTrace = {
   checks?: Checks;
   /** When the ticket was last seen done: a ticket that is open again after this is a reopened one. */
   ticketDoneAt?: number;
+  /** Skills the user confirmed came out of this job. */
+  skills?: JobSkill[];
   /** The Jira status the user closes tickets to. */
   doneStatus?: string;
 };

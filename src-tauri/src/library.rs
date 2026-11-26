@@ -28,6 +28,8 @@ pub struct LibItem {
     pub when_to_use: Option<String>,
     pub phases: Vec<Phase>,
     pub path: String,
+    /// A skill copied into ikeTerm's library: where it came from ("global").
+    pub origin: Option<String>,
 }
 
 /// Signs that a repo runs its agents by itself, in words for the user to read.
@@ -240,22 +242,39 @@ fn read(p: &Path) -> String {
     fs::read_to_string(p).unwrap_or_default()
 }
 
-/// Workflows, skills, commands and agents under a `.claude` folder (a repo's `<repo>/.claude`, or `~/.claude`).
-fn claude_folder(dir: &Path, items: &mut Vec<LibItem>) {
-    for p in files(&dir.join("workflows"), ".js") {
-        if let Some((name, description, when_to_use, phases)) = workflow_meta(&read(&p)) {
-            items.push(LibItem { kind: "workflow", name, description, when_to_use, phases, path: p.display().to_string() });
-        }
-    }
-    let mut skills: Vec<PathBuf> = fs::read_dir(dir.join("skills")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+/// A file in a copied skill's folder that says where the copy came from.
+const ORIGIN: &str = ".ikeTerm-origin";
+
+/// The skills in a folder of `<name>/SKILL.md` files.
+fn skills_in(dir: &Path, items: &mut Vec<LibItem>) {
+    let mut skills: Vec<PathBuf> = fs::read_dir(dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
     skills.sort();
     for path in skills {
         let file = path.join("SKILL.md");
         if file.is_file() {
             let (name, description) = front_matter(&read(&file));
-            items.push(LibItem { kind: "skill", name: name.unwrap_or_else(|| stem(&path)), description: description.unwrap_or_default(), path: file.display().to_string(), ..Default::default() });
+            let origin = fs::read_to_string(path.join(ORIGIN)).ok().map(|o| o.trim().to_string()).filter(|o| !o.is_empty());
+            items.push(LibItem { kind: "skill", name: name.unwrap_or_else(|| stem(&path)), description: description.unwrap_or_default(), path: file.display().to_string(), origin, ..Default::default() });
         }
     }
+}
+
+/// ikeTerm's own library: the skills under its data folder (`skills/<name>/SKILL.md`). Its roles and workflows are the
+/// framework file's, which the page reads itself.
+pub fn iketerm_library(data: &Path) -> Library {
+    let mut items = vec![];
+    skills_in(&data.join("skills"), &mut items);
+    Library { items, orchestration: None }
+}
+
+/// Workflows, skills, commands and agents under a `.claude` folder (a repo's `<repo>/.claude`, or `~/.claude`).
+fn claude_folder(dir: &Path, items: &mut Vec<LibItem>) {
+    for p in files(&dir.join("workflows"), ".js") {
+        if let Some((name, description, when_to_use, phases)) = workflow_meta(&read(&p)) {
+            items.push(LibItem { kind: "workflow", name, description, when_to_use, phases, path: p.display().to_string(), ..Default::default() });
+        }
+    }
+    skills_in(&dir.join("skills"), items);
     for p in files(&dir.join("commands"), ".md") {
         let (_, description) = front_matter(&read(&p));
         items.push(LibItem { kind: "command", name: format!("/{}", stem(&p)), description: description.unwrap_or_default(), path: p.display().to_string(), ..Default::default() });
@@ -365,15 +384,23 @@ pub fn global_library(home: &Path) -> Library {
     Library { items, orchestration: None }
 }
 
-/// The library of one scope: "repo" with its path, or "global". ikeTerm's own scope is empty until it can make items.
+/// The library of one scope: "repo" with its path, "global", or "iketerm" (its own skills).
 #[tauri::command(async)]
 pub fn library_list(app: tauri::AppHandle, scope: String, repo: Option<String>) -> Result<Library, String> {
     use tauri::Manager;
     match (scope.as_str(), repo) {
         ("repo", Some(repo)) => Ok(repo_library(Path::new(&repo), app.path().home_dir().ok().as_deref())),
         ("global", _) => Ok(global_library(&app.path().home_dir().map_err(|e| e.to_string())?)),
+        ("iketerm", _) => Ok(iketerm_library(&crate::state::data_dir(&app)?)),
         _ => Ok(Library::default()),
     }
+}
+
+/// Where ikeTerm's own skills live. Claude writes them there when the user asks (never ikeTerm, never a repo); the page
+/// shows the exact path in the prompt it types.
+#[tauri::command(async)]
+pub fn skills_dir(app: tauri::AppHandle) -> Result<String, String> {
+    Ok(crate::state::data_dir(&app)?.join("skills").display().to_string())
 }
 
 /// The gate rules the user declared, as the page wrote them (JSON text). They live in ikeTerm's data folder and are
@@ -411,6 +438,54 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn front_matter_is_stripped_from_a_skill_text() {
+        assert_eq!(strip_front_matter("---\nname: a\ndescription: b\n---\nStep 1\nStep 2"), "Step 1\nStep 2");
+        assert_eq!(strip_front_matter("No front matter\n---\nkept"), "No front matter\n---\nkept");
+        assert_eq!(strip_front_matter("---\nname: a\n"), "---\nname: a\n", "an unclosed block is left alone");
+    }
+
+    #[test]
+    fn importing_a_skill_copies_its_folder_once_and_notes_where_it_came_from() {
+        let root = temp("import");
+        let src = root.join("global").join("review-checklist");
+        fs::create_dir_all(src.join("refs")).unwrap();
+        fs::write(src.join("SKILL.md"), "---\nname: review-checklist\ndescription: Check\n---\nBody").unwrap();
+        fs::write(src.join("refs").join("a.md"), "ref").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("/etc/passwd", src.join("link")).unwrap();
+        let skills = root.join("data").join("skills");
+        let dest = import_skill(&src, &skills, "global").unwrap();
+        assert_eq!(dest, skills.join("review-checklist"));
+        assert_eq!(fs::read_to_string(dest.join("refs").join("a.md")).unwrap(), "ref");
+        assert!(!dest.join("link").exists(), "a symlink is not followed or copied");
+        let lib = iketerm_library(&root.join("data"));
+        assert_eq!((lib.items.len(), lib.items[0].origin.as_deref()), (1, Some("global")));
+        assert!(import_skill(&src, &skills, "global").is_err(), "a copy that exists is not overwritten");
+        for bad in [".hidden", "a b"] {
+            let odd = root.join("global").join(bad);
+            fs::create_dir_all(&odd).unwrap();
+            assert!(import_skill(&odd, &skills, "global").is_err(), "{bad}");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn iketerm_skills_are_read_from_its_data_folder_only() {
+        let data = temp("own");
+        let skill = data.join("skills").join("export-csv");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "---\nname: export-csv\ndescription: Export keeping filters\n---\nSteps").unwrap();
+        fs::create_dir_all(data.join("skills").join("empty")).unwrap();
+        fs::create_dir_all(data.join("agents")).unwrap();
+        fs::write(data.join("agents").join("x.md"), "---\nname: x\n---").unwrap();
+        let lib = iketerm_library(&data);
+        assert_eq!(lib.items.len(), 1, "one skill; a folder with no SKILL.md and the other folders are not listed");
+        assert_eq!((lib.items[0].kind, lib.items[0].name.as_str(), lib.items[0].description.as_str()), ("skill", "export-csv", "Export keeping filters"));
+        assert!(iketerm_library(&data.join("nope")).items.is_empty());
+        let _ = fs::remove_dir_all(&data);
     }
 
     #[test]
@@ -539,4 +614,101 @@ fn real_library_reads_the_repos_on_this_machine() {
             println!("  {:8} {:28} {} | {:?} | {}", i.kind, i.name, i.description.chars().take(60).collect::<String>(), i.when_to_use.as_deref().map(|w| w.chars().take(40).collect::<String>()), i.phases.iter().map(|p| p.title.as_str()).collect::<Vec<_>>().join(">"));
         }
     }
+}
+
+/// The text of a skill without its front matter.
+fn strip_front_matter(text: &str) -> String {
+    let t = text.trim_start_matches('\u{feff}');
+    if let Some(rest) = t.strip_prefix("---") {
+        if let Some(end) = rest.find("\n---") {
+            return rest[end + 4..].trim_start_matches(['\r', '\n']).to_string();
+        }
+    }
+    t.to_string()
+}
+
+/// A skill read from its file, for a prompt.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillBody {
+    pub name: String,
+    pub text: String,
+    pub path: String,
+}
+
+const MAX_SKILL_FILE: u64 = 200_000;
+
+fn library_of(app: &tauri::AppHandle, scope: &str, repo: Option<&str>) -> Result<Library, String> {
+    use tauri::Manager;
+    match (scope, repo) {
+        ("repo", Some(repo)) => Ok(repo_library(Path::new(repo), None)),
+        ("global", _) => Ok(global_library(&app.path().home_dir().map_err(|e| e.to_string())?)),
+        ("iketerm", _) => Ok(iketerm_library(&crate::state::data_dir(app)?)),
+        _ => Err("unknown library".into()),
+    }
+}
+
+/// The text of one skill of a library, found by name in that library's own list (the page never names a path). None when
+/// the skill is gone.
+#[tauri::command(async)]
+pub fn skill_body(app: tauri::AppHandle, scope: String, repo: Option<String>, name: String) -> Result<Option<SkillBody>, String> {
+    let lib = library_of(&app, &scope, repo.as_deref())?;
+    let Some(item) = lib.items.into_iter().find(|i| i.kind == "skill" && i.name == name) else { return Ok(None) };
+    let file = fs::File::open(&item.path).map_err(|e| e.to_string())?;
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut std::io::Read::take(file, MAX_SKILL_FILE), &mut text).map_err(|e| e.to_string())?;
+    Ok(Some(SkillBody { name: item.name, text: strip_front_matter(&text), path: item.path }))
+}
+
+const MAX_IMPORT_FILES: usize = 200;
+const MAX_IMPORT_BYTES: u64 = 2_000_000;
+
+fn copy_skill_dir(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64, depth: u32) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        let dest = to.join(entry.file_name());
+        if kind.is_symlink() {
+            continue;
+        } else if kind.is_dir() && depth < 3 {
+            copy_skill_dir(&entry.path(), &dest, files, bytes, depth + 1)?;
+        } else if kind.is_file() {
+            *files += 1;
+            *bytes += entry.metadata().map_err(|e| e.to_string())?.len();
+            if *files > MAX_IMPORT_FILES || *bytes > MAX_IMPORT_BYTES {
+                return Err(crate::lang::tr("Skill quá lớn để nhập (tối đa 200 file, 2 MB).", "The skill is too big to import (200 files, 2 MB at most)."));
+            }
+            fs::copy(entry.path(), &dest).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies a skill folder into `skills` as `<folder>`, with a note of where it came from. A copy that exists is never
+/// overwritten. Symlinks are skipped; what is copied is capped.
+fn import_skill(src: &Path, skills: &Path, origin: &str) -> Result<PathBuf, String> {
+    let folder = src.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if folder.is_empty() || !folder.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) || folder.starts_with('.') {
+        return Err(crate::lang::tr("Tên thư mục skill không hợp lệ.", "Invalid skill folder name."));
+    }
+    let dest = skills.join(folder);
+    if dest.exists() {
+        return Err(crate::lang::tr("Thư viện ikeTerm đã có skill này.", "ikeTerm's library already has this skill."));
+    }
+    let (mut files, mut bytes) = (0, 0);
+    if let Err(e) = copy_skill_dir(src, &dest, &mut files, &mut bytes, 0) {
+        let _ = fs::remove_dir_all(&dest);
+        return Err(e);
+    }
+    fs::write(dest.join(ORIGIN), origin).map_err(|e| e.to_string())?;
+    Ok(dest)
+}
+
+/// Copies a global skill (`~/.claude/skills/<name>`) into ikeTerm's library, as a copy that no longer follows its source.
+#[tauri::command(async)]
+pub fn skill_import(app: tauri::AppHandle, name: String) -> Result<String, String> {
+    let lib = library_of(&app, "global", None)?;
+    let item = lib.items.into_iter().find(|i| i.kind == "skill" && i.name == name).ok_or_else(|| crate::lang::tr("Không thấy skill này.", "Skill not found."))?;
+    let src = Path::new(&item.path).parent().ok_or("no folder")?.to_path_buf();
+    Ok(import_skill(&src, &crate::state::data_dir(&app)?.join("skills"), "global")?.display().to_string())
 }

@@ -1,6 +1,7 @@
 import type { FrameworkWorkflow, Role, Stage } from "./framework.ts";
 import { stageName } from "./stageScript.ts";
 import type { JobTrace } from "./trace.ts";
+import { embedSkills, type SkillRef, type SkillText } from "./roleSkills.ts";
 
 type Say = (key: string, params?: Record<string, string | number>) => string;
 
@@ -27,9 +28,11 @@ export type Job = {
   /** Manual stages the user marked done. */
   manualDone: string[];
   closed: boolean;
+  /** The skills each role carried when the job began (the role's own and the repo's). Their text is read again for each stage. */
+  roleSkills?: Record<string, SkillRef[]>;
 } & JobTrace;
 
-export function newJob(p: { id: string; workflow: FrameworkWorkflow; roles: Role[]; agents: Record<string, string | null>; repo: string; cwd: string | null; task: string; ticket: string; at: number; branch?: string }): Job {
+export function newJob(p: { id: string; workflow: FrameworkWorkflow; roles: Role[]; agents: Record<string, string | null>; repo: string; cwd: string | null; task: string; ticket: string; at: number; branch?: string; roleSkills?: Record<string, SkillRef[]> }): Job {
   const used = new Set(p.workflow.stages.flatMap((s) => [...s.steps.map((x) => x.role), ...(s.fixLoop ? [s.fixLoop.fixer] : [])]));
   return {
     id: p.id,
@@ -45,6 +48,7 @@ export function newJob(p: { id: string; workflow: FrameworkWorkflow; roles: Role
     manualDone: [],
     closed: false,
     ...(p.branch ? { branch: p.branch } : {}),
+    ...(p.roleSkills ? { roleSkills: Object.fromEntries(Object.entries(p.roleSkills).filter(([role, refs]) => used.has(role) && refs.length > 0)) } : {}),
   };
 }
 
@@ -128,10 +132,16 @@ export function rejectPrompt(say: Say, job: Job, index: number): string {
 }
 
 const roleOf = (roles: Role[], id: string) => roles.find((r) => r.id === id);
+
+/** The skills of a role as an indented block under its line, or nothing. */
+function skillBlock(say: Say, skills: SkillText[]): string {
+  const { text } = embedSkills(skills);
+  return text ? `  ${say("Skill của role (đọc và làm theo khi hợp)")}:\n${text.replace(/^/gm, "  ")}` : "";
+}
 const fillTask = (text: string, job: { task: string; ticket: string }) => text.replaceAll("{{task}}", job.task).replaceAll("{{ticket}}", job.ticket).replaceAll("{{prev}}", "");
 
 /** A manual stage handed to the Claude tab as plain text: each step's role, its instruction and task, and the MCP servers to use. */
-export function manualPrompt(say: Say, job: Job, index: number): string {
+export function manualPrompt(say: Say, job: Job, index: number, skillsFor?: (roleId: string) => SkillText[]): string {
   const s = job.workflow.stages[index];
   const steps = s.steps.map((p) => {
     const r = roleOf(job.roles, p.role);
@@ -139,6 +149,7 @@ export function manualPrompt(say: Say, job: Job, index: number): string {
       `- ${r?.name ?? p.role}: ${r?.instruction ?? ""}`,
       `  ${say("Việc")}: ${fillTask(p.task, job)}`,
       r?.mcp.length ? `  ${say("MCP nên dùng")}: ${r.mcp.join(", ")}` : "",
+      skillBlock(say, skillsFor?.(p.role) ?? []),
     ]
       .filter(Boolean)
       .join("\n");
@@ -155,7 +166,7 @@ export function manualPrompt(say: Say, job: Job, index: number): string {
  * The workflow as a text brief for the lead of a repo that runs its own agents: the stages in order, the roles (the repo's
  * own agent where one is bound), the instructions and the gates. No script, no mode command, no approval for the user.
  */
-export function briefPrompt(say: Say, p: { workflow: FrameworkWorkflow; roles: Role[]; agents: Record<string, string | null>; task: string; ticket: string }): string {
+export function briefPrompt(say: Say, p: { workflow: FrameworkWorkflow; roles: Role[]; agents: Record<string, string | null>; task: string; ticket: string; skillsFor?: (roleId: string) => SkillText[] }): string {
   const name = (id: string) => {
     const r = roleOf(p.roles, id);
     const agent = p.agents[id];
@@ -176,7 +187,7 @@ export function briefPrompt(say: Say, p: { workflow: FrameworkWorkflow; roles: R
     ...stages,
     "",
     `${say("Chỉ dẫn từng role")}:`,
-    ...used.map((id) => `- ${name(id)}: ${roleOf(p.roles, id)?.instruction ?? ""}`),
+    ...used.flatMap((id) => [`- ${name(id)}: ${roleOf(p.roles, id)?.instruction ?? ""}`, skillBlock(say, p.skillsFor?.(id) ?? [])].filter(Boolean)),
     "",
     say("Không duyệt gate thay tôi, không push hay merge."),
   ].join("\n");
@@ -197,7 +208,9 @@ export type JobDo =
   | { type: "link"; kind: "ticket" | "mr" | "branch"; value: string }
   | { type: "ask-ticket" }
   | { type: "ticket-state"; done: boolean }
-  | { type: "new-monitor" };
+  | { type: "new-monitor" }
+  | { type: "skill" }
+  | { type: "skill-link"; name: string; place: "iketerm" | "global" };
 export type JobAction = { label: string; do: JobDo };
 
 /**

@@ -109,4 +109,13 @@ eq(acts(j, [gate1, run(2, "completed", { status: "DONE" }), run(3, "completed", 
 eq(acts(jDone, allRuns), [["Duyệt, đóng job", "close", null], ["Từ chối…", "reject", 4]], "the last gate: approve by closing the job");
 eq(acts({ ...jDone, closed: true }, allRuns), [], "a closed job offers nothing");
 
+// skills: a job keeps the skills of the roles it uses; a manual stage's prompt and a brief carry the text of each role's skills
+const withSk = newJob({ id: "sk1", workflow: wf, roles: SEED_ROLES, agents: {}, repo: "/r/app", cwd: null, task: "t", ticket: "", at: 1, roleSkills: { dev: [{ scope: "iketerm", name: "export-csv" }], tester: [{ scope: "repo", name: "e2e" }], "not-used": [{ scope: "global", name: "x" }], qa: [] } });
+eq(Object.keys(withSk.roleSkills!).sort(), ["dev", "tester"], "only roles the workflow uses, and only those with skills");
+const sk = (id: string) => (id === "tester" ? [{ name: "e2e", scope: "repo" as const, text: "Walk the checkout." }] : []);
+const manual = manualPrompt(say, withSk, 3, sk);
+eq(manual.includes("Skill của role (đọc và làm theo khi hợp):\n  ### e2e (repo)\n  Walk the checkout."), true, "the manual stage's prompt carries the tester's skill");
+eq(manualPrompt(say, withSk, 3).includes("Skill của role"), false, "no skills, no block");
+const brief = briefPrompt(say, { workflow: wf, roles: SEED_ROLES, agents: {}, task: "t", ticket: "", skillsFor: sk });
+eq(brief.includes("### e2e (repo)") && brief.split("### e2e").length === 2, true, "the brief carries it once, under its role");
 console.log("jobs ok");

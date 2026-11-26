@@ -269,6 +269,8 @@ export type LibItem = {
   whenToUse: string | null;
   phases: { title: string; detail: string }[];
   path: string;
+  /** A skill copied into ikeTerm's library: where it came from. */
+  origin?: string | null;
 };
 
 /** Signs that a repo runs its agents by itself (hooks on Workflow or prompts, person-only commands), for the user to read. */

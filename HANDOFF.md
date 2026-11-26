@@ -1,6 +1,22 @@
-# Handoff: ikeTerm (cập nhật 2026-11-27)
+# Handoff: ikeTerm (cập nhật 2026-11-28)
 
 Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi mục 2026-11-25 (Agents view), rồi mục 2026-11-23, rồi tới mục 2026-11-09 đến 2026-11-16.
+
+## Mới nhất (2026-11-28, tiếp): mục 4b, gán skill cho role như Multica (chưa commit)
+
+- **Mô hình:** `Role.skills` (skill của thư viện ikeTerm hoặc global, dùng ở mọi repo) và `Framework.repoSkills[repo][role]` (skill của repo, chỉ lần chạy trong repo đó, kể cả role chưa ghép agent). Job chụp danh sách lúc bắt đầu (`Job.roleSkills`); nội dung skill đọc lại mỗi lần sinh script của một chặng (`skill_body` ở Rust, tìm theo tên trong danh sách của chính thư viện đó, không nhận đường dẫn từ trang).
+- **Nhúng ở ba nơi:** script chặng tự động (`stageScript`, khối "Skills for this role" trong prompt của từng bước và của người sửa), prompt chặng thủ công (`manualPrompt`), brief cho lead (`briefPrompt`). Mỗi skill tối đa 6000 ký tự, mỗi bước 12000 (`embedSkills` ở `src/lib/roleSkills.ts`), phần dư bị cắt và nói rõ trong prompt. Skill không đọc được thì bị bỏ, hộp thoại chạy và thông báo nói tên.
+- **Giao diện:** chọn skill trong trình sửa role (Thư viện › ikeTerm › Agents); bảng "Skill của repo cho từng role" (Thư viện › Repo › Agents, `RoleSkills.tsx`); hộp thoại chạy liệt kê "Skill sẽ nhúng theo role"; chi tiết skill có "Dùng bởi" và, với skill global, nút "Nhập vào ikeTerm" (`skill_import`: chép cả thư mục vào `<dữ liệu>/skills`, bỏ symlink, tối đa 200 file và 2 MB, không ghi đè, ghi `.ikeTerm-origin`; danh sách hiện nhãn "nhập từ global").
+- **Không làm:** import skill của repo (chỉ nạp tại chỗ, theo quyết định); kích thước từng skill trong trình sửa role (chỉ thấy khi cắt, ở prompt); thử với Claude thật.
+- **Test:** `roleSkills.check.ts`, thêm ca trong `stageScript.check.ts` và `jobs.check.ts`, 4 test Rust mới ở `library.rs`, 4 e2e cuối `e2e/app.spec.ts`.
+
+## Mới nhất (2026-11-28): mục 4, biến việc đã xong thành skill (chưa commit)
+
+- **Đã làm:** hộp thoại `SkillDialog.tsx` dùng chung cho ba chỗ bấm: Thao tác nhanh của tab Claude, trace của job đã xong hoặc đã đóng (`TraceChain`, cũng nằm trong tab Chất lượng, nơi job đã đóng được mở), và Thư viện agent › Global hoặc ikeTerm › Skills ("Tạo skill mới từ một việc…", có chọn tab). Hộp thoại chỉ gõ prompt vào tab (không gửi): Claude đề xuất trước (tên, khi nào dùng, các bước, điều cố ý bỏ), chờ người dùng duyệt rồi mới ghi `SKILL.md`, không commit, không push.
+- **Chỗ lưu (người dùng quyết 2026-11-28, giữa lượt): không bao giờ là repo.** Chọn mỗi lần: thư viện của ikeTerm (`<dữ liệu>/skills/<tên>/SKILL.md`, mặc định) hoặc `~/.claude/skills`. ikeTerm không ghi gì; Claude ghi, ngoài thư mục làm việc nên tab không bỏ qua quyền sẽ bị hỏi hoặc cần `/add-dir` (hộp thoại nhắc). Claude Code không tự nạp skill của ikeTerm: Thư viện ghi rõ, muốn dùng thì nhắc tab đọc file.
+- **Rust:** `library_list` nhận scope `iketerm` (đọc `<dữ liệu>/skills`), lệnh `skills_dir` trả đường dẫn; có test `iketerm_skills_are_read_from_its_data_folder_only`.
+- **Truy vết:** job có `skills: [{name, place, at}]`. Người dùng ghi nhận bằng cách chọn đúng file có thật (danh sách lấy từ `library_list` của ikeTerm và global, tải khi bấm "Ghi nhận skill đã tạo…"); Thư viện gắn nhãn "từ job <id>" cho skill trùng tên trong cùng thư viện. Mã: `src/lib/skillPrompt.ts` (+check), `skillSources`, `withSkill`.
+- **Không có trong lượt này:** skill cấp repo (`.claude/skills` của repo) vẫn chỉ đọc trong Thư viện, không có nút tạo; ghi nhận skill tự động (ikeTerm không đoán tên); thử với Claude thật (chỉ e2e giả).
 
 ## Mới nhất (2026-11-27): 3c3, truy vết ticket → MR → test live và tỷ lệ lỗi (đã commit)
 

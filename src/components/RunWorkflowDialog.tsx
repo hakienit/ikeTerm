@@ -7,6 +7,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { bindingFor, newId, workflowProblems, type Framework } from "@/lib/framework";
 import { briefPrompt, manualPrompt, newJob, stagePrompt, type Job } from "@/lib/jobs";
 import { stageScript } from "@/lib/stageScript";
+import { refKey, skillRefsFor } from "@/lib/roleSkills";
+import { readSkills, skillsOf, type ReadSkills } from "@/lib/skillTexts";
 import { tr } from "@/lib/i18n";
 import { workflowPrompt } from "@/lib/workflowPrompt";
 import { basename } from "@/lib/worktrees";
@@ -105,6 +107,8 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework }: Omit<Pro
   useEffect(() => {
     invoke<string>("runs_dir").then(setRunsDir, () => {});
   }, []);
+  /** The skills of the roles this workflow uses, read from their files now: their text goes into the prompts below. */
+  const [read, setRead] = useState<ReadSkills>({ texts: new Map(), missing: [] });
 
   useEffect(() => {
     let live = true;
@@ -137,13 +141,44 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework }: Omit<Pro
       })(),
     ]),
   );
+  const usedRoles = ownPicked ? [...new Set(ownPicked.stages.flatMap((s) => [...s.steps.map((x) => x.role), ...(s.fixLoop ? [s.fixLoop.fixer] : [])]))] : [];
+  const refsOf = (id: string) => skillRefsFor(framework, repo, id);
+  const refsKey = usedRoles.flatMap((id) => refsOf(id).map(refKey)).join("|");
+  useEffect(() => {
+    let live = true;
+    readSkills(repo, usedRoles.flatMap(refsOf)).then((r) => live && setRead(r));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repo, refsKey]);
+  const skillsFor = skillsOf(read, refsOf);
   const job: Job | null =
     own && ownPicked && !lead
-      ? newJob({ id: jobId, workflow: ownPicked, roles: framework.roles, agents, repo, cwd: null, task: task.trim(), ticket: ticket.trim(), at: startedAt })
+      ? newJob({
+          id: jobId,
+          workflow: ownPicked,
+          roles: framework.roles,
+          agents,
+          repo,
+          cwd: null,
+          task: task.trim(),
+          ticket: ticket.trim(),
+          at: startedAt,
+          roleSkills: Object.fromEntries(usedRoles.map((id) => [id, refsOf(id)])),
+        })
       : null;
   const firstScript =
     job && job.workflow.stages[0].mode !== "manual"
-      ? stageScript(job.workflow, 0, { job: job.id, task: job.task, ticket: job.ticket, prev: "", roles: job.roles, agentFor: (id) => job.agents[id] ?? null })
+      ? stageScript(job.workflow, 0, {
+          job: job.id,
+          task: job.task,
+          ticket: job.ticket,
+          prev: "",
+          roles: job.roles,
+          agentFor: (id) => job.agents[id] ?? null,
+          skillsFor,
+        })
       : null;
   const prompt = useMemo(
     () =>
@@ -152,16 +187,16 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework }: Omit<Pro
           ? ""
           : job
             ? job.workflow.stages[0].mode === "manual"
-              ? manualPrompt(tr, job, 0)
+              ? manualPrompt(tr, job, 0, skillsFor)
               : stagePrompt(tr, job, 0, `${runsDir}/${job.id}/stage-1.js`)
-            : briefPrompt(tr, { workflow: ownPicked, roles: framework.roles, agents, task: task.trim(), ticket: ticket.trim() })
+            : briefPrompt(tr, { workflow: ownPicked, roles: framework.roles, agents, task: task.trim(), ticket: ticket.trim(), skillsFor })
         : lead
           ? task.trim()
           : picked
             ? workflowPrompt(tr, { name: picked.name, whenToUse: picked.whenToUse }, task)
             : "",
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [own, ownPicked, job?.id, lead, picked, task, ticket, runsDir, repo, JSON.stringify(agents)],
+    [own, ownPicked, job?.id, lead, picked, task, ticket, runsDir, repo, JSON.stringify(agents), read],
   );
   const ready = prompt !== "" && task.trim() !== "" && !!repo;
 
@@ -266,6 +301,34 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework }: Omit<Pro
                 </li>
               ))}
             </ol>
+          )}
+          {own && ownPicked && !lead && usedRoles.some((id) => refsOf(id).length > 0) && (
+            <div aria-label={tr("Skill sẽ nhúng")} role="group" className="grid gap-1 text-xs">
+              <b>{tr("Skill sẽ nhúng theo role")}</b>
+              {usedRoles
+                .filter((id) => refsOf(id).length > 0)
+                .map((id) => (
+                  <div key={id} className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-background px-2 py-1">
+                    <span className="font-medium">{framework.roles.find((r) => r.id === id)?.name ?? id}</span>
+                    {refsOf(id).map((r) => (
+                      <span
+                        key={refKey(r)}
+                        className={cn(
+                          "rounded-full border px-1.5 text-[10px]",
+                          read.missing.some((m) => refKey(m) === refKey(r)) ? "border-state-error/50 text-state-error" : "text-muted-foreground",
+                        )}
+                      >
+                        {r.name} · {r.scope === "iketerm" ? "ikeTerm" : r.scope === "global" ? "global" : "repo"}
+                      </span>
+                    ))}
+                  </div>
+                ))}
+              {read.missing.length > 0 && (
+                <span className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2 py-1 text-state-waiting">
+                  {tr("Không đọc được skill: {names}. Chặng vẫn chạy, không có chúng.", { names: read.missing.map((m) => m.name).join(", ") })}
+                </span>
+              )}
+            </div>
           )}
           {lib.orchestration && (
             <div role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2.5 py-2 text-xs leading-relaxed">

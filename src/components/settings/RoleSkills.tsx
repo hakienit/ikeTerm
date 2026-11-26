@@ -1,0 +1,64 @@
+import { Button } from "@/components/ui/button";
+import type { Framework } from "@/lib/framework";
+import { tr } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+/**
+ * Which of a repo's own skills each role carries when it runs in this repo. They are put into the prompt of the step, so a
+ * role with no agent of the repo gets them too. Another repo's runs do not. Nothing is written into the repo.
+ */
+export function RoleSkills({
+  fw,
+  repo,
+  skills,
+  save,
+  onError,
+}: {
+  fw: Framework;
+  repo: string;
+  skills: string[];
+  save: (next: Framework) => Promise<void>;
+  onError: (m: string) => void;
+}) {
+  if (skills.length === 0 || fw.roles.length === 0) return null;
+  const mine = fw.repoSkills?.[repo] ?? {};
+  const set = (role: string, names: string[]) =>
+    void save({ ...fw, repoSkills: { ...fw.repoSkills, [repo]: { ...mine, [role]: names } } }).catch((e) => onError(String(e)));
+  return (
+    <section aria-label={tr("Skill của repo cho từng role")} className="flex flex-col gap-2 rounded-xl border bg-card p-3">
+      <h4 className="text-[13px] font-semibold">{tr("Skill của repo cho từng role")}</h4>
+      <p className="text-xs text-muted-foreground">
+        {tr("Chỉ các lần chạy trong repo này mang theo các skill này. Nội dung được nhúng vào prompt của bước, role chưa ghép agent cũng nhận.")}
+      </p>
+      <table className="w-full text-xs">
+        <tbody>
+          {fw.roles.map((r) => {
+            const on = mine[r.id] ?? [];
+            return (
+              <tr key={r.id} className="border-t">
+                <th scope="row" className="w-40 py-1.5 pr-3 text-left align-top font-medium">
+                  {r.name}
+                </th>
+                <td className="flex flex-wrap gap-1.5 py-1.5">
+                  {[...new Set([...skills, ...on])].map((n) => (
+                    <Button
+                      key={n}
+                      size="xs"
+                      variant="outline"
+                      aria-pressed={on.includes(n)}
+                      className={cn(!skills.includes(n) && "border-state-error/50 text-state-error")}
+                      onClick={() => set(r.id, on.includes(n) ? on.filter((x) => x !== n) : [...on, n])}
+                    >
+                      {on.includes(n) ? "✓ " : ""}
+                      {n}
+                    </Button>
+                  ))}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  );
+}

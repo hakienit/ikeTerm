@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skill from finished work draft</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --review: #60a5fa; --error: #f87171; --idle: #6b6b80;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 1px solid var(--line); color: var(--mut); padding: 4px 11px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--card); color: var(--text); border-color: #3a3a55; }
+  .screen { display: none; padding: 16px; }
+  .screen.on { display: block; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  button.b.ghost { border-color: transparent; background: none; color: var(--mut); }
+  select, input, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  textarea { width: 100%; resize: vertical; }
+  .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; display: inline-block; border: 1px solid var(--line); color: var(--mut); }
+  .pill.gate { color: var(--waiting); border-color: color-mix(in srgb, var(--waiting) 40%, transparent); background: color-mix(in srgb, var(--waiting) 14%, transparent); }
+  .pill.ok { color: var(--busy); border-color: color-mix(in srgb, var(--busy) 35%, transparent); }
+  .pill.run { color: var(--busy); border-color: transparent; background: color-mix(in srgb, var(--busy) 15%, transparent); }
+  .pill.bad { color: var(--error); border-color: color-mix(in srgb, var(--error) 40%, transparent); }
+  .hint { font-size: 11.5px; color: var(--mut); }
+  /* dialog */
+  .dialog { max-width: 640px; margin: 0 auto; background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .dialog h3 { margin: 0 0 4px; font-size: 15px; }
+  .step { position: relative; padding-left: 30px; margin-top: 15px; }
+  .step::before { counter-increment: st; content: counter(st); position: absolute; left: 0; top: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--card); border: 1px solid var(--line); color: var(--mut); font-size: 11px; display: grid; place-items: center; }
+  .steps { counter-reset: st; }
+  .step > .l { font-size: 12.5px; font-weight: 600; margin-bottom: 6px; display: block; }
+  .seg { display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--mut); padding: 4px 12px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  .stages { display: grid; gap: 4px; margin-top: 6px; }
+  .stg { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font-size: 12px; background: var(--bg); }
+  .stg .n { color: var(--mut); width: 16px; }
+  .stg.first { border-color: var(--acc); }
+  pre.prompt { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; white-space: pre-wrap; font-size: 12px; margin: 0; max-height: 210px; overflow: auto; }
+  .warn { border: 1px solid color-mix(in srgb, var(--waiting) 45%, var(--line)); background: color-mix(in srgb, var(--waiting) 7%, transparent); border-radius: 10px; padding: 8px 11px; font-size: 12px; }
+  .warn b { color: var(--waiting); }
+  /* board */
+  .board { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+  .col { background: color-mix(in srgb, var(--card) 55%, transparent); border-radius: 12px; padding: 6px; }
+  .col h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px; font-size: 13px; }
+  .col h2 .count { margin-left: auto; font-weight: 400; color: var(--mut); }
+  .col .empty { padding: 14px 8px; color: var(--mut); font-size: 12px; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; margin-bottom: 6px; }
+  .card.gate { border-color: color-mix(in srgb, var(--waiting) 55%, var(--line)); background: color-mix(in srgb, var(--waiting) 6%, var(--card)); }
+  .card .top { display: flex; align-items: center; gap: 7px; }
+  .card .title { font-weight: 600; }
+  .card .time { margin-left: auto; font-size: 11px; color: var(--mut); }
+  .card .meta { display: flex; gap: 6px; color: var(--mut); font-size: 11px; margin-top: 2px; }
+  .card .row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; align-items: center; }
+  .quote { border-left: 2px solid var(--waiting); padding-left: 8px; font-size: 12px; margin-top: 6px; }
+  .prog { display: flex; gap: 3px; margin-top: 7px; }
+  .prog span { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+  .prog .done { background: var(--busy); } .prog .now { background: var(--waiting); } .prog .run { background: var(--busy); opacity: .55; } .prog .bad { background: var(--error); }
+  .prog-l { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--mut); margin-top: 2px; }
+  /* flow */
+  .flowhead { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .jobbar { border: 1px solid var(--line); border-radius: 12px; background: var(--side); padding: 10px 12px; margin-bottom: 12px; }
+  .jobstages { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 8px; }
+  .js { border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; background: var(--bg); font-size: 12px; }
+  .js b { display: block; }
+  .js.done { border-color: color-mix(in srgb, var(--busy) 45%, var(--line)); }
+  .js.now { border-color: var(--waiting); background: color-mix(in srgb, var(--waiting) 7%, var(--bg)); }
+  .js .s { font-size: 11px; color: var(--mut); margin-top: 2px; }
+  .term { background: #0a0a0e; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; max-width: 780px; margin-top: 12px; }
+  .term .bar { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; background: var(--side); font-size: 12px; }
+  .term .input { margin: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-family: ui-monospace, monospace; font-size: 12px; background: var(--bg); white-space: pre-wrap; }
+  @media (max-width: 1060px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } .jobstages { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 620px) { .board, .jobstages { grid-template-columns: 1fr; } }
+  .chain { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 8px; }
+  .nd { border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; background: var(--bg); font-size: 12px; min-width: 0; }
+  .nd b { display: block; } .nd .s { font-size: 11px; color: var(--mut); margin-top: 2px; overflow-wrap: anywhere; }
+  .nd.ok { border-color: color-mix(in srgb, var(--busy) 45%, var(--line)); }
+  .nd.bad { border-color: color-mix(in srgb, var(--error) 55%, var(--line)); background: color-mix(in srgb, var(--error) 7%, var(--bg)); }
+  .nd.wait { border-color: var(--waiting); background: color-mix(in srgb, var(--waiting) 7%, var(--bg)); }
+  .nd.no { border-style: dashed; }
+  .src { font-size: 10px; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; color: var(--mut); margin-left: 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 6px 9px; border-bottom: 1px solid var(--line); }
+  th { color: var(--mut); font-weight: 500; font-size: 11.5px; }
+  .kpi { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .kpi > div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .kpi .v { font-size: 24px; font-weight: 700; } .kpi .k { font-size: 11.5px; color: var(--mut); }
+  .bar2 { height: 8px; border-radius: 4px; background: var(--line); position: relative; margin-top: 6px; }
+  .bar2 i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--busy); }
+  .bar2 u { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--waiting); }
+  .cmd { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-family: ui-monospace, monospace; font-size: 12px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--line); padding: 7px 14px; border-radius: 10px; font-size: 12px; display: none; z-index: 5; }
+  @media (max-width: 1000px) { .chain { grid-template-columns: repeat(2, 1fr); } .kpi { grid-template-columns: repeat(2, 1fr); } .grid2 { grid-template-columns: 1fr; } }
+  .qa { width: 340px; background: var(--side); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .qa h4 { margin: 12px 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); }
+  .qa .act { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; margin-bottom: 4px; background: var(--bg); font-size: 12.5px; }
+  .opt { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; }
+  .opt[aria-checked="true"] { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 8%, transparent); }
+  .lib { display: grid; grid-template-columns: 260px 1fr; gap: 12px; max-width: 900px; }
+  .lib .list { border: 1px solid var(--line); border-radius: 12px; padding: 6px; background: var(--side); }
+  .lib .it { padding: 6px 9px; border-radius: 8px; font-size: 12.5px; }
+  .lib .it.on { background: var(--card); }
+  @media (max-width: 800px) { .lib { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div id="note">
+  <b>Draft mục 4 (2026-11-28): biến việc đã xong thành skill.</b>
+  Một hộp thoại dùng chung cho ba chỗ bấm (Thao tác nhanh, job đã xong/đã đóng, Thư viện › Skills). Nó chỉ <b>điền sẵn prompt</b> vào tab, bạn tự Enter.
+  Claude <b>đề xuất trước</b> (tên, khi nào dùng, các bước, điều cố ý bỏ), chờ bạn duyệt rồi mới ghi file, không commit, không push. ikeTerm không ghi gì vào repo hay <span class="mono">~/.claude</span>; Claude cũng không ghi vào repo.
+  Chỗ lưu <b>chọn mỗi lần, và không bao giờ là repo</b>: thư viện của ikeTerm hoặc <span class="mono">~/.claude/skills</span> (global). Job nhớ skill đã rút bằng cách bạn chọn đúng file có thật trong Thư viện; Thư viện gắn nhãn nguồn. Dữ liệu mẫu.
+</div>
+<div class="tabs" role="group" aria-label="Màn hình">
+  <button data-s="qa" aria-pressed="true">1. Thao tác nhanh</button>
+  <button data-s="job" aria-pressed="false">2. Job đã xong</button>
+  <button data-s="dlg" aria-pressed="false">3. Hộp thoại</button>
+  <button data-s="after" aria-pressed="false">4. Sau khi Claude ghi: job + Thư viện</button>
+</div>
+
+<section class="screen on" id="s-qa">
+  <div class="qa">
+    <b>Thao tác nhanh</b> <span class="mut">· tab Claude · feat/csv · rảnh</span>
+    <h4>Mọi repo</h4>
+    <div class="act">▶ Tiếp tục</div><div class="act">🧪 Chạy lại test</div><div class="act">✅ Commit</div>
+    <h4>Tab này</h4>
+    <div class="act" style="border-color:var(--acc)">✨ <b>Biến việc này thành skill…</b> <span class="mut" style="margin-left:auto">mở hộp thoại</span></div>
+    <h4>Lệnh Claude Code</h4><div class="act">⇲ /compact</div><div class="act">$ /cost</div>
+  </div>
+  <p class="hint" style="max-width:520px">Hiện cho mọi tab Claude, kể cả khi không có job. Tab đang bận thì nút vẫn bấm được: prompt chỉ được điền, không gửi.</p>
+</section>
+
+<section class="screen" id="s-job">
+  <div class="jobbar" style="max-width:900px">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Trace job a1b2c3</b><span class="mut">Xuất CSV bảng đơn hàng</span><span class="pill ok">đã đóng</span></div>
+    <div class="chain">
+      <div class="nd ok"><b>Ticket</b><div class="s">TB-214</div></div><div class="nd ok"><b>Nhánh, commit</b><div class="s">feat/csv · 9f3c2ab</div></div>
+      <div class="nd ok"><b>Merge request</b><div class="s">!482 · đã merge</div></div><div class="nd ok"><b>Merge</b><div class="s">đã merge</div></div>
+      <div class="nd ok"><b>Test live</b><div class="s">đạt</div></div><div class="nd ok"><b>Đóng ticket</b><div class="s">job đã đóng</div></div>
+    </div>
+    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="b primary" data-s="dlg">✨ Biến thành skill…</button>
+      <span class="hint" style="align-self:center">Chỉ hiện khi mọi chặng đã xong hoặc job đã đóng. Prompt có sẵn ticket, MR và lỗi đã gặp.</span>
+    </div>
+  </div>
+</section>
+
+<section class="screen" id="s-dlg">
+  <div class="dialog" role="dialog" aria-label="Biến thành skill" style="max-width:700px">
+    <h3>Biến việc này thành skill</h3>
+    <div class="mut" style="font-size:12px">Claude đề xuất trước. Chưa có file nào được ghi cho tới khi bạn duyệt trong tab.</div>
+    <div class="step steps"><span class="l">Nguồn</span>
+      <div class="mut">Job a1b2c3 · Xuất CSV bảng đơn hàng · tab Claude feat/csv <span class="hint">(từ Thư viện: chọn tab <select><option>Claude · feat/csv</option><option>Claude · fix/sso</option></select>)</span></div></div>
+    <div class="step"><span class="l">Skill lưu ở đâu</span>
+      <div class="opt" role="radio" aria-checked="true"><input type="radio" name="p" checked> <div><b>Thư viện của ikeTerm</b> <span class="mono">~/.iketerm/skills/&lt;tên&gt;/SKILL.md</span><div class="hint">Dùng chung mọi repo của bạn, nằm trong thư mục dữ liệu của ikeTerm. Claude Code không tự nạp: nhắc tab đọc file khi cần.</div></div></div>
+      <div class="opt" role="radio" aria-checked="false"><input type="radio" name="p"> <div><b>Global của Claude Code</b> <span class="mono">~/.claude/skills/&lt;tên&gt;/SKILL.md</span><div class="hint">Claude Code tự nạp cho mọi repo trên máy bạn. Nằm ngoài repo.</div></div></div></div>
+    <div class="step"><span class="l">Prompt sẽ điền vào tab</span>
+<pre class="prompt">Rút việc vừa làm (job a1b2c3, ticket TB-214, MR !482) thành một skill dùng lại được. CHƯA ghi file.
+1. Đề xuất: tên (kebab-case), một dòng mô tả nói khi nào dùng, các bước, và những gì cố ý bỏ (bí mật, token, chi tiết riêng của việc này).
+2. Rồi DỪNG và chờ tôi duyệt. Chỉ khi tôi trả lời đồng ý mới ghi ~/.iketerm/skills/&lt;tên&gt;/SKILL.md (có frontmatter name và description).
+3. Không ghi vào thư mục repo, không commit, không push.
+Nguồn: chặng Build: "thêm nút xuất CSV, giữ bộ lọc"; lỗi đã gặp: test live rớt 2/9 tiêu chí (bộ lọc ngày), đã sửa.</pre></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button class="b" data-t="Hủy">Hủy</button><button class="b primary" data-t="Điền vào tab, chưa gửi">Điền vào tab…</button></div>
+  </div>
+</section>
+
+<section class="screen" id="s-after">
+  <div class="grid2" style="max-width:980px">
+    <div>
+      <b>Job a1b2c3: skill đã rút</b>
+      <div class="jobbar" style="margin-top:6px">
+        <div class="hint" style="margin-bottom:6px">Sau khi Claude ghi file, chọn đúng skill trong danh sách file có thật. ikeTerm không đoán tên.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><select style="min-width:230px"><option>Chọn skill vừa tạo…</option><option>export-csv-with-filters · ikeTerm</option><option>review-checklist · global</option></select><button class="b" data-t="Đã ghi nhận">Ghi nhận</button></div>
+        <div style="margin-top:8px"><span class="pill ok">đã rút: export-csv-with-filters (ikeTerm)</span></div>
+      </div>
+    </div>
+    <div>
+      <b>Thư viện agent › ikeTerm › Skills</b>
+      <div class="lib" style="grid-template-columns:1fr;margin-top:6px"><div class="list">
+        <div class="it on">export-csv-with-filters <span class="pill ok">từ job a1b2c3</span><div class="hint">Xuất CSV giữ bộ lọc hiện tại: các bước và bẫy hay gặp.</div></div>
+        <div class="it">review-checklist</div><div class="it">release-notes</div>
+        <div class="it" style="margin-top:6px;border-top:1px solid var(--line);padding-top:8px"><button class="b" data-s="dlg">✨ Tạo skill mới từ một việc…</button></div>
+      </div></div>
+      <div class="hint" style="margin-top:6px">Nhãn chỉ hiện khi file skill còn trong Thư viện. Skill bị xóa thì nhãn biến mất, job vẫn nhớ tên.</div>
+    </div>
+  </div>
+</section>
+<div id="toast" role="status"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+function toast(t) { $("toast").textContent = t; $("toast").style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => ($("toast").style.display = "none"), 1800); }
+document.addEventListener("click", (e) => {
+  const s = e.target.closest("[data-s]"); if (s) { document.querySelectorAll(".tabs [data-s]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.s === s.dataset.s)); document.querySelectorAll(".screen").forEach((x) => x.classList.toggle("on", x.id === "s-" + s.dataset.s)); return; }
+  const t = e.target.closest("[data-t]"); if (t) toast(t.dataset.t);
+});
+</script>
+</body>
+</html>

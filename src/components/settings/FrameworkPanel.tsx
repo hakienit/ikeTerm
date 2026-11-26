@@ -15,6 +15,8 @@ type Props = {
   query: string;
   /** MCP server names found in the library (the repos' and the global ones): offered as choices. */
   mcpNames: string[];
+  /** Skills of ikeTerm's library and the global folder: what a role may carry. */
+  skillChoices: { scope: "iketerm" | "global"; name: string }[];
   save: (next: Framework) => Promise<void>;
   restore: () => Promise<void>;
   onError: (message: string) => void;
@@ -59,7 +61,7 @@ const list = (text: string) =>
  * and its task) run one after another or at once, automatically as one Workflow script or on the user's click, with an
  * optional fix loop and an optional gate the user approves. Only editing and saving here: running comes later.
  */
-export function FrameworkPanel({ fw, kind, query, mcpNames, save, restore, onError }: Props) {
+export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, restore, onError }: Props) {
   const [picked, setPicked] = useState<string | null>(null);
   const [role, setRole] = useState<Role | null>(null);
   const [wf, setWf] = useState<FrameworkWorkflow | null>(null);
@@ -143,6 +145,7 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, save, restore, onErr
             initial={shownRole}
             isNew={!fw.roles.some((r) => r.id === shownRole.id)}
             mcpNames={mcpNames}
+            skillChoices={skillChoices}
             onSave={saveRole}
             onDelete={deleteRole}
             onCancel={() => setRole(null)}
@@ -164,7 +167,19 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, save, restore, onErr
   );
 }
 
-function Chips({ all, on, onChange }: { all: string[]; on: string[]; onChange: (next: string[]) => void }) {
+function Chips({
+  all,
+  on,
+  onChange,
+  label = (n) => n,
+  empty,
+}: {
+  all: string[];
+  on: string[];
+  onChange: (next: string[]) => void;
+  label?: (n: string) => string;
+  empty?: string;
+}) {
   const names = [...new Set([...all, ...on])];
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -177,10 +192,10 @@ function Chips({ all, on, onChange }: { all: string[]; on: string[]; onChange: (
           className={cn(pill, "cursor-pointer text-muted-foreground aria-pressed:border-ring aria-pressed:bg-ring/10 aria-pressed:text-foreground")}
         >
           {on.includes(n) ? "✓ " : ""}
-          {n}
+          {label(n)}
         </button>
       ))}
-      {names.length === 0 && <span className="text-xs text-muted-foreground">{tr("Chưa thấy MCP nào trong thư viện.")}</span>}
+      {names.length === 0 && <span className="text-xs text-muted-foreground">{empty ?? tr("Chưa thấy MCP nào trong thư viện.")}</span>}
     </div>
   );
 }
@@ -189,6 +204,7 @@ function RoleEditor({
   initial,
   isNew,
   mcpNames,
+  skillChoices,
   onSave,
   onDelete,
   onCancel,
@@ -196,6 +212,7 @@ function RoleEditor({
   initial: Role;
   isNew: boolean;
   mcpNames: string[];
+  skillChoices: { scope: "iketerm" | "global"; name: string }[];
   onSave: (r: Role) => void;
   onDelete: (id: string) => void;
   onCancel: () => void;
@@ -251,6 +268,24 @@ function RoleEditor({
       <div className={field}>
         {tr("MCP nên dùng (chỉ dẫn trong prompt, không đổi cấu hình MCP của bạn)")}
         <Chips all={mcpNames} on={r.mcp} onChange={(mcp) => set({ mcp })} />
+      </div>
+      <div className={field} role="group" aria-label={tr("Skill của role")}>
+        {tr("Skill của role (nội dung được nhúng vào prompt mỗi bước chạy role này)")}
+        <Chips
+          all={skillChoices.map((k) => `${k.scope}:${k.name}`)}
+          on={(r.skills ?? []).map((k) => `${k.scope}:${k.name}`)}
+          label={(key) => `${key.slice(key.indexOf(":") + 1)} · ${key.startsWith("global:") ? "global" : "ikeTerm"}`}
+          empty={tr("Chưa có skill nào trong thư viện ikeTerm hay global.")}
+          onChange={(keys) =>
+            set({
+              skills: keys.map((key) => ({
+                scope: key.startsWith("global:") ? ("global" as const) : ("iketerm" as const),
+                name: key.slice(key.indexOf(":") + 1),
+              })),
+            })
+          }
+        />
+        <span className="text-[11px] font-normal text-muted-foreground">{tr("Skill của repo gán ở bảng ghép role của từng repo (Repo › Agents).")}</span>
       </div>
       <label className={field}>
         {tr("MCP không dùng (cách nhau bằng dấu phẩy)")}
