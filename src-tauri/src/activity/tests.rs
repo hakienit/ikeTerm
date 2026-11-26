@@ -184,6 +184,29 @@ fn digest_keeps_turns_tools_model_and_context() {
 }
 
 #[test]
+fn digest_keeps_small_pictures_with_the_user_text_and_drops_big_or_odd_ones() {
+    let big = "A".repeat(200_001);
+    let lines = [
+        r#"{"type":"user","message":{"content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBOR"}},{"type":"image","source":{"type":"base64","media_type":"image/svg+xml","data":"PHN2Zz4="}},{"type":"text","text":"Look at this"}]}}"#.to_string(),
+        format!(r#"{{"type":"user","message":{{"content":[{{"type":"image","source":{{"type":"base64","media_type":"image/jpeg","data":"{big}"}}}},{{"type":"text","text":"Too big"}}]}}}}"#),
+        r#"{"type":"user","message":{"content":[{"type":"image","source":{"type":"url","url":"https://x/y.png"}}]}}"#.to_string(),
+        r#"{"type":"user","message":{"content":[{"type":"image","source":{"type":"base64","media_type":"image/webp","data":"UklGR"}}]}}"#.to_string(),
+    ]
+    .join("\n");
+    let d = digest(&lines);
+    let got: Vec<(&str, &str, Vec<&str>)> = d.messages.iter().map(|m| (m.role, m.text.as_str(), m.images.iter().map(|i| i.as_str()).collect())).collect();
+    assert_eq!(
+        got,
+        [
+            ("user", "Look at this", vec!["data:image/png;base64,iVBOR"]),
+            ("user", "Too big", vec![]),
+            ("user", "", vec!["data:image/webp;base64,UklGR"]),
+        ],
+        "a small known picture rides with its text; a big one, an svg and a linked one are dropped; a picture alone still shows"
+    );
+}
+
+#[test]
 fn session_files_are_pid_json_only() {
     assert!(is_session_file("49990.json"));
     assert!(!is_session_file("49990.abc.key"));

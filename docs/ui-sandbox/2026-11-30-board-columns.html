@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Board columns with handlers draft</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --review: #60a5fa; --error: #f87171; --idle: #6b6b80;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 1px solid var(--line); color: var(--mut); padding: 4px 11px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--card); color: var(--text); border-color: #3a3a55; }
+  .screen { display: none; padding: 16px; }
+  .screen.on { display: block; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  button.b.ghost { border-color: transparent; background: none; color: var(--mut); }
+  select, input, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  textarea { width: 100%; resize: vertical; }
+  .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; display: inline-block; border: 1px solid var(--line); color: var(--mut); }
+  .pill.gate { color: var(--waiting); border-color: color-mix(in srgb, var(--waiting) 40%, transparent); background: color-mix(in srgb, var(--waiting) 14%, transparent); }
+  .pill.ok { color: var(--busy); border-color: color-mix(in srgb, var(--busy) 35%, transparent); }
+  .pill.run { color: var(--busy); border-color: transparent; background: color-mix(in srgb, var(--busy) 15%, transparent); }
+  .pill.bad { color: var(--error); border-color: color-mix(in srgb, var(--error) 40%, transparent); }
+  .hint { font-size: 11.5px; color: var(--mut); }
+  /* dialog */
+  .dialog { max-width: 640px; margin: 0 auto; background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .dialog h3 { margin: 0 0 4px; font-size: 15px; }
+  .step { position: relative; padding-left: 30px; margin-top: 15px; }
+  .step::before { counter-increment: st; content: counter(st); position: absolute; left: 0; top: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--card); border: 1px solid var(--line); color: var(--mut); font-size: 11px; display: grid; place-items: center; }
+  .steps { counter-reset: st; }
+  .step > .l { font-size: 12.5px; font-weight: 600; margin-bottom: 6px; display: block; }
+  .seg { display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--mut); padding: 4px 12px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  .stages { display: grid; gap: 4px; margin-top: 6px; }
+  .stg { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font-size: 12px; background: var(--bg); }
+  .stg .n { color: var(--mut); width: 16px; }
+  .stg.first { border-color: var(--acc); }
+  pre.prompt { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; white-space: pre-wrap; font-size: 12px; margin: 0; max-height: 210px; overflow: auto; }
+  .warn { border: 1px solid color-mix(in srgb, var(--waiting) 45%, var(--line)); background: color-mix(in srgb, var(--waiting) 7%, transparent); border-radius: 10px; padding: 8px 11px; font-size: 12px; }
+  .warn b { color: var(--waiting); }
+  /* board */
+  .board { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+  .col { background: color-mix(in srgb, var(--card) 55%, transparent); border-radius: 12px; padding: 6px; }
+  .col h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px; font-size: 13px; }
+  .col h2 .count { margin-left: auto; font-weight: 400; color: var(--mut); }
+  .col .empty { padding: 14px 8px; color: var(--mut); font-size: 12px; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; margin-bottom: 6px; }
+  .card.gate { border-color: color-mix(in srgb, var(--waiting) 55%, var(--line)); background: color-mix(in srgb, var(--waiting) 6%, var(--card)); }
+  .card .top { display: flex; align-items: center; gap: 7px; }
+  .card .title { font-weight: 600; }
+  .card .time { margin-left: auto; font-size: 11px; color: var(--mut); }
+  .card .meta { display: flex; gap: 6px; color: var(--mut); font-size: 11px; margin-top: 2px; }
+  .card .row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; align-items: center; }
+  .quote { border-left: 2px solid var(--waiting); padding-left: 8px; font-size: 12px; margin-top: 6px; }
+  .prog { display: flex; gap: 3px; margin-top: 7px; }
+  .prog span { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+  .prog .done { background: var(--busy); } .prog .now { background: var(--waiting); } .prog .run { background: var(--busy); opacity: .55; } .prog .bad { background: var(--error); }
+  .prog-l { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--mut); margin-top: 2px; }
+  /* flow */
+  .flowhead { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .jobbar { border: 1px solid var(--line); border-radius: 12px; background: var(--side); padding: 10px 12px; margin-bottom: 12px; }
+  .jobstages { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 8px; }
+  .js { border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; background: var(--bg); font-size: 12px; }
+  .js b { display: block; }
+  .js.done { border-color: color-mix(in srgb, var(--busy) 45%, var(--line)); }
+  .js.now { border-color: var(--waiting); background: color-mix(in srgb, var(--waiting) 7%, var(--bg)); }
+  .js .s { font-size: 11px; color: var(--mut); margin-top: 2px; }
+  .term { background: #0a0a0e; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; max-width: 780px; margin-top: 12px; }
+  .term .bar { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; background: var(--side); font-size: 12px; }
+  .term .input { margin: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-family: ui-monospace, monospace; font-size: 12px; background: var(--bg); white-space: pre-wrap; }
+  @media (max-width: 1060px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } .jobstages { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 620px) { .board, .jobstages { grid-template-columns: 1fr; } }
+  .chain { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 8px; }
+  .nd { border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; background: var(--bg); font-size: 12px; min-width: 0; }
+  .nd b { display: block; } .nd .s { font-size: 11px; color: var(--mut); margin-top: 2px; overflow-wrap: anywhere; }
+  .nd.ok { border-color: color-mix(in srgb, var(--busy) 45%, var(--line)); }
+  .nd.bad { border-color: color-mix(in srgb, var(--error) 55%, var(--line)); background: color-mix(in srgb, var(--error) 7%, var(--bg)); }
+  .nd.wait { border-color: var(--waiting); background: color-mix(in srgb, var(--waiting) 7%, var(--bg)); }
+  .nd.no { border-style: dashed; }
+  .src { font-size: 10px; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; color: var(--mut); margin-left: 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 6px 9px; border-bottom: 1px solid var(--line); }
+  th { color: var(--mut); font-weight: 500; font-size: 11.5px; }
+  .kpi { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .kpi > div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .kpi .v { font-size: 24px; font-weight: 700; } .kpi .k { font-size: 11.5px; color: var(--mut); }
+  .bar2 { height: 8px; border-radius: 4px; background: var(--line); position: relative; margin-top: 6px; }
+  .bar2 i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--busy); }
+  .bar2 u { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--waiting); }
+  .cmd { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-family: ui-monospace, monospace; font-size: 12px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--line); padding: 7px 14px; border-radius: 10px; font-size: 12px; display: none; z-index: 5; }
+  @media (max-width: 1000px) { .chain { grid-template-columns: repeat(2, 1fr); } .kpi { grid-template-columns: repeat(2, 1fr); } .grid2 { grid-template-columns: 1fr; } }
+  .qa { width: 340px; background: var(--side); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .qa h4 { margin: 12px 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); }
+  .qa .act { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; margin-bottom: 4px; background: var(--bg); font-size: 12.5px; }
+  .opt { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; }
+  .opt[aria-checked="true"] { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 8%, transparent); }
+  .lib { display: grid; grid-template-columns: 260px 1fr; gap: 12px; max-width: 900px; }
+  .lib .list { border: 1px solid var(--line); border-radius: 12px; padding: 6px; background: var(--side); }
+  .lib .it { padding: 6px 9px; border-radius: 8px; font-size: 12.5px; }
+  .lib .it.on { background: var(--card); }
+  @media (max-width: 800px) { .lib { grid-template-columns: 1fr; } }
+  .chip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 12px; background: var(--bg); margin: 0 6px 6px 0; }
+  .chip button { background: none; border: 0; color: var(--mut); cursor: pointer; font-size: 13px; }
+  .tag { font-size: 10px; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; color: var(--mut); }
+  .tag.rp { color: var(--waiting); border-color: color-mix(in srgb, var(--waiting) 45%, transparent); }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--mut); font-weight: 500; font-size: 11.5px; }
+  .tab { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px 8px 0 0; padding: 5px 11px; font-size: 12px; background: var(--card); width: fit-content; }
+  .scr { background: #0a0a0e; border: 1px solid var(--line); border-radius: 0 10px 10px 10px; padding: 12px 14px; font-family: ui-monospace, monospace; font-size: 12px; max-width: 760px; line-height: 1.5; }
+  .scr .dim { color: var(--mut); }
+  .row { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; margin-bottom: 4px; background: var(--bg); font-size: 12.5px; }
+  .pane { display: grid; grid-template-columns: 200px minmax(280px, 1fr) minmax(300px, 1.1fr); gap: 12px; max-width: 1180px; }
+  .side, .listc, .detail { background: var(--side); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+  .side h4 { margin: 10px 0 5px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); }
+  .side .it { padding: 5px 8px; border-radius: 8px; font-size: 12.5px; cursor: default; }
+  .side .it.on { background: var(--card); }
+  .tk { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; background: var(--bg); }
+  .tk.on { border-color: var(--acc); }
+  .tk .k { font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--mut); white-space: nowrap; }
+  .tk .t { font-size: 12.5px; font-weight: 600; }
+  .opt { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; margin-bottom: 5px; font-size: 12px; }
+  .opt[aria-checked="true"] { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 8%, transparent); }
+  .sw { display: inline-block; width: 30px; height: 17px; border-radius: 9px; background: var(--line); position: relative; vertical-align: middle; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--mut); }
+  .sw.on { background: var(--acc); } .sw.on::after { left: 15px; background: #fff; }
+  @media (max-width: 1000px) { .pane { grid-template-columns: 1fr; } }
+  .colh { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 8px 6px; }
+  .chip2 { font-size: 10.5px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; color: var(--mut); }
+  .chip2.act { color: var(--busy); border-color: color-mix(in srgb, var(--busy) 40%, transparent); }
+  .chip2.auto { color: var(--waiting); border-color: color-mix(in srgb, var(--waiting) 45%, transparent); }
+  .drag { outline: 2px dashed var(--acc); outline-offset: 2px; background: color-mix(in srgb, var(--acc) 8%, transparent) !important; }
+  .grab { cursor: grab; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--mut); font-weight: 500; font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div id="note">
+  <b>Draft mục 7 (2026-11-30): cột của Bảng việc có "việc xử lý", kéo thẻ để kích hoạt.</b>
+  Mỗi repo tự khai cột (có bộ mẫu 4 cột). Mỗi cột có thể gắn: một <b>workflow</b> của ikeTerm (thả thẻ vào là mở hộp thoại Giao cho agent đã chọn sẵn), hoặc một <b>chỉ dẫn</b> (thả thẻ là gõ sẵn đoạn đó vào tab đang làm thẻ, bạn Enter), và tuỳ chọn <b>đặt trạng thái trên tracker</b> (qua một hộp xác nhận ghi rõ việc sẽ làm, mỗi lần). Cột có công tắc <b>tự động theo trạng thái tracker</b> (tắt mặc định, dùng giới hạn việc chạy cùng lúc của mục 6). ikeTerm không tự gửi gì, không tự duyệt gate. Cấu hình ở thư mục dữ liệu ikeTerm, không ghi vào repo. Dữ liệu mẫu.
+</div>
+<div class="tabs" role="group" aria-label="Màn hình">
+  <button data-s="board" aria-pressed="true">1. Bảng với cột có việc xử lý</button>
+  <button data-s="edit" aria-pressed="false">2. Khai cột của repo</button>
+  <button data-s="drop" aria-pressed="false">3. Thả thẻ: ba kết quả</button>
+  <button data-s="auto" aria-pressed="false">4. Tự động theo trạng thái</button>
+</div>
+
+<section class="screen on" id="s-board">
+  <div class="hint" style="margin-bottom:8px">Kéo thẻ sang cột khác. Cột đang được thả vào có viền nét đứt.</div>
+  <div style="display:grid;grid-template-columns:repeat(5,minmax(190px,1fr));gap:10px;max-width:1180px;align-items:start">
+    <div class="col"><h2>Chưa giao<span class="count">2</span></h2><div class="colh"><span class="chip2">Jira: To Do</span></div>
+      <article class="card grab"><div class="top"><span class="title">TB-231 Sửa phân trang đơn hàng</span></div><div class="meta"><span>Jira</span></div></article>
+      <article class="card grab"><div class="top"><span class="title">#88 Bộ lọc ngày lệch múi giờ</span></div><div class="meta"><span>GitLab</span></div></article></div>
+    <div class="col drag"><h2>Đang làm<span class="count">1</span></h2><div class="colh"><span class="chip2 act">▶ workflow: Ticket → MR → live test</span><span class="chip2">đặt Jira: In Progress</span></div>
+      <article class="card"><div class="top"><span class="title">TB-214 Thêm nút xuất CSV</span></div><div class="prog"><span class="done"></span><span class="run"></span><span></span><span></span><span></span></div></article></div>
+    <div class="col"><h2>Cần review<span class="count">1</span></h2><div class="colh"><span class="chip2 act">⌨ chỉ dẫn: review diff, trả lời MR</span></div>
+      <article class="card gate"><div class="top"><span class="title">#12 Crash khi tải file lớn</span></div><div class="prog"><span class="done"></span><span class="now"></span><span></span><span></span><span></span></div></article></div>
+    <div class="col"><h2>Test live<span class="count">0</span></h2><div class="colh"><span class="chip2 act">▶ chặng 4: Live test</span><span class="chip2 auto">tự động: Jira Ready for QA</span></div><div class="empty" style="padding:12px;text-align:center;color:var(--mut);border:1px dashed var(--line);border-radius:10px">Chưa có</div></div>
+    <div class="col"><h2>Xong<span class="count">1</span></h2><div class="colh"><span class="chip2">đặt Jira: Done · hỏi trước</span></div>
+      <article class="card"><div class="top"><span class="title">TB-198 Xuất báo cáo tuần</span></div><div class="meta"><span class="pill ok">đã đóng</span></div></article></div>
+  </div>
+</section>
+
+<section class="screen" id="s-edit">
+  <div class="dialog" style="max-width:980px"><h3>Cột của repo test-bench</h3>
+    <div class="hint">Lưu ở thư mục dữ liệu của ikeTerm, theo từng repo. Không ghi vào repo. <button class="b" data-t="Dùng bộ mẫu 4 cột">Dùng bộ mẫu 4 cột</button></div>
+    <table style="margin-top:8px"><tr><th>Cột</th><th>Vai trò</th><th>Trạng thái tracker khớp</th><th>Việc xử lý khi thả thẻ vào</th><th>Đặt trạng thái tracker</th><th>Tự động</th></tr>
+      <tr><td><input value="Đang làm" style="width:110px"></td><td><select><option>Đang làm</option></select></td><td><input value="In Progress" style="width:120px"></td><td><select><option>Workflow ikeTerm…</option><option>Chỉ dẫn…</option><option>Không</option></select><br><select style="margin-top:4px"><option>Ticket → MR → live test → close</option></select></td><td><input value="In Progress" style="width:100px"><div class="hint">hỏi trước</div></td><td><span class="sw"></span></td></tr>
+      <tr><td><input value="Cần review" style="width:110px"></td><td><select><option>Chờ duyệt</option></select></td><td><input value="In Review" style="width:120px"></td><td><select><option>Chỉ dẫn…</option></select><br><textarea rows="2" style="margin-top:4px">Review diff của nhánh này, trả lời bình luận MR.</textarea></td><td><input placeholder="(không đặt)" style="width:100px"></td><td><span class="sw"></span></td></tr>
+      <tr><td><input value="Test live" style="width:110px"></td><td><select><option>(không có)</option></select></td><td><input value="Ready for QA" style="width:120px"></td><td><select><option>Chặng của workflow…</option></select><br><select style="margin-top:4px"><option>Chặng 4: Live test</option></select></td><td><input placeholder="(không đặt)" style="width:100px"></td><td><span class="sw on"></span><div class="hint">tối đa 2 việc cùng lúc</div></td></tr></table>
+    <div style="display:flex;gap:8px;margin-top:10px"><button class="b" data-t="Thêm cột">+ Thêm cột</button><span style="flex:1"></span><button class="b primary" data-t="Đã lưu">Lưu</button></div>
+  </div>
+</section>
+
+<section class="screen" id="s-drop">
+  <div class="grid2" style="max-width:1040px">
+    <div class="dialog" style="max-width:none"><h3>Thả vào cột có workflow</h3><div class="hint">TB-231 → "Đang làm"</div>
+      <div class="dialog" style="margin-top:8px;padding:12px"><b>Giao cho agent</b><div class="hint">Mở hộp thoại Giao cho agent đã chọn sẵn workflow "Ticket → MR → live test → close", ticket TB-231 và việc từ ticket. Bạn xác nhận mới tạo worktree.</div></div>
+      <h3 style="margin-top:12px">Thả vào cột có chỉ dẫn</h3><div class="hint">#12 → "Cần review"</div>
+      <div class="term" style="max-width:none;margin-top:6px"><div class="bar"><span class="dot" style="background:var(--waiting)"></span><b>issue-12-crash</b></div><div class="input">Review diff của nhánh này, trả lời bình luận MR.</div></div>
+      <div class="hint" style="margin-top:4px">Gõ sẵn vào tab của thẻ, chưa gửi. Thẻ không có tab đang mở thì báo "không thấy tab".</div></div>
+    <div class="dialog" style="max-width:none"><h3>Cột có "đặt trạng thái tracker"</h3><div class="hint">TB-214 → "Xong" (Jira: Done)</div>
+      <div class="dialog" style="margin-top:8px;padding:12px"><b>Đổi trạng thái trên Jira?</b>
+        <div class="cmd" style="margin:8px 0">Jira TB-214: chuyển sang "Done"</div>
+        <div class="hint">ikeTerm chỉ làm đúng việc này, một lần. GitHub và GitLab chỉ có hai trạng thái: đóng hoặc mở lại issue.</div>
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="b primary" data-t="Xác nhận và chạy">Xác nhận và chạy</button><button class="b" data-t="Hủy, thẻ về chỗ cũ">Hủy</button></div></div>
+      <div class="warn" style="margin-top:10px"><b>Quy tắc cần mở trong PLAN §11.5:</b> ghi lên tracker mở rộng từ "đóng ticket" sang "đổi trạng thái" ở mức này; vẫn chỉ khi bạn bấm xác nhận từng lần.</div></div>
+  </div>
+</section>
+
+<section class="screen" id="s-auto">
+  <div class="dialog" style="max-width:760px"><h3>Cột tự động theo trạng thái tracker</h3>
+    <div class="hint">Bật ở bảng khai cột. Tắt mặc định. Monitor issue đã chạy lại thì thấy trạng thái đổi.</div>
+    <div class="card" style="margin-top:8px"><div class="top"><span class="dot" style="background:var(--busy)"></span><span class="title">TB-231 sang "Ready for QA"</span><span class="time">vừa xong</span></div>
+      <div class="meta"><span>Jira · Bug của tôi</span><span class="pill ok">vào cột Test live</span></div>
+      <div class="quote">Tự giao: chặng 4 "Live test" của job a1b2c3. Còn 1 việc dưới giới hạn 2.</div></div>
+    <div class="card" style="margin-top:6px"><div class="top"><span class="dot" style="background:var(--waiting)"></span><span class="title">TB-240 sang "Ready for QA"</span></div>
+      <div class="meta"><span class="pill gate">vượt giới hạn 2 việc: nằm lại Hộp thư</span></div></div>
+    <div class="hint" style="margin-top:8px">Cột chỉ dẫn tự động chỉ điền sẵn vào tab, không bao giờ gửi. Nội dung issue vẫn là chữ người ngoài viết.</div>
+  </div>
+</section>
+<div id="toast" role="status"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+function toast(t) { $("toast").textContent = t; $("toast").style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => ($("toast").style.display = "none"), 1800); }
+document.addEventListener("click", (e) => {
+  const s = e.target.closest("[data-s]"); if (s) { document.querySelectorAll(".tabs [data-s]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.s === s.dataset.s)); document.querySelectorAll(".screen").forEach((x) => x.classList.toggle("on", x.id === "s-" + s.dataset.s)); return; }
+  const t = e.target.closest("[data-t]"); if (t) toast(t.dataset.t);
+});
+</script>
+</body>
+</html>

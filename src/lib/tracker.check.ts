@@ -189,4 +189,70 @@ eq(
 eq(fromSnapshots(ms, snaps, "/r/app", { kind: "jira", key: "TB-214" }, null), {}, "a Jira list says nothing about done");
 eq(fromSnapshots(ms, snaps, "/r/other", { kind: "number", n: "12" }, "482"), {}, "another repo's monitors do not count");
 eq(fromSnapshots([mon("m1", "issue", "github", "/r/app", false)], snaps, "/r/app", { kind: "number", n: "12" }, null), {}, "a monitor that is off is not used");
+// setting a status: Jira moves by the status it leads to, GitHub and GitLab close or reopen; nothing else is written
+import { setTicketStatus, statusDescribe, validStatus } from "./tracker.ts";
+eq(
+  [validStatus("In Progress"), validStatus("Done"), validStatus('x"; ls'), validStatus(""), validStatus("a".repeat(61)), validStatus("Đang làm")],
+  [true, true, false, false, false, true],
+  "status names",
+);
+eq(statusDescribe({ kind: "jira", key: "TB-214" }, gl, "In Review", say), ["Jira TB-214: chuyển sang “In Review”"], "describe jira");
+eq(
+  [
+    statusDescribe({ kind: "number", n: "7" }, gh, "closed", say),
+    statusDescribe({ kind: "number", n: "7" }, gh, "OPEN", say),
+    statusDescribe({ kind: "number", n: "7" }, gl, "closed", say),
+  ],
+  [["gh issue close 7"], ["gh issue reopen 7"], ["glab issue close 7"]],
+  "describe gh and glab",
+);
+eq(
+  [
+    statusDescribe({ kind: "number", n: "7" }, gh, "In Progress", say),
+    statusDescribe({ kind: "jira", key: "TB-1" }, gh, "Done", say),
+    statusDescribe({ kind: "number", n: "7" }, { jira: null, host: null }, "closed", say),
+  ],
+  [null, null, null],
+  "no action for what the tool cannot do",
+);
+const moves = JSON.stringify({
+  transitions: [
+    { id: "11", name: "Start", to: { name: "In Progress" } },
+    { id: "21", name: "Review", to: { name: "In Review" } },
+  ],
+});
+ran.length = 0;
+const jx = async (r: Request) => (ran.push(r), { code: 0, stdout: r.stdin!.includes("POST") ? "" : moves, stderr: "" });
+eq(await setTicketStatus(jx, { kind: "jira", key: "TB-214" }, gl, "in review"), { ok: true }, "jira set");
+eq(
+  ran.map((r) => (r.stdin!.includes("POST") ? "POST " : "GET ") + /url = "([^"]+)"/.exec(r.stdin!)![1].split("/api/3")[1]),
+  ["GET /issue/TB-214/transitions", "POST /issue/TB-214/transitions"],
+  "find the move, then move: no comment",
+);
+eq(ran[1].stdin!.includes('data = "{\\"transition\\":{\\"id\\":\\"21\\"}}"'), true, "the transition id found");
+ran.length = 0;
+const none = await setTicketStatus(jx, { kind: "jira", key: "TB-214" }, gl, "Done");
+eq(
+  [none.ok, (none as any).available, ran.filter((r) => r.stdin!.includes("POST")).length],
+  [false, ["In Progress", "In Review"], 0],
+  "an unknown status names the available ones and posts nothing",
+);
+ran.length = 0;
+eq(await setTicketStatus(ok(), { kind: "number", n: "7" }, gh, "reopen".replace("reopen", "open")), { ok: true }, "gh reopen");
+eq(
+  ran.map((r) => r.argv),
+  [["gh", "issue", "reopen", "7"]],
+  "one command",
+);
+eq((await setTicketStatus(ok(), { kind: "number", n: "7" }, gh, "In Progress")).ok, false, "github has no other status");
+eq(
+  (await setTicketStatus(ok(), { kind: "jira", key: "TB-1" }, gl, 'Done"\nurl = "https://evil.example')).ok,
+  false,
+  "a status with a quote or a line break is refused before any request",
+);
+eq(
+  await setTicketStatus(async () => ({ code: 22, stdout: "", stderr: "403 Forbidden" }), { kind: "number", n: "7" }, gl, "closed"),
+  { ok: false, error: "403 Forbidden" },
+  "a failure says why",
+);
 console.log("tracker ok");

@@ -6,7 +6,10 @@ import { tr } from "@/lib/i18n";
 import type { JiraConfig, Monitor } from "@/lib/monitor";
 import { JobBar, jobLabel, jobView } from "@/components/JobPanel";
 import type { Job, RunLike } from "@/lib/jobs";
-import { boardOf, COLUMNS, needing, unlinked, type Card, type Column, type Session } from "@/lib/taskBoard";
+import { boardOf, needing, unlinked, type Card, type Session } from "@/lib/taskBoard";
+import { BoardColumnsDialog } from "@/components/BoardColumnsDialog";
+import { columnsFor, defaultColumns, resolveColumn, type BoardColumn } from "@/lib/boardColumns";
+import type { Framework } from "@/lib/framework";
 import { needsYou, type AgentInfo, type BackgroundSession, type Tab } from "@/types";
 import { tabDir } from "@/lib/worktrees";
 import { assignKey, type Ticket, type TicketDetail, type TicketScope, type TicketSource } from "@/lib/tickets";
@@ -35,9 +38,14 @@ type Props = {
   onOpenJob: (card: Card) => void;
   /** Links a session that runs in `cwd` to a ticket. */
   onLink: (session: Session, ticket: Ticket, repo: string) => void;
+  /** ikeTerm's workflows and the columns each repo declared. */
+  framework: Framework;
+  /** Saves the columns of a repo. */
+  onSaveColumns: (repo: string, columns: BoardColumn[]) => Promise<void>;
+  /** A card was dropped on a column other than its own. */
+  onMove: (card: Card, column: BoardColumn, columns: BoardColumn[]) => void;
 };
 
-const COLUMN_NAME: Record<Column, string> = { todo: "Chưa giao", doing: "Đang làm", review: "Chờ duyệt", done: "Xong" };
 const LAYOUT_KEY = "iketerm.tasksLayout";
 
 const SCOPES: { id: TicketScope; label: string }[] = [
@@ -52,7 +60,25 @@ const side = "cursor-pointer rounded-lg px-2 py-1.5 text-left text-[12.5px] aria
  * The tasks of the user, as in Orca's Tasks page: open tickets of Jira, GitHub and GitLab, each with a way to give it to an
  * agent. It reads with the tools of Settings › Integrations and the signed-in gh and glab, and never writes to them.
  */
-export function TasksView({ active, repos, jira, monitors, lastRun, assigns, onAssign, jobs, jobRuns, tabs, agents, background, onOpenJob, onLink }: Props) {
+export function TasksView({
+  active,
+  repos,
+  jira,
+  monitors,
+  lastRun,
+  assigns,
+  onAssign,
+  jobs,
+  jobRuns,
+  tabs,
+  agents,
+  background,
+  onOpenJob,
+  onLink,
+  framework,
+  onSaveColumns,
+  onMove,
+}: Props) {
   const [scope, setScope] = useState<TicketScope>("assigned");
   const [sources, setSources] = useState<Record<TicketSource, boolean>>({ jira: true, github: true, gitlab: true });
   const [repoFilter, setRepoFilter] = useState("");
@@ -88,7 +114,16 @@ export function TasksView({ active, repos, jira, monitors, lastRun, assigns, onA
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [shown, assigns, jobs, jobRuns, tabs, agents, background, repoFilter],
   );
+  // One repo's board has that repo's columns; with all repos the starter set is shared.
+  const boardRepo = repoFilter || (repos.length === 1 ? repos[0] : "");
+  const columns = useMemo(() => (boardRepo ? columnsFor(framework.boards, boardRepo) : defaultColumns()), [framework.boards, boardRepo]);
+  const colOf = (c: Card) =>
+    resolveColumn(columns, { derived: c.column, ticketState: c.ticket.state, placed: assigns.placed?.[assignKey(c.repo, c.ticket.key)] });
   const visibleCards = needOnly ? needing(cards) : cards;
+  const [dragging, setDragging] = useState<Card | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const workflowName = (id: string) => framework.workflows.find((w) => w.id === id)?.name ?? id;
   const sessions: Session[] = [
     ...tabs.flatMap((t) => {
       const cwd = tabDir(t);
@@ -149,6 +184,18 @@ export function TasksView({ active, repos, jira, monitors, lastRun, assigns, onA
               </button>
             ))}
           </div>
+          {layout === "board" && (
+            <Button
+              size="xs"
+              variant="outline"
+              className="mt-1 w-fit"
+              disabled={!boardRepo}
+              title={boardRepo ? undefined : tr("Chọn một repo để khai cột.")}
+              onClick={() => setEditing(true)}
+            >
+              {tr("Cột…")}
+            </Button>
+          )}
           {layout === "board" && (
             <Button size="xs" variant="outline" aria-pressed={needOnly} onClick={() => setNeedOnly(!needOnly)} className="mt-1 w-fit">
               {tr("Cần bạn")} · {needing(cards).length}
@@ -270,7 +317,11 @@ export function TasksView({ active, repos, jira, monitors, lastRun, assigns, onA
           </>
         )}
         {layout === "board" && (
-          <section aria-label={tr("Bảng việc")} className="grid min-w-0 grid-cols-1 items-start gap-2.5 @3xl:grid-cols-[14rem_repeat(4,minmax(11rem,1fr))]">
+          <section
+            aria-label={tr("Bảng việc")}
+            style={{ ["--cols" as string]: columns.length }}
+            className="grid min-w-0 grid-cols-1 items-start gap-2.5 @3xl:grid-cols-[14rem_repeat(var(--cols),minmax(11rem,1fr))]"
+          >
             {errors.map((e) => (
               <p key={e} role="alert" className="col-span-full rounded-lg border border-state-error/40 px-2.5 py-1.5 text-xs text-state-error">
                 {e}
@@ -328,14 +379,46 @@ export function TasksView({ active, repos, jira, monitors, lastRun, assigns, onA
                 </article>
               ))}
             </div>
-            {COLUMNS.map((col) => {
-              const list = visibleCards.filter((c) => c.column === col);
+            {columns.map((col) => {
+              const list = visibleCards.filter((c) => colOf(c).id === col.id);
+              const h = col.handler;
               return (
-                <div key={col} role="region" aria-label={tr(COLUMN_NAME[col])} className="rounded-xl bg-card/60 p-1.5">
+                <div
+                  key={col.id}
+                  role="region"
+                  aria-label={col.name}
+                  data-column={col.id}
+                  onDragOver={(e) => {
+                    if (dragging) (e.preventDefault(), setOver(col.id));
+                  }}
+                  onDragLeave={() => setOver((o) => (o === col.id ? null : o))}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setOver(null);
+                    const card = dragging;
+                    setDragging(null);
+                    if (card && colOf(card).id !== col.id) onMove(card, col, columns);
+                  }}
+                  className={cn("rounded-xl bg-card/60 p-1.5", over === col.id && "outline-2 outline-dashed outline-ring bg-ring/8")}
+                >
                   <h3 className="flex items-center gap-2 px-2 py-1.5 text-[13px] font-semibold">
-                    {tr(COLUMN_NAME[col])}
+                    {col.name}
                     <span className="ml-auto font-normal text-muted-foreground">{list.length}</span>
                   </h3>
+                  <div className="flex flex-wrap gap-1 px-2 pb-1.5 empty:hidden">
+                    {h.kind === "workflow" && (
+                      <span className="rounded border border-state-busy/40 px-1.5 text-[10px] text-state-busy">
+                        ▶ {h.choice.source === "iketerm" ? workflowName(h.choice.id) : tr("lead")}
+                        {h.stage !== null && ` · ${tr("chặng {n}", { n: h.stage + 1 })}`}
+                      </span>
+                    )}
+                    {h.kind === "prompt" && <span className="rounded border border-state-busy/40 px-1.5 text-[10px] text-state-busy">⌨ {tr("chỉ dẫn")}</span>}
+                    {col.setStatus && (
+                      <span className="rounded border px-1.5 text-[10px] text-muted-foreground">{tr("đặt: {status}", { status: col.setStatus })}</span>
+                    )}
+                    {col.statuses.length > 0 && <span className="rounded border px-1.5 text-[10px] text-muted-foreground">{col.statuses.join(", ")}</span>}
+                    {col.auto && <span className="rounded border border-state-waiting/45 px-1.5 text-[10px] text-state-waiting">{tr("tự động")}</span>}
+                  </div>
                   {list.length === 0 && (
                     <p className="rounded-lg border border-dashed px-2 py-3 text-center text-[11.5px] text-muted-foreground">{tr("Chưa có.")}</p>
                   )}
@@ -346,8 +429,15 @@ export function TasksView({ active, repos, jira, monitors, lastRun, assigns, onA
                         key={idOf(c.ticket) + c.repo}
                         aria-label={`${c.ticket.key} ${c.ticket.title}`}
                         data-ticket={c.ticket.key}
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.effectAllowed = "move";
+                          e.dataTransfer.setData("text/plain", c.ticket.key);
+                          setDragging(c);
+                        }}
+                        onDragEnd={() => (setDragging(null), setOver(null))}
                         className={cn(
-                          "mb-1.5 grid gap-1.5 rounded-lg border bg-card px-2.5 py-2 text-xs",
+                          "mb-1.5 grid cursor-grab gap-1.5 rounded-lg border bg-card px-2.5 py-2 text-xs active:cursor-grabbing",
                           c.needsYou && "border-state-waiting/60 bg-state-waiting/6",
                         )}
                       >
@@ -384,6 +474,15 @@ export function TasksView({ active, repos, jira, monitors, lastRun, assigns, onA
           </section>
         )}
       </div>
+      {editing && boardRepo && (
+        <BoardColumnsDialog
+          repo={boardRepo}
+          initial={columns}
+          framework={framework}
+          onClose={() => setEditing(false)}
+          onSave={(cols) => onSaveColumns(boardRepo, cols).then(() => setEditing(false))}
+        />
+      )}
     </div>
   );
 }

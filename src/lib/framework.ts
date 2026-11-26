@@ -1,3 +1,5 @@
+import type { BoardColumn } from "./boardColumns.ts";
+
 /**
  * ikeTerm's own agent framework: the roles of a development team, the workflows made of them, and, per repo, which
  * agent the repo already has stands for each role. It lives in ikeTerm's data folder and is the same for every repo.
@@ -61,6 +63,8 @@ export type Framework = {
   closeVia?: Record<string, CloseVia>;
   /** A repo's own skills, by repo then role: only runs in that repo carry them. */
   repoSkills?: Record<string, Record<string, string[]>>;
+  /** The columns of a repo's Tasks board, each with its handler. Absent: the starter set. */
+  boards?: Record<string, BoardColumn[]>;
 };
 
 export const MAX_FIX_ROUNDS = 5;

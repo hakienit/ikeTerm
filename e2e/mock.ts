@@ -74,6 +74,8 @@ export type Fake = {
   claudeVersion?: { version: string; tested: boolean } | null;
   /** What `monitor_exec` prints, by a regex over the joined command line. Unmatched commands print `[]`. */
   exec?: Record<string, unknown>;
+  /** Commands (a regex over the joined command line) that fail, with what they print on stderr. */
+  execFail?: Record<string, string>;
   /** What `monitors_load` returns. */
   monitorsJson?: string | null;
   /** Browser tab id -> the URL its webview shows, for `browser_url`. */
@@ -373,6 +375,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       monitor_exec: (a) => {
         const line = a.argv.join(" ");
+        const failed = Object.entries(state.execFail ?? {}).find(([re]) => new RegExp(re).test(line));
+        if (failed) return { code: 1, stdout: "", stderr: failed[1] };
         const hit = Object.entries(state.exec ?? {}).find(([re]) => new RegExp(re).test(line));
         const out = hit ? hit[1] : [];
         return { code: 0, stdout: typeof out === "string" ? out : JSON.stringify(out), stderr: "" };

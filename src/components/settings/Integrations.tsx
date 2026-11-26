@@ -41,7 +41,7 @@ function authSummary(tool: string, s: ToolStatus | null): ReactNode {
 }
 
 /** Jira site and token for monitors, and whether glab and gh are signed in. The token goes straight to the keychain. */
-export function Integrations({ config, onSaved }: { config: LoadedConfig; onSaved: (config: LoadedConfig) => void }) {
+export function Integrations({ config, onSaved, statusWrites, onStatusWrites }: { config: LoadedConfig; onSaved: (config: LoadedConfig) => void; statusWrites: boolean; onStatusWrites: (on: boolean) => void }) {
   const [jira, setJira] = useState<JiraConfig>(config.jira ?? { host: "", flavor: "cloud", email: "" });
   const [token, setToken] = useState("");
   const [saved, setSaved] = useState<boolean | null>(null);
@@ -156,6 +156,18 @@ export function Integrations({ config, onSaved }: { config: LoadedConfig; onSave
       </Card>
       <SentrySettings config={config} onSaved={onSaved} />
       <GitLabSettings status={tools.glab} onStatus={(s) => setTools((x) => ({ ...x, glab: s }))} />
+      <Card title={tr("Ghi lên tracker")}>
+        <SettingRow
+          title={tr("Cho ikeTerm đặt trạng thái ticket")}
+          description={tr("Khi bạn kéo một thẻ sang cột có \"đặt trạng thái\", ikeTerm hỏi rồi đặt trạng thái đó trên Jira, hoặc đóng hoặc mở lại issue GitHub, GitLab. Tắt thì cột chỉ đổi chỗ trong ikeTerm. Cần token có quyền ghi.")}
+          keywords="tracker status write jira close reopen"
+        >
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={statusWrites} onChange={(e) => onStatusWrites(e.target.checked)} aria-label={tr("Cho ikeTerm đặt trạng thái ticket")} />
+            {statusWrites ? tr("Bật") : tr("Tắt")}
+          </label>
+        </SettingRow>
+      </Card>
       <Card title="GitHub">
         {(["gh"] as const).map((t) => {
           const s = tools[t];

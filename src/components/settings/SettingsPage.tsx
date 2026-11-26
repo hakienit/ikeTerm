@@ -52,6 +52,9 @@ type Props = {
   onRestoreFramework: () => Promise<void>;
   jobs: Job[];
   onNewSkill: () => void;
+  /** Whether ikeTerm may set a ticket's status on the tracker, and the user's change of it. */
+  statusWrites: boolean;
+  onStatusWrites: (on: boolean) => void;
 };
 
 /**
@@ -59,7 +62,7 @@ type Props = {
  * Appearance, Terminal, Notifications and the Office slider are per-machine preferences that apply at once.
  * The rest edits config.json; a save bar shows while there are unsaved changes. Keys the form does not show stay as they are.
  */
-export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitchAccount, initialSection = "appearance", repos, onRunWorkflow, gateRules, onSaveGateRules, framework, onSaveFramework, onRestoreFramework, jobs, onNewSkill }: Props) {
+export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitchAccount, initialSection = "appearance", repos, onRunWorkflow, gateRules, onSaveGateRules, framework, onSaveFramework, onRestoreFramework, jobs, onNewSkill, statusWrites, onStatusWrites }: Props) {
   const [section, setSection] = useState<Section>(initialSection);
   const [query, setQuery] = useState("");
   const [saved, setSaved] = useState(() => initial(config));
@@ -125,7 +128,7 @@ export function SettingsPage({ config, repo, onSaved, onClose, onSignIn, onSwitc
 
   const body: Record<Section, ReactNode> = {
     usage: <UsagePanel />,
-    integrations: <Integrations config={config} onSaved={onSaved} />,
+    integrations: <Integrations config={config} onSaved={onSaved} statusWrites={statusWrites} onStatusWrites={onStatusWrites} />,
     appearance: <AppearanceSection />,
     terminal: <TerminalSection />,
     notifications: <NotificationsSection />,

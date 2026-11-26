@@ -24,6 +24,12 @@ export type AssignStore = {
   lastWorkflow: Record<string, WorkflowChoice>;
   /** The repo last given a Jira ticket of each project (`TB` of `TB-214`): Jira tickets belong to no repo. */
   jiraRepo: Record<string, string>;
+  /** The column the user dropped a card in, by `repo|ticket`. */
+  placed?: Record<string, string>;
+  /** The tracker status of a ticket when it was last read, to see a change into an automatic column. */
+  seenState?: Record<string, string>;
+  /** The user lets ikeTerm set a ticket's status on the tracker (Settings › Integrations). Off until turned on. */
+  statusWrites?: boolean;
 };
 export const emptyAssign = (): AssignStore => ({ version: 1, assignments: [], lastWorkflow: {}, jiraRepo: {} });
 
@@ -70,3 +76,6 @@ export function runningAuto(store: AssignStore, jobs: Job[], openCwds: Set<strin
     (a) => a.auto && (a.jobId ? jobs.some((j) => j.id === a.jobId && !j.closed) : a.cwd ? openCwds.has(a.cwd) : now - a.at < IN_FLIGHT_MS),
   ).length;
 }
+
+/** The card in a column, by the user's drop. */
+export const place = (store: AssignStore, key: string, columnId: string): AssignStore => ({ ...store, placed: { ...store.placed, [key]: columnId } });

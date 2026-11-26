@@ -218,3 +218,67 @@ export function fromSnapshots(
   if (mr && mine.some((m) => m.kind === "ci" && snapshots[m.id]?.[`m${mr}`]?.state === "merged")) out.mr = { n: mr, state: "merged", ci: "none" };
   return out;
 }
+
+/** A status the user may ask ikeTerm to set: a Jira status by name, or `open` / `closed` for a GitHub or GitLab issue. */
+const STATUS_NAME = /^[\p{L}\p{N} _./&()+-]{1,60}$/u;
+export const validStatus = (s: string) => STATUS_NAME.test(s.trim());
+
+/** What setting a status does, in lines for the user to read before confirming; null when ikeTerm has no tool for it here. */
+export function statusDescribe(ref: Ref, env: Env, status: string, say: Say): string[] | null {
+  const target = status.trim();
+  if (!validStatus(target)) return null;
+  if (ref.kind === "jira") return env.jira ? [say("Jira {key}: chuyển sang “{status}”", { key: ref.key, status: target })] : null;
+  const word = target.toLowerCase();
+  if (word !== "open" && word !== "closed") return null;
+  if (env.host === "github") return [word === "closed" ? `gh issue close ${ref.n}` : `gh issue reopen ${ref.n}`];
+  if (env.host === "gitlab") return [word === "closed" ? `glab issue close ${ref.n}` : `glab issue reopen ${ref.n}`];
+  return null;
+}
+
+export type StatusResult = { ok: true } | { ok: false; error: string; available?: string[] };
+
+/**
+ * Sets a status on a ticket and nothing else: no comment. Jira: finds the move by the status it leads to (or its name) and
+ * sends it; when there is none the available statuses come back. GitHub and GitLab: close or reopen. Each failing step
+ * stops and says why.
+ */
+export async function setTicketStatus(
+  exec: Exec,
+  ref: Ref,
+  env: Env,
+  status: string,
+  say: Say = (k, p) => k.replace(/\{(\w+)\}/g, (_, n) => String(p?.[n] ?? "")),
+): Promise<StatusResult> {
+  const target = status.trim();
+  if (!validStatus(target)) return { ok: false, error: say("Trạng thái không hợp lệ.") };
+  if (ref.kind === "jira") {
+    const jira = env.jira;
+    if (!jira) return { ok: false, error: say("Jira chưa được cấu hình") };
+    const key = enc(ref.key);
+    const list = await exec(jiraRequest(jira, `/issue/${key}/transitions`));
+    if (list.code !== 0) return { ok: false, error: failure(list) };
+    const found = (json(list.stdout) as { transitions?: { id?: string; name?: string; to?: { name?: string } }[] } | null)?.transitions ?? [];
+    const want = target.toLowerCase();
+    const hit = found.find((t) => t.to?.name?.toLowerCase() === want || t.name?.toLowerCase() === want);
+    const available = found.map((t) => t.to?.name ?? t.name).filter((n): n is string => !!n);
+    if (!hit?.id)
+      return {
+        ok: false,
+        available,
+        error: say("Không có bước chuyển sang “{status}”. Có: {list}", { status: target, list: available.join(", ") || say("(không có)") }),
+      };
+    const moved = await exec(jiraRequest(jira, `/issue/${key}/transitions`, { transition: { id: hit.id } }));
+    return moved.code === 0 ? { ok: true } : { ok: false, error: failure(moved) };
+  }
+  const word = target.toLowerCase();
+  if (word !== "open" && word !== "closed") return { ok: false, error: say("GitHub và GitLab chỉ có hai trạng thái: open hoặc closed.") };
+  const argv =
+    env.host === "github"
+      ? ["gh", "issue", word === "closed" ? "close" : "reopen", ref.n]
+      : env.host === "gitlab"
+        ? ["glab", "issue", word === "closed" ? "close" : "reopen", ref.n]
+        : null;
+  if (!argv) return { ok: false, error: say("Repo này chưa biết là GitHub hay GitLab") };
+  const r = await exec({ argv });
+  return r.code === 0 ? { ok: true } : { ok: false, error: failure(r) };
+}

@@ -20,6 +20,8 @@ import {
 } from "@/lib/agentFlow";
 import { tr } from "@/lib/i18n";
 import { QualityPanel } from "@/components/QualityPanel";
+import { ChatLog } from "@/components/Chat";
+import { usePanelWidth } from "@/lib/panelWidth";
 import { attachable } from "@/lib/attach";
 import { JobBar, JobButtons, JobStrip, jobLabel, jobQuote, jobView, needsYouJob, type JobView } from "@/components/JobPanel";
 import { activeGate, type GateRule, type GateView } from "@/lib/gates";
@@ -110,7 +112,6 @@ const BAR_TURNS = 14;
 /** "Hide idle" hides a session idle for longer than this. */
 const IDLE_HIDE_MS = 60 * 60_000;
 
-type Message = { role: string; text: string };
 
 const STATE_BAR: Record<FlowState, string> = {
   running: "bg-state-busy motion-safe:animate-pulse",
@@ -124,42 +125,6 @@ const kilo = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)
 const duration = (ms: number) => (ms >= 60_000 ? tr("{n} phút", { n: Math.round(ms / 60_000) }) : `${Math.max(1, Math.round(ms / 1000))}s`);
 /** Waiting first, then working, then idle: the order a session needs attention in. */
 const rank = (a: AgentInfo | undefined) => (needsYou(a) ? 0 : a && a.status !== "idle" ? 1 : 2);
-
-/** The end of a session's conversation: prompts on the right, answers on the left, tool calls as short lines. */
-function Conversation({ messages }: { messages: Message[] }) {
-  const log = useRef<HTMLDivElement>(null);
-  const last = messages.at(-1)?.text;
-  // Follows the newest message inside the panel only; scrollIntoView would scroll the board too.
-  useEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [messages.length, last]);
-  return (
-    <div
-      ref={log}
-      role="log"
-      aria-label={tr("Hội thoại")}
-      className="flex min-h-10 flex-1 flex-col gap-1.5 overflow-y-auto rounded-md bg-terminal px-3 py-2.5 text-xs leading-relaxed"
-    >
-      {messages.map((m, i) =>
-        m.role === "tool" ? (
-          <div key={i} className="truncate font-mono text-[11px] text-muted-foreground" title={m.text}>
-            ⏺ {m.text}
-          </div>
-        ) : (
-          <div
-            key={i}
-            className={cn(
-              "max-w-[92%] rounded-lg px-2.5 py-1.5 break-words whitespace-pre-wrap",
-              m.role === "user" ? "self-end bg-primary/15 text-foreground" : "self-start bg-muted text-foreground",
-            )}
-          >
-            {m.text}
-          </div>
-        ),
-      )}
-    </div>
-  );
-}
 
 /** A message box: Enter sends to the agent, Shift+Enter adds a line. */
 function Composer({ title, disabled, onSend }: { title: string; disabled: boolean; onSend: (text: string) => void }) {
@@ -853,6 +818,8 @@ function SessionFlow(p: FlowProps) {
     setChat(false);
   };
   const drawer = useRef<HTMLElement>(null);
+  /** The side drawer's width: dragged from its left edge, reset by a double click, kept across restarts. */
+  const { width: drawerWidth, handle: drawerHandle } = usePanelWidth("iketerm.drawerWidth", "right", 420, 300, 760);
   const board = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -1090,11 +1057,21 @@ function SessionFlow(p: FlowProps) {
           ref={drawer}
           aria-label={tr("Chi tiết")}
           aria-hidden={!open}
+          style={{ width: drawerWidth }}
           className={cn(
-            "absolute top-0 right-0 bottom-0 z-30 flex w-[22rem] max-w-full flex-col gap-3 overflow-auto border-l bg-sidebar p-4 shadow-2xl transition-transform duration-200",
+            "absolute top-0 right-0 bottom-0 z-30 flex max-w-full flex-col gap-3 border-l bg-sidebar p-4 shadow-2xl transition-transform duration-200",
+            // the conversation keeps its own scroll; the other details scroll as a whole
+            showGate || chosenLink || chosenCard ? "overflow-auto" : "overflow-hidden",
             open ? "translate-x-0" : "invisible translate-x-full",
           )}
         >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={tr("Đổi độ rộng ngăn chi tiết")}
+            {...drawerHandle}
+            className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-ring/40 active:bg-ring/60"
+          />
           {showGate && p.gate ? (
             <GateDetail gate={p.gate} onClose={close} onFill={p.onFill} />
           ) : chosenLink ? (
@@ -1113,13 +1090,16 @@ function SessionFlow(p: FlowProps) {
             open && (
               <>
                 <div className="flex items-center gap-2">
-                  <h3 className="flex-1 text-sm font-medium">{tr("Hội thoại")}</h3>
+                  <h3 className="flex-1 text-sm font-medium">
+                    {tr("Hội thoại")}
+                    {digest?.messages.length ? <span className="ml-1.5 text-xs font-normal text-muted-foreground">{digest.messages.length}</span> : null}
+                  </h3>
                   <Button variant="ghost" size="xs" onClick={close}>
                     {tr("Đóng")}
                   </Button>
                 </div>
                 {digest?.messages.length ? (
-                  <Conversation messages={digest.messages} />
+                  <ChatLog messages={digest.messages} />
                 ) : (
                   <pre className="min-h-10 overflow-hidden rounded-md bg-terminal px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
                     {lines.length > 0 ? lines.join("\n") : tr("Chưa có output")}

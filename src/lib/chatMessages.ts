@@ -1,0 +1,28 @@
+// The conversation drawer's messages, shaped for reading: consecutive tool calls fold into one group, a tool call splits into
+// its name and arguments. Pure code: src/lib/chatMessages.check.ts runs it under node.
+
+export type ChatMessage = { role: string; text: string; images?: string[] };
+export type ChatItem = { kind: "user" | "agent"; text: string; images: string[] } | { kind: "tools"; calls: string[] };
+
+/** Messages as chat items: a run of tool calls is one item. Empty text with no picture is dropped. */
+export function chatItems(messages: ChatMessage[]): ChatItem[] {
+  const out: ChatItem[] = [];
+  for (const m of messages) {
+    if (m.role === "tool") {
+      const last = out.at(-1);
+      if (last?.kind === "tools") last.calls.push(m.text);
+      else out.push({ kind: "tools", calls: [m.text] });
+    } else if (m.text.trim() !== "" || (m.images ?? []).length > 0)
+      out.push({ kind: m.role === "user" ? "user" : "agent", text: m.text, images: m.images ?? [] });
+  }
+  return out;
+}
+
+/** `Bash(npm test)` as its name and arguments; a line that is not a call is all name. */
+export function splitCall(line: string): { name: string; args: string } {
+  const m = /^([\w:.-]+)\(([\s\S]*)\)$/.exec(line.trim());
+  return m ? { name: m[1], args: m[2] } : { name: line.trim(), args: "" };
+}
+
+/** Only these picture sources are shown: data URLs of the formats the digest keeps. */
+export const safeImage = (src: string): boolean => /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(src);

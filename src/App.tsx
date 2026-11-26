@@ -55,9 +55,12 @@ import { SkillDialog } from "@/components/SkillDialog";
 import { withSkill } from "@/lib/skillPrompt";
 import { readSkills, skillsOf } from "@/lib/skillTexts";
 import { assignKey, ticketBranch, uniqueName } from "@/lib/tickets";
-import { assignedTo, record as recordAssign, runningAuto } from "@/lib/assign";
+import { jiraProject, assignedTo, place as placeCard, record as recordAssign, runningAuto, type GiveHow, type WorkflowChoice } from "@/lib/assign";
 import { composeRun } from "@/lib/composeRun";
-import { linkRecord, type Session } from "@/lib/taskBoard";
+import { linkRecord, type Card, type Session } from "@/lib/taskBoard";
+import { autoColumn, columnsFor, dropAction, type BoardColumn } from "@/lib/boardColumns";
+import { TrackerStatusDialog } from "@/components/TrackerStatusDialog";
+import { useTickets } from "@/lib/useTickets";
 import type { Line, Monitor } from "@/lib/monitor";
 import { workflowProblems } from "@/lib/framework";
 import { useAssignments } from "@/lib/useAssignments";
@@ -698,14 +701,44 @@ export default function App() {
     if (job) void patchJob(job.id, { ticket: ticket.key }).catch((e) => setError(String(e)));
   }
 
+  /** A card dropped on a column: the tracker status first when the column sets one (after the user confirms), then the card's place and the column's handler. */
+  const [statusDlg, setStatusDlg] = useState<{ card: Card; col: BoardColumn } | null>(null);
+  function moveCard(card: Card, col: BoardColumn) {
+    if (col.setStatus.trim()) {
+      if (!assigns.statusWrites) setNotice(tr("Đặt trạng thái ticket đang tắt (Cài đặt › Tích hợp): chỉ đổi cột trong ikeTerm."));
+      else return setStatusDlg({ card, col });
+    }
+    afterMove(card, col);
+  }
+  function afterMove(card: Card, col: BoardColumn) {
+    void updateAssigns((s) => placeCard(s, assignKey(card.repo, card.ticket.key), col.id)).catch((e) => setError(String(e)));
+    const h = col.handler;
+    const act = dropAction(col, { hasJob: !!card.job });
+    if (h.kind === "workflow" && act === "stage" && card.job && h.stage !== null) void doJob(card.job, { type: "run", stage: h.stage });
+    else if (h.kind === "workflow") {
+      const choice = h.choice;
+      readTicket(card.repo, config?.jira ?? null, card.ticket.source, card.ticket.key).then(
+        (d) => giveTicket(card.ticket, d, card.repo, choice),
+        () => giveTicket(card.ticket, null, card.repo, choice),
+      );
+    } else if (h.kind === "prompt") {
+      const cwd = card.given?.cwd ?? card.job?.cwd ?? null;
+      const tab = tabs.find((t) => cwd !== null && tabDir(t) === cwd);
+      if (tab) {
+        typeIntoTab(tab, h.text);
+        setNotice(tr("Đã gõ sẵn chỉ dẫn của cột {name} vào tab. Bạn đọc rồi Enter.", { name: col.name }), "success");
+      } else setError(tr("Không thấy tab của việc này. Mở lại tab ở {path}.", { path: cwd ?? "?" }));
+    }
+  }
+
   /** Gives a ticket to an agent: the run dialog opens on its repo with the ticket's text, the workflow last chosen there, and a worktree name from the ticket. */
-  function giveTicket(t: Ticket, detail: TicketDetail | null, repo: string) {
+  function giveTicket(t: Ticket, detail: TicketDetail | null, repo: string, choice?: WorkflowChoice) {
     const key = assignKey(repo, t.key);
     setRunTarget({
       repo,
       ticket: t.key,
       task: taskText(t, detail?.body ?? ""),
-      choice: assigns.lastWorkflow[repo],
+      choice: choice ?? assigns.lastWorkflow[repo],
       branch: ticketBranch(t.key, t.title),
       assignedAt: assignedTo(assigns, key)?.at ?? null,
     });
@@ -739,24 +772,55 @@ export default function App() {
     if (assignedTo(now, key)) return true;
     const openCwds = new Set(tabs.map((t) => tabDir(t)).filter((d): d is string => !!d));
     if (runningAuto(now, jobs, openCwds) >= a.max) return false;
-    const source = issueSource(m);
-    const title = issueTitle(line.item);
-    // Recorded at once, so the same run does not give it twice; the worktree comes after the text is read.
-    void updateAssigns((s) => recordAssign(s, { key, repo: m.repo, ticket: line.item!.id, at: Date.now(), how: a.how, auto: true }, a.choice));
-    readTicket(m.repo, config?.jira ?? null, source, line.item.id)
+    autoGive(m.repo, issueSource(m), { id: line.item.id, title: issueTitle(line.item), url: line.url ?? "" }, a.how, a.choice);
+    return true;
+  }
+
+  /**
+   * Gives a ticket to an agent without a dialog: recorded at once (so the same run does not give it twice), its text read,
+   * then the worktree and tab made. The prompt is typed unless `how` says to send. A failure drops the record.
+   */
+  function autoGive(repo: string, source: TicketSource, item: { id: string; title: string; url: string }, how: GiveHow, choice: WorkflowChoice) {
+    const key = assignKey(repo, item.id);
+    void updateAssigns((s) => recordAssign(s, { key, repo, ticket: item.id, at: Date.now(), how, auto: true }, choice));
+    readTicket(repo, config?.jira ?? null, source, item.id)
       .catch(() => null)
       .then(async (d) => {
-        const res = await composeRun({ framework, repo: m.repo, choice: a.choice, task: taskText({ key: line.item!.id, title, url: line.url ?? "" }, d?.body ?? ""), ticket: line.item!.id, how: a.how, branch: ticketBranch(line.item!.id, title), auto: true, say: tr });
+        const res = await composeRun({ framework, repo, choice, task: taskText({ key: item.id, title: item.title, url: item.url }, d?.body ?? ""), ticket: item.id, how, branch: ticketBranch(item.id, item.title), auto: true, say: tr });
         if ("error" in res) throw new Error(res.error);
         runWorkflow(res.run, true);
       })
       .catch((e) => {
-        // Not given after all: the record is dropped, so the issue can be given by hand.
         void updateAssigns((s) => ({ ...s, assignments: s.assignments.filter((x) => x.key !== key) }));
-        setError(tr("Không tự giao được {key}: {error}", { key: line.item!.id, error: String(e) }));
+        setError(tr("Không tự giao được {key}: {error}", { key: item.id, error: String(e) }));
       });
+  }
+
+  /**
+   * A ticket the tracker moved into an automatic column's statuses: the card goes to the column and its handler runs, under the
+   * column's cap. Nothing is ever sent: a prompt is typed for the user. Returns false when the cap holds it back.
+   */
+  function fireColumn(t: Ticket, repo: string, col: BoardColumn): boolean {
+    const now = peekAssigns();
+    const key = assignKey(repo, t.key);
+    const given = assignedTo(now, key);
+    const openCwds = new Set(tabs.map((x) => tabDir(x)).filter((d): d is string => !!d));
+    if (runningAuto(now, jobs, openCwds) >= col.max) return false;
+    void updateAssigns((s) => placeCard(s, key, col.id));
+    const h = col.handler;
+    if (h.kind === "workflow") {
+      const job = given?.jobId ? jobs.find((j) => j.id === given.jobId) : undefined;
+      if (job && h.stage !== null) void doJob(job, { type: "run", stage: h.stage });
+      else if (!given) autoGive(repo, t.source, { id: t.key, title: t.title, url: t.url }, "fill", h.choice);
+    } else if (h.kind === "prompt") {
+      const cwd = given?.cwd ?? jobs.find((j) => j.id === given?.jobId)?.cwd ?? null;
+      const tab = tabs.find((x) => cwd !== null && tabDir(x) === cwd);
+      if (tab) typeIntoTab(tab, h.text);
+    }
     return true;
   }
+
+
 
   function deliver(r: WorkflowRun) {
     if (r.where.kind === "tab") {
@@ -896,6 +960,26 @@ export default function App() {
   // ---------- Job trace: look up each job's ticket and merge request with the Integrations tools ----------
   const jobTrace = useJobTrace({ jobs, patch: patchJob, jobRuns, jira: config?.jira ?? null, worktrees, monitors: monitors.monitors, lastRun: monitors.lastRun, snapshots: monitors.snapshots });
   const [closingJob, setClosingJob] = useState<string | null>(null);
+  // Columns that act by themselves when the tracker moves a ticket into their statuses. Tickets are read only while one asks for it.
+  const anyAutoColumn = Object.values(framework.boards ?? {}).some((cols) => cols.some((c) => c.auto));
+  const autoRead = useTickets({ repos: recent, jira: config?.jira ?? null, scope: "assigned", active: anyAutoColumn, monitors: monitors.monitors, lastRun: monitors.lastRun });
+  useEffect(() => {
+    if (!anyAutoColumn) return;
+    const now = peekAssigns();
+    const seen: Record<string, string> = {};
+    for (const t of autoRead.tickets) {
+      const repo = t.repo ?? now.jiraRepo[jiraProject(t.key) ?? ""] ?? recent[0] ?? "";
+      if (!repo) continue;
+      const key = assignKey(repo, t.key);
+      const before = now.seenState?.[key];
+      const col = autoColumn(columnsFor(framework.boards, repo), before, t.state);
+      if (col && !fireColumn(t, repo, col)) continue; // held back by the cap: looked at again on the next read
+      if (before !== t.state) seen[key] = t.state;
+    }
+    if (Object.keys(seen).length > 0) void updateAssigns((s) => ({ ...s, seenState: { ...s.seenState, ...seen } }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRead.tickets]);
+
   /** The "turn work into a skill" dialog: from a job, from a tab, or (both null) from the Library with a tab to choose. */
   const [skillDlg, setSkillDlg] = useState<{ job: Job | null; tab: Tab | null } | null>(null);
   const [monitorSeed, setMonitorSeed] = useState<{ repo: string } | null>(null);
@@ -1226,6 +1310,9 @@ export default function App() {
                     } else setError(tr("Không thấy tab của việc này. Mở lại tab ở {path}.", { path: cwd ?? "?" }));
                   }}
                   onLink={linkSession}
+                  framework={framework}
+                  onSaveColumns={(repo, cols) => saveFramework({ ...framework, boards: { ...framework.boards, [repo]: cols } })}
+                  onMove={moveCard}
                 />
               )}
               {view === "agents" && (
@@ -1452,6 +1539,16 @@ export default function App() {
             void openRepo();
           }}
         />
+        {statusDlg && (
+          <TrackerStatusDialog
+            repo={statusDlg.card.repo}
+            ticket={statusDlg.card.ticket.key}
+            status={statusDlg.col.setStatus}
+            jira={config?.jira ?? null}
+            onClose={() => setStatusDlg(null)}
+            onDone={() => afterMove(statusDlg.card, statusDlg.col)}
+          />
+        )}
         {skillDlg && (
           <SkillDialog
             job={skillDlg.job}
@@ -1512,6 +1609,8 @@ export default function App() {
           onRestoreFramework={restoreFramework}
           jobs={jobs}
           onNewSkill={() => setSkillDlg({ job: null, tab: null })}
+          statusWrites={!!assigns.statusWrites}
+          onStatusWrites={(on) => void updateAssigns((s) => ({ ...s, statusWrites: on })).catch((e) => setError(String(e)))}
           onSignIn={(configDir) => {
             // A new account signs in in its own tab, like Orca's Add account.
             setSettingsOpen(false);

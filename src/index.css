@@ -352,3 +352,77 @@
   color: #f6c1c1;
   background: #ef6b6b14;
 }
+
+/* The conversation drawer: markdown as chat text, a little tighter than the preview's, with fenced code in a framed block. */
+.ike-md.ike-chat {
+  max-width: none;
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.ike-md.ike-chat h1,
+.ike-md.ike-chat h2,
+.ike-md.ike-chat h3,
+.ike-md.ike-chat h4 {
+  font-size: 1em;
+  font-weight: 650;
+  margin: 1em 0 0.35em;
+  padding: 0;
+  border: 0;
+}
+.ike-md.ike-chat > :first-child {
+  margin-top: 0;
+}
+.ike-md.ike-chat > :last-child {
+  margin-bottom: 0;
+}
+.ike-md.ike-chat p,
+.ike-md.ike-chat ul,
+.ike-md.ike-chat ol,
+.ike-md.ike-chat table,
+.ike-md.ike-chat blockquote {
+  margin: 0 0 0.6em;
+}
+.ike-md.ike-chat table {
+  display: block;
+  overflow-x: auto;
+}
+.ike-code {
+  margin: 0 0 0.7em;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--terminal, var(--background));
+}
+.ike-code > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.ike-code > header > button {
+  margin-left: auto;
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.ike-code > header > button:hover {
+  color: var(--foreground);
+  background: var(--muted);
+}
+.ike-code pre {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.ike-md.ike-chat :not(pre) > code {
+  font-size: 0.92em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--muted);
+}

@@ -2019,7 +2019,7 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
   await expect(page.getByRole("log", { name: "Hội thoại" })).toBeHidden();
   await page.getByRole("button", { name: "Hội thoại" }).click();
   const convo = page.getByRole("log", { name: "Hội thoại" });
-  await expect(convo.getByText("Bash(npm test)")).toBeVisible();
+  await expect(convo.getByTitle("Bash(npm test)")).toBeVisible();
   await expect(convo.getByText("All 45 tests pass now.")).toBeVisible();
   const box = page.getByRole("textbox", { name: /^Nhắn cho/ });
   await box.fill("Now update the changelog");
@@ -4311,4 +4311,190 @@ test("the Tasks board puts each ticket in a column by where giving it stands, fi
   await loose.getByRole("button", { name: "Gắn", exact: true }).click();
   await expect.poll(async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json).assignments.find((a: any) => a.cwd === "/w/other")?.key).toBe("/r/app|#13");
   await expect(column("Đang làm")).toContainText("#13");
+});
+
+test("the conversation drawer reads like a chat: markdown, framed code with Copy, pictures, folded tool calls, and a width the user drags", async ({ page }) => {
+  const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  await setFake(page, {
+    digest: {
+      s1: {
+        model: "claude-opus-5-5",
+        messages: [
+          { role: "user", text: "Look at **this** screenshot", images: [png] },
+          { role: "tool", text: "Read(a.ts)" },
+          { role: "tool", text: "Read(b.ts)" },
+          { role: "tool", text: "Edit(b.ts)" },
+          { role: "tool", text: "Bash(npm test)" },
+          { role: "agent", text: "## Result\n\nAll **45** tests pass:\n\n- `a.ts` fixed\n- [docs](https://example.com/docs)\n\n```ts\nconst x = 1;\n```\n<img src=x onerror=\"window.__pwned = 1\">" },
+        ],
+        runs: [{ id: "u1", prompt: "Look", started: "2026-11-25T10:00:00Z", last: "2026-11-25T10:01:00Z", outputTokens: 1, inputTokens: 1, tools: 4, agentCalls: [] }],
+      },
+    },
+  } as any);
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByTestId("agent-row").click({ position: { x: 600, y: 10 } });
+  await page.getByRole("button", { name: "Hội thoại" }).click();
+  const convo = page.getByRole("log", { name: "Hội thoại" });
+  // markdown becomes rich text, not the raw markers of the screenshot that reported this
+  await expect(convo.locator("strong", { hasText: "this" })).toBeVisible({ timeout: 8000 });
+  await expect(convo.locator("h2", { hasText: "Result" })).toBeVisible();
+  await expect(convo.locator("li code", { hasText: "a.ts" })).toBeVisible();
+  await expect(convo).not.toContainText("**");
+  await expect(convo.locator("a", { hasText: "docs" })).toHaveAttribute("target", "_blank");
+  // a fenced block is framed with its language and a Copy button; code is highlighted
+  const code = convo.locator(".ike-code");
+  await expect(code.locator("header")).toContainText("ts");
+  await expect(code.locator("pre code.hljs")).toBeVisible();
+  await expect(code.getByRole("button", { name: "Chép" })).toBeVisible();
+  // markup in a message never runs
+  expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
+  // the picture shows as a thumbnail and opens larger
+  await convo.getByRole("button", { name: "Mở ảnh 1" }).click();
+  await expect(page.getByRole("dialog", { name: "Ảnh" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Ảnh" })).toHaveCount(0);
+  // a long run of tool calls folds to its last two
+  await expect(convo.getByRole("button", { name: /4 lệnh, hiện 2 lệnh cuối/ })).toBeVisible();
+  await expect(convo.getByTitle("Read(a.ts)")).toHaveCount(0);
+  await convo.getByRole("button", { name: /4 lệnh/ }).click();
+  await expect(convo.getByTitle("Read(a.ts)")).toBeVisible();
+  // the drawer's width is dragged from its left edge and kept
+  const drawer = page.getByRole("complementary", { name: "Chi tiết" });
+  const before = (await drawer.boundingBox())!.width;
+  const edge = (await page.getByRole("separator", { name: "Đổi độ rộng ngăn chi tiết" }).boundingBox())!;
+  await page.mouse.move(edge.x + 2, edge.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(edge.x - 120, edge.y + 40, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await drawer.boundingBox())!.width).toBeGreaterThan(before + 80);
+  await expect.poll(async () => Number(await page.evaluate(() => localStorage.getItem("iketerm.drawerWidth")))).toBeGreaterThan(before + 80);
+});
+
+// ---------- Item 7: board columns with handlers ----------
+const colOf = (id: string, name: string, over: object = {}) => ({ id, name, role: null, statuses: [], handler: { kind: "none" }, setStatus: "", auto: false, max: 2, ...over });
+const boardFw = (cols: object[]) => JSON.stringify({ version: 1, roles: SEED_ROLES, workflows: SEED_WORKFLOWS, bindings: [], boards: { "/r/app": cols } });
+const twoIssues = [
+  { number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", state: "OPEN", labels: [] },
+  { number: 13, title: "Bộ lọc ngày lệch múi giờ", url: "https://github.com/o/r/issues/13", state: "OPEN", labels: [] },
+];
+const openBoard = async (page: Page) => {
+  await openTasks(page);
+  await page.getByRole("group", { name: "Cách xem việc" }).getByRole("button", { name: "Bảng" }).click();
+  return page.getByRole("region", { name: "Bảng việc" });
+};
+const card = (board: ReturnType<Page["locator"]>, key: string) => board.locator(`[data-ticket="${key}"]`);
+
+test("dropping a card on a column that carries a workflow opens the Give dialog on that workflow", async ({ page }) => {
+  const cols = [colOf("todo", "Chưa giao", { role: "todo" }), colOf("work", "Đang làm", { role: "doing", handler: { kind: "workflow", choice: { source: "iketerm", id: "feature-delivery" }, stage: null } })];
+  await boot(page, { exec: { ...ghTasks, "issue list": twoIssues }, framework: boardFw(cols) });
+  const board = await openBoard(page);
+  await expect(board.getByRole("region", { name: "Đang làm", exact: true })).toContainText("▶ Ticket → MR → live test → close", { timeout: 8000 });
+  await card(board, "#13").dragTo(board.getByRole("region", { name: "Đang làm", exact: true }));
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Ticket")).toHaveValue("#13");
+  await expect(dialog.getByLabel("Workflow của ikeTerm")).toHaveValue("feature-delivery");
+  // the card is in the column the user chose, kept in ikeTerm's data
+  await expect.poll(async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json).placed).toEqual({ "/r/app|#13": "work" });
+});
+
+test("dropping a card on a column with an instruction types it into the card's tab, unsent", async ({ page }) => {
+  const cols = [colOf("todo", "Chưa giao", { role: "todo" }), colOf("work", "Đang làm", { role: "doing" }), colOf("rev", "Cần review", { handler: { kind: "prompt", text: "Review the diff of this branch." } })];
+  const store = JSON.stringify({ version: 1, assignments: [{ key: "/r/app|#12", repo: "/r/app", ticket: "#12", at: Date.now() - 1000, how: "fill", cwd: "/r/app" }], lastWorkflow: {}, jiraRepo: {} });
+  await boot(page, { exec: { ...ghTasks, "issue list": twoIssues }, framework: boardFw(cols), assign: store, agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  await openClaudeTab(page);
+  const board = await openBoard(page);
+  await expect(card(board, "#12")).toBeVisible({ timeout: 8000 });
+  await card(board, "#12").dragTo(board.getByRole("region", { name: "Cần review", exact: true }));
+  const id = await spawnedId(page, 1);
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id, data: "\x1b[200~Review the diff of this branch.\x1b[201~" });
+  expect((await callsTo(page, "pty_write")).some((c) => c.args.data === "\r")).toBe(false);
+});
+
+test("a column that sets a status asks first, does exactly that once on confirmation, and a refusal leaves the card where it was", async ({ page }) => {
+  const cols = [colOf("todo", "Chưa giao", { role: "todo" }), colOf("done", "Xong", { role: "done", setStatus: "closed" })];
+  const store = JSON.stringify({ version: 1, assignments: [], lastWorkflow: {}, jiraRepo: {}, statusWrites: true });
+  await boot(page, { exec: { ...ghTasks, "issue list": twoIssues }, execFail: { "gh issue close 13": "HTTP 403: Must have admin rights" }, framework: boardFw(cols), assign: store });
+  const board = await openBoard(page);
+  await expect(card(board, "#13")).toBeVisible({ timeout: 8000 });
+  await card(board, "#13").dragTo(board.getByRole("region", { name: "Xong", exact: true }));
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("group", { name: "Sẽ làm" })).toContainText("gh issue close 13");
+  const closes = async () => (await callsTo(page, "monitor_exec")).filter((c) => c.args.argv.includes("close"));
+  expect(await closes()).toEqual([]); // nothing ran before the confirmation
+  await dialog.getByRole("button", { name: "Xác nhận và chạy" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("HTTP 403: Must have admin rights");
+  await expect(dialog.getByRole("alert")).toContainText("Thẻ ở lại cột cũ");
+  expect((await closes()).length).toBe(1);
+  // the card was not placed: it is still in its old column
+  const saves = (await callsTo(page, "assign_save")).map((c) => JSON.parse(c.args.json));
+  expect(saves.every((s) => !s.placed?.["/r/app|#13"])).toBe(true);
+  await dialog.getByRole("button", { name: "Hủy" }).click();
+  await expect(board.getByRole("region", { name: "Chưa giao", exact: true })).toContainText("#13");
+});
+
+test("with writing to the tracker off, a column that sets a status only moves the card in ikeTerm and says so", async ({ page }) => {
+  const cols = [colOf("todo", "Chưa giao", { role: "todo" }), colOf("done", "Xong", { role: "done", setStatus: "closed" })];
+  await boot(page, { exec: { ...ghTasks, "issue list": twoIssues }, framework: boardFw(cols) });
+  const board = await openBoard(page);
+  await expect(card(board, "#13")).toBeVisible({ timeout: 8000 });
+  await card(board, "#13").dragTo(board.getByRole("region", { name: "Xong", exact: true }));
+  await expect(page.getByText("Đặt trạng thái ticket đang tắt")).toBeVisible();
+  expect((await callsTo(page, "monitor_exec")).some((c) => c.args.argv.includes("close"))).toBe(false);
+  await expect(board.getByRole("region", { name: "Xong", exact: true })).toContainText("#13");
+});
+
+test("the columns of a repo are edited in a dialog and kept in ikeTerm's own data", async ({ page }) => {
+  await boot(page, { exec: { ...ghTasks, "issue list": twoIssues } });
+  await openBoard(page);
+  await page.getByRole("button", { name: "Cột…" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("region", { name: "Đang làm" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Thêm cột" }).click();
+  await dialog.getByRole("region", { name: "Cột mới" }).getByLabel("Tên cột").fill("Test live");
+  await dialog.getByRole("region", { name: "Test live" }).getByLabel("Việc xử lý", { exact: true }).selectOption("prompt");
+  // a prompt column needs its text before it can be saved
+  await expect(dialog.getByRole("alert")).toContainText("Cột có chỉ dẫn nhưng chưa viết: Test live");
+  await expect(dialog.getByRole("button", { name: "Lưu" })).toBeDisabled();
+  await dialog.getByRole("region", { name: "Test live" }).getByLabel("Chỉ dẫn của cột").fill("Walk the criteria on the live site.");
+  await dialog.getByRole("button", { name: "Lưu" }).click();
+  await expect.poll(async () => (await savedFramework(page)).boards["/r/app"].map((c: any) => c.name)).toEqual(["Chưa giao", "Đang làm", "Chờ duyệt", "Xong", "Test live"]);
+  await expect(page.getByRole("region", { name: "Bảng việc" }).getByRole("region", { name: "Test live", exact: true })).toContainText("⌨");
+});
+
+test("confirming a status moves the card, and only that command ran", async ({ page }) => {
+  const cols = [colOf("todo", "Chưa giao", { role: "todo" }), colOf("done", "Xong", { role: "done", setStatus: "closed" })];
+  const store = JSON.stringify({ version: 1, assignments: [], lastWorkflow: {}, jiraRepo: {}, statusWrites: true });
+  await boot(page, { exec: { ...ghTasks, "issue list": twoIssues }, framework: boardFw(cols), assign: store });
+  const board = await openBoard(page);
+  await expect(card(board, "#13")).toBeVisible({ timeout: 8000 });
+  await card(board, "#13").dragTo(board.getByRole("region", { name: "Xong", exact: true }));
+  await page.getByRole("dialog").getByRole("button", { name: "Xác nhận và chạy" }).click();
+  await expect.poll(async () => (await callsTo(page, "monitor_exec")).filter((c) => c.args.argv.includes("close")).map((c) => c.args.argv)).toEqual([["gh", "issue", "close", "13"]]);
+  await expect(board.getByRole("region", { name: "Xong", exact: true })).toContainText("#13");
+  await expect.poll(async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json).placed).toEqual({ "/r/app|#13": "done" });
+  // nothing else was written to the tracker: no comment, no label, no edit
+  expect((await callsTo(page, "monitor_exec")).some((c) => /^gh issue (comment|edit)|^glab issue note/.test(c.args.argv.join(" ")))).toBe(false);
+});
+
+test("a column set to run by itself acts when the tracker moves a ticket into its status, under its cap", async ({ page }) => {
+  test.setTimeout(75_000);
+  const cols = [colOf("todo", "Chưa giao", { role: "todo", statuses: ["open"] }), colOf("qa", "Test live", { statuses: ["closed"], handler: { kind: "workflow", choice: { source: "lead" }, stage: null }, auto: true, max: 1 })];
+  const monitor = { id: "m1", name: "Issues", repo: "/r/app", kind: "issue", tool: "github", params: { events: "new" }, everySec: 15, on: true, target: null, deliver: "inbox", whenClosed: "hold", template: "{{events}}" };
+  const issue = (n: number, state: string) => ({ number: n, title: `Issue ${n}`, url: `https://github.com/o/r/issues/${n}`, state, labels: [], comments: [], author: { login: "x" } });
+  await boot(page, {
+    exec: { ...ghTasks, "issue list": [issue(12, "OPEN"), issue(13, "OPEN")] },
+    framework: boardFw(cols),
+    monitorsJson: JSON.stringify({ monitors: [monitor], snapshots: { m1: { "#12": { state: "|0", title: "#12 Issue 12" }, "#13": { state: "|0", title: "#13 Issue 13" } } }, lastRun: {}, errors: {}, events: [], inbox: [] }),
+  });
+  // the first read is only noted: nothing happens for tickets already in their status
+  await expect.poll(async () => (await callsTo(page, "monitor_exec")).filter((c) => c.args.argv.slice(0, 3).join(" ") === "gh issue list").length, { timeout: 20000 }).toBeGreaterThan(0);
+  expect(await callsTo(page, "worktree_add")).toEqual([]);
+  // then the tracker moves both tickets into the column's status: the cap of 1 lets one through
+  await setFake(page, { exec: { ...ghTasks, "issue list": [issue(12, "CLOSED"), issue(13, "CLOSED")] } });
+  await expect.poll(async () => (await callsTo(page, "worktree_add")).length, { timeout: 45000 }).toBe(1);
+  const saved = async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json);
+  await expect.poll(async () => Object.values((await saved()).placed ?? {})).toEqual(["qa"]);
+  expect((await saved()).assignments.filter((a: any) => a.auto).length).toBe(1);
 });

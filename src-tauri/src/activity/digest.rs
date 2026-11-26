@@ -63,6 +63,19 @@ pub struct DigestMessage {
     /// "user", "agent" or "tool".
     pub role: &'static str,
     pub text: String,
+    /// Pictures the user attached, as `data:` URLs. Only small ones are kept, a few per message.
+    pub images: Vec<String>,
+}
+
+/// Biggest picture kept (base64 length) and most pictures kept per message: a digest is polled, so it stays small.
+const MAX_IMAGE_B64: usize = 200_000;
+const MAX_IMAGES: usize = 3;
+
+/// A picture block (`{"type":"image","source":{"type":"base64",...}}`) as a data URL, when it is small and a known type.
+fn image_url(block: &serde_json::Value) -> Option<String> {
+    let src = &block["source"];
+    let (media, data) = (src["media_type"].as_str()?, src["data"].as_str()?);
+    (src["type"] == "base64" && data.len() <= MAX_IMAGE_B64 && matches!(media, "image/png" | "image/jpeg" | "image/gif" | "image/webp")).then(|| format!("data:{media};base64,{data}"))
 }
 
 /// Turns kept per digest, and bytes read from the end of the transcript to find them.
@@ -149,20 +162,27 @@ pub(super) fn digest(lines: &str) -> SessionDigest {
             }
         }
         match &msg["content"] {
-            serde_json::Value::String(t) if kind == "user" => d.messages.push(DigestMessage { role: "user", text: t.clone() }),
+            serde_json::Value::String(t) if kind == "user" => d.messages.push(DigestMessage { role: "user", text: t.clone(), images: vec![] }),
             serde_json::Value::Array(blocks) => {
+                // the pictures of a user line ride with its text, as one message
+                let images: Vec<String> = if kind == "user" { blocks.iter().filter(|b| b["type"] == "image").filter_map(image_url).take(MAX_IMAGES).collect() } else { vec![] };
+                let mut images = Some(images);
                 for b in blocks {
                     match b["type"].as_str() {
-                        Some("text") => d.messages.push(DigestMessage { role: if kind == "user" { "user" } else { "agent" }, text: b["text"].as_str().unwrap_or("").to_string() }),
-                        Some("tool_use") => d.messages.push(DigestMessage { role: "tool", text: tool_line(b) }),
+                        Some("text") => d.messages.push(DigestMessage { role: if kind == "user" { "user" } else { "agent" }, text: b["text"].as_str().unwrap_or("").to_string(), images: images.take().unwrap_or_default() }),
+                        Some("tool_use") => d.messages.push(DigestMessage { role: "tool", text: tool_line(b), images: vec![] }),
                         _ => {}
                     }
+                }
+                // pictures with no text next to them still show
+                if let Some(images) = images.filter(|i| !i.is_empty()) {
+                    d.messages.push(DigestMessage { role: "user", text: String::new(), images });
                 }
             }
             _ => {}
         }
     }
-    d.messages.retain(|m| !m.text.trim().is_empty() && !m.text.starts_with('<'));
+    d.messages.retain(|m| (!m.text.trim().is_empty() || !m.images.is_empty()) && !m.text.starts_with('<'));
     let skip = d.messages.len().saturating_sub(DIGEST_TURNS);
     d.messages.drain(..skip);
     // replies before the first prompt read belong to a run whose prompt fell before the tail: they are left out
