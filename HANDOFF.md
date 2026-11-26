@@ -2,7 +2,7 @@
 
 Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi mục 2026-11-25 (Agents view), rồi mục 2026-11-23, rồi tới mục 2026-11-09 đến 2026-11-16.
 
-**Bản cài 2026-11-30:** `93e408f` đã build (`npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'`) và cài vào `/Applications/ikeTerm.app` (143 MB, 0.1.7, không updater); bản cũ ở `~/.Trash/ikeTerm-old-20261126-130424.app`. Chưa mở bản cài: cột Bảng việc, ghi trạng thái lên tracker và ngăn Hội thoại mới chưa thử trong cửa sổ Tauri thật, chưa thử với Jira, gh, glab thật.
+**Bản cài 2026-11-26:** `029d7de` đã build (`npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'`) và cài vào `/Applications/ikeTerm.app` (143 MB, không updater); bản cũ ở `~/.Trash/ikeTerm-old-20261126-163653.app`. Chưa mở bản cài: design system mới, ngăn Hội thoại Chat/CLI, cuộn vô hạn của Việc chưa thử trong cửa sổ Tauri thật.
 
 ## Mới nhất (2026-11-30, tiếp): sửa UI Agents view theo ảnh người dùng (chưa commit)
 
