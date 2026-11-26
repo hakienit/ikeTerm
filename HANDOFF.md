@@ -2,7 +2,7 @@
 
 Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi mục 2026-11-25 (Agents view), rồi mục 2026-11-23, rồi tới mục 2026-11-09 đến 2026-11-16.
 
-**Bản cài kế tiếp (2026-11-26):** `fad37e7` (cỡ giao diện toàn app, Card, Badge) đã commit và push; build `tauri build` chạy nền, cài vào `/Applications` sau khi xong. Flake đã thấy: e2e `app.spec.ts:150` (Quick Launch) lỗi một lần ở lượt toàn bộ, chạy riêng thì qua.
+**Bản cài kế tiếp (2026-11-26):** `fad37e7` (cỡ giao diện toàn app, Card, Badge) đã commit và push; đã build và cài vào `/Applications/ikeTerm.app` (143 MB, không updater; bản cũ ở `~/.Trash`). Flake đã thấy: e2e `app.spec.ts:150` (Quick Launch) lỗi một lần ở lượt toàn bộ, chạy riêng thì qua.
 **Bản cài 2026-11-26:** `029d7de` đã build (`npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'`) và cài vào `/Applications/ikeTerm.app` (143 MB, không updater); bản cũ ở `~/.Trash/ikeTerm-old-20261126-163653.app`. Chưa mở bản cài: design system mới, ngăn Hội thoại Chat/CLI, cuộn vô hạn của Việc chưa thử trong cửa sổ Tauri thật.
 
 ## Mới nhất (2026-11-30, tiếp): sửa UI Agents view theo ảnh người dùng (chưa commit)
