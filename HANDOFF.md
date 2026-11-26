@@ -2,6 +2,8 @@
 
 Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi mục 2026-11-25 (Agents view), rồi mục 2026-11-23, rồi tới mục 2026-11-09 đến 2026-11-16.
 
+**Bản cài kế tiếp (2026-11-27):** `b5e797e` thêm panic hook: mọi panic Rust ghi `[giây unix] thread X: panicked at file:dòng: nội dung` vào `~/.iketerm/panic.log`. Mục đích: bắt nguyên nhân crash khi bấm Browser (crash 2026-11-26 23:21, không tái hiện được, kể cả với `localhost:5199`). Đã build và cài vào `/Applications/ikeTerm.app`, bản cũ ở `~/.Trash/ikeTerm-old-20261127-002138.app`. Crash lần sau: đọc `~/.iketerm/panic.log` trước.
+
 **Bản cài kế tiếp (2026-11-26):** `ca026fe` (gồm `c50ab1e`: sửa thẻ theme, design system thêm Card tone, RadioCard, CodeBlock, Floating, Badge/Alert theo state; cả app dùng chúng; và 5 e2e mới) đã commit và push; đã build và cài vào `/Applications/ikeTerm.app` (143 MB, không updater; bản cũ ở `~/.Trash/ikeTerm-old-20261126-221315.app`). Chưa mở bản cài trong cửa sổ Tauri thật. e2e: toàn bộ `app.spec.ts` qua (215 + 5 mới); spec Office, perf, webgl chưa chạy theo yêu cầu.
 **Bản cài 2026-11-26:** `029d7de` đã build (`npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'`) và cài vào `/Applications/ikeTerm.app` (143 MB, không updater); bản cũ ở `~/.Trash/ikeTerm-old-20261126-163653.app`. Chưa mở bản cài: design system mới, ngăn Hội thoại Chat/CLI, cuộn vô hạn của Việc chưa thử trong cửa sổ Tauri thật.
 
