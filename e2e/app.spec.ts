@@ -3354,8 +3354,8 @@ test("a job's manual stage is marked done by the user, and the job's flow shows 
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByTestId("agent-row").click({ position: { x: 600, y: 10 } });
   const strip = page.getByRole("region", { name: "Job a1b2c3" });
-  await expect(strip.getByRole("listitem")).toHaveCount(5, { timeout: 8000 });
-  await expect(strip.getByRole("listitem").nth(3)).toContainText("chờ bạn");
+  await expect(strip.getByRole("list", { name: "Chặng", exact: true }).getByRole("listitem")).toHaveCount(5, { timeout: 8000 });
+  await expect(strip.getByRole("list", { name: "Chặng", exact: true }).getByRole("listitem").nth(3)).toContainText("chờ bạn");
   await strip.getByRole("button", { name: "Đánh dấu chặng 4 xong" }).click();
   await expect.poll(async () => (await callsTo(page, "jobs_save")).length).toBe(1);
   expect(JSON.parse((await callsTo(page, "jobs_save"))[0].args.json)[0].manualDone).toEqual([featureWf.stages[3].id]);
@@ -3804,4 +3804,174 @@ test("the Browser panel opens a dev port, follows a single-page app's URL, and k
   await page.keyboard.press("Escape");
   await panel.getByRole("button", { name: "Đóng trình duyệt" }).click();
   await expect(panel).toHaveCount(0);
+});
+
+// ---------- 3c3: the trace of a job, closing its ticket, and the failure rate ----------
+const gh = { exec: { "git remote get-url": "git@github.com:o/r.git", "gh issue view 12": { number: 12, state: "OPEN", title: "CSV", url: "https://github.com/o/r/issues/12" }, "gh pr list --head feat/csv": [{ number: 482, state: "MERGED", mergedAt: "2026-11-27T01:00:00Z", url: "https://github.com/o/r/pull/482", statusCheckRollup: [{ conclusion: "SUCCESS" }], reviewDecision: "APPROVED" }] } };
+const openJobStrip = async (page: Page) => {
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByTestId("agent-row").click({ position: { x: 600, y: 10 } });
+  return page.getByRole("region", { name: "Job a1b2c3" });
+};
+
+test("a job's trace shows what the stages reported and what the lookups found, each with its source, and a failed live test counts once", async ({ page }) => {
+  const built = stageRun(2, { ikeJob: "a1b2c3", status: "DONE", trace: { commit: "9f3c2ab", branch: "feat/csv" }, results: [] });
+  await boot(page, { ...gh, agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([testJob({ ticket: "#12", branch: "feat/csv" })]), activity: { s1: { subagents: [], tasks: [], workflows: [built] } } });
+  const strip = await openJobStrip(page);
+  const trace = strip.getByRole("region", { name: "Truy vết" });
+  const link = (key: string) => trace.locator(`[data-link="${key}"]`);
+  await expect(link("mr")).toContainText("!482 · đã merge · CI xanh · approved", { timeout: 8000 });
+  await expect(link("ticket")).toContainText("#12 · open");
+  await expect(link("branch")).toContainText("feat/csv · 9f3c2ab");
+  await expect(link("merge")).toHaveAttribute("data-state", "ok");
+  await expect(link("live")).toHaveAttribute("data-state", "none");
+  // each link names where it was learned
+  await expect(link("mr")).toContainText("monitor");
+  await expect(link("branch")).toContainText("result");
+  // the lookups ran as programs with arguments, in the repo, never as a shell line
+  const execs = (await callsTo(page, "monitor_exec")).map((c) => c.args);
+  expect(execs).toContainEqual(expect.objectContaining({ cwd: "/r/app", argv: ["gh", "issue", "view", "12", "--json", "number,state,title,url"] }));
+  expect(execs.some((e) => e.argv[0] === "gh" && e.argv.includes("close"))).toBe(false);
+  // the user marks the live test as failed: the link is bad and the job holds one incident, even after the mark is taken back
+  await trace.getByRole("button", { name: "Không đạt" }).click();
+  await expect(link("live")).toHaveAttribute("data-state", "bad");
+  await trace.getByRole("button", { name: "Không đạt" }).click();
+  await trace.getByRole("button", { name: "Không đạt" }).click();
+  await expect.poll(async () => JSON.parse((await callsTo(page, "jobs_save")).at(-1)!.args.json)[0].incidents?.map((i: any) => i.kind)).toEqual(["live-failed"]);
+  // it shows in Chất lượng as a failed job that is not closed, outside the rate
+  await page.getByRole("button", { name: "Tổng quan" }).click();
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Chất lượng" }).click();
+  await expect(page.locator('[data-kpi="open-failed"]')).toContainText("1");
+  await expect(page.locator('[data-kpi="rate"]')).toContainText("—");
+});
+
+test("closing a ticket: the prompt is only typed; ikeTerm's own way needs a passing live test, shows the exact action, and runs nothing until confirmed", async ({ page }) => {
+  await boot(page, { ...gh, agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([testJob({ ticket: "#12", branch: "feat/csv" })]) });
+  const strip = await openJobStrip(page);
+  const trace = strip.getByRole("region", { name: "Truy vết" });
+  await trace.getByRole("button", { name: "Đóng ticket…" }).click();
+  const dialog = page.getByRole("dialog");
+  const wayB = dialog.getByRole("region", { name: "Cách B" });
+  await expect(wayB.getByRole("button", { name: "Đóng bằng Tích hợp…" })).toBeDisabled();
+  await expect(wayB).toContainText("Cần test live đạt");
+  // way A types the prompt, unsent
+  await dialog.getByRole("region", { name: "Cách A" }).getByRole("button", { name: "Điền vào tab…" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => String(c.args.data)).join("")).toContain("Đóng ticket #12 (job a1b2c3)");
+  expect((await callsTo(page, "pty_write")).some((c) => c.args.data === "\r")).toBe(false);
+  // the user marks the live test as passed, then asks for way B (typing into the tab left the Agents view)
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByTestId("agent-row").click({ position: { x: 600, y: 10 } });
+  await trace.getByRole("button", { name: "Đạt", exact: true }).click();
+  await trace.getByRole("button", { name: "Đóng ticket…" }).click();
+  await dialog.getByRole("button", { name: "Đóng bằng Tích hợp…" }).click();
+  await expect(dialog.getByRole("group", { name: "Sẽ làm" })).toContainText("gh issue close 12 --comment");
+  const writes = async () => (await callsTo(page, "monitor_exec")).filter((c) => c.args.argv.includes("close"));
+  expect(await writes()).toEqual([]); // nothing ran before the confirmation
+  await dialog.getByRole("button", { name: "Xác nhận và chạy" }).click();
+  await expect.poll(async () => (await writes()).length).toBe(1);
+  expect((await writes())[0].args).toMatchObject({ cwd: "/r/app", argv: ["gh", "issue", "close", "12", "--comment", expect.stringContaining("job a1b2c3")] });
+  await expect.poll(async () => JSON.parse((await callsTo(page, "jobs_save")).at(-1)!.args.json)[0]).toMatchObject({ closed: true, closedAt: expect.any(Number) });
+});
+
+test("the Chất lượng tab shows failed jobs over closed jobs in the window, by cause and repo, and says when there are too few jobs", async ({ page }) => {
+  const DAY = 86_400_000;
+  const closed = (id: string, over: object = {}) => testJob({ id, closed: true, closedAt: Date.now() - DAY, ...over });
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    jobs: JSON.stringify([closed("c1"), closed("c2"), closed("c3", { repo: "/r/other", incidents: [{ kind: "rejected", at: 1 }, { kind: "live-failed", at: 2 }] }), closed("c4", { closedAt: Date.now() - 40 * DAY })]),
+  });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Chất lượng" }).click();
+  await expect(page.locator('[data-kpi="counts"]')).toContainText("1 / 3");
+  await expect(page.locator('[data-kpi="rate"]')).toContainText("33,3%");
+  await expect(page.locator('[data-kpi="sample"]')).toContainText("Chưa đủ mẫu");
+  await expect(page.getByRole("table").first()).toContainText("Test live thất bại");
+  await page.getByRole("group", { name: "Cửa sổ" }).getByRole("button", { name: "90 ngày" }).click();
+  await expect(page.locator('[data-kpi="counts"]')).toContainText("1 / 4");
+});
+
+test("a job whose tab is gone is still reachable from Chất lượng: a reopened ticket can be recorded there, and it joins the failures", async ({ page }) => {
+  const DAY = 86_400_000;
+  await boot(page, { jobs: JSON.stringify([testJob({ closed: true, closedAt: Date.now() - DAY, ticketDoneAt: Date.now() - DAY, cwd: "/gone/worktree" })]) });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Chất lượng" }).click();
+  await expect(page.locator('[data-kpi="counts"]')).toContainText("0 / 1");
+  await page.locator('[data-job="a1b2c3"] summary').click();
+  await page.locator('[data-job="a1b2c3"]').getByRole("button", { name: "Ghi nhận: ticket bị mở lại" }).click();
+  await expect(page.locator('[data-kpi="counts"]')).toContainText("1 / 1");
+  await expect(page.getByRole("table").first()).toContainText("Ticket mở lại");
+  expect(JSON.parse((await callsTo(page, "jobs_save")).at(-1)!.args.json)[0].incidents.map((i: any) => i.kind)).toEqual(["reopened"]);
+});
+
+test("a Monitor run of the job's repo makes the job's ticket and merge request be looked at again", async ({ page }) => {
+  const monitor = { id: "m1", name: "Issues", repo: "/r/app", kind: "issue", tool: "github", params: { events: "new" }, everySec: 15, on: true, target: null, deliver: "inbox", whenClosed: "hold", template: "{{events}}" };
+  await boot(page, { ...gh, agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([testJob({ ticket: "#12", branch: "feat/csv" })]), monitorsJson: JSON.stringify({ monitors: [monitor], snapshots: {}, lastRun: {}, errors: {}, events: [], inbox: [] }) });
+  await openClaudeTab(page);
+  const looks = async () => (await callsTo(page, "monitor_exec")).filter((c) => c.args.argv.join(" ").startsWith("gh issue view 12")).length;
+  // once when the job first shows, and again when the monitor has run (the 30 s throttle does not hide that cue)
+  await expect.poll(looks, { timeout: 15000 }).toBeGreaterThanOrEqual(2);
+});
+
+test("what a lookup cannot find is filled in by hand: a pasted merge request, a question to the Claude tab, and the ticket's state", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([testJob()]) });
+  const strip = await openJobStrip(page);
+  const trace = strip.getByRole("region", { name: "Truy vết" });
+  const mr = trace.locator('[data-link="mr"]');
+  await mr.getByRole("button", { name: "Dán…" }).click();
+  await mr.getByLabel("Merge request").fill("https://github.com/o/r/pull/482");
+  await mr.getByRole("button", { name: "Lưu" }).click();
+  await expect(mr).toContainText("!482");
+  await expect(mr).toContainText("tay");
+  expect(JSON.parse((await callsTo(page, "jobs_save")).at(-1)!.args.json)[0].marks).toEqual({ mr: "482" });
+  // the Claude tab is asked to read the ticket with its own tools: the prompt is typed, not sent
+  await trace.getByRole("button", { name: "Hỏi tab Claude" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => String(c.args.data)).join("")).toContain("đọc ticket TB-214");
+  expect((await callsTo(page, "pty_write")).some((c) => c.args.data === "\r")).toBe(false);
+  // the user says what the tab answered
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByTestId("agent-row").click({ position: { x: 600, y: 10 } });
+  await trace.getByRole("button", { name: "Ticket đã đóng" }).click();
+  await expect(trace.locator('[data-link="ticket"]')).toContainText("đã đóng");
+  const saved = JSON.parse((await callsTo(page, "jobs_save")).at(-1)!.args.json)[0];
+  expect(saved.checks.ticket).toMatchObject({ done: true, by: "tay" });
+  expect(saved.ticketDoneAt).toEqual(expect.any(Number));
+});
+
+test("a repo with no issue or CI monitor offers to make one, and the Monitor wizard opens on that repo", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([testJob()]) });
+  const strip = await openJobStrip(page);
+  await expect(strip).toContainText("Repo này chưa có Monitor issue hoặc CI");
+  await strip.getByRole("button", { name: "Tạo monitor cho repo này" }).click();
+  await expect(page.getByRole("dialog").getByText("Monitor mới")).toBeVisible();
+});
+
+test("the way a repo closes tickets by default is kept with ikeTerm's own data", async ({ page }) => {
+  await boot(page, { ...gh, agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([testJob({ ticket: "#12", branch: "feat/csv" })]) });
+  const strip = await openJobStrip(page);
+  await strip.getByRole("region", { name: "Truy vết" }).getByRole("button", { name: "Đóng ticket…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "B: ikeTerm qua Tích hợp" }).click();
+  await expect.poll(async () => JSON.parse((await callsTo(page, "framework_save")).at(-1)!.args.json).closeVia).toEqual({ "/r/app": "integration" });
+});
+
+test("a failed job in the list opens its trace, and the Monitors' snapshots stand in when a lookup says nothing", async ({ page }) => {
+  const DAY = 86_400_000;
+  const monitor = { id: "m1", name: "Issues", repo: "/r/app", kind: "issue", tool: "github", params: { events: "new" }, everySec: 3600, on: true, target: null, deliver: "inbox", whenClosed: "hold", template: "{{events}}" };
+  await boot(page, {
+    exec: { "git remote get-url": "git@github.com:o/r.git" },
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    monitorsJson: JSON.stringify({ monitors: [monitor], snapshots: { m1: { "#12": { state: "|0", title: "#12 CSV" } } }, lastRun: { m1: Date.now() }, errors: {}, events: [], inbox: [] }),
+    jobs: JSON.stringify([testJob({ ticket: "#12", closed: true, closedAt: Date.now() - DAY, incidents: [{ kind: "rejected", at: Date.now() - DAY }] })]),
+  });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Chất lượng" }).click();
+  const job = page.locator('[data-job="a1b2c3"]');
+  await expect(job).not.toHaveJSProperty("open", true);
+  await page.getByRole("table").last().getByRole("button", { name: "Mở" }).click();
+  await expect(job).toHaveJSProperty("open", true);
+  // the gh lookup printed nothing useful; the issue monitor lists #12 as open
+  await expect(job.locator('[data-link="ticket"]')).toContainText("#12 · open", { timeout: 8000 });
 });

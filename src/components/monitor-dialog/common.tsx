@@ -89,6 +89,8 @@ export type TabChoice = { id: string; title: string; sessionId: string | null };
 export type Props = {
   repos: string[];
   edit: Monitor | null;
+  /** A new monitor that starts with this repo chosen and the wizard on its kind step. */
+  seed?: { repo: string } | null;
   cfg: Integrations;
   /** Signed-in state of each tool; Jira counts once a site and its token are saved. */
   ready: Record<MonitorTool, boolean>;

@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { TraceChain } from "@/components/TraceChain";
 import { jobActions, jobProgress, jobStages, type Job, type JobAction, type JobDo, type JobStage, type JobStatus, type RunLike } from "@/lib/jobs";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -98,7 +99,7 @@ const STATE_TEXT: Record<JobStage["state"], string> = {
 };
 
 /** The job in a session's flow: its stages, where each stands, and the buttons. */
-export function JobStrip({ v, onDo }: { v: JobView; onDo: (job: Job, d: JobDo) => void }) {
+export function JobStrip({ v, onDo, hasMonitor }: { v: JobView; onDo: (job: Job, d: JobDo) => void; hasMonitor?: boolean }) {
   return (
     <section aria-label={tr("Job {id}", { id: v.job.id })} className="mx-4 mt-2.5 grid gap-2 rounded-xl border bg-card/40 px-3 py-2.5 text-xs">
       <div className="flex flex-wrap items-center gap-2">
@@ -107,7 +108,7 @@ export function JobStrip({ v, onDo }: { v: JobView; onDo: (job: Job, d: JobDo) =
         {v.job.ticket && <span className="rounded-full border px-2 text-muted-foreground">{v.job.ticket}</span>}
         <span className="ml-auto text-muted-foreground">{jobLabel(v)}</span>
       </div>
-      <ol className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-1.5">
+      <ol aria-label={tr("Chặng")} className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-1.5">
         {v.stages.map((s) => (
           <li
             key={s.id}
@@ -130,6 +131,7 @@ export function JobStrip({ v, onDo }: { v: JobView; onDo: (job: Job, d: JobDo) =
           <JobButtons v={v} onDo={onDo} />
         </div>
       )}
+      <TraceChain job={v.job} stages={v.stages} onDo={onDo} hasMonitor={hasMonitor} />
     </section>
   );
 }

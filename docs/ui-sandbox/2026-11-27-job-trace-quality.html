@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job trace and quality draft</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --review: #60a5fa; --error: #f87171; --idle: #6b6b80;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 1px solid var(--line); color: var(--mut); padding: 4px 11px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--card); color: var(--text); border-color: #3a3a55; }
+  .screen { display: none; padding: 16px; }
+  .screen.on { display: block; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  button.b.ghost { border-color: transparent; background: none; color: var(--mut); }
+  select, input, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  textarea { width: 100%; resize: vertical; }
+  .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; display: inline-block; border: 1px solid var(--line); color: var(--mut); }
+  .pill.gate { color: var(--waiting); border-color: color-mix(in srgb, var(--waiting) 40%, transparent); background: color-mix(in srgb, var(--waiting) 14%, transparent); }
+  .pill.ok { color: var(--busy); border-color: color-mix(in srgb, var(--busy) 35%, transparent); }
+  .pill.run { color: var(--busy); border-color: transparent; background: color-mix(in srgb, var(--busy) 15%, transparent); }
+  .pill.bad { color: var(--error); border-color: color-mix(in srgb, var(--error) 40%, transparent); }
+  .hint { font-size: 11.5px; color: var(--mut); }
+  /* dialog */
+  .dialog { max-width: 640px; margin: 0 auto; background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .dialog h3 { margin: 0 0 4px; font-size: 15px; }
+  .step { position: relative; padding-left: 30px; margin-top: 15px; }
+  .step::before { counter-increment: st; content: counter(st); position: absolute; left: 0; top: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--card); border: 1px solid var(--line); color: var(--mut); font-size: 11px; display: grid; place-items: center; }
+  .steps { counter-reset: st; }
+  .step > .l { font-size: 12.5px; font-weight: 600; margin-bottom: 6px; display: block; }
+  .seg { display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--mut); padding: 4px 12px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  .stages { display: grid; gap: 4px; margin-top: 6px; }
+  .stg { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font-size: 12px; background: var(--bg); }
+  .stg .n { color: var(--mut); width: 16px; }
+  .stg.first { border-color: var(--acc); }
+  pre.prompt { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; white-space: pre-wrap; font-size: 12px; margin: 0; max-height: 210px; overflow: auto; }
+  .warn { border: 1px solid color-mix(in srgb, var(--waiting) 45%, var(--line)); background: color-mix(in srgb, var(--waiting) 7%, transparent); border-radius: 10px; padding: 8px 11px; font-size: 12px; }
+  .warn b { color: var(--waiting); }
+  /* board */
+  .board { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+  .col { background: color-mix(in srgb, var(--card) 55%, transparent); border-radius: 12px; padding: 6px; }
+  .col h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px; font-size: 13px; }
+  .col h2 .count { margin-left: auto; font-weight: 400; color: var(--mut); }
+  .col .empty { padding: 14px 8px; color: var(--mut); font-size: 12px; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; margin-bottom: 6px; }
+  .card.gate { border-color: color-mix(in srgb, var(--waiting) 55%, var(--line)); background: color-mix(in srgb, var(--waiting) 6%, var(--card)); }
+  .card .top { display: flex; align-items: center; gap: 7px; }
+  .card .title { font-weight: 600; }
+  .card .time { margin-left: auto; font-size: 11px; color: var(--mut); }
+  .card .meta { display: flex; gap: 6px; color: var(--mut); font-size: 11px; margin-top: 2px; }
+  .card .row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; align-items: center; }
+  .quote { border-left: 2px solid var(--waiting); padding-left: 8px; font-size: 12px; margin-top: 6px; }
+  .prog { display: flex; gap: 3px; margin-top: 7px; }
+  .prog span { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+  .prog .done { background: var(--busy); } .prog .now { background: var(--waiting); } .prog .run { background: var(--busy); opacity: .55; } .prog .bad { background: var(--error); }
+  .prog-l { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--mut); margin-top: 2px; }
+  /* flow */
+  .flowhead { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .jobbar { border: 1px solid var(--line); border-radius: 12px; background: var(--side); padding: 10px 12px; margin-bottom: 12px; }
+  .jobstages { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 8px; }
+  .js { border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; background: var(--bg); font-size: 12px; }
+  .js b { display: block; }
+  .js.done { border-color: color-mix(in srgb, var(--busy) 45%, var(--line)); }
+  .js.now { border-color: var(--waiting); background: color-mix(in srgb, var(--waiting) 7%, var(--bg)); }
+  .js .s { font-size: 11px; color: var(--mut); margin-top: 2px; }
+  .term { background: #0a0a0e; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; max-width: 780px; margin-top: 12px; }
+  .term .bar { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; background: var(--side); font-size: 12px; }
+  .term .input { margin: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-family: ui-monospace, monospace; font-size: 12px; background: var(--bg); white-space: pre-wrap; }
+  @media (max-width: 1060px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } .jobstages { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 620px) { .board, .jobstages { grid-template-columns: 1fr; } }
+  .chain { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 8px; }
+  .nd { border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; background: var(--bg); font-size: 12px; min-width: 0; }
+  .nd b { display: block; } .nd .s { font-size: 11px; color: var(--mut); margin-top: 2px; overflow-wrap: anywhere; }
+  .nd.ok { border-color: color-mix(in srgb, var(--busy) 45%, var(--line)); }
+  .nd.bad { border-color: color-mix(in srgb, var(--error) 55%, var(--line)); background: color-mix(in srgb, var(--error) 7%, var(--bg)); }
+  .nd.wait { border-color: var(--waiting); background: color-mix(in srgb, var(--waiting) 7%, var(--bg)); }
+  .nd.no { border-style: dashed; }
+  .src { font-size: 10px; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; color: var(--mut); margin-left: 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 6px 9px; border-bottom: 1px solid var(--line); }
+  th { color: var(--mut); font-weight: 500; font-size: 11.5px; }
+  .kpi { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .kpi > div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .kpi .v { font-size: 24px; font-weight: 700; } .kpi .k { font-size: 11.5px; color: var(--mut); }
+  .bar2 { height: 8px; border-radius: 4px; background: var(--line); position: relative; margin-top: 6px; }
+  .bar2 i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--busy); }
+  .bar2 u { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--waiting); }
+  .cmd { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-family: ui-monospace, monospace; font-size: 12px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--line); padding: 7px 14px; border-radius: 10px; font-size: 12px; display: none; z-index: 5; }
+  @media (max-width: 1000px) { .chain { grid-template-columns: repeat(2, 1fr); } .kpi { grid-template-columns: repeat(2, 1fr); } .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div id="note">
+  <b>Draft mục 3c3 (2026-11-27): truy vết ticket → MR → test live, và tỷ lệ lỗi.</b>
+  Mỗi job có một <b>chuỗi trace</b> 6 mắt: Ticket, Nhánh/commit, MR, Merge, Test live, Đóng. Mỗi mắt có <b>nguồn</b>:
+  <span class="src">result</span> chặng trả về, <span class="src">monitor</span> Monitor và Tích hợp có sẵn của ikeTerm (chỉ đọc), <span class="src">tay</span> bạn dán/đánh dấu.
+  Tỷ lệ lỗi = job lỗi / job đã đóng trong 30 ngày. <b>Điểm cần bạn chốt</b> nằm ở khung cam. Dữ liệu mẫu.
+</div>
+<div class="tabs" role="group" aria-label="Màn hình">
+  <button data-s="trace" aria-pressed="true">1. Chuỗi trace của job</button>
+  <button data-s="close" aria-pressed="false">2. Đóng ticket (2 cách)</button>
+  <button data-s="mon" aria-pressed="false">3. Dùng Monitor + Tích hợp</button>
+  <button data-s="q" aria-pressed="false">4. Tab Chất lượng</button>
+</div>
+
+<section class="screen on" id="s-trace">
+  <div class="flowhead"><button class="b ghost">← Agents</button><b style="font-size:15px">Xuất CSV bảng đơn hàng</b><span class="mut">test-bench · feat/csv</span><span class="pill">TB-214</span><span style="flex:1"></span><button class="b" data-t="Kiểm tra lại tất cả">↻ Kiểm tra lại</button></div>
+  <div class="jobbar">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Trace job a1b2c3</b><span class="mut">kiểm lần cuối 2 phút trước</span><span class="pill bad">1 vấn đề</span></div>
+    <div class="chain">
+      <div class="nd ok"><b>Ticket<span class="src">tay</span></b><div class="s">TB-214 · mở</div><div class="s mono">jira/TB-214</div></div>
+      <div class="nd ok"><b>Nhánh, commit<span class="src">result</span></b><div class="s">feat/csv · 4 commit</div><div class="s mono">9f3c2ab</div></div>
+      <div class="nd ok"><b>Merge request<span class="src">monitor</span></b><div class="s">!482 · mở · CI xanh · 1 duyệt</div></div>
+      <div class="nd ok"><b>Merge<span class="src">monitor</span></b><div class="s">đã merge vào main · 14:02</div></div>
+      <div class="nd bad"><b>Test live<span class="src">result</span></b><div class="s">FAILED · 2/9 tiêu chí rớt</div><div class="s"><a style="color:var(--acc);cursor:pointer" data-t="Mở báo cáo test">báo cáo</a></div></div>
+      <div class="nd no"><b>Đóng ticket</b><div class="s">chưa: test live đang lỗi</div></div>
+    </div>
+    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="b primary" data-t="Điền prompt: sửa lỗi test live, mở lại chặng Build">Mở lại chặng Build với lỗi test live…</button>
+      <button class="b" data-t="Đánh dấu tay">Đánh dấu tay…</button>
+    </div>
+  </div>
+  <div class="hint">Mắt nào ikeTerm không tìm được nguồn thì hiện nét đứt và nút "Dán link" hoặc "Hỏi tab Claude" (xem màn 3). Job lỗi ở đây được tính vào tỷ lệ lỗi vì "test live sau merge thất bại".</div>
+</section>
+
+<section class="screen" id="s-close">
+  <div class="grid2" style="max-width: 980px; margin: 0 auto">
+    <div class="dialog" style="max-width:none"><h3>Cách A: soạn prompt để tab Claude đóng</h3>
+      <div class="hint" style="margin-bottom:6px">Dùng được cho mọi tracker, kể cả khi Claude có MCP Jira/Linear. Điền vào ô nhập, bạn tự Enter. Giống gate.</div>
+<pre class="prompt">Đóng ticket TB-214 (job a1b2c3). MR !482 đã merge, test live 9/9 đạt.
+Ghi vào ticket: link MR, commit 9f3c2ab, báo cáo test live.
+Dùng công cụ tracker (MCP) đã cấu hình cho repo này. Xong báo lại trạng thái ticket rồi DỪNG.</pre>
+      <div style="margin-top:10px"><button class="b primary" data-t="Điền vào ô nhập, chưa gửi">Điền vào tab…</button></div></div>
+    <div class="dialog" style="max-width:none"><h3>Cách B: ikeTerm đóng qua Tích hợp (Jira REST hoặc gh/glab)</h3>
+      <div class="hint" style="margin-bottom:6px">Dùng Tích hợp đã cài (màn 3). Hiện nguyên văn việc sẽ làm, chạy đúng khi bạn bấm xác nhận, mỗi lần một lần.</div>
+      <div class="cmd">Jira TB-214: chuyển sang "Done"<br>+ comment "MR !482 merged, live test 9/9"</div>
+      <div class="hint" style="margin:8px 0">Chạy trong: <span class="mono">/Users/you/code/test-bench</span> · không chạy được nếu mắt Test live chưa đạt</div>
+      <div style="display:flex;gap:8px"><button class="b primary" data-t="Hiện hộp xác nhận rồi chạy">Chạy lệnh đóng…</button><span class="hint" style="align-self:center">Sau đó monitor kiểm lại: ticket "đóng" thì job thành Đã đóng.</span></div></div>
+  </div>
+  <div class="warn" style="max-width:980px;margin:14px auto 0"><b>Đã chốt:</b> ikeTerm chỉ làm việc đóng khi bạn bấm xác nhận từng lần, bằng lệnh/tích hợp do bạn đã cài. Không chạy nền, không tự đóng. Gate, push, merge vẫn chỉ bạn quyết.</div>
+</section>
+
+<section class="screen" id="s-mon">
+  <div class="dialog" style="max-width: 860px">
+    <h3>Trace dùng lại Monitor và Tích hợp có sẵn</h3>
+    <div class="hint">Không thêm ô khai lệnh mới. Cài đặt › Tích hợp đã giữ token Jira/Sentry (Keychain) và đăng nhập glab/gh; Monitor đã chạy theo lịch và lưu ảnh chụp (snapshot) trạng thái từng mục. Trace chỉ đọc lại hai thứ đó.</div>
+    <div class="step steps" style="counter-reset: st"><span class="l">Mắt nào lấy từ đâu</span>
+      <table><tr><th>Mắt</th><th>Nguồn</th><th>Theo lịch của</th></tr>
+        <tr><td>Ticket (trạng thái)</td><td>Tích hợp Jira: tra theo mã ticket · hoặc glab/gh issue</td><td>Monitor loại "issue" của repo</td></tr>
+        <tr><td>MR, CI</td><td>glab/gh: tra theo nhánh của job</td><td>Monitor loại "review" và "ci"</td></tr>
+        <tr><td>Merge</td><td>sự kiện "đã merge" của Monitor CI (có sẵn)</td><td>Monitor loại "ci"</td></tr>
+        <tr><td>Test live</td><td>result của chặng Live test, hoặc bạn đánh dấu</td><td>không có monitor</td></tr>
+        <tr><td>Ticket mở lại</td><td>Monitor thấy trạng thái ticket đã đóng quay lại "mở"</td><td>Monitor loại "issue"</td></tr></table>
+      <div class="hint" style="margin-top:4px">Tần suất theo Monitor bạn đã đặt (everySec), không thêm vòng lặp riêng. Repo chưa có monitor: nút "Tạo monitor cho repo này" mở hộp thoại Monitor đã điền sẵn loại và nhánh.</div></div>
+    <div class="step"><span class="l">Đóng ticket, theo từng repo</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><select><option>Jira: qua Tích hợp (REST, token trong Keychain)</option><option>Jira: hỏi tab Claude qua MCP</option><option>GitHub: gh issue close</option><option>GitLab: glab issue close</option></select><input value="Done" style="width:120px" aria-label="Trạng thái đóng"><span class="hint" style="align-self:center">trạng thái đích khi đóng (Jira)</span></div>
+      <div class="hint" style="margin-top:6px">Mặc định là hỏi tab Claude qua MCP. Chọn REST thì ikeTerm gọi Jira bằng token đã có, mỗi lần bấm xác nhận một lần.</div></div>
+    <div class="warn" style="margin-top:14px"><b>Kiểm tra với code hiện tại:</b> Monitor lấy <b>danh sách</b> (việc giao cho tôi, MR tôi review, MR đã merge của tôi), chưa tra được "đúng ticket TB-214" hay "MR của nhánh feat/csv". Nên 3c3 thêm một dạng tra cứu nhỏ dùng chung <span class="mono">monitor_exec</span>, token và <span class="mono">tool_status</span>, không thêm cơ chế mới. Ảnh chụp của Monitor vẫn được dùng khi mục đã có trong danh sách.</div>
+  </div>
+</section>
+
+<section class="screen" id="s-q">
+  <div class="flowhead"><b style="font-size:15px">Chất lượng</b><span class="mut">cửa sổ</span><div class="seg"><button aria-pressed="false">7 ngày</button><button aria-pressed="true">30 ngày</button><button aria-pressed="false">90 ngày</button></div><select><option>Tất cả repo</option><option>test-bench</option><option>hba-fe</option></select><select><option>Mọi workflow</option></select></div>
+  <div class="kpi">
+    <div><div class="v" style="color:var(--error)">4,2%</div><div class="k">Tỷ lệ lỗi · mục tiêu dưới 1%</div><div class="bar2"><i style="width:84%;background:var(--error)"></i><u style="left:20%"></u></div></div>
+    <div><div class="v">3 / 71</div><div class="k">Job lỗi / job đã đóng</div></div>
+    <div><div class="v">2</div><div class="k">Ticket mở lại sau đóng</div></div>
+    <div><div class="v" style="color:var(--waiting)">Chưa đủ mẫu</div><div class="k">Cần ít nhất 100 job đã đóng để thấy dưới 1%</div></div>
+  </div>
+  <div class="grid2">
+    <div><b>Theo nguyên nhân</b>
+      <table><tr><th>Nguyên nhân</th><th>Job</th></tr>
+        <tr><td>Chặng kết thúc FAILED / DEFECTS_LEFT</td><td>1</td></tr>
+        <tr><td>Bạn từ chối ở gate</td><td>1</td></tr>
+        <tr><td>Test live sau merge thất bại</td><td>1</td></tr>
+        <tr><td>Ticket mở lại / bug sau đóng</td><td>0</td></tr></table>
+      <div class="hint" style="margin-top:6px">Một job chỉ tính một lần, dù dính nhiều nguyên nhân.</div></div>
+    <div><b>Theo repo</b>
+      <table><tr><th>Repo</th><th>Đóng</th><th>Lỗi</th><th>Tỷ lệ</th></tr>
+        <tr><td>hba-fe</td><td>48</td><td>1</td><td><span class="pill ok">2,1%</span></td></tr>
+        <tr><td>test-bench</td><td>23</td><td>2</td><td><span class="pill bad">8,7%</span></td></tr></table></div>
+  </div>
+  <div style="margin-top:14px"><b>Job lỗi gần đây</b>
+    <table><tr><th>Job</th><th>Repo</th><th>Nguyên nhân</th><th>Trace</th><th></th></tr>
+      <tr><td>Xuất CSV</td><td>test-bench</td><td><span class="pill bad">Test live thất bại</span></td><td class="mono">TB-214 · !482</td><td><button class="b ghost" data-t="Mở trace">Mở</button></td></tr>
+      <tr><td>Sửa SSO</td><td>test-bench</td><td><span class="pill bad">Bạn từ chối ở gate Verify</span></td><td class="mono">TB-209 · !477</td><td><button class="b ghost" data-t="Mở trace">Mở</button></td></tr>
+      <tr><td>Bộ lọc ngày</td><td>hba-fe</td><td><span class="pill bad">FAILED chặng Build</span></td><td class="mono">HB-88 · chưa có MR</td><td><button class="b ghost" data-t="Mở trace">Mở</button></td></tr></table>
+    <div class="hint" style="margin-top:6px">Nút "Đánh dấu mở lại" nằm trên job đã đóng, thêm một lỗi vào con số này. Dữ liệu lưu trong thư mục ikeTerm, không ghi vào repo.</div></div>
+</section>
+<div id="toast" role="status"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+function toast(t) { $("toast").textContent = t; $("toast").style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => ($("toast").style.display = "none"), 1800); }
+document.addEventListener("click", (e) => {
+  const s = e.target.closest("[data-s]"); if (s) { document.querySelectorAll("[data-s]").forEach((b) => b.setAttribute("aria-pressed", b === s)); document.querySelectorAll(".screen").forEach((x) => x.classList.toggle("on", x.id === "s-" + s.dataset.s)); return; }
+  const t = e.target.closest("[data-t]"); if (t) toast(t.dataset.t);
+});
+</script>
+</body>
+</html>

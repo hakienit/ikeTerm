@@ -1,0 +1,220 @@
+// Looking up a job's ticket and merge request, and closing the ticket, with the tools ikeTerm already holds: the Jira
+// token of Settings › Integrations, and the signed-in gh and glab. Each lookup is one `monitor_exec` request: a program and
+// its arguments, never a shell line. Everything that reaches a request was checked first (src/lib/trace.ts).
+// Pure code, no Tauri: src/lib/tracker.check.ts runs it under node.
+import { jiraSecret, rollup, type JiraConfig, type Request } from "./monitor.ts";
+import { numberOf, validBranch, type MrCheck, type TicketCheck } from "./trace.ts";
+import type { Monitor, Snapshot } from "./monitor.ts";
+
+type Say = (key: string, params?: Record<string, string | number>) => string;
+
+/** What the lookups can use: the Jira site, and the code host of the repo (from its `origin`). */
+export type Env = { jira: JiraConfig | null; host: "github" | "gitlab" | null };
+export type Ref = { kind: "jira"; key: string } | { kind: "number"; n: string };
+
+/** The code host named by a git remote URL (`git@gitlab.x.sg:a/b.git`, `https://github.com/a/b`), or null. */
+export function remoteHost(url: string): Env["host"] {
+  const host = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)/i.exec(url.trim())?.[1]?.toLowerCase() ?? "";
+  return host.includes("github") ? "github" : host.includes("gitlab") ? "gitlab" : null;
+}
+
+const enc = encodeURIComponent;
+/** A value for a curl config line: double quotes and backslashes escaped, and no line break can get in. */
+const quote = (s: string) => {
+  if (/[\r\n]/.test(s)) throw new Error("line break in a curl config value");
+  return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+};
+
+function jiraRequest(jira: JiraConfig, path: string, body?: unknown): Request {
+  const api = `https://${jira.host}/rest/api/${jira.flavor === "cloud" ? 3 : 2}${path}`;
+  const lines = [
+    `url = ${quote(api)}`,
+    'header = "Authorization: {{secret}}"',
+    'header = "Accept: application/json"',
+    ...(body === undefined ? [] : ['header = "Content-Type: application/json"', 'request = "POST"', `data = ${quote(JSON.stringify(body))}`]),
+    "silent",
+    "show-error",
+    "fail-with-body",
+    "max-time = 20",
+    "",
+  ];
+  return { argv: ["curl", "-K", "-"], stdin: lines.join("\n"), secret: jiraSecret(jira.host) };
+}
+
+/** The request that reads a ticket, or null when this repo and this reference have no tool. */
+export function ticketRequest(ref: Ref, env: Env): Request | null {
+  if (ref.kind === "jira") return env.jira ? jiraRequest(env.jira, `/issue/${enc(ref.key)}?fields=status`) : null;
+  if (env.host === "github") return { argv: ["gh", "issue", "view", ref.n, "--json", "number,state,title,url"] };
+  if (env.host === "gitlab") return { argv: ["glab", "api", `projects/:fullpath/issues/${ref.n}`] };
+  return null;
+}
+
+const json = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+export function parseTicket(ref: Ref, env: Env, stdout: string): TicketCheck | null {
+  const o = json(stdout) as Record<string, any> | null;
+  if (!o || typeof o !== "object") return null;
+  if (ref.kind === "jira") {
+    const s = o.fields?.status;
+    if (!s || typeof s.name !== "string") return null;
+    return { key: ref.key, state: s.name, done: s.statusCategory?.key === "done", url: env.jira ? `https://${env.jira.host}/browse/${ref.key}` : undefined };
+  }
+  const state = String(o.state ?? "").toLowerCase();
+  if (!state) return null;
+  return { key: `#${ref.n}`, state, done: state === "closed", url: typeof (o.url ?? o.web_url) === "string" ? (o.url ?? o.web_url) : undefined };
+}
+
+const GH_FIELDS = "number,state,mergedAt,url,statusCheckRollup,reviewDecision";
+
+/** The request that reads the merge request: by number when known, else by the job's branch. Null when neither is known. */
+export function mrRequest(env: Env, mr?: string, branch?: string): Request | null {
+  const n = numberOf(mr);
+  if (env.host === "github") {
+    if (n) return { argv: ["gh", "pr", "view", n, "--json", GH_FIELDS] };
+    return validBranch(branch) ? { argv: ["gh", "pr", "list", "--head", branch, "--state", "all", "--limit", "5", "--json", GH_FIELDS] } : null;
+  }
+  if (env.host === "gitlab") {
+    if (n) return { argv: ["glab", "api", `projects/:fullpath/merge_requests/${n}`] };
+    return validBranch(branch)
+      ? { argv: ["glab", "api", `projects/:fullpath/merge_requests?source_branch=${enc(branch)}&state=all&per_page=5&order_by=updated_at`] }
+      : null;
+  }
+  return null;
+}
+
+const GL_CI: Record<string, MrCheck["ci"]> = {
+  success: "success",
+  failed: "failure",
+  canceled: "failure",
+  running: "pending",
+  pending: "pending",
+  created: "pending",
+  preparing: "pending",
+  waiting_for_resource: "pending",
+};
+
+/** The merge request the lookup found (the first of a list), null when there is none, undefined when the output is not one. */
+export function parseMr(env: Env, stdout: string): MrCheck | null | undefined {
+  let o = json(stdout) as any;
+  if (Array.isArray(o)) o = o[0] ?? null;
+  if (o === null) return stdout.trim() === "[]" ? null : undefined;
+  if (typeof o !== "object") return undefined;
+  if (env.host === "github") {
+    if (typeof o.number !== "number") return undefined;
+    const state = o.mergedAt ? "merged" : String(o.state).toUpperCase() === "CLOSED" ? "closed" : "open";
+    const ci = rollup(o.statusCheckRollup);
+    return {
+      n: String(o.number),
+      state,
+      ci: ci === "failure" || ci === "pending" || ci === "success" ? ci : "none",
+      review: o.reviewDecision ? String(o.reviewDecision).toLowerCase().replaceAll("_", " ") : undefined,
+      url: typeof o.url === "string" ? o.url : undefined,
+    };
+  }
+  if (typeof o.iid !== "number") return undefined;
+  const state = o.state === "merged" || o.merged_at ? "merged" : o.state === "closed" ? "closed" : "open";
+  return { n: String(o.iid), state, ci: GL_CI[String(o.head_pipeline?.status ?? "")] ?? "none", url: typeof o.web_url === "string" ? o.web_url : undefined };
+}
+
+export type Exec = (r: Request) => Promise<{ code: number | null; stdout: string; stderr: string }>;
+export type CloseResult = { ok: true } | { ok: false; error: string };
+
+/** A comment as one line of plain text. `{{` is broken up: the app fills `{{secret}}` into a request, so a comment must never hold it. */
+const clean = (s: string) =>
+  s
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\{\{/g, "{ {")
+    .trim()
+    .slice(0, 1000);
+const failure = (r: { code: number | null; stdout: string; stderr: string }) =>
+  r.code === null ? "30 s timeout" : (r.stderr || r.stdout).trim().slice(0, 300) || `exit ${r.code}`;
+
+/** What closing does, in lines for the user to read before confirming; null when ikeTerm has no tool for it here. */
+export function closeDescribe(ref: Ref, env: Env, doneStatus: string, comment: string, say: Say): string[] | null {
+  const text = clean(comment);
+  if (ref.kind === "jira")
+    return env.jira
+      ? [say("Jira {key}: thêm comment", { key: ref.key }), `“${text}”`, say("Jira {key}: chuyển sang “{status}”", { key: ref.key, status: doneStatus })]
+      : null;
+  if (env.host === "github") return [`gh issue close ${ref.n} --comment “${text}”`];
+  if (env.host === "gitlab") return [`glab issue note ${ref.n} --message “${text}”`, `glab issue close ${ref.n}`];
+  return null;
+}
+
+/** Closes the ticket: finds the move, then comments, then moves. Each failing step stops the rest and says why. */
+export async function closeTicket(
+  exec: Exec,
+  ref: Ref,
+  env: Env,
+  comment: string,
+  doneStatus: string,
+  say: Say = (k, p) => k.replace(/\{(\w+)\}/g, (_, n) => String(p?.[n] ?? "")),
+): Promise<CloseResult> {
+  const text = clean(comment);
+  const steps: Request[] = [];
+  if (ref.kind === "jira") {
+    const jira = env.jira;
+    if (!jira) return { ok: false, error: say("Jira chưa được cấu hình") };
+    const key = enc(ref.key);
+    // Find the move first: when the status does not exist, nothing is posted at all.
+    const list = await exec(jiraRequest(jira, `/issue/${key}/transitions`));
+    if (list.code !== 0) return { ok: false, error: failure(list) };
+    const found = (json(list.stdout) as { transitions?: { id?: string; name?: string; to?: { name?: string } }[] } | null)?.transitions ?? [];
+    const want = doneStatus.trim().toLowerCase();
+    const hit = found.find((t) => t.to?.name?.toLowerCase() === want || t.name?.toLowerCase() === want);
+    if (!hit?.id)
+      return {
+        ok: false,
+        error: say("Không có bước chuyển sang “{status}”. Có: {list}", {
+          status: doneStatus,
+          list:
+            found
+              .map((t) => t.to?.name ?? t.name)
+              .filter(Boolean)
+              .join(", ") || say("(không có)"),
+        }),
+      };
+    const sent = await exec(
+      jiraRequest(jira, `/issue/${key}/comment`, {
+        body: jira.flavor === "cloud" ? { type: "doc", version: 1, content: [{ type: "paragraph", content: [{ type: "text", text }] }] } : text,
+      }),
+    );
+    if (sent.code !== 0) return { ok: false, error: failure(sent) };
+    const moved = await exec(jiraRequest(jira, `/issue/${key}/transitions`, { transition: { id: hit.id } }));
+    return moved.code === 0 ? { ok: true } : { ok: false, error: failure(moved) };
+  }
+  if (env.host === "github") steps.push({ argv: ["gh", "issue", "close", ref.n, "--comment", text] });
+  else if (env.host === "gitlab") steps.push({ argv: ["glab", "issue", "note", ref.n, "--message", text] }, { argv: ["glab", "issue", "close", ref.n] });
+  else return { ok: false, error: say("Repo này chưa biết là GitHub hay GitLab") };
+  for (const s of steps) {
+    const r = await exec(s);
+    if (r.code !== 0) return { ok: false, error: failure(r) };
+  }
+  return { ok: true };
+}
+
+/**
+ * What the Monitors of a repo already know, for a lookup that could not be made (no tool, or it failed). The open issues of a
+ * GitHub or GitLab issue monitor say a ticket is open; the merged merge requests of a CI monitor (ids `m<number>`) say one is
+ * merged. A Jira monitor's list tells nothing about done, so it is not used. Null when the Monitors know nothing.
+ */
+export function fromSnapshots(
+  monitors: Monitor[],
+  snapshots: Record<string, Snapshot>,
+  repo: string,
+  ref: Ref | null,
+  mr: string | null,
+): { ticket?: TicketCheck; mr?: MrCheck } {
+  const mine = monitors.filter((m) => m.repo === repo && m.on);
+  const out: { ticket?: TicketCheck; mr?: MrCheck } = {};
+  if (ref?.kind === "number" && mine.some((m) => m.kind === "issue" && (m.tool === "github" || m.tool === "gitlab") && snapshots[m.id]?.[`#${ref.n}`]))
+    out.ticket = { key: `#${ref.n}`, state: "open", done: false };
+  if (mr && mine.some((m) => m.kind === "ci" && snapshots[m.id]?.[`m${mr}`]?.state === "merged")) out.mr = { n: mr, state: "merged", ci: "none" };
+  return out;
+}

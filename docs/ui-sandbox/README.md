@@ -497,3 +497,13 @@ ticket); each stage's progress is read from Claude Code's own run records; a fin
 that types the next stage's prompt, never sends it. A repo that seems to orchestrate itself gets a text brief for its
 lead instead of a script. Four screens: the run dialog (source, stages, ticket and task, where, the exact prompt), the
 board's job card, the flow's job strip with the next prompt, and the brief for a self-orchestrating repo. Sample data only.
+
+`2026-11-27-job-trace-quality.html`: draft for part 3c3 of item 3, tracing and measuring. Every job gets a six-link
+trace (ticket, branch and commit, merge request, merge, live test, close); each link shows its source: the stage's
+result, ikeTerm's own read-only check with a command the user declared per repo, or the user by hand. Closing a ticket
+has two ways: a prompt typed into the Claude tab (works with any tracker, including MCP), or a close command the user
+declared, which ikeTerm runs only after a confirmation each time. The Quality tab shows failed jobs over closed jobs in
+a 30-day window, by cause and by repo, against the 1% line, and says when there are too few closed jobs to prove it.
+Four screens: the job trace, closing a ticket, the per-repo monitor and tool setup, the Quality tab. Sample data only.
+
+Built as drafted, with two changes the user chose: the monitor setup screen became "use the Monitors and Integrations that exist" (no new command fields), and closing a ticket is chosen per repo (default: ask the Claude tab).

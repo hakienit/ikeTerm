@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/framework.check.ts
-import { bindingFor, mergeSeed, suggestAgent, workflowProblems, type Framework, type Role, type FrameworkWorkflow } from "./framework.ts";
+import { bindingFor, closeViaFor, mergeSeed, suggestAgent, workflowProblems, type Framework, type Role, type FrameworkWorkflow } from "./framework.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -70,4 +70,5 @@ eq([...usedRoles].every((id) => SEED_ROLES.some((r) => r.id === id)), true, "eve
 const feature = SEED_WORKFLOWS.find((w) => w.id === "feature-delivery")!;
 eq(feature.stages.map((s) => s.gate).filter(Boolean).length >= 2, true, "the delivery workflow has human gates");
 eq(feature.stages.some((s) => s.fixLoop !== null), true, "the delivery workflow has a fix loop");
+eq([closeViaFor({}, "/r/a"), closeViaFor({ closeVia: { "/r/a": "integration" } }, "/r/a"), closeViaFor({ closeVia: { "/r/a": "integration" } }, "/r/b")], ["claude", "integration", "claude"], "how a repo closes tickets: the Claude tab unless the user chose otherwise");
 console.log("framework seed ok");

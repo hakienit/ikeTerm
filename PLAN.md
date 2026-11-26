@@ -561,6 +561,8 @@ Ngoại lệ (người dùng quyết ngày 2026-11-19): trình duyệt nhúng nh
 
 Ngoại lệ (người dùng quyết ngày 2026-11-16): Monitor đọc Jira, GitLab, GitHub, lịch và lệnh tuỳ chỉnh theo từng repo, rồi gửi thay đổi vào một tab Claude. Monitor tắt cho tới khi người dùng tự tạo; app chỉ gọi tới host mà monitor trỏ tới. Token Jira nằm trong Keychain macOS, GitLab và GitHub dùng đăng nhập của `glab` và `gh`. Preview đã duyệt: `docs/ui-sandbox/2026-11-16-monitor-panel.html` và `2026-11-16-office-monitor.html` (vòng 2). Có thêm: Sentry, log và health local, Agent → agent, lọc theo người tạo, gộp sự kiện qua nhiều lần chạy, token trên Windows (Credential Manager). Không làm: chạy monitor khi app tắt; tab đích chỉ sống trong app, và lần mở app kế tiếp so với snapshot đã lưu nên thay đổi lúc tắt vẫn được báo.
 
+Ngoại lệ (người dùng quyết ngày 2026-11-27, phần 3c3 của mục 3): ikeTerm đóng ticket của một job bằng công cụ của Tích hợp, tức là lần đầu app **ghi** lên dịch vụ ngoài (Monitor chỉ đọc). Phạm vi đúng một việc: thêm comment rồi chuyển ticket sang trạng thái đóng (Jira qua REST với token đã có trong Keychain, hoặc `gh issue close` và `glab issue close`). Chỉ chạy khi người dùng bấm "Xác nhận và chạy" sau khi đọc nguyên văn việc sẽ làm, mỗi lần một lần, và chỉ khi test live của job đã được ghi nhận đạt. Không chạy nền, không tự đóng, không ghi gì khác (không merge, không push, không duyệt gate). Tra cứu ticket và MR của job dùng lại `monitor_exec`, Tích hợp và `tool_status`, chỉ đọc. Preview đã duyệt: `docs/ui-sandbox/2026-11-27-job-trace-quality.html`.
+
 ### 11.6 Nguồn và độ tin cậy
 
 - [Deck](https://deck.spacevibe.dev/): trang chủ, đọc 2026-10-16. Số tiền và phần trăm trên trang là dữ liệu mẫu của bản demo, tôi không dựa vào.

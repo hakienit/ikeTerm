@@ -43,6 +43,10 @@ import { autoName } from "@/lib/workspaceName";
 import { useGateRules } from "@/lib/useGateRules";
 import { useFramework } from "@/lib/useFramework";
 import { useJobs } from "@/lib/useJobs";
+import { useJobTrace } from "@/lib/useJobTrace";
+import { addIncident, numberOf, observe, ticketRef, validBranch } from "@/lib/trace";
+import { closeViaFor } from "@/lib/framework";
+import { CloseTicketDialog } from "@/components/CloseTicketDialog";
 import { jobStages, manualPrompt, prevResult, rejectPrompt, stagePrompt, type Job, type JobDo, type RunLike } from "@/lib/jobs";
 import { stageScript } from "@/lib/stageScript";
 import { shellQuote } from "@/lib/shellQuote";
@@ -506,15 +510,18 @@ export default function App() {
   );
 
   /** A button of a job. Each one only types a prompt for the user to read and send, or records what the user decided. */
+  /** Types text into the Claude tab of a job, unsent. */
+  function typeIntoJob(job: Job, text: string) {
+    const tab = claudeTabs.find((t) => job.cwd !== null && tabDir(t) === job.cwd);
+    if (!tab) return setError(tr("Không thấy tab của job. Mở lại tab ở {path}.", { path: job.cwd ?? "?" }));
+    selectTab(tab);
+    setView("terminal");
+    invoke("pty_write", { id: tab.id, data: bracketedPaste(text) }).catch((e) => setError(String(e)));
+    terminals.get(tab.id)?.focus();
+  }
+
   async function doJob(job: Job, d: JobDo) {
-    const typeInto = (text: string) => {
-      const tab = claudeTabs.find((t) => job.cwd !== null && tabDir(t) === job.cwd);
-      if (!tab) return setError(tr("Không thấy tab của job. Mở lại tab ở {path}.", { path: job.cwd ?? "?" }));
-      selectTab(tab);
-      setView("terminal");
-      invoke("pty_write", { id: tab.id, data: bracketedPaste(text) }).catch((e) => setError(String(e)));
-      terminals.get(tab.id)?.focus();
-    };
+    const typeInto = (text: string) => typeIntoJob(job, text);
     try {
       const stages = jobStages(job, jobRuns);
       if (d.type === "run") {
@@ -532,9 +539,43 @@ export default function App() {
         if (d.approve !== undefined) await patchJob(job.id, { approved: [...job.approved, job.workflow.stages[d.approve].id] });
         typeInto(manualPrompt(tr, job, d.stage));
       } else if (d.type === "approve") await patchJob(job.id, { approved: [...job.approved, job.workflow.stages[d.stage].id] });
-      else if (d.type === "reject") typeInto(rejectPrompt(tr, job, d.stage));
+      else if (d.type === "reject") {
+        await patchJob(job.id, (j) => addIncident(j, "rejected", Date.now(), j.workflow.stages[d.stage].id));
+        typeInto(rejectPrompt(tr, job, d.stage));
+      } else if (d.type === "refresh") await jobTrace.refresh(job);
+      else if (d.type === "live") {
+        // A second click on the same mark takes it back. A failed mark is recorded once.
+        await patchJob(job.id, (j) => {
+          const same = j.marks?.liveTest === d.result;
+          return {
+            marks: { ...j.marks, liveTest: same ? undefined : d.result },
+            ...(d.result === "fail" && !same && !(j.incidents ?? []).some((i) => i.kind === "live-failed") ? addIncident(j, "live-failed", Date.now()) : {}),
+          };
+        });
+      } else if (d.type === "close-ticket") setClosingJob(job.id);
+      else if (d.type === "link") {
+        // What the user pastes is checked like what a stage reports: it ends up in a command.
+        let next: Job | null = null;
+        if (d.kind === "ticket" && ticketRef(d.value)) next = { ...job, ticket: d.value, checks: job.checks && { ...job.checks, ticket: undefined }, ticketDoneAt: undefined };
+        else if (d.kind === "mr" && numberOf(d.value)) next = { ...job, marks: { ...job.marks, mr: numberOf(d.value)! } };
+        else if (d.kind === "branch" && validBranch(d.value)) next = { ...job, branch: d.value };
+        if (!next) return setError(tr("Không nhận ra giá trị này. Ticket: mã như ABC-12, #12 hoặc link issue. MR: số như 482 hoặc link. Nhánh: tên nhánh git."));
+        await patchJob(job.id, { ticket: next.ticket, checks: next.checks, ticketDoneAt: next.ticketDoneAt, marks: next.marks, branch: next.branch });
+        await jobTrace.refresh(next);
+      } else if (d.type === "ask-ticket")
+        typeInto(tr("Dùng công cụ MCP của tracker, đọc ticket {ticket}: trạng thái hiện tại và lần đổi trạng thái gần nhất. Chỉ đọc, không sửa gì. Báo lại một dòng rồi DỪNG.", { ticket: job.ticket }));
+      else if (d.type === "ticket-state")
+        await patchJob(job.id, (j) => ({
+          checks: { ...(j.checks ?? {}), at: Date.now(), ticket: { key: j.ticket, state: d.done ? tr("đã đóng") : tr("đang mở"), done: d.done, by: "tay" } },
+          ...(d.done ? { ticketDoneAt: Date.now() } : {}),
+        }));
+      else if (d.type === "new-monitor") {
+        setMonitorSeed({ repo: job.repo });
+        setMonitorEdit("new");
+      }
+      else if (d.type === "reopened") await patchJob(job.id, (j) => addIncident(j, "reopened", Date.now()));
       else if (d.type === "manual-done") await patchJob(job.id, { manualDone: [...job.manualDone, job.workflow.stages[d.stage].id] });
-      else await patchJob(job.id, { closed: true });
+      else await patchJob(job.id, { closed: true, closedAt: Date.now() });
     } catch (e) {
       setError(String(e));
     }
@@ -546,7 +587,12 @@ export default function App() {
       const tab = tabs.find((t) => t.id === id);
       if (!tab) return;
       selectTab(tab);
-      if (r.job) void addJob({ ...r.job.job, cwd: tabDir(tab) }).catch((e) => setError(String(e)));
+      if (r.job) {
+        const wt = (worktrees[r.repo] ?? []).find((w) => w.path === tabDir(tab));
+        // The main checkout holds whatever branch is out, not the job's own.
+        const branch = wt && !wt.isMain ? (wt.branch ?? undefined) : undefined;
+        void addJob({ ...r.job.job, cwd: tabDir(tab), ...(branch ? { branch } : {}) }).catch((e) => setError(String(e)));
+      }
       if (r.how === "send") sendMonitorPrompt(id, r.prompt);
       else {
         invoke("pty_write", { id, data: bracketedPaste(r.prompt) }).catch((e) => setError(String(e)));
@@ -560,7 +606,7 @@ export default function App() {
       async (path) => {
         setNotice(null);
         setAutoBranches((b) => ({ ...b, [path]: { repo: r.repo, branch: name } }));
-        if (r.job) void addJob({ ...r.job.job, cwd: path }).catch((e) => setError(String(e)));
+        if (r.job) void addJob({ ...r.job.job, cwd: path, branch: name }).catch((e) => setError(String(e)));
         // A workflow can be missing in a new worktree: git does not carry files it ignores. Say so instead of failing quietly.
         if (r.workflow) {
           const lib = await invoke<{ items: { kind: string; name: string }[] }>("library_list", { scope: "repo", repo: path }).catch(() => null);
@@ -663,6 +709,17 @@ export default function App() {
     flowLinks,
     linkAction,
   } = useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError });
+
+  // ---------- Job trace: look up each job's ticket and merge request with the Integrations tools ----------
+  const jobTrace = useJobTrace({ jobs, patch: patchJob, jobRuns, jira: config?.jira ?? null, worktrees, monitors: monitors.monitors, lastRun: monitors.lastRun, snapshots: monitors.snapshots });
+  const [closingJob, setClosingJob] = useState<string | null>(null);
+  const [monitorSeed, setMonitorSeed] = useState<{ repo: string } | null>(null);
+  const monitoredRepos = useMemo(() => [...new Set(monitors.monitors.filter((m) => m.on && ["issue", "review", "ci"].includes(m.kind)).map((m) => m.repo))], [monitors.monitors]);
+  // What a stage reported, and each failed stage run, are written into the job: the run records are Claude Code's and may go.
+  useEffect(() => {
+    const now = Date.now();
+    for (const j of jobs) if (observe(j, jobStages(j, jobRuns), now)) void patchJob(j.id, (cur) => observe(cur, jobStages(cur, jobRuns), now));
+  }, [jobs, jobRuns]);
 
   const active = shown.find((t) => t.id === activeId);
   const quickRepo = active?.repo ?? null;
@@ -985,6 +1042,7 @@ export default function App() {
                   jobs={jobs}
                   jobRuns={jobRuns}
                   onJob={(job, d) => void doJob(job, d)}
+                  monitoredRepos={monitoredRepos}
                   onFill={(tab, text) => {
                     selectTab(tab);
                     setView("terminal");
@@ -1110,6 +1168,7 @@ export default function App() {
           <MonitorDialog
             repos={recent}
             edit={monitorEdit === "new" ? null : monitorEdit}
+            seed={monitorEdit === "new" ? monitorSeed : null}
             cfg={{ jira: config?.jira ?? null, sentry: config?.sentry ?? null }}
             ready={{
               jira: toolsReady.jira && !!config?.jira,
@@ -1130,7 +1189,7 @@ export default function App() {
               setMonitorEdit(null);
               openSettings("integrations");
             }}
-            onClose={() => setMonitorEdit(null)}
+            onClose={() => (setMonitorEdit(null), setMonitorSeed(null))}
           />
         )}
         {newPaneOpen && (
@@ -1176,6 +1235,26 @@ export default function App() {
             void openRepo();
           }}
         />
+        {closingJob && jobs.find((j) => j.id === closingJob) && (
+          <CloseTicketDialog
+            job={jobs.find((j) => j.id === closingJob)!}
+            jobRuns={jobRuns}
+            jira={config?.jira ?? null}
+            onClose={() => setClosingJob(null)}
+            onFill={typeIntoJob}
+            via={closeViaFor(framework, jobs.find((j) => j.id === closingJob)!.repo)}
+            onVia={(v) => void saveFramework({ ...framework, closeVia: { ...framework.closeVia, [jobs.find((j) => j.id === closingJob)!.repo]: v } }).catch((e) => setError(String(e)))}
+            onClosed={(job, doneStatus) =>
+              void patchJob(job.id, (j) => ({
+                closed: true,
+                closedAt: Date.now(),
+                doneStatus,
+                ticketDoneAt: Date.now(),
+                checks: { ...(j.checks ?? { at: Date.now() }), ticket: { key: j.ticket, state: tr("đã đóng"), done: true, url: j.checks?.ticket?.url } },
+              })).then(() => jobTrace.refresh({ ...job, closed: true }))
+            }
+          />
+        )}
         <RunWorkflowDialog
           target={runTarget}
           repos={recent}

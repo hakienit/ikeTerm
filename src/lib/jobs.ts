@@ -1,5 +1,6 @@
 import type { FrameworkWorkflow, Role, Stage } from "./framework.ts";
 import { stageName } from "./stageScript.ts";
+import type { JobTrace } from "./trace.ts";
 
 type Say = (key: string, params?: Record<string, string | number>) => string;
 
@@ -26,9 +27,9 @@ export type Job = {
   /** Manual stages the user marked done. */
   manualDone: string[];
   closed: boolean;
-};
+} & JobTrace;
 
-export function newJob(p: { id: string; workflow: FrameworkWorkflow; roles: Role[]; agents: Record<string, string | null>; repo: string; cwd: string | null; task: string; ticket: string; at: number }): Job {
+export function newJob(p: { id: string; workflow: FrameworkWorkflow; roles: Role[]; agents: Record<string, string | null>; repo: string; cwd: string | null; task: string; ticket: string; at: number; branch?: string }): Job {
   const used = new Set(p.workflow.stages.flatMap((s) => [...s.steps.map((x) => x.role), ...(s.fixLoop ? [s.fixLoop.fixer] : [])]));
   return {
     id: p.id,
@@ -43,6 +44,7 @@ export function newJob(p: { id: string; workflow: FrameworkWorkflow; roles: Role
     approved: [],
     manualDone: [],
     closed: false,
+    ...(p.branch ? { branch: p.branch } : {}),
   };
 }
 
@@ -187,7 +189,15 @@ export type JobDo =
   | { type: "approve"; stage: number }
   | { type: "reject"; stage: number }
   | { type: "manual-done"; stage: number }
-  | { type: "close" };
+  | { type: "close" }
+  | { type: "refresh" }
+  | { type: "live"; result: "pass" | "fail" }
+  | { type: "close-ticket" }
+  | { type: "reopened" }
+  | { type: "link"; kind: "ticket" | "mr" | "branch"; value: string }
+  | { type: "ask-ticket" }
+  | { type: "ticket-state"; done: boolean }
+  | { type: "new-monitor" };
 export type JobAction = { label: string; do: JobDo };
 
 /**

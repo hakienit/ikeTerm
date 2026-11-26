@@ -19,6 +19,7 @@ import {
   type FlowColumn,
 } from "@/lib/agentFlow";
 import { tr } from "@/lib/i18n";
+import { QualityPanel } from "@/components/QualityPanel";
 import { JobBar, JobButtons, JobStrip, jobLabel, jobQuote, jobView, needsYouJob, type JobView } from "@/components/JobPanel";
 import { activeGate, type GateRule, type GateView } from "@/lib/gates";
 import type { Job, JobDo, RunLike } from "@/lib/jobs";
@@ -78,6 +79,8 @@ type Props = {
   jobs?: Job[];
   jobRuns?: RunLike[];
   onJob?: (job: Job, d: JobDo) => void;
+  /** Repos that have a running Monitor of kind issue, review or ci: the others get the button that makes one. */
+  monitoredRepos?: string[];
 };
 
 /** When the session's latest prompt was sent, from its transcript (ms), or null. */
@@ -245,14 +248,15 @@ export function AgentsBoard(props: Props) {
   const { tabs, repo, agents, worktrees, queued, activity, onOpen, onStop, onSend, onError, tasksOf, onTasks } = props;
   const now = useNow();
   const [scope, setScope] = useState<"all" | "repo">("all");
-  const [layout, setLayout] = useState<"list" | "board">(() => {
+  const [layout, setLayout] = useState<"list" | "board" | "quality">(() => {
     try {
-      return localStorage.getItem(LAYOUT_KEY) === "board" ? "board" : "list";
+      const saved = localStorage.getItem(LAYOUT_KEY);
+      return saved === "board" || saved === "quality" ? saved : "list";
     } catch {
       return "list";
     }
   });
-  const pickLayout = (next: "list" | "board") => {
+  const pickLayout = (next: "list" | "board" | "quality") => {
     setLayout(next);
     try {
       localStorage.setItem(LAYOUT_KEY, next);
@@ -373,6 +377,7 @@ export function AgentsBoard(props: Props) {
         initialGate={!!selected?.gate}
         gate={jobOf(tab) ? null : gateOf(tab)}
         job={jobOf(tab)}
+        hasMonitor={props.monitoredRepos ? props.monitoredRepos.includes(tab.repo ?? "") : true}
         onJob={(job, d) => props.onJob?.(job, d)}
         onFill={(text) => props.onFill?.(tab, text)}
         now={now}
@@ -616,10 +621,10 @@ export function AgentsBoard(props: Props) {
   }));
   return (
     <div className="absolute inset-0 overflow-auto bg-background p-4">
-      <div className={cn("mx-auto flex flex-col gap-4", layout === "list" && "max-w-6xl")}>
+      <div className={cn("mx-auto flex flex-col gap-4", layout !== "board" && "max-w-6xl")}>
         <div className="flex flex-wrap items-center gap-3">
           <div role="group" aria-label={tr("Cách xem")} className="inline-flex rounded-lg border p-0.5">
-            {(["list", "board"] as const).map((l) => (
+            {(["list", "board", "quality"] as const).map((l) => (
               <button
                 key={l}
                 type="button"
@@ -627,7 +632,7 @@ export function AgentsBoard(props: Props) {
                 onClick={() => pickLayout(l)}
                 className="rounded-md px-3 py-1 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
               >
-                {l === "list" ? tr("Danh sách") : tr("Board")}
+                {l === "list" ? tr("Danh sách") : l === "board" ? tr("Board") : tr("Chất lượng")}
               </button>
             ))}
           </div>
@@ -658,6 +663,7 @@ export function AgentsBoard(props: Props) {
         </div>
         {layout === "list" && groups.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có session nào khớp bộ lọc.")}</p>}
         {layout === "board" && board()}
+        {layout === "quality" && <QualityPanel jobs={props.jobs ?? []} jobRuns={props.jobRuns ?? []} monitoredRepos={props.monitoredRepos} onDo={(job, d) => props.onJob?.(job, d)} />}
         {layout === "list" &&
           groups.map((g) => {
             const name = g.repo ? basename(g.repo) : tr("Không thuộc repo");
@@ -789,6 +795,7 @@ type FlowProps = {
   onFill: (text: string) => void;
   /** The job of ikeTerm's own workflow running in this tab, and its buttons. */
   job: JobView | null;
+  hasMonitor?: boolean;
   onJob: (job: Job, d: JobDo) => void;
   now: number;
   branch: string | null;
@@ -919,7 +926,7 @@ function SessionFlow(p: FlowProps) {
           {p.open}
         </span>
       </div>
-      {p.job && <JobStrip v={p.job} onDo={p.onJob} />}
+      {p.job && <JobStrip v={p.job} onDo={p.onJob} hasMonitor={p.hasMonitor} />}
       {p.gate && (
         <div role="group" aria-label={tr("Gate")} className="flex flex-wrap items-center gap-2 px-4 pt-2.5 text-xs">
           <span className="text-muted-foreground">Gate</span>

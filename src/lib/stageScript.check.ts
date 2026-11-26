@@ -53,6 +53,13 @@ eq(a.calls[0].opts.phase, "Spec and plan", "agents are grouped under the stage's
 eq([a.result.ikeJob, a.result.ikeStage, a.result.status, a.result.gate, a.result.rounds, a.result.blockingLeft], ["a1b2c3", wf.stages[0].id, "GATE", "Approve the spec and the plan", 0, 0], "a stage with a gate ends at GATE");
 eq(a.result.results.map((r: any) => r.role), ["Business Analyst", "Solution Architect"], "results are by role");
 
+// the trace: steps may report branch, commit, mr and liveTest; the stage result carries them merged, flat at the top
+const traced = await run(spec, (_c, n) => ({ summary: "ok", findings: [], ...(n === 1 ? { trace: { branch: "feat/csv", commit: "9f3c2ab" } } : { trace: { mr: "482" } }) }));
+eq(Object.fromEntries(Object.entries(traced.result.trace).sort()), { branch: "feat/csv", commit: "9f3c2ab", mr: "482" }, "the trace of the steps is merged into the result");
+eq(traced.calls[0].prompt.includes("return them in trace"), true, "the prompt asks for the trace");
+eq(Object.keys(traced.calls[0].opts.schema.properties.trace.properties), ["branch", "commit", "mr", "liveTest", "report"], "the trace schema");
+eq((await run(spec, () => ({ summary: "ok", findings: [] }))).result.trace, {}, "no trace reported: an empty one");
+
 // a bound role runs as the repo's agent, which keeps its own model and effort; the role's instruction is still added
 const bound = await run(stageScript(wf, 0, ctx({ agentFor: (id) => (id === "ba" ? "product-analyst" : null) })), () => ({ summary: "ok", findings: [] }));
 eq([bound.calls[0].opts.agentType, bound.calls[0].opts.model, bound.calls[0].opts.effort], ["product-analyst", undefined, undefined], "a bound role: the repo agent, no model or effort of ours");

@@ -49,7 +49,9 @@ export type FrameworkWorkflow = { id: string; name: string; description: string;
 /** The agent a repo has (a `.claude/agents` name) that stands for a role in that repo. */
 export type Binding = { repo: string; role: string; agent: string };
 
-export type Framework = { version: 1; roles: Role[]; workflows: FrameworkWorkflow[]; bindings: Binding[] };
+/** How a repo's tickets are closed by default: the Claude tab is asked, or ikeTerm does it with Integrations. */
+export type CloseVia = "claude" | "integration";
+export type Framework = { version: 1; roles: Role[]; workflows: FrameworkWorkflow[]; bindings: Binding[]; closeVia?: Record<string, CloseVia> };
 
 export const MAX_FIX_ROUNDS = 5;
 export const emptyFramework = (): Framework => ({ version: 1, roles: [], workflows: [], bindings: [] });
@@ -73,6 +75,8 @@ export function suggestAgent(role: Pick<Role, "keys">, agents: string[]): string
     .sort((x, y) => y.hits - x.hits || x.a.length - y.a.length || x.a.localeCompare(y.a));
   return scored[0]?.a ?? null;
 }
+
+export const closeViaFor = (fw: Pick<Framework, "closeVia">, repo: string): CloseVia => fw.closeVia?.[repo] ?? "claude";
 
 export function bindingFor(fw: Framework, repo: string, role: string): string | null {
   return fw.bindings.find((b) => b.repo === repo && b.role === role)?.agent ?? null;

@@ -66,6 +66,7 @@ const RUNNER = `const RESULT = {
   properties: {
     summary: { type: "string" },
     findings: { type: "array", items: { type: "object", properties: { severity: { type: "string", enum: ["blocker", "high", "medium", "low"] }, text: { type: "string" } }, required: ["severity", "text"] } },
+    trace: { type: "object", properties: { branch: { type: "string" }, commit: { type: "string" }, mr: { type: "string" }, liveTest: { type: "string", enum: ["pass", "fail"] }, report: { type: "string" } } },
   },
   required: ["summary", "findings"],
 };
@@ -77,6 +78,7 @@ function stepPrompt(step, extra) {
     "Task:\\n" + step.task,
     extra,
     "Return a short summary and every finding with a severity (blocker, high, medium or low). Return no findings when you found none.",
+    "When your work made or found any of these, also return them in trace: branch (the git branch), commit (the hash), mr (the merge request number or URL), liveTest (pass or fail, only after you tested the deployed site) and report (a URL of the test report). Leave out what you do not have. Never guess a value.",
   ].filter(Boolean).join("\\n\\n");
 }
 function options(step, label) {
@@ -115,6 +117,7 @@ return {
   gate: STAGE.gate || null,
   rounds: round,
   blockingLeft: left,
+  trace: Object.assign({}, ...results.map((r) => (r && r.trace) || {})),
   results: results.map((r, i) => ({ role: STAGE.steps[i].label, summary: r ? r.summary : null, findings: r ? r.findings : [] })),
 };
 `;
