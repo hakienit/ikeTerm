@@ -2,6 +2,8 @@
 // list with the last run. A new item or a changed state is an event; the template decides which ones to report.
 // Pure code, no Tauri: src/lib/monitor.check.ts runs it under node.
 
+import type { GiveHow, WorkflowChoice } from "./assign.ts";
+
 export type MonitorKind = "issue" | "review" | "ci" | "error" | "local" | "cron" | "agent" | "custom";
 export type MonitorTool = "jira" | "gitlab" | "github" | "sentry" | "cron" | "shell" | "agent";
 
@@ -27,14 +29,22 @@ export type Monitor = {
   template: string;
   /** Events of several runs within this many seconds go out as one prompt. 0 or missing: each run on its own. */
   batchSec?: number;
+  /** An issue monitor that gives each new issue to an agent by itself: off unless the user turned it on. */
+  assign?: AutoAssign;
 };
 
+/**
+ * Automatic assignment: a new issue gets a worktree and a tab like "give to an agent" does, with this workflow and this way
+ * of giving the prompt; at most `max` of them run at once, and a new issue over the cap stays in the inbox.
+ */
+export type AutoAssign = { on: boolean; how: GiveHow; choice: WorkflowChoice; max: number };
 export type Item = { id: string; state: string; title: string; url?: string; author?: string };
 export type Snapshot = Record<string, { state: string; title: string }>;
 export type Change = { item: Item; from: string | null };
-export type Line = { text: string; url?: string };
+/** `item` is the issue behind an issue monitor's line: what "give to an agent" works from. */
+export type Line = { text: string; url?: string; item?: { id: string; title: string; /** First seen on this run, not a change of an issue already known. */ fresh: boolean } };
 
-export type EventStatus = "sent" | "queued" | "held" | "baseline" | "error";
+export type EventStatus = "sent" | "queued" | "held" | "baseline" | "error" | "assigned";
 export type MonitorEvent = { id: string; monitorId: string; at: number; text: string; url?: string; status: EventStatus; target?: string };
 
 /** The Jira site set up in Settings › Integrations. The token sits in the keychain under `jiraSecret(host)`. */

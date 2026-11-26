@@ -68,11 +68,17 @@ export async function dryRun(m: Monitor, cfg: Integrations): Promise<Item[]> {
  * Monitors and what they found, saved in ~/.iketerm/monitors.json. Every 15 s each due monitor runs once (never two runs of
  * one monitor at a time); new and changed items go to `deliver`, which sends them to the target tab or says to hold them.
  */
-export function useMonitors(cfg: Integrations, deliver: (m: Monitor, prompt: string) => EventStatus, notify: (m: Monitor, count: number) => void) {
+export function useMonitors(
+  cfg: Integrations,
+  deliver: (m: Monitor, prompt: string) => EventStatus,
+  notify: (m: Monitor, count: number) => void,
+  /** Gives a new issue to an agent by itself, for a monitor that was set to: true when it did (the line is then not sent as a prompt). */
+  claim?: (m: Monitor, line: Line) => boolean,
+) {
   const [store, setStore] = useState<Store>(EMPTY);
   const loaded = useRef(false);
-  const live = useRef({ store, cfg, deliver, notify });
-  live.current = { store, cfg, deliver, notify };
+  const live = useRef({ store, cfg, deliver, notify, claim });
+  live.current = { store, cfg, deliver, notify, claim };
   const running = useRef(new Set<string>());
 
   useEffect(() => {
@@ -87,7 +93,21 @@ export function useMonitors(cfg: Integrations, deliver: (m: Monitor, prompt: str
   }, [json]);
 
   /** Sends lines as one prompt now: to the tab, or to the inbox when `deliver` holds them. */
-  function send(m: Monitor, lines: Line[], at: number) {
+  function send(m: Monitor, all: Line[], at: number) {
+    // New issues that the app gives to an agent by itself are not also sent as a prompt.
+    const claimed = m.assign?.on ? all.filter((l) => l.item?.fresh && live.current.claim?.(m, l)) : [];
+    if (claimed.length) {
+      setStore((s) => ({
+        ...s,
+        pending: (() => {
+          const { [m.id]: _, ...rest } = s.pending;
+          return rest;
+        })(),
+        events: [...claimed.map((l) => ({ id: crypto.randomUUID(), monitorId: m.id, at, text: l.text, url: l.url, status: "assigned" as const })), ...s.events].slice(0, MAX_EVENTS),
+      }));
+    }
+    const lines = all.filter((l) => !claimed.includes(l));
+    if (lines.length === 0) return;
     const prompt = buildPrompt(m, lines, TOOL_NAME[m.tool], basename(m.repo));
     const status = live.current.deliver(m, prompt);
     live.current.notify(m, lines.length);
@@ -141,7 +161,7 @@ export function useMonitors(cfg: Integrations, deliver: (m: Monitor, prompt: str
         next = found.next;
         lines = byAuthor(found.changes, m)
           .filter((c) => t.wants(c, m))
-          .map((c) => ({ text: t.describe(c), url: c.item.url }));
+          .map((c) => ({ text: t.describe(c), url: c.item.url, ...(m.kind === "issue" ? { item: { id: c.item.id, title: c.item.title, fresh: c.from === null } } : {}) }));
         if (!prev) {
           const text = tr("Lần chạy đầu: {count} item ghi làm mốc, không gửi", { count: Object.keys(next).length });
           setStore((s) => ({

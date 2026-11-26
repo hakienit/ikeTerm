@@ -18,6 +18,8 @@ export type Fake = {
   framework?: string | null;
   /** What `skill_body` answers, by `scope:name`; a skill not listed is gone. */
   skillBodies?: Record<string, string>;
+  /** What `assign_load` returns: the JSON text of the given tickets. */
+  assign?: string | null;
   /** The saved jobs of ikeTerm's own workflows, as the JSON text `jobs_load` answers. */
   jobs?: string | null;
   /** What `claude_accounts` lists. */
@@ -352,6 +354,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       claude_setup: () => state.setup ?? [],
       runs_dir: () => "/data/runs",
       job_write_script: (a) => `/data/runs/${a.job}/stage-${a.stage}.js`,
+      assign_load: () => state.assign ?? null,
+      assign_save: (a) => ((state.assign = a.json), null),
       jobs_load: () => state.jobs ?? null,
       jobs_save: (a) => ((state.jobs = a.json), null),
       framework_load: () => state.framework ?? null,

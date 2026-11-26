@@ -25,7 +25,7 @@ const quote = (s: string) => {
   return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 };
 
-function jiraRequest(jira: JiraConfig, path: string, body?: unknown): Request {
+export function jiraRequest(jira: JiraConfig, path: string, body?: unknown): Request {
   const api = `https://${jira.host}/rest/api/${jira.flavor === "cloud" ? 3 : 2}${path}`;
   const lines = [
     `url = ${quote(api)}`,

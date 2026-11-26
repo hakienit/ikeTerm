@@ -123,7 +123,10 @@ export function ToolStep({ c }: { c: MonitorDialogState }) {
 
 /** Step 5: the Claude tab it sends to, and how: now, queued, or held in the inbox. */
 export function TargetStep({ c }: { c: MonitorDialogState }) {
-  const { m, param, risky, set, skipsPermissions, step, tabs, targetTab } = c;
+  const { m, param, risky, set, skipsPermissions, step, tabs, targetTab, workflows } = c;
+  const assign = m.assign;
+  const setAssign = (patch: Partial<NonNullable<typeof assign>>) =>
+    set({ assign: { on: false, how: "fill", choice: workflows?.[0] ? { source: "iketerm", id: workflows[0].id } : { source: "lead" }, max: 2, ...assign, ...patch } });
   return (
     <>
       {step === 4 && (
@@ -211,6 +214,53 @@ export function TargetStep({ c }: { c: MonitorDialogState }) {
                   )}
             </AlertDescription>
           </Alert>
+          {m.kind === "issue" && (
+            <div role="group" aria-label={tr("Tự giao việc")} className="grid gap-2 rounded-xl border p-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={!!assign?.on} onChange={(e) => setAssign({ on: e.target.checked })} />
+                {tr("Tự giao việc cho issue mới")}
+              </label>
+              <p className="text-xs text-muted-foreground">
+                {tr("Mỗi issue mới tự tạo worktree và tab như \"Giao cho agent\", không cần bấm. Tắt mặc định. Issue vượt giới hạn nằm lại trong Hộp thư.")}
+              </p>
+              {assign?.on && (
+                <div className="grid gap-2">
+                  <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
+                    <div className="grid gap-1.5">
+                      <Label>{tr("Workflow")}</Label>
+                      <Select
+                        value={assign.choice.source === "iketerm" ? assign.choice.id : "lead"}
+                        options={[...(workflows ?? []).map((w) => [w.id, w.name] as [string, string]), ["lead", tr("Gửi việc cho lead của repo")] as [string, string]]}
+                        onChange={(v) => setAssign({ choice: v === "lead" ? { source: "lead" } : { source: "iketerm", id: v } })}
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label>{tr("Cách giao")}</Label>
+                      <Select
+                        value={assign.how}
+                        options={[
+                          ["fill", tr("Điền prompt, chờ tôi Enter")],
+                          ["send", tr("Gửi luôn")],
+                          ["empty", tr("Chỉ mở tab trống")],
+                        ]}
+                        onChange={(v) => setAssign({ how: v as "fill" | "send" | "empty" })}
+                      />
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs">
+                    {tr("Tối đa")}
+                    <Input type="number" min={1} max={10} className="w-16" aria-label={tr("Số việc chạy cùng lúc")} value={assign.max} onChange={(e) => setAssign({ max: Math.max(1, Math.min(10, Number(e.target.value) || 1)) })} />
+                    {tr("việc chạy cùng lúc")}
+                  </label>
+                  {assign.how === "send" && (
+                    <p role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2 py-1 text-xs text-state-waiting">
+                      {tr("Rủi ro: chữ trong issue đi thẳng vào agent mà bạn chưa đọc.")}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </>

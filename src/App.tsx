@@ -47,9 +47,18 @@ import { useJobTrace } from "@/lib/useJobTrace";
 import { addIncident, numberOf, observe, ticketRef, validBranch } from "@/lib/trace";
 import { closeViaFor } from "@/lib/framework";
 import { CloseTicketDialog } from "@/components/CloseTicketDialog";
+import { TasksView } from "@/components/TasksView";
+import { readTicket } from "@/lib/useTickets";
+import { taskText, type Ticket, type TicketDetail, type TicketSource } from "@/lib/tickets";
 import { SkillDialog } from "@/components/SkillDialog";
 import { withSkill } from "@/lib/skillPrompt";
 import { readSkills, skillsOf } from "@/lib/skillTexts";
+import { assignKey, ticketBranch, uniqueName } from "@/lib/tickets";
+import { assignedTo, record as recordAssign, runningAuto } from "@/lib/assign";
+import { composeRun } from "@/lib/composeRun";
+import type { Line, Monitor } from "@/lib/monitor";
+import { workflowProblems } from "@/lib/framework";
+import { useAssignments } from "@/lib/useAssignments";
 import { agentPid, attachCommand, attachTabFor, attachTitle, attachable, repoOfCwd, tabCwd } from "@/lib/attach";
 import { jobStages, manualPrompt, prevResult, rejectPrompt, stagePrompt, type Job, type JobDo, type RunLike } from "@/lib/jobs";
 import { stageScript } from "@/lib/stageScript";
@@ -162,6 +171,7 @@ export default function App() {
   const { rules: gateRules, save: saveGateRules } = useGateRules();
   const { fw: framework, save: saveFramework, restore: restoreFramework } = useFramework();
   const { jobs, add: addJob, patch: patchJob } = useJobs();
+  const { store: assigns, update: updateAssigns, peek: peekAssigns } = useAssignments();
   /** The active tab's repo workflows for the quick actions panel, left out where the repo's lead picks them. */
   const [quickWorkflows, setQuickWorkflows] = useState<{ name: string; description: string }[]>([]);
 
@@ -534,9 +544,11 @@ export default function App() {
   }
 
   /** Runs a workflow (or a plain task for a repo's lead) in a new worktree or an open Claude tab, as the run dialog chose. */
-  function runWorkflow(r: WorkflowRun) {
-    setSettingsOpen(false);
-    setView("terminal");
+  function runWorkflow(r: WorkflowRun, quiet = false) {
+    if (!quiet) {
+      setSettingsOpen(false);
+      setView("terminal");
+    }
     // A run of an ikeTerm workflow: its first script is written before the prompt that names it can be sent.
     const script = r.job?.script;
     const ready = script
@@ -651,6 +663,85 @@ export default function App() {
     }
   }
 
+  /** Copies a prompt for the user to paste later (an empty tab was asked for). */
+  function copyPrompt(text: string) {
+    navigator.clipboard.writeText(text).then(
+      () => setNotice(tr("Đã chép prompt vào clipboard."), "success"),
+      () => setError(tr("Không chép được prompt vào clipboard.")),
+    );
+  }
+
+  /** Remembers that a ticket was given, and the workflow chosen for the repo. */
+  function giveRecord(r: WorkflowRun, cwd: string | null) {
+    const auto = !!r.assign?.auto;
+    const ticket = r.assign?.ticket;
+    if (!ticket) {
+      void updateAssigns((s) => ({ ...s, lastWorkflow: { ...s.lastWorkflow, [r.repo]: r.choice } })).catch((e) => setError(String(e)));
+      return;
+    }
+    void updateAssigns((s) => recordAssign(s, { key: assignKey(r.repo, ticket), repo: r.repo, ticket, at: Date.now(), how: r.how, ...(r.job ? { jobId: r.job.job.id } : {}), ...(cwd ? { cwd } : {}), ...(auto ? { auto } : {}) }, r.choice)).catch((e) => setError(String(e)));
+  }
+
+  /** Gives a ticket to an agent: the run dialog opens on its repo with the ticket's text, the workflow last chosen there, and a worktree name from the ticket. */
+  function giveTicket(t: Ticket, detail: TicketDetail | null, repo: string) {
+    const key = assignKey(repo, t.key);
+    setRunTarget({
+      repo,
+      ticket: t.key,
+      task: taskText(t, detail?.body ?? ""),
+      choice: assigns.lastWorkflow[repo],
+      branch: ticketBranch(t.key, t.title),
+      assignedAt: assignedTo(assigns, key)?.at ?? null,
+    });
+  }
+
+  /** The title of an issue monitor's item without the id the monitor put in front of it. */
+  const issueTitle = (item: { id: string; title: string }) => (item.title.startsWith(item.id) ? item.title.slice(item.id.length).trim() : item.title);
+  const issueSource = (m: Monitor): TicketSource => (m.tool === "jira" ? "jira" : m.tool === "gitlab" ? "gitlab" : "github");
+
+  /** "Giao cho agent" on a Monitor's inbox line: the issue's text is read with its tool, then the dialog opens. */
+  function giveFromMonitor(m: Monitor, item: { id: string; title: string }, url?: string) {
+    const source = issueSource(m);
+    const ticket: Ticket = { key: item.id, title: issueTitle(item), url: url ?? "", state: "", source, repo: source === "jira" ? null : m.repo, labels: [] };
+    readTicket(m.repo, config?.jira ?? null, source, item.id).then(
+      (d) => giveTicket(ticket, d, m.repo),
+      () => giveTicket(ticket, null, m.repo),
+    );
+  }
+
+  /**
+   * An issue monitor set to give new issues to agents by itself: a fresh issue under the cap that was not given before gets
+   * a worktree and a tab, with the workflow and way chosen for the monitor. Returns true when the issue is taken (given, or
+   * given before); false leaves it to the inbox. The text of the issue is read first, and is only typed unless the monitor
+   * was set to send it.
+   */
+  function claimIssue(m: Monitor, line: Line): boolean {
+    const a = m.assign;
+    if (!a?.on || !line.item) return false;
+    const key = assignKey(m.repo, line.item.id);
+    const now = peekAssigns();
+    if (assignedTo(now, key)) return true;
+    const openCwds = new Set(tabs.map((t) => tabDir(t)).filter((d): d is string => !!d));
+    if (runningAuto(now, jobs, openCwds) >= a.max) return false;
+    const source = issueSource(m);
+    const title = issueTitle(line.item);
+    // Recorded at once, so the same run does not give it twice; the worktree comes after the text is read.
+    void updateAssigns((s) => recordAssign(s, { key, repo: m.repo, ticket: line.item!.id, at: Date.now(), how: a.how, auto: true }, a.choice));
+    readTicket(m.repo, config?.jira ?? null, source, line.item.id)
+      .catch(() => null)
+      .then(async (d) => {
+        const res = await composeRun({ framework, repo: m.repo, choice: a.choice, task: taskText({ key: line.item!.id, title, url: line.url ?? "" }, d?.body ?? ""), ticket: line.item!.id, how: a.how, branch: ticketBranch(line.item!.id, title), auto: true, say: tr });
+        if ("error" in res) throw new Error(res.error);
+        runWorkflow(res.run, true);
+      })
+      .catch((e) => {
+        // Not given after all: the record is dropped, so the issue can be given by hand.
+        void updateAssigns((s) => ({ ...s, assignments: s.assignments.filter((x) => x.key !== key) }));
+        setError(tr("Không tự giao được {key}: {error}", { key: line.item!.id, error: String(e) }));
+      });
+    return true;
+  }
+
   function deliver(r: WorkflowRun) {
     if (r.where.kind === "tab") {
       const id = r.where.tabId;
@@ -663,19 +754,25 @@ export default function App() {
         const branch = wt && !wt.isMain ? (wt.branch ?? undefined) : undefined;
         void addJob({ ...r.job.job, cwd: tabDir(tab), ...(branch ? { branch } : {}) }).catch((e) => setError(String(e)));
       }
-      if (r.how === "send") sendMonitorPrompt(id, r.prompt);
+      giveRecord(r, tabDir(tab));
+      if (r.how === "empty") copyPrompt(r.prompt);
+      else if (r.how === "send") sendMonitorPrompt(id, r.prompt);
       else {
         invoke("pty_write", { id, data: bracketedPaste(r.prompt) }).catch((e) => setError(String(e)));
         terminals.get(id)?.focus();
       }
       return;
     }
-    const name = autoName((worktrees[r.repo] ?? []).map((w) => basename(w.path)));
+    const used = (worktrees[r.repo] ?? []).flatMap((w) => [basename(w.path), w.branch ?? ""]);
+    // A ticket names its own worktree and branch; ikeTerm must not rename it after the session's title later.
+    const name = r.assign?.branch ? uniqueName(r.assign.branch, used) : autoName(used);
     setNotice(tr("Đang tạo workspace {name}…", { name }));
-    createTask(r.repo, name, name, r.prompt, { submit: r.how === "send" }).then(
+    createTask(r.repo, name, name, r.how === "empty" ? "" : r.prompt, { submit: r.how === "send" }).then(
       async (path) => {
         setNotice(null);
-        setAutoBranches((b) => ({ ...b, [path]: { repo: r.repo, branch: name } }));
+        if (!r.assign?.branch) setAutoBranches((b) => ({ ...b, [path]: { repo: r.repo, branch: name } }));
+        giveRecord(r, path);
+        if (r.how === "empty") copyPrompt(r.prompt);
         if (r.job) void addJob({ ...r.job.job, cwd: path, branch: name }).catch((e) => setError(String(e)));
         // A workflow can be missing in a new worktree: git does not carry files it ignores. Say so instead of failing quietly.
         if (r.workflow) {
@@ -778,7 +875,7 @@ export default function App() {
     officeMonitorEvents,
     flowLinks,
     linkAction,
-  } = useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError, noPrompt: (id) => !!rawTabs.find((t) => t.id === id)?.attach });
+  } = useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError, noPrompt: (id) => !!rawTabs.find((t) => t.id === id)?.attach, claim: claimIssue });
 
   // ---------- Job trace: look up each job's ticket and merge request with the Integrations tools ----------
   const jobTrace = useJobTrace({ jobs, patch: patchJob, jobRuns, jira: config?.jira ?? null, worktrees, monitors: monitors.monitors, lastRun: monitors.lastRun, snapshots: monitors.snapshots });
@@ -1089,6 +1186,17 @@ export default function App() {
                   />
                 </Suspense>
               )}
+              {view === "tasks" && (
+                <TasksView
+                  active
+                  repos={recent}
+                  jira={config?.jira ?? null}
+                  monitors={monitors.monitors}
+                  lastRun={monitors.lastRun}
+                  assigns={assigns}
+                  onAssign={giveTicket}
+                />
+              )}
               {view === "agents" && (
                 <AgentsBoard
                   tabs={agentTabs}
@@ -1177,6 +1285,7 @@ export default function App() {
               onNew={() => setMonitorEdit("new")}
               onEdit={setMonitorEdit}
               onSend={sendInbox}
+              onAssign={giveFromMonitor}
               tabsOf={monitorTabsOf}
               onClose={toggleMonitor}
             />
@@ -1245,6 +1354,7 @@ export default function App() {
             repos={recent}
             edit={monitorEdit === "new" ? null : monitorEdit}
             seed={monitorEdit === "new" ? monitorSeed : null}
+            workflows={framework.workflows.filter((w) => workflowProblems(w, framework.roles).length === 0).map((w) => ({ id: w.id, name: w.name }))}
             cfg={{ jira: config?.jira ?? null, sentry: config?.sentry ?? null }}
             ready={{
               jira: toolsReady.jira && !!config?.jira,
@@ -1346,6 +1456,7 @@ export default function App() {
           repos={recent}
           claudeTabs={claudeTabs}
           onClose={() => setRunTarget(null)}
+          onFetchTicket={(repo, input) => readTicket(repo, config?.jira ?? null, null, input)}
           onRun={runWorkflow}
           framework={framework}
         />

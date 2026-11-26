@@ -51,6 +51,18 @@ pub fn jobs_save(app: AppHandle, json: String) -> Result<(), String> {
     write_atomic(&data_dir(&app)?.join("jobs.json"), &json)
 }
 
+/// Tickets given to agents (what was given, and the workflow last chosen for each repo), as the page wrote them. Kept in
+/// ikeTerm's data folder, never in a repo.
+#[tauri::command(async)]
+pub fn assign_load(app: AppHandle) -> Result<Option<String>, String> {
+    Ok(fs::read_to_string(data_dir(&app)?.join("assignments.json")).ok())
+}
+
+#[tauri::command]
+pub fn assign_save(app: AppHandle, json: String) -> Result<(), String> {
+    write_atomic(&data_dir(&app)?.join("assignments.json"), &json)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

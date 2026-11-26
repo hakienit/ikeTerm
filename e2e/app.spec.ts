@@ -4194,3 +4194,82 @@ test("the background-tasks panel and Jump-to open a background session as a tab 
   await page.getByRole("option", { name: /other/ }).click();
   await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data)).toContain("claude attach 9a8b7c6d\r");
 });
+
+// ---------- Item 6: giving tickets to agents ----------
+const ghTasks = {
+  "git remote get-url": "git@github.com:o/r.git",
+  "issue list": [{ number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", state: "OPEN", labels: [{ name: "bug" }] }],
+  "issue view 12": { number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", body: "Steps: upload a 2 GB file." },
+};
+const openTasks = async (page: Page) => page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Việc", exact: true }).click();
+
+test("the Tasks pane lists tickets read with gh, shows the text, and giving one opens the dialog with its text and a worktree name from the ticket", async ({ page }) => {
+  await boot(page, { exec: ghTasks, agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  await openTasks(page);
+  const row = page.getByRole("button", { name: /#12/ }).first();
+  await expect(row).toContainText("Crash khi tải file lớn", { timeout: 8000 });
+  await expect(page.getByRole("region", { name: "Chi tiết việc" })).toContainText("Steps: upload a 2 GB file.");
+  await expect(page.getByRole("region", { name: "Chi tiết việc" })).toContainText("Nội dung do người khác viết");
+  // the lookups are programs with arguments, read-only
+  const execs = (await callsTo(page, "monitor_exec")).map((c) => c.args.argv.join(" "));
+  expect(execs.some((e) => e.startsWith("gh issue list --state open --limit 50 --assignee @me"))).toBe(true);
+  expect(execs.some((e) => /^gh issue (close|comment|edit)/.test(e))).toBe(false);
+  await page.getByRole("button", { name: "Giao cho agent…" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Ticket")).toHaveValue("#12");
+  await expect(dialog.getByRole("textbox").last()).toHaveValue(/Crash khi tải file lớn \(#12\)\nhttps:\/\/github.com\/o\/r\/issues\/12\n\nSteps: upload a 2 GB file\./);
+  await dialog.getByRole("checkbox", { name: /Gửi việc dạng văn bản thường cho lead/ }).check();
+  await dialog.getByRole("button", { name: "Gửi cho lead" }).click();
+  // a worktree named after the ticket, and the assignment kept
+  await expect.poll(async () => (await callsTo(page, "worktree_add")).map((c) => c.args.name)).toEqual(["issue-12-crash-khi-tai-file-lon"]);
+  await expect.poll(async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json).assignments.map((a: any) => a.key)).toEqual(["/r/app|#12"]);
+});
+
+test("a ticket already given says so when it is given again", async ({ page }) => {
+  const store = JSON.stringify({ version: 1, assignments: [{ key: "/r/app|#12", repo: "/r/app", ticket: "#12", at: Date.parse("2026-11-28T09:00:00Z"), how: "fill" }], lastWorkflow: {}, jiraRepo: {} });
+  await boot(page, { exec: ghTasks, assign: store });
+  await openTasks(page);
+  await expect(page.getByRole("button", { name: /#12/ }).first()).toContainText("đã giao", { timeout: 8000 });
+  await page.getByRole("button", { name: "Giao cho agent…" }).click();
+  await expect(page.getByRole("dialog").getByRole("note")).toContainText("Ticket này đã giao ngày");
+});
+
+const issueMonitor = (over: object = {}) => ({ id: "m1", name: "Issues", repo: "/r/app", kind: "issue", tool: "github", params: { events: "new" }, everySec: 15, on: true, target: null, deliver: "inbox", whenClosed: "hold", template: "{{events}}", ...over });
+
+test("an issue event in the Monitor inbox can be given to an agent from its card", async ({ page }) => {
+  const line = { text: "Mới: #12 Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", item: { id: "#12", title: "#12 Crash khi tải file lớn", fresh: true } };
+  await boot(page, {
+    exec: ghTasks,
+    monitorsJson: JSON.stringify({ monitors: [issueMonitor()], snapshots: { m1: { "#12": { state: "|0", title: "#12 Crash khi tải file lớn" } } }, lastRun: { m1: Date.now() + 3_600_000 }, errors: {}, events: [], inbox: [{ id: "i1", monitorId: "m1", at: Date.now(), lines: [line], prompt: "x" }] }),
+  });
+  await page.getByRole("button", { name: /^Monitor/ }).first().click({ timeout: 15000 });
+  await page.getByRole("tab", { name: /Hộp thư/ }).or(page.getByRole("button", { name: /^Hộp thư/ })).first().click();
+  await page.getByRole("button", { name: "Giao cho agent…" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Ticket")).toHaveValue("#12", { timeout: 8000 });
+  await expect(dialog.getByRole("textbox").last()).toHaveValue(/Crash khi tải file lớn \(#12\)/);
+});
+
+test("a Monitor set to give new issues by itself makes a worktree and records it, and an issue over the cap stays in the inbox", async ({ page }) => {
+  const assign = { on: true, how: "empty", choice: { source: "lead" }, max: 1 };
+  await boot(page, {
+    exec: {
+      ...ghTasks,
+      "issue list": [
+        { number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", labels: [], comments: [], author: { login: "x" } },
+        { number: 13, title: "Another bug", url: "https://github.com/o/r/issues/13", labels: [], comments: [], author: { login: "x" } },
+      ],
+    },
+    monitorsJson: JSON.stringify({ monitors: [issueMonitor({ assign })], snapshots: { m1: {} }, lastRun: {}, errors: {}, events: [], inbox: [] }),
+  });
+  // one is given, the cap of 1 holds the other back
+  await expect.poll(async () => (await callsTo(page, "worktree_add")).length, { timeout: 15000 }).toBe(1);
+  const saved = async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json);
+  await expect.poll(async () => (await saved()).assignments.filter((a: any) => a.auto).length).toBe(1);
+  expect((await callsTo(page, "worktree_add"))[0].args.name).toMatch(/^issue-1[23]-/);
+  expect((await callsTo(page, "worktree_add")).length).toBe(1);
+  // the issue the cap held back waits in the inbox for the user
+  await expect(page.getByRole("button", { name: "Monitor, 1 việc cần xem" })).toBeVisible({ timeout: 8000 });
+  // an empty tab was asked for: nothing is typed, the prompt is on the clipboard
+  expect((await callsTo(page, "pty_write")).some((c) => String(c.args.data).includes("Crash khi tải file lớn"))).toBe(false);
+});

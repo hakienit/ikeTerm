@@ -4,7 +4,7 @@ import { stuckNote } from "@/components/AgentStatus";
 import { KIND_META, clock, everyText, monitorSummary } from "@/components/MonitorPanel";
 import { basename } from "@/lib/worktrees";
 import { tr } from "@/lib/i18n";
-import { jiraSecret, sentrySecret, TOOL_NAME, type Monitor } from "@/lib/monitor";
+import { jiraSecret, sentrySecret, TOOL_NAME, type Line, type Monitor } from "@/lib/monitor";
 import { notifyDone, notifyOn } from "@/lib/notify";
 import { submitPrompt } from "@/lib/paste";
 import { isClaudeCommand } from "@/lib/session";
@@ -23,6 +23,8 @@ type Deps = {
   setError: (message: string | null) => void;
   /** A tab that must never be sent a prompt by the app: a Shell tab attached to a background session may be a plain shell. */
   noPrompt?: (tabId: string) => boolean;
+  /** Gives a new issue to an agent for a monitor set to: true when it took the issue (it is then not sent as a prompt). */
+  claim?: (m: Monitor, line: Line) => boolean;
 };
 
 /**
@@ -30,7 +32,7 @@ type Deps = {
  * else queued), hold it in the inbox, or open a tab; an agent tab reaching a state fires the agent monitors. Also what
  * the sidebar, the Monitor dialog and the Office show of them.
  */
-export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError, noPrompt }: Deps) {
+export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError, noPrompt, claim }: Deps) {
   const [monitorEdit, setMonitorEdit] = useState<Monitor | "new" | null>(null);
   const [toolsReady, setToolsReady] = useState({ glab: false, gh: false, jira: false, sentry: false });
   // Checked again each time the dialog opens, so a sign-in done meanwhile counts.
@@ -85,6 +87,7 @@ export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, 
     (m, count) => {
       if (!document.hasFocus() && notifyOn("done")) notifyDone(tr("Monitor {name}: {count} sự kiện", { name: m.name, count })).catch(console.error);
     },
+    claim,
   );
   function sendInbox(item: InboxItem, tabId?: string) {
     const m = monitors.monitors.find((x) => x.id === item.monitorId);

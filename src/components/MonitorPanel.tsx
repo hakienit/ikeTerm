@@ -127,13 +127,14 @@ function Timeline<T extends { id: string; at: number }>({ items, row }: { items:
   ));
 }
 
-const STATUS_LABEL: Record<EventStatus, string> = { sent: "Đã gửi", queued: "Chờ tab rảnh", held: "Trong hộp thư", baseline: "Ghi mốc", error: "Lỗi" };
+const STATUS_LABEL: Record<EventStatus, string> = { sent: "Đã gửi", queued: "Chờ tab rảnh", held: "Trong hộp thư", baseline: "Ghi mốc", error: "Lỗi", assigned: "Đã giao cho agent" };
 const STATUS_CLASS: Record<EventStatus, string> = {
   sent: "text-state-busy",
   queued: "text-state-waiting",
   held: "text-primary",
   baseline: "text-muted-foreground",
   error: "text-state-error",
+  assigned: "text-state-busy",
 };
 
 type Props = {
@@ -142,13 +143,15 @@ type Props = {
   onEdit: (m: Monitor) => void;
   /** Sends an inbox item to its target tab, or to `tabId`. */
   onSend: (item: InboxItem, tabId?: string) => void;
+  /** Gives the issue behind an inbox line to an agent. */
+  onAssign?: (monitor: Monitor, item: { id: string; title: string }, url?: string) => void;
   /** Open Claude tabs of a repo, for "Tab khác". */
   tabsOf: (repo: string) => { id: string; title: string }[];
   onClose: () => void;
 };
 
 /** Right panel of the Terminal and Agents views: monitors by project, what they sent, and what waits in the inbox. */
-export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, tabsOf, onClose }: Props) {
+export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, tabsOf, onClose }: Props) {
   const { width, handle } = usePanelWidth("iketerm.monitorWidth", "right", 400, 320, 640);
   const [tab, setTab] = useState<"list" | "events" | "inbox">("list");
   const [filter, setFilter] = useState("");
@@ -377,6 +380,11 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, tabsOf, onC
                         {item.lines.map((l, i) => (
                           <div key={i} className="text-[13px] leading-snug break-words">
                             {l.text}
+                            {l.item && onAssign && (
+                              <Button variant="outline" size="xs" className="ml-2 align-middle" onClick={() => onAssign(m, l.item!, l.url)}>
+                                {tr("Giao cho agent…")}
+                              </Button>
+                            )}
                           </div>
                         ))}
                         <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">

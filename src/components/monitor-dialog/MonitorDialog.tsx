@@ -109,7 +109,7 @@ export function MonitorDialog(props: Props) {
 }
 
 /** The monitor wizard's state: the monitor being made or edited, the step, what each step may go on with, and the test run. */
-export function useMonitorDialog({ repos, edit, seed, cfg, ready, tabsOf, skipsPermissions, onSave, onSettings, onClose }: Props) {
+export function useMonitorDialog({ repos, edit, seed, workflows = [], cfg, ready, tabsOf, skipsPermissions, onSave, onSettings, onClose }: Props) {
   const [step, setStep] = useState(edit ? 3 : seed ? 1 : 0);
   const [m, setM] = useState<Monitor>(
     () =>
@@ -240,6 +240,7 @@ export function useMonitorDialog({ repos, edit, seed, cfg, ready, tabsOf, skipsP
     step,
     tabs,
     tabsOf,
+    workflows,
     targetTab,
   };
 }

@@ -91,6 +91,8 @@ export type Props = {
   edit: Monitor | null;
   /** A new monitor that starts with this repo chosen and the wizard on its kind step. */
   seed?: { repo: string } | null;
+  /** ikeTerm's workflows an issue monitor may run its new issues with. */
+  workflows?: { id: string; name: string }[];
   cfg: Integrations;
   /** Signed-in state of each tool; Jira counts once a site and its token are saved. */
   ready: Record<MonitorTool, boolean>;

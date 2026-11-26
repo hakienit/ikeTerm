@@ -134,6 +134,8 @@ pub fn run() {
             library::framework_load,
             library::framework_save,
             jobs::runs_dir,
+            jobs::assign_load,
+            jobs::assign_save,
             library::skills_dir,
             library::skill_body,
             library::skill_import,

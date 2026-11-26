@@ -11,8 +11,10 @@ import { refKey, skillRefsFor } from "@/lib/roleSkills";
 import { readSkills, skillsOf, type ReadSkills } from "@/lib/skillTexts";
 import { tr } from "@/lib/i18n";
 import { workflowPrompt } from "@/lib/workflowPrompt";
+import { taskText } from "@/lib/tickets";
 import { basename } from "@/lib/worktrees";
 import { cn } from "@/lib/utils";
+import type { GiveHow, WorkflowChoice } from "@/lib/assign";
 import type { Library, Tab } from "@/types";
 
 /** What the dialog asks for: where the prompt goes and how. The prompt is already built. */
@@ -20,9 +22,12 @@ export type WorkflowRun = {
   repo: string;
   prompt: string;
   where: { kind: "new" } | { kind: "tab"; tabId: string };
-  how: "fill" | "send";
+  how: GiveHow;
   /** The workflow this run starts, so a new worktree can be checked for it (null: the task goes to the repo's lead). */
   workflow: string | null;
+  /** The workflow this run chose, remembered for the repo; and the ticket it was given for, with the worktree name it suggests. */
+  choice: WorkflowChoice;
+  assign?: { ticket: string; branch: string | null; auto?: boolean };
   /** A run of one of ikeTerm's own workflows: the job to keep, and the first stage's script to write before the prompt goes. */
   job?: { job: Job; script: { stage: number; source: string } | null };
 };
@@ -33,6 +38,15 @@ export type RunTarget = {
   workflow?: string | null;
   /** An open Claude tab to run in. Without it the run opens a new worktree. */
   tabId?: string | null;
+  /** A ticket given to an agent: the dialog opens with its key and text filled in. */
+  ticket?: string;
+  task?: string;
+  /** The workflow last chosen for this repo. */
+  choice?: WorkflowChoice;
+  /** The worktree and branch name a ticket suggests. */
+  branch?: string | null;
+  /** The ticket was already given: the dialog says so. */
+  assignedAt?: number | null;
 };
 
 type Props = {
@@ -45,6 +59,8 @@ type Props = {
   onRun: (run: WorkflowRun) => void;
   /** ikeTerm's own roles, workflows and role bindings. */
   framework: Framework;
+  /** Reads a ticket's title and text from its key or link, for the "from the ticket" button. */
+  onFetchTicket?: (repo: string, input: string) => Promise<{ title: string; body: string; url: string; key: string } | null>;
 };
 
 const option = "flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5 py-2 has-checked:border-ring has-checked:bg-muted/50";
@@ -66,7 +82,7 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
  * is the prompt sent. The user picks where (a new worktree or an open Claude tab) and whether it is typed for them to
  * check or sent at once. ikeTerm never types an approval or a mode command for the user.
  */
-export function RunWorkflowDialog({ target, repos, claudeTabs, onClose, onRun, framework }: Props) {
+export function RunWorkflowDialog({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTicket }: Props) {
   return (
     <Dialog open={target !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-xl">
@@ -79,6 +95,7 @@ export function RunWorkflowDialog({ target, repos, claudeTabs, onClose, onRun, f
             onClose={onClose}
             onRun={onRun}
             framework={framework}
+            onFetchTicket={onFetchTicket}
           />
         )}
       </DialogContent>
@@ -86,21 +103,23 @@ export function RunWorkflowDialog({ target, repos, claudeTabs, onClose, onRun, f
   );
 }
 
-function Form({ target, repos, claudeTabs, onClose, onRun, framework }: Omit<Props, "target"> & { target: RunTarget }) {
+function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTicket }: Omit<Props, "target"> & { target: RunTarget }) {
   const [repo, setRepo] = useState(target.repo && repos.includes(target.repo) ? target.repo : (repos[0] ?? ""));
   const [lib, setLib] = useState<Library>({ items: [], orchestration: null });
-  const [workflow, setWorkflow] = useState(target.workflow ?? "");
-  const [task, setTask] = useState("");
+  const [workflow, setWorkflow] = useState(target.workflow ?? (target.choice?.source === "repo" ? target.choice.id : ""));
+  const [task, setTask] = useState(target.task ?? "");
   const tabsOfRepo = claudeTabs.filter((t) => t.repo === repo && !t.exited);
   const [where, setWhere] = useState<"new" | "tab">(target.tabId ? "tab" : "new");
   const [tabId, setTabId] = useState(target.tabId ?? "");
-  const [how, setHow] = useState<"fill" | "send">("fill");
+  const [how, setHow] = useState<GiveHow>("fill");
   /** Send the task as plain text to the repo's lead. Starts on when the repo seems to orchestrate itself; the user decides. */
-  const [toLead, setToLead] = useState<boolean | null>(null);
+  const [toLead, setToLead] = useState<boolean | null>(target.choice?.source === "lead" ? true : null);
   /** The repo's own workflows, or the ones ikeTerm owns (stages of roles, one script per stage). */
-  const [source, setSource] = useState<"repo" | "iketerm">("repo");
-  const [ownId, setOwnId] = useState("");
-  const [ticket, setTicket] = useState("");
+  const [source, setSource] = useState<"repo" | "iketerm">(target.choice?.source === "iketerm" ? "iketerm" : "repo");
+  const [ownId, setOwnId] = useState(target.choice?.source === "iketerm" ? target.choice.id : "");
+  const [ticket, setTicket] = useState(target.ticket ?? "");
+  const [fetching, setFetching] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [runsDir, setRunsDir] = useState("~/.iketerm/runs");
   const jobId = useMemo(() => newId(), []);
   const startedAt = useMemo(() => Date.now(), []);
@@ -207,6 +226,8 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework }: Omit<Pro
       prompt,
       where: where2 === "tab" && tab ? { kind: "tab", tabId: tab.id } : { kind: "new" },
       how,
+      choice: lead ? { source: "lead" } : own && ownPicked ? { source: "iketerm", id: ownPicked.id } : { source: "repo", id: picked?.name ?? "" },
+      assign: target.ticket || ticket.trim() ? { ticket: ticket.trim(), branch: target.branch ?? null } : undefined,
       workflow: lead || own ? null : (picked?.name ?? null),
       job: job ? { job, script: firstScript ? { stage: 1, source: firstScript } : null } : undefined,
     });
@@ -347,14 +368,47 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework }: Omit<Pro
           </label>
         </Step>
         <Step n={2} title={own ? tr("Ticket (tuỳ chọn) và việc cần làm") : tr("Việc cần làm")}>
-          {own && (
-            <Input
-              aria-label={tr("Ticket")}
-              value={ticket}
-              onChange={(e) => setTicket(e.target.value)}
-              placeholder={tr("Mã hoặc link ticket, ví dụ TB-214")}
-              className="mb-1.5 max-w-72"
-            />
+          {(own || target.ticket !== undefined) && (
+            <div className="mb-1.5 flex flex-wrap items-center gap-2">
+              <Input
+                aria-label={tr("Ticket")}
+                value={ticket}
+                onChange={(e) => setTicket(e.target.value)}
+                placeholder={tr("Mã hoặc link ticket, ví dụ TB-214")}
+                className="max-w-72"
+              />
+              {onFetchTicket && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={!ticket.trim() || fetching === ticket}
+                  onClick={() => {
+                    setFetching(ticket);
+                    onFetchTicket(repo, ticket.trim())
+                      .then((t) => {
+                        if (t) {
+                          setTicket(t.key);
+                          setTask(taskText(t, t.body));
+                        } else setFetchError(tr("Không đọc được ticket này."));
+                      })
+                      .catch((e) => setFetchError(String(e)))
+                      .finally(() => setFetching(null));
+                  }}
+                >
+                  {tr("Lấy từ ticket")}
+                </Button>
+              )}
+              {fetchError && <span className="text-xs text-state-error">{fetchError}</span>}
+            </div>
+          )}
+          {target.assignedAt ? (
+            <span role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2 py-1 text-xs text-state-waiting">
+              {tr("Ticket này đã giao ngày {date}. Chạy tiếp sẽ tạo thêm một lần giao mới.", { date: new Date(target.assignedAt).toLocaleString() })}
+            </span>
+          ) : null}
+          {(ticket.trim() !== "" || target.ticket !== undefined) && (
+            <span className="text-[11.5px] text-muted-foreground">{tr("Nội dung ticket do người khác viết: đọc trước khi gửi, agent nhận nó như một phần của prompt.")}</span>
           )}
           <Textarea autoFocus rows={3} value={task} onChange={(e) => setTask(e.target.value)} placeholder={tr("Việc agent cần làm")} />
         </Step>
@@ -403,6 +457,13 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework }: Omit<Pro
             <span className="grid text-[12.5px]">
               {tr("Gửi ngay")}
               <span className="text-[11.5px] text-muted-foreground">{tr("Prompt đi luôn. Dùng khi bạn đã biết prompt đúng.")}</span>
+            </span>
+          </label>
+          <label className={option}>
+            <input type="radio" name="how" className="mt-1" checked={how === "empty"} onChange={() => setHow("empty")} />
+            <span className="grid text-[12.5px]">
+              {tr("Chỉ mở tab trống")}
+              <span className="text-[11.5px] text-muted-foreground">{tr("Không gõ gì vào tab; prompt được chép vào clipboard để bạn dán khi muốn.")}</span>
             </span>
           </label>
         </Step>
