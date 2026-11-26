@@ -56,6 +56,7 @@ import { readSkills, skillsOf } from "@/lib/skillTexts";
 import { assignKey, ticketBranch, uniqueName } from "@/lib/tickets";
 import { assignedTo, record as recordAssign, runningAuto } from "@/lib/assign";
 import { composeRun } from "@/lib/composeRun";
+import { linkRecord, type Session } from "@/lib/taskBoard";
 import type { Line, Monitor } from "@/lib/monitor";
 import { workflowProblems } from "@/lib/framework";
 import { useAssignments } from "@/lib/useAssignments";
@@ -682,6 +683,13 @@ export default function App() {
     void updateAssigns((s) => recordAssign(s, { key: assignKey(r.repo, ticket), repo: r.repo, ticket, at: Date.now(), how: r.how, ...(r.job ? { jobId: r.job.job.id } : {}), ...(cwd ? { cwd } : {}), ...(auto ? { auto } : {}) }, r.choice)).catch((e) => setError(String(e)));
   }
 
+  /** Links a session that runs in its own folder to a ticket: an assignment in that folder, and the ticket on a job there that has none. */
+  function linkSession(session: Session, ticket: Ticket, repo: string) {
+    void updateAssigns((s) => recordAssign(s, linkRecord(repo, ticket.key, session.cwd, Date.now()), null)).catch((e) => setError(String(e)));
+    const job = jobs.find((j) => j.cwd === session.cwd && !j.ticket);
+    if (job) void patchJob(job.id, { ticket: ticket.key }).catch((e) => setError(String(e)));
+  }
+
   /** Gives a ticket to an agent: the run dialog opens on its repo with the ticket's text, the workflow last chosen there, and a worktree name from the ticket. */
   function giveTicket(t: Ticket, detail: TicketDetail | null, repo: string) {
     const key = assignKey(repo, t.key);
@@ -1195,6 +1203,20 @@ export default function App() {
                   lastRun={monitors.lastRun}
                   assigns={assigns}
                   onAssign={giveTicket}
+                  jobs={jobs}
+                  jobRuns={jobRuns}
+                  tabs={agentTabs}
+                  agents={agents}
+                  background={background}
+                  onOpenJob={(card) => {
+                    const cwd = card.given?.cwd ?? card.job?.cwd ?? null;
+                    const tab = tabs.find((t) => cwd !== null && tabDir(t) === cwd);
+                    if (tab) {
+                      selectTab(tab);
+                      setView("terminal");
+                    } else setError(tr("Không thấy tab của việc này. Mở lại tab ở {path}.", { path: cwd ?? "?" }));
+                  }}
+                  onLink={linkSession}
                 />
               )}
               {view === "agents" && (

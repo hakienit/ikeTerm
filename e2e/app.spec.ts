@@ -4273,3 +4273,42 @@ test("a Monitor set to give new issues by itself makes a worktree and records it
   // an empty tab was asked for: nothing is typed, the prompt is on the clipboard
   expect((await callsTo(page, "pty_write")).some((c) => String(c.args.data).includes("Crash khi tải file lớn"))).toBe(false);
 });
+
+test("the Tasks board puts each ticket in a column by where giving it stands, filters what waits for the user, and links a loose session to a ticket", async ({ page }) => {
+  const gate = stageRun(1, { ikeJob: "a1b2c3", ikeStage: featureWf.stages[0].id, status: "GATE", gate: "Approve the spec and the plan", results: [] });
+  const list = [
+    { number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", state: "OPEN", labels: [] },
+    { number: 13, title: "Bộ lọc ngày lệch múi giờ", url: "https://github.com/o/r/issues/13", state: "OPEN", labels: [] },
+  ];
+  const store = JSON.stringify({ version: 1, assignments: [{ key: "/r/app|#12", repo: "/r/app", ticket: "#12", at: Date.now() - 1000, how: "fill", jobId: "a1b2c3" }], lastWorkflow: {}, jiraRepo: {} });
+  await boot(page, {
+    exec: { ...ghTasks, "issue list": list },
+    assign: store,
+    jobs: JSON.stringify([testJob({ ticket: "#12" })]),
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    activity: { s1: { subagents: [], tasks: [], workflows: [gate] } },
+    background: [bgSession({ sessionId: "bg9", id: "9a8b7c6d", pid: null, cwd: "/w/other", name: "loose one" })],
+  });
+  await openClaudeTab(page);
+  await openTasks(page);
+  await page.getByRole("group", { name: "Cách xem việc" }).getByRole("button", { name: "Bảng" }).click();
+  const board = page.getByRole("region", { name: "Bảng việc" });
+  const column = (name: string) => board.getByRole("region", { name, exact: true });
+  await expect(column("Chưa giao")).toContainText("#13", { timeout: 8000 });
+  await expect(column("Chờ duyệt")).toContainText("#12");
+  await expect(column("Chờ duyệt")).toContainText("Approve the spec and the plan");
+  await expect(column("Chưa giao").getByRole("button", { name: "Giao…" })).toBeVisible();
+  // the filter keeps what waits for the user
+  await page.getByRole("button", { name: /^Cần bạn · 1/ }).click();
+  await expect(column("Chưa giao")).not.toContainText("#13");
+  await expect(column("Chờ duyệt")).toContainText("#12");
+  await page.getByRole("button", { name: /^Cần bạn · 1/ }).click();
+  // a session that no ticket is linked to is linked to one by choosing it
+  const loose = board.getByRole("region", { name: "Phiên chưa gắn việc" });
+  await expect(loose).toContainText("loose one");
+  await loose.getByRole("button", { name: "Gắn vào việc…" }).click();
+  await loose.getByLabel("Việc để gắn").selectOption({ index: 1 });
+  await loose.getByRole("button", { name: "Gắn", exact: true }).click();
+  await expect.poll(async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json).assignments.find((a: any) => a.cwd === "/w/other")?.key).toBe("/r/app|#13");
+  await expect(column("Đang làm")).toContainText("#13");
+});

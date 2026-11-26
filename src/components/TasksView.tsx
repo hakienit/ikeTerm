@@ -1,9 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { assignedTo, jiraProject, type AssignStore } from "@/lib/assign";
 import { tr } from "@/lib/i18n";
 import type { JiraConfig, Monitor } from "@/lib/monitor";
+import { JobBar, jobLabel, jobView } from "@/components/JobPanel";
+import type { Job, RunLike } from "@/lib/jobs";
+import { boardOf, COLUMNS, needing, unlinked, type Card, type Column, type Session } from "@/lib/taskBoard";
+import { needsYou, type AgentInfo, type BackgroundSession, type Tab } from "@/types";
+import { tabDir } from "@/lib/worktrees";
 import { assignKey, type Ticket, type TicketDetail, type TicketScope, type TicketSource } from "@/lib/tickets";
 import { safeUrl } from "@/lib/trace";
 import { readTicket, useTickets } from "@/lib/useTickets";
@@ -20,7 +25,20 @@ type Props = {
   assigns: AssignStore;
   /** Gives the ticket to an agent: opens the dialog on this repo with the ticket's text. */
   onAssign: (ticket: Ticket, detail: TicketDetail | null, repo: string) => void;
+  /** The board: jobs and the runs they read, the agent tabs and background sessions, and what the user does with them. */
+  jobs: Job[];
+  jobRuns: RunLike[];
+  tabs: Tab[];
+  agents: Record<string, AgentInfo>;
+  background: BackgroundSession[];
+  /** Brings the tab of a given ticket forward. */
+  onOpenJob: (card: Card) => void;
+  /** Links a session that runs in `cwd` to a ticket. */
+  onLink: (session: Session, ticket: Ticket, repo: string) => void;
 };
+
+const COLUMN_NAME: Record<Column, string> = { todo: "Chưa giao", doing: "Đang làm", review: "Chờ duyệt", done: "Xong" };
+const LAYOUT_KEY = "iketerm.tasksLayout";
 
 const SCOPES: { id: TicketScope; label: string }[] = [
   { id: "assigned", label: "Giao cho tôi" },
@@ -34,14 +52,61 @@ const side = "cursor-pointer rounded-lg px-2 py-1.5 text-left text-[12.5px] aria
  * The tasks of the user, as in Orca's Tasks page: open tickets of Jira, GitHub and GitLab, each with a way to give it to an
  * agent. It reads with the tools of Settings › Integrations and the signed-in gh and glab, and never writes to them.
  */
-export function TasksView({ active, repos, jira, monitors, lastRun, assigns, onAssign }: Props) {
+export function TasksView({ active, repos, jira, monitors, lastRun, assigns, onAssign, jobs, jobRuns, tabs, agents, background, onOpenJob, onLink }: Props) {
   const [scope, setScope] = useState<TicketScope>("assigned");
   const [sources, setSources] = useState<Record<TicketSource, boolean>>({ jira: true, github: true, gitlab: true });
   const [repoFilter, setRepoFilter] = useState("");
+  const [layout, setLayout] = useState<"list" | "board">(() => {
+    try {
+      return localStorage.getItem(LAYOUT_KEY) === "board" ? "board" : "list";
+    } catch {
+      return "list";
+    }
+  });
+  const pickLayout = (next: "list" | "board") => {
+    setLayout(next);
+    try {
+      localStorage.setItem(LAYOUT_KEY, next);
+    } catch {
+      // only a convenience
+    }
+  };
+  const [needOnly, setNeedOnly] = useState(false);
+  const [linking, setLinking] = useState<{ key: string; ticket: string } | null>(null);
   const { tickets, errors, loading, at, reload } = useTickets({ repos, jira, scope, active, monitors, lastRun });
   const repoOf = (t: Ticket) => t.repo ?? assigns.jiraRepo[jiraProject(t.key) ?? ""] ?? repos[0] ?? "";
   const shown = tickets.filter((t) => sources[t.source] && (!repoFilter || repoOf(t) === repoFilter));
   const [pick, setPick] = useState<string | null>(null);
+  const statusOf = (j: Job) => jobView(j, jobRuns).progress.status;
+  // A live background session counts like a tab: work in progress in its folder.
+  const tabStates = [
+    ...tabs.flatMap((t) => (tabDir(t) ? [{ cwd: tabDir(t)!, waiting: needsYou(agents[t.id]) }] : [])),
+    ...background.map((b) => ({ cwd: b.cwd, waiting: b.status === "waiting" })),
+  ];
+  const cards = useMemo(
+    () => boardOf({ tickets: shown, repoOf, assigns, jobs, statusOf, tabs: tabStates, now: Date.now(), repo: repoFilter || undefined }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shown, assigns, jobs, jobRuns, tabs, agents, background, repoFilter],
+  );
+  const visibleCards = needOnly ? needing(cards) : cards;
+  const sessions: Session[] = [
+    ...tabs.flatMap((t) => {
+      const cwd = tabDir(t);
+      return cwd && cwd !== t.repo ? [{ key: t.id, title: t.title, cwd, repo: t.repo, kind: "tab" as const, waiting: needsYou(agents[t.id]) }] : [];
+    }),
+    ...background
+      .filter((b) => b.cwd && !repos.includes(b.cwd))
+      .map((b) => ({
+        key: b.sessionId,
+        title: b.name ?? b.sessionId.slice(0, 8),
+        cwd: b.cwd,
+        repo: repos.find((r) => b.cwd.startsWith(`${r}/`)) ?? null,
+        kind: "background" as const,
+        waiting: b.status === "waiting",
+      })),
+  ];
+  const loose = unlinked(sessions, assigns, jobs);
+  const toLink = cards.filter((c) => !c.given && !c.fromRecord);
   const idOf = (t: Ticket) => `${t.source}|${t.repo ?? ""}|${t.key}`;
   const current = shown.find((t) => idOf(t) === pick) ?? shown[0];
   const [detail, setDetail] = useState<{ id: string; value: TicketDetail | null; error?: string } | null>(null);
@@ -63,9 +128,32 @@ export function TasksView({ active, repos, jira, monitors, lastRun, assigns, onA
 
   return (
     <div className="@container absolute inset-0 overflow-auto bg-background p-4">
-      <div className="mx-auto grid max-w-6xl grid-cols-1 items-start gap-3 @3xl:grid-cols-[13rem_minmax(16rem,1fr)_minmax(18rem,1.2fr)]">
+      <div
+        className={cn(
+          "mx-auto grid max-w-6xl grid-cols-1 items-start gap-3",
+          layout === "list" ? "@3xl:grid-cols-[13rem_minmax(16rem,1fr)_minmax(18rem,1.2fr)]" : "@3xl:grid-cols-[13rem_minmax(0,1fr)] max-w-[88rem]",
+        )}
+      >
         <aside aria-label={tr("Bộ lọc việc")} className="flex flex-col gap-1 rounded-xl border bg-card p-2.5 text-xs">
           <b className="px-1 text-sm">{tr("Việc")}</b>
+          <div role="group" aria-label={tr("Cách xem việc")} className="mt-1 inline-flex w-fit rounded-lg border p-0.5">
+            {(["list", "board"] as const).map((l) => (
+              <button
+                key={l}
+                type="button"
+                aria-pressed={layout === l}
+                onClick={() => pickLayout(l)}
+                className="rounded-md px-2.5 py-0.5 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+              >
+                {l === "list" ? tr("Danh sách") : tr("Bảng")}
+              </button>
+            ))}
+          </div>
+          {layout === "board" && (
+            <Button size="xs" variant="outline" aria-pressed={needOnly} onClick={() => setNeedOnly(!needOnly)} className="mt-1 w-fit">
+              {tr("Cần bạn")} · {needing(cards).length}
+            </Button>
+          )}
           <span className="mt-1 px-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Phạm vi")}</span>
           {SCOPES.map((s) => (
             <button key={s.id} type="button" aria-pressed={scope === s.id} onClick={() => setScope(s.id)} className={side}>
@@ -102,81 +190,199 @@ export function TasksView({ active, repos, jira, monitors, lastRun, assigns, onA
           </span>
         </aside>
 
-        <section aria-label={tr("Danh sách việc")} className="flex flex-col gap-1.5">
-          {errors.map((e) => (
-            <p key={e} role="alert" className="rounded-lg border border-state-error/40 px-2.5 py-1.5 text-xs text-state-error">
-              {e}
-            </p>
-          ))}
-          {shown.length === 0 && !loading && (
-            <p className="rounded-xl border border-dashed p-4 text-xs text-muted-foreground">
-              {tr("Không có việc nào. Cần Jira ở Cài đặt › Tích hợp, hoặc repo GitHub/GitLab có gh/glab đã đăng nhập.")}
-            </p>
-          )}
-          {shown.map((t) => {
-            const a = assignedTo(assigns, assignKey(repoOf(t), t.key));
-            return (
-              <button
-                key={idOf(t)}
-                type="button"
-                aria-current={t === current}
-                data-ticket={t.key}
-                onClick={() => setPick(idOf(t))}
-                className={cn(
-                  "flex cursor-pointer items-start gap-2 rounded-xl border bg-card px-2.5 py-2 text-left hover:bg-muted/40",
-                  t === current && "border-ring",
-                )}
-              >
-                <span className="font-mono text-[11.5px] whitespace-nowrap text-muted-foreground">{t.key}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[12.5px] font-semibold">{t.title}</span>
-                  <span className="block text-[11.5px] text-muted-foreground">
-                    {SOURCE_NAME[t.source]} · {t.repo ? basename(t.repo) : basename(repoOf(t)) || "—"} · {t.state}
-                    {t.labels.length > 0 && ` · ${t.labels.join(", ")}`}
-                  </span>
-                </span>
-                {a && (
-                  <span className="rounded-full border border-state-busy/40 px-2 text-[11px] text-state-busy">
-                    {a.jobId ? tr("đã giao · job {id}", { id: a.jobId }) : tr("đã giao")}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </section>
+        {layout === "list" && (
+          <>
+            <section aria-label={tr("Danh sách việc")} className="flex flex-col gap-1.5">
+              {errors.map((e) => (
+                <p key={e} role="alert" className="rounded-lg border border-state-error/40 px-2.5 py-1.5 text-xs text-state-error">
+                  {e}
+                </p>
+              ))}
+              {shown.length === 0 && !loading && (
+                <p className="rounded-xl border border-dashed p-4 text-xs text-muted-foreground">
+                  {tr("Không có việc nào. Cần Jira ở Cài đặt › Tích hợp, hoặc repo GitHub/GitLab có gh/glab đã đăng nhập.")}
+                </p>
+              )}
+              {shown.map((t) => {
+                const a = assignedTo(assigns, assignKey(repoOf(t), t.key));
+                return (
+                  <button
+                    key={idOf(t)}
+                    type="button"
+                    aria-current={t === current}
+                    data-ticket={t.key}
+                    onClick={() => setPick(idOf(t))}
+                    className={cn(
+                      "flex cursor-pointer items-start gap-2 rounded-xl border bg-card px-2.5 py-2 text-left hover:bg-muted/40",
+                      t === current && "border-ring",
+                    )}
+                  >
+                    <span className="font-mono text-[11.5px] whitespace-nowrap text-muted-foreground">{t.key}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12.5px] font-semibold">{t.title}</span>
+                      <span className="block text-[11.5px] text-muted-foreground">
+                        {SOURCE_NAME[t.source]} · {t.repo ? basename(t.repo) : basename(repoOf(t)) || "—"} · {t.state}
+                        {t.labels.length > 0 && ` · ${t.labels.join(", ")}`}
+                      </span>
+                    </span>
+                    {a && (
+                      <span className="rounded-full border border-state-busy/40 px-2 text-[11px] text-state-busy">
+                        {a.jobId ? tr("đã giao · job {id}", { id: a.jobId }) : tr("đã giao")}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </section>
 
-        <section aria-label={tr("Chi tiết việc")} className="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3">
-          {!current ? (
-            <p className="text-xs text-muted-foreground">{tr("Chọn một việc ở bên trái.")}</p>
-          ) : (
-            <>
-              <h3 className="flex flex-wrap items-center gap-2 text-[15px] font-semibold">
-                {current.key}
-                <span className="rounded-full border px-2 text-[11px] font-normal text-muted-foreground">{current.state}</span>
-              </h3>
-              <div className="text-sm font-medium">{current.title}</div>
-              <p role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2.5 py-1.5 text-xs text-state-waiting">
-                {tr("Nội dung do người khác viết. Đọc trước khi giao: agent nhận nó như một phần của prompt.")}
+            <section aria-label={tr("Chi tiết việc")} className="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3">
+              {!current ? (
+                <p className="text-xs text-muted-foreground">{tr("Chọn một việc ở bên trái.")}</p>
+              ) : (
+                <>
+                  <h3 className="flex flex-wrap items-center gap-2 text-[15px] font-semibold">
+                    {current.key}
+                    <span className="rounded-full border px-2 text-[11px] font-normal text-muted-foreground">{current.state}</span>
+                  </h3>
+                  <div className="text-sm font-medium">{current.title}</div>
+                  <p role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2.5 py-1.5 text-xs text-state-waiting">
+                    {tr("Nội dung do người khác viết. Đọc trước khi giao: agent nhận nó như một phần của prompt.")}
+                  </p>
+                  <pre aria-label={tr("Mô tả")} className="max-h-56 overflow-auto rounded-lg border bg-background p-2.5 font-mono text-xs whitespace-pre-wrap">
+                    {text ? text.value?.body || tr("(không có mô tả)") : detail?.error ? detail.error : tr("Đang đọc…")}
+                  </pre>
+                  {given && <span className="text-xs text-muted-foreground">{tr("Đã giao ngày {date}.", { date: new Date(given.at).toLocaleString() })}</span>}
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" onClick={() => onAssign(current, text?.value ?? null, repoOf(current))}>
+                      {tr("Giao cho agent…")}
+                    </Button>
+                    {safeUrl(current.url) && (
+                      <Button size="sm" variant="outline" asChild>
+                        <a href={safeUrl(current.url)!} target="_blank" rel="noreferrer">
+                          {tr("Mở link")}
+                        </a>
+                      </Button>
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+          </>
+        )}
+        {layout === "board" && (
+          <section aria-label={tr("Bảng việc")} className="grid min-w-0 grid-cols-1 items-start gap-2.5 @3xl:grid-cols-[14rem_repeat(4,minmax(11rem,1fr))]">
+            {errors.map((e) => (
+              <p key={e} role="alert" className="col-span-full rounded-lg border border-state-error/40 px-2.5 py-1.5 text-xs text-state-error">
+                {e}
               </p>
-              <pre aria-label={tr("Mô tả")} className="max-h-56 overflow-auto rounded-lg border bg-background p-2.5 font-mono text-xs whitespace-pre-wrap">
-                {text ? text.value?.body || tr("(không có mô tả)") : detail?.error ? detail.error : tr("Đang đọc…")}
-              </pre>
-              {given && <span className="text-xs text-muted-foreground">{tr("Đã giao ngày {date}.", { date: new Date(given.at).toLocaleString() })}</span>}
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => onAssign(current, text?.value ?? null, repoOf(current))}>
-                  {tr("Giao cho agent…")}
-                </Button>
-                {safeUrl(current.url) && (
-                  <Button size="sm" variant="outline" asChild>
-                    <a href={safeUrl(current.url)!} target="_blank" rel="noreferrer">
-                      {tr("Mở link")}
-                    </a>
-                  </Button>
-                )}
-              </div>
-            </>
-          )}
-        </section>
+            ))}
+            <div role="region" aria-label={tr("Phiên chưa gắn việc")} className="rounded-xl bg-card/60 p-1.5">
+              <h3 className="flex items-center gap-2 px-2 py-1.5 text-[13px] font-semibold">
+                {tr("Phiên chưa gắn việc")}
+                <span className="ml-auto font-normal text-muted-foreground">{loose.length}</span>
+              </h3>
+              {loose.length === 0 && (
+                <p className="rounded-lg border border-dashed px-2 py-3 text-center text-[11.5px] text-muted-foreground">{tr("Mọi phiên đã gắn việc.")}</p>
+              )}
+              {loose.map((x) => (
+                <article key={x.key} aria-label={x.title} className="mb-1.5 grid gap-1 rounded-lg border bg-card px-2.5 py-2 text-xs">
+                  <span className="flex items-center gap-2">
+                    <span aria-hidden className={cn("size-2 rounded-full", x.waiting ? "bg-state-waiting" : "bg-state-busy")} />
+                    <b className="truncate text-[13px]">{x.title}</b>
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {x.repo ? basename(x.repo) : basename(x.cwd)} · {x.kind === "tab" ? tr("tab") : tr("nền")}
+                  </span>
+                  {linking?.key === x.key ? (
+                    <span className="flex gap-1">
+                      <select
+                        aria-label={tr("Việc để gắn")}
+                        className="h-6 min-w-0 flex-1 rounded-md border bg-background px-1 text-xs"
+                        value={linking.ticket}
+                        onChange={(e) => setLinking({ key: x.key, ticket: e.target.value })}
+                      >
+                        <option value="">{tr("Chọn việc…")}</option>
+                        {toLink.map((c) => (
+                          <option key={idOf(c.ticket)} value={idOf(c.ticket)}>
+                            {c.ticket.key} {c.ticket.title}
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        size="xs"
+                        disabled={!linking.ticket}
+                        onClick={() => {
+                          const c = toLink.find((k) => idOf(k.ticket) === linking.ticket);
+                          if (c) onLink(x, c.ticket, x.repo ?? c.repo);
+                          setLinking(null);
+                        }}
+                      >
+                        {tr("Gắn")}
+                      </Button>
+                    </span>
+                  ) : (
+                    <Button size="xs" variant="outline" className="w-fit" disabled={toLink.length === 0} onClick={() => setLinking({ key: x.key, ticket: "" })}>
+                      {tr("Gắn vào việc…")}
+                    </Button>
+                  )}
+                </article>
+              ))}
+            </div>
+            {COLUMNS.map((col) => {
+              const list = visibleCards.filter((c) => c.column === col);
+              return (
+                <div key={col} role="region" aria-label={tr(COLUMN_NAME[col])} className="rounded-xl bg-card/60 p-1.5">
+                  <h3 className="flex items-center gap-2 px-2 py-1.5 text-[13px] font-semibold">
+                    {tr(COLUMN_NAME[col])}
+                    <span className="ml-auto font-normal text-muted-foreground">{list.length}</span>
+                  </h3>
+                  {list.length === 0 && (
+                    <p className="rounded-lg border border-dashed px-2 py-3 text-center text-[11.5px] text-muted-foreground">{tr("Chưa có.")}</p>
+                  )}
+                  {list.map((c) => {
+                    const v = c.job ? jobView(c.job, jobRuns) : null;
+                    return (
+                      <article
+                        key={idOf(c.ticket) + c.repo}
+                        aria-label={`${c.ticket.key} ${c.ticket.title}`}
+                        data-ticket={c.ticket.key}
+                        className={cn(
+                          "mb-1.5 grid gap-1.5 rounded-lg border bg-card px-2.5 py-2 text-xs",
+                          c.needsYou && "border-state-waiting/60 bg-state-waiting/6",
+                        )}
+                      >
+                        <button type="button" className="cursor-pointer text-left" onClick={() => (setPick(idOf(c.ticket)), pickLayout("list"))}>
+                          <span className="font-mono text-[11px] text-muted-foreground">{c.ticket.key}</span>
+                          <span className="block text-[12.5px] font-semibold">{c.ticket.title}</span>
+                        </button>
+                        <span className="text-[11px] text-muted-foreground">
+                          {c.fromRecord ? basename(c.repo) : `${SOURCE_NAME[c.ticket.source]} · ${basename(c.repo) || "—"}`}
+                          {c.ticket.labels.length > 0 && ` · ${c.ticket.labels.join(", ")}`}
+                        </span>
+                        {v && <JobBar v={v} />}
+                        {v && <span className="text-[11px] text-muted-foreground">{jobLabel(v)}</span>}
+                        {!v && c.given && (
+                          <span className="text-[11px] text-muted-foreground">{c.column === "doing" ? tr("tab đang mở") : tr("tab đã đóng")}</span>
+                        )}
+                        <span className="flex gap-1.5">
+                          {!c.given ? (
+                            <Button size="xs" onClick={() => onAssign(c.ticket, null, c.repo)}>
+                              {tr("Giao…")}
+                            </Button>
+                          ) : (
+                            <Button size="xs" variant="outline" onClick={() => onOpenJob(c)}>
+                              {tr("Mở")}
+                            </Button>
+                          )}
+                        </span>
+                      </article>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </section>
+        )}
       </div>
     </div>
   );
