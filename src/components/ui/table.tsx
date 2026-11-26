@@ -3,10 +3,15 @@
 import * as React from "react";
 import { cn } from "cn";
 
-function Table({ className, containerClassName, ...props }: React.ComponentProps<"table"> & { containerClassName?: string }) {
+function Table({
+  className,
+  containerClassName,
+  size = "default",
+  ...props
+}: Omit<React.ComponentProps<"table">, "size"> & { containerClassName?: string; size?: "sm" | "default" | "lg" }) {
   return (
     <div data-slot="table-container" className={cn("relative w-full overflow-x-auto", containerClassName)}>
-      <table data-slot="table" className={cn("w-full caption-bottom text-sm", className)} {...props} />
+      <table data-slot="table" data-size={size} className={cn("group/table w-full caption-bottom text-sm", className)} {...props} />
     </div>
   );
 }
@@ -27,7 +32,10 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   return (
     <tr
       data-slot="table-row"
-      className={cn("border-b transition-colors hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted", className)}
+      className={cn(
+        "border-b transition-colors duration-(--duration-fast) hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted",
+        className,
+      )}
       {...props}
     />
   );
@@ -37,14 +45,26 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   return (
     <th
       data-slot="table-head"
-      className={cn("h-10 px-2 text-left align-middle font-medium whitespace-nowrap text-foreground [&:has([role=checkbox])]:pr-0", className)}
+      className={cn(
+        "h-9 group-data-[size=lg]/table:h-11 group-data-[size=sm]/table:h-7 group-data-[size=sm]/table:px-2 px-3 text-left align-middle text-xs font-medium whitespace-nowrap text-foreground [&:has([role=checkbox])]:pr-0",
+        className,
+      )}
       {...props}
     />
   );
 }
 
 function TableCell({ className, ...props }: React.ComponentProps<"td">) {
-  return <td data-slot="table-cell" className={cn("p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0", className)} {...props} />;
+  return (
+    <td
+      data-slot="table-cell"
+      className={cn(
+        "px-3 py-2 group-data-[size=lg]/table:py-3.5 group-data-[size=sm]/table:px-2 group-data-[size=sm]/table:py-1 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0",
+        className,
+      )}
+      {...props}
+    />
+  );
 }
 
 function TableCaption({ className, ...props }: React.ComponentProps<"caption">) {

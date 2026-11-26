@@ -166,7 +166,7 @@ export function ChangesList({ c }: { c: ChangesState }) {
                             ? closeFile(c.path)
                             : openFile(c.path, "diff", g.key === "staged" ? "staged" : "unstaged")
                         }
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs h-auto p-1"
+                        className="flex h-auto min-w-0 flex-1 items-center justify-start gap-2 p-1 text-left text-xs font-normal"
                       >
                         <span className={cn("w-3 shrink-0 font-mono", COLOR[c.status])}>{c.status}</span>
                         <span className="min-w-0 flex-1 truncate">

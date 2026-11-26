@@ -243,7 +243,7 @@ export function QuickActionsPanel(p: Props) {
                   size="default"
                   disabled={!s || !claude}
                   onClick={() => s && p.onRun(s)}
-                  className="grid grid-cols-[3rem_1fr_auto] items-baseline gap-2 h-auto p-1.5"
+                  className="grid h-auto w-full grid-cols-[3rem_1fr_auto] items-baseline justify-start gap-2 p-1.5 text-left text-xs font-normal"
                 >
                   <time className="text-[11px] text-muted-foreground tabular-nums">{elapsed(r.at, now) || tr("vừa xong")}</time>
                   <span className="truncate">{r.name}</span>

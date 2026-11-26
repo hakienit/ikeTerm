@@ -25,7 +25,7 @@ export function PickSelect({
   placeholder?: string;
   disabled?: boolean;
   className?: string;
-  size?: "sm" | "default";
+  size?: "xs" | "sm" | "default" | "lg";
 }) {
   return (
     <Select value={value === "" ? EMPTY : value} onValueChange={(v) => onChange(v === EMPTY ? "" : v)} disabled={disabled}>
@@ -36,9 +36,9 @@ export function PickSelect({
       >
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
-      <SelectContent position="popper" className="max-h-72">
+      <SelectContent position="popper" size={size} className="max-h-72">
         {options.map(([v, l]) => (
-          <SelectItem key={v || EMPTY} value={v === "" ? EMPTY : v} className="text-xs">
+          <SelectItem key={v || EMPTY} value={v === "" ? EMPTY : v}>
             {l}
           </SelectItem>
         ))}

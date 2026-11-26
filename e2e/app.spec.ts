@@ -4893,9 +4893,84 @@ test("the Tasks list loads the next page when its end comes into view, the toolb
   const list = page.getByRole("region", { name: "Danh sách việc" });
   await expect(list.locator("[data-ticket]")).toHaveCount(50, { timeout: 8000 });
   await expect(page.getByRole("region", { name: "Chi tiết việc" })).toContainText("chưa gắn repo");
+  // the scope choices stay inside the filter column, however long their English names
+  const aside = (await page.getByRole("complementary", { name: "Bộ lọc việc" }).boundingBox())!;
+  const scope = (await page.getByRole("complementary", { name: "Bộ lọc việc" }).getByRole("group", { name: "Phạm vi" }).boundingBox())!;
+  expect(scope.x + scope.width).toBeLessThanOrEqual(aside.x + aside.width);
   await list.locator('[data-ticket="HBA-50"]').scrollIntoViewIfNeeded();
   await expect(list.locator("[data-ticket]")).toHaveCount(60, { timeout: 8000 });
   // after scrolling, the way of looking and the search box are still on screen
   await expect(page.getByRole("group", { name: "Cách xem", exact: true })).toBeInViewport();
   await expect(page.getByRole("textbox", { name: "Tìm việc" })).toBeInViewport();
+});
+
+test("the design system page: tree of rules, tokens and components, each with a canvas, controls, a matrix, code and do/don't", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Design system", exact: true }).click();
+  await settings.getByRole("button", { name: "Mở Design system" }).click();
+  const ds = page.getByRole("region", { name: "Trang Design system" });
+  const tree = ds.getByRole("navigation", { name: "Mục design system" });
+  // Button: the controls change the canvas and the code
+  await expect(ds.getByRole("heading", { name: "Button", level: 1 })).toBeVisible();
+  await expect(ds.getByRole("button", { name: "Chạy workflow" })).toBeVisible();
+  await pick(ds.getByLabel("variant", { exact: true }), "outline");
+  await ds.getByLabel("Chữ", { exact: true }).fill("Huỷ");
+  await expect(ds.getByRole("button", { name: "Huỷ", exact: true })).toBeVisible();
+  const tabs = ds.getByRole("group", { name: "Mục của component" });
+  await tabs.getByRole("button", { name: "Code" }).click();
+  await expect(ds.getByLabel("Code mẫu")).toContainText('variant="outline"');
+  await tabs.getByRole("button", { name: "Variant × size" }).click();
+  await expect(ds.getByRole("button", { name: "destructive" }).first()).toBeVisible();
+  await tabs.getByRole("button", { name: "Nên / Không nên" }).click();
+  await expect(ds.getByText("Hai nút default cạnh nhau")).toBeVisible();
+  // other pages
+  await tree.getByRole("button", { name: "Quy tắc dùng" }).click();
+  await expect(ds.getByRole("heading", { name: "Quy tắc dùng", level: 1 })).toBeVisible();
+  await tree.getByRole("button", { name: "Màu", exact: true }).click();
+  await expect(ds.getByRole("region", { name: "Trạng thái agent" })).toContainText("state-busy");
+  await tree.getByRole("button", { name: "Chuyển động" }).click();
+  await expect(ds.getByRole("region", { name: "Tốc độ" })).toContainText("duration-base");
+  await tree.getByRole("button", { name: "Segmented" }).click();
+  await expect(ds.getByRole("group", { name: "Mẫu Segmented" })).toBeVisible();
+  // the picked option's tint is one shape under it, and it follows a new pick
+  const seg = ds.getByRole("group", { name: "Mẫu Segmented" });
+  const mark = seg.locator('[data-slot="segmented-indicator"]');
+  const at = async (name: string) => (await seg.getByRole("button", { name }).boundingBox())!.x;
+  expect(Math.abs((await mark.boundingBox())!.x - (await at("Danh sách")))).toBeLessThan(2);
+  await seg.getByRole("button", { name: "Bảng" }).click();
+  await expect.poll(async () => Math.abs((await mark.boundingBox())!.x - (await at("Bảng")))).toBeLessThan(2);
+  // sizes are a control of the page: a larger one makes a taller field
+  await tree.getByRole("button", { name: "Input" }).click();
+  const field = ds.getByLabel("Mẫu Input");
+  const h = async () => (await field.boundingBox())!.height;
+  const normal = await h();
+  await pick(ds.getByLabel("size", { exact: true }), "lg");
+  expect(await h()).toBeGreaterThan(normal);
+  await pick(ds.getByLabel("size", { exact: true }), "xs");
+  expect(await h()).toBeLessThan(normal);
+  // the list's rows follow the size of the picker that opens them
+  await tree.getByRole("button", { name: "PickSelect" }).click();
+  const rowH = async (size: string) => {
+    await pick(ds.getByLabel("size", { exact: true }), size);
+    await ds.getByLabel("Mẫu PickSelect").click();
+    const item = page.locator('[data-slot="select-item"]').first();
+    await expect(item).toBeVisible();
+    const box = (await item.boundingBox())!.height;
+    await page.keyboard.press("Escape");
+    await expect(page.locator('[data-slot="select-item"]')).toHaveCount(0);
+    return box;
+  };
+  const small = await rowH("xs");
+  const large = await rowH("lg");
+  expect(large).toBeGreaterThan(small + 6);
+  await tree.getByRole("button", { name: "ChatLog" }).click();
+  await expect(ds.getByText("Sửa lỗi chữ tràn ở thẻ Bảng việc.")).toBeVisible();
+  // search narrows the tree; Esc leaves only this page
+  await ds.getByLabel("Tìm", { exact: true }).fill("badge");
+  await expect(tree.getByRole("button")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(ds).toBeHidden();
+  await expect(settings).toBeVisible();
 });

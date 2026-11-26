@@ -252,7 +252,7 @@ export function TasksView({
             label={tr("Phạm vi")}
             options={SCOPES.map((s) => [s.id, tr(s.label)] as const)}
             size="sm"
-            className="mt-3"
+            className="mt-3 w-full flex-col *:justify-start"
           />
           <span className="mt-3 px-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Nguồn")}</span>
           {(Object.keys(SOURCE_NAME) as TicketSource[]).map((k) => (
@@ -558,7 +558,7 @@ export function TasksView({
                           type="button"
                           variant="ghost"
                           size="default"
-                          className="justify-start gap-0 h-auto p-0"
+                          className="h-auto w-full flex-col items-start justify-start gap-0.5 p-0 text-left font-normal whitespace-normal hover:bg-transparent"
                           onClick={() => (setPick(idOf(c.ticket)), pickLayout("list"))}
                         >
                           <span className="font-mono text-[11px] text-muted-foreground">{c.ticket.key}</span>

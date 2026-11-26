@@ -6,6 +6,15 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  /* Motion: three speeds and one curve for the whole app. Press and hover are fast, popups and folds are base, large moves are slow. */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 260ms;
+  --animate-fold-down: fold-down var(--duration-base) var(--ease-out);
+  --animate-fold-up: fold-up var(--duration-fast) var(--ease-in);
+  --animate-pop: pop var(--duration-fast) var(--ease-out);
   --font-heading: var(--font-sans);
   --font-sans: "Geist Variable", sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
@@ -149,11 +158,40 @@
   width: 6px !important;
   left: 4px !important;
   border-radius: 3px;
-  background: rgb(255 255 255 / 0.14) !important;
+  background: var(--scroll-thumb) !important;
 }
 .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover,
 .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
-  background: rgb(255 255 255 / 0.3) !important;
+  background: var(--scroll-thumb-hover) !important;
+}
+
+/* One scrollbar for the whole app, the same slim rounded slider as the terminal's: 10px track, 6px thumb, no arrows. WebKit
+   (macOS, Linux) and WebView2 (Windows) both read these pseudo-elements; `scrollbar-color` is not set, as Chromium would
+   then ignore them. */
+:root {
+  --scroll-thumb: color-mix(in oklab, var(--foreground) 14%, transparent);
+  --scroll-thumb-hover: color-mix(in oklab, var(--foreground) 30%, transparent);
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--scroll-thumb) padding-box;
+}
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background: var(--scroll-thumb-hover) padding-box;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
 }
 
 @layer base {
@@ -425,4 +463,46 @@
   padding: 1px 5px;
   border-radius: 5px;
   background: var(--muted);
+}
+
+@keyframes fold-down {
+  from {
+    height: 0;
+    opacity: 0;
+  }
+  to {
+    height: var(--radix-collapsible-content-height);
+    opacity: 1;
+  }
+}
+@keyframes fold-up {
+  from {
+    height: var(--radix-collapsible-content-height);
+    opacity: 1;
+  }
+  to {
+    height: 0;
+    opacity: 0;
+  }
+}
+@keyframes pop {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+/* A person who asks their system for less motion gets none: no transitions, no animations. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -9,6 +9,7 @@ import { AgentSection, PresetsSection, SnippetsSection, WorktreeSection } from "
 import { initial, parseEnv, problem } from "@/components/settings/form";
 import type { Framework } from "@/lib/framework";
 import type { GateRule } from "@/lib/gates";
+import { DesignSystemSection } from "@/components/settings/DesignSystem";
 import { Integrations } from "@/components/settings/Integrations";
 import { LibrarySection } from "@/components/settings/Library";
 import type { Job } from "@/lib/jobs";
@@ -173,6 +174,7 @@ export function SettingsPage({
     presets: <PresetsSection form={form} set={set} />,
     snippets: <SnippetsSection form={form} set={set} />,
     assets: <AssetsSection />,
+    design: <DesignSystemSection />,
     about: <AboutSection />,
   };
 
@@ -182,7 +184,7 @@ export function SettingsPage({
       <section
         key={id}
         aria-labelledby={`settings-${id}`}
-        className={cn("flex flex-col gap-4", id !== "usage" && id !== "library" && "[&:not(:has([data-setting-row]))]:hidden")}
+        className={cn("flex flex-col gap-4", id !== "usage" && id !== "library" && id !== "design" && "[&:not(:has([data-setting-row]))]:hidden")}
       >
         <header className="flex flex-col gap-1">
           <h2 id={`settings-${id}`} className="text-lg font-semibold">
@@ -263,10 +265,12 @@ export function SettingsPage({
                   !searching && (section === "assets" || section === "library") ? "max-w-6xl" : "max-w-3xl",
                 )}
               >
-                {searching ? SECTIONS.filter((s) => s.id !== "library").map((s) => sectionView(s.id)) : sectionView(section)}
-                <p data-empty className="hidden text-sm text-muted-foreground">
-                  {tr("Không có cài đặt nào khớp.")}
-                </p>
+                {searching ? SECTIONS.filter((s) => s.id !== "library" && s.id !== "design").map((s) => sectionView(s.id)) : sectionView(section)}
+                {searching && (
+                  <p data-empty className="hidden text-sm text-muted-foreground">
+                    {tr("Không có cài đặt nào khớp.")}
+                  </p>
+                )}
               </div>
             </Query.Provider>
           </div>

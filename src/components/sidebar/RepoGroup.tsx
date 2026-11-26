@@ -160,7 +160,7 @@ export function RepoGroup({
         <Button
           type="button"
           variant="ghost"
-          className="flex min-w-0 flex-1 items-center gap-2.5 h-auto p-2.5"
+          className="flex h-auto min-w-0 flex-1 items-center justify-start gap-2.5 p-2.5 text-left"
           title={path ?? tr("Tab mở ngoài repo")}
           onClick={() => onSelectRepo(path)}
         >
@@ -236,7 +236,7 @@ export function RepoGroup({
                       type="button"
                       variant="ghost"
                       size="default"
-                      className="min-w-0 flex-1 truncate h-auto p-2.5 text-foreground/90"
+                      className="h-auto min-w-0 flex-1 justify-start truncate p-2.5 text-left font-normal text-foreground/90"
                       title={`${w.branch ?? "(detached)"}\n${w.path}\n${tr("Mở hoặc chuyển tới worktree. Chuột phải để xem thêm.")}`}
                       onClick={() => onOpenWorktree(path, w)}
                     >
@@ -279,7 +279,7 @@ export function RepoGroup({
           type="button"
           variant="ghost"
           size="sm"
-          className="ml-4 flex items-center gap-2 h-auto px-3 py-2 text-xs"
+          className="ml-4 flex h-auto items-center justify-start gap-2 px-3 py-2 text-xs font-normal text-muted-foreground"
           aria-expanded={showEmpty}
           onClick={() => setShowEmpty((v) => !v)}
         >
