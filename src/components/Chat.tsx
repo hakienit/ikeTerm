@@ -36,7 +36,7 @@ function chatHtml(text: string): string {
 }
 
 /** A message's text as rich text. Code is highlighted after it shows; a click on Copy or on a link is handled here. */
-const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const html = useMemo(() => chatHtml(text), [text]);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {

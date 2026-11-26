@@ -17,6 +17,9 @@ export type Ticket = {
   /** The repo of a GitHub or GitLab issue; Jira tickets belong to no repo until one is chosen. */
   repo: string | null;
   labels: string[];
+  /** Who the ticket is assigned to, and when it last changed (ISO), when the tracker says. */
+  assignee?: string;
+  updated?: string;
 };
 
 const enc = encodeURIComponent;
@@ -30,13 +33,13 @@ const JQL: Record<TicketScope, string> = {
 export function listRequest(source: TicketSource, env: Env, scope: TicketScope): Request | null {
   if (source === "jira") {
     if (!env.jira) return null;
-    const q = `jql=${enc(JQL[scope])}&fields=summary,status,labels&maxResults=50`;
+    const q = `jql=${enc(JQL[scope])}&fields=summary,status,labels,assignee,updated&maxResults=50`;
     return jiraRequest(env.jira, env.jira.flavor === "cloud" ? `/search/jql?${q}` : `/search?${q}`);
   }
   if (source === "github") {
     if (env.host !== "github") return null;
     const who = scope === "assigned" ? ["--assignee", "@me"] : scope === "created" ? ["--author", "@me"] : [];
-    return { argv: ["gh", "issue", "list", "--state", "open", "--limit", "50", ...who, "--json", "number,title,url,labels,state"] };
+    return { argv: ["gh", "issue", "list", "--state", "open", "--limit", "50", ...who, "--json", "number,title,url,labels,state,assignees,updatedAt"] };
   }
   if (env.host !== "gitlab") return null;
   const gl = { assigned: "assigned_to_me", created: "created_by_me", open: "all" }[scope];
@@ -51,6 +54,8 @@ const json = (text: string): unknown => {
   }
 };
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
+/** Assignee and update time, only when known. */
+const opt = (assignee: string, updated: string) => ({ ...(assignee ? { assignee } : {}), ...(updated ? { updated } : {}) });
 
 /** The tickets a list answer holds. Anything that is not the expected shape gives an empty list. */
 export function parseList(source: TicketSource, env: Env, stdout: string, repo: string | null): Ticket[] {
@@ -67,6 +72,7 @@ export function parseList(source: TicketSource, env: Env, stdout: string, repo: 
         source,
         repo: null,
         labels: Array.isArray(i.fields?.labels) ? i.fields.labels.filter((l: unknown) => typeof l === "string") : [],
+        ...opt(str(i.fields?.assignee?.displayName), str(i.fields?.updated)),
       }));
   }
   const list: any[] = Array.isArray(o) ? o : [];
@@ -81,6 +87,7 @@ export function parseList(source: TicketSource, env: Env, stdout: string, repo: 
         source,
         repo,
         labels: (i.labels ?? []).map((l: any) => str(l?.name)).filter(Boolean),
+        ...opt(str(i.assignees?.[0]?.login), str(i.updatedAt)),
       }));
   return list
     .filter((i) => typeof i?.iid === "number")
@@ -92,6 +99,7 @@ export function parseList(source: TicketSource, env: Env, stdout: string, repo: 
       source,
       repo,
       labels: Array.isArray(i.labels) ? i.labels.filter((l: unknown) => typeof l === "string") : [],
+      ...opt(str(i.assignees?.[0]?.username ?? i.assignee?.username), str(i.updated_at)),
     }));
 }
 

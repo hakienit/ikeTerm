@@ -4201,7 +4201,10 @@ const ghTasks = {
   "issue list": [{ number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", state: "OPEN", labels: [{ name: "bug" }] }],
   "issue view 12": { number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", body: "Steps: upload a 2 GB file." },
 };
-const openTasks = async (page: Page) => page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Việc", exact: true }).click();
+const openTasks = async (page: Page) => {
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Việc", exact: true }).click();
+};
 
 test("the Tasks pane lists tickets read with gh, shows the text, and giving one opens the dialog with its text and a worktree name from the ticket", async ({ page }) => {
   await boot(page, { exec: ghTasks, agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
@@ -4230,7 +4233,9 @@ test("a ticket already given says so when it is given again", async ({ page }) =
   await boot(page, { exec: ghTasks, assign: store });
   await openTasks(page);
   await expect(page.getByRole("button", { name: /#12/ }).first()).toContainText("đã giao", { timeout: 8000 });
-  await page.getByRole("button", { name: "Giao cho agent…" }).click();
+  // the detail says it was given, with its date, and the button gives it again
+  await expect(page.getByRole("region", { name: "Chi tiết việc" })).toContainText("Đã giao");
+  await page.getByRole("button", { name: "Giao lại…" }).click();
   await expect(page.getByRole("dialog").getByRole("note")).toContainText("Ticket này đã giao ngày");
 });
 

@@ -648,14 +648,21 @@ export default function App() {
       else if (d.type === "link") {
         // What the user pastes is checked like what a stage reports: it ends up in a command.
         let next: Job | null = null;
-        if (d.kind === "ticket" && ticketRef(d.value)) next = { ...job, ticket: d.value, checks: job.checks && { ...job.checks, ticket: undefined }, ticketDoneAt: undefined };
+        if (d.kind === "ticket" && ticketRef(d.value))
+          next = { ...job, ticket: d.value, checks: job.checks && { ...job.checks, ticket: undefined }, ticketDoneAt: undefined };
         else if (d.kind === "mr" && numberOf(d.value)) next = { ...job, marks: { ...job.marks, mr: numberOf(d.value)! } };
         else if (d.kind === "branch" && validBranch(d.value)) next = { ...job, branch: d.value };
-        if (!next) return setError(tr("Không nhận ra giá trị này. Ticket: mã như ABC-12, #12 hoặc link issue. MR: số như 482 hoặc link. Nhánh: tên nhánh git."));
+        if (!next)
+          return setError(tr("Không nhận ra giá trị này. Ticket: mã như ABC-12, #12 hoặc link issue. MR: số như 482 hoặc link. Nhánh: tên nhánh git."));
         await patchJob(job.id, { ticket: next.ticket, checks: next.checks, ticketDoneAt: next.ticketDoneAt, marks: next.marks, branch: next.branch });
         await jobTrace.refresh(next);
       } else if (d.type === "ask-ticket")
-        typeInto(tr("Dùng công cụ MCP của tracker, đọc ticket {ticket}: trạng thái hiện tại và lần đổi trạng thái gần nhất. Chỉ đọc, không sửa gì. Báo lại một dòng rồi DỪNG.", { ticket: job.ticket }));
+        typeInto(
+          tr(
+            "Dùng công cụ MCP của tracker, đọc ticket {ticket}: trạng thái hiện tại và lần đổi trạng thái gần nhất. Chỉ đọc, không sửa gì. Báo lại một dòng rồi DỪNG.",
+            { ticket: job.ticket },
+          ),
+        );
       else if (d.type === "ticket-state")
         await patchJob(job.id, (j) => ({
           checks: { ...(j.checks ?? {}), at: Date.now(), ticket: { key: j.ticket, state: d.done ? tr("đã đóng") : tr("đang mở"), done: d.done, by: "tay" } },
@@ -666,8 +673,7 @@ export default function App() {
       else if (d.type === "new-monitor") {
         setMonitorSeed({ repo: job.repo });
         setMonitorEdit("new");
-      }
-      else if (d.type === "reopened") await patchJob(job.id, (j) => addIncident(j, "reopened", Date.now()));
+      } else if (d.type === "reopened") await patchJob(job.id, (j) => addIncident(j, "reopened", Date.now()));
       else if (d.type === "manual-done") await patchJob(job.id, { manualDone: [...job.manualDone, job.workflow.stages[d.stage].id] });
       else await patchJob(job.id, { closed: true, closedAt: Date.now() });
     } catch (e) {
@@ -691,7 +697,22 @@ export default function App() {
       void updateAssigns((s) => ({ ...s, lastWorkflow: { ...s.lastWorkflow, [r.repo]: r.choice } })).catch((e) => setError(String(e)));
       return;
     }
-    void updateAssigns((s) => recordAssign(s, { key: assignKey(r.repo, ticket), repo: r.repo, ticket, at: Date.now(), how: r.how, ...(r.job ? { jobId: r.job.job.id } : {}), ...(cwd ? { cwd } : {}), ...(auto ? { auto } : {}) }, r.choice)).catch((e) => setError(String(e)));
+    void updateAssigns((s) =>
+      recordAssign(
+        s,
+        {
+          key: assignKey(r.repo, ticket),
+          repo: r.repo,
+          ticket,
+          at: Date.now(),
+          how: r.how,
+          ...(r.job ? { jobId: r.job.job.id } : {}),
+          ...(cwd ? { cwd } : {}),
+          ...(auto ? { auto } : {}),
+        },
+        r.choice,
+      ),
+    ).catch((e) => setError(String(e)));
   }
 
   /** Links a session that runs in its own folder to a ticket: an assignment in that folder, and the ticket on a job there that has none. */
@@ -786,7 +807,17 @@ export default function App() {
     readTicket(repo, config?.jira ?? null, source, item.id)
       .catch(() => null)
       .then(async (d) => {
-        const res = await composeRun({ framework, repo, choice, task: taskText({ key: item.id, title: item.title, url: item.url }, d?.body ?? ""), ticket: item.id, how, branch: ticketBranch(item.id, item.title), auto: true, say: tr });
+        const res = await composeRun({
+          framework,
+          repo,
+          choice,
+          task: taskText({ key: item.id, title: item.title, url: item.url }, d?.body ?? ""),
+          ticket: item.id,
+          how,
+          branch: ticketBranch(item.id, item.title),
+          auto: true,
+          say: tr,
+        });
         if ("error" in res) throw new Error(res.error);
         runWorkflow(res.run, true);
       })
@@ -819,8 +850,6 @@ export default function App() {
     }
     return true;
   }
-
-
 
   function deliver(r: WorkflowRun) {
     if (r.where.kind === "tab") {
@@ -955,14 +984,41 @@ export default function App() {
     officeMonitorEvents,
     flowLinks,
     linkAction,
-  } = useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError, noPrompt: (id) => !!rawTabs.find((t) => t.id === id)?.attach, claim: claimIssue });
+  } = useMonitorBridge({
+    config,
+    presets,
+    claudeTabs,
+    agents,
+    queued,
+    setQueued,
+    addTab,
+    setError,
+    noPrompt: (id) => !!rawTabs.find((t) => t.id === id)?.attach,
+    claim: claimIssue,
+  });
 
   // ---------- Job trace: look up each job's ticket and merge request with the Integrations tools ----------
-  const jobTrace = useJobTrace({ jobs, patch: patchJob, jobRuns, jira: config?.jira ?? null, worktrees, monitors: monitors.monitors, lastRun: monitors.lastRun, snapshots: monitors.snapshots });
+  const jobTrace = useJobTrace({
+    jobs,
+    patch: patchJob,
+    jobRuns,
+    jira: config?.jira ?? null,
+    worktrees,
+    monitors: monitors.monitors,
+    lastRun: monitors.lastRun,
+    snapshots: monitors.snapshots,
+  });
   const [closingJob, setClosingJob] = useState<string | null>(null);
   // Columns that act by themselves when the tracker moves a ticket into their statuses. Tickets are read only while one asks for it.
   const anyAutoColumn = Object.values(framework.boards ?? {}).some((cols) => cols.some((c) => c.auto));
-  const autoRead = useTickets({ repos: recent, jira: config?.jira ?? null, scope: "assigned", active: anyAutoColumn, monitors: monitors.monitors, lastRun: monitors.lastRun });
+  const autoRead = useTickets({
+    repos: recent,
+    jira: config?.jira ?? null,
+    scope: "assigned",
+    active: anyAutoColumn,
+    monitors: monitors.monitors,
+    lastRun: monitors.lastRun,
+  });
   useEffect(() => {
     if (!anyAutoColumn) return;
     const now = peekAssigns();
@@ -983,7 +1039,10 @@ export default function App() {
   /** The "turn work into a skill" dialog: from a job, from a tab, or (both null) from the Library with a tab to choose. */
   const [skillDlg, setSkillDlg] = useState<{ job: Job | null; tab: Tab | null } | null>(null);
   const [monitorSeed, setMonitorSeed] = useState<{ repo: string } | null>(null);
-  const monitoredRepos = useMemo(() => [...new Set(monitors.monitors.filter((m) => m.on && ["issue", "review", "ci"].includes(m.kind)).map((m) => m.repo))], [monitors.monitors]);
+  const monitoredRepos = useMemo(
+    () => [...new Set(monitors.monitors.filter((m) => m.on && ["issue", "review", "ci"].includes(m.kind)).map((m) => m.repo))],
+    [monitors.monitors],
+  );
   // What a stage reported, and each failed stage run, are written into the job: the run records are Claude Code's and may go.
   useEffect(() => {
     const now = Date.now();
@@ -1287,36 +1346,36 @@ export default function App() {
                   />
                 </Suspense>
               )}
-              {view === "tasks" && (
-                <TasksView
-                  active
-                  repos={recent}
-                  jira={config?.jira ?? null}
-                  monitors={monitors.monitors}
-                  lastRun={monitors.lastRun}
-                  assigns={assigns}
-                  onAssign={giveTicket}
-                  jobs={jobs}
-                  jobRuns={jobRuns}
-                  tabs={agentTabs}
-                  agents={agents}
-                  background={background}
-                  onOpenJob={(card) => {
-                    const cwd = card.given?.cwd ?? card.job?.cwd ?? null;
-                    const tab = tabs.find((t) => cwd !== null && tabDir(t) === cwd);
-                    if (tab) {
-                      selectTab(tab);
-                      setView("terminal");
-                    } else setError(tr("Không thấy tab của việc này. Mở lại tab ở {path}.", { path: cwd ?? "?" }));
-                  }}
-                  onLink={linkSession}
-                  framework={framework}
-                  onSaveColumns={(repo, cols) => saveFramework({ ...framework, boards: { ...framework.boards, [repo]: cols } })}
-                  onMove={moveCard}
-                />
-              )}
               {view === "agents" && (
                 <AgentsBoard
+                  tasks={
+                    <TasksView
+                      active
+                      repos={recent}
+                      jira={config?.jira ?? null}
+                      monitors={monitors.monitors}
+                      lastRun={monitors.lastRun}
+                      assigns={assigns}
+                      onAssign={giveTicket}
+                      jobs={jobs}
+                      jobRuns={jobRuns}
+                      tabs={agentTabs}
+                      agents={agents}
+                      background={background}
+                      onOpenJob={(card) => {
+                        const cwd = card.given?.cwd ?? card.job?.cwd ?? null;
+                        const tab = tabs.find((t) => cwd !== null && tabDir(t) === cwd);
+                        if (tab) {
+                          selectTab(tab);
+                          setView("terminal");
+                        } else setError(tr("Không thấy tab của việc này. Mở lại tab ở {path}.", { path: cwd ?? "?" }));
+                      }}
+                      onLink={linkSession}
+                      framework={framework}
+                      onSaveColumns={(repo, cols) => saveFramework({ ...framework, boards: { ...framework.boards, [repo]: cols } })}
+                      onMove={moveCard}
+                    />
+                  }
                   tabs={agentTabs}
                   repo={repo}
                   activity={activity}
@@ -1444,7 +1503,12 @@ export default function App() {
             const hits = await invoke<{ sessionId: string; snippet: string }[]>("session_search", { sessionIds: byTab.map(([sid]) => sid), query });
             return hits.flatMap((h) => byTab.filter(([sid]) => sid === h.sessionId).map(([, tabId]) => ({ tabId, snippet: h.snippet })));
           }}
-          sessions={background.map((b) => ({ key: b.sessionId, label: b.name ?? b.sessionId.slice(0, 8), openable: attachable(b) || !!attachTabFor(rawTabs, b), open: () => openBackground(b) }))}
+          sessions={background.map((b) => ({
+            key: b.sessionId,
+            label: b.name ?? b.sessionId.slice(0, 8),
+            openable: attachable(b) || !!attachTabFor(rawTabs, b),
+            open: () => openBackground(b),
+          }))}
           worktrees={Object.entries(worktrees).flatMap(([r, list]) =>
             list.map((w) => ({ key: `${r}|${w.path}`, label: `${basename(r)} › ${w.branch ?? w.path}`, open: () => openWorktree(r, w) })),
           )}
@@ -1567,7 +1631,11 @@ export default function App() {
             onClose={() => setClosingJob(null)}
             onFill={typeIntoJob}
             via={closeViaFor(framework, jobs.find((j) => j.id === closingJob)!.repo)}
-            onVia={(v) => void saveFramework({ ...framework, closeVia: { ...framework.closeVia, [jobs.find((j) => j.id === closingJob)!.repo]: v } }).catch((e) => setError(String(e)))}
+            onVia={(v) =>
+              void saveFramework({ ...framework, closeVia: { ...framework.closeVia, [jobs.find((j) => j.id === closingJob)!.repo]: v } }).catch((e) =>
+                setError(String(e)),
+              )
+            }
             onClosed={(job, doneStatus) =>
               void patchJob(job.id, (j) => ({
                 closed: true,

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { ExternalLink, RefreshCw, Search, TerminalSquare } from "lucide-react";
+import { Markdown } from "@/components/Chat";
 import { Button } from "@/components/ui/button";
 import { assignedTo, jiraProject, type AssignStore } from "@/lib/assign";
 import { tr } from "@/lib/i18n";
@@ -54,6 +55,20 @@ const SCOPES: { id: TicketScope; label: string }[] = [
   { id: "open", label: "Tất cả mở" },
 ];
 const SOURCE_NAME: Record<TicketSource, string> = { jira: "Jira", github: "GitHub", gitlab: "GitLab" };
+/** A tracker status as a small pill, coloured by what it means: done, in progress, or not started. */
+function StatePill({ state }: { state: string }) {
+  const s = state.toLowerCase();
+  const tone = /done|closed|resolved|merged|xong|hoàn/.test(s)
+    ? "border-state-busy/40 text-state-busy"
+    : /progress|review|doing|testing|qa|đang/.test(s)
+      ? "border-state-waiting/45 text-state-waiting"
+      : "text-muted-foreground";
+  return state ? <span className={cn("shrink-0 rounded-full border px-2 py-px text-[10.5px] whitespace-nowrap", tone)}>{state}</span> : null;
+}
+
+/** Jira's `[text|url]` links as markdown links, so they can be clicked. */
+const wikiLinks = (text: string) => text.replace(/\[([^\]|\n]+)\|(https?:[^\]\s]+)\]/g, "[$1]($2)");
+
 const side = "cursor-pointer rounded-lg px-2 py-1.5 text-left text-[12.5px] aria-pressed:bg-muted hover:bg-muted/50";
 
 /**
@@ -103,6 +118,9 @@ export function TasksView({
   const repoOf = (t: Ticket) => t.repo ?? assigns.jiraRepo[jiraProject(t.key) ?? ""] ?? repos[0] ?? "";
   const shown = tickets.filter((t) => sources[t.source] && (!repoFilter || repoOf(t) === repoFilter));
   const [pick, setPick] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const listed = q ? shown.filter((t) => `${t.key} ${t.title}`.toLowerCase().includes(q)) : shown;
   const statusOf = (j: Job) => jobView(j, jobRuns).progress.status;
   // A live background session counts like a tab: work in progress in its folder.
   const tabStates = [
@@ -143,7 +161,7 @@ export function TasksView({
   const loose = unlinked(sessions, assigns, jobs);
   const toLink = cards.filter((c) => !c.given && !c.fromRecord);
   const idOf = (t: Ticket) => `${t.source}|${t.repo ?? ""}|${t.key}`;
-  const current = shown.find((t) => idOf(t) === pick) ?? shown[0];
+  const current = listed.find((t) => idOf(t) === pick) ?? listed[0];
   const [detail, setDetail] = useState<{ id: string; value: TicketDetail | null; error?: string } | null>(null);
   useEffect(() => {
     if (!current) return;
@@ -160,16 +178,20 @@ export function TasksView({
   }, [current && idOf(current)]);
   const given = current ? assignedTo(assigns, assignKey(repoOf(current), current.key)) : undefined;
   const text = detail && current && detail.id === idOf(current) ? detail : null;
+  const currentCard = current ? cards.find((c) => idOf(c.ticket) === idOf(current) && c.repo === repoOf(current)) : undefined;
+  const currentJob = currentCard?.job ? jobView(currentCard.job, jobRuns) : null;
 
   return (
-    <div className="@container absolute inset-0 overflow-auto bg-background p-4">
+    <div className="@container">
       <div
         className={cn(
-          "mx-auto grid max-w-6xl grid-cols-1 items-start gap-3",
-          layout === "list" ? "@3xl:grid-cols-[13rem_minmax(16rem,1fr)_minmax(18rem,1.2fr)]" : "@3xl:grid-cols-[13rem_minmax(0,1fr)] max-w-[88rem]",
+          "grid grid-cols-1 items-start gap-3",
+          layout === "list"
+            ? "@3xl:grid-cols-[12rem_minmax(0,1fr)] @6xl:grid-cols-[12rem_minmax(20rem,0.9fr)_minmax(26rem,1.25fr)]"
+            : "@3xl:grid-cols-[12rem_minmax(0,1fr)]",
         )}
       >
-        <aside aria-label={tr("Bộ lọc việc")} className="flex flex-col gap-1 rounded-xl border bg-card p-2.5 text-xs">
+        <aside aria-label={tr("Bộ lọc việc")} className="flex flex-col gap-1 rounded-xl border bg-card p-2.5 text-xs @3xl:sticky @3xl:top-0">
           <b className="px-1 text-sm">{tr("Việc")}</b>
           <div role="group" aria-label={tr("Cách xem việc")} className="mt-1 inline-flex w-fit rounded-lg border p-0.5">
             {(["list", "board"] as const).map((l) => (
@@ -239,18 +261,31 @@ export function TasksView({
 
         {layout === "list" && (
           <>
-            <section aria-label={tr("Danh sách việc")} className="flex flex-col gap-1.5">
+            <section aria-label={tr("Danh sách việc")} className="flex min-w-0 flex-col gap-1">
+              <label className="mb-1 flex items-center gap-2 rounded-lg border bg-card px-2.5">
+                <Search className="size-3.5 text-muted-foreground" />
+                <input
+                  aria-label={tr("Tìm việc")}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={tr("Tìm theo mã hoặc tiêu đề")}
+                  className="h-8 min-w-0 flex-1 bg-transparent text-xs outline-none"
+                />
+                <span className="text-[11px] text-muted-foreground">{listed.length}</span>
+              </label>
               {errors.map((e) => (
                 <p key={e} role="alert" className="rounded-lg border border-state-error/40 px-2.5 py-1.5 text-xs text-state-error">
                   {e}
                 </p>
               ))}
-              {shown.length === 0 && !loading && (
+              {listed.length === 0 && !loading && (
                 <p className="rounded-xl border border-dashed p-4 text-xs text-muted-foreground">
-                  {tr("Không có việc nào. Cần Jira ở Cài đặt › Tích hợp, hoặc repo GitHub/GitLab có gh/glab đã đăng nhập.")}
+                  {query
+                    ? tr("Không việc nào khớp.")
+                    : tr("Không có việc nào. Cần Jira ở Cài đặt › Tích hợp, hoặc repo GitHub/GitLab có gh/glab đã đăng nhập.")}
                 </p>
               )}
-              {shown.map((t) => {
+              {listed.map((t) => {
                 const a = assignedTo(assigns, assignKey(repoOf(t), t.key));
                 return (
                   <button
@@ -260,56 +295,112 @@ export function TasksView({
                     data-ticket={t.key}
                     onClick={() => setPick(idOf(t))}
                     className={cn(
-                      "flex cursor-pointer items-start gap-2 rounded-xl border bg-card px-2.5 py-2 text-left hover:bg-muted/40",
-                      t === current && "border-ring",
+                      "grid cursor-pointer grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-x-2 rounded-lg border px-2.5 py-1.5 text-left hover:bg-muted/50",
+                      t === current ? "border-ring/70 bg-muted/60" : "border-transparent bg-card",
                     )}
                   >
-                    <span className="font-mono text-[11.5px] whitespace-nowrap text-muted-foreground">{t.key}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[12.5px] font-semibold">{t.title}</span>
-                      <span className="block text-[11.5px] text-muted-foreground">
-                        {SOURCE_NAME[t.source]} · {t.repo ? basename(t.repo) : basename(repoOf(t)) || "—"} · {t.state}
+                    <span className="truncate font-mono text-[11px] text-muted-foreground">{t.key}</span>
+                    <span className="min-w-0">
+                      <span className="line-clamp-1 text-[12.5px] font-medium">{t.title}</span>
+                      <span className="block truncate text-[11px] text-muted-foreground">
+                        {SOURCE_NAME[t.source]} · {basename(repoOf(t)) || "—"}
+                        {t.assignee && ` · ${t.assignee}`}
                         {t.labels.length > 0 && ` · ${t.labels.join(", ")}`}
                       </span>
                     </span>
-                    {a && (
-                      <span className="rounded-full border border-state-busy/40 px-2 text-[11px] text-state-busy">
-                        {a.jobId ? tr("đã giao · job {id}", { id: a.jobId }) : tr("đã giao")}
-                      </span>
-                    )}
+                    <span className="flex items-center gap-1.5">
+                      {a && (
+                        <span className="rounded-full border border-state-busy/40 px-1.5 text-[10.5px] text-state-busy">
+                          {a.jobId ? tr("đã giao · job {id}", { id: a.jobId }) : tr("đã giao")}
+                        </span>
+                      )}
+                      <StatePill state={t.state} />
+                    </span>
                   </button>
                 );
               })}
             </section>
 
-            <section aria-label={tr("Chi tiết việc")} className="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3">
+            <section
+              aria-label={tr("Chi tiết việc")}
+              className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 @3xl:col-start-2 @6xl:sticky @6xl:top-0 @6xl:col-start-3 @6xl:row-start-1 @6xl:max-h-[calc(100vh-9.5rem)] @6xl:overflow-auto"
+            >
               {!current ? (
                 <p className="text-xs text-muted-foreground">{tr("Chọn một việc ở bên trái.")}</p>
               ) : (
                 <>
-                  <h3 className="flex flex-wrap items-center gap-2 text-[15px] font-semibold">
-                    {current.key}
-                    <span className="rounded-full border px-2 text-[11px] font-normal text-muted-foreground">{current.state}</span>
-                  </h3>
-                  <div className="text-sm font-medium">{current.title}</div>
-                  <p role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2.5 py-1.5 text-xs text-state-waiting">
-                    {tr("Nội dung do người khác viết. Đọc trước khi giao: agent nhận nó như một phần của prompt.")}
-                  </p>
-                  <pre aria-label={tr("Mô tả")} className="max-h-56 overflow-auto rounded-lg border bg-background p-2.5 font-mono text-xs whitespace-pre-wrap">
-                    {text ? text.value?.body || tr("(không có mô tả)") : detail?.error ? detail.error : tr("Đang đọc…")}
-                  </pre>
-                  {given && <span className="text-xs text-muted-foreground">{tr("Đã giao ngày {date}.", { date: new Date(given.at).toLocaleString() })}</span>}
-                  <div className="flex flex-wrap gap-2">
-                    <Button size="sm" onClick={() => onAssign(current, text?.value ?? null, repoOf(current))}>
-                      {tr("Giao cho agent…")}
-                    </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm font-semibold">{current.key}</span>
+                    <StatePill state={current.state} />
+                    <span className="text-xs text-muted-foreground">{SOURCE_NAME[current.source]}</span>
+                    <span className="flex-1" />
                     {safeUrl(current.url) && (
-                      <Button size="sm" variant="outline" asChild>
+                      <Button size="xs" variant="ghost" asChild>
                         <a href={safeUrl(current.url)!} target="_blank" rel="noreferrer">
+                          <ExternalLink data-icon="inline-start" />
                           {tr("Mở link")}
                         </a>
                       </Button>
                     )}
+                  </div>
+                  <h3 className="text-base leading-snug font-semibold">{current.title}</h3>
+                  <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+                    <dt className="text-muted-foreground">{tr("Repo")}</dt>
+                    <dd className="truncate">{basename(repoOf(current)) || "—"}</dd>
+                    <dt className="text-muted-foreground">{tr("Người được giao")}</dt>
+                    <dd className="truncate">{current.assignee ?? "—"}</dd>
+                    <dt className="text-muted-foreground">{tr("Cập nhật")}</dt>
+                    <dd>{current.updated && !Number.isNaN(Date.parse(current.updated)) ? new Date(current.updated).toLocaleString() : "—"}</dd>
+                    {current.labels.length > 0 && (
+                      <>
+                        <dt className="text-muted-foreground">{tr("Nhãn")}</dt>
+                        <dd className="flex flex-wrap gap-1">
+                          {current.labels.map((l) => (
+                            <span key={l} className="rounded-full border px-2 text-[11px] text-muted-foreground">
+                              {l}
+                            </span>
+                          ))}
+                        </dd>
+                      </>
+                    )}
+                  </dl>
+                  {given && (
+                    <div className="grid gap-1.5 rounded-lg border border-state-busy/35 bg-state-busy/6 p-2.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <b className="text-state-busy">{tr("Đã giao")}</b>
+                        <span className="text-muted-foreground">{new Date(given.at).toLocaleString()}</span>
+                        {given.jobId && <span className="font-mono text-muted-foreground">job {given.jobId}</span>}
+                        {given.cwd && <span className="truncate font-mono text-muted-foreground">{basename(given.cwd)}</span>}
+                        <span className="flex-1" />
+                        {currentCard && (
+                          <Button size="xs" variant="outline" onClick={() => onOpenJob(currentCard)}>
+                            <TerminalSquare data-icon="inline-start" />
+                            {tr("Mở tab")}
+                          </Button>
+                        )}
+                      </div>
+                      {currentJob && <JobBar v={currentJob} />}
+                      {currentJob && <span className="text-muted-foreground">{jobLabel(currentJob)}</span>}
+                    </div>
+                  )}
+                  <p role="note" className="rounded-lg border border-state-waiting/45 bg-state-waiting/8 px-2.5 py-1.5 text-xs text-state-waiting">
+                    {tr("Nội dung do người khác viết. Đọc trước khi giao: agent nhận nó như một phần của prompt.")}
+                  </p>
+                  <div aria-label={tr("Mô tả")} role="region" className="min-w-0 text-foreground">
+                    {text ? (
+                      text.value?.body ? (
+                        <Markdown text={wikiLinks(text.value.body)} />
+                      ) : (
+                        <p className="text-xs text-muted-foreground">{tr("(không có mô tả)")}</p>
+                      )
+                    ) : (
+                      <p className="text-xs text-muted-foreground">{detail?.error ?? tr("Đang đọc…")}</p>
+                    )}
+                  </div>
+                  <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap gap-2 border-t bg-card px-4 py-3">
+                    <Button size="sm" onClick={() => onAssign(current, text?.value ?? null, repoOf(current))}>
+                      {given ? tr("Giao lại…") : tr("Giao cho agent…")}
+                    </Button>
                   </div>
                 </>
               )}

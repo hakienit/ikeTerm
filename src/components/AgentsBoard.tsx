@@ -84,6 +84,8 @@ type Props = {
   jobs?: Job[];
   jobRuns?: RunLike[];
   onJob?: (job: Job, d: JobDo) => void;
+  /** The Tasks pane (tickets to give to agents), shown as one of the board's ways of looking. */
+  tasks?: ReactNode;
   /** Repos that have a running Monitor of kind issue, review or ci: the others get the button that makes one. */
   monitoredRepos?: string[];
 };
@@ -111,7 +113,6 @@ const CONVO_MESSAGES = 12;
 const BAR_TURNS = 14;
 /** "Hide idle" hides a session idle for longer than this. */
 const IDLE_HIDE_MS = 60 * 60_000;
-
 
 const STATE_BAR: Record<FlowState, string> = {
   running: "bg-state-busy motion-safe:animate-pulse",
@@ -216,15 +217,15 @@ export function AgentsBoard(props: Props) {
   const { tabs, repo, agents, worktrees, queued, activity, onOpen, onStop, onSend, onError, tasksOf, onTasks } = props;
   const now = useNow();
   const [scope, setScope] = useState<"all" | "repo">("all");
-  const [layout, setLayout] = useState<"list" | "board" | "quality">(() => {
+  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks">(() => {
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
-      return saved === "board" || saved === "quality" ? saved : "list";
+      return saved === "board" || saved === "quality" || saved === "tasks" ? saved : "list";
     } catch {
       return "list";
     }
   });
-  const pickLayout = (next: "list" | "board" | "quality") => {
+  const pickLayout = (next: "list" | "board" | "quality" | "tasks") => {
     setLayout(next);
     try {
       localStorage.setItem(LAYOUT_KEY, next);
@@ -321,13 +322,24 @@ export function AgentsBoard(props: Props) {
   };
 
   const background = (props.background ?? []).filter((b) => scope === "all" || (repo !== null && (b.cwd === repo || b.cwd.startsWith(repo + "/"))));
-  if (tabs.length === 0 && background.length === 0) {
+  // Tasks and quality do not need a session: only the session views show the empty state.
+  if (tabs.length === 0 && background.length === 0 && (layout === "list" || layout === "board")) {
     return (
       <Empty className="absolute inset-0 bg-background">
         <EmptyHeader>
           <EmptyTitle>{tr("Chưa có agent nào")}</EmptyTitle>
           <EmptyDescription>{tr("Repo này chưa có tab Claude. Mở một tab Claude để thấy nó ở đây.")}</EmptyDescription>
         </EmptyHeader>
+        <div role="group" aria-label={tr("Cách xem")} className="flex gap-2">
+          {props.tasks && (
+            <Button size="sm" variant="outline" onClick={() => pickLayout("tasks")}>
+              {tr("Việc")}
+            </Button>
+          )}
+          <Button size="sm" variant="outline" onClick={() => pickLayout("quality")}>
+            {tr("Chất lượng")}
+          </Button>
+        </div>
       </Empty>
     );
   }
@@ -457,7 +469,9 @@ export function AgentsBoard(props: Props) {
               >
                 {jobLabel(jv)}
               </span>
-              {jv.job.ticket && <span className="shrink-0 rounded-full border px-1.5 text-[10px] whitespace-nowrap text-muted-foreground">{jv.job.ticket}</span>}
+              {jv.job.ticket && (
+                <span className="shrink-0 rounded-full border px-1.5 text-[10px] whitespace-nowrap text-muted-foreground">{jv.job.ticket}</span>
+              )}
             </span>
             <JobBar v={jv} />
             <span className="truncate text-[10.5px] text-muted-foreground">{jv.job.workflow.name}</span>
@@ -538,7 +552,14 @@ export function AgentsBoard(props: Props) {
         </span>
         <span className="text-xs text-foreground/85">{tr("Phiên nền, không có tab")}</span>
         {props.onOpenBackground && (
-          <Button size="xs" variant="outline" className="w-fit" disabled={!attachable(b)} title={attachable(b) ? undefined : tr("Phiên này không có id để attach.")} onClick={() => props.onOpenBackground?.(b)}>
+          <Button
+            size="xs"
+            variant="outline"
+            className="w-fit"
+            disabled={!attachable(b)}
+            title={attachable(b) ? undefined : tr("Phiên này không có id để attach.")}
+            onClick={() => props.onOpenBackground?.(b)}
+          >
             {tr("Mở trong tab")}
           </Button>
         )}
@@ -595,10 +616,10 @@ export function AgentsBoard(props: Props) {
   }));
   return (
     <div className="absolute inset-0 overflow-auto bg-background p-4">
-      <div className={cn("mx-auto flex flex-col gap-4", layout !== "board" && "max-w-6xl")}>
+      <div className={cn("mx-auto flex flex-col gap-4", (layout === "list" || layout === "quality") && "max-w-6xl")}>
         <div className="flex flex-wrap items-center gap-3">
           <div role="group" aria-label={tr("Cách xem")} className="inline-flex rounded-lg border p-0.5">
-            {(["list", "board", "quality"] as const).map((l) => (
+            {(["list", "board", "tasks", "quality"] as const).map((l) => (
               <button
                 key={l}
                 type="button"
@@ -606,28 +627,32 @@ export function AgentsBoard(props: Props) {
                 onClick={() => pickLayout(l)}
                 className="rounded-md px-3 py-1 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
               >
-                {l === "list" ? tr("Danh sách") : l === "board" ? tr("Board") : tr("Chất lượng")}
+                {l === "list" ? tr("Danh sách") : l === "board" ? tr("Board") : l === "tasks" ? tr("Việc") : tr("Chất lượng")}
               </button>
             ))}
           </div>
-          <div role="group" aria-label={tr("Phạm vi")} className="inline-flex rounded-lg border p-0.5">
-            {(["all", "repo"] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                aria-pressed={scope === s}
-                onClick={() => setScope(s)}
-                className="rounded-md px-3 py-1 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
-              >
-                {s === "all" ? tr("Tất cả repo") : tr("Repo này")}
-              </button>
-            ))}
-          </div>
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            <input type="checkbox" checked={hideIdle} onChange={(e) => setHideIdle(e.target.checked)} />
-            {tr("Ẩn session rảnh quá 1 giờ")}
-          </label>
-          <span className="ml-auto text-xs text-muted-foreground">{tr("{shown}/{total} session", { shown: shown.length, total: tabs.length })}</span>
+          {layout !== "tasks" && (
+            <>
+              <div role="group" aria-label={tr("Phạm vi")} className="inline-flex rounded-lg border p-0.5">
+                {(["all", "repo"] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    aria-pressed={scope === s}
+                    onClick={() => setScope(s)}
+                    className="rounded-md px-3 py-1 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+                  >
+                    {s === "all" ? tr("Tất cả repo") : tr("Repo này")}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <input type="checkbox" checked={hideIdle} onChange={(e) => setHideIdle(e.target.checked)} />
+                {tr("Ẩn session rảnh quá 1 giờ")}
+              </label>
+              <span className="ml-auto text-xs text-muted-foreground">{tr("{shown}/{total} session", { shown: shown.length, total: tabs.length })}</span>
+            </>
+          )}
           {props.onRunWorkflow && (
             <Button size="sm" onClick={() => props.onRunWorkflow?.(scope === "repo" ? repo : null)}>
               <Play data-icon="inline-start" />
@@ -637,7 +662,10 @@ export function AgentsBoard(props: Props) {
         </div>
         {layout === "list" && groups.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có session nào khớp bộ lọc.")}</p>}
         {layout === "board" && board()}
-        {layout === "quality" && <QualityPanel jobs={props.jobs ?? []} jobRuns={props.jobRuns ?? []} monitoredRepos={props.monitoredRepos} onDo={(job, d) => props.onJob?.(job, d)} />}
+        {layout === "tasks" && props.tasks}
+        {layout === "quality" && (
+          <QualityPanel jobs={props.jobs ?? []} jobRuns={props.jobRuns ?? []} monitoredRepos={props.monitoredRepos} onDo={(job, d) => props.onJob?.(job, d)} />
+        )}
         {layout === "list" &&
           groups.map((g) => {
             const name = g.repo ? basename(g.repo) : tr("Không thuộc repo");

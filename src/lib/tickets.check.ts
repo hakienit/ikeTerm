@@ -12,7 +12,7 @@ const gl: Env = { jira, host: "gitlab" };
 // lists: programs and arguments; the scope picks the filter; no tool, no request
 eq(
   listRequest("github", gh, "assigned")?.argv,
-  ["gh", "issue", "list", "--state", "open", "--limit", "50", "--assignee", "@me", "--json", "number,title,url,labels,state"],
+  ["gh", "issue", "list", "--state", "open", "--limit", "50", "--assignee", "@me", "--json", "number,title,url,labels,state,assignees,updatedAt"],
   "gh assigned",
 );
 eq(listRequest("github", gh, "created")?.argv.slice(7, 9), ["--author", "@me"], "gh created");
@@ -120,4 +120,6 @@ eq(
   ["tb-1", "tb-1-2", "tb-1-3"],
   "a name that is taken gets a number",
 );
+eq(parseList("github", gh, JSON.stringify([{ number: 5, title: "T", url: "u", state: "OPEN", labels: [], assignees: [{ login: "ike" }], updatedAt: "2026-11-30T01:00:00Z" }]), "/r")[0], { key: "#5", title: "T", url: "u", state: "open", source: "github", repo: "/r", labels: [], assignee: "ike", updated: "2026-11-30T01:00:00Z" }, "assignee and update time when known");
+eq(parseList("jira", gl, JSON.stringify({ issues: [{ key: "A-1", fields: { summary: "S", status: { name: "To Do" }, assignee: { displayName: "Ike Ha" }, updated: "2026-11-30T02:00:00.000+0700" } }] }), null)[0].assignee, "Ike Ha", "jira assignee");
 console.log("tickets ok");
