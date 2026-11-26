@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { tr } from "@/lib/i18n";
-import { OFFICE_MODE_KEY } from "@/lib/officeMode";
+import { OFFICE_MODE_KEY, officeOn, setOfficeOn } from "@/lib/officeMode";
 import { cn } from "@/lib/utils";
 import { type RepoScripts } from "@/types";
 import { autoRenameOn, primarySyncOn, setAutoRename, setPrimarySync } from "@/lib/workspaceName";
@@ -20,6 +20,7 @@ type FormProps = { form: Form; set: (patch: Partial<Form>) => void };
 /** How claude tabs run: the version found, default arguments and environment, the busy limit, fullscreen, the Office timeline. */
 export function AgentSection({ form, set }: FormProps) {
   const [officeTime, setOfficeTime] = useState(() => localStorage.getItem(OFFICE_MODE_KEY) !== "3d");
+  const [office, setOffice] = useState(officeOn);
   const [claude, setClaude] = useState<{ version: string; tested: boolean } | null | undefined>(undefined);
   const readClaude = () => invoke<{ version: string; tested: boolean } | null>("claude_version").then(setClaude, () => setClaude(null));
   const detect = () => {
@@ -101,6 +102,14 @@ export function AgentSection({ form, set }: FormProps) {
           keywords="fullscreen claude"
         >
           <Switch id="set-full" checked={form.fullscreen} onCheckedChange={(on) => set({ fullscreen: on })} />
+        </SettingRow>
+        <SettingRow
+          htmlFor="set-office"
+          title={tr("Office")}
+          description={tr("Bật view Office. Office nặng: tắt để ẩn nút Office và giải phóng tài nguyên. Áp dụng ngay.")}
+          keywords="office view enable disable on off heavy performance"
+        >
+          <Switch id="set-office" checked={office} onCheckedChange={(on) => (setOffice(on), setOfficeOn(on))} />
         </SettingRow>
         <SettingRow
           htmlFor="set-office-time"

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { officeOn as readOfficeOn, onOfficeOn } from "@/lib/officeMode";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -141,6 +142,13 @@ export default function App() {
   // The Office view mounts on first open and then stays mounted behind the terminal, so its music and history survive.
   const officeSeen = useRef(false);
   if (view === "office") officeSeen.current = true;
+  // Settings can turn the Office off: it leaves the bar and unmounts, freeing its scene.
+  const [officeOn, setOfficeOn] = useState(readOfficeOn);
+  if (!officeOn) officeSeen.current = false;
+  useEffect(() => onOfficeOn(setOfficeOn), []);
+  useEffect(() => {
+    if (!officeOn) setView((v) => (v === "office" ? "terminal" : v));
+  }, [officeOn]);
   const { worktrees, refreshWorktrees, worktreeStatus, worktreeDisk } = useWorktrees(recent);
   const [postCreate, setPostCreate] = useState("");
   const [maxBusy, setMaxBusy] = useState(3);
@@ -1068,6 +1076,7 @@ export default function App() {
               windowInset={isMac && view === "office"}
               onExpand={toggleCollapsed}
               view={view}
+              office={officeOn}
               onView={(v) => {
                 // A terminal keeps keyboard focus under the board otherwise, and typing would reach it.
                 if (v === "agents") (document.activeElement as HTMLElement | null)?.blur();

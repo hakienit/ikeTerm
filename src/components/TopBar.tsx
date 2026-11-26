@@ -37,6 +37,8 @@ type Props = {
   windowInset?: boolean;
   onExpand: () => void;
   view: View;
+  /** Office view turned on in Settings. */
+  office: boolean;
   onView: (view: View) => void;
   grid: boolean;
   onToggleGrid: () => void;
@@ -78,6 +80,7 @@ export function TopBar({
   windowInset,
   onExpand,
   view,
+  office,
   onView,
   grid,
   onToggleGrid,
@@ -162,7 +165,9 @@ export function TopBar({
               ["tasks", "Việc", ListTodo],
               ["office", "Office", Armchair],
             ] as const
-          ).map(([v, name, Icon]) => (
+          )
+            .filter(([v]) => office || v !== "office")
+            .map(([v, name, Icon]) => (
             <Button key={v} variant="ghost" size="sm" aria-pressed={view === v} aria-label={name} title={name} onClick={() => onView(v)}>
               {/* A narrow bar keeps only the icon. */}
               <Icon className="hidden @max-2xl:block" />
