@@ -4136,3 +4136,61 @@ test("a global skill can be imported into ikeTerm's library, and the Library say
   await detail.getByRole("button", { name: "Nhập vào ikeTerm" }).click();
   await expect.poll(async () => (await callsTo(page, "skill_import")).map((c) => c.args)).toEqual([{ name: "review-checklist" }]);
 });
+
+// ---------- Item 5: open a background session as a tab ----------
+const bgSession = (over: object = {}) => ({ sessionId: "bg1", id: "75d84dc0", pid: 4999, cwd: "/r/app", name: "probe", status: "busy", ...over });
+
+test("a background session opens as a Shell tab that types claude attach, shows the session's own status, and no longer sits on the board as a card of its own", async ({ page }) => {
+  await boot(page, { background: [bgSession()], agents: { 4999: { status: "busy", sessionId: "bg1", name: "probe" } } });
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Board" }).click();
+  const card = page.getByRole("article", { name: "probe" });
+  await expect(card).toBeVisible({ timeout: 8000 });
+  const before = (await callsTo(page, "pty_spawn")).length;
+  await card.getByRole("button", { name: "Mở trong tab" }).click();
+  // a Shell tab (no command) in the session's repo, opened in the terminal view
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(before + 1);
+  const spawn = (await callsTo(page, "pty_spawn")).at(-1)!.args;
+  expect(spawn.command).toEqual([]);
+  const id = await spawnedId(page, before);
+  // the attach command is typed once, with the Enter, into that shell
+  await expect.poll(async () => (await callsTo(page, "pty_write")).filter((c) => c.args.id === id).map((c) => c.args.data)).toEqual(["claude attach 75d84dc0\r"]);
+  // back on the board, the tab shows the session: its status comes from the background session, and the --bg card is gone
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await expect(page.getByRole("article", { name: "probe", exact: true })).toHaveCount(0);
+  const column = page.locator("main").getByRole("region", { name: "Đang chạy", exact: true });
+  await expect(column).toContainText("↗ probe", { timeout: 8000 });
+});
+
+test("a background session without an id cannot be attached", async ({ page }) => {
+  await boot(page, { background: [bgSession({ id: null, pid: null })] });
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Board" }).click();
+  await expect(page.getByRole("article", { name: "probe" }).getByRole("button", { name: "Mở trong tab" })).toBeDisabled({ timeout: 8000 });
+});
+
+test("an attach tab never gets a prompt from the app: the board's composer and Continue button are off for it", async ({ page }) => {
+  await boot(page, { background: [bgSession()], agents: { 4999: { status: "idle", sessionId: "bg1", name: "probe" } } });
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Board" }).click();
+  await page.getByRole("article", { name: "probe" }).getByRole("button", { name: "Mở trong tab" }).click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const tabCard = page.getByRole("article", { name: "↗ probe", exact: true });
+  await expect(tabCard).toBeVisible({ timeout: 8000 });
+  await tabCard.hover();
+  await expect(tabCard.getByRole("button", { name: "Tiếp tục ↗ probe" })).toBeDisabled();
+});
+
+test("the background-tasks panel and Jump-to open a background session as a tab too", async ({ page }) => {
+  await boot(page, { background: [bgSession()] });
+  const before = (await callsTo(page, "pty_spawn")).length;
+  await page.getByRole("button", { name: /^Tác vụ nền/ }).click({ timeout: 15000 });
+  await page.getByRole("complementary", { name: "Tác vụ nền" }).getByRole("button", { name: "Mở phiên probe trong tab" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(before + 1);
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data)).toContain("claude attach 75d84dc0\r");
+  // a second session, from Jump-to
+  await setFake(page, { background: [bgSession({ sessionId: "bg2", id: "9a8b7c6d", pid: null, name: "other" })] });
+  await page.getByRole("button", { name: /^Nhảy tới tab/ }).click();
+  await page.getByRole("option", { name: /other/ }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data)).toContain("claude attach 9a8b7c6d\r");
+});

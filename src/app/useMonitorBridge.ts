@@ -21,6 +21,8 @@ type Deps = {
   setQueued: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   addTab: (preset: Preset, target: string | null, cwd: string | null) => string;
   setError: (message: string | null) => void;
+  /** A tab that must never be sent a prompt by the app: a Shell tab attached to a background session may be a plain shell. */
+  noPrompt?: (tabId: string) => boolean;
 };
 
 /**
@@ -28,7 +30,7 @@ type Deps = {
  * else queued), hold it in the inbox, or open a tab; an agent tab reaching a state fires the agent monitors. Also what
  * the sidebar, the Monitor dialog and the Office show of them.
  */
-export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError }: Deps) {
+export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError, noPrompt }: Deps) {
   const [monitorEdit, setMonitorEdit] = useState<Monitor | "new" | null>(null);
   const [toolsReady, setToolsReady] = useState({ glab: false, gh: false, jira: false, sentry: false });
   // Checked again each time the dialog opens, so a sign-in done meanwhile counts.
@@ -57,7 +59,9 @@ export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, 
     claudeTabs.find((t) => t.repo === m.repo && !!m.target?.sessionId && agents[t.id]?.sessionId === m.target.sessionId) ??
     claudeTabs.find((t) => t.repo === m.repo && t.title === m.target?.name);
   /** Submits now when the tab is idle with nothing queued, else adds to its queued prompt. */
-  function sendMonitorPrompt(id: string, prompt: string): "sent" | "queued" {
+  function sendMonitorPrompt(id: string, prompt: string): "sent" | "queued" | "held" {
+    // Text sent to a shell would run as a command: it is held back instead.
+    if (noPrompt?.(id)) return "held";
     if (agents[id]?.status === "idle" && !(id in queued)) {
       submitPrompt(id, prompt).catch((e) => setError(String(e)));
       return "sent";

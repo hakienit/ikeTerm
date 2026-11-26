@@ -1589,4 +1589,10 @@ export const en: Record<string, string> = {
   "Skill của repo cho từng role": "Repo skills per role",
   "Chỉ các lần chạy trong repo này mang theo các skill này. Nội dung được nhúng vào prompt của bước, role chưa ghép agent cũng nhận.": "Only runs in this repo carry these skills. Their text is put into the step's prompt; a role with no agent bound gets them too.",
   "Skill của role (đọc và làm theo khi hợp)": "Role skills (read them and follow them when they apply)",
+  "Phiên này không có id để attach (chạy bằng --exec).": "This session has no id to attach to (it runs with --exec).",
+  "Không có preset Shell để mở phiên nền.": "There is no Shell preset to open the background session in.",
+  "Phiên này không có id để attach.": "This session has no id to attach to.",
+  "Mở trong tab": "Open in a tab",
+  "Phiên nền": "Background session",
+  "Mở phiên {name} trong tab": "Open session {name} in a tab",
 };

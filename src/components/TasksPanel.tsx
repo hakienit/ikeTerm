@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Bot, CircleStop, Cpu, LoaderCircle, Square, TerminalSquare, X } from "lucide-react";
+import { attachable } from "@/lib/attach";
 import { basename } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
@@ -20,6 +21,8 @@ type Props = {
   onStopTurn: (id: string) => void;
   onStopTask: (tab: Tab, taskId: string) => Promise<void>;
   onStopBackground: (session: BackgroundSession) => Promise<void>;
+  /** Opens the session as a tab. */
+  onOpenBackground: (session: BackgroundSession) => void;
   onClose: () => void;
 };
 
@@ -32,7 +35,7 @@ const lastLine = (tail: string) =>
     .pop() ?? "";
 
 /** Running background commands and subagents of every agent tab, and `--bg` sessions, each with a way to stop it. */
-export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, onStopTurn, onStopTask, onStopBackground, onClose }: Props) {
+export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, onStopTurn, onStopTask, onStopBackground, onOpenBackground, onClose }: Props) {
   const { width, handle } = usePanelWidth("iketerm.tasksWidth", "right", 380, 300, 640);
   const [stopping, setStopping] = useState<string | null>(null);
   const rows = tabs
@@ -146,6 +149,9 @@ export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, 
                     {basename(b.cwd)} · {b.status ?? "?"}
                   </span>
                 </span>
+                <Button size="xs" variant="outline" disabled={!attachable(b)} aria-label={tr("Mở phiên {name} trong tab", { name: b.name ?? b.sessionId.slice(0, 8) })} onClick={() => onOpenBackground(b)}>
+                  {tr("Mở")}
+                </Button>
                 <Button
                   variant="ghost"
                   size="icon-xs"

@@ -50,6 +50,7 @@ import { CloseTicketDialog } from "@/components/CloseTicketDialog";
 import { SkillDialog } from "@/components/SkillDialog";
 import { withSkill } from "@/lib/skillPrompt";
 import { readSkills, skillsOf } from "@/lib/skillTexts";
+import { agentPid, attachCommand, attachTabFor, attachTitle, attachable, repoOfCwd, tabCwd } from "@/lib/attach";
 import { jobStages, manualPrompt, prevResult, rejectPrompt, stagePrompt, type Job, type JobDo, type RunLike } from "@/lib/jobs";
 import { stageScript } from "@/lib/stageScript";
 import { shellQuote } from "@/lib/shellQuote";
@@ -75,6 +76,7 @@ import { useSessionStore } from "@/app/useSessionStore";
 import { useWorktrees } from "@/app/useWorktrees";
 import {
   needsYou,
+  type BackgroundSession,
   type Library,
   type LoadedConfig,
   type PastSession,
@@ -176,10 +178,11 @@ export default function App() {
   // Tabs of the current repo, in strip order. Other repos' tabs stay mounted but hidden.
   const shown = tabs.filter((t) => t.repo === repo);
   // Agent tabs of every repo for the Office; memoized so its data is not rebuilt on every render.
-  const agentTabs = useMemo(() => tabs.filter((t) => t.command.length > 0), [tabs]);
+  // A Shell tab attached to a background session counts as an agent tab too: it shows that session.
+  const agentTabs = useMemo(() => tabs.filter((t) => t.command.length > 0 || t.attach), [tabs]);
   // Subagents and background commands per session, shared by the sidebar and the Office.
   const sessions = useMemo(
-    () => Object.fromEntries(agentTabs.flatMap((t) => (agents[t.id]?.sessionId && t.pid ? [[agents[t.id].sessionId!, t.pid]] : []))),
+    () => Object.fromEntries(agentTabs.flatMap((t) => (agents[t.id]?.sessionId && agentPid(t) ? [[agents[t.id].sessionId!, agentPid(t)!]] : []))),
     [agentTabs, agents],
   );
   const activity = useSessionActivity(sessions);
@@ -310,6 +313,48 @@ export default function App() {
     setGrid(true);
     addTab(preset, from.repo, from.cwd);
   }
+
+  /**
+   * Opens a background session (`claude --bg`) as a tab: a Shell tab, run with the account the session belongs to, that types
+   * `claude attach <id>` once its shell is up. A session that already has a tab brings that tab forward.
+   */
+  function openBackground(b: BackgroundSession) {
+    const have = attachTabFor(rawTabs, b);
+    if (have) return selectTab(have);
+    if (!attachable(b)) return setError(tr("Phiên này không có id để attach (chạy bằng --exec)."));
+    const shell = presets.find((p) => p.command.length === 0);
+    if (!shell) return setError(tr("Không có preset Shell để mở phiên nền."));
+    const repoOf = repoOfCwd(b.cwd, recent, worktrees);
+    const tab: Tab = {
+      account: claudeAccountNow(),
+      configDir: claudeAccountNow(),
+      id: crypto.randomUUID(),
+      seq: nextSeq.current++,
+      title: attachTitle(b),
+      command: [],
+      repo: repoOf,
+      cwd: tabCwd(b.cwd, repoOf),
+      pid: null,
+      exited: false,
+      run: 0,
+      attach: { id: b.id!, pid: b.pid, sessionId: b.sessionId },
+    };
+    setTabs((prev) => [...prev, tab]);
+    setRepo(repoOf);
+    setActiveId(tab.id);
+    setView("terminal");
+    if (gridRef.current) setPanes((p) => [...(p.length ? p : visibleRef.current), tab.id].slice(-MAX_PANES));
+  }
+  // The command is typed once per spawn of an attach tab, when its shell has a pid.
+  useEffect(() => {
+    for (const t of rawTabs)
+      if (t.attach && t.pid !== null && !t.exited && t.attach.sentRun !== t.run) {
+        const id = t.attach.id;
+        if (!attachable({ id })) continue;
+        setTabs((prev) => prev.map((x) => (x.id === t.id && x.attach ? { ...x, attach: { ...x.attach, sentRun: t.run } } : x)));
+        invoke("pty_write", { id: t.id, data: `${attachCommand(id)}\r` }).catch((e) => setError(String(e)));
+      }
+  }, [rawTabs]);
 
   function patchTab(id: string, patch: Partial<Tab>) {
     setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
@@ -733,7 +778,7 @@ export default function App() {
     officeMonitorEvents,
     flowLinks,
     linkAction,
-  } = useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError });
+  } = useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError, noPrompt: (id) => !!rawTabs.find((t) => t.id === id)?.attach });
 
   // ---------- Job trace: look up each job's ticket and merge request with the Integrations tools ----------
   const jobTrace = useJobTrace({ jobs, patch: patchJob, jobRuns, jira: config?.jira ?? null, worktrees, monitors: monitors.monitors, lastRun: monitors.lastRun, snapshots: monitors.snapshots });
@@ -1063,6 +1108,7 @@ export default function App() {
                   onTasks={() => setTasksOpen(true)}
                   background={background}
                   onStopBackground={(b) => void stopBackground(b)}
+                  onOpenBackground={openBackground}
                   worktreeStatus={worktreeStatus}
                   onRunWorkflow={(r) => setRunTarget({ repo: r ?? repo })}
                   gateRules={gateRules}
@@ -1121,6 +1167,7 @@ export default function App() {
               onStopTurn={stopAgent}
               onStopTask={stopTask}
               onStopBackground={stopBackground}
+              onOpenBackground={openBackground}
               onClose={() => setTasksOpen(false)}
             />
           )}
@@ -1170,6 +1217,7 @@ export default function App() {
             const hits = await invoke<{ sessionId: string; snippet: string }[]>("session_search", { sessionIds: byTab.map(([sid]) => sid), query });
             return hits.flatMap((h) => byTab.filter(([sid]) => sid === h.sessionId).map(([, tabId]) => ({ tabId, snippet: h.snippet })));
           }}
+          sessions={background.map((b) => ({ key: b.sessionId, label: b.name ?? b.sessionId.slice(0, 8), openable: attachable(b) || !!attachTabFor(rawTabs, b), open: () => openBackground(b) }))}
           worktrees={Object.entries(worktrees).flatMap(([r, list]) =>
             list.map((w) => ({ key: `${r}|${w.path}`, label: `${basename(r)} › ${w.branch ?? w.path}`, open: () => openWorktree(r, w) })),
           )}

@@ -1,6 +1,15 @@
-# Handoff: ikeTerm (cập nhật 2026-11-28)
+# Handoff: ikeTerm (cập nhật 2026-11-29)
 
 Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi mục 2026-11-25 (Agents view), rồi mục 2026-11-23, rồi tới mục 2026-11-09 đến 2026-11-16.
+
+## Mới nhất (2026-11-29): mục 5, mở phiên nền (`claude --bg`) thành tab (chưa commit)
+
+- **Đã làm:** nút "Mở trong tab" ở thẻ phiên nền trên board Agents, panel Tác vụ nền ("Mở") và Nhảy tới (nhóm "Phiên nền"). Nó mở một tab **Shell** (preset Shell, đúng tài khoản đang dùng, đúng repo/worktree theo cwd của phiên) rồi gõ `claude attach <id>` kèm Enter một lần cho mỗi lần spawn (`Tab.attach.sentRun`). Chỉ id hex 6 đến 16 ký tự mới attach được (`attachable`), phiên `--exec` không có id thì nút tắt. Phiên đã có tab thì chuyển tới tab đó (`attachTabFor`).
+- **Đã thử thật bằng haiku** (một phiên `--bg`, đã dừng và xóa): `claude attach` vẽ giao diện Claude Code đầy đủ trong pty 100×30 (alt-screen, chuột); tiến trình attach **không ghi** file `sessions/`; phiên nền có file `sessions/<pid>.json` (`kind: "bg"`, status). Ctrl+Z: chưa kết luận được vì thử trong pty không có shell cha, cần xem trong tab thật.
+- **Theo dõi:** tab attach đọc trạng thái qua pid của phiên nền (`agentPid`, `useAgents`), nên sidebar, board, Office thấy đúng trạng thái; thẻ phiên nền ẩn khi đã có tab (bộ lọc theo sessionId có sẵn). Tab attach được tính là agent tab (`agentTabs`) nhưng **không** nằm trong `claudeTabs`.
+- **An toàn (đã chốt với người dùng):** sau khi thoát attach tab chỉ là shell, nên mọi đường gửi prompt tự động bị chặn: `sendMonitorPrompt` trả "held" cho tab attach (`noPrompt`), ô nhắn và nút Tiếp tục trên board bị tắt. Thao tác nhanh vẫn gõ vào tab đang chọn do người dùng bấm.
+- **Chưa làm:** lưu `attach` qua lần mở lại app (tab khôi phục là shell thường); xử lý tài khoản khác với tài khoản đang dùng (phiên của tài khoản khác không được liệt kê); thử trong cửa sổ Tauri thật.
+- **Test:** `attach.check.ts`, 4 e2e cuối `e2e/app.spec.ts`.
 
 ## Mới nhất (2026-11-28, tiếp): mục 4b, gán skill cho role như Multica (chưa commit)
 

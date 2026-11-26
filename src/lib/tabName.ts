@@ -10,6 +10,7 @@ const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? 
 export function autoName(t: Tab, agent: AgentInfo | undefined, shell: ShellInfo | undefined): string {
   const manual = t.name?.trim();
   if (manual) return manual;
+  if (t.attach) return t.title;
   if (t.command.length > 0) return t.topic || agent?.name || t.title;
   const place = shell?.cwd ?? t.cwd ?? t.repo;
   const dir = place ? (place === "~" ? place : basename(place)) : t.title;

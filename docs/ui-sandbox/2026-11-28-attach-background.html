@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open background session as tab draft</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --review: #60a5fa; --error: #f87171; --idle: #6b6b80;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 1px solid var(--line); color: var(--mut); padding: 4px 11px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--card); color: var(--text); border-color: #3a3a55; }
+  .screen { display: none; padding: 16px; }
+  .screen.on { display: block; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  button.b.ghost { border-color: transparent; background: none; color: var(--mut); }
+  select, input, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  textarea { width: 100%; resize: vertical; }
+  .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; display: inline-block; border: 1px solid var(--line); color: var(--mut); }
+  .pill.gate { color: var(--waiting); border-color: color-mix(in srgb, var(--waiting) 40%, transparent); background: color-mix(in srgb, var(--waiting) 14%, transparent); }
+  .pill.ok { color: var(--busy); border-color: color-mix(in srgb, var(--busy) 35%, transparent); }
+  .pill.run { color: var(--busy); border-color: transparent; background: color-mix(in srgb, var(--busy) 15%, transparent); }
+  .pill.bad { color: var(--error); border-color: color-mix(in srgb, var(--error) 40%, transparent); }
+  .hint { font-size: 11.5px; color: var(--mut); }
+  /* dialog */
+  .dialog { max-width: 640px; margin: 0 auto; background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .dialog h3 { margin: 0 0 4px; font-size: 15px; }
+  .step { position: relative; padding-left: 30px; margin-top: 15px; }
+  .step::before { counter-increment: st; content: counter(st); position: absolute; left: 0; top: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--card); border: 1px solid var(--line); color: var(--mut); font-size: 11px; display: grid; place-items: center; }
+  .steps { counter-reset: st; }
+  .step > .l { font-size: 12.5px; font-weight: 600; margin-bottom: 6px; display: block; }
+  .seg { display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--mut); padding: 4px 12px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  .stages { display: grid; gap: 4px; margin-top: 6px; }
+  .stg { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font-size: 12px; background: var(--bg); }
+  .stg .n { color: var(--mut); width: 16px; }
+  .stg.first { border-color: var(--acc); }
+  pre.prompt { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; white-space: pre-wrap; font-size: 12px; margin: 0; max-height: 210px; overflow: auto; }
+  .warn { border: 1px solid color-mix(in srgb, var(--waiting) 45%, var(--line)); background: color-mix(in srgb, var(--waiting) 7%, transparent); border-radius: 10px; padding: 8px 11px; font-size: 12px; }
+  .warn b { color: var(--waiting); }
+  /* board */
+  .board { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+  .col { background: color-mix(in srgb, var(--card) 55%, transparent); border-radius: 12px; padding: 6px; }
+  .col h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px; font-size: 13px; }
+  .col h2 .count { margin-left: auto; font-weight: 400; color: var(--mut); }
+  .col .empty { padding: 14px 8px; color: var(--mut); font-size: 12px; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; margin-bottom: 6px; }
+  .card.gate { border-color: color-mix(in srgb, var(--waiting) 55%, var(--line)); background: color-mix(in srgb, var(--waiting) 6%, var(--card)); }
+  .card .top { display: flex; align-items: center; gap: 7px; }
+  .card .title { font-weight: 600; }
+  .card .time { margin-left: auto; font-size: 11px; color: var(--mut); }
+  .card .meta { display: flex; gap: 6px; color: var(--mut); font-size: 11px; margin-top: 2px; }
+  .card .row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; align-items: center; }
+  .quote { border-left: 2px solid var(--waiting); padding-left: 8px; font-size: 12px; margin-top: 6px; }
+  .prog { display: flex; gap: 3px; margin-top: 7px; }
+  .prog span { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+  .prog .done { background: var(--busy); } .prog .now { background: var(--waiting); } .prog .run { background: var(--busy); opacity: .55; } .prog .bad { background: var(--error); }
+  .prog-l { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--mut); margin-top: 2px; }
+  /* flow */
+  .flowhead { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .jobbar { border: 1px solid var(--line); border-radius: 12px; background: var(--side); padding: 10px 12px; margin-bottom: 12px; }
+  .jobstages { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 8px; }
+  .js { border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; background: var(--bg); font-size: 12px; }
+  .js b { display: block; }
+  .js.done { border-color: color-mix(in srgb, var(--busy) 45%, var(--line)); }
+  .js.now { border-color: var(--waiting); background: color-mix(in srgb, var(--waiting) 7%, var(--bg)); }
+  .js .s { font-size: 11px; color: var(--mut); margin-top: 2px; }
+  .term { background: #0a0a0e; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; max-width: 780px; margin-top: 12px; }
+  .term .bar { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; background: var(--side); font-size: 12px; }
+  .term .input { margin: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-family: ui-monospace, monospace; font-size: 12px; background: var(--bg); white-space: pre-wrap; }
+  @media (max-width: 1060px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } .jobstages { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 620px) { .board, .jobstages { grid-template-columns: 1fr; } }
+  .chain { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 8px; }
+  .nd { border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; background: var(--bg); font-size: 12px; min-width: 0; }
+  .nd b { display: block; } .nd .s { font-size: 11px; color: var(--mut); margin-top: 2px; overflow-wrap: anywhere; }
+  .nd.ok { border-color: color-mix(in srgb, var(--busy) 45%, var(--line)); }
+  .nd.bad { border-color: color-mix(in srgb, var(--error) 55%, var(--line)); background: color-mix(in srgb, var(--error) 7%, var(--bg)); }
+  .nd.wait { border-color: var(--waiting); background: color-mix(in srgb, var(--waiting) 7%, var(--bg)); }
+  .nd.no { border-style: dashed; }
+  .src { font-size: 10px; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; color: var(--mut); margin-left: 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 6px 9px; border-bottom: 1px solid var(--line); }
+  th { color: var(--mut); font-weight: 500; font-size: 11.5px; }
+  .kpi { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .kpi > div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .kpi .v { font-size: 24px; font-weight: 700; } .kpi .k { font-size: 11.5px; color: var(--mut); }
+  .bar2 { height: 8px; border-radius: 4px; background: var(--line); position: relative; margin-top: 6px; }
+  .bar2 i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--busy); }
+  .bar2 u { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--waiting); }
+  .cmd { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-family: ui-monospace, monospace; font-size: 12px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--line); padding: 7px 14px; border-radius: 10px; font-size: 12px; display: none; z-index: 5; }
+  @media (max-width: 1000px) { .chain { grid-template-columns: repeat(2, 1fr); } .kpi { grid-template-columns: repeat(2, 1fr); } .grid2 { grid-template-columns: 1fr; } }
+  .qa { width: 340px; background: var(--side); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .qa h4 { margin: 12px 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); }
+  .qa .act { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; margin-bottom: 4px; background: var(--bg); font-size: 12.5px; }
+  .opt { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; }
+  .opt[aria-checked="true"] { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 8%, transparent); }
+  .lib { display: grid; grid-template-columns: 260px 1fr; gap: 12px; max-width: 900px; }
+  .lib .list { border: 1px solid var(--line); border-radius: 12px; padding: 6px; background: var(--side); }
+  .lib .it { padding: 6px 9px; border-radius: 8px; font-size: 12.5px; }
+  .lib .it.on { background: var(--card); }
+  @media (max-width: 800px) { .lib { grid-template-columns: 1fr; } }
+  .chip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 12px; background: var(--bg); margin: 0 6px 6px 0; }
+  .chip button { background: none; border: 0; color: var(--mut); cursor: pointer; font-size: 13px; }
+  .tag { font-size: 10px; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; color: var(--mut); }
+  .tag.rp { color: var(--waiting); border-color: color-mix(in srgb, var(--waiting) 45%, transparent); }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--mut); font-weight: 500; font-size: 11.5px; }
+  .tab { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px 8px 0 0; padding: 5px 11px; font-size: 12px; background: var(--card); width: fit-content; }
+  .scr { background: #0a0a0e; border: 1px solid var(--line); border-radius: 0 10px 10px 10px; padding: 12px 14px; font-family: ui-monospace, monospace; font-size: 12px; max-width: 760px; line-height: 1.5; }
+  .scr .dim { color: var(--mut); }
+  .row { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; margin-bottom: 4px; background: var(--bg); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div id="note">
+  <b>Draft mục 5 (2026-11-28): mở phiên nền của Claude Code thành tab.</b>
+  Nút <b>Mở trong tab</b> mở một tab shell rồi chạy <span class="mono">claude attach &lt;id&gt;</span> (gõ sẵn lệnh vì bạn vừa bấm nút; không có prompt nào được gửi cho model). Thoát hoặc Ctrl+Z thì còn lại shell, <b>phiên vẫn chạy nền</b>.
+  <b>Đã thử thật bằng haiku</b> (một phiên <span class="mono">--bg</span>, đã dừng và xóa): attach hiện đúng giao diện Claude Code trong terminal 100×30 (có alt-screen và chuột), nhưng tiến trình attach <b>không ghi file trong sessions/</b>, nên cách theo dõi tab hiện tại không thấy nó. Dữ liệu mẫu.
+</div>
+<div class="tabs" role="group" aria-label="Màn hình">
+  <button data-s="where" aria-pressed="true">1. Ba chỗ bấm</button>
+  <button data-s="tab" aria-pressed="false">2. Tab sau khi mở</button>
+  <button data-s="track" aria-pressed="false">3. Theo dõi trạng thái và an toàn</button>
+</div>
+
+<section class="screen on" id="s-where">
+  <div class="grid2" style="max-width:1000px">
+    <div>
+      <b>Board Agents: thẻ phiên nền</b>
+      <div class="card" style="max-width:360px;margin-top:6px"><div class="top"><span class="dot" style="background:var(--busy)"></span><span class="title">reply single word ok</span><span class="time">2 ph</span></div>
+        <div class="meta"><span>ikeTerm</span><span class="pill">nền</span></div>
+        <div class="row" style="margin-top:8px;border:0;padding:0;background:none"><button class="b primary" data-t="Mở tab và chạy claude attach 52209a0f">Mở trong tab</button><button class="b" data-t="Dừng phiên">Dừng</button></div></div>
+      <div class="hint" style="margin-top:6px">Cùng nút ở danh sách Agents.</div>
+    </div>
+    <div>
+      <b>Panel Tác vụ nền</b>
+      <div class="dialog" style="max-width:360px;margin-top:6px;padding:10px"><div class="mut" style="font-size:11px;margin-bottom:6px">PHIÊN NỀN</div>
+        <div class="row"><span class="dot" style="background:var(--busy)"></span>reply single word ok<span style="flex:1"></span><button class="b" data-t="Mở trong tab">Mở</button><button class="b ghost" data-t="Dừng">Dừng</button></div></div>
+      <b style="display:block;margin-top:12px">Nhảy tới (⌘J)</b>
+      <div class="dialog" style="max-width:360px;margin-top:6px;padding:10px"><div class="row">Claude · feat/csv<span class="mut" style="margin-left:auto">tab</span></div><div class="row" style="border-color:var(--acc)">reply single word ok<span class="pill" style="margin-left:auto">phiên nền · Enter mở trong tab</span></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="screen" id="s-tab">
+  <div class="tab"><span class="dot" style="background:var(--busy)"></span><b>↗ reply single word ok</b><span class="mut">ikeTerm · nền</span></div>
+  <div class="scr"><span class="dim">$ claude attach 52209a0f</span><br>Attaching…<br><span class="dim">▐▛███▛█ Claude Code v2.1.332 · Haiku 5.5 · ~/Documents/AI/ikeTerm</span><br>❯ Reply with the single word ok, then stop.<br>⏺ ok<br><span class="dim">✻ Cogitated for 7s · done 10:33 AM</span><br>❯ <span class="dim">▌</span></div>
+  <div class="grid2" style="max-width:1000px;margin-top:14px">
+    <div class="warn"><b>Thoát hoặc Ctrl+Z:</b> còn lại shell trong thư mục của phiên, phiên vẫn chạy nền. Gõ lại <span class="mono">claude attach 52209a0f</span> để vào lại. Thẻ phiên nền trên board <b>biến mất</b> khi tab đang mở (như mọi phiên đã có tab) và hiện lại nếu bạn đóng tab.</div>
+    <div class="warn"><b>Bấm "Mở trong tab" lần nữa</b> với phiên đã có tab: chuyển tới tab đó, không mở thêm. Nhãn tab theo tên phiên, có mũi tên ↗ để phân biệt với tab Claude do ikeTerm chạy.</div>
+  </div>
+</section>
+
+<section class="screen" id="s-track">
+  <div class="dialog" style="max-width:860px"><h3>Tab attach được theo dõi và bảo vệ thế nào</h3>
+    <div class="step steps"><span class="l">Trạng thái</span>
+      <div class="hint">Tiến trình <span class="mono">claude attach</span> không có file sessions của riêng nó. ikeTerm gắn tab với <b>phiên nền thật</b> (id, pid và file sessions của chính phiên nền), nên sidebar, board, Office và dải job thấy đúng trạng thái đang chạy / chờ bạn của phiên, kể cả khi bạn đang đứng ở shell sau khi thoát.</div></div>
+    <div class="step"><span class="l">Cái tab này KHÔNG nhận</span>
+      <div class="hint">Sau khi bạn thoát attach, tab chỉ là shell. Vì vậy tab attach <b>không bao giờ</b> là đích của Monitor, hàng đợi prompt hay nút gửi prompt tự động: một prompt tới nhầm shell sẽ chạy như lệnh. Thao tác nhanh vẫn gõ vào tab đang chọn như hiện nay, do bạn bấm.</div></div>
+    <div class="step"><span class="l">Tài khoản</span>
+      <div class="hint">Tab mở với cùng biến môi trường tài khoản đang dùng của ikeTerm, cùng nơi <span class="mono">claude agents</span> liệt kê, nên attach tìm đúng phiên. Phiên của tài khoản khác không hiện để mở.</div></div>
+    <div class="warn" style="margin-top:12px"><b>Cần bạn chốt:</b> bạn chọn "tab Claude thường" nếu theo dõi được. Theo dõi được, nhưng vì sau khi thoát attach tab thành shell nên tôi giữ nó <b>ngoài</b> danh sách đích nhận prompt tự động (xem trên). Đồng ý không?</div>
+  </div>
+</section>
+<div id="toast" role="status"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+function toast(t) { $("toast").textContent = t; $("toast").style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => ($("toast").style.display = "none"), 1800); }
+document.addEventListener("click", (e) => {
+  const s = e.target.closest("[data-s]"); if (s) { document.querySelectorAll(".tabs [data-s]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.s === s.dataset.s)); document.querySelectorAll(".screen").forEach((x) => x.classList.toggle("on", x.id === "s-" + s.dataset.s)); return; }
+  const t = e.target.closest("[data-t]"); if (t) toast(t.dataset.t);
+});
+</script>
+</body>
+</html>

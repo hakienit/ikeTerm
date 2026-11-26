@@ -28,6 +28,12 @@ export type Tab = {
   muted?: boolean;
   /** Last Claude session seen in the tab. Kept after the process exits, so Reopen resumes that conversation. */
   sessionId?: string | null;
+  /**
+   * The Claude Code background session this Shell tab shows through `claude attach`. The attach process writes no session
+   * file, so the tab takes its status from the background session's own pid. After the user leaves attach the tab is a plain
+   * shell: it is never a target of prompts the app sends by itself.
+   */
+  attach?: { id: string; pid: number | null; sessionId: string; /** The `run` the attach command was typed for. */ sentRun?: number };
 };
 
 /** What a Shell tab shows: its folder now (`~` for home) and the command in the foreground, null at the prompt. */

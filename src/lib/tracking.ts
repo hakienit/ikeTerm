@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { agentPid } from "@/lib/attach";
 import { invoke } from "@tauri-apps/api/core";
 import { agentCommits, agentGhPrs, agentGlabMrs, earnings, forgeOf, sumTokens, type AgentPr, type Earnings } from "@/lib/ledger";
 import type { UsageRow, AgentInfo, ShellInfo, Tab, TabUsage, WorktreeStatus, Activity, ListeningPort, BackgroundSession } from "@/types";
@@ -61,16 +62,20 @@ function useLiveOnly<T>(byId: Record<string, T>, key: string): Record<string, T>
 /** Claude Code state by tab id, for live tabs that run a command. A tab without a session is absent. */
 export function useAgents(tabs: Tab[]): Record<string, AgentInfo> {
   const [agents, setAgents] = useState<Record<string, AgentInfo>>({});
-  const live = tabs.filter((t) => t.command.length > 0 && !t.exited && t.pid !== null);
-  const key = live.map((t) => `${t.id}:${t.pid}`).join();
+  // A Shell tab attached to a background session is read through that session's pid: attach writes no session file.
+  const live = tabs.filter((t) => (t.command.length > 0 || t.attach) && !t.exited && agentPid(t) !== null);
+  const key = live.map((t) => `${t.id}:${agentPid(t)}`).join();
   usePoll(
-    () => (live.length === 0 ? null : invoke<Record<number, AgentInfo>>("agent_status", { pids: live.map((t) => t.pid) })),
+    () => (live.length === 0 ? null : invoke<Record<number, AgentInfo>>("agent_status", { pids: live.map(agentPid) })),
     (byPid) => {
       setAgents((prev) => {
         const now = Date.now();
         const next: Record<string, AgentInfo> = {};
         // ponytail: `since` is the first poll that saw the status, so it restarts at app launch and is up to one poll late.
-        for (const t of live) if (byPid[t.pid!]) next[t.id] = { ...byPid[t.pid!], since: prev[t.id]?.status === byPid[t.pid!].status ? prev[t.id].since : now };
+        for (const t of live) {
+          const info = byPid[agentPid(t)!];
+          if (info) next[t.id] = { ...info, since: prev[t.id]?.status === info.status ? prev[t.id].since : now };
+        }
         return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
       });
     },

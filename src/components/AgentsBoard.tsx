@@ -20,6 +20,7 @@ import {
 } from "@/lib/agentFlow";
 import { tr } from "@/lib/i18n";
 import { QualityPanel } from "@/components/QualityPanel";
+import { attachable } from "@/lib/attach";
 import { JobBar, JobButtons, JobStrip, jobLabel, jobQuote, jobView, needsYouJob, type JobView } from "@/components/JobPanel";
 import { activeGate, type GateRule, type GateView } from "@/lib/gates";
 import type { Job, JobDo, RunLike } from "@/lib/jobs";
@@ -65,6 +66,8 @@ type Props = {
   /** `--bg` sessions no tab runs: cards on the board. */
   background?: BackgroundSession[];
   onStopBackground?: (session: BackgroundSession) => void;
+  /** Opens the session as a tab (`claude attach <id>`). */
+  onOpenBackground?: (session: BackgroundSession) => void;
   /** Changed files and ahead count by worktree path: an idle tab with either waits for review. */
   worktreeStatus?: Record<string, WorktreeStatus>;
   /** Opens the Changes panel of a tab's worktree. */
@@ -344,6 +347,7 @@ export function AgentsBoard(props: Props) {
         className="text-muted-foreground hover:text-state-busy"
         aria-label={tr("Tiếp tục {title}", { title: t.title })}
         title={tr("Tiếp tục")}
+        disabled={!!t.attach}
         onClick={() => onSend(t.id, tr("tiếp tục"))}
       >
         <Play />
@@ -568,6 +572,11 @@ export function AgentsBoard(props: Props) {
           <span className="rounded border px-1 font-mono text-[10px]">--bg</span>
         </span>
         <span className="text-xs text-foreground/85">{tr("Phiên nền, không có tab")}</span>
+        {props.onOpenBackground && (
+          <Button size="xs" variant="outline" className="w-fit" disabled={!attachable(b)} title={attachable(b) ? undefined : tr("Phiên này không có id để attach.")} onClick={() => props.onOpenBackground?.(b)}>
+            {tr("Mở trong tab")}
+          </Button>
+        )}
         {props.onStopBackground && (
           <span className="absolute top-1 right-1 hidden rounded-md bg-card group-focus-within:flex group-hover:flex">
             <Button
@@ -1116,7 +1125,7 @@ function SessionFlow(p: FlowProps) {
                     {lines.length > 0 ? lines.join("\n") : tr("Chưa có output")}
                   </pre>
                 )}
-                <Composer title={tab.title} disabled={tab.exited} onSend={p.onSend} />
+                <Composer title={tab.title} disabled={tab.exited || !!tab.attach} onSend={p.onSend} />
               </>
             )
           )}
