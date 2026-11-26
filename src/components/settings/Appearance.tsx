@@ -1,3 +1,4 @@
+import { Card as Surface } from "@/components/ui/card";
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Check } from "lucide-react";
@@ -24,9 +25,55 @@ import {
   type CustomColor,
 } from "@/lib/themes";
 import { cn } from "@/lib/utils";
+import { Segmented } from "@/components/ui/segmented";
+import { applyUi, currentDensity, currentScale, DENSITIES, SCALES, type Density, type Scale } from "@/lib/uiScale";
 import { SettingRow, Card } from "./ui";
 
-/** Language and color theme. */
+const DENSITY_LABEL: Record<Density, string> = { compact: "Gọn", normal: "Vừa", spacious: "Rộng" };
+
+/** Size of the whole interface: letters, spacing and controls move together; the terminal keeps its own font size. */
+function UiSize() {
+  const [scale, setScale] = useState<Scale>(currentScale);
+  const [density, setDensity] = useState<Density>(currentDensity);
+  return (
+    <>
+      <SettingRow
+        title={tr("Cỡ giao diện")}
+        description={tr("Phóng to hoặc thu nhỏ cả app: chữ, đệm và chiều cao các nút. Terminal có cỡ chữ riêng.")}
+        keywords="scale zoom font size ty le co chu"
+      >
+        <Segmented
+          label={tr("Cỡ giao diện")}
+          size="sm"
+          value={String(scale)}
+          onChange={(v) => {
+            setScale(Number(v) as Scale);
+            applyUi({ scale: Number(v) as Scale });
+          }}
+          options={SCALES.map((n) => [String(n), `${n}%`] as const)}
+        />
+      </SettingRow>
+      <SettingRow
+        title={tr("Mật độ")}
+        description={tr("Giãn hoặc thu khoảng cách giữa các phần tử, giữ nguyên cỡ chữ.")}
+        keywords="density spacing padding khoang cach mat do"
+      >
+        <Segmented
+          label={tr("Mật độ")}
+          size="sm"
+          value={density}
+          onChange={(v) => {
+            setDensity(v);
+            applyUi({ density: v });
+          }}
+          options={DENSITIES.map((d) => [d, tr(DENSITY_LABEL[d])] as const)}
+        />
+      </SettingRow>
+    </>
+  );
+}
+
+/** Language, interface size and color theme. */
 export function AppearanceSection() {
   return (
     <Card>
@@ -37,6 +84,7 @@ export function AppearanceSection() {
           ))}
         </div>
       </SettingRow>
+      <UiSize />
       <SettingRow
         title={tr("Chủ đề")}
         description={tr("Bảng màu cho app, mọi terminal và icon trên Dock.")}
@@ -146,9 +194,9 @@ function CustomTheme({ value: c, onChange: save }: { value: Custom; onChange: (c
   const base = userTheme({ base: c.base });
   const font = c.font ?? null;
   return (
-    <div className="grid gap-4 rounded-xl border bg-card p-4">
+    <Surface className="grid gap-4 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="w-24 text-[13px]">{tr("Dựa trên")}</span>
+        <span className="w-24 text-(length:--text-compact)">{tr("Dựa trên")}</span>
         <div role="radiogroup" aria-label={tr("Dựa trên")} className="flex flex-wrap gap-2">
           {THEMES.map((t) => (
             <Button
@@ -167,10 +215,10 @@ function CustomTheme({ value: c, onChange: save }: { value: Custom; onChange: (c
         </div>
       </div>
       <div className="flex flex-wrap items-start gap-2">
-        <span className="w-24 pt-1 text-[13px]">{tr("Màu")}</span>
+        <span className="w-24 pt-1 text-(length:--text-compact)">{tr("Màu")}</span>
         <div className="grid flex-1 grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-4 gap-y-2">
           {CUSTOM_COLORS.map((k) => (
-            <label key={k} className="flex items-center gap-2 text-[13px]">
+            <label key={k} className="flex items-center gap-2 text-(length:--text-compact)">
               <Input
                 type="color"
                 aria-label={tr(COLOR_NAMES[k])}
@@ -184,7 +232,7 @@ function CustomTheme({ value: c, onChange: save }: { value: Custom; onChange: (c
         </div>
       </div>
       <div className="flex flex-wrap items-start gap-2">
-        <span className="w-24 pt-1 text-[13px]">{tr("Màu terminal")}</span>
+        <span className="w-24 pt-1 text-(length:--text-compact)">{tr("Màu terminal")}</span>
         {/* Normal colors on the first row, their bright ones below, as terminals list them. */}
         <div className="grid grid-cols-8 gap-1.5">
           {ANSI_COLORS.map((k) => (
@@ -212,7 +260,7 @@ function CustomTheme({ value: c, onChange: save }: { value: Custom; onChange: (c
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="w-24 text-[13px]">{tr("Font app")}</span>
+        <span className="w-24 text-(length:--text-compact)">{tr("Font app")}</span>
         <div role="radiogroup" aria-label={tr("Font app")} className="flex flex-wrap gap-2">
           <Button type="button" role="radio" aria-checked={font === null} variant="outline" size="sm" onClick={() => save({ ...c, font: undefined })}>
             {tr("Theo chủ đề gốc")}
@@ -234,7 +282,7 @@ function CustomTheme({ value: c, onChange: save }: { value: Custom; onChange: (c
         </div>
       </div>
       <label className="flex flex-wrap items-center gap-2">
-        <span className="w-24 text-[13px]">{tr("Bo góc")}</span>
+        <span className="w-24 text-(length:--text-compact)">{tr("Bo góc")}</span>
         <Input
           type="range"
           min={0}
@@ -246,7 +294,7 @@ function CustomTheme({ value: c, onChange: save }: { value: Custom; onChange: (c
         <span className="w-10 text-xs text-muted-foreground tabular-nums">{c.radius ?? base.radius}px</span>
       </label>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="w-24 text-[13px]">{tr("Ảnh nền")}</span>
+        <span className="w-24 text-(length:--text-compact)">{tr("Ảnh nền")}</span>
         <Button
           type="button"
           variant="outline"
@@ -289,7 +337,7 @@ function CustomTheme({ value: c, onChange: save }: { value: Custom; onChange: (c
         </span>
       </div>
       <label className="flex flex-wrap items-center gap-2">
-        <span className="w-24 text-[13px]">{tr("Độ đặc nền")}</span>
+        <span className="w-24 text-(length:--text-compact)">{tr("Độ đặc nền")}</span>
         <Input
           type="range"
           min={30}
@@ -303,6 +351,6 @@ function CustomTheme({ value: c, onChange: save }: { value: Custom; onChange: (c
         <span className="w-10 text-xs text-muted-foreground tabular-nums">{Math.round((c.opacity ?? 1) * 100)}%</span>
         <span className="basis-full pl-26 text-xs text-muted-foreground">{tr("Dưới 100% thì thấy màn hình phía sau, làm mờ (macOS).")}</span>
       </label>
-    </div>
+    </Surface>
   );
 }

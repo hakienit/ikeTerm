@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -84,29 +85,29 @@ export function QualityPanel({
         />
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3">
-        <div className="rounded-xl border bg-card p-3" data-kpi="rate">
+        <Card className="p-3" data-kpi="rate">
           <div className={cn("text-2xl font-bold", q.rate === null ? "" : over ? "text-state-error" : "text-state-busy")}>
             {q.rate === null ? "—" : pct(q.rate)}
           </div>
           <div className="text-xs text-muted-foreground">{tr("Tỷ lệ lỗi · mục tiêu dưới {target}", { target: pct(TARGET) })}</div>
-        </div>
-        <div className="rounded-xl border bg-card p-3" data-kpi="counts">
+        </Card>
+        <Card className="p-3" data-kpi="counts">
           <div className="text-2xl font-bold">
             {q.failed} / {q.closed}
           </div>
           <div className="text-xs text-muted-foreground">{tr("Job lỗi / job đã đóng")}</div>
-        </div>
-        <div className="rounded-xl border bg-card p-3" data-kpi="open-failed">
+        </Card>
+        <Card className="p-3" data-kpi="open-failed">
           <div className="text-2xl font-bold">{q.openFailed}</div>
           <div className="text-xs text-muted-foreground">{tr("Job lỗi chưa đóng (ngoài tỷ lệ)")}</div>
-        </div>
-        <div className="rounded-xl border bg-card p-3" data-kpi="sample">
+        </Card>
+        <Card className="p-3" data-kpi="sample">
           <div className={cn("text-lg font-bold", !q.enough && "text-state-waiting")}>{q.enough ? tr("Đủ mẫu") : tr("Chưa đủ mẫu")}</div>
           <div className="text-xs text-muted-foreground">{tr("Cần ít nhất {n} job đã đóng để thấy dưới 1%", { n: MIN_SAMPLE })}</div>
-        </div>
+        </Card>
       </div>
       <div className="grid gap-4 @4xl:grid-cols-2">
-        <section className="rounded-xl border bg-card p-3">
+        <Card as="section" className="p-3">
           <Table aria-label={tr("Theo nguyên nhân")} className="text-xs">
             <TableCaption className="mt-0 mb-2 text-left text-sm font-semibold text-foreground caption-top">{tr("Theo nguyên nhân")}</TableCaption>
             <TableBody>
@@ -118,8 +119,8 @@ export function QualityPanel({
               ))}
             </TableBody>
           </Table>
-        </section>
-        <section className="rounded-xl border bg-card p-3">
+        </Card>
+        <Card as="section" className="p-3">
           <Table aria-label={tr("Theo repo")} className="text-xs">
             <TableCaption className="mt-0 mb-2 text-left text-sm font-semibold text-foreground caption-top">{tr("Theo repo")}</TableCaption>
             <TableHeader>
@@ -148,7 +149,7 @@ export function QualityPanel({
               ))}
             </TableBody>
           </Table>
-        </section>
+        </Card>
       </div>
       <p className="text-xs text-muted-foreground">
         {tr("Một job chỉ tính một lần, dù dính nhiều nguyên nhân; nguyên nhân hiện là cái nặng nhất. Job lỗi nào chưa đóng nằm ngoài tỷ lệ cho tới khi đóng.")}
@@ -207,7 +208,11 @@ export function QualityPanel({
             >
               <CollapsibleTrigger className="flex w-full cursor-pointer flex-wrap items-center gap-1.5 text-left">
                 <b>{j.task.slice(0, 70) || j.id}</b> <span className="text-muted-foreground">{basename(j.repo)}</span>{" "}
-                {j.ticket && <span className="rounded-full border px-2 text-muted-foreground">{j.ticket}</span>}{" "}
+                {j.ticket && (
+                  <Badge variant="outline" className="border px-2 text-muted-foreground">
+                    {j.ticket}
+                  </Badge>
+                )}{" "}
                 <span className="text-muted-foreground">{j.closed ? tr("đã đóng") : tr("chưa đóng")}</span>
               </CollapsibleTrigger>
               <CollapsibleContent className="pt-2">

@@ -110,7 +110,7 @@ function Grid({
             <img src={it.src} alt="" loading="lazy" className={cn("w-full object-cover", wide ? "aspect-[4/3]" : "aspect-[2/3]")} />
             <span className="flex flex-col gap-0.5 px-2 py-1.5">
               <span className="line-clamp-2 min-h-8 text-xs leading-4 font-medium">{tr(it.name)}</span>
-              <code className="truncate text-[11px] text-muted-foreground">{it.id}</code>
+              <code className="truncate text-(length:--text-caption) text-muted-foreground">{it.id}</code>
             </span>
           </Button>
         </li>

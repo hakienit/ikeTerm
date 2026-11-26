@@ -235,10 +235,10 @@ export function LinkGraph(props: {
     >
       <rect x={r.l} y={r.t} width={r.r - r.l} height={r.b - r.t} rx={9} className={cn("fill-card stroke-border", extra)} strokeWidth={extra ? 1.5 : 1} />
       <circle cx={r.l + 13} cy={r.t + 15} r={4} fill={dot} />
-      <text x={r.l + 24} y={r.t + 19} className="fill-foreground text-[12px]">
+      <text x={r.l + 24} y={r.t + 19} className="fill-foreground text-xs">
         {title.length > 24 ? `${title.slice(0, 23)}…` : title}
       </text>
-      <text x={r.l + 13} y={r.t + 33} className="fill-muted-foreground text-[10.5px]">
+      <text x={r.l + 13} y={r.t + 33} className="fill-muted-foreground text-(length:--text-2xs)">
         {sub.length > 30 ? `${sub.slice(0, 29)}…` : sub}
       </text>
     </g>
@@ -253,10 +253,10 @@ export function LinkGraph(props: {
       aria-label={tr("Liên kết vào và ra của {title}", { title: props.me.title })}
     >
       <SharedDefs />
-      <text x={20} y={14} className="fill-muted-foreground text-[10.5px] font-semibold tracking-wider">
+      <text x={20} y={14} className="fill-muted-foreground text-(length:--text-2xs) font-semibold tracking-wider">
         {tr("VÀO")}
       </text>
-      <text x={W - 20} y={14} textAnchor="end" className="fill-muted-foreground text-[10.5px] font-semibold tracking-wider">
+      <text x={W - 20} y={14} textAnchor="end" className="fill-muted-foreground text-(length:--text-2xs) font-semibold tracking-wider">
         {tr("RA")}
       </text>
       {ins.map((l, i) => line(l, paths.ins[i], left[i].r, me.l))}
@@ -283,12 +283,12 @@ export function LinkGraph(props: {
       )}
       {node(me, props.me.title, props.me.sub, props.me.dot, null, "stroke-primary")}
       {ins.length === 0 && (
-        <text x={20} y={H / 2} className="fill-muted-foreground text-[11px]">
+        <text x={20} y={H / 2} className="fill-muted-foreground text-(length:--text-caption)">
           {tr("không có liên kết vào")}
         </text>
       )}
       {outs.length === 0 && (
-        <text x={W - 20} y={H / 2} textAnchor="end" className="fill-muted-foreground text-[11px]">
+        <text x={W - 20} y={H / 2} textAnchor="end" className="fill-muted-foreground text-(length:--text-caption)">
           {tr("không có liên kết ra")}
         </text>
       )}

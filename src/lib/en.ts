@@ -1904,4 +1904,12 @@ export const en: Record<string, string> = {
   "Gập mở theo chiều cao thật của nội dung.": "Folds to the content's real height.",
   "Mẫu Switch": "Switch sample",
   "Mẫu Checkbox": "Checkbox sample",
+  "Cỡ giao diện": "Interface size",
+  "Phóng to hoặc thu nhỏ cả app: chữ, đệm và chiều cao các nút. Terminal có cỡ chữ riêng.":
+    "Zoom the whole app in or out: text, padding and control heights. The terminal has its own font size.",
+  "Mật độ": "Density",
+  "Giãn hoặc thu khoảng cách giữa các phần tử, giữ nguyên cỡ chữ.": "Loosen or tighten the space between elements, leaving text size as it is.",
+  Gọn: "Compact",
+  Vừa: "Normal",
+  Rộng: "Spacious",
 };

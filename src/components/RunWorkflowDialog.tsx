@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import { PickSelect } from "@/components/PickSelect";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -71,10 +72,13 @@ const option = "flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
   return (
     <div className="relative grid gap-1.5 pl-8">
-      <span aria-hidden className="absolute top-0 left-0 grid size-5 place-items-center rounded-full border bg-card text-[11px] text-muted-foreground">
+      <span
+        aria-hidden
+        className="absolute top-0 left-0 grid size-5 place-items-center rounded-full border bg-card text-(length:--text-caption) text-muted-foreground"
+      >
         {n}
       </span>
-      <span className="text-[12.5px] font-medium">{title}</span>
+      <span className="text-(length:--text-compact) font-medium">{title}</span>
       {children}
     </div>
   );
@@ -287,7 +291,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
               />
             )}
           </div>
-          {!own && !lead && picked?.whenToUse && <span className="text-[11.5px] text-muted-foreground">whenToUse: {picked.whenToUse}</span>}
+          {!own && !lead && picked?.whenToUse && <span className="text-(length:--text-caption) text-muted-foreground">whenToUse: {picked.whenToUse}</span>}
           {!own && !lead && workflows.length === 0 && <span className="text-xs text-state-error">{tr("Repo này chưa có workflow nào.")}</span>}
           {own && ownWorkflows.length === 0 && (
             <span className="text-xs text-state-error">{tr("ikeTerm chưa có workflow hợp lệ nào. Tạo hoặc sửa trong Thư viện agent.")}</span>
@@ -303,10 +307,17 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
                   </span>
                   {s.fixLoop && <span className="text-muted-foreground">↻ ≤{s.fixLoop.max}</span>}
                   {s.mode === "manual" && (
-                    <span className="rounded-full border border-state-waiting/40 px-1.5 text-[10px] text-state-waiting">{tr("chờ tôi")}</span>
+                    <Badge variant="outline" className="border border-state-waiting/40 px-1.5 text-(length:--text-2xs) text-state-waiting">
+                      {tr("chờ tôi")}
+                    </Badge>
                   )}
                   {s.gate.trim() && (
-                    <span className="rounded-full border border-state-waiting/40 bg-state-waiting/14 px-1.5 text-[10px] text-state-waiting">⛨ {s.gate}</span>
+                    <Badge
+                      variant="secondary"
+                      className="border border-state-waiting/40 bg-state-waiting/14 px-1.5 text-(length:--text-2xs) text-state-waiting"
+                    >
+                      ⛨ {s.gate}
+                    </Badge>
                   )}
                 </li>
               ))}
@@ -324,7 +335,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
                       <span
                         key={refKey(r)}
                         className={cn(
-                          "rounded-full border px-1.5 text-[10px]",
+                          "rounded-full border px-1.5 text-(length:--text-2xs)",
                           read.missing.some((m) => refKey(m) === refKey(r)) ? "border-state-error/50 text-state-error" : "text-muted-foreground",
                         )}
                       >
@@ -397,7 +408,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
             </span>
           ) : null}
           {(ticket.trim() !== "" || target.ticket !== undefined) && (
-            <span className="text-[11.5px] text-muted-foreground">
+            <span className="text-(length:--text-caption) text-muted-foreground">
               {tr("Nội dung ticket do người khác viết: đọc trước khi gửi, agent nhận nó như một phần của prompt.")}
             </span>
           )}
@@ -407,16 +418,16 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
           <RadioGroup value={where2} onValueChange={(v) => setWhere(v as "new" | "tab")}>
             <label className={option}>
               <RadioGroupItem value="new" />
-              <span className="grid text-[12.5px]">
+              <span className="grid text-(length:--text-compact)">
                 {tr("Worktree mới + tab Claude mới")}
-                <span className="text-[11.5px] text-muted-foreground">{tr("Tách biệt với việc đang làm. Mặc định.")}</span>
+                <span className="text-(length:--text-caption) text-muted-foreground">{tr("Tách biệt với việc đang làm. Mặc định.")}</span>
               </span>
             </label>
             <label className={cn(option, tabsOfRepo.length === 0 && "pointer-events-none opacity-50")}>
               <RadioGroupItem value="tab" disabled={tabsOfRepo.length === 0} />
-              <span className="grid gap-1 text-[12.5px]">
+              <span className="grid gap-1 text-(length:--text-compact)">
                 {tr("Tab Claude đang mở của repo")}
-                <span className="text-[11.5px] text-muted-foreground">
+                <span className="text-(length:--text-caption) text-muted-foreground">
                   {tabsOfRepo.length === 0 ? tr("Repo này chưa có tab Claude nào đang mở.") : tr("Gửi ngay nếu tab rảnh, xếp hàng nếu tab đang bận.")}
                 </span>
                 {where2 === "tab" && tabsOfRepo.length > 0 && (
@@ -430,23 +441,25 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
           <RadioGroup value={how} onValueChange={(v) => setHow(v as "fill" | "send" | "empty")}>
             <label className={option}>
               <RadioGroupItem value="fill" />
-              <span className="grid text-[12.5px]">
+              <span className="grid text-(length:--text-compact)">
                 {tr("Điền vào ô nhập")}
-                <span className="text-[11.5px] text-muted-foreground">{tr("Bạn đọc prompt rồi tự nhấn Enter.")}</span>
+                <span className="text-(length:--text-caption) text-muted-foreground">{tr("Bạn đọc prompt rồi tự nhấn Enter.")}</span>
               </span>
             </label>
             <label className={option}>
               <RadioGroupItem value="send" />
-              <span className="grid text-[12.5px]">
+              <span className="grid text-(length:--text-compact)">
                 {tr("Gửi ngay")}
-                <span className="text-[11.5px] text-muted-foreground">{tr("Prompt đi luôn. Dùng khi bạn đã biết prompt đúng.")}</span>
+                <span className="text-(length:--text-caption) text-muted-foreground">{tr("Prompt đi luôn. Dùng khi bạn đã biết prompt đúng.")}</span>
               </span>
             </label>
             <label className={option}>
               <RadioGroupItem value="empty" />
-              <span className="grid text-[12.5px]">
+              <span className="grid text-(length:--text-compact)">
                 {tr("Chỉ mở tab trống")}
-                <span className="text-[11.5px] text-muted-foreground">{tr("Không gõ gì vào tab; prompt được chép vào clipboard để bạn dán khi muốn.")}</span>
+                <span className="text-(length:--text-caption) text-muted-foreground">
+                  {tr("Không gõ gì vào tab; prompt được chép vào clipboard để bạn dán khi muốn.")}
+                </span>
               </span>
             </label>
           </RadioGroup>
@@ -456,7 +469,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
             {prompt || tr("(nhập việc cần làm)")}
           </pre>
           {job && firstScript && (
-            <p className="text-[11.5px] text-muted-foreground">
+            <p className="text-(length:--text-caption) text-muted-foreground">
               {tr("Tab không chạy ở chế độ bỏ qua quyền thì cần cho phép đọc thư mục script một lần: gõ /add-dir {dir} trong tab.", { dir: runsDir })}
             </p>
           )}

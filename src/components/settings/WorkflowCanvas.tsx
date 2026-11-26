@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import { useMemo } from "react";
 import {
   Background,
@@ -41,10 +42,17 @@ function StageNode({ data }: NodeProps<Node<StageData>>) {
     >
       <Handle type="target" position={Position.Top} isConnectable={false} className="opacity-0" />
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="grid size-5 place-items-center rounded-full border text-[11px] text-muted-foreground">{index + 1}</span>
-        <b className="min-w-0 flex-1 truncate text-[13px]">{s.name || tr("(chưa đặt tên)")}</b>
-        <span className="rounded-full border px-1.5 text-[10px] text-muted-foreground">{s.arrangement === "parallel" ? tr("Song song") : tr("Tuần tự")}</span>
-        <span className={cn("rounded-full border px-1.5 text-[10px]", s.mode === "manual" ? "border-state-waiting/40 text-state-waiting" : "text-state-busy")}>
+        <span className="grid size-5 place-items-center rounded-full border text-(length:--text-caption) text-muted-foreground">{index + 1}</span>
+        <b className="min-w-0 flex-1 truncate text-(length:--text-compact)">{s.name || tr("(chưa đặt tên)")}</b>
+        <Badge variant="outline" className="border px-1.5 text-(length:--text-2xs) text-muted-foreground">
+          {s.arrangement === "parallel" ? tr("Song song") : tr("Tuần tự")}
+        </Badge>
+        <span
+          className={cn(
+            "rounded-full border px-1.5 text-(length:--text-2xs)",
+            s.mode === "manual" ? "border-state-waiting/40 text-state-waiting" : "text-state-busy",
+          )}
+        >
           {s.mode === "manual" ? tr("chờ tôi") : tr("tự động")}
         </span>
       </div>
@@ -52,12 +60,12 @@ function StageNode({ data }: NodeProps<Node<StageData>>) {
         {s.steps.map((p) => (
           <div key={p.id} className="min-w-0 rounded-lg border bg-background px-2 py-1">
             <div className="truncate font-semibold">{roleName(roles, p.role)}</div>
-            <div className="truncate text-[11px] text-muted-foreground">{p.task}</div>
+            <div className="truncate text-(length:--text-caption) text-muted-foreground">{p.task}</div>
           </div>
         ))}
       </div>
       {s.fixLoop && (
-        <div className="text-[11px] text-muted-foreground">
+        <div className="text-(length:--text-caption) text-muted-foreground">
           ↻ {tr("Vòng sửa")}: {roleName(roles, s.fixLoop.fixer)} · {tr("tối đa")} {s.fixLoop.max} {tr("vòng")}
         </div>
       )}

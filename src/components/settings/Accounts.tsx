@@ -110,7 +110,7 @@ export function AccountsSection({ config, onSignIn, onSwitchAccount, onError }: 
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="flex items-center gap-2 text-sm font-medium">
                         {a.email ?? tr("chưa đăng nhập")}
-                        <span className="rounded-md border px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                        <span className="rounded-md border px-1.5 py-0.5 text-(length:--text-caption) font-normal text-muted-foreground">
                           {a.source === "system" ? "System default" : "ikeTerm"}
                         </span>
                       </span>

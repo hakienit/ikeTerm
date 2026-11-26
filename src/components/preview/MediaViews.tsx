@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 /** Views of what is not text: images, HTML in a sandbox, PDF pages, and a binary file's facts. */
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -23,7 +24,7 @@ export function ImageView({ src, name }: { src: string | null; name: string }) {
         style={zoom === null ? { maxWidth: "100%", maxHeight: "100%" } : { width: (size?.[0] ?? 0) * zoom, maxWidth: "none" }}
         className="rounded shadow-lg"
       />
-      <div className="sticky right-3 bottom-3 ml-auto flex items-center gap-1 self-end justify-self-end rounded-lg border bg-card p-0.5 text-xs">
+      <Card className="sticky right-3 bottom-3 ml-auto flex items-center gap-1 self-end justify-self-end rounded-lg p-0.5 text-xs">
         {size && (
           <span className="px-2 text-muted-foreground tabular-nums">
             {size[0]} × {size[1]}
@@ -41,7 +42,7 @@ export function ImageView({ src, name }: { src: string | null; name: string }) {
         <Button variant="ghost" size="xs" aria-label={tr("Phóng to")} onClick={() => setZoom((z) => Math.min(16, (z ?? 1) * 1.25))}>
           +
         </Button>
-      </div>
+      </Card>
     </div>
   );
 }
@@ -51,7 +52,7 @@ export function HtmlView({ text }: { text: string }) {
   return (
     <>
       <iframe title="HTML" sandbox="" srcDoc={text} className="h-[calc(100%-28px)] w-full border-0 bg-white" />
-      <p className="px-3 py-1 text-[11px] text-muted-foreground">
+      <p className="px-3 py-1 text-(length:--text-caption) text-muted-foreground">
         {tr("Chạy trong khung cách ly: không script. Cần chạy đầy đủ thì mở trong trình duyệt ikeTerm.")}
       </p>
     </>
@@ -134,7 +135,7 @@ export function PdfView({ bytes }: { bytes: ArrayBuffer }) {
               width={84}
               className={cn("w-full rounded-sm bg-white", at === i + 1 ? "ring-2 ring-primary ring-offset-2 ring-offset-sidebar" : "opacity-70")}
             />
-            <span className="text-[11px] text-muted-foreground">{i + 1}</span>
+            <span className="text-(length:--text-caption) text-muted-foreground">{i + 1}</span>
           </Button>
         ))}
       </div>

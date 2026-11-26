@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -81,7 +82,7 @@ export function GateRules({
 
   return (
     <section aria-label={tr("Luật gate")} className="flex flex-col gap-2.5 border-t pt-3">
-      <h4 className="text-[13px] font-semibold">
+      <h4 className="text-(length:--text-compact) font-semibold">
         {tr("Luật gate")} <span className="font-normal text-muted-foreground">· {tr("lưu trong ikeTerm, không ghi vào repo")}</span>
       </h4>
       {mine.length === 0 && !draft && (
@@ -90,8 +91,12 @@ export function GateRules({
       {mine.map((r) => (
         <div key={r.id} className="rounded-lg border bg-background px-3 py-2 text-xs">
           <div className="flex items-center gap-2">
-            <b className="text-[13px]">{r.label}</b>
-            {r.repo === null && <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">{tr("mọi repo")}</span>}
+            <b className="text-(length:--text-compact)">{r.label}</b>
+            {r.repo === null && (
+              <Badge variant="secondary" className="bg-muted px-2 py-0.5 text-(length:--text-caption) text-muted-foreground">
+                {tr("mọi repo")}
+              </Badge>
+            )}
             <span className="flex-1" />
             <Button
               size="xs"

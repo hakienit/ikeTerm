@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import { PickSelect } from "@/components/PickSelect";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -99,7 +100,11 @@ export function TraceChain({
       <div className="flex flex-wrap items-center gap-2">
         <b>{tr("Truy vết")}</b>
         <span className="text-muted-foreground">{job.checks ? tr("kiểm lần cuối {when}", { when: ago(job.checks.at) }) : tr("chưa kiểm")}</span>
-        {bad > 0 && <span className="rounded-full border border-state-error/40 px-2 text-state-error">{tr("{count} vấn đề", { count: bad })}</span>}
+        {bad > 0 && (
+          <Badge variant="outline" className="border border-state-error/40 px-2 text-state-error">
+            {tr("{count} vấn đề", { count: bad })}
+          </Badge>
+        )}
         {job.checks?.error && (
           <span className="truncate text-state-error" title={job.checks.error}>
             {tr("Lỗi khi kiểm: {error}", { error: job.checks.error })}
@@ -117,11 +122,11 @@ export function TraceChain({
             <li key={l.key} className={cn("min-w-0 rounded-lg border bg-background px-2 py-1.5", TONE[l.state])} data-link={l.key} data-state={l.state}>
               <b className="flex items-center gap-1">
                 <span className="truncate">{l.label}</span>
-                {l.source && <span className="rounded border px-1 text-[10px] font-normal text-muted-foreground">{SOURCE[l.source]}</span>}
+                {l.source && <span className="rounded border px-1 text-(length:--text-2xs) font-normal text-muted-foreground">{SOURCE[l.source]}</span>}
               </b>
-              <span className="block break-words text-[11px] text-muted-foreground">{l.text}</span>
+              <span className="block break-words text-(length:--text-caption) text-muted-foreground">{l.text}</span>
               {href && (
-                <a className="text-[11px] text-ring underline" href={href} target="_blank" rel="noreferrer">
+                <a className="text-(length:--text-caption) text-ring underline" href={href} target="_blank" rel="noreferrer">
                   {tr("Mở")}
                 </a>
               )}

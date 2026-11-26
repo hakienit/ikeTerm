@@ -32,7 +32,7 @@ export function StageEditor({
   return (
     <div role="group" aria-label={`${tr("Chặng")} ${index + 1}`} className="grid gap-2.5 rounded-xl border bg-background p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="grid size-5 place-items-center rounded-full border bg-card text-[11px] text-muted-foreground">{index + 1}</span>
+        <span className="grid size-5 place-items-center rounded-full border bg-card text-(length:--text-caption) text-muted-foreground">{index + 1}</span>
         <Input
           className="h-8 max-w-56 flex-1"
           aria-label={tr("Tên chặng {n}", { n: index + 1 })}
@@ -59,7 +59,7 @@ export function StageEditor({
               type="button"
               aria-pressed={s.mode === m}
               onClick={() => onChange({ mode: m })}
-              className="rounded-md px-2.5 py-0.5 text-[11px] text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+              className="rounded-md px-2.5 py-0.5 text-(length:--text-caption) text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
             >
               {m === "auto" ? tr("Tự động") : tr("Chờ tôi bấm chạy")}
             </Button>

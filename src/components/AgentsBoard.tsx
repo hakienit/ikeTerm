@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, ChevronRight, MessageSquare, Play, Plus, Square, SquareTerminal } from "lucide-react";
@@ -172,7 +173,7 @@ function LinkChip({ link, dir, now, onClick }: { link: FlowLink; dir: "in" | "ou
       title={link.name}
       onClick={onClick}
       className={cn(
-        "h-auto font-normal rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap hover:brightness-110",
+        "h-auto font-normal rounded-full px-2 py-0.5 text-(length:--text-caption) whitespace-nowrap hover:brightness-110",
         TONE_CHIP[tone],
         !link.on && "opacity-50",
       )}
@@ -415,19 +416,21 @@ export function AgentsBoard(props: Props) {
               aria-hidden
               className={cn("size-2 shrink-0 rounded-full", needsYou(agent) ? "bg-state-waiting" : rank(agent) === 1 ? "bg-state-busy" : "bg-muted-foreground")}
             />
-            <span className="truncate text-[13px] font-semibold">{t.title}</span>
-            <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums group-focus-within:invisible group-hover:invisible">
+            <span className="truncate text-(length:--text-compact) font-semibold">{t.title}</span>
+            <span className="ml-auto shrink-0 text-(length:--text-caption) text-muted-foreground tabular-nums group-focus-within:invisible group-hover:invisible">
               {elapsed(agent?.since, now)}
             </span>
           </span>
-          <span className="flex min-w-0 gap-1.5 text-[11px] text-muted-foreground">
+          <span className="flex min-w-0 gap-1.5 text-(length:--text-caption) text-muted-foreground">
             {t.repo && <span className="truncate">{basename(t.repo)}</span>}
             <span className="truncate font-mono">{run?.name || branchOf(t, worktrees) || ""}</span>
           </span>
           {gate ? (
             <>
-              <span className="flex min-w-0 items-center gap-1.5 text-[11px]">
-                <span className="rounded-full border border-state-waiting/40 bg-state-waiting/14 px-2 py-0.5 text-state-waiting">⛨ {gate.rule.label}</span>
+              <span className="flex min-w-0 items-center gap-1.5 text-(length:--text-caption)">
+                <Badge variant="secondary" className="border border-state-waiting/40 bg-state-waiting/14 px-2 py-0.5 text-state-waiting">
+                  ⛨ {gate.rule.label}
+                </Badge>
                 <span className="truncate font-mono text-muted-foreground">{gate.workflow}</span>
               </span>
               {gate.shown && <span className="line-clamp-3 border-l-2 border-state-waiting pl-2 text-xs text-foreground/85">{gate.shown}</span>}
@@ -438,7 +441,7 @@ export function AgentsBoard(props: Props) {
         </Button>
         {jv && (
           <span className="relative z-10 grid gap-1.5 pt-1">
-            <span className="flex min-w-0 items-center gap-1.5 text-[11px]">
+            <span className="flex min-w-0 items-center gap-1.5 text-(length:--text-caption)">
               <span
                 className={cn(
                   "max-w-full truncate rounded-full border px-2 py-0.5",
@@ -448,11 +451,13 @@ export function AgentsBoard(props: Props) {
                 {jobLabel(jv)}
               </span>
               {jv.job.ticket && (
-                <span className="shrink-0 rounded-full border px-1.5 text-[10px] whitespace-nowrap text-muted-foreground">{jv.job.ticket}</span>
+                <Badge variant="outline" className="shrink-0 border px-1.5 text-(length:--text-2xs) whitespace-nowrap text-muted-foreground">
+                  {jv.job.ticket}
+                </Badge>
               )}
             </span>
             <JobBar v={jv} />
-            <span className="truncate text-[10.5px] text-muted-foreground">{jv.job.workflow.name}</span>
+            <span className="truncate text-(length:--text-2xs) text-muted-foreground">{jv.job.workflow.name}</span>
             {needsYouJob(jv) && jobQuote(jv) && (
               <span className="line-clamp-3 border-l-2 border-state-waiting pl-2 text-xs whitespace-pre-line text-foreground/85">{jobQuote(jv)}</span>
             )}
@@ -491,7 +496,7 @@ export function AgentsBoard(props: Props) {
                 type="button"
                 onClick={() => props.onChanges?.(t)}
                 title={tr("Mở panel Thay đổi")}
-                className="h-auto font-normal cursor-pointer rounded-full bg-state-shell/12 px-2 py-0.5 text-[11px] text-state-shell"
+                className="h-auto font-normal cursor-pointer rounded-full bg-state-shell/12 px-2 py-0.5 text-(length:--text-caption) text-state-shell"
               >
                 {gitNote(git)}
               </Button>
@@ -524,11 +529,11 @@ export function AgentsBoard(props: Props) {
       >
         <span className="flex min-w-0 items-center gap-2">
           <span aria-hidden className={cn("size-2 shrink-0 rounded-full", b.status === "waiting" ? "bg-state-waiting" : "bg-state-busy")} />
-          <span className="truncate text-[13px] font-semibold">{name}</span>
+          <span className="truncate text-(length:--text-compact) font-semibold">{name}</span>
         </span>
-        <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+        <span className="flex min-w-0 items-center gap-1.5 text-(length:--text-caption) text-muted-foreground">
           <span className="truncate">{basename(b.cwd)}</span>
-          <span className="rounded border px-1 font-mono text-[10px]">--bg</span>
+          <span className="rounded border px-1 font-mono text-(length:--text-2xs)">--bg</span>
         </span>
         <span className="text-xs text-foreground/85">{tr("Phiên nền, không có tab")}</span>
         {props.onOpenBackground && (
@@ -655,10 +660,14 @@ export function AgentsBoard(props: Props) {
                   {g.repo && <span className="truncate text-xs font-normal text-muted-foreground">{g.repo}</span>}
                   <span className="ml-auto flex gap-1.5 text-xs font-normal">
                     {waiting > 0 && (
-                      <span className="rounded-full bg-state-waiting/15 px-2 py-0.5 text-state-waiting">{tr("{count} cần bạn", { count: waiting })}</span>
+                      <Badge variant="secondary" className="bg-state-waiting/15 px-2 py-0.5 text-state-waiting">
+                        {tr("{count} cần bạn", { count: waiting })}
+                      </Badge>
                     )}
                     {working > 0 && (
-                      <span className="rounded-full bg-state-busy/15 px-2 py-0.5 text-state-busy">{tr("{count} đang chạy", { count: working })}</span>
+                      <Badge variant="secondary" className="bg-state-busy/15 px-2 py-0.5 text-state-busy">
+                        {tr("{count} đang chạy", { count: working })}
+                      </Badge>
                     )}
                   </span>
                 </h2>
@@ -877,11 +886,17 @@ function SessionFlow(p: FlowProps) {
         <h2 className="truncate text-sm font-medium">{tab.title}</h2>
         <span className="truncate text-xs text-muted-foreground">{[tab.repo && basename(tab.repo), p.branch].filter(Boolean).join(" · ")}</span>
         {tab.exited ? (
-          <span className="rounded-full bg-state-error/15 px-2 py-0.5 text-xs text-state-error">{tr("Đã thoát")}</span>
+          <Badge variant="secondary" className="bg-state-error/15 px-2 py-0.5 text-xs text-state-error">
+            {tr("Đã thoát")}
+          </Badge>
         ) : (
           agent && <StatusPill agent={agent} className="text-xs" />
         )}
-        {p.queued && <span className="rounded-full bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell">{tr("1 prompt chờ")}</span>}
+        {p.queued && (
+          <Badge variant="secondary" className="bg-state-shell/15 px-2 py-0.5 text-xs text-state-shell">
+            {tr("1 prompt chờ")}
+          </Badge>
+        )}
         {p.tasks > 0 && (
           <Button
             variant="ghost"
@@ -918,7 +933,9 @@ function SessionFlow(p: FlowProps) {
       {p.gate && (
         <div role="group" aria-label={tr("Gate")} className="flex flex-wrap items-center gap-2 px-4 pt-2.5 text-xs">
           <span className="text-muted-foreground">Gate</span>
-          <span className="rounded-full border border-state-waiting/40 bg-state-waiting/14 px-2.5 py-0.5 text-state-waiting">⛨ {p.gate.rule.label}</span>
+          <Badge variant="secondary" className="border border-state-waiting/40 bg-state-waiting/14 px-2.5 py-0.5 text-state-waiting">
+            ⛨ {p.gate.rule.label}
+          </Badge>
           {p.gate.actions.map((a, i) => (
             <Button key={a.label} size="xs" variant={i === 0 ? "default" : "outline"} onClick={() => p.onFill(a.prompt)}>
               {a.label}…
@@ -962,7 +979,9 @@ function SessionFlow(p: FlowProps) {
               })}
             </span>
             {held > 0 && (
-              <span className="rounded-full bg-state-waiting/14 px-2 py-0.5 text-state-waiting">{tr("{count} event giữ chờ bạn", { count: held })}</span>
+              <Badge variant="secondary" className="bg-state-waiting/14 px-2 py-0.5 text-state-waiting">
+                {tr("{count} event giữ chờ bạn", { count: held })}
+              </Badge>
             )}
           </CollapsibleTrigger>
           {p.onNewMonitor && (
@@ -1006,7 +1025,7 @@ function SessionFlow(p: FlowProps) {
               </h3>
               {c.source &&
                 (c.source.kind === "you" ? (
-                  <span className="rounded-md bg-card px-2 py-1 text-[11px] text-muted-foreground">{tr("Bạn gõ")}</span>
+                  <span className="rounded-md bg-card px-2 py-1 text-(length:--text-caption) text-muted-foreground">{tr("Bạn gõ")}</span>
                 ) : (
                   <Button
                     variant="ghost"
@@ -1015,7 +1034,7 @@ function SessionFlow(p: FlowProps) {
                     data-link-node={c.source.linkId}
                     onClick={() => c.source?.linkId && pickLink(c.source.linkId)}
                     className={cn(
-                      "h-auto justify-start font-normal truncate rounded-md px-2 py-1 text-left text-[11px]",
+                      "h-auto justify-start font-normal truncate rounded-md px-2 py-1 text-left text-(length:--text-caption)",
                       c.source.kind === "a2a" ? TONE_CHIP.a2a : TONE_CHIP.ext,
                     )}
                     title={c.source.text}
@@ -1048,7 +1067,7 @@ function SessionFlow(p: FlowProps) {
           )}
         </div>
         {run && (
-          <div className="pointer-events-none absolute right-4 bottom-2 left-4 flex flex-wrap gap-4 text-[11px] text-muted-foreground">
+          <div className="pointer-events-none absolute right-4 bottom-2 left-4 flex flex-wrap gap-4 text-(length:--text-caption) text-muted-foreground">
             {(
               [
                 ["next", tr("chuyển kết quả")],
@@ -1106,7 +1125,9 @@ function SessionFlow(p: FlowProps) {
                 busy={agent?.status === "busy" && !tab.exited}
                 state={
                   tab.exited ? (
-                    <span className="rounded-full bg-state-error/15 px-2 py-0.5 text-state-error">{tr("Đã thoát")}</span>
+                    <Badge variant="secondary" className="bg-state-error/15 px-2 py-0.5 text-state-error">
+                      {tr("Đã thoát")}
+                    </Badge>
                   ) : agent ? (
                     <>
                       <StatusPill agent={agent} className="text-xs" />
@@ -1161,14 +1182,14 @@ function FlowCardView({
         card.state === "running" && "border-state-busy/55 shadow-[0_0_0_3px] shadow-state-busy/12",
       )}
     >
-      <span className="truncate font-mono text-[11px] text-muted-foreground">
+      <span className="truncate font-mono text-(length:--text-caption) text-muted-foreground">
         {kind}
         {card.round ? ` · ${tr("vòng {n}", { n: card.round })}` : ""}
         {card.attempt && card.attempt > 1 ? ` · ${tr("lần {n}", { n: card.attempt })}` : ""}
       </span>
       <span className="line-clamp-2 text-sm">{card.title}</span>
-      {card.last && <span className="truncate text-[11px] text-muted-foreground">⏺ {card.last}</span>}
-      <span className="flex items-center gap-2 text-[11px] text-muted-foreground">
+      {card.last && <span className="truncate text-(length:--text-caption) text-muted-foreground">⏺ {card.last}</span>}
+      <span className="flex items-center gap-2 text-(length:--text-caption) text-muted-foreground">
         <span
           className={cn(
             "rounded-full px-1.5",
@@ -1187,7 +1208,7 @@ function FlowCardView({
 const Block = ({ label, text }: { label: string; text: string | null | undefined }) =>
   text ? (
     <div className="flex flex-col gap-1">
-      <span className="text-[11px] tracking-wide text-muted-foreground uppercase">{label}</span>
+      <span className="text-(length:--text-caption) tracking-wide text-muted-foreground uppercase">{label}</span>
       <p className="rounded-md bg-terminal px-2.5 py-2 text-xs break-words whitespace-pre-wrap">{text}</p>
     </div>
   ) : null;
@@ -1235,7 +1256,7 @@ function CardDetail(props: {
       <Block label={tr("Kết quả")} text={card.result} />
       {from.length + to.length > 0 && (
         <div className="flex flex-col gap-1">
-          <span className="text-[11px] tracking-wide text-muted-foreground uppercase">{tr("Liên kết")}</span>
+          <span className="text-(length:--text-caption) tracking-wide text-muted-foreground uppercase">{tr("Liên kết")}</span>
           {from.map((e) => (
             <Button key={`f-${e.from}`} variant="ghost" size="xs" className="justify-start" onClick={() => props.onPickCard(e.from)}>
               ← {tr("nhận từ {name}", { name: name(e.from) })}
@@ -1279,7 +1300,7 @@ function GateDetail({ gate, onClose, onFill }: { gate: GateView; onClose: () => 
         <dt className="text-muted-foreground">{tr("Luật khớp")}</dt>
         <dd>
           {gate.rule.label}{" "}
-          <span className="font-mono text-[11px] text-muted-foreground">
+          <span className="font-mono text-(length:--text-caption) text-muted-foreground">
             ({gate.rule.field} = {gate.rule.equals})
           </span>
         </dd>
@@ -1292,11 +1313,11 @@ function GateDetail({ gate, onClose, onFill }: { gate: GateView; onClose: () => 
       </dl>
       <pre
         aria-label={tr("Kết quả")}
-        className="max-h-80 overflow-auto rounded-md border bg-background p-2.5 font-mono text-[11.5px] break-words whitespace-pre-wrap"
+        className="max-h-80 overflow-auto rounded-md border bg-background p-2.5 font-mono text-(length:--text-caption) break-words whitespace-pre-wrap"
       >
         {JSON.stringify(gate.result, null, 2)}
       </pre>
-      <p className="text-[11px] text-muted-foreground">{tr("Kết quả dài được cắt. Chỉ để đọc trước khi duyệt.")}</p>
+      <p className="text-(length:--text-caption) text-muted-foreground">{tr("Kết quả dài được cắt. Chỉ để đọc trước khi duyệt.")}</p>
       <div className="flex flex-wrap gap-2">
         {gate.actions.map((a, i) => (
           <Button key={a.label} size="xs" variant={i === 0 ? "default" : "outline"} onClick={() => onFill(a.prompt)}>
@@ -1320,7 +1341,7 @@ function LinkDetail(props: { link: FlowLink; tabId: string; now: number; onClose
         {l.from.label} → {l.to.label} · {kind}
         {!l.on && ` · ${tr("đang tắt")}`}
       </p>
-      <span className="text-[11px] tracking-wide text-muted-foreground uppercase">
+      <span className="text-(length:--text-caption) tracking-wide text-muted-foreground uppercase">
         {tr("{count} event trong 24 giờ", { count: eventsSince(l, now - DAY) })}
       </span>
       <ul className="flex flex-col gap-2">
@@ -1328,7 +1349,7 @@ function LinkDetail(props: { link: FlowLink; tabId: string; now: number; onClose
           <li key={i} className="grid grid-cols-[3rem_1fr_auto] items-baseline gap-2 text-xs">
             <time className="text-muted-foreground tabular-nums">{elapsed(e.at, now) || tr("vừa xong")}</time>
             <span className="break-words">{e.text}</span>
-            <span className={cn("rounded-full px-1.5 text-[11px]", STATUS_PILL[e.status])}>{statusWord(e.status)}</span>
+            <span className={cn("rounded-full px-1.5 text-(length:--text-caption)", STATUS_PILL[e.status])}>{statusWord(e.status)}</span>
           </li>
         ))}
         {l.events.length === 0 && <li className="text-xs text-muted-foreground">{tr("Chưa có event.")}</li>}

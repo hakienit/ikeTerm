@@ -95,7 +95,7 @@ function Tools({ calls }: { calls: string[] }) {
   const [open, setOpen] = useState(false);
   const shown = open || calls.length <= 3 ? calls : calls.slice(-2);
   return (
-    <div className="self-start text-[11px] text-muted-foreground">
+    <div className="self-start text-(length:--text-caption) text-muted-foreground">
       {calls.length > 3 && (
         <Button
           type="button"
@@ -103,7 +103,7 @@ function Tools({ calls }: { calls: string[] }) {
           size="default"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="mb-0.5 h-auto gap-1 p-0 text-[11px] hover:text-foreground"
+          className="mb-0.5 h-auto gap-1 p-0 text-(length:--text-caption) hover:text-foreground"
         >
           <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
           {open ? tr("Thu gọn {n} lệnh", { n: calls.length }) : tr("{n} lệnh, hiện 2 lệnh cuối", { n: calls.length })}
@@ -133,13 +133,13 @@ function Item({ item, onZoom }: { item: ChatItem; onZoom: (src: string) => void 
           <Pictures images={item.images} onZoom={onZoom} />
           {item.text.trim() && <Markdown text={item.text} />}
         </div>
-        {time && <time className="px-1 text-[10px] text-muted-foreground">{time}</time>}
+        {time && <time className="px-1 text-(length:--text-2xs) text-muted-foreground">{time}</time>}
       </div>
     );
   return (
     <div className="flex flex-col gap-0.5 self-stretch px-0.5 text-foreground">
       <Markdown text={item.text} />
-      {time && <time className="text-[10px] text-muted-foreground">{time}</time>}
+      {time && <time className="text-(length:--text-2xs) text-muted-foreground">{time}</time>}
     </div>
   );
 }
@@ -150,7 +150,7 @@ function Typing() {
     <div
       role="status"
       aria-label={tr("Agent đang làm")}
-      className="flex items-center gap-1.5 self-start rounded-full bg-muted px-3 py-2 text-[11px] text-muted-foreground"
+      className="flex items-center gap-1.5 self-start rounded-full bg-muted px-3 py-2 text-(length:--text-caption) text-muted-foreground"
     >
       {[0, 1, 2].map((i) => (
         <span
@@ -190,7 +190,7 @@ export function ChatLog({ messages, busy = false }: { messages: ChatMessage[]; b
           <div className="m-auto grid justify-items-center gap-2 text-center text-muted-foreground">
             <MessageSquare className="size-6 opacity-50" />
             <p>{tr("Chưa có tin nhắn.")}</p>
-            <p className="text-[11px]">{tr("Nhắn ở dưới để bắt đầu, hoặc chuyển sang CLI để xem terminal.")}</p>
+            <p className="text-(length:--text-caption)">{tr("Nhắn ở dưới để bắt đầu, hoặc chuyển sang CLI để xem terminal.")}</p>
           </div>
         )}
         {items.map((it, i) => (
@@ -265,7 +265,7 @@ export function Composer({ title, disabled, onSend }: { title: string; disabled:
           ))}
         </div>
       )}
-      {error && <p className="text-[11px] text-state-error">{error}</p>}
+      {error && <p className="text-(length:--text-caption) text-state-error">{error}</p>}
       <div className="flex items-end gap-1.5 rounded-xl border bg-background px-1.5 py-1.5 focus-within:ring-2 focus-within:ring-ring/40">
         <Button
           size="icon-sm"

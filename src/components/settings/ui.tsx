@@ -1,3 +1,4 @@
+import { Card as Surface } from "@/components/ui/card";
 import { createContext, useContext, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
@@ -45,7 +46,7 @@ export function Card({ title, children }: { title?: string; children: ReactNode 
   return (
     <div className="flex flex-col gap-2 [&:not(:has([data-setting-row]))]:hidden">
       {title && <h3 className="px-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">{title}</h3>}
-      <div className="divide-y rounded-xl border bg-card">{children}</div>
+      <Surface className="divide-y">{children}</Surface>
     </div>
   );
 }

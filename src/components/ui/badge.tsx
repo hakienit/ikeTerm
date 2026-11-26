@@ -8,7 +8,7 @@ const badgeVariants = cva(
   {
     variants: {
       size: {
-        sm: "h-4 px-1.5 text-[10px]",
+        sm: "h-4 px-1.5 text-(length:--text-2xs)",
         default: "",
         lg: "h-6 px-3 text-sm",
       },

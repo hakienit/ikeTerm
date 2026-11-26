@@ -207,7 +207,7 @@ export function Sidebar({
       </div>
       {waiting.length > 0 && (
         <section aria-label={tr("Agent cần bạn")} className="flex shrink-0 flex-col gap-2 px-3 pt-5">
-          <p className="flex items-center gap-2 px-1 text-[10.5px] font-semibold tracking-[0.07em] text-muted-foreground uppercase">
+          <p className="flex items-center gap-2 px-1 text-(length:--text-2xs) font-semibold tracking-[0.07em] text-muted-foreground uppercase">
             {tr("Cần bạn")}
             <span className="text-state-waiting tabular-nums">{waiting.length}</span>
             <Kbd className="ml-auto normal-case">{isMac ? "⌘⇧N" : "Ctrl⇧N"}</Kbd>
@@ -242,7 +242,7 @@ export function Sidebar({
       )}
       <div className="flex shrink-0 items-center gap-1 pt-4 pr-2.5 pb-2 pl-4">
         <p
-          className="min-w-0 flex-1 truncate text-[10.5px] font-semibold tracking-[0.07em] text-muted-foreground uppercase"
+          className="min-w-0 flex-1 truncate text-(length:--text-2xs) font-semibold tracking-[0.07em] text-muted-foreground uppercase"
           title={waitingCount > 0 ? `${tr("Nhảy tới agent cần bạn")} (${navigator.platform.startsWith("Mac") ? "⌘⇧N" : "Ctrl⇧N"})` : undefined}
         >
           {tr("{count} tab", { count: tabs.length })}

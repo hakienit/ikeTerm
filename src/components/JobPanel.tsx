@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TraceChain } from "@/components/TraceChain";
 import { jobActions, jobProgress, jobStages, type Job, type JobAction, type JobDo, type JobStage, type JobStatus, type RunLike } from "@/lib/jobs";
@@ -103,9 +104,13 @@ export function JobStrip({ v, onDo, hasMonitor }: { v: JobView; onDo: (job: Job,
   return (
     <section aria-label={tr("Job {id}", { id: v.job.id })} className="mx-4 mt-2.5 grid gap-2 rounded-xl border bg-card/40 px-3 py-2.5 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <b className="text-[13px]">{tr("Job {id}", { id: v.job.id })}</b>
+        <b className="text-(length:--text-compact)">{tr("Job {id}", { id: v.job.id })}</b>
         <span className="text-muted-foreground">{v.job.workflow.name}</span>
-        {v.job.ticket && <span className="rounded-full border px-2 text-muted-foreground">{v.job.ticket}</span>}
+        {v.job.ticket && (
+          <Badge variant="outline" className="border px-2 text-muted-foreground">
+            {v.job.ticket}
+          </Badge>
+        )}
         <span className="ml-auto text-muted-foreground">{jobLabel(v)}</span>
       </div>
       <ol aria-label={tr("Chặng")} className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-1.5">
@@ -122,7 +127,7 @@ export function JobStrip({ v, onDo, hasMonitor }: { v: JobView; onDo: (job: Job,
             <b className="block truncate">
               {s.index + 1} {s.name}
             </b>
-            <span className="text-[11px] text-muted-foreground">{tr(STATE_TEXT[s.state])}</span>
+            <span className="text-(length:--text-caption) text-muted-foreground">{tr(STATE_TEXT[s.state])}</span>
           </li>
         ))}
       </ol>

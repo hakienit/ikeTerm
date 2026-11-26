@@ -219,7 +219,7 @@ export function SessionsDialog({ repo, dir, worktrees, tabs, agents, onOpen, onR
                 const head = group !== day ? ((day = group), true) : false;
                 return (
                   <div key={r.key}>
-                    {head && <div className="sticky top-0 z-10 bg-popover px-2 pt-2 pb-1 text-[11.5px] text-muted-foreground">{group}</div>}
+                    {head && <div className="sticky top-0 z-10 bg-popover px-2 pt-2 pb-1 text-(length:--text-caption) text-muted-foreground">{group}</div>}
                     <div
                       id={`session-${i}`}
                       data-i={i}
@@ -229,21 +229,21 @@ export function SessionsDialog({ repo, dir, worktrees, tabs, agents, onOpen, onR
                       onDoubleClick={() => choose(r)}
                       className={cn("flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/50", i === at && "bg-muted")}
                     >
-                      <span className="min-w-0 truncate text-[13px]">{r.title}</span>
+                      <span className="min-w-0 truncate text-(length:--text-compact)">{r.title}</span>
                       {r.branch && (
-                        <span className="flex min-w-0 items-center gap-0.5 font-mono text-[11.5px] text-muted-foreground max-sm:hidden">
+                        <span className="flex min-w-0 items-center gap-0.5 font-mono text-(length:--text-caption) text-muted-foreground max-sm:hidden">
                           <GitBranch className="size-3 shrink-0" />
                           <span className="truncate">{r.branch}</span>
                         </span>
                       )}
                       <span className="flex-1" />
                       {r.tab && (
-                        <span className="flex shrink-0 items-center gap-1 rounded-[5px] border border-state-busy/40 px-1.5 text-[11px] text-state-busy">
+                        <span className="flex shrink-0 items-center gap-1 rounded-[5px] border border-state-busy/40 px-1.5 text-(length:--text-caption) text-state-busy">
                           <span className="size-1.5 rounded-full bg-state-busy" />
                           {tr("đang mở")}
                         </span>
                       )}
-                      <span className="shrink-0 rounded-[5px] border px-1.5 text-[11px] text-muted-foreground">{basename(r.repo)}</span>
+                      <span className="shrink-0 rounded-[5px] border px-1.5 text-(length:--text-caption) text-muted-foreground">{basename(r.repo)}</span>
                       <span className="w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{r.modified ? time(r.modified) : ""}</span>
                     </div>
                   </div>
@@ -269,7 +269,7 @@ export function SessionsDialog({ repo, dir, worktrees, tabs, agents, onOpen, onR
                   {tr("Danh sách")}
                 </Button>
                 <div className="flex items-start gap-2">
-                  <h3 className="min-w-0 flex-1 text-[15px] font-semibold break-words">{row.title}</h3>
+                  <h3 className="min-w-0 flex-1 text-(length:--text-md) font-semibold break-words">{row.title}</h3>
                   {row.past && (
                     <Button
                       variant="ghost"
@@ -283,7 +283,7 @@ export function SessionsDialog({ repo, dir, worktrees, tabs, agents, onOpen, onR
                     </Button>
                   )}
                 </div>
-                <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-[12.5px]">
+                <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-(length:--text-compact)">
                   <dt className="text-muted-foreground">{tr("Thư mục")}</dt>
                   <dd className="font-mono text-xs break-all">{row.path}</dd>
                   <dt className="text-muted-foreground">{tr("Nhánh")}</dt>
@@ -297,7 +297,7 @@ export function SessionsDialog({ repo, dir, worktrees, tabs, agents, onOpen, onR
                 {d && lastAsk >= 0 && (
                   <>
                     <div className="mt-4 text-xs text-muted-foreground">{tr("Bạn dừng ở đây")}</div>
-                    <div className="my-2 ml-auto w-fit max-w-[85%] rounded-xl bg-muted px-2.5 py-1.5 text-[13px] break-words whitespace-pre-line">
+                    <div className="my-2 ml-auto w-fit max-w-[85%] rounded-xl bg-muted px-2.5 py-1.5 text-(length:--text-compact) break-words whitespace-pre-line">
                       {d.messages[lastAsk].text.slice(0, 400)}
                     </div>
                     {tools.length > 0 && (
@@ -308,7 +308,7 @@ export function SessionsDialog({ repo, dir, worktrees, tabs, agents, onOpen, onR
                         </span>
                       </div>
                     )}
-                    {reply && <p className="mt-1.5 line-clamp-6 text-[13px] break-words whitespace-pre-line">{reply}</p>}
+                    {reply && <p className="mt-1.5 line-clamp-6 text-(length:--text-compact) break-words whitespace-pre-line">{reply}</p>}
                   </>
                 )}
               </>

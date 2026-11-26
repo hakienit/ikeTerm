@@ -4974,3 +4974,17 @@ test("the design system page: tree of rules, tokens and components, each with a 
   await expect(ds).toBeHidden();
   await expect(settings).toBeVisible();
 });
+
+test("Settings > Appearance: the interface scale and density apply to the whole app at once and are kept", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  const root = () =>
+    page.evaluate(() => ({ font: document.documentElement.style.fontSize, spacing: document.documentElement.style.getPropertyValue("--spacing") }));
+  await settings.getByRole("group", { name: "Cỡ giao diện" }).getByRole("button", { name: "125%" }).click();
+  await expect.poll(root).toMatchObject({ font: "20px" });
+  await settings.getByRole("group", { name: "Mật độ" }).getByRole("button", { name: "Gọn" }).click();
+  await expect.poll(root).toMatchObject({ spacing: "0.2125rem" });
+  await page.reload();
+  await expect.poll(root).toMatchObject({ font: "20px", spacing: "0.2125rem" });
+});

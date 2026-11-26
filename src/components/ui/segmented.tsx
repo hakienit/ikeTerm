@@ -38,9 +38,16 @@ function Segmented<T extends string>({
       setBox(on ? { left: on.offsetLeft, top: on.offsetTop, width: on.offsetWidth, height: on.offsetHeight } : null);
     };
     place();
+    // Anything that moves or resizes an option moves the tint: the group, the options, and the font arriving late.
     const watch = new ResizeObserver(place);
     watch.observe(el);
-    return () => watch.disconnect();
+    for (const b of el.querySelectorAll("button")) watch.observe(b);
+    void document.fonts?.ready.then(place);
+    window.addEventListener("iketerm-ui", place);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("iketerm-ui", place);
+    };
   }, [value, items.length, size]);
   React.useEffect(() => {
     if (box) setSlides(true);

@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 /** One file in the preview panel: read it, pick the view for its kind, follow it as it changes. */
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -77,13 +78,14 @@ export function FileView({ tab }: { tab: PreviewTab }) {
           {parts.length > 1 && " / "}
           <span className="text-foreground">{parts.at(-1)}</span>
         </div>
-        <span
-          className="flex shrink-0 items-center gap-1 rounded-full border border-state-busy/30 px-2 text-[11px] text-state-busy"
+        <Badge
+          variant="outline"
+          className="flex shrink-0 items-center gap-1 border border-state-busy/30 px-2 text-(length:--text-caption) text-state-busy"
           title={tr("Tự đọc lại khi file đổi trên đĩa")}
         >
           <span className="size-1.5 rounded-full bg-state-busy" />
           {tr("đang theo dõi")}
-        </span>
+        </Badge>
         {modes.length > 0 && (
           <div role="group" aria-label={tr("Cách xem")} className="flex shrink-0 rounded-md border bg-background p-px">
             {modes.map((m, i) => (
@@ -124,7 +126,7 @@ export function FileView({ tab }: { tab: PreviewTab }) {
           <Body kind={kind} mode={mode} tab={tab} info={info} blob={blob} bytes={bytes} />
         )}
       </div>
-      <div className="flex shrink-0 gap-3 border-t bg-sidebar px-2.5 py-1 text-[11px] text-muted-foreground">
+      <div className="flex shrink-0 gap-3 border-t bg-sidebar px-2.5 py-1 text-(length:--text-caption) text-muted-foreground">
         <span>{tr(KIND_NAME[kind])}</span>
         {info && <span>{sizeText(info.size)}</span>}
         {lines > 0 && <span>{tr("{count} dòng", { count: lines })}</span>}

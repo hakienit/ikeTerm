@@ -86,7 +86,7 @@ export function OpenFile({ c }: { c: ChangesState }) {
                 {file.slice(0, file.length - basename(file).length)}
                 <span className="text-foreground">{basename(file)}</span>
               </span>
-              <span className="shrink-0 rounded bg-muted px-1.5 font-sans text-[11px]">{fileType(basename(file)).name}</span>
+              <span className="shrink-0 rounded bg-muted px-1.5 font-sans text-(length:--text-caption)">{fileType(basename(file)).name}</span>
             </span>
             {shown === "source" && (
               <Button variant="ghost" size="icon-xs" aria-pressed={wrap} aria-label={tr("Ngắt dòng")} title={tr("Ngắt dòng dài")} onClick={toggleWrap}>
@@ -137,7 +137,7 @@ export function OpenFile({ c }: { c: ChangesState }) {
               </p>
             ) : (
               // ponytail: every line is a DOM node; a 1 MB file is about 30k of them. Virtualize if big files feel slow.
-              <pre aria-label={`Source ${file}`} className="min-h-0 flex-1 overflow-auto py-2 font-mono text-[12px] leading-[1.6]">
+              <pre aria-label={`Source ${file}`} className="min-h-0 flex-1 overflow-auto py-2 font-mono text-xs leading-[1.6]">
                 {lines!.map((tokens, i) => (
                   <div key={i} className="flex hover:bg-white/[0.03]">
                     <span
@@ -164,7 +164,7 @@ export function OpenFile({ c }: { c: ChangesState }) {
             ))}
           {shown === "diff" && diff === null && <p className="p-3 text-xs text-muted-foreground">{tr("Đang tải…")}</p>}
           {shown === "diff" && diff !== null && (
-            <pre aria-label={`Diff ${file}`} className="min-h-0 flex-1 overflow-auto p-3 font-mono text-[11px] leading-normal">
+            <pre aria-label={`Diff ${file}`} className="min-h-0 flex-1 overflow-auto p-3 font-mono text-(length:--text-caption) leading-normal">
               {diffBody(diff).length === 0 ? (
                 tr("(không có diff, có thể là file nhị phân)")
               ) : split ? (
@@ -220,7 +220,7 @@ export function OpenFile({ c }: { c: ChangesState }) {
                           <Button
                             variant="outline"
                             size="xs"
-                            className="float-right ml-2 h-5 px-1.5 font-sans text-[10.5px]"
+                            className="float-right ml-2 h-5 px-1.5 font-sans text-(length:--text-2xs)"
                             disabled={running !== null}
                             onClick={(e) => {
                               e.stopPropagation();

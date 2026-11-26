@@ -86,7 +86,7 @@ export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, 
                 variant="link"
                 size="xs"
                 type="button"
-                className="h-auto justify-start p-0 text-foreground min-w-0 flex-1 truncate text-left text-[13px] font-semibold hover:underline"
+                className="h-auto justify-start p-0 text-foreground min-w-0 flex-1 truncate text-left text-(length:--text-compact) font-semibold hover:underline"
                 onClick={() => onOpen(tab)}
               >
                 {tab.title}
@@ -146,11 +146,13 @@ export function TasksPanel({ tabs, agents, activity, usage, background, onOpen, 
         ))}
         {background.length > 0 && (
           <>
-            <div className="mx-0.5 mt-4 mb-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Phiên chạy nền (--bg)")}</div>
+            <div className="mx-0.5 mt-4 mb-1.5 text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">
+              {tr("Phiên chạy nền (--bg)")}
+            </div>
             {background.map((b) => (
               <div key={b.sessionId} className="my-1.5 flex items-center gap-2 rounded-xl border bg-card p-2.5 text-xs">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-semibold">{b.name ?? b.sessionId.slice(0, 8)}</span>
+                  <span className="block truncate text-(length:--text-compact) font-semibold">{b.name ?? b.sessionId.slice(0, 8)}</span>
                   <span className="block truncate text-muted-foreground">
                     {basename(b.cwd)} · {b.status ?? "?"}
                   </span>

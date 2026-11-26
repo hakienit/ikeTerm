@@ -82,7 +82,7 @@ export function ToolTag({ tool }: { tool: MonitorTool }) {
   const c = TOOL_COLOR[tool];
   return (
     <span
-      className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 text-[11px] font-medium whitespace-nowrap"
+      className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 text-(length:--text-caption) font-medium whitespace-nowrap"
       style={{ color: c, background: `color-mix(in srgb, ${c} 14%, transparent)` } as CSSProperties}
     >
       {tr(TOOL_NAME[tool])}
@@ -121,7 +121,9 @@ function Timeline<T extends { id: string; at: number }>({ items, row }: { items:
   }
   return [...days].map(([label, list]) => (
     <section key={label} aria-label={label}>
-      <h3 className="sticky top-0 z-[1] -mx-3 bg-sidebar px-3.5 pt-3 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{label}</h3>
+      <h3 className="sticky top-0 z-[1] -mx-3 bg-sidebar px-3.5 pt-3 pb-1 text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">
+        {label}
+      </h3>
       {list.map(row)}
     </section>
   ));
@@ -276,7 +278,7 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, t
             aria-selected={tab === id}
             onClick={() => setTab(id)}
             className={cn(
-              "h-auto rounded-none hover:bg-transparent -mb-px flex shrink-0 items-center gap-1.5 border-b-2 whitespace-nowrap border-transparent px-1.5 py-2 text-[13px] font-medium text-muted-foreground hover:text-foreground",
+              "h-auto rounded-none hover:bg-transparent -mb-px flex shrink-0 items-center gap-1.5 border-b-2 whitespace-nowrap border-transparent px-1.5 py-2 text-(length:--text-compact) font-medium text-muted-foreground hover:text-foreground",
               tab === id && "border-primary text-foreground",
             )}
           >
@@ -284,7 +286,7 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, t
             {(n > 0 || id !== "inbox") && (
               <span
                 className={cn(
-                  "grid h-[18px] min-w-[18px] place-items-center rounded-full px-1 text-[11px] tabular-nums",
+                  "grid h-[18px] min-w-[18px] place-items-center rounded-full px-1 text-(length:--text-caption) tabular-nums",
                   loud ? "bg-state-waiting font-bold text-black" : "bg-muted text-muted-foreground",
                 )}
               >
@@ -308,7 +310,7 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, t
           ) : (
             [...new Set(list.map((m) => m.repo))].map((repo) => (
               <section key={repo} aria-label={basename(repo)}>
-                <div className="mx-0.5 mt-3.5 mb-1.5 flex items-center justify-between text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                <div className="mx-0.5 mt-3.5 mb-1.5 flex items-center justify-between text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">
                   <span>{basename(repo)}</span>
                   <span className="font-normal tracking-normal normal-case">
                     {tr("{on}/{all} bật", { on: list.filter((m) => m.repo === repo && m.on).length, all: list.filter((m) => m.repo === repo).length })}
@@ -343,7 +345,7 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, t
                   <div key={e.id} className="grid grid-cols-[28px_1fr] gap-x-2.5 border-b py-2.5 last:border-0">
                     <KindIcon kind={m.kind} className="size-7" />
                     <div className="min-w-0">
-                      <div className="text-[13px] leading-snug break-words whitespace-pre-line">{e.text}</div>
+                      <div className="text-(length:--text-compact) leading-snug break-words whitespace-pre-line">{e.text}</div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                         <ToolTag tool={m.tool} />
                         <span>{m.name}</span>
@@ -354,7 +356,9 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, t
                           </span>
                         )}
                         <span className="flex-1" />
-                        <span className={cn("rounded-full bg-muted px-2 text-[11px] font-medium", STATUS_CLASS[e.status])}>{tr(STATUS_LABEL[e.status])}</span>
+                        <span className={cn("rounded-full bg-muted px-2 text-(length:--text-caption) font-medium", STATUS_CLASS[e.status])}>
+                          {tr(STATUS_LABEL[e.status])}
+                        </span>
                         <span className="font-mono tabular-nums">{clock(e.at)}</span>
                       </div>
                     </div>
@@ -387,7 +391,7 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, t
                       <KindIcon kind={m.kind} className="size-7" />
                       <div className="min-w-0">
                         {item.lines.map((l, i) => (
-                          <div key={i} className="text-[13px] leading-snug break-words">
+                          <div key={i} className="text-(length:--text-compact) leading-snug break-words">
                             {l.text}
                             {l.item && onAssign && (
                               <Button variant="outline" size="xs" className="ml-2 align-middle" onClick={() => onAssign(m, l.item!, l.url)}>
@@ -472,7 +476,7 @@ function MonitorRow({ m, mon, onEdit, onLog }: { m: Monitor; mon: Monitors; onEd
       )}
     >
       <KindIcon kind={m.kind} dot={dot} className="row-span-3" />
-      <div className="flex min-w-0 items-center gap-2 text-[13.5px] font-semibold">
+      <div className="flex min-w-0 items-center gap-2 text-(length:--text-compact) font-semibold">
         <span className="line-clamp-2 break-words" title={m.name}>
           {m.name}
         </span>

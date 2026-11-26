@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 import { useEffect, useState } from "react";
 import { Pencil, Plus, Square, Trash2, X, Zap } from "lucide-react";
 import { StatusPill, elapsed, useNow } from "@/components/AgentStatus";
@@ -98,12 +99,17 @@ export function QuickActionsPanel(p: Props) {
             sorting && "pointer-events-none border-dashed",
           )}
         >
-          <span className={cn("row-span-2 grid size-[22px] place-items-center rounded-md text-[13px]", command ? "bg-state-shell/18" : "bg-primary/16")}>
+          <span
+            className={cn(
+              "row-span-2 grid size-[22px] place-items-center rounded-md text-(length:--text-compact)",
+              command ? "bg-state-shell/18" : "bg-primary/16",
+            )}
+          >
             {s.icon ?? "⚡"}
           </span>
-          <span className="truncate pr-5 text-[12.5px]">{s.name}</span>
-          <span className="truncate pr-5 text-[10.5px] text-muted-foreground">{hint}</span>
-          {n !== null && !editing && <kbd className="absolute top-1.5 right-2 font-mono text-[10px] text-muted-foreground">{quickKey(n)}</kbd>}
+          <span className="truncate pr-5 text-(length:--text-compact)">{s.name}</span>
+          <span className="truncate pr-5 text-(length:--text-2xs) text-muted-foreground">{hint}</span>
+          {n !== null && !editing && <kbd className="absolute top-1.5 right-2 font-mono text-(length:--text-2xs) text-muted-foreground">{quickKey(n)}</kbd>}
         </Button>
         {sorting && (
           <span className="absolute top-1 right-1 flex gap-0.5">
@@ -125,7 +131,7 @@ export function QuickActionsPanel(p: Props) {
   };
   const section = (title: string, list: Snippet[], offset: number, scope: string | undefined) => (
     <section aria-label={title} className="flex flex-col gap-1.5">
-      <h4 className="flex items-center gap-2 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+      <h4 className="flex items-center gap-2 text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">
         <span className="min-w-0 flex-1 truncate">{title}</span>
         <span className="font-normal tracking-normal">{list.length}</span>
         <Button variant="outline" size="icon-xs" aria-label={tr("Thêm vào {group}", { group: title })} onClick={() => open(-1, { name: "", text: "", scope })}>
@@ -157,17 +163,17 @@ export function QuickActionsPanel(p: Props) {
         </Button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3">
-        <div className="flex items-center gap-2 rounded-lg border bg-card px-2.5 py-2 text-xs">
+        <Card className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs">
           {p.tab ? (
             <>
               <span className="truncate font-medium">{p.tab.title}</span>
               <span className="min-w-0 flex-1 truncate text-muted-foreground">{[repo && basename(repo), p.branch].filter(Boolean).join(" · ")}</span>
-              {p.agent && claude && <StatusPill agent={p.agent} className="text-[11px]" />}
+              {p.agent && claude && <StatusPill agent={p.agent} className="text-(length:--text-caption)" />}
             </>
           ) : (
             <span className="text-muted-foreground">{tr("Chưa chọn tab nào.")}</span>
           )}
-        </div>
+        </Card>
         {!claude && p.tab && <p className="text-xs text-muted-foreground">{tr("Tab này không chạy Claude. Chọn một tab Claude để dùng thao tác nhanh.")}</p>}
         {claude && needsYou(p.agent) && /permission/i.test(p.agent?.waitingFor ?? "") && (
           <div className="flex flex-col gap-1.5 rounded-lg border border-state-waiting/35 bg-state-waiting/10 px-2.5 py-2 text-xs">
@@ -197,12 +203,12 @@ export function QuickActionsPanel(p: Props) {
         {repo && section(tr("Repo {name}", { name: basename(repo) }), groups.repo, groups.daily.length, repo)}
         {claude && p.workflows && p.workflows.length > 0 && (
           <section aria-label={tr("Workflow của repo")} className="flex flex-col gap-1.5">
-            <h4 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Workflow của repo")}</h4>
+            <h4 className="text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">{tr("Workflow của repo")}</h4>
             {p.workflows.map((w) => (
               <div key={w.name} className="flex items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-semibold">{w.name}</span>
-                  <span className="block truncate text-[11px] text-muted-foreground">{w.description}</span>
+                  <span className="block truncate text-(length:--text-compact) font-semibold">{w.name}</span>
+                  <span className="block truncate text-(length:--text-caption) text-muted-foreground">{w.description}</span>
                 </span>
                 <Button size="xs" variant="outline" aria-label={tr("Chạy workflow {name}", { name: w.name })} onClick={() => p.onRunWorkflow?.(w.name)}>
                   {tr("Chạy…")}
@@ -213,7 +219,7 @@ export function QuickActionsPanel(p: Props) {
         )}
         {claude && p.onSkill && (
           <section aria-label={tr("Skill")} className="flex flex-col gap-1.5">
-            <h4 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Tab này")}</h4>
+            <h4 className="text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">{tr("Tab này")}</h4>
             <Button size="sm" variant="outline" className="h-auto justify-start gap-2 py-2" onClick={p.onSkill}>
               <span aria-hidden>✨</span>
               {tr("Biến việc này thành skill…")}
@@ -221,7 +227,7 @@ export function QuickActionsPanel(p: Props) {
           </section>
         )}
         <section aria-label={tr("Lệnh Claude Code")} className="flex flex-col gap-1.5">
-          <h4 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Lệnh Claude Code")}</h4>
+          <h4 className="text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">{tr("Lệnh Claude Code")}</h4>
           <div className="grid grid-cols-2 gap-1.5">
             {COMMANDS.map((s) => tile(s, null, true))}
             <Button variant="outline" size="sm" className="h-auto justify-start gap-2 py-2" disabled={!claude || !busy} onClick={p.onStop}>
@@ -232,7 +238,7 @@ export function QuickActionsPanel(p: Props) {
         </section>
         {p.recent.length > 0 && (
           <section aria-label={tr("Gần đây")} className="flex flex-col gap-1">
-            <h4 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Gần đây")}</h4>
+            <h4 className="text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">{tr("Gần đây")}</h4>
             {p.recent.slice(0, 5).map((r, i) => {
               const s = [...p.snippets, ...COMMANDS].find((x) => x.name === r.name);
               return (
@@ -245,9 +251,9 @@ export function QuickActionsPanel(p: Props) {
                   onClick={() => s && p.onRun(s)}
                   className="grid h-auto w-full grid-cols-[3rem_1fr_auto] items-baseline justify-start gap-2 p-1.5 text-left text-xs font-normal"
                 >
-                  <time className="text-[11px] text-muted-foreground tabular-nums">{elapsed(r.at, now) || tr("vừa xong")}</time>
+                  <time className="text-(length:--text-caption) text-muted-foreground tabular-nums">{elapsed(r.at, now) || tr("vừa xong")}</time>
                   <span className="truncate">{r.name}</span>
-                  <span className="truncate text-[11px] text-muted-foreground">{r.tab}</span>
+                  <span className="truncate text-(length:--text-caption) text-muted-foreground">{r.tab}</span>
                 </Button>
               );
             })}

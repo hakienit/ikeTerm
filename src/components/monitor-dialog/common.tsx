@@ -172,9 +172,9 @@ export function Choice({
       )}
     >
       <span className="row-span-2">{icon}</span>
-      <span className="flex flex-wrap items-center gap-1.5 text-[13px] font-semibold">
+      <span className="flex flex-wrap items-center gap-1.5 text-(length:--text-compact) font-semibold">
         {title}
-        {tag && <span className="rounded-[5px] bg-muted px-1.5 text-[10.5px] font-medium text-muted-foreground">{tag}</span>}
+        {tag && <span className="rounded-[5px] bg-muted px-1.5 text-(length:--text-2xs) font-medium text-muted-foreground">{tag}</span>}
       </span>
       <span className="text-xs leading-snug text-muted-foreground">{desc}</span>
     </Button>
@@ -182,7 +182,7 @@ export function Choice({
 }
 
 export const Label = ({ children, htmlFor }: { children: React.ReactNode; htmlFor?: string }) => (
-  <label htmlFor={htmlFor} className="text-[12.5px] font-medium">
+  <label htmlFor={htmlFor} className="text-(length:--text-compact) font-medium">
     {children}
   </label>
 );

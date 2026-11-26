@@ -212,7 +212,7 @@ export function CsvView({ text, sep }: { text: string; sep: string }) {
     <>
       <div className="sticky top-0 z-20 flex items-center gap-2 border-b bg-background px-2.5 py-1.5">
         <Input aria-label={tr("Lọc hàng")} placeholder={tr("Lọc hàng…")} className="h-7 text-xs" value={filter} onChange={(e) => setFilter(e.target.value)} />
-        <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+        <span className="shrink-0 text-(length:--text-caption) text-muted-foreground tabular-nums">
           {Math.min(shown.length, MAX)} / {body.length}
         </span>
       </div>

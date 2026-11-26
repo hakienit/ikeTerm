@@ -138,7 +138,7 @@ export function ChangesList({ c }: { c: ChangesState }) {
             .filter((g) => g.list.length > 0)
             .map((g) => (
               <section key={g.key} aria-label={g.title} className="px-3 py-2">
-                <div className="flex items-center gap-2 px-2 pb-1 text-[10.5px] font-semibold tracking-[0.07em] text-muted-foreground uppercase">
+                <div className="flex items-center gap-2 px-2 pb-1 text-(length:--text-2xs) font-semibold tracking-[0.07em] text-muted-foreground uppercase">
                   {g.title}
                   <span className="tabular-nums">{g.list.length}</span>
                   <Button variant="ghost" size="icon-xs" className="ml-auto" aria-label={g.all} title={g.all} disabled={running !== null} onClick={g.onAll}>

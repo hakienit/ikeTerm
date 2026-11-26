@@ -169,6 +169,12 @@
    (macOS, Linux) and WebView2 (Windows) both read these pseudo-elements; `scrollbar-color` is not set, as Chromium would
    then ignore them. */
 :root {
+  /* Type scale: font sizes in rem so the app's scale setting moves them. xs and up are Tailwind's own. Used as text-(length:--text-caption): a plain
+     text-caption class would be taken for a color by the class merger. */
+  --text-2xs: 0.625rem;
+  --text-caption: 0.6875rem;
+  --text-compact: 0.8125rem;
+  --text-md: 0.9375rem;
   --scroll-thumb: color-mix(in oklab, var(--foreground) 14%, transparent);
   --scroll-thumb-hover: color-mix(in oklab, var(--foreground) 30%, transparent);
 }

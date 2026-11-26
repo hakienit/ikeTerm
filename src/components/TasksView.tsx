@@ -69,7 +69,7 @@ function StatePill({ state }: { state: string }) {
       ? "border-state-waiting/45 text-state-waiting"
       : "text-muted-foreground";
   return state ? (
-    <Badge variant="outline" className={cn("shrink-0 text-[10.5px] whitespace-nowrap", tone)}>
+    <Badge variant="outline" className={cn("shrink-0 text-(length:--text-2xs) whitespace-nowrap", tone)}>
       {state}
     </Badge>
   ) : null;
@@ -254,14 +254,14 @@ export function TasksView({
             size="sm"
             className="mt-3 w-full flex-col *:justify-start"
           />
-          <span className="mt-3 px-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Nguồn")}</span>
+          <span className="mt-3 px-1 text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">{tr("Nguồn")}</span>
           {(Object.keys(SOURCE_NAME) as TicketSource[]).map((k) => (
             <label key={k} className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-muted/50">
               <Checkbox checked={sources[k]} onCheckedChange={(v) => setSources({ ...sources, [k]: v === true })} />
               {SOURCE_NAME[k]} <span className="text-muted-foreground">{tickets.filter((t) => t.source === k).length}</span>
             </label>
           ))}
-          <span className="mt-3 px-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Repo")}</span>
+          <span className="mt-3 px-1 text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">{tr("Repo")}</span>
           <PickSelect
             label={tr("Repo")}
             value={repoFilter}
@@ -272,7 +272,7 @@ export function TasksView({
             <RefreshCw data-icon="inline-start" className={cn(loading && "animate-spin")} />
             {tr("Tải lại")}
           </Button>
-          <span className="px-1 text-[11px] text-muted-foreground">
+          <span className="px-1 text-(length:--text-caption) text-muted-foreground">
             {at ? tr("Đọc lúc {time}. Tự đọc lại khi Monitor issue của repo chạy.", { time: new Date(at).toLocaleTimeString() }) : tr("Chưa đọc.")}
           </span>
         </aside>
@@ -289,7 +289,7 @@ export function TasksView({
                   placeholder={tr("Tìm theo mã hoặc tiêu đề")}
                   className="h-8 bg-transparent text-xs"
                 />
-                <span className="text-[11px] text-muted-foreground">{listed.length}</span>
+                <span className="text-(length:--text-caption) text-muted-foreground">{listed.length}</span>
               </label>
               {errors.map((e) => (
                 <p key={e} role="alert" className="rounded-lg border border-state-error/40 px-2.5 py-1.5 text-xs text-state-error">
@@ -319,10 +319,10 @@ export function TasksView({
                       t === current ? "border-ring/70 bg-muted/60" : "border-transparent bg-card",
                     )}
                   >
-                    <span className="truncate font-mono text-[11px] text-muted-foreground">{t.key}</span>
+                    <span className="truncate font-mono text-(length:--text-caption) text-muted-foreground">{t.key}</span>
                     <span className="min-w-0">
-                      <span className="line-clamp-1 text-[12.5px] font-medium">{t.title}</span>
-                      <span className="block truncate text-[11px] text-muted-foreground">
+                      <span className="line-clamp-1 text-(length:--text-compact) font-medium">{t.title}</span>
+                      <span className="block truncate text-(length:--text-caption) text-muted-foreground">
                         {SOURCE_NAME[t.source]} · {repoText(t)}
                         {t.assignee && ` · ${t.assignee}`}
                         {t.labels.length > 0 && ` · ${t.labels.join(", ")}`}
@@ -330,9 +330,9 @@ export function TasksView({
                     </span>
                     <span className="flex items-center gap-1.5">
                       {a && (
-                        <span className="rounded-full border border-state-busy/40 px-1.5 text-[10.5px] text-state-busy">
+                        <Badge variant="outline" className="border border-state-busy/40 px-1.5 text-(length:--text-2xs) text-state-busy">
                           {a.jobId ? tr("đã giao · job {id}", { id: a.jobId }) : tr("đã giao")}
-                        </span>
+                        </Badge>
                       )}
                       <StatePill state={t.state} />
                     </span>
@@ -340,7 +340,7 @@ export function TasksView({
                 );
               })}
               {more && !q && (
-                <div ref={sentinel} className="py-3 text-center text-[11px] text-muted-foreground">
+                <div ref={sentinel} className="py-3 text-center text-(length:--text-caption) text-muted-foreground">
                   {loading ? tr("Đang tải thêm…") : tr("Cuộn để tải thêm")}
                 </div>
               )}
@@ -382,7 +382,7 @@ export function TasksView({
                           <dt className="text-muted-foreground">{tr("Nhãn")}</dt>
                           <dd className="flex flex-wrap gap-1">
                             {current.labels.map((l) => (
-                              <span key={l} className="rounded-full border px-2 text-[11px] text-muted-foreground">
+                              <span key={l} className="rounded-full border px-2 text-(length:--text-caption) text-muted-foreground">
                                 {l}
                               </span>
                             ))}
@@ -446,20 +446,22 @@ export function TasksView({
               </p>
             ))}
             <div role="region" aria-label={tr("Phiên chưa gắn việc")} className="rounded-xl bg-card/60 p-1.5">
-              <h3 className="flex items-center gap-2 px-2 py-1.5 text-[13px] font-semibold">
+              <h3 className="flex items-center gap-2 px-2 py-1.5 text-(length:--text-compact) font-semibold">
                 {tr("Phiên chưa gắn việc")}
                 <span className="ml-auto font-normal text-muted-foreground">{loose.length}</span>
               </h3>
               {loose.length === 0 && (
-                <p className="rounded-lg border border-dashed px-2 py-3 text-center text-[11.5px] text-muted-foreground">{tr("Mọi phiên đã gắn việc.")}</p>
+                <p className="rounded-lg border border-dashed px-2 py-3 text-center text-(length:--text-caption) text-muted-foreground">
+                  {tr("Mọi phiên đã gắn việc.")}
+                </p>
               )}
               {loose.map((x) => (
                 <article key={x.key} aria-label={x.title} className="mb-1.5 grid gap-1 rounded-lg border bg-card px-2.5 py-2 text-xs">
                   <span className="flex items-center gap-2">
                     <span aria-hidden className={cn("size-2 rounded-full", x.waiting ? "bg-state-waiting" : "bg-state-busy")} />
-                    <b className="truncate text-[13px]">{x.title}</b>
+                    <b className="truncate text-(length:--text-compact)">{x.title}</b>
                   </span>
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-(length:--text-caption) text-muted-foreground">
                     {x.repo ? basename(x.repo) : basename(x.cwd)} · {x.kind === "tab" ? tr("tab") : tr("nền")}
                   </span>
                   {linking?.key === x.key ? (
@@ -514,26 +516,34 @@ export function TasksView({
                   }}
                   className={cn("rounded-xl bg-card/60 p-1.5", over === col.id && "outline-2 outline-dashed outline-ring bg-ring/8")}
                 >
-                  <h3 className="flex items-center gap-2 px-2 py-1.5 text-[13px] font-semibold">
+                  <h3 className="flex items-center gap-2 px-2 py-1.5 text-(length:--text-compact) font-semibold">
                     {col.name}
                     <span className="ml-auto font-normal text-muted-foreground">{list.length}</span>
                   </h3>
                   <div className="flex flex-wrap gap-1 px-2 pb-1.5 empty:hidden">
                     {h.kind === "workflow" && (
-                      <span className="rounded border border-state-busy/40 px-1.5 text-[10px] text-state-busy">
+                      <span className="rounded border border-state-busy/40 px-1.5 text-(length:--text-2xs) text-state-busy">
                         ▶ {h.choice.source === "iketerm" ? workflowName(h.choice.id) : tr("lead")}
                         {h.stage !== null && ` · ${tr("chặng {n}", { n: h.stage + 1 })}`}
                       </span>
                     )}
-                    {h.kind === "prompt" && <span className="rounded border border-state-busy/40 px-1.5 text-[10px] text-state-busy">⌨ {tr("chỉ dẫn")}</span>}
-                    {col.setStatus && (
-                      <span className="rounded border px-1.5 text-[10px] text-muted-foreground">{tr("đặt: {status}", { status: col.setStatus })}</span>
+                    {h.kind === "prompt" && (
+                      <span className="rounded border border-state-busy/40 px-1.5 text-(length:--text-2xs) text-state-busy">⌨ {tr("chỉ dẫn")}</span>
                     )}
-                    {col.statuses.length > 0 && <span className="rounded border px-1.5 text-[10px] text-muted-foreground">{col.statuses.join(", ")}</span>}
-                    {col.auto && <span className="rounded border border-state-waiting/45 px-1.5 text-[10px] text-state-waiting">{tr("tự động")}</span>}
+                    {col.setStatus && (
+                      <span className="rounded border px-1.5 text-(length:--text-2xs) text-muted-foreground">
+                        {tr("đặt: {status}", { status: col.setStatus })}
+                      </span>
+                    )}
+                    {col.statuses.length > 0 && (
+                      <span className="rounded border px-1.5 text-(length:--text-2xs) text-muted-foreground">{col.statuses.join(", ")}</span>
+                    )}
+                    {col.auto && (
+                      <span className="rounded border border-state-waiting/45 px-1.5 text-(length:--text-2xs) text-state-waiting">{tr("tự động")}</span>
+                    )}
                   </div>
                   {list.length === 0 && (
-                    <p className="rounded-lg border border-dashed px-2 py-3 text-center text-[11.5px] text-muted-foreground">{tr("Chưa có.")}</p>
+                    <p className="rounded-lg border border-dashed px-2 py-3 text-center text-(length:--text-caption) text-muted-foreground">{tr("Chưa có.")}</p>
                   )}
                   {list.map((c) => {
                     const v = c.job ? jobView(c.job, jobRuns) : null;
@@ -561,17 +571,19 @@ export function TasksView({
                           className="h-auto w-full flex-col items-start justify-start gap-0.5 p-0 text-left font-normal whitespace-normal hover:bg-transparent"
                           onClick={() => (setPick(idOf(c.ticket)), pickLayout("list"))}
                         >
-                          <span className="font-mono text-[11px] text-muted-foreground">{c.ticket.key}</span>
-                          <span className="block text-[12.5px] font-semibold">{c.ticket.title}</span>
+                          <span className="font-mono text-(length:--text-caption) text-muted-foreground">{c.ticket.key}</span>
+                          <span className="block text-(length:--text-compact) font-semibold">{c.ticket.title}</span>
                         </Button>
-                        <span className="text-[11px] text-muted-foreground">
+                        <span className="text-(length:--text-caption) text-muted-foreground">
                           {c.fromRecord ? basename(c.repo) : `${SOURCE_NAME[c.ticket.source]} · ${basename(c.repo) || "—"}`}
                           {c.ticket.labels.length > 0 && ` · ${c.ticket.labels.join(", ")}`}
                         </span>
                         {v && <JobBar v={v} />}
-                        {v && <span className="text-[11px] text-muted-foreground">{jobLabel(v)}</span>}
+                        {v && <span className="text-(length:--text-caption) text-muted-foreground">{jobLabel(v)}</span>}
                         {!v && c.given && (
-                          <span className="text-[11px] text-muted-foreground">{c.column === "doing" ? tr("tab đang mở") : tr("tab đã đóng")}</span>
+                          <span className="text-(length:--text-caption) text-muted-foreground">
+                            {c.column === "doing" ? tr("tab đang mở") : tr("tab đã đóng")}
+                          </span>
                         )}
                         <span className="flex gap-1.5">
                           {!c.given ? (

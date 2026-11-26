@@ -74,7 +74,7 @@ export function JumpDialog({ open, onOpenChange, tabs, worktrees, sessions, onTa
               <CommandItem key={b.key} value={`session ${b.label} ${b.key}`} disabled={!b.openable} onSelect={done(b.open)}>
                 <CloudCog />
                 <span className="min-w-0 flex-1 truncate">{b.label}</span>
-                <span className="text-[11px] text-muted-foreground">{tr("Mở trong tab")}</span>
+                <span className="text-(length:--text-caption) text-muted-foreground">{tr("Mở trong tab")}</span>
               </CommandItem>
             ))}
           </CommandGroup>

@@ -21,7 +21,7 @@ export function MonitorDialog(props: Props) {
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="grid h-[min(600px,calc(100vh-40px))] grid-cols-[200px_1fr] gap-0 overflow-hidden p-0 sm:max-w-3xl max-sm:grid-cols-1">
         <nav aria-label={tr("Các bước")} className="flex flex-col border-r bg-background p-3 pt-5 max-sm:hidden">
-          <DialogTitle className="mx-2 mb-3.5 text-[15px]">{edit ? tr("Sửa monitor") : tr("Monitor mới")}</DialogTitle>
+          <DialogTitle className="mx-2 mb-3.5 text-(length:--text-md)">{edit ? tr("Sửa monitor") : tr("Monitor mới")}</DialogTitle>
           <ol className="grid gap-0.5">
             {STEPS.map((s, i) => (
               <li key={s}>
@@ -36,7 +36,7 @@ export function MonitorDialog(props: Props) {
                 >
                   <span
                     className={cn(
-                      "grid size-5 shrink-0 place-items-center rounded-full border text-[11px]",
+                      "grid size-5 shrink-0 place-items-center rounded-full border text-(length:--text-caption)",
                       i === step && "border-primary bg-primary text-primary-foreground",
                       i < step && "border-transparent bg-primary/20 text-primary",
                     )}

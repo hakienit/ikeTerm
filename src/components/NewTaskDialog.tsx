@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 import { PickSelect } from "@/components/PickSelect";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -181,7 +182,7 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
           onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && submit()}
         >
           <div className="grid gap-1.5">
-            <span className="text-[12.5px] font-medium">{tr("Project")}</span>
+            <span className="text-(length:--text-compact) font-medium">{tr("Project")}</span>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="outline" className="w-full justify-between font-normal">
@@ -210,7 +211,7 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
             </DropdownMenu>
           </div>
           <label className="grid gap-1.5">
-            <span className="text-[12.5px] font-medium">
+            <span className="text-(length:--text-compact) font-medium">
               {tr("Tên")} <span className="font-normal text-muted-foreground">{tr("(tuỳ chọn)")}</span>
             </span>
             <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("fix login, hoặc dán link Jira / GitLab / GitHub")} />
@@ -220,13 +221,13 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
             </span>
           </label>
           <label className="grid gap-1.5">
-            <span className="text-[12.5px] font-medium">
+            <span className="text-(length:--text-compact) font-medium">
               {tr("Tên nhánh")} <span className="font-normal text-muted-foreground">{tr("(tuỳ chọn)")}</span>
             </span>
             <Input value={branch} onChange={(e) => setBranch(e.target.value)} placeholder={slug.branch || "feature/my-branch"} />
           </label>
           <label className="grid gap-1.5">
-            <span className="text-[12.5px] font-medium">{tr("Bắt đầu từ")}</span>
+            <span className="text-(length:--text-compact) font-medium">{tr("Bắt đầu từ")}</span>
             <span className="-mt-1 text-xs text-muted-foreground">{tr("Lấy bản mới nhất trên origin nếu có. Nhánh local được fast-forward theo.")}</span>
             <span className="relative">
               <GitBranch className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -297,7 +298,7 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
             {!baseKnown && <span className="text-xs text-destructive">{tr("Không có nhánh {branch}", { branch: startFrom ?? "" })}</span>}
           </label>
           <fieldset className="grid gap-1.5">
-            <legend className="mb-1.5 text-[12.5px] font-medium">Agent</legend>
+            <legend className="mb-1.5 text-(length:--text-compact) font-medium">Agent</legend>
             <div role="radiogroup" aria-label="Agent" className="flex flex-wrap gap-1.5">
               {presets.map((p, i) => (
                 <Button
@@ -308,7 +309,7 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
                   role="radio"
                   aria-checked={agent === i}
                   onClick={() => setAgent(i)}
-                  className={cn("text-[13px] transition-colors", agent === i && "border-primary bg-primary/10 ring-1 ring-primary")}
+                  className={cn("text-(length:--text-compact) transition-colors", agent === i && "border-primary bg-primary/10 ring-1 ring-primary")}
                 >
                   {p.command.length === 0 ? tr("Terminal trống") : p.name}
                 </Button>
@@ -321,13 +322,13 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
           </fieldset>
           {claude && (
             <label className="grid gap-1.5">
-              <span className="text-[12.5px] font-medium">{tr("Prompt đầu (tuỳ chọn)")}</span>
+              <span className="text-(length:--text-compact) font-medium">{tr("Prompt đầu (tuỳ chọn)")}</span>
               <Textarea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={tr("Việc agent làm đầu tiên trong workspace này")} />
             </label>
           )}
           {claude && workflows.length > 0 && (
             <label className="grid gap-1.5">
-              <span className="text-[12.5px] font-medium">
+              <span className="text-(length:--text-compact) font-medium">
                 {tr("Workflow")} <span className="font-normal text-muted-foreground">{tr("(tuỳ chọn)")}</span>
               </span>
               <PickSelect
@@ -355,12 +356,12 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
               {tr("Nâng cao")}
             </Button>
             {advanced && (
-              <div className="mt-2 grid gap-3 rounded-xl border bg-card p-3">
-                <label className="flex items-center gap-2 text-[13px]">
+              <Card className="mt-2 grid gap-3 p-3">
+                <label className="flex items-center gap-2 text-(length:--text-compact)">
                   <Checkbox checked={setup} onCheckedChange={(v) => setSetup(v === true)} />
                   {tr("Chạy lệnh cài đặt của repo sau khi tạo")}
                 </label>
-              </div>
+              </Card>
             )}
           </div>
           <DialogFooter>

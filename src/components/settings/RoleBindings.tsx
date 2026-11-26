@@ -33,7 +33,7 @@ export function RoleBindings({
   return (
     <section aria-label={tr("Ghép role với agent của repo")} className="flex flex-col gap-2 rounded-xl border bg-card p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h4 className="text-[13px] font-semibold">{tr("Ghép role với agent của repo")}</h4>
+        <h4 className="text-(length:--text-compact) font-semibold">{tr("Ghép role với agent của repo")}</h4>
         <span className="flex-1" />
         {suggestions.length > 0 && (
           <Button size="xs" variant="outline" onClick={() => write([...others, ...mine, ...suggestions.map(([role, agent]) => ({ repo, role, agent }))])}>

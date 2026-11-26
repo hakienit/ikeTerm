@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 /** The monitor wizard's params step: what to watch, per kind and tool, and how often. */
 import { basename } from "@/lib/worktrees";
 import { KIND_META } from "@/components/MonitorPanel";
@@ -197,10 +198,10 @@ export function ParamsStep({ c }: { c: MonitorDialogState }) {
           )}
           {!NO_EVENTS.includes(m.kind) && (
             <fieldset className="grid gap-1.5">
-              <legend className="mb-1.5 text-[12.5px] font-medium">{tr("Báo khi")}</legend>
-              <div className="grid gap-0.5 rounded-xl border bg-card p-1">
+              <legend className="mb-1.5 text-(length:--text-compact) font-medium">{tr("Báo khi")}</legend>
+              <Card className="grid gap-0.5 p-1">
                 {eventChoices(m.kind, m.tool).map(([key, label, hint]) => (
-                  <label key={key} className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-[13px] hover:bg-muted">
+                  <label key={key} className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-(length:--text-compact) hover:bg-muted">
                     <Checkbox
                       className="mt-0.5"
                       checked={events.has(key)}
@@ -217,7 +218,7 @@ export function ParamsStep({ c }: { c: MonitorDialogState }) {
                     </span>
                   </label>
                 ))}
-              </div>
+              </Card>
             </fieldset>
           )}
         </div>

@@ -33,7 +33,7 @@ function Choice({ checked, onClick, children }: { checked: boolean; onClick: () 
       aria-checked={checked}
       onClick={onClick}
       className={cn(
-        "h-auto flex-col items-start flex min-w-0 flex-col items-start gap-0.5 rounded-xl border bg-card px-3 py-2.5 text-left text-[13px] transition-colors outline-none hover:border-foreground/25 focus-visible:ring-3 focus-visible:ring-ring/50",
+        "h-auto flex-col items-start flex min-w-0 flex-col items-start gap-0.5 rounded-xl border bg-card px-3 py-2.5 text-left text-(length:--text-compact) transition-colors outline-none hover:border-foreground/25 focus-visible:ring-3 focus-visible:ring-ring/50",
         checked && "border-primary bg-primary/10 ring-1 ring-primary hover:border-primary",
       )}
     >
@@ -71,7 +71,7 @@ export function NewPaneDialog({ open, repos, worktrees, presets, initial, onOpen
         </DialogHeader>
         <div className="grid gap-4">
           <fieldset className="grid gap-1.5">
-            <legend className="mb-1.5 text-[12.5px] font-medium">Repo</legend>
+            <legend className="mb-1.5 text-(length:--text-compact) font-medium">Repo</legend>
             <div role="radiogroup" aria-label="Repo" className="grid grid-cols-3 gap-2 max-sm:grid-cols-2">
               {repos.map((r) => (
                 <Choice
@@ -89,7 +89,7 @@ export function NewPaneDialog({ open, repos, worktrees, presets, initial, onOpen
             </div>
           </fieldset>
           <fieldset className="grid gap-1.5">
-            <legend className="mb-1.5 text-[12.5px] font-medium">Worktree</legend>
+            <legend className="mb-1.5 text-(length:--text-compact) font-medium">Worktree</legend>
             <div role="radiogroup" aria-label="Worktree" className="grid max-h-48 grid-cols-3 gap-2 overflow-y-auto max-sm:grid-cols-2">
               {(list.length ? list : [{ path: repo, branch: null, isMain: true } as Worktree]).map((w) => (
                 <Choice key={w.path} checked={wt === w.path} onClick={() => setWt(w.path)}>
@@ -110,7 +110,7 @@ export function NewPaneDialog({ open, repos, worktrees, presets, initial, onOpen
             </div>
           </fieldset>
           <fieldset className="grid gap-1.5">
-            <legend className="mb-1.5 text-[12.5px] font-medium">{tr("Mở")}</legend>
+            <legend className="mb-1.5 text-(length:--text-compact) font-medium">{tr("Mở")}</legend>
             <div role="radiogroup" aria-label={tr("Mở")} className="grid grid-cols-3 gap-2 max-sm:grid-cols-2">
               {presets.map((p, i) => (
                 <Choice key={p.name} checked={preset === i} onClick={() => setPreset(i)}>
@@ -122,7 +122,7 @@ export function NewPaneDialog({ open, repos, worktrees, presets, initial, onOpen
           </fieldset>
           {claude && (
             <label className="grid gap-1.5">
-              <span className="text-[12.5px] font-medium">{tr("Prompt đầu (tuỳ chọn)")}</span>
+              <span className="text-(length:--text-compact) font-medium">{tr("Prompt đầu (tuỳ chọn)")}</span>
               <Textarea
                 rows={2}
                 value={prompt}

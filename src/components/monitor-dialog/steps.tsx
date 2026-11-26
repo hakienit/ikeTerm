@@ -319,7 +319,7 @@ export function TestStep({ c }: { c: MonitorDialogState }) {
               </p>
               {run.items.length > 0 && (
                 <div className="overflow-hidden rounded-xl border">
-                  <Table className="w-full text-[12.5px]">
+                  <Table className="w-full text-(length:--text-compact)">
                     <TableHeader className="bg-card text-muted-foreground">
                       <TableRow>
                         <TableHead className="px-2.5 py-1.5 text-left font-medium">{tr("Tiêu đề")}</TableHead>

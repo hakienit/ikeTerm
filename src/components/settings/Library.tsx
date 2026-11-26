@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import { PickSelect } from "@/components/PickSelect";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -243,16 +244,16 @@ export function LibrarySection({
                   className={cn("flex w-full flex-col gap-0.5", i === item && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]")}
                 >
                   <span className="flex items-center gap-1.5">
-                    <span className="truncate text-[13px] font-semibold">{i.name}</span>
+                    <span className="truncate text-(length:--text-compact) font-semibold">{i.name}</span>
                     {i.kind === "skill" && i.origin && (
-                      <span className="shrink-0 rounded-full border px-1.5 text-[10px] font-normal text-muted-foreground">
+                      <Badge variant="outline" className="shrink-0 border px-1.5 text-(length:--text-2xs) font-normal text-muted-foreground">
                         {tr("nhập từ {src}", { src: i.origin })}
-                      </span>
+                      </Badge>
                     )}
                     {i.kind === "skill" && sources.has(i.name) && (
-                      <span className="shrink-0 rounded-full border border-state-busy/40 px-1.5 text-[10px] font-normal text-state-busy">
+                      <Badge variant="outline" className="shrink-0 border border-state-busy/40 px-1.5 text-(length:--text-2xs) font-normal text-state-busy">
                         {tr("từ job {ids}", { ids: sources.get(i.name)!.slice(0, 3).join(", ") })}
-                      </span>
+                      </Badge>
                     )}
                   </span>
                   <span className="truncate text-xs text-muted-foreground">{i.description}</span>
@@ -313,15 +314,15 @@ function Detail({
   const workflow = item.kind === "workflow";
   return (
     <section aria-label={item.name} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4">
-      <h3 className="flex flex-wrap items-center gap-2 text-[15px] font-semibold">
+      <h3 className="flex flex-wrap items-center gap-2 text-(length:--text-md) font-semibold">
         {item.name}
-        <span className="rounded-full bg-state-shell/15 px-2 py-0.5 text-[11px] font-normal text-state-shell">
+        <Badge variant="secondary" className="bg-state-shell/15 px-2 py-0.5 text-(length:--text-caption) font-normal text-state-shell">
           {scope === "repo" ? `Repo · ${basename(repo)}` : scope === "global" ? "Global" : "ikeTerm"}
-        </span>
+        </Badge>
         {workflow && (
           <span
             className={cn(
-              "rounded-full px-2 py-0.5 text-[11px] font-normal",
+              "rounded-full px-2 py-0.5 text-(length:--text-caption) font-normal",
               lead ? "bg-state-waiting/15 text-state-waiting" : "bg-state-busy/15 text-state-busy",
             )}
           >
@@ -360,11 +361,11 @@ function Detail({
       {scope === "iketerm" && item.kind === "skill" && (
         <p className="text-xs text-muted-foreground">{tr("Claude Code không tự nạp skill của ikeTerm. Để dùng, nhắc tab Claude đọc file này rồi làm theo.")}</p>
       )}
-      <dl className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-1.5 text-[12.5px]">
+      <dl className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-1.5 text-(length:--text-compact)">
         {item.whenToUse && (
           <>
             <dt className="text-muted-foreground">whenToUse</dt>
-            <dd className="font-mono text-[11.5px] break-words">{item.whenToUse}</dd>
+            <dd className="font-mono text-(length:--text-caption) break-words">{item.whenToUse}</dd>
           </>
         )}
         {item.phases.length > 0 && (
@@ -374,7 +375,7 @@ function Detail({
               {item.phases.map((p) => (
                 <span key={p.title} title={p.detail} className="rounded-lg border px-2 py-0.5 text-xs">
                   {p.title}
-                  {p.detail && <span className="ml-1 text-[11px] text-muted-foreground">{p.detail}</span>}
+                  {p.detail && <span className="ml-1 text-(length:--text-caption) text-muted-foreground">{p.detail}</span>}
                 </span>
               ))}
             </dd>
@@ -387,7 +388,7 @@ function Detail({
           </>
         )}
         <dt className="text-muted-foreground">{tr("File nguồn")}</dt>
-        <dd className="font-mono text-[11.5px] break-all">{item.path}</dd>
+        <dd className="font-mono text-(length:--text-caption) break-all">{item.path}</dd>
       </dl>
       {item.kind === "mcp" && (
         <p className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs text-muted-foreground">

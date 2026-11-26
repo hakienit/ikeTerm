@@ -7,9 +7,11 @@ import { applyLang } from "./lib/i18n";
 import { applyDockIcon } from "./lib/logo";
 import { applyBackdrop } from "./lib/backdrop";
 import { applyTheme, currentThemeId } from "./lib/themes";
+import { applyUi } from "./lib/uiScale";
 
 // Before the first render, so the app never flashes the default colors.
 applyTheme(currentThemeId());
+applyUi();
 applyDockIcon(currentThemeId());
 void applyBackdrop();
 applyLang();

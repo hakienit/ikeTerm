@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import {
   Activity,
   Armchair,
@@ -166,12 +167,12 @@ export function TopBar({
           )
             .filter(([v]) => office || v !== "office")
             .map(([v, name, Icon]) => (
-            <Button key={v} variant="ghost" size="sm" aria-pressed={view === v} aria-label={name} title={name} onClick={() => onView(v)}>
-              {/* A narrow bar keeps only the icon. */}
-              <Icon className="hidden @max-2xl:block" />
-              <span className="@max-2xl:hidden">{name}</span>
-            </Button>
-          ))}
+              <Button key={v} variant="ghost" size="sm" aria-pressed={view === v} aria-label={name} title={name} onClick={() => onView(v)}>
+                {/* A narrow bar keeps only the icon. */}
+                <Icon className="hidden @max-2xl:block" />
+                <span className="@max-2xl:hidden">{name}</span>
+              </Button>
+            ))}
         </div>
         <Button
           variant="ghost"
@@ -207,9 +208,12 @@ export function TopBar({
             >
               <Cpu />
               {tasksCount > 0 && (
-                <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-state-busy px-1 text-[10px] font-bold text-black tabular-nums">
+                <Badge
+                  variant="secondary"
+                  className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center bg-state-busy px-1 text-(length:--text-2xs) font-bold text-black tabular-nums"
+                >
                   {tasksCount}
-                </span>
+                </Badge>
               )}
             </Button>
             <Button
@@ -223,9 +227,12 @@ export function TopBar({
             >
               <Activity />
               {monitorBadge > 0 && (
-                <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-state-waiting px-1 text-[10px] font-bold text-black tabular-nums">
+                <Badge
+                  variant="secondary"
+                  className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center bg-state-waiting px-1 text-(length:--text-2xs) font-bold text-black tabular-nums"
+                >
                   {monitorBadge}
-                </span>
+                </Badge>
               )}
             </Button>
             <Button variant="ghost" size="icon-sm" aria-pressed={browser} aria-label={tr("Trình duyệt")} title={tr("Trình duyệt")} onClick={onToggleBrowser}>
@@ -247,7 +254,7 @@ export function TopBar({
           </>
         )}
         {/* Less used tools: inline on a wide bar, in a menu when a side panel narrows it. */}
-        <div className="flex items-center gap-2 @max-3xl:hidden">
+        <div className="flex items-center gap-2 @max-4xl:hidden">
           <Button
             variant="ghost"
             size="icon-sm"
@@ -275,7 +282,7 @@ export function TopBar({
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" className="hidden @max-3xl:inline-flex" aria-label={tr("Thêm công cụ")} title={tr("Thêm công cụ")}>
+            <Button variant="ghost" size="icon-sm" className="hidden @max-4xl:inline-flex" aria-label={tr("Thêm công cụ")} title={tr("Thêm công cụ")}>
               <Ellipsis />
             </Button>
           </DropdownMenuTrigger>

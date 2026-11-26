@@ -120,7 +120,7 @@ export function Pane(p: PaneProps) {
               </Button>
             )}
             {p.monitors > 0 && (
-              <span className="flex shrink-0 items-center gap-1 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-[11px] text-primary @max-[560px]:hidden">
+              <span className="flex shrink-0 items-center gap-1 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-(length:--text-caption) text-primary @max-[560px]:hidden">
                 <Activity className="size-3" />
                 {tr("nhận từ {count} monitor", { count: p.monitors })}
               </span>
@@ -248,7 +248,7 @@ function PaneWorktree({ tab, list, showRepo }: { tab: Tab; list: Worktree[]; sho
   const color = worktreeColor(wt.path, wt === primaryOf(tab.repo, list));
   return (
     <span
-      className="flex max-w-48 min-w-0 shrink items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] @max-[360px]:hidden"
+      className="flex max-w-48 min-w-0 shrink items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-(length:--text-caption) @max-[360px]:hidden"
       style={{ color, background: `color-mix(in srgb, ${color} 15%, transparent)` }}
       title={wt.path}
     >

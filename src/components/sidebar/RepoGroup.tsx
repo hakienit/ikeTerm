@@ -245,14 +245,16 @@ export function RepoGroup({
                     {w === primary && (
                       <span
                         title={tr("Worktree chính của repo")}
-                        className="flex shrink-0 items-center gap-0.5 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-[10.5px] text-primary"
+                        className="flex shrink-0 items-center gap-0.5 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-(length:--text-2xs) text-primary"
                       >
                         <Star className="size-2.5" />
                         primary
                       </span>
                     )}
                     {rank(w) === 0 && (
-                      <span className="shrink-0 rounded-[5px] bg-state-waiting/15 px-1.5 py-0.5 text-[10.5px] text-state-waiting">{tr("cần bạn")}</span>
+                      <span className="shrink-0 rounded-[5px] bg-state-waiting/15 px-1.5 py-0.5 text-(length:--text-2xs) text-state-waiting">
+                        {tr("cần bạn")}
+                      </span>
                     )}
                     {view.gitMeta && <StatusText status={worktreeStatus[w.path]} />}
                     {view.gitMeta && worktreeDisk[w.path] !== undefined && (

@@ -87,7 +87,7 @@ export function TabRow({
         {subagents > 0 && (
           <span
             title={tr("{count} subagent đang chạy", { count: subagents })}
-            className="mt-0.5 flex shrink-0 items-center gap-0.5 rounded-[5px] bg-state-shell/15 px-1 text-[11px] text-state-shell tabular-nums"
+            className="mt-0.5 flex shrink-0 items-center gap-0.5 rounded-[5px] bg-state-shell/15 px-1 text-(length:--text-caption) text-state-shell tabular-nums"
           >
             <Bot className="size-3" />
             {subagents}
@@ -96,7 +96,7 @@ export function TabRow({
         {monitors > 0 && (
           <span
             title={tr("Nhận sự kiện từ {count} monitor", { count: monitors })}
-            className="mt-0.5 flex shrink-0 items-center gap-0.5 rounded-[5px] bg-primary/15 px-1 text-[11px] text-primary"
+            className="mt-0.5 flex shrink-0 items-center gap-0.5 rounded-[5px] bg-primary/15 px-1 text-(length:--text-caption) text-primary"
           >
             <Activity className="size-3" />
             {monitors}

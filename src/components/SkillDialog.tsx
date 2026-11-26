@@ -82,7 +82,7 @@ export function SkillDialog({ job, jobRuns, tab, tabs, onClose, onFill }: Props)
               <label key={o.id} className={cn("flex cursor-pointer items-start gap-2 rounded-xl border p-2.5", place === o.id && "border-ring bg-ring/8")}>
                 <RadioGroupItem value={o.id} className="mt-0.5" />
                 <span>
-                  <b>{o.name}</b> <code className="break-all text-[11px]">{o.path}</code>
+                  <b>{o.name}</b> <code className="break-all text-(length:--text-caption)">{o.path}</code>
                   <span className="block text-muted-foreground">{o.note}</span>
                 </span>
               </label>

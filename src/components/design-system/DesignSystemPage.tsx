@@ -137,13 +137,13 @@ function ComponentPage({ e }: { e: Entry }) {
         </div>
       </main>
       <aside aria-label={tr("Điều khiển")} className="flex flex-col gap-3.5 overflow-y-auto border-l bg-sidebar p-4">
-        <h2 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Điều khiển")}</h2>
+        <h2 className="text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">{tr("Điều khiển")}</h2>
         {e.controls.length === 0 && <p className="text-xs text-muted-foreground">{tr("Thành phần này không có điều khiển.")}</p>}
         {e.controls.map((c) => (
           <ControlField key={c.name} c={c} value={vals[c.name]} onChange={(v) => setVals((s) => ({ ...s, [c.name]: v }))} />
         ))}
         <Separator />
-        <h2 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{tr("Canvas")}</h2>
+        <h2 className="text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">{tr("Canvas")}</h2>
         <Segmented
           label={tr("Nền canvas")}
           value={bg}
@@ -181,8 +181,8 @@ function Swatch({ n }: { n: string }) {
     <div className="overflow-hidden rounded-lg border">
       <div className="h-14" style={{ background: `var(--${n})` }} />
       <div className="flex flex-col px-2.5 py-2">
-        <code className="text-[11px]">{n}</code>
-        <code className="text-[11px] text-muted-foreground">--{n}</code>
+        <code className="text-(length:--text-caption)">{n}</code>
+        <code className="text-(length:--text-caption) text-muted-foreground">--{n}</code>
       </div>
     </div>
   );
@@ -202,13 +202,13 @@ function TypePage() {
         {["rounded-md", "rounded-lg", "rounded-xl", "rounded-full"].map((r) => (
           <div key={r} className="flex flex-col items-center gap-1">
             <div className={`size-12 border bg-muted ${r}`} />
-            <code className="text-[11px] text-muted-foreground">{r}</code>
+            <code className="text-(length:--text-caption) text-muted-foreground">{r}</code>
           </div>
         ))}
         {[1, 2, 3, 4, 6].map((n) => (
           <div key={n} className="flex flex-col items-center gap-1">
             <div className="h-12 bg-primary/60" style={{ width: n * 4 }} />
-            <code className="text-[11px] text-muted-foreground">p-{n}</code>
+            <code className="text-(length:--text-caption) text-muted-foreground">p-{n}</code>
           </div>
         ))}
       </div>
@@ -242,7 +242,7 @@ function MotionPage() {
           <div key={n} className="grid grid-cols-[7rem_1fr] items-center gap-3">
             <div className="flex flex-col">
               <code className="text-xs">duration-{n}</code>
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-(length:--text-caption) text-muted-foreground">
                 {ms} · {tr(use)}
               </span>
             </div>
@@ -258,7 +258,7 @@ function MotionPage() {
             </div>
           </div>
         ))}
-        <code className="text-[11px] text-muted-foreground">ease-out: cubic-bezier(0.2, 0, 0, 1)</code>
+        <code className="text-(length:--text-caption) text-muted-foreground">ease-out: cubic-bezier(0.2, 0, 0, 1)</code>
       </section>
       <section aria-label={tr("Hiệu ứng có sẵn")} className="grid gap-3 rounded-xl border bg-card p-4 @2xl:grid-cols-2">
         <h2 className="text-sm font-semibold @2xl:col-span-2">{tr("Hiệu ứng có sẵn")}</h2>
@@ -328,13 +328,13 @@ export function DesignSystemPage({ onClose }: { onClose: () => void }) {
             const list = items.filter((i) => i.group === g);
             return list.length === 0 ? null : (
               <div key={g} className="flex flex-col gap-0.5">
-                <span className="mt-3 mb-1 px-2 text-[10.5px] font-semibold tracking-wider text-muted-foreground uppercase">{tr(g)}</span>
+                <span className="mt-3 mb-1 px-2 text-(length:--text-2xs) font-semibold tracking-wider text-muted-foreground uppercase">{tr(g)}</span>
                 {list.map((i) => (
                   <Button
                     key={i.id}
                     variant="row"
                     size="row"
-                    className="py-1.5 text-[12.5px]"
+                    className="py-1.5 text-(length:--text-compact)"
                     aria-current={sel === i.id ? "true" : undefined}
                     onClick={() => setSel(i.id)}
                   >

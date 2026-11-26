@@ -84,7 +84,7 @@ export function Rail({ groups, repo, tabs, agents, waitingCount, onSelectRepo, o
         })}
       </nav>
       {waitingCount > 0 && (
-        <span className="mb-2 text-[10.5px] font-semibold text-state-waiting tabular-nums" title={tr("Agent cần bạn")}>
+        <span className="mb-2 text-(length:--text-2xs) font-semibold text-state-waiting tabular-nums" title={tr("Agent cần bạn")}>
           {waitingCount}
         </span>
       )}

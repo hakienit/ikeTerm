@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
@@ -24,7 +25,7 @@ type Props = {
 };
 
 const field = "grid gap-1 text-xs text-muted-foreground";
-const pill = "rounded-full border px-2 py-0.5 text-[11px]";
+const pill = "rounded-full border px-2 py-0.5 text-(length:--text-caption)";
 
 const blankRole = (): Role => ({
   id: newId(),
@@ -133,7 +134,7 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
                 onClick={() => (setRole(null), setWf(null), setPicked(i.id))}
                 className={cn("flex flex-col gap-0.5", i.id === current?.id && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]")}
               >
-                <span className="truncate text-[13px] font-semibold">{i.name || tr("(chưa đặt tên)")}</span>
+                <span className="truncate text-(length:--text-compact) font-semibold">{i.name || tr("(chưa đặt tên)")}</span>
                 <span className="truncate text-xs text-muted-foreground">{i.text}</span>
               </Button>
             </li>
@@ -225,8 +226,11 @@ function RoleEditor({
   const dirty = JSON.stringify(r) !== JSON.stringify(initial);
   return (
     <section aria-label={r.name || tr("Role mới")} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4">
-      <h3 className="flex flex-wrap items-center gap-2 text-[15px] font-semibold">
-        {r.name || tr("Role mới")} <span className="rounded-full bg-state-shell/15 px-2 py-0.5 text-[11px] font-normal text-state-shell">ikeTerm</span>
+      <h3 className="flex flex-wrap items-center gap-2 text-(length:--text-md) font-semibold">
+        {r.name || tr("Role mới")}{" "}
+        <Badge variant="secondary" className="bg-state-shell/15 px-2 py-0.5 text-(length:--text-caption) font-normal text-state-shell">
+          ikeTerm
+        </Badge>
         {r.builtin && <span className={cn(pill, "font-normal text-muted-foreground")}>{tr("mẫu")}</span>}
       </h3>
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
@@ -287,7 +291,9 @@ function RoleEditor({
             })
           }
         />
-        <span className="text-[11px] font-normal text-muted-foreground">{tr("Skill của repo gán ở bảng ghép role của từng repo (Repo › Agents).")}</span>
+        <span className="text-(length:--text-caption) font-normal text-muted-foreground">
+          {tr("Skill của repo gán ở bảng ghép role của từng repo (Repo › Agents).")}
+        </span>
       </div>
       <label className={field}>
         {tr("MCP không dùng (cách nhau bằng dấu phẩy)")}
@@ -355,8 +361,11 @@ function WorkflowEditor({
 
   return (
     <section aria-label={w.name || tr("Workflow mới")} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4">
-      <h3 className="flex flex-wrap items-center gap-2 text-[15px] font-semibold">
-        {w.name || tr("Workflow mới")} <span className="rounded-full bg-state-shell/15 px-2 py-0.5 text-[11px] font-normal text-state-shell">ikeTerm</span>
+      <h3 className="flex flex-wrap items-center gap-2 text-(length:--text-md) font-semibold">
+        {w.name || tr("Workflow mới")}{" "}
+        <Badge variant="secondary" className="bg-state-shell/15 px-2 py-0.5 text-(length:--text-caption) font-normal text-state-shell">
+          ikeTerm
+        </Badge>
         {w.builtin && <span className={cn(pill, "font-normal text-muted-foreground")}>{tr("mẫu")}</span>}
       </h3>
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
@@ -400,7 +409,9 @@ function WorkflowEditor({
               />
               {s.gate.trim() !== "" && (
                 <div className="py-1.5 text-center">
-                  <span className="rounded-full border border-state-waiting/40 bg-state-waiting/14 px-2.5 py-0.5 text-state-waiting">⛨ {s.gate}</span>
+                  <Badge variant="secondary" className="border border-state-waiting/40 bg-state-waiting/14 px-2.5 py-0.5 text-state-waiting">
+                    ⛨ {s.gate}
+                  </Badge>
                 </div>
               )}
             </div>
@@ -418,7 +429,9 @@ function WorkflowEditor({
           </Button>
         </div>
       )}
-      <p className="text-[11px] text-muted-foreground">{tr("Việc của bước dùng biến {{task}} {{ticket}} {{prev}} (kết quả của chặng hoặc bước trước).")}</p>
+      <p className="text-(length:--text-caption) text-muted-foreground">
+        {tr("Việc của bước dùng biến {{task}} {{ticket}} {{prev}} (kết quả của chặng hoặc bước trước).")}
+      </p>
       {problems.length > 0 && (
         <ul role="alert" className="list-disc rounded-lg border border-state-error/40 bg-state-error/8 py-2 pr-3 pl-7 text-xs text-state-error">
           {problems.map((p) => (
@@ -426,7 +439,7 @@ function WorkflowEditor({
           ))}
         </ul>
       )}
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-(length:--text-caption) text-muted-foreground">
         {w.stages.map((s) => `${s.name || "?"} (${s.steps.map((st) => roleName(st.role)).join(s.arrangement === "parallel" ? " ‖ " : " → ")})`).join("  ›  ")}
       </p>
       <div className="flex flex-wrap gap-2">
