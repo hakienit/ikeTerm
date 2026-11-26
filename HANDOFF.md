@@ -2,6 +2,8 @@
 
 Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi mục 2026-11-25 (Agents view), rồi mục 2026-11-23, rồi tới mục 2026-11-09 đến 2026-11-16.
 
+**Bản cài 2026-11-30:** `93e408f` đã build (`npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'`) và cài vào `/Applications/ikeTerm.app` (143 MB, 0.1.7, không updater); bản cũ ở `~/.Trash/ikeTerm-old-20261126-130424.app`. Chưa mở bản cài: cột Bảng việc, ghi trạng thái lên tracker và ngăn Hội thoại mới chưa thử trong cửa sổ Tauri thật, chưa thử với Jira, gh, glab thật.
+
 ## Mới nhất (2026-11-30): mục 7, cột của Bảng việc có việc xử lý, và sửa lỗi UI hội thoại (chưa commit)
 
 - **Cột của Bảng việc (mục 7):** mỗi repo khai cột ở nút "Cột…" (`BoardColumnsDialog`, lưu ở `Framework.boards[repo]`, thư mục dữ liệu ikeTerm; không khai thì dùng bộ mẫu 4 cột). Mỗi cột: tên, vai trò (map trạng thái giao việc của ikeTerm), trạng thái tracker khớp, việc xử lý khi thả thẻ (workflow của ikeTerm hoặc gửi việc cho lead, kèm chặng chạy cho thẻ đã có job; hoặc chỉ dẫn gõ vào tab của thẻ), "đặt trạng thái tracker", công tắc tự động và giới hạn. Thẻ kéo thả (HTML5 DnD): vị trí thẻ = nơi người dùng thả (`AssignStore.placed`), rồi trạng thái tracker khớp cột, rồi vai trò (`resolveColumn`). Thả vào cột có workflow mở hộp thoại Giao cho agent đã chọn sẵn; có chặng và thẻ đã có job thì gõ prompt chặng đó; cột chỉ dẫn gõ sẵn vào tab, không Enter.
