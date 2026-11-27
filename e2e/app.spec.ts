@@ -3738,6 +3738,33 @@ test("Agents opens on the board, and a session waiting on a background command i
   await expect(card.locator(".bg-state-shell").first()).toBeVisible();
 });
 
+test("the row of views counts what waits for the user: Board its waiting sessions, Việc its tickets once read, Chất lượng a dot for an open failed job", async ({
+  page,
+}) => {
+  await boot(page, {
+    agents: {
+      4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null },
+      4001: { status: "busy", sessionId: "b", name: null },
+    },
+    exec: ghTasks,
+    jobs: JSON.stringify([testJob({ id: "f1", incidents: [{ kind: "rejected", at: Date.now() }] })]),
+  });
+  await openClaudeTab(page);
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const views = page.getByRole("group", { name: "Cách xem", exact: true });
+  const count = (view: string) => views.getByTestId(`view-count-${view}`);
+  await expect(count("board")).toHaveText("1", { timeout: 8000 });
+  await expect(count("list")).toHaveText("2");
+  await expect(count("quality")).toBeVisible();
+  // the tickets are read when the user opens Việc, never just to count them
+  await expect(count("tasks")).toHaveCount(0);
+  await views.getByRole("button", { name: "Việc", exact: true }).click();
+  await expect(page.getByText("Crash khi tải file lớn").first()).toBeVisible({ timeout: 8000 });
+  await views.getByRole("button", { name: /^Board/ }).click();
+  await expect(count("tasks")).toHaveText("1");
+});
+
 const workflowItem = (name: string, whenToUse: string) => ({
   kind: "workflow",
   name,

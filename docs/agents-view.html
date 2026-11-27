@@ -41,6 +41,29 @@ th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--lin
 th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
 .note { color: var(--muted); font-size: 14px; }
 .wrap { overflow-x: auto; }
+
+.flowbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 4px; }
+.flowbar button, .flowbar select { font: inherit; font-size: 14px; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
+.flowbar button:hover { border-color: var(--accent); }
+details.grp { border: 1px solid var(--line); border-radius: 12px; margin: 12px 0; background: var(--card); }
+details.grp > summary { cursor: pointer; padding: 12px 16px; font-weight: 600; font-size: 17px; }
+details.grp > summary small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+.flow { border-top: 1px solid var(--line); padding: 14px 16px; display: grid; gap: 6px; }
+.flow h4 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.flow h4 code { font-size: 12px; }
+.flow dl { margin: 0; display: grid; grid-template-columns: 96px 1fr; gap: 2px 12px; font-size: 14px; }
+.flow dt { color: var(--muted); }
+.flow dd { margin: 0; max-width: 78ch; }
+.flow textarea { width: 100%; min-height: 64px; font: inherit; font-size: 14px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; resize: vertical; }
+.flow .st { font: inherit; font-size: 13px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+.flow dd.chot { color: var(--busy); }
+.flow[data-st="wait"] { box-shadow: inset 3px 0 var(--accent); }
+.flow[data-st="ok"] { box-shadow: inset 3px 0 var(--busy); }
+.flow[data-st="off"] { box-shadow: inset 3px 0 var(--waiting); }
+.flow[data-st="redo"] { box-shadow: inset 3px 0 #d6455d; }
+.e2e-none { color: var(--waiting); }
+#exportbox { width: 100%; min-height: 160px; font: 13px ui-monospace, Menlo, monospace; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: none; }
+@media (max-width: 640px) { .flow dl { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -52,7 +75,7 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: upp
 
 <nav>
   <a href="#co-gi">Có gì</a><a href="#board">Board</a><a href="#list">Danh sách</a><a href="#flow">Flow một session</a>
-  <a href="#chat">Hội thoại</a><a href="#viec">Việc</a><a href="#bang-viec">Bảng việc</a><a href="#chat-luong">Chất lượng</a><a href="#nguyen-tac">Nguyên tắc</a>
+  <a href="#chat">Hội thoại</a><a href="#viec">Việc</a><a href="#bang-viec">Bảng việc</a><a href="#chat-luong">Chất lượng</a><a href="#flows">Các flow</a><a href="#nguyen-tac">Nguyên tắc</a>
 </nav>
 
 <h2 id="co-gi">Mục tiêu và những gì có trong Agents view</h2>
@@ -170,6 +193,19 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: upp
   <li>Mở một job để thấy chuỗi trace 6 mắt: Ticket, Nhánh, MR, Merge, Test live, Đóng ticket. Đánh dấu test live, đóng ticket hoặc ghi nhận mở lại ngay tại đó, kể cả khi job không còn tab.</li>
 </ol>
 
+<h2 id="flows">Các flow, chia nhỏ để duyệt từng cái</h2>
+<p>Mỗi flow là một việc người dùng làm hoặc thấy xảy ra, từ đầu đến cuối. Với mỗi flow có: <b>Kích hoạt</b>, <b>Hiện tại</b> (app đang làm gì), <b>Test</b> (test e2e đang phủ flow đó) và <b>Cần chốt</b> (điều chưa rõ, cần bạn quyết).</p>
+<p>Cách dùng: đặt trạng thái cho flow (Đã duyệt, Lệch spec, Làm lại), viết spec mong muốn vào ô bên dưới. Nội dung lưu trong trình duyệt này. Bấm <b>Xuất ghi chú</b> để copy tất cả ô đã điền, rồi gửi lại cho mình sửa từng flow.</p>
+<p class="note">Mô tả lấy từ đọc code và ghi chép HANDOFF, chưa thử từng flow trên app thật. Cột Test map theo tên test e2e; "chưa thấy" nghĩa là mình không tìm được test nói thẳng về flow đó.</p>
+<div class="flowbar">
+  <select id="flt" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="none">Chưa duyệt</option><option value="wait">Đã làm, chờ duyệt</option><option value="ok">Đã duyệt</option><option value="off">Lệch spec</option><option value="redo">Làm lại</option></select>
+  <button id="expbtn" type="button">Xuất ghi chú</button>
+  <button id="clrbtn" type="button">Xóa hết ghi chú</button>
+  <span id="cnt" class="note"></span>
+</div>
+<textarea id="exportbox" readonly aria-label="Ghi chú đã xuất"></textarea>
+<div id="flowlist"></div>
+
 <h2 id="nguyen-tac">Nguyên tắc thiết kế</h2>
 <ul>
   <li><b>Cần bạn luôn đứng đầu</b>, ở mọi cách xem và ở sidebar.</li>
@@ -180,5 +216,140 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: upp
 </ul>
 <p class="note">Ảnh chụp từ app React thật với dữ liệu mẫu (phía Rust giả lập). Chụp lại: <code>CAPTURE=1 npx playwright test capture-agents</code>. Cập nhật 2026-11-27.</p>
 </main>
+<script>
+const GROUPS = [
+ ["B","Tổng quan: Board và Danh sách"],["F","Flow của một session"],["C","Hội thoại với agent"],
+ ["J","Gate và Job (workflow của ikeTerm)"],["W","Chạy workflow"],["T","Việc: ticket và Bảng việc"],["Q","Chất lượng và trace"]
+];
+// [id, tên, kích hoạt, hiện tại, test, cần chốt]
+const FLOWS = [
+["B1","Chọn cách xem","Nút Danh sách / Board / Việc / Chất lượng","Đổi cách xem, nhớ một lựa chọn cho cả app (iketerm.agentsLayout). Chưa chọn lần nào thì mở Board. Mỗi nút có số đếm việc cần làm.","Agents opens on board; board sorts sessions; the row of views counts what waits for the user","","Giữ 4 mục trên một hàng. Mặc định Board. Một lựa chọn nhớ cho cả app. Số đếm theo việc cần làm: Danh sách = số session đang hiện; Board = số session Cần bạn (số vàng); Việc = số ticket đã đọc theo bộ lọc hiện tại, chưa mở Việc lần nào thì không hiện số và không gọi tracker để đếm; Chất lượng = chấm đỏ khi có job lỗi chưa đóng (cửa sổ 30 ngày). Mục nào không có gì chờ thì không hiện số. Chưa làm: phím tắt đổi cách xem (anh không chọn).","Hàng chọn thêm số đếm (AgentsBoard.tsx): Danh sách, Board (vàng), Việc (TasksView báo số lên qua onCount, App.tsx nối), Chất lượng (chấm đỏ, dùng quality().openFailed). Test e2e mới \"the row of views counts what waits for the user\". Tên nút giờ kèm số nên script chụp ảnh capture-agents.spec.ts đã sửa. Commit: xem git log (\"Agents view: counts on the row of views\").","2026-11-27: anh duyệt B1, đã commit và push lên main."],
+["B2","Lọc phạm vi","Tất cả repo / Repo này","Repo này chỉ hiện tab của repo đang chọn ở sidebar. Số \"N/M session\" hiện ở góc phải.","Agents overview lists sessions by repo (một phần)","Spec gốc muốn thêm bộ lọc worktree ở sidebar; plan đã bỏ. Giữ bỏ?"],
+["B3","Ẩn session rảnh quá 1 giờ","Ô tick trên thanh","Ẩn tab rảnh (không chạy, không chờ bạn) đã im hơn 60 phút.","chưa thấy","Ngưỡng 60 phút cố định. Có cần chỉnh được không?"],
+["B4","Xếp session vào cột","Tự động (Board)","4 cột: Cần bạn (chờ bạn, gate, job chờ) / Đang chạy (busy, shell, phiên nền) / Chờ review (rảnh nhưng còn file chưa commit hoặc commit chưa push) / Xong (rảnh sạch, đã thoát).","Agents board sorts sessions into four state columns","Spec gốc 3 cột (Cần bạn, Đang chạy, Rảnh). Code là 4 cột. Chốt 3 hay 4? Tab đã thoát nên vào \"Xong\" hay có cột riêng?"],
+["B5","Nội dung card Board","Tự động","Tên, repo, nhánh hoặc tên workflow, thời gian ở trạng thái, ghi chú (đang cần gì, phase đang chạy, \"Đang chờ lệnh nền\"), 3 dòng cuối terminal, chấm trạng thái.","Agents cards and rows show last three lines; Agents opens on board","Thứ tự ưu tiên ghi chú khi nhiều thứ cùng có (gate, cần bạn, phase, shell)? Số dòng terminal 3 là đúng?"],
+["B6","Danh sách theo repo","Cách xem Danh sách","Gom theo repo, cần bạn đứng đầu. Mỗi dòng có thanh tiến độ các lượt gần đây, ghi chú, thời gian, 3 dòng terminal.","Agents overview lists sessions by repo","Sắp xếp trong repo theo gì ngoài \"cần bạn trước\"?"],
+["B7","Trả lời yêu cầu quyền ngay trên card","Nút Cho phép / Luôn cho phép / Từ chối","Chỉ hiện khi agent đang chờ và nội dung có chữ \"permission\". Gửi phím 1, 2 hoặc Esc vào terminal của tab.","Agents overview (Cho phép); Board (Cho phép)","Các loại câu hỏi khác của agent (không phải quyền) trả lời thế nào ngay trên card?"],
+["B8","Dừng và Tiếp tục","Nút icon vuông ở góc card khi rê chuột","Agent chạy: nút Dừng (dừng lượt hiện tại, tab giữ nguyên). Agent rảnh: nút Tiếp tục, gửi prompt \"tiếp tục\". Tắt với tab attach.","Agents overview stops; tab row menu stops busy agent; attach tab never gets prompt","Tiếp tục nên gửi đúng câu gì? Có cần xác nhận khi Dừng?"],
+["B9","Mở terminal của tab","Nút terminal trên card","Chuyển sang Terminal view và chọn tab đó.","Agents overview opens a tab","Bấm cả card nên mở flow hay terminal? Hiện là flow."],
+["B10","Xem thay đổi chưa commit","Chip \"N file chưa commit · M commit chưa push\" (cột Chờ review)","Mở panel Thay đổi của worktree của tab.","Agents board ... changes to review","Cột Chờ review có cần nút Commit, Push ngay trên card không?"],
+["B11","Phiên nền (--bg)","Card phiên nền trong cột Đang chạy","Hiện phiên Claude không có tab. Nút Mở trong tab: mở tab Shell và gõ claude attach <id>. Nút Dừng phiên: claude stop <id> (hỏi xác nhận). Ẩn card khi đã có tab.","background session opens Shell tab types claude attach; stopped by short id; without id cannot be attached","Sau khi attach rồi thoát, tab chỉ còn là shell. Có muốn cảnh báo?"],
+["B12","Tab attach không nhận prompt tự động","Tab mở bằng Mở trong tab","Ô nhắn, nút Tiếp tục, monitor tự gửi đều bị chặn với tab attach.","an attach tab never gets prompt from app","Giữ chặn hay cho gửi có xác nhận?"],
+["B13","Chip liên kết dưới card","Chip ← / → dưới card hoặc dòng","Hiện monitor nguồn ngoài, agent gửi cho agent, SendMessage. Bấm chip mở flow và chỉ đúng liên kết.","a session's monitors show as chips","Chip có nên hiện trên Board hay chỉ trong flow?"],
+["B14","Badge \"1 prompt chờ\"","Tự động","Có prompt xếp hàng chờ agent rảnh. Chỉ báo, không có thao tác.","a prompt queued for a busy agent is sent only when turns idle","Có cần nút hủy hoặc gửi ngay ở badge?"],
+["B15","Trạng thái trống","Repo chưa có tab Claude / chưa có tab nào","Hiện thông báo riêng, không lộ màn hình Terminal bên dưới.","Agents board says so when repo has no Claude tab; with no tab open, Agents view shows only its own empty state","Nội dung màn trống cần dẫn người dùng tới đâu (+ Tab, Chạy workflow)?"],
+
+["F1","Mở flow một session","Bấm card, dòng hoặc nút \"Xem flow của …\"","Mở màn flow của tab, có header: ← Tổng quan, tên, trạng thái, Hội thoại, Dừng, Mở terminal.","Agents overview ... shows flow of a tab","Header có đủ nút cần dùng khi đang xử lý một agent?"],
+["F2","Chọn nguồn của các cột","Nút Theo prompt / tên lần chạy workflow","Mặc định: lần chạy đang chạy, rồi lần mới nhất, rồi Theo prompt. Lần chạy do job ikeTerm sinh có tên \"Job: <workflow> · chặng N\".","a session's flow follows its repo's Workflow run, else its prompts","Khi cả workflow của repo và job ikeTerm cùng có, hiện cả hai hay ưu tiên một?"],
+["F3","Cột phase và card agent","Màn flow có lần chạy","Mỗi cột là một phase do script khai báo. Card là agent: loại, mô tả, trạng thái, token, thời gian, tool cuối. Rê chuột tô các cạnh nối.","a session's flow follows its repo's Workflow run","Phase chưa chạy, đang chạy, xong, lỗi cần thể hiện thế nào? Retro/Verify chưa chạy hiện ra sao?"],
+["F4","Cột theo prompt","Màn flow không có workflow","Mỗi cột là một prompt: card Agent chính và các subagent prompt đó khởi động.","a session's flow follows its repo's Workflow run, else its prompts","Session dài (nhiều prompt) cuộn thế nào? Có cần gập prompt cũ?"],
+["F5","Chọn card để xem chi tiết","Bấm một card trong flow","Mở ngăn bên phải: loại, trạng thái, model, token, số tool, prompt, kết quả. Bấm lại để đóng; Esc hoặc bấm ngoài cũng đóng.","a session's monitors ... drawer, which shuts on Esc or click outside","Ngăn chi tiết cần thêm gì (log đầy đủ, nhảy tới dòng terminal)?"],
+["F6","Đường nối và chú giải","Màn flow có lần chạy","Đường nối có màu: chuyển kết quả, thử lại sau lỗi, vòng lặp quay lại, đang chạy. Suy ra từ thứ tự agent trong run.","chưa thấy (có flowRoute.check.ts cho hình học)","Quy tắc suy ra \"ai nhận kết quả của ai\" có đúng với workflow thật của bạn?"],
+["F7","Dải Liên kết","Mục Liên kết trên màn flow","Liệt kê monitor vào/ra và event 24 giờ. Chọn một liên kết mở ngăn chi tiết với các event.","a session's monitors show as chips and in its Links strip","Cần thêm hành động gì với liên kết ngoài xem?"],
+["F8","Gửi event đang giữ","Ngăn chi tiết của một liên kết","Event giữ (monitor đặt chế độ inbox) chỉ gửi khi bạn bấm Gửi event giữ. Có nút bật hoặc tắt monitor.","a monitor set to inbox holds its events until the user sends them","Gửi từng event hay gửi tất cả?"],
+["F9","Thêm Monitor cho session","Nút \"Monitor cho session này\"","Mở trình tạo Monitor (issue, review, CI, agent → agent) cho repo của tab.","a repo with no issue or CI monitor offers to make one","Có cần gợi ý monitor theo loại repo?"],
+["F10","Quay về Tổng quan","← Tổng quan","Đóng flow, về Board hoặc Danh sách đang chọn.","Agents overview ... shows flow of a tab","Quay về có nên giữ vị trí cuộn và bộ lọc?"],
+
+["C1","Mở ngăn Hội thoại","Nút Hội thoại ở header flow","Ngăn bên phải có hai dạng Chat và CLI, nhớ lựa chọn cuối (iketerm.conversationMode). Kéo mép trái đổi độ rộng, lưu lại.","the conversation drawer reads like a chat","Mặc định Chat hay CLI? Ngăn có nên mở sẵn khi vào flow?"],
+["C2","Gửi tin cho agent","Gõ trong ô nhập, Enter gửi, Shift+Enter xuống dòng","Dán nội dung vào terminal của tab (bracketed paste). Tắt khi tab đã thoát hoặc là tab attach.","a session's flow ... side panel chats with the agent","Agent đang bận: gửi ngay, xếp hàng, hay chặn? Hiện theo luồng xếp hàng của app."],
+["C3","Đính kèm ảnh","Dán, kéo thả hoặc chọn file trong ô nhập","Lưu ảnh vào thư mục paste như terminal rồi gửi kèm đường dẫn. Thumbnail bấm mở lớn.","the conversation drawer reads like a chat (pictures)","Giới hạn kích thước, số ảnh?"],
+["C4","Đọc tin kiểu chat","Ngăn ở dạng Chat","Markdown, code có khung và nút Chép, tool call gập lại, giờ mỗi tin, dòng \"đang làm…\" khi agent bận. Phiên chưa có tin thì màn trống sạch.","the conversation drawer reads like a chat","Có cần tìm trong hội thoại, nhảy tới tin?"],
+["C5","Dạng CLI","Chuyển sang CLI trong ngăn","Mượn đúng terminal xterm của tab vào ngăn, trả lại khi đóng hoặc đổi sang Chat.","the conversation drawer reads like a chat (CLI)","Có vấn đề khi cùng lúc mở terminal ở Terminal view không?"],
+
+["J1","Gate: session chờ bạn duyệt","Run workflow trả về giá trị khớp luật gate (khai ở Thư viện)","Session vào Cần bạn với nhãn gate. Nút hành động (tối đa 3) chỉ gõ sẵn prompt vào tab, không gửi. Gửi prompt mới thì gate hết.","a rule declared in Library holds a finished run at its gate; a session at a gate waits in Cần bạn","Mỗi gate cần những nút nào? Có cần tự gửi sau khi bạn bấm?"],
+["J2","Xem kết quả của gate","Nút Xem kết quả","Mở ngăn Kết quả: nhãn luật, trường khớp, trích đoạn kết quả (cắt 4000 ký tự), chỉ để đọc trước khi duyệt.","a gate's flow view shows its card and result","Kết quả dài đọc thế nào cho tiện?"],
+["J3","Thanh tiến độ của job","Card hoặc dòng của tab chạy job","Thanh các chặng với màu theo trạng thái; nhãn mô tả chặng hiện tại; chip mã ticket.","an ikeTerm workflow starts as a job","Màu và nhãn có đủ phân biệt chờ duyệt / lỗi / còn lỗi nặng?"],
+["J4","Duyệt gate của job","Nút trên card job khi chặng dừng ở gate","Tùy trạng thái có: \"Duyệt, chạy chặng N…\" (ghi script chặng sau, chỉ gõ prompt), \"Duyệt, nhờ tab Claude làm chặng N…\", \"Duyệt, tôi tự làm chặng N\", \"Duyệt, đóng job\", \"Chạy lại chặng N…\" (còn lỗi nặng), \"Từ chối…\".","a job at its gate waits in Cần bạn; approving writes the next stage's script","Từ chối… có nên bắt buộc nhập lý do? Lý do đó đi đâu?"],
+["J5","Chặng lỗi","Chặng kết thúc FAILED","Chỉ có nút \"Chạy lại chặng N…\". Job tính là lỗi trong Chất lượng.","chưa thấy test riêng cho nút này","Lỗi có cần cách bỏ qua hoặc sửa tay trước khi chạy lại?"],
+["J6","Chặng thủ công","Chặng khai là thủ công","Nút \"Nhờ tab Claude làm chặng N…\" và \"Đánh dấu chặng N xong\".","a job's manual stage is marked done by the user","Chặng thủ công cần checklist hoặc bằng chứng khi đánh dấu xong?"],
+["J7","Đóng job","Nút \"Đóng job\" khi mọi chặng xong","Đóng job, từ đó xem trong Chất lượng. Đóng ticket là việc riêng (Q7).","closing a ticket: the prompt is only typed","Đóng job và đóng ticket tách hay gộp?"],
+["J8","Xem job","Nút Xem job","Mở flow của tab với các chặng của job làm cột.","a job's manual stage ... and the job's flow shows every stage","Job không còn tab xem ở đâu? Hiện là tab Chất lượng."],
+
+["W1","Mở hộp Chạy workflow","Nút Chạy workflow (thanh trên, Thư viện agent, Thao tác nhanh, New workspace)","Mở hộp chọn workflow. Từ Agents view, repo mặc định theo phạm vi đang lọc.","the Agents view's Run workflow button opens the run dialog on a repo","Các lối vào khác nhau có cho cùng một hộp?"],
+["W2","Chọn workflow, nơi chạy, cách gửi","Trong hộp","Chọn workflow của repo hoặc của ikeTerm, tab mới (worktree) hay tab sẵn có, Gõ sẵn / Gửi luôn. Prompt luôn hiện để đọc.","the agent library lists a repo's workflows and runs one in a new worktree","Mặc định Gõ sẵn hay Gửi luôn?"],
+["W3","Workflow của ikeTerm chạy như job","Chọn workflow trong thư viện ikeTerm","Sinh script cho chặng tự động (ike-<job>-<n>), gõ prompt tên script, không gửi. Repo tự điều phối nhận brief cho lead thay vì script.","an ikeTerm workflow starts as a job; a repo that seems to orchestrate itself gets a brief","Hai chế độ này có nên báo rõ trong hộp?"],
+["W4","Nhúng skill của role","Trong hộp, mục \"Skill sẽ nhúng theo role\"","Nhúng nội dung skill (tối đa 6000 ký tự mỗi skill, 12000 mỗi bước) vào prompt. Báo skill nào không đọc được.","a workflow run embeds the text of each role's skills","Giới hạn ký tự có đúng cho repo của bạn?"],
+["W5","Lấy ticket vào prompt","Ô Ticket trong hộp","Tra ticket bằng Tích hợp, điền tiêu đề và mô tả. Từ Việc bấm Giao thì ticket có sẵn.","the Tasks pane lists tickets ... and giving one opens the dialog with the text","Tra thất bại thì hiện gì?"],
+
+["T1","Danh sách hoặc Bảng","Nút Danh sách / Bảng trong pane Việc","Đổi cách xem, nhớ (iketerm.tasksLayout).","the Tasks board puts each ticket in the column where its giving stands","Mặc định Bảng hay Danh sách?"],
+["T2","Lọc và tìm ticket","Phạm vi (Giao cho tôi, Tôi tạo, Tất cả mở), nguồn Jira/GitHub/GitLab, repo, ô tìm","Đọc ticket mở từ gh, glab, Jira. Tìm theo mã hoặc tiêu đề.","the Tasks pane lists tickets read with gh","Cần lọc theo nhãn, người được giao, sprint?"],
+["T3","Tải thêm và tải lại","Cuộn tới cuối, nút Tải lại","50 ticket một trang, tối đa 10 trang. Tự đọc lại khi Monitor issue của repo chạy. Ô tìm dính trên khi cuộn.","the Tasks list loads the next page when its end comes into view","Giới hạn 500 ticket có đủ?"],
+["T4","Chi tiết ticket","Bấm một ticket","Đọc mô tả (Jira heading chuyển thành heading), nút Mở link ra tracker. Jira chưa gắn repo ghi \"chưa gắn repo\".","the Tasks pane lists tickets read with gh, shows its text","Có cần xem comment, tệp đính kèm?"],
+["T5","Giao ticket cho agent","Nút Giao…","Mở hộp Chạy workflow với ticket và tên worktree lấy từ ticket. Giao lần hai báo ticket đã giao. Nội dung ticket là chữ người ngoài: chế độ tay luôn hiện prompt, Gửi luôn chỉ khi chọn rõ.","a ticket already given says so when it is given again","Giao nhiều ticket một lúc? Giao cho agent cụ thể?"],
+["T6","Giao từ Monitor issue","Thẻ issue trong inbox Monitor, hoặc Monitor đặt tự giao","Giao tay từ thẻ, hoặc tự tạo worktree và ghi lại; vượt giới hạn thì issue nằm lại inbox.","an issue event in the Monitor inbox can be given; a Monitor set to give new issues by itself","Giới hạn số việc tự giao đồng thời mặc định bao nhiêu?"],
+["T7","Bảng việc: xếp cột","Chế độ Bảng","Cột Phiên chưa gắn việc, rồi Chưa giao, Đang làm, Chờ duyệt, Xong. Thứ tự đặt thẻ: bạn đặt tay, trạng thái tracker, trạng thái giao việc. Job lỗi ở Đang làm kèm nhãn Lỗi; ticket mất tab ở Chờ duyệt. Nút Cần bạn lọc thẻ chờ bạn.","the Tasks board puts each ticket in the column where its giving stands","Ý nghĩa từng cột có khớp quy trình thật của bạn?"],
+["T8","Gắn phiên lỏng với ticket","Nút trên card ở cột Phiên chưa gắn việc","Tạo bản ghi gắn phiên (theo thư mục) với ticket; thẻ chuyển sang cột đúng trạng thái.","the Tasks board ... links a loose session to a ticket","Tự gợi ý ticket từ tên nhánh?"],
+["T9","Kéo thả thẻ sang cột","Kéo thẻ","Cột có workflow: mở hộp Giao đúng workflow. Cột có lệnh: gõ lệnh vào tab của thẻ, không gửi. Cột có đặt trạng thái: hỏi trước, làm đúng một lần. Cột không có gì: chỉ đổi cột trong ikeTerm.","dropping a card on a column that carries a workflow; an instruction; a column that sets a status","Kéo ngược (Xong về Đang làm) có nên khóa?"],
+["T10","Khai cột theo repo","Nút Cột…","Mỗi cột: tên, vai trò, trạng thái tracker, việc xử lý (workflow, lệnh, không), đặt trạng thái, Tự chạy, giới hạn. Lưu cùng framework ở thư mục dữ liệu ikeTerm. Không khai thì dùng bộ mẫu 4 cột.","the columns of a repo are edited in a dialog","Có cần bộ mẫu cột theo loại repo?"],
+["T11","Tự chạy theo trạng thái tracker","Cột bật Tự chạy","Mỗi lần đọc ticket, so với trạng thái đã thấy; đổi sang trạng thái khớp thì đặt thẻ vào cột và chạy việc xử lý, trong giới hạn của cột.","a column set to run by itself acts when the tracker moves a ticket into its status","Có cần báo trước khi tự chạy lần đầu?"],
+["T12","Ghi trạng thái lên tracker","Cột đặt trạng thái (Cài đặt › Tích hợp: Cho ikeTerm đặt trạng thái ticket, mặc định tắt)","Hộp xác nhận cho thấy đúng việc sẽ làm. Tắt công tắc thì chỉ đổi cột trong ikeTerm và báo rõ.","a column that sets a status asks first; with writing to the tracker off","Jira chuyển trạng thái qua danh sách chuyển có đúng quy trình của bạn?"],
+
+["Q1","Cửa sổ và repo","7 / 30 / 90 ngày, chọn repo","Tính tỷ lệ lỗi = job lỗi / job đã đóng trong cửa sổ. Mục tiêu dưới 1%, cần ít nhất 100 job đã đóng mới đủ mẫu.","the Chất lượng tab shows failed jobs over closed jobs in the window","Mục tiêu 1% và 100 job là số của bạn hay mặc định?"],
+["Q2","Theo nguyên nhân và theo repo","Hai bảng trong tab","Nguyên nhân: ticket mở lại, test live thất bại, chặng FAILED hoặc còn lỗi nặng, bạn từ chối ở gate. Mỗi job tính một lần, ghi nguyên nhân nặng nhất.","the Chất lượng tab ... by cause and repo","Thứ tự nặng nhất có đúng?"],
+["Q3","Job lỗi gần đây và danh sách Job","Bấm một job","Mở trace của job, kể cả job không còn tab. Job lỗi chưa đóng nằm ngoài tỷ lệ cho tới khi đóng.","a failed job in the list opens its trace; a job whose tab is gone is still reachable","Cần lọc theo nguyên nhân, repo ở danh sách?"],
+["Q4","Chuỗi trace 6 mắt","Trong trace của job","Ticket, Nhánh/commit, MR, Merge, Test live, Đóng ticket. Mỗi mắt ghi nguồn: chặng báo (result), Monitor tra, hoặc tay.","a job's trace shows what the stages reported and what the lookups found","Thêm mắt nào (deploy, QA sign-off)?"],
+["Q5","Điền tay khi tra không ra","Nút Dán… và Hỏi tab Claude","Dán ticket, MR (số hoặc link) hoặc nhánh khi mắt trống; giá trị dán được kiểm như giá trị chặng báo; MR dán tay thắng MR chặng báo. Hỏi tab Claude gõ sẵn prompt đọc ticket bằng MCP.","what a lookup cannot find is filled in by hand","Chưa chạy với Jira, gh, glab thật."],
+["Q6","Test live","Nút Đạt / Không đạt","Ghi kết quả test live bằng tay. Không đạt tính job lỗi, mỗi job chỉ một lần.","a job's trace ... a failed live test counts once","Test live có nên nối với CI thay vì bấm tay?"],
+["Q7","Đóng ticket","Nút Đóng ticket… và \"Ticket đã đóng: đóng job\"","Hai cách: A gõ sẵn prompt vào tab Claude; B ikeTerm đóng qua Tích hợp, cần test live đạt, hiện đúng hành động và chạy sau khi bạn xác nhận. Cách mặc định theo repo (Framework.closeVia).","closing a ticket: the prompt is only typed; ikeTerm's own way needs a passing live test; the way a repo closes tickets by default","Jira Cloud (ADF) và Server chưa thử thật. Trạng thái đích mặc định \"Done\" có đúng?"],
+["Q8","Ghi nhận ticket bị mở lại","Nút \"Ghi nhận: ticket bị mở lại\"","Job tính lỗi vì ticket mở lại, kể cả job đã mất tab.","a job whose tab is gone is still reachable in Chất lượng: a reopened ticket can be recorded there","Có thể tự phát hiện ticket mở lại qua Monitor?"],
+["Q9","Monitor chạy thì tra lại","Tự động khi Monitor của repo chạy","Ticket và MR của job được tra lại; ảnh chụp của Monitor thay thế khi tra không ra.","a Monitor run of a job's repo makes the job's ticket and merge request be looked up again","Tần suất tra lại có đủ?"],
+["Q10","Biến việc đã xong thành skill","Thao tác nhanh, trace của job đã xong, Thư viện","Hộp tạo skill; chỗ lưu chọn mỗi lần: thư viện ikeTerm hoặc ~/.claude/skills, không bao giờ vào repo. Ghi nhận skill đã tạo bằng cách chọn file thật. Job đang làm chưa mời tạo.","a job that is still being worked on does not offer a skill yet; a finished job's prompt carries the job","Khi nào nên gợi ý tạo skill?"]
+];
+const KEY = "agentsFlows.v1";
+let store = {};
+try { store = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { store = {}; }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+const ST = { none: "Chưa duyệt", wait: "Đã làm, chờ duyệt", ok: "Đã duyệt", off: "Lệch spec", redo: "Làm lại" };
+// default status: approved (field 9) → ok; spec chốt and built (field 8) → wait; else none
+const dflt = (r) => (r[8] ? "ok" : r[7] ? "wait" : "none");
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const root = document.getElementById("flowlist");
+function render() {
+  const f = document.getElementById("flt").value;
+  root.innerHTML = "";
+  for (const [g, title] of GROUPS) {
+    const rows = FLOWS.filter((r) => r[0].startsWith(g) && (!f || (store[r[0]]?.st || dflt(r)) === f));
+    if (!rows.length) continue;
+    const d = document.createElement("details");
+    d.className = "grp";
+    d.open = !!f || g === "B";
+    d.innerHTML = `<summary>${esc(title)}<small>${rows.length} flow</small></summary>`;
+    for (const [id, name, trig, now, test, ask, done, changes, approved] of rows) {
+      const cur = store[id] || {};
+      const st0 = cur.st || dflt(FLOWS.find((r) => r[0] === id));
+      const el = document.createElement("div");
+      el.className = "flow";
+      el.dataset.st = st0;
+      el.id = "flow-" + id;
+      el.innerHTML = `<h4><code>${id}</code>${esc(name)}
+        <select class="st" aria-label="Trạng thái ${id}">${Object.entries(ST).map(([k, v]) => `<option value="${k}"${st0 === k ? " selected" : ""}>${v}</option>`).join("")}</select></h4>
+        <dl><dt>Kích hoạt</dt><dd>${esc(trig)}</dd><dt>Hiện tại</dt><dd>${esc(now)}</dd>
+        <dt>Test</dt><dd class="${test.startsWith("chưa thấy") ? "e2e-none" : ""}">${esc(test)}</dd>${done ? `<dt>Đã chốt</dt><dd class="chot">${esc(done)}</dd>` : `<dt>Cần chốt</dt><dd>${esc(ask)}</dd>`}${changes ? `<dt>Thay đổi</dt><dd>${esc(changes)}</dd>` : ""}${approved ? `<dt>Duyệt</dt><dd class="chot">${esc(approved)}</dd>` : ""}</dl>
+        <textarea placeholder="Spec mong muốn cho ${id}…" aria-label="Spec ${id}">${esc(cur.spec || "")}</textarea>`;
+      el.querySelector("select").onchange = (e) => { (store[id] ||= {}).st = e.target.value; el.dataset.st = e.target.value; save(); count(); };
+      el.querySelector("textarea").oninput = (e) => { (store[id] ||= {}).spec = e.target.value; save(); count(); };
+      d.append(el);
+    }
+    root.append(d);
+  }
+  count();
+}
+function count() {
+  const n = (k) => FLOWS.filter((r) => (store[r[0]]?.st || dflt(r)) === k).length;
+  document.getElementById("cnt").textContent = `${FLOWS.length} flow · ${n("ok")} đã duyệt · ${n("wait")} chờ duyệt · ${n("off")} lệch · ${n("redo")} làm lại · ${n("none")} chưa làm`;
+}
+document.getElementById("flt").onchange = render;
+document.getElementById("expbtn").onclick = () => {
+  const out = FLOWS.filter((r) => store[r[0]] && ((store[r[0]].st && store[r[0]].st !== "none") || (store[r[0]].spec || "").trim()))
+    .map((r) => `## ${r[0]} ${r[1]} [${ST[store[r[0]].st || "none"]}]\n${(store[r[0]].spec || "").trim() || "(chưa viết spec)"}`).join("\n\n");
+  const box = document.getElementById("exportbox");
+  box.style.display = "block";
+  box.value = out || "Chưa có ghi chú nào.";
+  box.select();
+  try { navigator.clipboard.writeText(box.value); } catch (e) {}
+};
+document.getElementById("clrbtn").onclick = () => { if (confirm("Xóa hết trạng thái và spec đã ghi?")) { store = {}; save(); render(); } };
+render();
+</script>
 </body>
 </html>

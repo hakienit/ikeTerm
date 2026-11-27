@@ -201,6 +201,7 @@ export default function App() {
   const activity = useSessionActivity(sessions);
   // ---------- Background work: commands and subagents of each agent tab, and `--bg` sessions ----------
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [ticketCount, setTicketCount] = useState<number | null>(null);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const { background, runningTasks, tasksCount, stopTask, stopBackground, runningSubagents } = useBackgroundWork(
     agentTabs,
@@ -1313,9 +1314,11 @@ export default function App() {
               </div>
               {view === "agents" && (
                 <AgentsBoard
+                  ticketCount={ticketCount}
                   tasks={
                     <TasksView
                       active
+                      onCount={setTicketCount}
                       repos={recent}
                       jira={config?.jira ?? null}
                       monitors={monitors.monitors}

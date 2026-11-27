@@ -37,6 +37,8 @@ type Props = {
   assigns: AssignStore;
   /** Gives the ticket to an agent: opens the dialog on this repo with the ticket's text. */
   onAssign: (ticket: Ticket, detail: TicketDetail | null, repo: string) => void;
+  /** Tickets read and shown under the source and repo filters, or null before the first read: the count on the Việc button. */
+  onCount?: (n: number | null) => void;
   /** The board: jobs and the runs they read, the agent tabs and background sessions, and what the user does with them. */
   jobs: Job[];
   jobRuns: RunLike[];
@@ -104,6 +106,7 @@ export function TasksView({
   framework,
   onSaveColumns,
   onMove,
+  onCount,
 }: Props) {
   const [scope, setScope] = useState<TicketScope>("assigned");
   const [sources, setSources] = useState<Record<TicketSource, boolean>>({ jira: true, github: true, gitlab: true });
@@ -135,6 +138,8 @@ export function TasksView({
     return r ? basename(r) : tr("chưa gắn repo");
   };
   const shown = tickets.filter((t) => sources[t.source] && (!repoFilter || repoOf(t) === repoFilter));
+  const read = at !== null;
+  useEffect(() => onCount?.(read ? shown.length : null), [read, shown.length]);
   const [pick, setPick] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   // The end of the list in sight asks for the next page, while the lists may hold more.

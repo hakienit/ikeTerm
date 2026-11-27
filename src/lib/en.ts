@@ -273,6 +273,7 @@ export const en: Record<string, string> = {
   "{n} phút": "{n} min",
   "{n} giờ": "{n} h",
   "Cần bạn": "Needs you",
+  "{count} job lỗi chưa đóng": "{count} failed jobs not closed",
   "Tab đã đóng, chưa rõ xong chưa": "Tab closed, not known if done",
   "Đang chờ lệnh nền": "Waiting on a background command",
   "Đang chạy": "Running",

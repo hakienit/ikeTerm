@@ -46,7 +46,12 @@ const FAKE: Fake = {
       { number: 13, title: "Bộ lọc ngày lệch múi giờ", url: "https://github.com/o/r/issues/13", state: "OPEN", labels: [{ name: "bug" }] },
       { number: 14, title: "Thêm export CSV cho báo cáo", url: "https://github.com/o/r/issues/14", state: "OPEN", labels: [{ name: "feature" }] },
     ],
-    "issue view 12": { number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", body: "Steps: upload a 2 GB file.\n\nExpected: progress bar, no crash." },
+    "issue view 12": {
+      number: 12,
+      title: "Crash khi tải file lớn",
+      url: "https://github.com/o/r/issues/12",
+      body: "Steps: upload a 2 GB file.\n\nExpected: progress bar, no crash.",
+    },
   },
 };
 
@@ -58,7 +63,7 @@ const DATA = {
         { role: "user", text: "Bộ lọc ngày lệch một ngày khi ở múi giờ UTC+7, sửa giúp" },
         { role: "tool", text: "Read(src/lib/dateFilter.ts)" },
         { role: "tool", text: "Bash(npm test -- dateFilter)" },
-        { role: "agent", text: "Nguyên nhân: `new Date(\"2026-11-27\")` đọc theo UTC. Đã đổi sang parse theo giờ địa phương và thêm test cho UTC+7." },
+        { role: "agent", text: 'Nguyên nhân: `new Date("2026-11-27")` đọc theo UTC. Đã đổi sang parse theo giờ địa phương và thêm test cho UTC+7.' },
       ],
       runs: [
         {
@@ -111,7 +116,10 @@ async function shot(page: Page, name: string) {
 }
 
 const view = (page: Page, name: string) =>
-  page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name, exact: true }).click();
+  page
+    .getByRole("group", { name: "Cách xem", exact: true })
+    .getByRole("button", { name: new RegExp(`^${name}`) })
+    .click();
 
 async function scene(page: Page) {
   await installTauri(page, FAKE);
@@ -145,13 +153,20 @@ test("agents view screens", async ({ page }) => {
   await shot(page, "02-list");
 
   // flow of a session that runs a Workflow: phase columns
-  await page.getByRole("button", { name: /^Xem flow của/ }).first().click();
+  await page
+    .getByRole("button", { name: /^Xem flow của/ })
+    .first()
+    .click();
   await page.waitForTimeout(800);
   await shot(page, "03-flow-workflow");
 
   // flow of a session without a Workflow: one column per prompt, with the conversation drawer
   await page.getByRole("button", { name: "Tổng quan" }).click();
-  await page.getByTestId("agent-row").nth(1).getByRole("button", { name: /^Xem flow của/ }).click();
+  await page
+    .getByTestId("agent-row")
+    .nth(1)
+    .getByRole("button", { name: /^Xem flow của/ })
+    .click();
   await page.waitForTimeout(800);
   await page.getByRole("button", { name: "Hội thoại" }).click();
   await page.waitForTimeout(600);

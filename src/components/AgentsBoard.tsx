@@ -36,6 +36,7 @@ import { JobBar, JobButtons, JobStrip, jobLabel, jobQuote, jobView, needsYouJob,
 import { activeGate, type GateRule, type GateView } from "@/lib/gates";
 import type { Job, JobDo, RunLike } from "@/lib/jobs";
 import { usePoll } from "@/lib/tracking";
+import { quality } from "@/lib/trace";
 import { cn } from "@/lib/utils";
 import {
   needsYou,
@@ -94,6 +95,8 @@ type Props = {
   onJob?: (job: Job, d: JobDo) => void;
   /** The Tasks pane (tickets to give to agents), shown as one of the board's ways of looking. */
   tasks?: ReactNode;
+  /** Tickets the Tasks pane has read, for the count on its button; null until the user has opened it once. */
+  ticketCount?: number | null;
   /** Repos that have a running Monitor of kind issue, review or ci: the others get the button that makes one. */
   monitoredRepos?: string[];
 };
@@ -650,6 +653,20 @@ export function AgentsBoard(props: Props) {
   const shown = tabs
     .filter((t) => scope === "all" || t.repo === repo)
     .filter((t) => !(hideIdle && rank(agents[t.id]) === 2 && now - (agents[t.id]?.since ?? 0) > IDLE_HIDE_MS));
+  /** A count on a view's button: what waits for the user. Views with nothing waiting show none. */
+  const badge = (view: string, n: number | null | undefined, tone: "waiting" | "plain" = "plain") =>
+    n ? (
+      <span
+        data-testid={`view-count-${view}`}
+        className={cn(
+          "ml-1.5 rounded-full px-1.5 text-(length:--text-2xs) tabular-nums",
+          tone === "waiting" ? "bg-state-waiting/20 text-state-waiting" : "bg-muted text-muted-foreground",
+        )}
+      >
+        {n}
+      </span>
+    ) : null;
+  const failedOpen = quality(props.jobs ?? [], now, 30).openFailed;
   const groups = [...new Set(shown.map((t) => t.repo))].map((r) => ({
     repo: r,
     tabs: shown.filter((t) => t.repo === r).sort((a, b) => rank(agents[a.id]) - rank(agents[b.id]) || (agents[a.id]?.since ?? 0) - (agents[b.id]?.since ?? 0)),
@@ -665,10 +682,41 @@ export function AgentsBoard(props: Props) {
             value={layout}
             onChange={pickLayout}
             options={[
-              ["list", tr("Danh sách")],
-              ["board", tr("Board")],
-              ["tasks", tr("Việc")],
-              ["quality", tr("Chất lượng")],
+              [
+                "list",
+                <>
+                  {tr("Danh sách")}
+                  {badge("list", shown.length)}
+                </>,
+              ],
+              [
+                "board",
+                <>
+                  {tr("Board")}
+                  {badge("board", shown.filter((t) => columnOf(t) === "you").length, "waiting")}
+                </>,
+              ],
+              [
+                "tasks",
+                <>
+                  {tr("Việc")}
+                  {badge("tasks", props.ticketCount)}
+                </>,
+              ],
+              [
+                "quality",
+                <>
+                  {tr("Chất lượng")}
+                  {failedOpen > 0 && (
+                    <span
+                      data-testid="view-count-quality"
+                      role="img"
+                      aria-label={tr("{count} job lỗi chưa đóng", { count: failedOpen })}
+                      className="ml-1.5 inline-block size-1.5 rounded-full bg-state-error"
+                    />
+                  )}
+                </>,
+              ],
             ]}
           />
           {layout !== "tasks" && (
