@@ -137,10 +137,14 @@ async function shot(page: Page, name: string) {
 }
 
 /** Red boxes around what a flow changed, drawn over the page for the next screenshot. */
-async function mark(page: Page, ...targets: ReturnType<Page["locator"]>[]) {
-  const boxes = [];
+type Box = { x: number; y: number; width: number; height: number };
+async function mark(page: Page, ...targets: (ReturnType<Page["locator"]> | Box)[]) {
+  const boxes: (Box | null)[] = [];
   // a target the older code does not draw is skipped, so the same shot runs on both
-  for (const t of targets) if (await t.count()) boxes.push(await t.first().boundingBox());
+  for (const t of targets) {
+    if ("x" in t) boxes.push(t);
+    else if (await t.count()) boxes.push(await t.first().boundingBox());
+  }
   await page.evaluate((bs) => {
     for (const b of bs) {
       if (!b) continue;
@@ -384,4 +388,29 @@ test("b7 permission", async ({ page }) => {
   await page.mouse.move(1, 1);
   await mark(page, page.getByRole("complementary", { name: /^Câu hỏi của/ }));
   await page.screenshot({ path: `${OUT}/14-b7-pane${SUF}.png` });
+});
+
+// B8: the board without hovering (stop and continue in sight), then a stop and its toast
+test("b8 stop", async ({ page }) => {
+  await scene(page);
+  await agents(page);
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  const run = column(page, "Đang chạy").getByRole("article", { name: "Sửa bộ lọc ngày" });
+  // the top-right corner of each card, where the button is (or is missing, before)
+  const corner = async (card: ReturnType<Page["locator"]>) => {
+    const b = (await card.boundingBox())!;
+    return { x: b.x + b.width - 40, y: b.y + 4, width: 36, height: 36 };
+  };
+  await mark(page, await corner(run), await corner(column(page, "Chờ review").getByTestId("agent-card").first()));
+  await page.screenshot({ path: `${OUT}/15-b8-board${SUF}.png`, clip: { x: 280, y: 130, width: 1080, height: 360 } });
+  await unmark(page);
+  // the older code has the stop button only on hover
+  await run.hover();
+  await run.getByRole("button", { name: /^Dừng .* trên bảng$/ }).click();
+  await page.mouse.move(1, 1);
+  await page.waitForTimeout(500);
+  // where the toast shows: the bottom-right corner
+  await mark(page, { x: 1360 - 16 - 420, y: 820 - 16 - 46, width: 420, height: 46 });
+  await page.screenshot({ path: `${OUT}/15-b8-toast${SUF}.png`, clip: { x: 680, y: 620, width: 680, height: 200 } });
 });

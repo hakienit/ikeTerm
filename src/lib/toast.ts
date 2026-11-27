@@ -1,6 +1,9 @@
 /** Toasts in the bottom-right corner. Plain store, so any module (not only components) can raise one. */
 export type ToastKind = "success" | "info" | "warning" | "error";
-export type Toast = { id: number; kind: ToastKind; message: string };
+/** A button on the toast: it runs once and closes the toast. */
+export type ToastAction = { label: string; run: () => void };
+export type Toast = { id: number; kind: ToastKind; message: string; action?: ToastAction };
+type Options = { action?: ToastAction; life?: number };
 
 const MAX = 5;
 /** Errors stay until closed, so a long git message can be read. The rest leave by themselves. */
@@ -22,14 +25,14 @@ function dismiss(id: number) {
   }
 }
 
-function show(kind: ToastKind, message: string): number {
+function show(kind: ToastKind, message: string, opts: Options = {}): number {
   // The same message already on screen is not repeated (a poll that keeps failing, a double click).
   const same = list.find((t) => t.kind === kind && t.message === message);
   if (same) return same.id;
   const id = nextId++;
-  list = [...list, { id, kind, message }];
+  list = [...list, { id, kind, message, ...(opts.action && { action: opts.action }) }];
   while (list.length > MAX) dismiss(list[0].id);
-  const life = LIFETIME[kind];
+  const life = opts.life ?? LIFETIME[kind];
   if (life !== null)
     timers.set(
       id,
@@ -40,11 +43,17 @@ function show(kind: ToastKind, message: string): number {
 }
 
 export const toast = {
-  success: (message: string) => show("success", message),
-  info: (message: string) => show("info", message),
-  warning: (message: string) => show("warning", message),
-  error: (message: string) => show("error", message),
+  success: (message: string, opts?: Options) => show("success", message, opts),
+  info: (message: string, opts?: Options) => show("info", message, opts),
+  warning: (message: string, opts?: Options) => show("warning", message, opts),
+  error: (message: string, opts?: Options) => show("error", message, opts),
   dismiss,
+  /** Runs a toast's action and closes it. */
+  act(id: number) {
+    const t = list.find((x) => x.id === id);
+    dismiss(id);
+    t?.action?.run();
+  },
 };
 
 /** For the Toaster component (useSyncExternalStore) and checks. */

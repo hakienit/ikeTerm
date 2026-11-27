@@ -273,6 +273,7 @@ export const en: Record<string, string> = {
   "{n} phút": "{n} min",
   "{n} giờ": "{n} h",
   "Cần bạn": "Needs you",
+  "Đã dừng {title}": "Stopped {title}",
   "Đã gửi…": "Sent…",
   "Lời nhắc này không có lựa chọn luôn cho phép": "This prompt has no always-allow option",
   "Câu hỏi của {title}": "Question from {title}",

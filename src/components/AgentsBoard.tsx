@@ -27,6 +27,7 @@ import {
   type FlowColumn,
 } from "@/lib/agentFlow";
 import { tr } from "@/lib/i18n";
+import { toast } from "@/lib/toast";
 import { QualityPanel } from "@/components/QualityPanel";
 import { ConversationPane } from "@/components/Chat";
 import { Segmented } from "@/components/ui/segmented";
@@ -390,12 +391,17 @@ export function AgentsBoard(props: Props) {
           className="text-muted-foreground hover:text-state-error"
           aria-label={tr("Dừng {title} trên bảng", { title: t.title })}
           title={tr("Dừng agent")}
-          onClick={() => onStop(t.id)}
+          onClick={() => stopNow(t)}
         >
           <Square />
         </Button>
       )
     );
+  };
+  /** Stops at once; a toast offers to send "continue" for a few seconds, for a stop clicked by mistake. */
+  const stopNow = (t: Tab) => {
+    onStop(t.id);
+    toast.info(tr("Đã dừng {title}", { title: t.title }), { life: 5000, action: { label: tr("Tiếp tục"), run: () => onSend(t.id, tr("tiếp tục")) } });
   };
   /** Stop while the agent works; once it is idle (done, or stopped), the same spot sends "continue": Claude Code has no resume. */
   const control = (t: Tab) => {
@@ -550,7 +556,7 @@ export function AgentsBoard(props: Props) {
             {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
             <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotOf(t, agent))} />
             <span className="truncate text-(length:--text-compact) font-semibold">{t.title}</span>
-            <span className="ml-auto shrink-0 text-(length:--text-caption) text-muted-foreground tabular-nums group-focus-within:invisible group-hover:invisible">
+            <span className="mr-7 ml-auto shrink-0 text-(length:--text-caption) text-muted-foreground tabular-nums group-focus-within:invisible group-hover:invisible">
               {timeLabel(t, agent, now)}
             </span>
           </span>
@@ -639,11 +645,19 @@ export function AgentsBoard(props: Props) {
             ))}
           </span>
         )}
-        <span className="absolute top-1 right-1 z-10 hidden items-center rounded-md bg-card group-focus-within:flex group-hover:flex">
-          {control(t)}
-          <Button variant="ghost" size="icon-sm" aria-label={tr("Mở {title}", { title: t.title })} title={tr("Mở terminal")} onClick={() => onOpen(t)}>
+        {/* stop or continue is always in sight; the terminal button shows on hover */}
+        <span className="absolute top-1 right-1 z-10 flex items-center rounded-md bg-card">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="hidden group-focus-within:inline-flex group-hover:inline-flex"
+            aria-label={tr("Mở {title}", { title: t.title })}
+            title={tr("Mở terminal")}
+            onClick={() => onOpen(t)}
+          >
             <SquareTerminal />
           </Button>
+          {control(t)}
         </span>
       </Card>
     );

@@ -2687,7 +2687,10 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
     .getByRole("button", { name: /^Xem flow của/ })
     .click();
   // a waiting session opens its question pane; its flow is one click further
-  await page.getByRole("complementary", { name: /^Câu hỏi của/ }).getByRole("button", { name: "Xem flow" }).click();
+  await page
+    .getByRole("complementary", { name: /^Câu hỏi của/ })
+    .getByRole("button", { name: "Xem flow" })
+    .click();
   await expect(page.getByRole("group", { name: "Luồng" }).getByRole("button", { name: /hba-run/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("section[aria-label] h3")).toHaveText([/Plan/, /Verify/, /Retro/]);
   // A line from the planner to the QA agent that took its result, with an arrow head.
@@ -3989,6 +3992,29 @@ test("clicking a waiting card opens the question pane beside the board: it shows
   await expect(pane.getByRole("button", { name: "2. SQLite" })).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(pane).toBeHidden();
+});
+
+test("the stop button is on the board card without hovering, stops at once, and a toast offers Tiếp tục for a few seconds", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await page.evaluate(() => localStorage.setItem("iketerm.agentsLayout", "board"));
+  await openClaudeTab(page);
+  const id = await spawnedId(page, 1);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.mouse.move(1, 1);
+  const stop = page
+    .locator("main")
+    .getByTestId("agent-card")
+    .getByRole("button", { name: /^Dừng .* trên bảng$/ });
+  await expect(stop).toBeVisible({ timeout: 8000 });
+  await stop.click();
+  await expect.poll(() => writes(page, id)).toEqual(["\x1b"]);
+  const note = page.getByRole("status").filter({ hasText: "Đã dừng" });
+  await expect(note).toBeVisible();
+  await note.getByRole("button", { name: "Tiếp tục" }).click();
+  // the agent is still busy for a moment: the prompt waits in the queue until it turns idle
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await expect.poll(async () => (await writes(page, id)).some((d) => d.includes("tiếp tục"))).toBe(true);
+  await expect(note).toBeHidden();
 });
 
 const workflowItem = (name: string, whenToUse: string) => ({

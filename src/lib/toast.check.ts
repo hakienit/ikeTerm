@@ -19,4 +19,11 @@ for (let i = 0; i < 10; i++) toast.success(`n${i}`);
 eq(toasts.get().length, 5, "at most 5 on screen, oldest leave first");
 eq(toasts.get().at(-1)?.message, "n9", "newest last");
 toasts.clear();
+// a toast with an action: the button runs it once and closes the toast
+let ran = 0;
+const act = toast.info("stopped", { action: { label: "undo", run: () => ran++ } });
+eq(toasts.get()[0].action?.label, "undo", "the action is kept on the toast");
+toast.act(act);
+eq([ran, toasts.get().length], [1, 0], "act runs the action and closes the toast");
+toasts.clear();
 console.log("toast ok");

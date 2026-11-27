@@ -31,6 +31,11 @@ export function Toaster() {
             <p className={cn("max-h-48 min-w-0 flex-1 overflow-auto text-xs leading-5 whitespace-pre-wrap", t.kind === "error" && "text-destructive")}>
               {t.message}
             </p>
+            {t.action && (
+              <Button variant="outline" size="xs" onClick={() => toast.act(t.id)}>
+                {t.action.label}
+              </Button>
+            )}
             <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng")} onClick={() => toast.dismiss(t.id)}>
               <X />
             </Button>
