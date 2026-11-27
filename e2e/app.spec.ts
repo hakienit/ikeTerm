@@ -3804,6 +3804,33 @@ test("with no repo picked in the sidebar the Repo này button is off and says wh
   await expect(page.getByRole("article", { name: "probe" })).toBeVisible();
 });
 
+test("hiding sessions idle over an hour hides only those with a clean worktree, says how many, and is kept", async ({ page }) => {
+  await page.clock.install();
+  await boot(page, {
+    agents: {
+      4000: { status: "idle", sessionId: "a", name: null },
+      4001: { status: "busy", sessionId: "b", name: null },
+    },
+  });
+  await openClaudeTab(page);
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const rows = page.getByTestId("agent-row");
+  await expect(rows).toHaveCount(2, { timeout: 8000 });
+  // an hour and a bit later the idle one is still idle
+  await page.clock.fastForward(61 * 60_000);
+  const hide = page.getByRole("checkbox", { name: /^Ẩn session rảnh quá 1 giờ/ });
+  await hide.click();
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByText("Ẩn session rảnh quá 1 giờ (1)")).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("iketerm.agentsHideIdle"))).toBe("on");
+  // its worktree gets changes to review: it is not hidden any more, so it is not forgotten
+  await setFake(page, { worktreeStatus: { "/r/app": { changed: 2, ahead: 0, behind: 0 } } });
+  await page.clock.runFor(10_000);
+  await expect(rows).toHaveCount(2);
+  await expect(page.getByText("Ẩn session rảnh quá 1 giờ", { exact: true })).toBeVisible();
+});
+
 const workflowItem = (name: string, whenToUse: string) => ({
   kind: "workflow",
   name,

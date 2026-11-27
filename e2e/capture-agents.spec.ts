@@ -10,7 +10,9 @@ import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
 test.skip(!process.env.CAPTURE, "set CAPTURE=1 to regenerate docs/assets/agents");
 test.use({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 1.5 });
 
-const OUT = "docs/assets/agents";
+// OUT and SUF let the same flow shots run on an older checkout for the "before" images: SUF=-before OUT=<this repo>/docs/assets/agents.
+const OUT = process.env.OUT ?? "docs/assets/agents";
+const SUF = process.env.SUF ?? "";
 const mod = "Meta";
 const R = "\x1b[0m";
 const dim = (s: string) => `\x1b[2m${s}${R}`;
@@ -220,4 +222,22 @@ test("agents view screens", async ({ page }) => {
   await page.mouse.move(1, 1);
   await page.waitForTimeout(600);
   await page.screenshot({ path: `${OUT}/09-b2-scope-quality.png`, clip: { x: 280, y: 0, width: 1080, height: 260 } });
+});
+
+// B3: "Ẩn session rảnh quá 1 giờ" an hour on. The idle tab's worktree first has changes to review, then is clean.
+test("b3 hide idle", async ({ page }) => {
+  await page.clock.install();
+  await scene(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await expect(page.locator("main").getByTestId("agent-card").first()).toBeVisible({ timeout: 8000 });
+  await page.clock.fastForward(61 * 60_000);
+  await page.getByRole("checkbox", { name: /^Ẩn session rảnh quá 1 giờ/ }).click();
+  await page.clock.runFor(3000);
+  await page.mouse.move(1, 1);
+  const clip = { x: 280, y: 50, width: 1080, height: 330 };
+  await page.screenshot({ path: `${OUT}/10-b3-hide-idle-review${SUF}.png`, clip });
+  await setFake(page, { worktreeStatus: { "/r/app": { changed: 0, ahead: 0, behind: 0 } } });
+  await page.clock.runFor(10_000);
+  await page.mouse.move(1, 1);
+  await page.screenshot({ path: `${OUT}/10-b3-hide-idle-clean${SUF}.png`, clip });
 });

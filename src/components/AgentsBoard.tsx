@@ -116,6 +116,7 @@ const COLUMNS: { key: Column; title: string; dot: string; empty: string }[] = [
 ];
 const LAYOUT_KEY = "iketerm.agentsLayout";
 const SCOPE_KEY = "iketerm.agentsScope";
+const HIDE_IDLE_KEY = "iketerm.agentsHideIdle";
 
 const POLL_MS = 2000;
 /** Prompts the overview bar shows for a session without a Workflow run. */
@@ -273,7 +274,21 @@ export function AgentsBoard(props: Props) {
       // the choice is only a convenience
     }
   };
-  const [hideIdle, setHideIdle] = useState(false);
+  const [hideIdle, setHideIdleState] = useState(() => {
+    try {
+      return localStorage.getItem(HIDE_IDLE_KEY) === "on";
+    } catch {
+      return false;
+    }
+  });
+  const setHideIdle = (on: boolean) => {
+    setHideIdleState(on);
+    try {
+      localStorage.setItem(HIDE_IDLE_KEY, on ? "on" : "off");
+    } catch {
+      // not kept
+    }
+  };
   const [selected, setSelected] = useState<{ tab: string; link: string | null; gate?: boolean } | null>(null);
   const [digests, setDigests] = useState<Record<string, SessionDigest>>({});
   const sessions = tabs.flatMap((t) => (agents[t.id]?.sessionId ? [[t.id, agents[t.id].sessionId!] as const] : []));
@@ -667,9 +682,12 @@ export function AgentsBoard(props: Props) {
     );
   };
 
-  const shown = tabs
-    .filter((t) => scope === "all" || t.repo === repo)
-    .filter((t) => !(hideIdle && rank(agents[t.id]) === 2 && now - (agents[t.id]?.since ?? 0) > IDLE_HIDE_MS));
+  // Idle over an hour with nothing left to review (a clean worktree) and still running: hidden on request. An exited tab
+  // or one with changes to review stays, so it is not forgotten.
+  const idleLong = (t: Tab) => !t.exited && rank(agents[t.id]) === 2 && columnOf(t) === "done" && Date.now() - (agents[t.id]?.since ?? 0) > IDLE_HIDE_MS;
+  const inScope = tabs.filter((t) => scope === "all" || t.repo === repo);
+  const hiddenIdle = hideIdle ? inScope.filter(idleLong).length : 0;
+  const shown = inScope.filter((t) => !(hideIdle && idleLong(t)));
   /** A count on a view's button: what waits for the user. Views with nothing waiting show none. */
   const badge = (view: string, n: number | null | undefined, tone: "waiting" | "plain" = "plain") =>
     n ? (
@@ -751,6 +769,7 @@ export function AgentsBoard(props: Props) {
               <label className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Checkbox checked={hideIdle} onCheckedChange={(v) => setHideIdle(v === true)} />
                 {tr("Ẩn session rảnh quá 1 giờ")}
+                {hiddenIdle > 0 && ` (${hiddenIdle})`}
               </label>
               <span className="ml-auto text-xs text-muted-foreground">{tr("{shown}/{total} session", { shown: shown.length, total: tabs.length })}</span>
             </>
