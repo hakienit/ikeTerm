@@ -6482,3 +6482,43 @@ for (const scale of [85, 125] as const) {
     await inside(page.getByRole("dialog"));
   });
 }
+
+test("a job whose stage failed waits in Cần bạn with only Chạy lại chặng N…, and it counts as failed in Chất lượng", async ({ page }) => {
+  const failed = stageRun(1, { ikeJob: "a1b2c3", ikeStage: featureWf.stages[0].id, status: "FAILED", results: [] });
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    jobs: JSON.stringify([testJob()]),
+    activity: { s1: { subagents: [], tasks: [], workflows: [failed] } },
+  });
+  await page.evaluate(() => localStorage.setItem("iketerm.agentsLayout", "board"));
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const you = page.locator("main").getByRole("region", { name: "Cần bạn", exact: true });
+  await expect(you.getByTestId("agent-card")).toHaveCount(1, { timeout: 8000 });
+  // a failed stage offers one way on: run it again (a prompt typed into the tab, not sent)
+  const actions = you.getByTestId("agent-card").getByRole("button", { name: /chặng/ });
+  await expect(actions).toHaveText(["Chạy lại chặng 1…"]);
+  await page
+    .getByRole("group", { name: "Cách xem", exact: true })
+    .getByRole("button", { name: /^Chất lượng/ })
+    .click();
+  await expect(page.locator('[data-kpi="open"]').or(page.getByText("Job lỗi chưa đóng (ngoài tỷ lệ)").locator(".."))).toContainText("1");
+});
+
+test("in a job's flow the run buttons name only the stage: the job strip above already names the workflow", async ({ page }) => {
+  const done = (n: number) => stageRun(n, { ikeJob: "a1b2c3", ikeStage: featureWf.stages[n - 1].id, status: "DONE", results: [] });
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    jobs: JSON.stringify([testJob()]),
+    activity: { s1: { subagents: [], tasks: [], workflows: [done(2), done(1)] } },
+  });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page
+    .getByTestId("agent-row")
+    .getByRole("button", { name: /^Xem flow của/ })
+    .click({ timeout: 8000 });
+  const runs = page.getByRole("group", { name: "Luồng" });
+  await expect(runs.getByRole("button", { name: `Chặng 1 · ${featureWf.stages[0].name} · Xong` })).toBeVisible();
+  await expect(runs).not.toContainText(featureWf.name);
+});

@@ -180,12 +180,12 @@ const view = (page: Page, name: string) =>
     .getByRole("button", { name: new RegExp(`^${name}`) })
     .click();
 
-async function scene(page: Page, extra: Fake = {}) {
+async function scene(page: Page, extra: Fake = {}, data: object = {}) {
   await installTauri(page, { ...FAKE, ...extra });
   await page.addInitScript(() => localStorage.removeItem("iketerm.agentsLayout"));
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
-  await setFake(page, DATA as any);
+  await setFake(page, { ...DATA, ...data } as any);
   for (let i = 0; i < 4; i++) {
     await page.keyboard.press(`${mod}+t`);
     await page.getByRole("option", { name: "Claude" }).first().click();
@@ -725,4 +725,134 @@ test("c1 to c5 conversation", async ({ page }) => {
   await page.mouse.move(1, 1);
   await mark(page, page.getByLabel("Terminal của phiên"));
   await page.screenshot({ path: `${OUT}/37-c5-cli${SUF}.png` });
+});
+
+// J: an ikeTerm job on the "Giao ticket HBA-412" tab (session a), its stage runs read from that session
+const FEATURE = SEED_WORKFLOWS.find((w) => w.id === "feature-delivery")!;
+const JOB = {
+  ...newJob({
+    id: "a1b2c3",
+    workflow: FEATURE,
+    roles: SEED_ROLES,
+    agents: {},
+    repo: "/r/app",
+    cwd: "/r/app",
+    task: "Thêm export CSV",
+    ticket: "TB-214",
+    at: Date.now() - 3_600_000,
+  }),
+};
+const stage = (n: number, status: string, extra: object = {}) => ({
+  id: `wf_${n}`,
+  name: `ike-a1b2c3-${n}`,
+  status: "completed",
+  summary: "",
+  phases: [],
+  agents: [],
+  updated: Date.now() - 60_000 + n,
+  result: { ikeJob: "a1b2c3", ikeStage: FEATURE.stages[n - 1].id, status, results: [], ...extra },
+});
+/** The scene with only the job's tab waiting on it: the other tabs keep their own state. */
+async function jobScene(page: Page, runs: object[], jobOver: object = {}) {
+  await scene(page, { jobs: JSON.stringify([{ ...JOB, ...jobOver }]) }, { activity: { ...DATA.activity, a: { subagents: [], tasks: [], workflows: runs } } });
+  await agents(page);
+  const card = page.getByRole("article", { name: "Giao ticket HBA-412" });
+  await expect(card).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(3500); // the activity poll
+  await page.mouse.move(1, 1);
+  return card;
+}
+const cardShot = async (page: Page, card: ReturnType<Page["locator"]>, file: string) => {
+  const b = (await card.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/${file}${SUF}.png`, clip: { x: b.x - 20, y: b.y - 20, width: b.width + 40, height: Math.min(b.height + 40, 640) } });
+};
+
+test("j3 j4 job at its gate", async ({ page }) => {
+  const card = await jobScene(page, [
+    stage(1, "GATE", { gate: "Duyệt spec và kế hoạch", results: [{ role: "Business Analyst", summary: "6 tiêu chí chấp nhận", findings: [] }] }),
+  ]);
+  await mark(
+    page,
+    card
+      .getByRole("button", { name: /^Duyệt|^Từ chối/ })
+      .first()
+      .locator(".."),
+  );
+  await cardShot(page, card, "38-j4-gate");
+  await unmark(page);
+  await mark(page, card.locator("[data-testid=job-bar], [aria-label*=chặng i]").first());
+  await cardShot(page, card, "39-j3-bar");
+});
+
+test("j5 failed stage", async ({ page }) => {
+  const card = await jobScene(page, [stage(1, "FAILED")]);
+  await mark(page, card.getByRole("button", { name: /^Chạy lại chặng/ }));
+  await cardShot(page, card, "40-j5-failed");
+});
+
+test("j6 manual stage", async ({ page }) => {
+  const card = await jobScene(page, [stage(1, "DONE"), stage(2, "DONE"), stage(3, "DONE")]);
+  await mark(
+    page,
+    card
+      .getByRole("button", { name: /chặng 4/ })
+      .first()
+      .locator(".."),
+  );
+  await cardShot(page, card, "41-j6-manual");
+});
+
+test("j7 j8 job complete and its flow", async ({ page }) => {
+  const done = FEATURE.stages.map((st, i) => (st.mode === "manual" ? null : stage(i + 1, "DONE"))).filter(Boolean) as object[];
+  const card = await jobScene(page, done, { manualDone: FEATURE.stages.filter((st) => st.mode === "manual").map((st) => st.id) });
+  await mark(page, card.getByRole("button", { name: /^Đóng job/ }));
+  await cardShot(page, card, "42-j7-close");
+  await unmark(page);
+  await card.getByRole("button", { name: "Xem job" }).click();
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("group", { name: "Luồng" }));
+  await page.screenshot({ path: `${OUT}/43-j8-flow${SUF}.png` });
+});
+
+// J1, J2: a gate rule of the Library holds the "Dọn CSS sidebar" session's finished run (session d)
+test("j1 j2 gate rule", async ({ page }) => {
+  const rule = {
+    id: "g1",
+    repo: "/r/app",
+    workflow: "feature",
+    label: "Chờ duyệt kế hoạch",
+    field: "status",
+    equals: "GATE1",
+    show: "plan.summary",
+    actions: [
+      { label: "Duyệt", prompt: 'duyệt plan. Chạy lại {{workflow}} với gate1="approved" cho run {{runId}}.' },
+      { label: "Từ chối", prompt: "Từ chối run {{runId}}. Lý do: " },
+    ],
+  };
+  const run = {
+    id: "wf_9",
+    name: "feature",
+    status: "completed",
+    summary: "",
+    phases: ["Plan"],
+    agents: [],
+    updated: Date.now() - 30_000,
+    result: { stage: "gate1", status: "GATE1", plan: { summary: "3 file đổi, rủi ro HIGH: parser ngày" } },
+  };
+  await scene(page, { gateRules: JSON.stringify([rule]), jobs: null } as Fake, {
+    activity: { ...DATA.activity, d: { subagents: [], tasks: [], workflows: [run] } },
+  });
+  await agents(page);
+  const card = column(page, "Cần bạn").getByRole("article", { name: "Dọn CSS sidebar" });
+  await expect(card).toBeVisible({ timeout: 8000 });
+  await page.mouse.move(1, 1);
+  await mark(page, card.getByRole("button", { name: /^Duyệt/ }).locator(".."));
+  await cardShot(page, card, "44-j1-gate");
+  await unmark(page);
+  await card.getByRole("button", { name: "Xem kết quả" }).click();
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("complementary", { name: "Chi tiết" }));
+  await page.screenshot({ path: `${OUT}/45-j2-result${SUF}.png` });
 });

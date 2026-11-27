@@ -212,6 +212,12 @@ function runName(r: { id: string; name: string }, job?: Job | null) {
   return tr("Job: {workflow} · chặng {n}", { workflow: j.workflow, n: j.n }) + (j.stage ? ` (${j.stage})` : "");
 }
 
+/** In a job's own flow, a stage run's button names only the stage: the job strip above names the workflow. */
+function stageName(r: { name: string }, job?: Job | null) {
+  const j = jobRunOf(r.name, job);
+  return j?.workflow ? tr("Chặng {n}", { n: j.n }) + (j.stage ? ` · ${j.stage}` : "") : null;
+}
+
 function Bar({ states }: { states: string[] }) {
   return (
     <span className="flex min-w-0 gap-[3px]" aria-hidden>
@@ -1332,13 +1338,13 @@ function SessionFlow(p: FlowProps) {
             title={r.summary || undefined}
             onClick={() => pickRun(r.id)}
           >
-            {runName(r, p.job?.job)} · {runLabel(r.status)}
+            {stageName(r, p.job?.job) ?? runName(r, p.job?.job)} · {runLabel(r.status)}
           </Button>
         ))}
         <span className="ml-auto text-muted-foreground">
           {run
             ? jobRunOf(run.name, p.job?.job)
-              ? tr("Bước của {name}, do ikeTerm sinh từ workflow của job", { name: runName(run, p.job?.job) })
+              ? tr("Bước của {name}, do ikeTerm sinh từ workflow của job", { name: stageName(run, p.job?.job) ?? runName(run, p.job?.job) })
               : tr("Phase do workflow {name} của repo khai báo", { name: run.name || run.id })
             : tr("Không có workflow: mỗi cột là một prompt")}
         </span>
