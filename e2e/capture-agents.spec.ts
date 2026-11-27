@@ -477,7 +477,15 @@ test("b12 attach tab", async ({ page }) => {
       const d = document.createElement("div");
       d.dataset.mark = "";
       d.textContent = `title: ${t}`;
-      Object.assign(d.style, { position: "fixed", left: `${x}px`, top: `${y}px`, maxWidth: `${w}px`, font: "12px sans-serif", color: "#fca5a5", zIndex: "99999" });
+      Object.assign(d.style, {
+        position: "fixed",
+        left: `${x}px`,
+        top: `${y}px`,
+        maxWidth: `${w}px`,
+        font: "12px sans-serif",
+        color: "#fca5a5",
+        zIndex: "99999",
+      });
       document.body.append(d);
     },
     [title, b.x + 8, b.y + b.height + 4, b.width - 16] as const,
@@ -487,4 +495,40 @@ test("b12 attach tab", async ({ page }) => {
     path: `${OUT}/19-b12-attach${SUF}.png`,
     clip: { x: b.x - 20, y: b.y - 20, width: b.width + 40, height: Math.min(b.height + 76, 340) },
   });
+});
+
+// B13: a monitor's chip under the card of the session it feeds (CI events held for the user)
+test("b13 link chips", async ({ page }) => {
+  const at = Date.now() - 60_000;
+  const monitor = {
+    id: "m1",
+    name: "CI develop",
+    repo: "/r/app",
+    kind: "ci",
+    tool: "gitlab",
+    params: { events: "failed" },
+    everySec: 86400,
+    on: true,
+    target: { sessionId: "b", name: "Sửa bộ lọc ngày" },
+    deliver: "inbox",
+    whenClosed: "hold",
+    template: "{{events}}",
+  };
+  const monitorsJson = JSON.stringify({
+    monitors: [monitor],
+    snapshots: { m1: {} },
+    lastRun: { m1: Date.now() },
+    errors: {},
+    events: [{ id: "e1", monitorId: "m1", at, text: "Pipeline 12 failed", status: "held" }],
+    inbox: [{ id: "i1", monitorId: "m1", at, lines: [{ text: "Pipeline 12 failed" }], prompt: "CI failed: pipeline 12" }],
+  });
+  await scene(page, { monitorsJson } as Fake);
+  await agents(page);
+  const card = column(page, "Đang chạy").getByRole("article", { name: "Sửa bộ lọc ngày" });
+  const chip = card.getByRole("button", { name: /CI develop/ });
+  await expect(chip).toBeVisible({ timeout: 8000 });
+  await page.mouse.move(1, 1);
+  await mark(page, chip);
+  const b = (await card.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/20-b13-chips${SUF}.png`, clip: { x: b.x - 20, y: b.y - 20, width: b.width + 40, height: b.height + 40 } });
 });
