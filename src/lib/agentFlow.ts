@@ -250,3 +250,18 @@ export function messageLinks(tabs: Tab[], agents: Record<string, AgentInfo>, run
 
 /** The run to show first: a running one, else none so the session's own prompts show. */
 export const liveRun = (runs: WorkflowRun[] | undefined) => runs?.find((r) => r.status === "running") ?? null;
+
+/** The run a session's flow opens on: the running one, else the newest (runs come newest first), else none (prompts). */
+export const defaultRun = (runs: WorkflowRun[] | undefined) => liveRun(runs) ?? runs?.[0] ?? null;
+
+/**
+ * A run of an ikeTerm job's stage is named `ike-<job>-<n>`. For this tab's job it gives the workflow and stage names;
+ * for another job's run only the stage number; null for a repo's own run.
+ */
+export function jobRunOf(name: string, job?: { id: string; workflow: { name: string; stages: { name: string }[] } } | null) {
+  const m = /^ike-([0-9a-z]+)-(\d+)$/.exec(name);
+  if (!m) return null;
+  const n = Number(m[2]);
+  const mine = job?.id === m[1];
+  return { workflow: mine ? job.workflow.name : "", stage: mine ? (job.workflow.stages[n - 1]?.name ?? "") : "", n };
+}
