@@ -856,3 +856,39 @@ test("j1 j2 gate rule", async ({ page }) => {
   await mark(page, page.getByRole("complementary", { name: "Chi tiết" }));
   await page.screenshot({ path: `${OUT}/45-j2-result${SUF}.png` });
 });
+
+// W1–W4: the run-workflow dialog from the Agents view
+test("w1 to w4 run dialog", async ({ page }) => {
+  await scene(page);
+  await agents(page);
+  await page.getByRole("button", { name: "Chạy workflow" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Chạy workflow" })).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  await mark(page, dialog);
+  await page.screenshot({ path: `${OUT}/46-w1-dialog${SUF}.png` });
+});
+
+// W5: a ticket lookup that fails, then one that works (the dialog opened from Việc → Giao cho agent…)
+test("w5 ticket lookup", async ({ page }) => {
+  await scene(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await view(page, "Việc");
+  await expect(page.locator("main")).toContainText("Crash khi tải file lớn", { timeout: 8000 });
+  await page.getByText("Crash khi tải file lớn").first().click();
+  await page.getByRole("button", { name: "Giao cho agent…" }).click();
+  const dialog = page.getByRole("dialog");
+  const ticket = dialog.getByLabel("Ticket");
+  await ticket.fill("#99");
+  await dialog.getByRole("button", { name: "Lấy từ ticket" }).click();
+  await expect(dialog.getByText("Không đọc được ticket này.")).toBeVisible({ timeout: 8000 });
+  await ticket.fill("#12");
+  await dialog.getByRole("button", { name: "Lấy từ ticket" }).click();
+  await page.waitForTimeout(1200);
+  await page.mouse.move(1, 1);
+  const row = ticket.locator("..");
+  await mark(page, row);
+  const b = (await row.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/47-w5-lookup${SUF}.png`, clip: { x: b.x - 30, y: b.y - 60, width: Math.min(b.width + 60, 760), height: 200 } });
+});

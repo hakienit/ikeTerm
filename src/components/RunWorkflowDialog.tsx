@@ -383,6 +383,8 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
                   disabled={!ticket.trim() || fetching === ticket}
                   onClick={() => {
                     setFetching(ticket);
+                    // a new lookup starts clean: an old failure must not sit beside a good result
+                    setFetchError(null);
                     onFetchTicket(repo, ticket.trim())
                       .then((t) => {
                         if (t) {

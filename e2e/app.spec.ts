@@ -6522,3 +6522,18 @@ test("in a job's flow the run buttons name only the stage: the job strip above a
   await expect(runs.getByRole("button", { name: `Chặng 1 · ${featureWf.stages[0].name} · Xong` })).toBeVisible();
   await expect(runs).not.toContainText(featureWf.name);
 });
+
+test("in the run dialog a failed ticket lookup says so, and a later good one clears the message", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, exec: ghTasks });
+  await openTasks(page);
+  await expect(page.getByRole("button", { name: /#12/ }).first()).toContainText("Crash khi tải file lớn", { timeout: 8000 });
+  await page.getByRole("button", { name: "Giao cho agent…" }).click();
+  const dialog = page.getByRole("dialog");
+  const ticket = dialog.getByLabel("Ticket");
+  await ticket.fill("#99");
+  await dialog.getByRole("button", { name: "Lấy từ ticket" }).click();
+  await expect(dialog.getByText("Không đọc được ticket này.")).toBeVisible({ timeout: 8000 });
+  await ticket.fill("#12");
+  await dialog.getByRole("button", { name: "Lấy từ ticket" }).click();
+  await expect(dialog.getByText("Không đọc được ticket này.")).toBeHidden({ timeout: 8000 });
+});
