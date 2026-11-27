@@ -115,6 +115,7 @@ const COLUMNS: { key: Column; title: string; dot: string; empty: string }[] = [
   { key: "done", title: "Xong", dot: "bg-muted-foreground", empty: "Chưa có" },
 ];
 const LAYOUT_KEY = "iketerm.agentsLayout";
+const SCOPE_KEY = "iketerm.agentsScope";
 
 const POLL_MS = 2000;
 /** Prompts the overview bar shows for a session without a Workflow run. */
@@ -239,7 +240,23 @@ function LinkChip({ link, dir, now, onClick }: { link: FlowLink; dir: "in" | "ou
 export function AgentsBoard(props: Props) {
   const { tabs, repo, agents, worktrees, queued, activity, onOpen, onStop, onSend, onError, tasksOf, onTasks } = props;
   const now = useNow();
-  const [scope, setScope] = useState<"all" | "repo">("all");
+  // One scope for the whole app, kept. "Repo này" without a repo picked in the sidebar means everything.
+  const [saved, setSaved] = useState<"all" | "repo">(() => {
+    try {
+      return localStorage.getItem(SCOPE_KEY) === "repo" ? "repo" : "all";
+    } catch {
+      return "all";
+    }
+  });
+  const scope: "all" | "repo" = saved === "repo" && repo !== null ? "repo" : "all";
+  const setScope = (next: "all" | "repo") => {
+    setSaved(next);
+    try {
+      localStorage.setItem(SCOPE_KEY, next);
+    } catch {
+      // not kept
+    }
+  };
   const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks">(() => {
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
@@ -666,7 +683,7 @@ export function AgentsBoard(props: Props) {
         {n}
       </span>
     ) : null;
-  const failedOpen = quality(props.jobs ?? [], now, 30).openFailed;
+  const failedOpen = quality(props.jobs ?? [], now, 30, scope === "repo" ? (repo ?? undefined) : undefined).openFailed;
   const groups = [...new Set(shown.map((t) => t.repo))].map((r) => ({
     repo: r,
     tabs: shown.filter((t) => t.repo === r).sort((a, b) => rank(agents[a.id]) - rank(agents[b.id]) || (agents[a.id]?.since ?? 0) - (agents[b.id]?.since ?? 0)),
@@ -727,8 +744,8 @@ export function AgentsBoard(props: Props) {
                 value={scope}
                 onChange={setScope}
                 options={[
-                  ["all", tr("Tất cả repo")],
-                  ["repo", tr("Repo này")],
+                  { value: "all", label: tr("Tất cả repo") },
+                  { value: "repo", label: tr("Repo này"), disabled: repo === null, title: repo === null ? tr("Chọn một repo ở sidebar") : undefined },
                 ]}
               />
               <label className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -749,7 +766,13 @@ export function AgentsBoard(props: Props) {
         {layout === "board" && board()}
         {layout === "tasks" && props.tasks}
         {layout === "quality" && (
-          <QualityPanel jobs={props.jobs ?? []} jobRuns={props.jobRuns ?? []} monitoredRepos={props.monitoredRepos} onDo={(job, d) => props.onJob?.(job, d)} />
+          <QualityPanel
+            repo={scope === "repo" ? repo : null}
+            jobs={props.jobs ?? []}
+            jobRuns={props.jobRuns ?? []}
+            monitoredRepos={props.monitoredRepos}
+            onDo={(job, d) => props.onJob?.(job, d)}
+          />
         )}
         {layout === "list" &&
           groups.map((g) => {

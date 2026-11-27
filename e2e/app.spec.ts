@@ -3765,6 +3765,45 @@ test("the row of views counts what waits for the user: Board its waiting session
   await expect(count("tasks")).toHaveText("1");
 });
 
+test("the scope Tất cả repo / Repo này is kept for the app, and Chất lượng follows it instead of having its own repo picker", async ({ page }) => {
+  const mine = testJob({ id: "m1", repo: "/r/app", closed: true, closedAt: Date.now() - 86_400_000 });
+  const other = testJob({ id: "o1", repo: "/r/other", closed: true, closedAt: Date.now() - 86_400_000, incidents: [{ kind: "live-failed", at: 1 }] });
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, jobs: JSON.stringify([mine, other]) });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const scope = page.getByRole("group", { name: "Phạm vi" });
+  await expect(scope.getByRole("button", { name: "Tất cả repo" })).toHaveAttribute("aria-pressed", "true", { timeout: 8000 });
+  // Chất lượng has no repo picker of its own: it reads the scope
+  await page
+    .getByRole("group", { name: "Cách xem", exact: true })
+    .getByRole("button", { name: /^Chất lượng/ })
+    .click();
+  await expect(page.locator('[data-kpi="counts"]')).toContainText("1 / 2");
+  await expect(page.getByRole("combobox")).toHaveCount(0);
+  await scope.getByRole("button", { name: "Repo này" }).click();
+  await expect(page.locator('[data-kpi="counts"]')).toContainText("0 / 1");
+  expect(await page.evaluate(() => localStorage.getItem("iketerm.agentsScope"))).toBe("repo");
+  // kept: the view opens on it again after a visit to the terminal
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Terminal" }).click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await expect(scope.getByRole("button", { name: "Repo này" })).toHaveAttribute("aria-pressed", "true", { timeout: 8000 });
+});
+
+test("with no repo picked in the sidebar the Repo này button is off and says why, and the board shows everything", async ({ page }) => {
+  await boot(page, { background: [{ sessionId: "bg1", id: "75d84dc0", pid: null, cwd: "/r/app", name: "probe", status: "busy" }] });
+  await page.addInitScript(() => (localStorage.setItem("iketerm.agentsScope", "repo"), localStorage.setItem("iketerm.agentsLayout", "board")));
+  await page.reload();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const scope = page.getByRole("group", { name: "Phạm vi" });
+  const here = scope.getByRole("button", { name: "Repo này" });
+  await expect(here).toBeDisabled({ timeout: 8000 });
+  await expect(here).toHaveAttribute("title", "Chọn một repo ở sidebar");
+  // a kept "Repo này" with no repo falls back to everything: the --bg session still shows
+  await expect(scope.getByRole("button", { name: "Tất cả repo" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("article", { name: "probe" })).toBeVisible();
+});
+
 const workflowItem = (name: string, whenToUse: string) => ({
   kind: "workflow",
   name,

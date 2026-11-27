@@ -1541,6 +1541,7 @@ export const en: Record<string, string> = {
   "Thêm cột": "Add a column",
   "Dùng bộ mẫu 4 cột": "Use the four-column starter set",
   "Chọn một repo để khai cột.": "Pick a repo to declare its columns.",
+  "Chọn một repo ở sidebar": "Pick a repo in the sidebar",
   "Cột…": "Columns…",
   lead: "lead",
   "chặng {n}": "stage {n}",

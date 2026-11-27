@@ -213,4 +213,11 @@ test("agents view screens", async ({ page }) => {
   await page.mouse.move(1, 1);
   await page.waitForTimeout(600); // the tint slides to the picked view
   await row.screenshot({ path: `${OUT}/08-b1-view-counts.png` });
+
+  // B2: the scope on "Repo này", read by Chất lượng as well (no repo picker of its own)
+  await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "Repo này" }).click();
+  await view(page, "Chất lượng");
+  await page.mouse.move(1, 1);
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: `${OUT}/09-b2-scope-quality.png`, clip: { x: 280, y: 0, width: 1080, height: 260 } });
 });

@@ -4,7 +4,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { PickSelect } from "@/components/PickSelect";
 import { useState } from "react";
 import { TraceChain } from "@/components/TraceChain";
 import { jobStages, type Job, type JobDo, type RunLike } from "@/lib/jobs";
@@ -28,19 +27,21 @@ const pct = (r: number) => `${(r * 100).toFixed(1).replace(".", ",")}%`;
  * few closed jobs the panel says it cannot yet show a rate under the target.
  */
 export function QualityPanel({
+  repo: scopeRepo,
   jobs,
   jobRuns,
   onDo,
   monitoredRepos,
 }: {
+  /** The repo the Agents view's scope picks, or null for every repo. */
+  repo: string | null;
   jobs: Job[];
   jobRuns: RunLike[];
   onDo: (job: Job, d: JobDo) => void;
   monitoredRepos?: string[];
 }) {
   const [days, setDays] = useState<(typeof WINDOWS)[number]>(30);
-  const [repo, setRepo] = useState("");
-  const repos = [...new Set(jobs.map((j) => j.repo))];
+  const repo = scopeRepo ?? "";
   const q = quality(jobs, Date.now(), days, repo || undefined);
   const over = q.rate !== null && q.rate > TARGET;
   /** Jobs whose trace is shown: the open ones by default, and any the user opened. */
@@ -67,13 +68,6 @@ export function QualityPanel({
           value={String(days)}
           onChange={(v) => setDays(Number(v) as (typeof WINDOWS)[number])}
           options={WINDOWS.map((d) => [String(d), tr("{n} ngày", { n: d })] as const)}
-        />
-        <PickSelect
-          label={tr("Repo")}
-          className="w-48"
-          value={repo}
-          onChange={setRepo}
-          options={[["", tr("Tất cả repo")], ...repos.map((r) => [r, basename(r)] as const)]}
         />
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3">
