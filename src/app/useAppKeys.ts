@@ -27,7 +27,7 @@ export type AppKeys = {
   setActiveId: (id: string) => void;
   selectTab: (tab: Tab) => void;
   closeTab: (id: string) => void;
-  splitPane: (preset: Preset | undefined, from: Tab) => void;
+  splitPane: (preset: Preset | undefined, from: Tab, side?: "right" | "bottom") => void;
   openAsk: () => void;
   openSettings: (section?: Section) => void;
   reloadApp: () => void;
@@ -99,6 +99,8 @@ export function useAppKeys(k: AppKeys) {
       k.setNewPaneOpen(true);
     } else if (e.code === "KeyD" && k.active) {
       k.splitPane(k.shellPreset, k.active);
+    } else if (e.code === "KeyE" && k.active) {
+      k.splitPane(k.shellPreset, k.active, "bottom");
     } else if (e.code === "KeyF" && k.activeId) {
       k.setSearchOpen(true);
     } else if (digit && (isMac ? e.shiftKey : e.altKey) && k.runQuick(Number(digit[1]))) {

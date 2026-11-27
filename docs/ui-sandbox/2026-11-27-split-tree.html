@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Split Tree Panes</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+:root { --bg:#0b1012; --panel:#0d1316; --card:#0f1619; --line:#ffffff14; --line2:#ffffff24; --text:#e6eeee; --mut:#8a9a9c; --acc:#3ec9b0; --wt:#8b7cf5; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; }
+:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--acc); }
+.top { display: flex; gap: 8px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.top h1 { font-size: 14px; margin: 0 12px 0 0; font-weight: 600; }
+.btn { border: 1px solid var(--line2); border-radius: 8px; padding: 4px 10px; color: var(--mut); font-size: 12.5px; }
+.btn:hover { color: var(--text); border-color: var(--acc); }
+.note { padding: 8px 16px; color: var(--mut); font-size: 12.5px; border-bottom: 1px solid var(--line); }
+.note b { color: var(--text); font-weight: 500; }
+#root { position: absolute; top: 92px; left: 0; right: 0; bottom: 0; padding: 14px; }
+.split { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.split.row { flex-direction: row; } .split.col { flex-direction: column; }
+.kid { position: relative; min-width: 0; min-height: 0; display: flex; }
+.div { flex: none; position: relative; }
+.row > .div { width: 14px; cursor: col-resize; } .col > .div { height: 14px; cursor: row-resize; }
+.div::after { content: ""; position: absolute; border-radius: 2px; transition: background .12s; }
+.row > .div::after { top: 0; bottom: 0; left: 6px; width: 2px; } .col > .div::after { left: 0; right: 0; top: 6px; height: 2px; }
+.div:hover::after, .div.on::after { background: var(--acc); }
+.pane { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line2); border-radius: 14px; overflow: hidden; }
+.pane.focus { border-color: var(--acc); }
+.ph { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: grab; user-select: none; }
+.ph .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph .b { font-size: 11px; color: var(--wt); border: 1px solid #8b7cf555; border-radius: 6px; padding: 0 6px; }
+.ph button { color: var(--mut); padding: 2px 5px; border-radius: 5px; font-size: 12px; } .ph button:hover { color: var(--text); background: #ffffff10; }
+.body { flex: 1; padding: 12px 16px; font: 12.5px/1.5 "Geist Mono", monospace; color: var(--mut); overflow: hidden; }
+.body .cur { display: inline-block; width: 7px; height: 14px; border: 1px solid var(--acc); vertical-align: -2px; }
+.size { position: absolute; right: 8px; bottom: 6px; font: 11px "Geist Mono", monospace; color: #ffffff40; }
+.drop { position: absolute; inset: 0; pointer-events: none; }
+.drop i { position: absolute; background: #3ec9b033; border: 2px solid var(--acc); border-radius: 12px; transition: all .08s; }
+.ghost { position: fixed; pointer-events: none; z-index: 50; padding: 4px 10px; border-radius: 8px; background: var(--acc); color: #04201b; font-weight: 500; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Split tree: lưới pane linh hoạt</h1>
+  <button class="btn" id="reset">Reset (3 pane)</button>
+  <button class="btn" id="sr">Chia phải pane đang chọn</button>
+  <button class="btn" id="sd">Chia xuống pane đang chọn</button>
+  <button class="btn" id="eq">Chia đều tất cả</button>
+</div>
+<div class="note"><b>Thử:</b> kéo divider (mỗi nhánh đổi cỡ riêng) · bấm đúp divider để chia đều nhánh đó · kéo tiêu đề pane thả vào <b>mép</b> pane khác để ghép trái/phải/trên/dưới, thả vào <b>giữa</b> để đổi chỗ · ✕ đóng pane, nhánh tự gộp.</div>
+<div id="root"></div>
+<script>
+// Layout = tree. Leaf: {pane:id}. Branch: {dir:'row'|'col', kids:[node], sizes:[fractions summing to 1]}
+const MIN = 0.08, MAXP = 16;
+let seq = 0, focus = null, tree;
+const leaf = () => ({ pane: ++seq });
+function reset() { seq = 0; const a = leaf(), b = leaf(), c = leaf(); tree = { dir: 'row', kids: [a, { dir: 'col', kids: [b, c], sizes: [.5, .5] }], sizes: [.4, .6] }; focus = 3; render(); }
+const count = (n) => n.pane ? 1 : n.kids.reduce((s, k) => s + count(k), 0);
+function parentOf(n, id, p = null, i = -1) { if (n.pane === id) return { p, i }; if (n.kids) for (let j = 0; j < n.kids.length; j++) { const r = parentOf(n.kids[j], id, n, j); if (r) return r; } return null; }
+// Insert `nw` beside pane `id` on `side` (left/right/top/bottom). Same direction: add a sibling; else wrap the leaf.
+function insert(id, nw, side) {
+  const dir = side === 'left' || side === 'right' ? 'row' : 'col', after = side === 'right' || side === 'bottom';
+  const { p, i } = parentOf(tree, id);
+  const target = p ? p.kids[i] : tree;
+  if (p && p.dir === dir) { const half = p.sizes[i] / 2; p.sizes[i] = half; p.kids.splice(i + after, 0, nw); p.sizes.splice(i + after, 0, half); return; }
+  const br = { dir, kids: after ? [target, nw] : [nw, target], sizes: [.5, .5] };
+  if (p) p.kids[i] = br; else tree = br;
+}
+function remove(id) {
+  const { p, i } = parentOf(tree, id); if (!p) return false;
+  const gone = p.sizes[i]; p.kids.splice(i, 1); p.sizes.splice(i, 1);
+  p.sizes = p.sizes.map((s) => s / (1 - gone));
+  if (p.kids.length === 1) { // collapse: the lone child takes the branch's place
+    const only = p.kids[0]; Object.keys(p).forEach((k) => delete p[k]); Object.assign(p, only);
+  }
+  flatten(tree); return true;
+}
+// A branch inside a branch of the same direction merges into it, keeping sizes.
+function flatten(n) { if (!n.kids) return; n.kids.forEach(flatten);
+  for (let j = n.kids.length - 1; j >= 0; j--) { const k = n.kids[j]; if (k.dir === n.dir) { const s = n.sizes[j]; n.kids.splice(j, 1, ...k.kids); n.sizes.splice(j, 1, ...k.sizes.map((x) => x * s)); } } }
+function equalize(n) { if (!n.kids) return; n.sizes = n.kids.map(() => 1 / n.kids.length); n.kids.forEach(equalize); }
+const lines = ['ikeha@192 test-bench % <span class="cur"></span>', 'claude › Idle · Haiku 5.5', 'npm run dev — ready on :5173', 'git log --oneline | head'];
+function paneEl(id) {
+  const el = document.createElement('div'); el.className = 'pane' + (focus === id ? ' focus' : ''); el.dataset.id = id;
+  el.innerHTML = `<div class="ph"><span class="t">test-bench (${id})</span><span class="b">main</span><button data-a="r" title="Chia phải">⇥</button><button data-a="d" title="Chia xuống">⤓</button><button data-a="x" title="Đóng">✕</button></div><div class="body">${lines[(id - 1) % lines.length]}</div><span class="size"></span>`;
+  el.addEventListener('pointerdown', () => { if (focus !== id) { focus = id; document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('focus', +p.dataset.id === id)); } });
+  el.querySelector('[data-a=r]').onclick = () => split(id, 'right');
+  el.querySelector('[data-a=d]').onclick = () => split(id, 'bottom');
+  el.querySelector('[data-a=x]').onclick = () => { if (remove(id)) render(); };
+  el.querySelector('.ph').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; dragPane(e, id); });
+  return el;
+}
+function split(id, side) { if (count(tree) >= MAXP) return alert('Tối đa 16 pane'); const n = leaf(); insert(id, n, side); focus = n.pane; render(); }
+function build(n) {
+  if (n.pane) return paneEl(n.pane);
+  const el = document.createElement('div'); el.className = 'split ' + n.dir;
+  n.kids.forEach((k, j) => {
+    if (j) el.appendChild(divider(n, j, el));
+    const w = document.createElement('div'); w.className = 'kid'; w.style.flex = `${n.sizes[j]} 1 0`; w.appendChild(build(k)); el.appendChild(w);
+  });
+  return el;
+}
+function divider(n, j, box) {
+  const d = document.createElement('div'); d.className = 'div';
+  d.ondblclick = () => { n.sizes = n.kids.map(() => 1 / n.kids.length); render(); };
+  d.onpointerdown = (e) => {
+    e.preventDefault(); d.setPointerCapture(e.pointerId); d.classList.add('on');
+    const r = box.getBoundingClientRect(), row = n.dir === 'row', gaps = (n.kids.length - 1) * 14, total = (row ? r.width : r.height) - gaps;
+    const lo = n.sizes.slice(0, j - 1).reduce((a, b) => a + b, 0), hi = lo + n.sizes[j - 1] + n.sizes[j];
+    d.onpointermove = (ev) => {
+      const at = ((row ? ev.clientX - r.left : ev.clientY - r.top) - (j - 1) * 14 - 7) / total;
+      const c = Math.min(hi - MIN, Math.max(lo + MIN, at)); n.sizes[j - 1] = c - lo; n.sizes[j] = hi - c;
+      const kids = box.querySelectorAll(':scope > .kid'); kids[j - 1].style.flex = `${n.sizes[j - 1]} 1 0`; kids[j].style.flex = `${n.sizes[j]} 1 0`; sizes();
+    };
+    d.onpointerup = () => { d.onpointermove = null; d.classList.remove('on'); };
+  };
+  return d;
+}
+function zone(r, x, y) { const fx = (x - r.left) / r.width, fy = (y - r.top) / r.height; const m = Math.min(fx, 1 - fx, fy, 1 - fy); if (m > .28) return 'center'; return m === fx ? 'left' : m === 1 - fx ? 'right' : m === fy ? 'top' : 'bottom'; }
+const box = { left: 'inset:0 50% 0 0', right: 'inset:0 0 0 50%', top: 'inset:0 0 50% 0', bottom: 'inset:50% 0 0 0', center: 'inset:20%' };
+function dragPane(e, id) {
+  const sx = e.clientX, sy = e.clientY; let ghost, hit;
+  const move = (ev) => {
+    if (!ghost && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+    if (!ghost) { ghost = document.createElement('div'); ghost.className = 'ghost'; ghost.textContent = `test-bench (${id})`; document.body.appendChild(ghost); }
+    ghost.style.left = ev.clientX + 12 + 'px'; ghost.style.top = ev.clientY + 12 + 'px';
+    document.querySelectorAll('.drop').forEach((x) => x.remove()); hit = null;
+    const p = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.pane'); if (!p || +p.dataset.id === id) return;
+    const z = zone(p.getBoundingClientRect(), ev.clientX, ev.clientY); hit = { to: +p.dataset.id, z };
+    const o = document.createElement('div'); o.className = 'drop'; o.innerHTML = `<i style="${box[z]}"></i>`; p.appendChild(o);
+  };
+  const up = () => {
+    removeEventListener('pointermove', move); removeEventListener('pointerup', up); ghost?.remove(); document.querySelectorAll('.drop').forEach((x) => x.remove());
+    if (!hit) return;
+    if (hit.z === 'center') { const a = parentOf(tree, id), b = parentOf(tree, hit.to); a.p.kids[a.i].pane = hit.to; b.p.kids[b.i].pane = id; }
+    else { remove(id); insert(hit.to, { pane: id }, hit.z); flatten(tree); }
+    focus = id; render();
+  };
+  addEventListener('pointermove', move); addEventListener('pointerup', up);
+}
+function sizes() { document.querySelectorAll('.pane').forEach((p) => { const r = p.getBoundingClientRect(); p.querySelector('.size').textContent = `~${Math.round(r.width / 7.8)}×${Math.round((r.height - 40) / 19)}`; }); }
+function render() { const root = document.getElementById('root'); root.innerHTML = ''; root.appendChild(build(tree)); sizes(); }
+document.getElementById('reset').onclick = reset;
+document.getElementById('sr').onclick = () => focus && split(focus, 'right');
+document.getElementById('sd').onclick = () => focus && split(focus, 'bottom');
+document.getElementById('eq').onclick = () => { equalize(tree); render(); };
+addEventListener('resize', sizes);
+reset();
+</script>
+</body>
+</html>

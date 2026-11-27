@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { Splits } from "@/components/PaneDividers";
+import { mapTree, type PaneNode } from "@/lib/paneTree";
 import { tr } from "@/lib/i18n";
 import { resumeCommand, snapshot, type SavedSession } from "@/lib/session";
 import type { AgentInfo, Preset, Tab } from "@/types";
@@ -11,7 +11,7 @@ type Deps = {
   activeId: string | null;
   agents: Record<string, AgentInfo>;
   grid: boolean;
-  paneSplits: Record<string, Splits>;
+  paneTree: PaneNode | null;
   panes: string[];
   /** Creation counter for `Tab.seq`. */
   nextSeq: React.RefObject<number>;
@@ -20,7 +20,7 @@ type Deps = {
   setRepo: (repo: string | null) => void;
   setActiveId: (id: string | null) => void;
   setGrid: (on: boolean) => void;
-  setPaneSplits: (splits: Record<string, Splits>) => void;
+  setPaneTree: (tree: PaneNode | null) => void;
   setPanes: (ids: string[]) => void;
   setError: (message: string | null) => void;
 };
@@ -61,7 +61,7 @@ export function useSessionStore(d: Deps) {
         d.setRepo(current.repo);
         d.setActiveId(current.id);
         d.setGrid(saved.grid === true);
-        d.setPaneSplits(saved.splits ?? {});
+        d.setPaneTree(mapTree(saved.tree ?? null, (i) => opened[i]?.id ?? null));
         d.setPanes((saved.panes ?? []).flatMap((i) => (opened[i] ? [opened[i].id] : [])));
       })
       .catch((e) => {
@@ -73,7 +73,7 @@ export function useSessionStore(d: Deps) {
   }, [d.presets]);
 
   // Nothing is saved before the restore above has run.
-  const sessionJson = JSON.stringify(snapshot(d.rawTabs, d.activeId, d.agents, { grid: d.grid, splits: d.paneSplits, paneIds: d.panes }));
+  const sessionJson = JSON.stringify(snapshot(d.rawTabs, d.activeId, d.agents, { grid: d.grid, tree: d.paneTree, paneIds: d.panes }));
   useEffect(() => {
     if (ready) invoke("save_session", { json: sessionJson }).catch(console.error);
   }, [ready, sessionJson]);

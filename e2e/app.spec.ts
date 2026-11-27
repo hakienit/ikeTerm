@@ -1737,15 +1737,15 @@ test("grid panes resize by dragging a divider, keep their ratio when the window 
   const widths = async () => await panes.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width));
   const [left0, right0] = await widths();
   expect(Math.abs(left0 - right0)).toBeLessThan(2);
-  // Drag the column divider 150px to the right.
+  // Drag the column divider 60px to the right (both panes still above their minimum in the smaller window below).
   const divider = page.getByRole("separator", { name: "Đổi độ rộng pane" });
   const box = (await divider.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + 100);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + 150, box.y + 100, { steps: 5 });
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + 100, { steps: 5 });
   await page.mouse.up();
   const [left1, right1] = await widths();
-  expect(left1).toBeGreaterThan(left0 + 140);
+  expect(left1).toBeGreaterThan(left0 + 50);
   const ratio = left1 / (left1 + right1);
   // A smaller window keeps the ratio while the panes still fit side by side.
   await page.setViewportSize({ width: 1100, height: 700 });
@@ -2475,6 +2475,62 @@ test("right-click offers Rename, and the sidebar row renames on double-click", a
   await expect(page.getByRole("textbox", { name: "Tên tab" })).toHaveValue("from menu");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("textbox", { name: "Tên tab" })).toHaveCount(0);
+});
+
+test("Cmd+E splits down, a pane dropped on another's edge goes beside it, and a closed pane's branch closes up", async ({ page }) => {
+  await boot(page);
+  const box = async (i: number) => (await panes(page).nth(i).boundingBox())!;
+  await page.keyboard.press(`${mod}+d`);
+  await page.keyboard.press(`${mod}+e`);
+  await expect(panes(page)).toHaveCount(3);
+  // Shell (3) sits under Shell (2); Shell keeps the full height on the left.
+  const [a, b, c] = [await box(0), await box(1), await box(2)];
+  expect(Math.abs(b.x - c.x)).toBeLessThan(2);
+  expect(c.y).toBeGreaterThan(b.y + b.height);
+  expect(Math.abs(a.height - (c.y + c.height - b.y))).toBeLessThan(2);
+  await expect(page.getByRole("separator", { name: "Đổi độ rộng pane" })).toHaveCount(1);
+  await expect(page.getByRole("separator", { name: "Đổi độ cao pane" })).toHaveCount(1);
+  await expect.poll(async () => (await savedSession(page))?.tree).toMatchObject({ dir: "row", kids: [{ pane: 0 }, { dir: "col" }] });
+
+  // Shell (3) dropped on Shell's left band: three side by side, with a preview of where it lands.
+  const h = (await panes(page).nth(2).locator("[data-pane-header]").boundingBox())!;
+  await page.mouse.move(h.x + 40, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(a.x + 12, a.y + a.height / 2, { steps: 8 });
+  await expect(panes(page).nth(0).locator("[data-drop-zone=left]")).toBeVisible();
+  await page.mouse.up();
+  const after = await Promise.all([0, 1, 2].map(box));
+  expect(after[2].x).toBeLessThan(after[0].x);
+  expect(after[0].x).toBeLessThan(after[1].x);
+  for (const r of after) expect(Math.abs(r.y - after[0].y)).toBeLessThan(2);
+  expect(await callsTo(page, "pty_spawn")).toHaveLength(3);
+
+  // Closing Shell (3) gives its room back: two panes, half and half.
+  await page.getByRole("button", { name: "Đóng Shell (3)" }).click();
+  await expect(panes(page)).toHaveCount(2);
+  const [l, r] = [await box(0), await box(1)];
+  expect(Math.abs(l.width - r.width)).toBeLessThan(2);
+});
+
+test("dragging across the gap between panes selects no text", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press(`${mod}+d`);
+  await expect(panes(page)).toHaveCount(2);
+  const [a, b] = [(await panes(page).nth(0).boundingBox())!, (await panes(page).nth(1).boundingBox())!];
+  const gap = (a.x + a.width + b.x) / 2;
+  await page.mouse.move(gap, a.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(a.x + 20, a.y + a.height - 5, { steps: 6 });
+  await page.mouse.move(b.x + b.width - 20, b.y + b.height - 5, { steps: 6 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => window.getSelection()?.isCollapsed ?? true)).toBe(true);
+  // A double-click on the gap (which selects a word or a paragraph) paints nothing either.
+  await page.mouse.dblclick(gap, a.y + a.height / 2);
+  expect(await page.evaluate(() => window.getSelection()?.isCollapsed ?? true)).toBe(true);
+  // Select all in the window (focus outside a terminal) leaves the panes unselected too.
+  await page.locator("[data-pane-grid]").click({ position: { x: 4, y: 4 } });
+  await page.keyboard.press(`${mod}+a`);
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).not.toContain("Shell (2)");
 });
 
 test("a session saved with numbered titles opens with automatic names and no clash", async ({ page }) => {
@@ -3927,23 +3983,33 @@ test("an error shows as a toast in the bottom-right corner that does not move th
   await expect(toast).toHaveCount(0);
 });
 
-test("a narrow window stacks the panes in one column and scrolls, so no pane gets too small", async ({ page }) => {
+test("a small window keeps the split layout and fits every pane in it, without scrolling", async ({ page }) => {
   await boot(page);
   await openClaudeTab(page);
   await page.keyboard.press(`${mod}+d`);
   await page.keyboard.press(`${mod}+d`);
   await page.keyboard.press(`${mod}+d`);
   await expect(panes(page)).toHaveCount(4);
-  const widths = async () => (await panes(page).evaluateAll((els) => els.map((e) => e.getBoundingClientRect()))).map((r) => [r.width, r.height]);
-  // Wide: the usual 2x2 grid.
-  expect(new Set(await panes(page).evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().x)))).size).toBe(2);
-  await page.setViewportSize({ width: 700, height: 600 });
-  await expect.poll(async () => new Set(await panes(page).evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().x)))).size).toBe(1);
-  for (const [w, h] of await widths()) expect(w >= 300 && h >= 200, `${w}x${h}`).toBe(true);
+  const rects = () => panes(page).evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+  const columns = async () => new Set((await rects()).map((r) => Math.round(r.x))).size;
+  const wide = await columns();
+  expect(wide).toBeGreaterThan(1);
+  const dividers = await page.locator("main [role=separator]").count();
   const grid = page.locator("[data-pane-grid]");
-  expect(await grid.evaluate((g) => g.scrollHeight > g.clientHeight)).toBe(true);
-  // Split handles belong to the full grid, so they leave while the panes are stacked.
-  await expect(page.locator("main [role=separator]")).toHaveCount(0);
+  const inside = async () => {
+    const g = (await grid.boundingBox())!;
+    return (await rects()).every((r) => r.x >= g.x && r.y >= g.y && r.right <= g.x + g.width + 1 && r.bottom <= g.y + g.height + 1);
+  };
+  // A pane dragged small takes room back from its neighbours while the window is small.
+  await page.setViewportSize({ width: 1000, height: 600 });
+  await expect.poll(inside).toBe(true);
+  for (const r of await rects()) expect(r.height >= 199, `${r.width}x${r.height}`).toBe(true);
+  // Too small for every pane at its minimum: all shrink alike, still in the window, no scroll.
+  await page.setViewportSize({ width: 700, height: 500 });
+  await expect.poll(inside).toBe(true);
+  expect(await grid.evaluate((g) => g.scrollWidth <= g.clientWidth && g.scrollHeight <= g.clientHeight)).toBe(true);
+  expect(await columns()).toBe(wide);
+  await expect(page.locator("main [role=separator]")).toHaveCount(dividers);
 });
 
 test("dragging a pane divider resizes the terminals once, when the drag ends", async ({ page }) => {

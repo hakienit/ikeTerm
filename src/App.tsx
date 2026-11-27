@@ -70,7 +70,8 @@ import { terminals } from "@/lib/terminals";
 import { useAgents, useSessionInfo, useSessionActivity, useShellInfo, useTabUsage } from "@/lib/tracking";
 import { withLabels } from "@/lib/tabName";
 import { cn } from "@/lib/utils";
-import { PaneDividers, type Splits } from "@/components/PaneDividers";
+import { PaneDividers } from "@/components/PaneDividers";
+import type { PaneNode, Rect, Side } from "@/lib/paneTree";
 import { EmptyWorkspace } from "@/app/EmptyWorkspace";
 import { Pane } from "@/app/Pane";
 import { StatusFooter } from "@/app/StatusFooter";
@@ -79,7 +80,7 @@ import { useAutoBranches } from "@/app/useAutoBranches";
 import { useBackgroundWork } from "@/app/useBackgroundWork";
 import { useMemoryWatch } from "@/app/useMemoryWatch";
 import { useMonitorBridge } from "@/app/useMonitorBridge";
-import { MAX_PANES, usePaneGrid } from "@/app/usePaneGrid";
+import { MAX_PANES, fitSide, usePaneGrid } from "@/app/usePaneGrid";
 import { usePaneDrag } from "@/app/usePaneDrag";
 import { useQueuedPrompts } from "@/app/useQueuedPrompts";
 import { useStoredToggle } from "@/app/useStoredToggle";
@@ -102,6 +103,8 @@ import {
 } from "@/types";
 
 const isMac = navigator.platform.startsWith("Mac");
+/** A lone pane fills the grid's box. */
+const FULL: Rect = { x: [0, 0], y: [0, 0], w: [1, 0], h: [1, 0] };
 // Monitor prompts follow the app language; custom commands run in PowerShell on Windows.
 setTranslator(tr);
 setPlatform(navigator.platform.startsWith("Win"));
@@ -137,8 +140,8 @@ export default function App() {
   /** Tabs in the pane grid, in pane order: any worktree of any repo. Empty: the selected repo's tabs. */
   const [panes, setPanes] = useState<string[]>([]);
   const [newPaneOpen, setNewPaneOpen] = useState(false);
-  /** Divider positions of the pane grid, per layout. Saved with the session. */
-  const [paneSplits, setPaneSplits] = useState<Record<string, Splits>>({});
+  /** Where each pane of the grid sits: a split tree of tab ids. Saved with the session. */
+  const [paneTree, setPaneTree] = useState<PaneNode | null>(null);
   const [view, setView] = useState<View>("terminal");
   const { worktrees, refreshWorktrees, worktreeStatus, worktreeDisk } = useWorktrees(recent);
   const [postCreate, setPostCreate] = useState("");
@@ -229,7 +232,7 @@ export default function App() {
     activeId,
     agents,
     grid,
-    paneSplits,
+    paneTree,
     panes,
     nextSeq,
     addTab: (preset) => addTab(preset),
@@ -237,7 +240,7 @@ export default function App() {
     setRepo,
     setActiveId,
     setGrid,
-    setPaneSplits,
+    setPaneTree,
     setPanes,
     setError,
   });
@@ -309,15 +312,17 @@ export default function App() {
     return tab.id;
   }
 
-  /** Splits a pane: a new tab beside `from`, in its worktree, with the grid on. The grid holds MAX_PANES (4×4). */
-  function splitPane(preset: Preset | undefined, from: Tab) {
+  /** Splits a pane: a new tab beside `from` (on `side`, or the other way when the pane is too small), in its worktree, with the grid on. The grid holds MAX_PANES. */
+  function splitPane(preset: Preset | undefined, from: Tab, side: Side = "right") {
     if (!preset) return;
     if (tabs.filter((t) => t.repo === from.repo).length >= MAX_PANES) {
       setError(tr("Tối đa {max} pane (lưới 4×4). Đóng bớt tab rồi chia tiếp.", { max: MAX_PANES }));
       return;
     }
+    const placeSide = fitSide(from.id, side);
     setGrid(true);
-    addTab(preset, from.repo, from.cwd);
+    const id = addTab(preset, from.repo, from.cwd);
+    hintRef.current = { id, near: from.id, side: placeSide };
   }
 
   /**
@@ -1081,15 +1086,15 @@ export default function App() {
   // Branch of the active tab's worktree, for the top bar.
   const activeWorktree = active && repo ? worktrees[repo]?.find((w) => w.path === (tabDir(active) ?? "")) : undefined;
   const branch = (activeWorktree ?? (repo ? worktrees[repo]?.find((w) => w.isMain) : undefined))?.branch ?? null;
-  const { mainRef, visible, fitted, scrolls, reflowed, splits, setSplits, gridStyle, visibleRef, gridRef } = usePaneGrid(
+  const { visible, tree, shape, boxRef, hintRef, movePane, swapPanes, visibleRef, gridRef } = usePaneGrid(
     tabs,
     shown,
     active,
     grid,
     panes,
     setPanes,
-    paneSplits,
-    setPaneSplits,
+    paneTree,
+    setPaneTree,
   );
   const { drag, sideDrag, startPaneDrag, dragFromSidebar } = usePaneDrag({
     grid,
@@ -1102,6 +1107,9 @@ export default function App() {
     setRepo,
     setActiveId,
     setError,
+    movePane,
+    swapPanes,
+    hintRef,
   });
   // Model, effort and context of the agent sessions on screen, for the pane headers and the status bar.
   const sessionInfo = useSessionInfo(visible.flatMap((t) => (agents[t.id]?.sessionId ? [agents[t.id].sessionId!] : [])));
@@ -1238,18 +1246,18 @@ export default function App() {
               </Alert>
             )}
             {searchOpen && activeId && <SearchBar key={activeId} tabId={activeId} onClose={() => setSearchOpen(false)} />}
-            <main ref={mainRef} className="relative min-h-0 flex-1">
-              {visible.length > 1 && !reflowed && <PaneDividers splits={splits} onChange={setSplits} rowsRightOnly={visible.length === 3} />}
+            <main className="relative min-h-0 flex-1">
               {/* `isolate` keeps xterm's z-indexed layers (the WebGL link canvas) under the Agents board, which would otherwise eat its clicks. */}
               <div
                 data-pane-grid
                 className={cn(
-                  "absolute inset-0 isolate grid gap-3.5 p-3.5",
-                  scrolls && "overflow-y-auto",
+                  // Text selection stays inside a terminal (xterm draws its own): a drag or Select All never paints the panes' chrome.
+                  "absolute inset-0 isolate p-3.5 select-none",
                   sideDrag?.grid && !sideDrag.over && "outline-2 -outline-offset-8 outline-primary outline-dashed",
                 )}
-                style={gridStyle}
               >
+                <div ref={boxRef} className="relative size-full">
+                {shape && tree && <PaneDividers tree={tree} dividers={shape.dividers} onChange={setPaneTree} />}
                 {tabs.map((t) => {
                   const index = visible.findIndex((v) => v.id === t.id);
                   return (
@@ -1258,7 +1266,7 @@ export default function App() {
                       tab={t}
                       index={index}
                       count={visible.length}
-                      tall={index === 0 && visible.length === 3 && !fitted}
+                      rect={shape?.panes.get(t.id) ?? FULL}
                       active={t.id === activeId}
                       grid={grid}
                       worktrees={t.repo ? (worktrees[t.repo] ?? []) : []}
@@ -1273,7 +1281,7 @@ export default function App() {
                       trace={traces[t.id]}
                       dragging={!!drag}
                       dragged={drag?.from === t.id}
-                      dropTarget={drag?.over === t.id || sideDrag?.over === t.id}
+                      dropZone={drag?.over === t.id ? drag.zone : sideDrag?.over === t.id ? sideDrag.zone : null}
                       presets={presets}
                       shellPreset={shellPreset}
                       onActivate={() => setActiveId(t.id)}
@@ -1285,12 +1293,13 @@ export default function App() {
                       onTrace={(trace) => setTrace(t.id, trace)}
                       onPatch={(patch) => patchTab(t.id, patch)}
                       onClose={() => void closeTab(t.id)}
-                      onSplit={(p) => splitPane(p, t)}
+                      onSplit={(p, side) => splitPane(p, t, side)}
                       onToggleGrid={() => setGrid((g) => !g)}
                       onLeaveGrid={() => setPanes(visible.filter((v) => v.id !== t.id).map((v) => v.id))}
                     />
                   );
                 })}
+                </div>
               </div>
               {view === "agents" && (
                 <AgentsBoard

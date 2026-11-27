@@ -1,16 +1,36 @@
 import { useEffect, useRef, useState } from "react";
-import { usePaneSplits, type Splits } from "@/components/PaneDividers";
+import { PANE_MIN_H, PANE_MIN_W, GAP, fit, layout, leaves, move, swap, sync, type Hint, type PaneNode, type Side, type Zone } from "@/lib/paneTree";
 import type { Tab } from "@/types";
 
-/** Panes the grid holds (4×4). */
+/** Panes the grid holds. */
 export const MAX_PANES = 16;
-/** Smallest pane the grid lays out, in px: about 40 columns and 10 rows of a 13 px terminal. */
-const PANE_MIN_W = 320;
-const PANE_MIN_H = 200;
+
+const paneBox = (id: string) => document.querySelector(`[data-pane="${CSS.escape(id)}"]`)?.getBoundingClientRect();
+
+/** The side a split of pane `id` takes: the one asked for while two minimum panes fit that way, else the way with more room. */
+export function fitSide(id: string, side: Side): Side {
+  const r = paneBox(id);
+  if (!r) return side;
+  const row = r.width / (2 * PANE_MIN_W + GAP);
+  const col = r.height / (2 * PANE_MIN_H + GAP);
+  if ((side === "right" ? row : col) >= 1) return side;
+  return row >= col ? "right" : "bottom";
+}
+
+/** A pane with no place asked for goes beside the biggest pane, along its longer side counted in minimum panes. */
+function biggest(tree: PaneNode): { near: string; side: Side } {
+  let best = { near: leaves(tree).at(-1)!, side: "right" as Side, area: -1 };
+  for (const id of leaves(tree)) {
+    const r = paneBox(id);
+    if (r && r.width * r.height > best.area)
+      best = { near: id, side: r.width / PANE_MIN_W >= r.height / PANE_MIN_H ? "right" : "bottom", area: r.width * r.height };
+  }
+  return best;
+}
 
 /**
- * The pane grid's layout: which tabs are on screen, how many columns and rows, and the CSS grid template. The grid
- * shows the chosen panes (or the repo's tabs) side by side, up to MAX_PANES; otherwise only the active tab.
+ * The pane grid's layout: which tabs are on screen and where. The grid shows the chosen panes (or the repo's tabs) up to
+ * MAX_PANES, placed by a split tree (`lib/paneTree`); otherwise only the active tab.
  */
 export function usePaneGrid(
   tabs: Tab[],
@@ -19,29 +39,16 @@ export function usePaneGrid(
   grid: boolean,
   panes: string[],
   setPanes: (ids: string[]) => void,
-  paneSplits: Record<string, Splits>,
-  setPaneSplits: React.Dispatch<React.SetStateAction<Record<string, Splits>>>,
+  paneTree: PaneNode | null,
+  setPaneTree: (tree: PaneNode | null) => void,
 ) {
   /** What is on screen and whether the grid is on, for handlers that run outside a render. */
   const visibleRef = useRef<string[]>([]);
   const gridRef = useRef(false);
   /** The pane that had focus last, which a tab picked from outside the grid replaces. */
   const lastPane = useRef<string | null>(null);
-  // Size of the pane area, so the grid can drop columns before panes get too small.
-  const mainRef = useRef<HTMLElement>(null);
-  // Only how many columns and rows fit is kept, so dragging the window or a panel re-renders the app only when that changes.
-  const [fit, setFit] = useState({ cols: 0, rows: 0 });
-  useEffect(() => {
-    const el = mainRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => {
-      const cols = Math.max(1, Math.floor((e.contentRect.width - 14) / (PANE_MIN_W + 14)));
-      const rows = Math.max(1, Math.floor((e.contentRect.height - 14) / (PANE_MIN_H + 14)));
-      setFit((f) => (f.cols === cols && f.rows === rows ? f : { cols, rows }));
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  /** Where the next new pane goes (a split), until it is in the tree. */
+  const hintRef = useRef<Hint | null>(null);
   const byId = new Map(tabs.map((t) => [t.id, t]));
   const chosen = panes.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
   const visible = grid ? (chosen.length ? chosen.slice(0, MAX_PANES) : shown.slice(0, MAX_PANES)) : active ? [active] : [];
@@ -51,16 +58,6 @@ export function usePaneGrid(
     visible[slot >= 0 ? slot : Math.min(visible.length, MAX_PANES - 1)] = active;
   }
   if (grid && active) lastPane.current = active.id;
-  const n = visible.length;
-  // 1 column for 1 pane, 2 up to 4 panes, then the nearest square, at most 4. Three panes use
-  // the Deck layout: one tall pane on the left, two stacked on the right.
-  const fullCols = n <= 1 ? 1 : n <= 4 ? 2 : Math.min(4, Math.ceil(Math.sqrt(n)));
-  // A small window takes fewer columns, so no pane is narrower than PANE_MIN_W. Rows that do not fit scroll.
-  const cols = Math.min(fullCols, fit.cols || fullCols);
-  const fitted = cols < fullCols;
-  const rows = n === 3 && !fitted ? 2 : Math.max(1, Math.ceil(n / cols));
-  const scrolls = fit.rows > 0 && rows > fit.rows;
-  const reflowed = fitted || scrolls;
   // Keep that swap: the grid's panes follow what is on screen.
   const visibleIds = visible.map((t) => t.id).join();
   useEffect(() => {
@@ -68,10 +65,43 @@ export function usePaneGrid(
   }, [grid, visibleIds]);
   visibleRef.current = visible.map((t) => t.id);
   gridRef.current = grid;
-  const { splits, set: setSplits, template } = usePaneSplits(cols, rows, paneSplits, setPaneSplits);
-  // Split handles belong to the full grid; a reflowed grid has equal tracks and no handles.
-  const gridStyle = reflowed
-    ? { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(${PANE_MIN_H}px, 1fr))` }
-    : { gridTemplateColumns: template(splits.cols), gridTemplateRows: template(splits.rows) };
-  return { mainRef, visible, fitted, scrolls, reflowed, splits, setSplits, gridStyle, visibleRef, gridRef };
+  // The tree follows the grid's panes. With the grid off it is left alone, so turning the grid back on finds it.
+  const tree = grid ? sync(paneTree, visibleRef.current, hintRef.current, biggest) : null;
+  const treeRef = useRef(tree);
+  treeRef.current = tree;
+  useEffect(() => {
+    if (!grid || tree === paneTree) return;
+    if (hintRef.current && leaves(tree).includes(hintRef.current.id)) hintRef.current = null;
+    setPaneTree(tree);
+  }, [grid, tree]);
+  // Size of the panes' box, so a small window can fit the panes (see `fit`) instead of scrolling.
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => {
+      const { width: w, height: h } = e.contentRect;
+      setBox((b) => (Math.abs(b.w - w) < 1 && Math.abs(b.h - h) < 1 ? b : { w, h }));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const fitted = visible.length > 1 && tree ? (box.w > 0 ? fit(tree, box.w, box.h) : tree) : null;
+  const shape = fitted ? layout(fitted) : null;
+  /** Moves a pane onto another: beside it, or in its place. */
+  const movePane = (id: string, to: string, zone: Zone) => treeRef.current && setPaneTree(move(treeRef.current, id, to, zone));
+  const swapPanes = (a: string, b: string) => treeRef.current && setPaneTree(swap(treeRef.current, a, b));
+  return {
+    visible,
+    /** The tree as shown, fitted to the box; divider drags start from it. */
+    tree: fitted,
+    shape,
+    boxRef,
+    hintRef,
+    movePane,
+    swapPanes,
+    visibleRef,
+    gridRef,
+  };
 }

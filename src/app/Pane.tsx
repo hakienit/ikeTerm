@@ -1,4 +1,4 @@
-import { Activity, BellOff, Cpu, GitBranch, RotateCw, Sparkles, Square, X } from "lucide-react";
+import { Activity, BellOff, Columns2, Cpu, GitBranch, RotateCw, Rows2, Sparkles, Square, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { AgentDot, StatusPill, queueNote } from "@/components/AgentStatus";
@@ -6,7 +6,18 @@ import { TabIcon } from "@/components/sidebar/TabRow";
 import { basename, loadPrimary, primaryOf, tabDir, worktreeColor } from "@/lib/worktrees";
 import { TerminalView } from "@/components/TerminalView";
 import { Button } from "@/components/ui/button";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { css, type Rect, type Side, type Zone } from "@/lib/paneTree";
 import { tr } from "@/lib/i18n";
 import { contextWindow, modelName, resumeCommand, tokensText } from "@/lib/session";
 import { usageText, type SessionInfo } from "@/lib/tracking";
@@ -14,6 +25,13 @@ import { cn } from "@/lib/utils";
 import { needsYou, type AgentInfo, type Preset, type Tab, type TabUsage, type Worktree } from "@/types";
 
 const isMac = navigator.platform.startsWith("Mac");
+/** The half of a pane a drop on that side would fill. */
+const DROP_BOX: Record<Side, React.CSSProperties> = {
+  left: { left: 4, right: "50%", top: 4, bottom: 4 },
+  right: { left: "50%", right: 4, top: 4, bottom: 4 },
+  top: { left: 4, right: 4, top: 4, bottom: "50%" },
+  bottom: { left: 4, right: 4, top: "50%", bottom: 4 },
+};
 
 export type PaneProps = {
   tab: Tab;
@@ -21,8 +39,8 @@ export type PaneProps = {
   index: number;
   /** Panes on screen. */
   count: number;
-  /** First of three panes in the Deck layout: it spans both rows. */
-  tall: boolean;
+  /** Where the pane sits in the grid's box. */
+  rect: Rect;
   active: boolean;
   grid: boolean;
   /** The worktrees of the tab's repo, for its branch chip; shown only in a grid of more than one pane. */
@@ -39,7 +57,8 @@ export type PaneProps = {
   /** A pane is being dragged; this one is it; this one is where it would land. */
   dragging: boolean;
   dragged: boolean;
-  dropTarget: boolean;
+  /** Where a pane dropped here would land, or null when nothing is over this pane. */
+  dropZone: Zone | null;
   presets: Preset[];
   shellPreset: Preset | undefined;
   onActivate: () => void;
@@ -52,7 +71,7 @@ export type PaneProps = {
   onTrace: (trace: string | null) => void;
   onPatch: (patch: Partial<Tab>) => void;
   onClose: () => void;
-  onSplit: (preset: Preset) => void;
+  onSplit: (preset: Preset, side: Side) => void;
   onToggleGrid: () => void;
   onLeaveGrid: () => void;
 };
@@ -67,24 +86,31 @@ export function Pane(p: PaneProps) {
         <Card
           as="section"
           data-pane={t.id}
-          style={isShown ? { order: p.index } : undefined}
+          style={isShown ? { position: "absolute", left: css(p.rect.x), top: css(p.rect.y), width: css(p.rect.w), height: css(p.rect.h) } : undefined}
           onMouseDown={p.onActivate}
           className={cn(
-            "min-h-0 min-w-0 flex-col overflow-hidden bg-terminal",
+            "relative min-h-0 min-w-0 flex-col overflow-hidden bg-terminal",
             p.dragging && "select-none",
             p.dragged && "opacity-60",
-            p.dropTarget && "ring-2 ring-primary",
+            p.dropZone === "center" && "ring-2 ring-primary",
             isShown ? "flex" : "hidden",
-            p.tall && "row-span-2",
             p.active && p.count > 1 && "border-ring shadow-[inset_0_2px_0_var(--primary)]",
             needsYou(agent) && !p.active && "border-state-waiting shadow-[0_0_0_1px_var(--color-state-waiting)]",
           )}
         >
+          {p.dropZone && p.dropZone !== "center" && (
+            <div
+              aria-hidden
+              data-drop-zone={p.dropZone}
+              className="pointer-events-none absolute z-20 rounded-lg border-2 border-primary bg-primary/20"
+              style={{ left: "50%", right: "50%", top: "50%", bottom: "50%", ...DROP_BOX[p.dropZone] }}
+            />
+          )}
           <div
             data-pane-header
             onDoubleClick={(e) => !(e.target as HTMLElement).closest("button") && p.onRename()}
             onPointerDown={p.count > 1 ? p.onDragStart : undefined}
-            title={p.count > 1 ? tr("Kéo thả lên pane khác để đổi chỗ") : undefined}
+            title={p.count > 1 ? tr("Kéo lên mép pane khác để đặt cạnh nó, vào giữa để đổi chỗ") : undefined}
             className={cn(
               // A size container: as the pane narrows, model, usage and monitor info leave first, so the title, status and buttons keep fitting inside the padding.
               "@container flex h-[42px] shrink-0 items-center gap-2.5 overflow-hidden border-b bg-sidebar px-3.5 text-xs text-muted-foreground",
@@ -174,6 +200,30 @@ export function Pane(p: PaneProps) {
                 {tr("Mở lại")}
               </Button>
             )}
+            {p.shellPreset && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="@max-[560px]:hidden"
+                  aria-label={tr("Chia phải")}
+                  title={tr("Chia phải ({key})", { key: isMac ? "⌘D" : "Ctrl⇧D" })}
+                  onClick={() => p.onSplit(p.shellPreset!, "right")}
+                >
+                  <Columns2 />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="@max-[560px]:hidden"
+                  aria-label={tr("Chia xuống")}
+                  title={tr("Chia xuống ({key})", { key: isMac ? "⌘E" : "Ctrl⇧E" })}
+                  onClick={() => p.onSplit(p.shellPreset!, "bottom")}
+                >
+                  <Rows2 />
+                </Button>
+              </>
+            )}
             <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng {title}", { title: t.title })} onClick={p.onClose}>
               <X />
             </Button>
@@ -199,11 +249,22 @@ export function Pane(p: PaneProps) {
       </ContextMenuTrigger>
       <ContextMenuContent>
         {p.presets.map((preset) => (
-          <ContextMenuItem key={preset.name} onSelect={() => p.onSplit(preset)}>
+          <ContextMenuItem key={preset.name} onSelect={() => p.onSplit(preset, "right")}>
             {tr("Chia pane với {name}", { name: preset.name })}
             {preset === p.shellPreset && <ContextMenuShortcut>{isMac ? "⌘D" : "Ctrl⇧D"}</ContextMenuShortcut>}
           </ContextMenuItem>
         ))}
+        <ContextMenuSub>
+          <ContextMenuSubTrigger>{tr("Chia xuống")}</ContextMenuSubTrigger>
+          <ContextMenuSubContent>
+            {p.presets.map((preset) => (
+              <ContextMenuItem key={preset.name} onSelect={() => p.onSplit(preset, "bottom")}>
+                {preset.name}
+                {preset === p.shellPreset && <ContextMenuShortcut>{isMac ? "⌘E" : "Ctrl⇧E"}</ContextMenuShortcut>}
+              </ContextMenuItem>
+            ))}
+          </ContextMenuSubContent>
+        </ContextMenuSub>
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={p.onRename}>{tr("Đổi tên tab")}</ContextMenuItem>
         <ContextMenuItem onSelect={() => p.onPatch({ muted: !t.muted })}>

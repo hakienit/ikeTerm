@@ -1,4 +1,4 @@
-import type { Splits } from "@/components/PaneDividers";
+import { mapTree, type PaneNode } from "@/lib/paneTree";
 import type { AgentInfo, Tab } from "@/types";
 
 /** What is saved about a tab, enough to open it again. */
@@ -9,9 +9,9 @@ export type SavedTab = Pick<Tab, "title" | "command" | "repo" | "cwd"> & {
   muted?: boolean;
   account?: string | null;
 };
-/** The pane grid: on or off, the divider positions per layout, and which tabs sit in the grid (indexes into `tabs`, in
- * pane order). Optional, because older sessions have none. */
-export type SavedLayout = { grid?: boolean; splits?: Record<string, Splits>; panes?: number[] };
+/** The pane grid: on or off, where each pane sits (a split tree), and which tabs sit in the grid (both by index into
+ * `tabs`, in pane order). Optional, because older sessions have none. */
+export type SavedLayout = { grid?: boolean; tree?: PaneNode<number> | null; panes?: number[] };
 export type SavedSession = { tabs: SavedTab[]; active: number } & SavedLayout;
 
 /** Open tabs plus each Claude session id, so the next launch can resume the conversation. Exited tabs are dropped. */
@@ -19,7 +19,7 @@ export function snapshot(
   tabs: Tab[],
   activeId: string | null,
   agents: Record<string, AgentInfo>,
-  { paneIds, ...layout }: Omit<SavedLayout, "panes"> & { paneIds?: string[] } = {},
+  { paneIds, tree, ...layout }: Omit<SavedLayout, "panes" | "tree"> & { paneIds?: string[]; tree?: PaneNode | null } = {},
 ): SavedSession {
   // ponytail: a tab of another Claude account is not saved (sign-in tabs only, for now). Save `configDir` once tabs pick accounts (PLAN 12.2 A3).
   const live = tabs.filter((t) => !t.exited && !t.configDir);
@@ -40,6 +40,10 @@ export function snapshot(
       live.findIndex((t) => t.id === activeId),
     ),
     ...layout,
+    ...(tree ? { tree: mapTree(tree, (id) => {
+            const i = live.findIndex((t) => t.id === id);
+            return i >= 0 ? i : null;
+          }) } : {}),
     ...(paneIds ? { panes: paneIds.map((id) => live.findIndex((t) => t.id === id)).filter((i) => i >= 0) } : {}),
   };
 }
