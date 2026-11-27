@@ -6550,3 +6550,30 @@ test("on a laptop-wide window a ticket's text sits beside the list, not below it
   expect(d!.x).toBeGreaterThan(r!.x + r!.width - 1);
   expect(d!.y).toBeLessThan(400);
 });
+
+test("an answered prompt unlocks when the next prompt shows, though the agent never left waiting", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null } } });
+  await page.evaluate(() => localStorage.setItem("iketerm.agentsLayout", "board"));
+  await openClaudeTab(page);
+  const id = await spawnedId(page, 1);
+  await emit(page, `pty-data:${id}`, ["Do you want to proceed?", "❯ 1. Yes", "  2. Yes, and don’t ask again for: ls *", "  3. No"].join("\r\n"));
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const card = page.locator("main").getByTestId("agent-card");
+  await card.getByRole("button", { name: "Cho phép", exact: true }).click({ timeout: 8000 });
+  await expect(card.getByText("Đã gửi…")).toBeVisible();
+  // a second prompt right after the first: the status file still says waiting, with the same time
+  await emit(page, `pty-data:${id}`, "\r\n" + ["Do you want to make this edit to a.ts?", "❯ 1. Yes", "  2. No"].join("\r\n"));
+  await expect(card.getByRole("button", { name: "Từ chối", exact: true })).toBeEnabled({ timeout: 8000 });
+  await card.getByRole("button", { name: "Từ chối", exact: true }).click();
+  // the key is read from the screen when clicked: No is 2 on this prompt
+  await expect.poll(() => writes(page, id)).toEqual(["1", "2"]);
+});
+
+test("when no options can be read from the terminal, Luôn cho phép is off instead of sending a blind 2", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null } } });
+  await page.evaluate(() => localStorage.setItem("iketerm.agentsLayout", "board"));
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const always = page.locator("main").getByTestId("agent-card").getByRole("button", { name: "Luôn cho phép", exact: true });
+  await expect(always).toBeDisabled({ timeout: 8000 });
+});

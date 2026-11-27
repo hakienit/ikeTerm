@@ -333,7 +333,23 @@ export function AgentsBoard(props: Props) {
   /** The waiting tab whose question pane is open beside the board. */
   const [asking, setAsking] = useState<string | null>(null);
   /** Tabs answered from the app, by the `since` of the wait they answered: their buttons rest until the agent moves on. */
-  const [sent, setSent] = useState<Record<string, number | undefined>>({});
+  const [sent, setSent] = useState<Record<string, Sent | undefined>>({});
+  // While an answer is locked the screen is re-read every second: a new prompt does not re-render the board by itself.
+  const [, setTick] = useState(0);
+  const locked = Object.values(sent).some(Boolean);
+  useEffect(() => {
+    if (!locked) return;
+    const timer = setInterval(() => {
+      setTick((n) => n + 1);
+      // an answer older than the lock is forgotten, so the timer stops
+      setSent((s) =>
+        Object.values(s).some((x) => x && Date.now() - x.at >= SENT_MS)
+          ? Object.fromEntries(Object.entries(s).filter(([, x]) => x && Date.now() - x.at < SENT_MS))
+          : s,
+      );
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [locked]);
   const [digests, setDigests] = useState<Record<string, SessionDigest>>({});
   const sessions = tabs.flatMap((t) => (agents[t.id]?.sessionId ? [[t.id, agents[t.id].sessionId!] as const] : []));
   usePoll(
@@ -364,11 +380,16 @@ export function AgentsBoard(props: Props) {
   const gateOf = (t: Tab): GateView | null =>
     t.exited || !props.gateRules?.length ? null : activeGate(props.gateRules, t.repo, actOf(t)?.workflows ?? [], lastPromptAt(digests[t.id]));
   // Claude Code's permission prompt takes 1, 2 or Esc. Status is polled, so only while still waiting: else the key lands in the input.
-  const isSent = (id: string) => id in sent && agents[id]?.status === "waiting" && agents[id]?.since === sent[id];
+  // Locked while the same prompt is on screen, for a while at most: a new prompt (even with no status change between two
+  // polls) or a key that did nothing gives the buttons back.
+  const isSent = (id: string) => {
+    const s = sent[id];
+    return !!s && agents[id]?.status === "waiting" && agents[id]?.since === s.since && screenOf(id) === s.screen && Date.now() - s.at < SENT_MS;
+  };
   /** Writes each piece to the waiting tab's terminal in turn: an option's number, or a pasted text and Enter. */
   const answer = async (id: string, ...data: string[]) => {
     if (agents[id]?.status !== "waiting" || isSent(id)) return;
-    setSent((s) => ({ ...s, [id]: agents[id]?.since }));
+    setSent((s) => ({ ...s, [id]: { since: agents[id]?.since, screen: screenOf(id), at: Date.now() } }));
     try {
       for (const [i, d] of data.entries()) {
         // Claude Code opens its text box after the option is picked
@@ -381,11 +402,16 @@ export function AgentsBoard(props: Props) {
     }
   };
   const choicesOf = (id: string) => promptChoices(tail(id, 30));
+  /** Allow, always or deny, as the prompt on screen numbers them when the button is clicked. */
+  const answerAs = (id: string, role: PermissionRole) => {
+    const key = permissionKey(choicesOf(id), role);
+    if (key) void answer(id, key);
+  };
   const permission = (t: Tab) => {
     if (agents[t.id]?.status !== "waiting") return null;
     const c = choicesOf(t.id);
     if (!/permission/i.test(agents[t.id]?.waitingFor ?? "") && !(c?.allow && c.deny)) return null;
-    return <PermissionButtons choices={c} sent={isSent(t.id)} onAnswer={(key) => void answer(t.id, key)} />;
+    return <PermissionButtons choices={c} sent={isSent(t.id)} onAnswer={(role) => answerAs(t.id, role)} />;
   };
   const stop = (t: Tab) => {
     const a = agents[t.id];
@@ -1008,7 +1034,15 @@ export function AgentsBoard(props: Props) {
 }
 
 /** Allow, always allow and deny, mapped to the prompt's own option numbers. Always is off when the prompt has no such option. */
-function PermissionButtons({ choices, sent, onAnswer }: { choices: PromptChoices | null; sent: boolean; onAnswer: (key: string) => void }) {
+type PermissionRole = "allow" | "always" | "deny";
+/** The key for a role on this prompt: allow falls back to 1 and deny to Esc; always has no fallback, a blind 2 can be No. */
+const permissionKey = (c: PromptChoices | null, role: PermissionRole) =>
+  role === "allow" ? (c?.allow ?? "1") : role === "deny" ? (c?.deny ?? "\x1b") : (c?.always ?? null);
+type Sent = { since: number | undefined; screen: string; at: number };
+const SENT_MS = 15_000;
+const screenOf = (id: string) => tail(id, 30).join("\n");
+
+function PermissionButtons({ choices, sent, onAnswer }: { choices: PromptChoices | null; sent: boolean; onAnswer: (role: PermissionRole) => void }) {
   if (sent) {
     return (
       <span className="flex flex-wrap items-center gap-2">
@@ -1025,22 +1059,22 @@ function PermissionButtons({ choices, sent, onAnswer }: { choices: PromptChoices
       </span>
     );
   }
-  const always = choices ? choices.always : "2";
+  const always = choices?.always ?? null;
   return (
     <span className="flex flex-wrap gap-2">
-      <Button size="xs" onClick={() => onAnswer(choices?.allow ?? "1")}>
+      <Button size="xs" onClick={() => onAnswer("allow")}>
         {tr("Cho phép")}
       </Button>
       <Button
         variant="outline"
         size="xs"
         disabled={!always}
-        title={always ? undefined : tr("Lời nhắc này không có lựa chọn luôn cho phép")}
-        onClick={() => always && onAnswer(always)}
+        title={always ? undefined : choices ? tr("Lời nhắc này không có lựa chọn luôn cho phép") : tr("Không đọc được lựa chọn trên terminal")}
+        onClick={() => always && onAnswer("always")}
       >
         {tr("Luôn cho phép")}
       </Button>
-      <Button variant="ghost" size="xs" onClick={() => onAnswer(choices?.deny ?? "\x1b")}>
+      <Button variant="ghost" size="xs" onClick={() => onAnswer("deny")}>
         {tr("Từ chối")}
       </Button>
     </span>
@@ -1102,7 +1136,16 @@ function QuestionPane(p: {
         <p className="text-sm text-muted-foreground">{tr("Không đọc được lựa chọn trên terminal. Gõ câu trả lời, hoặc mở terminal.")}</p>
       )}
       {p.sent && <span className="text-xs text-muted-foreground">{tr("Đã gửi…")}</span>}
-      {isPermission && <PermissionButtons choices={choices} sent={p.sent} onAnswer={(k) => p.onAnswer(k)} />}
+      {isPermission && (
+        <PermissionButtons
+          choices={choices}
+          sent={p.sent}
+          onAnswer={(role) => {
+            const key = permissionKey(promptChoices(tail(p.tab.id, 30)), role);
+            if (key) p.onAnswer(key);
+          }}
+        />
+      )}
       {choices && (
         <div role="group" aria-label={tr("Lựa chọn")} className="grid gap-1.5">
           {choices.options.map((o) => (
