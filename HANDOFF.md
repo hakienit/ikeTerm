@@ -4,6 +4,13 @@
 
 **Bản cài kế tiếp (2026-11-27 tối):** `665557a` (gồm Source Control bước 1–3, hub Tích hợp bước 1–3, lưới pane cây split) đã build (`npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'`) và cài vào `/Applications/ikeTerm.app` (8.3 MB), bản cũ ở `~/.Trash/ikeTerm-old-20261127-144122.app`. Chưa mở bản cài trong cửa sổ Tauri thật.
 
+## Mới nhất (2026-11-28): Agents view làm lại theo từng flow (đã push)
+
+- **Nguồn sự thật:** `docs/agents-view.html`, mục "Các flow": 65 flow (B, F, C, J, W, T, Q), mỗi flow có spec đã chốt, thay đổi, test, ảnh trước/sau có khung đỏ. Trạng thái do Claude ghi; chỉ người dùng đổi sang Đã duyệt. B1–B6, B8 đã duyệt; 58 flow chờ duyệt (B7 mở lại sau khi sửa thêm).
+- **Đổi code đáng nhớ:** số đếm trên hàng cách xem; phạm vi và ẩn session nhớ cho cả app (`iketerm.agentsScope`, `iketerm.agentsHideIdle`); 4 cột, tab thoát chấm đỏ, job chờ chặng thủ công vào Cần bạn; card/dòng: thời gian chờ/chạy/rảnh, worktree, 5 dòng terminal, nút luôn thấy; Danh sách xếp như Board (`listGroups`); nút quyền đọc lựa chọn thật trên màn hình (`src/lib/promptChoices.ts`, mẫu từ Claude Code 2.1.332), pane câu hỏi nổi; Dừng có toast Tiếp tục (toast có action); huỷ prompt xếp hàng ở card/flow; Tasks: chi tiết cạnh danh sách từ 64rem; hộp chạy workflow xoá lỗi tra ticket cũ.
+- **Ảnh:** `e2e/capture-agents.spec.ts` (mỗi flow một test, `mark()` vẽ khung đỏ, `OUT`/`SUF` để chụp ảnh "trước" trên checkout cũ qua worktree tạm).
+- **Còn mở:** J3/T8 (job ở checkout chính gắn vào mọi tab cùng thư mục) cần người dùng quyết; chưa thử trong cửa sổ Tauri thật; trả lời bằng chữ ở pane câu hỏi chưa thử với Claude Code thật; vài test e2e lỗi một lần trong lượt chạy dài rồi qua khi chạy lại (background-tasks/Jump-to, diagram/form, Run workflow dialog), chưa rõ nguyên nhân.
+
 ## Mới nhất (2026-11-27 đêm): Source Control bước 4–7, hub Tích hợp xong
 
 - **Hub Tích hợp (PLAN §13) xong 6/6:** thẻ MCP (`settings/integrations/Mcp.tsx`, Rust `claude_mcp_user_names` đọc tên server user từ `<config dir>/.claude.json`; `--header=`/`--env=` để `-H`/`-e` không nuốt tên; hộp xác nhận ẩn giá trị bí mật), thẻ Tracker (nhãn trạng thái cạnh tiêu đề, thẻ "Sắp có"). Đã kiểm thật mọi lệnh ghi với `CLAUDE_CONFIG_DIR` tạm; chưa thử `mcp login/logout` và cài plugin nguồn `command`.
