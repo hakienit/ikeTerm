@@ -7,6 +7,7 @@ import { ArrowLeft, ChevronRight, MessageSquare, Play, Plus, Square, SquareTermi
 import { StatusPill, elapsed, queueNote, statusLabel, useNow } from "@/components/AgentStatus";
 import { LINE_COLORS, LinkGraph, WorkflowLines } from "@/components/agents/FlowLines";
 import { basename, branchOf, tabDir } from "@/lib/worktrees";
+import { tail } from "@/lib/terminals";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import {
@@ -132,6 +133,38 @@ const duration = (ms: number) => (ms >= 60_000 ? tr("{n} phút", { n: Math.round
 const rank = (a: AgentInfo | undefined) => (needsYou(a) ? 0 : a && a.status !== "idle" ? 1 : 2);
 
 /** The flow of one session as small blocks: a Workflow run's phases, else its prompts, coloured by who sent each. */
+/** The last lines of a tab's terminal. Re-read every 2s, since terminal output does not re-render the board. */
+function TailLines({ id, className }: { id: string; className?: string }) {
+  const [lines, setLines] = useState(() => tail(id, 3));
+  useEffect(() => {
+    const timer = setInterval(
+      () =>
+        setLines((old) => {
+          const next = tail(id, 3);
+          return next.join("\n") === old.join("\n") ? old : next;
+        }),
+      2000,
+    );
+    return () => clearInterval(timer);
+  }, [id]);
+  if (lines.length === 0) return null;
+  return (
+    <span
+      data-testid="agent-tail"
+      className={cn(
+        "mt-1.5 block overflow-hidden rounded-md bg-muted/40 px-2 py-1 font-mono text-(length:--text-caption) leading-snug whitespace-pre text-muted-foreground",
+        className,
+      )}
+    >
+      {lines.map((l, i) => (
+        <span key={i} className="block truncate">
+          {l}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function Bar({ states }: { states: string[] }) {
   return (
     <span className="flex min-w-0 gap-[3px]" aria-hidden>
@@ -199,9 +232,9 @@ export function AgentsBoard(props: Props) {
   const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks">(() => {
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
-      return saved === "board" || saved === "quality" || saved === "tasks" ? saved : "list";
+      return saved === "list" || saved === "quality" || saved === "tasks" ? saved : "board";
     } catch {
-      return "list";
+      return "board";
     }
   });
   const pickLayout = (next: "list" | "board" | "quality" | "tasks") => {
@@ -381,13 +414,18 @@ export function AgentsBoard(props: Props) {
     const agent = agents[t.id];
     const run = liveRun(actOf(t)?.workflows);
     const phase = run && workflowColumns(run).find((c) => c.state === "running");
+    const hasTail = tail(t.id, 1).length > 0;
     const note = t.exited
       ? tr("Đã thoát")
       : needsYou(agent)
         ? (agent?.waitingFor ?? tr("Cần bạn"))
-        : phase
-          ? tr("{phase} · {count} agent đang chạy", { phase: phase.title, count: phase.cards.filter((c) => c.state === "running").length })
-          : (digests[t.id]?.runs.at(-1)?.prompt ?? "");
+        : agent?.status === "shell"
+          ? tr("Đang chờ lệnh nền")
+          : phase
+            ? tr("{phase} · {count} agent đang chạy", { phase: phase.title, count: phase.cards.filter((c) => c.state === "running").length })
+            : hasTail
+              ? ""
+              : (digests[t.id]?.runs.at(-1)?.prompt ?? "");
     const git = columnOf(t) === "review" ? props.worktreeStatus?.[tabDir(t) ?? ""] : undefined;
     const jv = jobOf(t);
     const gate = jv ? null : gateOf(t);
@@ -415,7 +453,16 @@ export function AgentsBoard(props: Props) {
             {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
             <span
               aria-hidden
-              className={cn("size-2 shrink-0 rounded-full", needsYou(agent) ? "bg-state-waiting" : rank(agent) === 1 ? "bg-state-busy" : "bg-muted-foreground")}
+              className={cn(
+                "size-2 shrink-0 rounded-full",
+                needsYou(agent)
+                  ? "bg-state-waiting"
+                  : agent?.status === "shell"
+                    ? "bg-state-shell"
+                    : rank(agent) === 1
+                      ? "bg-state-busy"
+                      : "bg-muted-foreground",
+              )}
             />
             <span className="truncate text-(length:--text-compact) font-semibold">{t.title}</span>
             <span className="ml-auto shrink-0 text-(length:--text-caption) text-muted-foreground tabular-nums group-focus-within:invisible group-hover:invisible">
@@ -439,6 +486,7 @@ export function AgentsBoard(props: Props) {
           ) : (
             note && <span className={cn("line-clamp-2 text-xs", needsYou(agent) ? "text-state-waiting" : "text-foreground/85")}>{note}</span>
           )}
+          <TailLines id={t.id} />
         </Button>
         {jv && (
           <span className="relative z-10 grid gap-1.5 pt-1">
@@ -675,15 +723,20 @@ export function AgentsBoard(props: Props) {
                       });
                   const phase = run && workflowColumns(run).find((c) => c.state === "running");
                   const gate = gateOf(t);
+                  const hasTail = tail(t.id, 1).length > 0;
                   const note = t.exited
                     ? tr("Đã thoát")
                     : gate
                       ? `⛨ ${gate.rule.label}`
                       : needsYou(agent)
                         ? (agent?.waitingFor ?? tr("Cần bạn"))
-                        : phase
-                          ? tr("{phase} · {count} agent đang chạy", { phase: phase.title, count: phase.cards.filter((c) => c.state === "running").length })
-                          : (turns.at(-1)?.prompt ?? "");
+                        : agent?.status === "shell"
+                          ? tr("Đang chờ lệnh nền")
+                          : phase
+                            ? tr("{phase} · {count} agent đang chạy", { phase: phase.title, count: phase.cards.filter((c) => c.state === "running").length })
+                            : hasTail
+                              ? ""
+                              : (turns.at(-1)?.prompt ?? "");
                   const ins = links.filter((l) => l.to.tabId === t.id),
                     outs = links.filter((l) => l.from.tabId === t.id);
                   const openFlow = (link: string | null = null) => setSelected({ tab: t.id, link });
@@ -710,7 +763,13 @@ export function AgentsBoard(props: Props) {
                             aria-hidden
                             className={cn(
                               "size-2 shrink-0 rounded-full",
-                              needsYou(agent) ? "bg-state-waiting" : rank(agent) === 1 ? "bg-state-busy" : "bg-muted-foreground",
+                              needsYou(agent)
+                                ? "bg-state-waiting"
+                                : agent?.status === "shell"
+                                  ? "bg-state-shell"
+                                  : rank(agent) === 1
+                                    ? "bg-state-busy"
+                                    : "bg-muted-foreground",
                             )}
                           />
                           <span className="truncate text-sm font-medium">{t.title}</span>
@@ -747,6 +806,7 @@ export function AgentsBoard(props: Props) {
                           ))}
                         </span>
                       )}
+                      <TailLines id={t.id} className="mt-0 ml-4 basis-full" />
                     </article>
                   );
                 })}

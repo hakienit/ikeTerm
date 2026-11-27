@@ -1,0 +1,174 @@
+import { expect, test, type Page } from "@playwright/test";
+import { callsTo, emit, installTauri, setFake, type Fake } from "./mock";
+
+/**
+ * Not a test: it writes the screenshots in `docs/assets/agents/` that `docs/agents-view.html` shows.
+ * Real React app, fake Rust side (`mock.ts`), sample data. Run: `CAPTURE=1 npx playwright test capture-agents`.
+ */
+test.skip(!process.env.CAPTURE, "set CAPTURE=1 to regenerate docs/assets/agents");
+test.use({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 1.5 });
+
+const OUT = "docs/assets/agents";
+const mod = "Meta";
+const R = "\x1b[0m";
+const dim = (s: string) => `\x1b[2m${s}${R}`;
+const green = (s: string) => `\x1b[32m${s}${R}`;
+const bold = (s: string) => `\x1b[1m${s}${R}`;
+
+const wfAgent = (agentType: string, description: string, phase: string, state: string, lastTool: string | null = null) => ({
+  id: `${agentType}-${phase}`,
+  agentType,
+  description,
+  phase,
+  state,
+  model: "claude-sonnet-5-5",
+  tokens: 18_400,
+  toolCalls: 12,
+  durationMs: 94_000,
+  lastTool,
+  prompt: null,
+  result: null,
+});
+
+const FAKE: Fake = {
+  agents: {
+    4000: { status: "waiting", waitingFor: "Xin quyền chạy pnpm test:e2e", sessionId: "a", name: "Giao ticket HBA-412" },
+    4001: { status: "busy", sessionId: "b", name: "Sửa bộ lọc ngày" },
+    4002: { status: "shell", sessionId: "c", name: "Chạy cargo clippy" },
+    4003: { status: "idle", sessionId: "d", name: "Dọn CSS sidebar" },
+  },
+  worktreeStatus: { "/r/app": { changed: 3, ahead: 1, behind: 0 } },
+  background: [{ sessionId: "bg1", id: "75d84dc0", pid: null, cwd: "/r/app", name: "Nightly audit", status: "busy" }],
+  exec: {
+    "git remote get-url": "git@github.com:o/r.git",
+    "issue list": [
+      { number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", state: "OPEN", labels: [{ name: "bug" }] },
+      { number: 13, title: "Bộ lọc ngày lệch múi giờ", url: "https://github.com/o/r/issues/13", state: "OPEN", labels: [{ name: "bug" }] },
+      { number: 14, title: "Thêm export CSV cho báo cáo", url: "https://github.com/o/r/issues/14", state: "OPEN", labels: [{ name: "feature" }] },
+    ],
+    "issue view 12": { number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", body: "Steps: upload a 2 GB file.\n\nExpected: progress bar, no crash." },
+  },
+};
+
+const DATA = {
+  digest: {
+    b: {
+      model: "claude-opus-5-5",
+      messages: [
+        { role: "user", text: "Bộ lọc ngày lệch một ngày khi ở múi giờ UTC+7, sửa giúp" },
+        { role: "tool", text: "Read(src/lib/dateFilter.ts)" },
+        { role: "tool", text: "Bash(npm test -- dateFilter)" },
+        { role: "agent", text: "Nguyên nhân: `new Date(\"2026-11-27\")` đọc theo UTC. Đã đổi sang parse theo giờ địa phương và thêm test cho UTC+7." },
+      ],
+      runs: [
+        {
+          id: "u1",
+          prompt: "Bộ lọc ngày lệch một ngày khi ở múi giờ UTC+7, sửa giúp",
+          started: "2026-11-27T09:00:00Z",
+          last: "2026-11-27T09:06:00Z",
+          outputTokens: 4200,
+          inputTokens: 21000,
+          tools: 9,
+          agentCalls: ["toolu_1"],
+        },
+      ],
+    },
+  },
+  activity: {
+    a: {
+      subagents: [],
+      tasks: [],
+      workflows: [
+        {
+          id: "wf_1",
+          name: "ticket-delivery",
+          status: "running",
+          summary: "HBA-412",
+          phases: ["Spec", "Build", "Verify", "Retro"],
+          agents: [
+            wfAgent("product", "đọc ticket, viết acceptance", "Spec", "done"),
+            wfAgent("engineering", "sửa upload theo chunk", "Build", "done"),
+            wfAgent("review", "review diff", "Build", "done"),
+            wfAgent("qa", "chạy e2e upload", "Verify", "running", "Bash(pnpm test:e2e)"),
+          ],
+          updated: null,
+        },
+      ],
+    },
+    b: {
+      subagents: [
+        { id: "s1", agentType: "Explore", description: "Tìm chỗ parse ngày", background: false, finished: true, lastActivity: null, toolUseId: "toolu_1" },
+      ],
+      tasks: [],
+    },
+  },
+};
+
+async function shot(page: Page, name: string) {
+  await page.mouse.move(1, 1);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${OUT}/${name}.png` });
+}
+
+const view = (page: Page, name: string) =>
+  page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name, exact: true }).click();
+
+async function scene(page: Page) {
+  await installTauri(page, FAKE);
+  await page.addInitScript(() => localStorage.removeItem("iketerm.agentsLayout"));
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  await setFake(page, DATA as any);
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press(`${mod}+t`);
+    await page.getByRole("option", { name: "Claude" }).first().click();
+  }
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).length).toBe(4);
+  const ids = (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).map((c) => c.args.id as string);
+  const say = (i: number, lines: string[]) => emit(page, `pty-data:${ids[i]}`, lines.join("\r\n") + "\r\n");
+  await say(0, [`${bold("●")} Bash(pnpm test:e2e upload.spec.ts)`, `  ${dim("⎿")} Cần quyền chạy lệnh này`, "Do you want to proceed? 1. Yes  2. No"]);
+  await say(1, [`${bold("●")} Update(src/lib/dateFilter.ts)`, `  ${dim("⎿")} Updated 1 file, +6 −2`, `${bold("●")} Bash(npm test -- dateFilter)`]);
+  await say(2, [`${bold("●")} Bash(cargo clippy --all-targets)`, `  ${dim("⎿")} Running in the background`, dim("  Checking ike-term v0.9.0")]);
+  await say(3, [`${green("✓")} Sidebar gọn lại, 2 file đổi`, "", dim("> ")]);
+}
+
+test("agents view screens", async ({ page }) => {
+  await scene(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  // Board is the default layout
+  await expect(page.locator("main").getByTestId("agent-card").first()).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(2200); // terminal lines refresh
+  await shot(page, "01-board");
+
+  await view(page, "Danh sách");
+  await expect(page.getByTestId("agent-row").first()).toBeVisible();
+  await shot(page, "02-list");
+
+  // flow of a session that runs a Workflow: phase columns
+  await page.getByRole("button", { name: /^Xem flow của/ }).first().click();
+  await page.waitForTimeout(800);
+  await shot(page, "03-flow-workflow");
+
+  // flow of a session without a Workflow: one column per prompt, with the conversation drawer
+  await page.getByRole("button", { name: "Tổng quan" }).click();
+  await page.getByTestId("agent-row").nth(1).getByRole("button", { name: /^Xem flow của/ }).click();
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Hội thoại" }).click();
+  await page.waitForTimeout(600);
+  await shot(page, "04-flow-prompts-chat");
+  await page.getByRole("button", { name: "Tổng quan" }).click();
+
+  await view(page, "Việc");
+  await expect(page.locator("main")).toContainText("Crash khi tải file lớn", { timeout: 8000 });
+  await page.getByText("Crash khi tải file lớn").first().click();
+  await page.waitForTimeout(600);
+  await shot(page, "05-tasks-list");
+
+  await page.getByRole("group", { name: "Cách xem việc" }).getByRole("button", { name: "Bảng" }).click();
+  await page.waitForTimeout(600);
+  await shot(page, "06-tasks-board");
+
+  await view(page, "Chất lượng");
+  await page.waitForTimeout(600);
+  await shot(page, "07-quality");
+});

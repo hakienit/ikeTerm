@@ -13,6 +13,8 @@ async function pick(trigger: ReturnType<Page["getByLabel"]>, option: string | Re
 
 async function boot(page: Page, fake: Fake = {}) {
   await installTauri(page, fake);
+  // Agents opens on the board; tests written for the list keep it unless they pick another layout.
+  await page.addInitScript(() => localStorage.getItem("iketerm.agentsLayout") ?? localStorage.setItem("iketerm.agentsLayout", "list"));
   await page.goto("/");
   // The app opens one Shell tab at startup.
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
@@ -3574,6 +3576,31 @@ test("the Agents board sorts sessions into four state columns, with --bg session
   await expect.poll(async () => (await callsTo(page, "background_session_stop")).map((c) => c.args)).toEqual([{ id: "75d84dc0", pid: null }]);
   await review.getByRole("button", { name: "2 file chưa commit · 1 commit chưa push" }).click();
   await expect(page.getByRole("complementary", { name: "Panel thay đổi" })).toBeVisible();
+});
+
+test("Agents cards and rows show the last three lines of the terminal", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await openClaudeTab(page);
+  // the startup Shell tab is spawn 0, the Claude tab spawn 1
+  const id = await spawnedId(page, 1);
+  await emit(page, `pty-data:${id}`, "one\r\ntwo\r\nthree\r\nfour\r\n");
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const lines = page.locator("main").getByTestId("agent-tail");
+  await expect(lines.locator("span")).toHaveText(["two", "three", "four"], { timeout: 8000 });
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Board" }).click();
+  await expect(page.locator("main").getByTestId("agent-card").getByTestId("agent-tail").locator("span")).toHaveText(["two", "three", "four"]);
+});
+
+test("Agents opens on the board, and a session waiting on a background command is marked blue", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "shell", sessionId: "a", name: null } } });
+  await openClaudeTab(page);
+  // no layout picked yet
+  await page.evaluate(() => localStorage.removeItem("iketerm.agentsLayout"));
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const card = page.locator("main").getByRole("region", { name: "Đang chạy", exact: true }).getByTestId("agent-card");
+  await expect(card).toHaveCount(1, { timeout: 8000 });
+  await expect(card).toContainText("Đang chờ lệnh nền");
+  await expect(card.locator(".bg-state-shell").first()).toBeVisible();
 });
 
 const workflowItem = (name: string, whenToUse: string) => ({

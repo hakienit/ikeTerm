@@ -273,6 +273,7 @@ export const en: Record<string, string> = {
   "{n} phút": "{n} min",
   "{n} giờ": "{n} h",
   "Cần bạn": "Needs you",
+  "Đang chờ lệnh nền": "Waiting on a background command",
   "Đang chạy": "Running",
   "Chưa có agent nào": "No agents yet",
   "Repo này chưa có tab Claude. Mở một tab Claude để thấy nó ở đây.": "This repo has no Claude tab. Open one to see it here.",

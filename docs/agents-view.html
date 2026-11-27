@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agents view</title>
+<style>
+:root {
+  --bg: #fbfbfc; --fg: #17171b; --muted: #5d5d68; --line: #e3e3e8; --card: #ffffff;
+  --accent: #5b5bd6; --waiting: #b7791f; --busy: #2f9e62; --shell: #5b6ee1; --idle: #8a8a96;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f0f12; --fg: #ececf1; --muted: #9a9aa6; --line: #26262d; --card: #16161b;
+    --accent: #8b8cf6; --waiting: #f0a43a; --busy: #45c486; --shell: #7f8cf5; --idle: #8a8a96; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Geist", "Segoe UI", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 48px 16px 96px; }
+h1 { font-size: 34px; line-height: 1.2; margin: 0 0 8px; }
+h2 { font-size: 24px; margin: 56px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+h3 { font-size: 18px; margin: 28px 0 8px; }
+p, li { max-width: 72ch; }
+.lead { color: var(--muted); font-size: 18px; margin: 0 0 24px; }
+.mission { border-left: 3px solid var(--accent); padding: 12px 18px; background: var(--card); border-radius: 0 10px 10px 0; font-size: 18px; }
+nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 0; }
+nav a { color: var(--fg); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; background: var(--card); }
+nav a:hover { border-color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 16px 0; }
+.box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.box b { display: block; margin-bottom: 4px; }
+.box span { color: var(--muted); font-size: 14px; }
+figure { margin: 18px 0 8px; }
+figure img { width: 100%; height: auto; display: block; border-radius: 12px; border: 1px solid var(--line); }
+figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+ol.steps { padding-left: 22px; }
+ol.steps li { margin: 4px 0; }
+code { font: 0.9em ui-monospace, Menlo, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 12px 0; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
+.note { color: var(--muted); font-size: 14px; }
+.wrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<main>
+<h1>Agents view</h1>
+<p class="lead">Màn hình trong ikeTerm để quản lý mọi agent Claude đang chạy, theo dõi workflow và giao việc. Bật bằng nút <b>Agents</b> trên thanh trên, cạnh <b>Terminal</b>.</p>
+
+<div class="mission"><b>Sứ mệnh:</b> nhìn một lần là biết agent nào đang cần bạn, agent nào đang làm, việc nào chờ duyệt. Xử lý được ngay tại chỗ, không phải lục từng tab terminal.</div>
+
+<nav>
+  <a href="#co-gi">Có gì</a><a href="#board">Board</a><a href="#list">Danh sách</a><a href="#flow">Flow một session</a>
+  <a href="#chat">Hội thoại</a><a href="#viec">Việc</a><a href="#bang-viec">Bảng việc</a><a href="#chat-luong">Chất lượng</a><a href="#nguyen-tac">Nguyên tắc</a>
+</nav>
+
+<h2 id="co-gi">Mục tiêu và những gì có trong Agents view</h2>
+<p>Agents view trả lời ba câu hỏi, theo thứ tự ưu tiên:</p>
+<ol>
+  <li><b>Ai đang cần mình?</b> Agent xin quyền, hỏi lại, hoặc dừng ở gate của workflow. Những agent này luôn đứng đầu.</li>
+  <li><b>Ai đang làm gì?</b> Workflow đang ở phase nào, subagent nào đang chạy, terminal vừa in gì.</li>
+  <li><b>Việc nào cần giao hoặc duyệt?</b> Ticket từ Jira, GitHub, GitLab; thay đổi chưa commit hoặc chưa push; chất lượng job đã đóng.</li>
+</ol>
+<div class="grid">
+  <div class="box"><b>Board</b><span>4 cột theo trạng thái agent. Cách xem mặc định.</span></div>
+  <div class="box"><b>Danh sách</b><span>Mọi session gom theo repo, mỗi session một dòng.</span></div>
+  <div class="box"><b>Flow một session</b><span>Phase của workflow hoặc từng prompt, kèm subagent và đường nối.</span></div>
+  <div class="box"><b>Hội thoại</b><span>Đọc và nhắn tiếp cho agent dạng chat hoặc CLI.</span></div>
+  <div class="box"><b>Việc</b><span>Ticket mở của Jira, GitHub, GitLab; giao cho agent.</span></div>
+  <div class="box"><b>Chất lượng</b><span>Tỷ lệ job lỗi, nguyên nhân, chuỗi trace ticket → MR → test live.</span></div>
+</div>
+<p>Thanh trên cùng của Agents view có: chọn cách xem, phạm vi <b>Tất cả repo</b> hoặc <b>Repo này</b>, ô <b>Ẩn session rảnh quá 1 giờ</b>, số session đang hiện, và nút <b>Chạy workflow</b>.</p>
+
+<h3>Trạng thái agent</h3>
+<div class="wrap"><table>
+  <tr><th>Trạng thái</th><th>Nhận ra bằng</th><th>Nằm ở cột</th></tr>
+  <tr><td><span class="dot" style="background:var(--waiting)"></span>Cần bạn</td><td>Chấm vàng, viền card vàng, dòng chữ nói agent cần gì</td><td>Cần bạn</td></tr>
+  <tr><td><span class="dot" style="background:var(--busy)"></span>Đang chạy</td><td>Chấm xanh lá, tên phase đang chạy nếu có workflow</td><td>Đang chạy</td></tr>
+  <tr><td><span class="dot" style="background:var(--shell)"></span>Đang chờ lệnh nền</td><td>Chấm xanh dương, dòng "Đang chờ lệnh nền"</td><td>Đang chạy</td></tr>
+  <tr><td><span class="dot" style="background:var(--idle)"></span>Rảnh, có thay đổi</td><td>Chip "N file chưa commit · N commit chưa push"</td><td>Chờ review</td></tr>
+  <tr><td><span class="dot" style="background:var(--idle)"></span>Rảnh, sạch hoặc đã thoát</td><td>Chấm xám</td><td>Xong</td></tr>
+</table></div>
+
+<h2 id="board">Board: 4 cột theo trạng thái</h2>
+<figure><img src="assets/agents/01-board.png" alt="Board của Agents view với bốn cột Cần bạn, Đang chạy, Chờ review, Xong">
+<figcaption>Board. Mỗi card là một tab Claude hoặc một phiên nền <code>--bg</code>.</figcaption></figure>
+<p>Mỗi card có: tên session, repo và nhánh (hoặc tên workflow đang chạy), thời gian ở trạng thái hiện tại, ghi chú, và <b>3 dòng cuối của terminal</b> (tự cập nhật mỗi 2 giây).</p>
+<h3>Cách dùng</h3>
+<ol class="steps">
+  <li>Nhìn cột <b>Cần bạn</b> trước. Nút trả lời quyền (ví dụ <b>Cho phép</b>) nằm ngay trên card, bấm là gửi.</li>
+  <li>Bấm vào card để mở <a href="#flow">flow</a> của session đó.</li>
+  <li>Rê chuột lên card để thấy nút <b>Dừng</b> (agent đang chạy) hoặc <b>Tiếp tục</b> (agent rảnh, gửi "tiếp tục").</li>
+  <li>Ở cột <b>Chờ review</b>, bấm chip "N file chưa commit" để mở panel Thay đổi của worktree.</li>
+  <li>Phiên nền không có tab: bấm <b>Mở trong tab</b> để gắn vào bằng <code>claude attach</code>.</li>
+  <li>Card ở gate của workflow có nút hành động của gate. Nút chỉ gõ sẵn prompt vào tab, không tự gửi.</li>
+</ol>
+
+<h2 id="list">Danh sách: mọi session theo repo</h2>
+<figure><img src="assets/agents/02-list.png" alt="Danh sách session gom theo repo">
+<figcaption>Danh sách. Session cần bạn đứng đầu mỗi repo.</figcaption></figure>
+<p>Mỗi dòng có: tên, nhánh hoặc workflow, thanh tiến độ các lượt gần đây, ghi chú, thời gian, rồi 3 dòng cuối của terminal. Bên dưới dòng là chip liên kết: monitor nguồn ngoài, agent gửi cho agent, SendMessage.</p>
+<h3>Cách dùng</h3>
+<ol class="steps">
+  <li>Dùng khi có nhiều repo và muốn quét nhanh theo repo.</li>
+  <li>Bấm cả dòng để mở flow. Nút Dừng, Cho phép, chip "1 prompt chờ" nằm bên phải dòng.</li>
+  <li>Bấm chip liên kết để mở flow và chỉ ra đúng liên kết đó.</li>
+</ol>
+
+<h2 id="flow">Flow một session</h2>
+<figure><img src="assets/agents/03-flow-workflow.png" alt="Flow của session đang chạy workflow ticket-delivery với các phase Spec, Build, Verify, Retro">
+<figcaption>Session chạy workflow của repo: mỗi cột là một phase do script của repo khai báo.</figcaption></figure>
+<p>Flow đi theo <b>workflow của chính repo</b>, không ép một pipeline cố định. Có hai trường hợp:</p>
+<ul>
+  <li><b>Có Workflow run:</b> cột là phase của script (ví dụ Spec, Build, Verify, Retro). Card là agent của phase, có trạng thái, token, thời gian, công cụ vừa dùng. Đọc từ dữ liệu Claude Code ghi trên đĩa.</li>
+  <li><b>Không có workflow:</b> mỗi cột là một prompt, card là agent chính và các subagent prompt đó khởi động.</li>
+</ul>
+<p>Đường nối có màu: xanh là chuyển kết quả, đỏ là thử lại sau lỗi, vàng là vòng lặp quay lại, xanh ngọc là đang chạy.</p>
+<h3>Cách dùng</h3>
+<ol class="steps">
+  <li>Chọn nút <b>Theo prompt</b> hoặc tên workflow run ở trên để đổi cách nhìn.</li>
+  <li>Mở <b>Liên kết</b> để xem event vào, ra trong 24 giờ; <b>Monitor cho session này</b> để thêm nguồn theo dõi.</li>
+  <li>Nút ô vuông là Dừng; nút terminal mở tab đó ở Terminal view.</li>
+  <li><b>← Tổng quan</b> để quay lại Board hoặc Danh sách.</li>
+</ol>
+
+<h2 id="chat">Hội thoại</h2>
+<figure><img src="assets/agents/04-flow-prompts-chat.png" alt="Flow theo prompt kèm ngăn Hội thoại dạng chat">
+<figcaption>Session không có workflow: cột theo prompt, ngăn Hội thoại mở bên phải.</figcaption></figure>
+<p>Nút <b>Hội thoại</b> trên header của flow mở ngăn bên phải. Có hai dạng, app nhớ lựa chọn cuối:</p>
+<ul>
+  <li><b>Chat:</b> tin nhắn như chat, công cụ gập lại, code có nút Copy, ảnh đính kèm. Ô nhập ở đáy, dán hoặc kéo ảnh vào được.</li>
+  <li><b>CLI:</b> mượn chính terminal của tab vào ngăn, trả lại khi đóng.</li>
+</ul>
+<p>Kéo mép trái của ngăn để đổi độ rộng. Enter là gửi cho agent.</p>
+
+<h2 id="viec">Việc: ticket của Jira, GitHub, GitLab</h2>
+<figure><img src="assets/agents/05-tasks-list.png" alt="Pane Việc với danh sách ticket GitHub và chi tiết ticket">
+<figcaption>Việc ở dạng Danh sách. Chi tiết ticket hiện bên dưới khi chọn.</figcaption></figure>
+<p>Liệt kê ticket mở theo phạm vi <b>Giao cho tôi</b>, <b>Tôi tạo</b>, <b>Tất cả mở</b>; lọc theo nguồn và repo. Cuộn tới cuối là tải trang tiếp.</p>
+<h3>Cách dùng</h3>
+<ol class="steps">
+  <li>Chọn phạm vi và nguồn ở cột trái. Tìm theo mã hoặc tiêu đề ở ô trên.</li>
+  <li>Bấm một ticket để đọc mô tả. <b>Mở link</b> để mở trên tracker.</li>
+  <li>Bấm <b>Giao</b> để giao ticket cho agent: chọn repo, workflow, tab. Prompt luôn hiện để đọc trước; chỉ "Gửi luôn" khi chọn rõ.</li>
+  <li><b>Tải lại</b> khi cần. Danh sách cũng tự đọc lại khi Monitor issue của repo chạy.</li>
+</ol>
+<p class="note">Nội dung ticket là chữ của người ngoài, nên ikeTerm không tự gửi nó cho agent nếu bạn không chọn.</p>
+
+<h2 id="bang-viec">Bảng việc</h2>
+<figure><img src="assets/agents/06-tasks-board.png" alt="Bảng việc với các cột theo trạng thái giao việc">
+<figcaption>Việc ở dạng Bảng.</figcaption></figure>
+<p>Cột đầu <b>Phiên chưa gắn việc</b> gom các session chưa gắn ticket. Sau đó là 4 cột mặc định: <b>Chưa giao</b>, <b>Đang làm</b>, <b>Chờ duyệt</b>, <b>Xong</b>. Mỗi thẻ có nút <b>Giao…</b>; nút <b>Cần bạn</b> ở cột trái lọc thẻ đang chờ bạn. Mỗi repo tự khai cột ở nút <b>Cột…</b>: tên, vai trò, trạng thái tracker, việc xử lý khi thả thẻ vào (chạy workflow hoặc gõ một lệnh vào tab), có tự chạy hay không.</p>
+<h3>Cách dùng</h3>
+<ol class="steps">
+  <li>Kéo thẻ sang cột khác. Cột có workflow sẽ mở hộp Giao đúng workflow đó.</li>
+  <li>Cột có lệnh sẽ gõ lệnh vào tab của thẻ, không tự gửi.</li>
+  <li>Muốn ikeTerm đổi trạng thái ticket trên tracker: bật "Cho ikeTerm đặt trạng thái ticket" trong Cài đặt › Tích hợp (mặc định tắt). Mỗi lần đổi đều hỏi xác nhận.</li>
+</ol>
+
+<h2 id="chat-luong">Chất lượng</h2>
+<figure><img src="assets/agents/07-quality.png" alt="Tab Chất lượng với tỷ lệ lỗi, nguyên nhân và bảng theo repo">
+<figcaption>Chất lượng, ảnh chụp khi chưa có job nào đóng.</figcaption></figure>
+<p>Đo chất lượng job đã đóng trong cửa sổ 7, 30 hoặc 90 ngày. Mục tiêu: tỷ lệ lỗi dưới 1%. Cần ít nhất 100 job đã đóng mới đủ mẫu.</p>
+<p>Một job là lỗi khi có một trong các dấu hiệu: ticket mở lại, test live thất bại, chặng kết thúc FAILED hoặc còn lỗi nặng, bạn từ chối ở gate. Mỗi job tính một lần.</p>
+<h3>Cách dùng</h3>
+<ol class="steps">
+  <li>Chọn cửa sổ thời gian và repo ở trên.</li>
+  <li>Xem <b>Theo nguyên nhân</b> để biết lỗi đến từ đâu, <b>Theo repo</b> để so repo.</li>
+  <li>Mở một job để thấy chuỗi trace 6 mắt: Ticket, Nhánh, MR, Merge, Test live, Đóng ticket. Đánh dấu test live, đóng ticket hoặc ghi nhận mở lại ngay tại đó, kể cả khi job không còn tab.</li>
+</ol>
+
+<h2 id="nguyen-tac">Nguyên tắc thiết kế</h2>
+<ul>
+  <li><b>Cần bạn luôn đứng đầu</b>, ở mọi cách xem và ở sidebar.</li>
+  <li><b>Theo workflow của repo</b>: phase đọc từ dữ liệu run trên đĩa. Không ép pipeline cố định.</li>
+  <li><b>Không tự gửi thay bạn</b>: nút của gate, cột Bảng việc và nội dung ticket chỉ gõ sẵn prompt. Gửi khi bạn chọn rõ.</li>
+  <li><b>Màu không đứng một mình</b>: trạng thái luôn có chấm, chữ và vị trí cột.</li>
+  <li><b>Bấm một lần là tới chỗ cần</b>: card mở flow, chip mở panel Thay đổi, nút terminal mở đúng tab.</li>
+</ul>
+<p class="note">Ảnh chụp từ app React thật với dữ liệu mẫu (phía Rust giả lập). Chụp lại: <code>CAPTURE=1 npx playwright test capture-agents</code>. Cập nhật 2026-11-27.</p>
+</main>
+</body>
+</html>
