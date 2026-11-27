@@ -16,6 +16,7 @@ import {
   liveRun,
   defaultRun,
   jobRunOf,
+  listGroups,
   messageLinks,
   promptSource,
   sessionColumns,
@@ -114,6 +115,8 @@ const COLUMNS: { key: Column; title: string; dot: string; empty: string }[] = [
   { key: "review", title: "Chờ review", dot: "bg-state-shell", empty: "Không có thay đổi chờ xem" },
   { key: "done", title: "Xong", dot: "bg-muted-foreground", empty: "Chưa có" },
 ];
+/** The badge look of each board column, for the column name on a list row. */
+const COLUMN_BADGE: Record<Column, "waiting" | "busy" | "shell" | "outline"> = { you: "waiting", run: "busy", review: "shell", done: "outline" };
 const LAYOUT_KEY = "iketerm.agentsLayout";
 const SCOPE_KEY = "iketerm.agentsScope";
 const HIDE_IDLE_KEY = "iketerm.agentsHideIdle";
@@ -473,6 +476,17 @@ export function AgentsBoard(props: Props) {
     const git = props.worktreeStatus?.[tabDir(t) ?? ""];
     return git && (git.changed > 0 || (git.ahead ?? 0) > 0) ? "review" : "done";
   };
+  /** The changes chip of a tab waiting for review: opens the Changes panel of its worktree. */
+  const listGit = (t: Tab) => {
+    const git = columnOf(t) === "review" ? props.worktreeStatus?.[tabDir(t) ?? ""] : undefined;
+    return git ? (
+      <Badge asChild variant="shell" className="cursor-pointer text-xs hover:bg-state-shell/25">
+        <button type="button" onClick={() => props.onChanges?.(t)} title={tr("Mở panel Thay đổi")}>
+          {gitNote(git)}
+        </button>
+      </Badge>
+    ) : null;
+  };
   const gitNote = (git: WorktreeStatus) =>
     [
       git.changed > 0 ? tr("{count} file chưa commit", { count: git.changed }) : "",
@@ -718,10 +732,12 @@ export function AgentsBoard(props: Props) {
       </span>
     ) : null;
   const failedOpen = quality(props.jobs ?? [], now, 30, scope === "repo" ? (repo ?? undefined) : undefined).openFailed;
-  const groups = [...new Set(shown.map((t) => t.repo))].map((r) => ({
-    repo: r,
-    tabs: shown.filter((t) => t.repo === r).sort((a, b) => rank(agents[a.id]) - rank(agents[b.id]) || (agents[a.id]?.since ?? 0) - (agents[b.id]?.since ?? 0)),
-  }));
+  const groups = listGroups(
+    shown,
+    (t) => t.repo,
+    columnOf,
+    (t) => agents[t.id]?.since ?? 0,
+  ).map((g) => ({ repo: g.repo, tabs: g.items }));
   return (
     <div className="absolute inset-0 overflow-auto bg-background p-4">
       <div className="flex flex-col gap-4">
@@ -876,8 +892,9 @@ export function AgentsBoard(props: Props) {
                           <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotOf(t, agent))} />
                           <span className="truncate text-sm font-medium">{t.title}</span>
                         </span>
-                        <span className="truncate font-mono text-xs text-muted-foreground max-md:hidden">
-                          {(run && runName(run, jobOf(t)?.job)) || branchOf(t, worktrees) || ""}
+                        <span className="truncate text-xs text-muted-foreground max-md:hidden">
+                          {worktreeName(t, worktrees) && <span className="mr-1.5">{worktreeName(t, worktrees)}</span>}
+                          <span className="font-mono">{(run && runName(run, jobOf(t)?.job)) || branchOf(t, worktrees) || ""}</span>
                         </span>
                         <span className="max-md:hidden">
                           <Bar states={states} />
@@ -887,11 +904,15 @@ export function AgentsBoard(props: Props) {
                         >
                           {note}
                         </span>
-                        <span className="text-right text-xs text-muted-foreground tabular-nums max-md:col-start-2 max-md:row-start-1">
-                          {elapsed(agent?.since, now)}
+                        <span className="text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums max-md:col-start-2 max-md:row-start-1">
+                          {timeLabel(t, agent, now)}
                         </span>
                       </Button>
                       <span className="relative z-10 flex items-center gap-2">
+                        <Badge data-testid="row-column" variant={COLUMN_BADGE[columnOf(t)]} className="text-xs">
+                          {tr(COLUMNS.find((c) => c.key === columnOf(t))!.title)}
+                        </Badge>
+                        {listGit(t)}
                         {permission(t)}
                         {t.id in queued && (
                           <Badge variant="shell" title={agent ? queueNote(agent.status) : undefined} className="text-xs">
@@ -910,7 +931,7 @@ export function AgentsBoard(props: Props) {
                           ))}
                         </span>
                       )}
-                      <TailLines id={t.id} className="mt-0 ml-4 basis-full" />
+                      <TailLines id={t.id} n={5} className="mt-0 ml-4 basis-full" />
                     </article>
                   );
                 })}

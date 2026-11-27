@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/agentFlow.check.ts
-import { columnState, defaultRun, jobRunOf, messageLinks, promptSource, sessionColumns, workflowColumns, workflowGraph } from "./agentFlow.ts";
+import { columnState, defaultRun, jobRunOf, listGroups, messageLinks, promptSource, sessionColumns, workflowColumns, workflowGraph } from "./agentFlow.ts";
 import type { FlowLink, Tab, WorkflowAgent, WorkflowRun } from "@/types";
 
 const eq = (a: unknown, b: unknown, what: string) => {
@@ -153,4 +153,27 @@ const job = { id: "a1b2c3", workflow: { name: "Ticket → MR", stages: [{ name: 
 eq(jobRunOf("ike-a1b2c3-2", job), { workflow: "Ticket → MR", stage: "Verify", n: 2 }, "stage 2 of this job");
 eq(jobRunOf("ike-ffffff-1", job), { workflow: "", stage: "", n: 1 }, "another job's run: only its number");
 eq(jobRunOf("hba-run", job), null, "a repo's own run");
+// the list: repos with something waiting for the user first, then working ones; inside a repo the board's column order, oldest first
+const items = [
+  { id: "a1", repo: "/r/a", col: "done", since: 1 },
+  { id: "b1", repo: "/r/b", col: "run", since: 5 },
+  { id: "a2", repo: "/r/a", col: "review", since: 2 },
+  { id: "c1", repo: "/r/c", col: "you", since: 9 },
+  { id: "b2", repo: "/r/b", col: "run", since: 3 },
+  { id: "c2", repo: "/r/c", col: "done", since: 1 },
+] as const;
+eq(
+  listGroups(
+    [...items],
+    (i) => i.repo,
+    (i) => i.col,
+    (i) => i.since,
+  ).map((g) => [g.repo, g.items.map((i) => i.id)]),
+  [
+    ["/r/c", ["c1", "c2"]],
+    ["/r/b", ["b2", "b1"]],
+    ["/r/a", ["a2", "a1"]],
+  ],
+  "list groups and their order",
+);
 console.log("agentFlow ok");

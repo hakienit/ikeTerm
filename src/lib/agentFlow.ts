@@ -265,3 +265,21 @@ export function jobRunOf(name: string, job?: { id: string; workflow: { name: str
   const mine = job?.id === m[1];
   return { workflow: mine ? job.workflow.name : "", stage: mine ? (job.workflow.stages[n - 1]?.name ?? "") : "", n };
 }
+
+const COLUMN_ORDER = ["you", "run", "review", "done"];
+
+/**
+ * The list view's groups: one per repo, rows in the board's column order (Cần bạn, Đang chạy, Chờ review, Xong) and oldest
+ * first inside a column; repos with the most urgent row first, ties in the order they first appear.
+ */
+export function listGroups<T>(items: T[], repoOf: (t: T) => string | null, colOf: (t: T) => string, sinceOf: (t: T) => number) {
+  const rankOf = (t: T) => COLUMN_ORDER.indexOf(colOf(t));
+  const repos = [...new Set(items.map(repoOf))];
+  return repos
+    .map((repo, at) => {
+      const rows = items.filter((t) => repoOf(t) === repo).sort((a, b) => rankOf(a) - rankOf(b) || sinceOf(a) - sinceOf(b));
+      return { repo, items: rows, top: rows.length ? rankOf(rows[0]) : COLUMN_ORDER.length, at };
+    })
+    .sort((a, b) => a.top - b.top || a.at - b.at)
+    .map(({ repo, items }) => ({ repo, items }));
+}

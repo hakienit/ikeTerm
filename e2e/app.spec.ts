@@ -3713,17 +3713,18 @@ test("the Agents board sorts sessions into four state columns, with --bg session
   await expect(page.getByRole("complementary", { name: "Panel thay đổi" })).toBeVisible();
 });
 
-test("Agents cards and rows show the last three lines of the terminal", async ({ page }) => {
+test("Agents cards and rows show the last five lines of the terminal", async ({ page }) => {
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
   await openClaudeTab(page);
   // the startup Shell tab is spawn 0, the Claude tab spawn 1
   const id = await spawnedId(page, 1);
-  await emit(page, `pty-data:${id}`, "one\r\ntwo\r\nthree\r\nfour\r\n");
+  await emit(page, `pty-data:${id}`, "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\n");
+  const five = ["two", "three", "four", "five", "six"];
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   const lines = page.locator("main").getByTestId("agent-tail");
-  await expect(lines.locator("span")).toHaveText(["two", "three", "four"], { timeout: 8000 });
+  await expect(lines.locator(":scope > span")).toHaveText(five, { timeout: 8000 });
   await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Board" }).click();
-  await expect(page.locator("main").getByTestId("agent-card").getByTestId("agent-tail").locator("span")).toHaveText(["two", "three", "four"]);
+  await expect(page.locator("main").getByTestId("agent-card").getByTestId("agent-tail").locator(":scope > span")).toHaveText(five);
 });
 
 test("Agents opens on the board, and a session waiting on a background command is marked blue", async ({ page }) => {
@@ -3881,6 +3882,40 @@ test("a board card names its worktree when it differs from the branch, says what
   await expect(card).toContainText("feat/login");
   await expect(card).toContainText("chờ 12 phút");
   await expect(card.getByTestId("agent-tail").locator("span")).toHaveText(["l2", "l3", "l4", "l5", "l6"]);
+});
+
+test("a list row orders like the board, and carries the board's column, time, worktree, changes chip and five terminal lines", async ({ page }) => {
+  await page.clock.install();
+  await boot(page, {
+    agents: {
+      4000: { status: "idle", sessionId: "a", name: null },
+      4001: { status: "busy", sessionId: "b", name: null },
+    },
+    worktrees: [
+      { path: "/r/app", branch: "main", isMain: true },
+      { path: "/w/app/fix-ui", branch: "feat/login", isMain: false },
+    ],
+    worktreeStatus: { "/w/app/fix-ui": { changed: 2, ahead: 1, behind: 0 } },
+  });
+  await page.getByRole("button", { name: "feat/login", exact: true }).click(); // 4000, idle with changes: Chờ review
+  await openClaudeTab(page); // 4001, busy: Đang chạy
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).length).toBe(2);
+  const id = (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0)[0].args.id as string;
+  await emit(page, `pty-data:${id}`, "l1\r\nl2\r\nl3\r\nl4\r\nl5\r\nl6\r\n");
+  await page.clock.fastForward(5 * 60_000);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const rows = page.getByTestId("agent-row");
+  await expect(rows).toHaveCount(2, { timeout: 8000 });
+  // the running one before the one waiting for review, as on the board
+  await expect(rows.nth(0).getByTestId("row-column")).toHaveText("Đang chạy");
+  await expect(rows.nth(0)).toContainText("chạy 5 phút");
+  const review = rows.nth(1);
+  await expect(review.getByTestId("row-column")).toHaveText("Chờ review");
+  await expect(review).toContainText("rảnh 5 phút");
+  await expect(review).toContainText("fix-ui");
+  await expect(review.getByTestId("agent-tail").locator("span")).toHaveText(["l2", "l3", "l4", "l5", "l6"]);
+  await review.getByRole("button", { name: "2 file chưa commit · 1 commit chưa push" }).click();
+  await expect(page.getByRole("complementary", { name: "Panel thay đổi" })).toBeVisible();
 });
 
 const workflowItem = (name: string, whenToUse: string) => ({

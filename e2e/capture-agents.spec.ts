@@ -339,3 +339,18 @@ test("b5 card", async ({ page }) => {
   await mark(page, card);
   await page.screenshot({ path: `${OUT}/12-b5-card${SUF}.png`, clip: { x: 280, y: 130, width: 560, height: 520 } });
 });
+
+// B6: the list, a second repo's tab waiting for the user, the idle tab with changes to review
+test("b6 list", async ({ page }) => {
+  await page.clock.install();
+  await scene(page);
+  await page.clock.fastForward(8 * 60_000);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await view(page, "Danh sách");
+  await expect(page.getByTestId("agent-row").first()).toBeVisible({ timeout: 8000 });
+  await page.clock.runFor(2500); // terminal lines refresh
+  await page.mouse.move(1, 1);
+  const rows = page.getByTestId("agent-row");
+  await mark(page, rows.first(), rows.last());
+  await page.screenshot({ path: `${OUT}/13-b6-list${SUF}.png`, clip: { x: 280, y: 130, width: 1080, height: 680 } });
+});
