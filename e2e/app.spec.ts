@@ -6537,3 +6537,16 @@ test("in the run dialog a failed ticket lookup says so, and a later good one cle
   await dialog.getByRole("button", { name: "Lấy từ ticket" }).click();
   await expect(dialog.getByText("Không đọc được ticket này.")).toBeHidden({ timeout: 8000 });
 });
+
+test("on a laptop-wide window a ticket's text sits beside the list, not below it", async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 820 });
+  await boot(page, { exec: ghTasks, agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  await openTasks(page);
+  const row = page.getByRole("button", { name: /#12/ }).first();
+  await expect(row).toContainText("Crash khi tải file lớn", { timeout: 8000 });
+  await row.click();
+  const detail = page.getByRole("region", { name: "Chi tiết việc" });
+  const [r, d] = [await row.boundingBox(), await detail.boundingBox()];
+  expect(d!.x).toBeGreaterThan(r!.x + r!.width - 1);
+  expect(d!.y).toBeLessThan(400);
+});

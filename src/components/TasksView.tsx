@@ -219,7 +219,7 @@ export function TasksView({
         className={cn(
           "grid grid-cols-1 items-start gap-3",
           layout === "list"
-            ? "@3xl:grid-cols-[12rem_minmax(0,1fr)] @6xl:grid-cols-[12rem_minmax(20rem,0.9fr)_minmax(26rem,1.25fr)]"
+            ? "@3xl:grid-cols-[12rem_minmax(0,1fr)] @5xl:grid-cols-[12rem_minmax(20rem,0.9fr)_minmax(26rem,1.25fr)]"
             : "@3xl:grid-cols-[12rem_minmax(0,1fr)]",
         )}
       >
@@ -363,7 +363,7 @@ export function TasksView({
             <Surface
               as="section"
               aria-label={tr("Chi tiết việc")}
-              className="flex min-w-0 flex-col overflow-hidden @3xl:col-start-2 @6xl:sticky @6xl:top-[3.25rem] @6xl:col-start-3 @6xl:row-start-1 @6xl:max-h-[calc(100vh-10.5rem)]"
+              className="flex min-w-0 flex-col overflow-hidden @3xl:col-start-2 @5xl:sticky @5xl:top-[3.25rem] @5xl:col-start-3 @5xl:row-start-1 @5xl:max-h-[calc(100vh-10.5rem)]"
             >
               {!current ? (
                 <p className="p-4 text-xs text-muted-foreground">{tr("Chọn một việc ở bên trái.")}</p>

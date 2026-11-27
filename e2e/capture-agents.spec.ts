@@ -892,3 +892,54 @@ test("w5 ticket lookup", async ({ page }) => {
   const b = (await row.boundingBox())!;
   await page.screenshot({ path: `${OUT}/47-w5-lookup${SUF}.png`, clip: { x: b.x - 30, y: b.y - 60, width: Math.min(b.width + 60, 760), height: 200 } });
 });
+
+/** The Việc pane with its tickets read. */
+async function tasks(page: Page) {
+  await scene(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await view(page, "Việc");
+  await expect(page.locator("main")).toContainText("Crash khi tải file lớn", { timeout: 8000 });
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+}
+
+// T1–T5: the list of tickets, its filters, a ticket's text and the give button
+test("t1 to t5 tasks list", async ({ page }) => {
+  await tasks(page);
+  await mark(page, page.getByRole("group", { name: "Cách xem việc" }));
+  await page.screenshot({ path: `${OUT}/48-t1-layout${SUF}.png`, clip: { x: 280, y: 60, width: 1080, height: 400 } });
+  await unmark(page);
+  await mark(page, page.getByText("NGUỒN", { exact: false }).first().locator("..").locator(".."));
+  await page.screenshot({ path: `${OUT}/49-t2-filters${SUF}.png`, clip: { x: 280, y: 60, width: 1080, height: 760 } });
+  await unmark(page);
+  await page.getByText("Crash khi tải file lớn").first().click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("region", { name: "Chi tiết việc" }));
+  await page.screenshot({ path: `${OUT}/50-t4-detail${SUF}.png` });
+  await unmark(page);
+  await page.getByRole("button", { name: "Giao cho agent…" }).click();
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("dialog").getByLabel("Ticket").locator("..").locator(".."));
+  await page.screenshot({ path: `${OUT}/51-t5-give${SUF}.png` });
+});
+
+// T7–T10: the board of tickets and its columns dialog
+test("t7 to t10 tasks board", async ({ page }) => {
+  await tasks(page);
+  await page.getByRole("group", { name: "Cách xem việc" }).getByRole("button", { name: "Bảng" }).click();
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("region", { name: "Bảng việc" }));
+  await page.screenshot({ path: `${OUT}/52-t7-board${SUF}.png` });
+  await unmark(page);
+  await mark(page, page.getByRole("region", { name: "Phiên chưa gắn việc" }));
+  await page.screenshot({ path: `${OUT}/53-t8-loose${SUF}.png` });
+  await unmark(page);
+  await page.getByRole("button", { name: "Cột…" }).click();
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("dialog"));
+  await page.screenshot({ path: `${OUT}/54-t10-columns${SUF}.png` });
+});
