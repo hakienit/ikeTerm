@@ -265,7 +265,7 @@ export function LinkGraph(props: {
         node(
           left[i],
           l.from.label,
-          l.kind === "a2a" ? `${tr("gửi khi")} ${l.when ?? ""}` : l.from.sub,
+          l.kind === "a2a" ? `${tr("gửi khi")} ${l.when ?? ""}` : tr(l.from.sub),
           dotOf(l.from),
           l.id,
           picked === l.id ? "stroke-foreground" : undefined,
@@ -275,7 +275,7 @@ export function LinkGraph(props: {
         node(
           right[i],
           l.to.label,
-          l.kind === "a2a" ? `${tr("nhận khi")} ${l.when ?? ""}` : l.to.sub,
+          l.kind === "a2a" ? `${tr("nhận khi")} ${l.when ?? ""}` : tr(l.to.sub),
           dotOf(l.to),
           l.id,
           picked === l.id ? "stroke-foreground" : undefined,

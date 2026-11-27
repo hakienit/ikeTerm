@@ -999,7 +999,7 @@ function SessionFlow(p: FlowProps) {
             >
               <h3 className="flex items-start gap-2 px-1 text-xs font-medium text-muted-foreground">
                 <span aria-hidden className={cn("mt-1 size-2 shrink-0 rounded-full", STATE_BAR[c.state])} />
-                <span className="line-clamp-2" title={c.title}>
+                <span className="line-clamp-2 wrap-anywhere" title={c.title}>
                   {run || !c.title ? c.title : `#${i + 1} ${c.title}`}
                 </span>
                 <span className="ml-auto shrink-0">{c.cards.length}</span>
@@ -1169,7 +1169,7 @@ function FlowCardView({
         {card.round ? ` · ${tr("vòng {n}", { n: card.round })}` : ""}
         {card.attempt && card.attempt > 1 ? ` · ${tr("lần {n}", { n: card.attempt })}` : ""}
       </span>
-      <span className="line-clamp-2 text-sm">{card.title}</span>
+      <span className="line-clamp-2 text-sm wrap-anywhere">{card.title}</span>
       {card.last && <span className="truncate text-(length:--text-caption) text-muted-foreground">⏺ {card.last}</span>}
       <span className="flex items-center gap-2 text-(length:--text-caption) text-muted-foreground">
         <span

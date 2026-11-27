@@ -34,6 +34,37 @@ function DialogOverlay({ className, ...props }: React.ComponentProps<typeof Dial
   );
 }
 
+/** Whether the header draws the close button: a sticky header keeps it in view while the body scrolls. */
+const CloseInHeader = React.createContext(false);
+
+function CloseButton() {
+  return (
+    <DialogPrimitive.Close data-slot="dialog-close" asChild>
+      <Button variant="ghost" className="absolute top-3 right-3 z-20" size="icon-sm">
+        <XIcon />
+        <span className="sr-only">Close</span>
+      </Button>
+    </DialogPrimitive.Close>
+  );
+}
+
+/** Puts the element's height on the dialog as `name`, so its scrollbar can stop short of the sticky header and footer. */
+function useHeightVar(name: string) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const el = ref.current;
+    const box = el?.closest<HTMLElement>("[data-slot=dialog-content]");
+    if (!el || !box) return;
+    const ro = new ResizeObserver(() => box.style.setProperty(name, `${el.offsetHeight}px`));
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      box.style.removeProperty(name);
+    };
+  }, [name]);
+  return ref;
+}
+
 function DialogContent({
   className,
   children,
@@ -48,27 +79,44 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-xl bg-popover p-6 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-(--duration-base) ease-(--ease-out) outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] overflow-y-auto grid-cols-[minmax(0,1fr)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-xl bg-popover p-6 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-(--duration-base) ease-(--ease-out) outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
         {...props}
       >
-        {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close data-slot="dialog-close" asChild>
-            <Button variant="ghost" className="absolute top-3 right-3" size="icon-sm">
-              <XIcon />
-              <span className="sr-only">Close</span>
-            </Button>
-          </DialogPrimitive.Close>
-        )}
+        <CloseInHeader.Provider value={showCloseButton}>{children}</CloseInHeader.Provider>
+        {/* Hidden by index.css when a header holds its own copy, which stays in view while the body scrolls. */}
+        {showCloseButton && <CloseButton />}
       </DialogPrimitive.Content>
     </DialogPortal>
   );
 }
 
-function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="dialog-header" className={cn("flex flex-col gap-2.5", className)} {...props} />;
+function DialogHeader({ className, children, ...props }: React.ComponentProps<"div">) {
+  const ref = useHeightVar("--dialog-head");
+  // Once the body scrolls under the header, the header casts a shadow so the two stay apart.
+  React.useEffect(() => {
+    const box = ref.current?.closest<HTMLElement>("[data-slot=dialog-content]");
+    if (!box) return;
+    const mark = () => box.toggleAttribute("data-scrolled", box.scrollTop > 0);
+    mark();
+    box.addEventListener("scroll", mark, { passive: true });
+    return () => box.removeEventListener("scroll", mark);
+  }, [ref]);
+  return (
+    <div
+      ref={ref}
+      data-slot="dialog-header"
+      className={cn(
+        "sticky -top-6 z-10 -mx-6 -mt-6 -mb-4 flex flex-col gap-2.5 rounded-t-xl border-b border-transparent bg-popover px-6 pt-6 pb-4 transition-shadow in-data-scrolled:border-border in-data-scrolled:shadow-md",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+      {React.useContext(CloseInHeader) && <CloseButton />}
+    </div>
+  );
 }
 
 function DialogFooter({
@@ -79,10 +127,15 @@ function DialogFooter({
 }: React.ComponentProps<"div"> & {
   showCloseButton?: boolean;
 }) {
+  const ref = useHeightVar("--dialog-foot");
   return (
     <div
+      ref={ref}
       data-slot="dialog-footer"
-      className={cn("-mx-6 -mb-6 flex flex-col-reverse gap-3 rounded-b-xl border-t bg-muted/50 p-6 sm:flex-row sm:justify-end", className)}
+      className={cn(
+        "sticky -bottom-6 z-10 -mx-6 -mb-6 flex flex-col-reverse gap-3 rounded-b-xl border-t bg-popover px-6 py-3.5 sm:flex-row sm:justify-end",
+        className,
+      )}
       {...props}
     >
       {children}

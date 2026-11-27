@@ -15,7 +15,7 @@ function Switch({ className, size = "default", ...props }: React.ComponentProps<
     >
       <SwitchPrimitive.Thumb
         data-slot="switch-thumb"
-        className="pointer-events-none block size-4 in-data-[size=lg]:size-5 in-data-[size=sm]:size-3 rounded-full bg-background shadow-sm transition-transform duration-(--duration-base) ease-(--ease-out) data-[state=checked]:translate-x-4 in-data-[size=lg]:data-[state=checked]:translate-x-5 in-data-[size=sm]:data-[state=checked]:translate-x-3 data-[state=unchecked]:translate-x-0.5"
+        className="pointer-events-none block size-4 in-data-[size=lg]:size-5 in-data-[size=sm]:size-3 rounded-full bg-white shadow-sm ring-1 ring-black/5 transition-transform duration-(--duration-base) ease-(--ease-out) data-[state=checked]:translate-x-4 in-data-[size=lg]:data-[state=checked]:translate-x-5 in-data-[size=sm]:data-[state=checked]:translate-x-3 data-[state=unchecked]:translate-x-0.5"
       />
     </SwitchPrimitive.Root>
   );

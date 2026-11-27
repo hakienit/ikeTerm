@@ -219,7 +219,7 @@ export function BrowserPanel({ pids, onClose }: Props) {
         {...handle}
         className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-primary active:after:bg-primary"
       />
-      <div data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
+      <div data-tauri-drag-region className="flex h-[48px] shrink-0 items-center gap-1 border-b px-2">
         <Button variant="ghost" size="icon-xs" aria-label={tr("Lùi")} disabled={!active.url} onClick={() => act("back")}>
           <ArrowLeft />
         </Button>
@@ -263,7 +263,7 @@ export function BrowserPanel({ pids, onClose }: Props) {
           <div
             key={t.id}
             className={cn(
-              "flex h-6 max-w-40 min-w-0 shrink-0 items-center rounded-md text-xs",
+              "flex h-7 max-w-44 min-w-0 shrink-0 items-center rounded-md text-xs",
               t.id === active.id ? "bg-primary/20 text-primary" : "text-muted-foreground hover:bg-muted",
             )}
           >
@@ -274,7 +274,7 @@ export function BrowserPanel({ pids, onClose }: Props) {
               role="tab"
               aria-selected={t.id === active.id}
               title={t.url}
-              className="min-w-0 truncate pl-2 h-auto p-0 text-xs"
+              className="h-full min-w-0 justify-start truncate p-0 pl-2.5 text-xs font-medium hover:bg-transparent"
               onClick={() => select(t.id)}
             >
               {tabName(t)}

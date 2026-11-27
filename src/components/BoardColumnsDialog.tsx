@@ -184,19 +184,13 @@ export function BoardColumnsDialog({ repo, initial, framework, onClose, onSave }
                       {tr("Tự chạy khi tracker đổi ticket sang trạng thái khớp")}
                     </label>
                     {c.auto && (
-                      <label className="flex items-center gap-2">
-                        {tr("Tối đa")}
-                        <Input
-                          type="number"
-                          min={1}
-                          max={10}
-                          className="h-7 w-16"
-                          aria-label={tr("Số việc chạy cùng lúc")}
-                          value={c.max}
-                          onChange={(e) => set(i, { max: Number(e.target.value) || 1 })}
-                        />
-                        {tr("việc chạy cùng lúc")}
-                      </label>
+                      <PickSelect
+                        label={tr("Số việc chạy cùng lúc")}
+                        className="w-40"
+                        value={String(c.max)}
+                        options={Array.from({ length: 10 }, (_, n) => [String(n + 1), tr("Tối đa {count} việc cùng lúc", { count: n + 1 })] as const)}
+                        onChange={(v) => set(i, { max: Number(v) })}
+                      />
                     )}
                   </div>
                 )}

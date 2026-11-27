@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Source Control Panel Redesign</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    :root {
+      --bg: #0e0e13;
+      --fg: #ececf1;
+      --sidebar: #0a0a0e;
+      --card: #17171e;
+      --border: rgba(255,255,255,0.09);
+      --input: rgba(255,255,255,0.13);
+      --muted: #9a9aa8;
+      --primary: oklch(0.58 0.2 277);
+      --waiting: #f5a524;
+      --busy: #3ecf8e;
+      --error: #f87171;
+      --shell: #8b8bf7;
+      --mono: 'Monaco', 'Courier New', monospace;
+      --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font: 13px var(--sans);
+      line-height: 1.5;
+    }
+
+    .container {
+      display: flex;
+      height: 100vh;
+      gap: 20px;
+      padding: 20px;
+    }
+
+    .panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--sidebar);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      font: 12px var(--sans);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .panel-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--fg);
+    }
+
+    .tab-group {
+      display: flex;
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+      gap: 0;
+    }
+
+    .tab {
+      flex: 1;
+      padding: 8px 12px;
+      text-align: center;
+      font-size: 12px;
+      cursor: pointer;
+      border: none;
+      background: none;
+      color: var(--muted);
+      border-bottom: 2px solid transparent;
+      transition: all 120ms;
+    }
+
+    .tab.active {
+      color: var(--fg);
+      border-bottom-color: var(--primary);
+      background: rgba(255,255,255,0.03);
+    }
+
+    .tab:hover:not(.active) {
+      color: var(--fg);
+      background: rgba(255,255,255,0.03);
+    }
+
+    .tab-count {
+      display: inline-block;
+      margin-left: 4px;
+      padding: 0 4px;
+      border-radius: 3px;
+      background: rgba(255,255,255,0.1);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+    }
+
+    .section {
+      margin-bottom: 20px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .section-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 0 8px 0;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .branch-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      background: rgba(255,255,255,0.03);
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .branch-name {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--fg);
+      font-weight: 500;
+    }
+
+    .sync-state {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-left: auto;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 4px;
+      background: rgba(255,255,255,0.05);
+    }
+
+    .sync-state.in-sync {
+      color: #4ade80;
+    }
+
+    .sync-state.behind {
+      color: var(--waiting);
+    }
+
+    .sync-state.ahead {
+      color: #3b82f6;
+    }
+
+    .sync-state.diverged {
+      color: var(--error);
+    }
+
+    .file-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      margin-bottom: 4px;
+      border-radius: 4px;
+      background: rgba(255,255,255,0.02);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: all 120ms;
+      font-size: 12px;
+    }
+
+    .file-item:hover {
+      background: rgba(255,255,255,0.05);
+      border-color: rgba(255,255,255,0.15);
+    }
+
+    .file-status {
+      display: inline-block;
+      width: 20px;
+      text-align: center;
+      font-weight: 600;
+      font-size: 11px;
+      font-family: var(--mono);
+    }
+
+    .status-m { color: var(--waiting); }
+    .status-a { color: var(--busy); }
+    .status-d { color: var(--error); }
+    .status-u { color: var(--error); }
+    .status-r { color: var(--shell); }
+
+    .file-name {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--fg);
+    }
+
+    .file-path {
+      color: var(--muted);
+      font-size: 11px;
+      margin-left: auto;
+    }
+
+    .action-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      border: none;
+      border-radius: 3px;
+      background: rgba(255,255,255,0.1);
+      color: var(--fg);
+      cursor: pointer;
+      font-size: 10px;
+      opacity: 0.5;
+      transition: all 120ms;
+    }
+
+    .file-item:hover .action-btn {
+      opacity: 1;
+    }
+
+    .action-btn:hover {
+      background: rgba(255,255,255,0.2);
+    }
+
+    .commit-box {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px;
+      background: rgba(255,255,255,0.03);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      margin-bottom: 12px;
+    }
+
+    .commit-textarea {
+      width: 100%;
+      min-height: 50px;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--input);
+      color: var(--fg);
+      font-size: 12px;
+      font-family: var(--sans);
+      resize: vertical;
+    }
+
+    .commit-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn {
+      flex: 1;
+      padding: 6px 12px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: rgba(255,255,255,0.05);
+      color: var(--fg);
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 500;
+      transition: all 120ms;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border: none;
+      color: #fff;
+    }
+
+    .btn-primary:hover {
+      background: oklch(0.62 0.2 277);
+    }
+
+    .btn:hover {
+      background: rgba(255,255,255,0.1);
+      border-color: rgba(255,255,255,0.2);
+    }
+
+    .stash-entry {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px;
+      background: rgba(255,255,255,0.02);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      font-size: 11px;
+      margin-bottom: 4px;
+    }
+
+    .stash-info {
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .stash-index {
+      display: inline-block;
+      width: 20px;
+      text-align: center;
+      font-weight: 600;
+      color: var(--shell);
+    }
+
+    .stash-message {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--fg);
+    }
+
+    .stash-date {
+      color: var(--muted);
+      font-size: 10px;
+    }
+
+    .stash-actions {
+      display: flex;
+      gap: 4px;
+    }
+
+    .diff-view {
+      font-family: var(--mono);
+      font-size: 11px;
+      line-height: 1.4;
+      background: var(--card);
+      padding: 8px;
+      border-radius: 4px;
+      max-height: 200px;
+      overflow: auto;
+      border: 1px solid var(--border);
+    }
+
+    .diff-line {
+      white-space: pre-wrap;
+      margin: 0;
+      padding: 2px 4px;
+    }
+
+    .diff-add {
+      background: rgba(62, 207, 142, 0.15);
+      color: var(--busy);
+    }
+
+    .diff-del {
+      background: rgba(248, 113, 113, 0.15);
+      color: var(--error);
+    }
+
+    .diff-ctx {
+      color: var(--muted);
+    }
+
+    .conflict-indicator {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--error);
+      margin-right: 4px;
+    }
+
+    .history-entry {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px;
+      background: rgba(255,255,255,0.02);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      margin-bottom: 6px;
+      font-size: 11px;
+      cursor: pointer;
+      transition: all 120ms;
+    }
+
+    .history-entry:hover {
+      background: rgba(255,255,255,0.05);
+      border-color: rgba(255,255,255,0.15);
+    }
+
+    .history-hash {
+      font-family: var(--mono);
+      color: var(--shell);
+      font-weight: 600;
+    }
+
+    .history-message {
+      color: var(--fg);
+      font-weight: 500;
+    }
+
+    .history-meta {
+      display: flex;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 10px;
+    }
+
+    .comment-block {
+      display: flex;
+      gap: 8px;
+      padding: 8px;
+      background: rgba(245, 165, 36, 0.1);
+      border-left: 2px solid var(--waiting);
+      border-radius: 3px;
+      margin-top: 4px;
+      font-size: 11px;
+    }
+
+    .comment-icon {
+      flex-shrink: 0;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--waiting);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--bg);
+      font-weight: 600;
+      font-size: 10px;
+    }
+
+    .comment-text {
+      color: var(--fg);
+      flex: 1;
+    }
+
+    .item-status {
+      display: inline-block;
+      padding: 2px 6px;
+      background: rgba(255,255,255,0.1);
+      border-radius: 3px;
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      margin-top: 4px;
+    }
+
+    .status-todo { background: rgba(248, 113, 113, 0.2); color: var(--error); }
+    .status-wip { background: rgba(245, 165, 36, 0.2); color: var(--waiting); }
+    .status-done { background: rgba(62, 207, 142, 0.2); color: var(--busy); }
+    .status-designed { background: rgba(59, 130, 246, 0.2); color: #3b82f6; }
+
+    .note {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px;
+      background: rgba(255,255,255,0.03);
+      border-left: 2px solid var(--shell);
+      border-radius: 3px;
+      margin-top: 8px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .note-title {
+      font-weight: 600;
+      color: var(--shell);
+      text-transform: uppercase;
+      font-size: 10px;
+      letter-spacing: 0.03em;
+    }
+
+    .columns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+
+    @media (max-width: 1200px) {
+      .columns {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .h3 {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--fg);
+      margin-bottom: 12px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid var(--border);
+    }
+
+    .markup {
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--fg);
+      margin-bottom: 12px;
+    }
+
+    .markup strong {
+      color: #3b82f6;
+    }
+
+    .merge-state {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+      background: rgba(248, 113, 113, 0.1);
+      border: 1px solid rgba(248, 113, 113, 0.3);
+      border-radius: 6px;
+      margin-bottom: 12px;
+      font-size: 12px;
+      color: var(--error);
+    }
+
+    .merge-state-pulse {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--error);
+      animation: pulse 1.5s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="columns">
+
+      <!-- CURRENT STATE (Before Redesign) -->
+      <div>
+        <div class="h3">Before: Current State</div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">Changes · main</span>
+          </div>
+
+          <div class="tab-group">
+            <button class="tab active">Sources</button>
+            <button class="tab">Changes <span class="tab-count">3</span></button>
+          </div>
+
+          <div class="content">
+            <div class="section">
+              <div class="section-title">Branch Actions</div>
+              <div class="branch-bar">
+                <span class="branch-name">📋 main</span>
+                <button class="btn" style="flex:0; padding: 4px 8px;">Switch</button>
+                <button class="btn" style="flex:0; padding: 4px 8px;">Merge</button>
+                <button class="btn" style="flex:0; padding: 4px 8px;">Fetch</button>
+                <button class="btn" style="flex:0; padding: 4px 8px;">Pull</button>
+              </div>
+              <div class="note">
+                <div class="note-title">Gap: No Sync State</div>
+                Unknown if ahead/behind. User must fetch first to know.
+              </div>
+            </div>
+
+            <div class="section">
+              <div class="section-title">Staged Files <span style="color: var(--waiting);">2</span></div>
+              <div class="file-item">
+                <span class="file-status status-m">M</span>
+                <span class="file-name">src/components/Changes.tsx</span>
+                <button class="action-btn">−</button>
+              </div>
+              <div class="file-item">
+                <span class="file-status status-a">A</span>
+                <span class="file-name">src/lib/stash.ts</span>
+                <button class="action-btn">−</button>
+              </div>
+            </div>
+
+            <div class="section">
+              <div class="section-title">Unstaged Files <span style="color: var(--waiting);">1</span></div>
+              <div class="file-item">
+                <span class="file-status status-d">D</span>
+                <span class="file-name">src/old-file.ts</span>
+                <button class="action-btn">+</button>
+              </div>
+            </div>
+
+            <div class="section">
+              <div class="section-title">Commit</div>
+              <div class="commit-box">
+                <textarea class="commit-textarea" placeholder="Commit message…"></textarea>
+                <div class="commit-actions">
+                  <button class="btn btn-primary">✓ Commit 2 files</button>
+                  <button class="btn">Push</button>
+                </div>
+              </div>
+              <div class="note">
+                <div class="note-title">Gap: No Stash List</div>
+                Stashing is hidden in discard workflow; no way to list/apply/pop stashes.
+              </div>
+              <div class="note">
+                <div class="note-title">Gap: No History Tab</div>
+                No commit log, blame, or file history visible.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="item-status status-todo">Current (MVP Phase 0)</div>
+      </div>
+
+      <!-- PROPOSED REDESIGN (After) -->
+      <div>
+        <div class="h3">After: Redesigned with MVP Phase 1</div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">Changes · main</span>
+          </div>
+
+          <div class="content">
+            <!-- Branch & Sync State -->
+            <div class="section">
+              <div class="branch-bar">
+                <span class="branch-name">📋 main</span>
+                <span class="sync-state in-sync">✓ in sync</span>
+              </div>
+              <div class="branch-bar" style="background: rgba(62, 207, 142, 0.05); border-color: rgba(62, 207, 142, 0.3); margin-top: 6px;">
+                <span class="branch-name">📋 feature</span>
+                <span class="sync-state ahead">↑3 ↓0</span>
+              </div>
+              <div class="note">
+                <div class="note-title">Phase 1: Sync Status Visible</div>
+                Shows ahead/behind counts. User knows whether pull/push needed before clicking.
+              </div>
+            </div>
+
+            <!-- Merge State Alert (when active) -->
+            <div class="section" style="border-bottom: none;">
+              <div class="merge-state">
+                <span class="merge-state-pulse"></span>
+                Merge in progress · 2 files conflicted
+                <button class="btn" style="flex:0; padding: 4px 8px; margin-left: auto;">Abort</button>
+              </div>
+              <div class note">
+                <div class="note-title">Phase 1: Conflict Helper</div>
+                Conflicted files highlighted; user can resolve inline and commit without leaving panel.
+              </div>
+            </div>
+
+            <!-- Tabs: Changes / Stash / History -->
+            <div class="tab-group" style="margin-top: 12px;">
+              <button class="tab active">Changes</button>
+              <button class="tab">Stash <span class="tab-count">2</span></button>
+              <button class="tab">History</button>
+            </div>
+
+            <!-- CHANGES TAB -->
+            <div style="display: block;">
+              <div class="section" style="margin-top: 12px;">
+                <div class="section-title">Staged <span style="color: var(--busy);">2</span></div>
+                <div class="file-item">
+                  <span class="file-status status-m">M</span>
+                  <span class="file-name">src/components/Changes.tsx</span>
+                  <button class="action-btn">−</button>
+                </div>
+                <div class="file-item">
+                  <span class="file-status status-a">A</span>
+                  <span class="file-name">src/lib/stash.ts</span>
+                  <button class="action-btn">−</button>
+                </div>
+              </div>
+
+              <div class="section">
+                <div class="section-title">Unstaged <span style="color: var(--error);">1</span> + Conflicts <span style="color: var(--error);">2</span></div>
+                <div class="file-item">
+                  <span class="conflict-indicator"></span>
+                  <span class="file-name">src/app.tsx</span>
+                  <span class="file-status status-u">U</span>
+                </div>
+                <div class="file-item">
+                  <span class="conflict-indicator"></span>
+                  <span class="file-name">src/types.ts</span>
+                  <span class="file-status status-u">U</span>
+                </div>
+                <div class="file-item">
+                  <span class="file-status status-d">D</span>
+                  <span class="file-name">src/old-file.ts</span>
+                  <button class="action-btn">+</button>
+                  <button class="action-btn">🔄</button>
+                </div>
+              </div>
+
+              <div class="section">
+                <div class="section-title">Commit</div>
+                <div class="commit-box">
+                  <textarea class="commit-textarea" placeholder="Commit message…"></textarea>
+                  <div class="commit-actions">
+                    <button class="btn btn-primary">✓ Commit 2 files</button>
+                    <button class="btn">Push (↑3)</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- STASH TAB (hidden in Changes view) -->
+            <div style="display: none;">
+              <div class="section" style="margin-top: 12px;">
+                <div class="section-title">Stashes <span style="color: var(--waiting);">2</span></div>
+                <div class="stash-entry">
+                  <span class="stash-index">0</span>
+                  <div class="stash-info">
+                    <div class="stash-message">WIP: sketch history view</div>
+                    <div class="stash-date">2 days ago</div>
+                  </div>
+                  <div class="stash-actions">
+                    <button class="action-btn" title="Apply">📌</button>
+                    <button class="action-btn" title="Pop">▲</button>
+                    <button class="action-btn" title="Drop">×</button>
+                  </div>
+                </div>
+                <div class="stash-entry">
+                  <span class="stash-index">1</span>
+                  <div class="stash-info">
+                    <div class="stash-message">iketerm: before removing debug-task</div>
+                    <div class="stash-date">1 week ago</div>
+                  </div>
+                  <div class="stash-actions">
+                    <button class="action-btn" title="Apply">📌</button>
+                    <button class="action-btn" title="Pop">▲</button>
+                    <button class="action-btn" title="Drop">×</button>
+                  </div>
+                </div>
+              </div>
+              <div class="note">
+                <div class="note-title">Phase 1: Stash in UI</div>
+                Full stash list with apply/pop/drop. User can stash work, switch branches, apply later.
+              </div>
+            </div>
+
+            <!-- HISTORY TAB (hidden in Changes view) -->
+            <div style="display: none;">
+              <div class="section" style="margin-top: 12px;">
+                <div class="section-title">Recent Commits</div>
+                <div class="history-entry">
+                  <div class="history-hash">a3f7b2c</div>
+                  <div class="history-message">Stash in UI: list, apply, pop, drop</div>
+                  <div class="history-meta">
+                    <span>Ha Kien</span>
+                    <span>2 hours ago</span>
+                  </div>
+                </div>
+                <div class="history-entry">
+                  <div class="history-hash">9e1d4f8</div>
+                  <div class="history-message">Add sync state display (ahead/behind)</div>
+                  <div class="history-meta">
+                    <span>Ha Kien</span>
+                    <span>5 hours ago</span>
+                  </div>
+                </div>
+                <div class="history-entry">
+                  <div class="history-hash">7c2e9a1</div>
+                  <div class="history-message">Conflict resolution helper UI</div>
+                  <div class="history-meta">
+                    <span>Ha Kien</span>
+                    <span>1 day ago</span>
+                  </div>
+                </div>
+              </div>
+              <div class="note">
+                <div class="note-title">Phase 2: History Tab</div>
+                Commit log with graph, search, filter. Click to view full commit text and diff.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="item-status status-designed">Phase 1 Redesign (MVP)</div>
+      </div>
+
+    </div>
+
+    <!-- DESIGN NOTES & OPEN QUESTIONS -->
+    <div style="grid-column: 1/-1; margin-top: 20px;">
+      <div class="h3">Phase Breakdown & Open Questions for User</div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+        <div>
+          <div style="background: rgba(62, 207, 142, 0.1); border: 1px solid rgba(62, 207, 142, 0.3); border-radius: 8px; padding: 16px;">
+            <div class="h3" style="color: var(--busy); margin: 0 0 12px 0; border: none;">Phase 1: MVP (Priority Now)</div>
+            <ul style="list-style: none; color: var(--fg); font-size: 12px; line-height: 1.8;">
+              <li>✓ <strong>Sync State:</strong> Show ahead/behind in branch bar</li>
+              <li>✓ <strong>Stash UI:</strong> List with apply/pop/drop (new Stash tab)</li>
+              <li>✓ <strong>Conflict Helper:</strong> Highlight conflicted files; merge can complete in UI</li>
+              <li>✓ <strong>File Icons:</strong> Expand lucide to more languages (TS, Rust, Python specific)</li>
+            </ul>
+            <div class="note" style="margin-top: 12px;">
+              <div class="note-title">Effort: 2–3 days</div>
+              Completes broken workflows. All existing features still work.
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div style="background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.3); border-radius: 8px; padding: 16px;">
+            <div class="h3" style="color: #3b82f6; margin: 0 0 12px 0; border: none;">Phase 2: History (Medium)</div>
+            <ul style="list-style: none; color: var(--fg); font-size: 12px; line-height: 1.8;">
+              <li>⊙ <strong>Commit Log:</strong> History tab with message, author, date</li>
+              <li>⊙ <strong>Blame:</strong> Per-line commit info in source view</li>
+              <li>⊙ <strong>Compare Branches:</strong> Diff summary between refs</li>
+            </ul>
+            <div class="note" style="margin-top: 12px;">
+              <div class="note-title">Effort: 2 days</div>
+              Explore why files changed. Build on Phase 1 backend.
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div style="background: rgba(248, 113, 113, 0.1); border: 1px solid rgba(248, 113, 113, 0.3); border-radius: 8px; padding: 16px;">
+            <div class="h3" style="color: var(--error); margin: 0 0 12px 0; border: none;">Open Questions (Decide Now)</div>
+            <ul style="list-style: none; color: var(--fg); font-size: 12px; line-height: 1.8;">
+              <li><strong>1. Conflicts:</strong> Simple (highlight + edit) or full 3-way merge UI?</li>
+              <li><strong>2. Stash Tab:</strong> New tab or expand Changes view?</li>
+              <li><strong>3. History Graph:</strong> ASCII or canvas (fancy)?</li>
+              <li><strong>4. File Icons:</strong> Expand lucide or switch to vscode-icons?</li>
+              <li><strong>5. Rebase:</strong> Critical or future feature?</li>
+              <li><strong>6. Remote Mgmt:</strong> When, if ever?</li>
+            </ul>
+          </div>
+        </div>
+
+        <div>
+          <div style="background: rgba(245, 165, 36, 0.1); border: 1px solid rgba(245, 165, 36, 0.3); border-radius: 8px; padding: 16px;">
+            <div class="h3" style="color: var(--waiting); margin: 0 0 12px 0; border: none;">Phase 3+: Advanced (Later)</div>
+            <ul style="list-style: none; color: var(--fg); font-size: 12px; line-height: 1.8;">
+              <li>◇ Rebase UI (interactive, continue, abort)</li>
+              <li>◇ Branch create/delete/rename standalone buttons</li>
+              <li>◇ Tags: list, create, delete</li>
+              <li>◇ Amend + sign-off options</li>
+              <li>◇ Worktree health display</li>
+              <li>◇ Keyboard shortcuts palette</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- DESIGN PRINCIPLES -->
+      <div style="margin-top: 20px; background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 8px; padding: 16px;">
+        <div class="h3" style="margin-top: 0;">Design Principles</div>
+        <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; font-size: 12px; color: var(--fg);">
+          <div>
+            <strong style="color: #3b82f6;">Worktree-Centric:</strong> Every op assumes current worktree; all state is local
+          </div>
+          <div>
+            <strong style="color: #3b82f6;">Explicit:</strong> No auto-pushes; every destructive action needs confirmation
+          </div>
+          <div>
+            <strong style="color: #3b82f6;">Progressive Disclosure:</strong> Show basics by default; expand for advanced
+          </div>
+          <div>
+            <strong style="color: #3b82f6;">Status Always Visible:</strong> Branch, sync state, merge state shown at top (1 line)
+          </div>
+          <div>
+            <strong style="color: #3b82f6;">File-Level Actions:</strong> Stage, discard, diff, comments per-file or per-hunk
+          </div>
+          <div>
+            <strong style="color: #3b82f6;">Keyboard-Friendly:</strong> All buttons have shortcuts; panels tab-navigable
+          </div>
+        </div>
+      </div>
+
+      <!-- FILE ICON RECOMMENDATION -->
+      <div style="margin-top: 20px; background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 8px; padding: 16px;">
+        <div class="h3" style="margin-top: 0;">File Icon System</div>
+        <div style="font-size: 12px; color: var(--fg); line-height: 1.6;">
+          <p><strong>Recommendation: Expand lucide-react with per-language icons (Option A)</strong></p>
+          <ul style="margin-left: 20px; color: var(--muted);">
+            <li>Lucide has 2500+ icons; map more languages to custom icons</li>
+            <li>Extend <code style="background: rgba(255,255,255,0.1); padding: 2px 4px; border-radius: 2px;">BY_EXT</code> in <code style="background: rgba(255,255,255,0.1); padding: 2px 4px; border-radius: 2px;">/lib/sources.ts</code></li>
+            <li>Add: "typescript", "python", "rust", "markdown", "docker", "git"</li>
+            <li>Keep existing color palette—it already works well</li>
+            <li><strong>Time:</strong> 30 min mapping</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

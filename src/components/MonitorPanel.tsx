@@ -122,7 +122,7 @@ function Timeline<T extends { id: string; at: number }>({ items, row }: { items:
   }
   return [...days].map(([label, list]) => (
     <section key={label} aria-label={label}>
-      <h3 className="sticky top-0 z-[1] -mx-3 bg-sidebar px-3.5 pt-3 pb-1 text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">
+      <h3 className="sticky -top-1 z-[1] -mx-3 bg-sidebar px-3.5 pt-3 pb-1 text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">
         {label}
       </h3>
       {list.map(row)}
@@ -197,7 +197,7 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, t
         {...handle}
         className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-primary active:after:bg-primary"
       />
-      <div data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-2 px-4">
+      <div data-tauri-drag-region className="flex h-[48px] shrink-0 items-center gap-2 px-4">
         <span className="text-sm font-semibold">Monitor</span>
         <span className="flex-1" />
         <Button size="sm" onClick={onNew}>
@@ -279,7 +279,7 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, t
             aria-selected={tab === id}
             onClick={() => setTab(id)}
             className={cn(
-              "h-auto rounded-none hover:bg-transparent -mb-px flex shrink-0 items-center gap-1.5 border-b-2 whitespace-nowrap border-transparent px-1.5 py-2 text-(length:--text-compact) font-medium text-muted-foreground hover:text-foreground",
+              "h-auto rounded-none hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset -mb-px flex shrink-0 items-center gap-1.5 border-b-2 whitespace-nowrap border-transparent px-1.5 py-2 text-(length:--text-compact) font-medium text-muted-foreground hover:text-foreground",
               tab === id && "border-primary text-foreground",
             )}
           >

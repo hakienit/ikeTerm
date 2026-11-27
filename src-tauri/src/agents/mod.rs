@@ -186,7 +186,10 @@ fn session_title(text: &str) -> Option<String> {
         } else if first_prompt.is_none() && line.contains(r#""type":"user""#) {
             let v: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
             // A string prompt typed by the user. Tool results are arrays, and `<command-name>` lines are not prompts.
-            first_prompt = v["message"]["content"].as_str().filter(|t| v["isMeta"] != true && !t.starts_with('<')).map(str::to_owned);
+            let content = &v["message"]["content"];
+            // A prompt sent with an image or a pasted file is a list of blocks: its first text block is what was typed.
+            let typed = content.as_str().or_else(|| content.as_array()?.iter().find(|b| b["type"] == "text")?["text"].as_str());
+            first_prompt = typed.filter(|t| v["isMeta"] != true && !t.starts_with('<')).map(str::to_owned);
         }
     }
     let text = title.map(|(_, t)| t).or(first_prompt)?;

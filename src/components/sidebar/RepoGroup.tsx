@@ -230,13 +230,13 @@ export function RepoGroup({
                   onMarkPrimary={() => onMarkPrimary(path, w.path)}
                   onRemove={() => onRemoveWorktree(path, w)}
                 >
-                  <div className="group relative ml-4 flex items-center gap-2 rounded-md pr-2.5 pl-3 text-xs text-muted-foreground hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent">
+                  <div className="@container group relative ml-4 flex min-w-0 items-center gap-2 rounded-md pr-2.5 pl-3 text-xs text-muted-foreground hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent">
                     <span aria-hidden className="size-2 shrink-0 rounded-[3px]" style={{ background: worktreeColor(w.path, w === primary) }} />
                     <Button
                       type="button"
                       variant="ghost"
                       size="default"
-                      className="h-auto min-w-0 flex-1 justify-start truncate p-2.5 text-left font-normal text-foreground/90"
+                      className="h-auto min-w-12 flex-1 justify-start truncate p-2.5 text-left font-normal text-foreground/90"
                       title={`${w.branch ?? "(detached)"}\n${w.path}\n${tr("Mở hoặc chuyển tới worktree. Chuột phải để xem thêm.")}`}
                       onClick={() => onOpenWorktree(path, w)}
                     >
@@ -248,7 +248,7 @@ export function RepoGroup({
                         className="flex shrink-0 items-center gap-0.5 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-(length:--text-2xs) text-primary"
                       >
                         <Star className="size-2.5" />
-                        primary
+                        <span className="@max-[14rem]:hidden">primary</span>
                       </span>
                     )}
                     {rank(w) === 0 && (
@@ -259,7 +259,7 @@ export function RepoGroup({
                     {view.gitMeta && <StatusText status={worktreeStatus[w.path]} />}
                     {view.gitMeta && worktreeDisk[w.path] !== undefined && (
                       <span
-                        className="flex shrink-0 items-center gap-1 tabular-nums"
+                        className="flex shrink-0 items-center gap-1 tabular-nums @max-[17rem]:hidden"
                         title={tr("Dung lượng thư mục worktree trên đĩa, không phải RAM. Gồm cả cache build như target/ và node_modules.")}
                       >
                         <HardDrive aria-hidden className="size-3" />
@@ -351,18 +351,25 @@ function WorktreeMenu({
           <Star />
           {primary ? tr("Đang là primary") : tr("Đặt làm primary")}
         </ContextMenuItem>
-        {canRemove && (
-          <>
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              className="text-destructive focus:text-destructive"
-              title={prunable ? tr("Bỏ bản ghi worktree trong git (thư mục đã mất, giữ branch)") : undefined}
-              onSelect={onRemove}
-            >
-              <Trash2 />
-              {prunable ? tr("Bỏ bản ghi worktree") : tr("Xóa worktree (giữ branch)")}
-            </ContextMenuItem>
-          </>
+        <ContextMenuSeparator />
+        {canRemove ? (
+          <ContextMenuItem
+            className="text-destructive focus:text-destructive"
+            title={prunable ? tr("Bỏ bản ghi worktree trong git (thư mục đã mất, giữ branch)") : undefined}
+            onSelect={onRemove}
+          >
+            <Trash2 />
+            {prunable ? tr("Bỏ bản ghi worktree") : tr("Xóa worktree (giữ branch)")}
+          </ContextMenuItem>
+        ) : (
+          // git cannot remove the repo's own folder; the item stays, off, so the menu says why instead of hiding it
+          <ContextMenuItem disabled className="items-start">
+            <Trash2 className="mt-0.5" />
+            <span className="flex flex-col">
+              {tr("Xóa worktree (giữ branch)")}
+              <span className="text-xs text-muted-foreground">{tr("Thư mục repo chính, không xóa được")}</span>
+            </span>
+          </ContextMenuItem>
         )}
       </ContextMenuContent>
     </ContextMenu>

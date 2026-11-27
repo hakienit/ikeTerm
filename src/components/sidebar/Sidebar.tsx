@@ -146,7 +146,7 @@ export function Sidebar({
       localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
       return next;
     });
-  const { width, handle } = usePanelWidth("iketerm.sidebarWidth", "left", 288, 200, 480);
+  const { width, handle } = usePanelWidth("iketerm.sidebarWidth", "left", 288, 240, 480);
   const now = useNow();
   const waitingCount = Object.values(agents).filter(needsYou).length;
   // Every repo's waiting tabs, longest wait first, so the one that needs you most is on top.
@@ -184,16 +184,16 @@ export function Sidebar({
       <div
         data-tauri-drag-region
         className={cn(
-          "flex h-12 shrink-0 items-center border-b text-sm font-semibold tracking-tight",
-          navigator.platform.startsWith("Mac") ? "pl-[84px]" : "pl-4",
+          "flex h-[48px] shrink-0 items-center border-b text-sm font-semibold tracking-tight",
+          navigator.platform.startsWith("Mac") ? "pl-[96px]" : "pl-4",
         )}
       >
         <Logo className="mr-2.5 size-[22px] shrink-0" />
-        ikeTerm
+        <span className="min-w-0 truncate">ikeTerm</span>
         <Button
           variant="ghost"
           size="icon-sm"
-          className="ml-2.5 text-muted-foreground [&_svg]:size-[18px]"
+          className="mr-2 ml-2.5 shrink-0 text-muted-foreground [&_svg]:size-[18px]"
           aria-label={tr("Thu gọn thanh bên")}
           title={`${tr("Thu gọn thanh bên")} (${isMac ? "⌘B" : "Ctrl⇧B"})`}
           onClick={onToggleCollapsed}
@@ -202,10 +202,10 @@ export function Sidebar({
         </Button>
       </div>
       <div className="shrink-0 px-3 pt-3">
-        <Button variant="ghost" size="sm" className="w-full justify-start text-muted-foreground" onClick={onJump}>
-          <Search data-icon="inline-start" />
-          {tr("Nhảy tới tab, phiên…")}
-          <Kbd className="ml-auto">{isMac ? "⌘J" : "Ctrl⇧J"}</Kbd>
+        <Button variant="outline" className="w-full justify-start gap-2 px-3 font-normal text-muted-foreground" onClick={onJump}>
+          <Search className="shrink-0" />
+          <span className="min-w-0 truncate">{tr("Nhảy tới tab, phiên…")}</span>
+          <Kbd className="ml-auto shrink-0">{isMac ? "⌘J" : "Ctrl⇧J"}</Kbd>
         </Button>
       </div>
       {waiting.length > 0 && (
@@ -351,22 +351,22 @@ export function Sidebar({
           ))}
         </div>
       </ScrollArea>
-      <div className="flex shrink-0 gap-2 border-t px-3 py-3">
-        <Button variant="outline" size="sm" className="flex-1" onClick={onOpenRepo}>
+      <div className="@container flex shrink-0 gap-2 border-t px-3 py-3">
+        <Button variant="outline" size="sm" className="min-w-0 flex-1" onClick={onOpenRepo}>
           <FolderGit2 data-icon="inline-start" />
-          Repo
+          <span className="@max-[16rem]:sr-only">Repo</span>
         </Button>
         <Button
           variant="outline"
           size="sm"
-          className="flex-1"
+          className="min-w-0 flex-1"
           title={`${tr("Workspace mới")} (${isMac ? "⌘N" : "Ctrl⇧N"})`}
           onClick={() => onNewTask(repo ?? repos[0] ?? "")}
         >
           <GitBranchPlus data-icon="inline-start" />
-          Workspace
+          <span className="@max-[16rem]:sr-only">Workspace</span>
         </Button>
-        <Button size="sm" className="flex-1" onClick={onLaunch}>
+        <Button size="sm" className="min-w-0 flex-1" onClick={onLaunch}>
           <Plus data-icon="inline-start" />
           Tab
         </Button>

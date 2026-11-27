@@ -410,12 +410,20 @@ export default function App() {
     if (ask && ids.includes(ask.tabId)) setAsk(null);
   }
 
-  /** Selects the first tab in a worktree, or opens a Claude tab there when it has none. */
-  function openWorktree(target: string, wt: Worktree) {
+  /**
+   * Selects the first tab in a worktree. With none, opens a Claude tab there that picks up the worktree's latest
+   * session, so a tab closed by mistake comes back as it was; a worktree with no session gets a new one.
+   */
+  async function openWorktree(target: string, wt: Worktree) {
     const cwd = wt.isMain ? null : wt.path;
     const existing = tabs.find((t) => t.repo === target && t.cwd === cwd);
-    if (existing) selectTab(existing);
-    else addTab(presets.find((p) => p.command.length > 0) ?? presets[0], target, cwd);
+    if (existing) return selectTab(existing);
+    const preset = presets.find((p) => p.command.length > 0) ?? presets[0];
+    const open = Object.values(agents).flatMap((a) => (a.sessionId ? [a.sessionId] : []));
+    const [last] = isClaudeCommand(preset.command)
+      ? await invoke<PastSession[]>("past_sessions_in", { cwd: wt.path, open }).catch(() => [] as PastSession[])
+      : [];
+    addTab(last ? { ...preset, command: [...freshCommand(preset.command), "--resume", last.sessionId] } : preset, target, cwd);
   }
 
   function applyConfig(config: LoadedConfig) {
@@ -1022,7 +1030,8 @@ export default function App() {
     for (const j of jobs) if (observe(j, jobStages(j, jobRuns), now)) void patchJob(j.id, (cur) => observe(cur, jobStages(cur, jobRuns), now));
   }, [jobs, jobRuns]);
 
-  const active = shown.find((t) => t.id === activeId);
+  // The focused tab, whichever repo it belongs to: the grid shows panes of several repos side by side.
+  const active = tabs.find((t) => t.id === activeId);
   const quickRepo = active?.repo ?? null;
   useEffect(() => {
     if (!quickOpen || !quickRepo) return setQuickWorkflows([]);
@@ -1138,51 +1147,51 @@ export default function App() {
       <div data-app-shell className="flex h-full flex-col bg-(--shell) text-foreground" inert={settingsOpen}>
         <div className="flex min-h-0 flex-1 [&:has(>[data-changes-full])>[data-workspace]]:hidden">
           <Sidebar
-              repos={recent}
-              repo={repo}
-              tabs={tabs}
-              subagents={runningSubagents}
-              activeId={activeId}
-              onSelectRepo={selectRepo}
-              onSelectTab={selectTab}
-              onCloseTab={(id) => void closeTab(id)}
-              worktrees={worktrees}
-              agents={agents}
-              queued={queued}
-              monitorCounts={monitorCounts}
-              onCancelQueued={dropQueued}
-              onStopTab={stopAgent}
-              worktreeStatus={worktreeStatus}
-              worktreeDisk={worktreeDisk}
-              onListSessions={(cwd) =>
-                invoke<PastSession[]>("past_sessions_in", { cwd, open: Object.values(agents).flatMap((a) => (a.sessionId ? [a.sessionId] : [])) })
-              }
-              onResumeSession={resumeSession}
-              busyCount={busyCount}
-              onOpenRepo={openRepo}
-              onLaunch={() => setLaunchOpen(true)}
-              onNewTask={setNewTaskRepo}
-              onRemoveWorktree={removeWorktree}
-              onPinRepo={(path) =>
-                void invoke<string[]>("add_recent_repo", { path })
-                  .then(setRecent)
-                  .catch((e) => setError(String(e)))
-              }
-              onRemoveRepo={(path) =>
-                void invoke<string[]>("remove_recent_repo", { path })
-                  .then((next) => {
-                    setRecent(next);
-                    if (repo === path) selectRepo(next[0] ?? null);
-                  })
-                  .catch((e) => setError(String(e)))
-              }
-              onOpenWorktree={openWorktree}
-              onJump={() => setJumpOpen(true)}
-              onRenameTab={setRenaming}
-              onDragTab={dragFromSidebar}
-              collapsed={collapsed}
-              onToggleCollapsed={toggleCollapsed}
-            />
+            repos={recent}
+            repo={repo}
+            tabs={tabs}
+            subagents={runningSubagents}
+            activeId={activeId}
+            onSelectRepo={selectRepo}
+            onSelectTab={selectTab}
+            onCloseTab={(id) => void closeTab(id)}
+            worktrees={worktrees}
+            agents={agents}
+            queued={queued}
+            monitorCounts={monitorCounts}
+            onCancelQueued={dropQueued}
+            onStopTab={stopAgent}
+            worktreeStatus={worktreeStatus}
+            worktreeDisk={worktreeDisk}
+            onListSessions={(cwd) =>
+              invoke<PastSession[]>("past_sessions_in", { cwd, open: Object.values(agents).flatMap((a) => (a.sessionId ? [a.sessionId] : [])) })
+            }
+            onResumeSession={resumeSession}
+            busyCount={busyCount}
+            onOpenRepo={openRepo}
+            onLaunch={() => setLaunchOpen(true)}
+            onNewTask={setNewTaskRepo}
+            onRemoveWorktree={removeWorktree}
+            onPinRepo={(path) =>
+              void invoke<string[]>("add_recent_repo", { path })
+                .then(setRecent)
+                .catch((e) => setError(String(e)))
+            }
+            onRemoveRepo={(path) =>
+              void invoke<string[]>("remove_recent_repo", { path })
+                .then((next) => {
+                  setRecent(next);
+                  if (repo === path) selectRepo(next[0] ?? null);
+                })
+                .catch((e) => setError(String(e)))
+            }
+            onOpenWorktree={openWorktree}
+            onJump={() => setJumpOpen(true)}
+            onRenameTab={setRenaming}
+            onDragTab={dragFromSidebar}
+            collapsed={collapsed}
+            onToggleCollapsed={toggleCollapsed}
+          />
           <div data-workspace className="flex min-w-0 flex-1 flex-col">
             <TopBar
               collapsed={collapsed}

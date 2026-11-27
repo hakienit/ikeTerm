@@ -198,12 +198,12 @@ export function TargetStep({ c }: { c: MonitorDialogState }) {
             <p className="text-xs text-muted-foreground">{tr("Biến: {{count}} {{monitor}} {{tool}} {{project}} {{events}}")}</p>
           </div>
           <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-            <div className="grid gap-1.5">
+            <div className="grid content-start gap-1.5">
               <Label>{tr("Gộp sự kiện trong")}</Label>
               <Select value={String(m.batchSec ?? 0)} options={BATCH.map(([v, l]) => [v, tr(l)])} onChange={(v) => set({ batchSec: Number(v) })} />
             </div>
             {template(m).authors && (
-              <div className="grid gap-1.5">
+              <div className="grid content-start gap-1.5">
                 <Label htmlFor="mon-authors">{tr("Chỉ nhận từ người tạo")}</Label>
                 <Input id="mon-authors" placeholder={tr("Mọi người")} value={m.params.authors ?? ""} onChange={(e) => param("authors", e.target.value)} />
                 <p className="text-xs text-muted-foreground">{tr("Username hoặc email, cách nhau bằng dấu phẩy.")}</p>
@@ -222,18 +222,18 @@ export function TargetStep({ c }: { c: MonitorDialogState }) {
             </AlertDescription>
           </Alert>
           {m.kind === "issue" && (
-            <Card size="default" role="group" aria-label={tr("Tự giao việc")} className="grid gap-2 ">
+            <Card size="default" role="group" aria-label={tr("Tự giao việc")} className="grid gap-2">
               <label className="flex items-center gap-2 text-sm font-medium">
                 <Checkbox checked={!!assign?.on} onCheckedChange={(v) => setAssign({ on: v === true })} />
                 {tr("Tự giao việc cho issue mới")}
               </label>
-              <p className="text-xs text-muted-foreground">
+              <p className="pl-6 text-xs text-muted-foreground">
                 {tr('Mỗi issue mới tự tạo worktree và tab như "Giao cho agent", không cần bấm. Tắt mặc định. Issue vượt giới hạn nằm lại trong Hộp thư.')}
               </p>
               {assign?.on && (
-                <div className="grid gap-2">
+                <div className="grid gap-3 pt-1 pl-6">
                   <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-                    <div className="grid gap-1.5">
+                    <div className="grid min-w-0 content-start gap-1.5">
                       <Label>{tr("Workflow")}</Label>
                       <Select
                         value={assign.choice.source === "iketerm" ? assign.choice.id : "lead"}
@@ -244,7 +244,7 @@ export function TargetStep({ c }: { c: MonitorDialogState }) {
                         onChange={(v) => setAssign({ choice: v === "lead" ? { source: "lead" } : { source: "iketerm", id: v } })}
                       />
                     </div>
-                    <div className="grid gap-1.5">
+                    <div className="grid min-w-0 content-start gap-1.5">
                       <Label>{tr("Cách giao")}</Label>
                       <Select
                         value={assign.how}
@@ -257,19 +257,17 @@ export function TargetStep({ c }: { c: MonitorDialogState }) {
                       />
                     </div>
                   </div>
-                  <label className="flex items-center gap-2 text-xs">
-                    {tr("Tối đa")}
-                    <Input
-                      type="number"
-                      min={1}
-                      max={10}
-                      className="w-16"
-                      aria-label={tr("Số việc chạy cùng lúc")}
-                      value={assign.max}
-                      onChange={(e) => setAssign({ max: Math.max(1, Math.min(10, Number(e.target.value) || 1)) })}
-                    />
-                    {tr("việc chạy cùng lúc")}
-                  </label>
+                  <div className="grid content-start gap-1.5">
+                    <Label>{tr("Số việc chạy cùng lúc")}</Label>
+                    {/* A short list to pick from: easier than typing into a tiny number field. */}
+                    <div className="w-40">
+                      <Select
+                        value={String(assign.max)}
+                        options={Array.from({ length: 10 }, (_, i) => [String(i + 1), tr("Tối đa {count}", { count: i + 1 })] as [string, string])}
+                        onChange={(v) => setAssign({ max: Number(v) })}
+                      />
+                    </div>
+                  </div>
                   {assign.how === "send" && (
                     <Alert variant="warning" role="note" className="text-xs text-state-waiting">
                       {tr("Rủi ro: chữ trong issue đi thẳng vào agent mà bạn chưa đọc.")}

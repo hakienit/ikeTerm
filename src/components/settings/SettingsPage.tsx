@@ -199,7 +199,7 @@ export function SettingsPage({
   return (
     <section aria-label={tr("Cài đặt")} className="fixed inset-0 z-40 flex flex-col bg-background text-foreground">
       {/* Top strip: same height as the app's, holds the macOS window buttons and drags the window. */}
-      <div data-tauri-drag-region className={cn("flex h-12 shrink-0 items-center gap-3 border-b bg-sidebar pr-4", isMac ? "pl-20" : "pl-4")}>
+      <div data-tauri-drag-region className={cn("flex h-[48px] shrink-0 items-center gap-3 border-b bg-sidebar pr-4", isMac ? "pl-[96px]" : "pl-4")}>
         <Button variant="ghost" size="sm" onClick={() => void leave()} autoFocus>
           <ArrowLeft data-icon="inline-start" />
           {tr("Quay lại")}

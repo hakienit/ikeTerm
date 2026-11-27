@@ -518,4 +518,34 @@ Built as drafted, with two changes the user chose: the monitor setup screen beca
 
 `2026-11-29-assign-issues.html`: draft for item 6, assigning issues to agents, with a Tasks pane as in Orca. A "Việc" pane lists tickets from Jira, GitHub and GitLab (the Integrations and Monitors that exist), each with "Giao cho agent…"; the same dialog opens from a Monitor event card and from the ticket field of the run dialog. It makes a worktree and a tab and either types the prompt (default), sends it, or leaves the tab empty; the workflow is asked each time and remembered per repo. Each Monitor has an off-by-default "auto assign" switch with a cap on jobs running at once. Issue text is written by other people, so the prompt is read before it is sent unless the user chose otherwise. Needs two rules of PLAN §11.5 opened. Four screens, sample data only.
 
+## Source Control Panel Redesign (2026-11-27)
+
+Research, spec and mockup for the Changes panel: branch/sync state, stash management, conflict resolution, history/blame, and improved file icons.
+
+**Files:**
+- `../source-control-spec.md`: Complete specification with current state inventory (what's implemented vs missing), four phased implementation plans (MVP Phase 1 to Phase 4), acceptance criteria, and design principles. Worktree integration is flagged as ikeTerm's critical differentiator; all other production source control tools lack this.
+- `2026-11-27-source-control.html`: Side-by-side mockup before/after redesign. Left: current state with gaps highlighted (no sync state, no stash list, no history). Right: Phase 1 redesign showing branch + sync bar with ahead/behind counts, stash tab, conflict helpers, history tab skeleton. Per-item status and before/after notes. All features shown as static wireframes with the app's dark theme colors.
+
+**Research basis:**
+Analyzed VS Code Source Control, JetBrains commit/git tool windows, GitHub Desktop, Zed, Fork and Tower. Key findings:
+1. **Consensus patterns:** Hierarchical tree for changes (not flat list), per-file AND per-hunk staging, inline commit box with amend/sign-off, history DAG graph with search, 3-way conflict resolver (Ours/Merged/Theirs), stash list with apply/pop/drop.
+2. **ikeTerm's gap:** Worktree UI. No production tool handles multi-worktree workflows well. Opportunity: show worktree health in sidebar, branch ownership across worktrees, switching cost warnings.
+3. **File icons:** Expand lucide-react (Option A) recommended over new dependency; add language-specific icons (TypeScript, Rust, Python, etc) with existing color palette.
+
+**Phase 1 scope (MVP, 2–3 days):**
+- Display ahead/behind counts in branch bar with sync state color
+- Stash management: list with apply/pop/drop in a new Stash tab
+- Conflict resolution: highlight conflicted files; merge can complete in UI
+- File icons: expand lucide mapping
+
+**Open questions for user decision:**
+1. Conflict resolution: simple highlight-and-edit or full 3-way merge UI?
+2. Stash location: new tab or expand Changes view?
+3. History graph: ASCII or canvas (fancy)?
+4. File icons: expand lucide or switch to vscode-icons?
+5. Rebase priority: critical or future?
+6. Remote branch management: when, if ever?
+
+Status: `Specification` — ready for implementation. No code changes yet.
+
 `2026-11-30-board-columns.html`: draft for item 7, columns of the Tasks board with a handler, as Multica's project workflows but kept ikeTerm's own. Each repo declares its columns (a four-column starter set); a column may carry a workflow of ikeTerm (dropping a card opens the Give-to-agent dialog on it), or an instruction (dropping types it into the card's tab, unsent), and may set a status on the tracker through a confirmation that names the exact action each time. A column can also act by itself when the tracker status changes (off by default, under the cap of jobs at once from item 6). Configuration lives in ikeTerm's data folder, never in the repo. Needs PLAN 11.5 widened from "close a ticket" to "set a status". Four screens, sample data only.

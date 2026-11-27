@@ -246,7 +246,9 @@ export function SessionsDialog({ repo, dir, worktrees, tabs, agents, onOpen, onR
                         </span>
                       )}
                       <span className="shrink-0 rounded-[5px] border px-1.5 text-(length:--text-caption) text-muted-foreground">{basename(r.repo)}</span>
-                      <span className="w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{r.modified ? time(r.modified) : ""}</span>
+                      <span className="w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+                        {r.modified ? time(r.modified) : r.tab ? tr("Bây giờ") : ""}
+                      </span>
                     </div>
                   </div>
                 );

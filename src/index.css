@@ -534,3 +534,28 @@
     scroll-behavior: auto !important;
   }
 }
+/* A scrolling box with rounded corners keeps its scrollbar clear of the corners, where the curve would cut it. A dialog's
+   scrollbar also stops short of its sticky header and footer, whose heights dialog.tsx puts on the box. */
+[data-slot="popover-content"]::-webkit-scrollbar-track,
+[data-slot="dropdown-menu-content"]::-webkit-scrollbar-track,
+[data-slot="select-content"]::-webkit-scrollbar-track {
+  margin-block: 12px;
+}
+/* What scrolls into view (a focused field, a clicked option) stops clear of the sticky header and footer. */
+[data-slot="dialog-content"] {
+  scroll-padding-top: var(--dialog-head, 0px);
+  scroll-padding-bottom: var(--dialog-foot, 0px);
+}
+[data-slot="dialog-content"]::-webkit-scrollbar-track {
+  margin-top: var(--dialog-head, 12px);
+  margin-bottom: var(--dialog-foot, 12px);
+}
+/* The header draws its own close button, which stays in view while the body scrolls. */
+[data-slot="dialog-content"]:has([data-slot="dialog-header"]) > [data-slot="dialog-close"] {
+  display: none;
+}
+
+/* An icon keeps its size in a tight row; the text next to it gives way instead. */
+svg.lucide {
+  flex-shrink: 0;
+}

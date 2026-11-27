@@ -50,6 +50,7 @@ export function BranchBar({ c }: { c: ChangesState }) {
                 <Button
                   variant="ghost"
                   size="xs"
+                  className="shrink-0"
                   aria-label={tr("Merge vào {branch}", { branch: branches.current })}
                   title={tr("Merge một branch vào branch hiện tại")}
                   disabled={running !== null || branches.merging}

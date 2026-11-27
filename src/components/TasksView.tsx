@@ -511,7 +511,7 @@ export function TasksView({
                 <div
                   key={col.id}
                   role="region"
-                  aria-label={col.name}
+                  aria-label={tr(col.name)}
                   data-column={col.id}
                   onDragOver={(e) => {
                     if (dragging) (e.preventDefault(), setOver(col.id));
@@ -527,7 +527,7 @@ export function TasksView({
                   className={cn("rounded-xl bg-card/60 p-1.5", over === col.id && "outline-2 outline-dashed outline-ring bg-ring/8")}
                 >
                   <h3 className="flex items-center gap-2 px-2 py-1.5 text-(length:--text-compact) font-semibold">
-                    {col.name}
+                    {tr(col.name)}
                     <span className="ml-auto font-normal text-muted-foreground">{list.length}</span>
                   </h3>
                   <div className="flex flex-wrap gap-1 px-2 pb-1.5 empty:hidden">

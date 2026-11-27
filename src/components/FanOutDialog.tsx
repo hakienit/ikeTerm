@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
@@ -46,7 +47,7 @@ export function FanOutDialog({ open, onOpenChange, targets, onQueue, onSent }: P
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{tr("Gửi prompt tới nhiều agent")}</DialogTitle>
           <DialogDescription>
@@ -55,20 +56,32 @@ export function FanOutDialog({ open, onOpenChange, targets, onQueue, onSent }: P
             )}
           </DialogDescription>
         </DialogHeader>
-        <Textarea aria-label="Prompt" autoFocus rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={tr("Việc cần làm…")} />
+        <Textarea
+          aria-label="Prompt"
+          autoFocus
+          rows={6}
+          className="min-h-32"
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          placeholder={tr("Việc cần làm…")}
+        />
         {targets.length === 0 && <p className="text-sm text-muted-foreground">{tr("Chưa có tab Claude nào đang mở.")}</p>}
-        <ul className="flex flex-col gap-2">
+        <ul className="flex max-h-64 flex-col divide-y overflow-y-auto rounded-lg border empty:hidden">
           {targets.map((t) => (
             <li key={t.id}>
-              <label className="flex items-center gap-3 text-sm">
+              <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 text-sm hover:bg-muted/50">
                 <Checkbox checked={picked(t)} onCheckedChange={(v) => setOverrides((o) => ({ ...o, [t.id]: v === true }))} />
                 <span className="min-w-0 flex-1 truncate">{t.label}</span>
-                {t.status && <span className="text-xs text-muted-foreground">{t.status}</span>}
+                {t.status && (
+                  <Badge variant="secondary" className="shrink-0">
+                    {t.status}
+                  </Badge>
+                )}
               </label>
             </li>
           ))}
         </ul>
-        <label className="flex items-center gap-3 text-sm">
+        <label className="flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-sm hover:bg-muted/50">
           <Checkbox checked={steer} onCheckedChange={(v) => setSteer(v === true)} />
           {tr("Nhắn ngay cho agent đang chạy (steer), không chờ rảnh")}
         </label>

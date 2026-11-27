@@ -37,9 +37,9 @@ export function initials(name: string): string {
 /** The sidebar folded to icons: one button per repo with its most urgent agent on a corner, search, and the two footer actions. */
 export function Rail({ groups, repo, tabs, agents, waitingCount, onSelectRepo, onJump, onOpenRepo, onLaunch }: RailProps) {
   return (
-    <aside className="relative flex min-h-0 w-20 shrink-0 flex-col items-center border-r bg-sidebar text-sidebar-foreground">
+    <aside className="relative flex min-h-0 w-[80px] shrink-0 flex-col items-center border-r bg-sidebar text-sidebar-foreground">
       {/* The top 48px is left empty and drags the window: macOS puts the window buttons there, about 70px wide. The unfold button lives in the top bar, on the same row. */}
-      <div data-tauri-drag-region className="h-12 w-full shrink-0 border-b" />
+      <div data-tauri-drag-region className="h-[48px] w-full shrink-0 border-b" />
       <Button
         variant="ghost"
         size="icon"

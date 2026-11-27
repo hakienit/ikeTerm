@@ -73,7 +73,10 @@ test("a worktree marked primary moves to the top, takes the badge, and stays pri
   const sidebar = page.locator("aside");
   await openWorktreeMenu(page, "main");
   await expect(page.getByRole("menuitem", { name: "Đang là primary" })).toBeDisabled();
-  await expect(page.getByRole("menuitem", { name: "Xóa worktree (giữ branch)" })).toHaveCount(0);
+  // the repo's own folder cannot be removed: the item is there but off, and says why
+  const remove = page.getByRole("menuitem", { name: /Xóa worktree/ });
+  await expect(remove).toBeDisabled();
+  await expect(remove).toContainText("Thư mục repo chính, không xóa được");
   await page.keyboard.press("Escape");
   await openWorktreeMenu(page, "t1");
   await page.getByRole("menuitem", { name: "Đặt làm primary" }).click();
@@ -443,6 +446,69 @@ test("a worktree row shows its disk use", async ({ page }) => {
   await boot(page, { worktreeDisk: { "/w/app/t1": 1610612736, "/r/app": 5_000_000 } });
   const sidebar = page.locator("aside");
   await expect(sidebar.getByTitle("Dung lượng thư mục worktree trên đĩa")).toHaveText(["5 MB", "1.5 GB"]);
+  // At the narrowest sidebar the branch name keeps room and nothing spills past the sidebar's edge: extras drop first.
+  await page.evaluate(() => localStorage.setItem("iketerm.sidebarWidth", "200"));
+  await page.reload();
+  const aside = (await sidebar.boundingBox())!;
+  for (const name of await sidebar.getByTitle(/Mở hoặc chuyển tới worktree/).all()) {
+    expect((await name.boundingBox())!.width).toBeGreaterThanOrEqual(48);
+    const row = (await name.locator("..").boundingBox())!;
+    expect(row.x + row.width).toBeLessThanOrEqual(aside.x + aside.width);
+  }
+  await expect(sidebar.getByTitle("Dung lượng thư mục worktree trên đĩa").first()).toBeHidden();
+  // The jump field looks like a field, with its icon at full size; the bottom buttons stay inside the sidebar.
+  const jump = sidebar.getByRole("button", { name: /Nhảy tới tab, phiên/ });
+  expect(await jump.evaluate((e) => getComputedStyle(e).borderTopColor)).not.toMatch(/rgba\(.*, 0\)$|transparent/);
+  expect((await jump.locator("svg").first().boundingBox())!.width).toBeGreaterThanOrEqual(14);
+  for (const name of ["Repo", "Workspace", "Tab"]) {
+    const b = (await sidebar.getByRole("button", { name, exact: true }).boundingBox())!;
+    expect(b.x + b.width).toBeLessThanOrEqual(aside.x + aside.width);
+  }
+});
+
+test("a session closed in a worktree shows among its old sessions, and clicking the worktree again resumes it", async ({ page }) => {
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s-closed", name: null } },
+    pastSessions: [{ sessionId: "s-closed", title: "the one I closed", modified: Date.now() - 60_000 }],
+  });
+  await openClaudeTab(page); // pid 4000, in the main worktree
+  await expect(page.getByTestId("agent-line")).toContainText("rảnh", { timeout: 8000 });
+  // while its tab is open the session is not offered again
+  await openWorktreeMenu(page, "main");
+  await page.getByRole("menuitem", { name: "Phiên cũ", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: /the one I closed/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  // closed, it is offered
+  await page.locator("aside [data-tab-row]").first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Đóng tab" }).click();
+  await openWorktreeMenu(page, "main");
+  await page.getByRole("menuitem", { name: "Phiên cũ", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: /the one I closed/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  // and a click on the worktree picks it up where it stopped, not a blank session
+  const before = (await callsTo(page, "pty_spawn")).length;
+  await page.locator("aside").getByRole("button", { name: "main", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).slice(before).map((c) => c.args.command)).toContainEqual(["claude", "--resume", "s-closed"]);
+});
+
+test("a worktree opened from the sidebar, worked in and closed with the pane's X, comes back as the same session on the next click", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s-work", name: null } } });
+  const worktree = page.locator("aside").getByRole("button", { name: "t1", exact: true });
+  // first click: the worktree has no session yet, so a new one starts
+  await worktree.click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).map((c) => c.args.command)).toContainEqual(["claude"]);
+  await expect(page.getByTestId("agent-line")).toContainText("rảnh", { timeout: 8000 });
+  // the user works in it: Claude Code writes its transcript
+  await setFake(page, { pastSessions: [{ sessionId: "s-work", title: "what I was doing", modified: Date.now() }] });
+  // closed with the X in the pane's corner
+  await page.locator("[data-pane-header]").getByRole("button", { name: /^Đóng / }).click();
+  await expect(page.getByTestId("agent-line")).toHaveCount(0);
+  // the next click resumes that session
+  const before = (await callsTo(page, "pty_spawn")).length;
+  await worktree.click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).slice(before).map((c) => [c.args.command, c.args.cwd])).toContainEqual([["claude", "--resume", "s-work"], "/w/app/t1"]);
 });
 
 test("an old session of a worktree resumes in a new Claude tab there", async ({ page }) => {
@@ -1250,6 +1316,8 @@ test("fan-out sends the prompt to the chosen Claude tabs, paste first, then Ente
   await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
   await page.getByRole("button", { name: "Gửi prompt tới nhiều agent" }).click();
   await page.getByRole("textbox", { name: "Prompt" }).fill("run the tests\x1b[201~");
+  // a roomy dialog: wide enough for long tab names, each tab a full-width row
+  await expect.poll(async () => (await page.getByRole("dialog").boundingBox())!.width).toBeGreaterThanOrEqual(560);
   // The busy agent starts unchecked, the other checked.
   await expect(page.getByRole("button", { name: "Gửi tới 1 agent" })).toBeVisible();
   await page.getByRole("button", { name: "Gửi tới 1 agent" }).click();
@@ -1319,22 +1387,37 @@ test("the Mac is kept awake only while an agent is busy", async ({ page }) => {
   await expect.poll(last, { timeout: 8000 }).toEqual({ on: false });
 });
 
-test("the stop button sends Esc to a busy agent, keeps its tab, and is absent for an idle agent", async ({ page }) => {
+test("a tab row's right-click menu stops a busy agent with Esc, keeps its tab, and offers no stop for an idle agent", async ({ page }) => {
   await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
   await openClaudeTab(page); // pid 4000
   const id = await spawnedId(page, 1);
   await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
+  const row = page.locator("aside [data-tab-row]").first();
+  // the row itself carries no stop or close buttons to hit by mistake
+  await row.hover();
+  await expect(row.getByRole("button", { name: /^Dừng agent|^Đóng / })).toHaveCount(0);
+  const menu = async () => {
+    if (await page.getByRole("menu").count()) await page.keyboard.press("Escape"); // a stray Esc would reach the terminal
+    await row.click({ button: "right" });
+    return page.getByRole("menu");
+  };
   const killsBefore = (await callsTo(page, "pty_kill")).length; // StrictMode's remount kills the first pty in dev
-  await page.getByRole("button", { name: /Dừng agent/ }).click({ force: true });
+  await (await menu()).getByRole("menuitem", { name: "Dừng agent" }).click();
   await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toEqual([{ id, data: "\x1b" }]);
   expect(await callsTo(page, "pty_kill")).toHaveLength(killsBefore);
   await setFake(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
-  await expect(page.getByRole("button", { name: /Dừng agent/ })).toHaveCount(0, { timeout: 8000 });
+  await expect(page.getByTestId("agent-line")).toContainText("rảnh", { timeout: 8000 });
+  await expect((await menu()).getByRole("menuitem", { name: "Dừng agent" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Đóng tab" })).toBeVisible();
+  await page.keyboard.press("Escape");
   // Claude Code reports "shell" while a background command runs after the turn ended.
   await setFake(page, { agents: { 4000: { status: "shell", sessionId: "a", name: null } } });
   await expect(page.getByTestId("agent-line")).toContainText("lệnh nền đang chạy", { timeout: 8000 });
   await expect(page.getByRole("img", { name: "lệnh nền đang chạy" }).first()).toBeVisible();
-  await expect(page.getByRole("button", { name: /Dừng agent/ })).toHaveCount(1);
+  await expect((await menu()).getByRole("menuitem", { name: "Dừng agent" })).toHaveCount(1);
+  await page.getByRole("menuitem", { name: "Đóng tab" }).click();
+  // the tab closes: its pty is killed (the app then opens a fresh shell, as it does after the last tab)
+  await expect.poll(async () => (await callsTo(page, "pty_kill")).length).toBe(killsBefore + 1);
 });
 
 test("a prompt queued for a busy agent is sent only when that agent turns idle, and a cancelled one is never sent", async ({ page }) => {
@@ -1804,7 +1887,10 @@ test("sidebar width follows a drag on its edge, is clamped, resets on double-cli
   await drag(340);
   expect((await aside.boundingBox())!.width).toBe(340);
   await drag(50);
-  expect((await aside.boundingBox())!.width).toBe(200);
+  expect((await aside.boundingBox())!.width).toBe(240);
+  // at its narrowest the header still holds the fold button whole, clear of the sidebar's edge
+  const fold = (await aside.getByRole("button", { name: "Thu gọn thanh bên" }).boundingBox())!;
+  expect(fold.x + fold.width).toBeLessThanOrEqual(240 - 4);
   await drag(2000);
   expect((await aside.boundingBox())!.width).toBe(480);
   await page.reload();
@@ -1973,7 +2059,7 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
         runs: [
           {
             id: "u1",
-            prompt: "Fix the tests",
+            prompt: "Fix the tests in /Users/someone/.iketerm/paste/clipboard-1795750278805-a-very-long-unbroken-path.png",
             started: "2026-11-25T10:00:00Z",
             last: "2026-11-25T10:02:00Z",
             outputTokens: 900,
@@ -2026,6 +2112,13 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
     .click();
   const prompt = page.getByRole("region", { name: "Fix the tests" });
   await expect(prompt.getByTestId("flow-card")).toHaveCount(2, { timeout: 8000 });
+  // a long unbroken path in the prompt wraps inside the column and its cards, it does not spill out
+  const col = (await prompt.boundingBox())!;
+  for (const el of [...(await prompt.getByTestId("flow-card").all()), prompt.locator("h3")]) {
+    expect(await el.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    const b = (await el.boundingBox())!;
+    expect(b.x + b.width).toBeLessThanOrEqual(col.x + col.width);
+  }
   await expect(prompt).toContainText("Agent chính");
   await expect(prompt).toContainText("Find the failing test");
   await expect(page.getByRole("log", { name: "Hội thoại" })).toBeHidden();
@@ -2519,7 +2612,7 @@ test("the sidebar header shows the logo before the name, in the theme's accent c
   await expect(logo).toBeVisible();
   // Like Orca: window buttons, then the logo and name, then the fold button right after the name.
   const [l, fold] = await Promise.all([logo.boundingBox(), header.getByRole("button", { name: "Thu gọn thanh bên" }).boundingBox()]);
-  expect(l!.x).toBeGreaterThanOrEqual(72);
+  expect(l!.x).toBeGreaterThanOrEqual(96);
   expect(fold!.x).toBeGreaterThan(l!.x + l!.width);
   expect(fold!.x).toBeLessThan(l!.x + 160);
   expect(l!.height).toBeGreaterThanOrEqual(18);
@@ -2537,6 +2630,29 @@ test("the sidebar header shows the logo before the name, in the theme's accent c
   await page.getByRole("radio", { name: /Graphite/ }).click();
   await page.keyboard.press("Escape");
   expect(await fill()).not.toBe(before);
+});
+
+test("the window-button row stays 48px at every interface scale and density, so the logo lines up with the window buttons", async ({ page }) => {
+  await boot(page);
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  for (const [scale, density] of [
+    ["85", "compact"],
+    ["125", "spacious"],
+  ]) {
+    await page.evaluate(([s, d]) => (localStorage.setItem("iketerm.uiScale", s), localStorage.setItem("iketerm.uiDensity", d)), [scale, density]);
+    await page.reload();
+    const header = page.locator("aside [data-tauri-drag-region]").first();
+    expect((await header.boundingBox())!.height).toBe(48);
+    expect((await page.locator("header[data-tauri-drag-region]").boundingBox())!.height).toBe(48);
+    const l = (await header.getByRole("img", { name: "ikeTerm" }).boundingBox())!;
+    expect(Math.abs(l.y + l.height / 2 - 24)).toBeLessThanOrEqual(1);
+    // folded: the logo moves to the top bar and stays on the same row
+    await page.keyboard.press(`${mod}+b`);
+    const folded = (await page.locator("header").getByRole("img", { name: "ikeTerm" }).boundingBox())!;
+    expect(Math.abs(folded.y + folded.height / 2 - 24)).toBeLessThanOrEqual(1);
+    expect(folded.x).toBeGreaterThanOrEqual(96);
+    await page.keyboard.press(`${mod}+b`);
+  }
 });
 
 test("the Dock icon is drawn in the theme's accent color at start and after every theme change", async ({ page }) => {
@@ -2691,6 +2807,10 @@ test("a GitLab CI monitor records a baseline, then sends a failed pipeline to it
   await setFake(page, { exec: { "pipelines\\?username": [{ id: 9, ref: "fix/a", status: "failed", web_url: "https://gl/p/9" }] } });
   await panel.getByRole("tab", { name: /Monitor/ }).click();
   await panel.getByRole("button", { name: /Thao tác cho/ }).click();
+  // a menu opened from a small button is as wide as its items: none wraps to a second line
+  const items = await page.getByRole("menuitem").all();
+  const heights = await Promise.all(items.map(async (i) => (await i.boundingBox())!.height));
+  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(4);
   await page.getByRole("menuitem", { name: "Chạy ngay" }).click();
   await expect.poll(async () => (await callsTo(page, "pty_write")).length, { timeout: 8000 }).toBe(2);
   const [paste, enter] = (await callsTo(page, "pty_write")).map((c) => c.args);
@@ -3021,6 +3141,13 @@ test("the New workspace dialog can start a workflow of the repo with the first p
   await page.getByRole("button", { name: "Workspace mới trong app" }).click({ force: true });
   await page.getByPlaceholder(/dán link Jira/).fill("csv-export");
   await pick(page.getByRole("combobox", { name: /Workflow/ }), "feature");
+  // reopened, the chosen option stands out by its background, not only its tick
+  await page.getByRole("combobox", { name: /Workflow/ }).click();
+  await page.keyboard.press("ArrowUp"); // focus moves off the chosen option, so its focus tint is gone
+  await expect(page.locator("[data-slot=select-item][data-state=checked]")).not.toBeFocused();
+  const chosen = await page.locator("[data-slot=select-item][data-state=checked]").evaluate((e) => getComputedStyle(e).backgroundColor);
+  expect(chosen).not.toBe("rgba(0, 0, 0, 0)");
+  await page.keyboard.press("Escape");
   // a workflow needs its task
   await expect(page.getByRole("button", { name: /Tạo workspace/ })).toBeDisabled();
   await page.getByPlaceholder("Việc agent làm đầu tiên trong workspace này").fill("Thêm nút xuất CSV");
@@ -3056,6 +3183,33 @@ test("the Agents view's Run workflow button opens the run dialog on the repo", a
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Chạy workflow" })).toBeVisible();
   await expect(dialog.getByText("whenToUse: After approval. Args: { ticket }")).toBeVisible();
+  // In a short window the dialog scrolls, and its buttons stay pinned to its bottom edge.
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await dialog.evaluate((e) => (e.scrollTop = 0));
+  const footer = dialog.locator("[data-slot=dialog-footer]");
+  const bottom = async () => {
+    const [d, f] = [(await dialog.boundingBox())!, (await footer.boundingBox())!];
+    return Math.round(d.y + d.height - (f.y + f.height));
+  };
+  expect(await dialog.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+  await expect.poll(bottom).toBe(0);
+  await dialog.evaluate((e) => (e.scrollTop = e.scrollHeight));
+  await expect.poll(bottom).toBe(0);
+  expect(await footer.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toMatch(/\/ 0\.|, 0\.\d+\)$/);
+  // the header stays at the top with its close button, and the scrollbar runs only between header and footer
+  const top = async () => {
+    const [d, h] = [(await dialog.boundingBox())!, (await dialog.locator("[data-slot=dialog-header]").boundingBox())!];
+    return Math.round(h.y - d.y);
+  };
+  await expect.poll(top).toBe(0);
+  const shadow = () => dialog.locator("[data-slot=dialog-header]").evaluate((e) => getComputedStyle(e).boxShadow);
+  await expect.poll(shadow).not.toBe("none");
+  await dialog.evaluate((e) => (e.scrollTop = 0));
+  await expect.poll(shadow).toBe("none");
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeInViewport();
+  expect(
+    await dialog.evaluate((e) => [e.style.getPropertyValue("--dialog-head"), e.style.getPropertyValue("--dialog-foot")].every((v) => parseFloat(v) > 40)),
+  ).toBe(true);
 });
 
 test("a repo whose hooks police Workflow gets the task as plain text for its lead, and the user can flip that", async ({ page }) => {
@@ -3703,6 +3857,8 @@ test("the Sessions dialog lists open and past sessions, filters them, jumps to a
   const list = dialog.getByRole("listbox", { name: "Sessions" });
   // The open tab first, marked; then the past session of each worktree, with its branch.
   await expect(list.getByRole("option").first()).toContainText("đang mở");
+  // where a past session shows its time, an open one says it is live now
+  await expect(list.getByRole("option").first()).toContainText("Bây giờ");
   await expect(list.getByRole("option", { name: /fix the login bug.*t1/ })).toHaveCount(1);
   await dialog.getByLabel("Tìm session").fill("nothing like it");
   await expect(dialog).toContainText("Không có session khớp");
@@ -3885,6 +4041,11 @@ test("the Browser panel opens a dev port, follows a single-page app's URL, and k
   // A second tab starts empty; giving it a file path shows its own webview.
   await panel.getByRole("button", { name: "Tab trình duyệt mới" }).click();
   await expect(address).toHaveValue("");
+  // the tab's name keeps a gap from the edge of its pill
+  const fresh = panel.getByRole("tab", { name: "Tab mới" });
+  const [pill, text] = [(await fresh.locator("..").boundingBox())!, await fresh.evaluate((e) => parseFloat(getComputedStyle(e).paddingLeft))];
+  expect(text).toBeGreaterThanOrEqual(8);
+  expect(pill.height).toBeGreaterThanOrEqual(26);
   await address.fill("file:///tmp/maps.html");
   await address.press("Enter");
   await expect.poll(async () => (await callsTo(page, "browser_show")).at(-1)?.args.url).toBe("file:///tmp/maps.html");
@@ -4429,6 +4590,19 @@ const openTasks = async (page: Page) => {
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Việc", exact: true }).click();
 };
+
+test("in English the Tasks board's starter columns are named in English", async ({ page }) => {
+  await boot(page, { exec: ghTasks, agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  await openClaudeTab(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("radio", { name: "English" }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("button", { name: "Task", exact: true }).click();
+  await page.getByRole("button", { name: "Table", exact: true }).click();
+  for (const name of ["To do", "In progress", "In review", "Done"]) await expect(page.getByRole("region", { name, exact: true })).toBeVisible();
+  for (const head of await page.locator("[data-column] h3").allTextContents()) expect(head).not.toMatch(/Chưa giao|Đang làm|Chờ duyệt|Xong/);
+});
 
 test("the Tasks pane lists tickets read with gh, shows the text, and giving one opens the dialog with its text and a worktree name from the ticket", async ({
   page,

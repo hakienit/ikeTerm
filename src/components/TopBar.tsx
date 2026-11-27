@@ -119,7 +119,10 @@ export function TopBar({
     <header
       ref={bar}
       data-tauri-drag-region
-      className={cn("@container flex h-12 shrink-0 items-center justify-between gap-4 border-b bg-sidebar px-4", windowInset && "pl-[84px]")}
+      className={cn(
+        "@container flex h-[48px] shrink-0 items-center justify-between gap-4 border-b bg-sidebar px-4",
+        windowInset ? "pl-[96px]" : collapsed && "pl-[16px]",
+      )}
     >
       <div className="flex min-w-0 items-center overflow-hidden">
         {collapsed && (
@@ -164,19 +167,18 @@ export function TopBar({
               ["terminal", "Terminal", TerminalSquare],
               ["agents", "Agents", LayoutDashboard],
             ] as const
-          )
-            .map(([value, name, Icon]) => ({
-              value,
-              title: name,
-              ariaLabel: name,
-              label: (
-                <>
-                  {/* A narrow bar keeps only the icon. */}
-                  <Icon className="hidden @max-2xl:block" />
-                  <span className="@max-2xl:hidden">{name}</span>
-                </>
-              ),
-            }))}
+          ).map(([value, name, Icon]) => ({
+            value,
+            title: name,
+            ariaLabel: name,
+            label: (
+              <>
+                {/* A narrow bar keeps only the icon. */}
+                <Icon className="hidden @max-2xl:block" />
+                <span className="@max-2xl:hidden">{name}</span>
+              </>
+            ),
+          }))}
         />
         <Button
           variant="ghost"

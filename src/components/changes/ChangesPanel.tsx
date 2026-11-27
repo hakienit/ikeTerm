@@ -39,7 +39,7 @@ export function ChangesPanel(props: Props) {
         {...handle}
         className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-primary active:after:bg-primary"
       />
-      <div data-tauri-drag-region className="flex h-12 shrink-0 items-center justify-between border-b px-4">
+      <div data-tauri-drag-region className="flex h-[48px] shrink-0 items-center justify-between border-b px-4">
         <span className="truncate text-sm font-medium" title={path ?? undefined}>
           {tr("Thay đổi")}
           {path ? ` · ${basename(path)}` : ""}

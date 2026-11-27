@@ -60,8 +60,10 @@ fn past_sessions_lists_titled_sessions_of_one_folder_newest_first() {
     write("named", concat!(r#"{"type":"ai-title","aiTitle":"Claude's title"}"#, "\n", r#"{"type":"custom-title","customTitle":"my name"}"#, "\n", r#"{"type":"ai-title","aiTitle":"later title"}"#));
     write("empty", r#"{"type":"user","message":{"content":[{"type":"tool_result"}]}}"#);
     write("open", r#"{"type":"ai-title","aiTitle":"open now"}"#);
+    // a first prompt sent with an image is a list of blocks: its text still names the session
+    write("image", r#"{"type":"user","message":{"content":[{"type":"image"},{"type":"text","text":"why is this red?"}]}}"#);
     let got: Vec<(String, String)> = past_sessions(&dir, "/w/app.x/t1", &["open".into()], 10).into_iter().map(|s| (s.session_id, s.title)).collect();
-    assert_eq!(got, [("named".into(), "my name".into()), ("old".into(), "fix the login".into())]);
+    assert_eq!(got, [("image".into(), "why is this red?".into()), ("named".into(), "my name".into()), ("old".into(), "fix the login".into())]);
     assert!(past_sessions(&dir, "/elsewhere", &[], 10).is_empty());
     fs::remove_dir_all(&dir).unwrap();
 }
