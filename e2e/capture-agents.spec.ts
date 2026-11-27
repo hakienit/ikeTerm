@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { callsTo, emit, installTauri, setFake, type Fake } from "./mock";
+import { newJob } from "../src/lib/jobs";
+import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
 
 /**
  * Not a test: it writes the screenshots in `docs/assets/agents/` that `docs/agents-view.html` shows.
@@ -30,7 +32,24 @@ const wfAgent = (agentType: string, description: string, phase: string, state: s
   result: null,
 });
 
+// a job of ikeTerm's own workflow whose gate the user rejected and that is not closed: the dot on Chất lượng
+const FAILED_JOB = {
+  ...newJob({
+    id: "f1",
+    workflow: SEED_WORKFLOWS.find((w) => w.id === "feature-delivery")!,
+    roles: SEED_ROLES,
+    agents: {},
+    repo: "/r/app",
+    cwd: "/r/app",
+    task: "Add CSV export",
+    ticket: "TB-214",
+    at: Date.now() - 3_600_000,
+  }),
+  incidents: [{ kind: "rejected", at: Date.now() }],
+};
+
 const FAKE: Fake = {
+  jobs: JSON.stringify([FAILED_JOB]),
   agents: {
     4000: { status: "waiting", waitingFor: "Xin quyền chạy pnpm test:e2e", sessionId: "a", name: "Giao ticket HBA-412" },
     4001: { status: "busy", sessionId: "b", name: "Sửa bộ lọc ngày" },
@@ -186,4 +205,12 @@ test("agents view screens", async ({ page }) => {
   await view(page, "Chất lượng");
   await page.waitForTimeout(600);
   await shot(page, "07-quality");
+
+  // B1: the row of views with its counts (Việc has one only after it was opened once, as above)
+  await view(page, "Board");
+  const row = page.getByRole("group", { name: "Cách xem", exact: true }).locator("..");
+  await expect(page.getByTestId("view-count-tasks")).toBeVisible();
+  await page.mouse.move(1, 1);
+  await page.waitForTimeout(600); // the tint slides to the picked view
+  await row.screenshot({ path: `${OUT}/08-b1-view-counts.png` });
 });

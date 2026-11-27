@@ -43,8 +43,7 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: upp
 .wrap { overflow-x: auto; }
 
 .flowbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 4px; }
-.flowbar button, .flowbar select { font: inherit; font-size: 14px; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
-.flowbar button:hover { border-color: var(--accent); }
+.flowbar select { font: inherit; font-size: 14px; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
 details.grp { border: 1px solid var(--line); border-radius: 12px; margin: 12px 0; background: var(--card); }
 details.grp > summary { cursor: pointer; padding: 12px 16px; font-weight: 600; font-size: 17px; }
 details.grp > summary small { color: var(--muted); font-weight: 400; margin-left: 8px; }
@@ -54,15 +53,13 @@ details.grp > summary small { color: var(--muted); font-weight: 400; margin-left
 .flow dl { margin: 0; display: grid; grid-template-columns: 96px 1fr; gap: 2px 12px; font-size: 14px; }
 .flow dt { color: var(--muted); }
 .flow dd { margin: 0; max-width: 78ch; }
-.flow textarea { width: 100%; min-height: 64px; font: inherit; font-size: 14px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; resize: vertical; }
-.flow .st { font: inherit; font-size: 13px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+.flow .st { font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; }
 .flow dd.chot { color: var(--busy); }
 .flow[data-st="wait"] { box-shadow: inset 3px 0 var(--accent); }
 .flow[data-st="ok"] { box-shadow: inset 3px 0 var(--busy); }
 .flow[data-st="off"] { box-shadow: inset 3px 0 var(--waiting); }
 .flow[data-st="redo"] { box-shadow: inset 3px 0 #d6455d; }
 .e2e-none { color: var(--waiting); }
-#exportbox { width: 100%; min-height: 160px; font: 13px ui-monospace, Menlo, monospace; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: none; }
 @media (max-width: 640px) { .flow dl { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -195,15 +192,12 @@ details.grp > summary small { color: var(--muted); font-weight: 400; margin-left
 
 <h2 id="flows">Các flow, chia nhỏ để duyệt từng cái</h2>
 <p>Mỗi flow là một việc người dùng làm hoặc thấy xảy ra, từ đầu đến cuối. Với mỗi flow có: <b>Kích hoạt</b>, <b>Hiện tại</b> (app đang làm gì), <b>Test</b> (test e2e đang phủ flow đó) và <b>Cần chốt</b> (điều chưa rõ, cần bạn quyết).</p>
-<p>Cách dùng: đặt trạng thái cho flow (Đã duyệt, Lệch spec, Làm lại), viết spec mong muốn vào ô bên dưới. Nội dung lưu trong trình duyệt này. Bấm <b>Xuất ghi chú</b> để copy tất cả ô đã điền, rồi gửi lại cho mình sửa từng flow.</p>
+<p>Cách làm: mình hỏi spec từng flow ngay trong cuộc trò chuyện, làm xong thì ghi vào đây: <b>Đã chốt</b> (spec), <b>Thay đổi</b> (sửa gì), <b>Ảnh</b> sau khi sửa. Anh duyệt thì mình đổi trạng thái sang Đã duyệt, kèm ngày.</p>
 <p class="note">Mô tả lấy từ đọc code và ghi chép HANDOFF, chưa thử từng flow trên app thật. Cột Test map theo tên test e2e; "chưa thấy" nghĩa là mình không tìm được test nói thẳng về flow đó.</p>
 <div class="flowbar">
   <select id="flt" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="none">Chưa duyệt</option><option value="wait">Đã làm, chờ duyệt</option><option value="ok">Đã duyệt</option><option value="off">Lệch spec</option><option value="redo">Làm lại</option></select>
-  <button id="expbtn" type="button">Xuất ghi chú</button>
-  <button id="clrbtn" type="button">Xóa hết ghi chú</button>
   <span id="cnt" class="note"></span>
 </div>
-<textarea id="exportbox" readonly aria-label="Ghi chú đã xuất"></textarea>
 <div id="flowlist"></div>
 
 <h2 id="nguyen-tac">Nguyên tắc thiết kế</h2>
@@ -223,7 +217,7 @@ const GROUPS = [
 ];
 // [id, tên, kích hoạt, hiện tại, test, cần chốt]
 const FLOWS = [
-["B1","Chọn cách xem","Nút Danh sách / Board / Việc / Chất lượng","Đổi cách xem, nhớ một lựa chọn cho cả app (iketerm.agentsLayout). Chưa chọn lần nào thì mở Board. Mỗi nút có số đếm việc cần làm.","Agents opens on board; board sorts sessions; the row of views counts what waits for the user","","Giữ 4 mục trên một hàng. Mặc định Board. Một lựa chọn nhớ cho cả app. Số đếm theo việc cần làm: Danh sách = số session đang hiện; Board = số session Cần bạn (số vàng); Việc = số ticket đã đọc theo bộ lọc hiện tại, chưa mở Việc lần nào thì không hiện số và không gọi tracker để đếm; Chất lượng = chấm đỏ khi có job lỗi chưa đóng (cửa sổ 30 ngày). Mục nào không có gì chờ thì không hiện số. Chưa làm: phím tắt đổi cách xem (anh không chọn).","Hàng chọn thêm số đếm (AgentsBoard.tsx): Danh sách, Board (vàng), Việc (TasksView báo số lên qua onCount, App.tsx nối), Chất lượng (chấm đỏ, dùng quality().openFailed). Test e2e mới \"the row of views counts what waits for the user\". Tên nút giờ kèm số nên script chụp ảnh capture-agents.spec.ts đã sửa. Commit: xem git log (\"Agents view: counts on the row of views\").","2026-11-27: anh duyệt B1, đã commit và push lên main."],
+["B1","Chọn cách xem","Nút Danh sách / Board / Việc / Chất lượng","Đổi cách xem, nhớ một lựa chọn cho cả app (iketerm.agentsLayout). Chưa chọn lần nào thì mở Board. Mỗi nút có số đếm việc cần làm.","Agents opens on board; board sorts sessions; the row of views counts what waits for the user","","Giữ 4 mục trên một hàng. Mặc định Board. Một lựa chọn nhớ cho cả app. Số đếm theo việc cần làm: Danh sách = số session đang hiện; Board = số session Cần bạn (số vàng); Việc = số ticket đã đọc theo bộ lọc hiện tại, chưa mở Việc lần nào thì không hiện số và không gọi tracker để đếm; Chất lượng = chấm đỏ khi có job lỗi chưa đóng (cửa sổ 30 ngày). Mục nào không có gì chờ thì không hiện số. Chưa làm: phím tắt đổi cách xem (anh không chọn).","Hàng chọn thêm số đếm (AgentsBoard.tsx): Danh sách, Board (vàng), Việc (TasksView báo số lên qua onCount, App.tsx nối), Chất lượng (chấm đỏ, dùng quality().openFailed). Test e2e mới \"the row of views counts what waits for the user\". Tên nút giờ kèm số nên script chụp ảnh capture-agents.spec.ts đã sửa. Commit: xem git log (\"Agents view: counts on the row of views\").","2026-11-27: anh duyệt B1, đã commit và push lên main.",["assets/agents/08-b1-view-counts.png","Sau khi sửa: hàng chọn cách xem với số đếm. Danh sách 4 session, Board 1 cần bạn (vàng), Việc 3 ticket đã đọc, Chất lượng chấm đỏ vì có job lỗi chưa đóng."]],
 ["B2","Lọc phạm vi","Tất cả repo / Repo này","Repo này chỉ hiện tab của repo đang chọn ở sidebar. Số \"N/M session\" hiện ở góc phải.","Agents overview lists sessions by repo (một phần)","Spec gốc muốn thêm bộ lọc worktree ở sidebar; plan đã bỏ. Giữ bỏ?"],
 ["B3","Ẩn session rảnh quá 1 giờ","Ô tick trên thanh","Ẩn tab rảnh (không chạy, không chờ bạn) đã im hơn 60 phút.","chưa thấy","Ngưỡng 60 phút cố định. Có cần chỉnh được không?"],
 ["B4","Xếp session vào cột","Tự động (Board)","4 cột: Cần bạn (chờ bạn, gate, job chờ) / Đang chạy (busy, shell, phiên nền) / Chờ review (rảnh nhưng còn file chưa commit hoặc commit chưa push) / Xong (rảnh sạch, đã thoát).","Agents board sorts sessions into four state columns","Spec gốc 3 cột (Cần bạn, Đang chạy, Rảnh). Code là 4 cột. Chốt 3 hay 4? Tab đã thoát nên vào \"Xong\" hay có cột riêng?"],
@@ -295,60 +289,41 @@ const FLOWS = [
 ["Q9","Monitor chạy thì tra lại","Tự động khi Monitor của repo chạy","Ticket và MR của job được tra lại; ảnh chụp của Monitor thay thế khi tra không ra.","a Monitor run of a job's repo makes the job's ticket and merge request be looked up again","Tần suất tra lại có đủ?"],
 ["Q10","Biến việc đã xong thành skill","Thao tác nhanh, trace của job đã xong, Thư viện","Hộp tạo skill; chỗ lưu chọn mỗi lần: thư viện ikeTerm hoặc ~/.claude/skills, không bao giờ vào repo. Ghi nhận skill đã tạo bằng cách chọn file thật. Job đang làm chưa mời tạo.","a job that is still being worked on does not offer a skill yet; a finished job's prompt carries the job","Khi nào nên gợi ý tạo skill?"]
 ];
-const KEY = "agentsFlows.v1";
-let store = {};
-try { store = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { store = {}; }
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
-const ST = { none: "Chưa duyệt", wait: "Đã làm, chờ duyệt", ok: "Đã duyệt", off: "Lệch spec", redo: "Làm lại" };
-// default status: approved (field 9) → ok; spec chốt and built (field 8) → wait; else none
-const dflt = (r) => (r[8] ? "ok" : r[7] ? "wait" : "none");
+const ST = { none: "Chưa làm", wait: "Đã làm, chờ duyệt", ok: "Đã duyệt", off: "Lệch spec", redo: "Làm lại" };
+// status: approved (field 9) → ok; built (field 8) → wait; else none. Set by Claude in this file, not by the reader.
+const stOf = (r) => (r[8] ? "ok" : r[7] ? "wait" : "none");
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const root = document.getElementById("flowlist");
 function render() {
   const f = document.getElementById("flt").value;
   root.innerHTML = "";
   for (const [g, title] of GROUPS) {
-    const rows = FLOWS.filter((r) => r[0].startsWith(g) && (!f || (store[r[0]]?.st || dflt(r)) === f));
+    const rows = FLOWS.filter((r) => r[0].startsWith(g) && (!f || stOf(r) === f));
     if (!rows.length) continue;
     const d = document.createElement("details");
     d.className = "grp";
     d.open = !!f || g === "B";
     d.innerHTML = `<summary>${esc(title)}<small>${rows.length} flow</small></summary>`;
-    for (const [id, name, trig, now, test, ask, done, changes, approved] of rows) {
-      const cur = store[id] || {};
-      const st0 = cur.st || dflt(FLOWS.find((r) => r[0] === id));
+    for (const r of rows) {
+      const [id, name, trig, now, test, ask, done, changes, approved, img] = r;
       const el = document.createElement("div");
       el.className = "flow";
-      el.dataset.st = st0;
+      el.dataset.st = stOf(r);
       el.id = "flow-" + id;
-      el.innerHTML = `<h4><code>${id}</code>${esc(name)}
-        <select class="st" aria-label="Trạng thái ${id}">${Object.entries(ST).map(([k, v]) => `<option value="${k}"${st0 === k ? " selected" : ""}>${v}</option>`).join("")}</select></h4>
+      el.innerHTML = `<h4><code>${id}</code>${esc(name)}<span class="st">${ST[stOf(r)]}</span></h4>
         <dl><dt>Kích hoạt</dt><dd>${esc(trig)}</dd><dt>Hiện tại</dt><dd>${esc(now)}</dd>
-        <dt>Test</dt><dd class="${test.startsWith("chưa thấy") ? "e2e-none" : ""}">${esc(test)}</dd>${done ? `<dt>Đã chốt</dt><dd class="chot">${esc(done)}</dd>` : `<dt>Cần chốt</dt><dd>${esc(ask)}</dd>`}${changes ? `<dt>Thay đổi</dt><dd>${esc(changes)}</dd>` : ""}${approved ? `<dt>Duyệt</dt><dd class="chot">${esc(approved)}</dd>` : ""}</dl>
-        <textarea placeholder="Spec mong muốn cho ${id}…" aria-label="Spec ${id}">${esc(cur.spec || "")}</textarea>`;
-      el.querySelector("select").onchange = (e) => { (store[id] ||= {}).st = e.target.value; el.dataset.st = e.target.value; save(); count(); };
-      el.querySelector("textarea").oninput = (e) => { (store[id] ||= {}).spec = e.target.value; save(); count(); };
+        <dt>Test</dt><dd class="${test.startsWith("chưa thấy") ? "e2e-none" : ""}">${esc(test)}</dd>
+        ${done ? `<dt>Đã chốt</dt><dd class="chot">${esc(done)}</dd>` : `<dt>Cần chốt</dt><dd>${esc(ask)}</dd>`}
+        ${changes ? `<dt>Thay đổi</dt><dd>${esc(changes)}</dd>` : ""}${approved ? `<dt>Duyệt</dt><dd class="chot">${esc(approved)}</dd>` : ""}</dl>
+        ${img ? `<figure><img src="${esc(img[0])}" alt="${esc(img[1])}"><figcaption>${esc(img[1])}</figcaption></figure>` : ""}`;
       d.append(el);
     }
     root.append(d);
   }
-  count();
-}
-function count() {
-  const n = (k) => FLOWS.filter((r) => (store[r[0]]?.st || dflt(r)) === k).length;
+  const n = (k) => FLOWS.filter((r) => stOf(r) === k).length;
   document.getElementById("cnt").textContent = `${FLOWS.length} flow · ${n("ok")} đã duyệt · ${n("wait")} chờ duyệt · ${n("off")} lệch · ${n("redo")} làm lại · ${n("none")} chưa làm`;
 }
 document.getElementById("flt").onchange = render;
-document.getElementById("expbtn").onclick = () => {
-  const out = FLOWS.filter((r) => store[r[0]] && ((store[r[0]].st && store[r[0]].st !== "none") || (store[r[0]].spec || "").trim()))
-    .map((r) => `## ${r[0]} ${r[1]} [${ST[store[r[0]].st || "none"]}]\n${(store[r[0]].spec || "").trim() || "(chưa viết spec)"}`).join("\n\n");
-  const box = document.getElementById("exportbox");
-  box.style.display = "block";
-  box.value = out || "Chưa có ghi chú nào.";
-  box.select();
-  try { navigator.clipboard.writeText(box.value); } catch (e) {}
-};
-document.getElementById("clrbtn").onclick = () => { if (confirm("Xóa hết trạng thái và spec đã ghi?")) { store = {}; save(); render(); } };
 render();
 </script>
 </body>
