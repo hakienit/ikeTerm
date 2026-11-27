@@ -70,7 +70,7 @@ export type Fake = {
   updateCheckFails?: boolean;
   /** What `claude_version` answers. Default is a release the app was checked against. */
   claudeVersion?: { version: string; tested: boolean } | null;
-  /** What `monitor_exec` prints, by a regex over the joined command line. Unmatched commands print `[]`. */
+  /** What `monitor_exec` and `claude_admin` print, by a regex over the joined command line. Unmatched commands print `[]` (`claude_admin`: nothing). */
   exec?: Record<string, unknown>;
   /** Commands (a regex over the joined command line) that fail, with what they print on stderr. */
   execFail?: Record<string, string>;
@@ -426,6 +426,15 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       cancel_claude: () => null,
       pty_spawn: (a) => (a.command.length > 0 ? nextPid++ : nextShellPid++),
       pty_write: () => null,
+      // `claude plugin ...` and `claude mcp ...` answer from the same `exec` and `execFail` tables, matched on "claude <args>".
+      claude_admin: (a) => {
+        const line = ["claude", ...a.args].join(" ");
+        const failed = Object.entries(state.execFail ?? {}).find(([re]) => new RegExp(re).test(line));
+        if (failed) return { code: 1, stdout: "", stderr: failed[1] };
+        const hit = Object.entries(state.exec ?? {}).find(([re]) => new RegExp(re).test(line));
+        const out = hit ? hit[1] : "";
+        return { code: 0, stdout: typeof out === "string" ? out : JSON.stringify(out), stderr: "" };
+      },
       save_clipboard_image: () => "/h/.iketerm/paste/clipboard-1.png",
       pty_resize: () => null,
       pty_kill: () => null,

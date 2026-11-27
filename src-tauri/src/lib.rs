@@ -3,6 +3,7 @@ mod activity;
 mod agents;
 mod browser;
 mod claude;
+mod claude_admin;
 mod config;
 mod dock;
 mod git;
@@ -205,6 +206,7 @@ pub fn run() {
             monitor::secret_set,
             monitor::secret_exists,
             monitor::secret_delete,
+            claude_admin::claude_admin,
             monitor::tool_status,
             monitor::monitors_load,
             monitor::monitors_save,

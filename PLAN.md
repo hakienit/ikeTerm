@@ -655,13 +655,22 @@ Mục 3.3 ("không plugin system") và 11.5 ("không máy chủ MCP") nói về 
 ### 13.4 Các bước (mỗi bước hỏi người dùng trước)
 
 1. Lõi Rust `claude_admin` + `integrationsAdmin.ts` + check; chưa có UI. Xong khi test Rust và check chạy qua, và lệnh bị từ chối ngoài danh sách cho phép.
+   **Xong 2026-11-27.** `src-tauri/src/claude_admin.rs` (lệnh `claude_admin`, chạy argv nguyên văn từ thư mục home, lệnh ghi phải có đúng `--scope user`, cấm `-s`, `--scope=`, `-y`, `--yes` trước `--`), `run_capped` tách từ `monitor_exec`, `src/lib/integrationsAdmin.ts` + check. Người dùng chốt: cài/gỡ thì hộp xác nhận ghi rõ file plugin dùng chung mọi tài khoản (bật/tắt chỉ tài khoản đang dùng); `plugin details` đọc chữ, đọc không ra thì hiện nguyên văn; thẻ Có sẵn: tìm + lọc, 50 đầu theo lượt cài, nút "Xem thêm".
 2. Thẻ **Marketplace** (ít rủi ro nhất, chỉ nguồn): list, thêm, cập nhật, xóa, có hộp xác nhận.
+   **Xong 2026-11-27.** `src/components/settings/integrations/Marketplaces.tsx`; Tích hợp có thanh thẻ con (lúc này chỉ Tracker và Marketplace; khi tìm cài đặt thì hiện cả hai). Người dùng chốt: dòng hiện tên, nguồn, số plugin (từ `plugin list --available`), không có ngày cập nhật; một ô Thêm nhận owner/repo, URL git hoặc đường dẫn; Xóa hỏi lại, kèm danh sách plugin đã cài từ nguồn đó và ghi chú file dùng chung. e2e: "Settings › Integrations › Marketplace ...".
 3. Thẻ **Plugin**: Đã cài, rồi Có sẵn, rồi chi tiết (`plugin details`), rồi cài, gỡ, bật, tắt, cập nhật.
+   **Xong 2026-11-27.** `src/components/settings/integrations/Plugins.tsx` (helper chung `integrations/admin.ts`). Người dùng chốt: chi tiết của mọi plugin đã cài đọc song song khi mở thẻ, hiện trong dòng, nút "Chi tiết" mở nguyên văn; thẻ Có sẵn hiện marketplace, lượt cài, mô tả (`plugin details` chỉ chạy cho plugin đã cài); gỡ có ô "Giữ dữ liệu khi gỡ" mặc định bật (`--keep-data`, không dùng `--prune`); bật/tắt là công tắc, không hỏi. Cài/cập nhật mà marketplace khai báo lệnh: `--json` trả `shownCommand {kind, pluginId, command, archiveUrl?, catalogRevision, sha256}` (đọc từ mã của claude 2.1.332, chưa thử thật); ikeTerm hiện lệnh đó, người dùng đồng ý mới chạy lại với `--accept-command <sha256>`. Plugin `@builtin` (đi kèm claude) và scope `managed` không có nút Cập nhật/Gỡ; managed cũng không bật/tắt được.
 4. Thẻ **MCP**: list, thêm, đăng nhập, đăng xuất, xóa.
 5. Thẻ **Tracker**: gom thẻ hiện có vào thẻ con, thêm thẻ chỉ-hiện cho tracker mới. Dùng chữ "Sắp có" và không có nút.
 6. e2e một spec cho mỗi thẻ (một worker); kiểm thật với `claude` bản cài, profile thử, model `claude-haiku-5-5` nếu cần chạy phiên.
 
 ### 13.5 Chưa biết, phải kiểm trước khi làm
+
+Đã kiểm 2026-11-27 (claude 2.1.332, chỉ lệnh đọc):
+- `plugins/` của mọi profile là symlink tới `~/.claude/plugins`: file plugin và marketplace dùng chung mọi tài khoản; bật/tắt nằm trong `settings.json` của từng tài khoản.
+- `plugin list --json --available`: `{installed:[{id,version,scope,enabled,installPath,...}], available:[{pluginId,name,description,marketplaceName,source,installCount|null}]}`, ~4100 mục, ~2,4 MB. Không có trường danh mục: lọc theo marketplace thay cho danh mục.
+- `plugin details` chỉ in chữ (Skills (n), Agents (n), Hooks (n), MCP servers (n), LSP servers (n), `Always-on: ~985 tok`).
+- Có nguồn `source: "command"`: cài cần `--json` lấy `shownCommand.sha256`, hiện lệnh, rồi chạy lại với `--accept-command <sha>` (chưa thử, bước 3).
 
 - Hình dạng JSON thật của `claude plugin list --json --available` và `claude plugin details <name>` (số skill/hook/token có sẵn dạng số hay chỉ chữ?). Draft dùng số ví dụ, chưa đo.
 - `claude plugin install` và `marketplace add` có hỏi tương tác không (cờ `-y`, `--accept-command <sha256>` trong help). Nếu có, ikeTerm phải hiện lệnh được yêu cầu chấp nhận trong hộp xác nhận.

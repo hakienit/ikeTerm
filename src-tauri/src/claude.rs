@@ -32,7 +32,7 @@ pub fn is_session_var(key: &str) -> bool {
 }
 
 /// `claude` with the environment a child needs: no session variables, the login shell's PATH.
-fn claude_base() -> Command {
+pub(crate) fn claude_base() -> Command {
     let mut cmd = Command::new(crate::platform::program("claude"));
     crate::platform::hide_window(&mut cmd);
     for (key, _) in std::env::vars() {

@@ -24,7 +24,8 @@
 **Bản cài kế tiếp (2026-11-26):** `ca026fe` (gồm `c50ab1e`: sửa thẻ theme, design system thêm Card tone, RadioCard, CodeBlock, Floating, Badge/Alert theo state; cả app dùng chúng; và 5 e2e mới) đã commit và push; đã build và cài vào `/Applications/ikeTerm.app` (143 MB, không updater; bản cũ ở `~/.Trash/ikeTerm-old-20261126-221315.app`). Chưa mở bản cài trong cửa sổ Tauri thật. e2e: toàn bộ `app.spec.ts` qua (215 + 5 mới); spec Office, perf, webgl chưa chạy theo yêu cầu.
 **Bản cài 2026-11-26:** `029d7de` đã build (`npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'`) và cài vào `/Applications/ikeTerm.app` (143 MB, không updater); bản cũ ở `~/.Trash/ikeTerm-old-20261126-163653.app`. Chưa mở bản cài: design system mới, ngăn Hội thoại Chat/CLI, cuộn vô hạn của Việc chưa thử trong cửa sổ Tauri thật.
 
-## Kế hoạch 2026-11-27 (chưa làm): hub Tích hợp, Plugin, Marketplace, MCP
+## Kế hoạch 2026-11-27 (đang làm, bước 3/6 xong): hub Tích hợp, Plugin, Marketplace, MCP
+- **Bước 1–3 xong 2026-11-27, đã commit và push (chưa build, chưa thử trong cửa sổ Tauri thật):** lõi `claude_admin` (Rust) + `src/lib/integrationsAdmin.ts` + check; thẻ Plugin (`settings/integrations/Plugins.tsx`) và Marketplace (`Marketplaces.tsx`); thanh thẻ con Tracker/Plugin/Marketplace. Chi tiết: `PLAN.md` 13.4, 13.5. Bước tiếp: 4, thẻ MCP; hỏi spec trước. Kiểm: e2e `-g "Integrations"` 4/4, `cargo test claude_admin` 3/3, các check TS qua. Chưa thử lệnh ghi trên tài khoản thật (ghi nhớ: không đăng nhập lại được). Commit dùng index tạm vì một phiên khác đang làm stash trong cùng index.
 
 Người dùng thấy tab Tích hợp (Jira, Sentry, GitLab, GitHub) thiếu plugin, marketplace, MCP. Đã nghiên cứu, hỏi spec, vẽ draft và được duyệt. **Chưa có code.** Kế hoạch đầy đủ: `PLAN.md` mục 13. Draft: `docs/ui-sandbox/2026-11-27-integrations-hub.html` (số skill/hook/token và 4 tracker mới là ví dụ, chưa đo).
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,10 @@ import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { type LoadedConfig } from "@/types";
 import { jiraSecret, sentrySecret, type JiraConfig, type SentryConfig } from "@/lib/monitor";
-import { SettingRow, Card } from "./ui";
+import { Segmented } from "@/components/ui/segmented";
+import { SettingRow, Card, Query } from "./ui";
+import { Marketplaces } from "./integrations/Marketplaces";
+import { Plugins } from "./integrations/Plugins";
 
 type AuthHost = { host: string; user: string | null; error: string | null };
 type ToolStatus = { installed: boolean; signedIn: boolean; detail: string; hosts?: AuthHost[] };
@@ -53,6 +56,8 @@ export function Integrations({
   statusWrites: boolean;
   onStatusWrites: (on: boolean) => void;
 }) {
+  const query = useContext(Query);
+  const [tab, setTab] = useState<"tracker" | "plugin" | "marketplace">("tracker");
   const [jira, setJira] = useState<JiraConfig>(config.jira ?? { host: "", flavor: "cloud", email: "" });
   const [token, setToken] = useState("");
   const [saved, setSaved] = useState<boolean | null>(null);
@@ -104,95 +109,115 @@ export function Integrations({
   }
   return (
     <>
-      <Card title="Jira">
-        <SettingRow
-          title={tr("Loại")}
-          description={tr("Jira Cloud dùng email và API token. Jira Server hoặc Data Center dùng Personal Access Token.")}
-          keywords="jira cloud server"
-        >
-          <div role="radiogroup" aria-label={tr("Loại Jira")} className="flex gap-2">
-            {(["cloud", "server"] as const).map((f) => (
-              <Button
-                key={f}
-                type="button"
-                role="radio"
-                aria-checked={jira.flavor === f}
-                variant="outline"
-                size="sm"
-                onClick={() => setJira({ ...jira, flavor: f })}
-              >
-                {f === "cloud" ? "Cloud" : "Server / Data Center"}
-              </Button>
-            ))}
-          </div>
-        </SettingRow>
-        <SettingRow htmlFor="set-jira-host" title="Host" description={tr("Ví dụ ten-cong-ty.atlassian.net hoặc jira.cong-ty.vn.")} keywords="jira host url">
-          <Input
-            id="set-jira-host"
-            className="w-72"
-            value={jira.host}
-            placeholder="example.atlassian.net"
-            onChange={(e) => setJira({ ...jira, host: e.target.value })}
-          />
-        </SettingRow>
-        {jira.flavor === "cloud" && (
-          <SettingRow htmlFor="set-jira-email" title="Email" description={tr("Email của tài khoản Atlassian.")} keywords="jira email">
-            <Input id="set-jira-email" className="w-72" value={jira.email} onChange={(e) => setJira({ ...jira, email: e.target.value })} />
-          </SettingRow>
-        )}
-        <SettingRow
-          htmlFor="set-jira-token"
-          title="Token"
-          description={
-            saved ? tr("Đã lưu. Nhập token mới để thay.") : tr("Lưu vào Keychain (macOS) hoặc Credential Manager (Windows). ikeTerm không hiện lại token.")
-          }
-          keywords="jira token api pat keychain"
-        >
-          <Input
-            id="set-jira-token"
-            type="password"
-            autoComplete="off"
-            className="w-72"
-            value={token}
-            placeholder={saved ? "••••••••" : ""}
-            onChange={(e) => setToken(e.target.value)}
-          />
-        </SettingRow>
-        <SettingRow title={tr("Lưu và thử kết nối")} description={message?.text ?? tr("Gọi /myself để kiểm tra host và token.")} keywords="jira test">
-          <Button type="button" size="sm" disabled={busy || !host || (jira.flavor === "cloud" && !jira.email.trim()) || (!token && !saved)} onClick={save}>
-            {busy ? <LoaderCircle className="animate-spin" /> : message?.ok ? <Check /> : null}
-            {tr("Lưu")}
-          </Button>
-        </SettingRow>
-      </Card>
-      <SentrySettings config={config} onSaved={onSaved} />
-      <GitLabSettings status={tools.glab} onStatus={(s) => setTools((x) => ({ ...x, glab: s }))} />
-      <Card title={tr("Ghi lên tracker")}>
-        <SettingRow
-          title={tr("Cho ikeTerm đặt trạng thái ticket")}
-          description={tr(
-            'Khi bạn kéo một thẻ sang cột có "đặt trạng thái", ikeTerm hỏi rồi đặt trạng thái đó trên Jira, hoặc đóng hoặc mở lại issue GitHub, GitLab. Tắt thì cột chỉ đổi chỗ trong ikeTerm. Cần token có quyền ghi.',
-          )}
-          keywords="tracker status write jira close reopen"
-        >
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={statusWrites} onCheckedChange={(v) => onStatusWrites(v === true)} aria-label={tr("Cho ikeTerm đặt trạng thái ticket")} />
-            {statusWrites ? tr("Bật") : tr("Tắt")}
-          </label>
-        </SettingRow>
-      </Card>
-      <Card title="GitHub">
-        {(["gh"] as const).map((t) => {
-          const s = tools[t];
-          return (
-            <SettingRow key={t} title="GitHub (gh)" description={authSummary(t, s)} keywords={`${t} gitlab github auth`}>
-              <span className={cn("text-sm font-medium", s?.signedIn ? "text-state-busy" : "text-state-waiting")}>
-                {!s ? "…" : s.signedIn ? tr("Đã đăng nhập") : tr("Chạy {command} trong một tab", { command: `${t} auth login` })}
-              </span>
+      {!query && (
+        <Segmented
+          label={tr("Thẻ tích hợp")}
+          size="sm"
+          value={tab}
+          onChange={setTab}
+          options={[
+            ["tracker", "Tracker"],
+            ["plugin", "Plugin"],
+            ["marketplace", "Marketplace"],
+          ]}
+        />
+      )}
+      {/* While settings are searched every tab is drawn, so its rows can match. */}
+      {(query || tab === "plugin") && <Plugins />}
+      {(query || tab === "marketplace") && <Marketplaces />}
+      {(query || tab === "tracker") && (
+        <>
+          <Card title="Jira">
+            <SettingRow
+              title={tr("Loại")}
+              description={tr("Jira Cloud dùng email và API token. Jira Server hoặc Data Center dùng Personal Access Token.")}
+              keywords="jira cloud server"
+            >
+              <div role="radiogroup" aria-label={tr("Loại Jira")} className="flex gap-2">
+                {(["cloud", "server"] as const).map((f) => (
+                  <Button
+                    key={f}
+                    type="button"
+                    role="radio"
+                    aria-checked={jira.flavor === f}
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setJira({ ...jira, flavor: f })}
+                  >
+                    {f === "cloud" ? "Cloud" : "Server / Data Center"}
+                  </Button>
+                ))}
+              </div>
             </SettingRow>
-          );
-        })}
-      </Card>
+            <SettingRow htmlFor="set-jira-host" title="Host" description={tr("Ví dụ ten-cong-ty.atlassian.net hoặc jira.cong-ty.vn.")} keywords="jira host url">
+              <Input
+                id="set-jira-host"
+                className="w-72"
+                value={jira.host}
+                placeholder="example.atlassian.net"
+                onChange={(e) => setJira({ ...jira, host: e.target.value })}
+              />
+            </SettingRow>
+            {jira.flavor === "cloud" && (
+              <SettingRow htmlFor="set-jira-email" title="Email" description={tr("Email của tài khoản Atlassian.")} keywords="jira email">
+                <Input id="set-jira-email" className="w-72" value={jira.email} onChange={(e) => setJira({ ...jira, email: e.target.value })} />
+              </SettingRow>
+            )}
+            <SettingRow
+              htmlFor="set-jira-token"
+              title="Token"
+              description={
+                saved ? tr("Đã lưu. Nhập token mới để thay.") : tr("Lưu vào Keychain (macOS) hoặc Credential Manager (Windows). ikeTerm không hiện lại token.")
+              }
+              keywords="jira token api pat keychain"
+            >
+              <Input
+                id="set-jira-token"
+                type="password"
+                autoComplete="off"
+                className="w-72"
+                value={token}
+                placeholder={saved ? "••••••••" : ""}
+                onChange={(e) => setToken(e.target.value)}
+              />
+            </SettingRow>
+            <SettingRow title={tr("Lưu và thử kết nối")} description={message?.text ?? tr("Gọi /myself để kiểm tra host và token.")} keywords="jira test">
+              <Button type="button" size="sm" disabled={busy || !host || (jira.flavor === "cloud" && !jira.email.trim()) || (!token && !saved)} onClick={save}>
+                {busy ? <LoaderCircle className="animate-spin" /> : message?.ok ? <Check /> : null}
+                {tr("Lưu")}
+              </Button>
+            </SettingRow>
+          </Card>
+          <SentrySettings config={config} onSaved={onSaved} />
+          <GitLabSettings status={tools.glab} onStatus={(s) => setTools((x) => ({ ...x, glab: s }))} />
+          <Card title={tr("Ghi lên tracker")}>
+            <SettingRow
+              title={tr("Cho ikeTerm đặt trạng thái ticket")}
+              description={tr(
+                'Khi bạn kéo một thẻ sang cột có "đặt trạng thái", ikeTerm hỏi rồi đặt trạng thái đó trên Jira, hoặc đóng hoặc mở lại issue GitHub, GitLab. Tắt thì cột chỉ đổi chỗ trong ikeTerm. Cần token có quyền ghi.',
+              )}
+              keywords="tracker status write jira close reopen"
+            >
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={statusWrites} onCheckedChange={(v) => onStatusWrites(v === true)} aria-label={tr("Cho ikeTerm đặt trạng thái ticket")} />
+                {statusWrites ? tr("Bật") : tr("Tắt")}
+              </label>
+            </SettingRow>
+          </Card>
+          <Card title="GitHub">
+            {(["gh"] as const).map((t) => {
+              const s = tools[t];
+              return (
+                <SettingRow key={t} title="GitHub (gh)" description={authSummary(t, s)} keywords={`${t} gitlab github auth`}>
+                  <span className={cn("text-sm font-medium", s?.signedIn ? "text-state-busy" : "text-state-waiting")}>
+                    {!s ? "…" : s.signedIn ? tr("Đã đăng nhập") : tr("Chạy {command} trong một tab", { command: `${t} auth login` })}
+                  </span>
+                </SettingRow>
+              );
+            })}
+          </Card>
+        </>
+      )}
     </>
   );
 }

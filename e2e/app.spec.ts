@@ -4078,6 +4078,101 @@ test("cursors: buttons and menu items point, static text shows the arrow, text f
   await boot(page);
   const cursor = (l: import("@playwright/test").Locator) => l.evaluate((el) => getComputedStyle(el).cursor);
   expect(await cursor(page.getByRole("button", { name: "Cài đặt" }).first())).toBe("pointer");
+test("Settings › Integrations › Marketplace lists sources, adds one after showing the exact command, and names installed plugins before removing", async ({
+  page,
+}) => {
+  await boot(page, {
+    exec: {
+      "^claude plugin marketplace list --json$": [{ name: "ponytail", source: "github", repo: "D/ponytail", installLocation: "/x" }],
+      "^claude plugin list --json --available$": {
+        installed: [{ id: "ponytail@ponytail", version: "4.10.0", scope: "user", enabled: true }],
+        available: [{ pluginId: "ponytail@ponytail", name: "ponytail", description: "", marketplaceName: "ponytail", installCount: 9 }],
+      },
+    },
+  });
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "Marketplace", exact: true }).click();
+  await expect(page.locator("[data-setting-row]").filter({ hasText: "D/ponytail" })).toContainText("1 plugin");
+  // Jira lives on the Tracker tab, not here.
+  await expect(page.locator("#set-jira-host")).toHaveCount(0);
+
+  await page.getByLabel("Nguồn marketplace").fill(" owner/repo ");
+  await page.getByRole("button", { name: "Thêm", exact: true }).click();
+  const dialog = page.locator("[data-confirm]");
+  await expect(dialog).toContainText("claude plugin marketplace add --scope user owner/repo --json");
+  await dialog.getByRole("button", { name: "Thêm" }).click();
+  await expect
+    .poll(async () => (await callsTo(page, "claude_admin")).map((c) => c.args.args.join(" ")))
+    .toContain("plugin marketplace add --scope user owner/repo --json");
+
+  await page.locator("[data-setting-row]").filter({ hasText: "D/ponytail" }).getByRole("button", { name: "Xóa" }).click();
+  await expect(dialog).toContainText("ponytail@ponytail");
+  await expect(dialog).toContainText("claude plugin marketplace remove --scope user ponytail --json");
+  await dialog.getByRole("button", { name: "Hủy" }).click();
+  expect((await callsTo(page, "claude_admin")).some((c) => c.args.args.includes("remove"))).toBe(false);
+});
+
+test("Settings › Integrations › Plugin shows details, toggles without asking, keeps data on uninstall, and accepts a marketplace command before installing", async ({
+  page,
+}) => {
+  await boot(page, {
+    exec: {
+      "^claude plugin list --json --available$": {
+        installed: [
+          { id: "ponytail@ponytail", version: "4.10.0", enabled: true },
+          { id: "warp@claude-code-warp", version: "2.4.0", enabled: false },
+          { id: "easel@builtin", version: "unknown", scope: "user", enabled: true },
+        ],
+        available: [
+          { pluginId: "ponytail@ponytail", name: "ponytail", description: "Lazy", marketplaceName: "ponytail", installCount: 900 },
+          { pluginId: "figma@m", name: "figma", description: "Design to code", marketplaceName: "m", installCount: 100 },
+          { pluginId: "slack@m", name: "slack", description: "Chat", marketplaceName: "m", installCount: 5 },
+        ],
+      },
+      "^claude plugin details ponytail@ponytail$":
+        "ponytail 4.10.0\n  Description: Lazy\n  Source: ponytail@ponytail\n\nComponent inventory\n  Skills (6)   a, b\n  Agents (0)\n  Hooks (3)    SessionStart\n  MCP servers (0)\n  LSP servers (0)\n\nProjected token cost\n  Always-on:  ~985  tok  added to every session\n",
+      "^claude plugin install --scope user figma@m --json$":
+        '{"command":"install","outcome":"failed","message":"needs approval","shownCommand":{"kind":"command","pluginId":"figma@m","command":"npm i -g figma-x","sha256":"ab12"}}',
+    },
+  });
+  const ran = async () => (await callsTo(page, "claude_admin")).map((c) => c.args.args.join(" "));
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "Plugin", exact: true }).click();
+  const pony = page.locator("[data-setting-row]").filter({ hasText: "ponytail@ponytail" });
+  await expect(pony).toContainText("4.10.0 · 6 skill · 3 hook · ~985 token");
+  await expect(page.locator("[data-setting-row]").filter({ hasText: "warp@claude-code-warp" })).toContainText("tắt ở tài khoản này");
+  // A plugin that ships with claude can be switched off, not updated or uninstalled.
+  const easel = page.locator("[data-setting-row]").filter({ hasText: "easel@builtin" });
+  await expect(easel).toContainText("đi kèm claude");
+  await expect(easel).not.toContainText("unknown");
+  await expect(easel.getByRole("button", { name: "Gỡ" })).toHaveCount(0);
+
+  // Enabling and disabling touch only this account and undo at once: no dialog.
+  await pony.getByRole("switch").click();
+  await expect.poll(ran).toContain("plugin disable --scope user ponytail@ponytail --json");
+  const dialog = page.locator("[data-confirm]");
+  await expect(dialog).toHaveCount(0);
+
+  await pony.getByRole("button", { name: "Gỡ" }).click();
+  await expect(dialog).toContainText("claude plugin uninstall --scope user ponytail@ponytail --json --keep-data");
+  await dialog.getByRole("button", { name: "Hủy" }).click();
+
+  await page.getByRole("button", { name: /^Có sẵn/ }).click();
+  await page.getByLabel("Tìm plugin").fill("design");
+  const figma = page.locator("[data-setting-row]").filter({ hasText: "figma" });
+  await expect(figma).toContainText("100 lượt cài");
+  await expect(page.locator("[data-setting-row]").filter({ hasText: "slack" })).toHaveCount(0);
+  await figma.getByRole("button", { name: "Cài" }).click();
+  await expect(dialog).toContainText("claude plugin install --scope user figma@m --json");
+  await dialog.getByRole("button", { name: "Cài" }).click();
+  // The marketplace declares a command: it is shown, and accepted by its hash only after the user agrees.
+  await expect(dialog).toContainText("npm i -g figma-x");
+  await dialog.getByRole("button", { name: "Chấp nhận và cài" }).click();
+  await expect.poll(ran).toContain("plugin install --scope user figma@m --json --accept-command ab12");
+});
+
   expect(await cursor(page.locator("aside").getByText("app", { exact: true }).first())).toBe("pointer");
   expect(await cursor(page.locator("footer span").first())).toBe("default");
   await page.keyboard.press(`${mod}+t`);

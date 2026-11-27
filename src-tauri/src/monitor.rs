@@ -58,7 +58,7 @@ pub fn monitor_exec(cwd: Option<String>, argv: Vec<String>, stdin: Option<String
         None => None,
     };
     let mut cmd = Command::new(crate::platform::program(program));
-    cmd.args(args).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args);
     if let Some(dir) = cwd.filter(|d| !d.is_empty()) {
         cmd.current_dir(dir);
     }
@@ -66,13 +66,20 @@ pub fn monitor_exec(cwd: Option<String>, argv: Vec<String>, stdin: Option<String
         cmd.env("PATH", path);
     }
     crate::platform::hide_window(&mut cmd);
+    run_capped(cmd, input, Duration::from_secs(timeout_secs.unwrap_or(30).clamp(1, 300)))
+}
+
+/// Spawns `cmd` with piped output, writes `input` to its stdin, and kills it after `timeout`.
+pub(crate) fn run_capped(mut cmd: Command, input: Option<String>, timeout: Duration) -> Result<ExecOutput, String> {
+    let program = cmd.get_program().to_string_lossy().into_owned();
+    cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| tr(format!("Không chạy được {program}: {e}"), format!("Cannot run {program}: {e}")))?;
     if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
         pipe.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
     }
     let out = read_capped(child.stdout.take().ok_or("no stdout")?);
     let err = read_capped(child.stderr.take().ok_or("no stderr")?);
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs.unwrap_or(30).clamp(1, 300));
+    let deadline = Instant::now() + timeout;
     let code = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status.code();

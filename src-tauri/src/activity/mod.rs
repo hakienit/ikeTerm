@@ -469,7 +469,7 @@ fn agents_json(claude: &Path, set_dir: bool) -> Option<Vec<SessionFile>> {
 }
 
 /// The config dir of the account claude tabs run with, and whether it needs CLAUDE_CONFIG_DIR (the system one does not).
-fn active_claude_dir(app: &AppHandle) -> Result<(PathBuf, bool), String> {
+pub(crate) fn active_claude_dir(app: &AppHandle) -> Result<(PathBuf, bool), String> {
     let config = crate::config::load_config(app.clone());
     let dirs = crate::accounts::claude_dirs(app)?;
     match crate::accounts::launch_config_dir(true, config.claude_accounts, config.claude_account.as_deref(), &dirs).ok().flatten() {
