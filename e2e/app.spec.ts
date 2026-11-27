@@ -4017,6 +4017,23 @@ test("the stop button is on the board card without hovering, stops at once, and 
   await expect(note).toBeHidden();
 });
 
+test("the open-terminal button is on the board card without hovering, and the tab's terminal takes the keyboard", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await page.evaluate(() => localStorage.setItem("iketerm.agentsLayout", "board"));
+  await openClaudeTab(page);
+  const id = await spawnedId(page, 1);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.mouse.move(1, 1);
+  const open = page.locator("main").getByTestId("agent-card").getByRole("button", { name: /^Mở / });
+  await expect(open).toBeVisible({ timeout: 8000 });
+  await open.click();
+  await expect(page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
+  // typing goes to that tab's terminal at once
+  await expect.poll(() => page.evaluate(() => document.activeElement?.classList.contains("xterm-helper-textarea") ?? false)).toBe(true);
+  await page.keyboard.type("x");
+  await expect.poll(() => writes(page, id)).toContain("x");
+});
+
 const workflowItem = (name: string, whenToUse: string) => ({
   kind: "workflow",
   name,

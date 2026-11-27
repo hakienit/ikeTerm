@@ -479,6 +479,8 @@ export default function App() {
     setActiveId(tab.id);
     // Also when the tab is already active, so the effect on `activeId` would not fire.
     setView("terminal");
+    // The terminal takes the keyboard once it shows, also when the tab was already the active one.
+    requestAnimationFrame(() => setTimeout(() => terminals.get(tab.id)?.focus(), 0));
   }
 
   function selectRepo(path: string | null) {

@@ -556,9 +556,7 @@ export function AgentsBoard(props: Props) {
             {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
             <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotOf(t, agent))} />
             <span className="truncate text-(length:--text-compact) font-semibold">{t.title}</span>
-            <span className="mr-7 ml-auto shrink-0 text-(length:--text-caption) text-muted-foreground tabular-nums group-focus-within:invisible group-hover:invisible">
-              {timeLabel(t, agent, now)}
-            </span>
+            <span className="mr-14 ml-auto shrink-0 text-(length:--text-caption) text-muted-foreground tabular-nums">{timeLabel(t, agent, now)}</span>
           </span>
           <span className="flex min-w-0 gap-1.5 text-(length:--text-caption) text-muted-foreground">
             {t.repo && <span className="truncate">{basename(t.repo)}</span>}
@@ -645,16 +643,9 @@ export function AgentsBoard(props: Props) {
             ))}
           </span>
         )}
-        {/* stop or continue is always in sight; the terminal button shows on hover */}
+        {/* open-terminal and stop or continue are always in sight */}
         <span className="absolute top-1 right-1 z-10 flex items-center rounded-md bg-card">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="hidden group-focus-within:inline-flex group-hover:inline-flex"
-            aria-label={tr("Mở {title}", { title: t.title })}
-            title={tr("Mở terminal")}
-            onClick={() => onOpen(t)}
-          >
+          <Button variant="ghost" size="icon-sm" aria-label={tr("Mở {title}", { title: t.title })} title={tr("Mở terminal")} onClick={() => onOpen(t)}>
             <SquareTerminal />
           </Button>
           {control(t)}

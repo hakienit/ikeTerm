@@ -414,3 +414,21 @@ test("b8 stop", async ({ page }) => {
   await mark(page, { x: 1360 - 16 - 420, y: 820 - 16 - 46, width: 420, height: 46 });
   await page.screenshot({ path: `${OUT}/15-b8-toast${SUF}.png`, clip: { x: 680, y: 620, width: 680, height: 200 } });
 });
+
+// B9: the open-terminal button in sight on each card, without hovering
+test("b9 open terminal", async ({ page }) => {
+  await scene(page);
+  await agents(page);
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  const corner = async (card: ReturnType<Page["locator"]>) => {
+    const b = (await card.boundingBox())!;
+    return { x: b.x + b.width - 76, y: b.y + 4, width: 72, height: 36 };
+  };
+  await mark(
+    page,
+    await corner(column(page, "Đang chạy").getByTestId("agent-card").first()),
+    await corner(column(page, "Chờ review").getByTestId("agent-card").first()),
+  );
+  await page.screenshot({ path: `${OUT}/16-b9-open${SUF}.png`, clip: { x: 280, y: 130, width: 1080, height: 360 } });
+});
