@@ -2498,6 +2498,8 @@ test("Cmd+E splits down, a pane dropped on another's edge goes beside it, and a 
   await page.mouse.down();
   await page.mouse.move(a.x + 12, a.y + a.height / 2, { steps: 8 });
   await expect(panes(page).nth(0).locator("[data-drop-zone=left]")).toBeVisible();
+  // The dragged pane is faded well apart from the one it would land on.
+  expect(Number(await panes(page).nth(2).evaluate((e) => getComputedStyle(e).opacity))).toBeLessThanOrEqual(0.3);
   await page.mouse.up();
   const after = await Promise.all([0, 1, 2].map(box));
   expect(after[2].x).toBeLessThan(after[0].x);

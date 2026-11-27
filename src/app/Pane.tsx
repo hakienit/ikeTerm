@@ -91,7 +91,8 @@ export function Pane(p: PaneProps) {
           className={cn(
             "relative min-h-0 min-w-0 flex-col overflow-hidden bg-terminal",
             p.dragging && "select-none",
-            p.dragged && "opacity-60",
+            // The pane being dragged fades and greys out, so it reads apart from the pane it would land on.
+            p.dragged && "opacity-30 grayscale",
             p.dropZone === "center" && "ring-2 ring-primary",
             isShown ? "flex" : "hidden",
             p.active && p.count > 1 && "border-ring shadow-[inset_0_2px_0_var(--primary)]",
