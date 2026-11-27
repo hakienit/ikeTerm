@@ -943,3 +943,45 @@ test("t7 to t10 tasks board", async ({ page }) => {
   await mark(page, page.getByRole("dialog"));
   await page.screenshot({ path: `${OUT}/54-t10-columns${SUF}.png` });
 });
+
+// Q: the Chất lượng tab over a month of jobs: closed ones (one failed), one open with its trace
+test("q quality", async ({ page }) => {
+  const DAY = 86_400_000;
+  const job = (id: string, over: object = {}) => ({ ...JOB, id, createdAt: Date.now() - 5 * DAY, ...over });
+  const jobs = [
+    job("c1", { closed: true, closedAt: Date.now() - 3 * DAY }),
+    job("c2", { closed: true, closedAt: Date.now() - 2 * DAY }),
+    job("c3", {
+      closed: true,
+      closedAt: Date.now() - DAY,
+      task: "Sửa bộ lọc ngày",
+      ticket: "TB-210",
+      incidents: [{ kind: "live-failed", at: Date.now() - DAY }],
+    }),
+    job("o1", { task: "Thêm export CSV", ticket: "TB-214", manualDone: FEATURE.stages.filter((s) => s.mode === "manual").map((s) => s.id) }),
+  ];
+  await scene(page, { jobs: JSON.stringify(jobs) });
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await view(page, "Chất lượng");
+  await expect(page.locator('[data-kpi="counts"]')).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("group", { name: "Cửa sổ" }), page.getByRole("group", { name: "Phạm vi" }));
+  await page.screenshot({ path: `${OUT}/55-q1-window${SUF}.png`, clip: { x: 280, y: 60, width: 1080, height: 400 } });
+  await unmark(page);
+  await mark(page, page.getByRole("table").first(), page.getByRole("table", { name: "Theo repo" }));
+  await page.screenshot({ path: `${OUT}/56-q2-causes${SUF}.png`, clip: { x: 280, y: 180, width: 1080, height: 420 } });
+  await unmark(page);
+  const trace = page.locator(`[data-job="o1"]`);
+  await trace.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  await page.mouse.move(1, 1);
+  await mark(page, trace);
+  await page.screenshot({ path: `${OUT}/57-q4-trace${SUF}.png` });
+  await unmark(page);
+  await trace.getByRole("button", { name: "Đóng ticket…" }).click();
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("dialog"));
+  await page.screenshot({ path: `${OUT}/58-q7-close${SUF}.png` });
+});
