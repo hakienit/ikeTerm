@@ -2,6 +2,8 @@
 
 **Office đã tách (2026-11-27, commit `ba62c3d`):** toàn bộ Office view (code, asset `public/office`, `docs/office-*`, `docs/gdd`, e2e, lệnh Rust `player_origin` và `claude_setup`) nằm ở repo `../ikeTermOffice` (commit đầu `d8c114d`). ikeTerm không còn view Office, công tắc Office, mục "Asset Office" hay thư viện `three`. Các mục bên dưới nhắc Office, `src/office`, `docs/office-*` là lịch sử: đường dẫn nay ở `../ikeTermOffice`. Hợp đồng tích hợp: `../ikeTermOffice/integration/iketerm-unwire.patch`.
 
+**Bản cài kế tiếp (2026-11-27 tối):** `665557a` (gồm Source Control bước 1–3, hub Tích hợp bước 1–3, lưới pane cây split) đã build (`npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'`) và cài vào `/Applications/ikeTerm.app` (8.3 MB), bản cũ ở `~/.Trash/ikeTerm-old-20261127-144122.app`. Chưa mở bản cài trong cửa sổ Tauri thật.
+
 ## Mới nhất (2026-11-27 tối): Source Control bước 1–3
 
 - **Kế hoạch:** `docs/source-control-plan.html` (8 bước, trạng thái từng bước, quyết định đã chốt); spec `docs/source-control-spec.md` (mục "Decisions"). Mỗi bước hỏi spec người dùng trước khi làm.
