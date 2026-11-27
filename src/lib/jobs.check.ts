@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/jobs.check.ts
-import { briefPrompt, jobActions, jobProgress, jobStages, manualPrompt, newJob, prevResult, rejectPrompt, stagePrompt, type Job } from "./jobs.ts";
+import { briefPrompt, jobActions, jobInTab, jobProgress, jobStages, manualPrompt, newJob, prevResult, rejectPrompt, stagePrompt, type Job } from "./jobs.ts";
 import { stageName } from "./stageScript.ts";
 import { SEED_ROLES, SEED_WORKFLOWS } from "./frameworkSeed.ts";
 import { translate } from "./translate.ts";
@@ -118,4 +118,10 @@ eq(manual.includes("Skill của role (đọc và làm theo khi hợp):\n  ### e2
 eq(manualPrompt(say, withSk, 3).includes("Skill của role"), false, "no skills, no block");
 const brief = briefPrompt(say, { workflow: wf, roles: SEED_ROLES, agents: {}, task: "t", ticket: "", skillsFor: sk });
 eq(brief.includes("### e2e (repo)") && brief.split("### e2e").length === 2, true, "the brief carries it once, under its role");
+const at = { cwd: "/r/app", tabSeq: 3 } as Job;
+eq(jobInTab(at, { cwd: "/r/app", seq: 3 }), true, "a job finds the tab that ran it");
+eq(jobInTab(at, { cwd: "/r/app", seq: 4 }), false, "another tab in the same folder is not the job's");
+eq(jobInTab(at, { cwd: "/w/x", seq: 3 }), false, "same seq, other folder: not the job's");
+eq(jobInTab({ cwd: "/w/t1" } as Job, { cwd: "/w/t1", seq: 9 }), true, "a job without a tab (own worktree) finds a tab by folder");
+eq(jobInTab({ cwd: null } as Job, { cwd: null, seq: 1 }), false, "no folder, no tab");
 console.log("jobs ok");

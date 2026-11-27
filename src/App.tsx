@@ -63,7 +63,7 @@ import type { Line, Monitor } from "@/lib/monitor";
 import { workflowProblems } from "@/lib/framework";
 import { useAssignments } from "@/lib/useAssignments";
 import { agentPid, attachCommand, attachTabFor, attachTitle, attachable, repoOfCwd, tabCwd } from "@/lib/attach";
-import { jobStages, manualPrompt, prevResult, rejectPrompt, stagePrompt, type Job, type JobDo, type RunLike } from "@/lib/jobs";
+import { jobInTab, jobStages, manualPrompt, prevResult, rejectPrompt, stagePrompt, type Job, type JobDo, type RunLike } from "@/lib/jobs";
 import { stageScript } from "@/lib/stageScript";
 import { shellQuote } from "@/lib/shellQuote";
 import { terminals } from "@/lib/terminals";
@@ -575,7 +575,7 @@ export default function App() {
   /** A button of a job. Each one only types a prompt for the user to read and send, or records what the user decided. */
   /** Types text into the Claude tab of a job, unsent. */
   function typeIntoJob(job: Job, text: string) {
-    const tab = claudeTabs.find((t) => job.cwd !== null && tabDir(t) === job.cwd);
+    const tab = claudeTabs.find((t) => jobInTab(job, { cwd: tabDir(t), seq: t.seq }));
     if (!tab) return setError(tr("Không thấy tab của job. Mở lại tab ở {path}.", { path: job.cwd ?? "?" }));
     typeIntoTab(tab, text);
   }
@@ -835,8 +835,9 @@ export default function App() {
       if (job && h.stage !== null) void doJob(job, { type: "run", stage: h.stage });
       else if (!given) autoGive(repo, t.source, { id: t.key, title: t.title, url: t.url }, "fill", h.choice);
     } else if (h.kind === "prompt") {
-      const cwd = given?.cwd ?? jobs.find((j) => j.id === given?.jobId)?.cwd ?? null;
-      const tab = tabs.find((x) => cwd !== null && tabDir(x) === cwd);
+      const job = jobs.find((j) => j.id === given?.jobId);
+      const cwd = given?.cwd ?? job?.cwd ?? null;
+      const tab = tabs.find((x) => (job ? jobInTab(job, { cwd: tabDir(x), seq: x.seq }) : cwd !== null && tabDir(x) === cwd));
       if (tab) typeIntoTab(tab, h.text);
     }
     return true;
@@ -852,7 +853,7 @@ export default function App() {
         const wt = (worktrees[r.repo] ?? []).find((w) => w.path === tabDir(tab));
         // The main checkout holds whatever branch is out, not the job's own.
         const branch = wt && !wt.isMain ? (wt.branch ?? undefined) : undefined;
-        void addJob({ ...r.job.job, cwd: tabDir(tab), ...(branch ? { branch } : {}) }).catch((e) => setError(String(e)));
+        void addJob({ ...r.job.job, cwd: tabDir(tab), ...(tab.seq !== undefined ? { tabSeq: tab.seq } : {}), ...(branch ? { branch } : {}) }).catch((e) => setError(String(e)));
       }
       giveRecord(r, tabDir(tab));
       if (r.how === "empty") copyPrompt(r.prompt);

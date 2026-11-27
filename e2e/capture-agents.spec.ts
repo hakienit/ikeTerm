@@ -784,6 +784,13 @@ test("j3 j4 job at its gate", async ({ page }) => {
   await cardShot(page, card, "39-j3-bar");
 });
 
+// J3/T8: the job ran in the "Giao ticket HBA-412" tab (seq 1; seq 0 is the tab the app opens), the other tabs share its folder
+test("j3 job only on its own tab", async ({ page }) => {
+  await jobScene(page, [stage(1, "GATE", { gate: "Duyệt spec và kế hoạch" })], { tabSeq: 1 });
+  await mark(page, page.locator("main").getByRole("region", { name: "Cần bạn", exact: true }));
+  await page.screenshot({ path: `${OUT}/60-j3-own-tab${SUF}.png` });
+});
+
 test("j5 failed stage", async ({ page }) => {
   const card = await jobScene(page, [stage(1, "FAILED")]);
   await mark(page, card.getByRole("button", { name: /^Chạy lại chặng/ }));

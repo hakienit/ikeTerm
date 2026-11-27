@@ -4599,6 +4599,18 @@ test("a job at its gate waits in Cần bạn; approving writes the next stage's 
     .toContain('\x1b[200~Từ chối kết quả của chặng 1 "Spec and plan" (job a1b2c3). Lý do: \x1b[201~');
 });
 
+test("a job started in one tab of the main checkout shows only on that tab, not on every tab in the folder", async ({ page }) => {
+  // seq 0 is the tab the app opens, 1 and 2 the two Claude tabs; the job ran in the second one
+  await boot(page, { jobs: JSON.stringify([testJob({ tabSeq: 2 })]) });
+  await openClaudeTab(page);
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem" }).getByRole("button", { name: "Board" }).click();
+  const cards = page.locator("main").getByTestId("agent-card");
+  await expect(cards).toHaveCount(2, { timeout: 8000 });
+  await expect(cards.filter({ hasText: "TB-214" })).toHaveCount(1);
+});
+
 test("a job's manual stage is marked done by the user, and the job's flow shows every stage", async ({ page }) => {
   const done = (n: number, status: string, gate?: string) => stageRun(n, { ikeJob: "a1b2c3", status, gate: gate ?? null, results: [] });
   await boot(page, {

@@ -156,7 +156,7 @@ export function TasksView({
   const statusOf = (j: Job) => jobView(j, jobRuns).progress.status;
   // A live background session counts like a tab: work in progress in its folder.
   const tabStates = [
-    ...tabs.flatMap((t) => (tabDir(t) ? [{ cwd: tabDir(t)!, waiting: needsYou(agents[t.id]) }] : [])),
+    ...tabs.flatMap((t) => (tabDir(t) ? [{ cwd: tabDir(t)!, seq: t.seq, waiting: needsYou(agents[t.id]) }] : [])),
     ...background.map((b) => ({ cwd: b.cwd, waiting: b.status === "waiting" })),
   ];
   const cards = useMemo(

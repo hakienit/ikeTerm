@@ -3,7 +3,7 @@
 // runs it under node.
 import type { Assignment, AssignStore } from "./assign.ts";
 import { assignedTo, jiraProject } from "./assign.ts";
-import type { Job, JobStatus } from "./jobs.ts";
+import { jobInTab, type Job, type JobStatus } from "./jobs.ts";
 import { assignKey, type Ticket } from "./tickets.ts";
 
 export type Column = "todo" | "doing" | "review" | "done";
@@ -24,7 +24,7 @@ export type Card = {
 };
 
 /** What the board knows of a tab that runs in a worktree. */
-export type TabState = { cwd: string; waiting: boolean };
+export type TabState = { cwd: string; seq?: number; waiting: boolean };
 
 export type Flag = "failed" | "unknown";
 
@@ -63,12 +63,13 @@ export function boardOf(p: {
   /** Only these repos (empty: all). */
   repo?: string;
 }): Card[] {
-  const tabAt = (cwd: string | undefined) => (cwd ? p.tabs.find((t) => t.cwd === cwd) : undefined);
+  const tabAt = (cwd: string | undefined, job: Job | null) =>
+    job ? p.tabs.find((t) => jobInTab(job, t)) : cwd ? p.tabs.find((t) => t.cwd === cwd) : undefined;
   const card = (ticket: Ticket, repo: string, fromRecord: boolean): Card => {
     const given = assignedTo(p.assigns, assignKey(repo, ticket.key)) ?? null;
     const job = given?.jobId ? (p.jobs.find((j) => j.id === given.jobId) ?? null) : null;
     const place = given
-      ? placeOf(given, job, job ? p.statusOf(job) : null, tabAt(given.cwd ?? job?.cwd ?? undefined))
+      ? placeOf(given, job, job ? p.statusOf(job) : null, tabAt(given.cwd ?? undefined, job))
       : { column: "todo" as Column, needsYou: false };
     return { ticket, repo, given, job, column: place.column, needsYou: place.needsYou, ...(place.flag && { flag: place.flag }), fromRecord };
   };

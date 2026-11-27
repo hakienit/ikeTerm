@@ -20,6 +20,8 @@ export type Job = {
   repo: string;
   /** The worktree or folder of the tab the job runs in: how the job finds its tab. */
   cwd: string | null;
+  /** The `seq` of the tab the job was started in; absent: a tab made for the job in its own worktree, found by folder. */
+  tabSeq?: number;
   task: string;
   ticket: string;
   createdAt: number;
@@ -51,6 +53,13 @@ export function newJob(p: { id: string; workflow: FrameworkWorkflow; roles: Role
     ...(p.roleSkills ? { roleSkills: Object.fromEntries(Object.entries(p.roleSkills).filter(([role, refs]) => used.has(role) && refs.length > 0)) } : {}),
   };
 }
+
+/**
+ * Whether a tab is the one a job runs in. The folder must match; when the job was started in an existing tab, only that
+ * tab (by `seq`, which survives a restart) is the job's, so other tabs in the main checkout do not take it.
+ */
+export const jobInTab = (job: Pick<Job, "cwd" | "tabSeq">, tab: { cwd: string | null; seq?: number }): boolean =>
+  job.cwd !== null && tab.cwd === job.cwd && (job.tabSeq === undefined || tab.seq === job.tabSeq);
 
 /** A Workflow run as Claude Code recorded it: what a job reads. */
 export type RunLike = { id: string; name: string; status: string; updated?: number | null; result?: unknown };

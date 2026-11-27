@@ -37,7 +37,7 @@ import { usePanelWidth } from "@/lib/panelWidth";
 import { attachable } from "@/lib/attach";
 import { JobBar, JobButtons, JobStrip, jobLabel, jobQuote, jobView, manualWaiting, needsYouJob, type JobView } from "@/components/JobPanel";
 import { activeGate, type GateRule, type GateView } from "@/lib/gates";
-import type { Job, JobDo, RunLike } from "@/lib/jobs";
+import { jobInTab, type Job, type JobDo, type RunLike } from "@/lib/jobs";
 import { usePoll } from "@/lib/tracking";
 import { quality } from "@/lib/trace";
 import { cn } from "@/lib/utils";
@@ -372,8 +372,8 @@ export function AgentsBoard(props: Props) {
   const actOf = (t: Tab) => activity[agents[t.id]?.sessionId ?? ""];
   /** The job of ikeTerm's own workflow running in a tab: the newest one not closed, found by the tab's folder. */
   const jobOf = (t: Tab): JobView | null => {
-    const dir = tabDir(t);
-    const job = (props.jobs ?? []).filter((j) => !j.closed && dir !== null && j.cwd === dir).sort((a, b) => b.createdAt - a.createdAt)[0];
+    const at = { cwd: tabDir(t), seq: t.seq };
+    const job = (props.jobs ?? []).filter((j) => !j.closed && jobInTab(j, at)).sort((a, b) => b.createdAt - a.createdAt)[0];
     return job ? jobView(job, props.jobRuns ?? []) : null;
   };
   /** The gate a tab's newest workflow run holds, by the user's rules. */
