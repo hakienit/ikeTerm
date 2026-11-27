@@ -32,7 +32,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { usePanelWidth } from "@/lib/panelWidth";
 import { attachable } from "@/lib/attach";
-import { JobBar, JobButtons, JobStrip, jobLabel, jobQuote, jobView, needsYouJob, type JobView } from "@/components/JobPanel";
+import { JobBar, JobButtons, JobStrip, jobLabel, jobQuote, jobView, manualWaiting, needsYouJob, type JobView } from "@/components/JobPanel";
 import { activeGate, type GateRule, type GateView } from "@/lib/gates";
 import type { Job, JobDo, RunLike } from "@/lib/jobs";
 import { usePoll } from "@/lib/tracking";
@@ -136,6 +136,18 @@ const kilo = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)
 const duration = (ms: number) => (ms >= 60_000 ? tr("{n} phút", { n: Math.round(ms / 60_000) }) : `${Math.max(1, Math.round(ms / 1000))}s`);
 /** Waiting first, then working, then idle: the order a session needs attention in. */
 const rank = (a: AgentInfo | undefined) => (needsYou(a) ? 0 : a && a.status !== "idle" ? 1 : 2);
+
+/** The status dot of a tab: exited red, waiting amber, background command blue, busy green, else grey. */
+const dotOf = (t: Tab, a: AgentInfo | undefined) =>
+  t.exited
+    ? "bg-state-error"
+    : needsYou(a)
+      ? "bg-state-waiting"
+      : a?.status === "shell"
+        ? "bg-state-shell"
+        : rank(a) === 1
+          ? "bg-state-busy"
+          : "bg-muted-foreground";
 
 /** The flow of one session as small blocks: a Workflow run's phases, else its prompts, coloured by who sent each. */
 /** The last lines of a tab's terminal. Re-read every 2s, since terminal output does not re-render the board. */
@@ -441,7 +453,7 @@ export function AgentsBoard(props: Props) {
   const columnOf = (t: Tab): Column => {
     const a = agents[t.id];
     if (t.exited) return "done";
-    if (needsYou(a) || gateOf(t) || needsYouJob(jobOf(t))) return "you";
+    if (needsYou(a) || gateOf(t) || needsYouJob(jobOf(t)) || manualWaiting(jobOf(t))) return "you";
     if (rank(a) === 1) return "run";
     const git = props.worktreeStatus?.[tabDir(t) ?? ""];
     return git && (git.changed > 0 || (git.ahead ?? 0) > 0) ? "review" : "done";
@@ -482,7 +494,7 @@ export function AgentsBoard(props: Props) {
         data-testid="agent-card"
         aria-label={t.title}
         className="group relative mb-1.5 flex flex-col gap-1 rounded-lg px-2.5 py-2"
-        tone={needsYou(agent) || gate || needsYouJob(jv) ? "warning" : "default"}
+        tone={needsYou(agent) || gate || needsYouJob(jv) || manualWaiting(jv) ? "warning" : "default"}
       >
         <Button
           variant="row"
@@ -494,19 +506,7 @@ export function AgentsBoard(props: Props) {
         >
           <span className="flex min-w-0 items-center gap-2">
             {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
-            <span
-              aria-hidden
-              className={cn(
-                "size-2 shrink-0 rounded-full",
-                needsYou(agent)
-                  ? "bg-state-waiting"
-                  : agent?.status === "shell"
-                    ? "bg-state-shell"
-                    : rank(agent) === 1
-                      ? "bg-state-busy"
-                      : "bg-muted-foreground",
-              )}
-            />
+            <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotOf(t, agent))} />
             <span className="truncate text-(length:--text-compact) font-semibold">{t.title}</span>
             <span className="ml-auto shrink-0 text-(length:--text-caption) text-muted-foreground tabular-nums group-focus-within:invisible group-hover:invisible">
               {elapsed(agent?.since, now)}
@@ -857,19 +857,7 @@ export function AgentsBoard(props: Props) {
                       >
                         <span className="flex min-w-0 items-center gap-2">
                           {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
-                          <span
-                            aria-hidden
-                            className={cn(
-                              "size-2 shrink-0 rounded-full",
-                              needsYou(agent)
-                                ? "bg-state-waiting"
-                                : agent?.status === "shell"
-                                  ? "bg-state-shell"
-                                  : rank(agent) === 1
-                                    ? "bg-state-busy"
-                                    : "bg-muted-foreground",
-                            )}
-                          />
+                          <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotOf(t, agent))} />
                           <span className="truncate text-sm font-medium">{t.title}</span>
                         </span>
                         <span className="truncate font-mono text-xs text-muted-foreground max-md:hidden">

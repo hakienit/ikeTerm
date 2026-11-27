@@ -3831,6 +3831,34 @@ test("hiding sessions idle over an hour hides only those with a clean worktree, 
   await expect(page.getByText("Ẩn session rảnh quá 1 giờ", { exact: true })).toBeVisible();
 });
 
+test("the board puts a job waiting for its manual stage in Cần bạn, and an exited tab in Xong with a red dot and its label", async ({ page }) => {
+  const done = (n: number, status: string, gate?: string) => stageRun(n, { ikeJob: "a1b2c3", status, gate: gate ?? null, results: [] });
+  await boot(page, {
+    agents: {
+      4000: { status: "idle", sessionId: "s1", name: null },
+      4001: { status: "idle", sessionId: "s2", name: null },
+    },
+    jobs: JSON.stringify([testJob()]),
+    activity: { s1: { subagents: [], tasks: [], workflows: [done(3, "DONE"), done(2, "DONE"), done(1, "GATE", "g")] } },
+  });
+  await page.addInitScript(() => localStorage.setItem("iketerm.agentsLayout", "board"));
+  await page.reload();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  await openClaudeTab(page);
+  await openClaudeTab(page);
+  const exitedId = await spawnedId(page, 2);
+  await emit(page, `pty-exit:${exitedId}`);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const column = (name: string) => page.locator("main").getByRole("region", { name, exact: true });
+  // the job's stage 4 is manual and waits for the user to do it
+  await expect(column("Cần bạn").getByTestId("agent-card")).toHaveCount(1, { timeout: 8000 });
+  await expect(column("Cần bạn")).toContainText("Đánh dấu chặng 4 xong");
+  const exited = column("Xong").getByTestId("agent-card");
+  await expect(exited).toHaveCount(1);
+  await expect(exited).toContainText("Đã thoát");
+  await expect(exited.locator(".bg-state-error").first()).toBeVisible();
+});
+
 const workflowItem = (name: string, whenToUse: string) => ({
   kind: "workflow",
   name,

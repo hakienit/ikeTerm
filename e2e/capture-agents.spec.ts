@@ -136,6 +136,39 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: `${OUT}/${name}.png` });
 }
 
+/** Red boxes around what a flow changed, drawn over the page for the next screenshot. */
+async function mark(page: Page, ...targets: ReturnType<Page["locator"]>[]) {
+  const boxes = [];
+  for (const t of targets) boxes.push(await t.boundingBox());
+  await page.evaluate((bs) => {
+    for (const b of bs) {
+      if (!b) continue;
+      const d = document.createElement("div");
+      d.dataset.mark = "";
+      Object.assign(d.style, {
+        position: "fixed",
+        left: `${b.x - 5}px`,
+        top: `${b.y - 5}px`,
+        width: `${b.width + 10}px`,
+        height: `${b.height + 10}px`,
+        border: "3px solid #ef4444",
+        borderRadius: "10px",
+        zIndex: "99999",
+        pointerEvents: "none",
+      });
+      document.body.append(d);
+    }
+  }, boxes);
+}
+const unmark = (page: Page) => page.evaluate(() => document.querySelectorAll("[data-mark]").forEach((d) => d.remove()));
+
+/** Opens the Agents view on the board, the scene loaded. */
+async function agents(page: Page) {
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await view(page, "Board");
+  await expect(page.locator("main").getByTestId("agent-card").first()).toBeVisible({ timeout: 8000 });
+}
+
 const view = (page: Page, name: string) =>
   page
     .getByRole("group", { name: "Cách xem", exact: true })
@@ -207,37 +240,70 @@ test("agents view screens", async ({ page }) => {
   await view(page, "Chất lượng");
   await page.waitForTimeout(600);
   await shot(page, "07-quality");
+});
 
-  // B1: the row of views with its counts (Việc has one only after it was opened once, as above)
+// Each flow's shots, run on this checkout (SUF="") and on the commit before the change (SUF="-before"). Same data and crop.
+const views = (page: Page) => page.getByRole("group", { name: "Cách xem", exact: true });
+const column = (page: Page, name: string) => page.locator("main").getByRole("region", { name, exact: true });
+
+// B1: the row of views (Việc read once, so it can have a count)
+test("b1 view counts", async ({ page }) => {
+  await scene(page);
+  await agents(page);
+  await view(page, "Việc");
+  await expect(page.locator("main")).toContainText("Crash khi tải file lớn", { timeout: 8000 });
   await view(page, "Board");
-  const row = page.getByRole("group", { name: "Cách xem", exact: true }).locator("..");
-  await expect(page.getByTestId("view-count-tasks")).toBeVisible();
   await page.mouse.move(1, 1);
   await page.waitForTimeout(600); // the tint slides to the picked view
-  await row.screenshot({ path: `${OUT}/08-b1-view-counts.png` });
+  await mark(page, views(page));
+  await views(page)
+    .locator("..")
+    .screenshot({ path: `${OUT}/08-b1-view-counts${SUF}.png` });
+});
 
-  // B2: the scope on "Repo này", read by Chất lượng as well (no repo picker of its own)
+// B2: the scope on "Repo này", and Chất lượng's own repo picker (before) or none (after)
+test("b2 scope", async ({ page }) => {
+  await scene(page);
+  await agents(page);
   await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "Repo này" }).click();
   await view(page, "Chất lượng");
   await page.mouse.move(1, 1);
   await page.waitForTimeout(600);
-  await page.screenshot({ path: `${OUT}/09-b2-scope-quality.png`, clip: { x: 280, y: 0, width: 1080, height: 260 } });
+  await mark(page, page.getByRole("group", { name: "Phạm vi" }), page.getByRole("group", { name: "Cửa sổ" }).locator(".."));
+  await page.screenshot({ path: `${OUT}/09-b2-scope-quality${SUF}.png`, clip: { x: 280, y: 0, width: 1080, height: 260 } });
 });
 
 // B3: "Ẩn session rảnh quá 1 giờ" an hour on. The idle tab's worktree first has changes to review, then is clean.
 test("b3 hide idle", async ({ page }) => {
   await page.clock.install();
   await scene(page);
-  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
-  await expect(page.locator("main").getByTestId("agent-card").first()).toBeVisible({ timeout: 8000 });
+  await agents(page);
   await page.clock.fastForward(61 * 60_000);
-  await page.getByRole("checkbox", { name: /^Ẩn session rảnh quá 1 giờ/ }).click();
+  const box = page.getByRole("checkbox", { name: /^Ẩn session rảnh quá 1 giờ/ });
+  await box.click();
   await page.clock.runFor(3000);
   await page.mouse.move(1, 1);
   const clip = { x: 280, y: 50, width: 1080, height: 330 };
+  await mark(page, box.locator(".."), column(page, "Chờ review"));
   await page.screenshot({ path: `${OUT}/10-b3-hide-idle-review${SUF}.png`, clip });
+  await unmark(page);
   await setFake(page, { worktreeStatus: { "/r/app": { changed: 0, ahead: 0, behind: 0 } } });
   await page.clock.runFor(10_000);
   await page.mouse.move(1, 1);
+  await mark(page, box.locator(".."), column(page, "Chờ review"));
   await page.screenshot({ path: `${OUT}/10-b3-hide-idle-clean${SUF}.png`, clip });
+});
+
+// B4: the idle tab's process exits; it sits in Xong
+test("b4 exited", async ({ page }) => {
+  await scene(page);
+  const ids = (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).map((c) => c.args.id as string);
+  await emit(page, `pty-exit:${ids[3]}`);
+  await setFake(page, { worktreeStatus: { "/r/app": { changed: 0, ahead: 0, behind: 0 } } });
+  await agents(page);
+  await expect(column(page, "Xong").getByTestId("agent-card")).toHaveCount(1, { timeout: 8000 });
+  await page.mouse.move(1, 1);
+  await page.waitForTimeout(400);
+  await mark(page, column(page, "Xong").getByTestId("agent-card"));
+  await page.screenshot({ path: `${OUT}/11-b4-exited${SUF}.png`, clip: { x: 280, y: 50, width: 1080, height: 330 } });
 });

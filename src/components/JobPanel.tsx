@@ -18,6 +18,9 @@ export function jobView(job: Job, runs: RunLike[]): JobView {
 /** A job that waits for the user: at a gate, on blocking findings, or after a failure. */
 export const needsYouJob = (v: JobView | null) => !!v && (v.progress.status === "gate" || v.progress.status === "failed");
 
+/** The job's next stage is a manual one: it waits for the user to do it (or hand it to the tab). */
+export const manualWaiting = (v: JobView | null) => !!v && v.progress.status === "ready" && !!v.stages[v.progress.current]?.manual;
+
 /** One short line on where the job stands. */
 export function jobLabel(v: JobView): string {
   const { status, current } = v.progress;
