@@ -4077,6 +4077,31 @@ test("a queued prompt can be cancelled from its board card", async ({ page }) =>
   expect(await callsTo(page, "pty_write")).toHaveLength(0);
 });
 
+test("a session's flow header names its worktree and cancels its queued prompt, as the card does", async ({ page }) => {
+  await boot(page, {
+    agents: { 4000: { status: "busy", sessionId: "a", name: null } },
+    worktrees: [
+      { path: "/r/app", branch: "main", isMain: true },
+      { path: "/w/app/fix-ui", branch: "feat/login", isMain: false },
+    ],
+  });
+  await page.getByRole("button", { name: "feat/login", exact: true }).click();
+  await page.getByRole("button", { name: "Gửi prompt tới nhiều agent" }).click();
+  await page.getByRole("textbox", { name: "Prompt" }).fill("run the tests");
+  await page.getByRole("checkbox").first().check();
+  await page.getByRole("button", { name: "Gửi tới 1 agent (1 xếp hàng)" }).click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page
+    .getByRole("button", { name: /^Xem flow của/ })
+    .first()
+    .click({ timeout: 8000 });
+  const head = page.getByRole("button", { name: "Tổng quan" }).locator("..");
+  await expect(head).toContainText("fix-ui");
+  await expect(head).toContainText("1 prompt chờ");
+  await head.getByRole("button", { name: /^Hủy prompt xếp hàng/ }).click();
+  await expect(head).not.toContainText("1 prompt chờ");
+});
+
 const workflowItem = (name: string, whenToUse: string) => ({
   kind: "workflow",
   name,

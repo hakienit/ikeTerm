@@ -424,6 +424,24 @@ export function AgentsBoard(props: Props) {
     );
   };
 
+  /** "1 prompt chờ" with its cancel button, as on the tab's sidebar row. */
+  const queuedChip = (t: Tab) => (
+    <Badge variant="shell" title={agents[t.id] ? queueNote(agents[t.id].status) : undefined} className="gap-0.5 pr-0.5 text-xs">
+      {tr("1 prompt chờ")}
+      {props.onCancelQueued && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="size-4 hover:bg-state-shell/25"
+          aria-label={tr("Hủy prompt xếp hàng của {title}", { title: t.title })}
+          title={tr("Hủy prompt xếp hàng")}
+          onClick={() => props.onCancelQueued?.(t.id)}
+        >
+          <ListX className="size-3" />
+        </Button>
+      )}
+    </Badge>
+  );
   const background = (props.background ?? []).filter((b) => scope === "all" || (repo !== null && (b.cwd === repo || b.cwd.startsWith(repo + "/"))));
   // Tasks and quality do not need a session: only the session views show the empty state.
   if (tabs.length === 0 && background.length === 0 && (layout === "list" || layout === "board")) {
@@ -471,8 +489,8 @@ export function AgentsBoard(props: Props) {
         onJob={(job, d) => props.onJob?.(job, d)}
         onFill={(text) => props.onFill?.(tab, text)}
         now={now}
-        branch={branchOf(tab, worktrees)}
-        queued={tab.id in queued}
+        branch={[worktreeName(tab, worktrees), branchOf(tab, worktrees)].filter(Boolean).join(" · ")}
+        queued={tab.id in queued && queuedChip(tab)}
         tasks={tasksOf?.(tab.id) ?? 0}
         onTasks={onTasks}
         onBack={() => setSelected(null)}
@@ -500,24 +518,6 @@ export function AgentsBoard(props: Props) {
     const git = props.worktreeStatus?.[tabDir(t) ?? ""];
     return git && (git.changed > 0 || (git.ahead ?? 0) > 0) ? "review" : "done";
   };
-  /** "1 prompt chờ" with its cancel button, as on the tab's sidebar row. */
-  const queuedChip = (t: Tab) => (
-    <Badge variant="shell" title={agents[t.id] ? queueNote(agents[t.id].status) : undefined} className="gap-0.5 pr-0.5 text-xs">
-      {tr("1 prompt chờ")}
-      {props.onCancelQueued && (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="size-4 hover:bg-state-shell/25"
-          aria-label={tr("Hủy prompt xếp hàng của {title}", { title: t.title })}
-          title={tr("Hủy prompt xếp hàng")}
-          onClick={() => props.onCancelQueued?.(t.id)}
-        >
-          <ListX className="size-3" />
-        </Button>
-      )}
-    </Badge>
-  );
   /** A tab whose agent itself waits for an answer (not a gate or a job): its card opens the question pane. */
   const asksYou = (t: Tab) => needsYou(agents[t.id]) && !gateOf(t) && !jobOf(t);
   /** The changes chip of a tab waiting for review: opens the Changes panel of its worktree. */
@@ -1170,7 +1170,8 @@ type FlowProps = {
   onJob: (job: Job, d: JobDo) => void;
   now: number;
   branch: string | null;
-  queued: boolean;
+  /** The queued-prompt chip with its cancel button, or nothing. */
+  queued: ReactNode;
   tasks: number;
   onTasks?: () => void;
   onBack: () => void;
@@ -1273,11 +1274,7 @@ function SessionFlow(p: FlowProps) {
         ) : (
           agent && <StatusPill agent={agent} className="text-xs" />
         )}
-        {p.queued && (
-          <Badge variant="shell" className="text-xs">
-            {tr("1 prompt chờ")}
-          </Badge>
-        )}
+        {p.queued}
         {p.tasks > 0 && (
           <Badge asChild variant="busy" className="cursor-pointer hover:bg-state-busy/25">
             <button type="button" title={tr("Lệnh nền và subagent đang chạy. Bấm để xem và dừng.")} onClick={p.onTasks}>

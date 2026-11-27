@@ -569,3 +569,37 @@ test("b15 empty", async ({ page }) => {
   await mark(page, { x: t.x + t.width / 2 - 150, y: t.y + 80, width: 300, height: 120 });
   await page.screenshot({ path: `${OUT}/22-b15-empty${SUF}.png`, clip: { x: 280, y: 200, width: 1080, height: 420 } });
 });
+
+// F1: a session's flow header, the session in a worktree of its own with a prompt queued
+test("f1 flow header", async ({ page }) => {
+  await scene(page, {
+    worktrees: [
+      { path: "/r/app", branch: "main", isMain: true },
+      { path: "/w/app/fix-ui", branch: "feat/login", isMain: false },
+    ],
+    agents: { ...FAKE.agents, 4004: { status: "busy", sessionId: "e", name: "Sửa form đăng nhập" } },
+    jobs: null,
+  });
+  await page.getByRole("button", { name: "feat/login", exact: true }).click();
+  await page.getByRole("button", { name: "Gửi prompt tới nhiều agent" }).click();
+  await page.getByRole("textbox", { name: "Prompt" }).fill("Chạy lại toàn bộ test");
+  for (const c of await page.getByRole("dialog").getByRole("checkbox").all()) if (await c.isChecked()) await c.uncheck();
+  await page
+    .getByRole("dialog")
+    .getByRole("checkbox", { name: /Sửa form đăng nhập/ })
+    .check();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Gửi tới 1 agent/ })
+    .click();
+  await agents(page);
+  await page
+    .getByRole("article", { name: "Sửa form đăng nhập" })
+    .getByRole("button", { name: /^Xem flow của/ })
+    .click();
+  const head = page.getByRole("button", { name: "Tổng quan" }).locator("..");
+  await expect(head).toContainText("1 prompt chờ", { timeout: 8000 });
+  await page.mouse.move(1, 1);
+  await mark(page, head.getByText("feat/login"), head.getByText("1 prompt chờ"));
+  await page.screenshot({ path: `${OUT}/23-f1-header${SUF}.png`, clip: { x: 280, y: 60, width: 1080, height: 120 } });
+});
