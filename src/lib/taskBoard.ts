@@ -17,6 +17,8 @@ export type Card = {
   column: Column;
   /** Something waits for the user: a gate, a failure, a job to close, an agent that asked. */
   needsYou: boolean;
+  /** "failed": a stage failed, the work goes on. "unknown": given without a job and its tab is gone, so nobody knows it is done. */
+  flag?: Flag;
   /** A ticket that is no longer in the tracker's list, kept because it was given. */
   fromRecord: boolean;
 };
@@ -24,16 +26,24 @@ export type Card = {
 /** What the board knows of a tab that runs in a worktree. */
 export type TabState = { cwd: string; waiting: boolean };
 
+export type Flag = "failed" | "unknown";
+
 /** The column and the need of a ticket that was given, from its job (or, without a job, its tab). */
-export function placeOf(given: Assignment, job: Job | null, status: JobStatus | null, tab: TabState | undefined): { column: Column; needsYou: boolean } {
+export function placeOf(
+  given: Assignment,
+  job: Job | null,
+  status: JobStatus | null,
+  tab: TabState | undefined,
+): { column: Column; needsYou: boolean; flag?: Flag } {
   if (job) {
     if (job.closed || status === "closed") return { column: "done", needsYou: false };
-    if (status === "gate" || status === "failed") return { column: "review", needsYou: true };
+    if (status === "failed") return { column: "doing", needsYou: true, flag: "failed" };
+    if (status === "gate") return { column: "review", needsYou: true };
     if (status === "complete") return { column: "review", needsYou: true };
     return { column: "doing", needsYou: tab?.waiting ?? false };
   }
   if (given.cwd && tab) return { column: "doing", needsYou: tab.waiting };
-  return { column: "done", needsYou: false };
+  return { column: "review", needsYou: true, flag: "unknown" };
 }
 
 const RECORD_DAYS = 30;
@@ -60,7 +70,7 @@ export function boardOf(p: {
     const place = given
       ? placeOf(given, job, job ? p.statusOf(job) : null, tabAt(given.cwd ?? job?.cwd ?? undefined))
       : { column: "todo" as Column, needsYou: false };
-    return { ticket, repo, given, job, column: place.column, needsYou: place.needsYou, fromRecord };
+    return { ticket, repo, given, job, column: place.column, needsYou: place.needsYou, ...(place.flag && { flag: place.flag }), fromRecord };
   };
   const cards = p.tickets.map((t) => card(t, p.repoOf(t), false));
   const listed = new Set(cards.map((c) => assignKey(c.repo, c.ticket.key)));

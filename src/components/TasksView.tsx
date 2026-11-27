@@ -592,10 +592,15 @@ export function TasksView({
                           {c.ticket.labels.length > 0 && ` · ${c.ticket.labels.join(", ")}`}
                         </span>
                         {v && <JobBar v={v} />}
-                        {v && <span className="text-(length:--text-caption) text-muted-foreground">{jobLabel(v)}</span>}
+                        {v && (
+                          <span className="flex min-w-0 items-center gap-1.5 text-(length:--text-caption) text-muted-foreground">
+                            {c.flag === "failed" && <Badge variant="error">{tr("Lỗi")}</Badge>}
+                            <span className="truncate">{jobLabel(v)}</span>
+                          </span>
+                        )}
                         {!v && c.given && (
                           <span className="text-(length:--text-caption) text-muted-foreground">
-                            {c.column === "doing" ? tr("tab đang mở") : tr("tab đã đóng")}
+                            {c.flag === "unknown" ? tr("Tab đã đóng, chưa rõ xong chưa") : tr("tab đang mở")}
                           </span>
                         )}
                         <span className="flex gap-1.5">

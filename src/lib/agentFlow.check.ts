@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/agentFlow.check.ts
-import { columnState, messageLinks, promptSource, sessionColumns, workflowColumns, workflowGraph } from "./agentFlow.ts";
+import { columnState, defaultRun, jobRunOf, messageLinks, promptSource, sessionColumns, workflowColumns, workflowGraph } from "./agentFlow.ts";
 import type { FlowLink, Tab, WorkflowAgent, WorkflowRun } from "@/types";
 
 const eq = (a: unknown, b: unknown, what: string) => {
@@ -143,4 +143,14 @@ eq(
   [["figeca", "apam", 1]],
   "a SendMessage to an open tab is a link; one to a subagent is not",
 );
+// the flow opens the running run, else the newest one (runs come newest first), else the prompts
+const wr = (id: string, status: string) => ({ id, status }) as WorkflowRun;
+eq(defaultRun([wr("new", "completed"), wr("old", "running")])?.id, "old", "a running run comes first");
+eq(defaultRun([wr("new", "stopped"), wr("old", "completed")])?.id, "new", "no running run: the newest");
+eq(defaultRun([]), null, "no run: prompts");
+// a run of an ikeTerm job is named after the job's workflow and stage
+const job = { id: "a1b2c3", workflow: { name: "Ticket → MR", stages: [{ name: "Build" }, { name: "Verify" }] } };
+eq(jobRunOf("ike-a1b2c3-2", job), { workflow: "Ticket → MR", stage: "Verify", n: 2 }, "stage 2 of this job");
+eq(jobRunOf("ike-ffffff-1", job), { workflow: "", stage: "", n: 1 }, "another job's run: only its number");
+eq(jobRunOf("hba-run", job), null, "a repo's own run");
 console.log("agentFlow ok");

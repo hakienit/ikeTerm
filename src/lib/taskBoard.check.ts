@@ -32,7 +32,11 @@ const job = (id: string, over: Partial<Job> = {}) => ({ id, closed: false, task:
 const g = given("#1", { jobId: "j" });
 eq(placeOf(g, job("j"), "running", undefined), { column: "doing", needsYou: false }, "a running job is being worked on");
 eq(placeOf(g, job("j"), "gate", undefined), { column: "review", needsYou: true }, "a gate waits for the user");
-eq(placeOf(g, job("j"), "failed", undefined), { column: "review", needsYou: true }, "a failed stage waits for the user");
+eq(
+  placeOf(g, job("j"), "failed", undefined),
+  { column: "doing", needsYou: true, flag: "failed" },
+  "a failed stage is work to fix, marked and waiting for the user",
+);
 eq(placeOf(g, job("j"), "complete", undefined), { column: "review", needsYou: true }, "a finished job waits to be closed");
 eq(placeOf(g, job("j", { closed: true }), "closed", undefined), { column: "done", needsYou: false }, "a closed job is done");
 eq(placeOf(g, job("j"), "ready", { cwd: "/w/a", waiting: true }), { column: "doing", needsYou: true }, "an agent that asked something needs the user");
@@ -41,8 +45,12 @@ eq(
   { column: "doing", needsYou: false },
   "no job: an open tab is work in progress",
 );
-eq(placeOf(given("#2", { cwd: "/w/b" }), null, null, undefined), { column: "done", needsYou: false }, "no job and no tab: done");
-eq(placeOf(given("#3"), null, null, undefined).column, "done", "given with nothing to follow");
+eq(
+  placeOf(given("#2", { cwd: "/w/b" }), null, null, undefined),
+  { column: "review", needsYou: true, flag: "unknown" },
+  "no job and no tab: nobody knows it is done, the user looks",
+);
+eq(placeOf(given("#3"), null, null, undefined).column, "review", "given with nothing to follow: the user looks");
 
 // the cards
 const status = (j: Job): JobStatus => (j.id === "jg" ? "gate" : "running");

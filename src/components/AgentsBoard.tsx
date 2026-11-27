@@ -14,6 +14,8 @@ import {
   eventsSince,
   linkTone,
   liveRun,
+  defaultRun,
+  jobRunOf,
   messageLinks,
   promptSource,
   sessionColumns,
@@ -161,6 +163,14 @@ function TailLines({ id, className }: { id: string; className?: string }) {
       ))}
     </span>
   );
+}
+
+/** A run's name for people: an ikeTerm job's stage run reads "Job: <workflow> · chặng N" instead of `ike-<job>-<n>`. */
+function runName(r: { id: string; name: string }, job?: Job | null) {
+  const j = jobRunOf(r.name, job);
+  if (!j) return r.name || r.id;
+  if (!j.workflow) return tr("Job ikeTerm · chặng {n}", { n: j.n });
+  return tr("Job: {workflow} · chặng {n}", { workflow: j.workflow, n: j.n }) + (j.stage ? ` (${j.stage})` : "");
 }
 
 function Bar({ states }: { states: string[] }) {
@@ -469,7 +479,7 @@ export function AgentsBoard(props: Props) {
           </span>
           <span className="flex min-w-0 gap-1.5 text-(length:--text-caption) text-muted-foreground">
             {t.repo && <span className="truncate">{basename(t.repo)}</span>}
-            <span className="truncate font-mono">{run?.name || branchOf(t, worktrees) || ""}</span>
+            <span className="truncate font-mono">{(run && runName(run, jobOf(t)?.job)) || branchOf(t, worktrees) || ""}</span>
           </span>
           {gate ? (
             <>
@@ -772,7 +782,9 @@ export function AgentsBoard(props: Props) {
                           />
                           <span className="truncate text-sm font-medium">{t.title}</span>
                         </span>
-                        <span className="truncate font-mono text-xs text-muted-foreground max-md:hidden">{run?.name || branchOf(t, worktrees) || ""}</span>
+                        <span className="truncate font-mono text-xs text-muted-foreground max-md:hidden">
+                          {(run && runName(run, jobOf(t)?.job)) || branchOf(t, worktrees) || ""}
+                        </span>
                         <span className="max-md:hidden">
                           <Bar states={states} />
                         </span>
@@ -861,7 +873,7 @@ function SessionFlow(p: FlowProps) {
   const [sel, setSel] = useState<string | null>(p.initialLink ? `link:${p.initialLink}` : p.initialGate ? "gate" : null);
   const [chat, setChat] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
-  const run = runs.find((r) => r.id === (picked ?? liveRun(runs)?.id));
+  const run = runs.find((r) => r.id === (picked ?? defaultRun(runs)?.id));
   const live = !!agent && agent.status !== "idle" && !tab.exited;
   const columns: FlowColumn[] = run
     ? workflowColumns(run)
@@ -1000,11 +1012,15 @@ function SessionFlow(p: FlowProps) {
             title={r.summary || undefined}
             onClick={() => pickRun(r.id)}
           >
-            {r.name || r.id} · {runLabel(r.status)}
+            {runName(r, p.job?.job)} · {runLabel(r.status)}
           </Button>
         ))}
         <span className="ml-auto text-muted-foreground">
-          {run ? tr("Phase do workflow {name} của repo khai báo", { name: run.name || run.id }) : tr("Không có workflow: mỗi cột là một prompt")}
+          {run
+            ? jobRunOf(run.name, p.job?.job)
+              ? tr("Bước của {name}, do ikeTerm sinh từ workflow của job", { name: runName(run, p.job?.job) })
+              : tr("Phase do workflow {name} của repo khai báo", { name: run.name || run.id })
+            : tr("Không có workflow: mỗi cột là một prompt")}
         </span>
       </div>
       <Collapsible asChild defaultOpen={ins.length + outs.length > 0}>
