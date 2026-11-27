@@ -3,7 +3,7 @@ import { Card } from "@/components/ui/card";
 import { CodeBlock } from "@/components/ui/code-block";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeft, ChevronRight, MessageSquare, Play, Plus, Square, SquareTerminal, X as XIcon } from "lucide-react";
+import { ArrowLeft, ChevronRight, ListX, MessageSquare, Play, Plus, Square, SquareTerminal, X as XIcon } from "lucide-react";
 import { StatusPill, elapsed, queueNote, statusLabel, useNow } from "@/components/AgentStatus";
 import { LINE_COLORS, LinkGraph, WorkflowLines } from "@/components/agents/FlowLines";
 import { basename, branchOf, tabDir } from "@/lib/worktrees";
@@ -84,6 +84,8 @@ type Props = {
   onOpenBackground?: (session: BackgroundSession) => void;
   /** Changed files and ahead count by worktree path: an idle tab with either waits for review. */
   worktreeStatus?: Record<string, WorktreeStatus>;
+  /** Drops a tab's queued prompt, so it is never sent. */
+  onCancelQueued?: (id: string) => void;
   /** Opens the Changes panel of a tab's worktree. */
   onChanges?: (tab: Tab) => void;
   /** Opens the run-workflow dialog, on the repo of the "this repo" scope when there is one. */
@@ -492,6 +494,24 @@ export function AgentsBoard(props: Props) {
     const git = props.worktreeStatus?.[tabDir(t) ?? ""];
     return git && (git.changed > 0 || (git.ahead ?? 0) > 0) ? "review" : "done";
   };
+  /** "1 prompt chờ" with its cancel button, as on the tab's sidebar row. */
+  const queuedChip = (t: Tab) => (
+    <Badge variant="shell" title={agents[t.id] ? queueNote(agents[t.id].status) : undefined} className="gap-0.5 pr-0.5 text-xs">
+      {tr("1 prompt chờ")}
+      {props.onCancelQueued && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="size-4 hover:bg-state-shell/25"
+          aria-label={tr("Hủy prompt xếp hàng của {title}", { title: t.title })}
+          title={tr("Hủy prompt xếp hàng")}
+          onClick={() => props.onCancelQueued?.(t.id)}
+        >
+          <ListX className="size-3" />
+        </Button>
+      )}
+    </Badge>
+  );
   /** A tab whose agent itself waits for an answer (not a gate or a job): its card opens the question pane. */
   const asksYou = (t: Tab) => needsYou(agents[t.id]) && !gateOf(t) && !jobOf(t);
   /** The changes chip of a tab waiting for review: opens the Changes panel of its worktree. */
@@ -623,13 +643,13 @@ export function AgentsBoard(props: Props) {
         {(permission(t) || git || ins.length + outs.length > 0 || t.id in queued) && (
           <span className="relative z-10 flex flex-wrap items-center gap-1.5 pt-1">
             {permission(t)}
-            {t.id in queued && (
-              <Badge variant="shell" title={agent ? queueNote(agent.status) : undefined} className="text-xs">
-                {tr("1 prompt chờ")}
-              </Badge>
-            )}
+            {t.id in queued && queuedChip(t)}
             {git && (
-              <Badge asChild variant="shell" className="h-auto max-w-full cursor-pointer justify-start rounded-md text-left whitespace-normal hover:bg-state-shell/25">
+              <Badge
+                asChild
+                variant="shell"
+                className="h-auto max-w-full cursor-pointer justify-start rounded-md text-left whitespace-normal hover:bg-state-shell/25"
+              >
                 <button type="button" onClick={() => props.onChanges?.(t)} title={tr("Mở panel Thay đổi")}>
                   {gitNote(git)}
                 </button>
@@ -938,11 +958,7 @@ export function AgentsBoard(props: Props) {
                           </Badge>
                           {listGit(t)}
                           {permission(t)}
-                          {t.id in queued && (
-                            <Badge variant="shell" title={agent ? queueNote(agent.status) : undefined} className="text-xs">
-                              {tr("1 prompt chờ")}
-                            </Badge>
-                          )}
+                          {t.id in queued && queuedChip(t)}
                           {control(t)}
                         </span>
                         {ins.length + outs.length > 0 && (

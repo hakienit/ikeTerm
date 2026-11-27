@@ -4051,6 +4051,28 @@ test("a background session's card shows its stop button without hovering, and st
   await expect.poll(async () => (await callsTo(page, "background_session_stop")).length).toBe(1);
 });
 
+test("a queued prompt can be cancelled from its board card", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await openClaudeTab(page);
+  await page.getByRole("button", { name: "Gửi prompt tới nhiều agent" }).click();
+  await page.getByRole("textbox", { name: "Prompt" }).fill("run the tests");
+  await page.getByRole("checkbox").first().check();
+  await page.getByRole("button", { name: "Gửi tới 1 agent (1 xếp hàng)" }).click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page
+    .getByRole("group", { name: "Cách xem", exact: true })
+    .getByRole("button", { name: /^Board/ })
+    .click();
+  const card = page.locator("main").getByTestId("agent-card");
+  await expect(card).toContainText("1 prompt chờ", { timeout: 8000 });
+  await card.getByRole("button", { name: /^Hủy prompt xếp hàng/ }).click();
+  await expect(card).not.toContainText("1 prompt chờ");
+  // it is gone for good: the agent turns idle and nothing is written
+  await setFake(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await page.waitForTimeout(4000);
+  expect(await callsTo(page, "pty_write")).toHaveLength(0);
+});
+
 const workflowItem = (name: string, whenToUse: string) => ({
   kind: "workflow",
   name,

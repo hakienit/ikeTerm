@@ -1355,6 +1355,7 @@ export default function App() {
                   agents={agents}
                   worktrees={worktrees}
                   queued={queued}
+                  onCancelQueued={dropQueued}
                   onOpen={selectTab}
                   onStop={stopAgent}
                   onSend={sendMonitorPrompt}

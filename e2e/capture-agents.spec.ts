@@ -532,3 +532,26 @@ test("b13 link chips", async ({ page }) => {
   const b = (await card.boundingBox())!;
   await page.screenshot({ path: `${OUT}/20-b13-chips${SUF}.png`, clip: { x: b.x - 20, y: b.y - 20, width: b.width + 40, height: b.height + 40 } });
 });
+
+// B14: a prompt queued for a busy agent, its cancel button on the card
+test("b14 queued", async ({ page }) => {
+  await scene(page);
+  await page.getByRole("button", { name: "Gửi prompt tới nhiều agent" }).click();
+  await page.getByRole("textbox", { name: "Prompt" }).fill("Chạy lại toàn bộ test");
+  for (const c of await page.getByRole("dialog").getByRole("checkbox").all()) if (await c.isChecked()) await c.uncheck();
+  await page
+    .getByRole("dialog")
+    .getByRole("checkbox", { name: /Sửa bộ lọc ngày/ })
+    .check();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Gửi tới 1 agent/ })
+    .click();
+  await agents(page);
+  const card = column(page, "Đang chạy").getByRole("article", { name: "Sửa bộ lọc ngày" });
+  await expect(card).toContainText("1 prompt chờ", { timeout: 8000 });
+  await page.mouse.move(1, 1);
+  await mark(page, card.getByText("1 prompt chờ"));
+  const b = (await card.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/21-b14-queued${SUF}.png`, clip: { x: b.x - 20, y: b.y - 20, width: b.width + 40, height: b.height + 40 } });
+});
