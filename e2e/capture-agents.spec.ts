@@ -455,3 +455,36 @@ test("b11 background", async ({ page }) => {
   await mark(page, { x: b.x + b.width - 40, y: b.y + 4, width: 36, height: 36 });
   await page.screenshot({ path: `${OUT}/18-b11-background${SUF}.png`, clip: { x: b.x - 20, y: b.y - 20, width: b.width + 40, height: b.height + 40 } });
 });
+
+// B12: a background session opened as a tab (claude attach): its Continue button is off, nothing is sent to it by the app
+test("b12 attach tab", async ({ page }) => {
+  await scene(page, {
+    background: [{ sessionId: "bg1", id: "75d84dc0", pid: 4999, cwd: "/r/app", name: "Nightly audit", status: "busy" }],
+    agents: { ...FAKE.agents, 4999: { status: "idle", sessionId: "bg1", name: "Nightly audit" } },
+  });
+  await agents(page);
+  await page.getByRole("article", { name: "Nightly audit" }).getByRole("button", { name: "Mở trong tab" }).click();
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const card = page.getByRole("article", { name: "↗ Nightly audit", exact: true });
+  await expect(card).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  const b = (await card.boundingBox())!;
+  // the off button's tooltip, written under the card so the shot shows it
+  const title = await card.getByRole("button", { name: /^Tiếp tục/ }).getAttribute("title");
+  await page.evaluate(
+    ([t, x, y, w]) => {
+      const d = document.createElement("div");
+      d.dataset.mark = "";
+      d.textContent = `title: ${t}`;
+      Object.assign(d.style, { position: "fixed", left: `${x}px`, top: `${y}px`, maxWidth: `${w}px`, font: "12px sans-serif", color: "#fca5a5", zIndex: "99999" });
+      document.body.append(d);
+    },
+    [title, b.x + 8, b.y + b.height + 4, b.width - 16] as const,
+  );
+  await mark(page, { x: b.x + b.width - 40, y: b.y + 4, width: 36, height: 36 });
+  await page.screenshot({
+    path: `${OUT}/19-b12-attach${SUF}.png`,
+    clip: { x: b.x - 20, y: b.y - 20, width: b.width + 40, height: Math.min(b.height + 76, 340) },
+  });
+});

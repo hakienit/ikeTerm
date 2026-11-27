@@ -413,7 +413,7 @@ export function AgentsBoard(props: Props) {
         size="icon-sm"
         className="text-muted-foreground hover:text-state-busy"
         aria-label={tr("Tiếp tục {title}", { title: t.title })}
-        title={tr("Tiếp tục")}
+        title={t.attach ? tr("Tab attach: app không gửi prompt vào tab này") : tr("Tiếp tục")}
         disabled={!!t.attach}
         onClick={() => onSend(t.id, tr("tiếp tục"))}
       >

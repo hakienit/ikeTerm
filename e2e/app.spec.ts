@@ -5699,6 +5699,8 @@ test("an attach tab never gets a prompt from the app: the board's composer and C
   await expect(tabCard).toBeVisible({ timeout: 8000 });
   await tabCard.hover();
   await expect(tabCard.getByRole("button", { name: "Tiếp tục ↗ probe" })).toBeDisabled();
+  // the off button says why
+  await expect(tabCard.getByRole("button", { name: "Tiếp tục ↗ probe" })).toHaveAttribute("title", "Tab attach: app không gửi prompt vào tab này");
 });
 
 test("the background-tasks panel and Jump-to open a background session as a tab too", async ({ page }) => {
