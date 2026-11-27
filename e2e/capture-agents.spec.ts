@@ -497,8 +497,8 @@ test("b12 attach tab", async ({ page }) => {
   });
 });
 
-// B13: a monitor's chip under the card of the session it feeds (CI events held for the user)
-test("b13 link chips", async ({ page }) => {
+/** A CI monitor that feeds "Sửa bộ lọc ngày", with one event held for the user. */
+function ciMonitor() {
   const at = Date.now() - 60_000;
   const monitor = {
     id: "m1",
@@ -514,7 +514,7 @@ test("b13 link chips", async ({ page }) => {
     whenClosed: "hold",
     template: "{{events}}",
   };
-  const monitorsJson = JSON.stringify({
+  return JSON.stringify({
     monitors: [monitor],
     snapshots: { m1: {} },
     lastRun: { m1: Date.now() },
@@ -522,6 +522,11 @@ test("b13 link chips", async ({ page }) => {
     events: [{ id: "e1", monitorId: "m1", at, text: "Pipeline 12 failed", status: "held" }],
     inbox: [{ id: "i1", monitorId: "m1", at, lines: [{ text: "Pipeline 12 failed" }], prompt: "CI failed: pipeline 12" }],
   });
+}
+
+// B13: a monitor's chip under the card of the session it feeds (CI events held for the user)
+test("b13 link chips", async ({ page }) => {
+  const monitorsJson = ciMonitor();
   await scene(page, { monitorsJson } as Fake);
   await agents(page);
   const card = column(page, "Đang chạy").getByRole("article", { name: "Sửa bộ lọc ngày" });
@@ -659,4 +664,35 @@ test("f4 prompt flow", async ({ page }) => {
   await page.mouse.move(1, 1);
   await mark(page, page.getByTestId("flow-card").first().locator(".."));
   await page.screenshot({ path: `${OUT}/28-f4-prompts${SUF}.png`, clip: { x: 280, y: 60, width: 1080, height: 520 } });
+});
+
+// F7–F10: a link chip opens the flow with the link picked (held event in the drawer), the Links strip, a new monitor, back
+test("f7 to f10 links", async ({ page }) => {
+  await scene(page, { monitorsJson: ciMonitor(), jobs: null } as Fake);
+  await agents(page);
+  await page
+    .getByRole("article", { name: "Sửa bộ lọc ngày" })
+    .getByRole("button", { name: /CI develop/ })
+    .click();
+  const drawer = page.getByRole("complementary", { name: "Chi tiết" });
+  await expect(drawer).toContainText("Pipeline 12 failed", { timeout: 8000 });
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, drawer);
+  await page.screenshot({ path: `${OUT}/30-f8-held${SUF}.png` });
+  await unmark(page);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+  const graph = page.getByRole("img", { name: /^Liên kết vào và ra của/ });
+  await mark(page, graph.locator("..").locator(".."));
+  await page.screenshot({ path: `${OUT}/29-f7-links${SUF}.png`, clip: { x: 280, y: 130, width: 1080, height: 360 } });
+  await unmark(page);
+  await mark(page, page.getByRole("button", { name: /Monitor cho session này/ }));
+  await page.screenshot({ path: `${OUT}/31-f9-monitor${SUF}.png`, clip: { x: 280, y: 130, width: 1080, height: 260 } });
+  await unmark(page);
+  await page.getByRole("button", { name: "Tổng quan" }).click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, views(page).locator(".."));
+  await page.screenshot({ path: `${OUT}/32-f10-back${SUF}.png`, clip: { x: 270, y: 70, width: 1090, height: 360 } });
 });
