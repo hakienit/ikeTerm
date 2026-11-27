@@ -696,3 +696,33 @@ test("f7 to f10 links", async ({ page }) => {
   await mark(page, views(page).locator(".."));
   await page.screenshot({ path: `${OUT}/32-f10-back${SUF}.png`, clip: { x: 270, y: 70, width: 1090, height: 360 } });
 });
+
+// C1–C5: the conversation drawer of a session, chat then CLI
+test("c1 to c5 conversation", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("iketerm.conversationMode", "chat"));
+  await scene(page, { jobs: null });
+  await agents(page);
+  await page
+    .getByRole("article", { name: "Sửa bộ lọc ngày" })
+    .getByRole("button", { name: /^Xem flow của/ })
+    .click();
+  await page.getByRole("button", { name: "Hội thoại" }).click();
+  const drawer = page.getByRole("complementary", { name: "Chi tiết" });
+  await expect(drawer).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("group", { name: "Cách xem hội thoại" }));
+  await page.screenshot({ path: `${OUT}/33-c1-drawer${SUF}.png` });
+  await unmark(page);
+  await mark(page, page.getByRole("log", { name: "Hội thoại" }));
+  await page.screenshot({ path: `${OUT}/36-c4-chat${SUF}.png` });
+  await unmark(page);
+  await mark(page, page.getByRole("textbox", { name: /^Nhắn cho/ }).locator("../.."));
+  await page.screenshot({ path: `${OUT}/34-c2-send${SUF}.png`, clip: { x: 930, y: 820 - 240, width: 430, height: 240 } });
+  await unmark(page);
+  await page.getByRole("group", { name: "Cách xem hội thoại" }).getByRole("button", { name: "CLI" }).click();
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByLabel("Terminal của phiên"));
+  await page.screenshot({ path: `${OUT}/37-c5-cli${SUF}.png` });
+});
