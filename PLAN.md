@@ -625,3 +625,50 @@ D. Sau khi chuyển hẳn: automation. Không làm: orchestration và CLI của 
 - Orca đã đóng hoàn toàn. Dòng `claimxi` của Orca trong Cài đặt là tham chiếu, không được chọn khi ikeTerm đang dùng bản sao.
 - Máy khác có Orca và nhiều profile: chỉ chép khi Orca đã đóng hẳn trên máy đó và không còn tiến trình nào dùng profile nguồn. Keychain và đường dẫn trên máy đó sẽ khác, phải tính lại mã băm.
 
+
+## 13. Hub Tích hợp: Tracker, Plugin, Marketplace, MCP (kế hoạch 2026-11-27, chưa làm)
+
+Draft đã duyệt: `docs/ui-sandbox/2026-11-27-integrations-hub.html`. Chưa có dòng code nào. Làm từng bước, trước mỗi bước hỏi người dùng bằng tiếng Việt (xem HANDOFF, mục "Kế hoạch 2026-11-27").
+
+### 13.1 Quyết định (người dùng, 2026-11-27)
+
+- Settings → Tích hợp chia 4 thẻ con: **Tracker**, **Plugin**, **Marketplace**, **MCP**. Thư viện agent vẫn chỉ xem.
+- **Tracker:** Jira, Sentry, GitLab, GitHub giữ nguyên. Tracker mới (Linear, Bitbucket, Datadog, Slack) lượt này chỉ **hiện** thành thẻ, chưa có bước kết nối: không nút Kết nối, không lưu token, không code gọi API. Làm kết nối là một mục riêng sau.
+- **Plugin:** hai chế độ Đã cài và Có sẵn (lọc theo danh mục, tìm tên). Mỗi plugin **hiện chi tiết**: phiên bản, nguồn, số skill, agent, hook, MCP, LSP và token ước tính mỗi phiên (từ `claude plugin details`). Việc ghi: bật, tắt, cập nhật, gỡ, cài.
+- **Marketplace:** liệt kê, thêm (GitHub repo, URL git, đường dẫn máy), cập nhật một hoặc tất cả, xóa.
+- **MCP:** liệt kê, thêm (HTTP, stdio, JSON), đăng nhập, đăng xuất, xóa. Server của repo (`.mcp.json`) và server do plugin mang tới chỉ xem.
+- **Quyền ghi:** mọi lệnh ghi hiện đúng nguyên văn trong hộp xác nhận; người dùng bấm "Chạy lệnh" thì ikeTerm mới chạy. Kết quả và lỗi hiện ngay dưới dòng đó. Cùng tinh thần đóng ticket (mục 3c3).
+- **Phạm vi:** chỉ tài khoản Claude đang dùng, phạm vi `user`. Không ghi vào `.claude/` hay `.mcp.json` của repo.
+
+### 13.2 Quan hệ với quy tắc cũ
+
+Mục 3.3 ("không plugin system") và 11.5 ("không máy chủ MCP") nói về việc ikeTerm có plugin hay máy chủ riêng. Hub này không làm hai việc đó: nó chỉ gọi `claude plugin` và `claude mcp` thay người dùng, sau khi xác nhận. Vẫn là LOCAL_ONLY, không ngoại lệ nào cho mạng ngoài lệnh `claude` tự tải plugin từ nguồn người dùng đã chọn.
+
+### 13.3 Thiết kế kỹ thuật
+
+- **Rust:** lệnh mới (đề xuất `claude_admin`) chạy `claude` với `CLAUDE_CONFIG_DIR` của tài khoản đang dùng (lấy như `activity/mod.rs`, đặt như `claude.rs`). `monitor_exec` không có tham số env nên không dùng lại được. Lệnh chỉ nhận danh sách cho phép: `plugin list|details|install|uninstall|enable|disable|update`, `plugin marketplace list|add|remove|update`, `mcp list|get|add|add-json|remove|login|logout`; mọi lệnh khác bị từ chối. Có timeout; `--scope user` luôn được thêm ở chỗ có.
+- **TS:** `src/lib/integrationsAdmin.ts` dựng argv và hiển thị nguyên văn cho hộp xác nhận, phân tích JSON của `plugin list --json --available` và `plugin marketplace list`. Kèm `integrationsAdmin.check.ts`.
+- **UI:** tách `Integrations.tsx` (đã 357 dòng) thành thẻ con trong `settings/integrations/`. Dùng `Card`, `SettingRow`, `confirmDialog` (`@/components/ConfirmHost`) và các thành phần design system có sẵn, không dựng kiểu mới.
+- **Bí mật:** như Thư viện agent: lệnh, URL, header, biến môi trường của MCP không hiện lại sau khi lưu; chỉ hiện tên và kiểu kết nối. Token OAuth của `claude mcp login` do `claude` giữ.
+- **Làm mới:** sau mỗi lệnh ghi, đọc lại danh sách. Catalog 317 plugin đọc khi mở thẻ Có sẵn, không đọc lúc mở Settings.
+
+### 13.4 Các bước (mỗi bước hỏi người dùng trước)
+
+1. Lõi Rust `claude_admin` + `integrationsAdmin.ts` + check; chưa có UI. Xong khi test Rust và check chạy qua, và lệnh bị từ chối ngoài danh sách cho phép.
+2. Thẻ **Marketplace** (ít rủi ro nhất, chỉ nguồn): list, thêm, cập nhật, xóa, có hộp xác nhận.
+3. Thẻ **Plugin**: Đã cài, rồi Có sẵn, rồi chi tiết (`plugin details`), rồi cài, gỡ, bật, tắt, cập nhật.
+4. Thẻ **MCP**: list, thêm, đăng nhập, đăng xuất, xóa.
+5. Thẻ **Tracker**: gom thẻ hiện có vào thẻ con, thêm thẻ chỉ-hiện cho tracker mới. Dùng chữ "Sắp có" và không có nút.
+6. e2e một spec cho mỗi thẻ (một worker); kiểm thật với `claude` bản cài, profile thử, model `claude-haiku-5-5` nếu cần chạy phiên.
+
+### 13.5 Chưa biết, phải kiểm trước khi làm
+
+- Hình dạng JSON thật của `claude plugin list --json --available` và `claude plugin details <name>` (số skill/hook/token có sẵn dạng số hay chỉ chữ?). Draft dùng số ví dụ, chưa đo.
+- `claude plugin install` và `marketplace add` có hỏi tương tác không (cờ `-y`, `--accept-command <sha256>` trong help). Nếu có, ikeTerm phải hiện lệnh được yêu cầu chấp nhận trong hộp xác nhận.
+- Cài plugin có thể ghi vào `~/.claude` (tài khoản hệ thống) hay vào HOME riêng của profile: kiểm bằng profile thử trước, không thử trên tài khoản thật (ghi nhớ: không đăng nhập lại được).
+- Tài khoản "hệ thống" không cần `CLAUDE_CONFIG_DIR`: lệnh phải biết hai trường hợp.
+- Plugin đã cài ở HOME profile riêng (vd. `warp@claude-code-warp`) có hiện đúng khi đứng ở tài khoản khác không.
+
+### 13.6 Không làm trong đợt này
+
+Kết nối tracker mới (Linear, Bitbucket, Datadog, Slack); cài cho tất cả tài khoản một lần; ghi vào file repo; tự dựng danh mục plugin; sửa plugin hay viết plugin của ikeTerm.

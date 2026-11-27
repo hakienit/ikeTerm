@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tích hợp: Tracker, Plugin, Marketplace, MCP (draft)</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --sel: #22222e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --error: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  .note { max-width: 1100px; margin: 18px auto 10px; padding: 0 16px; color: var(--mut); }
+  .note b { color: var(--text); }
+  .app { display: grid; grid-template-columns: 220px 1fr; max-width: 1100px; margin: 0 auto 28px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; min-height: 640px; }
+  .rail { background: var(--side); border-right: 1px solid var(--line); padding: 14px 10px; }
+  .rail h6 { margin: 12px 8px 4px; font-size: 11px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--mut); }
+  .rail a { display: block; padding: 5px 8px; border-radius: 6px; color: var(--mut); }
+  .rail a.on { background: var(--sel); color: var(--text); }
+  main { padding: 22px 26px 30px; min-width: 0; }
+  h1 { margin: 0 0 2px; font-size: 18px; }
+  .sub { color: var(--mut); margin-bottom: 14px; max-width: 70ch; }
+  .acct { display: inline-flex; gap: 6px; align-items: center; margin-bottom: 14px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--mut); }
+  .acct b { color: var(--text); font-weight: 500; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--busy); display: inline-block; }
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+  .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--mut); padding: 8px 12px; font: inherit; cursor: pointer; }
+  .tabs button.on { color: var(--text); border-bottom-color: var(--acc); }
+  .tabs .n { margin-left: 5px; padding: 0 6px; border-radius: 999px; background: var(--sel); font-size: 11px; }
+  .panel { display: none; } .panel.on { display: block; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; }
+  .card > header { padding: 10px 14px; border-bottom: 1px solid var(--line); font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .card > header .sp { flex: 1; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  .row .grow { flex: 1; min-width: 0; }
+  .row .t { font-weight: 500; } .row .d { color: var(--mut); font-size: 12px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .btn { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; cursor: pointer; }
+  .btn.pri { background: var(--acc); border-color: var(--acc); color: #fff; }
+  .btn.dan { color: var(--error); }
+  .btn:hover { background: var(--sel); } .btn.pri:hover { filter: brightness(1.1); background: var(--acc); }
+  .chip { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 11px; background: var(--sel); color: var(--mut); border: 1px solid var(--line); }
+  .ok { color: var(--busy); } .wait { color: var(--waiting); } .err { color: var(--error); }
+  .new { color: var(--acc); border-color: color-mix(in srgb, var(--acc) 50%, transparent); }
+  .sw { width: 30px; height: 17px; border-radius: 999px; background: var(--sel); border: 1px solid var(--line); position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--mut); }
+  .sw.on { background: var(--acc); border-color: var(--acc); } .sw.on::after { left: 15px; background: #fff; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg span { padding: 3px 10px; color: var(--mut); } .seg span.on { background: var(--sel); color: var(--text); }
+  .tools { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  input.in { height: 28px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; min-width: 220px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; padding: 12px 14px; }
+  .tile { border: 1px dashed var(--line); border-radius: 8px; padding: 10px 12px; }
+  .tile .t { font-weight: 500; } .tile .d { color: var(--mut); font-size: 12px; margin: 2px 0 8px; }
+  .modal { max-width: 520px; margin: 0 auto 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 12px 40px #0008; }
+  .modal h3 { margin: 0; padding: 14px 16px 6px; font-size: 15px; }
+  .modal p { margin: 0; padding: 0 16px 8px; color: var(--mut); }
+  .modal pre { margin: 6px 16px 10px; padding: 9px 11px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; overflow: auto; }
+  .modal footer { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px 14px; }
+  .warn { margin: 0 16px 8px; padding: 7px 10px; border-radius: 6px; background: color-mix(in srgb, var(--waiting) 14%, transparent); color: var(--waiting); font-size: 12px; }
+  .cap { max-width: 1100px; margin: 0 auto 6px; padding: 0 16px; font-weight: 600; }
+  .legend { max-width: 1100px; margin: 0 auto 30px; padding: 0 16px; color: var(--mut); }
+  .legend li { margin: 2px 0; }
+</style>
+</head>
+<body>
+<div class="note">
+  <b>Draft 2026-11-27:</b> Settings → Tích hợp chia 4 thẻ con. Bấm tab để xem từng thẻ. Dữ liệu mẫu lấy từ máy này (plugin, marketplace). Chưa có code thật.
+</div>
+
+<div class="app">
+  <nav class="rail">
+    <h6>Chung</h6><a>Giao diện</a><a>Terminal</a><a>Thông báo</a><a>Phím tắt</a>
+    <h6>Agent và worktree</h6><a>Agent</a><a>Tài khoản</a><a>Usage</a><a>Thư viện agent</a><a>Worktree</a>
+    <h6>Monitor</h6><a class="on">Tích hợp</a>
+  </nav>
+  <main>
+    <h1>Tích hợp</h1>
+    <div class="sub">Kết nối tracker cho monitor, và quản lý plugin, marketplace, MCP mà Claude Code dùng. Token nằm trong Keychain, không nằm trong config.json.</div>
+    <div class="acct"><span class="dot"></span>Plugin và MCP áp dụng cho tài khoản <b>Tài khoản đang dùng</b> <span>· phạm vi user</span></div>
+
+    <div class="tabs" role="tablist">
+      <button class="on" data-p="tracker">Tracker <span class="n">4</span></button>
+      <button data-p="plugin">Plugin <span class="n">4</span></button>
+      <button data-p="market">Marketplace <span class="n">4</span></button>
+      <button data-p="mcp">MCP <span class="n">3</span></button>
+    </div>
+
+    <!-- TRACKER -->
+    <section class="panel on" id="tracker">
+      <div class="card"><header>Đã kết nối</header>
+        <div class="row"><div class="grow"><div class="t">Jira</div><div class="d">example.atlassian.net · Cloud</div></div><span class="ok">✓ đăng nhập</span><button class="btn">Sửa</button></div>
+        <div class="row"><div class="grow"><div class="t">Sentry</div><div class="d">sentry.io · tổ chức my-org</div></div><span class="ok">✓ đăng nhập</span><button class="btn">Sửa</button></div>
+        <div class="row"><div class="grow"><div class="t">GitLab</div><div class="d">gitlab.com ✓ · gitlab.company.com ✗ token hết hạn (401)</div></div><span class="wait">1 host lỗi</span><button class="btn">Sửa</button></div>
+        <div class="row"><div class="grow"><div class="t">GitHub (gh)</div><div class="d">github.com · đăng nhập bằng gh</div></div><span class="ok">✓ đăng nhập</span><button class="btn">Sửa</button></div>
+      </div>
+      <div class="card"><header>Thêm tích hợp <span class="chip new">mới</span></header>
+        <div class="grid">
+          <div class="tile"><div class="t">Linear</div><div class="d">Ticket và trạng thái. API key.</div><button class="btn pri">Kết nối</button></div>
+          <div class="tile"><div class="t">Bitbucket</div><div class="d">MR (pull request) và pipeline. App password.</div><button class="btn pri">Kết nối</button></div>
+          <div class="tile"><div class="t">Datadog</div><div class="d">Monitor lỗi và log. API key + app key.</div><button class="btn pri">Kết nối</button></div>
+          <div class="tile"><div class="t">Slack</div><div class="d">Báo job xong hoặc lỗi vào kênh. Webhook.</div><button class="btn pri">Kết nối</button></div>
+        </div>
+      </div>
+      <div class="card"><header>Ghi lên tracker</header>
+        <div class="row"><div class="grow"><div class="t">Cho ikeTerm đặt trạng thái ticket</div><div class="d">Giữ nguyên như hiện nay.</div></div><span class="sw on"></span></div>
+      </div>
+    </section>
+
+    <!-- PLUGIN -->
+    <section class="panel" id="plugin">
+      <div class="card">
+        <div class="tools">
+          <div class="seg"><span class="on">Đã cài (4)</span><span>Có sẵn (317)</span></div>
+          <input class="in" placeholder="Tìm plugin…">
+          <span class="chip">development</span><span class="chip">productivity</span><span class="chip">database</span><span class="chip">monitoring</span><span class="chip">+8</span>
+        </div>
+        <div class="row"><div class="grow"><div class="t">ponytail <span class="chip">ponytail</span></div><div class="d">4.10.0 · 6 skill · 1 hook · ~1,2k token mỗi phiên</div></div><span class="sw on" title="Bật"></span><button class="btn">Cập nhật</button><button class="btn dan">Gỡ</button></div>
+        <div class="row"><div class="grow"><div class="t">headroom <span class="chip">headroom-marketplace</span></div><div class="d">0.40.0 · 1 MCP · 2 hook · ~0,4k token</div></div><span class="sw on"></span><button class="btn">Cập nhật</button><button class="btn dan">Gỡ</button></div>
+        <div class="row"><div class="grow"><div class="t">rust-analyzer-lsp <span class="chip">claude-plugins-official</span></div><div class="d">1.0.0 · 1 LSP</div></div><span class="sw on"></span><button class="btn">Cập nhật</button><button class="btn dan">Gỡ</button></div>
+        <div class="row"><div class="grow"><div class="t">warp <span class="chip">claude-code-warp</span></div><div class="d">2.4.0 · 3 hook · <span class="wait">tắt ở tài khoản này</span></div></div><span class="sw"></span><button class="btn">Cập nhật</button><button class="btn dan">Gỡ</button></div>
+      </div>
+      <div class="card"><header>Có sẵn: marketplace claude-plugins-official <span class="sp"></span><span class="d" style="font-weight:400;color:var(--mut)">hiện 3 trên 317</span></header>
+        <div class="row"><div class="grow"><div class="t">figma <span class="chip">productivity</span></div><div class="d">Đọc design, sinh code từ Figma.</div></div><button class="btn pri">Cài</button></div>
+        <div class="row"><div class="grow"><div class="t">atlassian <span class="chip">productivity</span></div><div class="d">Jira và Confluence cho Claude Code.</div></div><button class="btn pri">Cài</button></div>
+        <div class="row"><div class="grow"><div class="t">chrome-devtools-mcp <span class="chip">development</span></div><div class="d">Điều khiển và debug Chrome.</div></div><button class="btn pri">Cài</button></div>
+      </div>
+    </section>
+
+    <!-- MARKETPLACE -->
+    <section class="panel" id="market">
+      <div class="card"><header>Nguồn plugin</header>
+        <div class="row"><div class="grow"><div class="t">claude-plugins-official</div><div class="d mono">github · anthropics/claude-plugins-official</div><div class="d">317 plugin · cập nhật 26/11</div></div><button class="btn">Cập nhật</button><button class="btn dan">Xóa</button></div>
+        <div class="row"><div class="grow"><div class="t">ponytail</div><div class="d mono">github · DietrichGebert/ponytail</div><div class="d">1 plugin · cập nhật 17/09</div></div><button class="btn">Cập nhật</button><button class="btn dan">Xóa</button></div>
+        <div class="row"><div class="grow"><div class="t">headroom-marketplace</div><div class="d mono">github · chopratejas/headroom</div><div class="d">1 plugin · cập nhật 06/10</div></div><button class="btn">Cập nhật</button><button class="btn dan">Xóa</button></div>
+        <div class="row"><div class="grow"><div class="t">claude-code-warp</div><div class="d mono">github · warpdotdev/claude-code-warp</div><div class="d">1 plugin · cập nhật 20/11</div></div><button class="btn">Cập nhật</button><button class="btn dan">Xóa</button></div>
+        <div class="row" style="justify-content:flex-end"><button class="btn">Cập nhật tất cả</button></div>
+      </div>
+      <div class="card"><header>Thêm nguồn</header>
+        <div class="tools">
+          <div class="seg"><span class="on">GitHub repo</span><span>URL git</span><span>Đường dẫn máy</span></div>
+          <input class="in" style="min-width:300px" placeholder="chu-so-huu/ten-repo">
+          <button class="btn pri">Thêm</button>
+        </div>
+        <div class="row"><div class="d">Marketplace là danh mục plugin do bên thứ ba viết. Thêm nguồn chưa cài gì; cài plugin ở thẻ Plugin.</div></div>
+      </div>
+    </section>
+
+    <!-- MCP -->
+    <section class="panel" id="mcp">
+      <div class="card"><header>MCP server</header>
+        <div class="row"><div class="grow"><div class="t">figma</div><div class="d">http · user</div></div><span class="wait">⏸ cần đăng nhập</span><button class="btn pri">Đăng nhập</button><button class="btn dan">Xóa</button></div>
+        <div class="row"><div class="grow"><div class="t">playwright</div><div class="d">stdio · project (.mcp.json)</div></div><span class="ok">✓ kết nối</span><span class="chip">chỉ xem</span></div>
+        <div class="row"><div class="grow"><div class="t">headroom</div><div class="d">stdio · từ plugin headroom</div></div><span class="ok">✓ kết nối</span><span class="chip">gỡ ở thẻ Plugin</span></div>
+      </div>
+      <div class="card"><header>Thêm MCP server</header>
+        <div class="tools">
+          <div class="seg"><span class="on">HTTP</span><span>stdio</span><span>JSON</span></div>
+          <input class="in" placeholder="Tên (vd. linear)"><input class="in" style="min-width:300px" placeholder="https://mcp.example.com/mcp">
+          <button class="btn pri">Thêm</button>
+        </div>
+        <div class="row"><div class="d">Lệnh, URL, header, biến môi trường không hiện lại sau khi lưu, như Thư viện agent. Server của repo (.mcp.json) chỉ xem, ikeTerm không sửa file repo.</div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="cap">Hộp xác nhận (mọi thao tác ghi: cài, gỡ, thêm nguồn, thêm MCP)</div>
+<div class="modal">
+  <h3>Cài plugin figma?</h3>
+  <p>ikeTerm sẽ chạy đúng lệnh này cho tài khoản <b style="color:var(--text)">Tài khoản đang dùng</b>:</p>
+  <pre class="mono">claude plugin install figma@claude-plugins-official --scope user</pre>
+  <div class="warn">Plugin là code của bên thứ ba: có thể chạy lệnh và hook trên máy anh. Chỉ cài nguồn anh tin.</div>
+  <footer><button class="btn">Hủy</button><button class="btn pri">Chạy lệnh</button></footer>
+</div>
+
+<ul class="legend">
+  <li><b>Chạy sau xác nhận:</b> mọi lệnh ghi hiện nguyên văn, anh bấm mới chạy; kết quả và lỗi hiện ngay dưới dòng đó.</li>
+  <li><b>Phạm vi:</b> chỉ tài khoản đang dùng (HOME riêng của ikeTerm), phạm vi user. Không ghi vào file của repo.</li>
+  <li><b>Nguồn dữ liệu:</b> <span class="mono">claude plugin list --json --available</span>, <span class="mono">claude plugin marketplace list</span>, <span class="mono">claude mcp list</span>. ikeTerm không tự dựng danh mục.</li>
+  <li><b>Tracker mới:</b> mỗi tracker một thẻ nhỏ như Jira; token vào Keychain. Chọn tracker nào làm trước: cần anh quyết.</li>
+</ul>
+
+<script>
+  document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.panel').forEach(p => p.classList.toggle('on', p.id === b.dataset.p));
+  });
+</script>
+</body>
+</html>

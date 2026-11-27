@@ -9,6 +9,16 @@
 **Bản cài kế tiếp (2026-11-26):** `ca026fe` (gồm `c50ab1e`: sửa thẻ theme, design system thêm Card tone, RadioCard, CodeBlock, Floating, Badge/Alert theo state; cả app dùng chúng; và 5 e2e mới) đã commit và push; đã build và cài vào `/Applications/ikeTerm.app` (143 MB, không updater; bản cũ ở `~/.Trash/ikeTerm-old-20261126-221315.app`). Chưa mở bản cài trong cửa sổ Tauri thật. e2e: toàn bộ `app.spec.ts` qua (215 + 5 mới); spec Office, perf, webgl chưa chạy theo yêu cầu.
 **Bản cài 2026-11-26:** `029d7de` đã build (`npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'`) và cài vào `/Applications/ikeTerm.app` (143 MB, không updater); bản cũ ở `~/.Trash/ikeTerm-old-20261126-163653.app`. Chưa mở bản cài: design system mới, ngăn Hội thoại Chat/CLI, cuộn vô hạn của Việc chưa thử trong cửa sổ Tauri thật.
 
+## Kế hoạch 2026-11-27 (chưa làm): hub Tích hợp, Plugin, Marketplace, MCP
+
+Người dùng thấy tab Tích hợp (Jira, Sentry, GitLab, GitHub) thiếu plugin, marketplace, MCP. Đã nghiên cứu, hỏi spec, vẽ draft và được duyệt. **Chưa có code.** Kế hoạch đầy đủ: `PLAN.md` mục 13. Draft: `docs/ui-sandbox/2026-11-27-integrations-hub.html` (số skill/hook/token và 4 tracker mới là ví dụ, chưa đo).
+
+- **Đã chốt:** 4 thẻ con trong Tích hợp (Tracker, Plugin, Marketplace, MCP); ghi bằng cách hiện đúng lệnh `claude plugin ...` hoặc `claude mcp ...` và chạy sau khi người dùng xác nhận; chỉ tài khoản đang dùng, phạm vi user, không ghi file repo; plugin hiện chi tiết (`plugin details`); tracker mới Linear/Bitbucket/Datadog/Slack **chỉ hiện, chưa làm kết nối**.
+- **Nghiên cứu:** CLI `claude plugin` có `list --json --available`, `details`, `install`, `uninstall`, `enable`, `disable`, `update`, `marketplace add|list|remove|update`; `claude mcp` có `add`, `add-json`, `list`, `get`, `remove`, `login`, `logout`. Marketplace chính thức có 317 plugin; máy này có 4 marketplace và 4 plugin. Mỗi tài khoản có `CLAUDE_CONFIG_DIR` riêng (`claude.rs:91`).
+- **Bước kế tiếp:** bước 1 của PLAN 13.4 (lõi Rust `claude_admin` có danh sách lệnh cho phép + `integrationsAdmin.ts` + check). Hỏi người dùng bằng tiếng Việt trước khi bắt đầu ([[feedback-ask-spec-before-each-step]]). Trước đó kiểm các mục chưa biết ở PLAN 13.5 (JSON thật của `plugin details`, lệnh cài có hỏi tương tác không, cài vào HOME nào).
+- **Đừng:** thử cài hay gỡ trên tài khoản thật (không đăng nhập lại được); ghi vào `.claude/` hay `.mcp.json` của repo; làm kết nối tracker mới khi chưa được yêu cầu.
+- Chưa commit (thay đổi: `PLAN.md`, `HANDOFF.md`, draft HTML). Ngày ở tiêu đề các mục 2026-11-30 bên dưới do phiên trước ghi; mục này theo ngày hệ thống 2026-11-27.
+
 ## Mới nhất (2026-11-30, tiếp): sửa UI Agents view theo ảnh người dùng (chưa commit)
 
 - **Toàn bộ Agents view dùng hết chiều rộng** (bỏ `max-w-6xl` ở Danh sách và Chất lượng). Thanh "Cách xem" (Danh sách · Board · Việc · Chất lượng, Chạy workflow) dính ở trên khi cuộn.
