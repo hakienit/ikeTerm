@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { View } from "@/components/TopBar";
 import { tr } from "@/lib/i18n";
+import { setDragCursor } from "@/lib/terminals";
 import type { Tab } from "@/types";
 import { MAX_PANES } from "@/app/usePaneGrid";
 
@@ -25,6 +26,13 @@ type Deps = {
 export function usePaneDrag(d: Deps) {
   const [drag, setDrag] = useState<{ from: string; over: string | null } | null>(null);
   const [sideDrag, setSideDrag] = useState<{ tab: Tab; x: number; y: number; over: string | null; grid: boolean } | null>(null);
+
+  // The grab cursor follows the pointer over the whole window, not only the pane header it started on.
+  const moving = !!(drag || sideDrag);
+  useEffect(() => {
+    setDragCursor(moving ? "grabbing" : null);
+    return () => setDragCursor(null);
+  }, [moving]);
 
   /** Swaps two panes of the grid, or puts `id` (from the sidebar) where `over` is. */
   function swapPanes(id: string, over: string) {

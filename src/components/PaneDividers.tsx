@@ -69,7 +69,7 @@ export function PaneDividers({ splits, onChange, rowsRightOnly }: Props) {
           e.preventDefault(); // no text selection starts from the handle
           e.currentTarget.setPointerCapture(e.pointerId);
           setAxis(kind);
-          startDrag();
+          startDrag(kind === "cols" ? "col-resize" : "row-resize");
         }}
         onPointerUp={() => setAxis(null)}
         onLostPointerCapture={() => {

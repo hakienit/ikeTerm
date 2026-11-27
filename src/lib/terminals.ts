@@ -76,8 +76,15 @@ export function setTerminalFont(id: string) {
 let dragging = false;
 export const isDragging = () => dragging;
 /** No text gets selected while the pointer drags: the selection highlight flashed across pane headers as it moved. */
-export function startDrag() {
+/** One cursor over the whole window while a drag runs (see the `data-dragging` rule in index.css); null ends it. */
+export function setDragCursor(cursor: string | null) {
+  const root = document.documentElement;
+  if (cursor) (root.style.setProperty("--drag-cursor", cursor), (root.dataset.dragging = ""));
+  else (root.style.removeProperty("--drag-cursor"), delete root.dataset.dragging);
+}
+export function startDrag(cursor: string) {
   dragging = true;
+  setDragCursor(cursor);
   document.body.style.userSelect = "none";
   document.body.style.setProperty("-webkit-user-select", "none");
   window.getSelection()?.removeAllRanges();
@@ -85,6 +92,7 @@ export function startDrag() {
 export function endDrag() {
   if (!dragging) return;
   dragging = false;
+  setDragCursor(null);
   document.body.style.userSelect = "";
   document.body.style.removeProperty("-webkit-user-select");
   window.dispatchEvent(new Event("iketerm:drag-end"));

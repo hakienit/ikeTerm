@@ -29,7 +29,7 @@ export function usePanelWidth(key: string, side: "left" | "right", base: number,
     onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
       e.preventDefault(); // no text selection starts from the handle
       e.currentTarget.setPointerCapture(e.pointerId);
-      startDrag();
+      startDrag("col-resize");
     },
     // The width is saved once, when the drag ends.
     onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
