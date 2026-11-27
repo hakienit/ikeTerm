@@ -2533,6 +2533,43 @@ test("the Agents overview lists Claude sessions by repo with waiting ones first,
   await expect(page.locator("main section").nth(3)).toBeHidden();
 });
 
+test("the conversation shows the last messages and loads older ones from the whole session on request, keeping new ones coming", async ({ page }) => {
+  const msg = (i: number) => [
+    { role: "user", text: `ask ${i}`, at: `2026-11-27T10:${String(i % 60).padStart(2, "0")}:00Z` },
+    { role: "agent", text: `reply ${i}`, at: `2026-11-27T10:${String(i % 60).padStart(2, "0")}:30Z` },
+  ];
+  const all = Array.from({ length: 150 }, (_, i) => msg(i)).flat();
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  await setFake(page, { digest: { s1: { model: "claude-opus-5-5", messages: all.slice(-40), runs: [] } }, fullMessages: { s1: all } });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page
+    .getByTestId("agent-row")
+    .first()
+    .getByRole("button", { name: /^Xem flow của/ })
+    .click();
+  await page.getByRole("button", { name: "Hội thoại" }).click();
+  const convo = page.getByRole("log", { name: "Hội thoại" });
+  await expect(convo).toContainText("reply 149", { timeout: 8000 });
+  await expect(convo).not.toContainText("ask 129");
+  // older pages come from the whole transcript, a hundred at a time, until the first message
+  await convo.getByRole("button", { name: "Xem tin cũ hơn" }).click();
+  await expect(convo).toContainText("ask 80");
+  await expect(convo).not.toContainText("ask 79");
+  expect((await callsTo(page, "session_messages")).map((c) => c.args)).toEqual([{ sessionId: "s1", skip: 0, limit: 140 }]);
+  await convo.getByRole("button", { name: "Xem tin cũ hơn" }).click();
+  await expect(convo).toContainText("ask 30");
+  await convo.getByRole("button", { name: "Xem tin cũ hơn" }).click();
+  await expect(convo).toContainText("ask 0");
+  // the first message reached: no more to load
+  await expect(convo.getByRole("button", { name: "Xem tin cũ hơn" })).toHaveCount(0);
+  // a new message still arrives at the bottom, once
+  const next = [...all, ...msg(150)];
+  await setFake(page, { digest: { s1: { model: "claude-opus-5-5", messages: next.slice(-40), runs: [] } } });
+  await expect(convo).toContainText("reply 150", { timeout: 15000 });
+  expect(await convo.getByText("reply 149", { exact: true }).count()).toBe(1);
+});
+
 test("a session's flow follows its repo's Workflow run, else its prompts, and the side panel chats with the agent", async ({ page }) => {
   await boot(page, {
     agents: {
@@ -2561,6 +2598,7 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
         messages: [
           { role: "user", text: "Fix the tests" },
           { role: "tool", text: "Bash(npm test)" },
+          { role: "tool", text: `Bash(D=/private/tmp/${"very-long-path-segment-".repeat(12)} && git commit -q -F - <<EOF)` },
           { role: "agent", text: "All 45 tests pass now." },
         ],
         runs: [
@@ -2633,6 +2671,8 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
   const convo = page.getByRole("log", { name: "Hội thoại" });
   await expect(convo.getByTitle("Bash(npm test)")).toBeVisible();
   await expect(convo.getByText("All 45 tests pass now.")).toBeVisible();
+  // a very long command is cut with an ellipsis: the chat never scrolls sideways
+  expect(await convo.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   const box = page.getByRole("textbox", { name: /^Nhắn cho/ });
   await box.fill("Now update the changelog");
   await box.press("Enter");

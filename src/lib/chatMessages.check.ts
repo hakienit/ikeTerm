@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/chatMessages.check.ts
-import { chatItems, safeImage, splitCall } from "./chatMessages.ts";
+import { chatItems, mergeTail, safeImage, splitCall } from "./chatMessages.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -44,5 +44,34 @@ eq(
   ],
   [true, false, false, false, false],
   "only data URLs of the kept formats are shown",
+);
+// the older messages loaded on request, then the live tail: new messages append, overlap is dropped, nothing is lost
+const m = (text: string, at = "t") => ({ role: "user", text, at });
+const loaded = [m("a"), m("b"), m("c"), m("d")];
+eq(
+  mergeTail(loaded, [m("c"), m("d")]).map((x) => x.text),
+  ["a", "b", "c", "d"],
+  "nothing new",
+);
+eq(
+  mergeTail(loaded, [m("d"), m("e"), m("f")]).map((x) => x.text),
+  ["a", "b", "c", "d", "e", "f"],
+  "the tail moved on",
+);
+eq(
+  mergeTail(loaded, [m("x"), m("y")]).map((x) => x.text),
+  ["a", "b", "c", "d", "x", "y"],
+  "the tail moved past all of it",
+);
+eq(
+  mergeTail([], [m("x")]).map((x) => x.text),
+  ["x"],
+  "nothing loaded yet",
+);
+// the same text twice is told apart by its time
+eq(
+  mergeTail([m("ok", "1"), m("ok", "2")], [m("ok", "2"), m("ok", "3")]).map((x) => x.at),
+  ["1", "2", "3"],
+  "repeated text",
 );
 console.log("chatMessages ok");

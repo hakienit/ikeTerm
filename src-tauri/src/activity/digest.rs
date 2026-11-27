@@ -109,6 +109,11 @@ pub(super) fn digest(lines: &str) -> SessionDigest {
         if let Some(e) = v["perTurnEffort"].as_str().or_else(|| v["effort"].as_str()) {
             d.effort = Some(e.to_string());
         }
+        // Claude Code's own notes (a pasted picture's source path, a command's caveat) are marked isMeta: the user did
+        // not type them, so they are neither a message nor a new prompt.
+        if v["isMeta"] == true {
+            continue;
+        }
         if kind == "assistant" {
             if let Some(m) = msg["model"].as_str() {
                 d.model = Some(m.to_string());
@@ -163,27 +168,7 @@ pub(super) fn digest(lines: &str) -> SessionDigest {
                 }
             }
         }
-        let stamp = v["timestamp"].as_str().map(String::from);
-        match &msg["content"] {
-            serde_json::Value::String(t) if kind == "user" => d.messages.push(DigestMessage { role: "user", text: t.clone(), images: vec![], at: stamp.clone() }),
-            serde_json::Value::Array(blocks) => {
-                // the pictures of a user line ride with its text, as one message
-                let images: Vec<String> = if kind == "user" { blocks.iter().filter(|b| b["type"] == "image").filter_map(image_url).take(MAX_IMAGES).collect() } else { vec![] };
-                let mut images = Some(images);
-                for b in blocks {
-                    match b["type"].as_str() {
-                        Some("text") => d.messages.push(DigestMessage { role: if kind == "user" { "user" } else { "agent" }, text: b["text"].as_str().unwrap_or("").to_string(), images: images.take().unwrap_or_default(), at: stamp.clone() }),
-                        Some("tool_use") => d.messages.push(DigestMessage { role: "tool", text: tool_line(b), images: vec![], at: stamp.clone() }),
-                        _ => {}
-                    }
-                }
-                // pictures with no text next to them still show
-                if let Some(images) = images.filter(|i| !i.is_empty()) {
-                    d.messages.push(DigestMessage { role: "user", text: String::new(), images, at: stamp.clone() });
-                }
-            }
-            _ => {}
-        }
+        push_messages(&mut d.messages, &v);
     }
     d.messages.retain(|m| (!m.text.trim().is_empty() || !m.images.is_empty()) && !m.text.starts_with('<'));
     let skip = d.messages.len().saturating_sub(DIGEST_TURNS);
@@ -192,6 +177,76 @@ pub(super) fn digest(lines: &str) -> SessionDigest {
     let skip = d.runs.len().saturating_sub(DIGEST_RUNS);
     d.runs.drain(..skip);
     d
+}
+
+/// The chat messages of one transcript line: the user's text with its pictures, the agent's text, each tool call.
+fn push_messages(out: &mut Vec<DigestMessage>, v: &serde_json::Value) {
+    let kind = v["type"].as_str().unwrap_or("");
+    if (kind != "user" && kind != "assistant") || v["isMeta"] == true {
+        return;
+    }
+    let stamp = v["timestamp"].as_str().map(String::from);
+    match &v["message"]["content"] {
+        serde_json::Value::String(t) if kind == "user" => out.push(DigestMessage { role: "user", text: t.clone(), images: vec![], at: stamp.clone() }),
+        serde_json::Value::Array(blocks) => {
+            // the pictures of a user line ride with its text, as one message
+            let images: Vec<String> = if kind == "user" { blocks.iter().filter(|b| b["type"] == "image").filter_map(image_url).take(MAX_IMAGES).collect() } else { vec![] };
+            let mut images = Some(images);
+            for b in blocks {
+                match b["type"].as_str() {
+                    Some("text") => out.push(DigestMessage { role: if kind == "user" { "user" } else { "agent" }, text: b["text"].as_str().unwrap_or("").to_string(), images: images.take().unwrap_or_default(), at: stamp.clone() }),
+                    Some("tool_use") => out.push(DigestMessage { role: "tool", text: tool_line(b), images: vec![], at: stamp.clone() }),
+                    _ => {}
+                }
+            }
+            // pictures with no text next to them still show
+            if let Some(images) = images.filter(|i| !i.is_empty()) {
+                out.push(DigestMessage { role: "user", text: String::new(), images, at: stamp });
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every chat message of a transcript, oldest first, the way the digest keeps them.
+pub(super) fn messages_of(lines: &str) -> Vec<DigestMessage> {
+    let mut out = Vec::new();
+    for line in lines.lines() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+            push_messages(&mut out, &v);
+        }
+    }
+    out.retain(|m| (!m.text.trim().is_empty() || !m.images.is_empty()) && !m.text.starts_with('<'));
+    out
+}
+
+/// Up to `limit` messages just before the last `skip`, and whether older ones are left.
+pub(super) fn page_before(all: Vec<DigestMessage>, skip: usize, limit: usize) -> (Vec<DigestMessage>, bool) {
+    let end = all.len().saturating_sub(skip);
+    let start = end.saturating_sub(limit);
+    (all.into_iter().skip(start).take(end - start).collect(), start > 0)
+}
+
+/// Largest transcript read whole for its older messages.
+const MAX_FULL_TRANSCRIPT: u64 = 64 << 20;
+
+#[derive(serde::Serialize)]
+pub struct OlderMessages {
+    pub messages: Vec<DigestMessage>,
+    pub more: bool,
+}
+
+/// Messages older than the last `skip` of a session, `limit` at most: the chat loads them as the user scrolls back.
+/// The whole transcript is read, so this runs only on request, not on the 10 s poll.
+#[tauri::command(async)]
+pub fn session_messages(app: AppHandle, session_id: String, skip: usize, limit: usize) -> Result<OlderMessages, String> {
+    let Some(path) = find_transcript(&crate::accounts::all_project_dirs(&app)?, &session_id) else { return Ok(OlderMessages { messages: vec![], more: false }) };
+    if fs::metadata(&path).map_err(|e| e.to_string())?.len() > MAX_FULL_TRANSCRIPT {
+        return Err(crate::lang::tr("Phiên quá dài để đọc hết.", "The session is too long to read whole."));
+    }
+    let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+    let (messages, more) = page_before(messages_of(&String::from_utf8_lossy(&bytes)), skip, limit.min(20_000));
+    Ok(OlderMessages { messages, more })
 }
 
 /// Digest of a session's transcript, read from its last 512 KB. None when the transcript is missing.

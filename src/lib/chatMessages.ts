@@ -32,3 +32,14 @@ export const clockOf = (at: string | undefined): string => {
   const t = at ? Date.parse(at) : NaN;
   return Number.isNaN(t) ? "" : new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 };
+
+/** The messages loaded from the whole transcript, followed by what the live tail has after them. The tail is the last
+ * few dozen messages and moves on as the session goes; its overlap with `loaded` is dropped. */
+export function mergeTail(loaded: ChatMessage[], tail: ChatMessage[]): ChatMessage[] {
+  const last = loaded.at(-1);
+  if (!last) return tail;
+  const same = (a: ChatMessage, b: ChatMessage) => a.role === b.role && a.text === b.text && (a.at ?? null) === (b.at ?? null);
+  let i = tail.length - 1;
+  while (i >= 0 && !same(tail[i], last)) i--;
+  return [...loaded, ...tail.slice(i + 1)];
+}

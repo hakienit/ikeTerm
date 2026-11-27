@@ -444,6 +444,12 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       browser_go: () => null,
       background_sessions: () => state.background ?? [],
       session_digest: (a) => state.digest?.[a.sessionId] ?? null,
+      session_messages: (a) => {
+        const all: any[] = state.fullMessages?.[a.sessionId] ?? [];
+        const end = Math.max(0, all.length - a.skip);
+        const start = Math.max(0, end - a.limit);
+        return { messages: all.slice(start, end), more: start > 0 };
+      },
       claude_version: () => state.claudeVersion,
       task_stop: () => 1,
       background_session_stop: () => null,

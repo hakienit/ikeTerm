@@ -10,7 +10,7 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/common";
 import { browse } from "@/components/BrowserPanel";
-import { chatItems, clockOf, safeImage, splitCall, type ChatItem, type ChatMessage } from "@/lib/chatMessages";
+import { mergeTail, chatItems, clockOf, safeImage, splitCall, type ChatItem, type ChatMessage } from "@/lib/chatMessages";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
@@ -95,7 +95,8 @@ function Tools({ calls }: { calls: string[] }) {
   const [open, setOpen] = useState(false);
   const shown = open || calls.length <= 3 ? calls : calls.slice(-2);
   return (
-    <div className="self-start text-(length:--text-caption) text-muted-foreground">
+    // max-w-full: without it the list is as wide as its longest command, and its rows cannot cut long ones short.
+    <div className="max-w-full min-w-0 self-start text-(length:--text-caption) text-muted-foreground">
       {calls.length > 3 && (
         <Button
           type="button"
@@ -129,7 +130,7 @@ function Item({ item, onZoom }: { item: ChatItem; onZoom: (src: string) => void 
   if (item.kind === "user")
     return (
       <div className="flex max-w-[92%] flex-col items-end gap-0.5 self-end">
-        <div className="rounded-2xl rounded-br-md bg-primary/15 px-3 py-2 text-foreground">
+        <div className="min-w-0 rounded-2xl rounded-br-md bg-primary/15 px-3 py-2 [overflow-wrap:anywhere] text-foreground">
           <Pictures images={item.images} onZoom={onZoom} />
           {item.text.trim() && <Markdown text={item.text} />}
         </div>
@@ -137,7 +138,7 @@ function Item({ item, onZoom }: { item: ChatItem; onZoom: (src: string) => void 
       </div>
     );
   return (
-    <div className="flex flex-col gap-0.5 self-stretch px-0.5 text-foreground">
+    <div className="flex min-w-0 flex-col gap-0.5 self-stretch px-0.5 [overflow-wrap:anywhere] text-foreground">
       <Markdown text={item.text} />
       {time && <time className="text-(length:--text-2xs) text-muted-foreground">{time}</time>}
     </div>
@@ -168,15 +169,51 @@ function Typing() {
  * The conversation of a session, as a chat: the user's messages in bubbles on the right with their pictures, the agent's
  * replies as rich text, tool calls as a quiet list. It follows the newest message inside its own box.
  */
-export function ChatLog({ messages, busy = false }: { messages: ChatMessage[]; busy?: boolean }) {
+/** How many messages the live digest keeps (Rust `DIGEST_TURNS`): a full tail means older ones may exist. */
+const TAIL_SIZE = 40;
+/** Older messages read per click. */
+const OLDER_PAGE = 100;
+
+export function ChatLog({
+  messages: tail,
+  busy = false,
+  loadOlder,
+}: {
+  messages: ChatMessage[];
+  busy?: boolean;
+  /** Reads the session's last `limit` messages from its whole transcript, and whether older ones are left. */
+  loadOlder?: (limit: number) => Promise<{ messages: ChatMessage[]; more: boolean }>;
+}) {
   const log = useRef<HTMLDivElement>(null);
+  // The live tail holds the last few dozen messages; older ones come from the whole transcript on request.
+  const [history, setHistory] = useState<ChatMessage[] | null>(null);
+  const [more, setMore] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const messages = useMemo(() => (history ? mergeTail(history, tail) : tail), [history, tail]);
+  const canOlder = !!loadOlder && more && (history !== null || tail.length >= TAIL_SIZE);
+  async function older() {
+    if (!loadOlder || !log.current) return;
+    setLoading(true);
+    const before = log.current.scrollHeight;
+    try {
+      const r = await loadOlder(messages.length + OLDER_PAGE);
+      setHistory(r.messages);
+      setMore(r.more);
+      // Keep the reader's place: the page grows above what they look at.
+      requestAnimationFrame(() => {
+        if (log.current) log.current.scrollTop += log.current.scrollHeight - before;
+      });
+    } finally {
+      setLoading(false);
+    }
+  }
   const items = useMemo(() => chatItems(messages), [messages]);
   const last = messages.at(-1)?.text;
   const [zoom, setZoom] = useState<string | null>(null);
   // Follows newest message inside the panel only; scrollIntoView would scroll the board too.
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [messages.length, last, busy]);
+  }, [tail.length, last, busy]);
   useEffect(() => {
     if (!zoom) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), setZoom(null));
@@ -185,7 +222,12 @@ export function ChatLog({ messages, busy = false }: { messages: ChatMessage[]; b
   }, [zoom]);
   return (
     <>
-      <div ref={log} role="log" aria-label={tr("Hội thoại")} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4 text-xs">
+      <div ref={log} role="log" aria-label={tr("Hội thoại")} className="flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-4 py-4 text-xs">
+        {canOlder && (
+          <Button variant="ghost" size="xs" className="self-center text-muted-foreground" disabled={loading} onClick={() => void older()}>
+            {loading ? tr("Đang tải…") : tr("Xem tin cũ hơn")}
+          </Button>
+        )}
         {items.length === 0 && !busy && (
           <div className="m-auto grid justify-items-center gap-2 text-center text-muted-foreground">
             <MessageSquare className="size-6 opacity-50" />
@@ -353,6 +395,8 @@ const MODE_KEY = "iketerm.conversationMode";
  */
 export function ConversationPane(p: {
   tabId: string;
+  /** The Claude session shown, whose older messages load on request. */
+  sessionId?: string | null;
   title: string;
   messages: ChatMessage[];
   busy: boolean;
@@ -422,7 +466,16 @@ export function ConversationPane(p: {
       </header>
       {mode === "chat" ? (
         <>
-          <ChatLog messages={p.messages} busy={p.busy} />
+          <ChatLog
+            key={p.sessionId ?? p.tabId}
+            messages={p.messages}
+            busy={p.busy}
+            loadOlder={
+              p.sessionId
+                ? (limit) => invoke<{ messages: ChatMessage[]; more: boolean }>("session_messages", { sessionId: p.sessionId, skip: 0, limit })
+                : undefined
+            }
+          />
           <Composer title={p.title} disabled={!p.canSend} onSend={p.onSend} />
         </>
       ) : (

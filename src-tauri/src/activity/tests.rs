@@ -407,3 +407,42 @@ fn a_finished_run_keeps_its_result_trimmed_so_a_gate_can_be_read_from_it() {
     // a run saved without one
     assert!(workflows::finished_run(&serde_json::json!({ "runId": "wf_3" })).result.is_none());
 }
+
+#[test]
+fn digest_leaves_out_claude_codes_own_meta_lines() {
+    // Claude Code writes a pasted picture's source as a separate user line marked isMeta: it is not a message the user sent,
+    // nor a new prompt.
+    let lines = [
+        r#"{"type":"user","uuid":"u1","timestamp":"2026-11-27T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"bug UI"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}}"#,
+        r#"{"type":"user","uuid":"u2","isMeta":true,"timestamp":"2026-11-27T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"[Image: source: /Users/me/.iketerm/paste/clipboard-1.png]"}]}}"#,
+        r#"{"type":"assistant","timestamp":"2026-11-27T10:00:05Z","message":{"id":"m1","content":[{"type":"text","text":"fixed"}]}}"#,
+    ]
+    .join("\n");
+    let d = digest(&lines);
+    let texts: Vec<(&str, &str, usize)> = d.messages.iter().map(|m| (m.role, m.text.as_str(), m.images.len())).collect();
+    assert_eq!(texts, [("user", "bug UI", 1), ("agent", "fixed", 0)]);
+    assert_eq!(d.runs.len(), 1, "the meta line starts no run");
+}
+
+#[test]
+fn older_messages_come_page_by_page_from_the_whole_transcript() {
+    let lines: Vec<String> = (0..150)
+        .flat_map(|i| {
+            [
+                format!(r#"{{"type":"user","timestamp":"t","message":{{"role":"user","content":"ask {i}"}}}}"#),
+                format!(r#"{{"type":"assistant","timestamp":"t","message":{{"id":"m{i}","content":[{{"type":"text","text":"reply {i}"}}]}}}}"#),
+            ]
+        })
+        .collect();
+    let all = messages_of(&lines.join("\n"));
+    assert_eq!(all.len(), 300, "every message, not only the tail");
+    // the 40 the digest shows are the last 40; older pages go back from there
+    let (page, more) = page_before(all.clone(), 40, 100);
+    assert_eq!((page.first().unwrap().text.as_str(), page.last().unwrap().text.as_str(), page.len(), more), ("ask 80", "reply 129", 100, true));
+    let (page, more) = page_before(all.clone(), 240, 100);
+    assert_eq!((page.first().unwrap().text.as_str(), page.len(), more), ("ask 0", 60, false));
+    assert!(page_before(all, 400, 100).0.is_empty());
+    // the digest's tail is the end of the same list
+    let d = digest(&lines.join("\n"));
+    assert_eq!(d.messages.first().unwrap().text, "ask 130");
+}

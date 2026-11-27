@@ -223,6 +223,7 @@ pub fn run() {
             browser::browser_go,
             activity::background_sessions,
             activity::session_digest,
+            activity::session_messages,
             activity::task_stop,
             activity::background_session_stop,
             claude::ask_claude,

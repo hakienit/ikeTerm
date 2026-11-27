@@ -1966,4 +1966,5 @@ export const en: Record<string, string> = {
   "Lên trên": "Move up",
   "Xuống dưới": "Move down",
   "Message mới cho {hash}": "New message for {hash}",
+  "Xem tin cũ hơn": "Show older messages",
 };

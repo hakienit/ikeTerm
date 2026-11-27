@@ -112,8 +112,6 @@ const COLUMNS: { key: Column; title: string; dot: string; empty: string }[] = [
 const LAYOUT_KEY = "iketerm.agentsLayout";
 
 const POLL_MS = 2000;
-/** Messages of the conversation the session panel shows: the last turns are enough to follow the agent. */
-const CONVO_MESSAGES = 12;
 /** Prompts the overview bar shows for a session without a Workflow run. */
 const BAR_TURNS = 14;
 /** "Hide idle" hides a session idle for longer than this. */
@@ -254,7 +252,7 @@ export function AgentsBoard(props: Props) {
       Promise.all(
         sessions.map(([id, sessionId]) =>
           invoke<SessionDigest | null>("session_digest", { sessionId })
-            .then((d) => [id, { model: d?.model ?? null, messages: d?.messages.slice(-CONVO_MESSAGES) ?? [], runs: d?.runs ?? [] }] as const)
+            .then((d) => [id, { model: d?.model ?? null, messages: d?.messages ?? [], runs: d?.runs ?? [] }] as const)
             .catch(() => [id, { model: null, messages: [], runs: [] }] as const),
         ),
       ).then(Object.fromEntries),
@@ -1164,6 +1162,7 @@ function SessionFlow(p: FlowProps) {
             open && (
               <ConversationPane
                 tabId={tab.id}
+                sessionId={agent?.sessionId ?? tab.sessionId ?? null}
                 title={tab.title}
                 messages={digest?.messages ?? []}
                 busy={agent?.status === "busy" && !tab.exited}
