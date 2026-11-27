@@ -149,7 +149,8 @@ pub fn preview_read(path: String) -> Result<PreviewFile, String> {
         Err(_) => None,
     };
     // a NUL in the first bytes: a binary that happens to be valid UTF-8
-    let text = text.filter(|t| !t[..t.len().min(8000)].contains('\0'));
+    // (bytes, not a str slice: byte 8000 may sit inside a multi-byte character)
+    let text = text.filter(|t| !t.as_bytes()[..t.len().min(8000)].contains(&0));
     Ok(PreviewFile { size: meta.len(), modified: modified_ms(&meta), text, truncated })
 }
 
@@ -201,6 +202,17 @@ mod tests {
         assert_eq!((a.text.as_deref(), a.truncated, a.size), (Some("# Tiêu đề\n"), false, "# Tiêu đề\n".len() as u64));
         assert_eq!(preview_read(p("b.bin")).unwrap().text, None);
         assert!(preview_read(dir.to_string_lossy().into_owned()).is_err()); // a folder
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn preview_read_survives_a_multibyte_char_across_byte_8000() {
+        let dir = std::env::temp_dir().join(format!("iketerm-preview8k-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // 7999 ASCII bytes then 'ê' (2 bytes): byte 8000 is inside the char
+        fs::write(dir.join("c.txt"), format!("{}ê tail", "a".repeat(7999))).unwrap();
+        let c = preview_read(dir.join("c.txt").to_string_lossy().into_owned()).unwrap();
+        assert!(c.text.is_some());
         fs::remove_dir_all(&dir).unwrap();
     }
 }
