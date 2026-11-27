@@ -139,7 +139,8 @@ async function shot(page: Page, name: string) {
 /** Red boxes around what a flow changed, drawn over the page for the next screenshot. */
 async function mark(page: Page, ...targets: ReturnType<Page["locator"]>[]) {
   const boxes = [];
-  for (const t of targets) boxes.push(await t.boundingBox());
+  // a target the older code does not draw is skipped, so the same shot runs on both
+  for (const t of targets) if (await t.count()) boxes.push(await t.first().boundingBox());
   await page.evaluate((bs) => {
     for (const b of bs) {
       if (!b) continue;
@@ -188,7 +189,18 @@ async function scene(page: Page, extra: Fake = {}) {
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).length).toBe(4);
   const ids = (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).map((c) => c.args.id as string);
   const say = (i: number, lines: string[]) => emit(page, `pty-data:${ids[i]}`, lines.join("\r\n") + "\r\n");
-  await say(0, [`${bold("●")} Bash(pnpm test:e2e upload.spec.ts)`, `  ${dim("⎿")} Cần quyền chạy lệnh này`, "Do you want to proceed? 1. Yes  2. No"]);
+  await say(0, [
+    `${bold("●")} Bash(pnpm test:e2e upload.spec.ts)`,
+    "Bash command",
+    "  pnpm test:e2e upload.spec.ts",
+    "  Run the upload e2e tests",
+    "Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. Yes, and don’t ask again for: pnpm test:e2e *",
+    "   3. No",
+    "",
+    "Esc to cancel",
+  ]);
   await say(1, [`${bold("●")} Update(src/lib/dateFilter.ts)`, `  ${dim("⎿")} Updated 1 file, +6 −2`, `${bold("●")} Bash(npm test -- dateFilter)`]);
   await say(2, [`${bold("●")} Bash(cargo clippy --all-targets)`, `  ${dim("⎿")} Running in the background`, dim("  Checking ike-term v0.9.0")]);
   await say(3, [`${green("✓")} Sidebar gọn lại, 2 file đổi`, "", dim("> ")]);
@@ -353,4 +365,23 @@ test("b6 list", async ({ page }) => {
   const rows = page.getByTestId("agent-row");
   await mark(page, rows.first(), rows.last());
   await page.screenshot({ path: `${OUT}/13-b6-list${SUF}.png`, clip: { x: 280, y: 130, width: 1080, height: 680 } });
+});
+
+// B7: the waiting card's permission buttons, then the question pane opened by clicking the card
+test("b7 permission", async ({ page }) => {
+  // no ikeTerm job here: a tab running a job opens its flow, not the question pane
+  await scene(page, { jobs: null });
+  await agents(page);
+  const card = column(page, "Cần bạn").getByRole("article", { name: "Giao ticket HBA-412" });
+  await expect(card).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(2200);
+  await page.mouse.move(1, 1);
+  await mark(page, card);
+  await page.screenshot({ path: `${OUT}/14-b7-card${SUF}.png`, clip: { x: 280, y: 130, width: 560, height: 560 } });
+  await unmark(page);
+  await card.getByRole("button", { name: /^Xem flow của/ }).click();
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("complementary", { name: /^Câu hỏi của/ }));
+  await page.screenshot({ path: `${OUT}/14-b7-pane${SUF}.png` });
 });

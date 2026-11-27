@@ -3,11 +3,12 @@ import { Card } from "@/components/ui/card";
 import { CodeBlock } from "@/components/ui/code-block";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeft, ChevronRight, MessageSquare, Play, Plus, Square, SquareTerminal } from "lucide-react";
+import { ArrowLeft, ChevronRight, MessageSquare, Play, Plus, Square, SquareTerminal, X as XIcon } from "lucide-react";
 import { StatusPill, elapsed, queueNote, statusLabel, useNow } from "@/components/AgentStatus";
 import { LINE_COLORS, LinkGraph, WorkflowLines } from "@/components/agents/FlowLines";
 import { basename, branchOf, tabDir } from "@/lib/worktrees";
 import { tail } from "@/lib/terminals";
+import { promptChoices, type PromptChoices } from "@/lib/promptChoices";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import {
@@ -320,6 +321,10 @@ export function AgentsBoard(props: Props) {
     }
   };
   const [selected, setSelected] = useState<{ tab: string; link: string | null; gate?: boolean } | null>(null);
+  /** The waiting tab whose question pane is open beside the board. */
+  const [asking, setAsking] = useState<string | null>(null);
+  /** Tabs answered from the app, by the `since` of the wait they answered: their buttons rest until the agent moves on. */
+  const [sent, setSent] = useState<Record<string, number | undefined>>({});
   const [digests, setDigests] = useState<Record<string, SessionDigest>>({});
   const sessions = tabs.flatMap((t) => (agents[t.id]?.sessionId ? [[t.id, agents[t.id].sessionId!] as const] : []));
   usePoll(
@@ -350,24 +355,29 @@ export function AgentsBoard(props: Props) {
   const gateOf = (t: Tab): GateView | null =>
     t.exited || !props.gateRules?.length ? null : activeGate(props.gateRules, t.repo, actOf(t)?.workflows ?? [], lastPromptAt(digests[t.id]));
   // Claude Code's permission prompt takes 1, 2 or Esc. Status is polled, so only while still waiting: else the key lands in the input.
-  const answer = (id: string, key: string) => {
-    if (agents[id]?.status === "waiting") invoke("pty_write", { id, data: key }).catch((e) => onError(String(e)));
+  const isSent = (id: string) => id in sent && agents[id]?.status === "waiting" && agents[id]?.since === sent[id];
+  /** Writes each piece to the waiting tab's terminal in turn: an option's number, or a pasted text and Enter. */
+  const answer = async (id: string, ...data: string[]) => {
+    if (agents[id]?.status !== "waiting" || isSent(id)) return;
+    setSent((s) => ({ ...s, [id]: agents[id]?.since }));
+    try {
+      for (const [i, d] of data.entries()) {
+        // Claude Code opens its text box after the option is picked
+        if (i > 0) await new Promise((r) => setTimeout(r, 150));
+        await invoke("pty_write", { id, data: d });
+      }
+    } catch (e) {
+      setSent((s) => ({ ...s, [id]: undefined }));
+      onError(String(e));
+    }
   };
-  const permission = (t: Tab) =>
-    agents[t.id]?.status === "waiting" &&
-    /permission/i.test(agents[t.id]?.waitingFor ?? "") && (
-      <span className="flex flex-wrap gap-2">
-        <Button size="xs" onClick={() => answer(t.id, "1")}>
-          {tr("Cho phép")}
-        </Button>
-        <Button variant="outline" size="xs" onClick={() => answer(t.id, "2")}>
-          {tr("Luôn cho phép")}
-        </Button>
-        <Button variant="ghost" size="xs" onClick={() => answer(t.id, "\x1b")}>
-          {tr("Từ chối")}
-        </Button>
-      </span>
-    );
+  const choicesOf = (id: string) => promptChoices(tail(id, 30));
+  const permission = (t: Tab) => {
+    if (agents[t.id]?.status !== "waiting") return null;
+    const c = choicesOf(t.id);
+    if (!/permission/i.test(agents[t.id]?.waitingFor ?? "") && !(c?.allow && c.deny)) return null;
+    return <PermissionButtons choices={c} sent={isSent(t.id)} onAnswer={(key) => void answer(t.id, key)} />;
+  };
   const stop = (t: Tab) => {
     const a = agents[t.id];
     return (
@@ -476,6 +486,8 @@ export function AgentsBoard(props: Props) {
     const git = props.worktreeStatus?.[tabDir(t) ?? ""];
     return git && (git.changed > 0 || (git.ahead ?? 0) > 0) ? "review" : "done";
   };
+  /** A tab whose agent itself waits for an answer (not a gate or a job): its card opens the question pane. */
+  const asksYou = (t: Tab) => needsYou(agents[t.id]) && !gateOf(t) && !jobOf(t);
   /** The changes chip of a tab waiting for review: opens the Changes panel of its worktree. */
   const listGit = (t: Tab) => {
     const git = columnOf(t) === "review" ? props.worktreeStatus?.[tabDir(t) ?? ""] : undefined;
@@ -516,6 +528,7 @@ export function AgentsBoard(props: Props) {
     const ins = links.filter((l) => l.to.tabId === t.id),
       outs = links.filter((l) => l.from.tabId === t.id);
     const openFlow = (link: string | null = null, showGate = false) => setSelected({ tab: t.id, link, gate: showGate });
+    const openCard = () => (asksYou(t) ? setAsking(t.id) : openFlow());
     return (
       <Card
         as="article"
@@ -529,7 +542,7 @@ export function AgentsBoard(props: Props) {
           variant="row"
           size="row"
           type="button"
-          onClick={() => openFlow()}
+          onClick={openCard}
           aria-label={tr("Xem flow của {title}", { title: t.title })}
           className="p-0 font-normal hover:bg-transparent aria-pressed:bg-transparent flex min-w-0 cursor-pointer flex-col items-stretch gap-1 text-left outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:ring-2 focus-visible:ring-ring/50"
         >
@@ -732,6 +745,7 @@ export function AgentsBoard(props: Props) {
       </span>
     ) : null;
   const failedOpen = quality(props.jobs ?? [], now, 30, scope === "repo" ? (repo ?? undefined) : undefined).openFailed;
+  const askTab = asking ? tabs.find((t) => t.id === asking && needsYou(agents[t.id])) : undefined;
   const groups = listGroups(
     shown,
     (t) => t.repo,
@@ -739,207 +753,374 @@ export function AgentsBoard(props: Props) {
     (t) => agents[t.id]?.since ?? 0,
   ).map((g) => ({ repo: g.repo, tabs: g.items }));
   return (
-    <div className="absolute inset-0 overflow-auto bg-background p-4">
-      <div className="flex flex-col gap-4">
-        {/* the way of looking and its actions stay in sight while the content scrolls */}
-        <div className="sticky -top-4 z-20 -mx-4 -mt-4 flex flex-wrap items-center gap-3 border-b border-transparent bg-background/95 px-4 pt-4 pb-3 backdrop-blur">
-          <Segmented
-            label={tr("Cách xem")}
-            size="sm"
-            value={layout}
-            onChange={pickLayout}
-            options={[
-              [
-                "list",
-                <>
-                  {tr("Danh sách")}
-                  {badge("list", shown.length)}
-                </>,
-              ],
-              [
-                "board",
-                <>
-                  {tr("Board")}
-                  {badge("board", shown.filter((t) => columnOf(t) === "you").length, "waiting")}
-                </>,
-              ],
-              [
-                "tasks",
-                <>
-                  {tr("Việc")}
-                  {badge("tasks", props.ticketCount)}
-                </>,
-              ],
-              [
-                "quality",
-                <>
-                  {tr("Chất lượng")}
-                  {failedOpen > 0 && (
-                    <span
-                      data-testid="view-count-quality"
-                      role="img"
-                      aria-label={tr("{count} job lỗi chưa đóng", { count: failedOpen })}
-                      className="ml-1.5 inline-block size-1.5 rounded-full bg-state-error"
-                    />
-                  )}
-                </>,
-              ],
-            ]}
-          />
-          {layout !== "tasks" && (
-            <>
-              <Segmented
-                label={tr("Phạm vi")}
-                size="sm"
-                value={scope}
-                onChange={setScope}
-                options={[
-                  { value: "all", label: tr("Tất cả repo") },
-                  { value: "repo", label: tr("Repo này"), disabled: repo === null, title: repo === null ? tr("Chọn một repo ở sidebar") : undefined },
-                ]}
-              />
-              <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Checkbox checked={hideIdle} onCheckedChange={(v) => setHideIdle(v === true)} />
-                {tr("Ẩn session rảnh quá 1 giờ")}
-                {hiddenIdle > 0 && ` (${hiddenIdle})`}
-              </label>
-              <span className="ml-auto text-xs text-muted-foreground">{tr("{shown}/{total} session", { shown: shown.length, total: tabs.length })}</span>
-            </>
+    <div className="absolute inset-0 flex bg-background">
+      <div className="min-w-0 flex-1 overflow-auto p-4">
+        <div className="flex flex-col gap-4">
+          {/* the way of looking and its actions stay in sight while the content scrolls */}
+          <div className="sticky -top-4 z-20 -mx-4 -mt-4 flex flex-wrap items-center gap-3 border-b border-transparent bg-background/95 px-4 pt-4 pb-3 backdrop-blur">
+            <Segmented
+              label={tr("Cách xem")}
+              size="sm"
+              value={layout}
+              onChange={pickLayout}
+              options={[
+                [
+                  "list",
+                  <>
+                    {tr("Danh sách")}
+                    {badge("list", shown.length)}
+                  </>,
+                ],
+                [
+                  "board",
+                  <>
+                    {tr("Board")}
+                    {badge("board", shown.filter((t) => columnOf(t) === "you").length, "waiting")}
+                  </>,
+                ],
+                [
+                  "tasks",
+                  <>
+                    {tr("Việc")}
+                    {badge("tasks", props.ticketCount)}
+                  </>,
+                ],
+                [
+                  "quality",
+                  <>
+                    {tr("Chất lượng")}
+                    {failedOpen > 0 && (
+                      <span
+                        data-testid="view-count-quality"
+                        role="img"
+                        aria-label={tr("{count} job lỗi chưa đóng", { count: failedOpen })}
+                        className="ml-1.5 inline-block size-1.5 rounded-full bg-state-error"
+                      />
+                    )}
+                  </>,
+                ],
+              ]}
+            />
+            {layout !== "tasks" && (
+              <>
+                <Segmented
+                  label={tr("Phạm vi")}
+                  size="sm"
+                  value={scope}
+                  onChange={setScope}
+                  options={[
+                    { value: "all", label: tr("Tất cả repo") },
+                    { value: "repo", label: tr("Repo này"), disabled: repo === null, title: repo === null ? tr("Chọn một repo ở sidebar") : undefined },
+                  ]}
+                />
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Checkbox checked={hideIdle} onCheckedChange={(v) => setHideIdle(v === true)} />
+                  {tr("Ẩn session rảnh quá 1 giờ")}
+                  {hiddenIdle > 0 && ` (${hiddenIdle})`}
+                </label>
+                <span className="ml-auto text-xs text-muted-foreground">{tr("{shown}/{total} session", { shown: shown.length, total: tabs.length })}</span>
+              </>
+            )}
+            {props.onRunWorkflow && (
+              <Button size="sm" onClick={() => props.onRunWorkflow?.(scope === "repo" ? repo : null)}>
+                <Play data-icon="inline-start" />
+                {tr("Chạy workflow")}
+              </Button>
+            )}
+          </div>
+          {layout === "list" && groups.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có session nào khớp bộ lọc.")}</p>}
+          {layout === "board" && board()}
+          {layout === "tasks" && props.tasks}
+          {layout === "quality" && (
+            <QualityPanel
+              repo={scope === "repo" ? repo : null}
+              jobs={props.jobs ?? []}
+              jobRuns={props.jobRuns ?? []}
+              monitoredRepos={props.monitoredRepos}
+              onDo={(job, d) => props.onJob?.(job, d)}
+            />
           )}
-          {props.onRunWorkflow && (
-            <Button size="sm" onClick={() => props.onRunWorkflow?.(scope === "repo" ? repo : null)}>
-              <Play data-icon="inline-start" />
-              {tr("Chạy workflow")}
-            </Button>
-          )}
-        </div>
-        {layout === "list" && groups.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có session nào khớp bộ lọc.")}</p>}
-        {layout === "board" && board()}
-        {layout === "tasks" && props.tasks}
-        {layout === "quality" && (
-          <QualityPanel
-            repo={scope === "repo" ? repo : null}
-            jobs={props.jobs ?? []}
-            jobRuns={props.jobRuns ?? []}
-            monitoredRepos={props.monitoredRepos}
-            onDo={(job, d) => props.onJob?.(job, d)}
-          />
-        )}
-        {layout === "list" &&
-          groups.map((g) => {
-            const name = g.repo ? basename(g.repo) : tr("Không thuộc repo");
-            const waiting = g.tabs.filter((t) => rank(agents[t.id]) === 0).length;
-            const working = g.tabs.filter((t) => rank(agents[t.id]) === 1).length;
-            return (
-              <section key={g.repo ?? ""} aria-label={name} className="flex flex-col gap-1 rounded-xl bg-card/60 p-1.5">
-                <h2 className="flex flex-wrap items-center gap-2 px-2.5 py-2 text-sm font-semibold">
-                  {name}
-                  {g.repo && <span className="truncate text-xs font-normal text-muted-foreground">{g.repo}</span>}
-                  <span className="ml-auto flex gap-1.5 text-xs font-normal">
-                    {waiting > 0 && <Badge variant="waiting">{tr("{count} cần bạn", { count: waiting })}</Badge>}
-                    {working > 0 && <Badge variant="busy">{tr("{count} đang chạy", { count: working })}</Badge>}
-                  </span>
-                </h2>
-                {g.tabs.map((t) => {
-                  const agent = agents[t.id];
-                  const run = liveRun(actOf(t)?.workflows);
-                  const turns = digests[t.id]?.runs ?? [];
-                  const live = rank(agent) < 2 && !t.exited;
-                  const states: string[] = run
-                    ? workflowColumns(run).map((c) => c.state)
-                    : turns.slice(-BAR_TURNS).map((r, i, all) => {
-                        const src = promptSource(r, t.id, links).kind;
-                        return i === all.length - 1 && live ? "running" : src === "you" ? "done" : src;
-                      });
-                  const phase = run && workflowColumns(run).find((c) => c.state === "running");
-                  const gate = gateOf(t);
-                  const hasTail = tail(t.id, 1).length > 0;
-                  const note = t.exited
-                    ? tr("Đã thoát")
-                    : gate
-                      ? `⛨ ${gate.rule.label}`
-                      : needsYou(agent)
-                        ? (agent?.waitingFor ?? tr("Cần bạn"))
-                        : agent?.status === "shell"
-                          ? tr("Đang chờ lệnh nền")
-                          : phase
-                            ? tr("{phase} · {count} agent đang chạy", { phase: phase.title, count: phase.cards.filter((c) => c.state === "running").length })
-                            : hasTail
-                              ? ""
-                              : (turns.at(-1)?.prompt ?? "");
-                  const ins = links.filter((l) => l.to.tabId === t.id),
-                    outs = links.filter((l) => l.from.tabId === t.id);
-                  const openFlow = (link: string | null = null) => setSelected({ tab: t.id, link });
-                  return (
-                    <article
-                      key={t.id}
-                      data-testid="agent-row"
-                      className={cn(
-                        "relative flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg px-2.5 py-2 hover:bg-card",
-                        needsYou(agent) && "bg-state-waiting/8",
-                      )}
-                    >
-                      <Button
-                        variant="row"
-                        size="row"
-                        type="button"
-                        onClick={() => openFlow()}
-                        aria-label={tr("Xem flow của {title}", { title: t.title })}
-                        className="p-0 font-normal hover:bg-transparent grid min-w-0 flex-1 basis-96 cursor-pointer after:absolute after:inset-0 after:rounded-lg after:content-[''] grid-cols-[minmax(6rem,9rem)_minmax(5rem,8rem)_minmax(4rem,12rem)_1fr_auto] items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:grid-cols-[1fr_auto]"
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
-                          <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotOf(t, agent))} />
-                          <span className="truncate text-sm font-medium">{t.title}</span>
-                        </span>
-                        <span className="truncate text-xs text-muted-foreground max-md:hidden">
-                          {worktreeName(t, worktrees) && <span className="mr-1.5">{worktreeName(t, worktrees)}</span>}
-                          <span className="font-mono">{(run && runName(run, jobOf(t)?.job)) || branchOf(t, worktrees) || ""}</span>
-                        </span>
-                        <span className="max-md:hidden">
-                          <Bar states={states} />
-                        </span>
-                        <span
-                          className={cn("truncate text-xs max-md:col-span-2 max-md:row-start-2", needsYou(agent) ? "text-state-waiting" : "text-foreground/85")}
-                        >
-                          {note}
-                        </span>
-                        <span className="text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums max-md:col-start-2 max-md:row-start-1">
-                          {timeLabel(t, agent, now)}
-                        </span>
-                      </Button>
-                      <span className="relative z-10 flex items-center gap-2">
-                        <Badge data-testid="row-column" variant={COLUMN_BADGE[columnOf(t)]} className="text-xs">
-                          {tr(COLUMNS.find((c) => c.key === columnOf(t))!.title)}
-                        </Badge>
-                        {listGit(t)}
-                        {permission(t)}
-                        {t.id in queued && (
-                          <Badge variant="shell" title={agent ? queueNote(agent.status) : undefined} className="text-xs">
-                            {tr("1 prompt chờ")}
-                          </Badge>
+          {layout === "list" &&
+            groups.map((g) => {
+              const name = g.repo ? basename(g.repo) : tr("Không thuộc repo");
+              const waiting = g.tabs.filter((t) => rank(agents[t.id]) === 0).length;
+              const working = g.tabs.filter((t) => rank(agents[t.id]) === 1).length;
+              return (
+                <section key={g.repo ?? ""} aria-label={name} className="flex flex-col gap-1 rounded-xl bg-card/60 p-1.5">
+                  <h2 className="flex flex-wrap items-center gap-2 px-2.5 py-2 text-sm font-semibold">
+                    {name}
+                    {g.repo && <span className="truncate text-xs font-normal text-muted-foreground">{g.repo}</span>}
+                    <span className="ml-auto flex gap-1.5 text-xs font-normal">
+                      {waiting > 0 && <Badge variant="waiting">{tr("{count} cần bạn", { count: waiting })}</Badge>}
+                      {working > 0 && <Badge variant="busy">{tr("{count} đang chạy", { count: working })}</Badge>}
+                    </span>
+                  </h2>
+                  {g.tabs.map((t) => {
+                    const agent = agents[t.id];
+                    const run = liveRun(actOf(t)?.workflows);
+                    const turns = digests[t.id]?.runs ?? [];
+                    const live = rank(agent) < 2 && !t.exited;
+                    const states: string[] = run
+                      ? workflowColumns(run).map((c) => c.state)
+                      : turns.slice(-BAR_TURNS).map((r, i, all) => {
+                          const src = promptSource(r, t.id, links).kind;
+                          return i === all.length - 1 && live ? "running" : src === "you" ? "done" : src;
+                        });
+                    const phase = run && workflowColumns(run).find((c) => c.state === "running");
+                    const gate = gateOf(t);
+                    const hasTail = tail(t.id, 1).length > 0;
+                    const note = t.exited
+                      ? tr("Đã thoát")
+                      : gate
+                        ? `⛨ ${gate.rule.label}`
+                        : needsYou(agent)
+                          ? (agent?.waitingFor ?? tr("Cần bạn"))
+                          : agent?.status === "shell"
+                            ? tr("Đang chờ lệnh nền")
+                            : phase
+                              ? tr("{phase} · {count} agent đang chạy", { phase: phase.title, count: phase.cards.filter((c) => c.state === "running").length })
+                              : hasTail
+                                ? ""
+                                : (turns.at(-1)?.prompt ?? "");
+                    const ins = links.filter((l) => l.to.tabId === t.id),
+                      outs = links.filter((l) => l.from.tabId === t.id);
+                    const openFlow = (link: string | null = null) => setSelected({ tab: t.id, link });
+                    const openCard = () => (asksYou(t) ? setAsking(t.id) : openFlow());
+                    return (
+                      <article
+                        key={t.id}
+                        data-testid="agent-row"
+                        className={cn(
+                          "relative flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg px-2.5 py-2 hover:bg-card",
+                          needsYou(agent) && "bg-state-waiting/8",
                         )}
-                        {control(t)}
-                      </span>
-                      {ins.length + outs.length > 0 && (
-                        <span className="relative z-10 flex basis-full flex-wrap gap-1.5 pl-4">
-                          {ins.map((l) => (
-                            <LinkChip key={`in-${l.id}`} link={l} dir="in" now={now} onClick={() => openFlow(l.id)} />
-                          ))}
-                          {outs.map((l) => (
-                            <LinkChip key={`out-${l.id}`} link={l} dir="out" now={now} onClick={() => openFlow(l.id)} />
-                          ))}
+                      >
+                        <Button
+                          variant="row"
+                          size="row"
+                          type="button"
+                          onClick={openCard}
+                          aria-label={tr("Xem flow của {title}", { title: t.title })}
+                          className="p-0 font-normal hover:bg-transparent grid min-w-0 flex-1 basis-96 cursor-pointer after:absolute after:inset-0 after:rounded-lg after:content-[''] grid-cols-[minmax(6rem,9rem)_minmax(5rem,8rem)_minmax(4rem,12rem)_1fr_auto] items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:grid-cols-[1fr_auto]"
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
+                            <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotOf(t, agent))} />
+                            <span className="truncate text-sm font-medium">{t.title}</span>
+                          </span>
+                          <span className="truncate text-xs text-muted-foreground max-md:hidden">
+                            {worktreeName(t, worktrees) && <span className="mr-1.5">{worktreeName(t, worktrees)}</span>}
+                            <span className="font-mono">{(run && runName(run, jobOf(t)?.job)) || branchOf(t, worktrees) || ""}</span>
+                          </span>
+                          <span className="max-md:hidden">
+                            <Bar states={states} />
+                          </span>
+                          <span
+                            className={cn(
+                              "truncate text-xs max-md:col-span-2 max-md:row-start-2",
+                              needsYou(agent) ? "text-state-waiting" : "text-foreground/85",
+                            )}
+                          >
+                            {note}
+                          </span>
+                          <span className="text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums max-md:col-start-2 max-md:row-start-1">
+                            {timeLabel(t, agent, now)}
+                          </span>
+                        </Button>
+                        <span className="relative z-10 flex items-center gap-2">
+                          <Badge data-testid="row-column" variant={COLUMN_BADGE[columnOf(t)]} className="text-xs">
+                            {tr(COLUMNS.find((c) => c.key === columnOf(t))!.title)}
+                          </Badge>
+                          {listGit(t)}
+                          {permission(t)}
+                          {t.id in queued && (
+                            <Badge variant="shell" title={agent ? queueNote(agent.status) : undefined} className="text-xs">
+                              {tr("1 prompt chờ")}
+                            </Badge>
+                          )}
+                          {control(t)}
                         </span>
-                      )}
-                      <TailLines id={t.id} n={5} className="mt-0 ml-4 basis-full" />
-                    </article>
-                  );
-                })}
-              </section>
-            );
-          })}
+                        {ins.length + outs.length > 0 && (
+                          <span className="relative z-10 flex basis-full flex-wrap gap-1.5 pl-4">
+                            {ins.map((l) => (
+                              <LinkChip key={`in-${l.id}`} link={l} dir="in" now={now} onClick={() => openFlow(l.id)} />
+                            ))}
+                            {outs.map((l) => (
+                              <LinkChip key={`out-${l.id}`} link={l} dir="out" now={now} onClick={() => openFlow(l.id)} />
+                            ))}
+                          </span>
+                        )}
+                        <TailLines id={t.id} n={5} className="mt-0 ml-4 basis-full" />
+                      </article>
+                    );
+                  })}
+                </section>
+              );
+            })}
+        </div>
       </div>
+      {askTab && (
+        <QuestionPane
+          tab={askTab}
+          agent={agents[askTab.id]}
+          sent={isSent(askTab.id)}
+          onAnswer={(...data) => void answer(askTab.id, ...data)}
+          onClose={() => setAsking(null)}
+          onOpen={() => onOpen(askTab)}
+          onFlow={() => (setAsking(null), setSelected({ tab: askTab.id, link: null }))}
+        />
+      )}
     </div>
+  );
+}
+
+/** Allow, always allow and deny, mapped to the prompt's own option numbers. Always is off when the prompt has no such option. */
+function PermissionButtons({ choices, sent, onAnswer }: { choices: PromptChoices | null; sent: boolean; onAnswer: (key: string) => void }) {
+  if (sent) {
+    return (
+      <span className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-muted-foreground">{tr("Đã gửi…")}</span>
+        <Button size="xs" disabled>
+          {tr("Cho phép")}
+        </Button>
+        <Button variant="outline" size="xs" disabled>
+          {tr("Luôn cho phép")}
+        </Button>
+        <Button variant="ghost" size="xs" disabled>
+          {tr("Từ chối")}
+        </Button>
+      </span>
+    );
+  }
+  const always = choices ? choices.always : "2";
+  return (
+    <span className="flex flex-wrap gap-2">
+      <Button size="xs" onClick={() => onAnswer(choices?.allow ?? "1")}>
+        {tr("Cho phép")}
+      </Button>
+      <Button
+        variant="outline"
+        size="xs"
+        disabled={!always}
+        title={always ? undefined : tr("Lời nhắc này không có lựa chọn luôn cho phép")}
+        onClick={() => always && onAnswer(always)}
+      >
+        {tr("Luôn cho phép")}
+      </Button>
+      <Button variant="ghost" size="xs" onClick={() => onAnswer(choices?.deny ?? "\x1b")}>
+        {tr("Từ chối")}
+      </Button>
+    </span>
+  );
+}
+
+/**
+ * Beside the board: what a waiting agent asks, read from its terminal, with its options as buttons and a box for a typed
+ * answer. A typed answer picks the prompt's "Type something" option first when it has one. Esc closes it.
+ */
+function QuestionPane(p: {
+  tab: Tab;
+  agent: AgentInfo | undefined;
+  sent: boolean;
+  onAnswer: (...data: string[]) => void;
+  onClose: () => void;
+  onOpen: () => void;
+  onFlow: () => void;
+}) {
+  const [choices, setChoices] = useState(() => promptChoices(tail(p.tab.id, 30)));
+  const [text, setText] = useState("");
+  useEffect(() => {
+    const timer = setInterval(() => setChoices(promptChoices(tail(p.tab.id, 30))), 1000);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && p.onClose();
+    window.addEventListener("keydown", esc);
+    return () => (clearInterval(timer), window.removeEventListener("keydown", esc));
+  }, [p.tab.id, p.onClose]);
+  const typeKey = choices?.options.find((o) => /type something|^other\b|khác/i.test(o.label))?.key;
+  const send = () => {
+    const t = text.trim();
+    if (!t) return;
+    const paste = `\x1b[200~${t}\x1b[201~`;
+    p.onAnswer(...(typeKey ? [typeKey, paste, "\r"] : [paste, "\r"]));
+    setText("");
+  };
+  const isPermission = !!(choices?.allow && choices.deny) || /permission/i.test(p.agent?.waitingFor ?? "");
+  return (
+    <aside
+      aria-label={tr("Câu hỏi của {title}", { title: p.tab.title })}
+      className="absolute top-3 right-3 bottom-3 z-30 flex w-96 flex-col gap-3 overflow-y-auto rounded-xl border bg-card p-4 shadow-2xl max-sm:inset-0 max-sm:w-full max-sm:rounded-none"
+    >
+      <div className="flex items-start gap-2">
+        <div className="grid min-w-0 gap-0.5">
+          <b className="truncate text-sm">{p.tab.title}</b>
+          <span className="text-xs text-state-waiting">{p.agent?.waitingFor ?? tr("Cần bạn")}</span>
+        </div>
+        <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label={tr("Đóng")} onClick={p.onClose}>
+          <XIcon />
+        </Button>
+      </div>
+      {choices && choices.context.length > 0 && (
+        <pre className="overflow-x-auto rounded-md bg-muted/40 px-2.5 py-2 font-mono text-(length:--text-caption) whitespace-pre-wrap text-muted-foreground">
+          {choices.context.join("\n")}
+        </pre>
+      )}
+      {choices ? (
+        <p className="text-sm font-semibold">{choices.question}</p>
+      ) : (
+        <p className="text-sm text-muted-foreground">{tr("Không đọc được lựa chọn trên terminal. Gõ câu trả lời, hoặc mở terminal.")}</p>
+      )}
+      {p.sent && <span className="text-xs text-muted-foreground">{tr("Đã gửi…")}</span>}
+      {isPermission && <PermissionButtons choices={choices} sent={p.sent} onAnswer={(k) => p.onAnswer(k)} />}
+      {choices && (
+        <div role="group" aria-label={tr("Lựa chọn")} className="grid gap-1.5">
+          {choices.options.map((o) => (
+            <Button
+              key={o.key}
+              variant="outline"
+              size="sm"
+              disabled={p.sent}
+              className="h-auto justify-start py-1.5 text-left whitespace-normal"
+              onClick={() => p.onAnswer(o.key)}
+            >
+              {o.key}. {o.label}
+            </Button>
+          ))}
+        </div>
+      )}
+      <form
+        className="grid gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send();
+        }}
+      >
+        <textarea
+          aria-label={tr("Câu trả lời")}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              send();
+            }
+          }}
+          disabled={p.sent}
+          rows={3}
+          placeholder={tr("Gõ câu trả lời… (Enter gửi)")}
+          className="rounded-md border bg-background px-2.5 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        />
+        <Button type="submit" size="sm" disabled={p.sent || !text.trim()} aria-label={tr("Gửi câu trả lời")}>
+          {tr("Gửi")}
+        </Button>
+      </form>
+      <div className="mt-auto flex gap-2">
+        <Button variant="outline" size="sm" onClick={p.onOpen}>
+          {tr("Mở terminal")}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={p.onFlow}>
+          {tr("Xem flow")}
+        </Button>
+      </div>
+    </aside>
   );
 }
 

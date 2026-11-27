@@ -2686,6 +2686,8 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
     .first()
     .getByRole("button", { name: /^Xem flow của/ })
     .click();
+  // a waiting session opens its question pane; its flow is one click further
+  await page.getByRole("complementary", { name: /^Câu hỏi của/ }).getByRole("button", { name: "Xem flow" }).click();
   await expect(page.getByRole("group", { name: "Luồng" }).getByRole("button", { name: /hba-run/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("section[aria-label] h3")).toHaveText([/Plan/, /Verify/, /Retro/]);
   // A line from the planner to the QA agent that took its result, with an arrow head.
@@ -3916,6 +3918,77 @@ test("a list row orders like the board, and carries the board's column, time, wo
   await expect(review.getByTestId("agent-tail").locator("span")).toHaveText(["l2", "l3", "l4", "l5", "l6"]);
   await review.getByRole("button", { name: "2 file chưa commit · 1 commit chưa push" }).click();
   await expect(page.getByRole("complementary", { name: "Panel thay đổi" })).toBeVisible();
+});
+
+const writes = async (page: Page, id: string) => (await callsTo(page, "pty_write")).filter((c) => c.args.id === id).map((c) => c.args.data);
+
+test("a permission prompt is answered from the card with the options the terminal shows: always and deny by their words, not their place", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null } } });
+  await page.evaluate(() => localStorage.setItem("iketerm.agentsLayout", "board"));
+  await openClaudeTab(page);
+  const id = await spawnedId(page, 1);
+  const prompt = [
+    "Bash command",
+    "  rtk mkdir out",
+    "Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. Yes, and don’t ask again for: rtk mkdir *",
+    "   3. Yes, and switch to auto mode",
+    "   4. No",
+    "",
+    "Esc to cancel",
+  ];
+  await emit(page, `pty-data:${id}`, prompt.join("\r\n"));
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const card = page.locator("main").getByTestId("agent-card");
+  await card.getByRole("button", { name: "Luôn cho phép", exact: true }).click({ timeout: 8000 });
+  await expect.poll(() => writes(page, id)).toEqual(["2"]);
+  // sent: the buttons wait for the agent to move on, so a second click does nothing
+  await expect(card.getByText("Đã gửi…")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Từ chối", exact: true })).toBeDisabled();
+});
+
+test("a prompt with only Yes and No has no always button, and Từ chối picks No", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null } } });
+  await page.evaluate(() => localStorage.setItem("iketerm.agentsLayout", "board"));
+  await openClaudeTab(page);
+  const id = await spawnedId(page, 1);
+  await emit(page, `pty-data:${id}`, ["Do you want to make this edit to a.ts?", "❯ 1. Yes", "  2. No"].join("\r\n"));
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const card = page.locator("main").getByTestId("agent-card");
+  await expect(card.getByRole("button", { name: "Luôn cho phép", exact: true })).toBeDisabled({ timeout: 8000 });
+  await card.getByRole("button", { name: "Từ chối", exact: true }).click();
+  await expect.poll(() => writes(page, id)).toEqual(["2"]);
+});
+
+test("clicking a waiting card opens the question pane beside the board: it shows what is asked, picks an option, or types an answer", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "waiting", waitingFor: "Which database?", sessionId: "a", name: null } } });
+  await page.evaluate(() => localStorage.setItem("iketerm.agentsLayout", "board"));
+  await openClaudeTab(page);
+  const id = await spawnedId(page, 1);
+  await emit(
+    page,
+    `pty-data:${id}`,
+    ["⏺ I need one choice before I go on.", "Which database should we use?", "❯ 1. Postgres", "  2. SQLite", "  3. Type something."].join("\r\n"),
+  );
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page
+    .locator("main")
+    .getByTestId("agent-card")
+    .getByRole("button", { name: /^Xem flow của/ })
+    .click({ timeout: 8000 });
+  const pane = page.getByRole("complementary", { name: /^Câu hỏi của/ });
+  await expect(pane).toContainText("Which database should we use?");
+  // the board stays in sight beside the pane
+  await expect(page.locator("main").getByRole("region", { name: "Cần bạn", exact: true })).toBeVisible();
+  // typing an answer picks "Type something." first, then pastes the text and sends it
+  await pane.getByRole("textbox", { name: "Câu trả lời" }).fill("Use the one we have");
+  await pane.getByRole("button", { name: "Gửi câu trả lời" }).click();
+  await expect.poll(() => writes(page, id)).toEqual(["3", "\x1b[200~Use the one we have\x1b[201~", "\r"]);
+  await expect(pane.getByText("Đã gửi…")).toBeVisible();
+  await expect(pane.getByRole("button", { name: "2. SQLite" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(pane).toBeHidden();
 });
 
 const workflowItem = (name: string, whenToUse: string) => ({
