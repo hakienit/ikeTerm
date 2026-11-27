@@ -3714,7 +3714,11 @@ test("the Agents board sorts sessions into four state columns, with --bg session
   await probe.getByRole("button", { name: "Dừng phiên probe" }).click();
   await answer(page, true);
   await expect.poll(async () => (await callsTo(page, "background_session_stop")).map((c) => c.args)).toEqual([{ id: "75d84dc0", pid: null }]);
-  await review.getByRole("button", { name: "2 file chưa commit · 1 commit chưa push" }).click();
+  // the chip stays inside its card, however narrow the column
+  const chip = review.getByRole("button", { name: "2 file chưa commit · 1 commit chưa push" });
+  const [cardBox, chipBox] = [await review.getByTestId("agent-card").boundingBox(), await chip.boundingBox()];
+  expect(chipBox!.x + chipBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width);
+  await chip.click();
   await expect(page.getByRole("complementary", { name: "Panel thay đổi" })).toBeVisible();
 });
 

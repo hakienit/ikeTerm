@@ -432,3 +432,13 @@ test("b9 open terminal", async ({ page }) => {
   );
   await page.screenshot({ path: `${OUT}/16-b9-open${SUF}.png`, clip: { x: 280, y: 130, width: 1080, height: 360 } });
 });
+
+// B10: the changes chip on a card waiting for review (kept as it is)
+test("b10 changes chip", async ({ page }) => {
+  await scene(page);
+  await agents(page);
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, column(page, "Chờ review").getByRole("button", { name: /file chưa commit/ }));
+  await page.screenshot({ path: `${OUT}/17-b10-changes${SUF}.png`, clip: { x: 280, y: 130, width: 1080, height: 360 } });
+});

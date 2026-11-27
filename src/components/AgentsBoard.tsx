@@ -629,7 +629,7 @@ export function AgentsBoard(props: Props) {
               </Badge>
             )}
             {git && (
-              <Badge asChild variant="shell" className="cursor-pointer hover:bg-state-shell/25">
+              <Badge asChild variant="shell" className="h-auto max-w-full cursor-pointer justify-start rounded-md text-left whitespace-normal hover:bg-state-shell/25">
                 <button type="button" onClick={() => props.onChanges?.(t)} title={tr("Mở panel Thay đổi")}>
                   {gitNote(git)}
                 </button>
