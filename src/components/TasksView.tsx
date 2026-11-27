@@ -456,7 +456,7 @@ export function TasksView({
               </Surface>
             ))}
             <div role="region" aria-label={tr("Phiên chưa gắn việc")} className="rounded-xl bg-card/60 p-1.5">
-              <h3 className="flex items-center gap-2 px-2 py-1.5 text-(length:--text-compact) font-semibold">
+              <h3 className="sticky top-[3.25rem] z-10 flex items-center gap-2 rounded-lg bg-card px-2 py-1.5 text-(length:--text-compact) font-semibold">
                 {tr("Phiên chưa gắn việc")}
                 <span className="ml-auto font-normal text-muted-foreground">{loose.length}</span>
               </h3>
@@ -526,7 +526,7 @@ export function TasksView({
                   }}
                   className={cn("rounded-xl bg-card/60 p-1.5", over === col.id && "outline-2 outline-dashed outline-ring bg-ring/8")}
                 >
-                  <h3 className="flex items-center gap-2 px-2 py-1.5 text-(length:--text-compact) font-semibold">
+                  <h3 className="sticky top-[3.25rem] z-10 flex items-center gap-2 rounded-lg bg-card px-2 py-1.5 text-(length:--text-compact) font-semibold">
                     {tr(col.name)}
                     <span className="ml-auto font-normal text-muted-foreground">{list.length}</span>
                   </h3>
