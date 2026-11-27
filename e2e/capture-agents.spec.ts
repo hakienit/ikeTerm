@@ -22,7 +22,7 @@ const bold = (s: string) => `\x1b[1m${s}${R}`;
 const wfAgent = (agentType: string, description: string, phase: string, state: string, lastTool: string | null = null) => ({
   id: `${agentType}-${phase}`,
   agentType,
-  description,
+  label: description,
   phase,
   state,
   model: "claude-sonnet-5-5",
@@ -602,4 +602,61 @@ test("f1 flow header", async ({ page }) => {
   await page.mouse.move(1, 1);
   await mark(page, head.getByText("feat/login"), head.getByText("1 prompt chờ"));
   await page.screenshot({ path: `${OUT}/23-f1-header${SUF}.png`, clip: { x: 280, y: 60, width: 1080, height: 120 } });
+});
+
+/** Opens the flow of the session that runs the ticket-delivery Workflow (it waits for the user, so through its question pane). */
+async function workflowFlow(page: Page) {
+  await scene(page, { jobs: null });
+  await agents(page);
+  await page
+    .getByRole("article", { name: "Giao ticket HBA-412" })
+    .getByRole("button", { name: /^Xem flow của/ })
+    .click();
+  const pane = page.getByRole("complementary", { name: /^Câu hỏi của/ });
+  if (await pane.count()) await pane.getByRole("button", { name: "Xem flow" }).click();
+  await expect(page.getByRole("group", { name: "Luồng" })).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+}
+
+// F2–F6: the flow of a session that runs a Workflow
+test("f2 to f6 workflow flow", async ({ page }) => {
+  await workflowFlow(page);
+  await mark(page, page.getByRole("group", { name: "Luồng" }));
+  await page.screenshot({ path: `${OUT}/24-f2-runs${SUF}.png`, clip: { x: 280, y: 60, width: 1080, height: 140 } });
+  await unmark(page);
+  await mark(
+    page,
+    page
+      .locator("section[aria-label]")
+      .filter({ has: page.locator("h3") })
+      .first()
+      .locator(".."),
+  );
+  await page.screenshot({ path: `${OUT}/25-f3-phases${SUF}.png`, clip: { x: 280, y: 180, width: 1080, height: 300 } });
+  await unmark(page);
+  await mark(page, page.getByText("chuyển kết quả").locator(".."));
+  await page.screenshot({ path: `${OUT}/27-f6-lines${SUF}.png`, clip: { x: 280, y: 180, width: 1080, height: 640 } });
+  await unmark(page);
+  // F5: a card picked: its details in the drawer
+  await page.getByTestId("flow-card").first().click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("complementary", { name: "Chi tiết" }));
+  await page.screenshot({ path: `${OUT}/26-f5-card${SUF}.png` });
+});
+
+// F4: the flow of a session with no Workflow: a column per prompt
+test("f4 prompt flow", async ({ page }) => {
+  await scene(page, { jobs: null });
+  await agents(page);
+  await page
+    .getByRole("article", { name: "Sửa bộ lọc ngày" })
+    .getByRole("button", { name: /^Xem flow của/ })
+    .click();
+  await expect(page.getByTestId("flow-card").first()).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByTestId("flow-card").first().locator(".."));
+  await page.screenshot({ path: `${OUT}/28-f4-prompts${SUF}.png`, clip: { x: 280, y: 60, width: 1080, height: 520 } });
 });
