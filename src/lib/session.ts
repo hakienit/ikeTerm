@@ -1,4 +1,4 @@
-import { mapTree, type PaneNode } from "@/lib/paneTree";
+import { mapTree, type PaneNode } from "./paneTree.ts";
 import type { AgentInfo, Tab } from "@/types";
 
 /** What is saved about a tab, enough to open it again. */
