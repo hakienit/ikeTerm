@@ -3,7 +3,11 @@
  * A row's right-click menu copies the hash, makes a branch from it, asks Claude to explain it, or reverts it. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Copy, GitBranchPlus, MessageSquareText, Undo2 } from "lucide-react";
+import { ChevronRight, Copy, Ellipsis, GitBranchPlus, MessageSquareText, Tag as TagIcon, Undo2 } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Label } from "@/components/ui/label";
 import { elapsed, useNow } from "@/components/AgentStatus";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { Button } from "@/components/ui/button";
@@ -18,6 +22,7 @@ import type { ChangesState } from "@/components/changes/ChangesPanel";
 import { FileIcon, diffBody } from "@/components/changes/common";
 
 type Commit = { hash: string; parents: string[]; author: string; at: number; subject: string; refs: string[] };
+type Tag = { name: string; hash: string; subject: string };
 type CommitDetail = {
   hash: string;
   parents: string[];
@@ -88,6 +93,23 @@ export function HistoryList({ c }: { c: ChangesState }) {
   const [height, setHeight] = useState(600);
   const box = useRef<HTMLDivElement>(null);
   const now = useNow();
+  const [tags, setTags] = useState<Tag[]>([]);
+  const [tagsOpen, setTagsOpen] = useState(false);
+  /** The commit a new tag goes on, while the tag dialog is open. */
+  const [tagging, setTagging] = useState<Commit | null>(null);
+  useEffect(() => {
+    if (!path) return;
+    invoke<Tag[]>("git_tags", { path }).then(setTags, () => setTags([]));
+  }, [path, reload]);
+  async function deleteTag(t: Tag, remote: boolean) {
+    const ok = await confirmDialog(
+      remote
+        ? tr("Xoá tag {name} ở máy này và trên origin?", { name: t.name })
+        : tr("Xoá tag {name} ở máy này? Tag trên origin (nếu có) giữ nguyên.", { name: t.name }),
+      { title: tr("Xoá tag"), kind: "warning", okLabel: tr("Xoá tag"), cancelLabel: tr("Hủy") },
+    );
+    if (ok) await act("tag-delete", "git_tag_delete", { name: t.name, remote }, () => toast.success(tr("Đã xoá tag {name}.", { name: t.name })));
+  }
   // The search runs a moment after typing stops.
   useEffect(() => {
     const t = setTimeout(() => setQ(query.trim()), 250);
@@ -148,6 +170,54 @@ export function HistoryList({ c }: { c: ChangesState }) {
           </span>
         </div>
       )}
+      {tags.length > 0 && (
+        <section aria-label="Tag" className="shrink-0 border-b px-2 py-1 text-xs">
+          <button
+            type="button"
+            aria-expanded={tagsOpen}
+            className="flex w-full items-center gap-1.5 py-0.5 text-(length:--text-2xs) font-semibold tracking-[0.07em] text-muted-foreground uppercase"
+            onClick={() => setTagsOpen((v) => !v)}
+          >
+            <ChevronRight className={cn("size-3 transition-transform", tagsOpen && "rotate-90")} />
+            Tag
+            <span className="tabular-nums">{tags.length}</span>
+          </button>
+          {tagsOpen && (
+            <ul className="flex max-h-40 flex-col overflow-y-auto pb-1">
+              {tags.map((t) => (
+                <li key={t.name} className="flex items-center gap-2 rounded-md px-1 hover:bg-sidebar-accent/50">
+                  <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-left" onClick={() => setShownCommit(t.hash)}>
+                    <TagIcon className="size-3 shrink-0 text-state-waiting" />
+                    <span className="shrink-0 font-medium">{t.name}</span>
+                    <span className="min-w-0 flex-1 truncate text-muted-foreground">{t.subject}</span>
+                    <span className="shrink-0 font-mono text-(length:--text-2xs) text-muted-foreground">{t.hash.slice(0, 7)}</span>
+                  </button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon-xs" aria-label={tr("Thao tác cho tag {name}", { name: t.name })} disabled={running !== null}>
+                        <Ellipsis />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem
+                        onSelect={() =>
+                          void act("tag-push", "git_tag_push", { name: t.name }, () => toast.success(tr("Đã push tag {name}.", { name: t.name })))
+                        }
+                      >
+                        {tr("Push lên origin")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => void deleteTag(t, false)}>{tr("Xoá ở máy này")}</DropdownMenuItem>
+                      <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => void deleteTag(t, true)}>
+                        {tr("Xoá cả trên origin")}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
       <div className="flex shrink-0 items-center gap-2 border-b p-2">
         <Input
           value={query}
@@ -206,6 +276,10 @@ export function HistoryList({ c }: { c: ChangesState }) {
                     <GitBranchPlus />
                     {tr("Tạo branch từ commit này…")}
                   </ContextMenuItem>
+                  <ContextMenuItem onSelect={() => setTagging(cm)}>
+                    <TagIcon />
+                    {tr("Tạo tag…")}
+                  </ContextMenuItem>
                   <ContextMenuItem
                     onSelect={() => onAskClaude(`Explain commit ${cm.hash} ("${cm.subject}"): what it changes and why. Read it with git show ${cm.hash}.`)}
                   >
@@ -224,7 +298,76 @@ export function HistoryList({ c }: { c: ChangesState }) {
         </div>
         {loading && <p className="px-4 py-2 text-xs text-muted-foreground">{tr("Đang tải…")}</p>}
       </div>
+      {tagging && (
+        <TagDialog
+          commit={tagging}
+          taken={tags.map((t) => t.name)}
+          onClose={() => setTagging(null)}
+          onCreate={(name, message) => {
+            const hash = tagging.hash;
+            setTagging(null);
+            void act("tag", "git_tag_create", { name, hash, message }, () => toast.success(tr("Đã tạo tag {name}.", { name })));
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** A tag on one commit: lightweight, or annotated when a note is given. */
+function TagDialog({
+  commit,
+  taken,
+  onCreate,
+  onClose,
+}: {
+  commit: Commit;
+  taken: string[];
+  onCreate: (name: string, message: string | null) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [note, setNote] = useState("");
+  const [annotated, setAnnotated] = useState(false);
+  const clash = taken.includes(name.trim());
+  const ok = name.trim() !== "" && !clash && (!annotated || note.trim() !== "");
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{tr("Tạo tag")}</DialogTitle>
+        </DialogHeader>
+        <p className="truncate text-xs text-muted-foreground">
+          <span className="font-mono">{commit.hash.slice(0, 8)}</span> {commit.subject}
+        </p>
+        <form
+          className="grid gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ok) onCreate(name.trim(), annotated ? note.trim() : null);
+          }}
+        >
+          <div className="grid gap-1.5">
+            <Label htmlFor="tag-name">{tr("Tên tag")}</Label>
+            <Input id="tag-name" autoFocus placeholder="v1.2.0" value={name} onChange={(e) => setName(e.target.value)} />
+            {clash && <p className="text-xs text-destructive">{tr("Đã có tag {name}", { name: name.trim() })}</p>}
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={annotated} onCheckedChange={(v) => setAnnotated(v === true)} />
+            {tr("Kèm ghi chú (annotated tag)")}
+          </label>
+          {annotated && <Input aria-label={tr("Ghi chú tag")} value={note} onChange={(e) => setNote(e.target.value)} />}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              {tr("Hủy")}
+            </Button>
+            <Button type="submit" disabled={!ok}>
+              {tr("Tạo tag")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

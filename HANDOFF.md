@@ -11,7 +11,7 @@
 - **Bước 5:** merge 3 cột (`changes/MergeView.tsx`, `lib/conflicts.ts` + check): chọn từng đoạn hoặc sửa tay, Lưu và stage (`git_write_resolved`, chỉ ghi file có sẵn trong worktree, từ chối khi còn dấu conflict).
 - **Bước 6:** thẻ History (`changes/History.tsx`, `lib/commitGraph.ts` + check, Rust `git/history.rs`): đồ thị SVG, 200 commit một lượt, cuộn ảo, tìm message/tác giả/hash bằng git, chi tiết commit + diff, chuột phải: chép hash, tạo branch từ commit, nhờ Claude giải thích, revert (conflict thì tự huỷ).
 - **Bước 7:** Blame (cột bật/tắt, bấm mở commit), Lịch sử file (`git log --follow`, chip bỏ lọc), So sánh với… (`git_compare`, kiểu PR từ điểm rẽ).
-- **Kế tiếp:** bước 8 (rebase, nhánh remote, tag), hỏi spec trước.
+- **Bước 8 (xong, Source Control đủ 8/8):** Rebase lên… (thường hoặc interactive: pick/reword/squash/fixup/drop, kéo đổi thứ tự; `git/rebase.rs` chép kế hoạch qua `GIT_SEQUENCE_EDITOR=cp`, reword qua `exec git commit --amend -F`), thanh "Đang rebase" (Huỷ/Bỏ qua/Tiếp tục), checkout và xoá nhánh remote, Push --force-with-lease (hỏi lại), Tag trong thẻ History (tạo thường/annotated, push, xoá ở máy hoặc cả origin). Chưa thử trên Windows (`cp` dựa vào `sh` của Git for Windows).
 - **Lưu ý e2e:** Playwright dùng lại Vite ở cổng 1420; nếu một worktree khác đang chạy Vite ở đó, test chạy nhầm code của worktree kia. Chạy với config riêng (Vite cổng khác, `reuseExistingServer: false`) khi nghi ngờ.
 
 ## Mới nhất (2026-11-27 tối): Source Control bước 1–3

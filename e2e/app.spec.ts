@@ -1195,7 +1195,7 @@ test("the Sync button shows what is ahead and behind, pulls then pushes, asks re
   await expect(ask).toHaveCount(0);
   // Fetch, Pull and Push one by one from the menu next to it
   await page.getByRole("button", { name: "Thao tác đồng bộ khác" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Fetch", "Pull", "Push"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Fetch", "Pull", "Push", "Push --force-with-lease…"]);
   await page.getByRole("menuitem", { name: "Fetch" }).click();
   // a branch never pushed is published
   await setFake(page, { branches: { current: "t1", local: ["main", "t1"], merging: false, upstream: null, ahead: null, behind: null } });
@@ -1392,6 +1392,101 @@ test("blame names who changed each line and opens its commit, file history follo
   await expect(dialog).toContainText("main có 2 commit mà t1 chưa có; t1 có 1 commit");
   await dialog.getByRole("button", { name: "src/auth.ts" }).click();
   await expect(dialog.getByLabel("Diff src/auth.ts")).toContainText("+b only here");
+});
+
+test("rebase plain or as a reordered plan, the rebasing note goes on or aborts, remote branches check out or go, force-with-lease asks, and tags are made, pushed and deleted", async ({
+  page,
+}) => {
+  const H = (c: string) => c.repeat(40);
+  await boot(page);
+  await setFake(page, {
+    branches: { current: "main", local: ["main", "t1"], merging: false, rebasing: false, upstream: "origin/main", ahead: 0, behind: 0 },
+    remoteBranches: ["origin/main", "origin/feat"],
+    rebaseCommits: [
+      { hash: H("a"), parents: [], author: "t", at: 0, subject: "add a", refs: [] },
+      { hash: H("b"), parents: [], author: "t", at: 0, subject: "typo", refs: [] },
+      { hash: H("c"), parents: [], author: "t", at: 0, subject: "debug log", refs: [] },
+    ],
+    commits: [{ hash: H("a"), parents: [], author: "t", at: Date.now(), subject: "add a", refs: [] }],
+  });
+  await openChanges(page);
+  const branchMenu = async (item: string) => {
+    await page.getByRole("button", { name: /^Branch hiện tại/ }).click();
+    await page.getByRole("menuitem", { name: item }).click();
+  };
+  // an interactive plan: the debug commit dropped, the typo folded into the first, moved by the arrows
+  await branchMenu("Rebase lên…");
+  await page.getByRole("menu").last().getByRole("menuitem", { name: "t1" }).click();
+  const dialog = page.getByRole("dialog", { name: "Rebase main lên t1" });
+  await expect(dialog).toContainText("3 commit");
+  await dialog.getByRole("checkbox", { name: /Sắp xếp lại/ }).check();
+  const plan = dialog.getByRole("list", { name: "Kế hoạch rebase" });
+  await pick(plan.getByRole("combobox", { name: `Hành động cho ${H("b").slice(0, 7)}` }), "fixup");
+  await pick(plan.getByRole("combobox", { name: `Hành động cho ${H("c").slice(0, 7)}` }), "drop");
+  // fixup first is refused
+  await plan.getByRole("listitem").nth(1).getByRole("button", { name: "Lên trên" }).click();
+  await expect(dialog).toContainText("Commit đầu không gộp vào đâu được.");
+  await expect(dialog.getByRole("button", { name: "Rebase", exact: true })).toBeDisabled();
+  await plan.getByRole("listitem").first().getByRole("button", { name: "Xuống dưới" }).click();
+  await dialog.getByRole("button", { name: "Rebase", exact: true }).click();
+  await expect
+    .poll(async () => (await callsTo(page, "git_rebase")).map((c) => c.args))
+    .toEqual([
+      {
+        path: "/r/app",
+        onto: "t1",
+        plan: [
+          { action: "pick", hash: H("a"), message: null },
+          { action: "fixup", hash: H("b"), message: null },
+          { action: "drop", hash: H("c"), message: null },
+        ],
+      },
+    ]);
+  // a plain rebase that stops: the note offers abort, skip and continue
+  await setFake(page, { rebaseConflict: true });
+  await branchMenu("Rebase lên…");
+  await page.getByRole("menu").last().getByRole("menuitem", { name: "origin/main" }).click();
+  await page.getByRole("dialog", { name: "Rebase main lên origin/main" }).getByRole("button", { name: "Rebase", exact: true }).click();
+  const note = page.getByRole("status", { name: "Đang rebase" });
+  await expect(note).toBeVisible({ timeout: 8000 });
+  expect((await callsTo(page, "git_rebase")).at(-1)!.args.plan).toBe(null);
+  await note.getByRole("button", { name: "Huỷ rebase" }).click();
+  await expect(note).toHaveCount(0, { timeout: 8000 });
+  // remote branches: check one out, delete one on the remote (asked)
+  await branchMenu("Branch remote");
+  await page.getByRole("menu").last().getByRole("menuitem", { name: "origin/feat" }).first().click();
+  await expect.poll(async () => (await callsTo(page, "git_checkout_remote")).map((c) => c.args.remote)).toEqual(["origin/feat"]);
+  await branchMenu("Branch remote");
+  await page.getByRole("menu").last().getByRole("menuitem", { name: "origin/feat" }).last().click();
+  expect(await answer(page, true)).toContain("origin/feat");
+  await expect.poll(async () => (await callsTo(page, "git_delete_remote_branch")).length).toBe(1);
+  // force-with-lease asks first
+  await page.getByRole("button", { name: "Thao tác đồng bộ khác" }).click();
+  await page.getByRole("menuitem", { name: "Push --force-with-lease…" }).click();
+  expect(await answer(page, true)).toContain("--force-with-lease");
+  await expect.poll(async () => (await callsTo(page, "git_push_force")).length).toBe(1);
+  // tags: made from a commit's menu, then pushed and deleted from the Tag group
+  const panel = page.getByRole("complementary", { name: "Panel thay đổi" });
+  await panel.getByRole("button", { name: "History", exact: true }).click();
+  await panel.getByRole("list", { name: "Lịch sử commit" }).getByRole("listitem", { name: "add a" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Tạo tag…" }).click();
+  const tagDialog = page.getByRole("dialog", { name: "Tạo tag" });
+  await tagDialog.getByLabel("Tên tag").fill("v1.0");
+  await tagDialog.getByRole("checkbox", { name: /annotated/ }).check();
+  await tagDialog.getByLabel("Ghi chú tag").fill("first release");
+  await tagDialog.getByRole("button", { name: "Tạo tag" }).click();
+  await expect
+    .poll(async () => (await callsTo(page, "git_tag_create")).map((c) => c.args))
+    .toEqual([{ path: "/r/app", name: "v1.0", hash: H("a"), message: "first release" }]);
+  const tags = panel.getByRole("region", { name: "Tag" });
+  await tags.getByRole("button", { name: /Tag/ }).first().click();
+  await tags.getByRole("button", { name: "Thao tác cho tag v1.0" }).click();
+  await page.getByRole("menuitem", { name: "Push lên origin" }).click();
+  await expect.poll(async () => (await callsTo(page, "git_tag_push")).map((c) => c.args.name)).toEqual(["v1.0"]);
+  await tags.getByRole("button", { name: "Thao tác cho tag v1.0" }).click();
+  await page.getByRole("menuitem", { name: "Xoá cả trên origin" }).click();
+  expect(await answer(page, true)).toContain("origin");
+  await expect.poll(async () => (await callsTo(page, "git_tag_delete")).map((c) => c.args)).toEqual([{ path: "/r/app", name: "v1.0", remote: true }]);
 });
 
 test("the three-column merge settles each conflict with mine, theirs, both or an edit, and saves the file staged only once all are picked", async ({

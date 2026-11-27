@@ -10,6 +10,7 @@ mod checks;
 mod commit;
 mod diff;
 mod history;
+mod rebase;
 mod stash;
 mod worktrees;
 #[cfg(test)]
@@ -22,6 +23,7 @@ pub use checks::*;
 pub use commit::*;
 pub use diff::*;
 pub use history::*;
+pub use rebase::*;
 pub use stash::*;
 pub use worktrees::*;
 
@@ -38,7 +40,17 @@ const SAFE: [&str; 2] = ["-c", "core.fsmonitor=false"];
 
 /// Like `git`, but stdout comes back untouched. A patch needs its trailing whitespace and non-UTF-8 bytes.
 fn git_bytes(path: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+    git_bytes_env(path, args, &[])
+}
+
+/// Like `git`, with extra environment variables: a rebase is steered through `GIT_SEQUENCE_EDITOR` and `GIT_EDITOR`.
+fn git_env(path: &str, args: &[&str], env: &[(&str, &str)]) -> Result<String, String> {
+    git_bytes_env(path, args, env).map(|out| String::from_utf8_lossy(&out).trim_end().to_owned())
+}
+
+fn git_bytes_env(path: &str, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, String> {
     let mut cmd = Command::new("git");
+    cmd.envs(env.iter().copied());
     crate::platform::hide_window(&mut cmd);
     cmd.args(["-C", path]).args(SAFE).args(args);
     if let Some(p) = login_path() {

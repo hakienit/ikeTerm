@@ -61,6 +61,8 @@ export type Branches = {
   current: string | null;
   local: string[];
   merging: boolean;
+  /** A rebase stopped (on conflicts, or to edit) and waits for continue, skip or abort. */
+  rebasing: boolean;
   /** The branch it tracks, like `origin/main`; null before the first push. */
   upstream: string | null;
   /** Commits only here, and only on the upstream, as of the last fetch; null without an upstream. */

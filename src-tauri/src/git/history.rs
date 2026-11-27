@@ -40,7 +40,7 @@ pub struct CommitDetail {
 
 const FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%ct%x1f%s%x1f%D%x1e";
 
-fn parse_log(out: &str) -> Vec<Commit> {
+pub(super) fn parse_log(out: &str) -> Vec<Commit> {
     out.split('\x1e')
         .filter_map(|rec| {
             let mut f = rec.trim_start_matches('\n').split('\x1f');

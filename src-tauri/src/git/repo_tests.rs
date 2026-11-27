@@ -735,3 +735,99 @@ fn blame_names_each_line_and_file_history_follows_renames_and_branches_compare_f
     assert!(git_compare(p.into(), "nope".into()).is_err());
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn rebase_plain_and_interactive_remote_branches_force_with_lease_and_tags() {
+    let base = std::env::temp_dir().join(format!("iketerm-rebase-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (remote, repo) = (base.join("remote.git"), base.join("repo"));
+    fs::create_dir_all(&repo).unwrap();
+    run(&base, &["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]);
+    run(&repo, &["init", "-q", "-b", "main"]);
+    run(&repo, &["config", "user.name", "t"]);
+    run(&repo, &["config", "user.email", "t@t"]);
+    run(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    let p = repo.to_str().unwrap();
+    let commit = |file: &str, text: &str, msg: &str| {
+        fs::write(repo.join(file), text).unwrap();
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", msg]);
+    };
+    let log = || git(p, &["log", "--format=%s", "main..HEAD"]).unwrap().lines().map(str::to_owned).collect::<Vec<_>>();
+    commit("base.txt", "b\n", "base");
+    run(&repo, &["switch", "-q", "-c", "feat"]);
+    commit("a.txt", "a\n", "add a");
+    commit("a.txt", "a2\n", "typo");
+    commit("dbg.txt", "x\n", "debug log");
+    run(&repo, &["switch", "-q", "main"]);
+    commit("m.txt", "m\n", "main moves");
+    run(&repo, &["switch", "-q", "feat"]);
+
+    // the commits a rebase would replay, oldest first
+    let todo = git_rebase_commits(p.into(), "main".into()).unwrap();
+    assert_eq!(todo.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["add a", "typo", "debug log"]);
+    let h = |i: usize| todo[i].hash.clone();
+    let step = |action: &str, i: usize, message: Option<&str>| RebaseStep { action: action.into(), hash: h(i), message: message.map(str::to_owned) };
+
+    // bad plans are refused before git runs
+    assert!(git_rebase(p.into(), "main".into(), Some(vec![step("squash", 0, None)])).is_err(), "nothing to squash into");
+    assert!(git_rebase(p.into(), "main".into(), Some(vec![step("exec", 0, None)])).is_err(), "unknown action");
+    assert!(git_rebase(p.into(), "main".into(), Some(vec![RebaseStep { action: "pick".into(), hash: "abcd1234".into(), message: None }])).is_err(), "a commit not in the range");
+    assert!(git_rebase(p.into(), "--exec=x".into(), None).is_err(), "only a branch");
+
+    // interactive: reword the first, fold the typo into it, drop the debug commit
+    git_rebase(p.into(), "main".into(), Some(vec![step("reword", 0, Some("add a, done")), step("fixup", 1, None), step("drop", 2, None)])).unwrap();
+    assert_eq!(log(), ["add a, done"]);
+    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "a2\n");
+    assert!(!repo.join("dbg.txt").exists());
+    assert!(repo.join("m.txt").exists(), "now on top of main");
+    assert!(!branches(p).unwrap().rebasing);
+
+    // a plain rebase that stops on a conflict: rebasing shows, abort goes back
+    run(&repo, &["switch", "-q", "main"]);
+    commit("a.txt", "main's a\n", "main edits a");
+    run(&repo, &["switch", "-q", "feat"]);
+    assert!(git_rebase(p.into(), "main".into(), None).is_err());
+    assert!(branches(p).unwrap().rebasing);
+    git_rebase_abort(p.into()).unwrap();
+    assert!(!branches(p).unwrap().rebasing);
+    // again, settled with theirs, then continued
+    assert!(git_rebase(p.into(), "main".into(), None).is_err());
+    git_resolve(p.into(), "a.txt".into(), "theirs".into()).unwrap();
+    git_rebase_continue(p.into()).unwrap();
+    assert!(!branches(p).unwrap().rebasing);
+
+    // remote branches: push, check one out as a local branch, force-with-lease after a rewrite, delete on origin
+    run(&repo, &["push", "-q", "-u", "origin", "main", "feat"]);
+    run(&repo, &["switch", "-q", "main"]);
+    run(&repo, &["branch", "-q", "-D", "feat"]);
+    git_fetch(p.into()).unwrap();
+    git_checkout_remote(p.into(), "origin/feat".into()).unwrap();
+    assert_eq!(branches(p).unwrap().current.as_deref(), Some("feat"));
+    assert!(git_checkout_remote(p.into(), "origin/feat".into()).is_err(), "a local feat is there now");
+    run(&repo, &["commit", "-q", "--amend", "-m", "rewritten"]);
+    assert!(git_push(p.into()).is_err(), "a plain push is refused after a rewrite");
+    git_push_force(p.into()).unwrap();
+    assert_eq!(git(p, &["log", "-1", "--format=%s", "origin/feat"]).unwrap(), "rewritten");
+    run(&repo, &["switch", "-q", "main"]);
+    git_delete_remote_branch(p.into(), "origin/feat".into()).unwrap();
+    git_fetch(p.into()).unwrap();
+    assert!(!git(p, &["branch", "-r"]).unwrap().contains("origin/feat"));
+    assert!(git_delete_remote_branch(p.into(), "main".into()).is_err(), "only a remote branch");
+
+    // tags: create (plain and with a note), list, push, delete here and on origin
+    let head = git(p, &["rev-parse", "HEAD"]).unwrap();
+    git_tag_create(p.into(), "v1".into(), head.clone(), None).unwrap();
+    git_tag_create(p.into(), "v2".into(), head.clone(), Some("second".into())).unwrap();
+    assert!(git_tag_create(p.into(), "v1".into(), head.clone(), None).is_err(), "taken");
+    assert!(git_tag_create(p.into(), "-x".into(), head.clone(), None).is_err(), "bad name");
+    let tags = git_tags(p.into()).unwrap();
+    assert_eq!(tags.iter().map(|t| (t.name.as_str(), t.hash == head)).collect::<Vec<_>>(), [("v1", true), ("v2", true)]);
+    git_tag_push(p.into(), "v1".into()).unwrap();
+    assert!(git(p, &["ls-remote", "--tags", "origin"]).unwrap().contains("refs/tags/v1"));
+    git_tag_delete(p.into(), "v1".into(), true).unwrap();
+    assert!(!git(p, &["ls-remote", "--tags", "origin"]).unwrap().contains("refs/tags/v1"));
+    git_tag_delete(p.into(), "v2".into(), false).unwrap();
+    assert!(git_tags(p.into()).unwrap().is_empty());
+    fs::remove_dir_all(&base).unwrap();
+}

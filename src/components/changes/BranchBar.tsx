@@ -9,13 +9,16 @@ import {
   CloudUpload,
   GitBranch,
   GitBranchPlus,
+  Cloud,
   GitCompareArrows,
+  GitPullRequestArrow,
   GitMerge,
   PencilLine,
   RefreshCw,
   Trash2,
 } from "lucide-react";
 import { CompareDialog } from "@/components/changes/CompareDialog";
+import { RebaseDialog } from "@/components/changes/RebaseDialog";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { PickSelect } from "@/components/PickSelect";
 import { Button } from "@/components/ui/button";
@@ -60,6 +63,8 @@ export function BranchBar({ c }: { c: ChangesState }) {
   const [remotes, setRemotes] = useState<string[]>([]);
   /** The branch the current one is compared with, while the compare dialog is open. */
   const [comparing, setComparing] = useState<string | null>(null);
+  /** The branch the current one is rebased onto, while the rebase dialog is open. */
+  const [rebaseOnto, setRebaseOnto] = useState<string | null>(null);
 
   useEffect(() => {
     if (!path) return;
@@ -77,6 +82,30 @@ export function BranchBar({ c }: { c: ChangesState }) {
   if (!path) return null;
   const pull = (how: PullHow | null) => act("pull", "git_pull", { how }, () => toast.success(tr("Đã pull.")));
   const push = () => act("push", "git_push", {}, () => toast.success(tr("Đã push.")));
+  const loadRemotes = (open: boolean) => {
+    if (open) void invoke<string[]>("git_remote_branches", { path }).then(setRemotes, () => setRemotes([]));
+  };
+  async function pushForce() {
+    const ok = await confirmDialog(
+      tr(
+        "Đẩy đè {upstream} bằng lịch sử ở máy này? Chỉ chạy khi remote vẫn đúng như lần fetch cuối (--force-with-lease); commit người khác vừa đẩy sẽ không bị mất.",
+        {
+          upstream: branches?.upstream ?? "origin",
+        },
+      ),
+      { title: "Push --force-with-lease", kind: "warning", okLabel: tr("Đẩy đè"), cancelLabel: tr("Hủy") },
+    );
+    if (ok) await act("push", "git_push_force", {}, () => toast.success(tr("Đã push.")));
+  }
+  async function deleteRemote(r: string) {
+    const ok = await confirmDialog(tr("Xoá branch {branch} trên remote? Người khác sẽ không thấy nó nữa.", { branch: r }), {
+      title: tr("Xoá branch remote"),
+      kind: "warning",
+      okLabel: tr("Xoá trên remote"),
+      cancelLabel: tr("Hủy"),
+    });
+    if (ok) await act("delete-remote", "git_delete_remote_branch", { remote: r }, () => toast.success(tr("Đã xoá {branch} trên remote.", { branch: r })));
+  }
   /** Pull what is behind, then push what is ahead. Split branches need a rebase or a merge: the kept answer, else ask. */
   async function sync() {
     if (!branches) return;
@@ -152,11 +181,7 @@ export function BranchBar({ c }: { c: ChangesState }) {
                 </DropdownMenuItem>
               )}
               {branches.current && (
-                <DropdownMenuSub
-                  onOpenChange={(o) => {
-                    if (o) void invoke<string[]>("git_remote_branches", { path }).then(setRemotes, () => setRemotes([]));
-                  }}
-                >
+                <DropdownMenuSub onOpenChange={loadRemotes}>
                   <DropdownMenuSubTrigger>
                     <GitCompareArrows />
                     {tr("So sánh với…")}
@@ -170,6 +195,50 @@ export function BranchBar({ c }: { c: ChangesState }) {
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
               )}
+              {branches.current && (
+                <DropdownMenuSub onOpenChange={loadRemotes}>
+                  <DropdownMenuSubTrigger>
+                    <GitPullRequestArrow />
+                    {tr("Rebase lên…")}
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="max-h-80 overflow-y-auto">
+                    {[...others, ...remotes].map((b) => (
+                      <DropdownMenuItem key={b} onSelect={() => setRebaseOnto(b)}>
+                        {b}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )}
+              <DropdownMenuSub onOpenChange={loadRemotes}>
+                <DropdownMenuSubTrigger>
+                  <Cloud />
+                  {tr("Branch remote")}
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="max-h-80 overflow-y-auto">
+                  {remotes.length === 0 && <DropdownMenuItem disabled>{tr("Chưa có branch remote")}</DropdownMenuItem>}
+                  {remotes.length > 0 && <DropdownMenuLabel>{tr("Checkout thành branch local")}</DropdownMenuLabel>}
+                  {remotes.map((r) => (
+                    <DropdownMenuItem
+                      key={r}
+                      disabled={branches.local.includes(r.slice(r.indexOf("/") + 1))}
+                      onSelect={() =>
+                        void act("checkout", "git_checkout_remote", { remote: r }, () => toast.success(tr("Đã checkout {branch}.", { branch: r })))
+                      }
+                    >
+                      {r}
+                    </DropdownMenuItem>
+                  ))}
+                  {remotes.length > 0 && <DropdownMenuSeparator />}
+                  {remotes.length > 0 && <DropdownMenuLabel>{tr("Xoá trên remote")}</DropdownMenuLabel>}
+                  {remotes.map((r) => (
+                    <DropdownMenuItem key={`rm:${r}`} className="text-destructive focus:text-destructive" onSelect={() => void deleteRemote(r)}>
+                      <Trash2 />
+                      {r}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
               {others.length > 0 && (
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>
@@ -223,7 +292,7 @@ export function BranchBar({ c }: { c: ChangesState }) {
                 className="rounded-r-none tabular-nums"
                 aria-label={tr("Sync: {behind} cần kéo về, {ahead} cần đẩy lên", { behind: branches.behind ?? 0, ahead: branches.ahead ?? 0 })}
                 title={tr("Kéo commit mới về rồi đẩy commit của bạn lên {upstream}", { upstream: branches.upstream })}
-                disabled={running !== null || branches.merging}
+                disabled={running !== null || branches.merging || branches.rebasing}
                 onClick={() => void sync()}
               >
                 <span className={cn("flex items-center gap-0.5", !branches.behind && "text-muted-foreground")}>
@@ -270,9 +339,49 @@ export function BranchBar({ c }: { c: ChangesState }) {
                   <ArrowUp />
                   Push
                 </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem disabled={!branches.upstream} onSelect={() => void pushForce()}>
+                  <ArrowUp />
+                  Push --force-with-lease…
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
+        </div>
+      )}
+      {branches?.rebasing && (
+        <div
+          role="status"
+          aria-label={tr("Đang rebase")}
+          className="flex shrink-0 items-center gap-2 border-b bg-state-waiting/10 px-4 py-2 text-xs text-state-waiting"
+        >
+          <span className="min-w-0 flex-1">
+            {c.conflicted.length > 0 ? tr("Đang rebase, còn {count} file conflict.", { count: c.conflicted.length }) : tr("Đang rebase. Gỡ xong thì Tiếp tục.")}
+          </span>
+          <Button
+            variant="outline"
+            size="xs"
+            disabled={running !== null}
+            onClick={() => void act("abort", "git_rebase_abort", {}, () => toast.success(tr("Đã huỷ rebase.")))}
+          >
+            {tr("Huỷ rebase")}
+          </Button>
+          <Button
+            variant="outline"
+            size="xs"
+            disabled={running !== null}
+            title={tr("Bỏ commit đang kẹt, đi tiếp")}
+            onClick={() => void act("skip", "git_rebase_skip", {})}
+          >
+            {tr("Bỏ qua commit")}
+          </Button>
+          <Button
+            size="xs"
+            disabled={running !== null || c.conflicted.length > 0}
+            onClick={() => void act("continue", "git_rebase_continue", {}, () => toast.success(tr("Đã tiếp tục rebase.")))}
+          >
+            {tr("Tiếp tục")}
+          </Button>
         </div>
       )}
       {branches?.merging && (
@@ -309,6 +418,19 @@ export function BranchBar({ c }: { c: ChangesState }) {
           onCreate={(name, base, switchTo) => {
             c.setCreateFrom(null);
             void act("create", "git_branch_create", { name, base, switch: switchTo }, () => toast.success(tr("Đã tạo branch {branch}.", { branch: name })));
+          }}
+        />
+      )}
+      {rebaseOnto && branches?.current && path && (
+        <RebaseDialog
+          path={path}
+          current={branches.current}
+          onto={rebaseOnto}
+          onClose={() => setRebaseOnto(null)}
+          onRun={(plan) => {
+            const onto = rebaseOnto;
+            setRebaseOnto(null);
+            void act("rebase", "git_rebase", { onto, plan }, () => toast.success(tr("Đã rebase lên {branch}.", { branch: onto })));
           }}
         />
       )}

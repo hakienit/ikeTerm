@@ -260,7 +260,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       branch_sync: () => null,
       git_remote_branches: () => state.remoteBranches ?? [],
-      git_branches: () => (state.branches ??= { current: "main", local: ["main", "t1"], merging: false, upstream: "origin/main", ahead: 0, behind: 0 }),
+      git_branches: () =>
+        (state.branches ??= { current: "main", local: ["main", "t1"], merging: false, rebasing: false, upstream: "origin/main", ahead: 0, behind: 0 }),
       git_branch_create: (a) => {
         if (state.branches.local.includes(a.name)) throw `Đã có branch ${a.name}`;
         state.branches.local = [...state.branches.local, a.name].sort();
@@ -294,6 +295,29 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         state.commitDetails?.[a.hash] ?? { hash: a.hash, parents: [], author: "a", email: "a@x", at: Date.now(), message: "x", files: [] },
       git_commit_diff: (a) => state.commitDiffs?.[`${a.hash}:${a.file}`] ?? "",
       git_revert: () => null,
+      git_rebase_commits: () => state.rebaseCommits ?? [],
+      git_rebase: () => {
+        if (state.rebaseConflict) {
+          state.branches.rebasing = true;
+          throw "CONFLICT (content): Merge conflict in a.txt";
+        }
+        return null;
+      },
+      git_rebase_continue: () => ((state.branches.rebasing = false), null),
+      git_rebase_skip: () => ((state.branches.rebasing = false), null),
+      git_rebase_abort: () => ((state.branches.rebasing = false), null),
+      git_checkout_remote: (a) => {
+        const name = a.remote.slice(a.remote.indexOf("/") + 1);
+        state.branches.local = [...state.branches.local, name].sort();
+        state.branches.current = name;
+        return null;
+      },
+      git_delete_remote_branch: (a) => ((state.remoteBranches = (state.remoteBranches ?? []).filter((r: string) => r !== a.remote)), null),
+      git_push_force: () => null,
+      git_tags: () => (state.tags ??= []),
+      git_tag_create: (a) => ((state.tags = [...(state.tags ?? []), { name: a.name, hash: a.hash, subject: a.message ?? "" }]), null),
+      git_tag_push: () => null,
+      git_tag_delete: (a) => ((state.tags = state.tags.filter((t: any) => t.name !== a.name)), null),
       git_blame: (a) => state.blames?.[a.file] ?? { lines: [], commits: {} },
       git_compare: (a) => state.compares?.[a.other] ?? { ahead: 0, behind: 0, files: [] },
       git_compare_diff: (a) => state.compareDiffs?.[`${a.other}:${a.file}`] ?? "",

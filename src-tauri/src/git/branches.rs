@@ -25,6 +25,8 @@ pub struct Branches {
     pub local: Vec<String>,
     /// A merge stopped on conflicts and waits for a commit or an abort.
     pub merging: bool,
+    /// A rebase stopped (on conflicts, or to edit) and waits for continue, skip or abort.
+    pub rebasing: bool,
     /// The branch it tracks, like `origin/main`. None before the first push.
     pub upstream: Option<String>,
     /// Commits on this branch not on its upstream, and the other way round, as of the last fetch. None without an upstream.
@@ -42,6 +44,9 @@ pub(super) fn branches(path: &str) -> Result<Branches, String> {
         current: git(path, &["symbolic-ref", "--short", "-q", "HEAD"]).ok().filter(|b| !b.is_empty()),
         local: local.lines().map(str::to_owned).collect(),
         merging: git(path, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok(),
+        rebasing: ["rebase-merge", "rebase-apply"]
+            .iter()
+            .any(|d| git(path, &["rev-parse", "--git-path", d]).is_ok_and(|p| std::path::Path::new(path).join(p.trim()).exists())),
         ahead: n.next().flatten(),
         behind: n.next().flatten(),
         upstream,
