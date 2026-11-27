@@ -3859,6 +3859,30 @@ test("the board puts a job waiting for its manual stage in Cần bạn, and an e
   await expect(exited.locator(".bg-state-error").first()).toBeVisible();
 });
 
+test("a board card names its worktree when it differs from the branch, says what its time is, and shows five terminal lines", async ({ page }) => {
+  await page.clock.install();
+  await boot(page, {
+    agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null } },
+    worktrees: [
+      { path: "/r/app", branch: "main", isMain: true },
+      { path: "/w/app/fix-ui", branch: "feat/login", isMain: false },
+    ],
+  });
+  await page.evaluate(() => localStorage.setItem("iketerm.agentsLayout", "board"));
+  await page.getByRole("button", { name: "feat/login", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).length).toBe(1);
+  const id = (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0)[0].args.id as string;
+  await emit(page, `pty-data:${id}`, "l1\r\nl2\r\nl3\r\nl4\r\nl5\r\nl6\r\n");
+  await page.clock.fastForward(12 * 60_000);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  const card = page.locator("main").getByTestId("agent-card");
+  await expect(card).toHaveCount(1, { timeout: 8000 });
+  await expect(card).toContainText("fix-ui");
+  await expect(card).toContainText("feat/login");
+  await expect(card).toContainText("chờ 12 phút");
+  await expect(card.getByTestId("agent-tail").locator("span")).toHaveText(["l2", "l3", "l4", "l5", "l6"]);
+});
+
 const workflowItem = (name: string, whenToUse: string) => ({
   kind: "workflow",
   name,

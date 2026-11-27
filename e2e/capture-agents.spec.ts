@@ -175,8 +175,8 @@ const view = (page: Page, name: string) =>
     .getByRole("button", { name: new RegExp(`^${name}`) })
     .click();
 
-async function scene(page: Page) {
-  await installTauri(page, FAKE);
+async function scene(page: Page, extra: Fake = {}) {
+  await installTauri(page, { ...FAKE, ...extra });
   await page.addInitScript(() => localStorage.removeItem("iketerm.agentsLayout"));
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
@@ -306,4 +306,36 @@ test("b4 exited", async ({ page }) => {
   await page.waitForTimeout(400);
   await mark(page, column(page, "Xong").getByTestId("agent-card"));
   await page.screenshot({ path: `${OUT}/11-b4-exited${SUF}.png`, clip: { x: 280, y: 50, width: 1080, height: 330 } });
+});
+
+// B5: a card in a worktree whose folder is not its branch, twelve minutes waiting, six lines in its terminal
+test("b5 card", async ({ page }) => {
+  await page.clock.install();
+  await scene(page, {
+    worktrees: [
+      { path: "/r/app", branch: "main", isMain: true },
+      { path: "/w/app/fix-ui", branch: "feat/login", isMain: false },
+    ],
+    agents: { ...FAKE.agents, 4004: { status: "waiting", waitingFor: "Xin quyền sửa LoginForm.tsx", sessionId: "e", name: "Sửa form đăng nhập" } },
+  });
+  await page.getByRole("button", { name: "feat/login", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).length).toBe(5);
+  const id = (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0)[4].args.id as string;
+  const lines = [
+    "● Read(src/LoginForm.tsx)",
+    "● Update(src/LoginForm.tsx)",
+    "  ⎿ Updated 1 file, +12 −4",
+    "● Bash(npm test -- login)",
+    "  ⎿ 8 passed",
+    "Do you want to edit LoginForm.tsx? 1. Yes  2. No",
+  ];
+  await emit(page, `pty-data:${id}`, lines.join("\r\n") + "\r\n");
+  await page.clock.fastForward(12 * 60_000);
+  await agents(page);
+  await page.clock.runFor(2500); // terminal lines refresh
+  const card = column(page, "Cần bạn").getByRole("article", { name: "Sửa form đăng nhập" });
+  await expect(card).toBeVisible({ timeout: 8000 });
+  await page.mouse.move(1, 1);
+  await mark(page, card);
+  await page.screenshot({ path: `${OUT}/12-b5-card${SUF}.png`, clip: { x: 280, y: 130, width: 560, height: 520 } });
 });

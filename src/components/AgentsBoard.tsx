@@ -137,6 +137,21 @@ const duration = (ms: number) => (ms >= 60_000 ? tr("{n} phút", { n: Math.round
 /** Waiting first, then working, then idle: the order a session needs attention in. */
 const rank = (a: AgentInfo | undefined) => (needsYou(a) ? 0 : a && a.status !== "idle" ? 1 : 2);
 
+/** How long the tab has been in its state, and which: "chờ 12 phút", "chạy 3 phút", "rảnh 1 giờ". Nothing when exited. */
+const timeLabel = (t: Tab, a: AgentInfo | undefined, now: number) => {
+  const e = elapsed(a?.since, now);
+  if (!e || t.exited) return "";
+  return needsYou(a) ? tr("chờ {time}", { time: e }) : rank(a) === 1 ? tr("chạy {time}", { time: e }) : tr("rảnh {time}", { time: e });
+};
+
+/** The worktree folder's name, when the tab runs in a worktree that is not the repo's main one and the name is not the branch. */
+const worktreeName = (t: Tab, worktrees: Record<string, Worktree[]>) => {
+  const dir = tabDir(t);
+  if (!dir || !t.repo || dir === t.repo) return null;
+  const name = basename(dir);
+  return name && name !== branchOf(t, worktrees) ? name : null;
+};
+
 /** The status dot of a tab: exited red, waiting amber, background command blue, busy green, else grey. */
 const dotOf = (t: Tab, a: AgentInfo | undefined) =>
   t.exited
@@ -151,19 +166,19 @@ const dotOf = (t: Tab, a: AgentInfo | undefined) =>
 
 /** The flow of one session as small blocks: a Workflow run's phases, else its prompts, coloured by who sent each. */
 /** The last lines of a tab's terminal. Re-read every 2s, since terminal output does not re-render the board. */
-function TailLines({ id, className }: { id: string; className?: string }) {
-  const [lines, setLines] = useState(() => tail(id, 3));
+function TailLines({ id, n = 3, className }: { id: string; n?: number; className?: string }) {
+  const [lines, setLines] = useState(() => tail(id, n));
   useEffect(() => {
     const timer = setInterval(
       () =>
         setLines((old) => {
-          const next = tail(id, 3);
+          const next = tail(id, n);
           return next.join("\n") === old.join("\n") ? old : next;
         }),
       2000,
     );
     return () => clearInterval(timer);
-  }, [id]);
+  }, [id, n]);
   if (lines.length === 0) return null;
   return (
     <span
@@ -509,11 +524,12 @@ export function AgentsBoard(props: Props) {
             <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotOf(t, agent))} />
             <span className="truncate text-(length:--text-compact) font-semibold">{t.title}</span>
             <span className="ml-auto shrink-0 text-(length:--text-caption) text-muted-foreground tabular-nums group-focus-within:invisible group-hover:invisible">
-              {elapsed(agent?.since, now)}
+              {timeLabel(t, agent, now)}
             </span>
           </span>
           <span className="flex min-w-0 gap-1.5 text-(length:--text-caption) text-muted-foreground">
             {t.repo && <span className="truncate">{basename(t.repo)}</span>}
+            {worktreeName(t, worktrees) && <span className="truncate">{worktreeName(t, worktrees)}</span>}
             <span className="truncate font-mono">{(run && runName(run, jobOf(t)?.job)) || branchOf(t, worktrees) || ""}</span>
           </span>
           {gate ? (
@@ -529,7 +545,7 @@ export function AgentsBoard(props: Props) {
           ) : (
             note && <span className={cn("line-clamp-2 text-xs", needsYou(agent) ? "text-state-waiting" : "text-foreground/85")}>{note}</span>
           )}
-          <TailLines id={t.id} />
+          <TailLines id={t.id} n={5} />
         </Button>
         {jv && (
           <span className="relative z-10 grid gap-1.5 pt-1">
