@@ -2,7 +2,6 @@ import { Table, TableBody, TableCell, TableHead, TableRow } from "@/components/u
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { Bell, Check, Minus, Plus } from "lucide-react";
-import { OfficeAssets } from "@/components/office-assets/OfficeAssets";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Switch } from "@/components/ui/switch";
@@ -188,32 +187,6 @@ export function ShortcutsSection() {
             </TableBody>
           ))}
         </Table>
-      </SettingRow>
-    </Card>
-  );
-}
-
-/** Where the Office's people and scenery come from, and their previews. */
-export function AssetsSection() {
-  return (
-    <Card title={tr("Nguồn")}>
-      <SettingRow
-        title={tr("Nhân vật và hoạt cảnh")}
-        description={tr("Microsoft Rocketbox, giấy phép MIT.")}
-        keywords="office asset people avatar rocketbox clip animation"
-      >
-        <code className="text-xs">public/office/people/</code>
-      </SettingRow>
-      <SettingRow title={tr("Vật liệu và nội thất")} description={tr("Poly Haven, giấy phép CC0.")} keywords="office asset texture model furniture polyhaven">
-        <code className="text-xs">public/office/env/</code>
-      </SettingRow>
-      <SettingRow
-        title={tr("Xem trước")}
-        description={tr("Đọc cả hai file (khoảng 76 MB) và vẽ từng nhân vật, từng món đồ.")}
-        keywords="office asset preview catalog"
-        stacked
-      >
-        <OfficeAssets />
       </SettingRow>
     </Card>
   );

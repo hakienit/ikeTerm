@@ -14,10 +14,8 @@ mod open;
 mod device_import;
 mod platform;
 mod primary;
-mod player;
 mod pty;
 mod quota;
-mod setup;
 mod shell;
 mod state;
 mod usage;
@@ -102,7 +100,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            player::player_origin,
             open::open_apps,
             open::existing_paths,
             open::open_with,
@@ -141,7 +138,6 @@ pub fn run() {
             git::worktree_run_check,
             git::repo_scripts,
             accounts::claude_accounts,
-            setup::claude_setup,
             library::library_list,
             library::gates_load,
             library::gates_save,

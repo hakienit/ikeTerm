@@ -2160,15 +2160,6 @@ test("the Quick actions panel sends or types the active tab's actions, runs them
   await expect.poll(saved).toEqual(["Tiếp tục", "Chỉ app", "Repo khác", "Chạy test"]);
 });
 
-test("without WebGL the Office view says so instead of breaking", async ({ page }) => {
-  await boot(page);
-  const toggle = page.getByRole("group", { name: "Chế độ xem" });
-  await toggle.getByRole("button", { name: "Office" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "WebGL" })).toBeVisible({ timeout: 10000 });
-  await toggle.getByRole("button", { name: "Terminal" }).click();
-  await expect(toggle.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
-});
-
 test("the Agents board says so when the repo has no Claude tab, and a tab picked from elsewhere returns to the terminal", async ({ page }) => {
   await boot(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();

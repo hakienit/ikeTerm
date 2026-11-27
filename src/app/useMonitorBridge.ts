@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { stuckNote } from "@/components/AgentStatus";
-import { KIND_META, clock, everyText, monitorSummary } from "@/components/MonitorPanel";
-import { basename } from "@/lib/worktrees";
 import { tr } from "@/lib/i18n";
 import { jiraSecret, sentrySecret, TOOL_NAME, type Line, type Monitor } from "@/lib/monitor";
 import { notifyDone, notifyOn } from "@/lib/notify";
@@ -30,7 +28,7 @@ type Deps = {
 /**
  * Monitors wired to the tabs: they fetch on a schedule and send what changed to a Claude tab (now when it is idle,
  * else queued), hold it in the inbox, or open a tab; an agent tab reaching a state fires the agent monitors. Also what
- * the sidebar, the Monitor dialog and the Office show of them.
+ * the sidebar and the Monitor dialog show of them.
  */
 export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError, noPrompt, claim }: Deps) {
   const [monitorEdit, setMonitorEdit] = useState<Monitor | "new" | null>(null);
@@ -135,21 +133,6 @@ export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, 
     if (t) monitorCounts[t.id] = (monitorCounts[t.id] ?? 0) + 1;
   }
   const monitorBadge = monitors.inbox.filter((i) => !i.read).length + Object.keys(monitors.errors).length;
-  const officeMonitors = monitors.monitors.map((m) => ({
-    id: m.id,
-    name: m.name,
-    project: basename(m.repo),
-    kind: tr(KIND_META[m.kind].label),
-    tool: TOOL_NAME[m.tool],
-    params: monitorSummary(m),
-    every: everyText(m),
-    state: (!m.on ? "paused" : monitors.errors[m.id] ? "error" : "ok") as "ok" | "error" | "paused",
-    error: monitors.errors[m.id] ?? null,
-    targetId: monitorTab(m)?.id ?? null,
-    targetName: m.target?.name ?? "—",
-    deliver: m.deliver,
-    last: monitors.lastRun[m.id] ? clock(monitors.lastRun[m.id]) : null,
-  }));
   // Links for the Agents view: what each monitor sends from where to which session, with its events.
   const sourceTab = (m: Monitor) =>
     claudeTabs.find(
@@ -184,13 +167,6 @@ export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, 
     else if (action === "edit") setMonitorEdit(m);
     else for (const item of monitors.inbox.filter((i) => i.monitorId === m.id)) sendInbox(item);
   }
-  const officeMonitorEvents = monitors.events
-    .filter((e) => e.status !== "baseline")
-    .slice(0, 50)
-    .map((e) => {
-      const m = monitors.monitors.find((x) => x.id === e.monitorId);
-      return { id: e.id, monitorId: e.monitorId, text: e.text, targetId: m ? (monitorTab(m)?.id ?? null) : null, time: clock(e.at) };
-    });
   return {
     monitors,
     monitorEdit,
@@ -202,8 +178,6 @@ export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, 
     monitorTabsOf,
     monitorCounts,
     monitorBadge,
-    officeMonitors,
-    officeMonitorEvents,
     flowLinks,
     linkAction,
   };

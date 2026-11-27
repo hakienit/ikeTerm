@@ -1,7 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import {
   Activity,
-  Armchair,
   Cpu,
   ChartColumn,
   Ellipsis,
@@ -29,7 +28,7 @@ import { cn } from "@/lib/utils";
 
 const isMac = navigator.platform.startsWith("Mac");
 
-export type View = "terminal" | "agents" | "office";
+export type View = "terminal" | "agents";
 
 type Props = {
   /** Sidebar is folded: the bar then carries the logo and the unfold button, on the window-button row. */
@@ -38,8 +37,6 @@ type Props = {
   windowInset?: boolean;
   onExpand: () => void;
   view: View;
-  /** Office view turned on in Settings. */
-  office: boolean;
   onView: (view: View) => void;
   grid: boolean;
   onToggleGrid: () => void;
@@ -81,7 +78,6 @@ export function TopBar({
   windowInset,
   onExpand,
   view,
-  office,
   onView,
   grid,
   onToggleGrid,
@@ -167,10 +163,8 @@ export function TopBar({
             [
               ["terminal", "Terminal", TerminalSquare],
               ["agents", "Agents", LayoutDashboard],
-              ["office", "Office", Armchair],
             ] as const
           )
-            .filter(([v]) => office || v !== "office")
             .map(([value, name, Icon]) => ({
               value,
               title: name,

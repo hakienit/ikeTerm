@@ -1,6 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Floating } from "@/components/ui/floating";
-import { officeOn as readOfficeOn, onOfficeOn } from "@/lib/officeMode";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -33,8 +32,6 @@ import type { Section } from "@/components/settings/sections";
 import { RenameDialog } from "@/components/RenameDialog";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { AgentsBoard } from "@/components/AgentsBoard";
-// three.js is large, so the Office view loads on first use.
-const OfficeView = lazy(() => import("@/components/OfficeView"));
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Toaster } from "@/components/Toaster";
 import { toast } from "@/lib/toast";
@@ -143,16 +140,6 @@ export default function App() {
   /** Divider positions of the pane grid, per layout. Saved with the session. */
   const [paneSplits, setPaneSplits] = useState<Record<string, Splits>>({});
   const [view, setView] = useState<View>("terminal");
-  // The Office view mounts on first open and then stays mounted behind the terminal, so its music and history survive.
-  const officeSeen = useRef(false);
-  if (view === "office") officeSeen.current = true;
-  // Settings can turn the Office off: it leaves the bar and unmounts, freeing its scene.
-  const [officeOn, setOfficeOn] = useState(readOfficeOn);
-  if (!officeOn) officeSeen.current = false;
-  useEffect(() => onOfficeOn(setOfficeOn), []);
-  useEffect(() => {
-    if (!officeOn) setView((v) => (v === "office" ? "terminal" : v));
-  }, [officeOn]);
   const { worktrees, refreshWorktrees, worktreeStatus, worktreeDisk } = useWorktrees(recent);
   const [postCreate, setPostCreate] = useState("");
   const [maxBusy, setMaxBusy] = useState(3);
@@ -200,10 +187,10 @@ export default function App() {
   const tabs = useMemo(() => withLabels(rawTabs, agents, shells), [rawTabs, agents, shells]);
   // Tabs of the current repo, in strip order. Other repos' tabs stay mounted but hidden.
   const shown = tabs.filter((t) => t.repo === repo);
-  // Agent tabs of every repo for the Office; memoized so its data is not rebuilt on every render.
+  // Agent tabs of every repo; memoized so its data is not rebuilt on every render.
   // A Shell tab attached to a background session counts as an agent tab too: it shows that session.
   const agentTabs = useMemo(() => tabs.filter((t) => t.command.length > 0 || t.attach), [tabs]);
-  // Subagents and background commands per session, shared by the sidebar and the Office.
+  // Subagents and background commands per session, shared by the sidebar.
   const sessions = useMemo(
     () => Object.fromEntries(agentTabs.flatMap((t) => (agents[t.id]?.sessionId && agentPid(t) ? [[agents[t.id].sessionId!, agentPid(t)!]] : []))),
     [agentTabs, agents],
@@ -276,11 +263,7 @@ export default function App() {
   // The search bar belongs to one tab, so it closes when another tab becomes active.
   useEffect(() => setSearchOpen(false), [activeId]);
   // Picking a tab by any route (sidebar, Cmd+J, Cmd+Shift+N, a new tab) shows its terminal, never a board that hides it.
-  const stayInOffice = useRef(false);
-  useEffect(() => {
-    if (stayInOffice.current) stayInOffice.current = false;
-    else setView("terminal");
-  }, [activeId]);
+  useEffect(() => setView("terminal"), [activeId]);
 
   // Dropped files become shell-quoted paths typed into the active tab, with no Enter.
   useEffect(() => {
@@ -383,15 +366,6 @@ export default function App() {
     setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
   }
 
-  /** Office "Giao việc": an agent tab of the chosen kind in that worktree, with the prompt pasted once Claude is up. */
-  function assignTask(target: string | null, cwd: string | null, kind: string, prompt: string) {
-    const agentsPresets = presets.filter((p) => p.command.length > 0);
-    const preset = agentsPresets.find((p) => p.command.join(" ").includes(kind)) ?? agentsPresets[0] ?? presets[0];
-    const id = addTab(preset, target, cwd);
-    // ponytail: the paste waits for a Claude session file. Office offers Claude only; other agents need their own ready signal.
-    if (prompt) pendingPrompts.current[id] = prompt;
-    stayInOffice.current = true; // the new desk appears in the office; the user stays there
-  }
   /** Esc interrupts the turn that Claude Code is on and keeps the tab and the session. ponytail: background commands it started keep running. Kill the process tree if people need that. */
   function stopAgent(id: string) {
     invoke("pty_write", { id, data: "\x1b" }).catch((e) => setError(String(e)));
@@ -981,8 +955,6 @@ export default function App() {
     monitorTabsOf,
     monitorCounts,
     monitorBadge,
-    officeMonitors,
-    officeMonitorEvents,
     flowLinks,
     linkAction,
   } = useMonitorBridge({
@@ -1165,9 +1137,7 @@ export default function App() {
     <>
       <div data-app-shell className="flex h-full flex-col bg-(--shell) text-foreground" inert={settingsOpen}>
         <div className="flex min-h-0 flex-1 [&:has(>[data-changes-full])>[data-workspace]]:hidden">
-          {/* The Office has its own room list, so the sidebar would only repeat it. */}
-          {view !== "office" && (
-            <Sidebar
+          <Sidebar
               repos={recent}
               repo={repo}
               tabs={tabs}
@@ -1213,14 +1183,11 @@ export default function App() {
               collapsed={collapsed}
               onToggleCollapsed={toggleCollapsed}
             />
-          )}
           <div data-workspace className="flex min-w-0 flex-1 flex-col">
             <TopBar
-              collapsed={collapsed && view !== "office"}
-              windowInset={isMac && view === "office"}
+              collapsed={collapsed}
               onExpand={toggleCollapsed}
               view={view}
-              office={officeOn}
               onView={(v) => {
                 // A terminal keeps keyboard focus under the board otherwise, and typing would reach it.
                 if (v === "agents") (document.activeElement as HTMLElement | null)?.blur();
@@ -1316,37 +1283,6 @@ export default function App() {
                   );
                 })}
               </div>
-              {officeSeen.current && (
-                <Suspense fallback={null}>
-                  <OfficeView
-                    visible={view === "office"}
-                    tabs={agentTabs}
-                    agents={agents}
-                    activity={activity}
-                    worktrees={worktrees}
-                    repos={recent}
-                    usage={usage}
-                    queued={queued}
-                    onOpen={selectTab}
-                    onAssign={assignTask}
-                    onError={setError}
-                    monitors={officeMonitors}
-                    onStopTask={(tab, taskId) => void stopTask(tab, taskId)}
-                    onSend={sendMonitorPrompt}
-                    onChanges={(tab) => {
-                      selectTab(tab);
-                      setChangesOpen(true);
-                    }}
-                    monitorEvents={officeMonitorEvents}
-                    onQuick={(target) => (target === "monitor" ? !monitorOpen && toggleMonitor() : setView(target))}
-                    onMonitor={(id, action) => {
-                      if (action === "run") monitors.runNow(id);
-                      else if (action === "toggle") monitors.toggle(id);
-                      else setMonitorEdit(monitors.monitors.find((m) => m.id === id) ?? null);
-                    }}
-                  />
-                </Suspense>
-              )}
               {view === "agents" && (
                 <AgentsBoard
                   tasks={
@@ -1442,7 +1378,7 @@ export default function App() {
               onClose={() => setSessionsOpen(false)}
             />
           )}
-          {tasksOpen && view !== "office" && (
+          {tasksOpen && (
             <TasksPanel
               tabs={agentTabs}
               agents={agents}
@@ -1457,7 +1393,7 @@ export default function App() {
               onClose={() => setTasksOpen(false)}
             />
           )}
-          {monitorOpen && view !== "office" && (
+          {monitorOpen && (
             <MonitorPanel
               monitors={monitors}
               onNew={() => setMonitorEdit("new")}
@@ -1468,8 +1404,8 @@ export default function App() {
               onClose={toggleMonitor}
             />
           )}
-          {previewOpen && view !== "office" && !settingsOpen && <PreviewPanel onClose={togglePreview} />}
-          {quickOpen && view !== "office" && !settingsOpen && (
+          {previewOpen && !settingsOpen && <PreviewPanel onClose={togglePreview} />}
+          {quickOpen && !settingsOpen && (
             <QuickActionsPanel
               tab={active}
               agent={active ? agents[active.id] : undefined}
@@ -1488,7 +1424,7 @@ export default function App() {
               onSkill={() => active && setSkillDlg({ job: null, tab: active })}
             />
           )}
-          {browserOpen && view !== "office" && !settingsOpen && <BrowserPanel pids={shown.flatMap((t) => (t.pid ? [t.pid] : []))} onClose={toggleBrowser} />}
+          {browserOpen && !settingsOpen && <BrowserPanel pids={shown.flatMap((t) => (t.pid ? [t.pid] : []))} onClose={toggleBrowser} />}
         </div>
         <JumpDialog
           key={`jump-${jumpOpen}`}

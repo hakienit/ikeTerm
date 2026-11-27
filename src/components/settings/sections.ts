@@ -1,7 +1,6 @@
 import {
   Bell,
   Bot,
-  Boxes,
   Component,
   ChartColumn,
   FolderGit2,
@@ -31,7 +30,6 @@ export type Section =
   | "presets"
   | "snippets"
   | "integrations"
-  | "assets"
   | "design"
   | "about";
 
@@ -82,12 +80,6 @@ export const GROUPS: { label: string; sections: { id: Section; label: string; ic
   {
     label: "Khác",
     sections: [
-      {
-        id: "assets",
-        label: "Asset Office",
-        icon: Boxes,
-        description: "Nhân vật, hoạt cảnh, vật liệu và nội thất mà Office view vẽ, kèm nguồn và giấy phép.",
-      },
       {
         id: "design",
         label: "Design system",

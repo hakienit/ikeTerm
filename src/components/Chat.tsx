@@ -319,7 +319,7 @@ export function Composer({ title, disabled, onSend }: { title: string; disabled:
 }
 
 /**
- * The tab's own terminal, borrowed into this box while it shows and put back in its pane after, as the Office chat card does.
+ * The tab's own terminal, borrowed into this box while it shows and put back in its pane after.
  * Typing goes to the real session. A tab whose terminal is not up says so.
  */
 function BorrowedTerminal({ tabId }: { tabId: string }) {

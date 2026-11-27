@@ -1,5 +1,5 @@
 //! What an agent tab runs besides its turn: subagents, background tasks and their labels, listening ports, `--bg`
-//! sessions with no tab, and the digest of a session the Office card shows.
+//! sessions with no tab, and the digest of a session the session cards show.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;

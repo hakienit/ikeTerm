@@ -93,8 +93,7 @@ export function useAppKeys(k: AppKeys) {
       k.reloadApp();
     } else if (e.code === "Comma") {
       k.openSettings();
-    } else if (e.code === "KeyB" && !e.shiftKey && k.view !== "office") {
-      // in the Office, ⌘B hides the Office's own menu instead
+    } else if (e.code === "KeyB" && !e.shiftKey) {
       k.toggleCollapsed();
     } else if (e.code === "KeyD" && e.shiftKey) {
       k.setNewPaneOpen(true);

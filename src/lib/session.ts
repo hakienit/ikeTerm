@@ -78,7 +78,7 @@ export function modelName(id: string): string {
   return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}${m[4] ? " 1M" : ""}`;
 }
 
-/** The context window: the transcript does not say its size, so 1M is assumed once a session is past 200k (as the Office does). */
+/** The context window: the transcript does not say its size, so 1M is assumed once a session is past 200k. */
 export function contextWindow(used: number): { used: number; limit: number; percent: number } {
   const limit = used > 200_000 ? 1_000_000 : 200_000;
   return { used, limit, percent: Math.round((used / limit) * 100) };

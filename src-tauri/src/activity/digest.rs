@@ -1,4 +1,4 @@
-//! A session's digest for the Office card: model, context used, and the last turns, read from the end of its
+//! A session's digest for the session cards: model, context used, and the last turns, read from the end of its
 //! transcript and kept while the file is unchanged.
 
 use std::collections::HashMap;
@@ -11,7 +11,7 @@ use tauri::AppHandle;
 
 use crate::agents::find_transcript;
 
-/// What the Office card shows about a session: model, context used, and the last turns of the conversation.
+/// What a session card shows about a session: model, context used, and the last turns of the conversation.
 #[derive(Serialize, Debug, PartialEq, Default, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionDigest {

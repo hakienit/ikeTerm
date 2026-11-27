@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { agentPid } from "@/lib/attach";
 import { invoke } from "@tauri-apps/api/core";
-import { agentCommits, agentGhPrs, agentGlabMrs, earnings, forgeOf, sumTokens, type AgentPr, type Earnings } from "@/lib/ledger";
-import type { UsageRow, AgentInfo, ShellInfo, Tab, TabUsage, WorktreeStatus, Activity, ListeningPort, BackgroundSession } from "@/types";
+import type { AgentInfo, ShellInfo, Tab, TabUsage, WorktreeStatus, Activity, ListeningPort, BackgroundSession } from "@/types";
 
 const POLL_MS = 3000;
 
@@ -51,7 +50,7 @@ function keepIfSame<T>(next: T) {
 }
 
 /** `byId` without the tabs that are no longer in `key` ("id:pid,…"). The same object while neither changes: a new one
- * on every render made the app's tabs, the sidebar and the Office data recompute on every render. */
+ * on every render made the app's tabs, the sidebar data recompute on every render. */
 function useLiveOnly<T>(byId: Record<string, T>, key: string): Record<string, T> {
   return useMemo(() => {
     const ids = new Set(key.split(",").map((k) => k.slice(0, k.lastIndexOf(":"))));
@@ -235,48 +234,4 @@ export function useSystemMemory(): SystemMemory {
     15_000,
   );
   return mem;
-}
-
-type Exec = { code: number | null; stdout: string; stderr: string };
-const run = (cwd: string, argv: string[]) =>
-  invoke<Exec>("monitor_exec", { cwd, argv, stdin: null, secret: null, timeoutSecs: 60 })
-    .then((o) => (o.code === 0 ? o.stdout : ""))
-    .catch(() => "");
-/**
- * The Office's virtual revenue (src/lib/ledger.ts) over `repos`: agent commits from git, agent PRs from `gh`, agent MRs
- * from `glab`. A forge CLI that is missing or not logged in counts no PRs; commits still count. Read every 5 minutes.
- */
-export function useLedger(repos: string[], enabled: boolean): Earnings | null {
-  const [value, setValue] = useState<Earnings | null>(null);
-  usePoll(
-    async () => {
-      if (!enabled || !repos.length) return null;
-      const commits = new Set<string>(),
-        prs: AgentPr[] = [];
-      for (const repo of repos) {
-        const log = await run(repo, ["git", "log", "--all", "-i", "--grep=^co-authored-by: claude", "--format=%H%x1f%B%x1e"]);
-        for (const h of agentCommits(log)) commits.add(h);
-        const forge = forgeOf(await run(repo, ["git", "remote", "get-url", "origin"]));
-        if (forge === "github")
-          prs.push(
-            ...agentGhPrs(await run(repo, ["gh", "pr", "list", "--author", "@me", "--state", "all", "--limit", "200", "--json", "number,state,body"])).map(
-              (p) => ({ ...p, id: `${repo}#${p.id}` }),
-            ),
-          );
-        else if (forge === "gitlab")
-          prs.push(
-            ...agentGlabMrs(await run(repo, ["glab", "api", "projects/:fullpath/merge_requests?author_username=:username&state=all&per_page=100"])).map(
-              (m) => ({ ...m, id: `${repo}!${m.id}` }),
-            ),
-          );
-      }
-      // the AI cost: every Claude Code session's tokens on this machine (the Usage view's data), all time
-      const rows = await invoke<UsageRow[]>("usage_query", { since: "2000-01-01T00" }).catch(() => [] as UsageRow[]);
-      return earnings({ commits: [...commits], prs, tokens: sumTokens(rows) });
-    },
-    (next) => setValue((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next)),
-    [repos.join("\n"), enabled],
-    5 * 60_000,
-  );
-  return value;
 }

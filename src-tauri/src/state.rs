@@ -42,7 +42,7 @@ fn write_state(path: &Path, state: &AppState) -> Result<(), String> {
     fs::write(path, text).map_err(|e| e.to_string())
 }
 
-/// Most repos ikeTerm holds: each one is polled (git, worktrees) and is a room in the Office.
+/// Most repos ikeTerm holds: each one is polled (git, worktrees).
 pub const MAX_REPOS: usize = 10;
 
 /// Moves `path` to the front and drops older copies. The list is the sidebar's workspaces, so nothing falls off; the user

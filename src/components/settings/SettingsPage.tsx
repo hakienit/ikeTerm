@@ -13,7 +13,7 @@ import { DesignSystemSection } from "@/components/settings/DesignSystem";
 import { Integrations } from "@/components/settings/Integrations";
 import { LibrarySection } from "@/components/settings/Library";
 import type { Job } from "@/lib/jobs";
-import { AboutSection, AssetsSection, NotificationsSection, ShortcutsSection, TerminalSection } from "@/components/settings/Prefs";
+import { AboutSection, NotificationsSection, ShortcutsSection, TerminalSection } from "@/components/settings/Prefs";
 import { GROUPS, SECTIONS, type Section } from "@/components/settings/sections";
 import { Query } from "@/components/settings/ui";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -60,7 +60,7 @@ type Props = {
 
 /**
  * Settings as a page over the whole window: a searchable list of sections on the left, rows of settings on the right.
- * Appearance, Terminal, Notifications and the Office slider are per-machine preferences that apply at once.
+ * Appearance, Terminal, and Notifications are per-machine preferences that apply at once.
  * The rest edits config.json; a save bar shows while there are unsaved changes. Keys the form does not show stay as they are.
  */
 export function SettingsPage({
@@ -173,7 +173,6 @@ export function SettingsPage({
     worktree: <WorktreeSection form={form} set={set} repo={repo} />,
     presets: <PresetsSection form={form} set={set} />,
     snippets: <SnippetsSection form={form} set={set} />,
-    assets: <AssetsSection />,
     design: <DesignSystemSection />,
     about: <AboutSection />,
   };
@@ -262,7 +261,7 @@ export function SettingsPage({
                 className={cn(
                   "mx-auto flex flex-col gap-10 px-8 py-8 [&:not(:has([data-setting-row]))_[data-empty]]:block",
                   // the asset catalogue is a wall of pictures: it takes the width the other sections leave empty
-                  !searching && (section === "assets" || section === "library") ? "max-w-6xl" : "max-w-3xl",
+                  !searching && section === "library" ? "max-w-6xl" : "max-w-3xl",
                 )}
               >
                 {searching ? SECTIONS.filter((s) => s.id !== "library" && s.id !== "design").map((s) => sectionView(s.id)) : sectionView(section)}

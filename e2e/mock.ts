@@ -8,8 +8,6 @@ export type Fake = {
   maxBusyAgents?: number;
   worktreePostCreate?: string;
   compareCommand?: string;
-  /** What `claude_setup` reads: the user's skills, agents, MCP servers, hooks, plugins. */
-  setup?: { kind: string; name: string; detail: string; state: string }[];
   /** The agent library by repo path (or "global"): what `library_list` answers. */
   library?: Record<string, { items: any[]; orchestration: { signals: string[] } | null }>;
   /** The saved gate rules, as the JSON text `gates_load` answers. */
@@ -353,7 +351,6 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       task_stop: () => 1,
       background_session_stop: () => null,
       system_memory: () => state.systemMemory ?? null,
-      claude_setup: () => state.setup ?? [],
       runs_dir: () => "/data/runs",
       job_write_script: (a) => `/data/runs/${a.job}/stage-${a.stage}.js`,
       assign_load: () => state.assign ?? null,

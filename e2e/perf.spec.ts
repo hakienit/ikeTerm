@@ -67,14 +67,6 @@ test("load: many busy tabs with changing subagents", async ({ page }) => {
     }
   };
   const terminal = await longTasks(page, churn);
-  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Office" }).click();
-  await page.waitForTimeout(8000);
-  const officeStill = await longTasks(page, () => page.waitForTimeout(33_000));
-  const office = await longTasks(page, churn);
-  // Back to the terminal: the Office stays mounted behind it, so music keeps playing.
-  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Terminal" }).click();
-  await page.waitForTimeout(3000);
-  const terminalAfterOffice = await longTasks(page, churn);
   if (process.env.TRACE) {
     // Main-thread time by trace event (style, layout, paint, script) over two rounds.
     const browser = page.context().browser()!;
@@ -152,5 +144,5 @@ test("load: many busy tabs with changing subagents", async ({ page }) => {
       [ids, ms] as const,
     );
   const gridStream = await longTasks(page, () => stream(15_000));
-  console.log(JSON.stringify({ terminal, officeStill, office, terminalAfterOffice, gridStream }));
+  console.log(JSON.stringify({ terminal, gridStream }));
 });

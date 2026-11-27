@@ -34,7 +34,7 @@ Hàng **Cần bạn** nằm trên đầu sidebar, xếp theo thời gian chờ. 
 
 ### Monitor
 
-Panel **Monitor** (nút nhịp tim trên thanh trên cùng) theo dõi Jira, GitLab, GitHub, Sentry, file log hoặc URL health, một tab agent khác, một lịch hoặc một lệnh của bạn, theo từng repo, và gửi phần thay đổi vào một tab Claude. Ví dụ: bug được assign cho bạn hoặc bị reopen thì vào tab triage; khi MR của bạn được merge và pipeline nhánh đích pass, chính tab đó biết đã deploy để test và handback. Hộp thoại 6 bước chọn repo, loại, tool, params, tab nhận và cách gửi, rồi chạy thử một lần. Lần chạy đầu chỉ ghi mốc. Văn bản từ bên ngoài được bọc như dữ liệu, không phải lệnh; tab chạy `--dangerously-skip-permissions` nhận sự kiện qua hộp thư. Token Jira và Sentry nằm trong Keychain macOS hoặc Credential Manager của Windows (Cài đặt › Tích hợp); GitLab và GitHub dùng đăng nhập của `glab` và `gh`. Office có phòng Monitor, culi mang từng sự kiện tới tab đích.
+Panel **Monitor** (nút nhịp tim trên thanh trên cùng) theo dõi Jira, GitLab, GitHub, Sentry, file log hoặc URL health, một tab agent khác, một lịch hoặc một lệnh của bạn, theo từng repo, và gửi phần thay đổi vào một tab Claude. Ví dụ: bug được assign cho bạn hoặc bị reopen thì vào tab triage; khi MR của bạn được merge và pipeline nhánh đích pass, chính tab đó biết đã deploy để test và handback. Hộp thoại 6 bước chọn repo, loại, tool, params, tab nhận và cách gửi, rồi chạy thử một lần. Lần chạy đầu chỉ ghi mốc. Văn bản từ bên ngoài được bọc như dữ liệu, không phải lệnh; tab chạy `--dangerously-skip-permissions` nhận sự kiện qua hộp thư. Token Jira và Sentry nằm trong Keychain macOS hoặc Credential Manager của Windows (Cài đặt › Tích hợp); GitLab và GitHub dùng đăng nhập của `glab` và `gh`.
 
 ### Bảng Agents
 

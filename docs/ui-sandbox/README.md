@@ -1,5 +1,7 @@
 # UI sandbox: full-app redesign (2026-10-19)
 
+> The Office view moved out of ikeTerm on 2026-11-27 into `../ikeTermOffice`. Office drafts, paths and `src/office/*` named below now live there; this log keeps them as history.
+
 Preview gate for the full ikeTerm UI redesign (LES route `frontend-preview`). Nothing is implemented before one option is `Selected`.
 
 Specimen: `2026-10-19-redesign-directions.html` (standalone greybox, open in a browser). It explores direction only. It is not keyboard, accessibility, responsive, or browser proof.
