@@ -37,7 +37,7 @@ export function ChangesPanel(props: Props) {
         aria-label={tr("Đổi độ rộng panel thay đổi")}
         title={tr("Kéo để đổi độ rộng, bấm đúp để về mặc định")}
         {...handle}
-        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none transition-colors hover:bg-primary/40 active:bg-primary/60"
+        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-primary active:after:bg-primary"
       />
       <div data-tauri-drag-region className="flex h-12 shrink-0 items-center justify-between border-b px-4">
         <span className="truncate text-sm font-medium" title={path ?? undefined}>

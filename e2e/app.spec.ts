@@ -2957,6 +2957,11 @@ test("the Agents board sorts sessions into four state columns, with --bg session
   // the idle tab's worktree has uncommitted files and an unpushed commit: it waits for review, and the chip opens the Changes panel
   const review = column("Chờ review");
   await expect(review.getByTestId("agent-card")).toHaveCount(1);
+  // the card's lines start at its left edge, not centred
+  const flow = review.getByRole("button", { name: /^Xem flow của/ });
+  const [box, title] = [await flow.boundingBox(), await flow.locator("span").first().boundingBox()];
+  expect(title!.x - box!.x).toBeLessThan(2);
+  expect(title!.width).toBeGreaterThan(box!.width - 4);
   // the board is remembered
   expect(await page.evaluate(() => localStorage.getItem("iketerm.agentsLayout"))).toBe("board");
   const probe = column("Đang chạy").getByRole("article", { name: "probe" });

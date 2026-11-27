@@ -64,7 +64,7 @@ export function PaneDividers({ splits, onChange, rowsRightOnly }: Props) {
         title={tr("Kéo để đổi cỡ, bấm đúp để chia đều")}
         data-active={axis === kind || undefined}
         style={style}
-        className={`pointer-events-auto absolute z-10 touch-none transition-colors hover:bg-primary/40 data-[active]:bg-primary/60 ${kind === "cols" ? "cursor-col-resize" : "cursor-row-resize"}`}
+        className={`pointer-events-auto absolute z-10 touch-none ${kind === "cols" ? "cursor-col-resize after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2" : "cursor-row-resize after:inset-x-0 after:top-1/2 after:h-0.5 after:-translate-y-1/2"} after:pointer-events-none after:absolute after:rounded-full after:transition-colors hover:after:bg-primary data-[active]:after:bg-primary`}
         onPointerDown={(e) => {
           e.preventDefault(); // no text selection starts from the handle
           e.currentTarget.setPointerCapture(e.pointerId);

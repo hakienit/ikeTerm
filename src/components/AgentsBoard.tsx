@@ -409,7 +409,7 @@ export function AgentsBoard(props: Props) {
           type="button"
           onClick={() => openFlow()}
           aria-label={tr("Xem flow của {title}", { title: t.title })}
-          className="p-0 font-normal hover:bg-transparent aria-pressed:bg-transparent flex min-w-0 cursor-pointer flex-col gap-1 text-left outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:ring-2 focus-visible:ring-ring/50"
+          className="p-0 font-normal hover:bg-transparent aria-pressed:bg-transparent flex min-w-0 cursor-pointer flex-col items-stretch gap-1 text-left outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:ring-2 focus-visible:ring-ring/50"
         >
           <span className="flex min-w-0 items-center gap-2">
             {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
@@ -1084,7 +1084,7 @@ function SessionFlow(p: FlowProps) {
             aria-orientation="vertical"
             aria-label={tr("Đổi độ rộng ngăn chi tiết")}
             {...drawerHandle}
-            className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-ring/40 active:bg-ring/60"
+            className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 hover:after:bg-ring active:after:bg-ring"
           />
           {showGate && p.gate ? (
             <GateDetail gate={p.gate} onClose={close} onFill={p.onFill} />

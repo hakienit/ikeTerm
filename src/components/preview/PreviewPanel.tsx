@@ -58,7 +58,7 @@ export function PreviewPanel({ onClose }: { onClose: () => void }) {
         aria-orientation="vertical"
         aria-label={tr("Đổi độ rộng ikePreview")}
         {...handle}
-        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none transition-colors hover:bg-primary/40 active:bg-primary/60"
+        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-primary active:after:bg-primary"
       />
       <div data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-1 border-b bg-sidebar px-2">
         <div role="tablist" aria-label={tr("File đang xem")} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">

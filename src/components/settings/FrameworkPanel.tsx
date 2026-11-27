@@ -134,7 +134,7 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
                 size="row"
                 aria-current={i.id === current?.id}
                 onClick={() => (setRole(null), setWf(null), setPicked(i.id))}
-                className={cn("flex flex-col gap-0.5", i.id === current?.id && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]")}
+                className={cn("flex flex-col items-stretch gap-0.5", i.id === current?.id && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]")}
               >
                 <span className="truncate text-(length:--text-compact) font-semibold">{i.name || tr("(chưa đặt tên)")}</span>
                 <span className="truncate text-xs text-muted-foreground">{i.text}</span>

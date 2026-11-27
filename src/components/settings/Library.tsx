@@ -245,7 +245,7 @@ export function LibrarySection({
                   size="row"
                   aria-current={i === item}
                   onClick={() => setPicked(i.path + i.name)}
-                  className={cn("flex w-full flex-col gap-0.5", i === item && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]")}
+                  className={cn("flex w-full flex-col items-stretch gap-0.5", i === item && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]")}
                 >
                   <span className="flex items-center gap-1.5">
                     <span className="truncate text-(length:--text-compact) font-semibold">{i.name}</span>

@@ -178,12 +178,15 @@ export function Sidebar({
         aria-label={tr("Đổi độ rộng thanh bên")}
         title={tr("Kéo để đổi độ rộng, bấm đúp để về mặc định")}
         {...handle}
-        className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none transition-colors hover:bg-primary/40 active:bg-primary/60"
+        className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-primary active:after:bg-primary"
       />
       {/* Top strip holds the macOS traffic lights and drags the window. Same height as the top bar. */}
       <div
         data-tauri-drag-region
-        className={cn("flex h-12 shrink-0 items-center border-b text-sm font-semibold tracking-tight", navigator.platform.startsWith("Mac") ? "pl-20" : "pl-4")}
+        className={cn(
+          "flex h-12 shrink-0 items-center border-b text-sm font-semibold tracking-tight",
+          navigator.platform.startsWith("Mac") ? "pl-[84px]" : "pl-4",
+        )}
       >
         <Logo className="mr-2.5 size-[22px] shrink-0" />
         ikeTerm
