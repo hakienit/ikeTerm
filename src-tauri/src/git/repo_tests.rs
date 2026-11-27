@@ -496,3 +496,65 @@ fn sync_counts_ahead_and_behind_pulls_by_rebase_or_merge_and_manages_local_branc
     assert!(git_branch_delete(p.into(), "gone".into(), true).is_err(), "an unknown branch");
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn stash_lists_by_branch_shows_files_and_diffs_and_applies_pops_and_drops() {
+    let base = std::env::temp_dir().join(format!("iketerm-stashlist-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    run(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("a.txt"), "one\n").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]);
+    let p = repo.to_str().unwrap();
+    run(&repo, &["config", "user.name", "t"]);
+    run(&repo, &["config", "user.email", "t@t"]);
+
+    assert!(git_stash_list(p.into()).unwrap().is_empty());
+    assert!(git_stash_push(p.into(), None, true, false).is_err(), "nothing to stash");
+
+    // a named stash with a new file kept along
+    fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+    fs::write(repo.join("new.txt"), "fresh\n").unwrap();
+    git_stash_push(p.into(), Some("form login".into()), true, false).unwrap();
+    assert!(!repo.join("new.txt").exists(), "untracked went into the stash");
+    // an unnamed one on another branch, only what was staged
+    run(&repo, &["switch", "-q", "-c", "side"]);
+    fs::write(repo.join("a.txt"), "staged\n").unwrap();
+    run(&repo, &["add", "a.txt"]);
+    fs::write(repo.join("b.txt"), "left out\n").unwrap();
+    git_stash_push(p.into(), None, false, true).unwrap();
+    assert!(repo.join("b.txt").exists(), "staged-only keeps what was not staged");
+    fs::remove_file(repo.join("b.txt")).unwrap();
+
+    let list = git_stash_list(p.into()).unwrap();
+    let seen: Vec<(u32, String, String)> = list.iter().map(|s| (s.index, s.message.clone(), s.branch.clone())).collect();
+    assert_eq!(seen[1], (1, "form login".into(), "main".into()));
+    assert_eq!((seen[0].0, seen[0].2.as_str()), (0, "side"));
+    assert!(list.iter().all(|s| s.at > 1_600_000_000_000), "ms since the epoch");
+
+    // its files, the untracked one included, and the diff of one
+    let files: Vec<(String, u32, u32)> = git_stash_files(p.into(), 1).unwrap().into_iter().map(|f| (f.path, f.added, f.removed)).collect();
+    assert_eq!(files, [("a.txt".into(), 1, 0), ("new.txt".into(), 1, 0)]);
+    assert!(git_stash_diff(p.into(), 1, "a.txt".into()).unwrap().contains("+two"));
+    assert!(git_stash_diff(p.into(), 1, "new.txt".into()).unwrap().contains("+fresh"));
+    assert!(git_stash_files(p.into(), 9).is_err(), "no such stash");
+
+    // apply keeps it, pop takes it, drop removes one
+    run(&repo, &["switch", "-q", "main"]);
+    git_stash_apply(p.into(), 1, false).unwrap();
+    assert_eq!(fs::read_to_string(repo.join("new.txt")).unwrap(), "fresh\n");
+    assert_eq!(git_stash_list(p.into()).unwrap().len(), 2);
+    // blocked by local edits: says so, keeps the stash
+    let err = git_stash_apply(p.into(), 1, true).unwrap_err();
+    assert!(!err.is_empty());
+    assert_eq!(git_stash_list(p.into()).unwrap().len(), 2);
+    run(&repo, &["checkout", "-q", "--", "."]);
+    fs::remove_file(repo.join("new.txt")).unwrap();
+    git_stash_apply(p.into(), 1, true).unwrap();
+    assert_eq!(git_stash_list(p.into()).unwrap().len(), 1);
+    git_stash_drop(p.into(), 0).unwrap();
+    assert!(git_stash_list(p.into()).unwrap().is_empty());
+    fs::remove_dir_all(&base).unwrap();
+}

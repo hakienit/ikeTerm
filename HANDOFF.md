@@ -2,6 +2,15 @@
 
 **Office đã tách (2026-11-27, commit `ba62c3d`):** toàn bộ Office view (code, asset `public/office`, `docs/office-*`, `docs/gdd`, e2e, lệnh Rust `player_origin` và `claude_setup`) nằm ở repo `../ikeTermOffice` (commit đầu `d8c114d`). ikeTerm không còn view Office, công tắc Office, mục "Asset Office" hay thư viện `three`. Các mục bên dưới nhắc Office, `src/office`, `docs/office-*` là lịch sử: đường dẫn nay ở `../ikeTermOffice`. Hợp đồng tích hợp: `../ikeTermOffice/integration/iketerm-unwire.patch`.
 
+## Mới nhất (2026-11-27 tối): Source Control bước 1–3
+
+- **Kế hoạch:** `docs/source-control-plan.html` (8 bước, trạng thái từng bước, quyết định đã chốt); spec `docs/source-control-spec.md` (mục "Decisions"). Mỗi bước hỏi spec người dùng trước khi làm.
+- **Bước 1 (`413dd74`):** nút Sync ↓behind ↑ahead (pull rồi push; menu Fetch/Pull/Push; Publish khi chưa có upstream); rẽ nhánh thì hỏi Rebase/Merge, nhớ theo repo (`localStorage iketerm.pullHow.<repo>`); auto fetch khi mở panel và mỗi 5 phút. Menu nhánh: tạo từ nhánh gốc chọn được, đổi tên nhánh chưa push, xoá an toàn (đếm commit chưa merge rồi mới `-D`). Rust: `Branches` có `upstream/ahead/behind`, `git_pull(how)`, `git_branch_create/unmerged/delete`.
+- **Bước 2 (`413dd74`):** bộ icon file riêng (`FileIcon`, `FolderIcon` trong `changes/common.tsx`, bảng `fileType`/`folderStyle` trong `lib/sources.ts`): trang giấy + dải nhãn màu (vẽ bằng ảnh nền SVG nên nhãn không lẫn vào tên file), glyph cho ảnh/.env/lockfile/git. Design system nằm trong trang Cài đặt (không còn trang phủ cửa sổ).
+- **Bước 3:** Stash trong tab Changes (`changes/StashList.tsx`, Rust `git/stash.rs`): hộp Stash… (tên, gồm untracked mặc định, chỉ phần đã stage), nhóm Stash (n) của cả repo (nhánh hiện tại lên đầu), xem file và diff của stash, Apply/Pop/Xoá; lỗi git báo nguyên văn, stash giữ lại. Ô tìm của Design system dính đầu cột.
+- **Kế tiếp:** bước 4 (conflict mức 1 + nhờ Claude gỡ), hỏi spec trước.
+- **Chú ý:** `src/lib/session.check.ts` hỏng sẵn (import alias `@/lib` không chạy dưới node), không do Source Control.
+
 ## Mới nhất (2026-11-27 chiều): lưới pane thành cây split như Orca (đã commit, chưa build)
 
 - **Commit:** `3164963` (cây split) và `7da908c` (làm mờ pane đang kéo), đã push lên `main`. Draft được duyệt: `docs/ui-sandbox/2026-11-27-split-tree.html`, quyết định ghi ở `docs/ui-sandbox/README.md` mục "Split tree panes".

@@ -1204,6 +1204,57 @@ test("the Sync button shows what is ahead and behind, pulls then pushes, asks re
   await expect.poll(async () => (await callsTo(page, "git_push")).length).toBe(pushes + 1);
 });
 
+test("Stash keeps the changes under a name, lists stashes by branch with their files and diffs, and applies, pops or drops them", async ({ page }) => {
+  const HOUR = 3600_000;
+  await boot(page, { changes: [{ path: "src/Login.tsx", status: "M", staged: false, unstaged: true }] });
+  await setFake(page, {
+    branches: { current: "main", local: ["main", "side"], merging: false, upstream: "origin/main", ahead: 0, behind: 0 },
+    stashes: [{ index: 0, message: "WIP on side: 3f2a old work", branch: "side", at: Date.now() - 26 * HOUR }],
+    // keyed by index once the new stash has pushed the old one to stash@{1}
+    stashFiles: { 0: [{ path: "src/api.ts", added: 4, removed: 0 }], 1: [{ path: "src/Login.tsx", added: 12, removed: 3 }] },
+    stashDiffs: { "1:src/Login.tsx": "@@ -1 +1 @@\n-old\n+new login" },
+  });
+  await openChanges(page);
+  const panel = page.getByRole("complementary", { name: "Panel thay đổi" });
+  // Stash asks for a name; untracked files go along by default
+  await panel.getByRole("button", { name: "Stash…" }).click();
+  const ask = page.getByRole("dialog", { name: "Stash thay đổi" });
+  await expect(ask.getByRole("checkbox", { name: "Gồm file chưa theo dõi" })).toBeChecked();
+  await expect(ask.getByRole("checkbox", { name: "Chỉ cất phần đã stage" })).not.toBeChecked();
+  await ask.getByLabel("Tên stash").fill("form login");
+  await ask.getByLabel("Tên stash").press("Enter");
+  await expect
+    .poll(async () => (await callsTo(page, "git_stash_push")).map((c) => c.args))
+    .toEqual([{ path: "/r/app", message: "form login", untracked: true, stagedOnly: false }]);
+  // the group lists every stash of the repo, the current branch's first, each with its branch and age
+  const group = panel.getByRole("region", { name: "Stash" });
+  await expect(group.locator(":scope > ul > li")).toHaveCount(2, { timeout: 8000 });
+  await expect(group.locator(":scope > ul > li").first()).toContainText("form login");
+  await expect(group.locator(":scope > ul > li").first()).toContainText("main");
+  await expect(group.locator(":scope > ul > li").nth(1)).toContainText("side");
+  // a stash opens to its files; a file shows the stash's diff
+  const old = group.locator(":scope > ul > li").nth(1);
+  await old.locator("[aria-expanded]").click();
+  await expect(old).toContainText("+12");
+  await old.getByRole("button", { name: "src/Login.tsx" }).click();
+  await expect(page.getByRole("dialog", { name: /src\/Login\.tsx/ })).toContainText("+new login");
+  await page.keyboard.press("Escape");
+  // a blocked apply says why and keeps the stash
+  await setFake(page, { stashBlocked: "error: Your local changes to the following files would be overwritten by merge:\n\tsrc/Login.tsx" });
+  await old.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("#toasts [data-kind=error]")).toContainText("src/Login.tsx");
+  await expect(group.locator(":scope > ul > li")).toHaveCount(2);
+  await setFake(page, { stashBlocked: null });
+  // pop takes it; drop asks first
+  await old.getByRole("button", { name: "Pop" }).click();
+  await expect.poll(async () => (await callsTo(page, "git_stash_apply")).map((c) => [c.args.index, c.args.pop]).at(-1)).toEqual([1, true]);
+  await expect(group.locator(":scope > ul > li")).toHaveCount(1, { timeout: 8000 });
+  await group.getByRole("button", { name: "Xoá stash form login" }).click();
+  expect(await answer(page, true)).toContain("form login");
+  await expect.poll(async () => (await callsTo(page, "git_stash_drop")).map((c) => c.args.index)).toEqual([0]);
+  await expect(group).toHaveCount(0, { timeout: 8000 });
+});
+
 test("the branch menu creates a branch from a chosen base, and deletes one only after a warning when it holds unmerged commits", async ({ page }) => {
   await boot(page);
   await setFake(page, { unmerged: { t1: 3 } });
@@ -2477,6 +2528,70 @@ test("a click on a pane header or a short wiggle does not move the pane", async 
   await expect(panes(page).nth(0)).not.toContainText("Shell (2)");
 });
 
+test("Cmd+E splits down, a pane dropped on another's edge goes beside it, and a closed pane's branch closes up", async ({ page }) => {
+  await boot(page);
+  const box = async (i: number) => (await panes(page).nth(i).boundingBox())!;
+  await page.keyboard.press(`${mod}+d`);
+  await page.keyboard.press(`${mod}+e`);
+  await expect(panes(page)).toHaveCount(3);
+  // Shell (3) sits under Shell (2); Shell keeps the full height on the left.
+  const [a, b, c] = [await box(0), await box(1), await box(2)];
+  expect(Math.abs(b.x - c.x)).toBeLessThan(2);
+  expect(c.y).toBeGreaterThan(b.y + b.height);
+  expect(Math.abs(a.height - (c.y + c.height - b.y))).toBeLessThan(2);
+  await expect(page.getByRole("separator", { name: "Đổi độ rộng pane" })).toHaveCount(1);
+  await expect(page.getByRole("separator", { name: "Đổi độ cao pane" })).toHaveCount(1);
+  await expect.poll(async () => (await savedSession(page))?.tree).toMatchObject({ dir: "row", kids: [{ pane: 0 }, { dir: "col" }] });
+
+  // Shell (3) dropped on Shell's left band: three side by side, with a preview of where it lands.
+  const h = (await panes(page).nth(2).locator("[data-pane-header]").boundingBox())!;
+  await page.mouse.move(h.x + 40, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(a.x + 12, a.y + a.height / 2, { steps: 8 });
+  await expect(panes(page).nth(0).locator("[data-drop-zone=left]")).toBeVisible();
+  // The dragged pane is faded well apart from the one it would land on.
+  expect(
+    Number(
+      await panes(page)
+        .nth(2)
+        .evaluate((e) => getComputedStyle(e).opacity),
+    ),
+  ).toBeLessThanOrEqual(0.3);
+  await page.mouse.up();
+  const after = await Promise.all([0, 1, 2].map(box));
+  expect(after[2].x).toBeLessThan(after[0].x);
+  expect(after[0].x).toBeLessThan(after[1].x);
+  for (const r of after) expect(Math.abs(r.y - after[0].y)).toBeLessThan(2);
+  expect(await callsTo(page, "pty_spawn")).toHaveLength(3);
+
+  // Closing Shell (3) gives its room back: two panes, half and half.
+  await page.getByRole("button", { name: "Đóng Shell (3)" }).click();
+  await expect(panes(page)).toHaveCount(2);
+  const [l, r] = [await box(0), await box(1)];
+  expect(Math.abs(l.width - r.width)).toBeLessThan(2);
+});
+
+test("dragging across the gap between panes selects no text", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press(`${mod}+d`);
+  await expect(panes(page)).toHaveCount(2);
+  const [a, b] = [(await panes(page).nth(0).boundingBox())!, (await panes(page).nth(1).boundingBox())!];
+  const gap = (a.x + a.width + b.x) / 2;
+  await page.mouse.move(gap, a.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(a.x + 20, a.y + a.height - 5, { steps: 6 });
+  await page.mouse.move(b.x + b.width - 20, b.y + b.height - 5, { steps: 6 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => window.getSelection()?.isCollapsed ?? true)).toBe(true);
+  // A double-click on the gap (which selects a word or a paragraph) paints nothing either.
+  await page.mouse.dblclick(gap, a.y + a.height / 2);
+  expect(await page.evaluate(() => window.getSelection()?.isCollapsed ?? true)).toBe(true);
+  // Select all in the window (focus outside a terminal) leaves the panes unselected too.
+  await page.locator("[data-pane-grid]").click({ position: { x: 4, y: 4 } });
+  await page.keyboard.press(`${mod}+a`);
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).not.toContain("Shell (2)");
+});
+
 test("with no tab open, the Agents view shows only its own empty state, not the terminal one under it", async ({ page }) => {
   await boot(page);
   await page.keyboard.press(`${mod}+w`);
@@ -2584,64 +2699,6 @@ test("right-click offers Rename, and the sidebar row renames on double-click", a
   await expect(page.getByRole("textbox", { name: "Tên tab" })).toHaveValue("from menu");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("textbox", { name: "Tên tab" })).toHaveCount(0);
-});
-
-test("Cmd+E splits down, a pane dropped on another's edge goes beside it, and a closed pane's branch closes up", async ({ page }) => {
-  await boot(page);
-  const box = async (i: number) => (await panes(page).nth(i).boundingBox())!;
-  await page.keyboard.press(`${mod}+d`);
-  await page.keyboard.press(`${mod}+e`);
-  await expect(panes(page)).toHaveCount(3);
-  // Shell (3) sits under Shell (2); Shell keeps the full height on the left.
-  const [a, b, c] = [await box(0), await box(1), await box(2)];
-  expect(Math.abs(b.x - c.x)).toBeLessThan(2);
-  expect(c.y).toBeGreaterThan(b.y + b.height);
-  expect(Math.abs(a.height - (c.y + c.height - b.y))).toBeLessThan(2);
-  await expect(page.getByRole("separator", { name: "Đổi độ rộng pane" })).toHaveCount(1);
-  await expect(page.getByRole("separator", { name: "Đổi độ cao pane" })).toHaveCount(1);
-  await expect.poll(async () => (await savedSession(page))?.tree).toMatchObject({ dir: "row", kids: [{ pane: 0 }, { dir: "col" }] });
-
-  // Shell (3) dropped on Shell's left band: three side by side, with a preview of where it lands.
-  const h = (await panes(page).nth(2).locator("[data-pane-header]").boundingBox())!;
-  await page.mouse.move(h.x + 40, h.y + h.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(a.x + 12, a.y + a.height / 2, { steps: 8 });
-  await expect(panes(page).nth(0).locator("[data-drop-zone=left]")).toBeVisible();
-  // The dragged pane is faded well apart from the one it would land on.
-  expect(Number(await panes(page).nth(2).evaluate((e) => getComputedStyle(e).opacity))).toBeLessThanOrEqual(0.3);
-  await page.mouse.up();
-  const after = await Promise.all([0, 1, 2].map(box));
-  expect(after[2].x).toBeLessThan(after[0].x);
-  expect(after[0].x).toBeLessThan(after[1].x);
-  for (const r of after) expect(Math.abs(r.y - after[0].y)).toBeLessThan(2);
-  expect(await callsTo(page, "pty_spawn")).toHaveLength(3);
-
-  // Closing Shell (3) gives its room back: two panes, half and half.
-  await page.getByRole("button", { name: "Đóng Shell (3)" }).click();
-  await expect(panes(page)).toHaveCount(2);
-  const [l, r] = [await box(0), await box(1)];
-  expect(Math.abs(l.width - r.width)).toBeLessThan(2);
-});
-
-test("dragging across the gap between panes selects no text", async ({ page }) => {
-  await boot(page);
-  await page.keyboard.press(`${mod}+d`);
-  await expect(panes(page)).toHaveCount(2);
-  const [a, b] = [(await panes(page).nth(0).boundingBox())!, (await panes(page).nth(1).boundingBox())!];
-  const gap = (a.x + a.width + b.x) / 2;
-  await page.mouse.move(gap, a.y + 5);
-  await page.mouse.down();
-  await page.mouse.move(a.x + 20, a.y + a.height - 5, { steps: 6 });
-  await page.mouse.move(b.x + b.width - 20, b.y + b.height - 5, { steps: 6 });
-  await page.mouse.up();
-  expect(await page.evaluate(() => window.getSelection()?.isCollapsed ?? true)).toBe(true);
-  // A double-click on the gap (which selects a word or a paragraph) paints nothing either.
-  await page.mouse.dblclick(gap, a.y + a.height / 2);
-  expect(await page.evaluate(() => window.getSelection()?.isCollapsed ?? true)).toBe(true);
-  // Select all in the window (focus outside a terminal) leaves the panes unselected too.
-  await page.locator("[data-pane-grid]").click({ position: { x: 4, y: 4 } });
-  await page.keyboard.press(`${mod}+a`);
-  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).not.toContain("Shell (2)");
 });
 
 test("a session saved with numbered titles opens with automatic names and no clash", async ({ page }) => {
@@ -4021,63 +4078,6 @@ test("Settings › Integrations shows each GitLab host on its own line, with the
   await expect(rows).toHaveText(["✗gitlab.comtoken sai hoặc hết hạn (401)", "✓gitlab.example.comike"]);
 });
 
-test("the Sessions dialog lists open and past sessions, filters them, jumps to an open tab, and resumes a past one", async ({ page }) => {
-  await boot(page, {
-    agents: { 4000: { status: "busy", sessionId: "s1", name: null } },
-    pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() - 2 * 3600_000 }],
-  });
-  await openClaudeTab(page); // pid 4000, in the main worktree
-  await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
-  await page.getByRole("button", { name: "Sessions của repo" }).click();
-  const dialog = page.getByRole("dialog", { name: "Mở lại session" });
-  const list = dialog.getByRole("listbox", { name: "Sessions" });
-  // The open tab first, marked; then the past session of each worktree, with its branch.
-  await expect(list.getByRole("option").first()).toContainText("đang mở");
-  // where a past session shows its time, an open one says it is live now
-  await expect(list.getByRole("option").first()).toContainText("Bây giờ");
-  await expect(list.getByRole("option", { name: /fix the login bug.*t1/ })).toHaveCount(1);
-  await dialog.getByLabel("Tìm session").fill("nothing like it");
-  await expect(dialog).toContainText("Không có session khớp");
-  // Branch names are searched too; the arrow keys move the selection and the detail follows it.
-  await dialog.getByLabel("Tìm session").fill("t1");
-  await expect(list.getByRole("option")).toHaveCount(1);
-  await expect(dialog.getByRole("region", { name: "Chi tiết session" })).toContainText("/w/app/t1");
-  await page.keyboard.press("Enter");
-  await expect
-    .poll(async () => (await callsTo(page, "pty_spawn")).map((c) => [c.args.command, c.args.cwd]).at(-1))
-    .toEqual([["claude", "--resume", "old-1"], "/w/app/t1"]);
-  await expect(dialog).toHaveCount(0);
-  // Enter on an open session goes to its tab instead of starting another.
-  const spawns = (await callsTo(page, "pty_spawn")).length;
-  await page.getByRole("button", { name: "Sessions của repo" }).click();
-  await page.keyboard.press("Enter");
-  await expect(dialog).toHaveCount(0);
-  expect(await callsTo(page, "pty_spawn")).toHaveLength(spawns);
-});
-
-test("a past session is deleted from the Sessions dialog only after a confirmation", async ({ page }) => {
-  await boot(page, { pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() - 3600_000 }] });
-  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
-  await page.getByRole("button", { name: "Sessions của repo" }).click();
-  const dialog = page.getByRole("dialog", { name: "Mở lại session" });
-  await dialog.getByLabel("Tìm session").fill("t1");
-  const detail = dialog.getByRole("region", { name: "Chi tiết session" });
-  await detail.getByRole("button", { name: "Xóa session fix the login bug" }).click();
-  expect(await answer(page, false)).toContain("Thùng rác");
-  expect(await callsTo(page, "session_trash")).toHaveLength(0);
-  await detail.getByRole("button", { name: "Xóa session fix the login bug" }).click();
-  await answer(page, true);
-  expect((await callsTo(page, "session_trash"))[0].args).toEqual({ cwd: "/w/app/t1", sessionId: "old-1" });
-  await expect(dialog.getByRole("option")).toHaveCount(0);
-  const toast = page.locator("#toasts [role=status]");
-  await expect(toast).toContainText("fix the login bug");
-  await expect(toast).toHaveAttribute("data-kind", "success");
-});
-
-test("cursors: buttons and menu items point, static text shows the arrow, text fields the I-beam", async ({ page }) => {
-  await boot(page);
-  const cursor = (l: import("@playwright/test").Locator) => l.evaluate((el) => getComputedStyle(el).cursor);
-  expect(await cursor(page.getByRole("button", { name: "Cài đặt" }).first())).toBe("pointer");
 test("Settings › Integrations › Marketplace lists sources, adds one after showing the exact command, and names installed plugins before removing", async ({
   page,
 }) => {
@@ -4173,6 +4173,63 @@ test("Settings › Integrations › Plugin shows details, toggles without asking
   await expect.poll(ran).toContain("plugin install --scope user figma@m --json --accept-command ab12");
 });
 
+test("the Sessions dialog lists open and past sessions, filters them, jumps to an open tab, and resumes a past one", async ({ page }) => {
+  await boot(page, {
+    agents: { 4000: { status: "busy", sessionId: "s1", name: null } },
+    pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() - 2 * 3600_000 }],
+  });
+  await openClaudeTab(page); // pid 4000, in the main worktree
+  await expect(page.getByLabel("Đang chạy").first()).toBeVisible({ timeout: 8000 });
+  await page.getByRole("button", { name: "Sessions của repo" }).click();
+  const dialog = page.getByRole("dialog", { name: "Mở lại session" });
+  const list = dialog.getByRole("listbox", { name: "Sessions" });
+  // The open tab first, marked; then the past session of each worktree, with its branch.
+  await expect(list.getByRole("option").first()).toContainText("đang mở");
+  // where a past session shows its time, an open one says it is live now
+  await expect(list.getByRole("option").first()).toContainText("Bây giờ");
+  await expect(list.getByRole("option", { name: /fix the login bug.*t1/ })).toHaveCount(1);
+  await dialog.getByLabel("Tìm session").fill("nothing like it");
+  await expect(dialog).toContainText("Không có session khớp");
+  // Branch names are searched too; the arrow keys move the selection and the detail follows it.
+  await dialog.getByLabel("Tìm session").fill("t1");
+  await expect(list.getByRole("option")).toHaveCount(1);
+  await expect(dialog.getByRole("region", { name: "Chi tiết session" })).toContainText("/w/app/t1");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(async () => (await callsTo(page, "pty_spawn")).map((c) => [c.args.command, c.args.cwd]).at(-1))
+    .toEqual([["claude", "--resume", "old-1"], "/w/app/t1"]);
+  await expect(dialog).toHaveCount(0);
+  // Enter on an open session goes to its tab instead of starting another.
+  const spawns = (await callsTo(page, "pty_spawn")).length;
+  await page.getByRole("button", { name: "Sessions của repo" }).click();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  expect(await callsTo(page, "pty_spawn")).toHaveLength(spawns);
+});
+
+test("a past session is deleted from the Sessions dialog only after a confirmation", async ({ page }) => {
+  await boot(page, { pastSessions: [{ sessionId: "old-1", title: "fix the login bug", modified: Date.now() - 3600_000 }] });
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.getByRole("button", { name: "Sessions của repo" }).click();
+  const dialog = page.getByRole("dialog", { name: "Mở lại session" });
+  await dialog.getByLabel("Tìm session").fill("t1");
+  const detail = dialog.getByRole("region", { name: "Chi tiết session" });
+  await detail.getByRole("button", { name: "Xóa session fix the login bug" }).click();
+  expect(await answer(page, false)).toContain("Thùng rác");
+  expect(await callsTo(page, "session_trash")).toHaveLength(0);
+  await detail.getByRole("button", { name: "Xóa session fix the login bug" }).click();
+  await answer(page, true);
+  expect((await callsTo(page, "session_trash"))[0].args).toEqual({ cwd: "/w/app/t1", sessionId: "old-1" });
+  await expect(dialog.getByRole("option")).toHaveCount(0);
+  const toast = page.locator("#toasts [role=status]");
+  await expect(toast).toContainText("fix the login bug");
+  await expect(toast).toHaveAttribute("data-kind", "success");
+});
+
+test("cursors: buttons and menu items point, static text shows the arrow, text fields the I-beam", async ({ page }) => {
+  await boot(page);
+  const cursor = (l: import("@playwright/test").Locator) => l.evaluate((el) => getComputedStyle(el).cursor);
+  expect(await cursor(page.getByRole("button", { name: "Cài đặt" }).first())).toBe("pointer");
   expect(await cursor(page.locator("aside").getByText("app", { exact: true }).first())).toBe("pointer");
   expect(await cursor(page.locator("footer span").first())).toBe("default");
   await page.keyboard.press(`${mod}+t`);
@@ -5368,6 +5425,21 @@ test("the design system page: tree of rules, tokens and components, each with a 
   expect(body.x).toBeGreaterThanOrEqual(nav.x + nav.width - 1);
   expect(await ds.evaluate((e) => getComputedStyle(e).position)).not.toBe("fixed");
   const tree = ds.getByRole("navigation", { name: "Mục design system" });
+  // the tree scrolls under its search field, which stays at the top
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 420 });
+  expect(await tree.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+  await tree.evaluate((e) => (e.scrollTop = e.scrollHeight));
+  const [navBox, search] = [(await tree.boundingBox())!, (await ds.getByLabel("Tìm", { exact: true }).boundingBox())!];
+  expect(search.y).toBeGreaterThanOrEqual(navBox.y);
+  expect(search.y - navBox.y).toBeLessThan(16);
+  await tree.evaluate((e) => (e.scrollTop = 0));
+  await page.setViewportSize(size);
+  // the file icon set has its own page
+  await tree.getByRole("button", { name: "FileIcon", exact: true }).click();
+  await expect(ds.getByRole("heading", { name: "FileIcon", level: 1 })).toBeVisible();
+  await expect(ds.locator("[data-file-icon]")).toHaveCount(23);
+  await tree.getByRole("button", { name: "Button", exact: true }).click();
   // Button: the controls change the canvas and the code
   await expect(ds.getByRole("heading", { name: "Button", level: 1 })).toBeVisible();
   await expect(ds.getByRole("button", { name: "Chạy workflow" })).toBeVisible();
@@ -5403,11 +5475,6 @@ test("the design system page: tree of rules, tokens and components, each with a 
   const h = async () => (await field.boundingBox())!.height;
   const normal = await h();
   await pick(ds.getByLabel("size", { exact: true }), "lg");
-  // the file icon set has its own page
-  await tree.getByRole("button", { name: "FileIcon", exact: true }).click();
-  await expect(ds.getByRole("heading", { name: "FileIcon", level: 1 })).toBeVisible();
-  await expect(ds.locator("[data-file-icon]")).toHaveCount(23);
-  await tree.getByRole("button", { name: "Button", exact: true }).click();
   expect(await h()).toBeGreaterThan(normal);
   await pick(ds.getByLabel("size", { exact: true }), "xs");
   expect(await h()).toBeLessThan(normal);

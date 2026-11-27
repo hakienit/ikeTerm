@@ -300,13 +300,10 @@ export function DesignSystemPage() {
       <p className="shrink-0 border-b px-4 py-2 text-xs text-muted-foreground">{tr("Theo theme đang chọn. Đổi theme ở mục Giao diện để xem lại.")}</p>
       <div className="grid min-h-0 flex-1 grid-cols-[14.5rem_minmax(0,1fr)] @container">
         <nav aria-label={tr("Mục design system")} className="flex flex-col gap-0.5 overflow-y-auto border-r bg-sidebar p-2.5">
-          <Input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={tr("Tìm component, token…")}
-            aria-label={tr("Tìm")}
-            className="mb-2 h-8 text-xs"
-          />
+          {/* The search stays at the top while the tree scrolls under it. */}
+          <div className="sticky -top-2.5 z-10 -mx-2.5 -mt-2.5 mb-2 bg-sidebar px-2.5 pt-2.5 pb-2">
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Tìm component, token…")} aria-label={tr("Tìm")} className="h-8 text-xs" />
+          </div>
           {groups.map((g) => {
             const list = items.filter((i) => i.group === g);
             return list.length === 0 ? null : (

@@ -9,6 +9,7 @@ mod branches;
 mod checks;
 mod commit;
 mod diff;
+mod stash;
 mod worktrees;
 #[cfg(test)]
 mod repo_tests;
@@ -19,6 +20,7 @@ pub use branches::*;
 pub use checks::*;
 pub use commit::*;
 pub use diff::*;
+pub use stash::*;
 pub use worktrees::*;
 
 /// Runs `git -C path args…` and returns stdout without trailing whitespace. A failure returns git's own message.

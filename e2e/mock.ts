@@ -268,6 +268,28 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return null;
       },
       git_branch_unmerged: (a) => state.unmerged?.[a.branch] ?? 0,
+      git_stash_list: () => (state.stashes ??= []),
+      git_stash_push: (a) => {
+        if (state.changes.length === 0) throw "Không có thay đổi để stash.";
+        state.stashes = [
+          { index: 0, message: a.message ?? "WIP on main: abc123 x", branch: "main", at: Date.now() },
+          ...(state.stashes ?? []).map((s: any) => ({ ...s, index: s.index + 1 })),
+        ];
+        state.changes = a.stagedOnly ? state.changes.filter((c: any) => !c.staged) : [];
+        return null;
+      },
+      git_stash_files: (a) => state.stashFiles?.[a.index] ?? [],
+      git_stash_diff: (a) => state.stashDiffs?.[`${a.index}:${a.file}`] ?? "",
+      git_stash_apply: (a) => {
+        if (state.stashBlocked) throw state.stashBlocked;
+        if (a.pop)
+          state.stashes = state.stashes.filter((s: any) => s.index !== a.index).map((s: any) => ({ ...s, index: s.index > a.index ? s.index - 1 : s.index }));
+        return null;
+      },
+      git_stash_drop: (a) => {
+        state.stashes = state.stashes.filter((s: any) => s.index !== a.index).map((s: any) => ({ ...s, index: s.index > a.index ? s.index - 1 : s.index }));
+        return null;
+      },
       git_branch_delete: (a) => {
         state.branches.local = state.branches.local.filter((b: string) => b !== a.branch);
         return null;
@@ -404,6 +426,15 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         const out = hit ? hit[1] : [];
         return { code: 0, stdout: typeof out === "string" ? out : JSON.stringify(out), stderr: "" };
       },
+      // `claude plugin ...` and `claude mcp ...` answer from the same `exec` and `execFail` tables, matched on "claude <args>".
+      claude_admin: (a) => {
+        const line = ["claude", ...a.args].join(" ");
+        const failed = Object.entries(state.execFail ?? {}).find(([re]) => new RegExp(re).test(line));
+        if (failed) return { code: 1, stdout: "", stderr: failed[1] };
+        const hit = Object.entries(state.exec ?? {}).find(([re]) => new RegExp(re).test(line));
+        const out = hit ? hit[1] : "";
+        return { code: 0, stdout: typeof out === "string" ? out : JSON.stringify(out), stderr: "" };
+      },
       tool_status: () => ({
         installed: true,
         signedIn: true,
@@ -426,15 +457,6 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       cancel_claude: () => null,
       pty_spawn: (a) => (a.command.length > 0 ? nextPid++ : nextShellPid++),
       pty_write: () => null,
-      // `claude plugin ...` and `claude mcp ...` answer from the same `exec` and `execFail` tables, matched on "claude <args>".
-      claude_admin: (a) => {
-        const line = ["claude", ...a.args].join(" ");
-        const failed = Object.entries(state.execFail ?? {}).find(([re]) => new RegExp(re).test(line));
-        if (failed) return { code: 1, stdout: "", stderr: failed[1] };
-        const hit = Object.entries(state.exec ?? {}).find(([re]) => new RegExp(re).test(line));
-        const out = hit ? hit[1] : "";
-        return { code: 0, stdout: typeof out === "string" ? out : JSON.stringify(out), stderr: "" };
-      },
       save_clipboard_image: () => "/h/.iketerm/paste/clipboard-1.png",
       pty_resize: () => null,
       pty_kill: () => null,

@@ -1,6 +1,6 @@
 /** The left of the Changes panel: the worktree's file tree (Sources), or its changed files with stage, discard and commit (Changes). */
 import { toast } from "@/lib/toast";
-import { ArrowUp, Check, ChevronRight, CopyPlus, Minus, Plus, Undo2 } from "lucide-react";
+import { Archive, ArrowUp, Check, ChevronRight, CopyPlus, Minus, Plus, Undo2 } from "lucide-react";
 import { basename } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -11,6 +11,8 @@ import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { ChangesState } from "@/components/changes/ChangesPanel";
 import { COLOR, FileIcon, FolderIcon } from "@/components/changes/common";
+import { StashDialog, StashList } from "@/components/changes/StashList";
+import { useState } from "react";
 
 /** Sources: the worktree's files as a tree, filtered by name, each with its change status. */
 export function SourcesTree({ c }: { c: ChangesState }) {
@@ -73,6 +75,7 @@ export function SourcesTree({ c }: { c: ChangesState }) {
 /** Changes: the commit box, staged and unstaged files with their actions, and applying one to another worktree. */
 export function ChangesList({ c }: { c: ChangesState }) {
   const { act, applyTo, changes, closeFile, commit, discardFile, file, message, openFile, running, setMessage, shown, side, staged, targets, unstaged } = c;
+  const [stashing, setStashing] = useState(false);
   return (
     <>
       <>
@@ -98,6 +101,16 @@ export function ChangesList({ c }: { c: ChangesState }) {
             >
               <Check data-icon="inline-start" />
               {tr("Commit {count} file", { count: staged.length })}
+            </Button>
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={running !== null || !changes?.length}
+              title={tr("Cất thay đổi sang một bên")}
+              onClick={() => setStashing(true)}
+            >
+              <Archive data-icon="inline-start" />
+              {tr("Stash…")}
             </Button>
             <Button
               variant="outline"
@@ -214,7 +227,9 @@ export function ChangesList({ c }: { c: ChangesState }) {
                 </ul>
               </section>
             ))}
+          <StashList c={c} />
         </ScrollArea>
+        {stashing && <StashDialog c={c} onClose={() => setStashing(false)} />}
         {targets.length > 0 && (
           <div className="flex shrink-0 items-center justify-end border-t px-3 py-2">
             <DropdownMenu>
