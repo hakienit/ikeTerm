@@ -4038,6 +4038,19 @@ test("the open-terminal button is on the board card without hovering, and the ta
   await expect.poll(() => writes(page, id)).toContain("x");
 });
 
+test("a background session's card shows its stop button without hovering, and stopping still asks first", async ({ page }) => {
+  await boot(page, { background: [{ sessionId: "bg1", id: "75d84dc0", pid: null, cwd: "/r/app", name: "probe", status: "busy" }] });
+  await page.evaluate(() => localStorage.setItem("iketerm.agentsLayout", "board"));
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.mouse.move(1, 1);
+  const stop = page.getByRole("article", { name: "probe" }).getByRole("button", { name: "Dừng phiên probe" });
+  await expect(stop).toBeVisible({ timeout: 8000 });
+  await stop.click();
+  // ending a background session cannot be undone: it is confirmed
+  await answer(page, true);
+  await expect.poll(async () => (await callsTo(page, "background_session_stop")).length).toBe(1);
+});
+
 const workflowItem = (name: string, whenToUse: string) => ({
   kind: "workflow",
   name,

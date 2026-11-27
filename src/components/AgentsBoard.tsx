@@ -663,7 +663,7 @@ export function AgentsBoard(props: Props) {
         aria-label={name}
         className="group relative mb-1.5 flex flex-col gap-1 rounded-lg px-2.5 py-2"
       >
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 items-center gap-2 pr-7">
           <span aria-hidden className={cn("size-2 shrink-0 rounded-full", b.status === "waiting" ? "bg-state-waiting" : "bg-state-busy")} />
           <span className="truncate text-(length:--text-compact) font-semibold">{name}</span>
         </span>
@@ -685,7 +685,7 @@ export function AgentsBoard(props: Props) {
           </Button>
         )}
         {props.onStopBackground && (
-          <span className="absolute top-1 right-1 hidden rounded-md bg-card group-focus-within:flex group-hover:flex">
+          <span className="absolute top-1 right-1 flex rounded-md bg-card">
             <Button
               variant="ghost"
               size="icon-sm"

@@ -442,3 +442,16 @@ test("b10 changes chip", async ({ page }) => {
   await mark(page, column(page, "Chờ review").getByRole("button", { name: /file chưa commit/ }));
   await page.screenshot({ path: `${OUT}/17-b10-changes${SUF}.png`, clip: { x: 280, y: 130, width: 1080, height: 360 } });
 });
+
+// B11: the background session's card, its stop button in sight
+test("b11 background", async ({ page }) => {
+  await scene(page);
+  await agents(page);
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  const card = column(page, "Đang chạy").getByRole("article", { name: "Nightly audit" });
+  await card.scrollIntoViewIfNeeded();
+  const b = (await card.boundingBox())!;
+  await mark(page, { x: b.x + b.width - 40, y: b.y + 4, width: 36, height: 36 });
+  await page.screenshot({ path: `${OUT}/18-b11-background${SUF}.png`, clip: { x: b.x - 20, y: b.y - 20, width: b.width + 40, height: b.height + 40 } });
+});
