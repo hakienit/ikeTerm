@@ -122,7 +122,7 @@ fn hunks_stage_one_at_a_time_and_branches_switch_merge_and_pull() {
     run(&other, &["commit", "-q", "-m", "from other"]);
     run(&other, &["push", "-q"]);
     git_fetch(p.into()).unwrap();
-    git_pull(p.into()).unwrap();
+    git_pull(p.into(), None).unwrap();
     assert!(repo.join("b.txt").exists(), "pulled");
     fs::remove_dir_all(&base).unwrap();
 }
@@ -420,4 +420,79 @@ fn dir_size_counts_a_hard_linked_file_once() {
     fs::hard_link(dir.join("a"), dir.join("b")).unwrap();
     assert_eq!(super::dir_size(&dir), one, "a hard link adds no disk use");
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn sync_counts_ahead_and_behind_pulls_by_rebase_or_merge_and_manages_local_branches() {
+    let base = std::env::temp_dir().join(format!("iketerm-sync-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (remote, a, b) = (base.join("remote.git"), base.join("a"), base.join("b"));
+    fs::create_dir_all(&a).unwrap();
+    run(&base, &["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]);
+    run(&a, &["init", "-q", "-b", "main"]);
+    run(&a, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    fs::write(a.join("f.txt"), "1\n").unwrap();
+    run(&a, &["add", "."]);
+    run(&a, &["commit", "-q", "-m", "one"]);
+    let p = a.to_str().unwrap();
+
+    // no upstream yet: nothing to count
+    let br = branches(p).unwrap();
+    assert_eq!((br.upstream.as_deref(), br.ahead, br.behind), (None, None, None));
+    run(&a, &["push", "-q", "-u", "origin", "main"]);
+    run(&base, &["clone", "-q", remote.to_str().unwrap(), b.to_str().unwrap()]);
+
+    // b pushes one commit, a makes another: a is 1 ahead and, after a fetch, 1 behind
+    fs::write(b.join("g.txt"), "theirs\n").unwrap();
+    run(&b, &["add", "."]);
+    run(&b, &["commit", "-q", "-m", "theirs"]);
+    run(&b, &["push", "-q"]);
+    fs::write(a.join("h.txt"), "mine\n").unwrap();
+    run(&a, &["add", "."]);
+    run(&a, &["commit", "-q", "-m", "mine"]);
+    git_fetch(p.into()).unwrap();
+    let br = branches(p).unwrap();
+    assert_eq!((br.upstream.as_deref(), br.ahead, br.behind), (Some("origin/main"), Some(1), Some(1)));
+
+    // diverged: a plain pull refuses, a rebase pull lines mine up after theirs
+    assert!(git_pull(p.into(), None).is_err(), "fast-forward only by default");
+    assert!(git_pull(p.into(), Some("--exec=x".into())).is_err(), "only rebase or merge");
+    git_pull(p.into(), Some("rebase".into())).unwrap();
+    let br = branches(p).unwrap();
+    assert_eq!((br.ahead, br.behind), (Some(1), Some(0)));
+    assert_eq!(git(p, &["log", "--format=%s", "-3"]).unwrap().lines().collect::<Vec<_>>(), ["mine", "theirs", "one"]);
+
+    // a merge pull makes a merge commit
+    fs::write(b.join("i.txt"), "more\n").unwrap();
+    run(&b, &["add", "."]);
+    run(&b, &["commit", "-q", "-m", "more"]);
+    run(&b, &["push", "-q"]);
+    git_fetch(p.into()).unwrap();
+    git_pull(p.into(), Some("merge".into())).unwrap();
+    assert_eq!(git(p, &["rev-list", "--count", "--merges", "-1", "HEAD"]).unwrap().trim(), "1");
+
+    // a branch is made from a chosen base, and switched to only when asked
+    assert!(git_branch_create(p.into(), "-x".into(), "main".into(), false).is_err(), "a name that reads as an option");
+    assert!(git_branch_create(p.into(), "bad..name".into(), "main".into(), false).is_err(), "an invalid ref name");
+    assert!(git_branch_create(p.into(), "side".into(), "nope".into(), false).is_err(), "an unknown base");
+    git_branch_create(p.into(), "side".into(), "main".into(), false).unwrap();
+    assert!(git_branch_create(p.into(), "side".into(), "main".into(), false).is_err(), "a taken name");
+    assert_eq!(branches(p).unwrap().current.as_deref(), Some("main"));
+    git_branch_create(p.into(), "work".into(), "side".into(), true).unwrap();
+    assert_eq!(branches(p).unwrap().current.as_deref(), Some("work"));
+
+    // deleting: never the current branch; an unmerged one reports its commits and needs force
+    assert!(git_branch_delete(p.into(), "work".into(), false).is_err(), "the current branch");
+    fs::write(a.join("w.txt"), "w\n").unwrap();
+    run(&a, &["add", "."]);
+    run(&a, &["commit", "-q", "-m", "w"]);
+    git_switch(p.into(), "main".into()).unwrap();
+    assert_eq!(git_branch_unmerged(p.into(), "work".into()).unwrap(), 1);
+    assert_eq!(git_branch_unmerged(p.into(), "side".into()).unwrap(), 0);
+    assert!(git_branch_delete(p.into(), "work".into(), false).is_err(), "unmerged needs force");
+    git_branch_delete(p.into(), "work".into(), true).unwrap();
+    git_branch_delete(p.into(), "side".into(), false).unwrap();
+    assert_eq!(branches(p).unwrap().local, ["main"]);
+    assert!(git_branch_delete(p.into(), "gone".into(), true).is_err(), "an unknown branch");
+    fs::remove_dir_all(&base).unwrap();
 }

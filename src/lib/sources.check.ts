@@ -1,6 +1,6 @@
 // Run: node --experimental-strip-types src/lib/sources.check.ts
 import { parseDiff } from "./review.ts";
-import { changeMarks, fileType, tokenize, treeRows } from "./sources.ts";
+import { changeMarks, fileType, folderStyle, tokenize, treeRows } from "./sources.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -42,6 +42,30 @@ eq(
 );
 eq(fileType("Dockerfile").name, "Docker", "a type by file name");
 eq(fileType("noext").name, "Text", "unknown is plain text");
+// every file is a page with a short label (or a glyph) in its language colour
+const badge = (n: string) => [fileType(n).label, fileType(n).glyph ?? null];
+eq(
+  ["App.tsx", "main.rs", "data.json", "README.md", "style.css", "run.sh", "x.py", "noext"].map((n) => fileType(n).label),
+  ["TSX", "RS", "{}", "MD", "CSS", "SH", "PY", "TXT"],
+  "labels by extension",
+);
+eq(badge("logo.png"), ["", "image"], "an image draws a picture, no label");
+eq(badge(".env.local"), ["", "key"], "an env file warns with a key: it may hold secrets");
+eq(badge("package-lock.json"), ["", "lock"], "a lockfile is a lock, before its .json");
+eq(badge("Cargo.lock"), ["", "lock"], "any .lock is a lock");
+eq(badge(".gitignore"), ["", "git"], "git files");
+eq(
+  ["package.json", "Cargo.toml", "Dockerfile", "tsconfig.json", "vite.config.ts", "LICENSE", "README.md"].map((n) => fileType(n).name),
+  ["npm", "Cargo", "Docker", "TS config", "Vite config", "License", "Markdown"],
+  "well-known files by name",
+);
+eq(fileType("Vite.Config.MTS").name, "Vite config", "names match in any case and any script extension");
+eq(
+  [folderStyle("src").dim, folderStyle("node_modules").dim, folderStyle("target").dim, folderStyle(".git").dim],
+  [false, true, true, true],
+  "build and vendor folders are dimmed",
+);
+eq(folderStyle("src").color !== folderStyle("docs").color, true, "special folders take their own colour");
 eq(kinds("x = 1 # note", "py"), [["-:x = ", "num:1", "-: ", "com:# note"]], "hash comments");
 eq(tokenize("a\n\nb", "ts").length, 3, "empty lines are kept");
 console.log("sources ok");

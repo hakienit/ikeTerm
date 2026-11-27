@@ -260,7 +260,18 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       branch_sync: () => null,
       git_remote_branches: () => state.remoteBranches ?? [],
-      git_branches: () => (state.branches ??= { current: "main", local: ["main", "t1"], merging: false }),
+      git_branches: () => (state.branches ??= { current: "main", local: ["main", "t1"], merging: false, upstream: "origin/main", ahead: 0, behind: 0 }),
+      git_branch_create: (a) => {
+        if (state.branches.local.includes(a.name)) throw `Đã có branch ${a.name}`;
+        state.branches.local = [...state.branches.local, a.name].sort();
+        if (a.switch) state.branches.current = a.name;
+        return null;
+      },
+      git_branch_unmerged: (a) => state.unmerged?.[a.branch] ?? 0,
+      git_branch_delete: (a) => {
+        state.branches.local = state.branches.local.filter((b: string) => b !== a.branch);
+        return null;
+      },
       git_switch: (a) => {
         state.branches.current = a.branch;
         return null;
@@ -275,10 +286,21 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return null;
       },
       git_fetch: () => null,
-      git_pull: () => null,
+      git_pull: (a) => {
+        const b = state.branches;
+        if (b?.ahead && b?.behind && !a.how) throw "fatal: Not possible to fast-forward, aborting.";
+        if (b) b.behind = 0;
+        return null;
+      },
       git_stage_hunk: () => null,
       git_push: () => {
         if (state.pushError) throw state.pushError;
+        if (state.branches)
+          Object.assign(state.branches, {
+            ahead: 0,
+            behind: state.branches.behind ?? 0,
+            upstream: state.branches.upstream ?? `origin/${state.branches.current}`,
+          });
         return null;
       },
       worktree_diffstat: (a) => Object.fromEntries(a.paths.filter((p: string) => state.diffstat[p]).map((p: string) => [p, state.diffstat[p]])),
@@ -363,7 +385,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       gates_save: (a) => ((state.gateRules = a.json), null),
       library_list: (a) => state.library?.[a.scope === "global" ? "global" : a.scope === "iketerm" ? "iketerm" : a.repo] ?? { items: [], orchestration: null },
       skills_dir: () => "/data/skills",
-      skill_body: (a) => (state.skillBodies && `${a.scope}:${a.name}` in state.skillBodies ? { name: a.name, text: state.skillBodies[`${a.scope}:${a.name}`], path: "/x/SKILL.md" } : null),
+      skill_body: (a) =>
+        state.skillBodies && `${a.scope}:${a.name}` in state.skillBodies
+          ? { name: a.name, text: state.skillBodies[`${a.scope}:${a.name}`], path: "/x/SKILL.md" }
+          : null,
       skill_import: (a) => `/data/skills/${a.name}`,
       monitors_load: () => state.monitorsJson ?? null,
       monitors_save: (a) => {

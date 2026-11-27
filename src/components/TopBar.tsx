@@ -1,4 +1,3 @@
-import { Badge } from "@/components/ui/badge";
 import {
   Activity,
   Cpu,
@@ -214,12 +213,12 @@ export function TopBar({
             >
               <Cpu />
               {tasksCount > 0 && (
-                <Badge
-                  variant="secondary"
-                  className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center bg-state-busy px-1 text-(length:--text-2xs) font-bold text-black tabular-nums"
+                <span
+                  data-testid="count-badge"
+                  className="pointer-events-none absolute -top-1 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-state-busy px-1 text-[10px] leading-none font-bold text-black tabular-nums ring-2 ring-sidebar"
                 >
                   {tasksCount}
-                </Badge>
+                </span>
               )}
             </Button>
             <Button
@@ -233,12 +232,12 @@ export function TopBar({
             >
               <Activity />
               {monitorBadge > 0 && (
-                <Badge
-                  variant="secondary"
-                  className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center bg-state-waiting px-1 text-(length:--text-2xs) font-bold text-black tabular-nums"
+                <span
+                  data-testid="count-badge"
+                  className="pointer-events-none absolute -top-1 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-state-waiting px-1 text-[10px] leading-none font-bold text-black tabular-nums ring-2 ring-sidebar"
                 >
                   {monitorBadge}
-                </Badge>
+                </span>
               )}
             </Button>
             <Button variant="ghost" size="icon-sm" aria-pressed={browser} aria-label={tr("Trình duyệt")} title={tr("Trình duyệt")} onClick={onToggleBrowser}>

@@ -1,6 +1,6 @@
 /** The left of the Changes panel: the worktree's file tree (Sources), or its changed files with stage, discard and commit (Changes). */
 import { toast } from "@/lib/toast";
-import { ArrowUp, Check, ChevronRight, CopyPlus, Folder, FolderOpen, Minus, Plus, Undo2 } from "lucide-react";
+import { ArrowUp, Check, ChevronRight, CopyPlus, Minus, Plus, Undo2 } from "lucide-react";
 import { basename } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { ChangesState } from "@/components/changes/ChangesPanel";
-import { COLOR, FileIcon } from "@/components/changes/common";
+import { COLOR, FileIcon, FolderIcon } from "@/components/changes/common";
 
 /** Sources: the worktree's files as a tree, filtered by name, each with its change status. */
 export function SourcesTree({ c }: { c: ChangesState }) {
@@ -21,7 +21,7 @@ export function SourcesTree({ c }: { c: ChangesState }) {
         <div className="shrink-0 p-2 pb-1">
           <Input aria-label={tr("Tìm file")} placeholder={tr("Tìm file…")} value={filter} className="h-7 text-xs" onChange={(e) => setFilter(e.target.value)} />
         </div>
-        <ScrollArea className="min-h-0 flex-1">
+        <ScrollArea className="min-h-0 flex-1 select-none">
           <ul aria-label={tr("Cây file")} className="flex flex-col p-1 pb-3 text-xs">
             {files === null && <li className="px-2 py-1 text-muted-foreground">{tr("Đang tải…")}</li>}
             {files && rows.length === 0 && <li className="px-2 py-1 text-muted-foreground">{tr("Không thấy file")}</li>}
@@ -49,11 +49,7 @@ export function SourcesTree({ c }: { c: ChangesState }) {
                   {r.kind === "dir" ? (
                     <>
                       <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground transition-transform", expanded.has(r.path) && "rotate-90")} />
-                      {expanded.has(r.path) ? (
-                        <FolderOpen aria-hidden className="size-3.5 shrink-0 text-state-shell/80" />
-                      ) : (
-                        <Folder aria-hidden className="size-3.5 shrink-0 text-state-shell/80" />
-                      )}
+                      <FolderIcon name={r.name} open={expanded.has(r.path)} />
                     </>
                   ) : (
                     <>
@@ -116,7 +112,7 @@ export function ChangesList({ c }: { c: ChangesState }) {
           </div>
         </div>
         {changes?.length === 0 && <p className="px-4 py-3 text-xs text-muted-foreground">{tr("Không có thay đổi.")}</p>}
-        <ScrollArea className="min-h-0 flex-1">
+        <ScrollArea className="min-h-0 flex-1 select-none">
           {[
             {
               key: "staged",
@@ -169,6 +165,7 @@ export function ChangesList({ c }: { c: ChangesState }) {
                         className="flex h-auto min-w-0 flex-1 items-center justify-start gap-2 p-1 text-left text-xs font-normal"
                       >
                         <span className={cn("w-3 shrink-0 font-mono", COLOR[c.status])}>{c.status}</span>
+                        <FileIcon name={basename(c.path)} />
                         <span className="min-w-0 flex-1 truncate">
                           {basename(c.path)}
                           <span className="ml-2 text-muted-foreground">{c.path.slice(0, c.path.length - basename(c.path).length)}</span>

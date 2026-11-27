@@ -9,7 +9,7 @@ import { AgentSection, PresetsSection, SnippetsSection, WorktreeSection } from "
 import { initial, parseEnv, problem } from "@/components/settings/form";
 import type { Framework } from "@/lib/framework";
 import type { GateRule } from "@/lib/gates";
-import { DesignSystemSection } from "@/components/settings/DesignSystem";
+import { DesignSystemPage } from "@/components/design-system/DesignSystemPage";
 import { Integrations } from "@/components/settings/Integrations";
 import { LibrarySection } from "@/components/settings/Library";
 import type { Job } from "@/lib/jobs";
@@ -173,7 +173,7 @@ export function SettingsPage({
     worktree: <WorktreeSection form={form} set={set} repo={repo} />,
     presets: <PresetsSection form={form} set={set} />,
     snippets: <SnippetsSection form={form} set={set} />,
-    design: <DesignSystemSection />,
+    design: null,
     about: <AboutSection />,
   };
 
@@ -247,51 +247,56 @@ export function SettingsPage({
             </div>
           ))}
         </nav>
-        <form
-          className="flex min-w-0 flex-1 flex-col"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save();
-          }}
-        >
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <Query.Provider value={query.trim()}>
-              {/* While searching every section is drawn and rows that do not match drop out; the note shows when none is left. */}
-              <div
-                className={cn(
-                  "mx-auto flex flex-col gap-10 px-8 py-8 [&:not(:has([data-setting-row]))_[data-empty]]:block",
-                  // the asset catalogue is a wall of pictures: it takes the width the other sections leave empty
-                  !searching && section === "library" ? "max-w-6xl" : "max-w-3xl",
-                )}
-              >
-                {searching ? SECTIONS.filter((s) => s.id !== "library" && s.id !== "design").map((s) => sectionView(s.id)) : sectionView(section)}
-                {searching && (
-                  <p data-empty className="hidden text-sm text-muted-foreground">
-                    {tr("Không có cài đặt nào khớp.")}
-                  </p>
-                )}
-              </div>
-            </Query.Provider>
-          </div>
-          {(dirty || error) && (
-            <div className="flex shrink-0 items-center gap-3 border-t bg-sidebar px-8 py-3">
-              {error || invalid ? (
-                <Alert variant={error ? "destructive" : "default"} className="min-w-0 flex-1 py-2">
-                  <AlertDescription className="whitespace-pre-wrap">{error ?? invalid}</AlertDescription>
-                </Alert>
-              ) : (
-                <span className="flex-1 text-sm text-muted-foreground">{tr("Có thay đổi chưa lưu")}</span>
-              )}
-              <Button type="button" variant="ghost" disabled={busy || !dirty} onClick={() => (setForm(saved), setError(null))}>
-                {tr("Bỏ thay đổi")}
-              </Button>
-              <Button type="submit" disabled={busy || invalid !== null || !dirty}>
-                {busy && <LoaderCircle data-icon="inline-start" className="animate-spin" />}
-                {tr("Lưu")}
-              </Button>
+        {/* The design system fills the content area with its own tree, outside the form: its sample buttons submit nothing. */}
+        {!searching && section === "design" ? (
+          <DesignSystemPage />
+        ) : (
+          <form
+            className="flex min-w-0 flex-1 flex-col"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save();
+            }}
+          >
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <Query.Provider value={query.trim()}>
+                {/* While searching every section is drawn and rows that do not match drop out; the note shows when none is left. */}
+                <div
+                  className={cn(
+                    "mx-auto flex flex-col gap-10 px-8 py-8 [&:not(:has([data-setting-row]))_[data-empty]]:block",
+                    // the asset catalogue is a wall of pictures: it takes the width the other sections leave empty
+                    !searching && section === "library" ? "max-w-6xl" : "max-w-3xl",
+                  )}
+                >
+                  {searching ? SECTIONS.filter((s) => s.id !== "library" && s.id !== "design").map((s) => sectionView(s.id)) : sectionView(section)}
+                  {searching && (
+                    <p data-empty className="hidden text-sm text-muted-foreground">
+                      {tr("Không có cài đặt nào khớp.")}
+                    </p>
+                  )}
+                </div>
+              </Query.Provider>
             </div>
-          )}
-        </form>
+            {(dirty || error) && (
+              <div className="flex shrink-0 items-center gap-3 border-t bg-sidebar px-8 py-3">
+                {error || invalid ? (
+                  <Alert variant={error ? "destructive" : "default"} className="min-w-0 flex-1 py-2">
+                    <AlertDescription className="whitespace-pre-wrap">{error ?? invalid}</AlertDescription>
+                  </Alert>
+                ) : (
+                  <span className="flex-1 text-sm text-muted-foreground">{tr("Có thay đổi chưa lưu")}</span>
+                )}
+                <Button type="button" variant="ghost" disabled={busy || !dirty} onClick={() => (setForm(saved), setError(null))}>
+                  {tr("Bỏ thay đổi")}
+                </Button>
+                <Button type="submit" disabled={busy || invalid !== null || !dirty}>
+                  {busy && <LoaderCircle data-icon="inline-start" className="animate-spin" />}
+                  {tr("Lưu")}
+                </Button>
+              </div>
+            )}
+          </form>
+        )}
       </div>
     </section>
   );

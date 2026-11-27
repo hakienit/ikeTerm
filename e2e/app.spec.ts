@@ -503,12 +503,17 @@ test("a worktree opened from the sidebar, worked in and closed with the pane's X
   // the user works in it: Claude Code writes its transcript
   await setFake(page, { pastSessions: [{ sessionId: "s-work", title: "what I was doing", modified: Date.now() }] });
   // closed with the X in the pane's corner
-  await page.locator("[data-pane-header]").getByRole("button", { name: /^Đóng / }).click();
+  await page
+    .locator("[data-pane-header]")
+    .getByRole("button", { name: /^Đóng / })
+    .click();
   await expect(page.getByTestId("agent-line")).toHaveCount(0);
   // the next click resumes that session
   const before = (await callsTo(page, "pty_spawn")).length;
   await worktree.click();
-  await expect.poll(async () => (await callsTo(page, "pty_spawn")).slice(before).map((c) => [c.args.command, c.args.cwd])).toContainEqual([["claude", "--resume", "s-work"], "/w/app/t1"]);
+  await expect
+    .poll(async () => (await callsTo(page, "pty_spawn")).slice(before).map((c) => [c.args.command, c.args.cwd]))
+    .toContainEqual([["claude", "--resume", "s-work"], "/w/app/t1"]);
 });
 
 test("an old session of a worktree resumes in a new Claude tab there", async ({ page }) => {
@@ -964,6 +969,57 @@ test("polling slows to every 15 s while the window is hidden, and resumes at onc
   await expect.poll(async () => (await callsTo(page, "agent_status")).length, { timeout: 1000 }).toBeGreaterThan(before);
 });
 
+test("the Changes panel's file list does not select text on a double click, and its edge drags to resize and double-clicks back", async ({ page }) => {
+  await boot(page, { changes: [{ path: "src/a.ts", status: "M" }], diffs: { "src/a.ts": "@@ -1 +1 @@\n-old\n+new" } });
+  await openChanges(page);
+  // a double click on the list, its heading included, selects no text
+  await page.getByRole("button", { name: "src/a.ts", exact: true }).dblclick();
+  await page
+    .locator('section[aria-label="Thay đổi"] > div')
+    .first()
+    .dblclick({ position: { x: 20, y: 6 } });
+  expect(await page.evaluate(() => String(window.getSelection()))).toBe("");
+  // with a file open, the list and the file split the panel along a handle
+  await page.getByRole("button", { name: "src/a.ts", exact: true }).click();
+  await expect(page.getByLabel("Diff src/a.ts")).toBeVisible();
+  const panel = page.getByRole("complementary", { name: "Panel thay đổi" });
+  await panel.getByRole("button", { name: "Toàn màn hình" }).click();
+  const edge = panel.getByRole("separator", { name: "Đổi độ rộng danh sách file" });
+  const list = panel.getByRole("group", { name: "Xem theo" }).locator("..");
+  const before = (await list.boundingBox())!.width;
+  const box = (await edge.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + 200, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await list.boundingBox())!.width - before)).toBe(120);
+  await edge.dblclick();
+  await expect.poll(async () => Math.round((await list.boundingBox())!.width)).toBe(Math.round(before));
+});
+
+test("files show one page icon with their language label or glyph, and folders open and close, build output dimmed", async ({ page }) => {
+  await boot(page, {
+    changes: [{ path: "src/App.tsx", status: "M" }],
+    files: ["src/App.tsx", "src/main.rs", "node_modules/x.js", ".env", "package-lock.json", "logo.png", "package.json"],
+  } as any);
+  await openChanges(page);
+  const panel = page.getByRole("complementary", { name: "Panel thay đổi" });
+  // the changed file carries its icon in the Changes list
+  await expect(panel.getByRole("button", { name: "src/App.tsx", exact: true }).locator("[data-file-icon]")).toHaveAttribute("data-file-icon", "TSX");
+  await panel.getByRole("button", { name: "Sources", exact: true }).click();
+  const icon = (path: string) => panel.getByTitle(path, { exact: true }).locator("[data-file-icon], [data-folder-icon]");
+  await expect(icon(".env")).toHaveAttribute("data-file-icon", "key");
+  await expect(icon("package-lock.json")).toHaveAttribute("data-file-icon", "lock");
+  await expect(icon("logo.png")).toHaveAttribute("data-file-icon", "image");
+  await expect(icon("package.json")).toHaveAttribute("data-file-icon", "NPM");
+  await expect(icon("src")).toHaveAttribute("data-folder-icon", "closed");
+  expect(Number(await icon("node_modules").evaluate((e) => getComputedStyle(e).opacity))).toBeLessThan(0.6);
+  expect(Number(await icon("src").evaluate((e) => getComputedStyle(e).opacity))).toBe(1);
+  await panel.getByTitle("src", { exact: true }).click();
+  await expect(icon("src")).toHaveAttribute("data-folder-icon", "open");
+  await expect(icon("src/main.rs")).toHaveAttribute("data-file-icon", "RS");
+});
+
 test("Changes panel lists changed files and shows a colored diff of the selected one", async ({ page }) => {
   await boot(page, {
     changes: [
@@ -1111,16 +1167,69 @@ test("the Changes panel switches branch, merges, and offers an abort while a mer
   expect((await callsTo(page, "git_merge_abort")).length).toBe(1);
 });
 
-test("fetch and pull run on a click and say so", async ({ page }) => {
+test("the Sync button shows what is ahead and behind, pulls then pushes, asks rebase or merge once branches split, and publishes a new branch", async ({
+  page,
+}) => {
   await boot(page);
+  await setFake(page, { branches: { current: "main", local: ["main", "t1"], merging: false, upstream: "origin/main", ahead: 1, behind: 2 } });
   await openChanges(page);
-  await page.getByRole("button", { name: "Fetch" }).click();
-  const toasts = page.locator("#toasts [data-kind=success]");
-  await expect(toasts).toHaveText(["Đã fetch."]);
-  await page.getByRole("button", { name: "Pull" }).click();
-  // Toasts stack, newest last.
-  await expect(toasts).toHaveText(["Đã fetch.", "Đã pull."]);
-  expect((await callsTo(page, "git_pull")).map((c) => c.args)).toEqual([{ path: "/r/app" }]);
+  // opening the panel fetches, so the counts are fresh
+  await expect.poll(async () => (await callsTo(page, "git_fetch")).length).toBeGreaterThan(0);
+  const sync = page.getByRole("button", { name: /^Sync/ });
+  await expect(sync).toContainText("2");
+  await expect(sync).toContainText("1");
+  // the branches split: the first Sync asks how to pull, and the answer can be kept for this repo
+  await sync.click();
+  const ask = page.getByRole("dialog", { name: "Branch đã rẽ nhánh" });
+  await ask.getByRole("checkbox", { name: "Nhớ cho repo này" }).check();
+  await ask.getByRole("button", { name: "Rebase" }).click();
+  await expect.poll(async () => (await callsTo(page, "git_pull")).map((c) => c.args.how)).toEqual(["rebase"]);
+  await expect.poll(async () => (await callsTo(page, "git_push")).length).toBe(1);
+  // kept: the next split pulls by rebase without asking
+  await setFake(page, { branches: { current: "main", local: ["main", "t1"], merging: false, upstream: "origin/main", ahead: 1, behind: 1 } });
+  await expect(sync).toContainText("1", { timeout: 8000 });
+  await sync.click();
+  await expect.poll(async () => (await callsTo(page, "git_pull")).map((c) => c.args.how)).toEqual(["rebase", "rebase"]);
+  await expect(ask).toHaveCount(0);
+  // Fetch, Pull and Push one by one from the menu next to it
+  await page.getByRole("button", { name: "Thao tác đồng bộ khác" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Fetch", "Pull", "Push"]);
+  await page.getByRole("menuitem", { name: "Fetch" }).click();
+  // a branch never pushed is published
+  await setFake(page, { branches: { current: "t1", local: ["main", "t1"], merging: false, upstream: null, ahead: null, behind: null } });
+  const publish = page.getByRole("button", { name: "Publish branch" });
+  await expect(publish).toBeVisible({ timeout: 8000 });
+  const pushes = (await callsTo(page, "git_push")).length;
+  await publish.click();
+  await expect.poll(async () => (await callsTo(page, "git_push")).length).toBe(pushes + 1);
+});
+
+test("the branch menu creates a branch from a chosen base, and deletes one only after a warning when it holds unmerged commits", async ({ page }) => {
+  await boot(page);
+  await setFake(page, { unmerged: { t1: 3 } });
+  await openChanges(page);
+  const branchMenu = () => page.getByRole("button", { name: /^Branch hiện tại/ }).click();
+  await branchMenu();
+  await page.getByRole("menuitem", { name: "Tạo branch…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Tạo branch" });
+  await dialog.getByLabel("Tên branch").fill("feat/csv");
+  await pick(dialog.getByRole("combobox", { name: "Từ branch" }), "t1");
+  await dialog.getByRole("checkbox", { name: "Chuyển sang branch mới" }).check();
+  await dialog.getByRole("button", { name: "Tạo branch" }).click();
+  await expect
+    .poll(async () => (await callsTo(page, "git_branch_create")).map((c) => c.args))
+    .toEqual([{ path: "/r/app", name: "feat/csv", base: "t1", switch: true }]);
+  await expect(page.getByRole("button", { name: /^Branch hiện tại: feat\/csv/ })).toBeVisible({ timeout: 8000 });
+  // t1 holds 3 commits the current branch lacks: deleting it warns with the count, then forces
+  await branchMenu();
+  await page.getByRole("menuitem", { name: "Xoá branch" }).click();
+  await page.getByRole("menu").last().getByRole("menuitem", { name: "t1" }).click();
+  expect(await answer(page, true)).toContain("3 commit");
+  await expect.poll(async () => (await callsTo(page, "git_branch_delete")).map((c) => c.args)).toEqual([{ path: "/r/app", branch: "t1", force: true }]);
+  // the branch in use is not offered for deletion
+  await branchMenu();
+  await page.getByRole("menuitem", { name: "Xoá branch" }).click();
+  await expect(page.getByRole("menu").last().getByRole("menuitem", { name: "feat/csv" })).toHaveCount(0);
 });
 
 test("a hunk is staged on its own, and a staged file shows its staged diff with unstage per hunk", async ({ page }) => {
@@ -3104,7 +3213,16 @@ test("a background session that Claude Code lists without a pid is stopped by it
     (window as any).__fake.state.background = [{ sessionId: "bg1", id: "75d84dc0", pid: null, cwd: "/r", name: "probe", status: "busy" }];
   });
   await openClaudeTab(page);
-  await page.getByRole("button", { name: "Tác vụ nền (1)" }).click({ timeout: 15000 });
+  const tasks = page.getByRole("button", { name: "Tác vụ nền (1)" });
+  // the count is a round dot whose digit sits in its middle, set apart from the icon by a ring
+  const dot = tasks.getByTestId("count-badge");
+  await expect(dot).toHaveText("1", { timeout: 15000 });
+  const [d, icon] = [(await dot.boundingBox())!, (await tasks.locator("svg").boundingBox())!];
+  expect(d.height).toBe(16);
+  expect(d.width).toBeGreaterThanOrEqual(16);
+  expect(await dot.evaluate((e) => getComputedStyle(e).borderRadius)).not.toBe("0px");
+  expect(d.x + d.width).toBeGreaterThan(icon.x + icon.width);
+  await tasks.click();
   await page.getByRole("complementary", { name: "Tác vụ nền" }).getByRole("button", { name: "Dừng phiên probe" }).click();
   await answer(page, true);
   await expect.poll(async () => (await callsTo(page, "background_session_stop")).map((c) => c.args)).toEqual([{ id: "75d84dc0", pid: null }]);
@@ -5147,8 +5265,13 @@ test("the design system page: tree of rules, tokens and components, each with a 
   await page.getByRole("button", { name: "Cài đặt" }).click();
   const settings = page.getByRole("region", { name: "Cài đặt" });
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Design system", exact: true }).click();
-  await settings.getByRole("button", { name: "Mở Design system" }).click();
-  const ds = page.getByRole("region", { name: "Trang Design system" });
+  // the design system fills the Settings content area: no second full-window page, the Settings sidebar stays on the left
+  const ds = settings.getByRole("region", { name: "Trang Design system" });
+  await expect(ds).toBeVisible();
+  await expect(settings.getByRole("navigation", { name: "Mục cài đặt" })).toBeVisible();
+  const [nav, body] = [(await settings.getByRole("navigation", { name: "Mục cài đặt" }).boundingBox())!, (await ds.boundingBox())!];
+  expect(body.x).toBeGreaterThanOrEqual(nav.x + nav.width - 1);
+  expect(await ds.evaluate((e) => getComputedStyle(e).position)).not.toBe("fixed");
   const tree = ds.getByRole("navigation", { name: "Mục design system" });
   // Button: the controls change the canvas and the code
   await expect(ds.getByRole("heading", { name: "Button", level: 1 })).toBeVisible();
@@ -5185,6 +5308,11 @@ test("the design system page: tree of rules, tokens and components, each with a 
   const h = async () => (await field.boundingBox())!.height;
   const normal = await h();
   await pick(ds.getByLabel("size", { exact: true }), "lg");
+  // the file icon set has its own page
+  await tree.getByRole("button", { name: "FileIcon", exact: true }).click();
+  await expect(ds.getByRole("heading", { name: "FileIcon", level: 1 })).toBeVisible();
+  await expect(ds.locator("[data-file-icon]")).toHaveCount(23);
+  await tree.getByRole("button", { name: "Button", exact: true }).click();
   expect(await h()).toBeGreaterThan(normal);
   await pick(ds.getByLabel("size", { exact: true }), "xs");
   expect(await h()).toBeLessThan(normal);
@@ -5205,10 +5333,10 @@ test("the design system page: tree of rules, tokens and components, each with a 
   expect(large).toBeGreaterThan(small + 6);
   await tree.getByRole("button", { name: "ChatLog" }).click();
   await expect(ds.getByText("Sửa lỗi chữ tràn ở thẻ Bảng việc.")).toBeVisible();
-  // search narrows the tree; Esc leaves only this page
+  // search narrows the tree; another Settings section takes its place
   await ds.getByLabel("Tìm", { exact: true }).fill("badge");
   await expect(tree.getByRole("button")).toHaveCount(1);
-  await page.keyboard.press("Escape");
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Giao diện", exact: true }).click();
   await expect(ds).toBeHidden();
   await expect(settings).toBeVisible();
 });
@@ -5248,8 +5376,13 @@ test("the design system page documents Card tones, RadioCard, Floating and CodeB
   await page.getByRole("button", { name: "Cài đặt" }).click();
   const settings = page.getByRole("region", { name: "Cài đặt" });
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Design system", exact: true }).click();
-  await settings.getByRole("button", { name: "Mở Design system" }).click();
-  const ds = page.getByRole("region", { name: "Trang Design system" });
+  // the design system fills the Settings content area: no second full-window page, the Settings sidebar stays on the left
+  const ds = settings.getByRole("region", { name: "Trang Design system" });
+  await expect(ds).toBeVisible();
+  await expect(settings.getByRole("navigation", { name: "Mục cài đặt" })).toBeVisible();
+  const [nav, body] = [(await settings.getByRole("navigation", { name: "Mục cài đặt" }).boundingBox())!, (await ds.boundingBox())!];
+  expect(body.x).toBeGreaterThanOrEqual(nav.x + nav.width - 1);
+  expect(await ds.evaluate((e) => getComputedStyle(e).position)).not.toBe("fixed");
   const tree = ds.getByRole("navigation", { name: "Mục design system" });
   for (const name of ["Card", "RadioCard", "Floating", "CodeBlock"]) await expect(tree.getByRole("button", { name, exact: true })).toBeVisible();
   await tree.getByRole("button", { name: "Card", exact: true }).click();
@@ -5287,8 +5420,13 @@ test("RadioCard: the picked option of the run dialog is marked by its border, an
   await page.getByRole("button", { name: "Cài đặt" }).click();
   const settings = page.getByRole("region", { name: "Cài đặt" });
   await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Design system", exact: true }).click();
-  await settings.getByRole("button", { name: "Mở Design system" }).click();
-  const ds = page.getByRole("region", { name: "Trang Design system" });
+  // the design system fills the Settings content area: no second full-window page, the Settings sidebar stays on the left
+  const ds = settings.getByRole("region", { name: "Trang Design system" });
+  await expect(ds).toBeVisible();
+  await expect(settings.getByRole("navigation", { name: "Mục cài đặt" })).toBeVisible();
+  const [nav, body] = [(await settings.getByRole("navigation", { name: "Mục cài đặt" }).boundingBox())!, (await ds.boundingBox())!];
+  expect(body.x).toBeGreaterThanOrEqual(nav.x + nav.width - 1);
+  expect(await ds.evaluate((e) => getComputedStyle(e).position)).not.toBe("fixed");
   await ds.getByRole("navigation", { name: "Mục design system" }).getByRole("button", { name: "RadioCard", exact: true }).click();
   const cards = ds.locator('[data-slot="radio-card"]');
   await expect(cards.nth(1)).toHaveCSS("opacity", "1");

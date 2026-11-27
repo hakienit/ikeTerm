@@ -3,6 +3,7 @@ import { Bell, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { StatusPill } from "@/components/AgentStatus";
 import { ChatLog } from "@/components/Chat";
 import { PickSelect } from "@/components/PickSelect";
+import { FileIcon, FolderIcon } from "@/components/changes/common";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardDescription, CardTitle } from "@/components/ui/card";
@@ -127,6 +128,32 @@ const longCard = (wrap: boolean) => (
     <div className="text-muted-foreground">Jira · ikeTerm</div>
   </div>
 );
+
+const FILE_SAMPLES = [
+  "App.tsx",
+  "index.ts",
+  "main.rs",
+  "app.py",
+  "server.go",
+  "util.js",
+  "style.css",
+  "index.html",
+  "data.json",
+  "README.md",
+  "config.yml",
+  "run.sh",
+  "query.sql",
+  "logo.png",
+  ".env.local",
+  "package-lock.json",
+  ".gitignore",
+  "package.json",
+  "Cargo.toml",
+  "Dockerfile",
+  "vite.config.ts",
+  "tsconfig.json",
+  "LICENSE",
+];
 
 export const ENTRIES: Entry[] = [
   {
@@ -285,6 +312,34 @@ export const ENTRIES: Entry[] = [
     render: (v) => <PickDemo size={v.size as "sm"} disabled={v.disabled === true} />,
     code: () => `<PickSelect\n  label={tr("Workflow")}\n  value={id}\n  onChange={setId}\n  options={[["a", "Ticket → MR"], ["b", "Bug fix"]]}\n/>`,
     guide: [{ good: true, title: "Nên", text: "Luôn có label (aria-label của nút chọn).", node: <PickDemo disabled={false} /> }],
+  },
+  {
+    id: "fileicons",
+    group: "Component",
+    label: "FileIcon",
+    intro:
+      "Icon file của ikeTerm: mọi file cùng một hình trang giấy, bên trong là nhãn ngắn (TS, RS, {}…) hoặc một hình (ảnh, khoá cho .env, ổ khoá cho lockfile, git), màu theo ngôn ngữ. Thư mục mở/đóng; thư mục build và thư viện bị làm mờ.",
+    controls: [],
+    render: () => (
+      <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-3">
+        {FILE_SAMPLES.map((n) => (
+          <span key={n} className="flex items-center gap-2">
+            <FileIcon name={n} />
+            {n}
+          </span>
+        ))}
+        {(["src", "docs", "e2e", "node_modules", "target"] as const).map((n, i) => (
+          <span key={n} className="flex items-center gap-2">
+            <FolderIcon name={n} open={i % 2 === 0} />
+            {n}/
+          </span>
+        ))}
+      </div>
+    ),
+    code: () => `<FileIcon name="App.tsx" />\n<FolderIcon name="src" open />`,
+    guide: [
+      { good: true, title: "Nên", text: "Dùng FileIcon ở mọi chỗ hiện tên file, để cùng một file luôn cùng một icon.", node: <FileIcon name="App.tsx" /> },
+    ],
   },
   {
     id: "input",

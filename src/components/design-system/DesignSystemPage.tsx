@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Card } from "@/components/ui/card";
-import { ArrowLeft } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Switch } from "@/components/ui/switch";
 import { ChevronRight } from "lucide-react";
@@ -40,7 +39,6 @@ const STATIC = [
   { id: "type", group: "Token", label: "Chữ, bo góc, khoảng cách" },
   { id: "motion", group: "Token", label: "Chuyển động" },
 ] as const;
-const isMac = navigator.platform.startsWith("Mac");
 const TABS = ["see", "matrix", "code", "guide"] as const;
 const TAB_LABEL = { see: "Xem thử", matrix: "Variant × size", code: "Code", guide: "Nên / Không nên" } as const;
 
@@ -290,37 +288,16 @@ function MotionPage() {
  * component a canvas drawn with the real component, a matrix of its variants, sample code and do/don't pairs, with the
  * values to change in a panel on the right. It draws the app's own components, so it cannot drift from them.
  */
-export function DesignSystemPage({ onClose }: { onClose: () => void }) {
+/** The design system, drawn inside the Settings content area: its own tree on the left, the picked page on the right. */
+export function DesignSystemPage() {
   const [sel, setSel] = useState("button");
   const [q, setQ] = useState("");
-  // Esc leaves this page only; Settings underneath keeps its own Esc.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      // An open list or menu takes Esc first.
-      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[data-radix-popper-content-wrapper], [role=listbox], [role=menu]")) {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
   const items = useMemo(() => [...STATIC, ...ENTRIES].filter((i) => i.label.toLowerCase().includes(q.trim().toLowerCase())), [q]);
   const groups = ["Token", "Component", "Mẫu ghép"] as const;
   const entry = ENTRIES.find((e) => e.id === sel);
   return (
-    <section aria-label={tr("Trang Design system")} className="fixed inset-0 z-50 flex flex-col bg-background text-foreground">
-      <div data-tauri-drag-region className={cn("flex h-[48px] shrink-0 items-center gap-3 border-b bg-sidebar pr-4", isMac ? "pl-[96px]" : "pl-4")}>
-        <Button variant="ghost" size="sm" onClick={onClose}>
-          <ArrowLeft data-icon="inline-start" />
-          {tr("Quay lại")}
-        </Button>
-        <b data-tauri-drag-region className="text-sm">
-          {tr("Design system")}
-        </b>
-        <span className="ml-auto text-xs text-muted-foreground">{tr("Theo theme đang chọn. Đổi theme ở mục Giao diện để xem lại.")}</span>
-      </div>
+    <section aria-label={tr("Trang Design system")} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
+      <p className="shrink-0 border-b px-4 py-2 text-xs text-muted-foreground">{tr("Theo theme đang chọn. Đổi theme ở mục Giao diện để xem lại.")}</p>
       <div className="grid min-h-0 flex-1 grid-cols-[14.5rem_minmax(0,1fr)] @container">
         <nav aria-label={tr("Mục design system")} className="flex flex-col gap-0.5 overflow-y-auto border-r bg-sidebar p-2.5">
           <Input

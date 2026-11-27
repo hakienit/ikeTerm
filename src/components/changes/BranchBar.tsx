@@ -1,19 +1,104 @@
-/** The branch bar: switch and merge a branch, fetch and pull, and the note while a merge is open. */
+/** The branch bar: switch, make, rename, delete and merge local branches, the Sync button, and the note while a merge is open. */
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { toast } from "@/lib/toast";
-import { ArrowDown, ChevronDown, GitBranch, GitMerge, RefreshCw } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, CloudUpload, GitBranch, GitBranchPlus, GitMerge, PencilLine, RefreshCw, Trash2 } from "lucide-react";
+import { confirmDialog } from "@/components/ConfirmHost";
+import { PickSelect } from "@/components/PickSelect";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import type { ChangesState } from "@/components/changes/ChangesPanel";
 
-/** Branches of the worktree, fetch and pull; a note with an abort while a merge waits. */
+/** How the user pulls once local and upstream have split, kept per repo. */
+type PullHow = "rebase" | "merge";
+const pullKey = (repo: string | null) => `iketerm.pullHow.${repo ?? ""}`;
+function keptPull(repo: string | null): PullHow | null {
+  try {
+    const v = localStorage.getItem(pullKey(repo));
+    return v === "rebase" || v === "merge" ? v : null;
+  } catch {
+    return null;
+  }
+}
+/** The counts go stale as others push: a quiet fetch when the panel opens and every 5 minutes while it stays open. */
+const FETCH_EVERY = 5 * 60_000;
+
 export function BranchBar({ c }: { c: ChangesState }) {
-  const { abortMerge, act, branches, path, running } = c;
+  const { abortMerge, act, branches, path, repo, running } = c;
+  const [splitAsk, setSplitAsk] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+
+  useEffect(() => {
+    if (!path) return;
+    const fetch = () =>
+      invoke("git_fetch", { path }).then(
+        () => c.setReload((n) => n + 1),
+        () => {},
+      );
+    void fetch();
+    const id = setInterval(fetch, FETCH_EVERY);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path]);
+
+  if (!path) return null;
+  const pull = (how: PullHow | null) => act("pull", "git_pull", { how }, () => toast.success(tr("Đã pull.")));
+  const push = () => act("push", "git_push", {}, () => toast.success(tr("Đã push.")));
+  /** Pull what is behind, then push what is ahead. Split branches need a rebase or a merge: the kept answer, else ask. */
+  async function sync() {
+    if (!branches) return;
+    const { ahead, behind } = branches;
+    if (!ahead && !behind) return act("fetch", "git_fetch", {}, () => toast.success(tr("Đã đồng bộ.")));
+    if (ahead && behind && !keptPull(repo)) return setSplitAsk(true);
+    // A failed pull leaves the push alone: it would be refused anyway.
+    if (behind && !(await pull(ahead ? keptPull(repo) : null))) return;
+    if (ahead) await push();
+  }
+  async function pullSplit(how: PullHow, keep: boolean) {
+    setSplitAsk(false);
+    if (keep)
+      try {
+        localStorage.setItem(pullKey(repo), how);
+      } catch {}
+    if (await pull(how)) await push();
+  }
+  async function deleteBranch(b: string) {
+    let lost = 0;
+    try {
+      lost = await invoke<number>("git_branch_unmerged", { path, branch: b });
+    } catch (e) {
+      return toast.error(String(e));
+    }
+    const text =
+      lost > 0
+        ? tr("Xoá branch {branch}? {count} commit chưa có ở branch hiện tại sẽ mất.", { branch: b, count: lost })
+        : tr("Xoá branch {branch}? Mọi commit của nó đã có ở branch hiện tại.", { branch: b });
+    if (!(await confirmDialog(text, { title: tr("Xoá branch"), kind: "warning", okLabel: tr("Xoá branch"), cancelLabel: tr("Hủy") }))) return;
+    await act("delete", "git_branch_delete", { branch: b, force: lost > 0 }, () => toast.success(tr("Đã xoá branch {branch}.", { branch: b })));
+  }
+
+  const others = branches?.local.filter((b) => b !== branches.current) ?? [];
   return (
     <>
-      {path && branches && (
+      {branches && (
         <div className="flex shrink-0 items-center gap-1 border-b px-3 py-2">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -22,7 +107,7 @@ export function BranchBar({ c }: { c: ChangesState }) {
                 size="xs"
                 className="min-w-0"
                 aria-label={tr("Branch hiện tại: {branch}", { branch: branches.current ?? "detached" })}
-                title={tr("Đổi branch")}
+                title={tr("Đổi, tạo, đổi tên hay xoá branch")}
                 disabled={running !== null}
               >
                 <GitBranch data-icon="inline-start" />
@@ -30,21 +115,45 @@ export function BranchBar({ c }: { c: ChangesState }) {
                 <ChevronDown data-icon="inline-end" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="max-h-80 w-max overflow-y-auto">
-              <DropdownMenuLabel>{tr("Đổi sang branch")}</DropdownMenuLabel>
-              {branches.local
-                .filter((b) => b !== branches.current)
-                .map((b) => (
-                  <DropdownMenuItem
-                    key={b}
-                    onSelect={() => void act("switch", "git_switch", { branch: b }, () => toast.success(tr("Đã đổi sang {branch}.", { branch: b })))}
-                  >
-                    {b}
-                  </DropdownMenuItem>
-                ))}
+            <DropdownMenuContent align="start" className="max-h-96 overflow-y-auto">
+              {others.length > 0 && <DropdownMenuLabel>{tr("Đổi sang branch")}</DropdownMenuLabel>}
+              {others.map((b) => (
+                <DropdownMenuItem
+                  key={b}
+                  onSelect={() => void act("switch", "git_switch", { branch: b }, () => toast.success(tr("Đã đổi sang {branch}.", { branch: b })))}
+                >
+                  {b}
+                </DropdownMenuItem>
+              ))}
+              {others.length > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuItem onSelect={() => setCreating(true)}>
+                <GitBranchPlus />
+                {tr("Tạo branch…")}
+              </DropdownMenuItem>
+              {branches.current && (
+                <DropdownMenuItem onSelect={() => setRenaming(true)}>
+                  <PencilLine />
+                  {tr("Đổi tên branch…")}
+                </DropdownMenuItem>
+              )}
+              {others.length > 0 && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>
+                    <Trash2 />
+                    {tr("Xoá branch")}
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="max-h-80 overflow-y-auto">
+                    {others.map((b) => (
+                      <DropdownMenuItem key={b} onSelect={() => void deleteBranch(b)}>
+                        {b}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
-          {branches.current && (
+          {branches.current && others.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -59,42 +168,77 @@ export function BranchBar({ c }: { c: ChangesState }) {
                   Merge
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="max-h-80 w-max overflow-y-auto">
+              <DropdownMenuContent align="start" className="max-h-80 overflow-y-auto">
                 <DropdownMenuLabel>{tr("Merge vào {branch}", { branch: branches.current })}</DropdownMenuLabel>
-                {branches.local
-                  .filter((b) => b !== branches.current)
-                  .map((b) => (
-                    <DropdownMenuItem
-                      key={b}
-                      onSelect={() => void act("merge", "git_merge", { branch: b }, () => toast.success(tr("Đã merge {branch}.", { branch: b })))}
-                    >
-                      {b}
-                    </DropdownMenuItem>
-                  ))}
+                {others.map((b) => (
+                  <DropdownMenuItem
+                    key={b}
+                    onSelect={() => void act("merge", "git_merge", { branch: b }, () => toast.success(tr("Đã merge {branch}.", { branch: b })))}
+                  >
+                    {b}
+                  </DropdownMenuItem>
+                ))}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="ml-auto"
-            aria-label="Fetch"
-            title={tr("Lấy branch mới từ remote, không đổi file")}
-            disabled={running !== null}
-            onClick={() => void act("fetch", "git_fetch", {}, () => toast.success(tr("Đã fetch.")))}
-          >
-            <RefreshCw className={cn(running === "fetch" && "animate-spin")} />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Pull"
-            title={tr("Pull khi chỉ cần fast-forward, không tự merge")}
-            disabled={running !== null}
-            onClick={() => void act("pull", "git_pull", {}, () => toast.success(tr("Đã pull.")))}
-          >
-            <ArrowDown />
-          </Button>
+          <div className="ml-auto flex shrink-0 items-center">
+            {branches.upstream ? (
+              <Button
+                variant="outline"
+                size="xs"
+                className="rounded-r-none tabular-nums"
+                aria-label={tr("Sync: {behind} cần kéo về, {ahead} cần đẩy lên", { behind: branches.behind ?? 0, ahead: branches.ahead ?? 0 })}
+                title={tr("Kéo commit mới về rồi đẩy commit của bạn lên {upstream}", { upstream: branches.upstream })}
+                disabled={running !== null || branches.merging}
+                onClick={() => void sync()}
+              >
+                <span className={cn("flex items-center gap-0.5", !branches.behind && "text-muted-foreground")}>
+                  <ArrowDown className="size-3" />
+                  {branches.behind ?? 0}
+                </span>
+                <span className={cn("flex items-center gap-0.5", !branches.ahead && "text-muted-foreground")}>
+                  <ArrowUp className="size-3" />
+                  {branches.ahead ?? 0}
+                </span>
+                {running === "pull" || running === "push" || running === "fetch" ? <RefreshCw className="size-3 animate-spin" /> : null}
+                Sync
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="xs"
+                className="rounded-r-none"
+                aria-label={tr("Publish branch")}
+                title={tr("Đẩy branch lên origin lần đầu và theo dõi nó")}
+                disabled={running !== null || !branches.current}
+                onClick={() => void push()}
+              >
+                <CloudUpload data-icon="inline-start" />
+                Publish
+              </Button>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon-xs" className="-ml-px rounded-l-none" aria-label={tr("Thao tác đồng bộ khác")} disabled={running !== null}>
+                  <ChevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => void act("fetch", "git_fetch", {}, () => toast.success(tr("Đã fetch.")))}>
+                  <RefreshCw />
+                  Fetch
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={!branches.upstream} onSelect={() => void (branches.ahead && branches.behind ? setSplitAsk(true) : pull(null))}>
+                  <ArrowDown />
+                  Pull
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void push()}>
+                  <ArrowUp />
+                  Push
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
       )}
       {branches?.merging && (
@@ -109,6 +253,164 @@ export function BranchBar({ c }: { c: ChangesState }) {
           </Button>
         </div>
       )}
+      {splitAsk && branches && <SplitDialog ahead={branches.ahead ?? 0} behind={branches.behind ?? 0} onPick={pullSplit} onClose={() => setSplitAsk(false)} />}
+      {creating && branches && (
+        <CreateDialog
+          local={branches.local}
+          current={branches.current}
+          onClose={() => setCreating(false)}
+          onCreate={(name, base, switchTo) => {
+            setCreating(false);
+            void act("create", "git_branch_create", { name, base, switch: switchTo }, () => toast.success(tr("Đã tạo branch {branch}.", { branch: name })));
+          }}
+        />
+      )}
+      {renaming && branches?.current && (
+        <RenameDialog
+          from={branches.current}
+          onClose={() => setRenaming(false)}
+          onRename={(to) => {
+            setRenaming(false);
+            void act("rename", "branch_rename", { from: branches.current, to }, (name) =>
+              toast.success(tr("Đã đổi tên thành {branch}.", { branch: String(name) })),
+            );
+          }}
+        />
+      )}
     </>
+  );
+}
+
+/** Local and upstream both have commits the other lacks: rebase mine onto theirs, or merge them. */
+function SplitDialog({
+  ahead,
+  behind,
+  onPick,
+  onClose,
+}: {
+  ahead: number;
+  behind: number;
+  onPick: (how: PullHow, keep: boolean) => void;
+  onClose: () => void;
+}) {
+  const [keep, setKeep] = useState(false);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{tr("Branch đã rẽ nhánh")}</DialogTitle>
+          <DialogDescription>
+            {tr("Bạn có {ahead} commit chưa đẩy, remote có {behind} commit mới. Rebase đặt commit của bạn sau commit của remote; Merge tạo một merge commit.", {
+              ahead,
+              behind,
+            })}
+          </DialogDescription>
+        </DialogHeader>
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={keep} onCheckedChange={(v) => setKeep(v === true)} />
+          {tr("Nhớ cho repo này")}
+        </label>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            {tr("Hủy")}
+          </Button>
+          <Button variant="outline" onClick={() => onPick("merge", keep)}>
+            Merge
+          </Button>
+          <Button onClick={() => onPick("rebase", keep)}>Rebase</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CreateDialog({
+  local,
+  current,
+  onCreate,
+  onClose,
+}: {
+  local: string[];
+  current: string | null;
+  onCreate: (name: string, base: string, switchTo: boolean) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [base, setBase] = useState(current ?? local[0] ?? "");
+  const [switchTo, setSwitchTo] = useState(true);
+  const taken = local.includes(name.trim());
+  const ok = name.trim() !== "" && !taken && base !== "";
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{tr("Tạo branch")}</DialogTitle>
+        </DialogHeader>
+        <form
+          className="grid gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ok) onCreate(name.trim(), base, switchTo);
+          }}
+        >
+          <div className="grid gap-1.5">
+            <Label htmlFor="branch-name">{tr("Tên branch")}</Label>
+            <Input id="branch-name" autoFocus placeholder="feat/…" value={name} aria-invalid={taken || undefined} onChange={(e) => setName(e.target.value)} />
+            {taken && <p className="text-xs text-destructive">{tr("Đã có branch {branch}", { branch: name.trim() })}</p>}
+          </div>
+          <div className="grid gap-1.5">
+            <Label>{tr("Từ branch")}</Label>
+            <PickSelect label={tr("Từ branch")} size="default" value={base} onChange={setBase} options={local.map((b) => [b, b] as const)} />
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={switchTo} onCheckedChange={(v) => setSwitchTo(v === true)} />
+            {tr("Chuyển sang branch mới")}
+          </label>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              {tr("Hủy")}
+            </Button>
+            <Button type="submit" disabled={!ok}>
+              {tr("Tạo branch")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RenameDialog({ from, onRename, onClose }: { from: string; onRename: (to: string) => void; onClose: () => void }) {
+  const [to, setTo] = useState(from);
+  const ok = to.trim() !== "" && to.trim() !== from;
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{tr("Đổi tên branch")}</DialogTitle>
+          <DialogDescription>{tr("Chỉ đổi được branch chưa push.")}</DialogDescription>
+        </DialogHeader>
+        <form
+          className="grid gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ok) onRename(to.trim());
+          }}
+        >
+          <div className="grid gap-1.5">
+            <Label htmlFor="branch-rename">{tr("Tên mới")}</Label>
+            <Input id="branch-rename" autoFocus value={to} onChange={(e) => setTo(e.target.value)} />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              {tr("Hủy")}
+            </Button>
+            <Button type="submit" disabled={!ok}>
+              {tr("Đổi tên")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

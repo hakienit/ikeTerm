@@ -1,3 +1,4 @@
+import { FileIcon } from "@/components/changes/common";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -50,8 +51,18 @@ export function OpenWithMenu({ target, onClose }: { target: OpenTarget | null; o
         <span aria-hidden className="pointer-events-none fixed size-px" style={{ left: target.x, top: target.y }} />
       </DropdownMenuTrigger>
       <DropdownMenuContent ref={content} className="w-auto max-w-80">
-        <DropdownMenuLabel className="truncate font-mono text-xs" title={target.text}>
-          {target.text}
+        <DropdownMenuLabel className="flex items-center gap-2 font-mono text-xs" title={target.text}>
+          {!target.url && (
+            <FileIcon
+              name={
+                target.text
+                  .replace(/[:#].*$/, "")
+                  .split("/")
+                  .pop() ?? ""
+              }
+            />
+          )}
+          <span className="min-w-0 truncate">{target.text}</span>
         </DropdownMenuLabel>
         {target.url ? (
           <>

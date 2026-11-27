@@ -25,14 +25,26 @@ pub struct Branches {
     pub local: Vec<String>,
     /// A merge stopped on conflicts and waits for a commit or an abort.
     pub merging: bool,
+    /// The branch it tracks, like `origin/main`. None before the first push.
+    pub upstream: Option<String>,
+    /// Commits on this branch not on its upstream, and the other way round, as of the last fetch. None without an upstream.
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
 }
 
 pub(super) fn branches(path: &str) -> Result<Branches, String> {
     let local = git(path, &["--no-optional-locks", "branch", "--format=%(refname:short)"])?;
+    let upstream = git(path, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).ok().map(|u| u.trim().to_owned()).filter(|u| !u.is_empty());
+    // "<ahead>\t<behind>": the left side of HEAD...@{u} is what only HEAD has.
+    let counts = upstream.as_ref().and_then(|_| git(path, &["--no-optional-locks", "rev-list", "--left-right", "--count", "HEAD...@{u}"]).ok());
+    let mut n = counts.as_deref().unwrap_or("").split_whitespace().map(|x| x.parse::<u32>().ok());
     Ok(Branches {
         current: git(path, &["symbolic-ref", "--short", "-q", "HEAD"]).ok().filter(|b| !b.is_empty()),
         local: local.lines().map(str::to_owned).collect(),
         merging: git(path, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok(),
+        ahead: n.next().flatten(),
+        behind: n.next().flatten(),
+        upstream,
     })
 }
 
@@ -84,8 +96,57 @@ pub fn git_fetch(path: String) -> Result<(), String> {
     git(&path, &["fetch", "-q", "--prune"]).map(|_| ())
 }
 
-/// Pulls the upstream only when it is a fast-forward, so a pull never starts a merge or a rebase.
+/// Pulls the upstream. By default only a fast-forward, so a pull never starts a merge or a rebase on its own; once
+/// the branches have split, the user picks `rebase` (theirs first, then mine) or `merge` (a merge commit).
 #[tauri::command(async)]
-pub fn git_pull(path: String) -> Result<(), String> {
-    git(&path, &["pull", "-q", "--ff-only"]).map(|_| ())
+pub fn git_pull(path: String, how: Option<String>) -> Result<(), String> {
+    let mode = match how.as_deref() {
+        None => "--ff-only",
+        Some("rebase") => "--rebase",
+        Some("merge") => "--no-rebase",
+        Some(other) => return Err(format!("unknown pull mode {other}")),
+    };
+    git(&path, &["pull", "-q", "--no-edit", mode]).map(|_| ())
+}
+
+/// A name git accepts for a new branch, and none it would read as an option.
+fn valid_new_branch(path: &str, name: &str) -> Result<(), String> {
+    if name.starts_with('-') || git(path, &["check-ref-format", "--branch", name]).is_err() {
+        return Err(tr(format!("Tên branch không hợp lệ: {name}"), format!("Invalid branch name: {name}")));
+    }
+    if branches(path)?.local.iter().any(|b| b == name) {
+        return Err(tr(format!("Đã có branch {name}"), format!("Branch {name} already exists")));
+    }
+    Ok(())
+}
+
+/// Makes branch `name` at the tip of local branch `base`, and checks it out when `switch` is set.
+#[tauri::command(async)]
+pub fn git_branch_create(path: String, name: String, base: String, switch: bool) -> Result<(), String> {
+    valid_new_branch(&path, &name)?;
+    known_branch(&path, &base)?;
+    git(&path, &["branch", &name, &base])?;
+    if switch {
+        self::switch(&path, &name)?;
+    }
+    Ok(())
+}
+
+/// How many commits of `branch` the current branch does not have: what a forced delete would drop.
+#[tauri::command(async)]
+pub fn git_branch_unmerged(path: String, branch: String) -> Result<u32, String> {
+    known_branch(&path, &branch)?;
+    let n = git(&path, &["rev-list", "--count", &branch, "--not", "HEAD"])?;
+    n.trim().parse().map_err(|e| format!("{e}"))
+}
+
+/// Deletes a local branch other than the current one. Without `force` git keeps a branch whose commits are not merged.
+/// Git also refuses a branch checked out in another worktree.
+#[tauri::command(async)]
+pub fn git_branch_delete(path: String, branch: String, force: bool) -> Result<(), String> {
+    known_branch(&path, &branch)?;
+    if branches(&path)?.current.as_deref() == Some(branch.as_str()) {
+        return Err(tr("Không xoá được branch đang dùng.", "The branch in use cannot be deleted."));
+    }
+    git(&path, &["branch", if force { "-D" } else { "-d" }, &branch]).map(|_| ())
 }

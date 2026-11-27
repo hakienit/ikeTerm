@@ -22,6 +22,7 @@ import { OpenFile, ReviewBar } from "@/components/changes/OpenFile";
 export function ChangesPanel(props: Props) {
   const c = useChangesPanel(props);
   const { changes, file, full, handle, mode, onClose, path, setFull, setMode, width } = c;
+  const list = useListWidth();
   return (
     <aside
       aria-label={tr("Panel thay đổi")}
@@ -64,8 +65,22 @@ export function ChangesPanel(props: Props) {
       {path && (
         <div className="flex min-h-0 flex-1 flex-col @[640px]:flex-row">
           <div
-            className={cn("flex min-h-0 flex-col @[640px]:w-72 @[640px]:max-h-none @[640px]:shrink-0 @[640px]:border-r", file ? "max-h-72 shrink-0" : "flex-1")}
+            style={{ "--list-w": `${list.width}px` } as React.CSSProperties}
+            className={cn(
+              "relative flex min-h-0 flex-col @[640px]:w-(--list-w) @[640px]:max-h-none @[640px]:max-w-[calc(100%-240px)] @[640px]:shrink-0 @[640px]:border-r",
+              file ? "max-h-72 shrink-0" : "flex-1",
+            )}
           >
+            <div
+              // Only with a file open: without one the list fills the panel.
+              hidden={!file}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={tr("Đổi độ rộng danh sách file")}
+              title={tr("Kéo để đổi độ rộng, bấm đúp để về mặc định")}
+              {...list.handle}
+              className="absolute inset-y-0 -right-1 z-10 hidden w-2 cursor-col-resize touch-none after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-primary active:after:bg-primary @[640px]:block"
+            />
             <div role="group" aria-label={tr("Xem theo")} className="flex shrink-0 gap-1 border-b p-2">
               {(["sources", "changes"] as const).map((m) => (
                 <Button key={m} variant="ghost" size="xs" className="flex-1" aria-pressed={mode === m} onClick={() => setMode(m)}>
@@ -82,6 +97,40 @@ export function ChangesPanel(props: Props) {
       <ReviewBar c={c} />
     </aside>
   );
+}
+
+const LIST_KEY = "iketerm.changesListWidth";
+const LIST_DEFAULT = 288;
+/** The file list's width inside the panel: dragged from its right edge (relative to where the drag began), kept, double-click resets. */
+function useListWidth() {
+  const [width, setWidth] = useState(() => {
+    const n = Number(localStorage.getItem(LIST_KEY));
+    return n >= 200 && n <= 1200 ? n : LIST_DEFAULT;
+  });
+  const [start, setStart] = useState<{ x: number; w: number } | null>(null);
+  const clamp = (w: number) => Math.min(1200, Math.max(200, Math.round(w)));
+  const keep = (w: number) => {
+    setWidth(w);
+    try {
+      localStorage.setItem(LIST_KEY, String(w));
+    } catch {}
+  };
+  const handle = {
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setStart({ x: e.clientX, w: width });
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (start && e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(clamp(start.w + e.clientX - start.x));
+    },
+    onLostPointerCapture: () => {
+      if (start) keep(width);
+      setStart(null);
+    },
+    onDoubleClick: () => keep(LIST_DEFAULT),
+  };
+  return { width, handle };
 }
 
 /** The Changes panel's state: the worktree's changed files and branches polled every 3 s, the open files and how each shows, the review comments, and the git actions. */
@@ -172,16 +221,18 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onClose
       toast.error(String(e));
     }
   }
-  /** Runs one git action. While it runs every action button is off; its error shows as a toast. */
-  async function act(label: string, cmd: string, args: Record<string, unknown>, done?: (out: unknown) => void) {
-    if (!path || running) return;
+  /** Runs one git action. While it runs every action button is off; its error shows as a toast. True when it worked. */
+  async function act(label: string, cmd: string, args: Record<string, unknown>, done?: (out: unknown) => void): Promise<boolean> {
+    if (!path || running) return false;
     setRunning(label);
     try {
       // Not `done?.(await invoke(…))`: an optional call skips its argument, so the command would never run without `done`.
       const out = await invoke(cmd, { path, ...args });
       done?.(out);
+      return true;
     } catch (e) {
       toast.error(String(e));
+      return false;
     } finally {
       setRunning(null);
       setReload((n) => n + 1);

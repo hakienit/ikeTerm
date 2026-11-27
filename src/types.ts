@@ -57,7 +57,16 @@ export type Worktree = { path: string; branch: string | null; isMain: boolean; p
 
 /** `staged`: in the index. `unstaged`: the working tree differs from the index. A file staged and edited again is both. */
 /** Local branches of a worktree. `current` is null on a detached HEAD. `merging`: a merge waits for a commit or an abort. */
-export type Branches = { current: string | null; local: string[]; merging: boolean };
+export type Branches = {
+  current: string | null;
+  local: string[];
+  merging: boolean;
+  /** The branch it tracks, like `origin/main`; null before the first push. */
+  upstream: string | null;
+  /** Commits only here, and only on the upstream, as of the last fetch; null without an upstream. */
+  ahead: number | null;
+  behind: number | null;
+};
 
 export type Change = { path: string; status: string; staged: boolean; unstaged: boolean };
 

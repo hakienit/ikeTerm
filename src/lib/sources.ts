@@ -113,77 +113,150 @@ export function tokenize(text: string, ext: string): Token[][] {
 
 export type FileType = {
   name: string;
-  /** Icon group, picked by the panel. */ icon: "code" | "json" | "text" | "image" | "config" | "shell" | "style" | "web";
+  /** Up to three characters drawn inside the page icon. Empty when a glyph is drawn instead. */
+  label: string;
+  /** A picture inside the page in place of a label: an image, a key (may hold secrets), a lock (lockfile), git. */
+  glyph?: "image" | "key" | "lock" | "git";
   color: string;
 };
 
-const T = (name: string, icon: FileType["icon"], color: string): FileType => ({ name, icon, color });
+const T = (name: string, label: string, color: string): FileType => ({ name, label, color });
+const G = (name: string, glyph: NonNullable<FileType["glyph"]>, color: string): FileType => ({ name, label: "", glyph, color });
+const [BLUE, YELLOW, ORANGE, CYAN, SKY, RED, VIOLET, PINK, INDIGO, GREEN, EMERALD, GRAY] = [
+  "#3b82f6",
+  "#eab308",
+  "#f97316",
+  "#22d3ee",
+  "#60a5fa",
+  "#ef4444",
+  "#a78bfa",
+  "#f472b6",
+  "#818cf8",
+  "#4ade80",
+  "#34d399",
+  "#9ca3af",
+];
 const BY_EXT: Record<string, FileType> = {
-  ts: T("TypeScript", "code", "#3b82f6"),
-  tsx: T("TypeScript JSX", "code", "#3b82f6"),
-  mts: T("TypeScript", "code", "#3b82f6"),
-  js: T("JavaScript", "code", "#eab308"),
-  jsx: T("JavaScript JSX", "code", "#eab308"),
-  mjs: T("JavaScript", "code", "#eab308"),
-  cjs: T("JavaScript", "code", "#eab308"),
-  rs: T("Rust", "code", "#f97316"),
-  go: T("Go", "code", "#22d3ee"),
-  py: T("Python", "code", "#60a5fa"),
-  rb: T("Ruby", "code", "#ef4444"),
-  java: T("Java", "code", "#f97316"),
-  kt: T("Kotlin", "code", "#a78bfa"),
-  swift: T("Swift", "code", "#f97316"),
-  c: T("C", "code", "#60a5fa"),
-  h: T("C header", "code", "#a78bfa"),
-  cpp: T("C++", "code", "#60a5fa"),
-  cs: T("C#", "code", "#a78bfa"),
-  php: T("PHP", "code", "#818cf8"),
-  vue: T("Vue", "web", "#34d399"),
-  svelte: T("Svelte", "web", "#f97316"),
-  html: T("HTML", "web", "#f97316"),
-  htm: T("HTML", "web", "#f97316"),
-  xml: T("XML", "web", "#f97316"),
-  css: T("CSS", "style", "#a78bfa"),
-  scss: T("SCSS", "style", "#f472b6"),
-  less: T("Less", "style", "#818cf8"),
-  json: T("JSON", "json", "#eab308"),
-  md: T("Markdown", "text", "#60a5fa"),
-  mdx: T("MDX", "text", "#60a5fa"),
-  txt: T("Text", "text", "#9ca3af"),
-  yml: T("YAML", "config", "#f87171"),
-  yaml: T("YAML", "config", "#f87171"),
-  toml: T("TOML", "config", "#9ca3af"),
-  sh: T("Shell", "shell", "#4ade80"),
-  bash: T("Shell", "shell", "#4ade80"),
-  zsh: T("Shell", "shell", "#4ade80"),
-  sql: T("SQL", "code", "#f472b6"),
-  png: T("Image", "image", "#c084fc"),
-  jpg: T("Image", "image", "#c084fc"),
-  jpeg: T("Image", "image", "#c084fc"),
-  gif: T("Image", "image", "#c084fc"),
-  svg: T("SVG", "image", "#fbbf24"),
-  webp: T("Image", "image", "#c084fc"),
-  ico: T("Image", "image", "#c084fc"),
-  lock: T("Lockfile", "config", "#9ca3af"),
+  ts: T("TypeScript", "TS", BLUE),
+  mts: T("TypeScript", "TS", BLUE),
+  cts: T("TypeScript", "TS", BLUE),
+  tsx: T("TypeScript JSX", "TSX", BLUE),
+  js: T("JavaScript", "JS", YELLOW),
+  mjs: T("JavaScript", "JS", YELLOW),
+  cjs: T("JavaScript", "JS", YELLOW),
+  jsx: T("JavaScript JSX", "JSX", YELLOW),
+  rs: T("Rust", "RS", ORANGE),
+  go: T("Go", "GO", CYAN),
+  py: T("Python", "PY", SKY),
+  rb: T("Ruby", "RB", RED),
+  java: T("Java", "JV", ORANGE),
+  kt: T("Kotlin", "KT", VIOLET),
+  swift: T("Swift", "SW", ORANGE),
+  c: T("C", "C", SKY),
+  h: T("C header", "H", VIOLET),
+  cpp: T("C++", "C++", SKY),
+  cs: T("C#", "C#", VIOLET),
+  php: T("PHP", "PHP", INDIGO),
+  vue: T("Vue", "VUE", EMERALD),
+  svelte: T("Svelte", "SV", ORANGE),
+  html: T("HTML", "<>", ORANGE),
+  htm: T("HTML", "<>", ORANGE),
+  xml: T("XML", "<>", ORANGE),
+  css: T("CSS", "CSS", VIOLET),
+  scss: T("SCSS", "SC", PINK),
+  less: T("Less", "LS", INDIGO),
+  json: T("JSON", "{}", YELLOW),
+  jsonc: T("JSON", "{}", YELLOW),
+  md: T("Markdown", "MD", SKY),
+  mdx: T("MDX", "MDX", SKY),
+  txt: T("Text", "TXT", GRAY),
+  yml: T("YAML", "YML", RED),
+  yaml: T("YAML", "YML", RED),
+  toml: T("TOML", "TML", GRAY),
+  sh: T("Shell", "SH", GREEN),
+  bash: T("Shell", "SH", GREEN),
+  zsh: T("Shell", "SH", GREEN),
+  sql: T("SQL", "SQL", PINK),
+  csv: T("CSV", "CSV", EMERALD),
+  png: G("Image", "image", VIOLET),
+  jpg: G("Image", "image", VIOLET),
+  jpeg: G("Image", "image", VIOLET),
+  gif: G("Image", "image", VIOLET),
+  webp: G("Image", "image", VIOLET),
+  ico: G("Image", "image", VIOLET),
+  svg: T("SVG", "SVG", YELLOW),
+  lock: G("Lockfile", "lock", GRAY),
 };
 const BY_NAME: Record<string, FileType> = {
-  dockerfile: T("Docker", "config", "#38bdf8"),
-  makefile: T("Makefile", "shell", "#f97316"),
-  ".gitignore": T("Git", "config", "#f97316"),
-  ".gitattributes": T("Git", "config", "#f97316"),
-  ".gitlab-ci.yml": T("GitLab CI", "config", "#f97316"),
-  "package.json": T("npm", "json", "#ef4444"),
-  "cargo.toml": T("Cargo", "config", "#f97316"),
+  dockerfile: T("Docker", "DK", SKY),
+  "docker-compose.yml": T("Docker", "DK", SKY),
+  "compose.yaml": T("Docker", "DK", SKY),
+  makefile: T("Makefile", "MK", ORANGE),
+  ".gitignore": G("Git", "git", ORANGE),
+  ".gitattributes": G("Git", "git", ORANGE),
+  ".gitmodules": G("Git", "git", ORANGE),
+  ".gitlab-ci.yml": T("GitLab CI", "CI", ORANGE),
+  "bitbucket-pipelines.yml": T("Bitbucket CI", "CI", SKY),
+  "package.json": T("npm", "NPM", RED),
+  "package-lock.json": G("Lockfile", "lock", GRAY),
+  "pnpm-lock.yaml": G("Lockfile", "lock", GRAY),
+  "yarn.lock": G("Lockfile", "lock", GRAY),
+  "cargo.toml": T("Cargo", "CRG", ORANGE),
+  "tsconfig.json": T("TS config", "TS", BLUE),
+  license: T("License", "LIC", YELLOW),
+  "license.md": T("License", "LIC", YELLOW),
+  ".editorconfig": T("Config", "CFG", GRAY),
+  ".prettierrc": T("Prettier", "PR", PINK),
+  ".nvmrc": T("Node version", "NV", GREEN),
+};
+/** Config files named `<tool>.config.<script ext>`, like `vite.config.ts` or `tailwind.config.cjs`. */
+const CONFIGS: Record<string, FileType> = {
+  vite: T("Vite config", "VT", VIOLET),
+  tailwind: T("Tailwind config", "TW", CYAN),
+  postcss: T("PostCSS config", "PC", ORANGE),
+  eslint: T("ESLint config", "ES", INDIGO),
+  prettier: T("Prettier", "PR", PINK),
+  playwright: T("Playwright config", "PW", GREEN),
+  vitest: T("Vitest config", "VI", YELLOW),
+  next: T("Next config", "NX", GRAY),
+  commitlint: T("Commitlint config", "CL", GREEN),
+  commitizen: T("Commitizen config", "CZ", GREEN),
 };
 
-/** Language name, icon group and colour of a file, by its name and then its extension. Dotfiles like `.env.local` and `.nvmrc` are config. */
+/** Language name, label or glyph, and colour of a file: by its whole name, a `<tool>.config.*` name, then its extension.
+ * `.env` files show a key (they may hold secrets); other dotfiles are config. */
 export function fileType(name: string): FileType {
   const lower = name.toLowerCase();
   if (BY_NAME[lower]) return BY_NAME[lower];
+  const config = /^\.?([a-z]+)(?:\.config|rc)\.[cm]?[jt]s$/.exec(lower);
+  if (config && CONFIGS[config[1]]) return CONFIGS[config[1]];
+  if (lower.startsWith(".env")) return G("Env", "key", YELLOW);
   const dot = lower.lastIndexOf(".");
   const ext = dot > 0 ? lower.slice(dot + 1) : "";
   if (BY_EXT[ext]) return BY_EXT[ext];
-  if (lower.startsWith(".env")) return T("Env", "config", "#eab308");
-  if (lower.startsWith(".")) return T("Config", "config", "#9ca3af");
-  return T("Text", "text", "#9ca3af");
+  if (lower.startsWith(".")) return T("Config", "CFG", GRAY);
+  return T("Text", "TXT", GRAY);
+}
+
+/** A folder's colour, and whether it is build output or vendored code (drawn dim). */
+export function folderStyle(name: string): { color: string; dim: boolean } {
+  const lower = name.toLowerCase();
+  if (["node_modules", "target", "dist", "build", ".git", ".next", "coverage", "out", ".turbo", ".cache"].includes(lower)) return { color: GRAY, dim: true };
+  const special: Record<string, string> = {
+    src: BLUE,
+    "src-tauri": ORANGE,
+    test: GREEN,
+    tests: GREEN,
+    e2e: GREEN,
+    __tests__: GREEN,
+    docs: SKY,
+    public: YELLOW,
+    assets: VIOLET,
+    scripts: GREEN,
+    ".github": GRAY,
+    ".vscode": SKY,
+    components: CYAN,
+    lib: INDIGO,
+  };
+  return { color: special[lower] ?? "#a5b4c8", dim: false };
 }
