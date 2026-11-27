@@ -1,5 +1,7 @@
 # Handoff: ikeTerm (cập nhật 2026-11-30)
 
+**Office đã tách (2026-11-27, commit `ba62c3d`):** toàn bộ Office view (code, asset `public/office`, `docs/office-*`, `docs/gdd`, e2e, lệnh Rust `player_origin` và `claude_setup`) nằm ở repo `../ikeTermOffice` (commit đầu `d8c114d`). ikeTerm không còn view Office, công tắc Office, mục "Asset Office" hay thư viện `three`. Các mục bên dưới nhắc Office, `src/office`, `docs/office-*` là lịch sử: đường dẫn nay ở `../ikeTermOffice`. Hợp đồng tích hợp: `../ikeTermOffice/integration/iketerm-unwire.patch`.
+
 Đọc file này trước, rồi `PLAN.md` (nguồn sự thật về phạm vi, quyết định, rủi ro), rồi `git log`. Nghiên cứu đối thủ nằm ở `docs/competitors/README.md`. Các mục từ "Trạng thái" trở xuống viết ngày 2026-10-19 và 2026-10-21. Phần mới nhất nằm ở mục ngay dưới đây, rồi mục 2026-11-25 (Agents view), rồi mục 2026-11-23, rồi tới mục 2026-11-09 đến 2026-11-16.
 
 **Bản cài kế tiếp (2026-11-27):** `b5e797e` thêm panic hook: mọi panic Rust ghi `[giây unix] thread X: panicked at file:dòng: nội dung` vào `~/.iketerm/panic.log`. Mục đích: bắt nguyên nhân crash khi bấm Browser (crash 2026-11-26 23:21, không tái hiện được, kể cả với `localhost:5199`). Đã build và cài vào `/Applications/ikeTerm.app`, bản cũ ở `~/.Trash/ikeTerm-old-20261127-002138.app`. Crash lần sau: đọc `~/.iketerm/panic.log` trước.
