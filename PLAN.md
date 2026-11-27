@@ -626,7 +626,7 @@ D. Sau khi chuyển hẳn: automation. Không làm: orchestration và CLI của 
 - Máy khác có Orca và nhiều profile: chỉ chép khi Orca đã đóng hẳn trên máy đó và không còn tiến trình nào dùng profile nguồn. Keychain và đường dẫn trên máy đó sẽ khác, phải tính lại mã băm.
 
 
-## 13. Hub Tích hợp: Tracker, Plugin, Marketplace, MCP (kế hoạch 2026-11-27, chưa làm)
+## 13. Hub Tích hợp: Tracker, Plugin, Marketplace, MCP (xong 2026-11-27)
 
 Draft đã duyệt: `docs/ui-sandbox/2026-11-27-integrations-hub.html`. Chưa có dòng code nào. Làm từng bước, trước mỗi bước hỏi người dùng bằng tiếng Việt (xem HANDOFF, mục "Kế hoạch 2026-11-27").
 
@@ -661,8 +661,11 @@ Mục 3.3 ("không plugin system") và 11.5 ("không máy chủ MCP") nói về 
 3. Thẻ **Plugin**: Đã cài, rồi Có sẵn, rồi chi tiết (`plugin details`), rồi cài, gỡ, bật, tắt, cập nhật.
    **Xong 2026-11-27.** `src/components/settings/integrations/Plugins.tsx` (helper chung `integrations/admin.ts`). Người dùng chốt: chi tiết của mọi plugin đã cài đọc song song khi mở thẻ, hiện trong dòng, nút "Chi tiết" mở nguyên văn; thẻ Có sẵn hiện marketplace, lượt cài, mô tả (`plugin details` chỉ chạy cho plugin đã cài); gỡ có ô "Giữ dữ liệu khi gỡ" mặc định bật (`--keep-data`, không dùng `--prune`); bật/tắt là công tắc, không hỏi. Cài/cập nhật mà marketplace khai báo lệnh: `--json` trả `shownCommand {kind, pluginId, command, archiveUrl?, catalogRevision, sha256}` (đọc từ mã của claude 2.1.332, chưa thử thật); ikeTerm hiện lệnh đó, người dùng đồng ý mới chạy lại với `--accept-command <sha256>`. Plugin `@builtin` (đi kèm claude) và scope `managed` không có nút Cập nhật/Gỡ; managed cũng không bật/tắt được.
 4. Thẻ **MCP**: list, thêm, đăng nhập, đăng xuất, xóa.
+   **Xong 2026-11-27.** `src/components/settings/integrations/Mcp.tsx`; Rust `claude_mcp_user_names` đọc tên server phạm vi user từ `<config dir>/.claude.json` (hệ thống: `~/.claude.json`), chỉ tên. `claude mcp list` chỉ in chữ: `parseMcpList` lấy tên, kiểu (HTTP/stdio), trạng thái; nguồn: `claude.ai …` (connector), `plugin:…`, user (theo file), còn lại "của repo hoặc thư mục". Không hiện URL/lệnh. Người dùng chốt: form theo kiểu (HTTP/SSE/stdio) + thẻ JSON (`add-json`); hộp xác nhận ẩn giá trị header, env, thân JSON (`maskedCommand`). Tuỳ chọn truyền dạng `--header=…`/`--env=…` vì `-H`/`-e` nhận nhiều giá trị và sẽ nuốt tên server; đã thử thật với `CLAUDE_CONFIG_DIR` tạm. Chỉ server của bạn có Xóa/Đăng xuất; connector claude.ai cần đăng nhập có nút Đăng nhập; plugin và repo chỉ xem. e2e: "Settings › Integrations › MCP ...".
 5. Thẻ **Tracker**: gom thẻ hiện có vào thẻ con, thêm thẻ chỉ-hiện cho tracker mới. Dùng chữ "Sắp có" và không có nút.
+   **Xong 2026-11-27.** Mỗi thẻ Jira, Sentry, GitLab, GitHub có nhãn trạng thái cạnh tiêu đề (`Card status`, Đã kết nối/Đã đăng nhập/Chưa cấu hình); thẻ "Sắp có" ở cuối liệt kê Linear, Bitbucket, Datadog, Slack, mỗi dòng một câu, không nút, không ô nhập. e2e: "Settings › Integrations › Tracker ...".
 6. e2e một spec cho mỗi thẻ (một worker); kiểm thật với `claude` bản cài, profile thử, model `claude-haiku-5-5` nếu cần chạy phiên.
+   **Xong 2026-11-27.** Mỗi thẻ có e2e riêng (Tracker, Plugin, Marketplace, MCP). Kiểm thật với claude 2.1.332 và `CLAUDE_CONFIG_DIR` tạm (không đăng nhập, không đụng tài khoản thật), đúng argv app dựng: `plugin marketplace add/remove --scope user … --json`; `plugin install/disable/enable/update/uninstall --scope user … --json [--keep-data]` với `code-simplifier@claude-plugins-official`, mọi lệnh `outcome: ok`; `parseDetails` đọc đúng `plugin details` thật (1 agent, ~47 tok); `mcp add` (stdio + `--env=`, http + `--header=`), `mcp add-json`, `mcp remove --scope user`, và `parseMcpList` đọc đúng `mcp list` thật, kể cả dòng lỗi có chi tiết sau "—" và câu "No MCP servers configured". Chưa thử: `mcp login/logout` (cần server OAuth thật), cài plugin nguồn `command` (`--accept-command`).
 
 ### 13.5 Chưa biết, phải kiểm trước khi làm
 

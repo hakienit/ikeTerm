@@ -1,6 +1,10 @@
 // Run: node --experimental-strip-types src/lib/integrationsAdmin.check.ts
 import {
   adminCommand,
+  maskedCommand,
+  mcpAddArgs,
+  mcpNameProblem,
+  parseMcpList,
   detailsSummary,
   filterAvailable,
   parseDetails,
@@ -127,4 +131,50 @@ eq(
   "argv command",
 );
 eq(parseResult("plain text"), null, "no json line");
+// `claude mcp list` prints text: name, target, status; the source comes from the name and the user-scope names
+const listed = [
+  "Checking MCP server health…",
+  "",
+  "claude.ai Slack: https://mcp.slack.com/mcp - ! Needs authentication",
+  "headroom: /Users/me/.local/bin/headroom mcp serve - ✔ Connected",
+  "sentry: https://mcp.sentry.dev/mcp (HTTP) - ✔ Connected",
+  "plugin:context7:context7: npx -y @upstash/context7-mcp - ✘ Failed to connect",
+  "repo-db: node db.js - ⏸ Pending approval",
+].join("\n");
+eq(
+  parseMcpList(listed, ["headroom", "sentry"]).map((m) => [m.name, m.kind, m.status, m.source]),
+  [
+    ["claude.ai Slack", "http", "auth", "claude.ai"],
+    ["headroom", "stdio", "ok", "user"],
+    ["sentry", "http", "ok", "user"],
+    ["plugin:context7:context7", "stdio", "failed", "plugin"],
+    ["repo-db", "stdio", "pending", "other"],
+  ],
+  "mcp list rows",
+);
+eq(parseMcpList("No MCP servers configured. Use `claude mcp add` to add a server.", []), [], "none");
+// adding: options as --opt=value, so a variadic -e or -H never swallows the name; the server's command after --
+eq(
+  mcpAddArgs({ kind: "http", name: "sentry", url: "https://x/mcp", headers: "Authorization: Bearer t\n\nX-Id: 1", command: "", env: "", json: "" }),
+  ["mcp", "add", "--scope", "user", "--transport", "http", "--header=Authorization: Bearer t", "--header=X-Id: 1", "sentry", "https://x/mcp"],
+  "http add",
+);
+eq(
+  mcpAddArgs({ kind: "stdio", name: "db", url: "", headers: "", command: 'npx -y "@a/b c"', env: "TOKEN=s3cret\nMODE=ro", json: "" }),
+  ["mcp", "add", "--scope", "user", "--env=TOKEN=s3cret", "--env=MODE=ro", "db", "--", "npx", "-y", "@a/b c"],
+  "stdio add",
+);
+eq(
+  mcpAddArgs({ kind: "json", name: "x", url: "", headers: "", command: "", env: "", json: ' {"type":"http","url":"https://u"} ' }),
+  ["mcp", "add-json", "--scope", "user", "x", '{"type":"http","url":"https://u"}'],
+  "json add",
+);
+// the confirm dialog hides header and env values and a JSON's contents; the argv that runs keeps them
+eq(
+  maskedCommand(["mcp", "add", "--scope", "user", "--header=Authorization: Bearer t", "--env=TOKEN=s3cret", "db", "--", "npx", "x"]),
+  'claude mcp add --scope user "--header=Authorization: •••" --env=TOKEN=••• db -- npx x',
+  "masked",
+);
+eq(maskedCommand(["mcp", "add-json", "--scope", "user", "x", '{"headers":{"a":"b"}}']), "claude mcp add-json --scope user x {…}", "json masked");
+eq([mcpNameProblem(""), mcpNameProblem("-x"), mcpNameProblem("a b"), mcpNameProblem("my-server_2.v")], ["empty", "bad", "bad", null], "names");
 console.log("integrationsAdmin ok");

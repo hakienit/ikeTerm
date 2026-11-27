@@ -9,6 +9,7 @@ mod branches;
 mod checks;
 mod commit;
 mod diff;
+mod history;
 mod stash;
 mod worktrees;
 #[cfg(test)]
@@ -20,6 +21,7 @@ pub use branches::*;
 pub use checks::*;
 pub use commit::*;
 pub use diff::*;
+pub use history::*;
 pub use stash::*;
 pub use worktrees::*;
 

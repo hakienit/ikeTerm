@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/review.check.ts
-import { parseDiff, reviewPrompt, sideBySide } from "./review.ts";
+import { conflictPrompt, parseDiff, reviewPrompt, sideBySide } from "./review.ts";
 
 const lines = parseDiff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -3,3 +3,3 @@\n keep\n-old\n+new\n tail\n@@ -20 +20,2 @@\n+x\n+y");
 const got = lines.map((l) => `${l.kind}${l.no ?? ""}`).join(" ");
@@ -18,4 +18,11 @@ console.log("review ok");
 const side = sideBySide(parseDiff("@@ -1,4 +1,4 @@\n a\n-b\n-c\n+B\n d\n+e")).map((r) => `${r.left?.text ?? "_"}|${r.right?.text ?? "_"}`);
 if (JSON.stringify(side) !== JSON.stringify(["@@ -1,4 +1,4 @@|_", " a| a", "-b|+B", "-c|_", " d| d", "_|+e"]))
   throw new Error(`sideBySide: ${JSON.stringify(side)}`);
+const cp = conflictPrompt(["src/a.ts", "b.md"], "main", "feature");
+if (
+  cp !==
+  "Merging feature into main stopped on conflicts. Resolve each conflicted file below: keep the intent of both sides, remove the conflict markers, then stage it with git add. Do not commit; I will finish the merge.\n- src/a.ts\n- b.md"
+)
+  throw new Error(`conflictPrompt: ${cp}`);
+if (!conflictPrompt(["x"], null, null).startsWith("A merge stopped on conflicts.")) throw new Error("conflictPrompt without branches");
 console.log("sideBySide ok");

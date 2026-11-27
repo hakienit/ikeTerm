@@ -268,6 +268,35 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return null;
       },
       git_branch_unmerged: (a) => state.unmerged?.[a.branch] ?? 0,
+      git_resolve: (a) => {
+        state.changes = state.changes.map((c: any) => (c.path === a.file ? { ...c, status: "M", staged: true, unstaged: false } : c));
+        return null;
+      },
+      git_write_resolved: (a) => {
+        if (/^(<<<<<<<|=======|>>>>>>>)( |$)/m.test(a.text)) throw "Còn dấu conflict trong file.";
+        state.sources = { ...(state.sources ?? {}), [a.file]: a.text };
+        state.changes = state.changes.map((c: any) => (c.path === a.file ? { ...c, status: "M", staged: true, unstaged: false } : c));
+        return null;
+      },
+      git_merge_continue: () => {
+        if (state.changes.some((c: any) => c.status === "U")) throw "error: Committing is not possible because you have unmerged files.";
+        state.branches.merging = false;
+        state.changes = [];
+        return null;
+      },
+      git_log: (a) => {
+        const all: any[] = a.file ? (state.fileCommits?.[a.file] ?? []) : a.all ? (state.commitsAll ?? state.commits ?? []) : (state.commits ?? []);
+        const q = (a.query ?? "").toLowerCase();
+        const hit = q ? all.filter((c) => c.subject.toLowerCase().includes(q) || c.author.toLowerCase().includes(q) || c.hash.startsWith(q)) : all;
+        return hit.slice(a.skip, a.skip + a.limit);
+      },
+      git_commit_detail: (a) =>
+        state.commitDetails?.[a.hash] ?? { hash: a.hash, parents: [], author: "a", email: "a@x", at: Date.now(), message: "x", files: [] },
+      git_commit_diff: (a) => state.commitDiffs?.[`${a.hash}:${a.file}`] ?? "",
+      git_revert: () => null,
+      git_blame: (a) => state.blames?.[a.file] ?? { lines: [], commits: {} },
+      git_compare: (a) => state.compares?.[a.other] ?? { ahead: 0, behind: 0, files: [] },
+      git_compare_diff: (a) => state.compareDiffs?.[`${a.other}:${a.file}`] ?? "",
       git_stash_list: () => (state.stashes ??= []),
       git_stash_push: (a) => {
         if (state.changes.length === 0) throw "Không có thay đổi để stash.";
@@ -427,6 +456,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return { code: 0, stdout: typeof out === "string" ? out : JSON.stringify(out), stderr: "" };
       },
       // `claude plugin ...` and `claude mcp ...` answer from the same `exec` and `execFail` tables, matched on "claude <args>".
+      claude_mcp_user_names: () => state.mcpUser ?? [],
       claude_admin: (a) => {
         const line = ["claude", ...a.args].join(" ");
         const failed = Object.entries(state.execFail ?? {}).find(([re]) => new RegExp(re).test(line));

@@ -151,6 +151,8 @@ export type Props = {
   target: { label: string } | null;
   /** Pastes the text into the target tab. Never presses Enter. */
   onSend: (text: string) => void;
+  /** Pastes a prompt into the worktree's Claude tab, or opens one there and pastes it once Claude is up. Never presses Enter. */
+  onAskClaude: (text: string) => void;
   onClose: () => void;
 };
 

@@ -67,3 +67,9 @@ export function reviewPrompt(comments: ReviewComment[]): string {
   });
   return `Review comments on my changes. Fix each one:\n${rows.join("\n")}`;
 }
+
+/** The prompt that asks Claude to resolve a merge's conflicts: which branch comes in, and which files still conflict. */
+export function conflictPrompt(files: string[], into: string | null, from: string | null): string {
+  const what = from && into ? `Merging ${from} into ${into} stopped on conflicts.` : "A merge stopped on conflicts.";
+  return `${what} Resolve each conflicted file below: keep the intent of both sides, remove the conflict markers, then stage it with git add. Do not commit; I will finish the merge.\n${files.map((f) => `- ${f}`).join("\n")}`;
+}

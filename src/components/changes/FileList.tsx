@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import type { ChangesState } from "@/components/changes/ChangesPanel";
 import { COLOR, FileIcon, FolderIcon } from "@/components/changes/common";
 import { StashDialog, StashList } from "@/components/changes/StashList";
+import { ConflictList } from "@/components/changes/ConflictList";
 import { useState } from "react";
 
 /** Sources: the worktree's files as a tree, filtered by name, each with its change status. */
@@ -126,6 +127,7 @@ export function ChangesList({ c }: { c: ChangesState }) {
         </div>
         {changes?.length === 0 && <p className="px-4 py-3 text-xs text-muted-foreground">{tr("Không có thay đổi.")}</p>}
         <ScrollArea className="min-h-0 flex-1 select-none">
+          <ConflictList c={c} />
           {[
             {
               key: "staged",

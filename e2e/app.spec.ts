@@ -1204,6 +1204,256 @@ test("the Sync button shows what is ahead and behind, pulls then pushes, asks re
   await expect.poll(async () => (await callsTo(page, "git_push")).length).toBe(pushes + 1);
 });
 
+test("conflicted files group on top: mine or theirs settles one, the merge finishes once none is left, and Claude can be asked to resolve them", async ({
+  page,
+}) => {
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    changes: [
+      { path: "src/a.ts", status: "U", staged: false, unstaged: true },
+      { path: "src/b.ts", status: "U", staged: false, unstaged: true },
+      { path: "README.md", status: "M", staged: false, unstaged: true },
+    ],
+  });
+  await setFake(page, { branches: { current: "main", local: ["main", "feature"], merging: true, upstream: "origin/main", ahead: 0, behind: 0 } });
+  await openClaudeTab(page); // a Claude tab in the main worktree
+  await expect(page.getByTestId("agent-line")).toContainText("rảnh", { timeout: 8000 });
+  await page.keyboard.press(`${mod}+Shift+g`);
+  const panel = page.getByRole("complementary", { name: "Panel thay đổi" });
+  const group = panel.getByRole("region", { name: "Conflict" });
+  await expect(group.locator(":scope > ul > li")).toHaveCount(2);
+  // the changed file stays in its own group, not among the conflicts
+  await expect(group).not.toContainText("README.md");
+  const finish = panel.getByRole("button", { name: "Hoàn tất merge" });
+  await expect(finish).toBeDisabled();
+  // Claude gets the list of conflicted files typed in, not sent
+  const writes = (await callsTo(page, "pty_write")).length;
+  await group.getByRole("button", { name: "Nhờ Claude gỡ" }).click();
+  await expect
+    .poll(async () =>
+      (await callsTo(page, "pty_write"))
+        .slice(writes)
+        .map((c) => c.args.data)
+        .join(""),
+    )
+    .toContain("- src/b.ts");
+  expect((await callsTo(page, "pty_write")).slice(writes).some((c) => c.args.data.includes("\r"))).toBe(false);
+  // one side whole settles a file
+  await group.getByRole("listitem").filter({ hasText: "src/a.ts" }).getByRole("button", { name: "Của mình" }).click();
+  await expect.poll(async () => (await callsTo(page, "git_resolve")).map((c) => c.args)).toEqual([{ path: "/r/app", file: "src/a.ts", side: "ours" }]);
+  await expect(group.locator(":scope > ul > li")).toHaveCount(1, { timeout: 8000 });
+  await group.getByRole("listitem").filter({ hasText: "src/b.ts" }).getByRole("button", { name: "Của họ" }).click();
+  await expect(group).toHaveCount(0, { timeout: 8000 });
+  await expect(finish).toBeEnabled();
+  await finish.click();
+  await expect.poll(async () => (await callsTo(page, "git_merge_continue")).length).toBe(1);
+  await expect(panel.getByRole("status", { name: "Đang merge" })).toHaveCount(0, { timeout: 8000 });
+});
+
+test("History lists the branch's commits with their graph, loads more on scroll, searches, shows a commit's files and diff, and offers copy, branch, explain and revert", async ({
+  page,
+}) => {
+  const H = (i: number) => i.toString(16).padStart(40, "a");
+  const commits = Array.from({ length: 250 }, (_, i) => ({
+    hash: H(i),
+    parents: i === 249 ? [] : [H(i + 1)],
+    author: i % 2 ? "Bao" : "Ann",
+    at: Date.now() - i * 3600_000,
+    subject: i === 0 ? "fix login" : `change ${i}`,
+    refs: i === 0 ? ["HEAD -> main", "origin/main"] : [],
+  }));
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  await setFake(page, {
+    commits,
+    commitDetails: {
+      [H(0)]: {
+        hash: H(0),
+        parents: [H(1)],
+        author: "Ann",
+        email: "ann@x",
+        at: Date.now(),
+        message: "fix login\n\nthe token was read twice",
+        files: [{ path: "src/auth.ts", added: 3, removed: 1 }],
+      },
+    },
+    commitDiffs: { [`${H(0)}:src/auth.ts`]: "@@ -1 +1 @@\n-old\n+read once" },
+  });
+  await openClaudeTab(page);
+  await expect(page.getByTestId("agent-line")).toContainText("rảnh", { timeout: 8000 });
+  await page.keyboard.press(`${mod}+Shift+g`);
+  const panel = page.getByRole("complementary", { name: "Panel thay đổi" });
+  await panel.getByRole("button", { name: "History", exact: true }).click();
+  const list = panel.getByRole("list", { name: "Lịch sử commit" });
+  const head = list.getByRole("listitem", { name: "fix login" });
+  await expect(head).toContainText("main");
+  await expect(head).toContainText("origin/main");
+  await expect(head.locator("svg circle")).toHaveCount(1);
+  // only the rows in view are drawn; a scroll to the end loads the next page
+  expect(await list.getByRole("listitem").count()).toBeLessThan(100);
+  expect((await callsTo(page, "git_log")).at(-1)!.args).toMatchObject({ all: false, query: null, skip: 0, limit: 200 });
+  await list.evaluate((e) => (e.scrollTop = e.scrollHeight));
+  await expect.poll(async () => (await callsTo(page, "git_log")).map((c) => c.args.skip)).toContain(200);
+  await expect.poll(async () => list.evaluate((e) => e.scrollHeight)).toBeGreaterThan(250 * 29);
+  await list.evaluate((e) => (e.scrollTop = e.scrollHeight));
+  await expect(list.getByRole("listitem", { name: "change 249" })).toBeAttached({ timeout: 8000 });
+  await list.evaluate((e) => (e.scrollTop = 0));
+  // a commit shows its message, files and a file's diff
+  await head.click();
+  const view = panel.getByRole("region", { name: `Commit ${H(0).slice(0, 8)}` });
+  await expect(view).toContainText("the token was read twice");
+  await view.getByRole("button", { name: "src/auth.ts" }).click();
+  await expect(view.getByLabel("Diff src/auth.ts")).toContainText("+read once");
+  // right-click: explain goes to the worktree's Claude tab, typed not sent; revert asks first
+  const writes = (await callsTo(page, "pty_write")).length;
+  await head.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Nhờ Claude giải thích" }).click();
+  await expect
+    .poll(async () =>
+      (await callsTo(page, "pty_write"))
+        .slice(writes)
+        .map((c) => c.args.data)
+        .join(""),
+    )
+    .toContain(`Explain commit ${H(0)}`);
+  await head.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Revert commit…" }).click();
+  expect(await answer(page, true)).toContain("fix login");
+  await expect.poll(async () => (await callsTo(page, "git_revert")).map((c) => c.args.hash)).toEqual([H(0)]);
+  // a branch from a commit: the create dialog starts from that commit
+  await head.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Tạo branch từ commit này…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Tạo branch" });
+  await expect(dialog.getByRole("combobox", { name: "Từ branch" })).toContainText(`commit ${H(0).slice(0, 8)}`);
+  await dialog.getByLabel("Tên branch").fill("hotfix");
+  await dialog.getByRole("button", { name: "Tạo branch" }).click();
+  await expect.poll(async () => (await callsTo(page, "git_branch_create")).map((c) => c.args.base)).toEqual([H(0)]);
+  // search runs in git, over the whole history
+  await panel.getByLabel("Tìm commit").fill("change 24");
+  await expect.poll(async () => (await callsTo(page, "git_log")).at(-1)!.args.query).toBe("change 24");
+  await expect(list.getByRole("listitem")).toHaveCount(11);
+  // All branches
+  await panel.getByRole("button", { name: "Mọi nhánh" }).click();
+  await expect.poll(async () => (await callsTo(page, "git_log")).at(-1)!.args.all).toBe(true);
+});
+
+test("blame names who changed each line and opens its commit, file history follows one file, and a branch compares with another like a pull request", async ({
+  page,
+}) => {
+  const H = (c: string) => c.repeat(40);
+  await boot(page, { sources: { "src/auth.ts": "one\ntwo\nthree\nfour\n" } });
+  await setFake(page, {
+    remoteBranches: ["origin/main"],
+    blames: {
+      "src/auth.ts": {
+        lines: [H("a"), H("b"), H("b"), null],
+        commits: {
+          [H("a")]: { author: "Ann", at: Date.now() - 2 * 86400_000, subject: "first" },
+          [H("b")]: { author: "Bao", at: Date.now() - 3600_000, subject: "fix login" },
+        },
+      },
+    },
+    fileCommits: { "src/auth.ts": [{ hash: H("b"), parents: [H("a")], author: "Bao", at: Date.now(), subject: "fix login", refs: [] }] },
+    commitDetails: { [H("b")]: { hash: H("b"), parents: [H("a")], author: "Bao", email: "b@x", at: Date.now(), message: "fix login", files: [] } },
+    compares: { t1: { ahead: 2, behind: 1, files: [{ path: "src/auth.ts", added: 5, removed: 2 }] } },
+    compareDiffs: { "t1:src/auth.ts": "@@ -1 +1 @@\n-a\n+b only here" },
+  });
+  await openChanges(page);
+  const panel = page.getByRole("complementary", { name: "Panel thay đổi" });
+  await panel.getByRole("button", { name: "Sources", exact: true }).click();
+  await panel.getByTitle("src", { exact: true }).click();
+  await panel.getByTitle("src/auth.ts", { exact: true }).click();
+  // blame: a label at the first line of each run, nothing on the lines that follow, "not committed" for a new line
+  await panel.getByRole("button", { name: "Blame" }).click();
+  const cells = panel.locator("[data-blame]");
+  await expect(cells).toHaveCount(5); // four lines and the empty one after the final newline
+  await expect(cells.nth(0)).toContainText("Ann · 2 ngày · first");
+  await expect(cells.nth(1)).toContainText("Bao");
+  await expect(cells.nth(2)).toHaveText("");
+  await expect(cells.nth(3)).toContainText("Chưa commit");
+  // a blame label opens its commit in History
+  await cells.nth(1).getByRole("button").click();
+  await expect(panel.getByRole("region", { name: `Commit ${H("b").slice(0, 8)}` })).toBeVisible();
+  // file history: History shows only the file's commits, with a chip to clear the filter
+  // back in Sources the file is still open
+  await panel.getByRole("button", { name: "Sources", exact: true }).click();
+  await panel.getByRole("button", { name: "Lịch sử file" }).click();
+  await expect.poll(async () => (await callsTo(page, "git_log")).at(-1)!.args.file).toBe("src/auth.ts");
+  await expect(panel.getByRole("list", { name: "Lịch sử commit" }).getByRole("listitem")).toHaveCount(1);
+  await panel.getByRole("button", { name: "Bỏ lọc theo file" }).click();
+  await expect.poll(async () => (await callsTo(page, "git_log")).at(-1)!.args.file).toBe(null);
+  // compare with a branch, local or remote
+  await page.getByRole("button", { name: /^Branch hiện tại/ }).click();
+  await page.getByRole("menuitem", { name: "So sánh với…" }).click();
+  await expect(page.getByRole("menu").last().getByRole("menuitem")).toHaveText(["t1", "origin/main"]);
+  await page.getByRole("menu").last().getByRole("menuitem", { name: "t1" }).click();
+  const dialog = page.getByRole("dialog", { name: "So sánh main với t1" });
+  await expect(dialog).toContainText("main có 2 commit mà t1 chưa có; t1 có 1 commit");
+  await dialog.getByRole("button", { name: "src/auth.ts" }).click();
+  await expect(dialog.getByLabel("Diff src/auth.ts")).toContainText("+b only here");
+});
+
+test("the three-column merge settles each conflict with mine, theirs, both or an edit, and saves the file staged only once all are picked", async ({
+  page,
+}) => {
+  const text = [
+    "const a = 1;",
+    "<<<<<<< HEAD",
+    "timeout = 30",
+    "=======",
+    "timeout = 60",
+    ">>>>>>> feature",
+    "mid",
+    "<<<<<<< HEAD",
+    "x = 1",
+    "=======",
+    "x = 2",
+    ">>>>>>> feature",
+    "end",
+    "",
+  ].join("\n");
+  await boot(page, { changes: [{ path: "src/a.ts", status: "U", staged: false, unstaged: true }], sources: { "src/a.ts": text } });
+  await setFake(page, { branches: { current: "main", local: ["main", "feature"], merging: true, upstream: "origin/main", ahead: 0, behind: 0 } });
+  await openChanges(page);
+  const panel = page.getByRole("complementary", { name: "Panel thay đổi" });
+  // a conflicted file opens in the merge view
+  await panel.getByRole("region", { name: "Conflict" }).getByRole("button", { name: "src/a.ts" }).click();
+  const merge = panel.getByRole("region", { name: "Merge src/a.ts" });
+  await expect(merge).toContainText("Đoạn 1/2");
+  await expect(merge).toContainText("Của mình (main)");
+  await expect(merge).toContainText("Của họ (feature)");
+  const save = merge.getByRole("button", { name: "Lưu và stage" });
+  await expect(save).toBeDisabled();
+  const part = (n: number) => merge.getByRole("group", { name: `Đoạn conflict ${n}` });
+  await part(1).getByRole("button", { name: "Lấy của họ" }).click();
+  await expect(save).toBeDisabled();
+  await part(2).getByRole("button", { name: "Lấy cả hai" }).click();
+  // the result can be edited by hand
+  await part(2).getByLabel("Kết quả đoạn 2").fill("x = 3\n");
+  await expect(merge).toContainText("Đã chọn hết");
+  await save.click();
+  await expect
+    .poll(async () => (await callsTo(page, "git_write_resolved")).map((c) => c.args))
+    .toEqual([{ path: "/r/app", file: "src/a.ts", text: "const a = 1;\ntimeout = 60\nmid\nx = 3\nend\n" }]);
+  // settled, the file leaves the conflict group and shows as text
+  await expect(panel.getByRole("region", { name: "Conflict" })).toHaveCount(0, { timeout: 8000 });
+  await expect(merge).toHaveCount(0);
+  await expect(panel.getByLabel("Source src/a.ts")).toBeVisible({ timeout: 8000 });
+});
+
+test("asking Claude to resolve conflicts in a worktree with no Claude tab opens one there and pastes the prompt once Claude is up", async ({ page }) => {
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    changes: [{ path: "src/a.ts", status: "U", staged: false, unstaged: true }],
+  });
+  await setFake(page, { branches: { current: "main", local: ["main", "feature"], merging: true, upstream: "origin/main", ahead: 0, behind: 0 } });
+  await openChanges(page);
+  const spawned = (await callsTo(page, "pty_spawn")).length;
+  await page.getByRole("region", { name: "Conflict" }).getByRole("button", { name: "Nhờ Claude gỡ" }).click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).slice(spawned).map((c) => c.args.command[0])).toContain("claude");
+  await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data).join(""), { timeout: 10000 }).toContain("- src/a.ts");
+  expect((await callsTo(page, "pty_write")).some((c) => c.args.data.includes("\r"))).toBe(false);
+});
+
 test("Stash keeps the changes under a name, lists stashes by branch with their files and diffs, and applies, pops or drops them", async ({ page }) => {
   const HOUR = 3600_000;
   await boot(page, { changes: [{ path: "src/Login.tsx", status: "M", staged: false, unstaged: true }] });
@@ -4109,6 +4359,78 @@ test("Settings › Integrations › Marketplace lists sources, adds one after sh
   await page.locator("[data-setting-row]").filter({ hasText: "D/ponytail" }).getByRole("button", { name: "Xóa" }).click();
   await expect(dialog).toContainText("ponytail@ponytail");
   await expect(dialog).toContainText("claude plugin marketplace remove --scope user ponytail --json");
+  await dialog.getByRole("button", { name: "Hủy" }).click();
+  expect((await callsTo(page, "claude_admin")).some((c) => c.args.args.includes("remove"))).toBe(false);
+});
+
+test("Settings › Integrations › Tracker shows each tracker's state by its title and announces the coming ones with no way to connect", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  const state = (title: string) => page.getByRole("heading", { name: title, exact: true }).locator("..").locator("[data-tracker-state]");
+  // no Jira host yet: not set up; gh and glab report signed in
+  await expect(state("Jira")).toHaveText("Chưa cấu hình");
+  await expect(state("GitHub")).toHaveText("Đã đăng nhập");
+  await expect(state("GitLab")).toHaveText("Đã đăng nhập");
+  const soon = page.getByRole("heading", { name: "Sắp có", exact: true }).locator("..").locator("..");
+  for (const name of ["Linear", "Bitbucket", "Datadog", "Slack"]) await expect(soon).toContainText(name);
+  await expect(soon.getByRole("button")).toHaveCount(0);
+  await expect(soon.getByRole("textbox")).toHaveCount(0);
+});
+
+test("Settings › Integrations › MCP lists servers by source and status without their targets, adds one with secrets hidden in the confirm, and removes only the user's own", async ({
+  page,
+}) => {
+  await boot(page, {
+    mcpUser: ["sentry", "db"],
+    exec: {
+      "^claude mcp list$": [
+        "Checking MCP server health…",
+        "",
+        "claude.ai Slack: https://mcp.slack.com/mcp - ! Needs authentication",
+        "sentry: https://mcp.sentry.dev/mcp?token=SECRET123 (HTTP) - ✔ Connected",
+        "db: node db.js --password SECRET456 - ✘ Failed to connect",
+        "plugin:context7:context7: npx -y @upstash/context7-mcp - ✔ Connected",
+      ].join("\n"),
+    },
+  } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "MCP", exact: true }).click();
+  // the tab strip's tint moves under the picked tab
+  const strip = page.getByRole("group", { name: "Thẻ tích hợp" });
+  const mcpTab = (await strip.getByRole("button", { name: "MCP", exact: true }).boundingBox())!;
+  await expect.poll(async () => Math.abs((await strip.locator('[data-slot="segmented-indicator"]').boundingBox())!.x - mcpTab.x)).toBeLessThan(2);
+  const row = (name: string) => page.locator("[data-setting-row]").filter({ hasText: name }).first();
+  await expect(row("sentry")).toContainText("Đã kết nối");
+  await expect(row("sentry")).toContainText("Của bạn");
+  await expect(row("db")).toContainText("Không kết nối được");
+  await expect(row("claude.ai Slack")).toContainText("Cần đăng nhập");
+  await expect(row("plugin:context7")).toContainText("Từ plugin");
+  // a target can carry a token: it is never shown
+  await expect(page.locator("main, body").first()).not.toContainText("SECRET");
+  // only the user's own servers have Remove; a plugin's is view only; a connector that needs it can sign in
+  await expect(row("sentry").getByRole("button", { name: "Xóa" })).toBeVisible();
+  await expect(row("plugin:context7").getByRole("button")).toHaveCount(0);
+  await expect(row("claude.ai Slack").getByRole("button", { name: "Đăng nhập" })).toBeVisible();
+
+  // adding a stdio server: the confirm shows the command with env values hidden; the argv that runs keeps them
+  await page.getByRole("button", { name: "stdio", exact: true }).click();
+  await page.getByLabel("Tên", { exact: true }).fill("files");
+  await page.getByLabel("Lệnh", { exact: true }).fill("npx -y @mcp/files /tmp");
+  await page.getByLabel("Biến môi trường (KEY=value, mỗi dòng một cái)").fill("TOKEN=topsecret");
+  await page.getByRole("button", { name: "Thêm", exact: true }).click();
+  const dialog = page.locator("[data-confirm]");
+  await expect(dialog).toContainText("claude mcp add --scope user --env=TOKEN=••• files -- npx -y @mcp/files /tmp");
+  await expect(dialog).not.toContainText("topsecret");
+  await dialog.getByRole("button", { name: "Thêm" }).click();
+  await expect
+    .poll(async () => (await callsTo(page, "claude_admin")).map((c) => c.args.args.join(" ")))
+    .toContain("mcp add --scope user --env=TOKEN=topsecret files -- npx -y @mcp/files /tmp");
+
+  // removing asks with the exact command
+  await row("sentry").getByRole("button", { name: "Xóa" }).click();
+  await expect(dialog).toContainText("claude mcp remove --scope user sentry");
   await dialog.getByRole("button", { name: "Hủy" }).click();
   expect((await callsTo(page, "claude_admin")).some((c) => c.args.args.includes("remove"))).toBe(false);
 });

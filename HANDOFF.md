@@ -4,6 +4,16 @@
 
 **Bản cài kế tiếp (2026-11-27 tối):** `665557a` (gồm Source Control bước 1–3, hub Tích hợp bước 1–3, lưới pane cây split) đã build (`npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'`) và cài vào `/Applications/ikeTerm.app` (8.3 MB), bản cũ ở `~/.Trash/ikeTerm-old-20261127-144122.app`. Chưa mở bản cài trong cửa sổ Tauri thật.
 
+## Mới nhất (2026-11-27 đêm): Source Control bước 4–7, hub Tích hợp xong
+
+- **Hub Tích hợp (PLAN §13) xong 6/6:** thẻ MCP (`settings/integrations/Mcp.tsx`, Rust `claude_mcp_user_names` đọc tên server user từ `<config dir>/.claude.json`; `--header=`/`--env=` để `-H`/`-e` không nuốt tên; hộp xác nhận ẩn giá trị bí mật), thẻ Tracker (nhãn trạng thái cạnh tiêu đề, thẻ "Sắp có"). Đã kiểm thật mọi lệnh ghi với `CLAUDE_CONFIG_DIR` tạm; chưa thử `mcp login/logout` và cài plugin nguồn `command`.
+- **Source Control bước 4:** nhóm Conflict (Của mình / Của họ, Nhờ Claude gỡ: dán prompt vào tab Claude của worktree, chưa có thì mở tab mới), Hoàn tất merge trên thanh "Đang merge". Rust `git_resolve`, `git_merge_continue`.
+- **Bước 5:** merge 3 cột (`changes/MergeView.tsx`, `lib/conflicts.ts` + check): chọn từng đoạn hoặc sửa tay, Lưu và stage (`git_write_resolved`, chỉ ghi file có sẵn trong worktree, từ chối khi còn dấu conflict).
+- **Bước 6:** thẻ History (`changes/History.tsx`, `lib/commitGraph.ts` + check, Rust `git/history.rs`): đồ thị SVG, 200 commit một lượt, cuộn ảo, tìm message/tác giả/hash bằng git, chi tiết commit + diff, chuột phải: chép hash, tạo branch từ commit, nhờ Claude giải thích, revert (conflict thì tự huỷ).
+- **Bước 7:** Blame (cột bật/tắt, bấm mở commit), Lịch sử file (`git log --follow`, chip bỏ lọc), So sánh với… (`git_compare`, kiểu PR từ điểm rẽ).
+- **Kế tiếp:** bước 8 (rebase, nhánh remote, tag), hỏi spec trước.
+- **Lưu ý e2e:** Playwright dùng lại Vite ở cổng 1420; nếu một worktree khác đang chạy Vite ở đó, test chạy nhầm code của worktree kia. Chạy với config riêng (Vite cổng khác, `reuseExistingServer: false`) khi nghi ngờ.
+
 ## Mới nhất (2026-11-27 tối): Source Control bước 1–3
 
 - **Kế hoạch:** `docs/source-control-plan.html` (8 bước, trạng thái từng bước, quyết định đã chốt); spec `docs/source-control-spec.md` (mục "Decisions"). Mỗi bước hỏi spec người dùng trước khi làm.

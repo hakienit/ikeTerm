@@ -70,9 +70,41 @@ pub fn claude_admin(app: AppHandle, args: Vec<String>) -> Result<ExecOutput, Str
     crate::monitor::run_capped(cmd, None, Duration::from_secs(if writes { 180 } else { 30 }))
 }
 
+/// Where `claude` keeps an account's MCP servers: `<config dir>/.claude.json`, or `~/.claude.json` for the system
+/// account, whose config dir `~/.claude` is used without the variable.
+fn mcp_config_file(dir: &std::path::Path, set_dir: bool) -> std::path::PathBuf {
+    if set_dir { dir.join(".claude.json") } else { dir.parent().unwrap_or(dir).join(".claude.json") }
+}
+
+/// The names of the user-scope MCP servers in that file. Only names: the commands, URLs, headers and env stay put.
+fn mcp_names(text: &str) -> Vec<String> {
+    let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let mut names: Vec<String> = v["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// The active account's own (user-scope) MCP servers, by name. A missing file means none.
+#[tauri::command(async)]
+pub fn claude_mcp_user_names(app: AppHandle) -> Result<Vec<String>, String> {
+    let (dir, set_dir) = crate::activity::active_claude_dir(&app)?;
+    Ok(std::fs::read_to_string(mcp_config_file(&dir, set_dir)).map(|t| mcp_names(&t)).unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_mcp_names_come_from_the_account_file() {
+        use std::path::Path;
+        assert_eq!(mcp_config_file(Path::new("/h/p1/home"), true), Path::new("/h/p1/home/.claude.json"));
+        assert_eq!(mcp_config_file(Path::new("/Users/me/.claude"), false), Path::new("/Users/me/.claude.json"));
+        let text = r#"{"mcpServers":{"sentry":{"type":"http","url":"u","headers":{"A":"secret"}},"db":{"command":"x"}},"projects":{"/r":{"mcpServers":{"local-one":{}}}}}"#;
+        assert_eq!(mcp_names(text), ["db", "sentry"]);
+        assert!(mcp_names("not json").is_empty());
+        assert!(mcp_names("{}").is_empty());
+    }
 
     fn run(args: &[&str]) -> Result<bool, String> {
         check_args(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())

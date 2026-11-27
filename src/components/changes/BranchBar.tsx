@@ -2,7 +2,20 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "@/lib/toast";
-import { ArrowDown, ArrowUp, ChevronDown, CloudUpload, GitBranch, GitBranchPlus, GitMerge, PencilLine, RefreshCw, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  CloudUpload,
+  GitBranch,
+  GitBranchPlus,
+  GitCompareArrows,
+  GitMerge,
+  PencilLine,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
+import { CompareDialog } from "@/components/changes/CompareDialog";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { PickSelect } from "@/components/PickSelect";
 import { Button } from "@/components/ui/button";
@@ -43,8 +56,10 @@ const FETCH_EVERY = 5 * 60_000;
 export function BranchBar({ c }: { c: ChangesState }) {
   const { abortMerge, act, branches, path, repo, running } = c;
   const [splitAsk, setSplitAsk] = useState(false);
-  const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [remotes, setRemotes] = useState<string[]>([]);
+  /** The branch the current one is compared with, while the compare dialog is open. */
+  const [comparing, setComparing] = useState<string | null>(null);
 
   useEffect(() => {
     if (!path) return;
@@ -126,7 +141,7 @@ export function BranchBar({ c }: { c: ChangesState }) {
                 </DropdownMenuItem>
               ))}
               {others.length > 0 && <DropdownMenuSeparator />}
-              <DropdownMenuItem onSelect={() => setCreating(true)}>
+              <DropdownMenuItem onSelect={() => c.setCreateFrom("")}>
                 <GitBranchPlus />
                 {tr("Tạo branch…")}
               </DropdownMenuItem>
@@ -135,6 +150,25 @@ export function BranchBar({ c }: { c: ChangesState }) {
                   <PencilLine />
                   {tr("Đổi tên branch…")}
                 </DropdownMenuItem>
+              )}
+              {branches.current && (
+                <DropdownMenuSub
+                  onOpenChange={(o) => {
+                    if (o) void invoke<string[]>("git_remote_branches", { path }).then(setRemotes, () => setRemotes([]));
+                  }}
+                >
+                  <DropdownMenuSubTrigger>
+                    <GitCompareArrows />
+                    {tr("So sánh với…")}
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="max-h-80 overflow-y-auto">
+                    {[...others, ...remotes].map((b) => (
+                      <DropdownMenuItem key={b} onSelect={() => setComparing(b)}>
+                        {b}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
               )}
               {others.length > 0 && (
                 <DropdownMenuSub>
@@ -247,24 +281,38 @@ export function BranchBar({ c }: { c: ChangesState }) {
           aria-label={tr("Đang merge")}
           className="flex shrink-0 items-center gap-2 border-b bg-state-waiting/10 px-4 py-2 text-xs text-state-waiting"
         >
-          <span className="min-w-0 flex-1">{tr("Đang merge. Sửa file xung đột, stage rồi commit.")}</span>
+          <span className="min-w-0 flex-1">
+            {c.conflicted.length > 0
+              ? tr("Đang merge, còn {count} file conflict.", { count: c.conflicted.length })
+              : tr("Đang merge. Hết conflict, có thể hoàn tất.")}
+          </span>
           <Button variant="outline" size="xs" disabled={running !== null} onClick={() => void abortMerge()}>
             {tr("Hủy merge")}
+          </Button>
+          <Button
+            size="xs"
+            disabled={running !== null || c.conflicted.length > 0}
+            title={c.conflicted.length > 0 ? tr("Còn file conflict") : tr("Commit merge với lời nhắn mặc định của git")}
+            onClick={() => void act("continue", "git_merge_continue", {}, () => toast.success(tr("Đã hoàn tất merge.")))}
+          >
+            {tr("Hoàn tất merge")}
           </Button>
         </div>
       )}
       {splitAsk && branches && <SplitDialog ahead={branches.ahead ?? 0} behind={branches.behind ?? 0} onPick={pullSplit} onClose={() => setSplitAsk(false)} />}
-      {creating && branches && (
+      {c.createFrom !== null && branches && (
         <CreateDialog
           local={branches.local}
           current={branches.current}
-          onClose={() => setCreating(false)}
+          from={c.createFrom}
+          onClose={() => c.setCreateFrom(null)}
           onCreate={(name, base, switchTo) => {
-            setCreating(false);
+            c.setCreateFrom(null);
             void act("create", "git_branch_create", { name, base, switch: switchTo }, () => toast.success(tr("Đã tạo branch {branch}.", { branch: name })));
           }}
         />
       )}
+      {comparing && branches?.current && path && <CompareDialog path={path} current={branches.current} other={comparing} onClose={() => setComparing(null)} />}
       {renaming && branches?.current && (
         <RenameDialog
           from={branches.current}
@@ -327,16 +375,21 @@ function SplitDialog({
 function CreateDialog({
   local,
   current,
+  from,
   onCreate,
   onClose,
 }: {
   local: string[];
   current: string | null;
+  /** A commit hash picked in History, or "" for the current branch. */
+  from: string;
   onCreate: (name: string, base: string, switchTo: boolean) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState("");
-  const [base, setBase] = useState(current ?? local[0] ?? "");
+  const [base, setBase] = useState(from || current || local[0] || "");
+  // A commit from History is offered first, by its short hash.
+  const bases = from ? [[from, `commit ${from.slice(0, 8)}`] as const, ...local.map((b) => [b, b] as const)] : local.map((b) => [b, b] as const);
   const [switchTo, setSwitchTo] = useState(true);
   const taken = local.includes(name.trim());
   const ok = name.trim() !== "" && !taken && base !== "";
@@ -360,7 +413,7 @@ function CreateDialog({
           </div>
           <div className="grid gap-1.5">
             <Label>{tr("Từ branch")}</Label>
-            <PickSelect label={tr("Từ branch")} size="default" value={base} onChange={setBase} options={local.map((b) => [b, b] as const)} />
+            <PickSelect label={tr("Từ branch")} size="default" value={base} onChange={setBase} options={bases} />
           </div>
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={switchTo} onCheckedChange={(v) => setSwitchTo(v === true)} />

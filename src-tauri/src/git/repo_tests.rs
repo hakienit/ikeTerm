@@ -558,3 +558,180 @@ fn stash_lists_by_branch_shows_files_and_diffs_and_applies_pops_and_drops() {
     assert!(git_stash_list(p.into()).unwrap().is_empty());
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn conflicts_resolve_to_mine_or_theirs_and_the_merge_finishes_only_when_none_is_left() {
+    let base = std::env::temp_dir().join(format!("iketerm-conflict-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    run(&repo, &["init", "-q", "-b", "main"]);
+    run(&repo, &["config", "user.name", "t"]);
+    run(&repo, &["config", "user.email", "t@t"]);
+    fs::write(repo.join("a.txt"), "base\n").unwrap();
+    fs::write(repo.join("b.txt"), "base\n").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "base"]);
+    run(&repo, &["switch", "-q", "-c", "feature"]);
+    fs::write(repo.join("a.txt"), "theirs\n").unwrap();
+    fs::write(repo.join("b.txt"), "theirs\n").unwrap();
+    run(&repo, &["commit", "-q", "-am", "theirs"]);
+    run(&repo, &["switch", "-q", "main"]);
+    fs::write(repo.join("a.txt"), "mine\n").unwrap();
+    fs::write(repo.join("b.txt"), "mine\n").unwrap();
+    run(&repo, &["commit", "-q", "-am", "mine"]);
+    let p = repo.to_str().unwrap();
+    assert!(merge(p, "feature").is_err(), "both files conflict");
+    let conflicted = || parse_changes(&git(p, &["status", "--porcelain=v1", "-uall", "-z"]).unwrap()).into_iter().filter(|c| c.status == 'U').count();
+    assert_eq!(conflicted(), 2);
+
+    assert!(git_resolve(p.into(), "a.txt".into(), "both".into()).is_err(), "only ours or theirs");
+    assert!(git_resolve(p.into(), "-x".into(), "ours".into()).is_err(), "a file that reads as an option");
+    git_resolve(p.into(), "a.txt".into(), "ours".into()).unwrap();
+    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "mine\n");
+    assert_eq!(conflicted(), 1);
+    // one is left: the merge cannot finish yet
+    assert!(git_merge_continue(p.into()).is_err());
+    git_resolve(p.into(), "b.txt".into(), "theirs".into()).unwrap();
+    assert_eq!(fs::read_to_string(repo.join("b.txt")).unwrap(), "theirs\n");
+    git_merge_continue(p.into()).unwrap();
+    assert!(!branches(p).unwrap().merging);
+    assert_eq!(git(p, &["rev-list", "--count", "--merges", "HEAD"]).unwrap().trim(), "1");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_resolved_file_is_written_inside_the_worktree_and_staged_only_without_markers() {
+    let base = std::env::temp_dir().join(format!("iketerm-writeresolved-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    run(&repo, &["init", "-q", "-b", "main"]);
+    run(&repo, &["config", "user.name", "t"]);
+    run(&repo, &["config", "user.email", "t@t"]);
+    fs::write(repo.join("a.txt"), "base\n").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "base"]);
+    run(&repo, &["switch", "-q", "-c", "feature"]);
+    fs::write(repo.join("a.txt"), "theirs\n").unwrap();
+    run(&repo, &["commit", "-q", "-am", "theirs"]);
+    run(&repo, &["switch", "-q", "main"]);
+    fs::write(repo.join("a.txt"), "mine\n").unwrap();
+    run(&repo, &["commit", "-q", "-am", "mine"]);
+    let p = repo.to_str().unwrap();
+    assert!(merge(p, "feature").is_err());
+
+    assert!(git_write_resolved(p.into(), "../x.txt".into(), "x".into()).is_err(), "outside the worktree");
+    assert!(git_write_resolved(p.into(), "nope.txt".into(), "x".into()).is_err(), "only a file that is there");
+    assert!(git_write_resolved(p.into(), "a.txt".into(), "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature\n".into()).is_err(), "markers left");
+    git_write_resolved(p.into(), "a.txt".into(), "mine and theirs\n".into()).unwrap();
+    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "mine and theirs\n");
+    let staged: Vec<(String, char, bool)> = parse_changes(&git(p, &["status", "--porcelain=v1", "-uall", "-z"]).unwrap()).into_iter().map(|c| (c.path, c.status, c.staged)).collect();
+    assert_eq!(staged, [("a.txt".into(), 'M', true)]);
+    git_merge_continue(p.into()).unwrap();
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn history_lists_pages_and_searches_shows_a_commit_and_its_diff_reverts_and_branches_from_it() {
+    let base = std::env::temp_dir().join(format!("iketerm-history-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    run(&repo, &["init", "-q", "-b", "main"]);
+    run(&repo, &["config", "user.name", "Ann"]);
+    run(&repo, &["config", "user.email", "ann@x"]);
+    let p = repo.to_str().unwrap();
+    for (i, msg) in ["init", "add sync", "fix login"].iter().enumerate() {
+        fs::write(repo.join("f.txt"), format!("v{i}\n")).unwrap();
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", msg, "-m", "body line"]);
+    }
+    run(&repo, &["switch", "-q", "-c", "side"]);
+    fs::write(repo.join("s.txt"), "side\n").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "side work"]);
+    run(&repo, &["switch", "-q", "main"]);
+
+    let subjects = |list: Vec<Commit>| list.into_iter().map(|c| c.subject).collect::<Vec<_>>();
+    assert_eq!(subjects(git_log(p.into(), false, None, 0, 200, None).unwrap()), ["fix login", "add sync", "init"]);
+    assert_eq!(subjects(git_log(p.into(), true, None, 0, 200, None).unwrap()).len(), 4, "every branch");
+    assert_eq!(subjects(git_log(p.into(), false, None, 1, 1, None).unwrap()), ["add sync"], "a page");
+    assert_eq!(subjects(git_log(p.into(), false, Some("LOGIN".into()), 0, 200, None).unwrap()), ["fix login"], "message, any case");
+    // `run` commits as t <t@t>: the email matches no message, only the author line
+    assert_eq!(git_log(p.into(), false, Some("T@T".into()), 0, 200, None).unwrap().len(), 3, "author, any case");
+    let head = git_log(p.into(), false, None, 0, 1, None).unwrap().remove(0);
+    assert!(head.refs.iter().any(|r| r.contains("main")), "refs: {:?}", head.refs);
+    assert_eq!(head.author, "t");
+    assert!(head.at > 1_600_000_000_000);
+    let init = git_log(p.into(), false, Some("init".into()), 0, 200, None).unwrap().remove(0);
+    assert!(init.parents.is_empty());
+    assert_eq!(subjects(git_log(p.into(), false, Some(head.hash[..8].into()), 0, 200, None).unwrap()), ["fix login"], "a hash prefix");
+    assert!(git_log(p.into(), false, Some("-x".into()), 0, 200, None).unwrap().is_empty(), "an option-like query finds nothing, runs nothing");
+
+    let d = git_commit_detail(p.into(), head.hash.clone()).unwrap();
+    assert_eq!(d.message.trim(), "fix login\n\nbody line");
+    assert_eq!(d.files.iter().map(|f| (f.path.as_str(), f.added, f.removed)).collect::<Vec<_>>(), [("f.txt", 1, 1)]);
+    assert!(git_commit_diff(p.into(), head.hash.clone(), "f.txt".into()).unwrap().contains("+v2"));
+    assert!(git_commit_detail(p.into(), "HEAD; rm".into()).is_err(), "only a hash");
+
+    // a branch from a commit, then a revert of the head
+    git_branch_create(p.into(), "from-sync".into(), d.parents[0].clone(), false).unwrap();
+    assert_eq!(git(p, &["rev-parse", "from-sync"]).unwrap(), d.parents[0]);
+    git_revert(p.into(), head.hash.clone()).unwrap();
+    assert_eq!(fs::read_to_string(repo.join("f.txt")).unwrap(), "v1\n");
+    assert!(git_log(p.into(), false, None, 0, 1, None).unwrap()[0].subject.starts_with("Revert"));
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn blame_names_each_line_and_file_history_follows_renames_and_branches_compare_from_their_fork() {
+    let base = std::env::temp_dir().join(format!("iketerm-blame-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    run(&repo, &["init", "-q", "-b", "main"]);
+    run(&repo, &["config", "user.name", "t"]);
+    run(&repo, &["config", "user.email", "t@t"]);
+    let p = repo.to_str().unwrap();
+    fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "first"]);
+    fs::write(repo.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+    run(&repo, &["commit", "-q", "-am", "second"]);
+    fs::write(repo.join("other.txt"), "x\n").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "unrelated"]);
+    run(&repo, &["mv", "a.txt", "b.txt"]);
+    run(&repo, &["commit", "-q", "-m", "rename"]);
+    fs::write(repo.join("b.txt"), "one\nTWO\nthree\nfour\n").unwrap();
+
+    // blame: one commit per line; a line not committed yet has none
+    let b = git_blame(p.into(), "b.txt".into()).unwrap();
+    let subject = |i: usize| b.lines[i].as_ref().map(|h| b.commits[h].subject.clone());
+    assert_eq!((subject(0), subject(1), subject(2), subject(3)), (Some("first".into()), Some("second".into()), Some("second".into()), None));
+    assert_eq!(b.commits.values().next().unwrap().author, "t");
+    assert!(git_blame(p.into(), "../x".into()).is_err());
+
+    // a file's history goes on past its rename, and leaves other files' commits out
+    let subjects: Vec<String> = git_log_file(p.into(), "b.txt".into()).into_iter().map(|c| c.subject).collect();
+    assert_eq!(subjects, ["rename", "second", "first"]);
+
+    // compare: counts both ways, and files changed on this branch since it split from the other
+    run(&repo, &["checkout", "-q", "--", "."]);
+    run(&repo, &["switch", "-q", "-c", "feat"]);
+    fs::write(repo.join("c.txt"), "new\n").unwrap();
+    run(&repo, &["add", "."]);
+    run(&repo, &["commit", "-q", "-m", "feat work"]);
+    run(&repo, &["switch", "-q", "main"]);
+    fs::write(repo.join("other.txt"), "y\n").unwrap();
+    run(&repo, &["commit", "-q", "-am", "main work"]);
+    run(&repo, &["switch", "-q", "feat"]);
+    let c = git_compare(p.into(), "main".into()).unwrap();
+    assert_eq!((c.ahead, c.behind), (1, 1));
+    assert_eq!(c.files.iter().map(|f| (f.path.as_str(), f.added, f.removed)).collect::<Vec<_>>(), [("c.txt", 1, 0)], "main's own change is left out");
+    assert!(git_compare_diff(p.into(), "main".into(), "c.txt".into()).unwrap().contains("+new"));
+    assert!(git_compare(p.into(), "--output=/tmp/x".into()).is_err(), "only a branch");
+    assert!(git_compare(p.into(), "nope".into()).is_err());
+    fs::remove_dir_all(&base).unwrap();
+}

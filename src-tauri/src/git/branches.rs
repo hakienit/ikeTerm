@@ -120,11 +120,15 @@ fn valid_new_branch(path: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Makes branch `name` at the tip of local branch `base`, and checks it out when `switch` is set.
+/// Makes branch `name` at the tip of local branch `base` (or at commit `base`), and checks it out when `switch` is set.
 #[tauri::command(async)]
 pub fn git_branch_create(path: String, name: String, base: String, switch: bool) -> Result<(), String> {
     valid_new_branch(&path, &name)?;
-    known_branch(&path, &base)?;
+    // The base is a local branch, or a commit picked in History (a hash only, never an expression).
+    let commit = (4..=40).contains(&base.len()) && base.chars().all(|c| c.is_ascii_hexdigit());
+    if !(commit && git(&path, &["rev-parse", "--verify", "--quiet", &format!("{base}^{{commit}}")]).is_ok()) {
+        known_branch(&path, &base)?;
+    }
     git(&path, &["branch", &name, &base])?;
     if switch {
         self::switch(&path, &name)?;
@@ -149,4 +153,38 @@ pub fn git_branch_delete(path: String, branch: String, force: bool) -> Result<()
         return Err(tr("Không xoá được branch đang dùng.", "The branch in use cannot be deleted."));
     }
     git(&path, &["branch", if force { "-D" } else { "-d" }, &branch]).map(|_| ())
+}
+
+/// Settles a conflicted file with one side whole: `ours` (the current branch) or `theirs` (the branch merged in), and
+/// marks it resolved.
+#[tauri::command(async)]
+pub fn git_resolve(path: String, file: String, side: String) -> Result<(), String> {
+    if side != "ours" && side != "theirs" {
+        return Err(format!("unknown side {side}"));
+    }
+    if file.starts_with('-') {
+        return Err("bad file".into());
+    }
+    git(&path, &["checkout", &format!("--{side}"), "--", &file])?;
+    git(&path, &["add", "--", &file]).map(|_| ())
+}
+
+/// Finishes a merge whose conflicts are all resolved, with git's own merge message. Git refuses while one is left.
+#[tauri::command(async)]
+pub fn git_merge_continue(path: String) -> Result<(), String> {
+    git(&path, &["commit", "-q", "--no-edit"]).map(|_| ())
+}
+
+/// Writes the settled text of a conflicted file and stages it. Only a file that is there, inside the worktree (also
+/// through a symlink), and never text that still holds a conflict marker.
+#[tauri::command(async)]
+pub fn git_write_resolved(path: String, file: String, text: String) -> Result<(), String> {
+    // read_source checks the path the same way the Sources view does.
+    super::diff::read_source(&path, &file)?;
+    if text.lines().any(|l| ["<<<<<<<", "=======", ">>>>>>>"].iter().any(|m| l == *m || l.starts_with(&format!("{m} ")))) {
+        return Err(tr("Còn dấu conflict trong file.", "The file still has conflict markers."));
+    }
+    let real = std::fs::canonicalize(std::path::Path::new(&path).join(&file)).map_err(|e| e.to_string())?;
+    std::fs::write(&real, text).map_err(|e| e.to_string())?;
+    git(&path, &["add", "--", &file]).map(|_| ())
 }

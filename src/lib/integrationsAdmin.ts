@@ -1,7 +1,7 @@
 // Settings › Integrations, Plugin and Marketplace tabs (PLAN §13): builds the `claude` argv that Rust's
 // `claude_admin` runs, and reads what those commands print. Rust runs the argv as given, so `adminCommand`
 // is exactly what the confirm dialog shows. Writes carry `--scope user`; Rust refuses them otherwise.
-import { joinArgs } from "./args.ts";
+import { joinArgs, splitArgs } from "./args.ts";
 
 /** `scope` "managed" is set by policy; marketplace "builtin" ships with claude and cannot be updated or uninstalled. */
 export type InstalledPlugin = { id: string; name: string; marketplace: string; version: string; enabled: boolean; scope: string };
@@ -137,4 +137,71 @@ export function parseResult(stdout: string): { outcome: string; message: string;
         ? { command: Array.isArray(sc.command) ? joinArgs(sc.command.map(String)) : str(sc.command), archiveUrl: str(sc.archiveUrl), sha256: str(sc.sha256) }
         : null,
   };
+}
+
+/** One row of `claude mcp list`. `source`: "user" (this account, can be removed), "claude.ai" (a connector of the
+ * claude.ai account), "plugin" (brought by a plugin), "other" (a repo's or a folder's own): only "user" is edited here.
+ * The target (URL or command) is not kept: it may carry a token. */
+export type McpServer = {
+  name: string;
+  kind: "http" | "stdio";
+  status: "ok" | "auth" | "failed" | "pending" | "unknown";
+  source: "user" | "claude.ai" | "plugin" | "other";
+};
+
+/** `claude mcp list` prints `<name>: <url or command> - <status>` per server. `userNames` are the user-scope servers. */
+export function parseMcpList(text: string, userNames: string[]): McpServer[] {
+  return text.split("\n").flatMap((line): McpServer[] => {
+    const m = /^(.+?): (.*) - (.+)$/.exec(line.trim());
+    if (!m) return [];
+    const [, name, target, state] = m;
+    const status = state.includes("Connected")
+      ? "ok"
+      : state.includes("authentication")
+        ? "auth"
+        : state.includes("Failed")
+          ? "failed"
+          : state.includes("⏸") || /pending/i.test(state)
+            ? "pending"
+            : "unknown";
+    const source = name.startsWith("claude.ai ") ? "claude.ai" : name.startsWith("plugin:") ? "plugin" : userNames.includes(name) ? "user" : "other";
+    return [{ name, kind: /^(https?|wss?):\/\//.test(target) ? "http" : "stdio", status, source }];
+  });
+}
+
+export type McpForm = { kind: "http" | "sse" | "stdio" | "json"; name: string; url: string; headers: string; command: string; env: string; json: string };
+
+const lines = (text: string) =>
+  text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+/** `claude mcp add` / `add-json` at user scope. Options go as `--opt=value`: `-e` and `-H` take several values and
+ * would swallow the server's name otherwise. A stdio server's own command follows `--`. */
+export function mcpAddArgs(f: McpForm): string[] {
+  const name = f.name.trim();
+  if (f.kind === "json") return ["mcp", "add-json", ...USER, name, f.json.trim()];
+  if (f.kind === "stdio") return ["mcp", "add", ...USER, ...lines(f.env).map((e) => `--env=${e}`), name, "--", ...splitArgs(f.command)];
+  return ["mcp", "add", ...USER, "--transport", f.kind, ...lines(f.headers).map((h) => `--header=${h}`), name, f.url.trim()];
+}
+
+/** What the confirm dialog shows: header and env values and a JSON's body hidden, they often hold a token. */
+export function maskedCommand(args: string[]): string {
+  const json = args[1] === "add-json";
+  return adminCommand(
+    args.map((a, i) => {
+      if (json && i === args.length - 1) return "{…}";
+      const h = /^(--header=[^:]*:).*/.exec(a);
+      if (h) return `${h[1]} •••`;
+      const e = /^(--env=[^=]*=).*/.exec(a);
+      return e ? `${e[1]}•••` : a;
+    }),
+  );
+}
+
+/** Why a server name cannot be used, or null. */
+export function mcpNameProblem(name: string): "empty" | "bad" | null {
+  if (!name.trim()) return "empty";
+  return /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name.trim()) ? null : "bad";
 }

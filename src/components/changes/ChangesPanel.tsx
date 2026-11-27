@@ -12,16 +12,24 @@ import { changeMarks, tokenize, treeRows } from "@/lib/sources";
 import { usePoll } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
 import type { Branches, Change, Worktree } from "@/types";
+
+/** How an open file shows: its text, its diff, or (while it conflicts) the three-column merge. */
+export type View = "source" | "diff" | "merge";
+/** The panel's left list: the file tree, the changed files, or the commit history. */
+export type Mode = "sources" | "changes" | "history";
 import { WRAP_KEY, MODE_KEY, type Source, type Props } from "@/components/changes/common";
 import { BranchBar } from "@/components/changes/BranchBar";
 import { SourcesTree, ChangesList } from "@/components/changes/FileList";
 import { OpenFile, ReviewBar } from "@/components/changes/OpenFile";
+import { CommitView, HistoryList } from "@/components/changes/History";
 
 /** Files of one worktree, read-only: Sources (the file tree) or Changes (changed files, stage, commit, push). Files open in tabs,
  * each as Source (the whole file, change marks in the gutter) or Diff. Click a diff line to comment, then send all comments to Claude as one prompt. */
 export function ChangesPanel(props: Props) {
   const c = useChangesPanel(props);
-  const { changes, file, full, handle, mode, onClose, path, setFull, setMode, width } = c;
+  const { changes, file, full, handle, mode, onClose, path, setFull, setMode, shownCommit, width } = c;
+  // The right side holds the open file, or in History the picked commit.
+  const right = mode === "history" ? shownCommit !== null : file !== null;
   const list = useListWidth();
   return (
     <aside
@@ -68,12 +76,12 @@ export function ChangesPanel(props: Props) {
             style={{ "--list-w": `${list.width}px` } as React.CSSProperties}
             className={cn(
               "relative flex min-h-0 flex-col @[640px]:w-(--list-w) @[640px]:max-h-none @[640px]:max-w-[calc(100%-240px)] @[640px]:shrink-0 @[640px]:border-r",
-              file ? "max-h-72 shrink-0" : "flex-1",
+              right ? "max-h-72 shrink-0" : "flex-1",
             )}
           >
             <div
               // Only with a file open: without one the list fills the panel.
-              hidden={!file}
+              hidden={!right}
               role="separator"
               aria-orientation="vertical"
               aria-label={tr("Đổi độ rộng danh sách file")}
@@ -82,16 +90,16 @@ export function ChangesPanel(props: Props) {
               className="absolute inset-y-0 -right-1 z-10 hidden w-2 cursor-col-resize touch-none after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-primary active:after:bg-primary @[640px]:block"
             />
             <div role="group" aria-label={tr("Xem theo")} className="flex shrink-0 gap-1 border-b p-2">
-              {(["sources", "changes"] as const).map((m) => (
+              {(["sources", "changes", "history"] as const).map((m) => (
                 <Button key={m} variant="ghost" size="xs" className="flex-1" aria-pressed={mode === m} onClick={() => setMode(m)}>
-                  {m === "sources" ? "Sources" : "Changes"}
+                  {m === "sources" ? "Sources" : m === "changes" ? "Changes" : "History"}
                   {m === "changes" && changes && changes.length > 0 && <span className="text-state-waiting tabular-nums">{changes.length}</span>}
                 </Button>
               ))}
             </div>
-            {mode === "sources" ? <SourcesTree c={c} /> : <ChangesList c={c} />}
+            {mode === "sources" ? <SourcesTree c={c} /> : mode === "changes" ? <ChangesList c={c} /> : <HistoryList c={c} />}
           </div>
-          <OpenFile c={c} />
+          {mode === "history" ? shownCommit !== null && <CommitView key={shownCommit} c={c} /> : <OpenFile c={c} />}
         </div>
       )}
       <ReviewBar c={c} />
@@ -134,17 +142,20 @@ function useListWidth() {
 }
 
 /** The Changes panel's state: the worktree's changed files and branches polled every 3 s, the open files and how each shows, the review comments, and the git actions. */
-export function useChangesPanel({ path, repo, worktrees, target, onSend, onClose }: Props) {
+export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskClaude, onClose }: Props) {
   const [changes, setChanges] = useState<Change[] | null>(null);
   const [file, setFile] = useState<string | null>(null);
-  const [mode, setModeState] = useState<"sources" | "changes">(() => (localStorage.getItem(MODE_KEY) === "sources" ? "sources" : "changes"));
-  const setMode = (m: "sources" | "changes") => {
+  const [mode, setModeState] = useState<Mode>(() => {
+    const m = localStorage.getItem(MODE_KEY);
+    return m === "sources" || m === "history" ? m : "changes";
+  });
+  const setMode = (m: Mode) => {
     localStorage.setItem(MODE_KEY, m);
     setModeState(m);
   };
   /** Open files in tab order, and how each one shows. */
   const [opened, setOpened] = useState<string[]>([]);
-  const [views, setViews] = useState<Record<string, "source" | "diff">>({});
+  const [views, setViews] = useState<Record<string, View>>({});
   const viewOf = (f: string | null) => (f ? (views[f] ?? "source") : "source");
   const [files, setFiles] = useState<string[] | null>(null);
   const [filter, setFilter] = useState("");
@@ -170,6 +181,12 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onClose
       return !w;
     });
   const [branches, setBranches] = useState<Branches | null>(null);
+  /** History shows only this file's commits, when set. */
+  const [historyFile, setHistoryFile] = useState<string | null>(null);
+  /** The commit picked in History, by hash. */
+  const [shownCommit, setShownCommit] = useState<string | null>(null);
+  /** The Create branch dialog is open, from this base ("" for the current branch); null while closed. */
+  const [createFrom, setCreateFrom] = useState<string | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
   const [ignoreWs, setIgnoreWs] = useState(false);
   const [message, setMessage] = useState("");
@@ -189,7 +206,7 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onClose
     setDraft("");
   };
 
-  function openFile(f: string, view: "source" | "diff", diffSide?: "staged" | "unstaged") {
+  function openFile(f: string, view: View, diffSide?: "staged" | "unstaged") {
     setOpened((o) => (o.includes(f) ? o : [...o, f]));
     setViews((v) => ({ ...v, [f]: view }));
     if (diffSide) setSide(diffSide);
@@ -253,7 +270,9 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onClose
     await act("discard", "git_discard", { file: c.path, untracked: c.status === "?" });
   }
   const staged = changes?.filter((c) => c.staged) ?? [];
-  const unstaged = changes?.filter((c) => c.unstaged) ?? [];
+  // Conflicted files have their own group, with its own actions.
+  const unstaged = changes?.filter((c) => c.unstaged && c.status !== "U") ?? [];
+  const conflicted = changes?.filter((c) => c.status === "U") ?? [];
   async function abortMerge() {
     if (
       !(await confirmDialog(tr("Hủy merge và trả worktree về trước khi merge? Thay đổi đã sửa trong lúc merge sẽ mất."), {
@@ -310,6 +329,8 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onClose
     if (other) setSide(other.staged ? "staged" : "unstaged");
     else setViews((v) => ({ ...v, [file]: "source" }));
   }
+  // A merge view whose file is no longer conflicted (settled here or elsewhere) shows the file itself.
+  if (file && viewOf(file) === "merge" && changes && !changes.some((c) => c.path === file && c.status === "U")) setViews((v) => ({ ...v, [file]: "source" }));
   // The tree is listed when Sources opens and after a reload, not on every poll: a big repo has many files.
   useEffect(() => {
     if (!path || mode !== "sources") return;
@@ -346,6 +367,8 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onClose
     closeFile,
     comments,
     commit,
+    conflicted,
+    createFrom,
     current,
     diff,
     dirty,
@@ -366,6 +389,7 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onClose
     mode,
     onClose,
     onSend,
+    onAskClaude,
     openFile,
     opened,
     path,
@@ -375,6 +399,11 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onClose
     running,
     save,
     setBranches,
+    setCreateFrom,
+    historyFile,
+    setHistoryFile,
+    setShownCommit,
+    shownCommit,
     setChanges,
     setComments,
     setDiff,

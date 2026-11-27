@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, LoaderCircle } from "lucide-react";
@@ -12,6 +13,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { SettingRow, Card, Query } from "./ui";
 import { Marketplaces } from "./integrations/Marketplaces";
 import { Plugins } from "./integrations/Plugins";
+import { Mcp } from "./integrations/Mcp";
 
 type AuthHost = { host: string; user: string | null; error: string | null };
 type ToolStatus = { installed: boolean; signedIn: boolean; detail: string; hosts?: AuthHost[] };
@@ -44,6 +46,24 @@ function authSummary(tool: string, s: ToolStatus | null): ReactNode {
   );
 }
 
+/** A tracker's state beside its card title: connected, or not set up yet. Unknown (still reading) shows nothing. */
+function TrackerState({ on, label }: { on: boolean | null; label?: string }) {
+  if (on === null) return null;
+  return (
+    <Badge variant={on ? "busy" : "secondary"} size="sm" data-tracker-state={on ? "on" : "off"}>
+      {label ?? (on ? tr("Đã kết nối") : tr("Chưa cấu hình"))}
+    </Badge>
+  );
+}
+
+/** Trackers that are only announced for now (PLAN §13.1): no connect step, no token, no API call. */
+const SOON: [string, string][] = [
+  ["Linear", "Issue của Linear vào Hộp thư và bảng Task."],
+  ["Bitbucket", "Pull request và pipeline của Bitbucket cho monitor."],
+  ["Datadog", "Cảnh báo và lỗi của Datadog thành sự kiện monitor."],
+  ["Slack", "Tin nhắc tới bạn trong các kênh đã chọn."],
+];
+
 /** Jira site and token for monitors, and whether glab and gh are signed in. The token goes straight to the keychain. */
 export function Integrations({
   config,
@@ -57,7 +77,7 @@ export function Integrations({
   onStatusWrites: (on: boolean) => void;
 }) {
   const query = useContext(Query);
-  const [tab, setTab] = useState<"tracker" | "plugin" | "marketplace">("tracker");
+  const [tab, setTab] = useState<"tracker" | "plugin" | "marketplace" | "mcp">("tracker");
   const [jira, setJira] = useState<JiraConfig>(config.jira ?? { host: "", flavor: "cloud", email: "" });
   const [token, setToken] = useState("");
   const [saved, setSaved] = useState<boolean | null>(null);
@@ -119,15 +139,17 @@ export function Integrations({
             ["tracker", "Tracker"],
             ["plugin", "Plugin"],
             ["marketplace", "Marketplace"],
+            ["mcp", "MCP"],
           ]}
         />
       )}
       {/* While settings are searched every tab is drawn, so its rows can match. */}
       {(query || tab === "plugin") && <Plugins />}
       {(query || tab === "marketplace") && <Marketplaces />}
+      {(query || tab === "mcp") && <Mcp />}
       {(query || tab === "tracker") && (
         <>
-          <Card title="Jira">
+          <Card title="Jira" status={<TrackerState on={!config.jira?.host ? false : saved} />}>
             <SettingRow
               title={tr("Loại")}
               description={tr("Jira Cloud dùng email và API token. Jira Server hoặc Data Center dùng Personal Access Token.")}
@@ -204,7 +226,7 @@ export function Integrations({
               </label>
             </SettingRow>
           </Card>
-          <Card title="GitHub">
+          <Card title="GitHub" status={<TrackerState on={tools.gh ? tools.gh.signedIn : null} label={tools.gh?.signedIn ? tr("Đã đăng nhập") : undefined} />}>
             {(["gh"] as const).map((t) => {
               const s = tools[t];
               return (
@@ -215,6 +237,15 @@ export function Integrations({
                 </SettingRow>
               );
             })}
+          </Card>
+          <Card title={tr("Sắp có")}>
+            {SOON.map(([name, what]) => (
+              <SettingRow key={name} title={name} description={tr(what)} keywords={`${name.toLowerCase()} tracker soon`}>
+                <Badge variant="outline" size="sm">
+                  {tr("Sắp có")}
+                </Badge>
+              </SettingRow>
+            ))}
           </Card>
         </>
       )}
@@ -272,7 +303,7 @@ function GitLabSettings({ status, onStatus }: { status: ToolStatus | null; onSta
     }
   }
   return (
-    <Card title="GitLab">
+    <Card title="GitLab" status={<TrackerState on={status ? status.signedIn : null} label={status?.signedIn ? tr("Đã đăng nhập") : undefined} />}>
       <SettingRow title={tr("Trạng thái")} description={authSummary("glab", status)} keywords="glab gitlab auth status">
         <span className={cn("text-sm font-medium", status?.signedIn ? "text-state-busy" : "text-state-waiting")}>
           {!status ? "…" : status.signedIn ? tr("Đã đăng nhập") : tr("Chưa đăng nhập")}
@@ -348,7 +379,7 @@ function SentrySettings({ config, onSaved }: { config: LoadedConfig; onSaved: (c
     }
   }
   return (
-    <Card title="Sentry">
+    <Card title="Sentry" status={<TrackerState on={saved && !!config.sentry?.org} />}>
       <SettingRow htmlFor="set-sentry-host" title="Host" description={tr("sentry.io hoặc server Sentry tự host.")} keywords="sentry host">
         <Input id="set-sentry-host" className="w-72" value={sentry.host} onChange={(e) => setSentry({ ...sentry, host: e.target.value })} />
       </SettingRow>

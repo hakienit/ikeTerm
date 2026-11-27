@@ -1,5 +1,8 @@
 /** The open files: their tabs, the file as source with change marks or as a diff with comments, and sending the comments. */
-import { WrapText, MessageSquarePlus, Send, X } from "lucide-react";
+import { History, ScanText, WrapText, MessageSquarePlus, Send, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { elapsed, useNow } from "@/components/AgentStatus";
 import { basename } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +13,7 @@ import { cn } from "@/lib/utils";
 
 import type { ChangesState } from "@/components/changes/ChangesPanel";
 import { COLOR, MARK, TOKEN, FileIcon, diffBody } from "@/components/changes/common";
+import { MergeView } from "@/components/changes/MergeView";
 
 /** The open files' tabs and the current one: source with change marks, or the diff, where a click on a line adds a comment. */
 export function OpenFile({ c }: { c: ChangesState }) {
@@ -46,6 +50,28 @@ export function OpenFile({ c }: { c: ChangesState }) {
     toggleWrap,
     wrap,
   } = c;
+  // Blame: who last changed each line, shown beside the line numbers while on.
+  const [blameOn, setBlameOn] = useState(false);
+  const [blame, setBlame] = useState<Blame | null>(null);
+  const now = useNow();
+  useEffect(() => {
+    if (!blameOn || !file || !c.path || shown !== "source") return setBlame(null);
+    let live = true;
+    invoke<Blame>("git_blame", { path: c.path, file }).then(
+      (b) => live && setBlame(b),
+      () => live && setBlame({ lines: [], commits: {} }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [blameOn, file, c.path, shown, c.reload]);
+  const blameAt = (i: number) => {
+    const h = blame?.lines[i];
+    if (!blame || h === undefined || (i > 0 && blame.lines[i - 1] === h)) return null;
+    if (h === null) return { hash: null, text: tr("Chưa commit") };
+    const cm = blame.commits[h];
+    return { hash: h, text: `${cm.author} · ${elapsed(cm.at, now) || tr("vừa xong")} · ${cm.subject}` };
+  };
   return (
     <>
       {file && (
@@ -93,6 +119,31 @@ export function OpenFile({ c }: { c: ChangesState }) {
                 <WrapText />
               </Button>
             )}
+            {shown === "source" && (
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-pressed={blameOn}
+                title={tr("Ai sửa từng dòng lần cuối, trong commit nào")}
+                onClick={() => setBlameOn((v) => !v)}
+              >
+                <ScanText data-icon="inline-start" />
+                Blame
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="xs"
+              title={tr("Các commit đã đổi file này, kể cả trước khi đổi tên")}
+              onClick={() => {
+                c.setHistoryFile(file);
+                c.setShownCommit(null);
+                c.setMode("history");
+              }}
+            >
+              <History data-icon="inline-start" />
+              {tr("Lịch sử file")}
+            </Button>
             <div role="group" aria-label={tr("Cách xem file")} className="flex gap-0.5">
               <Button variant="ghost" size="xs" aria-pressed={shown === "source"} onClick={() => setViews((v) => ({ ...v, [file]: "source" }))}>
                 Source
@@ -110,6 +161,11 @@ export function OpenFile({ c }: { c: ChangesState }) {
               >
                 Diff
               </Button>
+              {status(file) === "U" && (
+                <Button variant="ghost" size="xs" aria-pressed={shown === "merge"} onClick={() => setViews((v) => ({ ...v, [file]: "merge" }))}>
+                  Merge
+                </Button>
+              )}
             </div>
             {shown === "diff" && (
               <>
@@ -140,6 +196,16 @@ export function OpenFile({ c }: { c: ChangesState }) {
               <pre aria-label={`Source ${file}`} className="min-h-0 flex-1 overflow-auto py-2 font-mono text-xs leading-[1.6]">
                 {lines!.map((tokens, i) => (
                   <div key={i} className="flex hover:bg-white/[0.03]">
+                    {blameOn && (
+                      <BlameCell
+                        at={blameAt(i)}
+                        onOpen={(hash) => {
+                          c.setHistoryFile(null);
+                          c.setShownCommit(hash);
+                          c.setMode("history");
+                        }}
+                      />
+                    )}
                     <span
                       data-mark={source.allNew ? "add" : (source.marks.get(i + 1) ?? undefined)}
                       className={cn(
@@ -162,6 +228,7 @@ export function OpenFile({ c }: { c: ChangesState }) {
                 ))}
               </pre>
             ))}
+          {shown === "merge" && <MergeView key={file} c={c} />}
           {shown === "diff" && diff === null && <p className="p-3 text-xs text-muted-foreground">{tr("Đang tải…")}</p>}
           {shown === "diff" && diff !== null && (
             <pre aria-label={`Diff ${file}`} className="min-h-0 flex-1 overflow-auto p-3 font-mono text-(length:--text-caption) leading-normal">
@@ -300,5 +367,23 @@ export function ReviewBar({ c }: { c: ChangesState }) {
         </div>
       )}
     </>
+  );
+}
+
+type Blame = { lines: (string | null)[]; commits: Record<string, { author: string; at: number; subject: string }> };
+
+/** The blame column: the commit at the first line of each run of lines it last changed; a click opens it in History. */
+function BlameCell({ at, onOpen }: { at: { hash: string | null; text: string } | null; onOpen: (hash: string) => void }) {
+  return (
+    <span data-blame className="w-56 shrink-0 truncate border-r pr-2 pl-3 font-sans text-(length:--text-2xs) text-muted-foreground select-none">
+      {at &&
+        (at.hash ? (
+          <button type="button" className="max-w-full truncate hover:text-foreground hover:underline" title={at.text} onClick={() => onOpen(at.hash!)}>
+            {at.text}
+          </button>
+        ) : (
+          <span className="italic">{at.text}</span>
+        ))}
+    </span>
   );
 }

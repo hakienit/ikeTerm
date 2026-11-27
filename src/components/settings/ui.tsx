@@ -41,11 +41,16 @@ export function SettingRow({
   );
 }
 
-/** A group of rows in one bordered box. Hidden when search leaves it empty. */
-export function Card({ title, children }: { title?: string; children: ReactNode }) {
+/** A group of rows in one bordered box, with an optional status at the end of its title. Hidden when search leaves it empty. */
+export function Card({ title, status, children }: { title?: string; status?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-2 [&:not(:has([data-setting-row]))]:hidden">
-      {title && <h3 className="px-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">{title}</h3>}
+      {title && (
+        <div className="flex items-center gap-2 px-1">
+          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{title}</h3>
+          {status}
+        </div>
+      )}
       <Surface className="divide-y">{children}</Surface>
     </div>
   );

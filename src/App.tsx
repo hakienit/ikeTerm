@@ -1076,6 +1076,16 @@ export default function App() {
   // Review comments go to a Claude tab in the same worktree as the Changes panel: the active one if it fits, else the first.
   const changesPath = active ? tabDir(active) : repo;
   const reviewTarget = claudeTabs.find((t) => t.id === activeId && tabDir(t) === changesPath) ?? claudeTabs.find((t) => tabDir(t) === changesPath);
+  /** Pastes a prompt into the Changes panel's worktree Claude tab; with none, opens one there and pastes it once Claude is up. */
+  function askClaude(text: string) {
+    if (reviewTarget) return sendReview(text);
+    const owner = active ? active.repo : repo;
+    if (!changesPath || !owner) return;
+    const wt = worktrees[owner]?.find((w) => w.path === changesPath);
+    const preset = presets.find((p) => isClaudeCommand(p.command)) ?? { name: "Claude", command: ["claude"] };
+    const id = addTab(preset, owner, wt?.isMain ? null : changesPath);
+    pendingPrompts.current[id] = text;
+  }
   function sendReview(text: string) {
     if (!reviewTarget) return;
     invoke("pty_write", { id: reviewTarget.id, data: bracketedPaste(text) }).catch((e) => setError(String(e)));
@@ -1257,48 +1267,48 @@ export default function App() {
                 )}
               >
                 <div ref={boxRef} className="relative size-full">
-                {shape && tree && <PaneDividers tree={tree} dividers={shape.dividers} onChange={setPaneTree} />}
-                {tabs.map((t) => {
-                  const index = visible.findIndex((v) => v.id === t.id);
-                  return (
-                    <Pane
-                      key={t.id}
-                      tab={t}
-                      index={index}
-                      count={visible.length}
-                      rect={shape?.panes.get(t.id) ?? FULL}
-                      active={t.id === activeId}
-                      grid={grid}
-                      worktrees={t.repo ? (worktrees[t.repo] ?? []) : []}
-                      showRepo={visible.some((v) => v.repo !== t.repo)}
-                      agent={agents[t.id]}
-                      usage={usage[t.id]}
-                      info={infoOf(t)}
-                      liveCwd={shells[t.id]?.cwd ?? null}
-                      tasks={runningTasks(t.id)}
-                      monitors={monitorCounts[t.id] ?? 0}
-                      queued={t.id in queued}
-                      trace={traces[t.id]}
-                      dragging={!!drag}
-                      dragged={drag?.from === t.id}
-                      dropZone={drag?.over === t.id ? drag.zone : sideDrag?.over === t.id ? sideDrag.zone : null}
-                      presets={presets}
-                      shellPreset={shellPreset}
-                      onActivate={() => setActiveId(t.id)}
-                      onRename={() => setRenaming(t)}
-                      onDragStart={(e) => startPaneDrag(e, t.id)}
-                      onTasks={() => setTasksOpen(true)}
-                      onStop={() => stopAgent(t.id)}
-                      onAsk={(trace) => openAsk(trace, t.id)}
-                      onTrace={(trace) => setTrace(t.id, trace)}
-                      onPatch={(patch) => patchTab(t.id, patch)}
-                      onClose={() => void closeTab(t.id)}
-                      onSplit={(p, side) => splitPane(p, t, side)}
-                      onToggleGrid={() => setGrid((g) => !g)}
-                      onLeaveGrid={() => setPanes(visible.filter((v) => v.id !== t.id).map((v) => v.id))}
-                    />
-                  );
-                })}
+                  {shape && tree && <PaneDividers tree={tree} dividers={shape.dividers} onChange={setPaneTree} />}
+                  {tabs.map((t) => {
+                    const index = visible.findIndex((v) => v.id === t.id);
+                    return (
+                      <Pane
+                        key={t.id}
+                        tab={t}
+                        index={index}
+                        count={visible.length}
+                        rect={shape?.panes.get(t.id) ?? FULL}
+                        active={t.id === activeId}
+                        grid={grid}
+                        worktrees={t.repo ? (worktrees[t.repo] ?? []) : []}
+                        showRepo={visible.some((v) => v.repo !== t.repo)}
+                        agent={agents[t.id]}
+                        usage={usage[t.id]}
+                        info={infoOf(t)}
+                        liveCwd={shells[t.id]?.cwd ?? null}
+                        tasks={runningTasks(t.id)}
+                        monitors={monitorCounts[t.id] ?? 0}
+                        queued={t.id in queued}
+                        trace={traces[t.id]}
+                        dragging={!!drag}
+                        dragged={drag?.from === t.id}
+                        dropZone={drag?.over === t.id ? drag.zone : sideDrag?.over === t.id ? sideDrag.zone : null}
+                        presets={presets}
+                        shellPreset={shellPreset}
+                        onActivate={() => setActiveId(t.id)}
+                        onRename={() => setRenaming(t)}
+                        onDragStart={(e) => startPaneDrag(e, t.id)}
+                        onTasks={() => setTasksOpen(true)}
+                        onStop={() => stopAgent(t.id)}
+                        onAsk={(trace) => openAsk(trace, t.id)}
+                        onTrace={(trace) => setTrace(t.id, trace)}
+                        onPatch={(patch) => patchTab(t.id, patch)}
+                        onClose={() => void closeTab(t.id)}
+                        onSplit={(p, side) => splitPane(p, t, side)}
+                        onToggleGrid={() => setGrid((g) => !g)}
+                        onLeaveGrid={() => setPanes(visible.filter((v) => v.id !== t.id).map((v) => v.id))}
+                      />
+                    );
+                  })}
                 </div>
               </div>
               {view === "agents" && (
@@ -1381,6 +1391,7 @@ export default function App() {
               worktrees={worktrees[(active ? active.repo : repo) ?? ""] ?? []}
               target={reviewTarget ? { label: reviewTarget.title } : null}
               onSend={sendReview}
+              onAskClaude={askClaude}
               onClose={() => setChangesOpen(false)}
             />
           )}
