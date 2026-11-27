@@ -555,3 +555,17 @@ test("b14 queued", async ({ page }) => {
   const b = (await card.boundingBox())!;
   await page.screenshot({ path: `${OUT}/21-b14-queued${SUF}.png`, clip: { x: b.x - 20, y: b.y - 20, width: b.width + 40, height: b.height + 40 } });
 });
+
+// B15: the empty Agents view, no Claude tab yet
+test("b15 empty", async ({ page }) => {
+  await installTauri(page, { ...FAKE, background: [] });
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await expect(page.getByText("Chưa có agent nào")).toBeVisible({ timeout: 8000 });
+  await page.mouse.move(1, 1);
+  // the empty state's buttons, under its title
+  const t = (await page.getByText("Chưa có agent nào").boundingBox())!;
+  await mark(page, { x: t.x + t.width / 2 - 150, y: t.y + 80, width: 300, height: 120 });
+  await page.screenshot({ path: `${OUT}/22-b15-empty${SUF}.png`, clip: { x: 280, y: 200, width: 1080, height: 420 } });
+});

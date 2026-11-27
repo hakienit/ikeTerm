@@ -433,6 +433,12 @@ export function AgentsBoard(props: Props) {
           <EmptyTitle>{tr("Chưa có agent nào")}</EmptyTitle>
           <EmptyDescription>{tr("Repo này chưa có tab Claude. Mở một tab Claude để thấy nó ở đây.")}</EmptyDescription>
         </EmptyHeader>
+        {props.onRunWorkflow && (
+          <Button size="sm" onClick={() => props.onRunWorkflow?.(repo)}>
+            <Play />
+            {tr("Chạy workflow")}
+          </Button>
+        )}
         <div role="group" aria-label={tr("Cách xem")} className="flex gap-2">
           {props.tasks && (
             <Button size="sm" variant="outline" onClick={() => pickLayout("tasks")}>

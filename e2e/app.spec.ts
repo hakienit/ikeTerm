@@ -2809,6 +2809,10 @@ test("the Agents board says so when the repo has no Claude tab, and a tab picked
   await boot(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await expect(page.getByText("Chưa có agent nào")).toBeVisible();
+  // the empty board starts work at once: a workflow, run on the repo
+  await page.getByRole("button", { name: "Chạy workflow" }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: "Chạy workflow" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.keyboard.press(`${mod}+j`);
   await page.getByRole("option", { name: /Shell/ }).first().click();
   await expect(page.getByText("Chưa có agent nào")).toHaveCount(0);
