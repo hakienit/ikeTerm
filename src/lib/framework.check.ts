@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/framework.check.ts
-import { bindingFor, closeViaFor, mergeSeed, suggestAgent, workflowProblems, type Framework, type Role, type FrameworkWorkflow } from "./framework.ts";
+import { bindingFor, closeViaFor, mergeSeed, suggestAgent, workflowProblems, nameTaken, type Framework, type Role, type FrameworkWorkflow } from "./framework.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -44,6 +44,13 @@ eq(workflowProblems(wf([stage({ fixLoop: { fixer: "dev", max: 0 } })]), roles).l
 eq(workflowProblems(wf([stage({ fixLoop: { fixer: "dev", max: 9 } })]), roles).length, 1, "a fix loop over five rounds");
 eq(workflowProblems(wf([stage({ steps: [{ id: "p", role: "dev", task: " " }] })]), roles).length, 1, "a step without a task");
 eq(workflowProblems(wf([stage({ fixLoop: { fixer: "dev", max: 2 }, steps: [{ id: "p", role: "qa", task: "x" }] })]), roles), [], "a fix loop with a known fixer");
+
+// a name another workflow has (case and spaces aside) is taken; the workflow's own name is not
+const others = [wf([stage()], { id: "a", name: "Bug fix" }), wf([stage()], { id: "b", name: "Release" })];
+eq(nameTaken({ id: "new", name: "  bug FIX " }, others), true, "another workflow's name, other case and spaces");
+eq(nameTaken({ id: "a", name: "Bug fix" }, others), false, "its own name");
+eq(nameTaken({ id: "new", name: "Hotfix" }, others), false, "a free name");
+eq(nameTaken({ id: "new", name: " " }, others), false, "no name is a different problem");
 
 // the built-in set is merged without touching what the user changed or added, and a deleted built-in comes back on request
 const seed = { roles: [role("ba", { builtin: true, instruction: "seed ba" }), role("qa", { builtin: true, instruction: "seed qa" })], workflows: [wf([stage()], { id: "feature", builtin: true })] };

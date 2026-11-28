@@ -171,3 +171,17 @@ test("a9 leaving a draft asks", async ({ page }) => {
   await mark(page, page.locator("[data-confirm]"), page.getByRole("region").filter({ has: page.getByLabel("Chỉ dẫn") }).locator("h3"));
   await page.screenshot({ path: `${OUT}/10-a9-draft${SUF}.png` });
 });
+
+test("b2 new workflow name taken", async ({ page }) => {
+  await settings(page);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("button", { name: "+ Workflow mới" }).click();
+  await page.getByRole("region", { name: "Workflow mới" }).getByLabel("Tên", { exact: true }).fill("Merge request review");
+  const editor = page.getByRole("region", { name: "Merge request review" }).last();
+  await editor.getByRole("button", { name: "Lưu workflow" }).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, editor.getByRole("alert"), editor.getByRole("button", { name: "Lưu workflow" }));
+  const b = (await editor.getByRole("button", { name: "Lưu workflow" }).boundingBox())!;
+  await page.screenshot({ path: `${OUT}/11-b2-name${SUF}.png`, clip: { x: 560, y: Math.max(0, b.y - 300), width: 800, height: 380 } });
+});

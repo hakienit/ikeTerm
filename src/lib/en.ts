@@ -2007,4 +2007,6 @@ export const en: Record<string, string> = {
   "Sửa lỗi của workflow trước khi chạy.": "Fix the workflow's problems before running it.",
   "Bỏ thay đổi chưa lưu của {name}?": "Discard the unsaved changes to {name}?",
   "luật gate mới": "new gate rule",
+  "Đã có workflow tên này.": "A workflow with this name already exists.",
+  "Tạo ít nhất một role trước.": "Make at least one role first.",
 };

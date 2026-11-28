@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { StageEditor } from "@/components/settings/StageEditor";
 import { WorkflowCanvas } from "@/components/settings/WorkflowCanvas";
-import { newId, workflowProblems, type Framework, type FrameworkWorkflow, type Role, type Stage } from "@/lib/framework";
+import { nameTaken, newId, workflowProblems, type Framework, type FrameworkWorkflow, type Role, type Stage } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useConfirmLeave, useDraft } from "@/components/settings/draftGuard";
@@ -117,6 +117,8 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
+          disabled={kind === "workflow" && fw.roles.length === 0}
+          title={kind === "workflow" && fw.roles.length === 0 ? tr("Tạo ít nhất một role trước.") : undefined}
           onClick={() =>
             guarded(() => {
               if (kind === "agent") (setWf(null), setRole(blankRole()));
@@ -176,6 +178,7 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
             key={shownWf.id}
             initial={shownWf}
             roles={fw.roles}
+            others={fw.workflows}
             isNew={!fw.workflows.some((w) => w.id === shownWf.id)}
             onSave={saveWf}
             onDelete={deleteWf}
@@ -351,6 +354,7 @@ function RoleEditor({
 function WorkflowEditor({
   initial,
   roles,
+  others,
   isNew,
   onSave,
   onDelete,
@@ -359,6 +363,8 @@ function WorkflowEditor({
 }: {
   initial: FrameworkWorkflow;
   roles: Role[];
+  /** Every saved workflow: a name one of them has is taken. */
+  others: FrameworkWorkflow[];
   isNew: boolean;
   onSave: (w: FrameworkWorkflow) => void;
   onDelete: (id: string) => void;
@@ -371,7 +377,7 @@ function WorkflowEditor({
   const [selectedStage, setSelectedStage] = useState<string | null>(null);
   const dirty = JSON.stringify(w) !== JSON.stringify(initial);
   useDraft(dirty || isNew, w.name || tr("Workflow mới"));
-  const problems = workflowProblems(w, roles, tr);
+  const problems = [...workflowProblems(w, roles, tr), ...(nameTaken(w, others) ? [tr("Đã có workflow tên này.")] : [])];
   const setStage = (i: number, p: Partial<Stage>) => setW((x) => ({ ...x, stages: x.stages.map((s, j) => (j === i ? { ...s, ...p } : s)) }));
   const move = (i: number, d: -1 | 1) =>
     setW((x) => {

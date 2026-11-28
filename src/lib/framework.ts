@@ -121,6 +121,12 @@ export function workflowProblems(wf: FrameworkWorkflow, roles: Pick<Role, "id">[
   return out;
 }
 
+/** Whether another workflow already has this name (case and extra spaces aside). Saving is stopped on it; running is not. */
+export function nameTaken(wf: Pick<FrameworkWorkflow, "id" | "name">, all: Pick<FrameworkWorkflow, "id" | "name">[]): boolean {
+  const key = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();
+  return key(wf.name) !== "" && all.some((o) => o.id !== wf.id && key(o.name) === key(wf.name));
+}
+
 /**
  * Adds the shipped roles and workflows the user does not have (a built-in deleted, or one added by a newer version).
  * What the user has stays as it is, edits included. Roles first as they were, then the restored ones.

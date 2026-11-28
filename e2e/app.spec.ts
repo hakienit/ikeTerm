@@ -4508,6 +4508,27 @@ test("every way of leaving an unsaved role, workflow or gate rule asks first, an
   await expect(page.getByRole("region", { name: "Framework", exact: true })).toBeVisible();
 });
 
+test("a new or renamed workflow cannot take another workflow's name, and with no roles a new workflow cannot be started", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Workflow");
+  await page.getByRole("button", { name: "+ Workflow mới" }).click();
+  const editor = page.getByRole("region", { name: "Workflow mới" });
+  await editor.getByLabel("Tên", { exact: true }).fill("  merge REQUEST review ");
+  const named = page.getByRole("region", { name: "merge REQUEST review" });
+  await expect(named.getByRole("alert")).toContainText("Đã có workflow tên này.");
+  await expect(named.getByRole("button", { name: "Lưu workflow" })).toBeDisabled();
+  await named.getByLabel("Tên", { exact: true }).fill("Docs only");
+  await expect(page.getByRole("region", { name: "Docs only" }).getByRole("alert")).not.toContainText("Đã có workflow tên này.");
+});
+
+test("with no roles, + Workflow mới is off and says to make a role first", async ({ page }) => {
+  await boot(page, { framework: JSON.stringify({ version: 1, roles: [], workflows: [], bindings: [] }) });
+  await openFramework(page, "Workflow");
+  const add = page.getByRole("button", { name: "+ Workflow mới" });
+  await expect(add).toBeDisabled();
+  await expect(add).toHaveAttribute("title", "Tạo ít nhất một role trước.");
+});
+
 test("Settings has a Framework section that opens on Workflow; the agent library only shows and links to it", async ({ page }) => {
   await boot(page, { library: featureLibrary });
   await page.getByRole("button", { name: "Cài đặt" }).click();
