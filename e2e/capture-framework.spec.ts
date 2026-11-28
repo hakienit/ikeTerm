@@ -15,8 +15,8 @@ const workflowItem = (name: string) => ({ kind: "workflow", name, description: "
 const agentItem = (name: string) => ({ kind: "agent", name, description: "Checks the build against the acceptance criteria", whenToUse: null, phases: [], path: `/r/app/.claude/agents/${name}.md` });
 const LIBRARY = { "/r/app": { items: [workflowItem("feature"), agentItem("qa-engineer"), agentItem("code-reviewer")], orchestration: null } };
 
-async function settings(page: Page) {
-  await installTauri(page, { library: LIBRARY } as any);
+async function settings(page: Page, library: object = LIBRARY) {
+  await installTauri(page, { library } as any);
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
   await page.getByRole("button", { name: "Cài đặt" }).click();
@@ -99,4 +99,13 @@ test("a4 item content", async ({ page }) => {
   await page.mouse.move(1, 1);
   await mark(page, detail.locator("details"), detail.getByRole("button", { name: "Mở file" }));
   await page.screenshot({ path: `${OUT}/05-a4-content${SUF}.png`, clip: { x: 260, y: 60, width: 1100, height: 560 } });
+});
+
+test("a5 orchestration warning", async ({ page }) => {
+  await settings(page, { "/r/app": { items: [workflowItem("deploy")], orchestration: { signals: ["hook PreToolUse Agent|Workflow", "/team chỉ người gõ"] } } });
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Thư viện agent" }).click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("note"));
+  await page.screenshot({ path: `${OUT}/06-a5-lead${SUF}.png`, clip: { x: 260, y: 60, width: 1100, height: 460 } });
 });
