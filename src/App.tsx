@@ -1639,6 +1639,7 @@ export default function App() {
           initialSection={settingsSection}
           repos={recent}
           onRunWorkflow={(repo, workflow) => setRunTarget({ repo, workflow })}
+          onRunOwnWorkflow={(id) => setRunTarget({ repo, choice: { source: "iketerm", id } })}
           gateRules={gateRules}
           onSaveGateRules={saveGateRules}
           framework={framework}

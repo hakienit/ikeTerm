@@ -27,6 +27,8 @@ type Props = {
   gateRules: GateRule[];
   onSaveGateRules: (next: GateRule[]) => Promise<void>;
   onError: (message: string) => void;
+  /** Opens the run dialog on a saved workflow of ikeTerm. */
+  onRunWorkflow: (workflowId: string) => void;
 };
 
 const EMPTY: Library = { items: [], orchestration: null };
@@ -36,7 +38,7 @@ const names = (lib: Library, kind: string) => lib.items.filter((i) => i.kind ===
  * ikeTerm's own framework: its workflows and roles, how roles map to each repo's agents and skills, and the gate rules
  * on a repo's workflows. All of it is kept in ikeTerm's data folder; nothing is written into a repo.
  */
-export function FrameworkSection({ part, onPart, repos, repo, framework, onSaveFramework, onRestoreFramework, gateRules, onSaveGateRules, onError }: Props) {
+export function FrameworkSection({ part, onPart, repos, repo, framework, onSaveFramework, onRestoreFramework, gateRules, onSaveGateRules, onError, onRunWorkflow }: Props) {
   const [query, setQuery] = useState("");
   const [target, setTarget] = useState(repo && repos.includes(repo) ? repo : (repos[0] ?? ""));
   const [workflow, setWorkflow] = useState("");
@@ -116,6 +118,7 @@ export function FrameworkSection({ part, onPart, repos, repo, framework, onSaveF
           save={onSaveFramework}
           restore={onRestoreFramework}
           onError={onError}
+          onRun={onRunWorkflow}
         />
       )}
       {part === "repo" && target && (

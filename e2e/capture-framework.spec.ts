@@ -109,3 +109,20 @@ test("a5 orchestration warning", async ({ page }) => {
   await mark(page, page.getByRole("note"));
   await page.screenshot({ path: `${OUT}/06-a5-lead${SUF}.png`, clip: { x: 260, y: 60, width: 1100, height: 460 } });
 });
+
+test("a6 run an ikeTerm workflow", async ({ page }) => {
+  await settings(page);
+  const nav = page.getByRole("navigation", { name: "Mục cài đặt" });
+  if (await nav.getByRole("button", { name: "Framework" }).count()) await nav.getByRole("button", { name: "Framework" }).click();
+  else {
+    await nav.getByRole("button", { name: "Thư viện agent" }).click();
+    await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "ikeTerm" }).click();
+  }
+  const editor = page.getByRole("region", { name: "Ticket → MR → live test → close" });
+  await editor.getByRole("button", { name: "Lưu workflow" }).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, editor.getByRole("button", { name: "Lưu workflow" }).locator(".."));
+  const b = (await editor.getByRole("button", { name: "Lưu workflow" }).boundingBox())!;
+  await page.screenshot({ path: `${OUT}/07-a6-run${SUF}.png`, clip: { x: 560, y: Math.max(0, b.y - 160), width: 800, height: 240 } });
+});

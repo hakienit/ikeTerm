@@ -4416,6 +4416,23 @@ test("a library item's file can be read in place, collapsed until asked, and ope
   await expect(server.getByText("Nội dung", { exact: true })).toHaveCount(0);
 });
 
+test("an ikeTerm workflow runs from its editor in Framework: the run dialog opens on it, and an unsaved draft cannot run", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Workflow");
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  const editor = page.getByRole("region", { name: "Bug fix, reproduction first" });
+  const run = editor.getByRole("button", { name: "Chạy…" });
+  await editor.getByLabel("Mô tả một dòng").fill("changed");
+  await expect(run).toBeDisabled();
+  await expect(run).toHaveAttribute("title", "Lưu workflow trước khi chạy.");
+  // a saved workflow runs ("Hủy" on an existing one is flow B6: here another workflow is picked)
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Merge request review/ }).click();
+  await page.getByRole("region", { name: "Merge request review" }).getByRole("button", { name: "Chạy…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Chạy workflow" });
+  await expect(dialog.getByRole("group", { name: "Nguồn workflow" }).getByRole("button", { name: "Của ikeTerm" })).toHaveAttribute("aria-pressed", "true");
+  await expect(dialog.getByLabel("Workflow của ikeTerm")).toContainText("Merge request review");
+});
+
 test("Settings has a Framework section that opens on Workflow; the agent library only shows and links to it", async ({ page }) => {
   await boot(page, { library: featureLibrary });
   await page.getByRole("button", { name: "Cài đặt" }).click();

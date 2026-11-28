@@ -2003,4 +2003,6 @@ export const en: Record<string, string> = {
   "File này không phải dạng chữ.": "This file is not text.",
   "Nội dung file": "File content",
   "Chỉ hiện phần đầu của file. Mở file để xem hết.": "Only the start of the file is shown. Open the file to see all of it.",
+  "Lưu workflow trước khi chạy.": "Save the workflow before running it.",
+  "Sửa lỗi của workflow trước khi chạy.": "Fix the workflow's problems before running it.",
 };

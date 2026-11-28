@@ -45,6 +45,8 @@ type Props = {
   repos: string[];
   /** Opens the run dialog on a repo's workflow (null: send the task to the repo's lead). */
   onRunWorkflow: (repo: string, workflow: string | null) => void;
+  /** Opens the run dialog on a saved workflow of ikeTerm, in the sidebar's repo. */
+  onRunOwnWorkflow: (workflowId: string) => void;
   /** The user's gate rules and how to save them. */
   gateRules: GateRule[];
   onSaveGateRules: (next: GateRule[]) => Promise<void>;
@@ -74,6 +76,7 @@ export function SettingsPage({
   initialSection = "appearance",
   repos,
   onRunWorkflow,
+  onRunOwnWorkflow,
   gateRules,
   onSaveGateRules,
   framework,
@@ -182,6 +185,7 @@ export function SettingsPage({
         gateRules={gateRules}
         onSaveGateRules={onSaveGateRules}
         onError={setError}
+        onRunWorkflow={onRunOwnWorkflow}
       />
     ),
     worktree: <WorktreeSection form={form} set={set} repo={repo} />,

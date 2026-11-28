@@ -24,6 +24,8 @@ type Props = {
   save: (next: Framework) => Promise<void>;
   restore: () => Promise<void>;
   onError: (message: string) => void;
+  /** Opens the run dialog on a saved workflow of ikeTerm. */
+  onRun?: (workflowId: string) => void;
 };
 
 const field = "grid gap-1 text-xs text-muted-foreground";
@@ -63,9 +65,9 @@ const list = (text: string) =>
 /**
  * ikeTerm's own roles and workflows, in the Library's "ikeTerm" scope. A workflow is stages; a stage is steps (a role
  * and its task) run one after another or at once, automatically as one Workflow script or on the user's click, with an
- * optional fix loop and an optional gate the user approves. Only editing and saving here: running comes later.
+ * optional fix loop and an optional gate the user approves. A saved workflow runs from here through the same run dialog.
  */
-export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, restore, onError }: Props) {
+export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, restore, onError, onRun }: Props) {
   const [picked, setPicked] = useState<string | null>(null);
   const [role, setRole] = useState<Role | null>(null);
   const [wf, setWf] = useState<FrameworkWorkflow | null>(null);
@@ -171,6 +173,7 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
             onSave={saveWf}
             onDelete={deleteWf}
             onCancel={() => setWf(null)}
+            onRun={onRun}
           />
         )}
       </div>
@@ -344,6 +347,7 @@ function WorkflowEditor({
   onSave,
   onDelete,
   onCancel,
+  onRun,
 }: {
   initial: FrameworkWorkflow;
   roles: Role[];
@@ -351,6 +355,7 @@ function WorkflowEditor({
   onSave: (w: FrameworkWorkflow) => void;
   onDelete: (id: string) => void;
   onCancel: () => void;
+  onRun?: (workflowId: string) => void;
 }) {
   const [w, setW] = useState(initial);
   /** The form and the diagram edit the same workflow, so each shows what the other changed. */
@@ -456,6 +461,18 @@ function WorkflowEditor({
         <Button size="sm" disabled={problems.length > 0 || (!dirty && !isNew)} onClick={() => onSave({ ...w, name: w.name.trim() })}>
           {tr("Lưu workflow")}
         </Button>
+        {onRun && (
+          <Button
+            size="sm"
+            variant="outline"
+            // a run uses the saved workflow: a draft or a workflow that cannot be saved does not run
+            disabled={dirty || isNew || problems.length > 0}
+            title={dirty || isNew ? tr("Lưu workflow trước khi chạy.") : problems.length > 0 ? tr("Sửa lỗi của workflow trước khi chạy.") : undefined}
+            onClick={() => onRun(w.id)}
+          >
+            {tr("Chạy…")}
+          </Button>
+        )}
         {(dirty || isNew) && (
           <Button size="sm" variant="ghost" onClick={onCancel}>
             {tr("Hủy")}
