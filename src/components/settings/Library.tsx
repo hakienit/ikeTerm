@@ -10,10 +10,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { basename } from "@/lib/worktrees";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { FrameworkPanel } from "@/components/settings/FrameworkPanel";
-import { GateRules } from "@/components/settings/GateRules";
-import { RoleBindings } from "@/components/settings/RoleBindings";
-import { RoleSkills } from "@/components/settings/RoleSkills";
+import type { FrameworkPart } from "@/components/settings/FrameworkSection";
 import type { Framework } from "@/lib/framework";
 import type { Job } from "@/lib/jobs";
 import { skillSources } from "@/lib/skillPrompt";
@@ -43,13 +40,12 @@ type Props = {
   /** Opens the run dialog on a repo, with a workflow picked (null: the repo's lead gets a plain request). */
   onRun: (repo: string, workflow: string | null) => void;
   onError: (message: string) => void;
-  /** The user's gate rules and how to save the whole list. */
+  /** The user's gate rules: a repo workflow says how many it has. */
   gateRules: GateRule[];
-  onSaveGateRules: (next: GateRule[]) => Promise<void>;
-  /** ikeTerm's own roles, workflows and per-repo role bindings. */
+  /** ikeTerm's own roles and workflows: counted here, edited in the Framework section. */
   framework: Framework;
-  onSaveFramework: (next: Framework) => Promise<void>;
-  onRestoreFramework: () => Promise<void>;
+  /** Opens the Framework section on a part. */
+  onOpenFramework: (part: FrameworkPart) => void;
   /** Jobs: a skill a job produced carries its job's id. */
   jobs: Job[];
   /** Opens the "turn work into a skill" dialog with a tab to choose. */
@@ -58,7 +54,8 @@ type Props = {
 
 /**
  * The agent library: every workflow, skill, agent, rule and MCP server Claude Code uses, by scope. A repo's own are read
- * from the repo and never written. A repo that runs its agents itself shows its workflows to read; the run button
+ * from the repo and never written. ikeTerm's workflows and roles, role bindings and gate rules are edited in the Framework
+ * section; here they only link there. A repo that runs its agents itself shows its workflows to read; the run button
  * then only sends the task to its lead as plain text.
  */
 export function LibrarySection({
@@ -67,10 +64,8 @@ export function LibrarySection({
   onRun,
   onError,
   gateRules,
-  onSaveGateRules,
   framework,
-  onSaveFramework,
-  onRestoreFramework,
+  onOpenFramework,
   jobs,
   onNewSkill,
 }: Props) {
@@ -98,26 +93,6 @@ export function LibrarySection({
     };
   }, [scope, target, onError, reload]);
 
-  /** Skills a role may carry: ikeTerm's own library and the global one. */
-  const [skillChoices, setSkillChoices] = useState<{ scope: "iketerm" | "global"; name: string }[]>([]);
-  useEffect(() => {
-    Promise.all(
-      (["iketerm", "global"] as const).map((sc) =>
-        invoke<Library>("library_list", { scope: sc, repo: null }).then(
-          (l) => l.items.filter((i) => i.kind === "skill").map((i) => ({ scope: sc, name: i.name })),
-          () => [],
-        ),
-      ),
-    ).then((lists) => setSkillChoices(lists.flat()));
-  }, [reload]);
-  const [globalMcp, setGlobalMcp] = useState<string[]>([]);
-  useEffect(() => {
-    invoke<Library>("library_list", { scope: "global", repo: null }).then(
-      (g) => setGlobalMcp(g.items.filter((i) => i.kind === "mcp").map((i) => i.name)),
-      () => {},
-    );
-  }, []);
-  const mcpNames = [...new Set([...globalMcp, ...lib.items.filter((i) => i.kind === "mcp").map((i) => i.name)])];
   const own = scope === "iketerm";
   const count = (id: KindId) =>
     own
@@ -197,33 +172,13 @@ export function LibrarySection({
       )}
 
       {scope === "repo" && kind === "agent" && (
-        <RoleBindings
-          fw={framework}
-          repo={target}
-          agents={lib.items.filter((i) => i.kind === "agent").map((i) => i.name)}
-          save={onSaveFramework}
-          onError={onError}
-        />
-      )}
-      {scope === "repo" && kind === "agent" && (
-        <RoleSkills
-          fw={framework}
-          repo={target}
-          skills={lib.items.filter((i) => i.kind === "skill").map((i) => i.name)}
-          save={onSaveFramework}
-          onError={onError}
-        />
+        <ToFramework text={tr("Ghép role của ikeTerm với agent và skill của repo này ở mục Framework.")} part="repo" go={onOpenFramework} />
       )}
       {own && (kind === "workflow" || kind === "agent") ? (
-        <FrameworkPanel
-          fw={framework}
-          kind={kind}
-          query={query}
-          mcpNames={mcpNames}
-          skillChoices={skillChoices}
-          save={onSaveFramework}
-          restore={onRestoreFramework}
-          onError={onError}
+        <ToFramework
+          text={kind === "workflow" ? tr("Workflow của ikeTerm tạo và sửa ở mục Framework.") : tr("Role của ikeTerm tạo và sửa ở mục Framework.")}
+          part={kind === "workflow" ? "workflow" : "role"}
+          go={onOpenFramework}
         />
       ) : (
         <div className="grid grid-cols-[minmax(14rem,19rem)_1fr] items-start gap-3 max-md:grid-cols-1">
@@ -283,7 +238,7 @@ export function LibrarySection({
               onRun={onRun}
               onError={onError}
               gateRules={gateRules}
-              onSaveGateRules={onSaveGateRules}
+              onOpenFramework={onOpenFramework}
             />
           )}
         </div>
@@ -302,7 +257,7 @@ function Detail({
   onRun,
   onError,
   gateRules,
-  onSaveGateRules,
+  onOpenFramework,
 }: {
   item: LibItem;
   usedBy: string[];
@@ -313,7 +268,7 @@ function Detail({
   onRun: Props["onRun"];
   onError: Props["onError"];
   gateRules: GateRule[];
-  onSaveGateRules: Props["onSaveGateRules"];
+  onOpenFramework: Props["onOpenFramework"];
 }) {
   const workflow = item.kind === "workflow";
   return (
@@ -416,8 +371,28 @@ function Detail({
         </Button>
       </div>
       {workflow && scope === "repo" && (
-        <GateRules key={item.name + repo} repo={repo} workflow={item.name} rules={gateRules} onSave={onSaveGateRules} onError={onError} />
+        <ToFramework
+          text={tr("Luật gate của workflow này: {n}. Đặt và sửa ở mục Framework.", {
+            n: gateRules.filter((r) => r.workflow === item.name && (r.repo === null || r.repo === repo)).length,
+          })}
+          part="gate"
+          go={onOpenFramework}
+        />
       )}
+    </Card>
+  );
+}
+
+const PART_LABEL: Record<FrameworkPart, string> = { workflow: "Workflow", role: "Role", repo: "Ghép repo", gate: "Luật gate" };
+
+/** A line that says where something is edited, with a button to go there. */
+function ToFramework({ text, part, go }: { text: string; part: FrameworkPart; go: (part: FrameworkPart) => void }) {
+  return (
+    <Card tone="dashed" className="flex flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground">
+      <span className="min-w-0 flex-1">{text}</span>
+      <Button type="button" size="xs" variant="outline" onClick={() => go(part)}>
+        {tr("Mở Framework › {part}", { part: tr(PART_LABEL[part]) })}
+      </Button>
     </Card>
   );
 }

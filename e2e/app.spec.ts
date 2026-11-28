@@ -4269,8 +4269,10 @@ const gateRun = (over: object = {}) => ({
 test("a rule declared in the Library holds a finished run at its gate", async ({ page }) => {
   await boot(page, { library: featureLibrary });
   await page.getByRole("button", { name: "Cài đặt" }).click();
-  await page.getByRole("button", { name: "Thư viện agent" }).click();
-  const detail = page.getByRole("region", { name: "feature", exact: true });
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Luật gate/ }).click();
+  await expect(page.getByLabel("Workflow của repo")).toContainText("feature");
+  const detail = page.getByRole("region", { name: "Luật gate" });
   await detail.getByRole("button", { name: "+ Thêm luật" }).click();
   await detail.getByLabel("Nhãn hiện trên thẻ").fill("Chờ duyệt kế hoạch");
   await detail.getByLabel(/Hiện dòng này/).fill("plan.summary");
@@ -4286,7 +4288,7 @@ test("a rule declared in the Library holds a finished run at its gate", async ({
   const saved = JSON.parse((await callsTo(page, "gates_save"))[0].args.json);
   expect(saved).toMatchObject([{ repo: "/r/app", workflow: "feature", field: "status", equals: "GATE1", show: "plan.summary", label: "Chờ duyệt kế hoạch" }]);
   expect(saved[0].actions).toEqual([{ label: "Duyệt", prompt: "duyệt {{runId}}" }]);
-  await expect(detail.getByRole("region", { name: "Luật gate" })).toContainText("Chờ duyệt kế hoạch");
+  await expect(detail).toContainText("Chờ duyệt kế hoạch");
 });
 
 test("a session at a gate waits in Cần bạn, its button types the prompt without sending it, and a newer prompt ends the gate", async ({ page }) => {
@@ -4350,20 +4352,37 @@ test("a gate's flow view shows its card and result, and a run with no matching r
   await expect(strip).toHaveCount(0, { timeout: 8000 });
 });
 
-async function openOwnLibrary(page: Page, kind: "Workflows" | "Agents") {
+async function openFramework(page: Page, part: "Workflow" | "Role" | "Ghép repo" | "Luật gate") {
   await page.getByRole("button", { name: "Cài đặt" }).click();
-  await page.getByRole("button", { name: "Thư viện agent" }).click();
-  await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "ikeTerm" }).click();
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
   await page
-    .getByRole("group", { name: "Loại" })
-    .getByRole("button", { name: new RegExp(`^${kind}`) })
+    .getByRole("group", { name: "Phần của Framework" })
+    .getByRole("button", { name: new RegExp(`^${part}`) })
     .click();
 }
+
+test("Settings has a Framework section that opens on Workflow; the agent library only shows and links to it", async ({ page }) => {
+  await boot(page, { library: featureLibrary });
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  const parts = page.getByRole("group", { name: "Phần của Framework" });
+  await expect(parts.getByRole("button", { name: /^Workflow/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(parts.getByRole("button", { name: /^Role/ })).toContainText("19");
+  await expect(page.getByRole("button", { name: "+ Workflow mới" })).toBeVisible();
+  // the library: ikeTerm's workflows are edited in Framework, and the link goes there on the right part
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Thư viện agent" }).click();
+  await expect(page.getByRole("region", { name: "Thư viện agent" })).toContainText("Chỉ xem");
+  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Agents/ }).click();
+  await expect(page.getByRole("region", { name: "Ghép role với agent của repo" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Mở Framework › Ghép repo" }).click();
+  await expect(parts.getByRole("button", { name: /^Ghép repo/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" })).toHaveAttribute("aria-current", "page");
+});
 const savedFramework = async (page: Page) => JSON.parse((await callsTo(page, "framework_save")).at(-1)!.args.json);
 
 test("ikeTerm's own library starts with the shipped roles and workflows, and an edited role is saved", async ({ page }) => {
   await boot(page);
-  await openOwnLibrary(page, "Agents");
+  await openFramework(page, "Role");
   const list = page.getByRole("list", { name: "Danh sách" });
   await expect(list.getByRole("button")).toHaveCount(19);
   await expect(list.getByRole("button", { name: /^QA \/ QC Engineer/ })).toBeVisible();
@@ -4380,7 +4399,7 @@ test("ikeTerm's own library starts with the shipped roles and workflows, and an 
 
 test("a workflow is stages of steps; an unsound one cannot be saved, and a sound one is", async ({ page }) => {
   await boot(page);
-  await openOwnLibrary(page, "Workflows");
+  await openFramework(page, "Workflow");
   await page.getByRole("button", { name: "+ Workflow mới" }).click();
   const editor = page.getByRole("region", { name: "Workflow mới" });
   await editor.getByLabel("Tên", { exact: true }).fill("Mini");
@@ -4411,7 +4430,7 @@ test("a workflow is stages of steps; an unsound one cannot be saved, and a sound
 
 test("the diagram and the form edit one workflow: a change in either shows in the other", async ({ page }) => {
   await boot(page);
-  await openOwnLibrary(page, "Workflows");
+  await openFramework(page, "Workflow");
   await page
     .getByRole("list", { name: "Danh sách" })
     .getByRole("button", { name: /^Bug fix, reproduction first/ })
@@ -4447,7 +4466,7 @@ test("the diagram and the form edit one workflow: a change in either shows in th
 
 test("dragging a stage node down the diagram reorders the stages", async ({ page }) => {
   await boot(page);
-  await openOwnLibrary(page, "Workflows");
+  await openFramework(page, "Workflow");
   await page
     .getByRole("list", { name: "Danh sách" })
     .getByRole("button", { name: /^Bug fix, reproduction first/ })
@@ -4473,11 +4492,8 @@ test("roles are bound to a repo's own agents by name, and the choice is saved pe
   const agent = (name: string) => ({ kind: "agent", name, description: "", whenToUse: null, phases: [], path: `/r/app/.claude/agents/${name}.md` });
   await boot(page, { library: { "/r/app": { items: [agent("qa-engineer"), agent("code-reviewer"), agent("solution-architect")], orchestration: null } } });
   await page.getByRole("button", { name: "Cài đặt" }).click();
-  await page.getByRole("button", { name: "Thư viện agent" }).click();
-  await page
-    .getByRole("group", { name: "Loại" })
-    .getByRole("button", { name: /^Agents/ })
-    .click();
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Ghép repo/ }).click();
   const table = page.getByRole("region", { name: "Ghép role với agent của repo" });
   await expect(table.getByRole("button", { name: "Gợi ý: qa-engineer" })).toBeVisible();
   await expect(table.getByRole("button", { name: "Gợi ý: code-reviewer" })).toBeVisible();
@@ -5593,7 +5609,9 @@ test("ikeTerm's Library lists its own skills, labels the one a job produced, and
     },
   });
   await openClaudeTab(page);
-  await openOwnLibrary(page, "Agents");
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("button", { name: "Thư viện agent" }).click();
+  await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "ikeTerm" }).click();
   await page
     .getByRole("group", { name: "Loại" })
     .getByRole("button", { name: /^Skills/ })
@@ -5632,7 +5650,7 @@ const skillLibs = {
 
 test("a role carries skills of ikeTerm's library or the global folder, chosen in its editor and saved with the framework", async ({ page }) => {
   await boot(page, { library: skillLibs });
-  await openOwnLibrary(page, "Agents");
+  await openFramework(page, "Role");
   await page
     .getByRole("list", { name: "Danh sách" })
     .getByRole("button", { name: /^Developer/ })
@@ -5654,11 +5672,8 @@ test("a role carries skills of ikeTerm's library or the global folder, chosen in
 test("a repo's own skills are given to roles in that repo's table only, and a role with no agent of the repo can have them", async ({ page }) => {
   await boot(page, { library: skillLibs });
   await page.getByRole("button", { name: "Cài đặt" }).click();
-  await page.getByRole("button", { name: "Thư viện agent" }).click();
-  await page
-    .getByRole("group", { name: "Loại" })
-    .getByRole("button", { name: /^Agents/ })
-    .click();
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Ghép repo/ }).click();
   const table = page.getByRole("region", { name: "Skill của repo cho từng role" });
   await expect(table).toContainText("Developer");
   await table

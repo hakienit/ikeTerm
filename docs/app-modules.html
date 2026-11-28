@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ikeTerm modules</title>
+<style>
+:root {
+  --bg: #fbfbfc; --fg: #17171b; --muted: #5d5d68; --line: #e3e3e8; --card: #ffffff;
+  --accent: #5b5bd6; --waiting: #b7791f; --busy: #2f9e62; --shell: #5b6ee1; --idle: #8a8a96;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f0f12; --fg: #ececf1; --muted: #9a9aa6; --line: #26262d; --card: #16161b;
+    --accent: #8b8cf6; --waiting: #f0a43a; --busy: #45c486; --shell: #7f8cf5; --idle: #8a8a96; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Geist", "Segoe UI", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 48px 16px 96px; }
+h1 { font-size: 34px; line-height: 1.2; margin: 0 0 8px; }
+h2 { font-size: 24px; margin: 56px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+h3 { font-size: 18px; margin: 28px 0 8px; }
+p, li { max-width: 72ch; }
+.lead { color: var(--muted); font-size: 18px; margin: 0 0 24px; }
+.mission { border-left: 3px solid var(--accent); padding: 12px 18px; background: var(--card); border-radius: 0 10px 10px 0; font-size: 18px; }
+nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 0; }
+nav a { color: var(--fg); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; background: var(--card); }
+nav a:hover { border-color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 16px 0; }
+.box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.box b { display: block; margin-bottom: 4px; }
+.box span { color: var(--muted); font-size: 14px; }
+figure { margin: 18px 0 8px; }
+figure img { width: 100%; height: auto; display: block; border-radius: 12px; border: 1px solid var(--line); }
+figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+ol.steps { padding-left: 22px; }
+ol.steps li { margin: 4px 0; }
+code { font: 0.9em ui-monospace, Menlo, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 12px 0; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
+.note { color: var(--muted); font-size: 14px; }
+.wrap { overflow-x: auto; }
+
+.flowbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 4px; }
+.flowbar select { font: inherit; font-size: 14px; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
+details.grp { border: 1px solid var(--line); border-radius: 12px; margin: 12px 0; background: var(--card); }
+details.grp > summary { cursor: pointer; padding: 12px 16px; font-weight: 600; font-size: 17px; }
+details.grp > summary small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+.flow { border-top: 1px solid var(--line); padding: 14px 16px; display: grid; gap: 6px; }
+.flow h4 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.flow h4 code { font-size: 12px; }
+.flow dl { margin: 0; display: grid; grid-template-columns: 96px 1fr; gap: 2px 12px; font-size: 14px; }
+.flow dt { color: var(--muted); }
+.flow dd { margin: 0; max-width: 78ch; }
+.flow .st { font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; }
+.flow dd.chot { color: var(--busy); }
+.flow[data-st="wait"] { box-shadow: inset 3px 0 var(--accent); }
+.flow[data-st="ok"] { box-shadow: inset 3px 0 var(--busy); }
+.flow[data-st="off"] { box-shadow: inset 3px 0 var(--waiting); }
+.flow[data-st="redo"] { box-shadow: inset 3px 0 #d6455d; }
+.ba { display: grid; gap: 12px; }
+.ba figure { margin: 4px 0; }
+.ba .tag { display: inline-block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 4px; }
+.e2e-none { color: var(--waiting); }
+@media (max-width: 640px) { .flow dl { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<h1>ikeTerm: tổng quan module</h1>
+<p class="lead">Bản đồ các module của app, module nào đã chia thành flow để làm lại spec, module nào đang chờ. Cập nhật 2026-11-28.</p>
+<div class="mission"><b>Cách làm chung:</b> mỗi module lớn có một file <code>docs/&lt;module&gt;.html</code> chia thành flow nhỏ. Mỗi flow: chốt spec, viết test trước, làm, chụp ảnh trước/sau có khung đỏ, anh duyệt, commit và push lên main.</div>
+
+<h2>Các module</h2>
+<div class="wrap"><table>
+<thead><tr><th>#</th><th>Module</th><th>Code</th><th>Gồm</th><th>Ước flow</th><th>Trạng thái</th></tr></thead>
+<tbody>
+<tr><td>0</td><td><b>Agents view</b></td><td><code>AgentsBoard</code>, <code>TasksView</code>, <code>QualityPanel</code>, <code>agents/</code></td><td>Board, Danh sách, flow một session, hội thoại, job và gate, chạy workflow, Bảng việc, Chất lượng</td><td>65</td><td><a href="agents-view.html">Xong: 65/65 đã duyệt</a></td></tr>
+<tr><td>1</td><td><b>Framework trong Cài đặt</b></td><td><code>settings/</code> (FrameworkPanel, WorkflowCanvas, StageEditor, GateRules, RoleBindings, RoleSkills, Library, Integrations)</td><td>Workflow, chặng, role, gate, skill, thư viện, tích hợp. Nơi tạo ra job và gate mà Agents view hiển thị.</td><td>48</td><td><a href="framework.html">Đang làm: A1 đã duyệt</a></td></tr>
+<tr><td>2</td><td><b>Source Control</b></td><td><code>changes/</code> (ChangesPanel, BranchBar, History, StashList, CompareDialog, RebaseDialog, MergeView, ConflictList)</td><td>Commit, sync, nhánh, stash, history, so sánh, rebase, merge, conflict. Đã có <a href="source-control-plan.html">kế hoạch theo bước</a>, chưa chia theo flow.</td><td>25–30</td><td>Chờ</td></tr>
+<tr><td>3</td><td><b>Terminal, tab, pane, Sidebar</b></td><td><code>TerminalView</code>, <code>NewPaneDialog</code>, <code>PaneDividers</code>, <code>JumpDialog</code>, <code>SessionsDialog</code>, <code>sidebar/</code></td><td>Mở tab, chia pane, nhảy tab, khôi phục phiên, gắn phiên nền, đổi tên, nhóm repo. Dùng hằng ngày.</td><td>20–25</td><td>Chờ</td></tr>
+<tr><td>4</td><td><b>Monitor</b></td><td><code>MonitorPanel</code>, <code>monitor-dialog/</code></td><td>Tạo monitor theo bước, tham số, chạy, xem kết quả.</td><td>10–12</td><td>Chờ</td></tr>
+<tr><td>5</td><td><b>Browser và Preview</b></td><td><code>BrowserPanel</code>, <code>preview/</code></td><td>Xem file, ảnh, media, trình duyệt nhúng.</td><td>8–10</td><td>Chờ</td></tr>
+</tbody></table></div>
+
+<h2>Để sau</h2>
+<ul>
+<li><b>Chat, AskPanel</b>: đã nằm trong nhóm C của Agents view.</li>
+<li><b>QuickActions, Quota/Usage, UpdateBanner</b>: nhỏ, ít flow.</li>
+<li><b>Cài đặt chung</b> (Giao diện, Tài khoản, Tuỳ chọn): ít flow, làm khi cần.</li>
+<li><b><code>design-system/</code>, <code>ui/</code></b>: thành phần nội bộ, không có flow người dùng.</li>
+</ul>
+
+<h2>Thứ tự và lý do</h2>
+<ol class="steps">
+<li><b>Framework</b> trước: Agents view hiển thị job, gate, role do Framework tạo ra. Spec ở đây sai thì Agents view chạy theo spec sai.</li>
+<li><b>Source Control</b>: nhiều thao tác git khó hoàn tác, cần chốt spec từng flow nhỏ.</li>
+<li><b>Terminal, tab, pane</b>: dùng nhiều nhất, đã có nhiều test, rủi ro thấp hơn.</li>
+<li><b>Monitor</b>, rồi <b>Browser và Preview</b>.</li>
+</ol>
+</main>
+</body>
+</html>

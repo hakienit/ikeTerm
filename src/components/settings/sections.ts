@@ -7,6 +7,7 @@ import {
   Info,
   Keyboard,
   Library,
+  Workflow,
   MessageSquareText,
   Palette,
   Plug,
@@ -24,6 +25,7 @@ export type Section =
   | "shortcuts"
   | "agent"
   | "accounts"
+  | "framework"
   | "library"
   | "usage"
   | "worktree"
@@ -55,10 +57,16 @@ export const GROUPS: { label: string; sections: { id: Section; label: string; ic
         description: "Token đã dùng, không phải tiền. Không có số quota còn lại. Ước lượng từ transcript của Claude Code.",
       },
       {
+        id: "framework",
+        label: "Framework",
+        icon: Workflow,
+        description: "Workflow và role của ikeTerm, cách ghép role với agent và skill của từng repo, và luật gate. Lưu trong dữ liệu của ikeTerm, không ghi vào repo.",
+      },
+      {
         id: "library",
         label: "Thư viện agent",
         icon: Library,
-        description: "Workflow, skill, agent, rule và MCP mà Claude Code dùng, theo repo, toàn máy và của ikeTerm. Chỉ xem: ikeTerm không sửa file của repo.",
+        description: "Workflow, skill, agent, rule và MCP mà Claude Code dùng, theo repo, toàn máy và của ikeTerm. Chỉ xem, trừ nhập và tạo skill của ikeTerm. Workflow, role và luật gate sửa ở mục Framework.",
       },
       { id: "worktree", label: "Worktree", icon: FolderGit2, description: "Nơi tạo worktree mới và lệnh chạy cho nó." },
       { id: "presets", label: "Preset", icon: TerminalSquare, description: "Loại tab trong menu +. Dấu nháy giữ khoảng trắng trong một tham số." },

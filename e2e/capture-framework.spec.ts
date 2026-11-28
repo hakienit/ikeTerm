@@ -1,0 +1,62 @@
+import { expect, test, type Page } from "@playwright/test";
+import { callsTo, installTauri } from "./mock";
+
+/**
+ * Not a test: it writes the screenshots in `docs/assets/framework/` that `docs/framework.html` shows.
+ * Real React app, fake Rust side (`mock.ts`). Run: `CAPTURE=1 npx playwright test capture-framework`.
+ * The same shot runs on an older checkout for the "before" image: SUF=-before OUT=<this repo>/docs/assets/framework.
+ */
+test.skip(!process.env.CAPTURE, "set CAPTURE=1 to regenerate docs/assets/framework");
+test.use({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 1.5 });
+const OUT = process.env.OUT ?? "docs/assets/framework";
+const SUF = process.env.SUF ?? "";
+
+const workflowItem = (name: string) => ({ kind: "workflow", name, description: "After approval. Args: { ticket }", whenToUse: null, phases: [], path: `/r/app/.claude/workflows/${name}.js` });
+const agentItem = (name: string) => ({ kind: "agent", name, description: "", whenToUse: null, phases: [], path: `/r/app/.claude/agents/${name}.md` });
+const LIBRARY = { "/r/app": { items: [workflowItem("feature"), agentItem("qa-engineer"), agentItem("code-reviewer")], orchestration: null } };
+
+async function settings(page: Page) {
+  await installTauri(page, { library: LIBRARY } as any);
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+}
+
+/** Red boxes around what a flow changed; a target the older code does not draw is skipped. */
+async function mark(page: Page, ...targets: ReturnType<Page["locator"]>[]) {
+  for (const t of targets) {
+    if (!(await t.count())) continue;
+    const b = (await t.first().boundingBox())!;
+    await page.evaluate((b) => {
+      const d = document.createElement("div");
+      Object.assign(d.style, { position: "fixed", left: `${b.x - 5}px`, top: `${b.y - 5}px`, width: `${b.width + 10}px`, height: `${b.height + 10}px`, border: "3px solid #ef4444", borderRadius: "10px", zIndex: "99999", pointerEvents: "none" });
+      document.body.append(d);
+    }, b);
+  }
+}
+
+test("a1 framework section", async ({ page }) => {
+  await settings(page);
+  const nav = page.getByRole("navigation", { name: "Mục cài đặt" });
+  const fw = nav.getByRole("button", { name: "Framework" });
+  if (await fw.count()) await fw.click();
+  else {
+    // before: ikeTerm's workflows were edited inside the agent library, under Phạm vi ikeTerm › Workflows
+    await nav.getByRole("button", { name: "Thư viện agent" }).click();
+    await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "ikeTerm" }).click();
+  }
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, fw, nav.getByRole("button", { name: "Thư viện agent" }).filter({ visible: true }), page.getByRole("group", { name: "Phần của Framework" }), page.getByRole("group", { name: "Phạm vi" }));
+  await page.screenshot({ path: `${OUT}/01-a1-section${SUF}.png` });
+});
+
+test("a1 library links to framework", async ({ page }) => {
+  await settings(page);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Thư viện agent" }).click();
+  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Agents/ }).click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("button", { name: /^Mở Framework/ }).locator(".."), page.getByRole("region", { name: "Ghép role với agent của repo" }));
+  await page.screenshot({ path: `${OUT}/02-a1-library${SUF}.png` });
+});

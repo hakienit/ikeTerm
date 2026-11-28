@@ -12,6 +12,7 @@ import type { GateRule } from "@/lib/gates";
 import { DesignSystemPage } from "@/components/design-system/DesignSystemPage";
 import { Integrations } from "@/components/settings/Integrations";
 import { LibrarySection } from "@/components/settings/Library";
+import { FrameworkSection, type FrameworkPart } from "@/components/settings/FrameworkSection";
 import type { Job } from "@/lib/jobs";
 import { AboutSection, NotificationsSection, ShortcutsSection, TerminalSection } from "@/components/settings/Prefs";
 import { GROUPS, SECTIONS, type Section } from "@/components/settings/sections";
@@ -84,6 +85,7 @@ export function SettingsPage({
   onStatusWrites,
 }: Props) {
   const [section, setSection] = useState<Section>(initialSection);
+  const [fwPart, setFwPart] = useState<FrameworkPart>("workflow");
   const [query, setQuery] = useState("");
   const [saved, setSaved] = useState(() => initial(config));
   const [form, setForm] = useState(saved);
@@ -162,12 +164,24 @@ export function SettingsPage({
         onRun={onRunWorkflow}
         onError={setError}
         gateRules={gateRules}
-        onSaveGateRules={onSaveGateRules}
+        framework={framework}
+        onOpenFramework={(part) => (setFwPart(part), setSection("framework"))}
+        jobs={jobs}
+        onNewSkill={onNewSkill}
+      />
+    ),
+    framework: (
+      <FrameworkSection
+        part={fwPart}
+        onPart={setFwPart}
+        repos={repos}
+        repo={repo}
         framework={framework}
         onSaveFramework={onSaveFramework}
         onRestoreFramework={onRestoreFramework}
-        jobs={jobs}
-        onNewSkill={onNewSkill}
+        gateRules={gateRules}
+        onSaveGateRules={onSaveGateRules}
+        onError={setError}
       />
     ),
     worktree: <WorktreeSection form={form} set={set} repo={repo} />,
@@ -183,7 +197,7 @@ export function SettingsPage({
       <section
         key={id}
         aria-labelledby={`settings-${id}`}
-        className={cn("flex flex-col gap-4", id !== "usage" && id !== "library" && id !== "design" && "[&:not(:has([data-setting-row]))]:hidden")}
+        className={cn("flex flex-col gap-4", id !== "usage" && id !== "library" && id !== "framework" && id !== "design" && "[&:not(:has([data-setting-row]))]:hidden")}
       >
         <header className="flex flex-col gap-1">
           <h2 id={`settings-${id}`} className="text-lg font-semibold">
@@ -265,10 +279,10 @@ export function SettingsPage({
                   className={cn(
                     "mx-auto flex flex-col gap-10 px-8 py-8 [&:not(:has([data-setting-row]))_[data-empty]]:block",
                     // the asset catalogue is a wall of pictures: it takes the width the other sections leave empty
-                    !searching && section === "library" ? "max-w-6xl" : "max-w-3xl",
+                    !searching && (section === "library" || section === "framework") ? "max-w-6xl" : "max-w-3xl",
                   )}
                 >
-                  {searching ? SECTIONS.filter((s) => s.id !== "library" && s.id !== "design").map((s) => sectionView(s.id)) : sectionView(section)}
+                  {searching ? SECTIONS.filter((s) => s.id !== "library" && s.id !== "framework" && s.id !== "design").map((s) => sectionView(s.id)) : sectionView(section)}
                   {searching && (
                     <p data-empty className="hidden text-sm text-muted-foreground">
                       {tr("Không có cài đặt nào khớp.")}

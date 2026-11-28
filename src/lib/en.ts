@@ -1096,8 +1096,9 @@ export const en: Record<string, string> = {
     "ikeTerm shows only the name and the kind of connection. The command, URL, arguments, environment and headers (which can hold a token) never leave your MCP server's config.",
   "Mở file": "Open file",
   "Thư viện agent": "Agent library",
-  "Workflow, skill, agent, rule và MCP mà Claude Code dùng, theo repo, toàn máy và của ikeTerm. Chỉ xem: ikeTerm không sửa file của repo.":
-    "The workflows, skills, agents, rules and MCP servers Claude Code uses, by repo, machine-wide and ikeTerm's own. Read only: ikeTerm does not edit a repo's files.",
+  "Workflow, skill, agent, rule và MCP mà Claude Code dùng, theo repo, toàn máy và của ikeTerm. Chỉ xem, trừ nhập và tạo skill của ikeTerm. Workflow, role và luật gate sửa ở mục Framework.": "Workflows, skills, agents, rules and MCP servers Claude Code uses, per repo, machine-wide and ikeTerm's own. View only, except importing and creating ikeTerm skills. Workflows, roles and gate rules are edited in the Framework section.",
+  "Workflow và role của ikeTerm, cách ghép role với agent và skill của từng repo, và luật gate. Lưu trong dữ liệu của ikeTerm, không ghi vào repo.": "ikeTerm's workflows and roles, how roles map to each repo's agents and skills, and gate rules. Kept in ikeTerm's data, never written into a repo.",
+  Framework: "Framework",
   'Workflow "{name}" không có trong worktree mới {path}: git không mang theo file bị bỏ qua. Thêm lệnh tạo lại nó vào "lệnh sau khi tạo worktree" trong Cài đặt.':
     'Workflow "{name}" is not in the new worktree {path}: git does not carry files it ignores. Add a command that recreates it to the "command after creating a worktree" in Settings.',
   Workflow: "Workflow",
@@ -1988,4 +1989,13 @@ export const en: Record<string, string> = {
   "Xuống dưới": "Move down",
   "Message mới cho {hash}": "New message for {hash}",
   "Xem tin cũ hơn": "Show older messages",
+  "Phần của Framework": "Framework part",
+  "Role": "Role",
+  "Ghép repo": "Repo mapping",
+  "Repo này không có workflow nào để đặt luật gate.": "This repo has no workflow to set gate rules on.",
+  "Ghép role của ikeTerm với agent và skill của repo này ở mục Framework.": "Map ikeTerm's roles to this repo's agents and skills in the Framework section.",
+  "Workflow của ikeTerm tạo và sửa ở mục Framework.": "ikeTerm's workflows are created and edited in the Framework section.",
+  "Role của ikeTerm tạo và sửa ở mục Framework.": "ikeTerm's roles are created and edited in the Framework section.",
+  "Luật gate của workflow này: {n}. Đặt và sửa ở mục Framework.": "Gate rules on this workflow: {n}. Set and edit them in the Framework section.",
+  "Mở Framework › {part}": "Open Framework › {part}",
 };
