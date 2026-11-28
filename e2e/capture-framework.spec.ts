@@ -159,3 +159,15 @@ test("a8 search finds workflows and roles", async ({ page }) => {
   await mark(page, hits, page.getByText("Không có cài đặt nào khớp.").filter({ visible: true }));
   await page.screenshot({ path: `${OUT}/09-a8-search${SUF}.png`, clip: { x: 0, y: 60, width: 1360, height: 420 } });
 });
+
+test("a9 leaving a draft asks", async ({ page }) => {
+  await settings(page);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Role/ }).click();
+  await page.getByRole("region", { name: "Product Owner" }).getByLabel("Chỉ dẫn").fill("Bản nháp chưa lưu");
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Developer/ }).click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, page.locator("[data-confirm]"), page.getByRole("region").filter({ has: page.getByLabel("Chỉ dẫn") }).locator("h3"));
+  await page.screenshot({ path: `${OUT}/10-a9-draft${SUF}.png` });
+});

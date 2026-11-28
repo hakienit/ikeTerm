@@ -4427,6 +4427,7 @@ test("an ikeTerm workflow runs from its editor in Framework: the run dialog open
   await expect(run).toHaveAttribute("title", "Lưu workflow trước khi chạy.");
   // a saved workflow runs ("Hủy" on an existing one is flow B6: here another workflow is picked)
   await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Merge request review/ }).click();
+  await answer(page, true); // the draft is let go
   await page.getByRole("region", { name: "Merge request review" }).getByRole("button", { name: "Chạy…" }).click();
   const dialog = page.getByRole("dialog", { name: "Chạy workflow" });
   await expect(dialog.getByRole("group", { name: "Nguồn workflow" }).getByRole("button", { name: "Của ikeTerm" })).toHaveAttribute("aria-pressed", "true");
@@ -4467,6 +4468,44 @@ test("searching Settings finds ikeTerm's workflows and roles by name, and a resu
   await expect(page.getByLabel("Tìm cài đặt")).toHaveValue("");
   await expect(page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Role/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("region", { name: "Security Engineer" })).toBeVisible();
+});
+
+test("every way of leaving an unsaved role, workflow or gate rule asks first, and Esc in a field only leaves the field", async ({ page }) => {
+  await boot(page, { library: featureLibrary });
+  await openFramework(page, "Role");
+  const list = page.getByRole("list", { name: "Danh sách" });
+  const po = page.getByRole("region", { name: "Product Owner" });
+  await po.getByLabel("Chỉ dẫn").fill("draft");
+  // Esc in a field: no question, still in Settings, the draft stays
+  await po.getByLabel("Chỉ dẫn").press("Escape");
+  await expect(page.locator("[data-confirm]")).toHaveCount(0);
+  await expect(po.getByLabel("Chỉ dẫn")).toHaveValue("draft");
+  // another item in the list
+  await list.getByRole("button", { name: /^Developer/ }).click();
+  expect(await answer(page, false)).toContain("Bỏ thay đổi chưa lưu của Product Owner?");
+  await expect(po.getByLabel("Chỉ dẫn")).toHaveValue("draft");
+  // another part, another section, Back
+  await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Workflow/ }).click();
+  await answer(page, false);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Thư viện agent" }).click();
+  await answer(page, false);
+  await page.getByRole("button", { name: "Quay lại" }).click();
+  await answer(page, false);
+  await expect(po.getByLabel("Chỉ dẫn")).toHaveValue("draft");
+  // letting it go moves on
+  await list.getByRole("button", { name: /^Developer/ }).click();
+  await answer(page, true);
+  await expect(page.getByRole("region", { name: "Developer" })).toBeVisible();
+  // no draft: no question
+  await list.getByRole("button", { name: /^Tech Lead/ }).click();
+  await expect(page.locator("[data-confirm]")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Tech Lead" })).toBeVisible();
+  // a gate rule being written counts too
+  await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Luật gate/ }).click();
+  await page.getByRole("region", { name: "Luật gate" }).getByRole("button", { name: "+ Thêm luật" }).click();
+  await page.keyboard.press("Escape");
+  expect(await answer(page, false)).toContain("Bỏ thay đổi chưa lưu");
+  await expect(page.getByRole("region", { name: "Framework", exact: true })).toBeVisible();
 });
 
 test("Settings has a Framework section that opens on Workflow; the agent library only shows and links to it", async ({ page }) => {

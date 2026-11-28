@@ -2005,4 +2005,6 @@ export const en: Record<string, string> = {
   "Chỉ hiện phần đầu của file. Mở file để xem hết.": "Only the start of the file is shown. Open the file to see all of it.",
   "Lưu workflow trước khi chạy.": "Save the workflow before running it.",
   "Sửa lỗi của workflow trước khi chạy.": "Fix the workflow's problems before running it.",
+  "Bỏ thay đổi chưa lưu của {name}?": "Discard the unsaved changes to {name}?",
+  "luật gate mới": "new gate rule",
 };

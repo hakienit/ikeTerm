@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { fillTemplate, pathGet, ruleMatches, type GateAction, type GateRule } from "@/lib/gates";
 import { tr } from "@/lib/i18n";
+import { useDraft } from "@/components/settings/draftGuard";
 
 const MAX_ACTIONS = 3;
 const newId = () => Math.random().toString(36).slice(2, 10);
@@ -45,6 +46,7 @@ export function GateRules({
   const mine = rules.filter((r) => r.workflow === workflow && (r.repo === repo || r.repo === null));
   const [draft, setDraft] = useState<Draft | null>(null);
   const [sample, setSample] = useState("");
+  useDraft(draft !== null, draft?.label.trim() || tr("luật gate mới"));
   const patch = (p: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...p } : d));
   const setAction = (i: number, p: Partial<GateAction>) => draft && patch({ actions: draft.actions.map((a, j) => (j === i ? { ...a, ...p } : a)) });
 

@@ -13,6 +13,7 @@ import { DesignSystemPage } from "@/components/design-system/DesignSystemPage";
 import { Integrations } from "@/components/settings/Integrations";
 import { LibrarySection } from "@/components/settings/Library";
 import { FrameworkSection, type FrameworkPart } from "@/components/settings/FrameworkSection";
+import { DraftGuardProvider, useDraftGuardRoot } from "@/components/settings/draftGuard";
 import type { Job } from "@/lib/jobs";
 import { AboutSection, NotificationsSection, ShortcutsSection, TerminalSection } from "@/components/settings/Prefs";
 import { GROUPS, SECTIONS, type Section } from "@/components/settings/sections";
@@ -89,6 +90,9 @@ export function SettingsPage({
 }: Props) {
   const [section, setSection] = useState<Section>(initialSection);
   const [fwPart, setFwPart] = useState<FrameworkPart>("workflow");
+  const guard = useDraftGuardRoot();
+  /** Runs a move that would drop an unsaved draft, once the user lets the draft go. */
+  const guarded = (move: () => void) => void guard.confirm().then((ok) => ok && move());
   /** A workflow or role a search result opens Framework on. */
   const [fwPick, setFwPick] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -113,6 +117,9 @@ export function SettingsPage({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
+        // Esc in a field only leaves the field
+        const t = e.target as HTMLElement | null;
+        if (t && (t.matches("input, textarea, select") || t.isContentEditable)) return t.blur();
         void leaveRef.current();
       }
     };
@@ -153,6 +160,7 @@ export function SettingsPage({
 
   async function leave() {
     if (busy) return;
+    if (!(await guard.confirm())) return;
     if (dirty && !(await confirmDialog(tr("Bỏ các thay đổi chưa lưu?"), { title: tr("Cài đặt"), kind: "warning" }))) return;
     onClose();
   }
@@ -174,7 +182,7 @@ export function SettingsPage({
         onError={setPanelError}
         gateRules={gateRules}
         framework={framework}
-        onOpenFramework={(part) => (setFwPart(part), setSection("framework"))}
+        onOpenFramework={(part) => guarded(() => (setFwPart(part), setSection("framework")))}
         jobs={jobs}
         onNewSkill={onNewSkill}
       />
@@ -182,7 +190,7 @@ export function SettingsPage({
     framework: (
       <FrameworkSection
         part={fwPart}
-        onPart={setFwPart}
+        onPart={(p) => guarded(() => setFwPart(p))}
         picked={fwPick}
         repos={repos}
         repo={repo}
@@ -230,6 +238,7 @@ export function SettingsPage({
   };
 
   return (
+    <DraftGuardProvider value={guard}>
     <section aria-label={tr("Cài đặt")} className="fixed inset-0 z-40 flex flex-col bg-background text-foreground">
       {/* Top strip: same height as the app's, holds the macOS window buttons and drags the window. */}
       <div data-tauri-drag-region className={cn("flex h-[48px] shrink-0 items-center gap-3 border-b bg-sidebar pr-4", isMac ? "pl-[96px]" : "pl-4")}>
@@ -251,7 +260,12 @@ export function SettingsPage({
               placeholder={tr("Tìm cài đặt")}
               className="pl-8"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                // the search draws other sections: an open editor goes away
+                if (!searching && v.trim()) guarded(() => setQuery(v));
+                else setQuery(v);
+              }}
             />
           </div>
           {GROUPS.map((g) => (
@@ -264,11 +278,13 @@ export function SettingsPage({
                   key={s.id}
                   type="button"
                   aria-current={!searching && s.id === section ? "page" : undefined}
-                  onClick={() => {
+                  onClick={() =>
+                    guarded(() => {
                     setQuery("");
                     setPanelError(null);
                     setSection(s.id);
-                  }}
+                  })
+                  }
                   className={cn(
                     "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
                     !searching && s.id === section && "bg-sidebar-accent text-foreground",
@@ -340,6 +356,7 @@ export function SettingsPage({
         )}
       </div>
     </section>
+    </DraftGuardProvider>
   );
 }
 

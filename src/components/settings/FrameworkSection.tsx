@@ -12,6 +12,7 @@ import type { GateRule } from "@/lib/gates";
 import { tr } from "@/lib/i18n";
 import { basename } from "@/lib/worktrees";
 import type { Library } from "@/types";
+import { useConfirmLeave } from "@/components/settings/draftGuard";
 
 export type FrameworkPart = "workflow" | "role" | "repo" | "gate";
 
@@ -45,6 +46,8 @@ export function FrameworkSection({ part, onPart, picked, repos, repo, framework,
   const [target, setTarget] = useState(repo && repos.includes(repo) ? repo : (repos[0] ?? ""));
   const [workflow, setWorkflow] = useState("");
   const perRepo = part === "repo" || part === "gate";
+  const confirmLeave = useConfirmLeave();
+  const guarded = (move: () => void) => void confirmLeave().then((ok) => ok && move());
 
   /** The picked repo's own agents, skills and workflows, for the repo parts. */
   const [lib, setLib] = useState<Library>(EMPTY);
@@ -94,9 +97,9 @@ export function FrameworkSection({ part, onPart, picked, repos, repo, framework,
         />
         {perRepo ? (
           <>
-            <PickSelect label={tr("Repo")} className="max-w-56" value={target} onChange={setTarget} options={repos.map((r) => [r, basename(r)] as const)} />
+            <PickSelect label={tr("Repo")} className="max-w-56" value={target} onChange={(v) => guarded(() => setTarget(v))} options={repos.map((r) => [r, basename(r)] as const)} />
             {part === "gate" && workflows.length > 0 && (
-              <PickSelect label={tr("Workflow của repo")} className="max-w-56" value={shownWorkflow} onChange={setWorkflow} options={workflows.map((w) => [w, w] as const)} />
+              <PickSelect label={tr("Workflow của repo")} className="max-w-56" value={shownWorkflow} onChange={(v) => guarded(() => setWorkflow(v))} options={workflows.map((w) => [w, w] as const)} />
             )}
           </>
         ) : (

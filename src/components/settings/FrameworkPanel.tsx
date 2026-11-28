@@ -11,6 +11,7 @@ import { WorkflowCanvas } from "@/components/settings/WorkflowCanvas";
 import { newId, workflowProblems, type Framework, type FrameworkWorkflow, type Role, type Stage } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { useConfirmLeave, useDraft } from "@/components/settings/draftGuard";
 
 type Kind = "workflow" | "agent";
 type Props = {
@@ -86,6 +87,8 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
   const current = all.find((i) => i.id === picked) ?? all[0];
   const hidden = current && !items.includes(current) && !role && !wf ? current : null;
   const run = (p: Promise<void>) => p.catch((e) => onError(String(e)));
+  const confirmLeave = useConfirmLeave();
+  const guarded = (move: () => void) => void confirmLeave().then((ok) => ok && move());
 
   // The form shows the draft being edited, else the picked item.
   const shownRole = role ?? (kind === "agent" ? (fw.roles.find((r) => r.id === current?.id) ?? null) : null);
@@ -114,10 +117,12 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
-          onClick={() => {
-            if (kind === "agent") (setWf(null), setRole(blankRole()));
-            else (setRole(null), setWf(blankWorkflow(fw.roles)));
-          }}
+          onClick={() =>
+            guarded(() => {
+              if (kind === "agent") (setWf(null), setRole(blankRole()));
+              else (setRole(null), setWf(blankWorkflow(fw.roles)));
+            })
+          }
         >
           {kind === "agent" ? tr("+ Role mới") : tr("+ Workflow mới")}
         </Button>
@@ -145,7 +150,7 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
                 variant="row"
                 size="row"
                 aria-current={i.id === current?.id}
-                onClick={() => (setRole(null), setWf(null), setPicked(i.id))}
+                onClick={() => i.id !== current?.id && guarded(() => (setRole(null), setWf(null), setPicked(i.id)))}
                 className={cn("flex flex-col items-stretch gap-0.5", i.id === current?.id && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]")}
               >
                 <span className="truncate text-(length:--text-compact) font-semibold">{i.name || tr("(chưa đặt tên)")}</span>
@@ -239,6 +244,7 @@ function RoleEditor({
   const set = (p: Partial<Role>) => setR((x) => ({ ...x, ...p }));
   const valid = r.name.trim() !== "" && r.instruction.trim() !== "";
   const dirty = JSON.stringify(r) !== JSON.stringify(initial);
+  useDraft(dirty || isNew, r.name || tr("Role mới"));
   return (
     <Card as="section" size="lg" aria-label={r.name || tr("Role mới")} className="flex min-w-0 flex-col gap-3">
       <h3 className="flex flex-wrap items-center gap-2 text-(length:--text-md) font-semibold">
@@ -364,6 +370,7 @@ function WorkflowEditor({
   const [view, setView] = useState<"form" | "diagram">("form");
   const [selectedStage, setSelectedStage] = useState<string | null>(null);
   const dirty = JSON.stringify(w) !== JSON.stringify(initial);
+  useDraft(dirty || isNew, w.name || tr("Workflow mới"));
   const problems = workflowProblems(w, roles, tr);
   const setStage = (i: number, p: Partial<Stage>) => setW((x) => ({ ...x, stages: x.stages.map((s, j) => (j === i ? { ...s, ...p } : s)) }));
   const move = (i: number, d: -1 | 1) =>
