@@ -68,6 +68,8 @@ export type Fake = {
   update?: { version: string; body?: string } | null;
   /** Makes `plugin:updater|check` reject, as when offline. */
   updateCheckFails?: boolean;
+  /** Makes `framework_save` reject with this message. */
+  frameworkSaveFails?: string | null;
   /** What `claude_version` answers. Default is a release the app was checked against. */
   claudeVersion?: { version: string; tested: boolean } | null;
   /** What `monitor_exec` and `claude_admin` print, by a regex over the joined command line. Unmatched commands print `[]` (`claude_admin`: nothing). */
@@ -461,7 +463,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       jobs_load: () => state.jobs ?? null,
       jobs_save: (a) => ((state.jobs = a.json), null),
       framework_load: () => state.framework ?? null,
-      framework_save: (a) => ((state.framework = a.json), null),
+      framework_save: (a) => {
+        if (state.frameworkSaveFails) throw state.frameworkSaveFails;
+        state.framework = a.json;
+        return null;
+      },
       gates_load: () => state.gateRules ?? null,
       gates_save: (a) => ((state.gateRules = a.json), null),
       library_list: (a) => state.library?.[a.scope === "global" ? "global" : a.scope === "iketerm" ? "iketerm" : a.repo] ?? { items: [], orchestration: null },

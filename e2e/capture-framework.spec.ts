@@ -15,8 +15,8 @@ const workflowItem = (name: string) => ({ kind: "workflow", name, description: "
 const agentItem = (name: string) => ({ kind: "agent", name, description: "Checks the build against the acceptance criteria", whenToUse: null, phases: [], path: `/r/app/.claude/agents/${name}.md` });
 const LIBRARY = { "/r/app": { items: [workflowItem("feature"), agentItem("qa-engineer"), agentItem("code-reviewer")], orchestration: null } };
 
-async function settings(page: Page, library: object = LIBRARY) {
-  await installTauri(page, { library } as any);
+async function settings(page: Page, library: object = LIBRARY, extra: object = {}) {
+  await installTauri(page, { library, ...extra } as any);
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
   await page.getByRole("button", { name: "Cài đặt" }).click();
@@ -125,4 +125,27 @@ test("a6 run an ikeTerm workflow", async ({ page }) => {
   await mark(page, editor.getByRole("button", { name: "Lưu workflow" }).locator(".."));
   const b = (await editor.getByRole("button", { name: "Lưu workflow" }).boundingBox())!;
   await page.screenshot({ path: `${OUT}/07-a6-run${SUF}.png`, clip: { x: 560, y: Math.max(0, b.y - 160), width: 800, height: 240 } });
+});
+
+test("a7 framework error", async ({ page }) => {
+  await settings(page, LIBRARY, { frameworkSaveFails: "Không ghi được framework.json: disk full" });
+  const nav = page.getByRole("navigation", { name: "Mục cài đặt" });
+  if (await nav.getByRole("button", { name: "Framework" }).count()) {
+    await nav.getByRole("button", { name: "Framework" }).click();
+    await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Role/ }).click();
+  } else {
+    await nav.getByRole("button", { name: "Thư viện agent" }).click();
+    await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "ikeTerm" }).click();
+    await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Agents/ }).click();
+  }
+  const editor = page.getByRole("region", { name: "Product Owner" });
+  await editor.getByLabel("Chỉ dẫn").fill("v2");
+  await editor.getByRole("button", { name: "Lưu role" }).click();
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  const alert = page.getByRole("alert").filter({ hasText: "disk full" });
+  // the old code shows it in the save bar at the bottom; the new one at the top of the section
+  if (await alert.count()) await alert.first().scrollIntoViewIfNeeded();
+  await mark(page, alert);
+  await page.screenshot({ path: `${OUT}/08-a7-error${SUF}.png` });
 });

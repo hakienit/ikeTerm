@@ -94,6 +94,9 @@ export function SettingsPage({
   const [form, setForm] = useState(saved);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** An error of the Framework or the library: shown in that section, not in the config save bar. */
+  const [panelError, setPanelError] = useState<string | null>(null);
+  const cleared = <A extends unknown[]>(f: (...a: A) => Promise<void>) => (...a: A) => f(...a).then(() => setPanelError(null));
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const dirty = JSON.stringify(form) !== JSON.stringify(saved);
   const invalid = problem(form.presets, form.snippets, form.maxBusy, form.claudeEnv);
@@ -116,7 +119,8 @@ export function SettingsPage({
   }, []);
 
   async function save() {
-    if (invalid || busy) return;
+    // only the save bar saves: a button of another section (Framework, the library) inside the form submits it too
+    if (invalid || busy || !dirty) return;
     setBusy(true);
     setError(null);
     try {
@@ -165,7 +169,7 @@ export function SettingsPage({
         repos={repos}
         repo={repo}
         onRun={onRunWorkflow}
-        onError={setError}
+        onError={setPanelError}
         gateRules={gateRules}
         framework={framework}
         onOpenFramework={(part) => (setFwPart(part), setSection("framework"))}
@@ -180,11 +184,11 @@ export function SettingsPage({
         repos={repos}
         repo={repo}
         framework={framework}
-        onSaveFramework={onSaveFramework}
-        onRestoreFramework={onRestoreFramework}
+        onSaveFramework={cleared(onSaveFramework)}
+        onRestoreFramework={cleared(onRestoreFramework)}
         gateRules={gateRules}
-        onSaveGateRules={onSaveGateRules}
-        onError={setError}
+        onSaveGateRules={cleared(onSaveGateRules)}
+        onError={setPanelError}
         onRunWorkflow={onRunOwnWorkflow}
       />
     ),
@@ -209,6 +213,14 @@ export function SettingsPage({
           </h2>
           <p className="text-sm text-muted-foreground">{tr(s.description)}</p>
         </header>
+        {panelError && (id === "library" || id === "framework") && (
+          <Alert variant="destructive" role="alert" className="flex items-start gap-2 py-2">
+            <AlertDescription className="min-w-0 flex-1 whitespace-pre-wrap">{panelError}</AlertDescription>
+            <Button type="button" size="xs" variant="ghost" onClick={() => setPanelError(null)}>
+              {tr("Đóng")}
+            </Button>
+          </Alert>
+        )}
         {body[id]}
       </section>
     );
@@ -251,6 +263,7 @@ export function SettingsPage({
                   aria-current={!searching && s.id === section ? "page" : undefined}
                   onClick={() => {
                     setQuery("");
+                    setPanelError(null);
                     setSection(s.id);
                   }}
                   className={cn(

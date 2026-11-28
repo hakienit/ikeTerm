@@ -4433,6 +4433,28 @@ test("an ikeTerm workflow runs from its editor in Framework: the run dialog open
   await expect(dialog.getByLabel("Workflow của ikeTerm")).toContainText("Merge request review");
 });
 
+test("a Framework error shows in the section with a close button, not in the config save bar, and a later save clears it", async ({ page }) => {
+  await boot(page, { frameworkSaveFails: "disk full" });
+  await openFramework(page, "Role");
+  const editor = page.getByRole("region", { name: "Product Owner" });
+  await editor.getByLabel("Chỉ dẫn").fill("v2");
+  await editor.getByRole("button", { name: "Lưu role" }).click();
+  const section = page.getByRole("region", { name: "Framework", exact: true });
+  const error = section.getByRole("alert").filter({ hasText: "disk full" });
+  await expect(error).toBeVisible();
+  // the config save bar is not involved, and a Framework button does not save config.json
+  await expect(page.getByRole("button", { name: "Bỏ thay đổi" })).toHaveCount(0);
+  expect((await callsTo(page, "save_config")).length).toBe(0);
+  await error.getByRole("button", { name: "Đóng" }).click();
+  await expect(error).toHaveCount(0);
+  // fails again, then a save that works clears it
+  await editor.getByRole("button", { name: "Lưu role" }).click();
+  await expect(section.getByRole("alert").filter({ hasText: "disk full" })).toBeVisible();
+  await setFake(page, { frameworkSaveFails: null });
+  await editor.getByRole("button", { name: "Lưu role" }).click();
+  await expect(section.getByRole("alert").filter({ hasText: "disk full" })).toHaveCount(0);
+});
+
 test("Settings has a Framework section that opens on Workflow; the agent library only shows and links to it", async ({ page }) => {
   await boot(page, { library: featureLibrary });
   await page.getByRole("button", { name: "Cài đặt" }).click();
