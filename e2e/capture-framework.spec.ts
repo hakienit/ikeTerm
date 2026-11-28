@@ -60,3 +60,14 @@ test("a1 library links to framework", async ({ page }) => {
   await mark(page, page.getByRole("button", { name: /^Mở Framework/ }).locator(".."), page.getByRole("region", { name: "Ghép role với agent của repo" }));
   await page.screenshot({ path: `${OUT}/02-a1-library${SUF}.png` });
 });
+
+test("a2 empty cells", async ({ page }) => {
+  await settings(page);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Thư viện agent" }).click();
+  await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "ikeTerm" }).click();
+  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^MCP/ }).click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("list", { name: "Danh sách" }));
+  await page.screenshot({ path: `${OUT}/03-a2-empty${SUF}.png`, clip: { x: 260, y: 60, width: 1100, height: 300 } });
+});

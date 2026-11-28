@@ -1086,8 +1086,9 @@ export const en: Record<string, string> = {
   Lọc: "Filter",
   "Lọc theo tên hoặc mô tả": "Filter by name or description",
   "Không mục nào khớp.": "No item matches.",
-  "Chưa có. Workflow, skill, agent, rule và MCP của ikeTerm tạo ở phần sau.":
-    "None yet. ikeTerm's own workflows, skills, agents, rules and MCP servers come later.",
+  "ikeTerm chưa có rule riêng. Rule của repo và của máy xem ở phạm vi Repo và Global.": "ikeTerm has no rules of its own. See a repo's and the machine's rules under the Repo and Global scopes.",
+  "ikeTerm chưa có MCP riêng. MCP server của tài khoản quản lý ở Cài đặt › Tích hợp › MCP.": "ikeTerm has no MCP servers of its own. The account's MCP servers are managed in Settings › Integrations › MCP.",
+  "Chưa có skill của ikeTerm. Tạo từ một việc, hoặc nhập từ phạm vi Global.": "ikeTerm has no skills yet. Make one from a piece of work, or import one from the Global scope.",
   "Không có mục nào.": "No items.",
   "chạy qua lead": "runs through the lead",
   "chạy trực tiếp": "runs directly",

@@ -4361,6 +4361,23 @@ async function openFramework(page: Page, part: "Workflow" | "Role" | "Ghép repo
     .click();
 }
 
+test("the library's ikeTerm Rules and MCP say ikeTerm has none of its own, and where MCP servers are managed", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("button", { name: "Thư viện agent" }).click();
+  await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "ikeTerm" }).click();
+  const kinds = page.getByRole("group", { name: "Loại" });
+  await expect(kinds.getByRole("button")).toHaveCount(5);
+  const list = page.getByRole("list", { name: "Danh sách" });
+  await kinds.getByRole("button", { name: /^Rules/ }).click();
+  await expect(list).toHaveText("ikeTerm chưa có rule riêng. Rule của repo và của máy xem ở phạm vi Repo và Global.");
+  await kinds.getByRole("button", { name: /^MCP/ }).click();
+  await expect(list).toHaveText("ikeTerm chưa có MCP riêng. MCP server của tài khoản quản lý ở Cài đặt › Tích hợp › MCP.");
+  await kinds.getByRole("button", { name: /^Skills/ }).click();
+  await expect(list).toContainText("Chưa có skill của ikeTerm. Tạo từ một việc, hoặc nhập từ phạm vi Global.");
+  await expect(page.getByText("tạo ở phần sau")).toHaveCount(0);
+});
+
 test("Settings has a Framework section that opens on Workflow; the agent library only shows and links to it", async ({ page }) => {
   await boot(page, { library: featureLibrary });
   await page.getByRole("button", { name: "Cài đặt" }).click();

@@ -187,9 +187,13 @@ export function LibrarySection({
               <li className="px-3 py-3 text-xs text-muted-foreground">
                 {query
                   ? tr("Không mục nào khớp.")
-                  : scope === "iketerm"
-                    ? tr("Chưa có. Workflow, skill, agent, rule và MCP của ikeTerm tạo ở phần sau.")
-                    : tr("Không có mục nào.")}
+                  : scope !== "iketerm"
+                    ? tr("Không có mục nào.")
+                    : kind === "rule"
+                      ? tr("ikeTerm chưa có rule riêng. Rule của repo và của máy xem ở phạm vi Repo và Global.")
+                      : kind === "mcp"
+                        ? tr("ikeTerm chưa có MCP riêng. MCP server của tài khoản quản lý ở Cài đặt › Tích hợp › MCP.")
+                        : tr("Chưa có skill của ikeTerm. Tạo từ một việc, hoặc nhập từ phạm vi Global.")}
               </li>
             )}
             {list.map((i) => (
