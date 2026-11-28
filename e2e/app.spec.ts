@@ -4395,6 +4395,27 @@ test("filtering Framework's list keeps the item being edited and its draft, and 
   await expect(list).not.toContainText("ẩn bởi bộ lọc");
 });
 
+test("a library item's file can be read in place, collapsed until asked, and opened in the default app; an MCP server shows no content (it may hold tokens)", async ({ page }) => {
+  const agent = { kind: "agent", name: "qa-engineer", description: "Checks the build", whenToUse: null, phases: [], path: "/r/app/.claude/agents/qa-engineer.md" };
+  const mcp = { kind: "mcp", name: "sentry", description: "http", whenToUse: null, phases: [], path: "/r/app/.mcp.json" };
+  await boot(page, { library: { "/r/app": { items: [agent, mcp], orchestration: null } } });
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("button", { name: "Thư viện agent" }).click();
+  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Agents/ }).click();
+  const detail = page.getByRole("region", { name: "qa-engineer" });
+  // nothing is read until the user opens it
+  expect((await callsTo(page, "preview_read")).length).toBe(0);
+  await detail.getByText("Nội dung", { exact: true }).click();
+  await expect(detail.getByRole("document", { name: "Nội dung file" })).toContainText("# Tạo lại flow");
+  expect((await callsTo(page, "preview_read")).map((c) => c.args.path)).toEqual(["/r/app/.claude/agents/qa-engineer.md"]);
+  await detail.getByRole("button", { name: "Mở file" }).click();
+  await expect.poll(async () => (await callsTo(page, "open_with")).map((c) => c.args.text)).toEqual(["/r/app/.claude/agents/qa-engineer.md"]);
+  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^MCP/ }).click();
+  const server = page.getByRole("region", { name: "sentry" });
+  await expect(server).toBeVisible();
+  await expect(server.getByText("Nội dung", { exact: true })).toHaveCount(0);
+});
+
 test("Settings has a Framework section that opens on Workflow; the agent library only shows and links to it", async ({ page }) => {
   await boot(page, { library: featureLibrary });
   await page.getByRole("button", { name: "Cài đặt" }).click();

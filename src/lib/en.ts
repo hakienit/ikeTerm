@@ -2000,4 +2000,7 @@ export const en: Record<string, string> = {
   "Luật gate của workflow này: {n}. Đặt và sửa ở mục Framework.": "Gate rules on this workflow: {n}. Set and edit them in the Framework section.",
   "Mở Framework › {part}": "Open Framework › {part}",
   "Đang sửa: {name} (ẩn bởi bộ lọc)": "Editing: {name} (hidden by the filter)",
+  "File này không phải dạng chữ.": "This file is not text.",
+  "Nội dung file": "File content",
+  "Chỉ hiện phần đầu của file. Mở file để xem hết.": "Only the start of the file is shown. Open the file to see all of it.",
 };

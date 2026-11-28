@@ -353,6 +353,7 @@ function Detail({
         <dt className="text-muted-foreground">{tr("File nguồn")}</dt>
         <dd className="font-mono text-(length:--text-caption) break-all">{item.path}</dd>
       </dl>
+      {item.kind !== "mcp" && <FileText key={item.path} path={item.path} />}
       {item.kind === "mcp" && (
         <p className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs text-muted-foreground">
           {tr(
@@ -398,5 +399,42 @@ function ToFramework({ text, part, go }: { text: string; part: FrameworkPart; go
         {tr("Mở Framework › {part}", { part: tr(PART_LABEL[part]) })}
       </Button>
     </Card>
+  );
+}
+
+type FileInfo = { text: string | null; truncated: boolean };
+
+/** The item's file, read only when the user opens it. MCP servers have none: their config may hold tokens. */
+function FileText({ path }: { path: string }) {
+  const [file, setFile] = useState<FileInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => {
+    if (file || error) return;
+    invoke<FileInfo>("preview_read", { path }).then(setFile, (e) => setError(String(e)));
+  };
+  return (
+    <details className="text-xs" onToggle={(e) => e.currentTarget.open && load()}>
+      <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">{tr("Nội dung")}</summary>
+      <div className="mt-2">
+        {error ? (
+          <p className="text-destructive">{error}</p>
+        ) : !file ? (
+          <p className="text-muted-foreground">{tr("Đang đọc…")}</p>
+        ) : file.text === null ? (
+          <p className="text-muted-foreground">{tr("File này không phải dạng chữ.")}</p>
+        ) : (
+          <>
+            <pre
+              role="document"
+              aria-label={tr("Nội dung file")}
+              className="max-h-96 overflow-auto rounded-lg bg-muted/40 p-3 font-mono text-(length:--text-caption) whitespace-pre-wrap"
+            >
+              {file.text}
+            </pre>
+            {file.truncated && <p className="mt-1 text-muted-foreground">{tr("Chỉ hiện phần đầu của file. Mở file để xem hết.")}</p>}
+          </>
+        )}
+      </div>
+    </details>
   );
 }

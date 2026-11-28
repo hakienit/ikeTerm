@@ -12,7 +12,7 @@ const OUT = process.env.OUT ?? "docs/assets/framework";
 const SUF = process.env.SUF ?? "";
 
 const workflowItem = (name: string) => ({ kind: "workflow", name, description: "After approval. Args: { ticket }", whenToUse: null, phases: [], path: `/r/app/.claude/workflows/${name}.js` });
-const agentItem = (name: string) => ({ kind: "agent", name, description: "", whenToUse: null, phases: [], path: `/r/app/.claude/agents/${name}.md` });
+const agentItem = (name: string) => ({ kind: "agent", name, description: "Checks the build against the acceptance criteria", whenToUse: null, phases: [], path: `/r/app/.claude/agents/${name}.md` });
 const LIBRARY = { "/r/app": { items: [workflowItem("feature"), agentItem("qa-engineer"), agentItem("code-reviewer")], orchestration: null } };
 
 async function settings(page: Page) {
@@ -86,4 +86,17 @@ test("a3 filter keeps the edited item", async ({ page }) => {
   await page.mouse.move(1, 1);
   await mark(page, page.getByRole("list", { name: "Danh sách" }), page.getByRole("region").filter({ has: page.getByLabel("Chỉ dẫn") }).locator("h3"));
   await page.screenshot({ path: `${OUT}/04-a3-filter${SUF}.png`, clip: { x: 260, y: 60, width: 1100, height: 420 } });
+});
+
+test("a4 item content", async ({ page }) => {
+  await settings(page);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Thư viện agent" }).click();
+  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Agents/ }).click();
+  const detail = page.getByRole("region", { name: "qa-engineer" });
+  const summary = detail.getByText("Nội dung", { exact: true });
+  if (await summary.count()) await summary.click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, detail.locator("details"), detail.getByRole("button", { name: "Mở file" }));
+  await page.screenshot({ path: `${OUT}/05-a4-content${SUF}.png`, clip: { x: 260, y: 60, width: 1100, height: 560 } });
 });
