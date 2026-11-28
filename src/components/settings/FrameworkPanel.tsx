@@ -70,14 +70,17 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
   const [role, setRole] = useState<Role | null>(null);
   const [wf, setWf] = useState<FrameworkWorkflow | null>(null);
   const q = query.trim().toLowerCase();
-  const items = useMemo(() => {
-    const src =
+  const all = useMemo(
+    () =>
       kind === "agent"
         ? fw.roles.map((r) => ({ id: r.id, name: r.name, text: r.summary }))
-        : fw.workflows.map((w) => ({ id: w.id, name: w.name, text: w.description }));
-    return src.filter((i) => !q || `${i.name} ${i.text}`.toLowerCase().includes(q));
-  }, [fw, kind, q]);
-  const current = items.find((i) => i.id === picked) ?? items[0];
+        : fw.workflows.map((w) => ({ id: w.id, name: w.name, text: w.description })),
+    [fw, kind],
+  );
+  const items = all.filter((i) => !q || `${i.name} ${i.text}`.toLowerCase().includes(q));
+  // The filter only narrows the list: the editor keeps the item (and its draft) it shows.
+  const current = all.find((i) => i.id === picked) ?? all[0];
+  const hidden = current && !items.includes(current) && !role && !wf ? current : null;
   const run = (p: Promise<void>) => p.catch((e) => onError(String(e)));
 
   // The form shows the draft being edited, else the picked item.
@@ -125,6 +128,11 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
       </div>
       <div className="grid grid-cols-[minmax(14rem,19rem)_1fr] items-start gap-3 max-md:grid-cols-1">
         <Card as="ul" className="overflow-hidden" aria-label={tr("Danh sách")}>
+          {hidden && (
+            <li className="border-b bg-muted/70 px-3 py-2 text-xs text-muted-foreground shadow-[inset_2px_0_var(--color-ring)]">
+              {tr("Đang sửa: {name} (ẩn bởi bộ lọc)", { name: hidden.name || tr("(chưa đặt tên)") })}
+            </li>
+          )}
           {items.length === 0 && <li className="px-3 py-3 text-xs text-muted-foreground">{q ? tr("Không mục nào khớp.") : tr("Không có mục nào.")}</li>}
           {items.map((i) => (
             <li key={i.id} className="border-b last:border-b-0">

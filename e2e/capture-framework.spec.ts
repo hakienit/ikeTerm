@@ -71,3 +71,19 @@ test("a2 empty cells", async ({ page }) => {
   await mark(page, page.getByRole("list", { name: "Danh sách" }));
   await page.screenshot({ path: `${OUT}/03-a2-empty${SUF}.png`, clip: { x: 260, y: 60, width: 1100, height: 300 } });
 });
+
+test("a3 filter keeps the edited item", async ({ page }) => {
+  await settings(page);
+  const nav = page.getByRole("navigation", { name: "Mục cài đặt" });
+  if (await nav.getByRole("button", { name: "Framework" }).count()) {
+    await nav.getByRole("button", { name: "Framework" }).click();
+    await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Role/ }).click();
+  }
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^QA \/ QC Engineer/ }).click();
+  await page.getByLabel("Chỉ dẫn").fill("Bản nháp chưa lưu");
+  await page.getByLabel("Lọc").fill("Developer");
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("list", { name: "Danh sách" }), page.getByRole("region").filter({ has: page.getByLabel("Chỉ dẫn") }).locator("h3"));
+  await page.screenshot({ path: `${OUT}/04-a3-filter${SUF}.png`, clip: { x: 260, y: 60, width: 1100, height: 420 } });
+});

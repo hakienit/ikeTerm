@@ -4378,6 +4378,23 @@ test("the library's ikeTerm Rules and MCP say ikeTerm has none of its own, and w
   await expect(page.getByText("tạo ở phần sau")).toHaveCount(0);
 });
 
+test("filtering Framework's list keeps the item being edited and its draft, and says it is hidden by the filter", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Role");
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^QA \/ QC Engineer/ }).click();
+  const editor = page.getByRole("region", { name: "QA / QC Engineer" });
+  await editor.getByLabel("Chỉ dẫn").fill("Draft text");
+  await page.getByLabel("Lọc").fill("Developer");
+  const list = page.getByRole("list", { name: "Danh sách" });
+  await expect(list.getByRole("button", { name: /^Developer/ })).toBeVisible();
+  await expect(list).toContainText("Đang sửa: QA / QC Engineer (ẩn bởi bộ lọc)");
+  await expect(editor.getByLabel("Chỉ dẫn")).toHaveValue("Draft text");
+  // filtering never moves the editor; picking a row does
+  await page.getByLabel("Lọc").fill("");
+  await expect(editor.getByLabel("Chỉ dẫn")).toHaveValue("Draft text");
+  await expect(list).not.toContainText("ẩn bởi bộ lọc");
+});
+
 test("Settings has a Framework section that opens on Workflow; the agent library only shows and links to it", async ({ page }) => {
   await boot(page, { library: featureLibrary });
   await page.getByRole("button", { name: "Cài đặt" }).click();

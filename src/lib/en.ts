@@ -1999,4 +1999,5 @@ export const en: Record<string, string> = {
   "Role của ikeTerm tạo và sửa ở mục Framework.": "ikeTerm's roles are created and edited in the Framework section.",
   "Luật gate của workflow này: {n}. Đặt và sửa ở mục Framework.": "Gate rules on this workflow: {n}. Set and edit them in the Framework section.",
   "Mở Framework › {part}": "Open Framework › {part}",
+  "Đang sửa: {name} (ẩn bởi bộ lọc)": "Editing: {name} (hidden by the filter)",
 };
