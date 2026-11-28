@@ -149,3 +149,13 @@ test("a7 framework error", async ({ page }) => {
   await mark(page, alert);
   await page.screenshot({ path: `${OUT}/08-a7-error${SUF}.png` });
 });
+
+test("a8 search finds workflows and roles", async ({ page }) => {
+  await settings(page);
+  await page.getByLabel("Tìm cài đặt").fill("security");
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  const hits = page.getByRole("region", { name: "Framework", exact: true });
+  await mark(page, hits, page.getByText("Không có cài đặt nào khớp.").filter({ visible: true }));
+  await page.screenshot({ path: `${OUT}/09-a8-search${SUF}.png`, clip: { x: 0, y: 60, width: 1360, height: 420 } });
+});

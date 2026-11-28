@@ -4455,6 +4455,20 @@ test("a Framework error shows in the section with a close button, not in the con
   await expect(section.getByRole("alert").filter({ hasText: "disk full" })).toHaveCount(0);
 });
 
+test("searching Settings finds ikeTerm's workflows and roles by name, and a result opens it in Framework", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByLabel("Tìm cài đặt").fill("security");
+  const hits = page.getByRole("region", { name: "Framework" });
+  await expect(hits.getByRole("button", { name: /^Workflow · Security review and threat model/ })).toBeVisible();
+  await expect(hits.getByRole("button", { name: /^Role · Security Engineer/ })).toBeVisible();
+  await expect(page.getByText("Không có cài đặt nào khớp.")).toBeHidden();
+  await hits.getByRole("button", { name: /^Role · Security Engineer/ }).click();
+  await expect(page.getByLabel("Tìm cài đặt")).toHaveValue("");
+  await expect(page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Role/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("region", { name: "Security Engineer" })).toBeVisible();
+});
+
 test("Settings has a Framework section that opens on Workflow; the agent library only shows and links to it", async ({ page }) => {
   await boot(page, { library: featureLibrary });
   await page.getByRole("button", { name: "Cài đặt" }).click();

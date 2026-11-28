@@ -18,6 +18,8 @@ export type FrameworkPart = "workflow" | "role" | "repo" | "gate";
 type Props = {
   part: FrameworkPart;
   onPart: (part: FrameworkPart) => void;
+  /** The workflow or role to open on (a Settings search result). */
+  picked?: string | null;
   repos: string[];
   /** The repo picked in the sidebar: the repo parts open on it. */
   repo: string | null;
@@ -38,7 +40,7 @@ const names = (lib: Library, kind: string) => lib.items.filter((i) => i.kind ===
  * ikeTerm's own framework: its workflows and roles, how roles map to each repo's agents and skills, and the gate rules
  * on a repo's workflows. All of it is kept in ikeTerm's data folder; nothing is written into a repo.
  */
-export function FrameworkSection({ part, onPart, repos, repo, framework, onSaveFramework, onRestoreFramework, gateRules, onSaveGateRules, onError, onRunWorkflow }: Props) {
+export function FrameworkSection({ part, onPart, picked, repos, repo, framework, onSaveFramework, onRestoreFramework, gateRules, onSaveGateRules, onError, onRunWorkflow }: Props) {
   const [query, setQuery] = useState("");
   const [target, setTarget] = useState(repo && repos.includes(repo) ? repo : (repos[0] ?? ""));
   const [workflow, setWorkflow] = useState("");
@@ -112,6 +114,7 @@ export function FrameworkSection({ part, onPart, repos, repo, framework, onSaveF
         <FrameworkPanel
           fw={framework}
           kind={part === "workflow" ? "workflow" : "agent"}
+          initialPicked={picked ?? null}
           query={query}
           mcpNames={mcpNames}
           skillChoices={skillChoices}

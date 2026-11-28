@@ -26,6 +26,8 @@ type Props = {
   onError: (message: string) => void;
   /** Opens the run dialog on a saved workflow of ikeTerm. */
   onRun?: (workflowId: string) => void;
+  /** The item to open on. */
+  initialPicked?: string | null;
 };
 
 const field = "grid gap-1 text-xs text-muted-foreground";
@@ -67,8 +69,8 @@ const list = (text: string) =>
  * and its task) run one after another or at once, automatically as one Workflow script or on the user's click, with an
  * optional fix loop and an optional gate the user approves. A saved workflow runs from here through the same run dialog.
  */
-export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, restore, onError, onRun }: Props) {
-  const [picked, setPicked] = useState<string | null>(null);
+export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, restore, onError, onRun, initialPicked = null }: Props) {
+  const [picked, setPicked] = useState<string | null>(initialPicked);
   const [role, setRole] = useState<Role | null>(null);
   const [wf, setWf] = useState<FrameworkWorkflow | null>(null);
   const q = query.trim().toLowerCase();

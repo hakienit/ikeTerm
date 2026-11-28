@@ -89,6 +89,8 @@ export function SettingsPage({
 }: Props) {
   const [section, setSection] = useState<Section>(initialSection);
   const [fwPart, setFwPart] = useState<FrameworkPart>("workflow");
+  /** A workflow or role a search result opens Framework on. */
+  const [fwPick, setFwPick] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [saved, setSaved] = useState(() => initial(config));
   const [form, setForm] = useState(saved);
@@ -181,6 +183,7 @@ export function SettingsPage({
       <FrameworkSection
         part={fwPart}
         onPart={setFwPart}
+        picked={fwPick}
         repos={repos}
         repo={repo}
         framework={framework}
@@ -299,6 +302,13 @@ export function SettingsPage({
                     !searching && (section === "library" || section === "framework") ? "max-w-6xl" : "max-w-3xl",
                   )}
                 >
+                  {searching && (
+                    <FrameworkHits
+                      query={query.trim()}
+                      framework={framework}
+                      open={(part, id) => (setQuery(""), setPanelError(null), setFwPart(part), setFwPick(id), setSection("framework"))}
+                    />
+                  )}
                   {searching ? SECTIONS.filter((s) => s.id !== "library" && s.id !== "framework" && s.id !== "design").map((s) => sectionView(s.id)) : sectionView(section)}
                   {searching && (
                     <p data-empty className="hidden text-sm text-muted-foreground">
@@ -329,6 +339,33 @@ export function SettingsPage({
           </form>
         )}
       </div>
+    </section>
+  );
+}
+
+/** ikeTerm's workflows and roles whose name or description matches a Settings search; a result opens it in Framework. */
+function FrameworkHits({ query, framework, open }: { query: string; framework: Framework; open: (part: FrameworkPart, id: string) => void }) {
+  const q = query.toLowerCase();
+  const match = (name: string, text: string) => `${name} ${text}`.toLowerCase().includes(q);
+  const hits = [
+    ...framework.workflows.filter((w) => match(w.name, w.description)).map((w) => ({ part: "workflow" as const, id: w.id, name: w.name, kind: tr("Workflow") })),
+    ...framework.roles.filter((r) => match(r.name, r.summary)).map((r) => ({ part: "role" as const, id: r.id, name: r.name, kind: tr("Role") })),
+  ];
+  if (hits.length === 0) return null;
+  return (
+    <section aria-labelledby="settings-search-framework" className="flex flex-col gap-2">
+      <h2 id="settings-search-framework" className="text-lg font-semibold">
+        {tr("Framework")}
+      </h2>
+      <ul className="flex flex-col overflow-hidden rounded-lg border">
+        {hits.map((h) => (
+          <li key={h.part + h.id} data-setting-row className="border-b last:border-b-0">
+            <Button type="button" variant="row" size="row" className="w-full justify-start gap-2 px-4 py-2.5 text-sm" onClick={() => open(h.part, h.id)}>
+              <span className="text-muted-foreground">{h.kind} ·</span> {h.name}
+            </Button>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
