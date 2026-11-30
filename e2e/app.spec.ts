@@ -3581,6 +3581,23 @@ test("a monitor set to the inbox holds its events until the user sends them", as
   expect((await callsTo(page, "pty_write"))[0].args.data).toContain("- Mới: #8 Wrong total\n  u8");
 });
 
+test("deleting a monitor asks first and says how many inbox events go with it", async ({ page }) => {
+  const monitor = { id: "m1", name: "Bug của tôi", repo: "/r/app", kind: "issue", tool: "gitlab", params: { events: "new" }, everySec: 120, on: false, target: null, deliver: "inbox", whenClosed: "hold", template: "{{events}}" };
+  const item = (id: string) => ({ id, monitorId: "m1", at: Date.now(), lines: [{ text: id }], prompt: id });
+  await boot(page, { monitorsJson: JSON.stringify({ monitors: [monitor], snapshots: { m1: {} }, lastRun: {}, errors: {}, events: [], inbox: [item("i1"), item("i2")] }) });
+  await page.getByRole("button", { name: /^Monitor/ }).first().click();
+  const panel = page.getByRole("complementary", { name: "Monitor" });
+  await panel.getByRole("button", { name: /Thao tác cho/ }).click();
+  await page.getByRole("menuitem", { name: "Xoá" }).click();
+  expect(await answer(page, false)).toContain("2 sự kiện trong hộp thư");
+  await expect(panel.getByText("Bug của tôi")).toBeVisible();
+  await panel.getByRole("button", { name: /Thao tác cho/ }).click();
+  await page.getByRole("menuitem", { name: "Xoá" }).click();
+  await answer(page, true);
+  await expect(panel.getByText("Bug của tôi")).toHaveCount(0);
+  await expect.poll(async () => JSON.parse((await callsTo(page, "monitors_save")).at(-1)?.args.json ?? "{}").monitors?.length).toBe(0);
+});
+
 test("the monitor's events and inbox are grouped by day, and the inbox can be marked read all at once", async ({ page }) => {
   const monitor = {
     id: "m1",

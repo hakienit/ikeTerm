@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitor</title>
+<style>
+:root {
+  --bg: #fbfbfc; --fg: #17171b; --muted: #5d5d68; --line: #e3e3e8; --card: #ffffff;
+  --accent: #5b5bd6; --waiting: #b7791f; --busy: #2f9e62; --shell: #5b6ee1; --idle: #8a8a96;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f0f12; --fg: #ececf1; --muted: #9a9aa6; --line: #26262d; --card: #16161b;
+    --accent: #8b8cf6; --waiting: #f0a43a; --busy: #45c486; --shell: #7f8cf5; --idle: #8a8a96; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Geist", "Segoe UI", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 48px 16px 96px; }
+h1 { font-size: 34px; line-height: 1.2; margin: 0 0 8px; }
+h2 { font-size: 24px; margin: 56px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+h3 { font-size: 18px; margin: 28px 0 8px; }
+p, li { max-width: 72ch; }
+.lead { color: var(--muted); font-size: 18px; margin: 0 0 24px; }
+.mission { border-left: 3px solid var(--accent); padding: 12px 18px; background: var(--card); border-radius: 0 10px 10px 0; font-size: 18px; }
+nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 0; }
+nav a { color: var(--fg); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; background: var(--card); }
+nav a:hover { border-color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 16px 0; }
+.box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.box b { display: block; margin-bottom: 4px; }
+.box span { color: var(--muted); font-size: 14px; }
+figure { margin: 18px 0 8px; }
+figure img { width: 100%; height: auto; display: block; border-radius: 12px; border: 1px solid var(--line); }
+figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+ol.steps { padding-left: 22px; }
+ol.steps li { margin: 4px 0; }
+code { font: 0.9em ui-monospace, Menlo, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 12px 0; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
+.note { color: var(--muted); font-size: 14px; }
+.wrap { overflow-x: auto; }
+
+.flowbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 4px; }
+.flowbar select { font: inherit; font-size: 14px; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
+details.grp { border: 1px solid var(--line); border-radius: 12px; margin: 12px 0; background: var(--card); }
+details.grp > summary { cursor: pointer; padding: 12px 16px; font-weight: 600; font-size: 17px; }
+details.grp > summary small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+.flow { border-top: 1px solid var(--line); padding: 14px 16px; display: grid; gap: 6px; }
+.flow h4 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.flow h4 code { font-size: 12px; }
+.flow dl { margin: 0; display: grid; grid-template-columns: 96px 1fr; gap: 2px 12px; font-size: 14px; }
+.flow dt { color: var(--muted); }
+.flow dd { margin: 0; max-width: 78ch; }
+.flow .st { font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; }
+.flow dd.chot { color: var(--busy); }
+.flow[data-st="wait"] { box-shadow: inset 3px 0 var(--accent); }
+.flow[data-st="ok"] { box-shadow: inset 3px 0 var(--busy); }
+.flow[data-st="off"] { box-shadow: inset 3px 0 var(--waiting); }
+.flow[data-st="redo"] { box-shadow: inset 3px 0 #d6455d; }
+.ba { display: grid; gap: 12px; }
+.ba figure { margin: 4px 0; }
+.ba .tag { display: inline-block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 4px; }
+.e2e-none { color: var(--waiting); }
+@media (max-width: 640px) { .flow dl { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Monitor</h1>
+<p class="lead">Theo dõi CI, issue, agent… theo chu kỳ; sự kiện gửi vào tab Claude hoặc giữ trong hộp thư. <a href="app-modules.html">← Tổng quan module</a></p>
+<div class="mission"><b>Sứ mệnh:</b> không bỏ lỡ sự kiện, không mất sự kiện, sự kiện đến tab Claude luôn là dữ liệu, không phải lệnh.</div>
+<h2>Hiện trạng</h2>
+<ul>
+<li>Code ở <code>src/components/MonitorPanel.tsx</code>, <code>src/components/monitor-dialog/</code>, <code>src/lib/useMonitors.ts</code>, <code>src/lib/monitor*.ts</code>.</li>
+<li>Phần lớn flow có test e2e. Sự kiện gửi vào tab Claude được bọc trong khối dữ liệu, không phải lệnh.</li>
+<li>Lỗi thật: "Xoá" monitor xoá ngay, không hỏi, và xoá luôn sự kiện của nó trong hộp thư (B9; MonitorPanel.tsx:513, useMonitors.ts:214).</li>
+</ul>
+<h2 id="flows">Các flow</h2>
+<p>Mỗi flow: chốt spec, viết test trước, làm, chụp ảnh trước/sau có khung đỏ, anh duyệt, commit và push lên main. "Kế hoạch" là đề xuất của Claude, chờ anh chốt.</p>
+<div class="flowbar"><select id="flt" aria-label="Lọc theo trạng thái"><option value="">Tất cả</option><option value="none">Chưa làm</option><option value="wait">Chờ duyệt</option><option value="ok">Đã duyệt</option></select><span id="cnt" class="note"></span></div>
+<div id="flowlist"></div>
+</main>
+<script>
+const GROUPS = [["A", "Panel Control"], ["B", "Monitor List"], ["C", "Create/Edit Wizard"], ["D", "Events Viewer"], ["E", "Inbox Manager"]];
+// [id, tên, kích hoạt, hiện tại, test, cần chốt, đã chốt, thay đổi, duyệt, ảnh]
+const FLOWS = [
+["A1", "Open Monitor panel", "Button \"Monitor\" in sidebar or view", "Opens right panel showing monitor list, with 3 tabs: Monitor, Sự kiện, Hộp thư", "chưa thấy test e2e riêng", "Should close other panels or just slide in from right?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["A2", "Close Monitor panel", "Button \"X\" on panel header or Esc key", "Panel slides out, main view fills space", "chưa thấy test e2e riêng", "Should unsaved changes (like mark read) auto-save?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["A3", "Resize Monitor panel", "Drag left border handle or double-click to reset", "Panel width changes (min 320px, max 640px), persisted", "chưa thấy test e2e riêng", "Does double-click go to default or last size?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B1", "Filter monitors by project", "Dropdown \"Project\" button, select repo or \"Tất cả\"", "List shows only monitors for selected repo, monitor count updates", "\"a monitor set to the inbox...\" checks button names", "Should filtering clear tab position or stay on current tab?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B2", "Toggle all monitors on/off", "Play/Pause button when list exists", "All monitors turn on (Play icon shows) or off (Pause icon shows)", "\"a session's monitors show as chips...\" checks state", "What if some monitors have errors? Still toggle?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B3", "Monitor status badges", "Panel shows counts: \"{count} đang chạy\", \"{n} lỗi\", \"{n} tạm dừng\"", "Badges update when monitors run, fail, or toggle", "Badge counts checked in event tests", "Should badge show if no monitors match filter?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B4", "Toggle one monitor", "Switch next to monitor name in list row", "Monitor turns on/off, dot color updates (red/green/gray), last-run time clears", "\"an auto-send monitor sends...\" checks toggle behavior", "Does toggling trigger an immediate run if turned on?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B5", "Run monitor now", "\"Chạy ngay\" in dropdown menu (Ellipsis button)", "Monitor runs immediately (even if off), status shows, lastRun timestamp updates", "\"a monitor set to the inbox...\" runs monitor", "What if monitor is broken (error)? Still run?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B6", "Edit monitor", "\"Sửa…\" in dropdown menu, or click monitor name", "Opens dialog at Step 4 (params), user changes settings, saves", "Dialog opens in edit mode per code", "If kind or tool changes, do we lose snapshots?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B7", "Duplicate monitor", "\"Nhân bản\" in dropdown menu", "Creates new monitor with same params, turned off, name appended \" (bản sao)\"", "\"an auto-send monitor...\" checks duplicated monitor", "Does duplication copy or reset the snapshot?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B8", "View event history", "\"Lịch sử sự kiện\" in dropdown menu", "Switches to Events tab, filtered to this monitor's events, jumps to today", "\"a monitor set to the inbox...\" opens history", "Should it scroll to most recent event or today header?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B9", "Delete monitor", "\"Xoá\" in dropdown menu (destructive, red text)", "Hỏi trước: “Xoá monitor {tên}? {n} sự kiện trong hộp thư của nó cũng mất.” (không có sự kiện chờ thì chỉ hỏi “Xoá monitor {tên}?”). Đồng ý mới xoá monitor và sự kiện của nó trong hộp thư.", "deleting a monitor asks first and says how many inbox events go with it", "Should deletion require confirm? Should it prompt?", "2026-11-30, theo đề xuất.", "MonitorPanel.tsx: removeMonitor hỏi trước, đếm sự kiện trong hộp thư. en.ts: 3 câu. Test: e2e mới; 14 test Monitor vẫn qua.", "2026-11-30: anh duyệt.", [["assets/monitor/01-b9-delete-before.png", "Trước: bấm Xoá là mất ngay, cả sự kiện trong hộp thư.", "Trước"], ["assets/monitor/01-b9-delete.png", "Sau: hỏi trước, nói số sự kiện sẽ mất.", "Sau"]]],
+["B10", "See error message", "Red error box below monitor row if monitor.errors[m.id]", "Shows error text (e.g. 'Quá 30 giây'), Edit button to fix", "\"a GitLab CI monitor...\" has error box", "Can user dismiss error without fixing, to run again?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C1", "Choose project (Wizard Step 1)", "Radio buttons for each repo with tab count hint", "Repo selected, moves to Step 2 (kind), clears target tab", "\"a repo with no issue...\" opens wizard", "If only one repo, should it auto-select? Code starts at Step 1 if no seed.", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C2", "Choose monitor kind (Step 2)", "Radio buttons: Issue, Review, CI, Cron, Custom, Error, Local, Agent", "Kind selected, default tool guessed by remote, moves to Step 3", "\"a GitLab CI monitor...\" chooses kind", "If some kinds are marked \"sắp có\" (soon), are they disabled?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C3", "Choose tool (Step 3)", "Radio buttons for tools available for chosen kind, ready status shown", "Tool selected, params form updates, moves to Step 4", "\"a GitLab CI monitor...\" expects GitLab checked", "What if tool is not ready (not signed in)? Button says \"Chưa đăng nhập...\" and disabled.", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C4", "Configure params (Step 4)", "Varies by kind: JQL textarea, cron input, branch input, etc.", "User fills params, name auto-fills or user types, everySec chosen, dry run moved to Step 6", "\"a GitLab CI monitor...\" fills branch 'develop'", "If user changes kind or tool, do params reset or keep values?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C5", "Choose target & delivery (Step 5)", "Tab dropdown, 'whenClosed' dropdown, deliver radio (auto/inbox), template, batch, authors, assign checkbox", "Settings saved in monitor, risky tab warning if --skip-permissions", "\"a monitor set to the inbox...\" chooses inbox deliver", "What if chosen tab is deleted while dialog open? Should show error?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C6", "Run test (Step 6)", "Shows loading spinner, then items in table (up to 8), builds sample prompt", "User reviews items, clicks next to save, or Quay lại to change", "\"a GitLab CI monitor...\" reviews test results", "If test fails, can user save anyway? Code blocks save if no items.", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C7", "Save monitor", "\"Lưu\" (edit) or \"Lưu và bật\" (new) button, dialog closes", "Monitor added/updated, snapshot cleared if params changed, runs if on=true", "\"a GitLab CI monitor...\" saves and closes", "What if save fails (file permission)? Error toast shown?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C8", "Cancel/close wizard", "\"Huỷ\" button, Esc key, or close button", "Dialog closes, no changes saved", "Esc works per Dialog component", "Should unsaved changes prompt confirm?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["D1", "Switch to Events tab", "Button \"Sự kiện\" with event count badge", "Tab becomes active, timeline of events grouped by day loads", "\"the monitor's events and inbox...\" switches tabs", "Does switching tab remember scroll position?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["D2", "Events grouped by day", "Section per day (Hôm nay, Hôm qua, date), items per section", "Timeline rendered, oldest day last, newest day first", "\"the monitor's events and inbox...\" checks day grouping", "Should old dates be lazy-loaded or all at once?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["D3", "Event details", "Each event shows: icon, text, tool tag, monitor name, arrow+target, status badge, time", "User sees what event happened, when, where it went", "Event status checked in \"a GitLab CI monitor...\"", "Should user be able to resend an event from Events tab?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E1", "Switch to Inbox tab", "Button \"Hộp thư\" with unread count or total count badge", "Tab becomes active, inbox items grouped by day load", "\"a monitor set to the inbox...\" switches tabs", "Does switching remember scroll position?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E2", "Inbox items grouped by day", "Section per day, items per section with read indicator", "Timeline rendered, newest day first", "\"the monitor's events and inbox...\" checks grouping", "Should unread items scroll into view automatically?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E3", "Mark all as read", "\"Đánh dấu đã đọc tất cả\" button (disabled if no unread)", "All inbox items get read=true, indicators disappear, badge resets", "\"the monitor's events and inbox...\" marks all read", "What if user opens another monitor's item while marking? Conflict?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E4", "Send to target tab", "\"Gửi tới {name}\" button, creates one prompt from all lines", "Inbox item removed, event logged as 'sent', prompt injected into target tab", "\"a monitor set to the inbox...\" sends to tab", "If target tab closed, what happens? Code checks whenClosed setting.", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E5", "Send to other tab", "\"Tab khác\" dropdown, list of other repos' Claude tabs", "Same as E4 but to chosen tab, event shows chosen tab name", "No dedicated test found", "Should this option be disabled if only one tab per repo?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E6", "Discard item", "\"Bỏ qua\" button", "Inbox item removed, no log entry or event", "\"a monitor set to the inbox...\" discards (takeInbox)", "Should discard show undo? Or require confirm?", "2026-11-30, theo đề xuất: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+];
+const PLAN = {"A1": "Giữ: button opens panel from main view.", "A2": "Giữ: button closes panel.", "A3": "Giữ: resize handle + double-click reset works.", "B1": "Giữ: filter dropdown works, counts update.", "B2": "Giữ: toggle all button on/off.", "B3": "Giữ: badge counts auto-update.", "B4": "Giữ: switch toggles + dot color.", "B5": "Giữ: menu runs now.", "B6": "Giữ: edit opens dialog at Step 4.", "B7": "Giữ: duplicate with \" (bản sao)\" suffix.", "B8": "Giữ: menu opens history filtered.", "B9": "Sửa: hỏi trước khi xoá, nói số sự kiện trong hộp thư sẽ mất cùng.", "B10": "Giữ: error box shows, Edit button opens wizard.", "C1": "Giữ: radio select, moves to Step 2.", "C2": "Giữ: radio select kind, guess tool.", "C3": "Giữ: radio select tool if ready.", "C4": "Giữ: form fields per kind.", "C5": "Giữ: target, deliver, template, assign options.", "C6": "Giữ: test load & save button enabled if items.", "C7": "Giữ: saves monitor & runs if on=true.", "C8": "Giữ: cancel closes without save.", "D1": "Giữ: tab switch + count badge.", "D2": "Giữ: group by day, newest first.", "D3": "Giữ: event card shows details.", "E1": "Giữ: tab switch + unread/total badge.", "E2": "Giữ: group by day.", "E3": "Giữ: mark all button, batch update.", "E4": "Giữ: send button sends to target.", "E5": "Giữ: dropdown sends to other tab.", "E6": "Giữ: discard button removes item."};
+const ST = { none: "Chưa làm", wait: "Đã làm, chờ duyệt", ok: "Đã duyệt", off: "Lệch spec", redo: "Làm lại" };
+// status: approved (field 9) → ok; built (field 8) → wait; else none. Set by Claude in this file, not by the reader.
+const stOf = (r) => (r[8] ? "ok" : r[7] ? "wait" : "none");
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const root = document.getElementById("flowlist");
+function render() {
+  const f = document.getElementById("flt").value;
+  root.innerHTML = "";
+  for (const [g, title] of GROUPS) {
+    const rows = FLOWS.filter((r) => r[0].startsWith(g) && (!f || stOf(r) === f));
+    if (!rows.length) continue;
+    const d = document.createElement("details");
+    d.className = "grp";
+    d.open = !!f || g === "A";
+    d.innerHTML = `<summary>${esc(title)}<small>${rows.length} flow</small></summary>`;
+    for (const r of rows) {
+      const [id, name, trig, now, test, ask, done, changes, approved, img] = r;
+      const el = document.createElement("div");
+      el.className = "flow";
+      el.dataset.st = stOf(r);
+      el.id = "flow-" + id;
+      el.innerHTML = `<h4><code>${id}</code>${esc(name)}<span class="st">${ST[stOf(r)]}</span></h4>
+        <dl><dt>Kích hoạt</dt><dd>${esc(trig)}</dd><dt>Hiện tại</dt><dd>${esc(now)}</dd>
+        <dt>Test</dt><dd class="${test.startsWith("chưa thấy") ? "e2e-none" : ""}">${esc(test)}</dd>
+        ${done ? `<dt>Đã chốt</dt><dd class="chot">${esc(done)}</dd>` : `<dt>Cần chốt</dt><dd>${esc(ask)}</dd>`}
+        ${!changes && PLAN[id] ? `<dt>Kế hoạch</dt><dd>${esc(PLAN[id])}</dd>` : ""}${changes ? `<dt>Thay đổi</dt><dd>${esc(changes)}</dd>` : ""}${approved ? `<dt>Duyệt</dt><dd class="chot">${esc(approved)}</dd>` : ""}</dl>
+        ${img ? `<div class="ba">${img.map(([src, cap, label]) => `<figure><span class="tag">${esc(label)}</span><img src="${esc(src)}" alt="${esc(cap)}"><figcaption>${esc(cap)}</figcaption></figure>`).join("")}</div>` : ""}`;
+      d.append(el);
+    }
+    root.append(d);
+  }
+  const n = (k) => FLOWS.filter((r) => stOf(r) === k).length;
+  document.getElementById("cnt").textContent = `${FLOWS.length} flow · ${n("ok")} đã duyệt · ${n("wait")} chờ duyệt · ${n("off")} lệch · ${n("redo")} làm lại · ${n("none")} chưa làm`;
+}
+document.getElementById("flt").onchange = render;
+render();
+</script>
+</body>
+</html>

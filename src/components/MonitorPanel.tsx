@@ -40,6 +40,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { tr } from "@/lib/i18n";
+import { confirmDialog } from "@/components/ConfirmHost";
 import { TOOL_NAME, type EventStatus, type Monitor, type MonitorKind, type MonitorTool } from "@/lib/monitor";
 import type { InboxItem, Monitors } from "@/lib/useMonitors";
 import { usePanelWidth } from "@/lib/panelWidth";
@@ -159,6 +160,16 @@ type Props = {
   tabsOf: (repo: string) => { id: string; title: string }[];
   onClose: () => void;
 };
+
+/** Deletes a monitor after asking; its events waiting in the inbox go with it, so the question counts them. */
+async function removeMonitor(mon: Monitors, m: Monitor) {
+  const held = mon.inbox.filter((i) => i.monitorId === m.id).length;
+  const ok = await confirmDialog(
+    held > 0 ? tr("Xoá monitor {name}? {n} sự kiện trong hộp thư của nó cũng mất.", { name: m.name, n: held }) : tr("Xoá monitor {name}?", { name: m.name }),
+    { title: tr("Xoá monitor"), kind: "warning", okLabel: tr("Xoá"), cancelLabel: tr("Hủy") },
+  ).catch(() => false);
+  if (ok) mon.remove(m.id);
+}
 
 /** Right panel of the Terminal and Agents views: monitors by project, what they sent, and what waits in the inbox. */
 export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, tabsOf, onClose }: Props) {
@@ -510,7 +521,7 @@ function MonitorRow({ m, mon, onEdit, onLog }: { m: Monitor; mon: Monitors; onEd
               {tr("Lịch sử sự kiện")}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onSelect={() => mon.remove(m.id)}>
+            <DropdownMenuItem variant="destructive" onSelect={() => void removeMonitor(mon, m)}>
               <Trash2 />
               {tr("Xoá")}
             </DropdownMenuItem>
