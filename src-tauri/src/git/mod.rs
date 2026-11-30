@@ -17,6 +17,8 @@ mod worktrees;
 mod repo_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod real_tests;
 
 pub use branches::*;
 pub use checks::*;
