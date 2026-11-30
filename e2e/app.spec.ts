@@ -4529,6 +4529,24 @@ test("with no roles, + Workflow mới is off and says to make a role first", asy
   await expect(add).toHaveAttribute("title", "Tạo ít nhất một role trước.");
 });
 
+test("a workflow's name stops at 60 characters and its description at 160, with a count near the limit", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Workflow");
+  await page.getByRole("button", { name: "+ Workflow mới" }).click();
+  const editor = page.getByRole("region", { name: "Workflow mới" });
+  const name = editor.getByLabel("Tên", { exact: true });
+  await expect(editor.getByText(/^\d+\/60$/)).toHaveCount(0);
+  await name.pressSequentially("x".repeat(70));
+  // the editor is named after the workflow, so it is found again by the new name
+  const named = page.getByRole("region", { name: "x".repeat(60) });
+  await expect(named.getByLabel("Tên", { exact: true })).toHaveValue("x".repeat(60));
+  await expect(named.getByText("60/60", { exact: true })).toBeVisible();
+  const desc = named.getByLabel("Mô tả một dòng");
+  await desc.fill("y".repeat(200));
+  await expect(desc).toHaveValue("y".repeat(160));
+  await expect(named.getByText("160/160", { exact: true })).toBeVisible();
+});
+
 test("Settings has a Framework section that opens on Workflow; the agent library only shows and links to it", async ({ page }) => {
   await boot(page, { library: featureLibrary });
   await page.getByRole("button", { name: "Cài đặt" }).click();

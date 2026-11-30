@@ -185,3 +185,17 @@ test("b2 new workflow name taken", async ({ page }) => {
   const b = (await editor.getByRole("button", { name: "Lưu workflow" }).boundingBox())!;
   await page.screenshot({ path: `${OUT}/11-b2-name${SUF}.png`, clip: { x: 560, y: Math.max(0, b.y - 300), width: 800, height: 380 } });
 });
+
+test("b3 name and description limits", async ({ page }) => {
+  await settings(page);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("button", { name: "+ Workflow mới" }).click();
+  const long = "Ticket → spec → build → review → live test → close (release train)";
+  await page.getByRole("region", { name: "Workflow mới" }).getByLabel("Tên", { exact: true }).fill(long);
+  const editor = page.getByRole("region").filter({ has: page.getByRole("button", { name: "Lưu workflow" }) }).last();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, editor.getByLabel("Tên", { exact: true }).locator(".."));
+  const b = (await editor.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/12-b3-limit${SUF}.png`, clip: { x: b.x - 10, y: b.y - 10, width: b.width + 20, height: 170 } });
+});

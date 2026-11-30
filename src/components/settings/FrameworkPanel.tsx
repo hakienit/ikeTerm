@@ -32,6 +32,15 @@ type Props = {
 };
 
 const field = "grid gap-1 text-xs text-muted-foreground";
+/** A workflow's name and one-line description are cut off in lists, the run dialog and job cards past this. */
+const NAME_MAX = 60;
+const DESC_MAX = 160;
+
+/** Characters used, shown near the limit (an older, longer text shows over it in red; the field stops new typing). */
+function Count({ n, max }: { n: number; max: number }) {
+  if (n < max * 0.8) return null;
+  return <span className={cn("tabular-nums", n > max && "text-state-error")}>{`${n}/${max}`}</span>;
+}
 const pill = "rounded-full border px-2 py-0.5 text-(length:--text-caption)";
 
 const blankRole = (): Role => ({
@@ -400,12 +409,18 @@ function WorkflowEditor({
       </h3>
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
         <label className={field}>
-          {tr("Tên")}
-          <Input value={w.name} onChange={(e) => setW({ ...w, name: e.target.value })} />
+          <span className="flex justify-between gap-2">
+            {tr("Tên")}
+            <Count n={w.name.length} max={NAME_MAX} />
+          </span>
+          <Input aria-label={tr("Tên")} value={w.name} maxLength={NAME_MAX} onChange={(e) => setW({ ...w, name: e.target.value })} />
         </label>
         <label className={field}>
-          {tr("Mô tả một dòng")}
-          <Input value={w.description} onChange={(e) => setW({ ...w, description: e.target.value })} />
+          <span className="flex justify-between gap-2">
+            {tr("Mô tả một dòng")}
+            <Count n={w.description.length} max={DESC_MAX} />
+          </span>
+          <Input aria-label={tr("Mô tả một dòng")} value={w.description} maxLength={DESC_MAX} onChange={(e) => setW({ ...w, description: e.target.value })} />
         </label>
       </div>
       <Segmented
