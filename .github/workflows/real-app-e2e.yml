@@ -88,7 +88,7 @@ jobs:
           APP_BINARY_PATH: ${{ github.workspace }}\src-tauri\target\debug\iketerm.exe
         shell: pwsh
         run: |
-          $driverProc = Start-Process tauri-driver -ArgumentList "--native-driver", "$PWD\msedgedriver.exe" -RedirectStandardError driver-err.txt -PassThru
+          $driverProc = Start-Process "$PWD\msedgedriver.exe" -ArgumentList "--port=4444", "--verbose", "--log-path=$PWD\edgedriver.log" -PassThru
           # Wait for driver to be ready
           for ($i = 1; $i -le 30; $i++) {
             try {
@@ -108,7 +108,7 @@ jobs:
             $result = $LASTEXITCODE
           } finally {
             Stop-Process -Id $driverProc.Id -ErrorAction SilentlyContinue
-            Get-Content driver-err.txt -ErrorAction SilentlyContinue | Select-Object -Last 40
+            Get-Content edgedriver.log -ErrorAction SilentlyContinue | Select-String -Pattern "SEVERE|WARNING|DevToolsActivePort|user-data|remote-debugging|WEBVIEW2|Launching|exited|Process" | Select-Object -Last 60
           }
           exit $result
 

@@ -20,13 +20,11 @@ describe("ikeTerm app", () => {
       port: 4444,
       path: "/",
       logLevel: "info",
-      capabilities: {
-        // WebdriverIO 9 asks for BiDi (webSocketUrl) by default; WebKitWebDriver and tauri-driver reject it.
-        "wdio:enforceWebDriverClassic": true,
-        "tauri:options": {
-          application: appBinaryPath,
-        },
-      } as any,
+      // Linux: tauri-driver in front of WebKitWebDriver. Windows: msedgedriver itself (its verbose log is kept by
+      // the workflow), with the capabilities tauri-driver would send. WebdriverIO 9 asks for BiDi by default; both reject it.
+      capabilities: (process.platform === "win32"
+        ? { browserName: "webview2", "ms:edgeOptions": { binary: appBinaryPath, webviewOptions: {} }, "wdio:enforceWebDriverClassic": true }
+        : { "tauri:options": { application: appBinaryPath }, "wdio:enforceWebDriverClassic": true }) as any,
     });
 
     // Wait for app to stabilize
