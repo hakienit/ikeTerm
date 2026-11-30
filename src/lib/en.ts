@@ -1203,6 +1203,10 @@ export const en: Record<string, string> = {
   "Việc của bước dùng biến {{task}} {{ticket}} {{prev}} (kết quả của chặng hoặc bước trước).":
     "A step's task can use {{task}} {{ticket}} {{prev}} (the result of the stage or step before).",
   "Biến lạ: {vars}. Chỉ có {known}.": "Unknown variable: {vars}. Only {known} are filled.",
+  "framework.json bị hỏng nên không đọc được. Đã cất bản cũ ở {path}; Framework đang dùng bộ mẫu.":
+    "framework.json is damaged and could not be read. The old file is kept at {path}; Framework is using the shipped set.",
+  "framework.json bị hỏng và không cất được bản cũ ({error}). Framework tạm không lưu để không ghi đè file của bạn.":
+    "framework.json is damaged and the old file could not be set aside ({error}). Framework will not save, so your file is not overwritten.",
   "Lưu workflow": "Save workflow",
   "Xoá workflow {name}": "Delete workflow {name}",
   "Ghép role với agent của repo": "Bind roles to the repo's agents",

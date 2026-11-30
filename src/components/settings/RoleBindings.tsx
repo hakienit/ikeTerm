@@ -21,14 +21,18 @@ export function RoleBindings({
   fw: Framework;
   repo: string;
   agents: string[];
-  save: (next: Framework) => Promise<void>;
+  save: (change: (fw: Framework) => Framework) => Promise<void>;
   onError: (m: string) => void;
 }) {
   if (agents.length === 0 || fw.roles.length === 0) return null;
-  const write = (bindings: Framework["bindings"]) => void save({ ...fw, bindings }).catch((e) => onError(String(e)));
-  const others = fw.bindings.filter((b) => b.repo !== repo);
-  const mine = fw.bindings.filter((b) => b.repo === repo);
-  const set = (role: string, agent: string) => write([...others, ...mine.filter((b) => b.role !== role), ...(agent ? [{ repo, role, agent }] : [])]);
+  /** Replaces this repo's bindings for these roles (an empty agent unbinds), on the newest framework. */
+  const write = (pairs: (readonly [string, string])[]) =>
+    void save((fw) => {
+      const roles = new Set(pairs.map(([role]) => role));
+      const kept = fw.bindings.filter((b) => b.repo !== repo || !roles.has(b.role));
+      return { ...fw, bindings: [...kept, ...pairs.filter(([, agent]) => agent).map(([role, agent]) => ({ repo, role, agent }))] };
+    }).catch((e) => onError(String(e)));
+  const set = (role: string, agent: string) => write([[role, agent]]);
   const suggestions = fw.roles
     .flatMap((r) => (bindingFor(fw, repo, r.id) ? [] : [[r.id, suggestAgent(r, agents)] as const]))
     .filter((x): x is readonly [string, string] => x[1] !== null);
@@ -38,7 +42,7 @@ export function RoleBindings({
         <h4 className="text-(length:--text-compact) font-semibold">{tr("Ghép role với agent của repo")}</h4>
         <span className="flex-1" />
         {suggestions.length > 0 && (
-          <Button size="xs" variant="outline" onClick={() => write([...others, ...mine, ...suggestions.map(([role, agent]) => ({ repo, role, agent }))])}>
+          <Button size="xs" variant="outline" onClick={() => write(suggestions)}>
             {tr("Dùng {count} gợi ý", { count: suggestions.length })}
           </Button>
         )}

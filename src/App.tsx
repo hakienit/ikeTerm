@@ -172,7 +172,7 @@ export default function App() {
   const [newTaskRepo, setNewTaskRepo] = useState<string | null>(null);
   const [runTarget, setRunTarget] = useState<RunTarget | null>(null);
   const { rules: gateRules, save: saveGateRules } = useGateRules();
-  const { fw: framework, save: saveFramework, restore: restoreFramework } = useFramework();
+  const { fw: framework, save: saveFramework, restore: restoreFramework, broken: frameworkBroken } = useFramework();
   const { jobs, add: addJob, patch: patchJob } = useJobs();
   const { store: assigns, update: updateAssigns, peek: peekAssigns } = useAssignments();
   /** The active tab's repo workflows for the quick actions panel, left out where the repo's lead picks them. */
@@ -1343,7 +1343,7 @@ export default function App() {
                       }}
                       onLink={linkSession}
                       framework={framework}
-                      onSaveColumns={(repo, cols) => saveFramework({ ...framework, boards: { ...framework.boards, [repo]: cols } })}
+                      onSaveColumns={(repo, cols) => saveFramework((fw) => ({ ...fw, boards: { ...fw.boards, [repo]: cols } }))}
                       onMove={moveCard}
                     />
                   }
@@ -1601,7 +1601,7 @@ export default function App() {
             onFill={typeIntoJob}
             via={closeViaFor(framework, jobs.find((j) => j.id === closingJob)!.repo)}
             onVia={(v) =>
-              void saveFramework({ ...framework, closeVia: { ...framework.closeVia, [jobs.find((j) => j.id === closingJob)!.repo]: v } }).catch((e) =>
+              void saveFramework((fw) => ({ ...fw, closeVia: { ...fw.closeVia, [jobs.find((j) => j.id === closingJob)!.repo]: v } })).catch((e) =>
                 setError(String(e)),
               )
             }
@@ -1645,6 +1645,7 @@ export default function App() {
           framework={framework}
           onSaveFramework={saveFramework}
           onRestoreFramework={restoreFramework}
+          frameworkBroken={frameworkBroken}
           jobs={jobs}
           onNewSkill={() => setSkillDlg({ job: null, tab: null })}
           statusWrites={!!assigns.statusWrites}

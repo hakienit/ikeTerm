@@ -15,26 +15,69 @@ function parse(text: string | null): Framework | null {
   }
 }
 
+/** A file that could not be read and was set aside (its copy's path), or why it could not be set aside. */
+type Broken = { copy: string } | { error: string };
+
+/**
+ * Read once per app (not per mount: StrictMode mounts twice). A damaged file is renamed aside before anything can be
+ * written over it; if that fails, saving stays off so the user's file is never lost.
+ */
+let loaded: Promise<{ fw: Framework; broken: Broken | null }> | null = null;
+const load = () =>
+  (loaded ??= invoke<string | null>("framework_load").then(
+    async (text) => {
+      const fw = parse(text);
+      if (fw) return { fw, broken: null };
+      const shipped = mergeSeed(emptyFramework(), seed);
+      if (text === null) return { fw: shipped, broken: null };
+      const broken = await invoke<string>("framework_set_aside").then(
+        (copy) => ({ copy }),
+        (e) => ({ error: String(e) }),
+      );
+      return { fw: shipped, broken };
+    },
+    (e) => ({ fw: mergeSeed(emptyFramework(), seed), broken: { error: String(e) } }),
+  ));
+
+/** The framework as last saved; every save builds on it, one after another, so two quick saves both land. */
+let latest: Framework | null = null;
+let queue: Promise<unknown> = Promise.resolve();
+
 /**
  * ikeTerm's framework: roles, workflows and bindings, kept in ikeTerm's data folder. The first run starts from the
  * shipped set; later runs keep exactly what the user has, a deleted built-in included, until `restore` is asked.
+ * `save` takes a change, not a whole framework: it is applied to the newest framework once the file has been read.
  */
-export function useFramework(): { fw: Framework; ready: boolean; save: (next: Framework) => Promise<void>; restore: () => Promise<void> } {
-  const [fw, setFw] = useState<Framework>(() => mergeSeed(emptyFramework(), seed));
+export function useFramework(): {
+  fw: Framework;
+  ready: boolean;
+  broken: Broken | null;
+  save: (change: (fw: Framework) => Framework) => Promise<void>;
+  restore: () => Promise<void>;
+} {
+  const [fw, setFw] = useState<Framework>(() => latest ?? mergeSeed(emptyFramework(), seed));
   const [ready, setReady] = useState(false);
+  const [broken, setBroken] = useState<Broken | null>(null);
   useEffect(() => {
-    invoke<string | null>("framework_load")
-      .then((text) => setFw(parse(text) ?? mergeSeed(emptyFramework(), seed)))
-      .catch(() => {})
-      .finally(() => setReady(true));
+    void load().then((r) => {
+      latest ??= r.fw;
+      setFw(latest);
+      setBroken(r.broken);
+      setReady(true);
+    });
   }, []);
-  const save = useCallback(async (next: Framework) => {
-    await invoke("framework_save", { json: JSON.stringify(next, null, 2) });
-    setFw(next);
+  const save = useCallback((change: (fw: Framework) => Framework) => {
+    const run = queue.then(async () => {
+      const r = await load();
+      if (r.broken && "error" in r.broken) throw new Error(r.broken.error);
+      const next = change(latest ?? r.fw);
+      await invoke("framework_save", { json: JSON.stringify(next, null, 2) });
+      latest = next;
+      setFw(next);
+    });
+    queue = run.catch(() => {});
+    return run;
   }, []);
-  const restore = useCallback(async () => {
-    const next = mergeSeed(fw, seed);
-    await save(next);
-  }, [fw, save]);
-  return { fw, ready, save, restore };
+  const restore = useCallback(() => save((cur) => mergeSeed(cur, seed)), [save]);
+  return { fw, ready, broken, save, restore };
 }

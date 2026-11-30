@@ -70,6 +70,8 @@ export type Fake = {
   updateCheckFails?: boolean;
   /** Makes `framework_save` reject with this message. */
   frameworkSaveFails?: string | null;
+  /** Makes `framework_save` take this long (ms), to show saves that overlap. */
+  frameworkSaveDelay?: number;
   /** What `claude_version` answers. Default is a release the app was checked against. */
   claudeVersion?: { version: string; tested: boolean } | null;
   /** What `monitor_exec` and `claude_admin` print, by a regex over the joined command line. Unmatched commands print `[]` (`claude_admin`: nothing). */
@@ -463,7 +465,12 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       jobs_load: () => state.jobs ?? null,
       jobs_save: (a) => ((state.jobs = a.json), null),
       framework_load: () => state.framework ?? null,
-      framework_save: (a) => {
+      framework_set_aside: () => {
+        state.framework = null;
+        return "/data/framework.broken-1764500000.json";
+      },
+      framework_save: async (a) => {
+        if (state.frameworkSaveDelay) await new Promise((r) => setTimeout(r, state.frameworkSaveDelay));
         if (state.frameworkSaveFails) throw state.frameworkSaveFails;
         state.framework = a.json;
         return null;

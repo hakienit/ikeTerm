@@ -144,6 +144,7 @@ pub fn run() {
             library::gates_save,
             library::framework_load,
             library::framework_save,
+            library::framework_set_aside,
             jobs::runs_dir,
             jobs::assign_load,
             jobs::assign_save,

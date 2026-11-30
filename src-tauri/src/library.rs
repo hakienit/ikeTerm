@@ -429,9 +429,34 @@ pub fn framework_save(app: tauri::AppHandle, json: String) -> Result<(), String>
     crate::state::write_atomic(&crate::state::data_dir(&app)?.join("framework.json"), &json)
 }
 
+/// Renames a framework.json that could not be read to framework.broken-<seconds>.json, so the next save cannot
+/// overwrite it. Returns the copy's path.
+#[tauri::command]
+pub fn framework_set_aside(app: tauri::AppHandle) -> Result<String, String> {
+    set_aside(&crate::state::data_dir(&app)?.join("framework.json"))
+}
+
+fn set_aside(file: &Path) -> Result<String, String> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let copy = file.with_file_name(format!("framework.broken-{stamp}.json"));
+    fs::rename(file, &copy).map_err(|e| e.to_string())?;
+    Ok(copy.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_framework_is_renamed_aside_not_lost() {
+        let dir = temp("set-aside");
+        let file = dir.join("framework.json");
+        fs::write(&file, "{ not json").unwrap();
+        let copy = set_aside(&file).unwrap();
+        assert!(!file.exists());
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "{ not json");
+        assert!(copy.contains("framework.broken-"));
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("iketerm-library-{name}-{}", std::process::id()));

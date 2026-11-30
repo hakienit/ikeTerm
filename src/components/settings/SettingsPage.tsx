@@ -53,8 +53,10 @@ type Props = {
   onSaveGateRules: (next: GateRule[]) => Promise<void>;
   /** ikeTerm's own roles, workflows and role bindings. */
   framework: Framework;
-  onSaveFramework: (next: Framework) => Promise<void>;
+  onSaveFramework: (change: (fw: Framework) => Framework) => Promise<void>;
   onRestoreFramework: () => Promise<void>;
+  /** framework.json could not be read: where its copy was set aside, or why that failed (saving is then off). */
+  frameworkBroken?: { copy: string } | { error: string } | null;
   jobs: Job[];
   onNewSkill: () => void;
   /** Whether ikeTerm may set a ticket's status on the tracker, and the user's change of it. */
@@ -83,6 +85,7 @@ export function SettingsPage({
   framework,
   onSaveFramework,
   onRestoreFramework,
+  frameworkBroken,
   jobs,
   onNewSkill,
   statusWrites,
@@ -224,6 +227,15 @@ export function SettingsPage({
           </h2>
           <p className="text-sm text-muted-foreground">{tr(s.description)}</p>
         </header>
+        {frameworkBroken && id === "framework" && (
+          <Alert variant="destructive" role="alert" className="py-2">
+            <AlertDescription className="whitespace-pre-wrap">
+              {"copy" in frameworkBroken
+                ? tr("framework.json bị hỏng nên không đọc được. Đã cất bản cũ ở {path}; Framework đang dùng bộ mẫu.", { path: frameworkBroken.copy })
+                : tr("framework.json bị hỏng và không cất được bản cũ ({error}). Framework tạm không lưu để không ghi đè file của bạn.", { error: frameworkBroken.error })}
+            </AlertDescription>
+          </Alert>
+        )}
         {panelError && (id === "library" || id === "framework") && (
           <Alert variant="destructive" role="alert" className="flex items-start gap-2 py-2">
             <AlertDescription className="min-w-0 flex-1 whitespace-pre-wrap">{panelError}</AlertDescription>

@@ -4717,6 +4717,31 @@ test("roles are bound to a repo's own agents by name, and the choice is saved pe
   await expect(table.getByLabel("Agent của repo cho role Live Tester")).toContainText("— chưa ghép —");
 });
 
+test("two framework saves in a row both land: the second builds on the first", async ({ page }) => {
+  const agent = (name: string) => ({ kind: "agent", name, description: "", whenToUse: null, phases: [], path: `/r/app/.claude/agents/${name}.md` });
+  await boot(page, { frameworkSaveDelay: 400, library: { "/r/app": { items: [agent("qa-engineer"), agent("code-reviewer")], orchestration: null } } } as any);
+  await openFramework(page, "Ghép repo");
+  const table = page.getByRole("region", { name: "Ghép role với agent của repo" });
+  await table.getByRole("button", { name: "Gợi ý: qa-engineer" }).click();
+  await table.getByRole("button", { name: "Gợi ý: code-reviewer" }).click(); // before the first save is done
+  await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(2);
+  expect((await savedFramework(page)).bindings).toEqual(
+    expect.arrayContaining([
+      { repo: "/r/app", role: "qa", agent: "qa-engineer" },
+      { repo: "/r/app", role: "reviewer", agent: "code-reviewer" },
+    ]),
+  );
+});
+
+test("a damaged framework.json is set aside with a note, never overwritten", async ({ page }) => {
+  await boot(page, { framework: "{ not json" } as any);
+  await expect.poll(async () => (await callsTo(page, "framework_set_aside")).length).toBe(1);
+  await openFramework(page, "Workflow");
+  await expect(page.getByRole("alert").filter({ hasText: "framework.json" })).toContainText("/data/framework.broken-1764500000.json");
+  // the shipped set is in use, and saving writes a new file (the damaged one is kept aside)
+  await expect(page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ })).toBeVisible();
+});
+
 const featureWf = SEED_WORKFLOWS.find((w) => w.id === "feature-delivery")!;
 const testJob = (over: object = {}) => ({
   ...newJob({

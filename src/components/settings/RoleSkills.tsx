@@ -19,13 +19,13 @@ export function RoleSkills({
   fw: Framework;
   repo: string;
   skills: string[];
-  save: (next: Framework) => Promise<void>;
+  save: (change: (fw: Framework) => Framework) => Promise<void>;
   onError: (m: string) => void;
 }) {
   if (skills.length === 0 || fw.roles.length === 0) return null;
   const mine = fw.repoSkills?.[repo] ?? {};
   const set = (role: string, names: string[]) =>
-    void save({ ...fw, repoSkills: { ...fw.repoSkills, [repo]: { ...mine, [role]: names } } }).catch((e) => onError(String(e)));
+    void save((fw) => ({ ...fw, repoSkills: { ...fw.repoSkills, [repo]: { ...fw.repoSkills?.[repo], [role]: names } } })).catch((e) => onError(String(e)));
   return (
     <Card as="section" size="default" aria-label={tr("Skill của repo cho từng role")} className="flex flex-col gap-2">
       <h4 className="text-(length:--text-compact) font-semibold">{tr("Skill của repo cho từng role")}</h4>

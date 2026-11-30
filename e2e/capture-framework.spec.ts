@@ -216,3 +216,14 @@ test("b4 unknown variable", async ({ page }) => {
   const b = (await task.boundingBox())!;
   await page.screenshot({ path: `${OUT}/13-b4-vars${SUF}.png`, clip: { x: b.x - 40, y: b.y - 120, width: b.width + 80, height: 230 } });
 });
+
+test("b5 damaged file", async ({ page }) => {
+  await settings(page, LIBRARY, { framework: "{ not json" });
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  const section = page.getByRole("region", { name: "Framework" });
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, section.getByRole("alert").filter({ hasText: "framework.json" }));
+  const b = (await section.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/14-b5-broken${SUF}.png`, clip: { x: b.x - 10, y: b.y - 10, width: b.width + 20, height: 260 } });
+});

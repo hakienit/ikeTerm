@@ -22,7 +22,7 @@ type Props = {
   mcpNames: string[];
   /** Skills of ikeTerm's library and the global folder: what a role may carry. */
   skillChoices: { scope: "iketerm" | "global"; name: string }[];
-  save: (next: Framework) => Promise<void>;
+  save: (change: (fw: Framework) => Framework) => Promise<void>;
   restore: () => Promise<void>;
   onError: (message: string) => void;
   /** Opens the run dialog on a saved workflow of ikeTerm. */
@@ -104,22 +104,20 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
   const shownWf = wf ?? (kind === "workflow" ? (fw.workflows.find((w) => w.id === current?.id) ?? null) : null);
 
   const saveRole = (r: Role) => {
-    const exists = fw.roles.some((x) => x.id === r.id);
-    void run(save({ ...fw, roles: exists ? fw.roles.map((x) => (x.id === r.id ? r : x)) : [...fw.roles, r] }).then(() => (setRole(null), setPicked(r.id))));
+    void run(save((fw) => ({ ...fw, roles: fw.roles.some((x) => x.id === r.id) ? fw.roles.map((x) => (x.id === r.id ? r : x)) : [...fw.roles, r] })).then(() => (setRole(null), setPicked(r.id))));
   };
   const deleteRole = (id: string) =>
     void run(
-      save({ ...fw, roles: fw.roles.filter((r) => r.id !== id), bindings: fw.bindings.filter((b) => b.role !== id) }).then(
+      save((fw) => ({ ...fw, roles: fw.roles.filter((r) => r.id !== id), bindings: fw.bindings.filter((b) => b.role !== id) })).then(
         () => (setRole(null), setPicked(null)),
       ),
     );
   const saveWf = (w: FrameworkWorkflow) => {
-    const exists = fw.workflows.some((x) => x.id === w.id);
     void run(
-      save({ ...fw, workflows: exists ? fw.workflows.map((x) => (x.id === w.id ? w : x)) : [...fw.workflows, w] }).then(() => (setWf(null), setPicked(w.id))),
+      save((fw) => ({ ...fw, workflows: fw.workflows.some((x) => x.id === w.id) ? fw.workflows.map((x) => (x.id === w.id ? w : x)) : [...fw.workflows, w] })).then(() => (setWf(null), setPicked(w.id))),
     );
   };
-  const deleteWf = (id: string) => void run(save({ ...fw, workflows: fw.workflows.filter((w) => w.id !== id) }).then(() => (setWf(null), setPicked(null))));
+  const deleteWf = (id: string) => void run(save((fw) => ({ ...fw, workflows: fw.workflows.filter((w) => w.id !== id) })).then(() => (setWf(null), setPicked(null))));
 
   return (
     <div className="flex flex-col gap-3">

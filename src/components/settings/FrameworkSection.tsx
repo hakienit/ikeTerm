@@ -25,7 +25,7 @@ type Props = {
   /** The repo picked in the sidebar: the repo parts open on it. */
   repo: string | null;
   framework: Framework;
-  onSaveFramework: (next: Framework) => Promise<void>;
+  onSaveFramework: (change: (fw: Framework) => Framework) => Promise<void>;
   onRestoreFramework: () => Promise<void>;
   gateRules: GateRule[];
   onSaveGateRules: (next: GateRule[]) => Promise<void>;
