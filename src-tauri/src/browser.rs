@@ -133,6 +133,11 @@ pub fn browser_show(app: AppHandle, id: String, url: String, x: f64, y: f64, wid
                 }
             NewWindowResponse::Deny
         });
+    #[cfg(windows)]
+    let builder = match crate::webview2_args() {
+        Some(args) => builder.additional_browser_args(&args),
+        None => builder,
+    };
     // Marked before the page loads: if loading it kills the app, the next launch knows which page it was.
     if let Ok(dir) = crate::state::data_dir(&app) {
         write_marker(&dir, &tab_id_for_marker, url_for_marker.as_str());

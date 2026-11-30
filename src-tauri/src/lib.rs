@@ -31,6 +31,27 @@ pub fn cli() -> Option<i32> {
     (args.get(1).map(String::as_str) == Some(primary::FLAG)).then(|| primary::hook(args.get(2).map(String::as_str), args.get(3).map(String::as_str)))
 }
 
+/// The browser arguments of WebView2 when WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS is set: WebView2 drops the variable
+/// once the app passes its own arguments (wry always does), and msedgedriver asks for remote debugging through it.
+/// wry's defaults are kept. Every webview gets the same string: WebView2 refuses differing arguments on one data folder.
+#[cfg(windows)]
+pub(crate) fn webview2_args() -> Option<String> {
+    let extra = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok().filter(|a| !a.trim().is_empty())?;
+    Some(format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required {extra}"))
+}
+
+fn context() -> tauri::Context<tauri::Wry> {
+    #[allow(unused_mut)]
+    let mut ctx = tauri::generate_context!();
+    #[cfg(windows)]
+    if let Some(args) = webview2_args() {
+        for w in &mut ctx.config_mut().app.windows {
+            w.additional_browser_args = Some(args.clone());
+        }
+    }
+    ctx
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Release builds abort on panic and are stripped: keep the panic message and its source line.
@@ -244,7 +265,7 @@ pub fn run() {
             monitor::monitors_load,
             monitor::monitors_save,
         ])
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("error while building ikeTerm")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
