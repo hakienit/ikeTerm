@@ -73,7 +73,11 @@ export const emptyFramework = (): Framework => ({ version: 1, roles: [], workflo
 export const newId = () => Math.random().toString(36).slice(2, 10);
 
 /** The words of an agent name: `hba-qa-engineer` is hba, qa, engineer. */
-const words = (name: string) => name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+const words = (name: string) =>
+  name
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
 
 /**
  * The repo agent that stands for a role, found by name: a key matches a word of the name (`qa` finds `hba-qa-engineer`;
@@ -129,7 +133,15 @@ export function unknownVars(task: string): string[] {
 }
 
 /** A new stage with one step run by this role: what both ways of editing add. */
-export const stageFor = (role: string): Stage => ({ id: newId(), name: "", arrangement: "sequence", mode: "auto", steps: [{ id: newId(), role, task: "" }], fixLoop: null, gate: "" });
+export const stageFor = (role: string): Stage => ({
+  id: newId(),
+  name: "",
+  arrangement: "sequence",
+  mode: "auto",
+  steps: [{ id: newId(), role, task: "" }],
+  fixLoop: null,
+  gate: "",
+});
 
 /** The stages with stage i moved one place up (-1) or down (1); unchanged at either end. */
 export function moveStage(stages: Stage[], i: number, d: -1 | 1): Stage[] {
@@ -185,7 +197,13 @@ export function readBundle(text: string): Bundle | null {
     const f = v.framework;
     const ok =
       f.roles.every((r) => str(r?.id) && str(r.name) && str(r.instruction) && Array.isArray(r.mcp) && Array.isArray(r.avoidMcp) && Array.isArray(r.keys)) &&
-      f.workflows.every((w) => str(w?.id) && str(w.name) && Array.isArray(w.stages) && w.stages.every((s) => str(s?.id) && str(s.name) && Array.isArray(s.steps) && s.steps.every((p) => str(p?.role) && str(p.task)))) &&
+      f.workflows.every(
+        (w) =>
+          str(w?.id) &&
+          str(w.name) &&
+          Array.isArray(w.stages) &&
+          w.stages.every((s) => str(s?.id) && str(s.name) && Array.isArray(s.steps) && s.steps.every((p) => str(p?.role) && str(p.task))),
+      ) &&
       f.bindings.every((b) => str(b?.repo) && str(b.role) && str(b.agent)) &&
       v.gateRules.every((g) => str(g?.id) && str(g.workflow) && str(g.field) && str(g.equals) && Array.isArray(g.actions));
     return ok ? (v as Bundle) : null;

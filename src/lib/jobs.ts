@@ -34,7 +34,19 @@ export type Job = {
   roleSkills?: Record<string, SkillRef[]>;
 } & JobTrace;
 
-export function newJob(p: { id: string; workflow: FrameworkWorkflow; roles: Role[]; agents: Record<string, string | null>; repo: string; cwd: string | null; task: string; ticket: string; at: number; branch?: string; roleSkills?: Record<string, SkillRef[]> }): Job {
+export function newJob(p: {
+  id: string;
+  workflow: FrameworkWorkflow;
+  roles: Role[];
+  agents: Record<string, string | null>;
+  repo: string;
+  cwd: string | null;
+  task: string;
+  ticket: string;
+  at: number;
+  branch?: string;
+  roleSkills?: Record<string, SkillRef[]>;
+}): Job {
   const used = new Set(p.workflow.stages.flatMap((s) => [...s.steps.map((x) => x.role), ...(s.fixLoop ? [s.fixLoop.fixer] : [])]));
   return {
     id: p.id,
@@ -67,7 +79,8 @@ export type RunLike = { id: string; name: string; status: string; updated?: numb
 export type JobStageState = "pending" | "running" | "gate" | "defects" | "failed" | "done" | "manual" | "manual-done";
 export type JobStage = { id: string; index: number; name: string; manual: boolean; gate: string; state: JobStageState; runId: string | null; result: unknown };
 
-const resultStatus = (r: unknown): string | null => (r && typeof r === "object" && typeof (r as { status?: unknown }).status === "string" ? (r as { status: string }).status : null);
+const resultStatus = (r: unknown): string | null =>
+  r && typeof r === "object" && typeof (r as { status?: unknown }).status === "string" ? (r as { status: string }).status : null;
 
 function stateOf(run: RunLike): JobStageState {
   if (run.status === "running") return "running";
@@ -88,13 +101,19 @@ function stateOf(run: RunLike): JobStageState {
 /** Where each stage of the job stands. The newest run of a stage is the one that counts. */
 export function jobStages(job: Job, runs: RunLike[]): JobStage[] {
   const stages = job.workflow.stages;
-  const latest = stages.map((_s, i) => runs.filter((r) => r.name === stageName(job.id, i)).reduce<RunLike | null>((best, r) => (!best || (r.updated ?? 0) > (best.updated ?? 0) ? r : best), null));
+  const latest = stages.map((_s, i) =>
+    runs.filter((r) => r.name === stageName(job.id, i)).reduce<RunLike | null>((best, r) => (!best || (r.updated ?? 0) > (best.updated ?? 0) ? r : best), null),
+  );
   return stages.map((s: Stage, i) => {
     const run = latest[i];
     const manual = s.mode === "manual";
     let state: JobStageState = manual ? (job.manualDone.includes(s.id) ? "manual-done" : "manual") : run ? stateOf(run) : "pending";
     // A gate is passed once the user approved it, or the next stage has started (starting it is the approval).
-    if ((state === "gate" || state === "defects") && (job.approved.includes(s.id) || latest.slice(i + 1).some(Boolean) || job.manualDone.some((id) => stages.slice(i + 1).some((x) => x.id === id)))) state = "done";
+    if (
+      (state === "gate" || state === "defects") &&
+      (job.approved.includes(s.id) || latest.slice(i + 1).some(Boolean) || job.manualDone.some((id) => stages.slice(i + 1).some((x) => x.id === id)))
+    )
+      state = "done";
     return { id: s.id, index: i, name: s.name, manual, gate: s.gate.trim(), state, runId: run?.id ?? null, result: run?.result };
   });
 }
@@ -107,7 +126,10 @@ export function jobProgress(job: Job, stages: JobStage[]): { status: JobStatus; 
   const current = stages.findIndex((s) => s.state !== "done" && s.state !== "manual-done");
   if (current < 0) return { status: "complete", current: stages.length };
   const s = stages[current];
-  return { status: s.state === "running" ? "running" : s.state === "gate" || s.state === "defects" ? "gate" : s.state === "failed" ? "failed" : "ready", current };
+  return {
+    status: s.state === "running" ? "running" : s.state === "gate" || s.state === "defects" ? "gate" : s.state === "failed" ? "failed" : "ready",
+    current,
+  };
 }
 
 const PREV_MAX = 6000;
@@ -127,7 +149,7 @@ export function prevResult(_job: Job, stages: JobStage[], index: number, say: Sa
 export function stagePrompt(say: Say, job: Job, index: number, path: string): string {
   const s = job.workflow.stages[index];
   return [
-    say("Chạy chặng {n} \"{stage}\" của workflow \"{workflow}\" (job {job}).", { n: index + 1, stage: s.name, workflow: job.workflow.name, job: job.id }),
+    say('Chạy chặng {n} "{stage}" của workflow "{workflow}" (job {job}).', { n: index + 1, stage: s.name, workflow: job.workflow.name, job: job.id }),
     say("Dùng công cụ Workflow với scriptPath:"),
     `  ${path}`,
     say("Không truyền args. Khi chạy xong, báo cáo kết quả của run rồi DỪNG. Không tự chạy chặng khác, không duyệt gate thay tôi."),
@@ -137,7 +159,7 @@ export function stagePrompt(say: Say, job: Job, index: number, path: string): st
 
 /** A rejection is the user's own words; ikeTerm only starts the sentence. */
 export function rejectPrompt(say: Say, job: Job, index: number): string {
-  return say("Từ chối kết quả của chặng {n} \"{stage}\" (job {job}). Lý do: ", { n: index + 1, stage: job.workflow.stages[index].name, job: job.id });
+  return say('Từ chối kết quả của chặng {n} "{stage}" (job {job}). Lý do: ', { n: index + 1, stage: job.workflow.stages[index].name, job: job.id });
 }
 
 const roleOf = (roles: Role[], id: string) => roles.find((r) => r.id === id);
@@ -147,7 +169,8 @@ function skillBlock(say: Say, skills: SkillText[]): string {
   const { text } = embedSkills(skills);
   return text ? `  ${say("Skill của role (đọc và làm theo khi hợp)")}:\n${text.replace(/^/gm, "  ")}` : "";
 }
-const fillTask = (text: string, job: { task: string; ticket: string }) => text.replaceAll("{{task}}", job.task).replaceAll("{{ticket}}", job.ticket).replaceAll("{{prev}}", "");
+const fillTask = (text: string, job: { task: string; ticket: string }) =>
+  text.replaceAll("{{task}}", job.task).replaceAll("{{ticket}}", job.ticket).replaceAll("{{prev}}", "");
 
 /** A manual stage handed to the Claude tab as plain text: each step's role, its instruction and task, and the MCP servers to use. */
 export function manualPrompt(say: Say, job: Job, index: number, skillsFor?: (roleId: string) => SkillText[]): string {
@@ -168,7 +191,7 @@ export function manualPrompt(say: Say, job: Job, index: number, skillsFor?: (rol
       .join("\n");
   });
   return [
-    say("Làm chặng {n} \"{stage}\" của workflow \"{workflow}\" (job {job}).", { n: index + 1, stage: s.name, workflow: job.workflow.name, job: job.id }),
+    say('Làm chặng {n} "{stage}" của workflow "{workflow}" (job {job}).', { n: index + 1, stage: s.name, workflow: job.workflow.name, job: job.id }),
     `${say("Việc")}: ${job.task}${job.ticket ? ` (${say("ticket")} ${job.ticket})` : ""}`,
     ...steps,
     say("Khi xong, báo cáo kết quả rồi DỪNG. Không duyệt gate thay tôi."),
@@ -179,7 +202,17 @@ export function manualPrompt(say: Say, job: Job, index: number, skillsFor?: (rol
  * The workflow as a text brief for the lead of a repo that runs its own agents: the stages in order, the roles (the repo's
  * own agent where one is bound), the instructions and the gates. No script, no mode command, no approval for the user.
  */
-export function briefPrompt(say: Say, p: { workflow: FrameworkWorkflow; roles: Role[]; agents: Record<string, string | null>; task: string; ticket: string; skillsFor?: (roleId: string) => SkillText[] }): string {
+export function briefPrompt(
+  say: Say,
+  p: {
+    workflow: FrameworkWorkflow;
+    roles: Role[];
+    agents: Record<string, string | null>;
+    task: string;
+    ticket: string;
+    skillsFor?: (roleId: string) => SkillText[];
+  },
+): string {
   const name = (id: string) => {
     const r = roleOf(p.roles, id);
     const agent = p.agents[id];
@@ -196,7 +229,7 @@ export function briefPrompt(say: Say, p: { workflow: FrameworkWorkflow; roles: R
   return [
     `${say("Việc")}: ${p.task}${p.ticket ? ` (${say("ticket")} ${p.ticket})` : ""}`,
     "",
-    say("Quy trình đề xuất \"{workflow}\", theo thứ tự. Hãy chạy theo cách repo này vận hành agent, và hỏi tôi ở mỗi gate:", { workflow: p.workflow.name }),
+    say('Quy trình đề xuất "{workflow}", theo thứ tự. Hãy chạy theo cách repo này vận hành agent, và hỏi tôi ở mỗi gate:', { workflow: p.workflow.name }),
     ...stages,
     "",
     `${say("Chỉ dẫn từng role")}:`,

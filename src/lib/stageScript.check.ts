@@ -28,15 +28,32 @@ async function run(source: string, answer: (call: Call, n: number) => any) {
   );
   return { result, calls, phases, logs };
 }
-const meta = (source: string) => JSON.parse(source.slice(source.indexOf("{", source.indexOf("export const meta")), source.indexOf("};", source.indexOf("export const meta")) + 1));
+const meta = (source: string) =>
+  JSON.parse(source.slice(source.indexOf("{", source.indexOf("export const meta")), source.indexOf("};", source.indexOf("export const meta")) + 1));
 
 const roles: Role[] = SEED_ROLES;
 const wf: FrameworkWorkflow = SEED_WORKFLOWS.find((w) => w.id === "feature-delivery")!;
-const ctx = (over: Partial<StageContext> = {}): StageContext => ({ job: "a1b2c3", task: "Add CSV export", ticket: "TB-214", prev: "", roles, agentFor: () => null, ...over });
+const ctx = (over: Partial<StageContext> = {}): StageContext => ({
+  job: "a1b2c3",
+  task: "Add CSV export",
+  ticket: "TB-214",
+  prev: "",
+  roles,
+  agentFor: () => null,
+  ...over,
+});
 
 // the file is a Workflow script: a literal meta named for the job and stage, with the stage as its one phase
 const spec = stageScript(wf, 0, ctx());
-eq(meta(spec), { name: "ike-a1b2c3-1", description: `${wf.name}: ${wf.stages[0].name}`, phases: [{ title: "Spec and plan", detail: "Business Analyst, Solution Architect" }] }, "the meta is a pure literal named for the job and stage");
+eq(
+  meta(spec),
+  {
+    name: "ike-a1b2c3-1",
+    description: `${wf.name}: ${wf.stages[0].name}`,
+    phases: [{ title: "Spec and plan", detail: "Business Analyst, Solution Architect" }],
+  },
+  "the meta is a pure literal named for the job and stage",
+);
 eq(stageName("a1b2c3", 1), "ike-a1b2c3-2", "the run name is how a job finds its run");
 
 // a sequence of steps runs in order; unbound roles carry their own model and effort, in the prompt too
@@ -50,12 +67,28 @@ eq(a.calls[0].opts.agentType, undefined, "an unbound role has no agent type");
 eq([a.calls[0].opts.model, a.calls[0].opts.effort], ["sonnet", "high"], "an unbound role's own model and effort");
 eq(a.calls[0].opts.schema.required, ["summary", "findings"], "every step returns a summary and findings");
 eq(a.calls[0].opts.phase, "Spec and plan", "agents are grouped under the stage's phase");
-eq([a.result.ikeJob, a.result.ikeStage, a.result.status, a.result.gate, a.result.rounds, a.result.blockingLeft], ["a1b2c3", wf.stages[0].id, "GATE", "Approve the spec and the plan", 0, 0], "a stage with a gate ends at GATE");
-eq(a.result.results.map((r: any) => r.role), ["Business Analyst", "Solution Architect"], "results are by role");
+eq(
+  [a.result.ikeJob, a.result.ikeStage, a.result.status, a.result.gate, a.result.rounds, a.result.blockingLeft],
+  ["a1b2c3", wf.stages[0].id, "GATE", "Approve the spec and the plan", 0, 0],
+  "a stage with a gate ends at GATE",
+);
+eq(
+  a.result.results.map((r: any) => r.role),
+  ["Business Analyst", "Solution Architect"],
+  "results are by role",
+);
 
 // the trace: steps may report branch, commit, mr and liveTest; the stage result carries them merged, flat at the top
-const traced = await run(spec, (_c, n) => ({ summary: "ok", findings: [], ...(n === 1 ? { trace: { branch: "feat/csv", commit: "9f3c2ab" } } : { trace: { mr: "482" } }) }));
-eq(Object.fromEntries(Object.entries(traced.result.trace).sort()), { branch: "feat/csv", commit: "9f3c2ab", mr: "482" }, "the trace of the steps is merged into the result");
+const traced = await run(spec, (_c, n) => ({
+  summary: "ok",
+  findings: [],
+  ...(n === 1 ? { trace: { branch: "feat/csv", commit: "9f3c2ab" } } : { trace: { mr: "482" } }),
+}));
+eq(
+  Object.fromEntries(Object.entries(traced.result.trace).sort()),
+  { branch: "feat/csv", commit: "9f3c2ab", mr: "482" },
+  "the trace of the steps is merged into the result",
+);
 eq(traced.calls[0].prompt.includes("return them in trace"), true, "the prompt asks for the trace");
 eq(Object.keys(traced.calls[0].opts.schema.properties.trace.properties), ["branch", "commit", "mr", "liveTest", "report"], "the trace schema");
 eq((await run(spec, () => ({ summary: "ok", findings: [] }))).result.trace, {}, "no trace reported: an empty one");
@@ -65,17 +98,40 @@ const skilled = await run(
   stageScript(wf, 2, ctx({ skillsFor: (id) => (id === "dev" ? [{ name: "export-csv", scope: "iketerm", text: "Always keep the filters." }] : []) })),
   ({ prompt }) => ({ summary: prompt.includes("Fix these findings") ? "fixed" : "ok", findings: [] }),
 );
-eq(skilled.calls.every((c: any) => !c.prompt.includes("Always keep the filters.")), true, "the steps of QA, reviewer and security carry no skill");
-const fixed2 = await run(stageScript(wf, 2, ctx({ skillsFor: (id) => (id === "dev" ? [{ name: "export-csv", scope: "iketerm", text: "Always keep the filters." }] : []) })), ({ prompt }) => (prompt.includes("Fix these findings") ? { summary: "fixed", findings: [] } : { summary: "bad", findings: [{ severity: "blocker", text: "broken" }] }));
+eq(
+  skilled.calls.every((c: any) => !c.prompt.includes("Always keep the filters.")),
+  true,
+  "the steps of QA, reviewer and security carry no skill",
+);
+const fixed2 = await run(
+  stageScript(wf, 2, ctx({ skillsFor: (id) => (id === "dev" ? [{ name: "export-csv", scope: "iketerm", text: "Always keep the filters." }] : []) })),
+  ({ prompt }) =>
+    prompt.includes("Fix these findings") ? { summary: "fixed", findings: [] } : { summary: "bad", findings: [{ severity: "blocker", text: "broken" }] },
+);
 const fixCall = fixed2.calls.find((c: any) => c.prompt.includes("Fix these findings"))!;
-eq(fixCall.prompt.includes("Skills for this role") && fixCall.prompt.includes("### export-csv (iketerm)\nAlways keep the filters."), true, "the fixer's step carries its role's skills");
-const build = await run(stageScript(wf, 1, ctx({ skillsFor: () => [{ name: "export-csv", scope: "global", text: "Say \"hi\" `x` ${y}" }] })), () => ({ summary: "ok", findings: [] }));
+eq(
+  fixCall.prompt.includes("Skills for this role") && fixCall.prompt.includes("### export-csv (iketerm)\nAlways keep the filters."),
+  true,
+  "the fixer's step carries its role's skills",
+);
+const build = await run(stageScript(wf, 1, ctx({ skillsFor: () => [{ name: "export-csv", scope: "global", text: 'Say "hi" `x` ${y}' }] })), () => ({
+  summary: "ok",
+  findings: [],
+}));
 eq(build.calls[0].prompt.includes('### export-csv (global)\nSay "hi" `x` ${y}'), true, "a skill's text reaches the prompt as data, quotes and all");
-eq((await run(stageScript(wf, 1, ctx()), () => ({ summary: "ok", findings: [] }))).calls[0].prompt.includes("Skills for this role"), false, "no skills: no block");
+eq(
+  (await run(stageScript(wf, 1, ctx()), () => ({ summary: "ok", findings: [] }))).calls[0].prompt.includes("Skills for this role"),
+  false,
+  "no skills: no block",
+);
 
 // a bound role runs as the repo's agent, which keeps its own model and effort; the role's instruction is still added
 const bound = await run(stageScript(wf, 0, ctx({ agentFor: (id) => (id === "ba" ? "product-analyst" : null) })), () => ({ summary: "ok", findings: [] }));
-eq([bound.calls[0].opts.agentType, bound.calls[0].opts.model, bound.calls[0].opts.effort], ["product-analyst", undefined, undefined], "a bound role: the repo agent, no model or effort of ours");
+eq(
+  [bound.calls[0].opts.agentType, bound.calls[0].opts.model, bound.calls[0].opts.effort],
+  ["product-analyst", undefined, undefined],
+  "a bound role: the repo agent, no model or effort of ours",
+);
 eq(bound.calls[0].prompt.includes("You are the Business Analyst"), true, "the instruction is appended for a bound role too");
 eq(bound.calls[1].opts.agentType, undefined, "the other role stays unbound");
 
@@ -111,7 +167,13 @@ const fixed = await run(stageScript(wf, 2, ctx()), ({ prompt }) => {
   if (prompt.includes("Fix these findings")) return { summary: "fixed", findings: [] };
   if (prompt.includes("check round")) return { summary: "ok", findings: [] };
   round += 1;
-  return { summary: "bad", findings: [{ severity: "high", text: "null deref in export" }, { severity: "low", text: "naming" }] };
+  return {
+    summary: "bad",
+    findings: [
+      { severity: "high", text: "null deref in export" },
+      { severity: "low", text: "naming" },
+    ],
+  };
 });
 eq(fixed.calls.filter((c) => c.prompt.includes("Fix these findings")).length, 1, "the fixer ran once");
 eq(fixed.calls.find((c) => c.prompt.includes("Fix these findings"))!.prompt.includes("null deref in export"), true, "the fixer gets the blocking findings");
@@ -120,7 +182,9 @@ eq([fixed.result.status, fixed.result.rounds, fixed.result.blockingLeft], ["GATE
 eq(fixed.calls.find((c) => c.prompt.includes("Fix these findings"))!.opts.label, "fix 1", "the fix agent is labelled by round");
 
 // the loop is bounded: findings that never go away end at DEFECTS_LEFT after the last round
-const stuck = await run(stageScript(wf, 2, ctx()), ({ prompt }) => (prompt.includes("Fix these findings") ? { summary: "tried", findings: [] } : { summary: "bad", findings: [{ severity: "blocker", text: "still broken" }] }));
+const stuck = await run(stageScript(wf, 2, ctx()), ({ prompt }) =>
+  prompt.includes("Fix these findings") ? { summary: "tried", findings: [] } : { summary: "bad", findings: [{ severity: "blocker", text: "still broken" }] },
+);
 eq([stuck.result.status, stuck.result.rounds, stuck.result.blockingLeft > 0], ["DEFECTS_LEFT", 2, true], "two rounds, then DEFECTS_LEFT even with a gate");
 
 // an agent that died is a failed stage, not a quiet pass

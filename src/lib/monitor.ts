@@ -42,7 +42,11 @@ export type Item = { id: string; state: string; title: string; url?: string; aut
 export type Snapshot = Record<string, { state: string; title: string }>;
 export type Change = { item: Item; from: string | null };
 /** `item` is the issue behind an issue monitor's line: what "give to an agent" works from. */
-export type Line = { text: string; url?: string; item?: { id: string; title: string; /** First seen on this run, not a change of an issue already known. */ fresh: boolean } };
+export type Line = {
+  text: string;
+  url?: string;
+  item?: { id: string; title: string; /** First seen on this run, not a change of an issue already known. */ fresh: boolean };
+};
 
 export type EventStatus = "sent" | "queued" | "held" | "baseline" | "error" | "assigned";
 export type MonitorEvent = { id: string; monitorId: string; at: number; text: string; url?: string; status: EventStatus; target?: string };

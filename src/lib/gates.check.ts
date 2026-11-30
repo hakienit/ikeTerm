@@ -36,7 +36,11 @@ eq(ruleMatches(rule({ field: "ok", equals: "false" }), "/r/hba", "hba-run", resu
 eq(ruleMatches(rule({ field: "missing", equals: "x" }), "/r/hba", "hba-run", result), false, "a missing field never matches");
 
 eq(
-  fillTemplate("run {{runId}} of {{workflow}}: {{result.plan.title}} / {{result.nope}} / {{result.plan.files}}", { runId: "wf_1", workflow: "hba-run", result }),
+  fillTemplate("run {{runId}} of {{workflow}}: {{result.plan.title}} / {{result.nope}} / {{result.plan.files}}", {
+    runId: "wf_1",
+    workflow: "hba-run",
+    result,
+  }),
   'run wf_1 of hba-run: CSV /  / ["a.ts","b.ts"]',
   "variables fill in; a missing one is empty; an object is shown as JSON",
 );
@@ -56,6 +60,10 @@ eq(view([run({ result: null })], 500), null, "a run with no result holds no gate
 eq(view([], 500), null, "no runs");
 eq(view([run()], 500, []), null, "no rules: the run is simply done");
 eq(view([run()], 500, [rule({ id: "a", equals: "OTHER" }), rule({ id: "b", label: "second" })])!.rule.id, "b", "the first matching rule wins");
-eq(view([run()], 500, [rule({ id: "any", repo: null, label: "any repo" }), rule({ id: "mine" })])!.rule.id, "mine", "a rule for this repo outranks one for every repo");
+eq(
+  view([run()], 500, [rule({ id: "any", repo: null, label: "any repo" }), rule({ id: "mine" })])!.rule.id,
+  "mine",
+  "a rule for this repo outranks one for every repo",
+);
 eq(view([run()], 500, [rule({ actions: [] })])!.actions, [], "a rule without buttons still marks the gate");
 console.log("gates ok");

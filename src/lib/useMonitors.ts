@@ -103,7 +103,10 @@ export function useMonitors(
           const { [m.id]: _, ...rest } = s.pending;
           return rest;
         })(),
-        events: [...claimed.map((l) => ({ id: crypto.randomUUID(), monitorId: m.id, at, text: l.text, url: l.url, status: "assigned" as const })), ...s.events].slice(0, MAX_EVENTS),
+        events: [
+          ...claimed.map((l) => ({ id: crypto.randomUUID(), monitorId: m.id, at, text: l.text, url: l.url, status: "assigned" as const })),
+          ...s.events,
+        ].slice(0, MAX_EVENTS),
       }));
     }
     const lines = all.filter((l) => !claimed.includes(l));
@@ -161,7 +164,11 @@ export function useMonitors(
         next = found.next;
         lines = byAuthor(found.changes, m)
           .filter((c) => t.wants(c, m))
-          .map((c) => ({ text: t.describe(c), url: c.item.url, ...(m.kind === "issue" ? { item: { id: c.item.id, title: c.item.title, fresh: c.from === null } } : {}) }));
+          .map((c) => ({
+            text: t.describe(c),
+            url: c.item.url,
+            ...(m.kind === "issue" ? { item: { id: c.item.id, title: c.item.title, fresh: c.from === null } } : {}),
+          }));
         if (!prev) {
           const text = tr("Lần chạy đầu: {count} item ghi làm mốc, không gửi", { count: Object.keys(next).length });
           setStore((s) => ({

@@ -32,7 +32,7 @@ function jobFacts(say: Say, job: Job, stages: JobStage[]): string[] {
   const bad = (job.incidents ?? []).map((i) => {
     switch (i.kind) {
       case "stage-failed":
-        return say('chặng “{stage}” chạy lỗi hoặc còn lỗi nặng', { stage: stageName(i.stage) });
+        return say("chặng “{stage}” chạy lỗi hoặc còn lỗi nặng", { stage: stageName(i.stage) });
       case "rejected":
         return say("tôi từ chối kết quả ở chặng “{stage}”", { stage: stageName(i.stage) });
       case "live-failed":

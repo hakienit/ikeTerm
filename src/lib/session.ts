@@ -40,10 +40,14 @@ export function snapshot(
       live.findIndex((t) => t.id === activeId),
     ),
     ...layout,
-    ...(tree ? { tree: mapTree(tree, (id) => {
+    ...(tree
+      ? {
+          tree: mapTree(tree, (id) => {
             const i = live.findIndex((t) => t.id === id);
             return i >= 0 ? i : null;
-          }) } : {}),
+          }),
+        }
+      : {}),
     ...(paneIds ? { panes: paneIds.map((id) => live.findIndex((t) => t.id === id)).filter((i) => i >= 0) } : {}),
   };
 }

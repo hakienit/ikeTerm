@@ -94,7 +94,8 @@ export function move(n: PaneNode, id: string, to: string, zone: Zone): PaneNode 
 
 /** The starting layout for panes that have none: 2 side by side, 3 as Deck (one tall on the left), more in near-square rows of at most 4. */
 export function initial(ids: string[]): PaneNode | null {
-  if (ids.length === 3) return { dir: "row", kids: [{ pane: ids[0] }, { dir: "col", kids: [{ pane: ids[1] }, { pane: ids[2] }], sizes: [0.5, 0.5] }], sizes: [0.5, 0.5] };
+  if (ids.length === 3)
+    return { dir: "row", kids: [{ pane: ids[0] }, { dir: "col", kids: [{ pane: ids[1] }, { pane: ids[2] }], sizes: [0.5, 0.5] }], sizes: [0.5, 0.5] };
   const cols = ids.length <= 4 ? 2 : Math.min(4, Math.ceil(Math.sqrt(ids.length)));
   const rows: PaneNode[] = [];
   for (let i = 0; i < ids.length; i += cols) {

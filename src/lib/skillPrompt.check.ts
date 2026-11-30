@@ -46,7 +46,7 @@ eq(own.includes("trong tab này"), true, "a tab's work");
 eq(g.includes("job a1b2c3, ticket TB-214, MR !482"), true, "ticket and merge request");
 eq(g.includes("Việc: Add CSV export"), true, "the task");
 eq(g.includes("added the export button keeping the filters"), true, "a stage's report");
-eq(g.includes('chặng “Verify” chạy lỗi hoặc còn lỗi nặng') && g.split("chạy lỗi").length === 2, true, "the failed stage is named once");
+eq(g.includes("chặng “Verify” chạy lỗi hoặc còn lỗi nặng") && g.split("chạy lỗi").length === 2, true, "the failed stage is named once");
 eq(g.includes("test live không đạt"), true, "the failed live test");
 eq(skillPrompt(say, { place: "global", iketermDir: "", job: job(), stages: [] }).includes("Lỗi đã gặp"), false, "no trouble: no line about it");
 
