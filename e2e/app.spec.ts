@@ -3331,6 +3331,8 @@ test("the custom theme can be see-through and show a picture behind the app, kee
   await expect.poll(() => htmlVar(page, "--background")).toMatch(/^#[0-9a-f]{6}80$/);
   expect(await htmlVar(page, "--popover")).toMatch(/^#[0-9a-f]{6}$/);
   // Each surface paints its opacity once: the app shell and the terminal viewport under the panes paint nothing, or the layers would stack up to near solid.
+  // The first Esc leaves the opacity field, the second leaves Settings.
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   const shell = page.locator("[data-app-shell]");
   await expect(shell).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");

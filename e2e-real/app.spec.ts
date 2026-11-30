@@ -1,4 +1,4 @@
-import { remote } from "webdriver";
+import { remote } from "webdriverio";
 import { expect } from "chai";
 import { existsSync } from "fs";
 
@@ -18,9 +18,8 @@ describe("ikeTerm app", () => {
       port: 4444,
       path: "/",
       capabilities: {
-        platformName: process.platform === "win32" ? "windows" : "linux",
         "tauri:options": {
-          binary: appBinaryPath,
+          application: appBinaryPath,
         },
       } as any,
     });

@@ -16,8 +16,14 @@ pub fn normalize(input: &str) -> Result<Url, String> {
         return Err("empty URL".into());
     }
     if let Some(rest) = s.strip_prefix("~/") {
-        let home = std::env::var("HOME").map_err(|_| "no HOME".to_string())?;
-        return Url::from_file_path(format!("{home}/{rest}")).map_err(|_| format!("{s}: not a file path"));
+        // Windows has USERPROFILE, not always HOME.
+        let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).map_err(|_| "no home folder".to_string())?;
+        return Url::from_file_path(std::path::Path::new(&home).join(rest)).map_err(|_| format!("{s}: not a file path"));
+    }
+    // A Windows path, C:\dir\file or C:/dir/file: without this it would read as the host "c" of an https address.
+    let b = s.as_bytes();
+    if b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/') {
+        return Url::from_file_path(s).map_err(|_| format!("{s}: not a file path"));
     }
     if s.starts_with('/') {
         return Url::from_file_path(s).map_err(|_| format!("{s}: not a file path"));
@@ -224,6 +230,8 @@ mod tests {
             assert_eq!(normalize("file:///Users/a/docs/x.html").unwrap().as_str(), "file:///Users/a/docs/x.html");
             assert_eq!(normalize("/Users/a/docs/my map.html").unwrap().as_str(), "file:///Users/a/docs/my%20map.html");
             assert!(normalize("~/x.html").unwrap().as_str().ends_with("/x.html"));
+            // a Windows path is a path, never the host "c" of an https address
+            assert!(normalize("C:\\Users\\a\\x.html").is_err());
         }
         #[cfg(not(unix))]
         {

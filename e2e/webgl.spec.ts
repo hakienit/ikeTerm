@@ -12,6 +12,8 @@ test("with WebGL on, the Agents board's Open button reaches the tab", async ({ p
   await page.getByRole("option", { name: "Claude" }).first().click();
   const toggle = page.getByRole("group", { name: "Chế độ xem" });
   await toggle.getByRole("button", { name: "Agents" }).click();
+  // The Agents view opens on the board; the rows are in the list.
+  await page.getByRole("button", { name: /^Danh sách/ }).click();
   await page.getByTestId("agent-row").click({ timeout: 5000 });
   await page.getByRole("button", { name: /^Mở / }).click({ timeout: 5000 });
   await expect(page.getByTestId("agent-row")).toHaveCount(0);
