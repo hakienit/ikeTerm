@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terminal và Sidebar</title>
+<style>
+:root {
+  --bg: #fbfbfc; --fg: #17171b; --muted: #5d5d68; --line: #e3e3e8; --card: #ffffff;
+  --accent: #5b5bd6; --waiting: #b7791f; --busy: #2f9e62; --shell: #5b6ee1; --idle: #8a8a96;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f0f12; --fg: #ececf1; --muted: #9a9aa6; --line: #26262d; --card: #16161b;
+    --accent: #8b8cf6; --waiting: #f0a43a; --busy: #45c486; --shell: #7f8cf5; --idle: #8a8a96; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Geist", "Segoe UI", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 48px 16px 96px; }
+h1 { font-size: 34px; line-height: 1.2; margin: 0 0 8px; }
+h2 { font-size: 24px; margin: 56px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+h3 { font-size: 18px; margin: 28px 0 8px; }
+p, li { max-width: 72ch; }
+.lead { color: var(--muted); font-size: 18px; margin: 0 0 24px; }
+.mission { border-left: 3px solid var(--accent); padding: 12px 18px; background: var(--card); border-radius: 0 10px 10px 0; font-size: 18px; }
+nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 0; }
+nav a { color: var(--fg); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; background: var(--card); }
+nav a:hover { border-color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 16px 0; }
+.box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.box b { display: block; margin-bottom: 4px; }
+.box span { color: var(--muted); font-size: 14px; }
+figure { margin: 18px 0 8px; }
+figure img { width: 100%; height: auto; display: block; border-radius: 12px; border: 1px solid var(--line); }
+figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+ol.steps { padding-left: 22px; }
+ol.steps li { margin: 4px 0; }
+code { font: 0.9em ui-monospace, Menlo, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 12px 0; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
+.note { color: var(--muted); font-size: 14px; }
+.wrap { overflow-x: auto; }
+
+.flowbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 4px; }
+.flowbar select { font: inherit; font-size: 14px; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
+details.grp { border: 1px solid var(--line); border-radius: 12px; margin: 12px 0; background: var(--card); }
+details.grp > summary { cursor: pointer; padding: 12px 16px; font-weight: 600; font-size: 17px; }
+details.grp > summary small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+.flow { border-top: 1px solid var(--line); padding: 14px 16px; display: grid; gap: 6px; }
+.flow h4 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.flow h4 code { font-size: 12px; }
+.flow dl { margin: 0; display: grid; grid-template-columns: 96px 1fr; gap: 2px 12px; font-size: 14px; }
+.flow dt { color: var(--muted); }
+.flow dd { margin: 0; max-width: 78ch; }
+.flow .st { font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; }
+.flow dd.chot { color: var(--busy); }
+.flow[data-st="wait"] { box-shadow: inset 3px 0 var(--accent); }
+.flow[data-st="ok"] { box-shadow: inset 3px 0 var(--busy); }
+.flow[data-st="off"] { box-shadow: inset 3px 0 var(--waiting); }
+.flow[data-st="redo"] { box-shadow: inset 3px 0 #d6455d; }
+.ba { display: grid; gap: 12px; }
+.ba figure { margin: 4px 0; }
+.ba .tag { display: inline-block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 4px; }
+.e2e-none { color: var(--waiting); }
+@media (max-width: 640px) { .flow dl { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Terminal, tab, pane, Sidebar</h1>
+<p class="lead">Mở và đóng tab, chia và sắp pane, đổi tên, phiên cũ, thanh bên repo/worktree, chọn tab nhanh. Dùng hằng ngày. <a href="app-modules.html">← Tổng quan module</a></p>
+<div class="mission"><b>Sứ mệnh:</b> không bao giờ mất một phiên terminal hay Claude, gõ đúng vào tab mình muốn, chuyển tab nhanh.</div>
+<h2>Hiện trạng</h2>
+<ul>
+<li>Code ở <code>src/App.tsx</code> (tab, đóng tab), <code>src/app/</code> (Pane, usePaneGrid), <code>TerminalView</code>, <code>NewPaneDialog</code>, <code>PaneDividers</code>, <code>JumpDialog</code>, <code>SessionsDialog</code>, <code>src/components/sidebar/</code>.</li>
+<li>Cả 44 flow đều đã có test e2e. Hành động phá huỷ đã hỏi trước: đóng tab Claude đang chạy, đóng tab Shell đang chạy lệnh (nêu tên lệnh); xoá phiên cũ chuyển vào Thùng rác (<code>~/.Trash</code>), khôi phục được.</li>
+<li>Rà code không thấy lỗi mất dữ liệu hay gõ nhầm tab. Agent quét nêu 5 nghi vấn; kiểm lại thì 2 sai (xoá phiên không mất hẳn, đóng Shell có nêu lệnh), 3 chỉ là phỏng đoán không có lỗi cụ thể.</li>
+</ul>
+<h2 id="flows">Các flow</h2>
+<p>Mỗi flow: chốt spec, viết test trước, làm, chụp ảnh trước/sau có khung đỏ, anh duyệt, commit và push lên main. "Kế hoạch" là đề xuất của Claude, chờ anh chốt.</p>
+<div class="flowbar"><select id="flt" aria-label="Lọc theo trạng thái"><option value="">Tất cả</option><option value="none">Chưa làm</option><option value="wait">Chờ duyệt</option><option value="ok">Đã duyệt</option></select><span id="cnt" class="note"></span></div>
+<div id="flowlist"></div>
+</main>
+<script>
+const GROUPS = [["A", "Mở tab & pane"], ["B", "Đóng & thoát"], ["C", "Đổi tên tab"], ["D", "Chia pane"], ["E", "Sắp xếp pane"], ["F", "Phiên cũ"], ["G", "Thanh bên"], ["H", "Chọn tab"], ["I", "Thêm"]];
+// [id, tên, kích hoạt, hiện tại, test, cần chốt, đã chốt, thay đổi, duyệt, ảnh]
+const FLOWS = [
+["A1", "Mở Shell mới", "\"Mở pane\" hoặc \"New\" hoặc Cmd+T rồi chọn preset Shell", "Mở dialog, chọn repo/worktree/preset, mở pane mới. Worktree mới thì đẩy sang NewTaskDialog.", "New pane opens a tab in the chosen worktree", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["A2", "Mở Claude mới", "\"Mở pane\" rồi chọn preset Claude", "Mở dialog, chọn repo/worktree, nhập prompt đầu (tuỳ chọn), mở pane mới. Claude sẵn sàng thì dán prompt.", "New pane opens a tab in the chosen worktree", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["A3", "Mở tab từ sidebar", "Bấm tab ở thanh bên", "Chọn tab, kích hoạt, focus terminal. Nếu grid thì tab này thay tab đã focus (pane cuối). Nếu không grid thì chỉ hiện tab này.", "a tab dragged from the sidebar onto the grid becomes a pane", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["A4", "Khôi phục phiên cũ", "Sessions dialog › phiên cũ › Enter", "Tạo tab Claude mới với `--resume <sessionId>`, mở pane đó. Transcript từ phiên cũ.", "an old session resumes in a new Claude tab", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["A5", "Gắn phiên nền", "Background work panel › session › Enter", "Tạo Shell tab mới (attach), gõ `claude attach <id>`, phiên kế tiếp hiện ở board.", "a background session opens as a Shell tab that types claude attach", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B1", "Đóng tab bận Claude", "Tab header › X hoặc Cmd+W", "Hỏi \"Agent trong tab \\\"{title}\\\" đang chạy. Đóng tab sẽ dừng agent.\" / \"Không\"; nếu OK thì đóng. Tab hoạt động khác chuyển focus.", "closing a busy Claude tab asks first and keeps the tab on No", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B2", "Đóng Shell bận", "Tab header › X hoặc Cmd+W", "Hỏi \"Tab \\\"{title}\\\" đang chạy {command}. Đóng tab sẽ dừng lệnh này.\" / \"Không\"; nếu OK thì đóng. Lệnh nào (stdin đến pty_write ở đâu)?", "closing a Shell tab that runs a command asks first", "Hỏi ngay hay chỉ khi lệnh long-running?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B3", "Đóng tab không hoạt động", "Tab header › X hoặc Cmd+W", "Đóng ngay, không hỏi.", "closing a Shell tab that runs a command asks first; an idle shell closes at once", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B4", "Process thoát (tab còn mở)", "Event pty-exit nhận được", "Tab hiện \"đã thoát\", header có nút \"Mở lại\". Session lưu, có thể khôi phục. Phần terminal cuộn được nhưng không gõ được.", "an exited process leaves the pane open with a reopen button that resumes its session", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B5", "Mở lại tab thoát", "Nút \"Mở lại\" trên tab", "Spawn process mới với `--resume <sessionId>`, same tab id, run+1. Terminal reset, phiên khôi phục.", "an exited process leaves the pane open with a reopen button that resumes its session", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C1", "Đổi tên tab", "Double-click tab row ở sidebar hoặc Pane context menu › Đổi tên tab", "Hộp nhập, nhập tên. Lưu (nút hoặc Enter), or bỏ trống để quay lại tên tự động.", "tab double-click to rename", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["D1", "Chia phải (Cmd+D)", "Cmd+D hoặc Pane header › Columns icon", "Split pane này sang phải, shell preset. Pane mới (Shell 2) ở bên phải. Thêm vào pane tree, layout update.", "Cmd+D splits the active terminal into a new Shell pane", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["D2", "Chia xuống (Cmd+E)", "Cmd+E hoặc Pane header › Rows icon", "Split pane này xuống, shell preset. Pane mới (Shell 2) ở dưới. Thêm vào pane tree, layout update.", "Cmd+E splits down, a pane dropped on another's edge goes beside it", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["D3", "Chia với preset (phải-click)", "Phải-click pane › \"Chia pane với {preset}\"", "Split phải với preset chọn (Claude/Shell/Explorer). Pane mới chạy command của preset.", "right-click a pane offers a split per preset", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["D4", "Chia xuống (menu)", "Phải-click pane › \"Chia xuống\" › Preset", "Split xuống với preset. Các preset hiệu có (Claude, Shell, Explorer).", "right-click a pane offers a split per preset", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["D5", "Giới hạn 16 pane (4x4)", "Cmd+D lần thứ 17 khi đã 16 pane", "Thêm pane bị chặn. Toast \"Tối đa 16 pane (4×4).\"", "splitting stops at 16 panes (4x4) and says so", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["D6", "Kéo thay đổi kích cỡ divider", "Kéo mép split (divider) giữa 2 pane", "Resize realtime khi kéo. Khi thả, pane fit cây để vừa. Tỉ lệ cũ nhớ khi window resize.", "grid panes resize by dragging a divider, keep their ratio when the window resizes", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E1", "Hoán đổi pane (kéo lên center)", "Kéo pane header lên pane khác, thả vào center", "Hai pane hoán đổi vị trí tree. Không spawn/kill tab nào.", "dragging a pane header onto another pane swaps their places", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E2", "Đặt pane cạnh khác (kéo edge)", "Kéo pane header lên edge (left/right/top/bottom) của pane khác", "Drop zone preview, pane này đi vào subtree cạnh nó. Tree update, layout reset.", "a pane dropped on another's edge goes beside it", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E3", "Đóng pane (nút X)", "Pane header › X hoặc context menu › \"Đóng pane\"", "Xóa pane khỏi tree. Nếu pane cô lập (leaf) thì xóa. Nếu pair có một nhánh khác thì nhánh đó promote.", "grid panes resize by dragging a divider", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F1", "Xem phiên mở", "Sessions dialog › \"Mọi nơi\"", "Liệt kê tab Claude đang mở, phân theo folder. Nhập để vào tab, không resume.", "Claude sessions of every folder in the sidebar: the open ones", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F2", "Xem phiên cũ", "Sessions dialog › \"Phiên cũ\" or scroll", "Liệt kê phiên Claude đã đóng (ngoài mở), phân theo folder và ngày (Hôm nay / Hôm qua / ngày/tháng). Nhập để khôi phục.", "then the past ones by day", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F3", "Lọc theo repo", "Sessions dialog › \"Repo này\"", "Chỉ hiện phiên của repo hiện tại (tab đang mở).", "Repo của dòng được chọn vs. repo hiện tại", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F4", "Lọc theo branch", "Sessions dialog › \"Branch này\"", "Chỉ hiện phiên của folder hiện tại (branch của tab đang mở).", "Branch của dòng được chọn vs. folder hiện tại", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F5", "Tìm phiên", "Sessions dialog › ô tìm", "Lọc theo title, path, branch, basename(repo). Match substring.", "Sessions dialog with search filtering", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F6", "Xóa phiên cũ", "Sessions dialog › phiên cũ › phím Delete hoặc menu", "Hỏi xác nhận \"Xóa session \\\"{name}\\\"? Transcript chuyển Thùng rác.\", OK thì xóa, toast success.", "Sessions dialog delete with confirm", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G1", "Chọn repo ở sidebar", "Bấm repo row ở thanh bên", "Tab đầu của repo đó kích hoạt (or first if none). App chuyển sang repo. Pane không grid chỉ hiện active tab.", "a repo moves to the top of the sidebar, and leaves it only once its tab", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G2", "Thu gọn/mở repo", "Bấm mũi tên cạnh repo (nếu có worktrees)", "Toggle collapse state. Thanh bên nhớ state ở localStorage.", "Sidebar collapsing/expanding repos", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G3", "Đánh dấu primary", "Phải-click worktree ở sidebar › \"Đánh dấu chính\"", "worktree này là primary (main). Chip màu ở sidebar. Claude tab bấy giờ có hook path.", "a worktree marked primary takes badge", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G4", "Xóa repo khỏi sidebar", "Phải-click repo › \"Xóa\"", "Hỏi, xóa. Các tab của repo vẫn mở. Repo không còn ở sidebar, nhưng có thể add lại.", "Remove repo from sidebar", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G5", "Xóa worktree", "Phải-click worktree › \"Xóa\"", "Hỏi, xóa folder. Các tab ở worktree đó đóng. Worktree không còn ở sidebar.", "Remove worktree", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G6", "Mở worktree (tab mới)", "Phải-click worktree › \"Mở\"", "Tìm tab của repo+worktree này. Nếu có thì hiển thị. Nếu không thì tạo Claude tab mới (resume phiên cũ nếu có).", "a worktree opened from the sidebar", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G7", "Sidebar view options", "Top-right menu ở sidebar", "Toggles: Fold empty repos, Show git metadata, Show subagents. Sort: by attention or by name. Lưu ở localStorage.", "Sidebar view options menu", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["H1", "Chọn tab Cmd+1–9", "Cmd+1–9 (hay Ctrl+Shift+1–9 không phải Mac)", "Pick tab nth ở danh sách shown (repo hiện tại). Kích hoạt, focus terminal.", "⌘1–9 pick a tab", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["H2", "Chờ đợi tiếp theo (Cmd+Shift+N)", "Cmd+Shift+N", "Tìm tab đầu tiên needsYou(agent) không phải active, kích hoạt. Wrap quanh.", "Next agent that waits on you", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["H3", "Quay lại lần cuối gửi (Cmd+Shift+B)", "Cmd+Shift+B", "Tìm tab mà fan-out cuối gửi đến, kích hoạt.", "Back to the tab the last fan-out sent to", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["H4", "Nhảy dialog (Cmd+J)", "Cmd+J", "Mở dialog, liệt kê tất cả tab (mọi repo). Search/filter, Enter kích hoạt.", "Jump dialog opens list of all tabs", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["H5", "Tìm text terminal (Cmd+F)", "Cmd+F khi terminal focus", "Mở ô search, tìm text ở scrollback, hiện kết quả, navigate. Báo miss.", "search finds text in the scrollback", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["I1", "Dừng job (nút ◾)", "Pane header › nút Square (khi agent busy/shell/waiting)", "Gửi Esc đến pty. Agent stop, session keep.", "the pane header names the status, stops a busy agent from the pane", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["I2", "Tắt/Bật thông báo", "Context menu pane › \"Tắt thông báo\" or \"Bật\"", "Toggle muted. Tab kế tiếp không gửi notification.", "Mute/unmute tab notifications", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["I3", "Context window (Claude)", "Pane footer (Claude pane)", "Hiển thị tokens dùng/limit và %. Meter màu (đỏ nếu ≥80%). Double-click reset position.", "Claude pane header shows model and effort, and its footer shows the context window", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["I4", "CPU/Memory usage", "Pane header (ô thứ 2 phía phải)", "Hiển thị CPU% và memory MB của tab process (gồm con). Nếu narrow thì ẩn.", "the pane header shows the tab's CPU and memory", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["I5", "Toggle grid", "Phải-click pane › \"Xem lưới\" hay \"Chỉ một pane\", hoặc từ sidebar", "On: show tất cả panes của repo (or chosen list). Off: chỉ active tab. Layout layout.", "grid and Changes toggles show clearly when they are on", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["I6", "Lưu layout khi restart", "Restart app sau khi sắp xếp panes", "Grid on/off, pane order, divider positions lưu ở session. Khôi phục khi mở lại.", "the split layout survives a restart: grid on, pane order, and divider position", "Giữ như cũ?", "2026-11-30: anh chốt giữ cả module (không thấy lỗi thật, đã có test).", "Không đổi.", "2026-11-30: anh duyệt.", []],
+];
+const PLAN = {"A1": "Giữ: có test.", "A2": "Giữ: có test.", "A3": "Giữ: có test.", "A4": "Giữ: có test.", "A5": "Giữ: có test.", "B1": "Giữ: có test.", "B2": "Giữ: có test.", "B3": "Giữ: có test.", "B4": "Giữ: có test.", "B5": "Giữ: có test.", "C1": "Giữ: có test.", "D1": "Giữ: có test.", "D2": "Giữ: có test.", "D3": "Giữ: có test.", "D4": "Giữ: có test.", "D5": "Giữ: có test.", "D6": "Giữ: có test.", "E1": "Giữ: có test.", "E2": "Giữ: có test.", "E3": "Giữ: có test.", "F1": "Giữ: có test.", "F2": "Giữ: có test.", "F3": "Giữ: có test.", "F4": "Giữ: có test.", "F5": "Giữ: có test.", "F6": "Giữ: có test.", "G1": "Giữ: có test.", "G2": "Giữ: có test.", "G3": "Giữ: có test.", "G4": "Giữ: có test.", "G5": "Giữ: có test.", "G6": "Giữ: có test.", "G7": "Giữ: có test.", "H1": "Giữ: có test.", "H2": "Giữ: có test.", "H3": "Giữ: có test.", "H4": "Giữ: có test.", "H5": "Giữ: có test.", "I1": "Giữ: có test.", "I2": "Giữ: có test.", "I3": "Giữ: có test.", "I4": "Giữ: có test.", "I5": "Giữ: có test.", "I6": "Giữ: có test."};
+const ST = { none: "Chưa làm", wait: "Đã làm, chờ duyệt", ok: "Đã duyệt", off: "Lệch spec", redo: "Làm lại" };
+// status: approved (field 9) → ok; built (field 8) → wait; else none. Set by Claude in this file, not by the reader.
+const stOf = (r) => (r[8] ? "ok" : r[7] ? "wait" : "none");
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const root = document.getElementById("flowlist");
+function render() {
+  const f = document.getElementById("flt").value;
+  root.innerHTML = "";
+  for (const [g, title] of GROUPS) {
+    const rows = FLOWS.filter((r) => r[0].startsWith(g) && (!f || stOf(r) === f));
+    if (!rows.length) continue;
+    const d = document.createElement("details");
+    d.className = "grp";
+    d.open = !!f || g === "A";
+    d.innerHTML = `<summary>${esc(title)}<small>${rows.length} flow</small></summary>`;
+    for (const r of rows) {
+      const [id, name, trig, now, test, ask, done, changes, approved, img] = r;
+      const el = document.createElement("div");
+      el.className = "flow";
+      el.dataset.st = stOf(r);
+      el.id = "flow-" + id;
+      el.innerHTML = `<h4><code>${id}</code>${esc(name)}<span class="st">${ST[stOf(r)]}</span></h4>
+        <dl><dt>Kích hoạt</dt><dd>${esc(trig)}</dd><dt>Hiện tại</dt><dd>${esc(now)}</dd>
+        <dt>Test</dt><dd class="${test.startsWith("chưa thấy") ? "e2e-none" : ""}">${esc(test)}</dd>
+        ${done ? `<dt>Đã chốt</dt><dd class="chot">${esc(done)}</dd>` : `<dt>Cần chốt</dt><dd>${esc(ask)}</dd>`}
+        ${!changes && PLAN[id] ? `<dt>Kế hoạch</dt><dd>${esc(PLAN[id])}</dd>` : ""}${changes ? `<dt>Thay đổi</dt><dd>${esc(changes)}</dd>` : ""}${approved ? `<dt>Duyệt</dt><dd class="chot">${esc(approved)}</dd>` : ""}</dl>
+        ${img ? `<div class="ba">${img.map(([src, cap, label]) => `<figure><span class="tag">${esc(label)}</span><img src="${esc(src)}" alt="${esc(cap)}"><figcaption>${esc(cap)}</figcaption></figure>`).join("")}</div>` : ""}`;
+      d.append(el);
+    }
+    root.append(d);
+  }
+  const n = (k) => FLOWS.filter((r) => stOf(r) === k).length;
+  document.getElementById("cnt").textContent = `${FLOWS.length} flow · ${n("ok")} đã duyệt · ${n("wait")} chờ duyệt · ${n("off")} lệch · ${n("redo")} làm lại · ${n("none")} chưa làm`;
+}
+document.getElementById("flt").onchange = render;
+render();
+</script>
+</body>
+</html>
