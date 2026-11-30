@@ -1,5 +1,13 @@
 # Handoff: ikeTerm (cập nhật 2026-11-30)
 
+## Mới nhất (2026-11-30 khuya): v0.0.3 phát hành đủ macOS và Windows; repo code đã public
+
+- `hakienit/ikeTerm` chuyển public: GitHub Actions chạy miễn phí. CI (`ci.yml`) chạy macOS, Windows, Linux; tsc/check/Rust xanh trên cả ba. Windows runner tắt `core.autocrlf`. Lưu ý: test và tài liệu cũ có dữ liệu mẫu tên "HBA" (trùng team khách hàng), lịch sử git công khai theo.
+- **v0.0.3** trên `hakienit/ikeTerm-releases`: dmg macOS, gói cập nhật macOS, `ikeTerm_0.0.3_x64-setup.exe`, `latest.json` có `darwin-aarch64` và `windows-x86_64`. Phát hành bằng `scripts/release.sh` (Windows build bằng `windows-build.yml`).
+- Audit 4–10 đã sửa: workflow có meta sai vẫn hiện kèm lời nhắc; bỏ Google Fonts khỏi CSP (`unsafe-eval` còn giữ, chưa thử pdf.js trong app thật khi bỏ); `pendingPrompts` của tab đóng được xoá; prompt xếp hàng chỉ rời hàng khi gửi xong; `scripts/capabilities.check.mjs` cấm capability `remote`. Lỗi thật Windows: đường dẫn `C:\…` trong trình duyệt nhúng mở thành `https://c/…`, đã sửa.
+- QA thật: bước 4 không thử được (ikeTerm chưa có tích hợp Linear, chỉ "Sắp có"); bước 5 xong (Claude thật sửa IKE-77 từ prompt của ikeTerm, PR #1 ở repo thử); bước 6 cần thử tay; bước 7 workflow `real-app-e2e.yml` (tauri-driver, Linux + Windows, chạy tay) đang được làm cho chạy được (phiên WebDriver từng không mở kịp).
+- Các phiên khác có thể đang làm trên `main` (đã thấy commit `9a1d2ac Format src/lib with Prettier` từ nơi khác): luôn rebase trước khi push.
+
 ## Mới nhất (2026-11-30 tối): làm lại theo module, QA thật, phát hành công khai (đã push lên main)
 
 **Chuyển sang main local để làm tiếp:** mọi việc đã ở `origin/main`. Worktree chính `~/Documents/AI/ikeTerm` (nhánh `main`) đang chậm `origin/main` và còn 16 file `src/lib/*` sửa dở từ 27/11 (~900 dòng, không trùng bản trên main; không rõ còn cần hay không). Muốn kéo main về: cất chúng trước (`git stash push -u -m "wip-2026-11-27"` rồi `git pull --ff-only`), xem lại bằng `git stash show -p` trước khi áp lại hoặc bỏ. Worktree `dazuga` (nhánh `man-hinh-nhoa-khi-mo-modal-lon`) đã đặt theo dõi `origin/main`, có thể bỏ.

@@ -42,21 +42,14 @@ jobs:
       - name: Install Tauri driver
         run: cargo install tauri-driver --locked
 
-      - name: Get Edge version and download msedgedriver
+      # The driver must match the WebView2 runtime the app runs in, not the Edge browser (their versions differ on runners).
+      - name: Download msedgedriver matching WebView2
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $edgePath = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-          if (Test-Path $edgePath) {
-            $edgeVersion = (Get-Item $edgePath).VersionInfo.ProductVersion
-            Write-Output "Edge version: $edgeVersion"
-            # Download matching msedgedriver
-            $driverUrl = "https://msedgedriver.microsoft.com/$edgeVersion/edgedriver_win64.zip"
-            Invoke-WebRequest -Uri $driverUrl -OutFile edgedriver_win64.zip
-            Expand-Archive edgedriver_win64.zip -DestinationPath .
-            echo "$((Get-Item .).FullName)" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-            msedgedriver --version
-          }
+          cargo install --git https://github.com/chippers/msedgedriver-tool
+          & "$HOME/.cargo/bin/msedgedriver-tool.exe"
+          $PWD.Path >> $env:GITHUB_PATH
 
       - name: Install dependencies
         run: npm ci
@@ -92,12 +85,7 @@ jobs:
           APP_BINARY_PATH: ${{ github.workspace }}\src-tauri\target\debug\iketerm.exe
         shell: pwsh
         run: |
-          $edgePath = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-          $driverArgs = @()
-          if (Test-Path $edgePath) {
-            $driverArgs += "--native-driver", "msedgedriver.exe"
-          }
-          $driverProc = Start-Process tauri-driver -ArgumentList $driverArgs -PassThru
+          $driverProc = Start-Process tauri-driver -ArgumentList "--native-driver", "$PWD\msedgedriver.exe" -PassThru
           # Wait for driver to be ready
           for ($i = 1; $i -le 30; $i++) {
             try {

@@ -19,7 +19,8 @@ describe("ikeTerm app", () => {
       path: "/",
       logLevel: "info",
       capabilities: {
-        browserName: "wry",
+        // WebdriverIO 9 asks for BiDi (webSocketUrl) by default; WebKitWebDriver and tauri-driver reject it.
+        "wdio:enforceWebDriverClassic": true,
         "tauri:options": {
           application: appBinaryPath,
         },
