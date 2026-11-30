@@ -780,9 +780,13 @@ test("a click on a web link offers ikeTerm's browser instead of a confirm, and o
   await menu.getByRole("menuitem", { name: "Mở trong trình duyệt ikeTerm" }).click();
   await expect.poll(async () => (await callsTo(page, "browser_show")).map((c) => c.args.url).at(-1)).toBe("https://example.com/a");
   // the OSC 8 link: the same menu, never xterm's "Do you want to navigate" confirm
-  await screen.hover({ position: { x: 2 * charW, y: rowH * 1.5 } });
-  await screen.click({ position: { x: 2 * charW, y: rowH * 1.5 }, modifiers: [mod] });
-  await expect(menu).toContainText("https://example.com/b");
+  // the link under the mouse is looked up asynchronously after the hover: try until the menu opens
+  await expect(async () => {
+    await screen.hover({ position: { x: 2 * charW, y: rowH * 1.5 + 4 } });
+    await screen.hover({ position: { x: 2 * charW, y: rowH * 1.5 } });
+    await screen.click({ position: { x: 2 * charW, y: rowH * 1.5 }, modifiers: [mod] });
+    await expect(menu).toContainText("https://example.com/b", { timeout: 1000 });
+  }).toPass({ timeout: 10_000 });
   await page.keyboard.press("Escape");
   expect(dialogs).toBe(0);
   // a plain click on a link opens the same menu, without Cmd
@@ -810,6 +814,8 @@ test("ikePreview shows the files a terminal names: Markdown rendered and cleaned
       await screen.click({ position: { x: col * charW, y: 8 } });
       await expect(menu.getByRole("menuitem").first()).toHaveText(/Xem trong ikePreview/, { timeout: 1000 }); // the first item
     }).toPass({ timeout: 10_000 });
+    // the first item takes the focus a frame after the menu opens (and again when the editors list arrives)
+    await expect(menu.getByRole("menuitem").first()).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(menu).toBeHidden({ timeout: 10_000 });
   };
@@ -854,6 +860,8 @@ test("ikePreview: a PDF with page thumbnails, a diff in two columns, a Markdown 
       await screen.click({ position: { x: col * charW, y: 8 } });
       await expect(menu.getByRole("menuitem").first()).toHaveText(/Xem trong ikePreview/, { timeout: 1000 }); // the first item
     }).toPass({ timeout: 10_000 });
+    // the first item takes the focus a frame after the menu opens (and again when the editors list arrives)
+    await expect(menu.getByRole("menuitem").first()).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(menu).toBeHidden({ timeout: 10_000 });
   };
