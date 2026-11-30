@@ -1,5 +1,19 @@
 # Handoff: ikeTerm (cập nhật 2026-11-30)
 
+## Mới nhất (2026-12-01): QA khám phá như người dùng, 8 lỗi thật đã sửa (đã push lên main)
+
+Cách làm: giao diện ikeTerm trong Chromium với backend giả, đi như một người dùng (tab, đổi tên, pane, mọi view, Cài đặt, cập nhật, Changes với 600 file) và nạp dữ liệu đã lưu hỏng theo nhiều kiểu. Lỗi nào cũng có test đỏ trước, xanh sau. Commit: `42ece25`, rồi các commit "Changes panel…", "Framework: a framework.json damaged inside…", "Saved sessions, monitors and jobs…", "Agents board: a long unbroken line…".
+
+- Hộp thoại có ô nhập không đưa bàn phím vào ô (Radix focus nút X trước): sửa chung ở `ui/dialog.tsx`.
+- `monitors.json`, `framework.json`, phiên đã lưu, `jobs.json` hỏng bên trong làm trắng cả app khi mở (một số còn bị ghi đè bằng bản rỗng). Giờ có `readSaved`, `isFramework` kiểm sâu, `readSession`, `isJob`; file hỏng được giữ nguyên hoặc cất sang bên, app mở được, có toast nói lý do. Một tab có `repo: null` là hợp lệ (tab ngoài repo).
+- Changes: tên nhánh dài đẩy Merge/Publish ra ngoài màn hình; tên file dài không có `…` (ScrollArea của Radix bọc nội dung trong `display: table`).
+- Danh sách vấn đề của workflow dùng chính câu làm `key`; hai chặng cùng lỗi gộp thành một dòng.
+- Thẻ bảng Agents: dòng chờ dài không có khoảng trắng bị cắt cứng.
+
+Kiểm không thấy lỗi: 15 mục Cài đặt ở 1100×600, luồng cập nhật (tải, lỗi, hỏi khi agent đang chạy), tab 300 ký tự, 11 pane, tab đóng hết, XSS qua tên tab và tên agent, push lỗi dài. `real_claude_status_contract` (Claude thật, claude 2.1.332) qua. Không đổi: giới hạn 16 pane và tự đổi hướng chia là thiết kế đã duyệt.
+
+Chưa làm: ở 920 px với panel Thay đổi mở, terminal còn khoảng 280 px (HANDOFF cũ nói giữ ≥320 px); Browser dựa vào webview thật nên chưa thử ngoài unit test Rust; phiên Claude thật mới chạy 1 test, chưa đi cả luồng workflow + gate.
+
 ## Mới nhất (2026-11-30 khuya): v0.0.3 phát hành đủ macOS và Windows; repo code đã public
 
 - `hakienit/ikeTerm` chuyển public: GitHub Actions chạy miễn phí. CI (`ci.yml`) chạy macOS, Windows, Linux; tsc/check/Rust xanh trên cả ba. Windows runner tắt `core.autocrlf`. Lưu ý: test và tài liệu cũ có dữ liệu mẫu tên "HBA" (trùng team khách hàng), lịch sử git công khai theo.
