@@ -2992,15 +2992,14 @@ test("in a narrow window a second side panel closes the first, so the terminal k
   await page.setViewportSize({ width: 900, height: 600 });
   await boot(page);
   // a tool is a button on the bar, or in the "Thêm công cụ" menu once a side panel leaves the bar narrow
-  const tool = async (name: string) => {
-    const button = page.getByRole("button", { name, exact: true });
-    if (await button.isVisible()) {
-      await button.click({ timeout: 10_000 });
-      return;
-    }
-    await page.getByRole("button", { name: "Thêm công cụ" }).click();
-    await page.getByRole("menuitem", { name }).click();
-  };
+  // A panel slides in, and the bar can fold its tools into the menu mid-way: try again until one path works.
+  const tool = async (name: string) =>
+    expect(async () => {
+      const button = page.getByRole("button", { name, exact: true });
+      if (await button.isVisible()) return button.click({ timeout: 1000 });
+      await page.getByRole("button", { name: "Thêm công cụ" }).click({ timeout: 1000 });
+      await page.getByRole("menuitem", { name }).click({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
   await tool("Monitor");
   await expect(page.getByRole("complementary", { name: "Monitor" })).toBeVisible();
   await tool("Thao tác nhanh");

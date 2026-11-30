@@ -110,8 +110,7 @@ export function TopBar({
   const [narrow, setNarrow] = useState(false);
   const bar = useRef<HTMLElement>(null);
   useEffect(() => {
-    // 20 px of hysteresis: near 420 a scrollbar coming and going with the tools would flip the bar for ever.
-    const ro = new ResizeObserver(([e]) => setNarrow((n) => e.contentRect.width < (n ? 440 : 420)));
+    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < 420));
     ro.observe(bar.current!);
     return () => ro.disconnect();
   }, []);
