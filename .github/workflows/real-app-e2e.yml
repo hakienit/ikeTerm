@@ -92,7 +92,12 @@ jobs:
           APP_BINARY_PATH: ${{ github.workspace }}\src-tauri\target\debug\iketerm.exe
         shell: pwsh
         run: |
-          $driverProc = Start-Process tauri-driver -PassThru
+          $edgePath = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+          $driverArgs = @()
+          if (Test-Path $edgePath) {
+            $driverArgs += "--native-driver", "msedgedriver.exe"
+          }
+          $driverProc = Start-Process tauri-driver -ArgumentList $driverArgs -PassThru
           # Wait for driver to be ready
           for ($i = 1; $i -le 30; $i++) {
             try {

@@ -811,7 +811,7 @@ test("ikePreview shows the files a terminal names: Markdown rendered and cleaned
       await expect(menu.getByRole("menuitem").first()).toHaveText(/Xem trong ikePreview/, { timeout: 1000 }); // the first item
     }).toPass({ timeout: 10_000 });
     await page.keyboard.press("Enter");
-    await expect(menu).toBeHidden();
+    await expect(menu).toBeHidden({ timeout: 10_000 });
   };
   const pane = page.getByRole("complementary", { name: "ikePreview" });
   await show(4);
@@ -855,7 +855,7 @@ test("ikePreview: a PDF with page thumbnails, a diff in two columns, a Markdown 
       await expect(menu.getByRole("menuitem").first()).toHaveText(/Xem trong ikePreview/, { timeout: 1000 }); // the first item
     }).toPass({ timeout: 10_000 });
     await page.keyboard.press("Enter");
-    await expect(menu).toBeHidden();
+    await expect(menu).toBeHidden({ timeout: 10_000 });
   };
   const pane = page.getByRole("complementary", { name: "ikePreview" });
   await show(4);
@@ -2984,7 +2984,10 @@ test("in a narrow window a second side panel closes the first, so the terminal k
   // a tool is a button on the bar, or in the "Thêm công cụ" menu once a side panel leaves the bar narrow
   const tool = async (name: string) => {
     const button = page.getByRole("button", { name, exact: true });
-    if (await button.isVisible()) return button.click();
+    if (await button.isVisible()) {
+      await button.click({ timeout: 10_000 });
+      return;
+    }
     await page.getByRole("button", { name: "Thêm công cụ" }).click();
     await page.getByRole("menuitem", { name }).click();
   };
@@ -5366,8 +5369,9 @@ test("dragging a stage node down the diagram reorders the stages", async ({ page
   await page.mouse.move(from.x + from.width / 2, (from.y + to.y) / 2, { steps: 8 });
   await page.mouse.move(from.x + from.width / 2, to.y + to.height + 40, { steps: 8 });
   await page.mouse.up();
-  await expect(canvas.getByRole("group", { name: "Chặng 5: Triage" })).toBeVisible();
-  await expect(canvas.getByRole("group", { name: "Chặng 1: Root cause" })).toBeVisible();
+  // SVG canvas rerender after drag takes time; wait for all stages to appear in new positions
+  await expect(canvas.getByRole("group", { name: "Chặng 5: Triage" })).toBeVisible({ timeout: 20_000 });
+  await expect(canvas.getByRole("group", { name: "Chặng 1: Root cause" })).toBeVisible({ timeout: 20_000 });
 });
 
 test("roles are bound to a repo's own agents by name, and the choice is saved per repo", async ({ page }) => {

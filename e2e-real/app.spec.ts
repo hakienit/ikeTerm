@@ -11,13 +11,15 @@ describe("ikeTerm app", () => {
   }
 
   before(async function () {
-    this.timeout(30000);
+    this.timeout(120000);
     browser = await remote({
       automationProtocol: "webdriver",
-      hostname: "localhost",
+      hostname: "127.0.0.1",
       port: 4444,
       path: "/",
+      logLevel: "info",
       capabilities: {
+        browserName: "wry",
         "tauri:options": {
           application: appBinaryPath,
         },

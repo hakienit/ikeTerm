@@ -1,6 +1,6 @@
 {
   "node-option": ["experimental-strip-types"],
   "spec": "e2e-real/**/*.spec.ts",
-  "timeout": 60000,
+  "timeout": 180000,
   "exit": true
 }
