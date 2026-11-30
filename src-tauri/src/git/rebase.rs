@@ -118,7 +118,7 @@ fn remote_branch(path: &str, full: &str) -> Result<(String, String), String> {
 #[tauri::command(async)]
 pub fn git_checkout_remote(path: String, remote: String) -> Result<(), String> {
     let (_, name) = remote_branch(&path, &remote)?;
-    if branches(&path)?.local.iter().any(|b| *b == name) {
+    if branches(&path)?.local.contains(&name) {
         return Err(tr(format!("Đã có branch {name} ở máy này."), format!("A local branch {name} is there already.")));
     }
     git(&path, &["switch", "-q", "-c", &name, "--track", &remote]).map(|_| ())

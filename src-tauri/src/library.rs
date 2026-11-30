@@ -685,11 +685,10 @@ fn real_library_reads_the_repos_on_this_machine() {
 /// The text of a skill without its front matter.
 fn strip_front_matter(text: &str) -> String {
     let t = text.trim_start_matches('\u{feff}');
-    if let Some(rest) = t.strip_prefix("---") {
-        if let Some(end) = rest.find("\n---") {
+    if let Some(rest) = t.strip_prefix("---")
+        && let Some(end) = rest.find("\n---") {
             return rest[end + 4..].trim_start_matches(['\r', '\n']).to_string();
         }
-    }
     t.to_string()
 }
 

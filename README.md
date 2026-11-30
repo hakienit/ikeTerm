@@ -141,7 +141,7 @@ On Windows, use `Ctrl+Shift` where the table says `⌘` (for example `Ctrl+Shift
 
 ## Status
 
-Version 0.1.7 is a personal tool in early release.
+Version 0.0.2 is a personal tool in early release.
 
 - **Platform:** macOS on Apple silicon, and Windows x64 (new in this version). The Windows build is compiled and tested in CI, but the author has not run it on a real Windows machine yet. Shortcuts use `Ctrl+Shift` there instead of `⌘`. A Shell tab keeps its default name on Windows, because folder and command detection uses `ps` and `lsof`. A Windows install of `claude` can be the native `claude.exe` or the npm `claude.cmd`.
 - **Signing:** the app is not Apple-signed or notarized (see [Install](#install)). Updates are signed with a separate updater key.
@@ -172,4 +172,4 @@ Regenerate the screenshots in `docs/assets/` with `CAPTURE=1 npx playwright test
 
 ### Release
 
-Bump `version` in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, commit, then push a tag `vX.Y.Z`. GitHub Actions (`.github/workflows/release.yml`) builds, signs and publishes the release with `latest.json` for the in-app updater. It needs the repo secret `TAURI_SIGNING_PRIVATE_KEY`. `scripts/release.sh` does the same locally.
+Bump `version` (0.0.N until the official release) in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`, commit, then run `scripts/release.sh` on a Mac. It builds and signs the app and publishes the dmg, the update bundle and `latest.json` for the in-app updater to the public repo hakienit/ikeTerm-releases. It needs the signing key at `~/.tauri/iketerm.key`.

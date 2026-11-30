@@ -121,11 +121,10 @@ pub fn browser_show(app: AppHandle, id: String, url: String, x: f64, y: f64, wid
         })
         // `target=_blank` and window.open stay in the tab instead of opening bare windows.
         .on_new_window(move |to, _| {
-            if matches!(to.scheme(), "http" | "https" | "file") {
-                if let Some(w) = popups.get_webview(&format!("{PREFIX}{id}")) {
+            if matches!(to.scheme(), "http" | "https" | "file")
+                && let Some(w) = popups.get_webview(&format!("{PREFIX}{id}")) {
                     let _ = w.navigate(to);
                 }
-            }
             NewWindowResponse::Deny
         });
     // Marked before the page loads: if loading it kills the app, the next launch knows which page it was.

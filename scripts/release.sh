@@ -1,33 +1,77 @@
 #!/usr/bin/env bash
-# macOS only: it writes a latest.json without a Windows entry.
-# Builds the signed update bundle for the version in tauri.conf.json and publishes it as a release of the public
+# Publishes the version in tauri.conf.json for macOS (Apple silicon) and Windows (x64) as a release of the public
 # installers repo hakienit/ikeTerm-releases (the code repo is private, so its release links are 404 to the updater).
-# Before running: bump "version" in src-tauri/tauri.conf.json, src-tauri/Cargo.toml and package.json, and commit.
+# macOS is built and signed here; Windows by the windows-build workflow on the pushed commit, downloaded from it.
+# Before running: bump "version" in src-tauri/tauri.conf.json, src-tauri/Cargo.toml and package.json, commit, push.
 # Versions stay 0.0.N (N 1-99) until the official release.
 # The in-app updater reads latest.json from the latest release (endpoint in tauri.conf.json).
+# `--add-windows` adds the Windows build to a release that has only macOS (same version, same commit).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 key="${TAURI_SIGNING_PRIVATE_KEY_PATH:-$HOME/.tauri/iketerm.key}"
 version=$(python3 -c 'import json;print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
 repo=hakienit/ikeTerm-releases
+code=hakienit/ikeTerm
 bundle=src-tauri/target/release/bundle/macos
+out=$(mktemp -d)
+commit=$(git rev-parse HEAD)
+add_windows=${1:-}
 
 [[ "$version" =~ ^0\.0\.([1-9][0-9]?)$ ]] || { echo "version $version is not 0.0.N (N 1-99)"; exit 1; }
-if gh release view "v$version" --repo "$repo" >/dev/null 2>&1; then echo "v$version is already released in $repo"; exit 1; fi
 [ -z "$(git status --porcelain)" ] || { echo "commit your changes first"; exit 1; }
+git fetch -q origin main
+[ "$(git rev-parse origin/main)" = "$commit" ] || { echo "push this commit to main first: Windows is built from it"; exit 1; }
+if [ "$add_windows" = "--add-windows" ]; then
+  gh release view "v$version" --repo "$repo" >/dev/null || { echo "v$version is not released yet"; exit 1; }
+elif gh release view "v$version" --repo "$repo" >/dev/null 2>&1; then
+  echo "v$version is already released in $repo"; exit 1
+fi
 
-export PATH="$HOME/.cargo/bin:$PATH"
-TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" npm run tauri build
+# Windows: start the build now, it runs while macOS builds here.
+gh workflow run windows-build.yml --repo "$code" --ref main -f ref="$commit"
+sleep 5
+run=$(gh run list --repo "$code" --workflow windows-build.yml --limit 1 --json databaseId -q '.[0].databaseId')
 
-python3 - "$version" "$repo" "$bundle/ikeTerm.app.tar.gz.sig" > "$bundle/latest.json" <<'PY'
+if [ "$add_windows" != "--add-windows" ]; then
+  export PATH="$HOME/.cargo/bin:$PATH"
+  TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" npm run tauri build
+fi
+
+gh run watch "$run" --repo "$code" --exit-status >/dev/null
+gh run download "$run" --repo "$code" --name windows --dir "$out"
+exe=$(ls "$out"/*_x64-setup.exe)
+[ -f "$exe.sig" ] || { echo "no signature for $exe"; exit 1; }
+
+if [ "$add_windows" = "--add-windows" ]; then
+  gh release download "v$version" --repo "$repo" --pattern latest.json --dir "$out"
+else
+  python3 - "$version" "$repo" "$bundle/ikeTerm.app.tar.gz.sig" > "$out/latest.json" <<'PY'
 import json, sys, datetime
 version, repo, sig = sys.argv[1:]
 entry = {"signature": open(sig).read().strip(), "url": f"https://github.com/{repo}/releases/download/v{version}/ikeTerm.app.tar.gz"}
 print(json.dumps({"version": version, "notes": "", "pub_date": datetime.datetime.now(datetime.UTC).isoformat(),
                   "platforms": {"darwin-aarch64": entry, "darwin-aarch64-app": entry}}, indent=2))
 PY
+fi
+# The Windows entry: the NSIS installer is the update itself.
+python3 - "$out/latest.json" "$exe" "$version" "$repo" <<'PY'
+import json, os, sys
+path, exe, version, repo = sys.argv[1:]
+m = json.load(open(path))
+entry = {"signature": open(exe + ".sig").read().strip(), "url": f"https://github.com/{repo}/releases/download/v{version}/{os.path.basename(exe)}"}
+m["platforms"]["windows-x86_64"] = entry
+m["platforms"]["windows-x86_64-nsis"] = entry
+json.dump(m, open(path, "w"), indent=2)
+PY
 
-dmg=$(ls src-tauri/target/release/bundle/dmg/ikeTerm_"$version"_*.dmg)
-gh release create "v$version" "$dmg" "$bundle/ikeTerm.app.tar.gz" "$bundle/ikeTerm.app.tar.gz.sig" "$bundle/latest.json" \
-  --repo "$repo" --title "v$version" --notes "ikeTerm $version for macOS (Apple silicon), built from $(git rev-parse --short HEAD)."
+notes="ikeTerm $version for macOS (Apple silicon) and Windows (x64), built from $(git rev-parse --short HEAD)."
+if [ "$add_windows" = "--add-windows" ]; then
+  gh release upload "v$version" "$exe" "$out/latest.json" --repo "$repo" --clobber
+  gh release edit "v$version" --repo "$repo" --notes "$notes"
+else
+  dmg=$(ls src-tauri/target/release/bundle/dmg/ikeTerm_"$version"_*.dmg)
+  gh release create "v$version" "$dmg" "$bundle/ikeTerm.app.tar.gz" "$bundle/ikeTerm.app.tar.gz.sig" "$exe" "$out/latest.json" \
+    --repo "$repo" --title "v$version" --notes "$notes"
+fi
+echo "published v$version: https://github.com/$repo/releases/tag/v$version"

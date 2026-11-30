@@ -141,7 +141,7 @@ Trên Windows, dùng `Ctrl+Shift` thay cho `⌘` trong bảng (ví dụ `Ctrl+Sh
 
 ## Trạng thái
 
-Phiên bản 0.1.7 là công cụ cá nhân, mới phát hành.
+Phiên bản 0.0.2 là công cụ cá nhân, mới phát hành.
 
 - **Nền tảng:** macOS Apple silicon và Windows x64 (mới ở bản này). Bản Windows được build và test trong CI, nhưng tác giả chưa chạy nó trên máy Windows thật. Phím tắt dùng `Ctrl+Shift` thay `⌘`. Tab Shell giữ tên mặc định trên Windows, vì việc nhận ra thư mục và lệnh dùng `ps` và `lsof`. `claude` trên Windows có thể là `claude.exe` bản native hoặc `claude.cmd` của npm.
 - **Ký số:** app chưa được Apple ký hay notarize (xem [Cài đặt](#cài-đặt)). Bản cập nhật được ký bằng khóa updater riêng.
@@ -172,4 +172,4 @@ Tạo lại ảnh trong `docs/assets/`: `CAPTURE=1 npx playwright test capture`.
 
 ### Phát hành
 
-Nâng `version` trong `src-tauri/tauri.conf.json` và `src-tauri/Cargo.toml`, commit, rồi đẩy tag `vX.Y.Z`. GitHub Actions (`.github/workflows/release.yml`) build, ký và đăng release kèm `latest.json` cho tính năng tự cập nhật. Cần secret `TAURI_SIGNING_PRIVATE_KEY` trong repo. `scripts/release.sh` làm cùng việc trên máy local.
+Nâng `version` (0.0.N cho tới khi phát hành chính thức) trong `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` và `package.json`, commit, rồi chạy `scripts/release.sh` trên Mac. Script build và ký app, đăng dmg, gói cập nhật và `latest.json` cho tính năng tự cập nhật lên repo public hakienit/ikeTerm-releases. Cần khoá ký ở `~/.tauri/iketerm.key`.

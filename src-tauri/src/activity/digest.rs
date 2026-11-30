@@ -142,8 +142,8 @@ pub(super) fn digest(lines: &str) -> SessionDigest {
                 last: at.clone(),
                 ..Run::default()
             });
-        } else if kind == "assistant" {
-            if let Some(r) = d.runs.last_mut() {
+        } else if kind == "assistant"
+            && let Some(r) = d.runs.last_mut() {
                 let u = &msg["usage"];
                 // Claude Code writes one line per content block of a reply, each with the reply's usage: count a reply once
                 let mid = msg["id"].as_str().unwrap_or("");
@@ -167,7 +167,6 @@ pub(super) fn digest(lines: &str) -> SessionDigest {
                     r.last = at;
                 }
             }
-        }
         push_messages(&mut d.messages, &v);
     }
     d.messages.retain(|m| (!m.text.trim().is_empty() || !m.images.is_empty()) && !m.text.starts_with('<'));

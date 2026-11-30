@@ -48,6 +48,8 @@ export type Fake = {
   worktreeDisk?: Record<string, number>;
   /** What `past_sessions_in` lists for any folder, before open sessions are left out. */
   pastSessions?: { sessionId: string; title: string; modified: number }[];
+  /** Makes `save_session` fail with this message. */
+  saveSessionFails?: string | null;
   /** Makes `git_switch` refuse with this message while there are changes. */
   switchBlocked?: string | null;
   /** ikePreview's sample log text, its modified time (a change makes the panel read it again), and whether it was cut at 2 MB. */
@@ -254,6 +256,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       load_session: () => state.session,
       save_session: (a) => {
+        if (state.saveSessionFails) throw state.saveSessionFails;
         state.saved = a.json;
         return null;
       },

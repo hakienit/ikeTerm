@@ -1270,6 +1270,7 @@ export const en: Record<string, string> = {
   "Đã đóng {name} để terminal đủ chỗ.": "Closed {name} to keep room for the terminal.",
   "Chọn một file để xem diff hoặc nội dung.": "Pick a file to see its diff or content.",
   "Chọn một commit để xem file và diff của nó.": "Pick a commit to see its files and diff.",
+  "Không lưu được các tab đang mở: {error}": "Could not save the open tabs: {error}",
   "Lưu workflow": "Save workflow",
   "Xoá workflow {name}": "Delete workflow {name}",
   "Ghép role với agent của repo": "Bind roles to the repo's agents",

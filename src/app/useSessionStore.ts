@@ -75,7 +75,7 @@ export function useSessionStore(d: Deps) {
   // Nothing is saved before the restore above has run.
   const sessionJson = JSON.stringify(snapshot(d.rawTabs, d.activeId, d.agents, { grid: d.grid, tree: d.paneTree, paneIds: d.panes }));
   useEffect(() => {
-    if (ready) invoke("save_session", { json: sessionJson }).catch(console.error);
+    if (ready) invoke("save_session", { json: sessionJson }).catch((e) => d.setError(tr("Không lưu được các tab đang mở: {error}", { error: String(e) })));
   }, [ready, sessionJson]);
   return ready;
 }

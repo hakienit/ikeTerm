@@ -102,17 +102,15 @@ pub fn git_log(path: String, all: bool, query: Option<String>, skip: u32, limit:
                     both.push(c);
                 }
             }
-            both.sort_by(|a, b| b.at.cmp(&a.at));
+            both.sort_by_key(|c| std::cmp::Reverse(c.at));
             both.into_iter().skip(skip as usize).take(limit as usize).collect()
         }
     };
-    if let Some(q) = query.as_deref().filter(|q| is_hash(q) && skip == 0) {
-        if let Ok(full) = git(&path, &["rev-parse", "--verify", "--quiet", &format!("{q}^{{commit}}")]) {
-            if !list.iter().any(|c| c.hash == full) {
+    if let Some(q) = query.as_deref().filter(|q| is_hash(q) && skip == 0)
+        && let Ok(full) = git(&path, &["rev-parse", "--verify", "--quiet", &format!("{q}^{{commit}}")])
+            && !list.iter().any(|c| c.hash == full) {
                 list.splice(0..0, git(&path, &["log", "-1", FORMAT, &full]).map(|out| parse_log(&out)).unwrap_or_default());
             }
-        }
-    }
     Ok(list)
 }
 

@@ -1234,6 +1234,12 @@ test("a wide Changes panel says what to pick while its right side is empty", asy
   await expect(panel.getByText("Chọn một commit để xem file và diff của nó.")).toBeVisible();
 });
 
+test("a failed save of the open tabs says so instead of losing them quietly", async ({ page }) => {
+  await boot(page, { saveSessionFails: "No space left on device (os error 28)" } as any);
+  await openClaudeTab(page);
+  await expect(page.getByText(/Không lưu được các tab đang mở: No space left on device/)).toBeVisible();
+});
+
 test("discarding a file asks first, and push reports its result", async ({ page }) => {
   await boot(page, { changes: [{ path: "src/a.ts", status: "M" }] });
   await openChanges(page);

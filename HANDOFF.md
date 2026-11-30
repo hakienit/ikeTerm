@@ -330,7 +330,7 @@ Làm theo plan đã duyệt. Không đụng Apple signing (người dùng bỏ q
 - **Phiên bản `claude`:** lệnh `claude_version` (`claude.rs`) so với `TESTED = ["2.1"]`. Ngoài khoảng đó app hiện cảnh báo ở đầu cửa sổ. Test `real_claude_release_is_tested` (ignore) báo khi cần thêm bản mới vào `TESTED`.
 - **Parser lỗi không đoán:** `read_session` trả `None` cho file hỏng, thiếu hoặc không khớp pid, tab đó không có trạng thái, và hàng đợi chỉ gửi khi `idle`. Đã có test, không đổi code.
 - **Windows (`src-tauri/src/platform.rs`):** tìm `claude.cmd` qua PATH x PATHEXT; `.cmd`/`.bat` chạy qua `cmd.exe /d /c` trong PTY; `agent_status` tìm file phiên ở tiến trình con khi pid của PTY là shim; `keep_awake` dùng `SetThreadExecutionState`; đường dẫn worktree mới dùng `/` như `git worktree list`; test dùng `ping`/`cmd` thay `sleep`/`echo`. Tab Shell vẫn giữ tên mặc định vì `shell_info` dùng `ps`/`lsof`.
-- **CI:** `.github/workflows/ci.yml` (tsc, `npm run check`, clippy `-D warnings`, `cargo test` trên macOS và Windows; e2e chỉ macOS vì test bấm phím Meta). `release.yml` build cả macOS và Windows (NSIS), `max-parallel: 1` để `latest.json` không bị ghi đè.
+- **CI:** `.github/workflows/ci.yml` (tsc, `npm run check`, clippy `-D warnings`, `cargo test` trên macOS và Windows; e2e chỉ macOS vì test bấm phím Meta). Phát hành từ máy bằng `scripts/release.sh` (chỉ macOS) lên repo public hakienit/ikeTerm-releases; `release.yml` cũ đã xoá ngày 2026-11-30.
 - **Checklist thật:** `docs/smoke.md`.
 
 Đã kiểm thật (macOS, `claude` 2.1.301, haiku-5-5, 2026-10-21):
