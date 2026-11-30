@@ -76,8 +76,17 @@ describe("ikeTerm app", () => {
 
   it("Settings opens with its Framework part", async function () {
     this.timeout(30000);
-    const btn = await browser.$('//button[@aria-label="Cài đặt" or @aria-label="Settings"]');
-    await btn.click();
+    // More than one button may carry the name (one hidden at this window size): click the one on screen.
+    const buttons = await browser.$$('//button[@aria-label="Cài đặt" or @aria-label="Settings"]');
+    let clicked = false;
+    for (const b of buttons) {
+      if (!clicked && (await b.isDisplayed())) {
+        await b.click();
+        clicked = true;
+      }
+    }
+    // none on screen (a small runner screen folds the top bar): the shortcut opens it too
+    if (!clicked) await browser.keys(process.platform === "darwin" ? ["Meta", ","] : ["Control", "Shift", ","]);
     const page = await browser.$('//section[@aria-label="Cài đặt" or @aria-label="Settings"]');
     await page.waitForDisplayed({ timeout: 10000 });
     expect(await (await page.$('.//nav//button[contains(., "Framework")]')).isExisting()).to.be.true;
