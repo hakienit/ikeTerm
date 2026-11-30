@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/framework.check.ts
-import { bindingFor, closeViaFor, mergeSeed, suggestAgent, workflowProblems, nameTaken, type Framework, type Role, type FrameworkWorkflow } from "./framework.ts";
+import { bindingFor, closeViaFor, mergeSeed, suggestAgent, workflowProblems, nameTaken, unknownVars, type Framework, type Role, type FrameworkWorkflow } from "./framework.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -51,6 +51,9 @@ eq(nameTaken({ id: "new", name: "  bug FIX " }, others), true, "another workflow
 eq(nameTaken({ id: "a", name: "Bug fix" }, others), false, "its own name");
 eq(nameTaken({ id: "new", name: "Hotfix" }, others), false, "a free name");
 eq(nameTaken({ id: "new", name: " " }, others), false, "no name is a different problem");
+eq(unknownVars("Fix {{task}} from {{ticket}} after {{prev}}"), [], "the three known variables");
+eq(unknownVars("Do {{taks}} and {{ Ticket }}, again {{taks}}"), ["{{taks}}", "{{ Ticket }}"], "typos, each once");
+eq(unknownVars("a { single } brace and {{}}"), [], "no name, no variable");
 
 // the built-in set is merged without touching what the user changed or added, and a deleted built-in comes back on request
 const seed = { roles: [role("ba", { builtin: true, instruction: "seed ba" }), role("qa", { builtin: true, instruction: "seed qa" })], workflows: [wf([stage()], { id: "feature", builtin: true })] };

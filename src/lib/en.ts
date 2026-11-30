@@ -1202,6 +1202,7 @@ export const en: Record<string, string> = {
   "+ Thêm chặng": "+ Add a stage",
   "Việc của bước dùng biến {{task}} {{ticket}} {{prev}} (kết quả của chặng hoặc bước trước).":
     "A step's task can use {{task}} {{ticket}} {{prev}} (the result of the stage or step before).",
+  "Biến lạ: {vars}. Chỉ có {known}.": "Unknown variable: {vars}. Only {known} are filled.",
   "Lưu workflow": "Save workflow",
   "Xoá workflow {name}": "Delete workflow {name}",
   "Ghép role với agent của repo": "Bind roles to the repo's agents",

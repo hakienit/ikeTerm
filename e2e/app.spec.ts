@@ -4614,6 +4614,25 @@ test("a workflow is stages of steps; an unsound one cannot be saved, and a sound
   ]);
 });
 
+test("a step's task with an unknown variable warns under the step but still saves", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Workflow");
+  await page.getByRole("button", { name: "+ Workflow mới" }).click();
+  await page.getByRole("region", { name: "Workflow mới" }).getByLabel("Tên", { exact: true }).fill("Typo");
+  const editor = page.getByRole("region", { name: "Typo" });
+  await editor.getByLabel("Tên chặng 1").fill("Build");
+  await pick(editor.getByLabel("Role của bước 1"), "Developer");
+  await editor.getByLabel("Việc của bước 1").fill("Build {{task}} for {{taks}}");
+  await expect(editor.getByText("Biến lạ: {{taks}}. Chỉ có {{task}} {{ticket}} {{prev}}.")).toBeVisible();
+  // a warning, not a problem: no error list, saving still works
+  await expect(editor.getByRole("alert")).toHaveCount(0);
+  await editor.getByRole("button", { name: "Lưu workflow" }).click();
+  await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
+  // fixing the typo clears the warning
+  await editor.getByLabel("Việc của bước 1").fill("Build {{task}} for {{ticket}}");
+  await expect(editor.getByText(/Biến lạ/)).toHaveCount(0);
+});
+
 test("the diagram and the form edit one workflow: a change in either shows in the other", async ({ page }) => {
   await boot(page);
   await openFramework(page, "Workflow");

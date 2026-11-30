@@ -121,6 +121,12 @@ export function workflowProblems(wf: FrameworkWorkflow, roles: Pick<Role, "id">[
   return out;
 }
 
+/** Variables in a step's task that a run does not fill (only {{task}} {{ticket}} {{prev}}): they reach the prompt as typed. A warning, not a problem. */
+export function unknownVars(task: string): string[] {
+  const found = [...task.matchAll(/\{\{([^{}]*)\}\}/g)].filter((m) => m[1].trim() !== "" && !["task", "ticket", "prev"].includes(m[1])).map((m) => m[0]);
+  return [...new Set(found)];
+}
+
 /** Whether another workflow already has this name (case and extra spaces aside). Saving is stopped on it; running is not. */
 export function nameTaken(wf: Pick<FrameworkWorkflow, "id" | "name">, all: Pick<FrameworkWorkflow, "id" | "name">[]): boolean {
   const key = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();

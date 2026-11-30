@@ -199,3 +199,20 @@ test("b3 name and description limits", async ({ page }) => {
   const b = (await editor.boundingBox())!;
   await page.screenshot({ path: `${OUT}/12-b3-limit${SUF}.png`, clip: { x: b.x - 10, y: b.y - 10, width: b.width + 20, height: 170 } });
 });
+
+test("b4 unknown variable", async ({ page }) => {
+  await settings(page);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("button", { name: "+ Workflow mới" }).click();
+  await page.getByRole("region", { name: "Workflow mới" }).getByLabel("Tên", { exact: true }).fill("Hotfix");
+  const editor = page.getByRole("region", { name: "Hotfix" });
+  await editor.getByLabel("Tên chặng 1").fill("Fix");
+  const task = editor.getByLabel("Việc của bước 1");
+  await task.fill("Fix {{task}} from {{tikcet}}");
+  await task.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, task, editor.getByText(/Biến lạ/));
+  const b = (await task.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/13-b4-vars${SUF}.png`, clip: { x: b.x - 40, y: b.y - 120, width: b.width + 80, height: 230 } });
+});

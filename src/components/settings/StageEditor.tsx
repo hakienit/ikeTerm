@@ -5,7 +5,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { MAX_FIX_ROUNDS, newId, type Role, type Stage, type Step } from "@/lib/framework";
+import { MAX_FIX_ROUNDS, newId, unknownVars, type Role, type Stage, type Step } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -94,6 +94,11 @@ export function StageEditor({
               </Button>
             </div>
             <Textarea rows={2} aria-label={tr("Việc của bước {n}", { n: k + 1 })} value={st.task} onChange={(e) => setStep(k, { task: e.target.value })} />
+            {unknownVars(st.task).length > 0 && (
+              <p className="text-(length:--text-caption) text-state-waiting">
+                {tr("Biến lạ: {vars}. Chỉ có {known}.", { vars: unknownVars(st.task).join(" "), known: "{{task}} {{ticket}} {{prev}}" })}
+              </p>
+            )}
           </Card>
         ))}
         <div>
