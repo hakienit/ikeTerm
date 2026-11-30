@@ -4272,7 +4272,7 @@ test("a rule declared in the Library holds a finished run at its gate", async ({
   await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
   await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Luật gate/ }).click();
   await expect(page.getByLabel("Workflow của repo")).toContainText("feature");
-  const detail = page.getByRole("region", { name: "Luật gate" });
+  const detail = page.getByRole("region", { name: "Luật gate của repo" });
   await detail.getByRole("button", { name: "+ Thêm luật" }).click();
   await detail.getByLabel("Nhãn hiện trên thẻ").fill("Chờ duyệt kế hoạch");
   await detail.getByLabel(/Hiện dòng này/).fill("plan.summary");
@@ -4289,6 +4289,62 @@ test("a rule declared in the Library holds a finished run at its gate", async ({
   expect(saved).toMatchObject([{ repo: "/r/app", workflow: "feature", field: "status", equals: "GATE1", show: "plan.summary", label: "Chờ duyệt kế hoạch" }]);
   expect(saved[0].actions).toEqual([{ label: "Duyệt", prompt: "duyệt {{runId}}" }]);
   await expect(detail).toContainText("Chờ duyệt kế hoạch");
+});
+
+async function gateRulesOf(page: Page, rules: object[]) {
+  await boot(page, { library: featureLibrary, gateRules: JSON.stringify(rules) });
+  await openFramework(page, "Luật gate");
+  return page.getByRole("region", { name: "Luật gate của repo" });
+}
+const lastGates = async (page: Page) => JSON.parse((await callsTo(page, "gates_save")).at(-1)!.args.json);
+
+test("a rule whose workflow the repo no longer has shows apart, to attach to a workflow or delete", async ({ page }) => {
+  const detail = await gateRulesOf(page, [gateRule, { ...gateRule, id: "g2", workflow: "old-feature", label: "Chờ duyệt cũ" }]);
+  const orphans = detail.getByRole("group", { name: "Luật của workflow không còn" });
+  await expect(orphans).toContainText("Chờ duyệt cũ");
+  await expect(orphans).toContainText("old-feature");
+  await orphans.getByRole("button", { name: "Gắn vào feature" }).click();
+  await expect.poll(async () => (await callsTo(page, "gates_save")).length).toBe(1);
+  expect((await lastGates(page)).find((r: any) => r.id === "g2").workflow).toBe("feature");
+  await expect(orphans).toHaveCount(0);
+});
+
+test("a button with a prompt but no name stops the save instead of being dropped", async ({ page }) => {
+  const detail = await gateRulesOf(page, []);
+  await detail.getByRole("button", { name: "+ Thêm luật" }).click();
+  await expect(detail).toContainText("Biến: {{workflow}} {{runId}} {{result.đường.dẫn}}");
+  await detail.getByLabel("Nhãn hiện trên thẻ").fill("Chờ duyệt");
+  await detail.getByLabel("bằng", { exact: true }).fill("GATE1");
+  await detail.getByLabel("Tên nút 1").fill("");
+  await detail.getByLabel("Prompt của nút 1").fill("duyệt {{runId}}");
+  await expect(detail.getByRole("alert")).toContainText("Nút 1 chưa có tên.");
+  await expect(detail.getByRole("button", { name: "Lưu luật" })).toBeDisabled();
+  await detail.getByLabel("Tên nút 1").fill("Duyệt");
+  await expect(detail.getByRole("alert")).toHaveCount(0);
+  await expect(detail.getByRole("button", { name: "Lưu luật" })).toBeEnabled();
+});
+
+test("narrowing a rule of every repo to this repo asks first", async ({ page }) => {
+  const detail = await gateRulesOf(page, [{ ...gateRule, repo: null }]);
+  await detail.getByRole("button", { name: "Sửa" }).click();
+  const every = detail.getByRole("checkbox", { name: "Áp dụng cho mọi repo có workflow cùng tên" });
+  await every.click();
+  expect(await answer(page, false)).toContain("chỉ còn cho repo");
+  await expect(every).toBeChecked();
+  await every.click();
+  await answer(page, true);
+  await expect(every).not.toBeChecked();
+});
+
+test("deleting a gate rule asks first, and says when it is the rule of every repo", async ({ page }) => {
+  const detail = await gateRulesOf(page, [{ ...gateRule, repo: null }]);
+  await detail.getByRole("button", { name: "Xoá luật Chờ duyệt kế hoạch" }).click();
+  expect(await answer(page, false)).toContain("mọi repo");
+  expect(await callsTo(page, "gates_save")).toHaveLength(0);
+  await detail.getByRole("button", { name: "Xoá luật Chờ duyệt kế hoạch" }).click();
+  await answer(page, true);
+  await expect.poll(async () => (await callsTo(page, "gates_save")).length).toBe(1);
+  expect(await lastGates(page)).toEqual([]);
 });
 
 test("a session at a gate waits in Cần bạn, its button types the prompt without sending it, and a newer prompt ends the gate", async ({ page }) => {
@@ -4502,7 +4558,7 @@ test("every way of leaving an unsaved role, workflow or gate rule asks first, an
   await expect(page.getByRole("region", { name: "Tech Lead" })).toBeVisible();
   // a gate rule being written counts too
   await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Luật gate/ }).click();
-  await page.getByRole("region", { name: "Luật gate" }).getByRole("button", { name: "+ Thêm luật" }).click();
+  await page.getByRole("region", { name: "Luật gate của repo" }).getByRole("button", { name: "+ Thêm luật" }).click();
   await page.keyboard.press("Escape");
   expect(await answer(page, false)).toContain("Bỏ thay đổi chưa lưu");
   await expect(page.getByRole("region", { name: "Framework", exact: true })).toBeVisible();
@@ -4633,6 +4689,259 @@ test("a step's task with an unknown variable warns under the step but still save
   await expect(editor.getByText(/Biến lạ/)).toHaveCount(0);
 });
 
+test("Hủy on a saved workflow brings back the saved version and keeps it open", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Workflow");
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  const editor = page.getByRole("region", { name: "Bug fix, reproduction first" });
+  await expect(editor.getByRole("button", { name: "Hủy" })).toHaveCount(0); // nothing to undo
+  await editor.getByLabel("Tên chặng 1").fill("Sort");
+  await editor.getByLabel("Việc của bước 1").first().fill("Changed");
+  await editor.getByRole("button", { name: "Hủy" }).click();
+  await expect(editor.getByLabel("Tên chặng 1")).toHaveValue("Triage");
+  await expect(editor.getByLabel("Việc của bước 1").first()).not.toHaveValue("Changed");
+  await expect(editor.getByRole("button", { name: "Hủy" })).toHaveCount(0);
+  await expect(editor.getByRole("button", { name: "Lưu workflow" })).toBeDisabled();
+  expect(await callsTo(page, "framework_save")).toHaveLength(0);
+  // no draft is left: another workflow opens without the question
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Merge request review/ }).click();
+  await expect(page.locator("[data-confirm]")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Merge request review" })).toBeVisible();
+});
+
+test("Nhân đôi copies the saved workflow under a free name and opens the copy", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Workflow");
+  const list = page.getByRole("list", { name: "Danh sách" });
+  await list.getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  const editor = page.getByRole("region", { name: "Bug fix, reproduction first" });
+  // a draft is not copied: save or cancel first
+  await editor.getByLabel("Tên chặng 1").fill("Sort");
+  await expect(editor.getByRole("button", { name: "Nhân đôi" })).toBeDisabled();
+  await editor.getByRole("button", { name: "Hủy" }).click();
+  await editor.getByRole("button", { name: "Nhân đôi" }).click();
+  const copy = page.getByRole("region", { name: "Bug fix, reproduction first (2)" });
+  await expect(copy).toBeVisible();
+  await expect(copy.getByLabel("Tên chặng 1")).toHaveValue("Triage");
+  // a second copy of the original takes the next free name
+  await list.getByRole("button", { name: /^Bug fix, reproduction first A bug/ }).click();
+  await page.getByRole("region", { name: "Bug fix, reproduction first" }).getByRole("button", { name: "Nhân đôi" }).click();
+  await expect(page.getByRole("region", { name: "Bug fix, reproduction first (3)" })).toBeVisible();
+  const names = (await savedFramework(page)).workflows.map((w: any) => w.name);
+  expect(names).toEqual(expect.arrayContaining(["Bug fix, reproduction first", "Bug fix, reproduction first (2)", "Bug fix, reproduction first (3)"]));
+});
+
+test("deleting a workflow asks first and says how many open jobs use it", async ({ page }) => {
+  await boot(page, { jobs: JSON.stringify([testJob({ id: "j1" }), testJob({ id: "j2" }), testJob({ id: "j3", closed: true })]) });
+  await openFramework(page, "Workflow");
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Ticket → MR → live test → close/ }).click();
+  const editor = page.getByRole("region", { name: "Ticket → MR → live test → close" });
+  await editor.getByRole("button", { name: /^Xoá workflow/ }).click();
+  expect(await answer(page, false)).toContain("2 job đang mở");
+  expect(await callsTo(page, "framework_save")).toHaveLength(0);
+  await expect(editor).toBeVisible();
+  await editor.getByRole("button", { name: /^Xoá workflow/ }).click();
+  await answer(page, true);
+  await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
+  expect((await savedFramework(page)).workflows.map((w: any) => w.id)).not.toContain("feature-delivery");
+});
+
+test("the way of editing a workflow (form or diagram) is remembered", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Workflow");
+  const list = page.getByRole("list", { name: "Danh sách" });
+  await list.getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  const ways = page.getByRole("region", { name: "Bug fix, reproduction first" }).getByRole("group", { name: "Cách sửa" });
+  await expect(ways.getByRole("button", { name: "Biểu mẫu" })).toHaveAttribute("aria-pressed", "true");
+  await ways.getByRole("button", { name: "Sơ đồ" }).click();
+  // another workflow opens the same way, and so does the app after a reload
+  await list.getByRole("button", { name: /^Merge request review/ }).click();
+  await expect(page.getByRole("region", { name: "Merge request review" }).getByTestId("workflow-canvas")).toBeVisible();
+  await page.reload();
+  await openFramework(page, "Workflow");
+  await expect(page.getByTestId("workflow-canvas")).toBeVisible();
+});
+
+test("a built-in workflow that was changed shows it and goes back to the shipped version; restore says what it added", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Workflow");
+  const list = page.getByRole("list", { name: "Danh sách" });
+  await list.getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  let editor = page.getByRole("region", { name: "Bug fix, reproduction first" });
+  await expect(editor.getByText("mẫu", { exact: true })).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Về bản gốc" })).toHaveCount(0);
+  await editor.getByLabel("Tên chặng 1").fill("Sort");
+  await editor.getByRole("button", { name: "Lưu workflow" }).click();
+  await expect(editor.getByText("mẫu đã sửa", { exact: true })).toBeVisible();
+  await editor.getByRole("button", { name: "Về bản gốc" }).click();
+  expect(await answer(page, true)).toContain("Bug fix, reproduction first");
+  await expect(editor.getByLabel("Tên chặng 1")).toHaveValue("Triage");
+  await expect(editor.getByText("mẫu", { exact: true })).toBeVisible();
+  // a deleted built-in comes back, and the button says so
+  await editor.getByRole("button", { name: /^Xoá workflow/ }).click();
+  await answer(page, true);
+  await expect(list.getByRole("button", { name: /^Bug fix, reproduction first/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Khôi phục mẫu" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Đã thêm lại 1 mục mẫu." })).toBeVisible();
+  await expect(list.getByRole("button", { name: /^Bug fix, reproduction first/ })).toBeVisible();
+  await page.getByRole("button", { name: "Khôi phục mẫu" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Không thiếu mục mẫu nào." })).toBeVisible();
+});
+
+test("a new role picks model and effort from lists and cannot take another role's name", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Role");
+  await page.getByRole("button", { name: "+ Role mới" }).click();
+  await page.getByRole("region", { name: "Role mới" }).getByLabel("Tên", { exact: true }).fill("qa / qc engineer");
+  let editor = page.getByRole("region", { name: "qa / qc engineer" });
+  await editor.getByLabel("Chỉ dẫn").fill("Check the build.");
+  await expect(editor.getByRole("alert")).toContainText("Đã có role tên này.");
+  await expect(editor.getByRole("button", { name: "Lưu role" })).toBeDisabled();
+  await editor.getByLabel("Tên", { exact: true }).fill("Perf QA");
+  editor = page.getByRole("region", { name: "Perf QA" });
+  await expect(editor.getByRole("alert")).toHaveCount(0);
+  await pick(editor.getByLabel("Model (khi chưa ghép với agent của repo)"), "haiku");
+  await pick(editor.getByLabel("Effort"), "max");
+  await editor.getByRole("button", { name: "Lưu role" }).click();
+  await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
+  expect((await savedFramework(page)).roles.find((r: any) => r.name === "Perf QA")).toMatchObject({ model: "haiku", effort: "max" });
+});
+
+test("a role's MCP servers to avoid are picked like the ones to use", async ({ page }) => {
+  const mcp = (name: string) => ({ kind: "mcp", name, description: "", whenToUse: null, phases: [], path: `/g/${name}` });
+  await boot(page, { library: { global: { items: [mcp("slack"), mcp("playwright")], orchestration: null } } } as any);
+  await openFramework(page, "Role");
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Live Tester/ }).click();
+  const editor = page.getByRole("region", { name: "Live Tester" });
+  await editor.getByRole("group", { name: "MCP không dùng" }).getByRole("button", { name: "slack" }).click();
+  await expect(editor.getByRole("group", { name: "MCP không dùng" }).getByRole("button", { name: "slack" })).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.getByRole("group", { name: "MCP nên dùng" }).getByRole("button", { name: "slack" })).toHaveAttribute("aria-pressed", "false");
+  await editor.getByRole("button", { name: "Lưu role" }).click();
+  await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
+  expect((await savedFramework(page)).roles.find((r: any) => r.id === "tester").avoidMcp).toEqual(["slack"]);
+});
+
+test("a role: Hủy goes back to the saved one, Nhân đôi copies the saved one, Xoá asks and names the workflows using it", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Role");
+  const list = page.getByRole("list", { name: "Danh sách" });
+  await list.getByRole("button", { name: /^Live Tester/ }).click();
+  const editor = page.getByRole("region", { name: "Live Tester" });
+  const summary = editor.getByLabel("Mô tả một dòng");
+  const saved = await summary.inputValue();
+  await summary.fill("Changed");
+  await expect(editor.getByRole("button", { name: "Nhân đôi" })).toBeDisabled();
+  await editor.getByRole("button", { name: "Hủy" }).click();
+  await expect(summary).toHaveValue(saved);
+  await editor.getByRole("button", { name: "Nhân đôi" }).click();
+  await expect(page.getByRole("region", { name: "Live Tester (2)" })).toBeVisible();
+  await list.getByRole("button", { name: /^Live Tester Checks/ }).click();
+  await page.getByRole("region", { name: "Live Tester" }).getByRole("button", { name: /^Xoá role/ }).click();
+  expect(await answer(page, false)).toContain("Ticket → MR → live test → close");
+  expect((await savedFramework(page)).roles.map((r: any) => r.id)).toContain("tester");
+});
+
+test("a role's skill that is no longer in the library shows in red as gone, and a click drops it", async ({ page }) => {
+  const fw = { version: 1, roles: SEED_ROLES.map((r) => (r.id === "tester" ? { ...r, skills: [{ scope: "global", name: "old-skill" }] } : r)), workflows: SEED_WORKFLOWS, bindings: [] };
+  await boot(page, { framework: JSON.stringify(fw) });
+  await openFramework(page, "Role");
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Live Tester/ }).click();
+  const editor = page.getByRole("region", { name: "Live Tester" });
+  const gone = editor.getByRole("group", { name: "Skill của role" }).getByRole("button", { name: /old-skill · global \(không còn\)/ });
+  await expect(gone).toHaveAttribute("aria-pressed", "true");
+  await expect(gone).toHaveClass(/text-state-error/);
+  await gone.click();
+  await expect(gone).toHaveCount(0);
+});
+
+test("both ways of editing add a stage the same way: pick its role, and the stage runs it", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Workflow");
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Merge request review/ }).click();
+  const editor = page.getByRole("region", { name: "Merge request review" });
+  const count = await editor.getByLabel(/^Tên chặng \d+$/).count();
+  await editor.getByRole("group", { name: "Thêm chặng với role" }).getByRole("button", { name: "Technical Writer" }).click();
+  await expect(editor.getByLabel(`Tên chặng ${count + 1}`)).toBeVisible();
+  await expect(editor.getByLabel("Role của bước 1").last()).toContainText("Technical Writer");
+  // the diagram offers the same bar
+  await editor.getByRole("group", { name: "Cách sửa" }).getByRole("button", { name: "Sơ đồ" }).click();
+  await editor.getByRole("group", { name: "Thêm chặng với role" }).getByRole("button", { name: "Developer" }).click();
+  await expect(editor.getByTestId("workflow-canvas").getByRole("group", { name: new RegExp(`^Chặng ${count + 2}:`) })).toBeVisible();
+});
+
+async function newMini(page: Page) {
+  await boot(page);
+  await openFramework(page, "Workflow");
+  await page.getByRole("button", { name: "+ Workflow mới" }).click();
+  await page.getByRole("region", { name: "Workflow mới" }).getByLabel("Tên", { exact: true }).fill("Mini");
+  const editor = page.getByRole("region", { name: "Mini" });
+  await editor.getByLabel("Tên chặng 1").fill("Build");
+  await pick(editor.getByLabel("Role của bước 1"), "Developer");
+  await editor.getByLabel("Việc của bước 1").fill("Build it.");
+  return editor;
+}
+const savedMini = async (page: Page) => {
+  await page.getByRole("region", { name: "Mini" }).getByRole("button", { name: "Lưu workflow" }).click();
+  await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
+  return (await savedFramework(page)).workflows.find((w: any) => w.name === "Mini");
+};
+
+test("a stage runs its steps at once and waits for the user when asked", async ({ page }) => {
+  const editor = await newMini(page);
+  await pick(editor.getByLabel("Cách chạy các bước"), "Song song");
+  await expect(editor.getByLabel("Cách chạy các bước")).toContainText("Song song");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await editor.getByRole("group", { name: "Khi chạy" }).getByRole("button", { name: "Chờ tôi bấm chạy" }).click();
+  expect((await savedMini(page)).stages[0]).toMatchObject({ arrangement: "parallel", mode: "manual" });
+});
+
+test("a stage is deleted from the draft without a question, and Hủy brings it back", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Workflow");
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  const editor = page.getByRole("region", { name: "Bug fix, reproduction first" });
+  await editor.getByRole("button", { name: "Xoá chặng 1" }).click();
+  await expect(page.locator("[data-confirm]")).toHaveCount(0);
+  await expect(editor.getByLabel("Tên chặng 1")).toHaveValue("Root cause");
+  await editor.getByRole("button", { name: "Hủy" }).click();
+  await expect(editor.getByLabel("Tên chặng 1")).toHaveValue("Triage");
+});
+
+test("a step is added and removed, each with its role and task", async ({ page }) => {
+  const editor = await newMini(page);
+  await editor.getByRole("button", { name: "+ Thêm bước" }).click();
+  await pick(editor.getByLabel("Role của bước 2"), "Code Reviewer");
+  await editor.getByLabel("Việc của bước 2").fill("Review it.");
+  await editor.getByRole("button", { name: "+ Thêm bước" }).click();
+  await editor.getByRole("button", { name: "Bỏ bước 3" }).click();
+  expect((await savedMini(page)).stages[0].steps).toMatchObject([
+    { role: "dev", task: "Build it." },
+    { role: "reviewer", task: "Review it." },
+  ]);
+});
+
+test("a fix loop takes its fixer and rounds, and a fixer that is gone shows ?", async ({ page }) => {
+  const editor = await newMini(page);
+  await editor.getByRole("checkbox", { name: "Vòng sửa" }).check();
+  await pick(editor.getByLabel("Người sửa"), "Code Reviewer");
+  await editor.getByLabel("Số vòng sửa").fill("4");
+  expect((await savedMini(page)).stages[0].fixLoop).toEqual({ fixer: "reviewer", max: 4 });
+  // a fixer whose role was deleted
+  const gone = { version: 1, roles: SEED_ROLES, bindings: [], workflows: [{ id: "x", name: "Gone", description: "", stages: [{ id: "s", name: "Build", arrangement: "sequence", mode: "auto", steps: [{ id: "p", role: "dev", task: "go" }], fixLoop: { fixer: "nobody", max: 2 }, gate: "" }] }] };
+  await boot(page, { framework: JSON.stringify(gone) });
+  await openFramework(page, "Workflow");
+  const g = page.getByRole("region", { name: "Gone" });
+  await expect(g.getByLabel("Người sửa")).toContainText("?");
+  await expect(g.getByRole("alert")).toContainText("Vòng sửa dùng người sửa không tồn tại");
+});
+
+test("a stage's stop for approval and a repo's gate rules are named apart", async ({ page }) => {
+  const editor = await newMini(page);
+  await expect(editor.getByText("Dừng duyệt sau chặng (để trống nếu không dừng)")).toBeVisible();
+  await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Luật gate của repo/ }).click();
+  await answer(page, true);
+});
+
 test("the diagram and the form edit one workflow: a change in either shows in the other", async ({ page }) => {
   await boot(page);
   await openFramework(page, "Workflow");
@@ -4740,6 +5049,54 @@ test("a damaged framework.json is set aside with a note, never overwritten", asy
   await expect(page.getByRole("alert").filter({ hasText: "framework.json" })).toContainText("/data/framework.broken-1764500000.json");
   // the shipped set is in use, and saving writes a new file (the damaged one is kept aside)
   await expect(page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ })).toBeVisible();
+});
+
+test("a repo with no skills of its own says so instead of hiding the table, and an agent that is gone shows as gone", async ({ page }) => {
+  const agent = (name: string) => ({ kind: "agent", name, description: "", whenToUse: null, phases: [], path: `/r/app/.claude/agents/${name}.md` });
+  const fw = { version: 1, roles: SEED_ROLES, workflows: SEED_WORKFLOWS, bindings: [{ repo: "/r/app", role: "qa", agent: "old-qa" }] };
+  await boot(page, { framework: JSON.stringify(fw), library: { "/r/app": { items: [agent("code-reviewer")], orchestration: null }, "/r/other": { items: [], orchestration: null } } } as any);
+  await openFramework(page, "Ghép repo");
+  const table = page.getByRole("region", { name: "Ghép role với agent của repo" });
+  await expect(table.getByLabel("Agent của repo cho role QA / QC Engineer")).toContainText("old-qa (không còn)");
+  await expect(page.getByRole("region", { name: "Skill của repo cho từng role" })).toContainText("Repo này chưa có skill riêng");
+  await expect(page.getByText(/Cách đóng ticket và các cột của Bảng việc cho repo này được sửa ngay chỗ dùng/)).toBeVisible();
+});
+
+test("the framework and gate rules export to one JSON file, and a file imports after a preview, merged or replacing", async ({ page }) => {
+  const extra = { id: "docs", name: "Docs only", description: "", stages: [] };
+  const file = { kind: "iketerm-framework", version: 1, framework: { version: 1, roles: SEED_ROLES, workflows: [extra], bindings: [] }, gateRules: [gateRule] };
+  await boot(page, { importText: JSON.stringify(file), pickFolder: "/x/fw.json" } as any);
+  await openFramework(page, "Workflow");
+  await page.getByRole("button", { name: "Xuất…" }).click();
+  await expect.poll(async () => (await callsTo(page, "framework_export")).length).toBe(1);
+  const out = (await callsTo(page, "framework_export"))[0].args;
+  expect(out.path).toBe("/x/iketerm-framework.json");
+  const bundle = JSON.parse(out.json);
+  expect(bundle).toMatchObject({ kind: "iketerm-framework", version: 1, gateRules: [] });
+  expect(bundle.framework.workflows.length).toBe(SEED_WORKFLOWS.length);
+  await expect(page.getByRole("status").filter({ hasText: "Đã xuất ra /x/iketerm-framework.json." })).toBeVisible();
+  // import: a preview first, nothing written until a choice
+  await page.getByRole("button", { name: "Nhập…" }).click();
+  const preview = page.getByRole("region", { name: "Nhập framework" });
+  await expect(preview).toContainText("File có 1 workflow, " + SEED_ROLES.length + " role, 0 ghép repo, 1 luật gate.");
+  expect(await callsTo(page, "framework_save")).toHaveLength(0);
+  await preview.getByRole("button", { name: "Gộp" }).click();
+  await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
+  expect((await savedFramework(page)).workflows.map((w: any) => w.id)).toEqual([...SEED_WORKFLOWS.map((w) => w.id), "docs"]);
+  expect(JSON.parse((await callsTo(page, "gates_save")).at(-1)!.args.json)).toEqual([gateRule]);
+  // replace keeps only the file's
+  await page.getByRole("button", { name: "Nhập…" }).click();
+  await page.getByRole("region", { name: "Nhập framework" }).getByRole("button", { name: "Thay toàn bộ" }).click();
+  await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(2);
+  expect((await savedFramework(page)).workflows.map((w: any) => w.id)).toEqual(["docs"]);
+});
+
+test("a file that is not an exported framework is refused", async ({ page }) => {
+  await boot(page, { importText: '{"version":1}', pickFolder: "/x/fw.json" } as any);
+  await openFramework(page, "Workflow");
+  await page.getByRole("button", { name: "Nhập…" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "File này không phải framework xuất từ ikeTerm." })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Nhập framework" })).toHaveCount(0);
 });
 
 const featureWf = SEED_WORKFLOWS.find((w) => w.id === "feature-delivery")!;
@@ -5959,6 +6316,11 @@ test("a global skill can be imported into ikeTerm's library, and the Library say
   await expect(detail).toContainText("Role Business Analyst");
   await detail.getByRole("button", { name: "Nhập vào ikeTerm" }).click();
   await expect.poll(async () => (await callsTo(page, "skill_import")).map((c) => c.args)).toEqual([{ name: "review-checklist" }]);
+  // the roles on the global one may move to the imported copy
+  expect(await answer(page, true)).toContain("Business Analyst");
+  await expect(page.getByRole("status").filter({ hasText: "Đã nhập review-checklist vào ikeTerm; 1 role dùng bản nhập." })).toBeVisible();
+  const ba = (await savedFramework(page)).roles.find((r: any) => r.id === "ba");
+  expect(ba.skills).toEqual([{ scope: "iketerm", name: "review-checklist" }]);
 });
 
 // ---------- Item 5: open a background session as a tab ----------

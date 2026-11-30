@@ -145,6 +145,8 @@ pub fn run() {
             library::framework_load,
             library::framework_save,
             library::framework_set_aside,
+            library::framework_export,
+            library::framework_import_read,
             jobs::runs_dir,
             jobs::assign_load,
             jobs::assign_save,

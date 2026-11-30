@@ -18,7 +18,7 @@ export type StageContext = {
 /** The name of a stage's run: how a job finds the run in Claude Code's records. */
 export const stageName = (job: string, index: number) => `ike-${job}-${index + 1}`;
 
-type StepData = { label: string; agentType: string | null; model: string | null; effort: string | null; instruction: string; mcp: string[]; avoid: string[]; task: string; skills: string };
+type StepData = { label: string; agentType: string | null; model: string | null; effort: string | null; instruction: string; inputs: string; outputs: string; done: string; mcp: string[]; avoid: string[]; task: string; skills: string };
 
 const fill = (text: string, c: StageContext) => text.replaceAll("{{task}}", c.task).replaceAll("{{ticket}}", c.ticket).replaceAll("{{prev}}", c.prev);
 
@@ -32,6 +32,9 @@ function stepData(step: Step, c: StageContext, task?: string): StepData {
     model: agent ? null : (role?.model ?? null),
     effort: agent ? null : (role?.effort ?? null),
     instruction: role?.instruction ?? "",
+    inputs: role?.inputs.trim() ?? "",
+    outputs: role?.outputs.trim() ?? "",
+    done: role?.done.trim() ?? "",
     mcp: role?.mcp ?? [],
     avoid: role?.avoidMcp ?? [],
     task: task ?? fill(step.task, c),
@@ -77,6 +80,7 @@ const RUNNER = `const RESULT = {
 function stepPrompt(step, extra) {
   return [
     step.instruction,
+    [step.inputs ? "Inputs you get: " + step.inputs : "", step.outputs ? "Outputs you give: " + step.outputs : "", step.done ? "Done when: " + step.done : ""].filter(Boolean).join("\\n"),
     step.skills ? "Skills for this role (read them and follow them when they apply):\\n\\n" + step.skills : "",
     step.mcp.length ? "Prefer these MCP servers when they fit: " + step.mcp.join(", ") + "." : "",
     step.avoid.length ? "Do not use these MCP servers: " + step.avoid.join(", ") + "." : "",

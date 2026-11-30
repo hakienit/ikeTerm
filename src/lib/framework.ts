@@ -1,3 +1,4 @@
+import type { GateRule } from "./gates.ts";
 import type { BoardColumn } from "./boardColumns.ts";
 
 /**
@@ -127,6 +128,24 @@ export function unknownVars(task: string): string[] {
   return [...new Set(found)];
 }
 
+/** A new stage with one step run by this role: what both ways of editing add. */
+export const stageFor = (role: string): Stage => ({ id: newId(), name: "", arrangement: "sequence", mode: "auto", steps: [{ id: newId(), role, task: "" }], fixLoop: null, gate: "" });
+
+/** The stages with stage i moved one place up (-1) or down (1); unchanged at either end. */
+export function moveStage(stages: Stage[], i: number, d: -1 | 1): Stage[] {
+  const to = i + d;
+  if (to < 0 || to >= stages.length) return stages;
+  const next = [...stages];
+  [next[i], next[to]] = [next[to], next[i]];
+  return next;
+}
+
+/** "name (2)", or the next number no other item has. */
+export function copyName(name: string, all: Pick<FrameworkWorkflow, "name">[]): string {
+  const taken = new Set(all.map((o) => o.name.trim().toLowerCase()));
+  for (let n = 2; ; n++) if (!taken.has(`${name} (${n})`.toLowerCase())) return `${name} (${n})`;
+}
+
 /** Whether another workflow already has this name (case and extra spaces aside). Saving is stopped on it; running is not. */
 export function nameTaken(wf: Pick<FrameworkWorkflow, "id" | "name">, all: Pick<FrameworkWorkflow, "id" | "name">[]): boolean {
   const key = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();
@@ -144,5 +163,52 @@ export function mergeSeed(fw: Framework, seed: { roles: Role[]; workflows: Frame
     ...fw,
     roles: [...fw.roles, ...seed.roles.filter((r) => !haveRole.has(r.id))],
     workflows: [...fw.workflows, ...seed.workflows.filter((w) => !haveWf.has(w.id))],
+  };
+}
+
+/** Whether a parsed value has the shape of a saved framework this version reads. */
+export const isFramework = (v: unknown): v is Framework => {
+  const f = v as Partial<Framework> | null;
+  return !!f && f.version === 1 && Array.isArray(f.roles) && Array.isArray(f.workflows) && Array.isArray(f.bindings);
+};
+
+/** The framework and gate rules in one file, to carry to another machine or share. */
+export type Bundle = { kind: "iketerm-framework"; version: 1; framework: Framework; gateRules: GateRule[] };
+
+/** A bundle read from a file's text, or null when the text is not one (or its framework is damaged). */
+export function readBundle(text: string): Bundle | null {
+  try {
+    const v = JSON.parse(text) as Partial<Bundle>;
+    if (v.kind !== "iketerm-framework" || v.version !== 1 || !isFramework(v.framework) || !Array.isArray(v.gateRules)) return null;
+    // every item has the fields the app reads, so a bad file cannot be saved and break every later start
+    const str = (x: unknown) => typeof x === "string";
+    const f = v.framework;
+    const ok =
+      f.roles.every((r) => str(r?.id) && str(r.name) && str(r.instruction) && Array.isArray(r.mcp) && Array.isArray(r.avoidMcp) && Array.isArray(r.keys)) &&
+      f.workflows.every((w) => str(w?.id) && str(w.name) && Array.isArray(w.stages) && w.stages.every((s) => str(s?.id) && str(s.name) && Array.isArray(s.steps) && s.steps.every((p) => str(p?.role) && str(p.task)))) &&
+      f.bindings.every((b) => str(b?.repo) && str(b.role) && str(b.agent)) &&
+      v.gateRules.every((g) => str(g?.id) && str(g.workflow) && str(g.field) && str(g.equals) && Array.isArray(g.actions));
+    return ok ? (v as Bundle) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Items of `cur` and `inc` by id, the file's version for an id both have; `cur`'s order first. */
+export function mergeById<T extends { id: string }>(cur: T[], inc: T[]): T[] {
+  const byId = new Map(inc.map((x) => [x.id, x]));
+  return [...cur.map((x) => byId.get(x.id) ?? x), ...inc.filter((x) => !cur.some((c) => c.id === x.id))];
+}
+
+/** A framework from a file merged into the current one: roles and workflows by id, bindings by repo and role; the file wins. */
+export function mergeFramework(cur: Framework, inc: Framework): Framework {
+  const key = (b: Binding) => `${b.repo}\n${b.role}`;
+  const incKeys = new Set(inc.bindings.map(key));
+  return {
+    ...cur,
+    roles: mergeById(cur.roles, inc.roles),
+    workflows: mergeById(cur.workflows, inc.workflows),
+    bindings: [...cur.bindings.filter((b) => !incKeys.has(key(b))), ...inc.bindings],
+    repoSkills: { ...cur.repoSkills, ...inc.repoSkills },
   };
 }

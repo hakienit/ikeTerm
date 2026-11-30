@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { invoke } from "@tauri-apps/api/core";
 import { PickSelect } from "@/components/PickSelect";
 import { Input } from "@/components/ui/input";
@@ -7,7 +10,7 @@ import { FrameworkPanel } from "@/components/settings/FrameworkPanel";
 import { GateRules } from "@/components/settings/GateRules";
 import { RoleBindings } from "@/components/settings/RoleBindings";
 import { RoleSkills } from "@/components/settings/RoleSkills";
-import type { Framework } from "@/lib/framework";
+import { mergeById, mergeFramework, readBundle, type Bundle, type Framework } from "@/lib/framework";
 import type { GateRule } from "@/lib/gates";
 import { tr } from "@/lib/i18n";
 import { basename } from "@/lib/worktrees";
@@ -26,12 +29,14 @@ type Props = {
   repo: string | null;
   framework: Framework;
   onSaveFramework: (change: (fw: Framework) => Framework) => Promise<void>;
-  onRestoreFramework: () => Promise<void>;
+  onRestoreFramework: () => Promise<number>;
   gateRules: GateRule[];
   onSaveGateRules: (next: GateRule[]) => Promise<void>;
   onError: (message: string) => void;
   /** Opens the run dialog on a saved workflow of ikeTerm. */
   onRunWorkflow: (workflowId: string) => void;
+  /** How many open jobs run a workflow of ikeTerm. */
+  openJobs?: (workflowId: string) => number;
 };
 
 const EMPTY: Library = { items: [], orchestration: null };
@@ -41,7 +46,7 @@ const names = (lib: Library, kind: string) => lib.items.filter((i) => i.kind ===
  * ikeTerm's own framework: its workflows and roles, how roles map to each repo's agents and skills, and the gate rules
  * on a repo's workflows. All of it is kept in ikeTerm's data folder; nothing is written into a repo.
  */
-export function FrameworkSection({ part, onPart, picked, repos, repo, framework, onSaveFramework, onRestoreFramework, gateRules, onSaveGateRules, onError, onRunWorkflow }: Props) {
+export function FrameworkSection({ part, onPart, picked, repos, repo, framework, onSaveFramework, onRestoreFramework, gateRules, onSaveGateRules, onError, onRunWorkflow, openJobs }: Props) {
   const [query, setQuery] = useState("");
   const [target, setTarget] = useState(repo && repos.includes(repo) ? repo : (repos[0] ?? ""));
   const [workflow, setWorkflow] = useState("");
@@ -67,15 +72,53 @@ export function FrameworkSection({ part, onPart, picked, repos, repo, framework,
   }, [perRepo, target, onError]);
 
   /** What a role may carry: skills of ikeTerm's library and the global one, and the global MCP servers. */
-  const [skillChoices, setSkillChoices] = useState<{ scope: "iketerm" | "global"; name: string }[]>([]);
+  /** Null until both libraries are read, or when one could not be: then no skill is shown as gone. */
+  const [skillChoices, setSkillChoices] = useState<{ scope: "iketerm" | "global"; name: string }[] | null>(null);
   const [mcpNames, setMcpNames] = useState<string[]>([]);
   useEffect(() => {
-    const list = (scope: "iketerm" | "global") => invoke<Library>("library_list", { scope, repo: null }).catch(() => EMPTY);
+    const list = (scope: "iketerm" | "global") => invoke<Library>("library_list", { scope, repo: null }).catch(() => null);
     void Promise.all([list("iketerm"), list("global")]).then(([own, global]) => {
-      setSkillChoices([...names(own, "skill").map((name) => ({ scope: "iketerm" as const, name })), ...names(global, "skill").map((name) => ({ scope: "global" as const, name }))]);
-      setMcpNames(names(global, "mcp"));
+      setSkillChoices(
+        own && global ? [...names(own, "skill").map((name) => ({ scope: "iketerm" as const, name })), ...names(global, "skill").map((name) => ({ scope: "global" as const, name }))] : null,
+      );
+      setMcpNames(global ? names(global, "mcp") : []);
     });
   }, []);
+
+  /** A file picked to import, shown before anything is written; and what the last export or import did. */
+  const [incoming, setIncoming] = useState<Bundle | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const exportAll = async () => {
+    const path = await save({ defaultPath: "iketerm-framework.json", filters: [{ name: "JSON", extensions: ["json"] }] }).catch(() => null);
+    if (!path) return;
+    const bundle: Bundle = { kind: "iketerm-framework", version: 1, framework, gateRules };
+    await invoke("framework_export", { path, json: JSON.stringify(bundle, null, 2) }).then(
+      () => setNote(tr("Đã xuất ra {path}.", { path })),
+      (e) => onError(String(e)),
+    );
+  };
+  const pickImport = async () => {
+    const path = await open({ multiple: false, directory: false, filters: [{ name: "JSON", extensions: ["json"] }] }).catch(() => null);
+    if (typeof path !== "string") return;
+    const text = await invoke<string>("framework_import_read", { path }).catch((e) => (onError(String(e)), null));
+    if (text === null) return;
+    const b = readBundle(text);
+    if (!b) return onError(tr("File này không phải framework xuất từ ikeTerm."));
+    setNote(null);
+    setIncoming(b);
+  };
+  const applyImport = (replace: boolean) =>
+    guarded(() => {
+      if (!incoming) return;
+      const b = incoming;
+      void Promise.all([
+        onSaveFramework((fw) => (replace ? b.framework : mergeFramework(fw, b.framework))),
+        onSaveGateRules(replace ? b.gateRules : mergeById(gateRules, b.gateRules)),
+      ]).then(
+        () => (setIncoming(null), setNote(replace ? tr("Đã thay framework bằng file nhập.") : tr("Đã gộp file nhập vào framework."))),
+        (e) => onError(String(e)),
+      );
+    });
 
   const workflows = names(lib, "workflow");
   const shownWorkflow = workflows.includes(workflow) ? workflow : (workflows[0] ?? "");
@@ -92,7 +135,7 @@ export function FrameworkSection({ part, onPart, picked, repos, repo, framework,
             ["workflow", <>{tr("Workflow")} {count(framework.workflows.length)}</>],
             ["role", <>{tr("Role")} {count(framework.roles.length)}</>],
             ["repo", tr("Ghép repo")],
-            ["gate", <>{tr("Luật gate")} {count(gateRules.length)}</>],
+            ["gate", <>{tr("Luật gate của repo")} {count(gateRules.length)}</>],
           ]}
         />
         {perRepo ? (
@@ -111,7 +154,46 @@ export function FrameworkSection({ part, onPart, picked, repos, repo, framework,
             className="h-8 min-w-40 max-w-64 flex-1"
           />
         )}
+        <span className="flex-1" />
+        <Button size="sm" variant="ghost" onClick={() => void exportAll()} title={tr("Workflow, role, ghép repo và luật gate vào một file JSON.")}>
+          {tr("Xuất…")}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => void pickImport()}>
+          {tr("Nhập…")}
+        </Button>
       </div>
+      {note && (
+        <p role="status" className="text-xs text-state-busy">
+          {note}
+        </p>
+      )}
+      {incoming && (
+        <Card as="section" aria-label={tr("Nhập framework")} className="flex flex-col gap-2 p-3 text-xs">
+          <b className="text-(length:--text-compact)">{tr("Nhập framework")}</b>
+          <p>
+            {tr("File có {w} workflow, {r} role, {b} ghép repo, {g} luật gate.", {
+              w: incoming.framework.workflows.length,
+              r: incoming.framework.roles.length,
+              b: incoming.framework.bindings.length,
+              g: incoming.gateRules.length,
+            })}
+          </p>
+          <p className="text-muted-foreground">
+            {tr("Gộp: giữ cái đang có, thêm cái mới; mục trùng id lấy bản trong file. Thay: bỏ hết cái đang có, dùng đúng file.")}
+          </p>
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => applyImport(false)}>
+              {tr("Gộp")}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => applyImport(true)}>
+              {tr("Thay toàn bộ")}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setIncoming(null)}>
+              {tr("Hủy")}
+            </Button>
+          </div>
+        </Card>
+      )}
 
       {(part === "workflow" || part === "role") && (
         <FrameworkPanel
@@ -125,17 +207,21 @@ export function FrameworkSection({ part, onPart, picked, repos, repo, framework,
           restore={onRestoreFramework}
           onError={onError}
           onRun={onRunWorkflow}
+          openJobs={openJobs}
         />
       )}
       {part === "repo" && target && (
         <>
           <RoleBindings fw={framework} repo={target} agents={names(lib, "agent")} save={onSaveFramework} onError={onError} />
           <RoleSkills fw={framework} repo={target} skills={names(lib, "skill")} save={onSaveFramework} onError={onError} />
+          <p className="text-xs text-muted-foreground">
+            {tr("Cách đóng ticket và các cột của Bảng việc cho repo này được sửa ngay chỗ dùng: hộp Đóng ticket và nút Cột ở Bảng việc. Chúng lưu và xuất cùng framework.")}
+          </p>
         </>
       )}
       {part === "gate" &&
         (shownWorkflow ? (
-          <GateRules key={shownWorkflow + target} repo={target} workflow={shownWorkflow} rules={gateRules} onSave={onSaveGateRules} onError={onError} />
+          <GateRules key={shownWorkflow + target} repo={target} workflow={shownWorkflow} workflows={workflows} rules={gateRules} onSave={onSaveGateRules} onError={onError} />
         ) : (
           <p className="text-sm text-muted-foreground">{tr("Repo này không có workflow nào để đặt luật gate.")}</p>
         ))}

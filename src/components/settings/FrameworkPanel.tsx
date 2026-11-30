@@ -7,11 +7,14 @@ import { Segmented } from "@/components/ui/segmented";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { StageEditor } from "@/components/settings/StageEditor";
+import { PickSelect } from "@/components/PickSelect";
 import { WorkflowCanvas } from "@/components/settings/WorkflowCanvas";
-import { nameTaken, newId, workflowProblems, type Framework, type FrameworkWorkflow, type Role, type Stage } from "@/lib/framework";
+import { copyName, moveStage, nameTaken, newId, stageFor, workflowProblems, type Framework, type FrameworkWorkflow, type Role, type Stage } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useConfirmLeave, useDraft } from "@/components/settings/draftGuard";
+import { confirmDialog } from "@/components/ConfirmHost";
+import { SEED_ROLES, SEED_WORKFLOWS } from "@/lib/frameworkSeed";
 
 type Kind = "workflow" | "agent";
 type Props = {
@@ -21,18 +24,24 @@ type Props = {
   /** MCP server names found in the library (the repos' and the global ones): offered as choices. */
   mcpNames: string[];
   /** Skills of ikeTerm's library and the global folder: what a role may carry. */
-  skillChoices: { scope: "iketerm" | "global"; name: string }[];
+  /** Null until read: then no skill shows as gone. */
+  skillChoices: { scope: "iketerm" | "global"; name: string }[] | null;
   save: (change: (fw: Framework) => Framework) => Promise<void>;
-  restore: () => Promise<void>;
+  /** Adds back the shipped items the user deleted; resolves with how many. */
+  restore: () => Promise<number>;
   onError: (message: string) => void;
   /** Opens the run dialog on a saved workflow of ikeTerm. */
   onRun?: (workflowId: string) => void;
   /** The item to open on. */
   initialPicked?: string | null;
+  /** How many open jobs run a workflow: told before it is deleted (they keep their own copy). */
+  openJobs?: (workflowId: string) => number;
 };
 
 const field = "grid gap-1 text-xs text-muted-foreground";
 /** A workflow's name and one-line description are cut off in lists, the run dialog and job cards past this. */
+/** The way of editing a workflow last picked (form or diagram), for the next one opened. */
+const VIEW_KEY = "iketerm.workflowView";
 const NAME_MAX = 60;
 const DESC_MAX = 160;
 
@@ -57,15 +66,26 @@ const blankRole = (): Role => ({
   done: "",
   keys: [],
 });
-const blankStage = (roles: Role[]): Stage => ({
-  id: newId(),
-  name: "",
-  arrangement: "sequence",
-  mode: "auto",
-  steps: [{ id: newId(), role: roles[0]?.id ?? "", task: "" }],
-  fixLoop: null,
-  gate: "",
-});
+const blankStage = (roles: Role[]): Stage => stageFor(roles[0]?.id ?? "");
+/** The shipped version of a built-in item the user saved changes to; undefined when unchanged or not built in. */
+function shipped<T extends { id: string }>(seed: T[], saved: T | undefined): T | undefined {
+  const o = saved && seed.find((x) => x.id === saved.id);
+  return o && JSON.stringify(o) !== JSON.stringify(saved) ? o : undefined;
+}
+
+const backToShipped = (name: string) =>
+  confirmDialog(tr("Đưa {name} về bản mẫu gốc? Thay đổi bạn đã lưu trên mục này sẽ mất.", { name }), {
+    title: tr("Framework"),
+    kind: "warning",
+    okLabel: tr("Về bản gốc"),
+    cancelLabel: tr("Hủy"),
+  }).catch(() => false);
+
+/** What claude takes for --model and --effort. A value typed in an older version stays listed. */
+const MODELS = ["opus", "sonnet", "haiku", "fable"];
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const choices = (list: string[], cur?: string) => [["", tr("— mặc định —")] as const, ...[...list, ...(cur && !list.includes(cur) ? [cur] : [])].map((v) => [v, v] as const)];
+
 const blankWorkflow = (roles: Role[]): FrameworkWorkflow => ({ id: newId(), name: "", description: "", stages: [blankStage(roles)] });
 
 const list = (text: string) =>
@@ -79,7 +99,7 @@ const list = (text: string) =>
  * and its task) run one after another or at once, automatically as one Workflow script or on the user's click, with an
  * optional fix loop and an optional gate the user approves. A saved workflow runs from here through the same run dialog.
  */
-export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, restore, onError, onRun, initialPicked = null }: Props) {
+export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, restore, onError, onRun, initialPicked = null, openJobs }: Props) {
   const [picked, setPicked] = useState<string | null>(initialPicked);
   const [role, setRole] = useState<Role | null>(null);
   const [wf, setWf] = useState<FrameworkWorkflow | null>(null);
@@ -96,6 +116,7 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
   const current = all.find((i) => i.id === picked) ?? all[0];
   const hidden = current && !items.includes(current) && !role && !wf ? current : null;
   const run = (p: Promise<void>) => p.catch((e) => onError(String(e)));
+  const [restored, setRestored] = useState<string | null>(null);
   const confirmLeave = useConfirmLeave();
   const guarded = (move: () => void) => void confirmLeave().then((ok) => ok && move());
 
@@ -106,18 +127,31 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
   const saveRole = (r: Role) => {
     void run(save((fw) => ({ ...fw, roles: fw.roles.some((x) => x.id === r.id) ? fw.roles.map((x) => (x.id === r.id ? r : x)) : [...fw.roles, r] })).then(() => (setRole(null), setPicked(r.id))));
   };
-  const deleteRole = (id: string) =>
-    void run(
-      save((fw) => ({ ...fw, roles: fw.roles.filter((r) => r.id !== id), bindings: fw.bindings.filter((b) => b.role !== id) })).then(
-        () => (setRole(null), setPicked(null)),
-      ),
-    );
+  const deleteRole = async (id: string) => {
+    const name = fw.roles.find((r) => r.id === id)?.name ?? "";
+    const using = fw.workflows.filter((w) => w.stages.some((s) => s.steps.some((p) => p.role === id) || s.fixLoop?.fixer === id)).map((w) => w.name);
+    const ok = await confirmDialog(
+      using.length > 0
+        ? tr("Xoá role {name}? Workflow đang dùng nó: {list}. Các bước đó sẽ báo thiếu role cho tới khi bạn chọn role khác.", { name, list: using.join(", ") })
+        : tr("Xoá role {name}?", { name }),
+      { title: tr("Framework"), kind: "warning", okLabel: tr("Xoá"), cancelLabel: tr("Hủy") },
+    ).catch(() => false);
+    if (ok) void run(save((fw) => ({ ...fw, roles: fw.roles.filter((r) => r.id !== id), bindings: fw.bindings.filter((b) => b.role !== id) })).then(() => (setRole(null), setPicked(null))));
+  };
   const saveWf = (w: FrameworkWorkflow) => {
     void run(
       save((fw) => ({ ...fw, workflows: fw.workflows.some((x) => x.id === w.id) ? fw.workflows.map((x) => (x.id === w.id ? w : x)) : [...fw.workflows, w] })).then(() => (setWf(null), setPicked(w.id))),
     );
   };
-  const deleteWf = (id: string) => void run(save((fw) => ({ ...fw, workflows: fw.workflows.filter((w) => w.id !== id) })).then(() => (setWf(null), setPicked(null))));
+  const deleteWf = async (id: string) => {
+    const name = fw.workflows.find((w) => w.id === id)?.name ?? "";
+    const n = openJobs?.(id) ?? 0;
+    const ok = await confirmDialog(
+      n > 0 ? tr("Xoá workflow {name}? {n} job đang mở dùng nó vẫn chạy tiếp bằng bản đã chép vào job.", { name, n }) : tr("Xoá workflow {name}?", { name }),
+      { title: tr("Framework"), kind: "warning", okLabel: tr("Xoá"), cancelLabel: tr("Hủy") },
+    ).catch(() => false);
+    if (ok) void run(save((fw) => ({ ...fw, workflows: fw.workflows.filter((w) => w.id !== id) })).then(() => (setWf(null), setPicked(null))));
+  };
 
   return (
     <div className="flex flex-col gap-3">
@@ -135,9 +169,17 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
         >
           {kind === "agent" ? tr("+ Role mới") : tr("+ Workflow mới")}
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => void run(restore())} title={tr("Thêm lại role và workflow mẫu đã xoá. Cái bạn đã sửa giữ nguyên.")}>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => void run(restore().then((n) => setRestored(n > 0 ? tr("Đã thêm lại {n} mục mẫu.", { n }) : tr("Không thiếu mục mẫu nào."))))}
+          title={tr("Thêm lại role và workflow mẫu đã xoá. Cái bạn đã sửa giữ nguyên.")}
+        >
           {tr("Khôi phục mẫu")}
         </Button>
+        <span role="status" className="text-xs text-muted-foreground">
+          {restored}
+        </span>
         {kind === "agent" && (
           <span className="text-xs text-muted-foreground">
             {tr("PM / Orchestrator là tab Claude của bạn: điều phối và hỏi bạn ở mỗi gate, không có chỉ dẫn riêng.")}
@@ -178,6 +220,8 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
             onSave={saveRole}
             onDelete={deleteRole}
             onCancel={() => setRole(null)}
+            others={fw.roles}
+            original={shipped(SEED_ROLES, fw.roles.find((x) => x.id === shownRole.id))}
           />
         )}
         {shownWf && (
@@ -186,10 +230,18 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
             initial={shownWf}
             roles={fw.roles}
             others={fw.workflows}
+            copyOf={(x) => ({
+              ...x,
+              id: newId(),
+              name: copyName(x.name, fw.workflows),
+              builtin: false,
+              stages: x.stages.map((s) => ({ ...s, id: newId(), steps: s.steps.map((p) => ({ ...p, id: newId() })) })),
+            })}
             isNew={!fw.workflows.some((w) => w.id === shownWf.id)}
             onSave={saveWf}
             onDelete={deleteWf}
             onCancel={() => setWf(null)}
+            original={shipped(SEED_WORKFLOWS, fw.workflows.find((x) => x.id === shownWf.id))}
             onRun={onRun}
           />
         )}
@@ -204,7 +256,10 @@ function Chips({
   onChange,
   label = (n) => n,
   empty,
+  markGone,
 }: {
+  /** Shows a picked item that is no longer offered in red, as gone. */
+  markGone?: boolean;
   all: string[];
   on: string[];
   onChange: (next: string[]) => void;
@@ -222,10 +277,16 @@ function Chips({
           size="xs"
           aria-pressed={on.includes(n)}
           onClick={() => onChange(on.includes(n) ? on.filter((x) => x !== n) : [...on, n])}
-          className={cn(pill, "text-muted-foreground aria-pressed:border-ring aria-pressed:bg-ring/10 aria-pressed:text-foreground")}
+          className={cn(
+            pill,
+            "text-muted-foreground aria-pressed:border-ring aria-pressed:bg-ring/10 aria-pressed:text-foreground",
+            markGone && !all.includes(n) && "border-state-error/50 text-state-error aria-pressed:border-state-error/50 aria-pressed:text-state-error",
+          )}
+          title={markGone && !all.includes(n) ? tr("Không còn trong thư viện. Bấm để bỏ.") : undefined}
         >
           {on.includes(n) ? "✓ " : ""}
           {label(n)}
+          {markGone && !all.includes(n) ? ` ${tr("(không còn)")}` : ""}
         </Button>
       ))}
       {names.length === 0 && <span className="text-xs text-muted-foreground">{empty ?? tr("Chưa thấy MCP nào trong thư viện.")}</span>}
@@ -241,18 +302,27 @@ function RoleEditor({
   onSave,
   onDelete,
   onCancel,
+  original,
+  others,
 }: {
   initial: Role;
+  /** Every saved role: a name one of them has is taken. */
+  others: Role[];
+  /** The shipped version, when this is a built-in role the user changed. */
+  original?: Role;
   isNew: boolean;
   mcpNames: string[];
-  skillChoices: { scope: "iketerm" | "global"; name: string }[];
+  /** Null until read: then no skill shows as gone. */
+  skillChoices: { scope: "iketerm" | "global"; name: string }[] | null;
   onSave: (r: Role) => void;
   onDelete: (id: string) => void;
   onCancel: () => void;
 }) {
   const [r, setR] = useState(initial);
+  const reset = original && (() => void backToShipped(r.name).then((ok) => ok && (setR(original), onSave(original))));
   const set = (p: Partial<Role>) => setR((x) => ({ ...x, ...p }));
-  const valid = r.name.trim() !== "" && r.instruction.trim() !== "";
+  const taken = nameTaken(r, others);
+  const valid = r.name.trim() !== "" && r.instruction.trim() !== "" && !taken;
   const dirty = JSON.stringify(r) !== JSON.stringify(initial);
   useDraft(dirty || isNew, r.name || tr("Role mới"));
   return (
@@ -262,7 +332,7 @@ function RoleEditor({
         <Badge variant="shell" className="text-(length:--text-caption) font-normal">
           ikeTerm
         </Badge>
-        {r.builtin && <span className={cn(pill, "font-normal text-muted-foreground")}>{tr("mẫu")}</span>}
+        {r.builtin && <span className={cn(pill, "font-normal text-muted-foreground")}>{original ? tr("mẫu đã sửa") : tr("mẫu")}</span>}
       </h3>
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
         <label className={field}>
@@ -295,24 +365,25 @@ function RoleEditor({
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
         <label className={field}>
           {tr("Model (khi chưa ghép với agent của repo)")}
-          <Input value={r.model ?? ""} onChange={(e) => set({ model: e.target.value })} placeholder="sonnet" />
+          <PickSelect label={tr("Model (khi chưa ghép với agent của repo)")} value={r.model ?? ""} onChange={(model) => set({ model })} options={choices(MODELS, r.model)} />
         </label>
         <label className={field}>
           {tr("Effort")}
-          <Input value={r.effort ?? ""} onChange={(e) => set({ effort: e.target.value })} placeholder="high" />
+          <PickSelect label={tr("Effort")} value={r.effort ?? ""} onChange={(effort) => set({ effort })} options={choices(EFFORTS, r.effort)} />
         </label>
       </div>
-      <div className={field}>
+      <div className={field} role="group" aria-label={tr("MCP nên dùng")}>
         {tr("MCP nên dùng (chỉ dẫn trong prompt, không đổi cấu hình MCP của bạn)")}
         <Chips all={mcpNames} on={r.mcp} onChange={(mcp) => set({ mcp })} />
       </div>
       <div className={field} role="group" aria-label={tr("Skill của role")}>
         {tr("Skill của role (nội dung được nhúng vào prompt mỗi bước chạy role này)")}
         <Chips
-          all={skillChoices.map((k) => `${k.scope}:${k.name}`)}
+          all={(skillChoices ?? []).map((k) => `${k.scope}:${k.name}`)}
           on={(r.skills ?? []).map((k) => `${k.scope}:${k.name}`)}
           label={(key) => `${key.slice(key.indexOf(":") + 1)} · ${key.startsWith("global:") ? "global" : "ikeTerm"}`}
           empty={tr("Chưa có skill nào trong thư viện ikeTerm hay global.")}
+          markGone={skillChoices !== null}
           onChange={(keys) =>
             set({
               skills: keys.map((key) => ({
@@ -323,31 +394,49 @@ function RoleEditor({
           }
         />
         <span className="text-(length:--text-caption) font-normal text-muted-foreground">
-          {tr("Skill của repo gán ở bảng ghép role của từng repo (Repo › Agents).")}
+          {tr("Skill của repo gán ở Framework › Ghép repo.")}
         </span>
       </div>
-      <label className={field}>
-        {tr("MCP không dùng (cách nhau bằng dấu phẩy)")}
-        <Input value={r.avoidMcp.join(", ")} onChange={(e) => set({ avoidMcp: list(e.target.value) })} />
-      </label>
+      <div className={field} role="group" aria-label={tr("MCP không dùng")}>
+        {tr("MCP không dùng (dặn trong prompt)")}
+        <Chips all={mcpNames} on={r.avoidMcp} onChange={(avoidMcp) => set({ avoidMcp })} />
+      </div>
       <label className={field}>
         {tr("Từ khoá tìm agent cùng vai trò trong repo (cách nhau bằng dấu phẩy)")}
         <Input value={r.keys.join(", ")} onChange={(e) => set({ keys: list(e.target.value) })} placeholder="qa, quality" />
       </label>
+      {taken && (
+        <Alert variant="error" role="alert" className="text-xs text-state-error">
+          {tr("Đã có role tên này.")}
+        </Alert>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={!valid || (!dirty && !isNew)} onClick={() => onSave({ ...r, name: r.name.trim() })}>
           {tr("Lưu role")}
         </Button>
         {(dirty || isNew) && (
-          <Button size="sm" variant="ghost" onClick={onCancel}>
+          // a new role closes; a saved one goes back to what was saved
+          <Button size="sm" variant="ghost" onClick={isNew ? onCancel : () => setR(initial)}>
             {tr("Hủy")}
           </Button>
         )}
         {!isNew && (
           <>
-            <Button size="sm" variant="ghost" onClick={() => onSave({ ...r, id: newId(), name: `${r.name} (2)`, builtin: false })}>
+            <Button
+              size="sm"
+              variant="ghost"
+              // the saved role is copied, never a draft
+              disabled={dirty}
+              title={dirty ? tr("Lưu hoặc hủy thay đổi trước khi nhân đôi.") : undefined}
+              onClick={() => onSave({ ...initial, id: newId(), name: copyName(initial.name, others), builtin: false })}
+            >
               {tr("Nhân đôi")}
             </Button>
+            {reset && (
+              <Button size="sm" variant="ghost" onClick={reset}>
+                {tr("Về bản gốc")}
+              </Button>
+            )}
             <Button size="sm" variant="ghost" aria-label={tr("Xoá role {name}", { name: r.name })} onClick={() => onDelete(r.id)}>
               {tr("Xoá")}
             </Button>
@@ -367,11 +456,17 @@ function WorkflowEditor({
   onDelete,
   onCancel,
   onRun,
+  copyOf,
+  original,
 }: {
+  /** The shipped version, when this is a built-in workflow the user changed. */
+  original?: FrameworkWorkflow;
   initial: FrameworkWorkflow;
   roles: Role[];
   /** Every saved workflow: a name one of them has is taken. */
   others: FrameworkWorkflow[];
+  /** A saved copy of a workflow: new ids and a free name. */
+  copyOf: (w: FrameworkWorkflow) => FrameworkWorkflow;
   isNew: boolean;
   onSave: (w: FrameworkWorkflow) => void;
   onDelete: (id: string) => void;
@@ -379,22 +474,38 @@ function WorkflowEditor({
   onRun?: (workflowId: string) => void;
 }) {
   const [w, setW] = useState(initial);
+  const reset = original && (() => void backToShipped(w.name).then((ok) => ok && (setW(original), setSelectedStage(null), onSave(original))));
   /** The form and the diagram edit the same workflow, so each shows what the other changed. */
-  const [view, setView] = useState<"form" | "diagram">("form");
+  const [view, setView] = useState<"form" | "diagram">(() => {
+    try {
+      return localStorage.getItem(VIEW_KEY) === "diagram" ? "diagram" : "form";
+    } catch {
+      return "form";
+    }
+  });
   const [selectedStage, setSelectedStage] = useState<string | null>(null);
   const dirty = JSON.stringify(w) !== JSON.stringify(initial);
   useDraft(dirty || isNew, w.name || tr("Workflow mới"));
   const problems = [...workflowProblems(w, roles, tr), ...(nameTaken(w, others) ? [tr("Đã có workflow tên này.")] : [])];
   const setStage = (i: number, p: Partial<Stage>) => setW((x) => ({ ...x, stages: x.stages.map((s, j) => (j === i ? { ...s, ...p } : s)) }));
-  const move = (i: number, d: -1 | 1) =>
-    setW((x) => {
-      const to = i + d;
-      if (to < 0 || to >= x.stages.length) return x;
-      const stages = [...x.stages];
-      [stages[i], stages[to]] = [stages[to], stages[i]];
-      return { ...x, stages };
-    });
+  const move = (i: number, d: -1 | 1) => setW((x) => ({ ...x, stages: moveStage(x.stages, i, d) }));
+  /** Both ways of editing add a stage like this; the diagram opens it beside the canvas. */
+  const addStage = (role: Role) => {
+    const stage = stageFor(role.id);
+    setW((x) => ({ ...x, stages: [...x.stages, stage] }));
+    setSelectedStage(stage.id);
+  };
   const roleName = (id: string) => roles.find((r) => r.id === id)?.name ?? "?";
+  const addBar = (
+    <div role="group" aria-label={tr("Thêm chặng với role")} className="flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="text-muted-foreground">{tr("+ Thêm chặng")}:</span>
+      {roles.map((r) => (
+        <Button key={r.id} size="xs" variant="outline" onClick={() => addStage(r)}>
+          {r.name}
+        </Button>
+      ))}
+    </div>
+  );
 
   return (
     <Card as="section" size="lg" aria-label={w.name || tr("Workflow mới")} className="flex min-w-0 flex-col gap-3">
@@ -403,7 +514,7 @@ function WorkflowEditor({
         <Badge variant="shell" className="text-(length:--text-caption) font-normal">
           ikeTerm
         </Badge>
-        {w.builtin && <span className={cn(pill, "font-normal text-muted-foreground")}>{tr("mẫu")}</span>}
+        {w.builtin && <span className={cn(pill, "font-normal text-muted-foreground")}>{original ? tr("mẫu đã sửa") : tr("mẫu")}</span>}
       </h3>
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
         <label className={field}>
@@ -423,7 +534,14 @@ function WorkflowEditor({
       </div>
       <Segmented
         value={view}
-        onChange={setView}
+        onChange={(v) => {
+          setView(v);
+          try {
+            localStorage.setItem(VIEW_KEY, v);
+          } catch {
+            // a blocked storage only forgets the choice
+          }
+        }}
         label={tr("Cách sửa")}
         options={
           [
@@ -432,6 +550,7 @@ function WorkflowEditor({
           ] as const
         }
       />
+      {view === "diagram" && addBar}
       {view === "diagram" && <WorkflowCanvas workflow={w} roles={roles} onChange={setW} selected={selectedStage} onSelect={setSelectedStage} />}
       {view === "form" && (
         <div className="grid gap-0 text-xs">
@@ -463,13 +582,8 @@ function WorkflowEditor({
           <Card className="bg-state-busy/8 px-3 py-2 text-center font-semibold">{tr("Website chạy được + source code + báo cáo test · đóng ticket")}</Card>
         </div>
       )}
-      {view === "form" && (
-        <div>
-          <Button size="xs" variant="outline" onClick={() => setW({ ...w, stages: [...w.stages, blankStage(roles)] })}>
-            {tr("+ Thêm chặng")}
-          </Button>
-        </div>
-      )}
+      {/* in the form the new stage lands at the end of the list, so the bar sits right under it */}
+      {view === "form" && addBar}
       <p className="text-(length:--text-caption) text-muted-foreground">
         {tr("Việc của bước dùng biến {{task}} {{ticket}} {{prev}} (kết quả của chặng hoặc bước trước).")}
       </p>
@@ -502,7 +616,8 @@ function WorkflowEditor({
           </Button>
         )}
         {(dirty || isNew) && (
-          <Button size="sm" variant="ghost" onClick={onCancel}>
+          // a new workflow closes; a saved one goes back to what was saved
+          <Button size="sm" variant="ghost" onClick={isNew ? onCancel : () => (setW(initial), setSelectedStage(null))}>
             {tr("Hủy")}
           </Button>
         )}
@@ -511,18 +626,18 @@ function WorkflowEditor({
             <Button
               size="sm"
               variant="ghost"
-              onClick={() =>
-                onSave({
-                  ...w,
-                  id: newId(),
-                  name: `${w.name} (2)`,
-                  builtin: false,
-                  stages: w.stages.map((s) => ({ ...s, id: newId(), steps: s.steps.map((p) => ({ ...p, id: newId() })) })),
-                })
-              }
+              // the saved workflow is copied, never a draft
+              disabled={dirty}
+              title={dirty ? tr("Lưu hoặc hủy thay đổi trước khi nhân đôi.") : undefined}
+              onClick={() => onSave(copyOf(initial))}
             >
               {tr("Nhân đôi")}
             </Button>
+            {reset && (
+              <Button size="sm" variant="ghost" onClick={reset}>
+                {tr("Về bản gốc")}
+              </Button>
+            )}
             <Button size="sm" variant="ghost" aria-label={tr("Xoá workflow {name}", { name: w.name })} onClick={() => onDelete(w.id)}>
               {tr("Xoá")}
             </Button>

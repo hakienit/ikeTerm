@@ -89,6 +89,9 @@ eq(stagePrompt((k, v) => translate("en", k, v), j, 0, "/x.js").includes("scriptP
 eq(rejectPrompt(say, j, 0).includes("Spec and plan") && rejectPrompt(say, j, 0).endsWith("Lý do: "), true, "a rejection leaves the reason to the user");
 const m = manualPrompt(say, j, 3);
 eq(m.includes("Live Tester") && m.includes("playwright") && m.includes("Live test"), true, "the manual stage's brief has the role's instruction and its MCP servers");
+eq(m.includes("Đầu ra: test report with evidence") && m.includes("Xong khi: every criterion is walked live"), true, "and its outputs and done criteria");
+const avoid = manualPrompt(say, { ...j, roles: j.roles.map((r) => (r.id === "tester" ? { ...r, avoidMcp: ["slack"] } : r)) }, 3);
+eq(avoid.includes("MCP không dùng: slack"), true, "and the MCP servers it must not use");
 const b = briefPrompt(say, { workflow: wf, roles: SEED_ROLES, agents: { ba: "product-analyst" }, task: "Add CSV", ticket: "TB-214" });
 eq(b.includes("TB-214") && b.includes("Add CSV") && b.includes("product-analyst") && b.includes("Spec and plan") && b.includes("Close the ticket"), true, "the brief lists the stages, the bound agents and the gates");
 eq(/không duyệt gate thay tôi/i.test(b), true, "the brief does not approve for the user");

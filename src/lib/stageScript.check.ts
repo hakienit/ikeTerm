@@ -90,6 +90,13 @@ eq(tester.mode, "manual", "the live test is the user's stage in the shipped work
 const mcpWf: FrameworkWorkflow = { ...wf, stages: [{ ...wf.stages[1], steps: [{ id: "s", role: "tester", task: "go" }] }] };
 const mcp = await run(stageScript(mcpWf, 0, ctx()), () => ({ summary: "ok", findings: [] }));
 eq(mcp.calls[0].prompt.includes("playwright") && mcp.calls[0].prompt.includes("claude-in-chrome"), true, "the role's MCP servers are named");
+eq(
+  mcp.calls[0].prompt.includes("Inputs you get: spec, environment URL, test accounts") &&
+    mcp.calls[0].prompt.includes("Outputs you give: test report with evidence") &&
+    mcp.calls[0].prompt.includes("Done when: every criterion is walked live"),
+  true,
+  "the role's inputs, outputs and done criteria are in the prompt",
+);
 
 // parallel steps start together
 const verify = wf.stages[2];

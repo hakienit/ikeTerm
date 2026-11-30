@@ -1,3 +1,4 @@
+import { confirmDialog } from "@/components/ConfirmHost";
 import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
 import { Card } from "@/components/ui/card";
@@ -50,6 +51,8 @@ type Props = {
   jobs: Job[];
   /** Opens the "turn work into a skill" dialog with a tab to choose. */
   onNewSkill: () => void;
+  /** Saves a change to the framework: after an import, roles may move to the imported copy. */
+  onSaveFramework: (change: (fw: Framework) => Framework) => Promise<void>;
 };
 
 /**
@@ -68,7 +71,9 @@ export function LibrarySection({
   onOpenFramework,
   jobs,
   onNewSkill,
+  onSaveFramework,
 }: Props) {
+  const [note, setNote] = useState<string | null>(null);
   const [scope, setScope] = useState<Scope>("repo");
   const [target, setTarget] = useState(repo && repos.includes(repo) ? repo : (repos[0] ?? ""));
   const [kind, setKind] = useState<KindId>("workflow");
@@ -118,11 +123,27 @@ export function LibrarySection({
       : scope === "repo"
         ? framework.roles.filter((r) => framework.repoSkills?.[target]?.[r.id]?.includes(i.name)).map((r) => r.name)
         : framework.roles.filter((r) => r.skills?.some((k) => k.scope === (scope === "global" ? "global" : "iketerm") && k.name === i.name)).map((r) => r.name);
-  const importSkill = (name: string) =>
-    invoke<string>("skill_import", { name }).then(
-      () => setReload((n) => n + 1),
-      (e) => onError(String(e)),
-    );
+  /** Copies a global skill into ikeTerm, says so, and offers to move the roles that carry the global one to the copy. */
+  const importSkill = async (name: string) => {
+    try {
+      await invoke<string>("skill_import", { name });
+    } catch (e) {
+      return onError(String(e));
+    }
+    setReload((n) => n + 1);
+    const users = framework.roles.filter((r) => r.skills?.some((k) => k.scope === "global" && k.name === name));
+    const moved =
+      users.length > 0 &&
+      (await confirmDialog(
+        tr("Đã nhập {name} vào ikeTerm. Đổi {n} role đang dùng bản global ({list}) sang bản vừa nhập?", { name, n: users.length, list: users.map((r) => r.name).join(", ") }),
+        { title: tr("Nhập vào ikeTerm"), okLabel: tr("Đổi sang bản nhập"), cancelLabel: tr("Giữ bản global") },
+      ).catch(() => false));
+    if (moved) {
+      const swap = (k: { scope: "iketerm" | "global"; name: string }) => (k.scope === "global" && k.name === name ? { scope: "iketerm" as const, name } : k);
+      await onSaveFramework((fw) => ({ ...fw, roles: fw.roles.map((r) => (r.skills ? { ...r, skills: r.skills.map(swap) } : r)) })).catch((e) => onError(String(e)));
+    }
+    setNote(moved ? tr("Đã nhập {name} vào ikeTerm; {n} role dùng bản nhập.", { name, n: users.length }) : tr("Đã nhập {name} vào ikeTerm.", { name }));
+  };
   /** Skills the user confirmed came out of a job, by name, for the two libraries ikeTerm may write into. */
   const sources = useMemo(
     () => (scope === "repo" ? new Map<string, string[]>() : skillSources(jobs, scope === "global" ? "global" : "iketerm")),
@@ -131,6 +152,11 @@ export function LibrarySection({
 
   return (
     <div className="flex flex-col gap-3">
+      {note && (
+        <p role="status" className="text-xs text-state-busy">
+          {note}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Segmented value={scope} onChange={setScope} label={tr("Phạm vi")} options={SCOPES.map((s) => [s.id, s.label] as const)} />
         {scope === "repo" && (
@@ -388,7 +414,7 @@ function Detail({
   );
 }
 
-const PART_LABEL: Record<FrameworkPart, string> = { workflow: "Workflow", role: "Role", repo: "Ghép repo", gate: "Luật gate" };
+const PART_LABEL: Record<FrameworkPart, string> = { workflow: "Workflow", role: "Role", repo: "Ghép repo", gate: "Luật gate của repo" };
 
 /** A line that says where something is edited, with a button to go there. */
 function ToFramework({ text, part, go }: { text: string; part: FrameworkPart; go: (part: FrameworkPart) => void }) {

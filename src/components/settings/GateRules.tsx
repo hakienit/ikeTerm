@@ -8,6 +8,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { fillTemplate, pathGet, ruleMatches, type GateAction, type GateRule } from "@/lib/gates";
 import { tr } from "@/lib/i18n";
 import { useDraft } from "@/components/settings/draftGuard";
+import { confirmDialog } from "@/components/ConfirmHost";
+import { Alert } from "@/components/ui/alert";
 
 const MAX_ACTIONS = 3;
 const newId = () => Math.random().toString(36).slice(2, 10);
@@ -33,12 +35,15 @@ const blank = (workflow: string): Draft => ({
 export function GateRules({
   repo,
   workflow,
+  workflows,
   rules,
   onSave,
   onError,
 }: {
   repo: string;
   workflow: string;
+  /** The repo's workflows now: a rule of this repo naming another one lost its workflow (renamed or deleted). */
+  workflows: string[];
   rules: GateRule[];
   onSave: (next: GateRule[]) => Promise<void>;
   onError: (m: string) => void;
@@ -60,7 +65,21 @@ export function GateRules({
   }, [sample]);
   const test = draft && parsed.value !== undefined ? ruleMatches({ ...draft, repo: null }, null, draft.workflow, parsed.value) : null;
 
-  const valid = !!draft && draft.label.trim() !== "" && draft.field.trim() !== "" && draft.equals.trim() !== "";
+  const orphans = rules.filter((r) => r.repo === repo && !workflows.includes(r.workflow));
+  const unnamed = draft ? draft.actions.flatMap((a, i) => (a.label.trim() === "" && a.prompt.trim() !== "" ? [tr("Nút {n} chưa có tên.", { n: i + 1 })] : [])) : [];
+  const valid = !!draft && draft.label.trim() !== "" && draft.field.trim() !== "" && draft.equals.trim() !== "" && unnamed.length === 0;
+  /** Was every repo's rule when it was saved: unticking it then drops the rule from the other repos. */
+  const savedEvery = !!draft && rules.some((r) => r.id === draft.id && r.repo === null);
+  const setEvery = async (on: boolean) => {
+    if (!on && savedEvery) {
+      const ok = await confirmDialog(tr("Luật này sẽ chỉ còn cho repo {repo}; các repo khác không còn luật này. Tiếp tục?", { repo: repo.split("/").pop() ?? repo }), {
+        title: tr("Luật gate của repo"),
+        kind: "warning",
+      }).catch(() => false);
+      if (!ok) return;
+    }
+    patch({ everyRepo: on });
+  };
   async function save() {
     if (!draft || !valid) return;
     const { everyRepo, ...rest } = draft;
@@ -81,12 +100,19 @@ export function GateRules({
       onError(String(e));
     }
   }
-  const remove = (id: string) => void onSave(rules.filter((r) => r.id !== id)).catch((e) => onError(String(e)));
+  const remove = async (r: GateRule) => {
+    const ok = await confirmDialog(
+      r.repo === null ? tr("Xoá luật {name}? Luật này áp dụng cho mọi repo: xoá ở đây là xoá ở mọi repo.", { name: r.label }) : tr("Xoá luật {name}?", { name: r.label }),
+      { title: tr("Luật gate của repo"), kind: "warning", okLabel: tr("Xoá"), cancelLabel: tr("Hủy") },
+    ).catch(() => false);
+    if (ok) void onSave(rules.filter((x) => x.id !== r.id)).catch((e) => onError(String(e)));
+  };
+  const attach = (r: GateRule) => void onSave(rules.map((x) => (x.id === r.id ? { ...x, workflow } : x))).catch((e) => onError(String(e)));
 
   return (
-    <section aria-label={tr("Luật gate")} className="flex flex-col gap-2.5 border-t pt-3">
+    <section aria-label={tr("Luật gate của repo")} className="flex flex-col gap-2.5 border-t pt-3">
       <h4 className="text-(length:--text-compact) font-semibold">
-        {tr("Luật gate")} <span className="font-normal text-muted-foreground">· {tr("lưu trong ikeTerm, không ghi vào repo")}</span>
+        {tr("Luật gate của repo")} <span className="font-normal text-muted-foreground">· {tr("lưu trong ikeTerm, không ghi vào repo")}</span>
       </h4>
       {mine.length === 0 && !draft && (
         <p className="text-xs text-muted-foreground">{tr("Chưa có luật: run xong chỉ hiện Xong. Tên trường do repo tự đặt, ikeTerm không đoán.")}</p>
@@ -111,7 +137,7 @@ export function GateRules({
             >
               {tr("Sửa")}
             </Button>
-            <Button size="xs" variant="ghost" aria-label={tr("Xoá luật {name}", { name: r.label })} onClick={() => remove(r.id)}>
+            <Button size="xs" variant="ghost" aria-label={tr("Xoá luật {name}", { name: r.label })} onClick={() => void remove(r)}>
               {tr("Xoá")}
             </Button>
           </div>
@@ -127,6 +153,24 @@ export function GateRules({
           </div>
         </Card>
       ))}
+      {orphans.length > 0 && (
+        <div role="group" aria-label={tr("Luật của workflow không còn")} className="grid gap-1.5 rounded-lg border border-state-waiting/40 p-2 text-xs">
+          <span className="text-state-waiting">{tr("Luật của workflow không còn trong repo (đã đổi tên hoặc xoá):")}</span>
+          {orphans.map((r) => (
+            <div key={r.id} className="flex flex-wrap items-center gap-2">
+              <b>{r.label}</b>
+              <code className="font-mono text-muted-foreground">{r.workflow}</code>
+              <span className="flex-1" />
+              <Button size="xs" variant="outline" onClick={() => attach(r)}>
+                {tr("Gắn vào {workflow}", { workflow })}
+              </Button>
+              <Button size="xs" variant="ghost" aria-label={tr("Xoá luật {name}", { name: r.label })} onClick={() => void remove(r)}>
+                {tr("Xoá")}
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
       {!draft && (
         <div>
           <Button size="sm" variant="outline" onClick={() => setDraft(blank(workflow))}>
@@ -156,8 +200,9 @@ export function GateRules({
           </div>
           <div className="grid gap-2">
             <span className="text-xs text-muted-foreground">
-              {tr("Nút chạy tiếp (tối đa {max}). Prompt điền vào ô nhập, bạn sửa rồi Enter. Biến: {{workflow}} {{runId}} {{result.đường.dẫn}}", {
+              {tr("Nút chạy tiếp (tối đa {max}). Prompt điền vào ô nhập, bạn sửa rồi Enter. Biến: {vars}", {
                 max: MAX_ACTIONS,
+                vars: `{{workflow}} {{runId}} {{result.${tr("đường.dẫn")}}}`,
               })}
             </span>
             {draft.actions.map((a, i) => (
@@ -190,7 +235,7 @@ export function GateRules({
             )}
           </div>
           <label className="flex items-center gap-2 text-xs">
-            <Checkbox checked={draft.everyRepo} onCheckedChange={(v) => patch({ everyRepo: v === true })} />
+            <Checkbox checked={draft.everyRepo} onCheckedChange={(v) => void setEvery(v === true)} />
             {tr("Áp dụng cho mọi repo có workflow cùng tên")}
           </label>
           <label className="grid gap-1 text-xs text-muted-foreground">
@@ -222,6 +267,11 @@ export function GateRules({
                 </>
               )}
             </Card>
+          )}
+          {unnamed.length > 0 && (
+            <Alert variant="error" role="alert" className="text-xs text-state-error">
+              {unnamed.join(" ")}
+            </Alert>
           )}
           <div className="flex gap-2">
             <Button type="button" size="sm" disabled={!valid} onClick={() => void save()}>

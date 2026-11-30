@@ -22,7 +22,14 @@ export function RoleSkills({
   save: (change: (fw: Framework) => Framework) => Promise<void>;
   onError: (m: string) => void;
 }) {
-  if (skills.length === 0 || fw.roles.length === 0) return null;
+  if (fw.roles.length === 0) return null;
+  if (skills.length === 0)
+    return (
+      <Card as="section" size="default" aria-label={tr("Skill của repo cho từng role")} className="flex flex-col gap-1">
+        <h4 className="text-(length:--text-compact) font-semibold">{tr("Skill của repo cho từng role")}</h4>
+        <p className="text-xs text-muted-foreground">{tr("Repo này chưa có skill riêng (.claude/skills).")}</p>
+      </Card>
+    );
   const mine = fw.repoSkills?.[repo] ?? {};
   const set = (role: string, names: string[]) =>
     void save((fw) => ({ ...fw, repoSkills: { ...fw.repoSkills, [repo]: { ...fw.repoSkills?.[repo], [role]: names } } })).catch((e) => onError(String(e)));

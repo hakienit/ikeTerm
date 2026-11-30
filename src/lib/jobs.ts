@@ -157,7 +157,11 @@ export function manualPrompt(say: Say, job: Job, index: number, skillsFor?: (rol
     return [
       `- ${r?.name ?? p.role}: ${r?.instruction ?? ""}`,
       `  ${say("Việc")}: ${fillTask(p.task, job)}`,
+      r?.inputs.trim() ? `  ${say("Đầu vào")}: ${r.inputs.trim()}` : "",
+      r?.outputs.trim() ? `  ${say("Đầu ra")}: ${r.outputs.trim()}` : "",
+      r?.done.trim() ? `  ${say("Xong khi")}: ${r.done.trim()}` : "",
       r?.mcp.length ? `  ${say("MCP nên dùng")}: ${r.mcp.join(", ")}` : "",
+      r?.avoidMcp.length ? `  ${say("MCP không dùng")}: ${r.avoidMcp.join(", ")}` : "",
       skillBlock(say, skillsFor?.(p.role) ?? []),
     ]
       .filter(Boolean)

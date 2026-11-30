@@ -70,6 +70,8 @@ export type Fake = {
   updateCheckFails?: boolean;
   /** Makes `framework_save` reject with this message. */
   frameworkSaveFails?: string | null;
+  /** What `framework_import_read` answers: the text of the file picked to import. */
+  importText?: string;
   /** Makes `framework_save` take this long (ms), to show saves that overlap. */
   frameworkSaveDelay?: number;
   /** What `claude_version` answers. Default is a release the app was checked against. */
@@ -465,6 +467,9 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       jobs_load: () => state.jobs ?? null,
       jobs_save: (a) => ((state.jobs = a.json), null),
       framework_load: () => state.framework ?? null,
+      "plugin:dialog|save": () => "/x/iketerm-framework.json",
+      framework_export: () => null,
+      framework_import_read: () => state.importText ?? "",
       framework_set_aside: () => {
         state.framework = null;
         return "/data/framework.broken-1764500000.json";

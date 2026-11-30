@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/framework.check.ts
-import { bindingFor, closeViaFor, mergeSeed, suggestAgent, workflowProblems, nameTaken, unknownVars, type Framework, type Role, type FrameworkWorkflow } from "./framework.ts";
+import { bindingFor, closeViaFor, mergeSeed, suggestAgent, workflowProblems, nameTaken, unknownVars, copyName, mergeFramework, readBundle, type Framework, type Role, type FrameworkWorkflow } from "./framework.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -54,6 +54,8 @@ eq(nameTaken({ id: "new", name: " " }, others), false, "no name is a different p
 eq(unknownVars("Fix {{task}} from {{ticket}} after {{prev}}"), [], "the three known variables");
 eq(unknownVars("Do {{taks}} and {{ Ticket }}, again {{taks}}"), ["{{taks}}", "{{ Ticket }}"], "typos, each once");
 eq(unknownVars("a { single } brace and {{}}"), [], "no name, no variable");
+eq(copyName("Bug fix", others), "Bug fix (2)", "the first copy");
+eq(copyName("Bug fix", [...others, { name: "bug fix (2)" }]), "Bug fix (3)", "the next free number, case aside");
 
 // the built-in set is merged without touching what the user changed or added, and a deleted built-in comes back on request
 const seed = { roles: [role("ba", { builtin: true, instruction: "seed ba" }), role("qa", { builtin: true, instruction: "seed qa" })], workflows: [wf([stage()], { id: "feature", builtin: true })] };
@@ -82,3 +84,19 @@ eq(feature.stages.map((s) => s.gate).filter(Boolean).length >= 2, true, "the del
 eq(feature.stages.some((s) => s.fixLoop !== null), true, "the delivery workflow has a fix loop");
 eq([closeViaFor({}, "/r/a"), closeViaFor({ closeVia: { "/r/a": "integration" } }, "/r/a"), closeViaFor({ closeVia: { "/r/a": "integration" } }, "/r/b")], ["claude", "integration", "claude"], "how a repo closes tickets: the Claude tab unless the user chose otherwise");
 console.log("framework seed ok");
+
+// import: a file merged into the framework, the file winning for the same id
+{
+  const wfA = { id: "a", name: "A", description: "", stages: [] };
+  const cur: Framework = { version: 1, roles: [role("qa"), role("dev")], workflows: [wfA], bindings: [{ repo: "/r", role: "qa", agent: "x" }] };
+  const inc: Framework = { version: 1, roles: [role("qa", { name: "QA new" }), role("sec")], workflows: [{ ...wfA, id: "b", name: "B" }], bindings: [{ repo: "/r", role: "qa", agent: "y" }, { repo: "/r", role: "sec", agent: "z" }] };
+  const m = mergeFramework(cur, inc);
+  eq(m.roles.map((r) => [r.id, r.name]), [["qa", "QA new"], ["dev", "dev"], ["sec", "sec"]], "same id: the file's; others kept and added");
+  eq(m.workflows.map((w) => w.id), ["a", "b"], "workflows added");
+  eq(m.bindings, [{ repo: "/r", role: "qa", agent: "y" }, { repo: "/r", role: "sec", agent: "z" }], "a binding of the same repo and role: the file's");
+  eq(readBundle(JSON.stringify({ kind: "iketerm-framework", version: 1, framework: inc, gateRules: [] }))?.framework.roles.length, 2, "a bundle reads");
+  eq(readBundle("{}"), null, "not a bundle");
+  eq(readBundle(JSON.stringify({ kind: "iketerm-framework", version: 1, framework: { ...inc, workflows: [{ id: "w", name: "W" }] }, gateRules: [] })), null, "a workflow without stages is refused");
+  eq(readBundle(JSON.stringify({ kind: "iketerm-framework", version: 1, framework: { version: 1, roles: "x" }, gateRules: [] })), null, "a damaged framework is refused");
+}
+console.log("framework import ok");

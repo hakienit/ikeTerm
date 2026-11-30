@@ -54,7 +54,7 @@ type Props = {
   /** ikeTerm's own roles, workflows and role bindings. */
   framework: Framework;
   onSaveFramework: (change: (fw: Framework) => Framework) => Promise<void>;
-  onRestoreFramework: () => Promise<void>;
+  onRestoreFramework: () => Promise<number>;
   /** framework.json could not be read: where its copy was set aside, or why that failed (saving is then off). */
   frameworkBroken?: { copy: string } | { error: string } | null;
   jobs: Job[];
@@ -105,7 +105,10 @@ export function SettingsPage({
   const [error, setError] = useState<string | null>(null);
   /** An error of the Framework or the library: shown in that section, not in the config save bar. */
   const [panelError, setPanelError] = useState<string | null>(null);
-  const cleared = <A extends unknown[]>(f: (...a: A) => Promise<void>) => (...a: A) => f(...a).then(() => setPanelError(null));
+  const cleared =
+    <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
+    (...a: A) =>
+      f(...a).then((r) => (setPanelError(null), r));
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const dirty = JSON.stringify(form) !== JSON.stringify(saved);
   const invalid = problem(form.presets, form.snippets, form.maxBusy, form.claudeEnv);
@@ -188,6 +191,7 @@ export function SettingsPage({
         onOpenFramework={(part) => guarded(() => (setFwPart(part), setSection("framework")))}
         jobs={jobs}
         onNewSkill={onNewSkill}
+        onSaveFramework={cleared(onSaveFramework)}
       />
     ),
     framework: (
@@ -204,6 +208,7 @@ export function SettingsPage({
         onSaveGateRules={cleared(onSaveGateRules)}
         onError={setPanelError}
         onRunWorkflow={onRunOwnWorkflow}
+        openJobs={(id) => jobs.filter((j) => !j.closed && j.workflow.id === id).length}
       />
     ),
     worktree: <WorktreeSection form={form} set={set} repo={repo} />,

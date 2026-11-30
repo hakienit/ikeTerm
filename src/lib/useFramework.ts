@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { emptyFramework, mergeSeed, type Framework } from "@/lib/framework";
+import { emptyFramework, isFramework, mergeSeed, type Framework } from "@/lib/framework";
 import { SEED_ROLES, SEED_WORKFLOWS } from "@/lib/frameworkSeed";
 
 const seed = { roles: SEED_ROLES, workflows: SEED_WORKFLOWS };
@@ -8,8 +8,8 @@ const seed = { roles: SEED_ROLES, workflows: SEED_WORKFLOWS };
 /** A saved file with the right shape, else null (damaged or from a future version: start from the shipped set). */
 function parse(text: string | null): Framework | null {
   try {
-    const v = JSON.parse(text ?? "") as Partial<Framework>;
-    return v.version === 1 && Array.isArray(v.roles) && Array.isArray(v.workflows) && Array.isArray(v.bindings) ? (v as Framework) : null;
+    const v: unknown = JSON.parse(text ?? "");
+    return isFramework(v) ? v : null;
   } catch {
     return null;
   }
@@ -53,7 +53,8 @@ export function useFramework(): {
   ready: boolean;
   broken: Broken | null;
   save: (change: (fw: Framework) => Framework) => Promise<void>;
-  restore: () => Promise<void>;
+  /** Adds back the shipped items the user deleted; resolves with how many. */
+  restore: () => Promise<number>;
 } {
   const [fw, setFw] = useState<Framework>(() => latest ?? mergeSeed(emptyFramework(), seed));
   const [ready, setReady] = useState(false);
@@ -78,6 +79,14 @@ export function useFramework(): {
     queue = run.catch(() => {});
     return run;
   }, []);
-  const restore = useCallback(() => save((cur) => mergeSeed(cur, seed)), [save]);
+  const restore = useCallback(async () => {
+    let added = 0;
+    await save((cur) => {
+      const next = mergeSeed(cur, seed);
+      added = next.roles.length + next.workflows.length - cur.roles.length - cur.workflows.length;
+      return next;
+    });
+    return added;
+  }, [save]);
   return { fw, ready, broken, save, restore };
 }

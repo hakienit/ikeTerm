@@ -227,3 +227,236 @@ test("b5 damaged file", async ({ page }) => {
   const b = (await section.boundingBox())!;
   await page.screenshot({ path: `${OUT}/14-b5-broken${SUF}.png`, clip: { x: b.x - 10, y: b.y - 10, width: b.width + 20, height: 260 } });
 });
+
+test("b6 cancel", async ({ page }) => {
+  await settings(page);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  const editor = page.getByRole("region", { name: "Bug fix, reproduction first" });
+  const stage = editor.getByLabel("Tên chặng 1");
+  await stage.fill("Sort");
+  await editor.getByRole("button", { name: "Hủy" }).click();
+  await stage.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, stage, editor.getByRole("button", { name: "Hủy" }));
+  const b = (await stage.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/15-b6-cancel${SUF}.png`, clip: { x: b.x - 60, y: b.y - 60, width: 800, height: 160 } });
+});
+
+test("b7 duplicate", async ({ page }) => {
+  await settings(page);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  await page.getByRole("region", { name: "Bug fix, reproduction first" }).getByLabel("Tên chặng 1").fill("Sort");
+  const dup = page.getByRole("button", { name: "Nhân đôi" });
+  await dup.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, dup);
+  const b = (await dup.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/16-b7-duplicate${SUF}.png`, clip: { x: b.x - 400, y: b.y - 120, width: 900, height: 170 } });
+});
+
+test("b8 delete", async ({ page }) => {
+  const wf = { id: "feature-delivery", name: "Ticket → MR → live test → close", description: "", stages: [] };
+  const job = { id: "j1", workflow: wf, roles: [], agents: {}, repo: "/r/app", cwd: "/r/app", task: "Add CSV export", ticket: "TB-214", at: Date.now(), stages: [], stage: 0, closed: false };
+  await settings(page, LIBRARY, { jobs: JSON.stringify([job, { ...job, id: "j2" }]) });
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("button", { name: /^Xoá workflow/ }).click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await page.screenshot({ path: `${OUT}/17-b8-delete${SUF}.png`, clip: { x: 280, y: 200, width: 800, height: 420 } });
+});
+
+test("b9 remembered view", async ({ page }) => {
+  await settings(page);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  const list = page.getByRole("list", { name: "Danh sách" });
+  await list.getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  await page.getByRole("region", { name: "Bug fix, reproduction first" }).getByRole("group", { name: "Cách sửa" }).getByRole("button", { name: "Sơ đồ" }).click();
+  await list.getByRole("button", { name: /^Merge request review/ }).click();
+  const editor = page.getByRole("region", { name: "Merge request review" });
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, editor.getByRole("group", { name: "Cách sửa" }));
+  const b = (await editor.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/18-b9-view${SUF}.png`, clip: { x: b.x - 10, y: b.y - 10, width: b.width + 20, height: 320 } });
+});
+
+test("b10 back to shipped", async ({ page }) => {
+  await settings(page);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ }).click();
+  const editor = page.getByRole("region", { name: "Bug fix, reproduction first" });
+  await editor.getByLabel("Tên chặng 1").fill("Sort");
+  await editor.getByRole("button", { name: "Lưu workflow" }).click();
+  await page.getByRole("button", { name: "Khôi phục mẫu" }).click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, editor.getByText(/^mẫu/), page.getByRole("status").filter({ hasText: /mục mẫu/ }), editor.getByRole("button", { name: "Về bản gốc" }));
+  const b = (await page.getByRole("button", { name: "Khôi phục mẫu" }).boundingBox())!;
+  await page.screenshot({ path: `${OUT}/19-b10-shipped${SUF}.png`, clip: { x: b.x - 200, y: b.y - 20, width: 1100, height: 160 } });
+  await editor.getByRole("button", { name: "Nhân đôi" }).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await page.evaluate(() => document.querySelectorAll("body > div[style*='99999']").forEach((d) => d.remove()));
+  await mark(page, editor.getByRole("button", { name: "Về bản gốc" }));
+  const r = (await editor.getByRole("button", { name: "Nhân đôi" }).boundingBox())!;
+  await page.screenshot({ path: `${OUT}/19-b10-reset${SUF}.png`, clip: { x: r.x - 300, y: r.y - 40, width: 900, height: 90 } });
+});
+
+test("c2 new role", async ({ page }) => {
+  await settings(page);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Role/ }).click();
+  await page.getByRole("button", { name: "+ Role mới" }).click();
+  await page.getByRole("region", { name: "Role mới" }).getByLabel("Tên", { exact: true }).fill("Live Tester");
+  const editor = page.getByRole("region", { name: "Live Tester" }).last();
+  await editor.getByLabel("Chỉ dẫn").fill("Test the build on the live site.");
+  const model = editor.getByLabel("Model (khi chưa ghép với agent của repo)").last();
+  await model.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, model, editor.getByLabel("Effort").last(), editor.getByRole("alert"));
+  const b = (await model.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/20-c2-role${SUF}.png`, clip: { x: b.x - 30, y: b.y - 40, width: 860, height: 380 } });
+});
+
+test("c3 role in the prompt", async ({ page }) => {
+  const mcp = (name: string) => ({ kind: "mcp", name, description: "", whenToUse: null, phases: [], path: `/g/${name}` });
+  await settings(page, { ...LIBRARY, global: { items: [mcp("slack"), mcp("playwright"), mcp("claude-in-chrome")], orchestration: null } });
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Role/ }).click();
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Live Tester/ }).click();
+  const editor = page.getByRole("region", { name: "Live Tester" });
+  const avoid = editor.getByText(/^MCP không dùng/);
+  await avoid.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, (await editor.getByRole("group", { name: "MCP không dùng" }).count()) ? editor.getByRole("group", { name: "MCP không dùng" }) : avoid.locator("xpath=following-sibling::*[1]"));
+  const b = (await avoid.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/21-c3-avoid${SUF}.png`, clip: { x: b.x - 30, y: b.y - 200, width: 860, height: 300 } });
+});
+
+test("c4 delete role", async ({ page }) => {
+  await settings(page);
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Role/ }).click();
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Live Tester/ }).click();
+  await page.getByRole("region", { name: "Live Tester" }).getByRole("button", { name: /^Xoá role/ }).click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await page.screenshot({ path: `${OUT}/22-c4-delete${SUF}.png`, clip: { x: 280, y: 200, width: 800, height: 420 } });
+});
+
+test("c5 gone skill", async ({ page }) => {
+  const { SEED_ROLES, SEED_WORKFLOWS } = await import("../src/lib/frameworkSeed.ts");
+  const fw = { version: 1, roles: SEED_ROLES.map((r) => (r.id === "tester" ? { ...r, skills: [{ scope: "global", name: "old-skill" }] } : r)), workflows: SEED_WORKFLOWS, bindings: [] };
+  await settings(page, LIBRARY, { framework: JSON.stringify(fw) });
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Role/ }).click();
+  await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Live Tester/ }).click();
+  const group = page.getByRole("region", { name: "Live Tester" }).getByText(/^Skill của role/);
+  await group.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("button", { name: /old-skill/ }));
+  const b = (await group.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/23-c5-gone${SUF}.png`, clip: { x: b.x - 30, y: b.y - 20, width: 860, height: 110 } });
+});
+
+test("d stages", async ({ page }) => {
+  const { SEED_ROLES } = await import("../src/lib/frameworkSeed.ts");
+  const gone = { version: 1, roles: SEED_ROLES, bindings: [], workflows: [{ id: "x", name: "Hotfix", description: "", stages: [{ id: "s", name: "Fix", arrangement: "sequence", mode: "auto", steps: [{ id: "p", role: "dev", task: "Fix {{task}}" }], fixLoop: { fixer: "nobody", max: 2 }, gate: "Approve the fix" }] }] };
+  await settings(page, LIBRARY, { framework: JSON.stringify(gone) });
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  const editor = page.getByRole("region", { name: "Hotfix" });
+  const add = (await editor.getByRole("group", { name: "Thêm chặng với role" }).count()) ? editor.getByRole("group", { name: "Thêm chặng với role" }) : editor.getByRole("button", { name: "+ Thêm chặng" });
+  await add.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, add);
+  let b = (await add.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/24-d1-add${SUF}.png`, clip: { x: b.x - 20, y: b.y - 30, width: 900, height: b.height + 60 } });
+  await page.evaluate(() => document.querySelectorAll("body > div[style*='99999']").forEach((d) => d.remove()));
+  const fixer = editor.getByLabel("Người sửa");
+  await fixer.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await mark(page, fixer, editor.getByText(/sau chặng \(để trống/));
+  b = (await fixer.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/25-d8-d9${SUF}.png`, clip: { x: b.x - 160, y: b.y - 20, width: 900, height: 110 } });
+});
+
+test("e gate rules", async ({ page }) => {
+  const rule = { id: "g1", repo: "/r/app", workflow: "feature", label: "Chờ duyệt kế hoạch", field: "status", equals: "GATE1", show: "plan.summary", actions: [{ label: "Duyệt", prompt: "duyệt {{runId}}" }] };
+  await settings(page, LIBRARY, { gateRules: JSON.stringify([rule, { ...rule, id: "g2", workflow: "old-feature", label: "Chờ duyệt cũ" }]) });
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Luật gate/ }).click();
+  const detail = page.getByRole("region", { name: /^Luật gate/ });
+  await detail.getByRole("button", { name: "+ Thêm luật" }).click();
+  await detail.getByLabel("Tên nút 1").fill("");
+  await detail.getByLabel("Prompt của nút 1").fill("duyệt {{runId}}");
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("group", { name: "Luật của workflow không còn" }));
+  let b = (await detail.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/26-e1-orphan${SUF}.png`, clip: { x: b.x - 10, y: b.y - 10, width: b.width + 20, height: 230 } });
+  await page.evaluate(() => document.querySelectorAll("body > div[style*='99999']").forEach((d) => d.remove()));
+  const save = detail.getByRole("button", { name: "Lưu luật" });
+  await save.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await mark(page, detail.getByRole("alert"), detail.getByLabel("Tên nút 1"));
+  b = (await save.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/27-e2-unnamed${SUF}.png`, clip: { x: b.x - 20, y: Math.max(0, b.y - 420), width: 900, height: 470 } });
+});
+
+test("f repo mapping", async ({ page }) => {
+  const { SEED_ROLES, SEED_WORKFLOWS } = await import("../src/lib/frameworkSeed.ts");
+  const fw = { version: 1, roles: SEED_ROLES, workflows: SEED_WORKFLOWS, bindings: [{ repo: "/r/app", role: "qa", agent: "old-qa" }] };
+  await settings(page, LIBRARY, { framework: JSON.stringify(fw) });
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Ghép repo/ }).click();
+  const qa = page.getByLabel("Agent của repo cho role QA / QC Engineer");
+  await qa.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, qa);
+  let b = (await qa.boundingBox())!;
+  await page.screenshot({ path: `${OUT}/28-f1-gone${SUF}.png`, clip: { x: b.x - 220, y: b.y - 50, width: 900, height: 120 } });
+  await page.evaluate(() => document.querySelectorAll("body > div[style*='99999']").forEach((d) => d.remove()));
+  const skills = page.getByText("Skill của repo cho từng role").first();
+  if (await skills.count()) {
+    await skills.scrollIntoViewIfNeeded();
+    await mark(page, skills.locator(".."));
+  }
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${OUT}/29-f3-empty${SUF}.png`, fullPage: false, clip: { x: 260, y: 400, width: 1000, height: 400 } });
+});
+
+test("g3 import skill", async ({ page }) => {
+  const { SEED_ROLES, SEED_WORKFLOWS } = await import("../src/lib/frameworkSeed.ts");
+  const skill = (name: string, path: string) => ({ kind: "skill", name, description: "Review checklist", whenToUse: null, phases: [], path });
+  const fw = { version: 1, roles: SEED_ROLES.map((r) => (r.id === "ba" ? { ...r, skills: [{ scope: "global", name: "review-checklist" }] } : r)), workflows: SEED_WORKFLOWS, bindings: [] };
+  await settings(page, { ...LIBRARY, global: { items: [skill("review-checklist", "/h/.claude/skills/review-checklist/SKILL.md")], orchestration: null } }, { framework: JSON.stringify(fw) });
+  await page.getByRole("button", { name: "Thư viện agent" }).click();
+  await page.getByRole("group", { name: "Phạm vi" }).getByRole("button", { name: "Global" }).click();
+  await page.getByRole("group", { name: "Loại" }).getByRole("button", { name: /^Skills/ }).click();
+  await page.getByRole("region", { name: "review-checklist" }).getByRole("button", { name: "Nhập vào ikeTerm" }).click();
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  await page.screenshot({ path: `${OUT}/30-g3-import${SUF}.png`, clip: { x: 280, y: 200, width: 800, height: 420 } });
+});
+
+test("h3 export import", async ({ page }) => {
+  const { SEED_ROLES } = await import("../src/lib/frameworkSeed.ts");
+  const file = { kind: "iketerm-framework", version: 1, framework: { version: 1, roles: SEED_ROLES, workflows: [{ id: "docs", name: "Docs only", description: "", stages: [] }], bindings: [] }, gateRules: [] };
+  await settings(page, LIBRARY, { importText: JSON.stringify(file), pickFolder: "/x/fw.json" });
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  const imp = page.getByRole("button", { name: "Nhập…" });
+  if (await imp.count()) await imp.click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(1, 1);
+  await mark(page, page.getByRole("button", { name: "Xuất…" }), imp, page.getByRole("region", { name: "Nhập framework" }));
+  const b = (await page.getByRole("group", { name: "Phần của Framework" }).boundingBox())!;
+  await page.screenshot({ path: `${OUT}/31-h3-import${SUF}.png`, clip: { x: b.x - 10, y: b.y - 10, width: 1070, height: 220 } });
+});

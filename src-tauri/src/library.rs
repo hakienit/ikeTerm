@@ -420,7 +420,16 @@ pub fn gates_save(app: tauri::AppHandle, json: String) -> Result<(), String> {
 /// same for every repo and is never written into one.
 #[tauri::command(async)]
 pub fn framework_load(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    Ok(fs::read_to_string(crate::state::data_dir(&app)?.join("framework.json")).ok())
+    read_if_there(&crate::state::data_dir(&app)?.join("framework.json"))
+}
+
+/// A file's text, None only when there is no file: a file that cannot be read is an error, so nothing writes over it.
+fn read_if_there(file: &Path) -> Result<Option<String>, String> {
+    match fs::read_to_string(file) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 // Sync on purpose, like monitors_save: writes keep their order.
@@ -436,6 +445,27 @@ pub fn framework_set_aside(app: tauri::AppHandle) -> Result<String, String> {
     set_aside(&crate::state::data_dir(&app)?.join("framework.json"))
 }
 
+/// Writes the framework and gate rules, as one JSON file the page made, where the user chose to save it.
+#[tauri::command]
+pub fn framework_export(path: String, json: String) -> Result<(), String> {
+    if !path.to_lowercase().ends_with(".json") {
+        return Err(crate::lang::tr("Chỉ xuất ra file .json.", "Export only to a .json file."));
+    }
+    fs::write(&path, json).map_err(|e| e.to_string())
+}
+
+/// Reads a framework file the user picked to import: a .json file of at most 5 MB. The page checks its shape.
+#[tauri::command(async)]
+pub fn framework_import_read(path: String) -> Result<String, String> {
+    if !path.to_lowercase().ends_with(".json") {
+        return Err(crate::lang::tr("Chỉ nhập file .json.", "Import only a .json file."));
+    }
+    if fs::metadata(&path).map_err(|e| e.to_string())?.len() > 5 * 1024 * 1024 {
+        return Err(crate::lang::tr("File lớn quá (tối đa 5 MB).", "The file is too big (5 MB at most)."));
+    }
+    fs::read_to_string(&path).map_err(|e| e.to_string())
+}
+
 fn set_aside(file: &Path) -> Result<String, String> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let copy = file.with_file_name(format!("framework.broken-{stamp}.json"));
@@ -446,6 +476,17 @@ fn set_aside(file: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unreadable_framework_is_an_error_not_a_first_run() {
+        let dir = temp("unreadable");
+        let file = dir.join("framework.json");
+        assert_eq!(read_if_there(&file).unwrap(), None);
+        fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(read_if_there(&file).is_err());
+        fs::write(&file, "{}").unwrap();
+        assert_eq!(read_if_there(&file).unwrap().as_deref(), Some("{}"));
+    }
 
     #[test]
     fn a_damaged_framework_is_renamed_aside_not_lost() {

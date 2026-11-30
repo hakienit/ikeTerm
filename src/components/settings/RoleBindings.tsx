@@ -24,7 +24,17 @@ export function RoleBindings({
   save: (change: (fw: Framework) => Framework) => Promise<void>;
   onError: (m: string) => void;
 }) {
-  if (agents.length === 0 || fw.roles.length === 0) return null;
+  if (agents.length === 0 || fw.roles.length === 0)
+    return (
+      <Card as="section" size="default" aria-label={tr("Ghép role với agent của repo")} className="flex flex-col gap-1">
+        <h4 className="text-(length:--text-compact) font-semibold">{tr("Ghép role với agent của repo")}</h4>
+        <p className="text-xs text-muted-foreground">
+          {fw.roles.length === 0
+            ? tr("Chưa có role nào để ghép. Tạo role ở Framework › Role.")
+            : tr("Repo này chưa có agent riêng (.claude/agents). Mọi role chạy bằng chỉ dẫn và model của ikeTerm.")}
+        </p>
+      </Card>
+    );
   /** Replaces this repo's bindings for these roles (an empty agent unbinds), on the newest framework. */
   const write = (pairs: (readonly [string, string])[]) =>
     void save((fw) => {
@@ -68,7 +78,11 @@ export function RoleBindings({
                     className="max-w-60"
                     value={bound ?? ""}
                     onChange={(v) => set(r.id, v)}
-                    options={[["", tr("— chưa ghép —")], ...agents.map((a) => [a, a] as const)]}
+                    options={[
+                      ["", tr("— chưa ghép —")],
+                      ...(bound && !agents.includes(bound) ? [[bound, `${bound} ${tr("(không còn)")}`] as const] : []),
+                      ...agents.map((a) => [a, a] as const),
+                    ]}
                   />
                 </TableCell>
                 <TableCell className="py-1.5 pl-2 text-muted-foreground">

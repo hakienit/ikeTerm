@@ -15,10 +15,9 @@ import {
   type NodeTypes,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { StageEditor } from "@/components/settings/StageEditor";
-import { newId, type FrameworkWorkflow, type Role, type Stage } from "@/lib/framework";
+import { moveStage, type FrameworkWorkflow, type Role, type Stage } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { layoutStages, reorderByY, stageHeight } from "@/lib/workflowLayout";
 import { cn } from "@/lib/utils";
@@ -170,38 +169,11 @@ export function WorkflowCanvas({ workflow: w, roles, onChange, selected, onSelec
 
   const index = selected ? stages.findIndex((s) => s.id === selected) : -1;
   const setStage = (i: number, patch: Partial<Stage>) => onChange({ ...w, stages: stages.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
-  const move = (i: number, d: -1 | 1) => {
-    const to = i + d;
-    if (to < 0 || to >= stages.length) return;
-    const next = [...stages];
-    [next[i], next[to]] = [next[to], next[i]];
-    onChange({ ...w, stages: next });
-  };
+  const move = (i: number, d: -1 | 1) => onChange({ ...w, stages: moveStage(stages, i, d) });
   const top = 2 * (CAP_H + CAP_GAP);
-  const addStage = (role: Role) => {
-    const stage: Stage = {
-      id: newId(),
-      name: "",
-      arrangement: "sequence",
-      mode: "auto",
-      steps: [{ id: newId(), role: role.id, task: "" }],
-      fixLoop: null,
-      gate: "",
-    };
-    onChange({ ...w, stages: [...stages, stage] });
-    onSelect(stage.id);
-  };
 
   return (
     <div className="@container grid gap-3">
-      <div role="group" aria-label={tr("Thêm chặng với role")} className="flex flex-wrap items-center gap-1.5 text-xs">
-        <span className="text-muted-foreground">{tr("+ Thêm chặng")}:</span>
-        {roles.map((r) => (
-          <Button key={r.id} size="xs" variant="outline" onClick={() => addStage(r)}>
-            {r.name}
-          </Button>
-        ))}
-      </div>
       <div className="grid grid-cols-1 items-start gap-3 @4xl:grid-cols-[minmax(0,1fr)_26rem]">
         <Card tone="inset" data-testid="workflow-canvas" className="h-[42rem] overflow-hidden" aria-label={tr("Sơ đồ workflow")}>
           <ReactFlow
