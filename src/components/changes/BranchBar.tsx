@@ -175,7 +175,7 @@ export function BranchBar({ c }: { c: ChangesState }) {
               <Button
                 variant="ghost"
                 size="xs"
-                className="min-w-0"
+                className="min-w-0 shrink"
                 aria-label={tr("Branch hiện tại: {branch}", { branch: branches.current ?? "detached" })}
                 title={tr("Đổi, tạo, đổi tên hay xoá branch")}
                 disabled={running !== null}

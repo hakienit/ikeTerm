@@ -3343,6 +3343,27 @@ test("a damaged monitors.json does not blank the app, and is never overwritten",
   expect(await callsTo(page, "monitors_save")).toHaveLength(0);
 });
 
+test("a very long file name is cut with an ellipsis and does not widen the window", async ({ page }) => {
+  const changes = Array.from({ length: 600 }, (_, i) => ({
+    path: `src/deep/${"nested/".repeat(i % 9)}file-${i}${i % 50 === 0 ? "-" + "x".repeat(150) : ""}.ts`,
+    status: "M",
+    staged: i % 3 === 0,
+    unstaged: i % 3 !== 0,
+  }));
+  await boot(page, {
+    changes,
+    worktreeStatus: { "/r/app": { changed: 600, ahead: 0, behind: 0 } },
+    branches: { current: `feat/${"very-long-branch-name-".repeat(8)}`, local: ["main"], merging: false },
+  });
+  await page.waitForTimeout(500);
+  await page.keyboard.press(`${mod}+t`);
+  await page.getByRole("option").first().click();
+  await page.waitForTimeout(800);
+  await page.getByRole("banner").getByRole("button", { name: "Thay đổi" }).first().click();
+  await expect(page.getByText(/^file-0-x{100,}/).first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test("a session saved with numbered titles opens with automatic names and no clash", async ({ page }) => {
   const tab = (title: string) => ({ title, command: [], repo: "/r/app", cwd: null, sessionId: null });
   await boot(page, { session: JSON.stringify({ tabs: [tab("Shell 4"), tab("Shell 2"), tab("Shell 3"), tab("Shell 4")], active: 0 }) });
