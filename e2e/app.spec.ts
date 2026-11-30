@@ -774,12 +774,7 @@ test("a click on a web link offers ikeTerm's browser instead of a confirm, and o
   });
   const rowH = await page.evaluate(() => (document.querySelector(".xterm-rows > div") as HTMLElement).getBoundingClientRect().height);
   const menu = page.getByRole("menu");
-  await screen.hover({ position: { x: 10 * charW, y: rowH / 2 } });
-  await screen.click({ position: { x: 10 * charW, y: rowH / 2 }, modifiers: [mod] });
-  await expect(menu).toContainText("https://example.com/a");
-  await menu.getByRole("menuitem", { name: "Mở trong trình duyệt ikeTerm" }).click();
-  await expect.poll(async () => (await callsTo(page, "browser_show")).map((c) => c.args.url).at(-1)).toBe("https://example.com/a");
-  // the OSC 8 link: the same menu, never xterm's "Do you want to navigate" confirm
+  // the OSC 8 link first, before the browser panel narrows the terminal: the menu, never xterm's "navigate?" confirm.
   // the link under the mouse is looked up asynchronously after the hover: try until the menu opens
   await expect(async () => {
     await screen.hover({ position: { x: 2 * charW, y: rowH * 1.5 + 4 } });
@@ -787,6 +782,13 @@ test("a click on a web link offers ikeTerm's browser instead of a confirm, and o
     await screen.click({ position: { x: 2 * charW, y: rowH * 1.5 }, modifiers: [mod] });
     await expect(menu).toContainText("https://example.com/b", { timeout: 1000 });
   }).toPass({ timeout: 10_000 });
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await screen.hover({ position: { x: 10 * charW, y: rowH / 2 } });
+  await screen.click({ position: { x: 10 * charW, y: rowH / 2 }, modifiers: [mod] });
+  await expect(menu).toContainText("https://example.com/a");
+  await menu.getByRole("menuitem", { name: "Mở trong trình duyệt ikeTerm" }).click();
+  await expect.poll(async () => (await callsTo(page, "browser_show")).map((c) => c.args.url).at(-1)).toBe("https://example.com/a");
   await page.keyboard.press("Escape");
   expect(dialogs).toBe(0);
   // a plain click on a link opens the same menu, without Cmd

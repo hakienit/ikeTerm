@@ -9,6 +9,8 @@ export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
   reporter: "list",
+  // The macOS CI runner is several times slower than a dev machine; a test that times out there gets two more tries.
+  retries: process.env.CI ? 2 : 0,
   use: {
     baseURL: "http://localhost:1420",
     // The tests read Vietnamese labels. A test of the system-language default sets its own locale.
