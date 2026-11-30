@@ -10,7 +10,7 @@ Terminal desktop cho vibecoding với [Claude Code](https://claude.com/claude-co
 
 [**Tải về**](https://github.com/hakienit/ikeTerm-releases/releases/latest) · [Cài đặt](#cài-đặt) · [Tính năng](#tính-năng) · [Trạng thái](#trạng-thái) · [Toàn bộ màn hình](docs/index.html)
 
-![Không gian làm việc: sidebar có mục Cần bạn ghim trên đầu, bên phải là terminal Claude Code đang hỏi quyền](docs/assets/01-workspace.png)
+![Không gian làm việc: sidebar có mục Cần bạn ghim trên đầu, bên phải là terminal Claude Code đang hỏi quyền](docs/assets/readme/01-workspace.png)
 
 </div>
 
@@ -42,7 +42,7 @@ Bấm nút **Terminal | Agents** ở thanh trên. Trang tổng quan liệt kê m
 
 Bấm một dòng để mở flow của session đó. Khi repo chạy Workflow script, mỗi cột là một phase do script khai báo, đường nối cho thấy agent nào nhận kết quả của agent nào, lần thử lại sau lỗi, và vòng lặp Fix → Verify. Không có script thì mỗi cột là một prompt, ghi rõ ai gửi. Dải Liên kết ở trên cho thấy gì đi vào và đi ra khỏi session. Ngăn kéo bên phải mở khi bấm thẻ, liên kết hoặc nút Hội thoại, và đóng khi bấm ra ngoài hoặc Esc.
 
-![Agents](docs/assets/03-agents.png)
+![Agents](docs/assets/readme/03-agents.png)
 
 ### Thao tác nhanh
 
@@ -53,13 +53,13 @@ Nút ⚡ trên thanh trên mở một panel bên phải cho tab Claude đang ch�
 - **Gửi tới nhiều tab.** Agent rảnh nhận ngay. Agent bận xếp hàng và nhận khi rảnh. Có tùy chọn nhắn ngay (steer).
 - **Một prompt, nhiều worktree.** Tạo N worktree, mở một tab Claude ở mỗi nơi, dán prompt. Bảng so sánh cho thấy kích cỡ diff và kết quả lệnh kiểm tra của từng worktree.
 
-![Gửi một prompt tới nhiều agent](docs/assets/09-fan-out.png)
+![Gửi một prompt tới nhiều agent](docs/assets/readme/08-fan-out.png)
 
 ### Xem lại thay đổi ngay trong app
 
 Panel **Thay đổi** liệt kê file đã đổi, diff tô màu. Nhận xét từng dòng được gửi thẳng vào tab Claude của worktree đó.
 
-![Panel Thay đổi với diff tô màu và nhận xét từng dòng](docs/assets/06-changes.png)
+![Panel Thay đổi với diff tô màu và nhận xét từng dòng](docs/assets/readme/04-changes.png)
 
 ### Và còn nữa
 

@@ -10,7 +10,7 @@ A desktop terminal for vibecoding with [Claude Code](https://claude.com/claude-c
 
 [**Download**](https://github.com/hakienit/ikeTerm-releases/releases/latest) · [Install](#install) · [Features](#features) · [Status](#status) · [All screens](docs/index.html)
 
-![Workspace: the sidebar pins a "Needs you" queue on top, and a Claude Code terminal asks for permission on the right](docs/assets/01-workspace.png)
+![Workspace: the sidebar pins a "Needs you" queue on top, and a Claude Code terminal asks for permission on the right](docs/assets/readme/01-workspace.png)
 
 </div>
 
@@ -42,7 +42,7 @@ Switch **Terminal | Agents** in the top bar. The overview lists every Claude ses
 
 Click a row to open that session's flow. When the repo runs a Workflow script, the columns are the phases the script declares and lines show which agent took whose result, a retry after a failure, and a Fix → Verify loop. Without a script, each column is one prompt, labelled with who sent it. The Links strip above shows what feeds the session and what it feeds. The side drawer opens on a card, a link or the Conversation button, and shuts on a click outside or Esc.
 
-![Agents view](docs/assets/03-agents.png)
+![Agents view](docs/assets/readme/03-agents.png)
 
 ### Quick actions
 
@@ -53,13 +53,13 @@ The ⚡ button in the top bar opens a side panel for the active Claude tab. Its 
 - **Send to many tabs.** Idle agents get the prompt now. Busy agents queue it and receive it when they turn idle. An optional steer mode sends it right away.
 - **One prompt, many worktrees.** Create N worktrees, open a Claude tab in each, and paste the prompt. A compare table shows each worktree's diff size and the result of your check command.
 
-![Send one prompt to several agents](docs/assets/09-fan-out.png)
+![Send one prompt to several agents](docs/assets/readme/08-fan-out.png)
 
 ### Review without leaving the app
 
 The **Changes** panel lists changed files with a colored diff. Line comments go straight into the Claude tab of that worktree.
 
-![Changes panel with a colored diff and line comments](docs/assets/06-changes.png)
+![Changes panel with a colored diff and line comments](docs/assets/readme/04-changes.png)
 
 ### And more
 
