@@ -16,6 +16,11 @@ import { COLOR, MARK, TOKEN, FileIcon, diffBody } from "@/components/changes/com
 import { MergeView } from "@/components/changes/MergeView";
 
 /** The open files' tabs and the current one: source with change marks, or the diff, where a click on a line adds a comment. */
+/** The empty right side of a wide panel: what to pick to fill it. Hidden when the panel is one column. */
+export function Pick({ text }: { text: string }) {
+  return <div className="hidden min-w-0 flex-1 place-items-center p-6 text-center text-xs text-muted-foreground @[640px]:grid">{text}</div>;
+}
+
 export function OpenFile({ c }: { c: ChangesState }) {
   const {
     act,
@@ -74,6 +79,7 @@ export function OpenFile({ c }: { c: ChangesState }) {
   };
   return (
     <>
+      {!file && <Pick text={tr("Chọn một file để xem diff hoặc nội dung.")} />}
       {file && (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col border-t bg-terminal @[640px]:border-t-0">
           <div role="tablist" aria-label={tr("File đang mở")} className="flex shrink-0 overflow-x-auto border-b bg-sidebar [scrollbar-width:none]">

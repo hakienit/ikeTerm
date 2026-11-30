@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QA thật</title>
+<style>
+  :root { --bg: #0e0f14; --fg: #e8e8ee; --muted: #9a9cab; --line: #2a2c38; --ok: #34d399; --wait: #fbbf24; --todo: #9a9cab; --bad: #f87171; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 system-ui, sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 32px 16px; }
+  h1 { font-size: 24px; margin: 0 0 4px; } h2 { font-size: 18px; margin-top: 32px; }
+  .lead { color: var(--muted); margin: 0 0 16px; } a { color: #a5b4fc; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .st { white-space: nowrap; font-weight: 600; }
+  .ok { color: var(--ok); } .wait { color: var(--wait); } .todo { color: var(--todo); } .bad { color: var(--bad); }
+  code { background: #1b1d27; padding: 1px 5px; border-radius: 4px; }
+  @media (max-width: 640px) { th:nth-child(4), td:nth-child(4) { display: none; } }
+</style>
+</head>
+<body>
+<main>
+<h1>QA thật cho ikeTerm</h1>
+<p class="lead">Test với terminal, git, Claude, ticket, thông báo và bản cập nhật thật, không dùng backend giả. <a href="app-modules.html">← Tổng quan module</a></p>
+
+<h2>Điều kiện đã chốt (2026-11-30)</h2>
+<ul>
+<li>Claude: tài khoản hệ thống <code>~/.claude</code> (anh đã đăng nhập lại). Model sonnet, advisor là opus 5.5; mỗi lần một test có tên.</li>
+<li>Repo thử: <a href="https://github.com/hakienit/iketerm-qa-sandbox">hakienit/iketerm-qa-sandbox</a> (private), một tool nhỏ để agent sửa.</li>
+<li>Ticket: Linear qua <code>LINEAR_API_KEY</code> anh đã đặt trong <code>~/.zshrc</code>; không in, không ghi vào file hay log.</li>
+<li>Bản cài: <a href="https://github.com/hakienit/ikeTerm-releases">hakienit/ikeTerm-releases</a> (public), chỉ chứa bản cài và <code>latest.json</code>, không có code.</li>
+<li>App thật trên Linux và Windows: GitHub Actions với <code>tauri-driver</code>, chạy khi gọi tay, không chạy mỗi lần push.</li>
+<li>Phiên bản: v0.0.N (N từ 1 đến 99), bắt đầu lại từ <b>0.0.1</b>; không lên v0.1.0 trước 99, không dùng v1.0.0 khi anh chưa yêu cầu.</li>
+</ul>
+
+<h2>Các bước</h2>
+<table>
+<thead><tr><th>#</th><th>Bước</th><th>Trạng thái</th><th>Ghi chú</th></tr></thead>
+<tbody>
+<tr><td>0</td><td>Repo thử private</td><td class="st ok">Xong</td><td>Đã tạo, đang trống.</td></tr>
+<tr><td>1</td><td>Tool nhỏ trong repo thử (CLI todo bằng Node, có test) và vài ticket mẫu</td><td class="st todo">Chưa làm</td><td>Đủ chỗ cho lỗi thật để agent sửa, tạo conflict, review.</td></tr>
+<tr><td>2</td><td>Git thật: kịch bản chạy lệnh git của ikeTerm trên bản clone của repo thử (commit, push, branch, stash theo mã, rebase, conflict, tag)</td><td class="st todo">Chưa làm</td><td>Test Rust chỉ chạy khi có biến môi trường, không nằm trong CI thường.</td></tr>
+<tr><td>3</td><td>Cập nhật app: đổi địa chỉ cập nhật sang ikeTerm-releases; release đẩy bản cài và <code>latest.json</code> sang đó</td><td class="st bad">Lỗi thật</td><td>Hiện địa chỉ cập nhật trỏ vào repo code private nên trả 404: tự cập nhật không chạy với ai. Phát hành bản thật cần anh duyệt mỗi lần.</td></tr>
+<tr><td>4</td><td>Linear: ticket trong một team/project thử; ikeTerm đọc, giao cho agent, đóng ticket</td><td class="st todo">Chưa làm</td><td>Project <a href="https://linear.app/hakienit/project/iketerm-7d7db9d7fa09">ikeTerm</a> trong team Ikeha (IKE) đã tạo. Không dùng team HBA.</td></tr>
+<tr><td>5</td><td>Claude thật (sonnet, advisor opus 5.5): giao ticket → workflow → sửa tool → test qua → MR</td><td class="st todo">Chưa làm</td><td>Từng test một, có tên, trên máy này.</td></tr>
+<tr><td>6</td><td>Thông báo hệ thống: bật thông báo thật, chụp màn hình kiểm</td><td class="st todo">Chưa làm</td><td>Cần quyền ghi màn hình cho terminal.</td></tr>
+<tr><td>7</td><td>App thật trên Linux và Windows (CI, <code>tauri-driver</code>): mở app, mở tab Shell, gõ lệnh, git trên repo thử</td><td class="st todo">Chưa làm</td><td>Không chạy Claude trên CI (không có tài khoản ở đó).</td></tr>
+</tbody>
+</table>
+</main>
+</body>
+</html>

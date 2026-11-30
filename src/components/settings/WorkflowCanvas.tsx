@@ -32,6 +32,9 @@ type CapData = { label: string; tone: "start" | "pm" | "end" };
 const roleName = (roles: Role[], id: string) => roles.find((r) => r.id === id)?.name ?? "?";
 
 /** One stage as a node: its name, how it runs, its steps with their roles, the fix loop and the gate. */
+/** The smallest zoom the diagram opens at: its node text stays readable; the rest is reached by scrolling. */
+const READABLE = 0.75;
+
 function StageNode({ data }: NodeProps<Node<StageData>>) {
   const { stage: s, index, roles, selected } = data;
   return (
@@ -181,7 +184,16 @@ export function WorkflowCanvas({ workflow: w, roles, onChange, selected, onSelec
             edges={edges}
             nodeTypes={nodeTypes}
             fitView
-            fitViewOptions={{ padding: 0.15 }}
+            // a long chain fitted whole shrinks its text out of reading: stop at a readable size and start at the top
+            fitViewOptions={{ padding: 0.15, minZoom: READABLE }}
+            onInit={(rf) =>
+              requestAnimationFrame(() => {
+                const v = rf.getViewport();
+                if (v.zoom > READABLE + 0.001) return;
+                const b = rf.getNodesBounds(rf.getNodes());
+                void rf.setViewport({ x: v.x, y: 24 - b.y * v.zoom, zoom: v.zoom });
+              })
+            }
             minZoom={0.3}
             maxZoom={1.5}
             nodesConnectable={false}

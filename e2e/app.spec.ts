@@ -1224,6 +1224,16 @@ test("switching branch over changes git would overwrite offers to stash them fir
   await expect(page.getByText("Đã đổi sang side.")).toBeVisible();
 });
 
+test("a wide Changes panel says what to pick while its right side is empty", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await boot(page, { changes: [{ path: "src/a.ts", status: "M" }] });
+  await openChanges(page);
+  const panel = page.getByRole("complementary", { name: "Panel thay đổi" });
+  await expect(panel.getByText("Chọn một file để xem diff hoặc nội dung.")).toBeVisible();
+  await panel.getByRole("group", { name: "Xem theo" }).getByRole("button", { name: "History" }).click();
+  await expect(panel.getByText("Chọn một commit để xem file và diff của nó.")).toBeVisible();
+});
+
 test("discarding a file asks first, and push reports its result", async ({ page }) => {
   await boot(page, { changes: [{ path: "src/a.ts", status: "M" }] });
   await openChanges(page);
@@ -2274,7 +2284,7 @@ test("Settings: search finds a setting in any section; Terminal font size, Short
   await nav.getByRole("button", { name: "Phím tắt" }).click();
   await expect(settings.getByRole("row", { name: /Chuyển nhanh/ })).toContainText("⌘J");
   await nav.getByRole("button", { name: "Giới thiệu" }).click();
-  await expect(settings).toContainText("0.1.7");
+  await expect(settings).toContainText("0.0.1");
 });
 
 test("a muted tab sends no notification, is saved muted, and notifies again once unmuted", async ({ page }) => {
@@ -2943,6 +2953,49 @@ test("an action for this repo only stays marked as such while it is added and ed
     .toEqual([["Chỉ app", "/r/app"], ["Deploy app", "/r/app"]]);
 });
 
+test("in a narrow window a second side panel closes the first, so the terminal keeps room to type", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  await boot(page);
+  // a tool is a button on the bar, or in the "Thêm công cụ" menu once a side panel leaves the bar narrow
+  const tool = async (name: string) => {
+    const button = page.getByRole("button", { name, exact: true });
+    if (await button.isVisible()) return button.click();
+    await page.getByRole("button", { name: "Thêm công cụ" }).click();
+    await page.getByRole("menuitem", { name }).click();
+  };
+  await tool("Monitor");
+  await expect(page.getByRole("complementary", { name: "Monitor" })).toBeVisible();
+  await tool("Thao tác nhanh");
+  await expect(page.getByRole("complementary", { name: "Thao tác nhanh" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Monitor" })).toHaveCount(0);
+  await expect(page.getByText(/Đã đóng Monitor để terminal đủ chỗ/)).toBeVisible();
+  const w = await page.locator("[data-workspace]").evaluate((e) => e.getBoundingClientRect().width);
+  expect(w).toBeGreaterThanOrEqual(320);
+});
+
+test("in a wide window side panels stay open side by side", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await boot(page);
+  await page
+    .getByRole("button", { name: /^Monitor/ })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "Thao tác nhanh" }).first().click();
+  await expect(page.getByRole("complementary", { name: "Monitor" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Thao tác nhanh" })).toBeVisible();
+});
+
+test("the Settings search shows Usage only when its name or text matches", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const search = page.getByRole("searchbox", { name: "Tìm cài đặt" });
+  await search.fill("worktree");
+  await expect(page.getByRole("heading", { name: "Worktree", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Usage", exact: true })).toHaveCount(0);
+  await search.fill("token");
+  await expect(page.getByRole("heading", { name: "Usage", exact: true })).toBeVisible();
+});
+
 test("the Agents board says so when the repo has no Claude tab, and a tab picked from elsewhere returns to the terminal", async ({ page }) => {
   await boot(page);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
@@ -2967,9 +3020,9 @@ test("no banner when the app is current or the update check fails", async ({ pag
 });
 
 test("one click downloads the update with progress, then restarts the app", async ({ page }) => {
-  await boot(page, { update: { version: "0.1.1" } });
+  await boot(page, { update: { version: "0.0.2" } });
   const banner = page.getByTestId("update-banner");
-  await expect(banner).toContainText("0.1.1");
+  await expect(banner).toContainText("0.0.2");
   await banner.getByRole("button", { name: "Cập nhật" }).click();
   await expect(banner.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");
   expect(await callsTo(page, "plugin:process|restart")).toHaveLength(0);
@@ -2978,7 +3031,7 @@ test("one click downloads the update with progress, then restarts the app", asyn
 });
 
 test("updating while an agent is busy asks first and downloads nothing on No", async ({ page }) => {
-  await boot(page, { update: { version: "0.1.1" }, agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
+  await boot(page, { update: { version: "0.0.2" }, agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
   await openClaudeTab(page);
   await expect(page.getByLabel("Đang chạy").first()).toBeVisible();
   await page.getByTestId("update-banner").getByRole("button", { name: "Cập nhật" }).click();
@@ -3665,6 +3718,16 @@ test("a monitor set to the inbox holds its events until the user sends them", as
   await expect.poll(async () => (await callsTo(page, "pty_write")).length, { timeout: 8000 }).toBe(2);
   expect((await callsTo(page, "pty_write"))[0].args).toMatchObject({ id });
   expect((await callsTo(page, "pty_write"))[0].args.data).toContain("- Mới: #8 Wrong total\n  u8");
+});
+
+test("the Monitor tabs all show their count, an empty inbox's 0 too", async ({ page }) => {
+  await boot(page);
+  await page
+    .getByRole("button", { name: /^Monitor/ })
+    .first()
+    .click();
+  const tabs = page.getByRole("complementary", { name: "Monitor" }).getByRole("tablist", { name: "Monitor" });
+  await expect(tabs.getByRole("tab")).toHaveText(["Monitor0", "Sự kiện0", "Hộp thư0"]);
 });
 
 test("deleting a monitor asks first and says how many inbox events go with it", async ({ page }) => {
@@ -5095,6 +5158,24 @@ test("a stage's stop for approval and a repo's gate rules are named apart", asyn
   await expect(editor.getByText("Dừng duyệt sau chặng (để trống nếu không dừng)")).toBeVisible();
   await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Luật gate của repo/ }).click();
   await answer(page, true);
+});
+
+test("the workflow diagram opens at a size its text can be read, and the rest is reached by scrolling", async ({ page }) => {
+  await boot(page);
+  await openFramework(page, "Workflow");
+  await page
+    .getByRole("list", { name: "Danh sách" })
+    .getByRole("button", { name: /^Ticket → MR → live test → close/ })
+    .click();
+  const editor = page.getByRole("region", { name: "Ticket → MR → live test → close" });
+  await editor.getByRole("group", { name: "Cách sửa" }).getByRole("button", { name: "Sơ đồ" }).click();
+  const canvas = editor.getByTestId("workflow-canvas");
+  await expect(canvas.getByRole("group", { name: /^Chặng 1:/ })).toBeVisible();
+  const zoom = async () => canvas.locator(".react-flow__viewport").evaluate((v) => new DOMMatrix(getComputedStyle(v).transform).a);
+  await expect.poll(zoom).toBeGreaterThanOrEqual(0.75);
+  // it starts at the top: the user's request and the first stage are on screen
+  await expect(canvas.getByRole("group", { name: /^Chặng 1:/ })).toBeInViewport();
+  await expect(canvas.getByText("Yêu cầu của người dùng · ticket")).toBeInViewport();
 });
 
 test("the diagram and the form edit one workflow: a change in either shows in the other", async ({ page }) => {
@@ -6678,6 +6759,21 @@ test("a Monitor set to give new issues by itself makes a worktree and records it
   await expect(page.getByRole("button", { name: "Monitor, 1 việc cần xem" })).toBeVisible({ timeout: 8000 });
   // an empty tab was asked for: nothing is typed, the prompt is on the clipboard
   expect((await callsTo(page, "pty_write")).some((c) => String(c.args.data).includes("Crash khi tải file lớn"))).toBe(false);
+});
+
+test("a loose session's long name is cut inside its card on the Tasks board", async ({ page }) => {
+  const name = "Màn hình nhoà khi mở modal lớn trên trang cài đặt tài khoản và thanh toán";
+  await boot(page, { exec: { ...ghTasks, "issue list": [] }, background: [bgSession({ sessionId: "bg9", id: "9a8b7c6d", pid: null, cwd: "/w/other", name })] });
+  await openTasks(page);
+  await page.getByRole("group", { name: "Cách xem việc" }).getByRole("button", { name: "Bảng" }).click();
+  const card = page.getByRole("region", { name: "Phiên chưa gắn việc" }).getByRole("article", { name });
+  await expect(card).toBeVisible();
+  const fit = await card.evaluate((a) => {
+    const title = a.querySelector("b")!;
+    const [c, t] = [a.getBoundingClientRect(), title.getBoundingClientRect()];
+    return { inside: t.right <= c.right - 4, cut: title.scrollWidth > title.clientWidth };
+  });
+  expect(fit).toEqual({ inside: true, cut: true });
 });
 
 test("the Tasks board puts each ticket in a column by where giving it stands, filters what waits for the user, and links a loose session to a ticket", async ({

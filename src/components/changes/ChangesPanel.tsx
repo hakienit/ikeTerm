@@ -20,7 +20,7 @@ export type Mode = "sources" | "changes" | "history";
 import { WRAP_KEY, MODE_KEY, type Source, type Props } from "@/components/changes/common";
 import { BranchBar } from "@/components/changes/BranchBar";
 import { SourcesTree, ChangesList } from "@/components/changes/FileList";
-import { OpenFile, ReviewBar } from "@/components/changes/OpenFile";
+import { OpenFile, Pick, ReviewBar } from "@/components/changes/OpenFile";
 import { CommitView, HistoryList } from "@/components/changes/History";
 
 /** Files of one worktree, read-only: Sources (the file tree) or Changes (changed files, stage, commit, push). Files open in tabs,
@@ -99,7 +99,15 @@ export function ChangesPanel(props: Props) {
             </div>
             {mode === "sources" ? <SourcesTree c={c} /> : mode === "changes" ? <ChangesList c={c} /> : <HistoryList c={c} />}
           </div>
-          {mode === "history" ? shownCommit !== null && <CommitView key={shownCommit} c={c} /> : <OpenFile c={c} />}
+          {mode === "history" ? (
+            shownCommit !== null ? (
+              <CommitView key={shownCommit} c={c} />
+            ) : (
+              <Pick text={tr("Chọn một commit để xem file và diff của nó.")} />
+            )
+          ) : (
+            <OpenFile c={c} />
+          )}
         </div>
       )}
       <ReviewBar c={c} />

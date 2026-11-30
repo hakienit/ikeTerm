@@ -342,7 +342,16 @@ export function SettingsPage({
                       open={(part, id) => (setQuery(""), setPanelError(null), setFwPart(part), setFwPick(id), setSection("framework"))}
                     />
                   )}
-                  {searching ? SECTIONS.filter((s) => s.id !== "library" && s.id !== "framework" && s.id !== "design").map((s) => sectionView(s.id)) : sectionView(section)}
+                  {searching
+              ? SECTIONS.filter(
+                  (s) =>
+                    s.id !== "library" &&
+                    s.id !== "framework" &&
+                    s.id !== "design" &&
+                    // Usage has no setting rows to match: it shows when its own name or text does
+                    (s.id !== "usage" || `${tr(s.label)} ${tr(s.description)}`.toLowerCase().includes(query.trim().toLowerCase())),
+                ).map((s) => sectionView(s.id))
+              : sectionView(section)}
                   {searching && (
                     <p data-empty className="hidden text-sm text-muted-foreground">
                       {tr("Không có cài đặt nào khớp.")}

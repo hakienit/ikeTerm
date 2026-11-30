@@ -295,16 +295,15 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, t
             )}
           >
             {label}
-            {(n > 0 || id !== "inbox") && (
-              <span
-                className={cn(
-                  "grid h-[18px] min-w-[18px] place-items-center rounded-full px-1 text-(length:--text-caption) tabular-nums",
-                  loud ? "bg-state-waiting font-bold text-black" : "bg-muted text-muted-foreground",
-                )}
-              >
-                {n}
-              </span>
-            )}
+            {/* every tab shows its count, 0 too, so the three read alike */}
+            <span
+              className={cn(
+                "grid h-[18px] min-w-[18px] place-items-center rounded-full px-1 text-(length:--text-caption) tabular-nums",
+                loud ? "bg-state-waiting font-bold text-black" : "bg-muted text-muted-foreground",
+              )}
+            >
+              {n}
+            </span>
           </Button>
         ))}
       </div>

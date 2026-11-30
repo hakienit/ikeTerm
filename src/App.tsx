@@ -102,6 +102,9 @@ import {
   type WorktreeState,
 } from "@/types";
 
+/** The terminal area's narrowest width (px) before a side panel gives way. */
+const MIN_WORKSPACE = 320;
+
 const isMac = navigator.platform.startsWith("Mac");
 /** A lone pane fills the grid's box. */
 const FULL: Rect = { x: [0, 0], y: [0, 0], w: [1, 0], h: [1, 0] };
@@ -961,6 +964,31 @@ export default function App() {
   const [quickOpen, toggleQuick] = useStoredToggle("iketerm.quickOpen");
   const [quickRecent, setQuickRecent] = useState<QuickRun[]>([]);
   const [previewOpen, togglePreview] = useStoredToggle("iketerm.previewOpen", "iketerm:preview");
+  // ---------- Side panels: in a narrow window the one opened first closes, so the terminal keeps room ----------
+  const sidePanels = [
+    { key: "changes", name: tr("Thay đổi"), open: changesOpen, close: () => setChangesOpen(false) },
+    { key: "tasks", name: tr("Tác vụ nền"), open: tasksOpen, close: () => setTasksOpen(false) },
+    { key: "monitor", name: "Monitor", open: monitorOpen, close: toggleMonitor },
+    { key: "browser", name: tr("Trình duyệt"), open: browserOpen && !settingsOpen, close: toggleBrowser },
+    { key: "preview", name: "ikePreview", open: previewOpen && !settingsOpen, close: togglePreview },
+    { key: "quick", name: tr("Thao tác nhanh"), open: quickOpen && !settingsOpen, close: toggleQuick },
+  ];
+  const panelOrder = useRef<string[]>([]);
+  const openPanels = sidePanels.filter((p) => p.open).map((p) => p.key);
+  useEffect(() => {
+    panelOrder.current = [...panelOrder.current.filter((k) => openPanels.includes(k)), ...openPanels.filter((k) => !panelOrder.current.includes(k))];
+    const fit = () => {
+      const room = document.querySelector("[data-workspace]")?.getBoundingClientRect().width;
+      if (room === undefined || room >= MIN_WORKSPACE || panelOrder.current.length < 2) return;
+      const first = sidePanels.find((p) => p.key === panelOrder.current[0])!;
+      first.close();
+      toast.info(tr("Đã đóng {name} để terminal đủ chỗ.", { name: first.name }));
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openPanels.join()]);
   const {
     monitors,
     monitorEdit,

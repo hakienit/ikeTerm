@@ -569,10 +569,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       pty_kill_all: () => null,
       "plugin:dialog|open": () => state.pickFolder ?? state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
-      "plugin:app|version": () => "0.1.7",
+      "plugin:app|version": () => "0.0.1",
       "plugin:updater|check": () => {
         if (state.updateCheckFails) throw "offline";
-        return state.update && { rid: 7, currentVersion: "0.1.0", version: state.update.version, date: null, body: state.update.body ?? "", rawJson: {} };
+        return state.update && { rid: 7, currentVersion: "0.0.1", version: state.update.version, date: null, body: state.update.body ?? "", rawJson: {} };
       },
       "plugin:updater|download_and_install": async (a) => {
         send(a.onEvent, 0, { event: "Started", data: { contentLength: 1000 } });

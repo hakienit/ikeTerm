@@ -288,7 +288,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
             )}
           </div>
           {!own && !lead && picked?.whenToUse && <span className="text-(length:--text-caption) text-muted-foreground">whenToUse: {picked.whenToUse}</span>}
-          {!own && !lead && workflows.length === 0 && <span className="text-xs text-state-error">{tr("Repo này chưa có workflow nào.")}</span>}
+          {!own && !lead && workflows.length === 0 && <span className="text-xs text-muted-foreground">{tr("Repo này chưa có workflow nào.")}</span>}
           {own && ownWorkflows.length === 0 && (
             <span className="text-xs text-state-error">{tr("ikeTerm chưa có workflow hợp lệ nào. Tạo hoặc sửa trong Thư viện agent.")}</span>
           )}

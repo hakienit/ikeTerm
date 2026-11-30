@@ -471,10 +471,11 @@ export function TasksView({
                 </Surface>
               )}
               {loose.map((x) => (
-                <Surface as="article" key={x.key} aria-label={x.title} className="mb-1.5 grid gap-1 rounded-lg px-2.5 py-2 text-xs">
-                  <span className="flex items-center gap-2">
-                    <span aria-hidden className={cn("size-2 rounded-full", x.waiting ? "bg-state-waiting" : "bg-state-busy")} />
-                    <b className="truncate text-(length:--text-compact)">{x.title}</b>
+                <Surface as="article" key={x.key} aria-label={x.title} className="mb-1.5 grid min-w-0 gap-1 rounded-lg px-2.5 py-2 text-xs">
+                  {/* min-w-0: a flex child keeps its text's width unless told it may shrink, so the name could not be cut */}
+                  <span className="flex min-w-0 items-center gap-2" title={x.title}>
+                    <span aria-hidden className={cn("size-2 shrink-0 rounded-full", x.waiting ? "bg-state-waiting" : "bg-state-busy")} />
+                    <b className="min-w-0 truncate text-(length:--text-compact)">{x.title}</b>
                   </span>
                   <span className="text-(length:--text-caption) text-muted-foreground">
                     {x.repo ? basename(x.repo) : basename(x.cwd)} · {x.kind === "tab" ? tr("tab") : tr("nền")}
