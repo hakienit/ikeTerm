@@ -5492,6 +5492,17 @@ test("saved sessions, monitors and jobs with damaged items open the app anyway",
   }
 });
 
+test("a long unbroken line a waiting agent shows stays inside its board card", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "waiting", waitingFor: `Bash: cat ${"x".repeat(160)}`, sessionId: "s1", name: "waiting one" } } });
+  await openClaudeTab(page);
+  await page.getByRole("banner").getByRole("button", { name: "Agents" }).first().click();
+  await page.getByRole("button", { name: /^Board/ }).click();
+  const note = page.getByText(/^Bash: cat x{40}/).last();
+  await expect(note).toBeVisible();
+  // the line wraps inside its card; an unbroken run used to be cut off by the card's edge
+  expect(await note.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+});
+
 test("a framework.json that is sound at the top but damaged inside is set aside like a broken one", async ({ page }) => {
   await boot(page, {
     framework: JSON.stringify({ version: 1, roles: [null, { id: "a", name: "A", instruction: "" }], workflows: [{ id: "w", name: "W" }], bindings: [] }),

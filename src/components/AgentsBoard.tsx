@@ -632,7 +632,9 @@ export function AgentsBoard(props: Props) {
               {gate.shown && <span className="line-clamp-3 border-l-2 border-state-waiting pl-2 text-xs text-foreground/85">{gate.shown}</span>}
             </>
           ) : (
-            note && <span className={cn("line-clamp-2 text-xs", needsYou(agent) ? "text-state-waiting" : "text-foreground/85")}>{note}</span>
+            note && (
+              <span className={cn("line-clamp-2 text-xs [overflow-wrap:anywhere]", needsYou(agent) ? "text-state-waiting" : "text-foreground/85")}>{note}</span>
+            )
           )}
           <TailLines id={t.id} n={5} />
         </Button>
