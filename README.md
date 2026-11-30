@@ -8,7 +8,7 @@
 
 A desktop terminal for vibecoding with [Claude Code](https://claude.com/claude-code). macOS (Apple silicon) and Windows 10/11 (x64).
 
-[**Download**](https://github.com/hakienit/ikeTerm/releases/latest) · [Install](#install) · [Features](#features) · [Status](#status) · [All screens](docs/index.html)
+[**Download**](https://github.com/hakienit/ikeTerm-releases/releases/latest) · [Install](#install) · [Features](#features) · [Status](#status) · [All screens](docs/index.html)
 
 ![Workspace: the sidebar pins a "Needs you" queue on top, and a Claude Code terminal asks for permission on the right](docs/assets/01-workspace.png)
 
@@ -82,7 +82,7 @@ The **Changes** panel lists changed files with a colored diff. Line comments go 
 
 **macOS (Apple silicon)**
 
-1. Download `ikeTerm_<version>_aarch64.dmg` from [Releases](https://github.com/hakienit/ikeTerm/releases/latest).
+1. Download `ikeTerm_<version>_aarch64.dmg` from [Releases](https://github.com/hakienit/ikeTerm-releases/releases/latest).
 2. Drag ikeTerm to Applications.
 3. The app is not signed with an Apple certificate. On first launch, right-click ikeTerm and choose **Open**, or run:
 
@@ -92,7 +92,7 @@ The **Changes** panel lists changed files with a colored diff. Line comments go 
 
 **Windows (x64)**
 
-1. Download `ikeTerm_<version>_x64-setup.exe` from [Releases](https://github.com/hakienit/ikeTerm/releases/latest) and run it.
+1. Download `ikeTerm_<version>_x64-setup.exe` from [Releases](https://github.com/hakienit/ikeTerm-releases/releases/latest) and run it.
 2. The installer is not code-signed, so SmartScreen warns. Choose **More info**, then **Run anyway**.
 3. WebView2 is already part of Windows 11 and recent Windows 10. The installer fetches it when it is missing.
 

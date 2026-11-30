@@ -8,7 +8,7 @@
 
 Terminal desktop cho vibecoding với [Claude Code](https://claude.com/claude-code). macOS, chip Apple silicon.
 
-[**Tải về**](https://github.com/hakienit/ikeTerm/releases/latest) · [Cài đặt](#cài-đặt) · [Tính năng](#tính-năng) · [Trạng thái](#trạng-thái) · [Toàn bộ màn hình](docs/index.html)
+[**Tải về**](https://github.com/hakienit/ikeTerm-releases/releases/latest) · [Cài đặt](#cài-đặt) · [Tính năng](#tính-năng) · [Trạng thái](#trạng-thái) · [Toàn bộ màn hình](docs/index.html)
 
 ![Không gian làm việc: sidebar có mục Cần bạn ghim trên đầu, bên phải là terminal Claude Code đang hỏi quyền](docs/assets/01-workspace.png)
 
@@ -82,7 +82,7 @@ Panel **Thay đổi** liệt kê file đã đổi, diff tô màu. Nhận xét t�
 
 **macOS (Apple silicon)**
 
-1. Tải `ikeTerm_<phiên bản>_aarch64.dmg` ở trang [Releases](https://github.com/hakienit/ikeTerm/releases/latest).
+1. Tải `ikeTerm_<phiên bản>_aarch64.dmg` ở trang [Releases](https://github.com/hakienit/ikeTerm-releases/releases/latest).
 2. Kéo ikeTerm vào Applications.
 3. App chưa được ký bằng chứng chỉ Apple. Lần đầu mở, bấm chuột phải vào ikeTerm rồi chọn **Open**, hoặc chạy:
 
@@ -92,7 +92,7 @@ Panel **Thay đổi** liệt kê file đã đổi, diff tô màu. Nhận xét t�
 
 **Windows (x64)**
 
-1. Tải `ikeTerm_<phiên bản>_x64-setup.exe` ở trang [Releases](https://github.com/hakienit/ikeTerm/releases/latest) rồi chạy.
+1. Tải `ikeTerm_<phiên bản>_x64-setup.exe` ở trang [Releases](https://github.com/hakienit/ikeTerm-releases/releases/latest) rồi chạy.
 2. Bộ cài chưa được ký số nên SmartScreen cảnh báo. Chọn **More info**, rồi **Run anyway**.
 3. Windows 11 và Windows 10 bản mới đã có WebView2. Bộ cài tự tải khi máy chưa có.
 
