@@ -430,6 +430,8 @@ fn sync_counts_ahead_and_behind_pulls_by_rebase_or_merge_and_manages_local_branc
     fs::create_dir_all(&a).unwrap();
     run(&base, &["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]);
     run(&a, &["init", "-q", "-b", "main"]);
+    run(&a, &["config", "user.name", "t"]);
+    run(&a, &["config", "user.email", "t@t"]);
     run(&a, &["remote", "add", "origin", remote.to_str().unwrap()]);
     fs::write(a.join("f.txt"), "1\n").unwrap();
     run(&a, &["add", "."]);

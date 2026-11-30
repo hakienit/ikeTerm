@@ -30,7 +30,17 @@ async function mark(page: Page, ...targets: ReturnType<Page["locator"]>[]) {
     const b = (await t.first().boundingBox())!;
     await page.evaluate((b) => {
       const d = document.createElement("div");
-      Object.assign(d.style, { position: "fixed", left: `${b.x - 5}px`, top: `${b.y - 5}px`, width: `${b.width + 10}px`, height: `${b.height + 10}px`, border: "3px solid #ef4444", borderRadius: "10px", zIndex: "99999", pointerEvents: "none" });
+      Object.assign(d.style, {
+        position: "fixed",
+        left: `${b.x - 5}px`,
+        top: `${b.y - 5}px`,
+        width: `${b.width + 10}px`,
+        height: `${b.height + 10}px`,
+        border: "3px solid #ef4444",
+        borderRadius: "10px",
+        zIndex: "99999",
+        pointerEvents: "none",
+      });
       document.body.append(d);
     }, b);
   }
@@ -61,7 +71,10 @@ test("d3 remote error", async ({ page }) => {
 });
 
 test("c1 switch over changes", async ({ page }) => {
-  await changes(page, { switchBlocked: "error: Your local changes to the following files would be overwritten by checkout:\n\tsrc/a.ts\nPlease commit your changes or stash them before you switch branches." });
+  await changes(page, {
+    switchBlocked:
+      "error: Your local changes to the following files would be overwritten by checkout:\n\tsrc/a.ts\nPlease commit your changes or stash them before you switch branches.",
+  });
   await page.getByRole("button", { name: /^Branch hiện tại/ }).click();
   await page.getByRole("menuitem", { name: "side" }).click();
   await page.waitForTimeout(800);

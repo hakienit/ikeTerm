@@ -61,18 +61,7 @@ type Props = {
  * section; here they only link there. A repo that runs its agents itself shows its workflows to read; the run button
  * then only sends the task to its lead as plain text.
  */
-export function LibrarySection({
-  repos,
-  repo,
-  onRun,
-  onError,
-  gateRules,
-  framework,
-  onOpenFramework,
-  jobs,
-  onNewSkill,
-  onSaveFramework,
-}: Props) {
+export function LibrarySection({ repos, repo, onRun, onError, gateRules, framework, onOpenFramework, jobs, onNewSkill, onSaveFramework }: Props) {
   const [note, setNote] = useState<string | null>(null);
   const [scope, setScope] = useState<Scope>("repo");
   const [target, setTarget] = useState(repo && repos.includes(repo) ? repo : (repos[0] ?? ""));
@@ -135,12 +124,18 @@ export function LibrarySection({
     const moved =
       users.length > 0 &&
       (await confirmDialog(
-        tr("Đã nhập {name} vào ikeTerm. Đổi {n} role đang dùng bản global ({list}) sang bản vừa nhập?", { name, n: users.length, list: users.map((r) => r.name).join(", ") }),
+        tr("Đã nhập {name} vào ikeTerm. Đổi {n} role đang dùng bản global ({list}) sang bản vừa nhập?", {
+          name,
+          n: users.length,
+          list: users.map((r) => r.name).join(", "),
+        }),
         { title: tr("Nhập vào ikeTerm"), okLabel: tr("Đổi sang bản nhập"), cancelLabel: tr("Giữ bản global") },
       ).catch(() => false));
     if (moved) {
       const swap = (k: { scope: "iketerm" | "global"; name: string }) => (k.scope === "global" && k.name === name ? { scope: "iketerm" as const, name } : k);
-      await onSaveFramework((fw) => ({ ...fw, roles: fw.roles.map((r) => (r.skills ? { ...r, skills: r.skills.map(swap) } : r)) })).catch((e) => onError(String(e)));
+      await onSaveFramework((fw) => ({ ...fw, roles: fw.roles.map((r) => (r.skills ? { ...r, skills: r.skills.map(swap) } : r)) })).catch((e) =>
+        onError(String(e)),
+      );
     }
     setNote(moved ? tr("Đã nhập {name} vào ikeTerm; {n} role dùng bản nhập.", { name, n: users.length }) : tr("Đã nhập {name} vào ikeTerm.", { name }));
   };

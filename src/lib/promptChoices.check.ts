@@ -8,7 +8,7 @@ const eq = (a: unknown, b: unknown, what: string) => {
 // Claude Code 2.1.332's Bash prompt, as read from a real run (haiku, --permission-mode default)
 const bash = [
   "Bash command",
-  "Tip: auto mode handles these prompts for you — choose \"switch to auto mode\" below",
+  'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below',
   "Create directory zz-probe-two in current working directory",
   "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
   "rtk mkdir zz-probe-two",
@@ -25,16 +25,34 @@ const bash = [
 ];
 const p = promptChoices(bash)!;
 eq(p.question, "Do you want to proceed?", "the question is the line above the options");
-eq(p.options.map((o) => [o.key, o.label]), [["1", "Yes"], ["2", "Yes, and don’t ask again for: rtk mkdir *"], ["3", "Yes, and switch to auto mode · auto mode handles these prompts for you"], ["4", "No"]], "options");
+eq(
+  p.options.map((o) => [o.key, o.label]),
+  [
+    ["1", "Yes"],
+    ["2", "Yes, and don’t ask again for: rtk mkdir *"],
+    ["3", "Yes, and switch to auto mode · auto mode handles these prompts for you"],
+    ["4", "No"],
+  ],
+  "options",
+);
 eq([p.allow, p.always, p.deny], ["1", "2", "4"], "allow, always and deny are found by their words, not their place");
-eq(p.context, ["Bash command", "Create directory zz-probe-two in current working directory", "rtk mkdir zz-probe-two", "This command requires approval"], "what is asked, without tips, rules and blank lines");
+eq(
+  p.context,
+  ["Bash command", "Create directory zz-probe-two in current working directory", "rtk mkdir zz-probe-two", "This command requires approval"],
+  "what is asked, without tips, rules and blank lines",
+);
 
 // a prompt with only yes and no: "always" is not there, and 2 is No
 const yn = promptChoices(["Do you want to make this edit to a.ts?", "❯ 1. Yes", "  2. No"])!;
 eq([yn.allow, yn.always, yn.deny], ["1", null, "2"], "no always option when the prompt has none");
 
 // an edit prompt that allows all edits for the session
-const edit = promptChoices(["Do you want to make this edit?", "❯ 1. Yes", "  2. Yes, allow all edits during this session (shift+tab)", "  3. No, and tell Claude what to do differently (esc)"])!;
+const edit = promptChoices([
+  "Do you want to make this edit?",
+  "❯ 1. Yes",
+  "  2. Yes, allow all edits during this session (shift+tab)",
+  "  3. No, and tell Claude what to do differently (esc)",
+])!;
 eq([edit.always, edit.deny], ["2", "3"], "allow all edits counts as always");
 
 // a question with options of its own (AskUserQuestion): no allow/deny words

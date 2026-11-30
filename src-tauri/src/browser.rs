@@ -219,9 +219,18 @@ mod tests {
 
     #[test]
     fn opens_local_files() {
-        assert_eq!(normalize("file:///Users/a/docs/x.html").unwrap().as_str(), "file:///Users/a/docs/x.html");
-        assert_eq!(normalize("/Users/a/docs/my map.html").unwrap().as_str(), "file:///Users/a/docs/my%20map.html");
-        assert!(normalize("~/x.html").unwrap().as_str().ends_with("/x.html"));
+        #[cfg(unix)]
+        {
+            assert_eq!(normalize("file:///Users/a/docs/x.html").unwrap().as_str(), "file:///Users/a/docs/x.html");
+            assert_eq!(normalize("/Users/a/docs/my map.html").unwrap().as_str(), "file:///Users/a/docs/my%20map.html");
+            assert!(normalize("~/x.html").unwrap().as_str().ends_with("/x.html"));
+        }
+        #[cfg(not(unix))]
+        {
+            assert_eq!(normalize("file:///C:/Users/a/docs/x.html").unwrap().as_str(), "file:///C:/Users/a/docs/x.html");
+            assert_eq!(normalize("C:\\Users\\a\\docs\\my map.html").unwrap().as_str(), "file:///C:/Users/a/docs/my%20map.html");
+            assert!(normalize("~/x.html").unwrap().as_str().contains("/x.html"));
+        }
     }
 
     #[test]

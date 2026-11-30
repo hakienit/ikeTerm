@@ -46,7 +46,21 @@ const names = (lib: Library, kind: string) => lib.items.filter((i) => i.kind ===
  * ikeTerm's own framework: its workflows and roles, how roles map to each repo's agents and skills, and the gate rules
  * on a repo's workflows. All of it is kept in ikeTerm's data folder; nothing is written into a repo.
  */
-export function FrameworkSection({ part, onPart, picked, repos, repo, framework, onSaveFramework, onRestoreFramework, gateRules, onSaveGateRules, onError, onRunWorkflow, openJobs }: Props) {
+export function FrameworkSection({
+  part,
+  onPart,
+  picked,
+  repos,
+  repo,
+  framework,
+  onSaveFramework,
+  onRestoreFramework,
+  gateRules,
+  onSaveGateRules,
+  onError,
+  onRunWorkflow,
+  openJobs,
+}: Props) {
   const [query, setQuery] = useState("");
   const [target, setTarget] = useState(repo && repos.includes(repo) ? repo : (repos[0] ?? ""));
   const [workflow, setWorkflow] = useState("");
@@ -79,7 +93,12 @@ export function FrameworkSection({ part, onPart, picked, repos, repo, framework,
     const list = (scope: "iketerm" | "global") => invoke<Library>("library_list", { scope, repo: null }).catch(() => null);
     void Promise.all([list("iketerm"), list("global")]).then(([own, global]) => {
       setSkillChoices(
-        own && global ? [...names(own, "skill").map((name) => ({ scope: "iketerm" as const, name })), ...names(global, "skill").map((name) => ({ scope: "global" as const, name }))] : null,
+        own && global
+          ? [
+              ...names(own, "skill").map((name) => ({ scope: "iketerm" as const, name })),
+              ...names(global, "skill").map((name) => ({ scope: "global" as const, name })),
+            ]
+          : null,
       );
       setMcpNames(global ? names(global, "mcp") : []);
     });
@@ -132,17 +151,44 @@ export function FrameworkSection({ part, onPart, picked, repos, repo, framework,
           onChange={onPart}
           label={tr("Phần của Framework")}
           options={[
-            ["workflow", <>{tr("Workflow")} {count(framework.workflows.length)}</>],
-            ["role", <>{tr("Role")} {count(framework.roles.length)}</>],
+            [
+              "workflow",
+              <>
+                {tr("Workflow")} {count(framework.workflows.length)}
+              </>,
+            ],
+            [
+              "role",
+              <>
+                {tr("Role")} {count(framework.roles.length)}
+              </>,
+            ],
             ["repo", tr("Ghép repo")],
-            ["gate", <>{tr("Luật gate của repo")} {count(gateRules.length)}</>],
+            [
+              "gate",
+              <>
+                {tr("Luật gate của repo")} {count(gateRules.length)}
+              </>,
+            ],
           ]}
         />
         {perRepo ? (
           <>
-            <PickSelect label={tr("Repo")} className="max-w-56" value={target} onChange={(v) => guarded(() => setTarget(v))} options={repos.map((r) => [r, basename(r)] as const)} />
+            <PickSelect
+              label={tr("Repo")}
+              className="max-w-56"
+              value={target}
+              onChange={(v) => guarded(() => setTarget(v))}
+              options={repos.map((r) => [r, basename(r)] as const)}
+            />
             {part === "gate" && workflows.length > 0 && (
-              <PickSelect label={tr("Workflow của repo")} className="max-w-56" value={shownWorkflow} onChange={(v) => guarded(() => setWorkflow(v))} options={workflows.map((w) => [w, w] as const)} />
+              <PickSelect
+                label={tr("Workflow của repo")}
+                className="max-w-56"
+                value={shownWorkflow}
+                onChange={(v) => guarded(() => setWorkflow(v))}
+                options={workflows.map((w) => [w, w] as const)}
+              />
             )}
           </>
         ) : (
@@ -215,13 +261,23 @@ export function FrameworkSection({ part, onPart, picked, repos, repo, framework,
           <RoleBindings fw={framework} repo={target} agents={names(lib, "agent")} save={onSaveFramework} onError={onError} />
           <RoleSkills fw={framework} repo={target} skills={names(lib, "skill")} save={onSaveFramework} onError={onError} />
           <p className="text-xs text-muted-foreground">
-            {tr("Cách đóng ticket và các cột của Bảng việc cho repo này được sửa ngay chỗ dùng: hộp Đóng ticket và nút Cột ở Bảng việc. Chúng lưu và xuất cùng framework.")}
+            {tr(
+              "Cách đóng ticket và các cột của Bảng việc cho repo này được sửa ngay chỗ dùng: hộp Đóng ticket và nút Cột ở Bảng việc. Chúng lưu và xuất cùng framework.",
+            )}
           </p>
         </>
       )}
       {part === "gate" &&
         (shownWorkflow ? (
-          <GateRules key={shownWorkflow + target} repo={target} workflow={shownWorkflow} workflows={workflows} rules={gateRules} onSave={onSaveGateRules} onError={onError} />
+          <GateRules
+            key={shownWorkflow + target}
+            repo={target}
+            workflow={shownWorkflow}
+            workflows={workflows}
+            rules={gateRules}
+            onSave={onSaveGateRules}
+            onError={onError}
+          />
         ) : (
           <p className="text-sm text-muted-foreground">{tr("Repo này không có workflow nào để đặt luật gate.")}</p>
         ))}

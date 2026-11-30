@@ -35,8 +35,9 @@ jobs:
             libgtk-3-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
-            webkit2gtk-driver \
+            webkitgtk-webdriver \
             xvfb
+          command -v WebKitWebDriver
 
       - name: Install Tauri driver
         run: cargo install tauri-driver --locked
@@ -50,10 +51,11 @@ jobs:
             $edgeVersion = (Get-Item $edgePath).VersionInfo.ProductVersion
             Write-Output "Edge version: $edgeVersion"
             # Download matching msedgedriver
-            $driverUrl = "https://msedgedriver.azureedge.net/$edgeVersion/msedgedriver.zip"
-            Invoke-WebRequest -Uri $driverUrl -OutFile msedgedriver.zip
-            Expand-Archive msedgedriver.zip -DestinationPath .
+            $driverUrl = "https://msedgedriver.microsoft.com/$edgeVersion/edgedriver_win64.zip"
+            Invoke-WebRequest -Uri $driverUrl -OutFile edgedriver_win64.zip
+            Expand-Archive edgedriver_win64.zip -DestinationPath .
             echo "$((Get-Item .).FullName)" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            msedgedriver --version
           }
 
       - name: Install dependencies
@@ -70,7 +72,14 @@ jobs:
           xvfb-run -a -- bash -c '
             tauri-driver &
             DRIVER_PID=$!
-            sleep 3
+            # Wait for driver to be ready
+            for i in {1..30}; do
+              if curl -s http://127.0.0.1:4444/status | grep -q success; then
+                echo "Driver ready"
+                break
+              fi
+              sleep 1
+            done
             timeout 300 npx mocha e2e-real/app.spec.ts
             TEST_RESULT=$?
             kill $DRIVER_PID 2>/dev/null || true
@@ -84,7 +93,19 @@ jobs:
         shell: pwsh
         run: |
           $driverProc = Start-Process tauri-driver -PassThru
-          Start-Sleep -Seconds 3
+          # Wait for driver to be ready
+          for ($i = 1; $i -le 30; $i++) {
+            try {
+              $response = Invoke-RestMethod -Uri "http://127.0.0.1:4444/status" -ErrorAction SilentlyContinue
+              if ($response.value.ready -eq $true) {
+                Write-Output "Driver ready"
+                break
+              }
+            } catch {
+              # driver not ready yet
+            }
+            Start-Sleep -Milliseconds 500
+          }
           $result = 0
           try {
             & npx mocha e2e-real/app.spec.ts

@@ -11,7 +11,12 @@ const OUT = "docs/assets/readme";
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 const tab = (title: string, cwd: string) => ({ title, command: ["claude"], repo: "/Users/you/todo-app", cwd, sessionId: null, name: title });
 const SESSION = JSON.stringify({
-  tabs: [tab("Fix the date filter", "/Users/you/todo-app"), tab("Add CSV export", "/Users/you/todo-app"), tab("Review the API", "/Users/you/todo-app"), tab("Write release notes", "/Users/you/todo-app")],
+  tabs: [
+    tab("Fix the date filter", "/Users/you/todo-app"),
+    tab("Add CSV export", "/Users/you/todo-app"),
+    tab("Review the API", "/Users/you/todo-app"),
+    tab("Write release notes", "/Users/you/todo-app"),
+  ],
   active: 0,
 });
 const AGENTS = {
@@ -34,9 +39,25 @@ const SCREEN = [
   "   3. No",
 ].join("\r\n");
 
-const USAGE = ([["s1", "/Users/you/todo-app", "main", "claude-sonnet-5-5", 14, 52_000, 1_900_000], ["s2", "/Users/you/todo-app", "main", "claude-opus-5-5", 6, 31_000, 880_000], ["s3", "/Users/you/todo-app", "main", "claude-haiku-5-5", 9, 8_000, 240_000]] as const).map(
-  ([sessionId, cwd, branch, model, turns, output, cacheRead]) => ({ sessionId, cwd, branch, model, started: "", last: "", turns, input: 4_000, output, cacheCreate: 0, cacheRead }),
-);
+const USAGE = (
+  [
+    ["s1", "/Users/you/todo-app", "main", "claude-sonnet-5-5", 14, 52_000, 1_900_000],
+    ["s2", "/Users/you/todo-app", "main", "claude-opus-5-5", 6, 31_000, 880_000],
+    ["s3", "/Users/you/todo-app", "main", "claude-haiku-5-5", 9, 8_000, 240_000],
+  ] as const
+).map(([sessionId, cwd, branch, model, turns, output, cacheRead]) => ({
+  sessionId,
+  cwd,
+  branch,
+  model,
+  started: "",
+  last: "",
+  turns,
+  input: 4_000,
+  output,
+  cacheCreate: 0,
+  cacheRead,
+}));
 const SNIPPETS = [
   { name: "Run the tests", text: "Run the test suite and fix anything that fails.", mode: "send" },
   { name: "Review the diff", text: "Review the changes on this branch for bugs and missing tests.", mode: "type" },
@@ -44,7 +65,15 @@ const SNIPPETS = [
 ];
 
 async function open(page: Page, extra: object = {}) {
-  await installTauri(page, { session: SESSION, agents: AGENTS, usage: USAGE, snippets: SNIPPETS, repo: "/Users/you/todo-app", recent: ["/Users/you/todo-app"], ...extra } as any);
+  await installTauri(page, {
+    session: SESSION,
+    agents: AGENTS,
+    usage: USAGE,
+    snippets: SNIPPETS,
+    repo: "/Users/you/todo-app",
+    recent: ["/Users/you/todo-app"],
+    ...extra,
+  } as any);
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(3);
   const first = (await callsTo(page, "pty_spawn"))[0].args.id as string;
@@ -58,12 +87,19 @@ test("readme shots", async ({ page }) => {
       { path: "src/lib/dateFilter.ts", status: "M" },
       { path: "src/lib/dateFilter.test.ts", status: "A" },
     ],
-    diffs: { "src/lib/dateFilter.ts": "@@ -12,7 +12,7 @@ export function inRange(value: string, from: string, to: string) {\n-  const day = new Date(value).toISOString().slice(0, 10);\n+  const day = toLocalDay(new Date(value));\n   return day >= from && day <= to;\n }\n" },
+    diffs: {
+      "src/lib/dateFilter.ts":
+        "@@ -12,7 +12,7 @@ export function inRange(value: string, from: string, to: string) {\n-  const day = new Date(value).toISOString().slice(0, 10);\n+  const day = toLocalDay(new Date(value));\n   return day >= from && day <= to;\n }\n",
+    },
   });
   await page.screenshot({ path: `${OUT}/01-workspace.png` });
   await page.keyboard.press(`${mod}+Shift+g`);
   const panel = page.getByRole("complementary", { name: "Panel thay đổi" });
-  await panel.getByRole("button", { name: "src/lib/dateFilter.ts", exact: true }).first().click().catch(() => {});
+  await panel
+    .getByRole("button", { name: "src/lib/dateFilter.ts", exact: true })
+    .first()
+    .click()
+    .catch(() => {});
   await page.waitForTimeout(800);
   await page.screenshot({ path: `${OUT}/04-changes.png` });
   await page.keyboard.press(`${mod}+Shift+g`);
@@ -76,7 +112,6 @@ test("readme shots", async ({ page }) => {
   await page.waitForTimeout(800);
   await page.screenshot({ path: `${OUT}/03-agents.png` });
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Terminal" }).click();
-
 
   await page.keyboard.press(`${mod}+j`);
   await page.keyboard.type("csv");
@@ -91,7 +126,12 @@ test("readme shots", async ({ page }) => {
 
   await page.getByRole("button", { name: "Gửi prompt tới nhiều agent" }).first().click();
   await page.waitForTimeout(600);
-  await page.getByRole("dialog").getByRole("textbox").first().fill("Run the tests and fix what fails.").catch(() => {});
+  await page
+    .getByRole("dialog")
+    .getByRole("textbox")
+    .first()
+    .fill("Run the tests and fix what fails.")
+    .catch(() => {});
   await page.screenshot({ path: `${OUT}/08-fan-out.png` });
   await page.keyboard.press("Escape");
 

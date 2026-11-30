@@ -655,15 +655,27 @@ const name = "not this";"#;
     fn mcp_servers_list_their_transport_and_never_a_command_url_or_secret() {
         let home = temp("mcp-home");
         let repo = temp("mcp-repo");
-        fs::write(
-            home.join(".claude.json"),
-            format!(
-                r#"{{"mcpServers":{{"figma":{{"type":"http","url":"https://secret.example","headers":{{"Authorization":"secret"}}}}}},
-                    "projects":{{"{}":{{"mcpServers":{{"gitlab":{{"command":"npx","args":["secret-arg"],"env":{{"TOKEN":"secret"}}}}}}}}}}}}"#,
-                repo.display()
-            ),
-        )
-        .unwrap();
+        let json = serde_json::json!({
+            "mcpServers": {
+                "figma": {
+                    "type": "http",
+                    "url": "https://secret.example",
+                    "headers": { "Authorization": "secret" }
+                }
+            },
+            "projects": {
+                repo.display().to_string(): {
+                    "mcpServers": {
+                        "gitlab": {
+                            "command": "npx",
+                            "args": ["secret-arg"],
+                            "env": { "TOKEN": "secret" }
+                        }
+                    }
+                }
+            }
+        });
+        fs::write(home.join(".claude.json"), json.to_string()).unwrap();
         fs::write(repo.join(".mcp.json"), r#"{"mcpServers":{"playwright":{"command":"npx","args":["@playwright/mcp"]}}}"#).unwrap();
         let global = global_library(&home);
         assert_eq!(global.items.iter().map(|i| (i.kind, i.name.as_str(), i.description.as_str())).collect::<Vec<_>>(), [("mcp", "figma", "http")]);

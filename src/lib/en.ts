@@ -1086,9 +1086,12 @@ export const en: Record<string, string> = {
   Lọc: "Filter",
   "Lọc theo tên hoặc mô tả": "Filter by name or description",
   "Không mục nào khớp.": "No item matches.",
-  "ikeTerm chưa có rule riêng. Rule của repo và của máy xem ở phạm vi Repo và Global.": "ikeTerm has no rules of its own. See a repo's and the machine's rules under the Repo and Global scopes.",
-  "ikeTerm chưa có MCP riêng. MCP server của tài khoản quản lý ở Cài đặt › Tích hợp › MCP.": "ikeTerm has no MCP servers of its own. The account's MCP servers are managed in Settings › Integrations › MCP.",
-  "Chưa có skill của ikeTerm. Tạo từ một việc, hoặc nhập từ phạm vi Global.": "ikeTerm has no skills yet. Make one from a piece of work, or import one from the Global scope.",
+  "ikeTerm chưa có rule riêng. Rule của repo và của máy xem ở phạm vi Repo và Global.":
+    "ikeTerm has no rules of its own. See a repo's and the machine's rules under the Repo and Global scopes.",
+  "ikeTerm chưa có MCP riêng. MCP server của tài khoản quản lý ở Cài đặt › Tích hợp › MCP.":
+    "ikeTerm has no MCP servers of its own. The account's MCP servers are managed in Settings › Integrations › MCP.",
+  "Chưa có skill của ikeTerm. Tạo từ một việc, hoặc nhập từ phạm vi Global.":
+    "ikeTerm has no skills yet. Make one from a piece of work, or import one from the Global scope.",
   "Không có mục nào.": "No items.",
   "chạy qua lead": "runs through the lead",
   "chạy trực tiếp": "runs directly",
@@ -1097,8 +1100,10 @@ export const en: Record<string, string> = {
     "ikeTerm shows only the name and the kind of connection. The command, URL, arguments, environment and headers (which can hold a token) never leave your MCP server's config.",
   "Mở file": "Open file",
   "Thư viện agent": "Agent library",
-  "Workflow, skill, agent, rule và MCP mà Claude Code dùng, theo repo, toàn máy và của ikeTerm. Chỉ xem, trừ nhập và tạo skill của ikeTerm. Workflow, role và luật gate sửa ở mục Framework.": "Workflows, skills, agents, rules and MCP servers Claude Code uses, per repo, machine-wide and ikeTerm's own. View only, except importing and creating ikeTerm skills. Workflows, roles and gate rules are edited in the Framework section.",
-  "Workflow và role của ikeTerm, cách ghép role với agent và skill của từng repo, và luật gate. Lưu trong dữ liệu của ikeTerm, không ghi vào repo.": "ikeTerm's workflows and roles, how roles map to each repo's agents and skills, and gate rules. Kept in ikeTerm's data, never written into a repo.",
+  "Workflow, skill, agent, rule và MCP mà Claude Code dùng, theo repo, toàn máy và của ikeTerm. Chỉ xem, trừ nhập và tạo skill của ikeTerm. Workflow, role và luật gate sửa ở mục Framework.":
+    "Workflows, skills, agents, rules and MCP servers Claude Code uses, per repo, machine-wide and ikeTerm's own. View only, except importing and creating ikeTerm skills. Workflows, roles and gate rules are edited in the Framework section.",
+  "Workflow và role của ikeTerm, cách ghép role với agent và skill của từng repo, và luật gate. Lưu trong dữ liệu của ikeTerm, không ghi vào repo.":
+    "ikeTerm's workflows and roles, how roles map to each repo's agents and skills, and gate rules. Kept in ikeTerm's data, never written into a repo.",
   Framework: "Framework",
   'Workflow "{name}" không có trong worktree mới {path}: git không mang theo file bị bỏ qua. Thêm lệnh tạo lại nó vào "lệnh sau khi tạo worktree" trong Cài đặt.':
     'Workflow "{name}" is not in the new worktree {path}: git does not carry files it ignores. Add a command that recreates it to the "command after creating a worktree" in Settings.',
@@ -1228,15 +1233,18 @@ export const en: Record<string, string> = {
   "Xoá role {name}?": "Delete role {name}?",
   "Nút {n} chưa có tên.": "Button {n} has no name.",
   "Luật này sẽ chỉ còn cho repo {repo}; các repo khác không còn luật này. Tiếp tục?": "This rule will apply to {repo} only; the other repos lose it. Go on?",
-  "Xoá luật {name}? Luật này áp dụng cho mọi repo: xoá ở đây là xoá ở mọi repo.": "Delete rule {name}? It applies to every repo: deleting it here deletes it everywhere.",
+  "Xoá luật {name}? Luật này áp dụng cho mọi repo: xoá ở đây là xoá ở mọi repo.":
+    "Delete rule {name}? It applies to every repo: deleting it here deletes it everywhere.",
   "Xoá luật {name}?": "Delete rule {name}?",
   "Luật của workflow không còn": "Rules of a workflow that is gone",
   "Luật của workflow không còn trong repo (đã đổi tên hoặc xoá):": "Rules of a workflow the repo no longer has (renamed or deleted):",
   "Gắn vào {workflow}": "Attach to {workflow}",
   "Chưa có role nào để ghép. Tạo role ở Framework › Role.": "No role to map yet. Make one in Framework › Role.",
-  "Repo này chưa có agent riêng (.claude/agents). Mọi role chạy bằng chỉ dẫn và model của ikeTerm.": "This repo has no agents of its own (.claude/agents). Every role runs on ikeTerm's instruction and model.",
+  "Repo này chưa có agent riêng (.claude/agents). Mọi role chạy bằng chỉ dẫn và model của ikeTerm.":
+    "This repo has no agents of its own (.claude/agents). Every role runs on ikeTerm's instruction and model.",
   "Repo này chưa có skill riêng (.claude/skills).": "This repo has no skills of its own (.claude/skills).",
-  "Đã nhập {name} vào ikeTerm. Đổi {n} role đang dùng bản global ({list}) sang bản vừa nhập?": "{name} is now in ikeTerm. Move the {n} roles that use the global one ({list}) to the imported copy?",
+  "Đã nhập {name} vào ikeTerm. Đổi {n} role đang dùng bản global ({list}) sang bản vừa nhập?":
+    "{name} is now in ikeTerm. Move the {n} roles that use the global one ({list}) to the imported copy?",
   "Đổi sang bản nhập": "Use the imported copy",
   "Giữ bản global": "Keep the global one",
   "Đã nhập {name} vào ikeTerm; {n} role dùng bản nhập.": "{name} is now in ikeTerm; {n} roles use the imported copy.",
@@ -1250,17 +1258,21 @@ export const en: Record<string, string> = {
   "Nhập…": "Import…",
   "Nhập framework": "Import framework",
   "File có {w} workflow, {r} role, {b} ghép repo, {g} luật gate.": "The file has {w} workflows, {r} roles, {b} repo mappings, {g} gate rules.",
-  "Gộp: giữ cái đang có, thêm cái mới; mục trùng id lấy bản trong file. Thay: bỏ hết cái đang có, dùng đúng file.": "Merge: keep what you have and add the new; an item with the same id takes the file's version. Replace: drop what you have and use the file as it is.",
+  "Gộp: giữ cái đang có, thêm cái mới; mục trùng id lấy bản trong file. Thay: bỏ hết cái đang có, dùng đúng file.":
+    "Merge: keep what you have and add the new; an item with the same id takes the file's version. Replace: drop what you have and use the file as it is.",
   "Thay toàn bộ": "Replace all",
   "Cách đóng ticket và các cột của Bảng việc cho repo này được sửa ngay chỗ dùng: hộp Đóng ticket và nút Cột ở Bảng việc. Chúng lưu và xuất cùng framework.":
     "How this repo's tickets close and its task board columns are edited where they are used: the Close ticket dialog and the Columns button on the task board. They are saved and exported with the framework.",
   "Không tải được branch remote: {error}": "Could not list remote branches: {error}",
   "Fetch lỗi: {error}": "Fetch failed: {error}",
-  "Rebase": "Rebase",
+  Rebase: "Rebase",
   "Fetch nền lỗi, số cần kéo về / đẩy lên có thể đã cũ: {error}": "The background fetch failed; the counts to pull and push may be old: {error}",
-  "Huỷ rebase và trả branch về trước khi rebase? Phần đã gỡ trong lúc rebase sẽ mất.": "Abort the rebase and put the branch back as it was? What you resolved during the rebase is lost.",
-  "Bỏ qua commit đang kẹt? Thay đổi của commit đó sẽ không có trong branch sau rebase.": "Skip the stuck commit? Its changes will not be in the branch after the rebase.",
-  "Thay đổi chưa commit sẽ bị ghi đè khi đổi sang {branch}. Stash chúng rồi đổi?": "Switching to {branch} would overwrite uncommitted changes. Stash them, then switch?",
+  "Huỷ rebase và trả branch về trước khi rebase? Phần đã gỡ trong lúc rebase sẽ mất.":
+    "Abort the rebase and put the branch back as it was? What you resolved during the rebase is lost.",
+  "Bỏ qua commit đang kẹt? Thay đổi của commit đó sẽ không có trong branch sau rebase.":
+    "Skip the stuck commit? Its changes will not be in the branch after the rebase.",
+  "Thay đổi chưa commit sẽ bị ghi đè khi đổi sang {branch}. Stash chúng rồi đổi?":
+    "Switching to {branch} would overwrite uncommitted changes. Stash them, then switch?",
   "Đổi branch": "Switch branch",
   "Stash rồi đổi": "Stash and switch",
   "Trước khi đổi sang {branch}": "Before switching to {branch}",
@@ -2062,7 +2074,7 @@ export const en: Record<string, string> = {
   "Message mới cho {hash}": "New message for {hash}",
   "Xem tin cũ hơn": "Show older messages",
   "Phần của Framework": "Framework part",
-  "Role": "Role",
+  Role: "Role",
   "Ghép repo": "Repo mapping",
   "Repo này không có workflow nào để đặt luật gate.": "This repo has no workflow to set gate rules on.",
   "Ghép role của ikeTerm với agent và skill của repo này ở mục Framework.": "Map ikeTerm's roles to this repo's agents and skills in the Framework section.",

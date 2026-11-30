@@ -55,7 +55,15 @@ eq(placeOf(given("#3"), null, null, undefined).column, "review", "given with not
 // a job started in one tab of the main checkout: only that tab says whether the user is needed
 const inMain = (seq: number, waiting: boolean) => ({ cwd: "/r/app", seq, waiting });
 const mainBoard = (tabs: { cwd: string; seq: number; waiting: boolean }[]) =>
-  boardOf({ tickets: [t("#5")], repoOf: () => "/r/app", assigns: store(given("#5", { jobId: "jm", cwd: "/r/app" })), jobs: [job("jm", { cwd: "/r/app", tabSeq: 2 })], statusOf: () => "running", tabs, now: NOW })[0].needsYou;
+  boardOf({
+    tickets: [t("#5")],
+    repoOf: () => "/r/app",
+    assigns: store(given("#5", { jobId: "jm", cwd: "/r/app" })),
+    jobs: [job("jm", { cwd: "/r/app", tabSeq: 2 })],
+    statusOf: () => "running",
+    tabs,
+    now: NOW,
+  })[0].needsYou;
 eq(mainBoard([inMain(1, true), inMain(2, false)]), false, "another tab waiting in the same folder does not flag the job");
 eq(mainBoard([inMain(1, false), inMain(2, true)]), true, "the job's own tab waiting flags it");
 

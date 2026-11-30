@@ -11,12 +11,30 @@ const OUT = process.env.OUT ?? "docs/assets/monitor";
 const SUF = process.env.SUF ?? "";
 
 test("b9 delete", async ({ page }) => {
-  const monitor = { id: "m1", name: "Bug của tôi", repo: "/r/app", kind: "issue", tool: "gitlab", params: { events: "new" }, everySec: 120, on: false, target: null, deliver: "inbox", whenClosed: "hold", template: "{{events}}" };
+  const monitor = {
+    id: "m1",
+    name: "Bug của tôi",
+    repo: "/r/app",
+    kind: "issue",
+    tool: "gitlab",
+    params: { events: "new" },
+    everySec: 120,
+    on: false,
+    target: null,
+    deliver: "inbox",
+    whenClosed: "hold",
+    template: "{{events}}",
+  };
   const item = (id: string) => ({ id, monitorId: "m1", at: Date.now(), lines: [{ text: id }], prompt: id });
-  await installTauri(page, { monitorsJson: JSON.stringify({ monitors: [monitor], snapshots: { m1: {} }, lastRun: {}, errors: {}, events: [], inbox: [item("i1"), item("i2")] }) } as any);
+  await installTauri(page, {
+    monitorsJson: JSON.stringify({ monitors: [monitor], snapshots: { m1: {} }, lastRun: {}, errors: {}, events: [], inbox: [item("i1"), item("i2")] }),
+  } as any);
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
-  await page.getByRole("button", { name: /^Monitor/ }).first().click();
+  await page
+    .getByRole("button", { name: /^Monitor/ })
+    .first()
+    .click();
   const panel = page.getByRole("complementary", { name: "Monitor" });
   await panel.getByRole("button", { name: /Thao tác cho/ }).click();
   await page.getByRole("menuitem", { name: "Xoá" }).click();

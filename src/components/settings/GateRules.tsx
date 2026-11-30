@@ -66,16 +66,21 @@ export function GateRules({
   const test = draft && parsed.value !== undefined ? ruleMatches({ ...draft, repo: null }, null, draft.workflow, parsed.value) : null;
 
   const orphans = rules.filter((r) => r.repo === repo && !workflows.includes(r.workflow));
-  const unnamed = draft ? draft.actions.flatMap((a, i) => (a.label.trim() === "" && a.prompt.trim() !== "" ? [tr("Nút {n} chưa có tên.", { n: i + 1 })] : [])) : [];
+  const unnamed = draft
+    ? draft.actions.flatMap((a, i) => (a.label.trim() === "" && a.prompt.trim() !== "" ? [tr("Nút {n} chưa có tên.", { n: i + 1 })] : []))
+    : [];
   const valid = !!draft && draft.label.trim() !== "" && draft.field.trim() !== "" && draft.equals.trim() !== "" && unnamed.length === 0;
   /** Was every repo's rule when it was saved: unticking it then drops the rule from the other repos. */
   const savedEvery = !!draft && rules.some((r) => r.id === draft.id && r.repo === null);
   const setEvery = async (on: boolean) => {
     if (!on && savedEvery) {
-      const ok = await confirmDialog(tr("Luật này sẽ chỉ còn cho repo {repo}; các repo khác không còn luật này. Tiếp tục?", { repo: repo.split("/").pop() ?? repo }), {
-        title: tr("Luật gate của repo"),
-        kind: "warning",
-      }).catch(() => false);
+      const ok = await confirmDialog(
+        tr("Luật này sẽ chỉ còn cho repo {repo}; các repo khác không còn luật này. Tiếp tục?", { repo: repo.split("/").pop() ?? repo }),
+        {
+          title: tr("Luật gate của repo"),
+          kind: "warning",
+        },
+      ).catch(() => false);
       if (!ok) return;
     }
     patch({ everyRepo: on });
@@ -102,7 +107,9 @@ export function GateRules({
   }
   const remove = async (r: GateRule) => {
     const ok = await confirmDialog(
-      r.repo === null ? tr("Xoá luật {name}? Luật này áp dụng cho mọi repo: xoá ở đây là xoá ở mọi repo.", { name: r.label }) : tr("Xoá luật {name}?", { name: r.label }),
+      r.repo === null
+        ? tr("Xoá luật {name}? Luật này áp dụng cho mọi repo: xoá ở đây là xoá ở mọi repo.", { name: r.label })
+        : tr("Xoá luật {name}?", { name: r.label }),
       { title: tr("Luật gate của repo"), kind: "warning", okLabel: tr("Xoá"), cancelLabel: tr("Hủy") },
     ).catch(() => false);
     if (ok) void onSave(rules.filter((x) => x.id !== r.id)).catch((e) => onError(String(e)));

@@ -857,7 +857,9 @@ export default function App() {
         const wt = (worktrees[r.repo] ?? []).find((w) => w.path === tabDir(tab));
         // The main checkout holds whatever branch is out, not the job's own.
         const branch = wt && !wt.isMain ? (wt.branch ?? undefined) : undefined;
-        void addJob({ ...r.job.job, cwd: tabDir(tab), ...(tab.seq !== undefined ? { tabSeq: tab.seq } : {}), ...(branch ? { branch } : {}) }).catch((e) => setError(String(e)));
+        void addJob({ ...r.job.job, cwd: tabDir(tab), ...(tab.seq !== undefined ? { tabSeq: tab.seq } : {}), ...(branch ? { branch } : {}) }).catch((e) =>
+          setError(String(e)),
+        );
       }
       giveRecord(r, tabDir(tab));
       if (r.how === "empty") copyPrompt(r.prompt);

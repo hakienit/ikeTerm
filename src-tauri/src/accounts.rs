@@ -203,8 +203,16 @@ mod tests {
         let dir = new_profile(&profiles, "p9", &system).unwrap();
         assert_eq!(dir, profiles.join("p9").join("home"));
         // Transcripts are shared, so a session resumes after switching accounts.
-        assert_eq!(fs::read_link(dir.join("projects")).unwrap(), system.join("projects"));
-        assert_eq!(fs::read_link(dir.join("CLAUDE.md")).unwrap(), system.join("CLAUDE.md"));
+        #[cfg(unix)]
+        {
+            assert_eq!(fs::read_link(dir.join("projects")).unwrap(), system.join("projects"));
+            assert_eq!(fs::read_link(dir.join("CLAUDE.md")).unwrap(), system.join("CLAUDE.md"));
+        }
+        #[cfg(not(unix))]
+        {
+            assert!(!dir.join("projects").exists(), "Windows: symlinks need dev mode, not created");
+            assert!(!dir.join("CLAUDE.md").exists());
+        }
         // The account's own files: settings copied, no sessions link, no login copied.
         assert!(fs::symlink_metadata(dir.join("settings.json")).unwrap().is_file());
         assert_eq!(fs::read_to_string(dir.join("settings.json")).unwrap(), r#"{"hooks":{}}"#);
@@ -228,7 +236,10 @@ mod tests {
         fs::create_dir_all(profiles.join("p1").join("home").join("sessions")).unwrap();
         let dirs = config_dirs(&home, &profiles);
         assert_eq!(dirs.len(), 2);
+        #[cfg(unix)]
         assert_eq!(projects_of(&dirs).len(), 1, "the profile's projects link is the system folder");
+        #[cfg(not(unix))]
+        assert_eq!(projects_of(&dirs).len(), 2, "Windows: symlinks don't work, each account has its own path");
         fs::remove_dir_all(&home).unwrap();
         fs::remove_dir_all(&profiles).unwrap();
     }

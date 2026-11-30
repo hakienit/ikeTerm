@@ -15,6 +15,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25 # a hung test must not hold a runner for hours
     steps:
+      # Git on the Windows runner turns LF into CRLF on checkout; the git tests compare file contents byte for byte.
+      - name: Keep line endings as committed
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - name: Tauri system libraries (Linux)
         if: runner.os == 'Linux'

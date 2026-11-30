@@ -9,7 +9,18 @@ import { Textarea } from "@/components/ui/textarea";
 import { StageEditor } from "@/components/settings/StageEditor";
 import { PickSelect } from "@/components/PickSelect";
 import { WorkflowCanvas } from "@/components/settings/WorkflowCanvas";
-import { copyName, moveStage, nameTaken, newId, stageFor, workflowProblems, type Framework, type FrameworkWorkflow, type Role, type Stage } from "@/lib/framework";
+import {
+  copyName,
+  moveStage,
+  nameTaken,
+  newId,
+  stageFor,
+  workflowProblems,
+  type Framework,
+  type FrameworkWorkflow,
+  type Role,
+  type Stage,
+} from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useConfirmLeave, useDraft } from "@/components/settings/draftGuard";
@@ -84,7 +95,10 @@ const backToShipped = (name: string) =>
 /** What claude takes for --model and --effort. A value typed in an older version stays listed. */
 const MODELS = ["opus", "sonnet", "haiku", "fable"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-const choices = (list: string[], cur?: string) => [["", tr("— mặc định —")] as const, ...[...list, ...(cur && !list.includes(cur) ? [cur] : [])].map((v) => [v, v] as const)];
+const choices = (list: string[], cur?: string) => [
+  ["", tr("— mặc định —")] as const,
+  ...[...list, ...(cur && !list.includes(cur) ? [cur] : [])].map((v) => [v, v] as const),
+];
 
 const blankWorkflow = (roles: Role[]): FrameworkWorkflow => ({ id: newId(), name: "", description: "", stages: [blankStage(roles)] });
 
@@ -125,7 +139,11 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
   const shownWf = wf ?? (kind === "workflow" ? (fw.workflows.find((w) => w.id === current?.id) ?? null) : null);
 
   const saveRole = (r: Role) => {
-    void run(save((fw) => ({ ...fw, roles: fw.roles.some((x) => x.id === r.id) ? fw.roles.map((x) => (x.id === r.id ? r : x)) : [...fw.roles, r] })).then(() => (setRole(null), setPicked(r.id))));
+    void run(
+      save((fw) => ({ ...fw, roles: fw.roles.some((x) => x.id === r.id) ? fw.roles.map((x) => (x.id === r.id ? r : x)) : [...fw.roles, r] })).then(
+        () => (setRole(null), setPicked(r.id)),
+      ),
+    );
   };
   const deleteRole = async (id: string) => {
     const name = fw.roles.find((r) => r.id === id)?.name ?? "";
@@ -136,11 +154,19 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
         : tr("Xoá role {name}?", { name }),
       { title: tr("Framework"), kind: "warning", okLabel: tr("Xoá"), cancelLabel: tr("Hủy") },
     ).catch(() => false);
-    if (ok) void run(save((fw) => ({ ...fw, roles: fw.roles.filter((r) => r.id !== id), bindings: fw.bindings.filter((b) => b.role !== id) })).then(() => (setRole(null), setPicked(null))));
+    if (ok)
+      void run(
+        save((fw) => ({ ...fw, roles: fw.roles.filter((r) => r.id !== id), bindings: fw.bindings.filter((b) => b.role !== id) })).then(
+          () => (setRole(null), setPicked(null)),
+        ),
+      );
   };
   const saveWf = (w: FrameworkWorkflow) => {
     void run(
-      save((fw) => ({ ...fw, workflows: fw.workflows.some((x) => x.id === w.id) ? fw.workflows.map((x) => (x.id === w.id ? w : x)) : [...fw.workflows, w] })).then(() => (setWf(null), setPicked(w.id))),
+      save((fw) => ({
+        ...fw,
+        workflows: fw.workflows.some((x) => x.id === w.id) ? fw.workflows.map((x) => (x.id === w.id ? w : x)) : [...fw.workflows, w],
+      })).then(() => (setWf(null), setPicked(w.id))),
     );
   };
   const deleteWf = async (id: string) => {
@@ -221,7 +247,10 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
             onDelete={deleteRole}
             onCancel={() => setRole(null)}
             others={fw.roles}
-            original={shipped(SEED_ROLES, fw.roles.find((x) => x.id === shownRole.id))}
+            original={shipped(
+              SEED_ROLES,
+              fw.roles.find((x) => x.id === shownRole.id),
+            )}
           />
         )}
         {shownWf && (
@@ -241,7 +270,10 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
             onSave={saveWf}
             onDelete={deleteWf}
             onCancel={() => setWf(null)}
-            original={shipped(SEED_WORKFLOWS, fw.workflows.find((x) => x.id === shownWf.id))}
+            original={shipped(
+              SEED_WORKFLOWS,
+              fw.workflows.find((x) => x.id === shownWf.id),
+            )}
             onRun={onRun}
           />
         )}
@@ -365,7 +397,12 @@ function RoleEditor({
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
         <label className={field}>
           {tr("Model (khi chưa ghép với agent của repo)")}
-          <PickSelect label={tr("Model (khi chưa ghép với agent của repo)")} value={r.model ?? ""} onChange={(model) => set({ model })} options={choices(MODELS, r.model)} />
+          <PickSelect
+            label={tr("Model (khi chưa ghép với agent của repo)")}
+            value={r.model ?? ""}
+            onChange={(model) => set({ model })}
+            options={choices(MODELS, r.model)}
+          />
         </label>
         <label className={field}>
           {tr("Effort")}
@@ -393,9 +430,7 @@ function RoleEditor({
             })
           }
         />
-        <span className="text-(length:--text-caption) font-normal text-muted-foreground">
-          {tr("Skill của repo gán ở Framework › Ghép repo.")}
-        </span>
+        <span className="text-(length:--text-caption) font-normal text-muted-foreground">{tr("Skill của repo gán ở Framework › Ghép repo.")}</span>
       </div>
       <div className={field} role="group" aria-label={tr("MCP không dùng")}>
         {tr("MCP không dùng (dặn trong prompt)")}

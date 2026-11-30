@@ -122,7 +122,10 @@ export function StageEditor({
               className="w-48"
               value={s.fixLoop.fixer}
               onChange={(v) => onChange({ fixLoop: { ...s.fixLoop!, fixer: v } })}
-              options={[...(roles.some((r) => r.id === s.fixLoop!.fixer) ? [] : [[s.fixLoop.fixer, "?"] as const]), ...roles.map((r) => [r.id, r.name] as const)]}
+              options={[
+                ...(roles.some((r) => r.id === s.fixLoop!.fixer) ? [] : [[s.fixLoop.fixer, "?"] as const]),
+                ...roles.map((r) => [r.id, r.name] as const),
+              ]}
             />
             <label className="flex items-center gap-1.5">
               {tr("tối đa")}

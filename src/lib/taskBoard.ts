@@ -68,9 +68,7 @@ export function boardOf(p: {
   const card = (ticket: Ticket, repo: string, fromRecord: boolean): Card => {
     const given = assignedTo(p.assigns, assignKey(repo, ticket.key)) ?? null;
     const job = given?.jobId ? (p.jobs.find((j) => j.id === given.jobId) ?? null) : null;
-    const place = given
-      ? placeOf(given, job, job ? p.statusOf(job) : null, tabAt(given.cwd ?? undefined, job))
-      : { column: "todo" as Column, needsYou: false };
+    const place = given ? placeOf(given, job, job ? p.statusOf(job) : null, tabAt(given.cwd ?? undefined, job)) : { column: "todo" as Column, needsYou: false };
     return { ticket, repo, given, job, column: place.column, needsYou: place.needsYou, ...(place.flag && { flag: place.flag }), fromRecord };
   };
   const cards = p.tickets.map((t) => card(t, p.repoOf(t), false));

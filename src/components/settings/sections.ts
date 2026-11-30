@@ -60,13 +60,15 @@ export const GROUPS: { label: string; sections: { id: Section; label: string; ic
         id: "framework",
         label: "Framework",
         icon: Workflow,
-        description: "Workflow và role của ikeTerm, cách ghép role với agent và skill của từng repo, và luật gate. Lưu trong dữ liệu của ikeTerm, không ghi vào repo.",
+        description:
+          "Workflow và role của ikeTerm, cách ghép role với agent và skill của từng repo, và luật gate. Lưu trong dữ liệu của ikeTerm, không ghi vào repo.",
       },
       {
         id: "library",
         label: "Thư viện agent",
         icon: Library,
-        description: "Workflow, skill, agent, rule và MCP mà Claude Code dùng, theo repo, toàn máy và của ikeTerm. Chỉ xem, trừ nhập và tạo skill của ikeTerm. Workflow, role và luật gate sửa ở mục Framework.",
+        description:
+          "Workflow, skill, agent, rule và MCP mà Claude Code dùng, theo repo, toàn máy và của ikeTerm. Chỉ xem, trừ nhập và tạo skill của ikeTerm. Workflow, role và luật gate sửa ở mục Framework.",
       },
       { id: "worktree", label: "Worktree", icon: FolderGit2, description: "Nơi tạo worktree mới và lệnh chạy cho nó." },
       { id: "presets", label: "Preset", icon: TerminalSquare, description: "Loại tab trong menu +. Dấu nháy giữ khoảng trắng trong một tham số." },

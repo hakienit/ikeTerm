@@ -29,10 +29,13 @@ test("m quick action scope", async ({ page }) => {
 
 test("p preview tab names", async ({ page }) => {
   const tabs = ["/r/app/docs/plans/2026-11-27-source-control.html", "/r/app/docs/agents-view.html"].map((path, i) => ({ id: `p${i}`, path, line: null }));
-  await page.addInitScript((saved) => {
-    localStorage.setItem("iketerm.previewTabs", saved);
-    localStorage.setItem("iketerm.previewOpen", "1");
-  }, JSON.stringify({ tabs, active: "p1" }));
+  await page.addInitScript(
+    (saved) => {
+      localStorage.setItem("iketerm.previewTabs", saved);
+      localStorage.setItem("iketerm.previewOpen", "1");
+    },
+    JSON.stringify({ tabs, active: "p1" }),
+  );
   await installTauri(page, {} as any);
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);

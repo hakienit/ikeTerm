@@ -224,7 +224,10 @@ export function SettingsPage({
       <section
         key={id}
         aria-labelledby={`settings-${id}`}
-        className={cn("flex flex-col gap-4", id !== "usage" && id !== "library" && id !== "framework" && id !== "design" && "[&:not(:has([data-setting-row]))]:hidden")}
+        className={cn(
+          "flex flex-col gap-4",
+          id !== "usage" && id !== "library" && id !== "framework" && id !== "design" && "[&:not(:has([data-setting-row]))]:hidden",
+        )}
       >
         <header className="flex flex-col gap-1">
           <h2 id={`settings-${id}`} className="text-lg font-semibold">
@@ -237,7 +240,9 @@ export function SettingsPage({
             <AlertDescription className="whitespace-pre-wrap">
               {"copy" in frameworkBroken
                 ? tr("framework.json bị hỏng nên không đọc được. Đã cất bản cũ ở {path}; Framework đang dùng bộ mẫu.", { path: frameworkBroken.copy })
-                : tr("framework.json bị hỏng và không cất được bản cũ ({error}). Framework tạm không lưu để không ghi đè file của bạn.", { error: frameworkBroken.error })}
+                : tr("framework.json bị hỏng và không cất được bản cũ ({error}). Framework tạm không lưu để không ghi đè file của bạn.", {
+                    error: frameworkBroken.error,
+                  })}
             </AlertDescription>
           </Alert>
         )}
@@ -256,132 +261,132 @@ export function SettingsPage({
 
   return (
     <DraftGuardProvider value={guard}>
-    <section aria-label={tr("Cài đặt")} className="fixed inset-0 z-40 flex flex-col bg-background text-foreground">
-      {/* Top strip: same height as the app's, holds the macOS window buttons and drags the window. */}
-      <div data-tauri-drag-region className={cn("flex h-[48px] shrink-0 items-center gap-3 border-b bg-sidebar pr-4", isMac ? "pl-[96px]" : "pl-4")}>
-        <Button variant="ghost" size="sm" onClick={() => void leave()} autoFocus>
-          <ArrowLeft data-icon="inline-start" />
-          {tr("Quay lại")}
-        </Button>
-        <span data-tauri-drag-region className="text-sm font-semibold">
-          {tr("Cài đặt")}
-        </span>
-      </div>
-      <div className="flex min-h-0 flex-1">
-        <nav aria-label={tr("Mục cài đặt")} className="flex w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r bg-sidebar p-3">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              type="search"
-              aria-label={tr("Tìm cài đặt")}
-              placeholder={tr("Tìm cài đặt")}
-              className="pl-8"
-              value={query}
-              onChange={(e) => {
-                const v = e.target.value;
-                // the search draws other sections: an open editor goes away
-                if (!searching && v.trim()) guarded(() => setQuery(v));
-                else setQuery(v);
-              }}
-            />
-          </div>
-          {GROUPS.map((g) => (
-            <div key={g.label} className="flex flex-col gap-0.5">
-              <span className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">{tr(g.label)}</span>
-              {g.sections.map((s) => (
-                <Button
-                  variant="row"
-                  size="row"
-                  key={s.id}
-                  type="button"
-                  aria-current={!searching && s.id === section ? "page" : undefined}
-                  onClick={() =>
-                    guarded(() => {
-                    setQuery("");
-                    setPanelError(null);
-                    setSection(s.id);
-                  })
-                  }
-                  className={cn(
-                    "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
-                    !searching && s.id === section && "bg-sidebar-accent text-foreground",
-                  )}
-                >
-                  <s.icon className="size-4 shrink-0" />
-                  {tr(s.label)}
-                </Button>
-              ))}
+      <section aria-label={tr("Cài đặt")} className="fixed inset-0 z-40 flex flex-col bg-background text-foreground">
+        {/* Top strip: same height as the app's, holds the macOS window buttons and drags the window. */}
+        <div data-tauri-drag-region className={cn("flex h-[48px] shrink-0 items-center gap-3 border-b bg-sidebar pr-4", isMac ? "pl-[96px]" : "pl-4")}>
+          <Button variant="ghost" size="sm" onClick={() => void leave()} autoFocus>
+            <ArrowLeft data-icon="inline-start" />
+            {tr("Quay lại")}
+          </Button>
+          <span data-tauri-drag-region className="text-sm font-semibold">
+            {tr("Cài đặt")}
+          </span>
+        </div>
+        <div className="flex min-h-0 flex-1">
+          <nav aria-label={tr("Mục cài đặt")} className="flex w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r bg-sidebar p-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                aria-label={tr("Tìm cài đặt")}
+                placeholder={tr("Tìm cài đặt")}
+                className="pl-8"
+                value={query}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  // the search draws other sections: an open editor goes away
+                  if (!searching && v.trim()) guarded(() => setQuery(v));
+                  else setQuery(v);
+                }}
+              />
             </div>
-          ))}
-        </nav>
-        {/* The design system fills the content area with its own tree, outside the form: its sample buttons submit nothing. */}
-        {!searching && section === "design" ? (
-          <DesignSystemPage />
-        ) : (
-          <form
-            className="flex min-w-0 flex-1 flex-col"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void save();
-            }}
-          >
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <Query.Provider value={query.trim()}>
-                {/* While searching every section is drawn and rows that do not match drop out; the note shows when none is left. */}
-                <div
-                  className={cn(
-                    "mx-auto flex flex-col gap-10 px-8 py-8 [&:not(:has([data-setting-row]))_[data-empty]]:block",
-                    // the asset catalogue is a wall of pictures: it takes the width the other sections leave empty
-                    !searching && (section === "library" || section === "framework") ? "max-w-6xl" : "max-w-3xl",
-                  )}
-                >
-                  {searching && (
-                    <FrameworkHits
-                      query={query.trim()}
-                      framework={framework}
-                      open={(part, id) => (setQuery(""), setPanelError(null), setFwPart(part), setFwPick(id), setSection("framework"))}
-                    />
-                  )}
-                  {searching
-              ? SECTIONS.filter(
-                  (s) =>
-                    s.id !== "library" &&
-                    s.id !== "framework" &&
-                    s.id !== "design" &&
-                    // Usage has no setting rows to match: it shows when its own name or text does
-                    (s.id !== "usage" || `${tr(s.label)} ${tr(s.description)}`.toLowerCase().includes(query.trim().toLowerCase())),
-                ).map((s) => sectionView(s.id))
-              : sectionView(section)}
-                  {searching && (
-                    <p data-empty className="hidden text-sm text-muted-foreground">
-                      {tr("Không có cài đặt nào khớp.")}
-                    </p>
-                  )}
-                </div>
-              </Query.Provider>
-            </div>
-            {(dirty || error) && (
-              <div className="flex shrink-0 items-center gap-3 border-t bg-sidebar px-8 py-3">
-                {error || invalid ? (
-                  <Alert variant={error ? "destructive" : "default"} className="min-w-0 flex-1 py-2">
-                    <AlertDescription className="whitespace-pre-wrap">{error ?? invalid}</AlertDescription>
-                  </Alert>
-                ) : (
-                  <span className="flex-1 text-sm text-muted-foreground">{tr("Có thay đổi chưa lưu")}</span>
-                )}
-                <Button type="button" variant="ghost" disabled={busy || !dirty} onClick={() => (setForm(saved), setError(null))}>
-                  {tr("Bỏ thay đổi")}
-                </Button>
-                <Button type="submit" disabled={busy || invalid !== null || !dirty}>
-                  {busy && <LoaderCircle data-icon="inline-start" className="animate-spin" />}
-                  {tr("Lưu")}
-                </Button>
+            {GROUPS.map((g) => (
+              <div key={g.label} className="flex flex-col gap-0.5">
+                <span className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">{tr(g.label)}</span>
+                {g.sections.map((s) => (
+                  <Button
+                    variant="row"
+                    size="row"
+                    key={s.id}
+                    type="button"
+                    aria-current={!searching && s.id === section ? "page" : undefined}
+                    onClick={() =>
+                      guarded(() => {
+                        setQuery("");
+                        setPanelError(null);
+                        setSection(s.id);
+                      })
+                    }
+                    className={cn(
+                      "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+                      !searching && s.id === section && "bg-sidebar-accent text-foreground",
+                    )}
+                  >
+                    <s.icon className="size-4 shrink-0" />
+                    {tr(s.label)}
+                  </Button>
+                ))}
               </div>
-            )}
-          </form>
-        )}
-      </div>
-    </section>
+            ))}
+          </nav>
+          {/* The design system fills the content area with its own tree, outside the form: its sample buttons submit nothing. */}
+          {!searching && section === "design" ? (
+            <DesignSystemPage />
+          ) : (
+            <form
+              className="flex min-w-0 flex-1 flex-col"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void save();
+              }}
+            >
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <Query.Provider value={query.trim()}>
+                  {/* While searching every section is drawn and rows that do not match drop out; the note shows when none is left. */}
+                  <div
+                    className={cn(
+                      "mx-auto flex flex-col gap-10 px-8 py-8 [&:not(:has([data-setting-row]))_[data-empty]]:block",
+                      // the asset catalogue is a wall of pictures: it takes the width the other sections leave empty
+                      !searching && (section === "library" || section === "framework") ? "max-w-6xl" : "max-w-3xl",
+                    )}
+                  >
+                    {searching && (
+                      <FrameworkHits
+                        query={query.trim()}
+                        framework={framework}
+                        open={(part, id) => (setQuery(""), setPanelError(null), setFwPart(part), setFwPick(id), setSection("framework"))}
+                      />
+                    )}
+                    {searching
+                      ? SECTIONS.filter(
+                          (s) =>
+                            s.id !== "library" &&
+                            s.id !== "framework" &&
+                            s.id !== "design" &&
+                            // Usage has no setting rows to match: it shows when its own name or text does
+                            (s.id !== "usage" || `${tr(s.label)} ${tr(s.description)}`.toLowerCase().includes(query.trim().toLowerCase())),
+                        ).map((s) => sectionView(s.id))
+                      : sectionView(section)}
+                    {searching && (
+                      <p data-empty className="hidden text-sm text-muted-foreground">
+                        {tr("Không có cài đặt nào khớp.")}
+                      </p>
+                    )}
+                  </div>
+                </Query.Provider>
+              </div>
+              {(dirty || error) && (
+                <div className="flex shrink-0 items-center gap-3 border-t bg-sidebar px-8 py-3">
+                  {error || invalid ? (
+                    <Alert variant={error ? "destructive" : "default"} className="min-w-0 flex-1 py-2">
+                      <AlertDescription className="whitespace-pre-wrap">{error ?? invalid}</AlertDescription>
+                    </Alert>
+                  ) : (
+                    <span className="flex-1 text-sm text-muted-foreground">{tr("Có thay đổi chưa lưu")}</span>
+                  )}
+                  <Button type="button" variant="ghost" disabled={busy || !dirty} onClick={() => (setForm(saved), setError(null))}>
+                    {tr("Bỏ thay đổi")}
+                  </Button>
+                  <Button type="submit" disabled={busy || invalid !== null || !dirty}>
+                    {busy && <LoaderCircle data-icon="inline-start" className="animate-spin" />}
+                    {tr("Lưu")}
+                  </Button>
+                </div>
+              )}
+            </form>
+          )}
+        </div>
+      </section>
     </DraftGuardProvider>
   );
 }
@@ -391,7 +396,9 @@ function FrameworkHits({ query, framework, open }: { query: string; framework: F
   const q = query.toLowerCase();
   const match = (name: string, text: string) => `${name} ${text}`.toLowerCase().includes(q);
   const hits = [
-    ...framework.workflows.filter((w) => match(w.name, w.description)).map((w) => ({ part: "workflow" as const, id: w.id, name: w.name, kind: tr("Workflow") })),
+    ...framework.workflows
+      .filter((w) => match(w.name, w.description))
+      .map((w) => ({ part: "workflow" as const, id: w.id, name: w.name, kind: tr("Workflow") })),
     ...framework.roles.filter((r) => match(r.name, r.summary)).map((r) => ({ part: "role" as const, id: r.id, name: r.name, kind: tr("Role") })),
   ];
   if (hits.length === 0) return null;

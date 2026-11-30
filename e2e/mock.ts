@@ -210,7 +210,12 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           log: state.previewLog ?? "INFO start\nERROR boom\n",
         };
         const ext = a.path.split(".").pop();
-        return { size: (text[ext] ?? "").length, modified: state.previewModified ?? 1, text: text[ext] ?? null, truncated: ext === "log" && !!state.previewTruncated };
+        return {
+          size: (text[ext] ?? "").length,
+          modified: state.previewModified ?? 1,
+          text: text[ext] ?? null,
+          truncated: ext === "log" && !!state.previewTruncated,
+        };
       },
       preview_stat: () => state.previewModified ?? 1,
       // a one-page PDF (pdf.js mends its missing xref) and a 1×1 PNG

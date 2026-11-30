@@ -188,10 +188,7 @@ export function BranchBar({ c }: { c: ChangesState }) {
             <DropdownMenuContent align="start" className="max-h-96 overflow-y-auto">
               {others.length > 0 && <DropdownMenuLabel>{tr("Đổi sang branch")}</DropdownMenuLabel>}
               {others.map((b) => (
-                <DropdownMenuItem
-                  key={b}
-                  onSelect={() => void switchTo(b)}
-                >
+                <DropdownMenuItem key={b} onSelect={() => void switchTo(b)}>
                   {b}
                 </DropdownMenuItem>
               ))}

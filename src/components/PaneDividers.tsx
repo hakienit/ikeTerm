@@ -65,7 +65,15 @@ export function PaneDividers({ tree, dividers, onChange }: Props) {
           endDrag();
         }}
         onPointerMove={move}
-        onDoubleClick={() => onChange(setSizes(tree, d.path, f.map(() => 1 / f.length)))}
+        onDoubleClick={() =>
+          onChange(
+            setSizes(
+              tree,
+              d.path,
+              f.map(() => 1 / f.length),
+            ),
+          )
+        }
       />
     );
   };

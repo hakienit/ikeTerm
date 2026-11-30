@@ -19,10 +19,12 @@ export function useQueuedPrompts(agents: Record<string, AgentInfo>, setError: (m
       if (agents[id]?.status !== "idle" || sending.current.has(id)) continue;
       // Leaves the queue only once sent; a failed send stays queued and says why.
       sending.current.add(id);
-      submitPrompt(id, prompt).then(
-        () => dropQueued(id),
-        (e) => setError(String(e)),
-      ).finally(() => sending.current.delete(id));
+      submitPrompt(id, prompt)
+        .then(
+          () => dropQueued(id),
+          (e) => setError(String(e)),
+        )
+        .finally(() => sending.current.delete(id));
     }
   }, [agents, queued]);
 
