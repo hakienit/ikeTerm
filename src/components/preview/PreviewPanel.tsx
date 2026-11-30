@@ -77,10 +77,11 @@ export function PreviewPanel({ onClose }: { onClose: () => void }) {
                 role="tab"
                 aria-selected={t.id === active?.id}
                 title={t.path}
-                className="min-w-0 truncate pl-2 h-auto p-0 text-xs"
+                // shrinks with the tab; the name is cut in its own span, since a flex button does not cut its text
+                className="h-auto min-w-0 shrink justify-start p-0 pl-2 text-xs"
                 onClick={() => update((s) => ({ ...s, active: t.id }))}
               >
-                {baseName(t.path)}
+                <span className="truncate">{baseName(t.path)}</span>
               </Button>
               <Button
                 type="button"

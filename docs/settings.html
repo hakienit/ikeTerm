@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cài đặt chung</title>
+<style>
+:root {
+  --bg: #fbfbfc; --fg: #17171b; --muted: #5d5d68; --line: #e3e3e8; --card: #ffffff;
+  --accent: #5b5bd6; --waiting: #b7791f; --busy: #2f9e62; --shell: #5b6ee1; --idle: #8a8a96;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f0f12; --fg: #ececf1; --muted: #9a9aa6; --line: #26262d; --card: #16161b;
+    --accent: #8b8cf6; --waiting: #f0a43a; --busy: #45c486; --shell: #7f8cf5; --idle: #8a8a96; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Geist", "Segoe UI", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 48px 16px 96px; }
+h1 { font-size: 34px; line-height: 1.2; margin: 0 0 8px; }
+h2 { font-size: 24px; margin: 56px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+h3 { font-size: 18px; margin: 28px 0 8px; }
+p, li { max-width: 72ch; }
+.lead { color: var(--muted); font-size: 18px; margin: 0 0 24px; }
+.mission { border-left: 3px solid var(--accent); padding: 12px 18px; background: var(--card); border-radius: 0 10px 10px 0; font-size: 18px; }
+nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 0; }
+nav a { color: var(--fg); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; background: var(--card); }
+nav a:hover { border-color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 16px 0; }
+.box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.box b { display: block; margin-bottom: 4px; }
+.box span { color: var(--muted); font-size: 14px; }
+figure { margin: 18px 0 8px; }
+figure img { width: 100%; height: auto; display: block; border-radius: 12px; border: 1px solid var(--line); }
+figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+ol.steps { padding-left: 22px; }
+ol.steps li { margin: 4px 0; }
+code { font: 0.9em ui-monospace, Menlo, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 12px 0; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
+.note { color: var(--muted); font-size: 14px; }
+.wrap { overflow-x: auto; }
+
+.flowbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 4px; }
+.flowbar select { font: inherit; font-size: 14px; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
+details.grp { border: 1px solid var(--line); border-radius: 12px; margin: 12px 0; background: var(--card); }
+details.grp > summary { cursor: pointer; padding: 12px 16px; font-weight: 600; font-size: 17px; }
+details.grp > summary small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+.flow { border-top: 1px solid var(--line); padding: 14px 16px; display: grid; gap: 6px; }
+.flow h4 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.flow h4 code { font-size: 12px; }
+.flow dl { margin: 0; display: grid; grid-template-columns: 96px 1fr; gap: 2px 12px; font-size: 14px; }
+.flow dt { color: var(--muted); }
+.flow dd { margin: 0; max-width: 78ch; }
+.flow .st { font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; }
+.flow dd.chot { color: var(--busy); }
+.flow[data-st="wait"] { box-shadow: inset 3px 0 var(--accent); }
+.flow[data-st="ok"] { box-shadow: inset 3px 0 var(--busy); }
+.flow[data-st="off"] { box-shadow: inset 3px 0 var(--waiting); }
+.flow[data-st="redo"] { box-shadow: inset 3px 0 #d6455d; }
+.ba { display: grid; gap: 12px; }
+.ba figure { margin: 4px 0; }
+.ba .tag { display: inline-block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 4px; }
+.e2e-none { color: var(--waiting); }
+@media (max-width: 640px) { .flow dl { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Cài đặt chung và phần nhỏ</h1>
+<p class="lead">Giao diện, Terminal, Thông báo, Phím tắt, Agent, Tài khoản, Worktree, Presets, Snippets, About, Usage; thanh lưu và tìm của Cài đặt; Thao tác nhanh; thanh cập nhật. <a href="app-modules.html">← Tổng quan module</a></p>
+<div class="mission"><b>Sứ mệnh:</b> chỉnh app theo ý mình mà không làm hỏng cấu hình hay mất đăng nhập Claude.</div>
+<h2>Hiện trạng</h2>
+<ul>
+<li>Code ở <code>src/components/settings/</code> (trừ phần Framework và Thư viện), <code>src/components/QuickActionsPanel.tsx</code>, UpdateBanner.</li>
+<li>Không thấy chỗ nào làm mất token đăng nhập Claude. Nhập tài khoản từ máy đã hỏi trước và nói rõ rủi ro.</li>
+<li>Lỗi thật: trong hộp thêm/sửa Thao tác nhanh, chọn “Chỉ repo …” xong ô đó không hiện được chọn, vì giá trị lưu là đường dẫn repo còn ô so với chữ “repo” (QuickActionsPanel.tsx:365). Phạm vi vẫn lưu đúng.</li>
+<li>Sửa kèm theo yêu cầu của anh (2026-11-30, thuộc ikePreview): tên file dài trong thanh tab ikePreview tràn đè lên tab bên cạnh, nút đóng của nó bị che. Giờ tên bị cắt bằng “…” trong tab của nó (PreviewPanel.tsx; test “ikePreview cuts a long file name inside its own tab…”). <a href="assets/settings/02-p-tabs-before.png">Trước</a> · <a href="assets/settings/02-p-tabs.png">Sau</a>.</li>
+<li>Agent quét còn nêu: cài cập nhật khi không có agent chạy thì không hỏi (người dùng tự bấm, giữ); bảng phím tắt và code xử lý phím phải sửa tay cùng nhau (đã có ghi chú trong code, giữ).</li>
+</ul>
+<h2 id="flows">Các flow</h2>
+<p>Mỗi flow: chốt spec, viết test trước, làm, chụp ảnh trước/sau có khung đỏ, anh duyệt, commit và push lên main. "Kế hoạch" là đề xuất của Claude, chờ anh chốt.</p>
+<div class="flowbar"><select id="flt" aria-label="Lọc theo trạng thái"><option value="">Tất cả</option><option value="none">Chưa làm</option><option value="wait">Chờ duyệt</option><option value="ok">Đã duyệt</option></select><span id="cnt" class="note"></span></div>
+<div id="flowlist"></div>
+</main>
+<script>
+const GROUPS = [["A", "Giao diện (Appearance)"], ["B", "Terminal"], ["C", "Thông báo (Notifications)"], ["D", "Phím tắt (Shortcuts)"], ["E", "Agent"], ["F", "Tài khoản (Accounts)"], ["G", "Worktree"], ["H", "Preset"], ["I", "Prompt đã lưu (Snippets)"], ["J", "Giới thiệu (About)"], ["K", "Usage"], ["L", "Cập nhật (UpdateBanner)"], ["M", "Thao tác nhanh (QuickActions)"], ["S", "Lưu, bỏ, chuyển mục, tìm trong Cài đặt"]];
+// [id, tên, kích hoạt, hiện tại, test, cần chốt, đã chốt, thay đổi, duyệt, ảnh]
+const FLOWS = [
+["A1", "Chọn ngôn ngữ", "Nút trong Settings › Giao diện", "setLang()", "Không tìm thấy test riêng e2e cho ngôn ngữ", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["A2", "Chọn chủ đề", "RadioGroup chủ đề hoặc Tuỳ chọn", "applyTheme() + applyBackdrop() + applyDockIcon()", "Không tìm thấy test e2e riêng cho theme", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["A3", "Chỉnh cỡ giao diện (scale)", "Segmented 75% - 125%", "applyUi({ scale })", "Không tìm thấy test e2e cụ thể", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["A4", "Chỉnh mật độ (density)", "Segmented: Gọn / Vừa / Rộng", "applyUi({ density })", "Không tìm thấy test e2e cụ thể", "Giữ như cụ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B1", "Chỉnh cỡ chữ terminal", "Nút +/- / Mặc định trong Settings › Terminal", "zoomFont()", "Không tìm thấy test e2e cụ thể", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B2", "Chọn font terminal", "RadioGroup font trong Settings › Terminal", "setTerminalFont()", "Không tìm thấy test e2e cụ thể", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C1", "Bật/tắt thông báo khi agent xong", "Switch trong Settings › Thông báo", "setNotifyOn('done', bool)", "Không tìm thấy test e2e cụ thể", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C2", "Bật/tắt thông báo khi agent cần bạn", "Switch trong Settings › Thông báo", "setNotifyOn('waiting', bool)", "Không tìm thấy test e2e cụ thể", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C3", "Thử thông báo", "Nút trong Settings › Thông báo", "notifyDone() - hiện thông báo test", "Không tìm thấy test e2e cụ thể", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["D1", "Xem phím tắt", "Mở Settings › Phím tắt, bảng chỉ đọc", "Hiện bảng ShortcutsSection", "Không tìm thấy test e2e xem phím tắt", "Chỉ đọc: giữ như cũ", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E1", "Dò phiên bản Claude Code", "Nút 'Dò lại' trong Settings › Agent", "invoke('claude_version') rồi setClaude()", "Không tìm thấy test e2e dò phiên bản trong dòng chảy settings", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E2", "Đặt tham số mặc định cho claude tab", "Input trong Settings › Agent, Tham số mặc định", "save_config với claudeArgs", "Settings > Agent: Claude Code's version, default arguments and environment for claude tabs (e2e/app.spec.ts:307)", "Giữ: có test, kiểm hợp lệ của args", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E3", "Đặt biến môi trường cho claude tab", "Textarea trong Settings › Agent, Biến môi trường", "save_config với claudeEnv, parseEnv() kiểm lỗi", "Settings > Agent: Claude Code's version, default arguments and environment for claude tabs (e2e/app.spec.ts:307)", "Giữ: có test, kiểm hợp lệ của env (không cho CLAUDE_CONFIG_DIR)", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E4", "Đặt ngưỡng agent chạy cùng lúc", "Input number trong Settings › Agent, Ngưỡng agent chạy cùng lúc", "save_config với maxBusyAgents", "warns more agents busy maxBusyAgents (e2e/app.spec.ts:187)", "Giữ: có test", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E5", "Bật/tắt fullscreen cho tab Claude", "Switch trong Settings › Agent", "save_config với claudeFullscreen", "Không tìm thấy test e2e cụ thể cho fullscreen trong settings", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F1", "Thêm tài khoản mới", "Nút 'Thêm tài khoản' trong Settings › Tài khoản", "invoke('account_add') tạo profile mới rồi mở tab đăng nhập", "Settings > Accounts adds an account: a new empty profile and a tab that signs it in (e2e/app.spec.ts:385)", "Giữ: có test, không lưu tab đăng nhập trong session sau khởi động lại", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F2", "Liệt kê tài khoản Claude", "Danh sách trong Settings › Tài khoản, chỉ đọc", "invoke('claude_accounts') tải danh sách", "Settings > Accounts lists the system account and ikeTerm's profiles, never Orca's; switching stays off (e2e/app.spec.ts:330)", "Giữ: có test, không có Orca", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F3", "Nhập tài khoản từ thiết bị (macOS)", "Nút trong \"Nhập từ thiết bị\" phần Accounts", "invoke('device_import') sau xác nhận, thêm vào danh sách", "Settings > Accounts imports a profile from device and lists it (phần Accounts import device_profiles)", "Giữ? Chưa thấy test e2e riêng cho import", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F4", "Dùng tài khoản khác", "Nút trong Settings › Tài khoản khi múa tài khoản bật", "onSwitchAccount() - gọi từ settings khi bấm nút 'Dùng'", "switching the Claude account closes the Claude tabs after one confirmation; Shell tabs keep running (e2e/app.spec.ts:354)", "Giữ: có test, hỏi khi tab Claude chạy, giữ tab Shell", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G1", "Bật/tắt tự đổi tên nhánh theo việc", "Switch trong Settings › Worktree", "setAutoRename() - lưu vào localStorage", "Không tìm thấy test e2e cụ thể cho autorename", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G2", "Bật/tắt giữ primary cập nhật", "Switch trong Settings › Worktree", "setPrimarySync() - lưu vào localStorage", "Không tìm thấy test e2e cụ thể cho primarysync", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G3", "Chọn thư mục workspace", "Nút 'Chọn thư mục…' trong Settings › Worktree", "open() dialog rồi set worktreeRoot", "Settings is its own page with sections, saves config.json and applies it without a restart (e2e/app.spec.ts:264)", "Giữ: có test, chọn không gõ", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G4", "Đặt lệnh chạy sau tạo worktree", "Input trong Settings › Worktree", "save_config với worktreePostCreate, gợi ý từ repo", "Settings is its own page… (e2e/app.spec.ts:264)", "Giữ: có test, gợi ý fallback theo repo", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G5", "Đặt lệnh của bảng so sánh", "Input trong Settings › Worktree", "save_config với compareCommand, gợi ý từ repo", "Settings is its own page… (e2e/app.spec.ts:264)", "Giữ: có test", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["H1", "Liệt kê preset", "Danh sách trong Settings › Preset", "Hiện form.presets", "Settings is its own page… (e2e/app.spec.ts:264)", "Giữ: có test, 2 preset mặc định (Shell, Claude)", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["H2", "Thêm preset", "Nút '+' trong Settings › Preset", "Thêm row trống rồi nhập tên + lệnh", "Settings is its own page… (e2e/app.spec.ts:264)", "Giữ: có test, kiểm tên không được trống", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["H3", "Sửa preset", "Nhập tên/lệnh vào từng row trong Settings › Preset", "setForm({ presets })", "Settings is its own page… (e2e/app.spec.ts:264)", "Giữ: có test", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["H4", "Xoá preset", "Nút trash trên row preset", "Lọc khỏi danh sách", "Settings is its own page… (e2e/app.spec.ts:264)", "Giữ: có test", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["H5", "Đưa preset lên / xuống", "Nút mũi tên trên row preset", "up() reorder", "Không tìm thấy test e2e reorder preset", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["I1", "Liệt kê prompt đã lưu", "Danh sách trong Settings › Prompt đã lưu", "Hiện form.snippets", "Settings is its own page… (e2e/app.spec.ts:264)", "Giữ: có test", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["I2", "Thêm prompt", "Nút '+' trong Settings › Prompt đã lưu", "Thêm row trống rồi nhập tên + nội dung", "Không tìm thấy test e2e thêm prompt trong settings", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["I3", "Sửa prompt", "Nhập tên/nội dung vào từng row trong Settings › Prompt đã lưu", "setForm({ snippets })", "Không tìm thấy test e2e cụ thể", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["I4", "Xoá prompt", "Nút trash trên row snippet", "Lọc khỏi danh sách", "Không tìm thấy test e2e cụ thể", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["I5", "Đưa prompt lên / xuống", "Nút mũi tên trên row snippet", "up() reorder", "Không tìm thấy test e2e reorder snippet", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["J1", "Xem phiên bản ikeTerm", "Chỉ đọc trong Settings › Giới thiệu", "getVersion() hiện version", "Không tìm thấy test e2e xem version", "Chỉ đọc: giữ như cũ", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["J2", "Xem đường dẫn config", "Chỉ đọc trong Settings › Giới thiệu", "Hiện ~/ .iketerm/config.json", "Không tìm thấy test e2e xem config path", "Chỉ đọc: giữ như cũ", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["K1", "Xem token usage theo khoảng thời gian", "Toggle 'Hôm nay' / '7 ngày' trong Settings › Usage", "invoke('usage_query') theo sinceHour, hiện 5 card tổng hợp", "the Usage dialog lists each session's tokens, not only worktrees and models (e2e/app.spec.ts:406)", "Giữ: có test", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["K2", "Xem token usage theo worktree", "Bảng 'Theo worktree' trong Settings › Usage", "group(rows, r => r.cwd), hiện top 15", "the Usage dialog lists each session's tokens, not only worktrees and models (e2e/app.spec.ts:406)", "Giữ: có test", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["K3", "Xem token usage theo session", "Bảng 'Theo session' trong Settings › Usage", "group(rows, r => r.sessionId), hiện top 15", "the Usage dialog lists each session's tokens, not only worktrees and models (e2e/app.spec.ts:406)", "Giữ: có test", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["K4", "Xem token usage theo model", "Bảng 'Theo model' trong Settings › Usage", "group(rows, r => r.model)", "Không tìm thấy test e2e riêng cho tab model", "Giữ như cũ?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["L1", "Kiểm tra cập nhật app", "Nền mỗi 6 giờ hoặc khi mở", "check() - nếu có bản mới thì hiện banner", "Không tìm thấy test e2e cập nhật trong settings", "Giữ: có logic cơ bản", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["L2", "Tải và cài bản cập nhật", "Nút 'Cập nhật' trên UpdateBanner", "downloadAndInstall() rồi relaunch(), hỏi nếu agent chạy", "Không tìm thấy test e2e cập nhật trong settings", "Chưa chắc: hỏi agent chạy được test hay chưa?", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["M1", "Thêm thao tác nhanh", "Nút '+' hoặc nút group thêm trong Quick Actions", "open(-1, { ... scope }), hiện hộp sửa", "an action for this repo only stays marked as such while it is added and edited; the Quick actions panel sends or types…", "Giữ? Có thể cần thêm test.", "2026-11-30: sửa ô chọn phạm vi.", "QuickActionsPanel.tsx: ô chọn phạm vi dùng giá trị “repo” khi có scope. Test: e2e mới; test Thao tác nhanh cũ vẫn qua.", "2026-11-30: anh duyệt.", [["assets/settings/01-m-scope-before.png", "Trước: bấm “Chỉ repo app” mà không ô nào được chọn.", "Trước"], ["assets/settings/01-m-scope.png", "Sau: ô “Chỉ repo app” được chọn.", "Sau"]]],
+["M2", "Sửa thao tác nhanh", "Nút ✏ hoặc bấm để xem chi tiết", "open(index, snippet), hiện hộp sửa", "an action for this repo only stays marked as such while it is added and edited; the Quick actions panel sends or types…", "Giữ? Có thể cần thêm test.", "2026-11-30: sửa ô chọn phạm vi.", "QuickActionsPanel.tsx: ô chọn phạm vi dùng giá trị “repo” khi có scope. Test: e2e mới; test Thao tác nhanh cũ vẫn qua.", "2026-11-30: anh duyệt.", [["assets/settings/01-m-scope-before.png", "Trước: bấm “Chỉ repo app” mà không ô nào được chọn.", "Trước"], ["assets/settings/01-m-scope.png", "Sau: ô “Chỉ repo app” được chọn.", "Sau"]]],
+["M3", "Xoá thao tác nhanh", "Nút trash hoặc menu", "Xóa khỏi form.snippets", "Không tìm thấy test e2e xoá quick action", "Giữ? Có thể cần thêm test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["M4", "Kéo thứ tự thao tác nhanh", "Kéo row trong chế độ sửa (editing)", "move() reorder", "Không tìm thấy test e2e kéo quick action", "Giữ? Có thể cần thêm test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["M5", "Chạy thao tác nhanh", "Nút tile quick action khi tab Claude đang mở", "p.onRun(snippet) gửi hoặc gõ", "Không tìm thấy test e2e chạy quick action", "Giữ? Liên quan tab Claude, không phải settings", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["S1", "Lưu cài đặt config", "Nút 'Lưu' trên save bar khi có thay đổi", "invoke('save_config') với patch, cập nhật onSaved", "Settings is its own page with sections, saves config.json and applies it without a restart (e2e/app.spec.ts:264)", "Giữ: có test, không cần restart", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["S2", "Bỏ thay đổi chưa lưu", "Nút 'Bỏ thay đổi' trên save bar", "setForm(saved), lại quay về trạng thái cuối cùng lưu", "Settings is its own page… (e2e/app.spec.ts:264)", "Giữ: có test, nút hiện khi có thay đổi", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["S3", "Quay lại từ Settings", "Nút 'Quay lại' hoặc Esc", "onClose() khi không có draft chưa xác nhận; hỏi nếu có thay đổi chưa lưu", "React warns about no duplicate keys, also on the Settings page (e2e/app.spec.ts:219)", "Giữ: hỏi trước bỏ thay đổi", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["S4", "Tìm cài đặt", "Ô tìm kiếm trong Settings", "Query.Provider filter rows, hiện tất cả section nếu khớp", "React warns about no duplicate keys, also on the Settings page (e2e/app.spec.ts:219)", "Giữ: có test react, không tìm được thì hiện 'Không có cài đặt nào khớp'", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+];
+const PLAN = {"A1": "Giữ: giao diện chỉ thay text.", "A2": "Giữ: đã có logic đầy đủ.", "A3": "Giữ: scale áp dụng ngay.", "A4": "Giữ: density áp dụng ngay.", "B1": "Giữ: zoom logic gọn gàng.", "B2": "Giữ: danh sách font cấu hình tĩnh.", "C1": "Giữ: setNotifyOn() đơn giản.", "C2": "Giữ: thêm flow test nếu cần.", "C3": "Giữ: test notification cơ bản.", "D1": "Giữ: chỉ đọc, không cần test.", "E1": "Giữ: dò phiên bản có test.", "E2": "Giữ: có test, kiểm đủ hợp lệ.", "E3": "Giữ: có test, kiểm biến env.", "E4": "Giữ: có test ngưỡng maxBusy.", "E5": "Giữ: fullscreen save và áp ngay.", "F1": "Giữ: có test tạo account.", "F2": "Giữ: có test liệt kê accounts.", "F3": "Chưa chắc: thêm test import device?", "F4": "Giữ: có test đổi account.", "G1": "Giữ: localStorage lưu state.", "G2": "Giữ: localStorage lưu state.", "G3": "Giữ: có test chọn folder.", "G4": "Giữ: có test gợi ý repo.", "G5": "Giữ: có test.", "H1": "Giữ: có test.", "H2": "Giữ: kiểm tên trống.", "H3": "Giữ: form đơn giản.", "H4": "Giữ: lọc khỏi array.", "H5": "Giữ: up() reorder gọn.", "I1": "Giữ: form dùng chung preset.", "I2": "Thêm test snippet nếu cần.", "I3": "Giữ: form logic cơ bản.", "I4": "Giữ: lọc khỏi array.", "I5": "Giữ: up() reorder gọn.", "J1": "Giữ: getVersion() chỉ đọc.", "J2": "Giữ: đường dẫn hardcode.", "K1": "Giữ: có test usage query.", "K2": "Giữ: group by worktree.", "K3": "Giữ: group by session.", "K4": "Giữ: group by model.", "L1": "Giữ: check() logic Tauri.", "L2": "Chưa chắc: test installUpdate?", "M1": "Sửa: ô “Chỉ repo” hiện đúng khi chọn và khi sửa.", "M2": "Sửa: ô “Chỉ repo” hiện đúng khi chọn và khi sửa.", "M3": "Thêm test quick action?", "M4": "Thêm test quick action?", "M5": "Liên quan tab Claude.", "S1": "Giữ: có test save config.", "S2": "Giữ: reset form cũ.", "S3": "Giữ: hỏi trước bỏ.", "S4": "Giữ: query filter logic."};
+const ST = { none: "Chưa làm", wait: "Đã làm, chờ duyệt", ok: "Đã duyệt", off: "Lệch spec", redo: "Làm lại" };
+// status: approved (field 9) → ok; built (field 8) → wait; else none. Set by Claude in this file, not by the reader.
+const stOf = (r) => (r[8] ? "ok" : r[7] ? "wait" : "none");
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const root = document.getElementById("flowlist");
+function render() {
+  const f = document.getElementById("flt").value;
+  root.innerHTML = "";
+  for (const [g, title] of GROUPS) {
+    const rows = FLOWS.filter((r) => r[0].startsWith(g) && (!f || stOf(r) === f));
+    if (!rows.length) continue;
+    const d = document.createElement("details");
+    d.className = "grp";
+    d.open = !!f || g === "A";
+    d.innerHTML = `<summary>${esc(title)}<small>${rows.length} flow</small></summary>`;
+    for (const r of rows) {
+      const [id, name, trig, now, test, ask, done, changes, approved, img] = r;
+      const el = document.createElement("div");
+      el.className = "flow";
+      el.dataset.st = stOf(r);
+      el.id = "flow-" + id;
+      el.innerHTML = `<h4><code>${id}</code>${esc(name)}<span class="st">${ST[stOf(r)]}</span></h4>
+        <dl><dt>Kích hoạt</dt><dd>${esc(trig)}</dd><dt>Hiện tại</dt><dd>${esc(now)}</dd>
+        <dt>Test</dt><dd class="${test.startsWith("chưa thấy") ? "e2e-none" : ""}">${esc(test)}</dd>
+        ${done ? `<dt>Đã chốt</dt><dd class="chot">${esc(done)}</dd>` : `<dt>Cần chốt</dt><dd>${esc(ask)}</dd>`}
+        ${!changes && PLAN[id] ? `<dt>Kế hoạch</dt><dd>${esc(PLAN[id])}</dd>` : ""}${changes ? `<dt>Thay đổi</dt><dd>${esc(changes)}</dd>` : ""}${approved ? `<dt>Duyệt</dt><dd class="chot">${esc(approved)}</dd>` : ""}</dl>
+        ${img ? `<div class="ba">${img.map(([src, cap, label]) => `<figure><span class="tag">${esc(label)}</span><img src="${esc(src)}" alt="${esc(cap)}"><figcaption>${esc(cap)}</figcaption></figure>`).join("")}</div>` : ""}`;
+      d.append(el);
+    }
+    root.append(d);
+  }
+  const n = (k) => FLOWS.filter((r) => stOf(r) === k).length;
+  document.getElementById("cnt").textContent = `${FLOWS.length} flow · ${n("ok")} đã duyệt · ${n("wait")} chờ duyệt · ${n("off")} lệch · ${n("redo")} làm lại · ${n("none")} chưa làm`;
+}
+document.getElementById("flt").onchange = render;
+render();
+</script>
+</body>
+</html>

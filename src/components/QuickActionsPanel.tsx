@@ -362,7 +362,8 @@ function ActionForm(props: {
       {props.repo && (
         <div className="flex flex-col gap-1 text-xs">
           <span className="text-muted-foreground">{tr("Dùng ở")}</span>
-          <RadioGroup value={d.scope || "all"} onValueChange={(v) => setD({ ...d, scope: v === "all" ? undefined : props.repo! })}>
+          {/* the scope holds the repo path; the radio shows only which of the two it is */}
+          <RadioGroup value={d.scope ? "repo" : "all"} onValueChange={(v) => setD({ ...d, scope: v === "all" ? undefined : props.repo! })}>
             <RadioCard className="items-center gap-2 rounded-md px-2 py-1.5 text-xs">
               <RadioGroupItem value="all" />
               {tr("Mọi repo")}

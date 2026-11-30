@@ -915,6 +915,24 @@ test("ikePreview: an image zooms, HTML runs without script, a file it cannot sho
   await expect(pane).toHaveCount(0);
 });
 
+test("ikePreview cuts a long file name inside its own tab instead of running over the next one", async ({ page }) => {
+  const pane = await previewOf(page, ["/r/app/docs/2026-11-27-source-control-and-the-merge-plan.md", "/r/app/docs/agents-view.md"]);
+  const first = pane.getByRole("tab", { name: "2026-11-27-source-control-and-the-merge-plan.md" });
+  const close = pane.getByRole("button", { name: "Đóng tab 2026-11-27-source-control-and-the-merge-plan.md" });
+  const next = pane.getByRole("tab", { name: "agents-view.md" });
+  await expect(next).toBeVisible();
+  const [t, c, n] = await Promise.all([first.boundingBox(), close.boundingBox(), next.boundingBox()]);
+  // the name ends before its own close button, which ends before the next tab starts
+  expect(t!.x + t!.width).toBeLessThanOrEqual(c!.x + 0.5);
+  expect(c!.x + c!.width).toBeLessThanOrEqual(n!.x + 0.5);
+  // the text itself is cut with an ellipsis, not drawn past the tab
+  const cut = await first.evaluate((b) => {
+    const label = (b.querySelector("span") ?? b) as HTMLElement;
+    return { clipped: label.scrollWidth > label.clientWidth, overflow: getComputedStyle(label).textOverflow };
+  });
+  expect(cut).toEqual({ clipped: true, overflow: "ellipsis" });
+});
+
 test("ikePreview follows the file on screen: a change on disk reads it again, and a file cut at 2 MB says so", async ({ page }) => {
   const pane = await previewOf(page, ["/r/app/run.log"], { previewTruncated: true } as any);
   await expect(pane.getByText("đang theo dõi")).toBeVisible();
@@ -2905,6 +2923,24 @@ test("the Quick actions panel sends or types the active tab's actions, runs them
   await panel.getByRole("button", { name: "Sửa", exact: true }).click();
   await panel.getByRole("button", { name: "Xoá Gõ commit" }).click();
   await expect.poll(saved).toEqual(["Tiếp tục", "Chỉ app", "Repo khác", "Chạy test"]);
+});
+
+test("an action for this repo only stays marked as such while it is added and edited", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } }, snippets: [{ name: "Chỉ app", text: "app only", mode: "send", scope: "/r/app" }] } as any);
+  await openClaudeTab(page);
+  await page.getByRole("button", { name: "Thao tác nhanh" }).click();
+  const panel = page.getByRole("complementary", { name: "Thao tác nhanh" });
+  await panel.getByRole("button", { name: "Thêm thao tác" }).click();
+  const form = panel.getByRole("form", { name: "Thêm thao tác" });
+  await expect(form.getByRole("radio", { name: "Mọi repo" })).toBeChecked();
+  await form.getByRole("radio", { name: "Chỉ repo app" }).click();
+  await expect(form.getByRole("radio", { name: "Chỉ repo app" })).toBeChecked();
+  await form.getByLabel("Tên").fill("Deploy app");
+  await form.getByLabel("Prompt").fill("deploy");
+  await form.getByRole("button", { name: "Lưu" }).click();
+  await expect
+    .poll(async () => ((await callsTo(page, "save_config")).at(-1)?.args.patch.snippets ?? []).map((x: any) => [x.name, x.scope ?? null]))
+    .toEqual([["Chỉ app", "/r/app"], ["Deploy app", "/r/app"]]);
 });
 
 test("the Agents board says so when the repo has no Claude tab, and a tab picked from elsewhere returns to the terminal", async ({ page }) => {
