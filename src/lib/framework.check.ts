@@ -10,6 +10,7 @@ import {
   copyName,
   mergeFramework,
   readBundle,
+  isFramework,
   type Framework,
   type Role,
   type FrameworkWorkflow,
@@ -242,5 +243,28 @@ console.log("framework seed ok");
     null,
     "a damaged framework is refused",
   );
+}
+
+// the file the app loads at start is checked as deeply as an imported one: a role with no mcp list crashed the Framework page
+{
+  const role = { id: "a", name: "A", summary: "", instruction: "", mcp: [], avoidMcp: [], keys: [], inputs: "", outputs: "" };
+  const step = { id: "p", role: "a", task: "" };
+  const stage = { id: "s", name: "S", arrangement: "sequence", mode: "auto", steps: [step], fixLoop: null, gate: "" };
+  const good = {
+    version: 1,
+    roles: [role],
+    workflows: [{ id: "w", name: "W", description: "", stages: [stage] }],
+    bindings: [{ repo: "/r", role: "a", agent: "x" }],
+  };
+  eq(isFramework(good), true, "a sound framework is read");
+  eq(isFramework({ version: 1, roles: SEED_ROLES, workflows: SEED_WORKFLOWS, bindings: [] }), true, "the shipped set is sound");
+  const damaged: [string, unknown][] = [
+    ["a null role", { ...good, roles: [null] }],
+    ["a role with no mcp list", { ...good, roles: [{ id: "a", name: "A", instruction: "" }] }],
+    ["a workflow with no stages", { ...good, workflows: [{ id: "w", name: "W" }] }],
+    ["a stage with no steps", { ...good, workflows: [{ id: "w", name: "W", stages: [{ id: "s", name: "S" }] }] }],
+    ["a null binding", { ...good, bindings: [null] }],
+  ];
+  for (const [what, v] of damaged) eq(isFramework(v), false, `damaged inside: ${what}`);
 }
 console.log("framework import ok");

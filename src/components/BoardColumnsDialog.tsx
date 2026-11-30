@@ -207,8 +207,8 @@ export function BoardColumnsDialog({ repo, initial, framework, onClose, onSave }
           </div>
           {problems.length > 0 && (
             <ul role="alert" className="grid gap-0.5 text-xs text-state-error">
-              {problems.map((p) => (
-                <li key={p}>{p}</li>
+              {problems.map((p, i) => (
+                <li key={i}>{p}</li>
               ))}
             </ul>
           )}

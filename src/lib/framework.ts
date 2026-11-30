@@ -178,10 +178,22 @@ export function mergeSeed(fw: Framework, seed: { roles: Role[]; workflows: Frame
   };
 }
 
-/** Whether a parsed value has the shape of a saved framework this version reads. */
+/** Whether a parsed value is a saved framework this version reads, down to the fields the app reads: a bad file must not reach the pages (a role with no mcp list blanked Settings). */
 export const isFramework = (v: unknown): v is Framework => {
   const f = v as Partial<Framework> | null;
-  return !!f && f.version === 1 && Array.isArray(f.roles) && Array.isArray(f.workflows) && Array.isArray(f.bindings);
+  if (!f || f.version !== 1 || !Array.isArray(f.roles) || !Array.isArray(f.workflows) || !Array.isArray(f.bindings)) return false;
+  const str = (x: unknown) => typeof x === "string";
+  return (
+    f.roles.every((r) => str(r?.id) && str(r.name) && str(r.instruction) && Array.isArray(r.mcp) && Array.isArray(r.avoidMcp) && Array.isArray(r.keys)) &&
+    f.workflows.every(
+      (w) =>
+        str(w?.id) &&
+        str(w.name) &&
+        Array.isArray(w.stages) &&
+        w.stages.every((s) => str(s?.id) && str(s.name) && Array.isArray(s.steps) && s.steps.every((p) => str(p?.role) && str(p.task))),
+    ) &&
+    f.bindings.every((b) => str(b?.repo) && str(b.role) && str(b.agent))
+  );
 };
 
 /** The framework and gate rules in one file, to carry to another machine or share. */
@@ -192,20 +204,8 @@ export function readBundle(text: string): Bundle | null {
   try {
     const v = JSON.parse(text) as Partial<Bundle>;
     if (v.kind !== "iketerm-framework" || v.version !== 1 || !isFramework(v.framework) || !Array.isArray(v.gateRules)) return null;
-    // every item has the fields the app reads, so a bad file cannot be saved and break every later start
     const str = (x: unknown) => typeof x === "string";
-    const f = v.framework;
-    const ok =
-      f.roles.every((r) => str(r?.id) && str(r.name) && str(r.instruction) && Array.isArray(r.mcp) && Array.isArray(r.avoidMcp) && Array.isArray(r.keys)) &&
-      f.workflows.every(
-        (w) =>
-          str(w?.id) &&
-          str(w.name) &&
-          Array.isArray(w.stages) &&
-          w.stages.every((s) => str(s?.id) && str(s.name) && Array.isArray(s.steps) && s.steps.every((p) => str(p?.role) && str(p.task))),
-      ) &&
-      f.bindings.every((b) => str(b?.repo) && str(b.role) && str(b.agent)) &&
-      v.gateRules.every((g) => str(g?.id) && str(g.workflow) && str(g.field) && str(g.equals) && Array.isArray(g.actions));
+    const ok = v.gateRules.every((g) => str(g?.id) && str(g.workflow) && str(g.field) && str(g.equals) && Array.isArray(g.actions));
     return ok ? (v as Bundle) : null;
   } catch {
     return null;

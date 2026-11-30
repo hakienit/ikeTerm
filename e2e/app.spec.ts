@@ -5474,6 +5474,16 @@ test("a damaged framework.json is set aside with a note, never overwritten", asy
   await expect(page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ })).toBeVisible();
 });
 
+test("a framework.json that is sound at the top but damaged inside is set aside like a broken one", async ({ page }) => {
+  await boot(page, {
+    framework: JSON.stringify({ version: 1, roles: [null, { id: "a", name: "A", instruction: "" }], workflows: [{ id: "w", name: "W" }], bindings: [] }),
+  });
+  await expect.poll(async () => (await callsTo(page, "framework_set_aside")).length).toBe(1);
+  await openFramework(page, "Workflow");
+  await expect(page.getByRole("alert").filter({ hasText: "framework.json" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ })).toBeVisible();
+});
+
 test("a repo with no skills of its own says so instead of hiding the table, and an agent that is gone shows as gone", async ({ page }) => {
   const agent = (name: string) => ({ kind: "agent", name, description: "", whenToUse: null, phases: [], path: `/r/app/.claude/agents/${name}.md` });
   const fw = { version: 1, roles: SEED_ROLES, workflows: SEED_WORKFLOWS, bindings: [{ repo: "/r/app", role: "qa", agent: "old-qa" }] };

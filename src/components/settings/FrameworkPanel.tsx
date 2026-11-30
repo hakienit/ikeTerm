@@ -625,8 +625,8 @@ function WorkflowEditor({
       {problems.length > 0 && (
         <Alert variant="error" role="alert" className="text-xs text-state-error">
           <ul className="list-disc pl-4">
-            {problems.map((p) => (
-              <li key={p}>{p}</li>
+            {problems.map((p, i) => (
+              <li key={i}>{p}</li>
             ))}
           </ul>
         </Alert>
