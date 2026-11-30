@@ -59,12 +59,14 @@ describe("ikeTerm app", () => {
     this.timeout(30000);
     // The terminal draws on a canvas (no text in the DOM), so the command writes a file the test reads.
     const out = join(tmpdir(), `iketerm-e2e-${Date.now()}.txt`);
-    await (await browser.$(".xterm")).click();
-    await browser.pause(500);
-    await browser.keys(`echo iketerm-ok > "${out}"`.split(""));
-    await browser.keys(["Enter"]);
     let text = "";
-    for (let i = 0; i < 50 && !text.includes("iketerm-ok"); i++) {
+    for (let i = 0; i < 60 && !text.includes("iketerm-ok"); i++) {
+      // the shell may not read input yet when the tab opens: type the command again every 6 s
+      if (i % 20 === 0) {
+        await (await browser.$(".xterm")).click();
+        await browser.keys(`echo iketerm-ok > "${out}"`.split(""));
+        await browser.keys(["Enter"]);
+      }
       await browser.pause(300);
       // PowerShell writes UTF-16; dropping NULs reads both encodings.
       if (existsSync(out)) text = readFileSync(out, "latin1").replace(/\0/g, "");
