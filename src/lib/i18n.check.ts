@@ -35,7 +35,8 @@ for (const q of ['"', "'"])
 const missing = [...used].filter((k) => !(k in en));
 eq(missing, [], "keys used in source without an English entry");
 // Keys the code reaches by a variable (a status word, a theme tagline) only need to appear as a literal.
-const unused = Object.keys(en).filter((k) => !used.has(k) && !text.includes(JSON.stringify(k).slice(1, -1)));
+// A key with quotes inside appears escaped in a double-quoted string, or as is in a single-quoted one (Prettier's pick).
+const unused = Object.keys(en).filter((k) => !used.has(k) && !text.includes(JSON.stringify(k).slice(1, -1)) && !text.includes(k));
 eq(unused, [], "English entries no source file uses");
 
 // A key and each form of its English text carry the same `{name}` placeholders.

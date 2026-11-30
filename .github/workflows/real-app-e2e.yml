@@ -1,0 +1,105 @@
+name: Real App E2E Tests
+on: workflow_dispatch
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+      fail-fast: false
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            webkit2gtk-driver \
+            xvfb
+
+      - name: Install Tauri driver
+        run: cargo install tauri-driver --locked
+
+      - name: Get Edge version and download msedgedriver
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $edgePath = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+          if (Test-Path $edgePath) {
+            $edgeVersion = (Get-Item $edgePath).VersionInfo.ProductVersion
+            Write-Output "Edge version: $edgeVersion"
+            # Download matching msedgedriver
+            $driverUrl = "https://msedgedriver.azureedge.net/$edgeVersion/msedgedriver.zip"
+            Invoke-WebRequest -Uri $driverUrl -OutFile msedgedriver.zip
+            Expand-Archive msedgedriver.zip -DestinationPath .
+            echo "$((Get-Item .).FullName)" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build debug app
+        run: npx tauri build --debug --no-bundle
+
+      - name: Run E2E tests (Linux)
+        if: runner.os == 'Linux'
+        env:
+          APP_BINARY_PATH: ${{ github.workspace }}/src-tauri/target/debug/iketerm
+        run: |
+          xvfb-run -a -- bash -c '
+            tauri-driver &
+            DRIVER_PID=$!
+            sleep 3
+            timeout 300 npx mocha e2e-real/app.spec.ts
+            TEST_RESULT=$?
+            kill $DRIVER_PID 2>/dev/null || true
+            exit $TEST_RESULT
+          '
+
+      - name: Run E2E tests (Windows)
+        if: runner.os == 'Windows'
+        env:
+          APP_BINARY_PATH: ${{ github.workspace }}\src-tauri\target\debug\iketerm.exe
+        shell: pwsh
+        run: |
+          $driverProc = Start-Process tauri-driver -PassThru
+          Start-Sleep -Seconds 3
+          $result = 0
+          try {
+            & npx mocha e2e-real/app.spec.ts
+            $result = $LASTEXITCODE
+          } finally {
+            Stop-Process -Id $driverProc.Id -ErrorAction SilentlyContinue
+          }
+          exit $result
+
+      - name: Upload test artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-${{ matrix.os }}-failure
+          path: |
+            e2e-real/
+            ${{ github.workspace }}/.mocharc.json
+          retention-days: 7

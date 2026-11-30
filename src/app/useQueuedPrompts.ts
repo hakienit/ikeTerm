@@ -12,11 +12,17 @@ import type { AgentInfo } from "@/types";
 export function useQueuedPrompts(agents: Record<string, AgentInfo>, setError: (message: string | null) => void) {
   const [queued, setQueued] = useState<Record<string, string>>({});
   const dropQueued = (id: string) => setQueued(({ [id]: _, ...rest }) => rest);
+  /** Tabs whose prompt is being typed now: the effect runs again on every agent change and must not send twice. */
+  const sending = useRef(new Set<string>());
   useEffect(() => {
     for (const [id, prompt] of Object.entries(queued)) {
-      if (agents[id]?.status !== "idle") continue;
-      dropQueued(id);
-      submitPrompt(id, prompt).catch((e) => setError(String(e)));
+      if (agents[id]?.status !== "idle" || sending.current.has(id)) continue;
+      // Leaves the queue only once sent; a failed send stays queued and says why.
+      sending.current.add(id);
+      submitPrompt(id, prompt).then(
+        () => dropQueued(id),
+        (e) => setError(String(e)),
+      ).finally(() => sending.current.delete(id));
     }
   }, [agents, queued]);
 

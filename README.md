@@ -141,7 +141,7 @@ On Windows, use `Ctrl+Shift` where the table says `⌘` (for example `Ctrl+Shift
 
 ## Status
 
-Version 0.0.2 is a personal tool in early release.
+Version 0.0.3 is a personal tool in early release.
 
 - **Platform:** macOS on Apple silicon, and Windows x64 (new in this version). The Windows build is compiled and tested in CI, but the author has not run it on a real Windows machine yet. Shortcuts use `Ctrl+Shift` there instead of `⌘`. A Shell tab keeps its default name on Windows, because folder and command detection uses `ps` and `lsof`. A Windows install of `claude` can be the native `claude.exe` or the npm `claude.cmd`.
 - **Signing:** the app is not Apple-signed or notarized (see [Install](#install)). Updates are signed with a separate updater key.

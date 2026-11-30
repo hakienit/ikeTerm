@@ -270,8 +270,21 @@ pub fn iketerm_library(data: &Path) -> Library {
 /// Workflows, skills, commands and agents under a `.claude` folder (a repo's `<repo>/.claude`, or `~/.claude`).
 fn claude_folder(dir: &Path, items: &mut Vec<LibItem>) {
     for p in files(&dir.join("workflows"), ".js") {
-        if let Some((name, description, when_to_use, phases)) = workflow_meta(&read(&p)) {
-            items.push(LibItem { kind: "workflow", name, description, when_to_use, phases, path: p.display().to_string(), ..Default::default() });
+        let (path, source) = (p.display().to_string(), read(&p));
+        match workflow_meta(&source) {
+            Some((name, description, when_to_use, phases)) => items.push(LibItem { kind: "workflow", name, description, when_to_use, phases, path, ..Default::default() }),
+            // A file with no meta is a helper. A typo in a meta must not make the workflow vanish: list it by its file.
+            None if source.contains("export const meta") => items.push(LibItem {
+                kind: "workflow",
+                name: stem(&p),
+                description: crate::lang::tr(
+                    "Không đọc được `export const meta = {…}` của file này: kiểm tra dấu ngoặc và dấu phẩy.",
+                    "Its `export const meta = {…}` cannot be read: check the braces and commas.",
+                ),
+                path,
+                ..Default::default()
+            }),
+            None => {}
         }
     }
     skills_in(&dir.join("skills"), items);
@@ -497,6 +510,21 @@ mod tests {
         assert!(!file.exists());
         assert_eq!(fs::read_to_string(&copy).unwrap(), "{ not json");
         assert!(copy.contains("framework.broken-"));
+    }
+
+    #[test]
+    fn a_workflow_whose_meta_cannot_be_read_is_listed_by_its_file_with_a_note() {
+        let dir = temp("bad-meta");
+        fs::create_dir_all(dir.join("workflows")).unwrap();
+        fs::write(dir.join("workflows/ok.js"), "export const meta = { name: 'ok', description: 'fine' };").unwrap();
+        fs::write(dir.join("workflows/broken.js"), "export const meta = { name: 'broken', description: 'no end'").unwrap();
+        let mut items = vec![];
+        claude_folder(&dir, &mut items);
+        let mut names: Vec<_> = items.iter().filter(|i| i.kind == "workflow").map(|i| i.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["broken", "ok"]);
+        let broken = items.iter().find(|i| i.name == "broken").unwrap();
+        assert!(broken.description.contains("meta"), "{}", broken.description);
     }
 
     fn temp(name: &str) -> PathBuf {

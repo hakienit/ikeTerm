@@ -415,6 +415,7 @@ export default function App() {
     for (const id of ids) {
       dropQueued(id);
       setTrace(id, null);
+      delete pendingPrompts.current[id];
     }
     if (ask && ids.includes(ask.tabId)) setAsk(null);
   }
