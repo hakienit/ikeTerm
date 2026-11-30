@@ -549,7 +549,14 @@ export function readSaved(json: string): Record<string, unknown> | null {
   const o = v as Record<string, unknown>;
   for (const k of ["monitors", "events", "inbox"]) if (k in o && !Array.isArray(o[k])) return null;
   for (const k of ["snapshots", "lastRun", "errors", "pending"]) if (k in o && !isMap(o[k])) return null;
-  const monitors = (o.monitors ?? []) as unknown[];
-  if (!monitors.every((m) => isMap(m) && typeof (m as { id?: unknown }).id === "string")) return null;
+  const str = (x: unknown) => typeof x === "string";
+  const item = (x: unknown) => isMap(x) && str((x as { id?: unknown }).id);
+  const monitorOk = (m: unknown) => {
+    const x = m as Partial<Monitor> | null;
+    return item(m) && str(x?.name) && str(x?.repo) && str(x?.kind) && str(x?.tool) && isMap(x?.params) && typeof x?.everySec === "number";
+  };
+  if (!((o.monitors ?? []) as unknown[]).every(monitorOk)) return null;
+  if (!((o.events ?? []) as unknown[]).every((e) => item(e) && str((e as { monitorId?: unknown }).monitorId))) return null;
+  if (!((o.inbox ?? []) as unknown[]).every(item)) return null;
   return o;
 }

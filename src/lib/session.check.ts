@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types src/lib/session.check.ts
 import { memoryLevel } from "./memory.ts";
 import { autoName, workspaceName } from "./workspaceName.ts";
-import { contextWindow, freshCommand, modelName, resumeCommand, snapshot, tokensText } from "./session.ts";
+import { contextWindow, freshCommand, modelName, readSession, resumeCommand, snapshot, tokensText } from "./session.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`);
@@ -103,4 +103,29 @@ for (let i = 0; i < 200; i++) {
   for (let i = 0; i < 60; i++) all.push(autoName(all, Math.random));
   if (all.some((n) => n.length < 4 || n.length > 8) || new Set(all).size !== all.length) throw new Error(`fallback names: ${all.join(",")}`);
 }
+
+// a saved session the restore can trust: tabs it cannot open are left out, fields of the wrong type become empty
+const good = { title: "t", command: ["claude"], repo: "/r", cwd: "/w", sessionId: "s1" };
+eq(readSession(JSON.stringify({ tabs: [good], active: 0 }))?.tabs, [good], "a good session is kept");
+eq(readSession(JSON.stringify({ tabs: [{ ...good, repo: null }], active: 0 }))?.tabs, [{ ...good, repo: null }], "a tab outside any repo (repo null) is kept");
+eq(readSession("{not json"), null, "not json");
+eq(readSession("[]"), null, "not an object");
+eq(readSession(JSON.stringify({ tabs: "x" })), null, "tabs not a list");
+eq(
+  readSession(
+    JSON.stringify({
+      tabs: [null, 5, "s", { title: 5 }, { title: "x", command: "ls", repo: "/r" }, { title: "x", command: ["a"], repo: 7 }, good],
+      active: 0,
+    }),
+  )?.tabs,
+  [good],
+  "tabs it cannot open are dropped",
+);
+eq(
+  readSession(JSON.stringify({ tabs: [{ ...good, cwd: 5, sessionId: {} }], active: 0 }))?.tabs,
+  [{ ...good, cwd: null, sessionId: null }],
+  "cwd and sessionId of the wrong type become null",
+);
+eq(readSession(JSON.stringify({ tabs: [good], active: "0" }))?.active, 0, "active not a number: the first tab");
+eq(readSession(JSON.stringify({ tabs: [good], active: 99 }))?.active, 99, "active out of range is the restore's to clamp");
 console.log("session ok");

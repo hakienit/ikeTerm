@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { mapTree, type PaneNode } from "@/lib/paneTree";
 import { tr } from "@/lib/i18n";
-import { resumeCommand, snapshot, type SavedSession } from "@/lib/session";
+import { readSession, resumeCommand, snapshot, type SavedSession } from "@/lib/session";
 import type { AgentInfo, Preset, Tab } from "@/types";
 
 type Deps = {
@@ -39,7 +39,8 @@ export function useSessionStore(d: Deps) {
     started.current = true;
     invoke<string | null>("load_session")
       .then((json) => {
-        const saved: SavedSession | null = json ? JSON.parse(json) : null;
+        const saved: SavedSession | null = json ? readSession(json) : null;
+        if (json && !saved) throw new Error(tr("file phiên bị hỏng"));
         if (!saved || saved.tabs.length === 0) return d.addTab(presets[0]);
         const opened: Tab[] = saved.tabs.map((s) => ({
           id: crypto.randomUUID(),

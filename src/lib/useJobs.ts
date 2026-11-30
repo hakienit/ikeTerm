@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { Job } from "@/lib/jobs";
+import { isJob, type Job } from "@/lib/jobs";
 
 /** Jobs of ikeTerm's own workflows, kept in ikeTerm's data folder. Each change saves the whole list. */
 /** A change to a job: its new fields, or a function of the job as it is now (null: nothing to change). */
@@ -14,7 +14,7 @@ export function useJobs(): { jobs: Job[]; add: (job: Job) => Promise<void>; patc
     invoke<string | null>("jobs_load")
       .then((text) => {
         const list = text ? (JSON.parse(text) as unknown) : [];
-        latest.current = Array.isArray(list) ? (list as Job[]) : [];
+        latest.current = Array.isArray(list) ? list.filter(isJob) : [];
         setJobs(latest.current);
       })
       .catch(() => {});

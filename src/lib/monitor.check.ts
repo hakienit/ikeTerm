@@ -185,9 +185,10 @@ eq([b1.flush, b2.flush, b3.flush, b3.pending.lines.length], [false, false, true,
 eq(addToBatch(undefined, [{ text: "a" }], jm, 0).flush, true, "no batching sends at once");
 eq(due(m("agent", "agent", {}), undefined, new Date()), false, "agent monitors never poll");
 
+const good = m("agent", "agent", {});
 // a saved file the views can trust: whole parts of the right shape, or nothing
 eq(readSaved("{}"), {}, "an empty object is fine");
-eq(readSaved(JSON.stringify({ monitors: [{ id: "a" }], events: [], pending: {} }))?.monitors, [{ id: "a" }], "a good file is kept");
+eq(readSaved(JSON.stringify({ monitors: [good], events: [], pending: {} }))?.monitors, [good], "a good file is kept");
 for (const bad of [
   "{oops",
   "null",
@@ -203,4 +204,19 @@ for (const bad of [
   '{"monitors":[{"name":"no id"}]}',
 ])
   eq(readSaved(bad), null, `damaged: ${bad}`);
+// inside: a monitor and its events have the fields the views read
+eq(
+  readSaved(JSON.stringify({ monitors: [good], events: [{ id: "e", monitorId: "m1", at: 1, text: "t", status: "sent" }], inbox: [] }))?.monitors,
+  [good],
+  "a whole monitor is kept",
+);
+for (const bad of [
+  { monitors: [{ id: "m1" }] },
+  { monitors: [{ ...good, params: undefined }] },
+  { monitors: [{ ...good, name: 5 }] },
+  { monitors: [good], events: [null] },
+  { monitors: [good], events: [{ id: 1 }] },
+  { monitors: [good], inbox: [5] },
+])
+  eq(readSaved(JSON.stringify(bad)), null, `damaged inside: ${JSON.stringify(bad).slice(0, 60)}`);
 console.log("monitor ok");

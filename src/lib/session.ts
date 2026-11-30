@@ -94,3 +94,34 @@ export function contextWindow(used: number): { used: number; limit: number; perc
 
 /** "84k" or "1.2M" tokens. */
 export const tokensText = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M` : `${Math.round(n / 1000)}k`);
+
+/**
+ * A saved session read from its text, or null when the text is not one. Tabs it cannot open (no title, command or repo of the
+ * right type) are left out; a `cwd` or `sessionId` of the wrong type becomes null. A damaged file used to blank the app at start.
+ */
+export function readSession(text: string): SavedSession | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const o = v as { tabs?: unknown; active?: unknown } | null;
+  if (!o || typeof o !== "object" || !Array.isArray(o.tabs)) return null;
+  const str = (x: unknown): x is string => typeof x === "string";
+  const tabs = o.tabs.flatMap((t): SavedTab[] => {
+    const s = t as Partial<SavedTab> | null;
+    if (!s || !str(s.title) || !Array.isArray(s.command) || !s.command.every(str) || !(str(s.repo) || s.repo === null)) return [];
+    return [
+      {
+        ...s,
+        title: s.title,
+        command: s.command,
+        repo: s.repo ?? null,
+        cwd: str(s.cwd) ? s.cwd : null,
+        sessionId: str(s.sessionId) ? s.sessionId : null,
+      } as SavedTab,
+    ];
+  });
+  return { ...(o as object), tabs, active: typeof o.active === "number" ? o.active : 0 } as SavedSession;
+}

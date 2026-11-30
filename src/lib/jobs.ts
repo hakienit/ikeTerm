@@ -34,6 +34,26 @@ export type Job = {
   roleSkills?: Record<string, SkillRef[]>;
 } & JobTrace;
 
+/** Whether a parsed value has every field of a Job the pages read. A saved list is filtered by it, so one damaged entry cannot blank the Agents view. */
+export const isJob = (v: unknown): v is Job => {
+  const j = v as Partial<Job> | null;
+  const str = (x: unknown) => typeof x === "string";
+  return (
+    !!j &&
+    str(j.id) &&
+    str(j.repo) &&
+    str(j.task) &&
+    str(j.ticket) &&
+    Array.isArray(j.roles) &&
+    Array.isArray(j.approved) &&
+    Array.isArray(j.manualDone) &&
+    !!j.workflow &&
+    str(j.workflow.name) &&
+    Array.isArray(j.workflow.stages) &&
+    j.workflow.stages.every((s) => Array.isArray(s?.steps))
+  );
+};
+
 export function newJob(p: {
   id: string;
   workflow: FrameworkWorkflow;

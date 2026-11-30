@@ -5474,6 +5474,24 @@ test("a damaged framework.json is set aside with a note, never overwritten", asy
   await expect(page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: /^Bug fix, reproduction first/ })).toBeVisible();
 });
 
+test("saved sessions, monitors and jobs with damaged items open the app anyway", async ({ browser }) => {
+  const cases: Fake[] = [
+    { session: JSON.stringify({ tabs: [{ title: "ok", command: ["claude"], repo: "/r/app", cwd: 5, sessionId: {} }], active: 0 }) },
+    { monitorsJson: JSON.stringify({ monitors: [{ id: "m1" }], events: [null] }) },
+    { jobs: JSON.stringify([{ id: "j" }]) },
+  ];
+  for (const fake of cases) {
+    const page = await browser.newPage({ locale: "vi-VN" });
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await boot(page, fake);
+    await page.getByRole("banner").getByRole("button", { name: "Agents" }).click();
+    await expect(page.getByRole("complementary")).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+  }
+});
+
 test("a framework.json that is sound at the top but damaged inside is set aside like a broken one", async ({ page }) => {
   await boot(page, {
     framework: JSON.stringify({ version: 1, roles: [null, { id: "a", name: "A", instruction: "" }], workflows: [{ id: "w", name: "W" }], bindings: [] }),

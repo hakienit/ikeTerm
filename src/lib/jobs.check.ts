@@ -1,5 +1,18 @@
 // Run: node --experimental-strip-types src/lib/jobs.check.ts
-import { briefPrompt, jobActions, jobInTab, jobProgress, jobStages, manualPrompt, newJob, prevResult, rejectPrompt, stagePrompt, type Job } from "./jobs.ts";
+import {
+  briefPrompt,
+  jobActions,
+  isJob,
+  jobInTab,
+  jobProgress,
+  jobStages,
+  manualPrompt,
+  newJob,
+  prevResult,
+  rejectPrompt,
+  stagePrompt,
+  type Job,
+} from "./jobs.ts";
 import { stageName } from "./stageScript.ts";
 import { SEED_ROLES, SEED_WORKFLOWS } from "./frameworkSeed.ts";
 import { translate } from "./translate.ts";
@@ -238,4 +251,18 @@ eq(jobInTab(at, { cwd: "/r/app", seq: 4 }), false, "another tab in the same fold
 eq(jobInTab(at, { cwd: "/w/x", seq: 3 }), false, "same seq, other folder: not the job's");
 eq(jobInTab({ cwd: "/w/t1" } as Job, { cwd: "/w/t1", seq: 9 }), true, "a job without a tab (own worktree) finds a tab by folder");
 eq(jobInTab({ cwd: null } as Job, { cwd: null, seq: 1 }), false, "no folder, no tab");
+
+// a saved list holds only jobs the pages can read: one with no workflow or no roles crashed the Agents view
+eq(isJob(j), true, "a job made by the app is a job");
+eq(isJob(JSON.parse(JSON.stringify(j))), true, "and after a round trip through the file");
+for (const [what, v] of [
+  ["null", null],
+  ["an id only", { id: "j" }],
+  ["no workflow", { ...j, workflow: undefined }],
+  ["stages not a list", { ...j, workflow: { ...j.workflow, stages: "x" } }],
+  ["a stage without steps", { ...j, workflow: { ...j.workflow, stages: [{ id: "s", name: "S" }] } }],
+  ["no roles", { ...j, roles: undefined }],
+  ["no approved list", { ...j, approved: undefined }],
+] as [string, unknown][])
+  eq(isJob(v), false, `not a job: ${what}`);
 console.log("jobs ok");
