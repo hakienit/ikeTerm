@@ -9,9 +9,6 @@ jobs:
         os: [ubuntu-latest, windows-latest]
       fail-fast: false
     timeout-minutes: 40
-    # Windows: the app starts and msedgedriver matches WebView2, but the session still fails with
-    # "DevToolsActivePort file doesn't exist" (open, see HANDOFF.md); it does not fail the run.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -102,20 +99,12 @@ jobs:
             }
             Start-Sleep -Milliseconds 500
           }
-          # Diagnostics: 40 s into the session, which WebView2 processes run with which flags, and where any DevToolsActivePort is.
-          $probe = Start-Job {
-            Start-Sleep -Seconds 40
-            Get-CimInstance Win32_Process -Filter "Name='iketerm.exe' OR Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { "$($_.Name) $($_.ProcessId): $($_.CommandLine)" }
-            Get-ChildItem -Path $env:LOCALAPPDATA, $env:TEMP -Recurse -Filter DevToolsActivePort -ErrorAction SilentlyContinue | ForEach-Object FullName
-            Get-ChildItem "$env:LOCALAPPDATA\vn.ikeha.iketerm" -ErrorAction SilentlyContinue | ForEach-Object FullName
-          }
           $result = 0
           try {
             & npx mocha e2e-real/app.spec.ts
             $result = $LASTEXITCODE
           } finally {
             Stop-Process -Id $driverProc.Id -ErrorAction SilentlyContinue
-            Receive-Job $probe -Wait
             Get-Content edgedriver.log -ErrorAction SilentlyContinue | Select-String -Pattern "SEVERE|WARNING|DevToolsActivePort|user-data|remote-debugging|WEBVIEW2|Launching|exited|Process" | Select-Object -Last 60
           }
           exit $result
