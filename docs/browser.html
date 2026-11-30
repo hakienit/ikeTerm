@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser và Preview</title>
+<style>
+:root {
+  --bg: #fbfbfc; --fg: #17171b; --muted: #5d5d68; --line: #e3e3e8; --card: #ffffff;
+  --accent: #5b5bd6; --waiting: #b7791f; --busy: #2f9e62; --shell: #5b6ee1; --idle: #8a8a96;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f0f12; --fg: #ececf1; --muted: #9a9aa6; --line: #26262d; --card: #16161b;
+    --accent: #8b8cf6; --waiting: #f0a43a; --busy: #45c486; --shell: #7f8cf5; --idle: #8a8a96; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Geist", "Segoe UI", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 48px 16px 96px; }
+h1 { font-size: 34px; line-height: 1.2; margin: 0 0 8px; }
+h2 { font-size: 24px; margin: 56px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+h3 { font-size: 18px; margin: 28px 0 8px; }
+p, li { max-width: 72ch; }
+.lead { color: var(--muted); font-size: 18px; margin: 0 0 24px; }
+.mission { border-left: 3px solid var(--accent); padding: 12px 18px; background: var(--card); border-radius: 0 10px 10px 0; font-size: 18px; }
+nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 0; }
+nav a { color: var(--fg); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; background: var(--card); }
+nav a:hover { border-color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 16px 0; }
+.box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.box b { display: block; margin-bottom: 4px; }
+.box span { color: var(--muted); font-size: 14px; }
+figure { margin: 18px 0 8px; }
+figure img { width: 100%; height: auto; display: block; border-radius: 12px; border: 1px solid var(--line); }
+figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+ol.steps { padding-left: 22px; }
+ol.steps li { margin: 4px 0; }
+code { font: 0.9em ui-monospace, Menlo, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 12px 0; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
+.note { color: var(--muted); font-size: 14px; }
+.wrap { overflow-x: auto; }
+
+.flowbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 4px; }
+.flowbar select { font: inherit; font-size: 14px; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
+details.grp { border: 1px solid var(--line); border-radius: 12px; margin: 12px 0; background: var(--card); }
+details.grp > summary { cursor: pointer; padding: 12px 16px; font-weight: 600; font-size: 17px; }
+details.grp > summary small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+.flow { border-top: 1px solid var(--line); padding: 14px 16px; display: grid; gap: 6px; }
+.flow h4 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.flow h4 code { font-size: 12px; }
+.flow dl { margin: 0; display: grid; grid-template-columns: 96px 1fr; gap: 2px 12px; font-size: 14px; }
+.flow dt { color: var(--muted); }
+.flow dd { margin: 0; max-width: 78ch; }
+.flow .st { font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; }
+.flow dd.chot { color: var(--busy); }
+.flow[data-st="wait"] { box-shadow: inset 3px 0 var(--accent); }
+.flow[data-st="ok"] { box-shadow: inset 3px 0 var(--busy); }
+.flow[data-st="off"] { box-shadow: inset 3px 0 var(--waiting); }
+.flow[data-st="redo"] { box-shadow: inset 3px 0 #d6455d; }
+.ba { display: grid; gap: 12px; }
+.ba figure { margin: 4px 0; }
+.ba .tag { display: inline-block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 4px; }
+.e2e-none { color: var(--waiting); }
+@media (max-width: 640px) { .flow dl { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Browser và Preview</h1>
+<p class="lead">Trình duyệt nhúng (địa chỉ, tab, cổng dev, phục hồi khi trang lỗi) và xem file (chữ, JSON, diff, log, ảnh, PDF, mở bằng editor). <a href="app-modules.html">← Tổng quan module</a></p>
+<div class="mission"><b>Sứ mệnh:</b> xem nhanh mọi thứ agent làm ra mà không rời app, không mở được gì nguy hiểm.</div>
+<h2>Hiện trạng</h2>
+<ul>
+<li>Code ở <code>src/components/BrowserPanel.tsx</code>, <code>src/components/preview/</code>, <code>src-tauri/src/browser.rs</code>, <code>src-tauri/src/open.rs</code>.</li>
+<li>An toàn đã có: trình duyệt chỉ nhận http, https, file (chặn javascript:, data:); đọc file qua canonicalize; giới hạn 2 MB chữ, 50 MB nhị phân; chặn vòng lặp tải lại trang lỗi.</li>
+<li>Không thấy lỗi thật. Rà nhãn giao diện với test: mở bằng editor, trang PDF, diff hai cột đã có test; thiếu test cho zoom ảnh, HTML cách ly, file không xem được, theo dõi file đổi, file cắt 2 MB, đóng panel. Đã thêm 2 test e2e cho các phần này (qua ngay).</li>
+</ul>
+<h2 id="flows">Các flow</h2>
+<p>Mỗi flow: chốt spec, viết test trước, làm, chụp ảnh trước/sau có khung đỏ, anh duyệt, commit và push lên main. "Kế hoạch" là đề xuất của Claude, chờ anh chốt.</p>
+<div class="flowbar"><select id="flt" aria-label="Lọc theo trạng thái"><option value="">Tất cả</option><option value="none">Chưa làm</option><option value="wait">Chờ duyệt</option><option value="ok">Đã duyệt</option></select><span id="cnt" class="note"></span></div>
+<div id="flowlist"></div>
+</main>
+<script>
+const GROUPS = [["A", "Browser: Address bar"], ["B", "Browser: Navigation"], ["C", "Browser: Tabs"], ["D", "Browser: Dev ports"], ["E", "Browser: Error & recovery"], ["F", "Preview: Open & close"], ["G", "Preview: View modes"], ["H", "Preview: Image viewer"], ["I", "Preview: PDF viewer"], ["J", "Preview: Text views (code, Markdown, JSON, CSV)"], ["K", "Preview: Diff viewer"], ["L", "Preview: Log viewer"], ["M", "Preview: File tracking"], ["N", "Preview: Open with editor"], ["O", "Panel: Resize & close"]];
+// [id, tên, kích hoạt, hiện tại, test, cần chốt, đã chốt, thay đổi, duyệt, ảnh]
+const FLOWS = [
+["A1", "Navigate to URL", "Type URL in address bar + Enter", "browser_navigate invoke with id & url", "app.spec.ts:5890 'await address.fill(\"localhost:5173\")...browser_navigate'", "ask", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["A2", "Paste address bar", "Click address bar, select all, type", "setDraft state", "BrowserPanel.tsx:244-251 onFocus/onBlur/onKeyDown", "Giữ: có logic.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["A3", "Quick dev port", "Click dev port button (:5173)", "browser_navigate with localhost:{port}", "app.spec.ts:5884 'await panel.getByRole(\"button\", { name: \":5173\" }).click()'", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["A4", "Reject invalid URL", "Type javascript: or data: scheme + Enter", "setError state, browser_navigate fails", "app.spec.ts:5891 'javascript:alert(1)...only http, https'", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B1", "Back button", "Click back button", "browser_go with action='back'", "app.spec.ts 'browser_go' + BrowserPanel.tsx:223", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B2", "Forward button", "Click forward button", "browser_go with action='forward'", "app.spec.ts + BrowserPanel.tsx:226", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B3", "Reload button", "Click reload button", "browser_go with action='reload'", "app.spec.ts + BrowserPanel.tsx:229", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B4", "DevTools button", "Click DevTools icon", "browser_go with action='devtools'", "app.spec.ts:5894 'browser_go' + BrowserPanel.tsx:254", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["B5", "Track SPA URL change", "Page uses history.pushState", "Poll browser_url every 1s", "BrowserPanel.tsx:159-164 setInterval & invoke browser_url", "Giữ: có logic.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C1", "New tab", "Click + button in tab bar", "Add tab, set active", "app.spec.ts:5892 'Tab trình duyệt mới' + BrowserPanel.tsx:294", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C2", "Select tab", "Click tab name", "Set active tab, browser_show", "app.spec.ts:5894 'panel.getByRole(\"tab\", { name: \"My App\" })'", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C3", "Close tab", "Click X on tab", "browser_close, update state", "app.spec.ts:5898 'Đóng tab maps.html' + BrowserPanel.tsx:288", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["C4", "Tab title from page", "Page title changes", "browser-title event emitted by browser_show", "BrowserPanel.tsx:119-121, app.spec.ts:5888 'emit(page, \"browser-title\")'", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["D1", "List dev ports", "Show ports from tracked pids", "Filter DEV_PORT_MAX, sort by port", "BrowserPanel.tsx:87-90", "Giữ: logic ngay.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["D2", "Port button title", "Hover port button", "Show command name and port", "BrowserPanel.tsx:306 title prop", "Giữ: logic ngay.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E1", "Crash recovery check", "App starts after crash", "browser_last_crash invoke", "app.spec.ts:5847-5862, BrowserPanel.tsx:124-139", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E2", "Crashed page alert", "Display crash notification", "Show crashed URL, offer to retry", "app.spec.ts:5852 getByRole('alert') + BrowserPanel.tsx:314-322", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E3", "Clear crash marker", "User retypes crashed URL", "browser_navigate, page loads", "app.spec.ts:5856-5862", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["E4", "Network error message", "URL load fails (e.g., offline)", "setError state, alert shows error", "BrowserPanel.tsx:325-330", "Giữ: logic.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F1", "Open file from terminal", "Terminal output has file path", "preview command queued in pending array", "PreviewPanel.tsx:23-38, common.ts:31-34", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F2", "Show file in ikePreview", "Click file path → menu → Xem trong ikePreview", "FileView loads preview_read result", "app.spec.ts:811 'Xem trong ikePreview'", "Giữ: có test.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F3", "New preview tab", "File opened in preview", "Add tab with path and line", "PreviewPanel.tsx:28-32", "Giữ: logic.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F4", "Select preview tab", "Click tab name", "Update active tab", "PreviewPanel.tsx:81", "Giữ: logic.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F5", "Close preview tab", "Click X on tab", "Remove tab from list", "PreviewPanel.tsx:40-45", "Giữ: logic.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["F6", "Empty preview state", "No tabs open", "Show prompt text", "PreviewPanel.tsx:106-108 'Bấm một đường dẫn file'", "Giữ: logic.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G1", "Markdown view", "File is .md/.markdown/mdx", "Render with marked & DOMPurify", "FileView.tsx:152, TextViews.tsx:62-100", "app.spec.ts:854 'sơ đồ' Markdown image test", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G2", "Code view", "File is .ts/.js/etc or unknown text", "Highlight with highlight.js, show line numbers", "FileView.tsx:159, TextViews.tsx:28-60", "Giữ: logic.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G3", "JSON tree view", "File is .json/.jsonc, mode=0", "Parse and render tree structure", "FileView.tsx:153, TextViews.tsx mode [0]='Cây'", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G4", "JSON source view", "File is .json/.jsonc, mode=1", "Show JSON as code", "FileView.tsx:153, TextViews.tsx mode [1]='Mã nguồn'", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G5", "CSV table view", "File is .csv/.tsv, mode=0", "Parse and render sortable table with filter", "FileView.tsx:154, TextViews.tsx:CSV render + sorting", "app.spec.ts:826-831 sort & filter CSV", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G6", "CSV source view", "File is .csv/.tsv, mode=1", "Show CSV as code", "FileView.tsx:154, mode [1]", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G7", "HTML view", "File is .html/.htm, mode=0", "Render in iframe sandbox", "ikePreview: an image zooms, HTML runs without script, a file it cannot show offers to open it, and the panel closes", "chưa thấy test e2e riêng.", "2026-11-30, theo lựa chọn của anh: thêm test còn thiếu; test qua ngay, không lộ lỗi.", "Test: e2e mới. mock.ts: ảnh, HTML, file không xem được, log đổi trên đĩa, file cắt 2 MB. Không đổi code app.", "2026-11-30: anh duyệt.", []],
+["G8", "Diff unified view", "File is .patch/.diff, mode=0", "Show lines with added/removed coloring", "FileView.tsx:157, TextViews.tsx:157", "app.spec.ts:860-900 PDF test shows diff layout", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["G9", "Diff side-by-side view", "File is .patch/.diff, mode=1", "Two columns: old on left, new on right", "FileView.tsx:156, sideBySide function", "app.spec.ts:839 PDF test + preview.ts:143-173", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["H1", "Image fit to pane", "Image loaded, zoom=null", "Max width/height 100%", "ikePreview: an image zooms, HTML runs without script, a file it cannot show offers to open it, and the panel closes", "chưa thấy test e2e.", "2026-11-30, theo lựa chọn của anh: thêm test còn thiếu; test qua ngay, không lộ lỗi.", "Test: e2e mới. mock.ts: ảnh, HTML, file không xem được, log đổi trên đĩa, file cắt 2 MB. Không đổi code app.", "2026-11-30: anh duyệt.", []],
+["H2", "Image 100% zoom", "Click '100%' button", "setZoom(1)", "ikePreview: an image zooms, HTML runs without script, a file it cannot show offers to open it, and the panel closes", "chưa thấy test e2e.", "2026-11-30, theo lựa chọn của anh: thêm test còn thiếu; test qua ngay, không lộ lỗi.", "Test: e2e mới. mock.ts: ảnh, HTML, file không xem được, log đổi trên đĩa, file cắt 2 MB. Không đổi code app.", "2026-11-30: anh duyệt.", []],
+["H3", "Image zoom in", "Click + button", "setZoom(z => Math.min(16, z * 1.25))", "ikePreview: an image zooms, HTML runs without script, a file it cannot show offers to open it, and the panel closes", "chưa thấy test e2e.", "2026-11-30, theo lựa chọn của anh: thêm test còn thiếu; test qua ngay, không lộ lỗi.", "Test: e2e mới. mock.ts: ảnh, HTML, file không xem được, log đổi trên đĩa, file cắt 2 MB. Không đổi code app.", "2026-11-30: anh duyệt.", []],
+["H4", "Image zoom out", "Click − button", "setZoom(z => Math.max(0.1, z / 1.25))", "ikePreview: an image zooms, HTML runs without script, a file it cannot show offers to open it, and the panel closes", "chưa thấy test e2e.", "2026-11-30, theo lựa chọn của anh: thêm test còn thiếu; test qua ngay, không lộ lỗi.", "Test: e2e mới. mock.ts: ảnh, HTML, file không xem được, log đổi trên đĩa, file cắt 2 MB. Không đổi code app.", "2026-11-30: anh duyệt.", []],
+["H5", "Image checkerboard bg", "Image file opened", "Transparent checkerboard pattern", "MediaViews.tsx:19", "chưa thấy test e2e.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["I1", "PDF page thumbnails", "PDF file opened", "Display page thumbnails", "FileView.tsx:150 'PdfView bytes'", "app.spec.ts:839 'PDF page thumbnails'", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["I2", "PDF navigate pages", "Click thumbnail or nav", "PdfView handles page switching", "MediaViews.tsx PDF view", "chưa thấy test e2e.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["J1", "Log tail mode", "File is .log/.out, mode=0", "Show from end of file", "FileView.tsx:158, tail={mode===0}", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["J2", "Log from-start mode", "File is .log/.out, mode=1", "Show from beginning", "FileView.tsx:158, tail={mode===1}", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["J3", "Log level coloring", "Log file shown", "Color ERROR/WARN/INFO/DEBUG", "TextViews.tsx:26 LOG_CLASS", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["K1", "Diff file header", "Diff file shown", "Show '---' '+++' lines", "TextViews.tsx DIFF_CLASS['file']", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["K2", "Diff hunk header", "Diff file shown", "Show '@@' lines", "TextViews.tsx DIFF_CLASS['hunk']", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["K3", "Diff added lines", "Diff file shown", "Show '+' lines in green", "TextViews.tsx DIFF_CLASS['add']", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["K4", "Diff removed lines", "Diff file shown", "Show '-' lines in red", "TextViews.tsx DIFF_CLASS['del']", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["L1", "File tracking badge", "File opened in preview", "Show 'đang theo dõi' badge", "ikePreview follows the file on screen: a change on disk reads it again, and a file cut at 2 MB says so", "chưa thấy test e2e riêng.", "2026-11-30, theo lựa chọn của anh: thêm test còn thiếu; test qua ngay, không lộ lỗi.", "Test: e2e mới. mock.ts: ảnh, HTML, file không xem được, log đổi trên đĩa, file cắt 2 MB. Không đổi code app.", "2026-11-30: anh duyệt.", []],
+["L2", "Detect file change", "File modified on disk", "preview_stat polled every 1s", "FileView.tsx:54-57", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["L3", "Reload on change", "File change detected", "Call preview_read again", "ikePreview follows the file on screen: a change on disk reads it again, and a file cut at 2 MB says so", "chưa thấy test e2e riêng.", "2026-11-30, theo lựa chọn của anh: thêm test còn thiếu; test qua ngay, không lộ lỗi.", "Test: e2e mới. mock.ts: ảnh, HTML, file không xem được, log đổi trên đĩa, file cắt 2 MB. Không đổi code app.", "2026-11-30: anh duyệt.", []],
+["L4", "Stop polling when hidden", "Document becomes hidden", "Skip preview_stat call", "FileView.tsx:55 'if (document.hidden) return'", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["M1", "Open with editor", "Click 'Mở bằng…' button", "Show editor menu, pick app", "FileView.tsx:98-100, open_with invoke", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["M2", "Editor opens at line", "Editor app + line in path", "open_with passes :line:col to CLI", "open.rs:94-101 format at line/col", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["M3", "Reveal in finder", "Mac + click folder icon", "open_with with 'reveal' app", "FileView.tsx:107, open.rs:90", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["M4", "Reveal in explorer", "Windows/Linux + click folder icon", "open_with with 'reveal' app", "FileView.tsx:105-107", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["N1", "File too big for text", "preview_read returns text=null", "Show 'Nhị phân' view", "ikePreview: an image zooms, HTML runs without script, a file it cannot show offers to open it, and the panel closes", "open.rs test at line 203", "2026-11-30, theo lựa chọn của anh: thêm test còn thiếu; test qua ngay, không lộ lỗi.", "Test: e2e mới. mock.ts: ảnh, HTML, file không xem được, log đổi trên đĩa, file cắt 2 MB. Không đổi code app.", "2026-11-30: anh duyệt.", []],
+["N2", "Truncate large text", "File > 2 MB", "Show first 2 MB, truncated flag", "ikePreview follows the file on screen: a change on disk reads it again, and a file cut at 2 MB says so", "open.rs tests at line 195-205", "2026-11-30, theo lựa chọn của anh: thêm test còn thiếu; test qua ngay, không lộ lỗi.", "Test: e2e mới. mock.ts: ảnh, HTML, file không xem được, log đổi trên đĩa, file cắt 2 MB. Không đổi code app.", "2026-11-30: anh duyệt.", []],
+["N3", "Binary file indicator", "File is binary (NUL byte)", "Show 'Nhị phân' + size", "ikePreview: an image zooms, HTML runs without script, a file it cannot show offers to open it, and the panel closes", "Giữ: có test Rust.", "2026-11-30, theo lựa chọn của anh: thêm test còn thiếu; test qua ngay, không lộ lỗi.", "Test: e2e mới. mock.ts: ảnh, HTML, file không xem được, log đổi trên đĩa, file cắt 2 MB. Không đổi code app.", "2026-11-30: anh duyệt.", []],
+["O1", "Resize browser panel", "Drag left edge of panel", "usePanelWidth width state", "BrowserPanel.tsx:74, 211 maxWidth", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["O2", "Resize preview panel", "Drag left edge of panel", "usePanelWidth width state", "PreviewPanel.tsx:12", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["O3", "Close browser panel", "Click X button in toolbar", "onClose callback", "BrowserPanel.tsx:257-259", "app.spec.ts:5901 'Đóng trình duyệt'", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+["O4", "Close preview panel", "Click X button in toolbar", "onClose callback", "PreviewPanel.tsx:99", "chưa thấy test e2e riêng.", "2026-11-30: giữ.", "Không đổi.", "2026-11-30: anh duyệt.", []],
+];
+const PLAN = {"A1": "Verify invoke delay and concurrent navigations in flow A1 & A4", "A2": "Giữ: có test.", "A3": "Giữ: có test.", "A4": "Giữ: có test.", "B1": "Giữ: có test.", "B2": "Giữ: có test.", "B3": "Giữ: có test.", "B4": "Giữ: có test.", "B5": "Giữ: có test.", "C1": "Giữ: có test.", "C2": "Giữ: có test.", "C3": "Giữ: có test.", "C4": "Giữ: có test.", "D1": "Giữ: có test.", "D2": "Giữ: có test.", "E1": "Giữ: có test.", "E2": "Giữ: có test.", "E3": "Giữ: có test.", "E4": "Giữ: có test.", "F1": "Giữ: có test.", "F2": "Giữ: có test.", "F3": "Giữ: có test.", "F4": "Giữ: có test.", "F5": "Giữ: có test.", "F6": "Giữ: có test.", "G1": "Giữ: có test.", "G2": "Giữ: có test.", "G3": "Add e2e for JSON tree mode specific behavior", "G4": "Giữ: có test.", "G5": "Giữ: có test.", "G6": "Giữ: có test.", "G7": "Giữ: có test.", "G8": "Add explicit e2e test for diff unified view styling", "G9": "Add explicit e2e for diff side-by-side toggle", "H1": "Giữ: có test.", "H2": "Giữ: có test.", "H3": "Giữ: có test.", "H4": "Giữ: có test.", "H5": "Giữ: có test.", "I1": "Giữ: có test.", "I2": "Giữ: có test.", "J1": "Giữ: có test.", "J2": "Giữ: có test.", "J3": "Giữ: có test.", "K1": "Giữ: có test.", "K2": "Giữ: có test.", "K3": "Giữ: có test.", "K4": "Giữ: có test.", "L1": "Giữ: có test.", "L2": "Giữ: có test.", "L3": "Giữ: có test.", "L4": "Giữ: có test.", "M1": "Giữ: có test.", "M2": "Giữ: có test.", "M3": "Giữ: có test.", "M4": "Giữ: có test.", "N1": "Giữ: có test.", "N2": "Giữ: có test.", "N3": "Giữ: có test.", "O1": "Giữ: có test.", "O2": "Giữ: có test.", "O3": "Giữ: có test.", "O4": "Giữ: có test."};
+const ST = { none: "Chưa làm", wait: "Đã làm, chờ duyệt", ok: "Đã duyệt", off: "Lệch spec", redo: "Làm lại" };
+// status: approved (field 9) → ok; built (field 8) → wait; else none. Set by Claude in this file, not by the reader.
+const stOf = (r) => (r[8] ? "ok" : r[7] ? "wait" : "none");
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const root = document.getElementById("flowlist");
+function render() {
+  const f = document.getElementById("flt").value;
+  root.innerHTML = "";
+  for (const [g, title] of GROUPS) {
+    const rows = FLOWS.filter((r) => r[0].startsWith(g) && (!f || stOf(r) === f));
+    if (!rows.length) continue;
+    const d = document.createElement("details");
+    d.className = "grp";
+    d.open = !!f || g === "A";
+    d.innerHTML = `<summary>${esc(title)}<small>${rows.length} flow</small></summary>`;
+    for (const r of rows) {
+      const [id, name, trig, now, test, ask, done, changes, approved, img] = r;
+      const el = document.createElement("div");
+      el.className = "flow";
+      el.dataset.st = stOf(r);
+      el.id = "flow-" + id;
+      el.innerHTML = `<h4><code>${id}</code>${esc(name)}<span class="st">${ST[stOf(r)]}</span></h4>
+        <dl><dt>Kích hoạt</dt><dd>${esc(trig)}</dd><dt>Hiện tại</dt><dd>${esc(now)}</dd>
+        <dt>Test</dt><dd class="${test.startsWith("chưa thấy") ? "e2e-none" : ""}">${esc(test)}</dd>
+        ${done ? `<dt>Đã chốt</dt><dd class="chot">${esc(done)}</dd>` : `<dt>Cần chốt</dt><dd>${esc(ask)}</dd>`}
+        ${!changes && PLAN[id] ? `<dt>Kế hoạch</dt><dd>${esc(PLAN[id])}</dd>` : ""}${changes ? `<dt>Thay đổi</dt><dd>${esc(changes)}</dd>` : ""}${approved ? `<dt>Duyệt</dt><dd class="chot">${esc(approved)}</dd>` : ""}</dl>
+        ${img ? `<div class="ba">${img.map(([src, cap, label]) => `<figure><span class="tag">${esc(label)}</span><img src="${esc(src)}" alt="${esc(cap)}"><figcaption>${esc(cap)}</figcaption></figure>`).join("")}</div>` : ""}`;
+      d.append(el);
+    }
+    root.append(d);
+  }
+  const n = (k) => FLOWS.filter((r) => stOf(r) === k).length;
+  document.getElementById("cnt").textContent = `${FLOWS.length} flow · ${n("ok")} đã duyệt · ${n("wait")} chờ duyệt · ${n("off")} lệch · ${n("redo")} làm lại · ${n("none")} chưa làm`;
+}
+document.getElementById("flt").onchange = render;
+render();
+</script>
+</body>
+</html>

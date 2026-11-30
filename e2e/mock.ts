@@ -50,6 +50,10 @@ export type Fake = {
   pastSessions?: { sessionId: string; title: string; modified: number }[];
   /** Makes `git_switch` refuse with this message while there are changes. */
   switchBlocked?: string | null;
+  /** ikePreview's sample log text, its modified time (a change makes the panel read it again), and whether it was cut at 2 MB. */
+  previewLog?: string;
+  previewModified?: number;
+  previewTruncated?: boolean;
   /** Makes the background `git_fetch` fail with this message. */
   fetchError?: string | null;
   /** Makes `git_remote_branches` fail with this message. */
@@ -200,11 +204,13 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           csv: "repo,tokens\nnebula,182340\npulsar,96112\nbilling,301772\n",
           json: '{"name":"iketerm","scripts":{"dev":"vite"}}',
           patch: "--- a/x.ts\n+++ b/x.ts\n@@ -10,3 +10,4 @@\n keep\n-old line\n+new line\n+more\n end\n",
+          html: '<h1 id="t">Báo cáo</h1><script>parent.__pwned = 1</script>',
+          log: state.previewLog ?? "INFO start\nERROR boom\n",
         };
         const ext = a.path.split(".").pop();
-        return { size: (text[ext] ?? "").length, modified: 1, text: text[ext] ?? null, truncated: false };
+        return { size: (text[ext] ?? "").length, modified: state.previewModified ?? 1, text: text[ext] ?? null, truncated: ext === "log" && !!state.previewTruncated };
       },
-      preview_stat: () => 1,
+      preview_stat: () => state.previewModified ?? 1,
       // a one-page PDF (pdf.js mends its missing xref) and a 1×1 PNG
       preview_bytes: (a) => {
         const pdf =

@@ -874,6 +874,56 @@ test("ikePreview: a PDF with page thumbnails, a diff in two columns, a Markdown 
   await expect.poll(() => pane.getByRole("img", { name: "sơ đồ" }).evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1);
 });
 
+async function previewOf(page: Page, files: string[], fake: Fake = {}) {
+  const tabs = files.map((path, i) => ({ id: `p${i}`, path, line: null }));
+  await page.addInitScript((saved) => {
+    localStorage.setItem("iketerm.previewTabs", saved);
+    localStorage.setItem("iketerm.previewOpen", "1");
+  }, JSON.stringify({ tabs, active: "p0" }));
+  await boot(page, fake);
+  return page.getByRole("complementary", { name: "ikePreview" });
+}
+
+test("ikePreview: an image zooms, HTML runs without script, a file it cannot show offers to open it, and the panel closes", async ({ page }) => {
+  const pane = await previewOf(page, ["/r/app/shot.png", "/r/app/report.html", "/r/app/data.bin"]);
+  // image: 1 × 1, zoomed in from 100%, back to fit
+  await expect(pane.getByText("1 × 1")).toBeVisible();
+  const img = pane.getByRole("img", { name: "shot.png" });
+  await pane.getByRole("button", { name: "100%" }).click();
+  await pane.getByRole("button", { name: "Phóng to" }).click();
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.style.width)).toBe("1.25px");
+  await pane.getByRole("button", { name: "Thu nhỏ" }).click();
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.style.width)).toBe("1px");
+  await pane.getByRole("button", { name: "Vừa khung" }).click();
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.style.maxWidth)).toBe("100%");
+  // HTML: shown in a frame with no script
+  await pane.getByRole("tab", { name: "report.html" }).click();
+  await expect(pane.getByText(/Chạy trong khung cách ly: không script/)).toBeVisible();
+  await expect(pane.locator("iframe[title='HTML']")).toHaveAttribute("sandbox", "");
+  await expect(pane.frameLocator("iframe[title='HTML']").getByRole("heading", { name: "Báo cáo" })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
+  // a file it cannot show: open it with the default app or reveal it
+  await pane.getByRole("tab", { name: "data.bin" }).click();
+  await expect(pane.getByText("Không xem trước được loại file này")).toBeVisible();
+  await pane.getByRole("button", { name: "Mở bằng ứng dụng mặc định" }).click();
+  await pane.getByRole("button", { name: /^Hiện trong (Finder|thư mục)$/ }).first().click();
+  await expect.poll(async () => (await callsTo(page, "open_with")).map((c) => [c.args.text, c.args.with])).toEqual([
+    ["/r/app/data.bin", "default"],
+    ["/r/app/data.bin", "reveal"],
+  ]);
+  await pane.getByRole("button", { name: "Đóng ikePreview" }).click();
+  await expect(pane).toHaveCount(0);
+});
+
+test("ikePreview follows the file on screen: a change on disk reads it again, and a file cut at 2 MB says so", async ({ page }) => {
+  const pane = await previewOf(page, ["/r/app/run.log"], { previewTruncated: true } as any);
+  await expect(pane.getByText("đang theo dõi")).toBeVisible();
+  await expect(pane).toContainText("ERROR boom");
+  await expect(pane.getByText("chỉ hiện 2 MB đầu")).toBeVisible();
+  await setFake(page, { previewLog: "INFO start\nERROR boom\nWARN retry\n", previewModified: 2 });
+  await expect(pane).toContainText("WARN retry", { timeout: 5000 });
+});
+
 test("a click on a file path in a terminal offers the apps to open it with, at its line", async ({ page }) => {
   await boot(page);
   const id = await spawnedId(page);
