@@ -4,6 +4,7 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
 import { XIcon } from "lucide-react";
+import { tr } from "@/lib/i18n";
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
@@ -42,7 +43,7 @@ function CloseButton() {
     <DialogPrimitive.Close data-slot="dialog-close" asChild>
       <Button variant="ghost" className="absolute top-3 right-3 z-20" size="icon-sm">
         <XIcon />
-        <span className="sr-only">Close</span>
+        <span className="sr-only">{tr("Đóng")}</span>
       </Button>
     </DialogPrimitive.Close>
   );
@@ -141,7 +142,7 @@ function DialogFooter({
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close asChild>
-          <Button variant="outline">Close</Button>
+          <Button variant="outline">{tr("Đóng")}</Button>
         </DialogPrimitive.Close>
       )}
     </div>

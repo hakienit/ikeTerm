@@ -4370,7 +4370,7 @@ test("the Agents view's Run workflow button opens the run dialog on the repo", a
   await expect.poll(shadow).not.toBe("none");
   await dialog.evaluate((e) => (e.scrollTop = 0));
   await expect.poll(shadow).toBe("none");
-  await expect(dialog.getByRole("button", { name: "Close" })).toBeInViewport();
+  await expect(dialog.getByRole("button", { name: "Đóng", exact: true })).toBeInViewport();
   expect(
     await dialog.evaluate((e) => [e.style.getPropertyValue("--dialog-head"), e.style.getPropertyValue("--dialog-foot")].every((v) => parseFloat(v) > 40)),
   ).toBe(true);

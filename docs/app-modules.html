@@ -90,7 +90,7 @@ details.grp > summary small { color: var(--muted); font-weight: 400; margin-left
 <li><b>Chat, AskPanel</b>: đã nằm trong nhóm C của Agents view.</li>
 <li><b>QuickActions, Quota/Usage, UpdateBanner</b>: nhỏ, ít flow.</li>
 <li><b>Cài đặt chung</b> (Giao diện, Tài khoản, Tuỳ chọn): ít flow, làm khi cần.</li>
-<li><b><code>design-system/</code>, <code>ui/</code></b>: thành phần nội bộ, không có flow người dùng.</li>
+<li><b>design-system/, ui/</b>: không có flow người dùng; đã rà soát 2026-11-30. Sửa: nút ✕ của mọi hộp thoại đọc "Close" tiếng Anh cho trình đọc màn hình, giờ là "Đóng" theo ngôn ngữ app (<code>ui/dialog.tsx</code>); xoá <code>ui/tooltip.tsx</code> không chỗ nào dùng. Giữ: các phần phụ chưa dùng của thành phần shadcn (DialogTrigger, SelectGroup…), là phần chuẩn của thư viện. Mọi nút chỉ có biểu tượng đều đã có nhãn.</li>
 </ul>
 
 <h2>Thứ tự và lý do</h2>
