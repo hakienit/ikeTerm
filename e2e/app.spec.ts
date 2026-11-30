@@ -3325,6 +3325,24 @@ test("right-click offers Rename, and the sidebar row renames on double-click", a
   await expect(page.getByRole("textbox", { name: "Tên tab" })).toHaveCount(0);
 });
 
+test("a dialog with a field puts the keyboard in the field, not on its close button", async ({ page }) => {
+  await boot(page);
+  await panes(page).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Đổi tên tab" }).click();
+  await expect(page.getByRole("textbox", { name: "Tên tab" })).toBeFocused();
+  await page.keyboard.type("typed at once");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main section:visible [data-pane-header]")).toContainText("typed at once");
+});
+
+test("a damaged monitors.json does not blank the app, and is never overwritten", async ({ page }) => {
+  await boot(page, { monitorsJson: JSON.stringify({ monitors: "nope" }) });
+  await expect(page.getByRole("complementary")).toBeVisible();
+  await expect(page.getByText("monitors.json bị hỏng", { exact: false })).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await callsTo(page, "monitors_save")).toHaveLength(0);
+});
+
 test("a session saved with numbered titles opens with automatic names and no clash", async ({ page }) => {
   const tab = (title: string) => ({ title, command: [], repo: "/r/app", cwd: null, sessionId: null });
   await boot(page, { session: JSON.stringify({ tabs: [tab("Shell 4"), tab("Shell 2"), tab("Shell 3"), tab("Shell 4")], active: 0 }) });

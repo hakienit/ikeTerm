@@ -1,5 +1,18 @@
 // Run: node --experimental-strip-types src/lib/monitor.check.ts
-import { addToBatch, buildPrompt, byAuthor, cronMatches, defaultTemplate, diff, due, rollup, setPlatform, template, type Monitor } from "./monitor.ts";
+import {
+  addToBatch,
+  buildPrompt,
+  byAuthor,
+  cronMatches,
+  defaultTemplate,
+  diff,
+  due,
+  readSaved,
+  rollup,
+  setPlatform,
+  template,
+  type Monitor,
+} from "./monitor.ts";
 
 const none = { jira: null, sentry: null };
 
@@ -171,4 +184,23 @@ const b3 = addToBatch(b2.pending, [{ text: "c" }], bm, 61_000);
 eq([b1.flush, b2.flush, b3.flush, b3.pending.lines.length], [false, false, true, 3], "batch window");
 eq(addToBatch(undefined, [{ text: "a" }], jm, 0).flush, true, "no batching sends at once");
 eq(due(m("agent", "agent", {}), undefined, new Date()), false, "agent monitors never poll");
+
+// a saved file the views can trust: whole parts of the right shape, or nothing
+eq(readSaved("{}"), {}, "an empty object is fine");
+eq(readSaved(JSON.stringify({ monitors: [{ id: "a" }], events: [], pending: {} }))?.monitors, [{ id: "a" }], "a good file is kept");
+for (const bad of [
+  "{oops",
+  "null",
+  "[]",
+  '"x"',
+  '{"monitors":"nope"}',
+  '{"monitors":{}}',
+  '{"events":3}',
+  '{"inbox":null}',
+  '{"pending":[]}',
+  '{"snapshots":"x"}',
+  '{"monitors":[null]}',
+  '{"monitors":[{"name":"no id"}]}',
+])
+  eq(readSaved(bad), null, `damaged: ${bad}`);
 console.log("monitor ok");

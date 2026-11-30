@@ -10,6 +10,7 @@ import {
   diff,
   due,
   parseOutput,
+  readSaved,
   template,
   TOOL_NAME,
   type EventStatus,
@@ -82,10 +83,18 @@ export function useMonitors(
   const running = useRef(new Set<string>());
 
   useEffect(() => {
+    // Saving starts only after a good load: a damaged or unreadable file is left as it is, not overwritten with an empty one.
     invoke<string | null>("monitors_load")
-      .then((json) => json && setStore({ ...EMPTY, ...JSON.parse(json) }))
-      .catch(console.error)
-      .finally(() => (loaded.current = true));
+      .then((json) => {
+        const saved = json ? readSaved(json) : {};
+        if (!saved)
+          throw new Error(
+            tr("monitors.json bị hỏng, nên monitor chưa được nạp và file không bị ghi đè. Sửa hoặc xoá file ~/.iketerm/monitors.json rồi mở lại app."),
+          );
+        setStore({ ...EMPTY, ...saved } as Store);
+        loaded.current = true;
+      })
+      .catch((e) => toast.error(e instanceof Error ? e.message : tr("Không đọc được monitor: {error}", { error: String(e) })));
   }, []);
   const json = JSON.stringify(store);
   useEffect(() => {

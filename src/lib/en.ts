@@ -334,6 +334,9 @@ export const en: Record<string, string> = {
   "Đã chép câu trả lời.": "Answer copied.",
   "Không làm mới được hạn mức: {error}": "Could not refresh the quota: {error}",
   "Không lưu được monitor: {error}": "Could not save the monitors: {error}",
+  "Không đọc được monitor: {error}": "Could not read the monitors: {error}",
+  "monitors.json bị hỏng, nên monitor chưa được nạp và file không bị ghi đè. Sửa hoặc xoá file ~/.iketerm/monitors.json rồi mở lại app.":
+    "monitors.json is damaged, so the monitors were not loaded and the file was left as it is. Fix or delete ~/.iketerm/monitors.json and reopen the app.",
   "Không chép được: {error}": "Could not copy: {error}",
   "Ngắt dòng": "Wrap lines",
   "Ngắt dòng dài": "Wrap long lines",

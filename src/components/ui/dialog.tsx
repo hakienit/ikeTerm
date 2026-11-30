@@ -70,6 +70,7 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  onOpenAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
@@ -84,6 +85,19 @@ function DialogContent({
           className,
         )}
         {...props}
+        onOpenAutoFocus={(e) => {
+          onOpenAutoFocus?.(e);
+          if (e.defaultPrevented) return;
+          // The close button comes first in the header, so Radix would focus it. A dialog with a field wants the keyboard there.
+          const field =
+            e.currentTarget instanceof HTMLElement
+              ? e.currentTarget.querySelector<HTMLElement>("input:not([type=hidden]):not(:disabled), textarea:not(:disabled), select:not(:disabled)")
+              : null;
+          if (field) {
+            e.preventDefault();
+            field.focus();
+          }
+        }}
       >
         <CloseInHeader.Provider value={showCloseButton}>{children}</CloseInHeader.Provider>
         {/* Hidden by index.css when a header holds its own copy, which stays in view while the body scrolls. */}

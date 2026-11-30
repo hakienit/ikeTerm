@@ -535,3 +535,21 @@ export function addToBatch(p: Pending | undefined, lines: Line[], m: Monitor, no
   const pending = { since: p?.since ?? now, lines: [...(p?.lines ?? []), ...lines] };
   return { pending, flush: !m.batchSec || now - pending.since >= m.batchSec * 1000 };
 }
+
+/** The parts of a saved monitors.json, when every part has its shape; else null. A damaged file must not reach the views (one wrong-typed `monitors` blanked the whole app). */
+export function readSaved(json: string): Record<string, unknown> | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  const isMap = (x: unknown) => typeof x === "object" && x !== null && !Array.isArray(x);
+  if (!isMap(v)) return null;
+  const o = v as Record<string, unknown>;
+  for (const k of ["monitors", "events", "inbox"]) if (k in o && !Array.isArray(o[k])) return null;
+  for (const k of ["snapshots", "lastRun", "errors", "pending"]) if (k in o && !isMap(o[k])) return null;
+  const monitors = (o.monitors ?? []) as unknown[];
+  if (!monitors.every((m) => isMap(m) && typeof (m as { id?: unknown }).id === "string")) return null;
+  return o;
+}
