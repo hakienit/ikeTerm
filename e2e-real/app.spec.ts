@@ -1,6 +1,8 @@
 import { remote } from "webdriverio";
 import { expect } from "chai";
-import { existsSync } from "fs";
+import { existsSync, readFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 
 describe("ikeTerm app", () => {
   let browser: any;
@@ -41,117 +43,43 @@ describe("ikeTerm app", () => {
     }
   });
 
-  it("window opens with sidebar and search placeholder visible", async function () {
-    this.timeout(10000);
-
-    // Check sidebar exists and is displayed
+  it("window opens with sidebar and the quick-jump button", async function () {
+    this.timeout(30000);
     const sidebar = await browser.$("aside");
-    expect(await sidebar.isExisting()).to.be.true;
-    expect(await sidebar.isDisplayed()).to.be.true;
-
-    // Check search input with Vietnamese placeholder "Nhảy tới tab, phiên…" or English "Jump to tab, session…"
-    const searchInputVi = await browser.$('input[placeholder*="Nhảy"]');
-    const searchInputEn = await browser.$('input[placeholder*="Jump"]');
-    const hasSearch = (await searchInputVi.isExisting()) || (await searchInputEn.isExisting());
-    expect(hasSearch).to.be.true;
+    await sidebar.waitForDisplayed({ timeout: 20000 });
+    // The quick jump is a button, in Vietnamese or English.
+    const jump = await browser.$('//button[contains(., "Nhảy tới tab") or contains(., "Jump to")]');
+    expect(await jump.isExisting()).to.be.true;
   });
 
   it("Shell tab exists at start", async function () {
-    this.timeout(10000);
-    // Shell tab is opened by default; check for xterm terminal
-    const terminal = await browser.$(".xterm-screen");
-    expect(await terminal.isExisting()).to.be.true;
+    this.timeout(30000);
+    await (await browser.$(".xterm")).waitForExist({ timeout: 20000 });
   });
 
-  it("can run echo command in Shell tab and see output", async function () {
-    this.timeout(15000);
-
-    // Click on terminal to ensure focus
-    const terminal = await browser.$(".xterm-screen");
-    await terminal.click();
+  it("can run a command in the Shell tab", async function () {
+    this.timeout(30000);
+    // The terminal draws on a canvas (no text in the DOM), so the command writes a file the test reads.
+    const out = join(tmpdir(), `iketerm-e2e-${Date.now()}.txt`);
+    await (await browser.$(".xterm")).click();
     await browser.pause(500);
-
-    // Type the echo command and press Enter
-    await browser.keys(["e", "c", "h", "o", " ", "i", "k", "e", "t", "e", "r", "m", "-", "o", "k"]);
+    await browser.keys(`echo iketerm-ok > "${out}"`.split(""));
     await browser.keys(["Enter"]);
-
-    // Poll for output in xterm rows - look for "iketerm-ok" text
-    const maxRetries = 50;
-    let outputFound = false;
-
-    for (let i = 0; i < maxRetries; i++) {
-      try {
-        const rows = await browser.$$(".xterm-row");
-        if (rows.length > 0) {
-          let allText = "";
-          for (const row of rows) {
-            const text = await row.getText();
-            if (text) allText += text + " ";
-          }
-          if (allText.includes("iketerm-ok")) {
-            outputFound = true;
-            break;
-          }
-        }
-      } catch (e) {
-        // ignore errors during polling
-      }
-      await browser.pause(200);
+    let text = "";
+    for (let i = 0; i < 50 && !text.includes("iketerm-ok"); i++) {
+      await browser.pause(300);
+      // PowerShell writes UTF-16; dropping NULs reads both encodings.
+      if (existsSync(out)) text = readFileSync(out, "latin1").replace(/\0/g, "");
     }
-
-    expect(outputFound).to.be.true;
+    expect(text).to.include("iketerm-ok");
   });
 
-  it("Settings button opens and Framework section is visible", async function () {
-    this.timeout(10000);
-
-    // Find and click Settings button (can be in Vietnamese or English)
-    let settingsBtn = await browser.$('[aria-label="Cài đặt"]');
-    if (!(await settingsBtn.isExisting())) {
-      settingsBtn = await browser.$('[aria-label="Settings"]');
-    }
-    expect(await settingsBtn.isExisting()).to.be.true;
-    await settingsBtn.click();
-
-    // Wait for settings panel to open
-    await browser.pause(1500);
-
-    // Look for Framework section - try multiple selectors
-    // 1. By aria-label containing "Framework"
-    let found = false;
-    try {
-      const byAriaLabel = await browser.$('[aria-label*="Framework"]');
-      if (await byAriaLabel.isExisting()) {
-        found = true;
-      }
-    } catch (e) {
-      // continue
-    }
-
-    // 2. By text content containing "Framework"
-    if (!found) {
-      try {
-        const byXPath = await browser.$('xpath=//*[contains(text(), "Framework")]');
-        if (await byXPath.isExisting()) {
-          found = true;
-        }
-      } catch (e) {
-        // continue
-      }
-    }
-
-    // 3. Last resort: look for any element with Framework in class or data attribute
-    if (!found) {
-      try {
-        const byClass = await browser.$('[class*="framework"], [data-*="framework"]');
-        if (await byClass.isExisting()) {
-          found = true;
-        }
-      } catch (e) {
-        // continue
-      }
-    }
-
-    expect(found).to.be.true;
+  it("Settings opens with its Framework part", async function () {
+    this.timeout(30000);
+    const btn = await browser.$('//button[@aria-label="Cài đặt" or @aria-label="Settings"]');
+    await btn.click();
+    const page = await browser.$('//section[@aria-label="Cài đặt" or @aria-label="Settings"]');
+    await page.waitForDisplayed({ timeout: 10000 });
+    expect(await (await page.$('.//nav//button[contains(., "Framework")]')).isExisting()).to.be.true;
   });
 });

@@ -79,13 +79,26 @@ jobs:
             exit $TEST_RESULT
           '
 
+      # Says whether the app starts at all on the runner, apart from the driver.
+      - name: Start the app alone (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process "src-tauri\target\debug\iketerm.exe" -RedirectStandardError app-err.txt -RedirectStandardOutput app-out.txt -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { Write-Output "app exited with $($p.ExitCode)" } else { Write-Output "app still running"; Stop-Process -Id $p.Id }
+          Get-Content app-out.txt, app-err.txt -ErrorAction SilentlyContinue | Select-Object -Last 40
+          Get-ChildItem msedgedriver.exe -ErrorAction SilentlyContinue
+          (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" -ErrorAction SilentlyContinue).pv
+          & .\msedgedriver.exe --version
+
       - name: Run E2E tests (Windows)
         if: runner.os == 'Windows'
         env:
           APP_BINARY_PATH: ${{ github.workspace }}\src-tauri\target\debug\iketerm.exe
         shell: pwsh
         run: |
-          $driverProc = Start-Process tauri-driver -ArgumentList "--native-driver", "$PWD\msedgedriver.exe" -PassThru
+          $driverProc = Start-Process tauri-driver -ArgumentList "--native-driver", "$PWD\msedgedriver.exe" -RedirectStandardError driver-err.txt -PassThru
           # Wait for driver to be ready
           for ($i = 1; $i -le 30; $i++) {
             try {
@@ -105,6 +118,7 @@ jobs:
             $result = $LASTEXITCODE
           } finally {
             Stop-Process -Id $driverProc.Id -ErrorAction SilentlyContinue
+            Get-Content driver-err.txt -ErrorAction SilentlyContinue | Select-Object -Last 40
           }
           exit $result
 
