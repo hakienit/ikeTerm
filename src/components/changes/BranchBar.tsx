@@ -16,6 +16,7 @@ import {
   PencilLine,
   RefreshCw,
   Trash2,
+  TriangleAlert,
 } from "lucide-react";
 import { CompareDialog } from "@/components/changes/CompareDialog";
 import { RebaseDialog } from "@/components/changes/RebaseDialog";
@@ -66,12 +67,17 @@ export function BranchBar({ c }: { c: ChangesState }) {
   /** The branch the current one is rebased onto, while the rebase dialog is open. */
   const [rebaseOnto, setRebaseOnto] = useState<string | null>(null);
 
+  /** Why the last background fetch failed (offline, no access): the counts on Sync are then old. */
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  /** Why the remote branches could not be listed. */
+  const [remotesError, setRemotesError] = useState<string | null>(null);
   useEffect(() => {
     if (!path) return;
+    setFetchError(null);
     const fetch = () =>
       invoke("git_fetch", { path }).then(
-        () => c.setReload((n) => n + 1),
-        () => {},
+        () => (setFetchError(null), c.setReload((n) => n + 1)),
+        (e) => setFetchError(String(e)),
       );
     void fetch();
     const id = setInterval(fetch, FETCH_EVERY);
@@ -80,10 +86,30 @@ export function BranchBar({ c }: { c: ChangesState }) {
   }, [path]);
 
   if (!path) return null;
+  const ask = (text: string, okLabel: string) =>
+    confirmDialog(text, { title: tr("Rebase"), kind: "warning", okLabel, cancelLabel: tr("Hủy") }).catch(() => false);
+  const switched = (b: string) => () => toast.success(tr("Đã đổi sang {branch}.", { branch: b }));
+  /** Switches; when git refuses because uncommitted changes would be overwritten, offers to stash them first. */
+  const switchTo = (b: string) =>
+    act("switch", "git_switch", { branch: b }, switched(b), async (e) => {
+      if (!/would be overwritten|commit your changes or stash/i.test(e)) return void toast.error(e);
+      const ok = await confirmDialog(tr("Thay đổi chưa commit sẽ bị ghi đè khi đổi sang {branch}. Stash chúng rồi đổi?", { branch: b }), {
+        title: tr("Đổi branch"),
+        kind: "warning",
+        okLabel: tr("Stash rồi đổi"),
+        cancelLabel: tr("Hủy"),
+      }).catch(() => false);
+      if (ok && (await act("stash", "git_stash_push", { message: tr("Trước khi đổi sang {branch}", { branch: b }), untracked: true, stagedOnly: false })))
+        await act("switch", "git_switch", { branch: b }, switched(b));
+    });
   const pull = (how: PullHow | null) => act("pull", "git_pull", { how }, () => toast.success(tr("Đã pull.")));
   const push = () => act("push", "git_push", {}, () => toast.success(tr("Đã push.")));
   const loadRemotes = (open: boolean) => {
-    if (open) void invoke<string[]>("git_remote_branches", { path }).then(setRemotes, () => setRemotes([]));
+    if (open)
+      void invoke<string[]>("git_remote_branches", { path }).then(
+        (r) => (setRemotesError(null), setRemotes(r)),
+        (e) => (setRemotesError(String(e)), setRemotes([])),
+      );
   };
   async function pushForce() {
     const ok = await confirmDialog(
@@ -164,7 +190,7 @@ export function BranchBar({ c }: { c: ChangesState }) {
               {others.map((b) => (
                 <DropdownMenuItem
                   key={b}
-                  onSelect={() => void act("switch", "git_switch", { branch: b }, () => toast.success(tr("Đã đổi sang {branch}.", { branch: b })))}
+                  onSelect={() => void switchTo(b)}
                 >
                   {b}
                 </DropdownMenuItem>
@@ -216,7 +242,11 @@ export function BranchBar({ c }: { c: ChangesState }) {
                   {tr("Branch remote")}
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="max-h-80 overflow-y-auto">
-                  {remotes.length === 0 && <DropdownMenuItem disabled>{tr("Chưa có branch remote")}</DropdownMenuItem>}
+                  {remotes.length === 0 && (
+                    <DropdownMenuItem disabled>
+                      {remotesError ? tr("Không tải được branch remote: {error}", { error: remotesError }) : tr("Chưa có branch remote")}
+                    </DropdownMenuItem>
+                  )}
                   {remotes.length > 0 && <DropdownMenuLabel>{tr("Checkout thành branch local")}</DropdownMenuLabel>}
                   {remotes.map((r) => (
                     <DropdownMenuItem
@@ -285,6 +315,16 @@ export function BranchBar({ c }: { c: ChangesState }) {
             </DropdownMenu>
           )}
           <div className="ml-auto flex shrink-0 items-center">
+            {fetchError && (
+              <span
+                role="img"
+                aria-label={tr("Fetch lỗi: {error}", { error: fetchError })}
+                title={tr("Fetch nền lỗi, số cần kéo về / đẩy lên có thể đã cũ: {error}", { error: fetchError })}
+                className="mr-1.5 text-state-error"
+              >
+                <TriangleAlert className="size-3.5" />
+              </span>
+            )}
             {branches.upstream ? (
               <Button
                 variant="outline"
@@ -362,7 +402,11 @@ export function BranchBar({ c }: { c: ChangesState }) {
             variant="outline"
             size="xs"
             disabled={running !== null}
-            onClick={() => void act("abort", "git_rebase_abort", {}, () => toast.success(tr("Đã huỷ rebase.")))}
+            onClick={() =>
+              void ask(tr("Huỷ rebase và trả branch về trước khi rebase? Phần đã gỡ trong lúc rebase sẽ mất."), tr("Huỷ rebase")).then(
+                (ok) => ok && act("abort", "git_rebase_abort", {}, () => toast.success(tr("Đã huỷ rebase."))),
+              )
+            }
           >
             {tr("Huỷ rebase")}
           </Button>
@@ -371,7 +415,11 @@ export function BranchBar({ c }: { c: ChangesState }) {
             size="xs"
             disabled={running !== null}
             title={tr("Bỏ commit đang kẹt, đi tiếp")}
-            onClick={() => void act("skip", "git_rebase_skip", {})}
+            onClick={() =>
+              void ask(tr("Bỏ qua commit đang kẹt? Thay đổi của commit đó sẽ không có trong branch sau rebase."), tr("Bỏ qua commit")).then(
+                (ok) => ok && act("skip", "git_rebase_skip", {}),
+              )
+            }
           >
             {tr("Bỏ qua commit")}
           </Button>

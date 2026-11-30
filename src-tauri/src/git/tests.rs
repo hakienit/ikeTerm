@@ -145,3 +145,29 @@ fn worktree_include_copies_listed_files_without_overwriting_or_escaping() {
     assert!(!wt.join("missing").exists());
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn a_stash_is_found_by_its_hash_so_a_shifted_list_never_drops_the_wrong_one() {
+    let d = std::env::temp_dir().join(format!("iketerm-stash-hash-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    let p = d.to_str().unwrap().to_owned();
+    for a in [&["init", "-q"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"]] {
+        git(&p, a).unwrap();
+    }
+    fs::write(d.join("a.txt"), "0").unwrap();
+    git(&p, &["add", "."]).unwrap();
+    git(&p, &["commit", "-qm", "init"]).unwrap();
+    fs::write(d.join("a.txt"), "first").unwrap();
+    git_stash_push(p.clone(), Some("first".into()), false, false).unwrap();
+    let first = git_stash_list(p.clone()).unwrap()[0].hash.clone();
+    // another stash comes in: "first" is now stash@{1}, and index 0 is someone else's
+    fs::write(d.join("a.txt"), "second").unwrap();
+    git_stash_push(p.clone(), Some("second".into()), false, false).unwrap();
+    git_stash_drop(p.clone(), 0, Some(first.clone())).unwrap();
+    let left = git_stash_list(p.clone()).unwrap();
+    assert_eq!(left.iter().map(|s| s.message.as_str()).collect::<Vec<_>>(), ["second"]);
+    // a stash that is gone is refused, not swapped for another
+    assert!(git_stash_apply(p.clone(), 0, false, Some(first)).is_err());
+    fs::remove_dir_all(&d).unwrap();
+}

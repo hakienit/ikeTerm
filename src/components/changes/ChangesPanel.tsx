@@ -239,7 +239,8 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskCl
     }
   }
   /** Runs one git action. While it runs every action button is off; its error shows as a toast. True when it worked. */
-  async function act(label: string, cmd: string, args: Record<string, unknown>, done?: (out: unknown) => void): Promise<boolean> {
+  /** Runs a git command; its error is a toast, unless `fail` takes it. */
+  async function act(label: string, cmd: string, args: Record<string, unknown>, done?: (out: unknown) => void, fail?: (error: string) => void): Promise<boolean> {
     if (!path || running) return false;
     setRunning(label);
     try {
@@ -248,7 +249,8 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskCl
       done?.(out);
       return true;
     } catch (e) {
-      toast.error(String(e));
+      if (fail) fail(String(e));
+      else toast.error(String(e));
       return false;
     } finally {
       setRunning(null);

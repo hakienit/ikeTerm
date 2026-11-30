@@ -17,7 +17,7 @@ import type { ChangesState } from "@/components/changes/ChangesPanel";
 import { FileIcon, diffBody } from "@/components/changes/common";
 import { basename } from "@/lib/worktrees";
 
-type Stash = { index: number; message: string; branch: string; at: number };
+type Stash = { index: number; message: string; branch: string; at: number; hash: string };
 type StashFile = { path: string; added: number; removed: number };
 
 /** The dialog that stashes the worktree's changes: an optional name, untracked files along by default, or only what is staged. */
@@ -108,7 +108,7 @@ export function StashList({ c }: { c: ChangesState }) {
       okLabel: tr("Xoá stash"),
       cancelLabel: tr("Hủy"),
     });
-    if (ok) await act("drop", "git_stash_drop", { index: s.index }, () => toast.success(tr("Đã xoá stash.")));
+    if (ok) await act("drop", "git_stash_drop", { index: s.index, hash: s.hash }, () => toast.success(tr("Đã xoá stash.")));
   }
   async function showDiff(index: number, file: string) {
     try {
@@ -146,7 +146,7 @@ export function StashList({ c }: { c: ChangesState }) {
                 size="xs"
                 disabled={running !== null}
                 title={tr("Áp stash vào worktree, giữ stash")}
-                onClick={() => void act("apply", "git_stash_apply", { index: s.index, pop: false }, () => toast.success(tr("Đã apply stash.")))}
+                onClick={() => void act("apply", "git_stash_apply", { index: s.index, pop: false, hash: s.hash }, () => toast.success(tr("Đã apply stash.")))}
               >
                 Apply
               </Button>
@@ -155,7 +155,7 @@ export function StashList({ c }: { c: ChangesState }) {
                 size="xs"
                 disabled={running !== null}
                 title={tr("Áp stash vào worktree rồi xoá nó")}
-                onClick={() => void act("pop", "git_stash_apply", { index: s.index, pop: true }, () => toast.success(tr("Đã pop stash.")))}
+                onClick={() => void act("pop", "git_stash_apply", { index: s.index, pop: true, hash: s.hash }, () => toast.success(tr("Đã pop stash.")))}
               >
                 <ArchiveRestore data-icon="inline-start" />
                 Pop

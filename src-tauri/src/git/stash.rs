@@ -17,6 +17,8 @@ pub struct Stash {
     pub branch: String,
     /// When it was made, in ms since the epoch.
     pub at: u64,
+    /// Its commit: what apply, pop and drop check, since the index shifts.
+    pub hash: String,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -40,7 +42,7 @@ fn parse_subject(subject: &str) -> (String, String) {
 
 #[tauri::command(async)]
 pub fn git_stash_list(path: String) -> Result<Vec<Stash>, String> {
-    let out = git(&path, &["stash", "list", "--format=%gd%x1f%gs%x1f%ct"])?;
+    let out = git(&path, &["stash", "list", "--format=%gd%x1f%gs%x1f%ct%x1f%H"])?;
     Ok(out
         .lines()
         .filter_map(|line| {
@@ -48,7 +50,8 @@ pub fn git_stash_list(path: String) -> Result<Vec<Stash>, String> {
             let index = f.next()?.strip_prefix("stash@{")?.strip_suffix('}')?.parse().ok()?;
             let (branch, message) = parse_subject(f.next()?);
             let at = f.next()?.trim().parse::<u64>().ok()? * 1000;
-            Some(Stash { index, message, branch, at })
+            let hash = f.next()?.trim().to_owned();
+            Some(Stash { index, message, branch, at, hash })
         })
         .collect())
 }
@@ -111,11 +114,24 @@ pub fn git_stash_diff(path: String, index: u32, file: String) -> Result<String, 
 /// Applies a stash, and drops it too when `pop`. Git refuses when local edits would be overwritten, and keeps a
 /// stash whose pop stopped on conflicts: either way the stash stays.
 #[tauri::command(async)]
-pub fn git_stash_apply(path: String, index: u32, pop: bool) -> Result<(), String> {
-    git(&path, &["stash", if pop { "pop" } else { "apply" }, "-q", &stash_ref(index)]).map(|_| ())
+pub fn git_stash_apply(path: String, index: u32, pop: bool, hash: Option<String>) -> Result<(), String> {
+    let at = located(&path, index, hash)?;
+    git(&path, &["stash", if pop { "pop" } else { "apply" }, "-q", &at]).map(|_| ())
 }
 
 #[tauri::command(async)]
-pub fn git_stash_drop(path: String, index: u32) -> Result<(), String> {
-    git(&path, &["stash", "drop", "-q", &stash_ref(index)]).map(|_| ())
+pub fn git_stash_drop(path: String, index: u32, hash: Option<String>) -> Result<(), String> {
+    let at = located(&path, index, hash)?;
+    git(&path, &["stash", "drop", "-q", &at]).map(|_| ())
+}
+
+/// The stash's ref now. With its hash, the stash is found wherever it moved to, and refused when it is gone, so a list
+/// changed by another tab never makes the action hit another stash.
+fn located(path: &str, index: u32, hash: Option<String>) -> Result<String, String> {
+    let Some(hash) = hash else { return Ok(stash_ref(index)) };
+    git_stash_list(path.to_owned())?
+        .into_iter()
+        .find(|s| s.hash == hash)
+        .map(|s| stash_ref(s.index))
+        .ok_or_else(|| crate::lang::tr("Stash này không còn (danh sách đã đổi). Tải lại rồi thử lại.", "This stash is gone (the list changed). Reload and try again."))
 }

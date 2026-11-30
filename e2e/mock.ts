@@ -48,6 +48,12 @@ export type Fake = {
   worktreeDisk?: Record<string, number>;
   /** What `past_sessions_in` lists for any folder, before open sessions are left out. */
   pastSessions?: { sessionId: string; title: string; modified: number }[];
+  /** Makes `git_switch` refuse with this message while there are changes. */
+  switchBlocked?: string | null;
+  /** Makes the background `git_fetch` fail with this message. */
+  fetchError?: string | null;
+  /** Makes `git_remote_branches` fail with this message. */
+  remoteBranchesError?: string | null;
   /** What `git_remote_branches` answers; empty by default, so the dialog offers local branches. */
   remoteBranches?: string[];
   /** What `git_branches` answers. */
@@ -146,6 +152,14 @@ export async function installTauri(page: Page, fake: Fake = {}) {
     /** `finishDownload()` lets a held update download complete, so a test can look at the half-way state. */
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => (release = resolve));
+
+    /** Where a stash is now: by its hash when the page sends one (refused when gone), else by index. */
+    const stashAt = (a: any): number => {
+      if (!a.hash) return a.index;
+      const s = (state.stashes ?? []).find((x: any) => x.hash === a.hash);
+      if (!s) throw "Stash này không còn (danh sách đã đổi). Tải lại rồi thử lại.";
+      return s.index;
+    };
 
     const handlers: Record<string, (args: any) => unknown> = {
       load_config: () => ({
@@ -265,7 +279,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return "abc1234";
       },
       branch_sync: () => null,
-      git_remote_branches: () => state.remoteBranches ?? [],
+      git_remote_branches: () => {
+        if (state.remoteBranchesError) throw state.remoteBranchesError;
+        return state.remoteBranches ?? [];
+      },
       git_branches: () =>
         (state.branches ??= { current: "main", local: ["main", "t1"], merging: false, rebasing: false, upstream: "origin/main", ahead: 0, behind: 0 }),
       git_branch_create: (a) => {
@@ -331,7 +348,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       git_stash_push: (a) => {
         if (state.changes.length === 0) throw "Không có thay đổi để stash.";
         state.stashes = [
-          { index: 0, message: a.message ?? "WIP on main: abc123 x", branch: "main", at: Date.now() },
+          { index: 0, message: a.message ?? "WIP on main: abc123 x", branch: "main", at: Date.now(), hash: `s${Date.now()}` },
           ...(state.stashes ?? []).map((s: any) => ({ ...s, index: s.index + 1 })),
         ];
         state.changes = a.stagedOnly ? state.changes.filter((c: any) => !c.staged) : [];
@@ -341,12 +358,13 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       git_stash_diff: (a) => state.stashDiffs?.[`${a.index}:${a.file}`] ?? "",
       git_stash_apply: (a) => {
         if (state.stashBlocked) throw state.stashBlocked;
-        if (a.pop)
-          state.stashes = state.stashes.filter((s: any) => s.index !== a.index).map((s: any) => ({ ...s, index: s.index > a.index ? s.index - 1 : s.index }));
+        const at = stashAt(a);
+        if (a.pop) state.stashes = state.stashes.filter((s: any) => s.index !== at).map((s: any) => ({ ...s, index: s.index > at ? s.index - 1 : s.index }));
         return null;
       },
       git_stash_drop: (a) => {
-        state.stashes = state.stashes.filter((s: any) => s.index !== a.index).map((s: any) => ({ ...s, index: s.index > a.index ? s.index - 1 : s.index }));
+        const at = stashAt(a);
+        state.stashes = state.stashes.filter((s: any) => s.index !== at).map((s: any) => ({ ...s, index: s.index > at ? s.index - 1 : s.index }));
         return null;
       },
       git_branch_delete: (a) => {
@@ -354,6 +372,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return null;
       },
       git_switch: (a) => {
+        if (state.switchBlocked && state.changes.length > 0) throw state.switchBlocked;
         state.branches.current = a.branch;
         return null;
       },
@@ -366,7 +385,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         state.branches.merging = false;
         return null;
       },
-      git_fetch: () => null,
+      git_fetch: () => {
+        if (state.fetchError) throw state.fetchError;
+        return null;
+      },
       git_pull: (a) => {
         const b = state.branches;
         if (b?.ahead && b?.behind && !a.how) throw "fatal: Not possible to fast-forward, aborting.";

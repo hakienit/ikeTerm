@@ -1131,6 +1131,31 @@ test("the Changes panel stages, unstages and commits files", async ({ page }) =>
   expect((await callsTo(page, "git_unstage")).map((c) => c.args.files)).toEqual([["new.txt"]]);
 });
 
+test("a background fetch that fails shows a mark by Sync, and a remote list that fails says why", async ({ page }) => {
+  await boot(page, { changes: [{ path: "src/a.ts", status: "M" }], fetchError: "Could not resolve host: github.com", remoteBranchesError: "Permission denied (publickey)" });
+  await setFake(page, { branches: { current: "main", local: ["main"], merging: false, upstream: "origin/main", ahead: 0, behind: 0 } });
+  await openChanges(page);
+  await expect(page.getByRole("img", { name: "Fetch lỗi: Could not resolve host: github.com" })).toBeVisible();
+  await page.getByRole("button", { name: /^Branch hiện tại/ }).click();
+  await page.getByRole("menuitem", { name: "Branch remote" }).click();
+  await expect(page.getByRole("menu").last()).toContainText("Không tải được branch remote: Permission denied (publickey)");
+});
+
+test("switching branch over changes git would overwrite offers to stash them first", async ({ page }) => {
+  await boot(page, {
+    changes: [{ path: "src/a.ts", status: "M" }],
+    switchBlocked: "error: Your local changes to the following files would be overwritten by checkout:\n\tsrc/a.ts\nPlease commit your changes or stash them before you switch branches.",
+  });
+  await setFake(page, { branches: { current: "main", local: ["main", "side"], merging: false, upstream: "origin/main", ahead: 0, behind: 0 } });
+  await openChanges(page);
+  await page.getByRole("button", { name: /^Branch hiện tại/ }).click();
+  await page.getByRole("menuitem", { name: "side" }).click();
+  expect(await answer(page, true)).toContain("Stash chúng rồi đổi?");
+  await expect.poll(async () => (await callsTo(page, "git_stash_push")).map((c) => c.args.message)).toEqual(["Trước khi đổi sang side"]);
+  await expect.poll(async () => (await callsTo(page, "git_switch")).length).toBe(2);
+  await expect(page.getByText("Đã đổi sang side.")).toBeVisible();
+});
+
 test("discarding a file asks first, and push reports its result", async ({ page }) => {
   await boot(page, { changes: [{ path: "src/a.ts", status: "M" }] });
   await openChanges(page);
@@ -1450,7 +1475,15 @@ test("rebase plain or as a reordered plan, the rebasing note goes on or aborts, 
   const note = page.getByRole("status", { name: "Đang rebase" });
   await expect(note).toBeVisible({ timeout: 8000 });
   expect((await callsTo(page, "git_rebase")).at(-1)!.args.plan).toBe(null);
+  // skipping a commit and aborting both ask first
+  await note.getByRole("button", { name: "Bỏ qua commit" }).click();
+  expect(await answer(page, false)).toContain("Bỏ qua commit đang kẹt?");
+  expect(await callsTo(page, "git_rebase_skip")).toEqual([]);
   await note.getByRole("button", { name: "Huỷ rebase" }).click();
+  expect(await answer(page, false)).toContain("Phần đã gỡ trong lúc rebase sẽ mất.");
+  expect(await callsTo(page, "git_rebase_abort")).toEqual([]);
+  await note.getByRole("button", { name: "Huỷ rebase" }).click();
+  await answer(page, true);
   await expect(note).toHaveCount(0, { timeout: 8000 });
   // remote branches: check one out, delete one on the remote (asked)
   await branchMenu("Branch remote");
@@ -1549,6 +1582,25 @@ test("asking Claude to resolve conflicts in a worktree with no Claude tab opens 
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).slice(spawned).map((c) => c.args.command[0])).toContain("claude");
   await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data).join(""), { timeout: 10000 }).toContain("- src/a.ts");
   expect((await callsTo(page, "pty_write")).some((c) => c.args.data.includes("\r"))).toBe(false);
+});
+
+test("a stash is dropped by its own id, so a list changed behind the panel never drops another one", async ({ page }) => {
+  const st = (index: number, message: string, hash: string) => ({ index, message, branch: "main", at: Date.now(), hash });
+  await boot(page, { changes: [{ path: "src/a.ts", status: "M" }] });
+  await setFake(page, {
+    branches: { current: "main", local: ["main"], merging: false, upstream: "origin/main", ahead: 0, behind: 0 },
+    stashes: [st(0, "old work", "h-old")],
+  });
+  await openChanges(page);
+  const group = page.getByRole("region", { name: "Stash" });
+  await expect(group).toContainText("old work");
+  // another tab stashes: "old work" is now stash@{1}, the panel still shows it at 0
+  await setFake(page, { stashes: [st(0, "someone else", "h-new"), st(1, "old work", "h-old")] });
+  await group.getByRole("button", { name: "Xoá stash old work" }).click();
+  await answer(page, true);
+  await expect.poll(async () => (await callsTo(page, "git_stash_drop")).map((c) => c.args)).toEqual([{ path: "/r/app", index: 0, hash: "h-old" }]);
+  await expect(group).toContainText("someone else");
+  await expect(group).not.toContainText("old work");
 });
 
 test("Stash keeps the changes under a name, lists stashes by branch with their files and diffs, and applies, pops or drops them", async ({ page }) => {

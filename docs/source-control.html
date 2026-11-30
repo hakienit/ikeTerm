@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Source Control</title>
+<style>
+:root {
+  --bg: #fbfbfc; --fg: #17171b; --muted: #5d5d68; --line: #e3e3e8; --card: #ffffff;
+  --accent: #5b5bd6; --waiting: #b7791f; --busy: #2f9e62; --shell: #5b6ee1; --idle: #8a8a96;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f0f12; --fg: #ececf1; --muted: #9a9aa6; --line: #26262d; --card: #16161b;
+    --accent: #8b8cf6; --waiting: #f0a43a; --busy: #45c486; --shell: #7f8cf5; --idle: #8a8a96; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Geist", "Segoe UI", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 48px 16px 96px; }
+h1 { font-size: 34px; line-height: 1.2; margin: 0 0 8px; }
+h2 { font-size: 24px; margin: 56px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+h3 { font-size: 18px; margin: 28px 0 8px; }
+p, li { max-width: 72ch; }
+.lead { color: var(--muted); font-size: 18px; margin: 0 0 24px; }
+.mission { border-left: 3px solid var(--accent); padding: 12px 18px; background: var(--card); border-radius: 0 10px 10px 0; font-size: 18px; }
+nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 0; }
+nav a { color: var(--fg); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; background: var(--card); }
+nav a:hover { border-color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 16px 0; }
+.box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.box b { display: block; margin-bottom: 4px; }
+.box span { color: var(--muted); font-size: 14px; }
+figure { margin: 18px 0 8px; }
+figure img { width: 100%; height: auto; display: block; border-radius: 12px; border: 1px solid var(--line); }
+figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+ol.steps { padding-left: 22px; }
+ol.steps li { margin: 4px 0; }
+code { font: 0.9em ui-monospace, Menlo, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 12px 0; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
+.note { color: var(--muted); font-size: 14px; }
+.wrap { overflow-x: auto; }
+
+.flowbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 4px; }
+.flowbar select { font: inherit; font-size: 14px; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
+details.grp { border: 1px solid var(--line); border-radius: 12px; margin: 12px 0; background: var(--card); }
+details.grp > summary { cursor: pointer; padding: 12px 16px; font-weight: 600; font-size: 17px; }
+details.grp > summary small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+.flow { border-top: 1px solid var(--line); padding: 14px 16px; display: grid; gap: 6px; }
+.flow h4 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.flow h4 code { font-size: 12px; }
+.flow dl { margin: 0; display: grid; grid-template-columns: 96px 1fr; gap: 2px 12px; font-size: 14px; }
+.flow dt { color: var(--muted); }
+.flow dd { margin: 0; max-width: 78ch; }
+.flow .st { font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; }
+.flow dd.chot { color: var(--busy); }
+.flow[data-st="wait"] { box-shadow: inset 3px 0 var(--accent); }
+.flow[data-st="ok"] { box-shadow: inset 3px 0 var(--busy); }
+.flow[data-st="off"] { box-shadow: inset 3px 0 var(--waiting); }
+.flow[data-st="redo"] { box-shadow: inset 3px 0 #d6455d; }
+.ba { display: grid; gap: 12px; }
+.ba figure { margin: 4px 0; }
+.ba .tag { display: inline-block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 4px; }
+.e2e-none { color: var(--waiting); }
+@media (max-width: 640px) { .flow dl { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Source Control</h1>
+<p class="lead">Panel Changes của mỗi worktree: stage, commit, sync, branch, stash, history, so sánh, rebase, merge và conflict, tag. <a href="app-modules.html">← Tổng quan module</a></p>
+<div class="mission"><b>Sứ mệnh:</b> làm việc với git an toàn và rõ ràng: không mất thay đổi, mỗi lệnh phá huỷ đều hỏi, mỗi lỗi đều nói lý do.</div>
+<h2>Hiện trạng</h2>
+<ul>
+<li>Code ở <code>src/components/changes/</code> (ChangesPanel, FileList, BranchBar, History, StashList, CompareDialog, RebaseDialog, MergeView, ConflictList, OpenFile) và <code>src-tauri/src/git/</code>.</li>
+<li>Phần lớn flow đã có test e2e; lệnh phá huỷ chính (bỏ thay đổi, force push, xoá branch, xoá branch remote, drop stash, xoá tag) đã hỏi trước.</li>
+<li>Đáng chú ý: fetch nền và tải branch remote lỗi thì im lặng (B1, D3); drop stash theo số thứ tự có thể xoá nhầm khi danh sách đổi (F4); skip và huỷ rebase không hỏi (I4, I5); huỷ merge (E5) và revert (G7) đã hỏi sẵn; đổi branch khi còn thay đổi chỉ trả lỗi git (C1).</li>
+<li>Kế hoạch theo bước cũ: <a href="source-control-plan.html">source-control-plan.html</a>.</li>
+</ul>
+<h2 id="flows">Các flow</h2>
+<p>Mỗi flow: chốt spec, viết test trước, làm, chụp ảnh trước/sau có khung đỏ, anh duyệt, commit và push lên main. "Kế hoạch" là đề xuất của Claude, chờ anh chốt.</p>
+<div class="flowbar"><select id="flt" aria-label="Lọc theo trạng thái"><option value="">Tất cả</option><option value="none">Chưa làm</option><option value="wait">Chờ duyệt</option><option value="ok">Đã duyệt</option></select><span id="cnt" class="note"></span></div>
+<div id="flowlist"></div>
+</main>
+<script>
+const GROUPS = [["A", "Stage và commit"], ["B", "Sync: fetch, pull, push"], ["C", "Branch local"], ["D", "Branch remote"], ["E", "Conflict và merge"], ["F", "Stash"], ["G", "History"], ["H", "So sánh"], ["I", "Rebase"], ["J", "Tag"]];
+// [id, tên, kích hoạt, hiện tại, test, cần chốt, đã chốt, thay đổi, duyệt, ảnh]
+const FLOWS = [
+["A1", "Stage file", "\"Stage hết\", stage từng file", "Stage bằng git, không hỏi.", "the Changes panel stages, unstages and commits files", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["A2", "Bỏ stage", "\"Bỏ stage hết\", bỏ stage từng file", "Bỏ stage, không hỏi.", "the Changes panel stages, unstages and commits files", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["A3", "Stage từng hunk", "Nút stage/bỏ stage trên hunk trong diff", "git_stage_hunk (commit.rs:106).", "a hunk staged on its own…", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["A4", "Bỏ thay đổi một file", "Nút bỏ thay đổi trên file", "Hỏi “Bỏ mọi thay đổi … trả về bản ở HEAD?” / “Xóa file chưa theo dõi?” kèm “Không hoàn tác được.” trước khi bỏ.", "discarding a file asks first, and push reports its result", "Có cần thêm gì ngoài câu hỏi hiện có?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ. Đã có hỏi và test (agent quét code báo nhầm là thiếu).", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["A5", "Commit", "\"Commit {count} file\"", "git_commit với message đã nhập.", "the Changes panel stages, unstages and commits files", "Chặn message trống? Amend?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["B1", "Fetch tự động", "Chạy nền mỗi chu kỳ khi panel mở", "Fetch nền theo chu kỳ. Lỗi (mất mạng, sai quyền) hiện dấu ⚠ đỏ cạnh Sync, rê chuột xem lý do và biết số kéo về/đẩy lên có thể đã cũ; fetch được lại thì dấu mất.", "a background fetch that fails shows a mark by Sync, and a remote list that fails says why", "Báo khi fetch nền lỗi?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần).", "BranchBar.tsx: fetchError, dấu ⚠ (role img, aria-label “Fetch lỗi: …”). mock.ts: fetchError. en.ts: 2 câu. Test: e2e mới.", "2026-11-30: anh duyệt (một lần cho cả module).", [["assets/source-control/01-b1-fetch-before.png", "Trước: fetch lỗi không có dấu gì.", "Trước"], ["assets/source-control/01-b1-fetch.png", "Sau: dấu ⚠ cạnh Sync.", "Sau"]]],
+["B2", "Pull (hỏi khi rẽ nhánh)", "Sync khi behind", "Hỏi rebase hay merge khi hai bên rẽ, nhớ lựa chọn (BranchBar.tsx:109).", "the Sync button shows ahead and behind, pulls pushes, asks rebase or merge once branches split, and publishes new branch", "Nhớ lựa chọn theo repo hay toàn app?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["B3", "Push", "Sync khi ahead", "git_push; chưa có upstream thì push -u origin (commit.rs:82).", "the Sync button shows ahead and behind, pulls pushes, asks rebase or merge once branches split, and publishes new branch", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["B4", "Force push", "\"Push --force-with-lease\" trong menu", "Hỏi xác nhận trước (BranchBar.tsx:88).", "rebase plain or as a reordered plan, the rebasing note goes on or aborts, remote branches check out or go, force-with-lease asks, and tags are made, pushed and deleted", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["B5", "Sync hai chiều", "Sync khi vừa ahead vừa behind", "Pull rồi push; pull lỗi thì dừng.", "the Sync button shows ahead and behind, pulls pushes, asks rebase or merge once branches split, and publishes new branch", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["B6", "Publish branch", "Sync khi chưa có upstream", "push -u origin HEAD.", "the Sync button shows ahead and behind, pulls pushes, asks rebase or merge once branches split, and publishes new branch", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["C1", "Đổi branch", "\"Đổi sang <branch>\"", "git_switch. Git từ chối vì thay đổi chưa commit sẽ bị ghi đè thì hỏi “… Stash chúng rồi đổi?”; đồng ý thì stash (tên “Trước khi đổi sang {branch}”, kèm file chưa theo dõi) rồi đổi. Thay đổi không đụng nhau thì vẫn mang sang như git làm.", "switching branch over changes git would overwrite offers to stash them first", "Còn thay đổi thì đề nghị stash trước?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): chỉ hỏi khi git thật sự từ chối, không hỏi mỗi lần đổi branch có thay đổi.", "BranchBar.tsx: switchTo. ChangesPanel.tsx: act nhận fail để tự xử lỗi. mock.ts: switchBlocked. en.ts: 4 câu. Test: e2e mới.", "2026-11-30: anh duyệt (một lần cho cả module).", [["assets/source-control/03-c1-switch-before.png", "Trước: chỉ có thông báo lỗi của git.", "Trước"], ["assets/source-control/03-c1-switch.png", "Sau: đề nghị Stash rồi đổi.", "Sau"]]],
+["C2", "Tạo branch", "\"Tạo branch…\"", "Hộp nhập tên và gốc (branch hoặc hash), tạo rồi chuyển sang.", "the branch menu creates branch from chosen base, and deletes one only after warning when it holds unmerged commits", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["C3", "Đổi tên branch", "\"Đổi tên branch…\"", "Hộp nhập tên mới.", "(test đổi tên branch ở e2e/app.spec.ts, gọi branch_rename)", "Kiểm tên hợp lệ trước khi gửi?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ. Đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["C4", "Merge branch", "\"Merge <branch>\"", "git_merge; có conflict thì mở chế độ merge.", "the Changes panel switches branch, merges, and offers abort while merge has conflicts", "Hỏi trước khi merge?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["C5", "Xoá branch", "\"Xoá <branch>\"", "Hỏi, nói số commit chưa merge; còn commit chưa merge thì xoá force.", "the branch menu creates branch from chosen base, and deletes one only after warning when it holds unmerged commits", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["D1", "Checkout branch remote", "Menu \"Branch remote\" › tên", "Tạo branch local theo dõi remote (rebase.rs:118).", "rebase plain or as a reordered plan, the rebasing note goes on or aborts, remote branches check out or go, force-with-lease asks, and tags are made, pushed and deleted", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["D2", "Xoá branch remote", "\"Xoá trên remote\"", "Hỏi trước (BranchBar.tsx:100).", "rebase plain or as a reordered plan, the rebasing note goes on or aborts, remote branches check out or go, force-with-lease asks, and tags are made, pushed and deleted", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["D3", "Danh sách branch remote", "Mở menu \"Branch remote\"", "Tải khi mở menu. Lỗi thì menu ghi “Không tải được branch remote: {lý do}” thay vì “Chưa có branch remote”.", "a background fetch that fails shows a mark by Sync, and a remote list that fails says why", "Báo lỗi khi không tải được?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần).", "BranchBar.tsx: remotesError. mock.ts: remoteBranchesError. en.ts: 1 câu. Test: e2e mới (chung với B1).", "2026-11-30: anh duyệt (một lần cho cả module).", [["assets/source-control/02-d3-remote-before.png", "Trước: lỗi trông như không có branch remote.", "Trước"], ["assets/source-control/02-d3-remote.png", "Sau: nói lý do.", "Sau"]]],
+["E1", "Chọn một bên", "\"Của mình\" / \"Của họ\"", "Lấy cả file theo một bên (ConflictList.tsx:63).", "conflicted files group on top: mine or theirs settles one, merge finishes once none left, and Claude can be asked resolve them", "Hỏi trước khi bỏ bên kia?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["E2", "Merge 3 cột", "\"Mở merge 3 cột\"", "Chọn mình / họ / cả hai / sửa cho từng xung đột (MergeView.tsx).", "the three-column merge settles each conflict with mine, theirs, both or an edit, and saves the file staged only once all are picked", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["E3", "Lưu bản đã gỡ", "\"Lưu và stage\"", "Ghi file và stage, chỉ khi hết xung đột.", "the three-column merge settles each conflict with mine, theirs, both or an edit, and saves the file staged only once all are picked", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["E4", "Hoàn tất merge", "Nút hoàn tất khi hết file xung đột", "git_merge_continue.", "conflicted files group on top: mine or theirs settles one, merge finishes once none left, and Claude can be asked resolve them", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["E5", "Huỷ merge", "\"Abort\"", "Hỏi “Hủy merge và trả worktree về trước khi merge? Thay đổi đã sửa trong lúc merge sẽ mất.” rồi mới huỷ.", "the Changes panel switches branch, merges, and offers abort while merge has conflicts", "Hỏi trước khi huỷ khi đã gỡ được một phần?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ. Đã hỏi trước.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["E6", "Nhờ Claude gỡ", "\"Nhờ Claude gỡ\"", "Mở tab Claude ở worktree, dán prompt.", "asking Claude resolve conflicts…", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["F1", "Stash", "\"Stash…\"", "Hộp: tên (tuỳ chọn), kèm file chưa theo dõi, chỉ phần đã stage.", "Stash keeps the changes under a name, lists stashes by branch with their files and diffs, and applies, pops or drops them", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["F2", "Apply stash", "\"Apply\"", "Áp dụng, giữ stash.", "Stash keeps the changes under a name, lists stashes by branch with their files and diffs, and applies, pops or drops them", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["F3", "Pop stash", "\"Pop\"", "Áp dụng rồi xoá stash.", "Stash keeps the changes under a name, lists stashes by branch with their files and diffs, and applies, pops or drops them", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["F4", "Drop stash", "\"Drop\"", "Hỏi trước. Apply, Pop, Drop gửi kèm mã commit của stash; Rust tìm stash theo mã, danh sách đổi (stash ở tab khác) thì vẫn trúng stash đã chọn, stash không còn thì báo “Stash này không còn (danh sách đã đổi). Tải lại rồi thử lại.”", "a stash is dropped by its own id, so a list changed behind the panel never drops another one; Rust a_stash_is_found_by_its_hash_so_a_shifted_list_never_drops_the_wrong_one", "Xoá theo mã stash thay vì số thứ tự?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): áp cho cả Apply, Pop, Drop.", "stash.rs: Stash.hash, located(); git_stash_apply/drop nhận hash. repo_tests.rs: lời gọi cũ. StashList.tsx: gửi hash. mock.ts: stashAt. Test: e2e mới, test Rust mới; test stash cũ vẫn qua.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["F5", "Xem stash", "Bấm stash, bấm file", "Liệt kê file và diff của stash.", "Stash keeps the changes under a name, lists stashes by branch with their files and diffs, and applies, pops or drops them", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["G1", "History", "Tab History, \"All branches\"", "Tải 200 commit, cuộn thêm, có đồ thị.", "History lists the branch's commits with their graph, loads more on scroll, searches, shows a commit's files and diff, and offers copy, branch, explain and revert", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["G2", "Tìm trong history", "Ô tìm", "Lọc theo message, tác giả, đầu hash.", "History lists the branch's commits with their graph, loads more on scroll, searches, shows a commit's files and diff, and offers copy, branch, explain and revert", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["G3", "Chi tiết commit", "Bấm commit", "Message, tác giả, file, diff.", "History lists the branch's commits with their graph, loads more on scroll, searches, shows a commit's files and diff, and offers copy, branch, explain and revert", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["G4", "Copy hash", "Menu commit › Copy", "Chép hash.", "History lists the branch's commits with their graph, loads more on scroll, searches, shows a commit's files and diff, and offers copy, branch, explain and revert", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["G5", "Branch từ commit", "Menu commit › Tạo branch", "Mở hộp tạo branch với gốc là commit.", "History lists the branch's commits with their graph, loads more on scroll, searches, shows a commit's files and diff, and offers copy, branch, explain and revert", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["G6", "Giải thích commit", "Menu commit › Explain", "Mở tab Claude, dán prompt.", "History lists the branch's commits with their graph, loads more on scroll, searches, shows a commit's files and diff, and offers copy, branch, explain and revert", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["G7", "Revert commit", "Menu commit › Undo", "Hỏi “Tạo commit mới đảo ngược {hash} …?” rồi revert; xung đột thì tự abort và báo.", "History lists the branch's commits with their graph, loads more on scroll, searches, shows a commit's files and diff, and offers copy, branch, explain and revert", "Hỏi trước khi revert?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ. Đã hỏi trước.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["G8", "Blame", "Blame của file", "Ai sửa từng dòng, mở commit.", "blame names who changed each line and opens its commit, file history follows one file, and a branch compares with another like a pull request", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["G9", "Lịch sử một file", "History của file", "git log theo file, theo cả đổi tên.", "blame names who changed each line and opens its commit, file history follows one file, and a branch compares with another like a pull request", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["H1", "So sánh branch", "\"So sánh với…\"", "Hộp chọn branch, hiện ahead/behind và file.", "blame names who changed each line and opens its commit, file history follows one file, and a branch compares with another like a pull request", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["I1", "Rebase thường", "\"Rebase lên…\"", "Hộp rebase nói “Lịch sử của nhánh đổi: nếu đã push, cần Push --force-with-lease.”", "rebase plain or as a reordered plan, the rebasing note goes on or aborts, remote branches check out or go, force-with-lease asks, and tags are made, pushed and deleted", "Hỏi khi branch đã push?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ. Đã có lời nhắc.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["I2", "Rebase sắp xếp lại", "\"Sắp xếp lại\"", "pick/reword/squash/fixup/drop, kéo thứ tự.", "rebase plain or as a reordered plan, the rebasing note goes on or aborts, remote branches check out or go, force-with-lease asks, and tags are made, pushed and deleted", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["I3", "Tiếp tục rebase", "\"Continue\"", "git rebase --continue.", "rebase plain or as a reordered plan, the rebasing note goes on or aborts, remote branches check out or go, force-with-lease asks, and tags are made, pushed and deleted", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["I4", "Bỏ qua commit", "\"Skip\"", "Hỏi “Bỏ qua commit đang kẹt? Thay đổi của commit đó sẽ không có trong branch sau rebase.” rồi mới skip.", "rebase plain or as a reordered plan… (thêm phần hỏi skip và huỷ)", "Hỏi trước khi skip?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần).", "BranchBar.tsx: ask() trước git_rebase_skip. en.ts: 1 câu. Test: e2e rebase cũ thêm phần hỏi.", "2026-11-30: anh duyệt (một lần cho cả module).", [["assets/source-control/04-i4-skip-before.png", "Trước: bấm là skip ngay.", "Trước"], ["assets/source-control/04-i4-skip.png", "Sau: hỏi trước.", "Sau"]]],
+["I5", "Huỷ rebase", "\"Abort\"", "Hỏi “Huỷ rebase và trả branch về trước khi rebase? Phần đã gỡ trong lúc rebase sẽ mất.” rồi mới huỷ, cùng cách với huỷ merge (E5).", "rebase plain or as a reordered plan… (thêm phần hỏi huỷ)", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): thêm câu hỏi cho đồng bộ với huỷ merge (ngoài đề xuất ban đầu “Giữ”).", "BranchBar.tsx: ask() trước git_rebase_abort. en.ts: 2 câu. Test: e2e rebase cũ.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["J1", "Tạo tag", "Menu commit › tag", "Tag nhẹ hoặc có chú thích.", "rebase plain or as a reordered plan, the rebasing note goes on or aborts, remote branches check out or go, force-with-lease asks, and tags are made, pushed and deleted", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["J2", "Push tag", "Menu tag › Push", "git push tag.", "rebase plain or as a reordered plan, the rebasing note goes on or aborts, remote branches check out or go, force-with-lease asks, and tags are made, pushed and deleted", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+["J3", "Xoá tag", "Menu tag › Delete", "Hỏi xoá local hay cả remote.", "rebase plain or as a reordered plan, the rebasing note goes on or aborts, remote branches check out or go, force-with-lease asks, and tags are made, pushed and deleted", "Giữ như cũ?", "2026-11-30, theo đề xuất (anh cho làm liên tục, duyệt một lần): giữ, đã có test.", "Không đổi.", "2026-11-30: anh duyệt (một lần cho cả module).", []],
+];
+const PLAN = {"A1": "Giữ: có test.", "A2": "Giữ: có test.", "A3": "Giữ: có test.", "A4": "Giữ: đã hỏi và có test.", "A5": "Giữ: có test.", "B1": "Sửa: hiện dấu \"fetch lỗi\" nhỏ cạnh Sync, rê chuột xem lý do; không bật hộp lỗi.", "B2": "Giữ: có test.", "B3": "Giữ: có test.", "B4": "Giữ: có test.", "B5": "Giữ: có test.", "B6": "Giữ: có test.", "C1": "Sửa: còn thay đổi chưa commit thì hỏi Stash rồi đổi / Hủy.", "C2": "Giữ: có test.", "C3": "Giữ: đã có test.", "C4": "Giữ: có test.", "C5": "Giữ: có test.", "D1": "Giữ: có test.", "D2": "Giữ: có test.", "D3": "Sửa: lỗi thì hiện một dòng \"Không tải được branch remote: …\" trong menu.", "E1": "Giữ: có test.", "E2": "Giữ: có test.", "E3": "Giữ: có test.", "E4": "Giữ: có test.", "E5": "Giữ: đã hỏi trước.", "E6": "Giữ: có test.", "F1": "Giữ: có test.", "F2": "Giữ: có test.", "F3": "Giữ: có test.", "F4": "Sửa: apply/pop/drop kiểm mã commit của stash trước khi làm; lệch thì báo và tải lại.", "F5": "Giữ: có test.", "G1": "Giữ: có test.", "G2": "Giữ: có test.", "G3": "Giữ: có test.", "G4": "Giữ: có test.", "G5": "Giữ: có test.", "G6": "Giữ: có test.", "G7": "Giữ: đã hỏi trước.", "G8": "Giữ: có test.", "G9": "Giữ: có test.", "H1": "Giữ: có test.", "I1": "Giữ: đã có lời nhắc force push.", "I2": "Giữ: có test.", "I3": "Giữ: có test.", "I4": "Sửa: hỏi trước, nói commit nào sẽ bị bỏ.", "I5": "Sửa: hỏi trước khi huỷ, như huỷ merge.", "J1": "Giữ: có test.", "J2": "Giữ: có test.", "J3": "Giữ: có test."};
+const ST = { none: "Chưa làm", wait: "Đã làm, chờ duyệt", ok: "Đã duyệt", off: "Lệch spec", redo: "Làm lại" };
+// status: approved (field 9) → ok; built (field 8) → wait; else none. Set by Claude in this file, not by the reader.
+const stOf = (r) => (r[8] ? "ok" : r[7] ? "wait" : "none");
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const root = document.getElementById("flowlist");
+function render() {
+  const f = document.getElementById("flt").value;
+  root.innerHTML = "";
+  for (const [g, title] of GROUPS) {
+    const rows = FLOWS.filter((r) => r[0].startsWith(g) && (!f || stOf(r) === f));
+    if (!rows.length) continue;
+    const d = document.createElement("details");
+    d.className = "grp";
+    d.open = !!f || g === "A";
+    d.innerHTML = `<summary>${esc(title)}<small>${rows.length} flow</small></summary>`;
+    for (const r of rows) {
+      const [id, name, trig, now, test, ask, done, changes, approved, img] = r;
+      const el = document.createElement("div");
+      el.className = "flow";
+      el.dataset.st = stOf(r);
+      el.id = "flow-" + id;
+      el.innerHTML = `<h4><code>${id}</code>${esc(name)}<span class="st">${ST[stOf(r)]}</span></h4>
+        <dl><dt>Kích hoạt</dt><dd>${esc(trig)}</dd><dt>Hiện tại</dt><dd>${esc(now)}</dd>
+        <dt>Test</dt><dd class="${test.startsWith("chưa thấy") ? "e2e-none" : ""}">${esc(test)}</dd>
+        ${done ? `<dt>Đã chốt</dt><dd class="chot">${esc(done)}</dd>` : `<dt>Cần chốt</dt><dd>${esc(ask)}</dd>`}
+        ${!changes && PLAN[id] ? `<dt>Kế hoạch</dt><dd>${esc(PLAN[id])}</dd>` : ""}${changes ? `<dt>Thay đổi</dt><dd>${esc(changes)}</dd>` : ""}${approved ? `<dt>Duyệt</dt><dd class="chot">${esc(approved)}</dd>` : ""}</dl>
+        ${img ? `<div class="ba">${img.map(([src, cap, label]) => `<figure><span class="tag">${esc(label)}</span><img src="${esc(src)}" alt="${esc(cap)}"><figcaption>${esc(cap)}</figcaption></figure>`).join("")}</div>` : ""}`;
+      d.append(el);
+    }
+    root.append(d);
+  }
+  const n = (k) => FLOWS.filter((r) => stOf(r) === k).length;
+  document.getElementById("cnt").textContent = `${FLOWS.length} flow · ${n("ok")} đã duyệt · ${n("wait")} chờ duyệt · ${n("off")} lệch · ${n("redo")} làm lại · ${n("none")} chưa làm`;
+}
+document.getElementById("flt").onchange = render;
+render();
+</script>
+</body>
+</html>

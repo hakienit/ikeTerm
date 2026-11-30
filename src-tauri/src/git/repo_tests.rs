@@ -543,18 +543,18 @@ fn stash_lists_by_branch_shows_files_and_diffs_and_applies_pops_and_drops() {
 
     // apply keeps it, pop takes it, drop removes one
     run(&repo, &["switch", "-q", "main"]);
-    git_stash_apply(p.into(), 1, false).unwrap();
+    git_stash_apply(p.into(), 1, false, None).unwrap();
     assert_eq!(fs::read_to_string(repo.join("new.txt")).unwrap(), "fresh\n");
     assert_eq!(git_stash_list(p.into()).unwrap().len(), 2);
     // blocked by local edits: says so, keeps the stash
-    let err = git_stash_apply(p.into(), 1, true).unwrap_err();
+    let err = git_stash_apply(p.into(), 1, true, None).unwrap_err();
     assert!(!err.is_empty());
     assert_eq!(git_stash_list(p.into()).unwrap().len(), 2);
     run(&repo, &["checkout", "-q", "--", "."]);
     fs::remove_file(repo.join("new.txt")).unwrap();
-    git_stash_apply(p.into(), 1, true).unwrap();
+    git_stash_apply(p.into(), 1, true, None).unwrap();
     assert_eq!(git_stash_list(p.into()).unwrap().len(), 1);
-    git_stash_drop(p.into(), 0).unwrap();
+    git_stash_drop(p.into(), 0, None).unwrap();
     assert!(git_stash_list(p.into()).unwrap().is_empty());
     fs::remove_dir_all(&base).unwrap();
 }
