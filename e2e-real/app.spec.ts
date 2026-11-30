@@ -56,14 +56,15 @@ describe("ikeTerm app", () => {
   });
 
   it("can run a command in the Shell tab", async function () {
-    this.timeout(30000);
+    this.timeout(60000);
     // The terminal draws on a canvas (no text in the DOM), so the command writes a file the test reads.
     const out = join(tmpdir(), `iketerm-e2e-${Date.now()}.txt`);
     let text = "";
-    for (let i = 0; i < 60 && !text.includes("iketerm-ok"); i++) {
-      // the shell may not read input yet when the tab opens: type the command again every 6 s
-      if (i % 20 === 0) {
-        await (await browser.$(".xterm")).click();
+    for (let i = 0; i < 150 && !text.includes("iketerm-ok"); i++) {
+      // the shell may not read input yet when the tab opens: type the command again every 9 s, into xterm's own
+      // input (a click on the canvas does not always give it the focus)
+      if (i % 30 === 0) {
+        await browser.execute(() => (document.querySelector(".xterm-helper-textarea") as HTMLTextAreaElement | null)?.focus());
         await browser.keys(`echo iketerm-ok > "${out}"`.split(""));
         await browser.keys(["Enter"]);
       }
