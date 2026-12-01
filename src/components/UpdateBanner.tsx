@@ -4,6 +4,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { IS_DEV_APP } from "@/lib/dev";
 import { tr } from "@/lib/i18n";
 
 const RECHECK_MS = 6 * 60 * 60 * 1000;
@@ -16,6 +17,7 @@ export function UpdateBanner({ busyCount }: { busyCount: number }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (IS_DEV_APP) return; // the Dev app never replaces itself with a release
     // A failed check (offline, no release yet) stays silent; the next one retries.
     const run = () =>
       void check()

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { tr } from "@/lib/i18n";
+import { IS_DEV_APP } from "@/lib/dev";
 import { cn } from "@/lib/utils";
 import { type ClaudeAccount, type LoadedConfig } from "@/types";
 import { SettingRow, Card } from "./ui";
@@ -65,6 +66,18 @@ export function AccountsSection({ config, onSignIn, onSwitchAccount, onError }: 
       setImporting(null);
     }
   }
+  if (IS_DEV_APP)
+    return (
+      <Card>
+        <SettingRow
+          title={tr("Tài khoản Claude")}
+          description={tr("Bản Dev chỉ dùng tài khoản hệ thống (~/.claude). Không thêm hay chọn tài khoản khác.")}
+          keywords="account accounts login"
+        >
+          <span className="text-xs text-muted-foreground">{tr("Hệ thống")}</span>
+        </SettingRow>
+      </Card>
+    );
   return (
     <>
       <Card>

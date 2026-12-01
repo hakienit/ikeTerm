@@ -7,6 +7,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { ConfirmHost, confirmDialog } from "@/components/ConfirmHost";
 import { BrowserPanel } from "@/components/BrowserPanel";
 import { QuickActionsPanel, type QuickRun } from "@/components/QuickActionsPanel";
+import { IS_DEV_APP } from "@/lib/dev";
 import { actionsFor, fill, modeOf } from "@/lib/quickActions";
 import { PreviewPanel } from "@/components/preview/PreviewPanel";
 import { ChangesPanel } from "@/components/changes/ChangesPanel";
@@ -291,7 +292,7 @@ export default function App() {
 
   /** The account new Claude tabs run with right now: the chosen one while multiple accounts are on, else the system one. */
   function claudeAccountNow(): string | null {
-    return config?.claudeAccounts && config.claudeAccount ? config.claudeAccount : null;
+    return !IS_DEV_APP && config?.claudeAccounts && config.claudeAccount ? config.claudeAccount : null;
   }
 
   function addTab(preset: Preset, target: string | null = repo, cwd: string | null = null, configDir: string | null = null) {

@@ -88,9 +88,17 @@ pub fn launch_config_dir(is_claude: bool, enabled: bool, chosen: Option<&str>, d
     }
 }
 
+/// "ikeTerm Dev": the build for working on ikeTerm itself, which only uses the system account.
+pub fn is_dev_app(app: &AppHandle) -> bool {
+    app.config().identifier.ends_with(".dev")
+}
+
 /// Adds an empty account. The page then opens a tab that runs `claude auth login --claudeai` in it.
 #[tauri::command(async)]
 pub fn account_add(app: AppHandle) -> Result<String, String> {
+    if is_dev_app(&app) {
+        return Err(crate::lang::tr("Bản Dev chỉ dùng tài khoản hệ thống.", "The Dev app only uses the system account."));
+    }
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let system = app.path().home_dir().map_err(|e| e.to_string())?.join(".claude");
     Ok(new_profile(&profiles_dir(&app)?, &format!("{nanos:x}"), &system)?.display().to_string())

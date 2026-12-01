@@ -91,6 +91,9 @@ fn keychain_add(service: &str, value: &str) -> Result<(), String> {
 /// Copies profile `id` to `~/.iketerm/claude-profiles/<id>/home` with its token. Returns the new config dir.
 #[tauri::command(async)]
 pub fn device_import(app: AppHandle, id: String) -> Result<String, String> {
+    if crate::accounts::is_dev_app(&app) {
+        return Err(tr("Bản Dev chỉ dùng tài khoản hệ thống.", "The Dev app only uses the system account."));
+    }
     if !cfg!(target_os = "macos") {
         return Err(tr("Chỉ có trên macOS.", "macOS only."));
     }

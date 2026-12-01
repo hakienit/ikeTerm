@@ -40,6 +40,10 @@ export const en: Record<string, string> = {
   "Tài khoản": "Accounts",
   "Tài khoản Claude mà tab claude dùng.": "The Claude account claude tabs use.",
   "Nhiều tài khoản Claude": "Multiple Claude accounts",
+  "Tài khoản Claude": "Claude account",
+  "Bản Dev chỉ dùng tài khoản hệ thống (~/.claude). Không thêm hay chọn tài khoản khác.":
+    "The Dev app only uses the system account (~/.claude). No adding or choosing other accounts.",
+  "Hệ thống": "System",
   "Chọn tài khoản cho từng tab claude. Chưa mở: hiện ikeTerm dùng tài khoản hệ thống (~/.claude).":
     "Pick an account for each claude tab. Not on yet: ikeTerm uses the system account (~/.claude) for now.",
   "Tài khoản tìm thấy": "Accounts found",

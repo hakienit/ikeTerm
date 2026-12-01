@@ -1,0 +1,5 @@
+{
+  "productName": "ikeTerm Dev",
+  "identifier": "vn.ikeha.iketerm.dev",
+  "bundle": { "createUpdaterArtifacts": false }
+}
