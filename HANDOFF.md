@@ -1,5 +1,7 @@
 # Handoff: ikeTerm (cập nhật 2026-11-30)
 
+**v0.0.5 (2026-12-01):** phát hành có Linear (lần 1 đọc, lần 2 ghi), sửa trắng màn hình khi chọn workflow cũ đã xong và khung bắt lỗi toàn app, lỗi History hiện stash, thẻ flow tràn viền, đồng hồ idle của agent.
+
 **v0.0.4 (2026-12-01):** bản phát hành có 8 lỗi QA đã sửa (hộp thoại, file lưu hỏng, panel Thay đổi, thẻ Agents), lỗi `target=_blank` của Browser, ikeTerm Dev và cổng điều khiển Dev (cổng chỉ có ở bản debug `.dev`, không có trong release). Người dùng tự test sau khi release; tự cập nhật từ 0.0.3 lên 0.0.4 đã được người dùng thử thật: thấy banner sau khi mở lại app và cập nhật thành công. Lưu ý: app chỉ kiểm cập nhật lúc khởi động và mỗi 6 giờ, chưa có nút "Kiểm tra cập nhật" bấm tay.
 
 **Linear lần 2, ghi (2026-12-01):** dùng lại hai hộp thoại có sẵn. `Ref` có thêm `kind: "linear"` (`tracker.ts`): đóng ticket (đọc trạng thái của team, tìm trạng thái đích theo tên trước, rồi comment `commentCreate`, rồi `issueUpdate`; không ghi gì nếu không có trạng thái đó) và đặt trạng thái khi kéo thẻ sang cột có "đặt trạng thái". Vẫn dưới công tắc "Cho ikeTerm đặt trạng thái" (mặc định tắt) và hộp xác nhận. `IKE-77` trông như khóa Jira, nên nguồn Linear được nhớ trong kho giao việc (`ticketSource`, ghi khi giao issue Linear, `refFor`). Có test cho đóng, đặt trạng thái, trạng thái không tồn tại, comment bị từ chối (`tracker.check.ts`, `linear.check.ts`). Chưa thử ghi trên Linear thật (chưa có issue thử). Giới hạn: khóa trùng giữa Jira và Linear dùng nguồn đã nhớ gần nhất.
