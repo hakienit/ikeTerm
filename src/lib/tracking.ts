@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { agentPid } from "@/lib/attach";
+import { statusSince } from "@/lib/statusSince";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentInfo, ShellInfo, Tab, TabUsage, WorktreeStatus, Activity, ListeningPort, BackgroundSession } from "@/types";
 
@@ -73,7 +74,7 @@ export function useAgents(tabs: Tab[]): Record<string, AgentInfo> {
         // ponytail: `since` is the first poll that saw the status, so it restarts at app launch and is up to one poll late.
         for (const t of live) {
           const info = byPid[agentPid(t)!];
-          if (info) next[t.id] = { ...info, since: prev[t.id]?.status === info.status ? prev[t.id].since : now };
+          if (info) next[t.id] = { ...info, since: statusSince(prev[t.id], info, now) };
         }
         return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
       });
