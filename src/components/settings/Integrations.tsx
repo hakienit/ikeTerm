@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { type LoadedConfig } from "@/types";
+import { linearError, linearSecret, linearViewerRequest, parseLinearViewer } from "@/lib/linear";
+import { linearKeyChanged } from "@/lib/useLinearKey";
 import { jiraSecret, sentrySecret, type JiraConfig, type SentryConfig } from "@/lib/monitor";
 import { Segmented } from "@/components/ui/segmented";
 import { SettingRow, Card, Query } from "./ui";
@@ -58,11 +60,96 @@ function TrackerState({ on, label }: { on: boolean | null; label?: string }) {
 
 /** Trackers that are only announced for now (PLAN §13.1): no connect step, no token, no API call. */
 const SOON: [string, string][] = [
-  ["Linear", "Issue của Linear vào Hộp thư và bảng Task."],
   ["Bitbucket", "Pull request và pipeline của Bitbucket cho monitor."],
   ["Datadog", "Cảnh báo và lỗi của Datadog thành sự kiện monitor."],
   ["Slack", "Tin nhắc tới bạn trong các kênh đã chọn."],
 ];
+
+/** The Linear API key (a personal key from Linear › Settings › API): it goes straight to the keychain and is tried with one `viewer` call. */
+function LinearSettings() {
+  const [key, setKey] = useState("");
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    invoke<boolean>("secret_exists", { name: linearSecret }).then(setSaved, () => setSaved(false));
+  }, []);
+  async function save() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      if (key.trim()) {
+        await invoke("secret_set", { name: linearSecret, value: key.trim() });
+        setKey("");
+        setSaved(true);
+        linearKeyChanged();
+      }
+      const req = linearViewerRequest();
+      const out = await invoke<{ code: number | null; stdout: string }>("monitor_exec", { cwd: null, ...req, timeoutSecs: 20 });
+      const name = out.code === 0 ? parseLinearViewer(out.stdout) : null;
+      setMessage(
+        name
+          ? { ok: true, text: tr("Kết nối được, đăng nhập là {name}.", { name }) }
+          : { ok: false, text: tr("Linear từ chối: {detail}", { detail: linearError(out.stdout) ?? (out.stdout.slice(0, 200) || `exit ${out.code}`) }) },
+      );
+    } catch (e) {
+      setMessage({ ok: false, text: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove() {
+    try {
+      await invoke("secret_delete", { name: linearSecret });
+      setSaved(false);
+      setMessage(null);
+      linearKeyChanged();
+    } catch (e) {
+      setMessage({ ok: false, text: String(e) });
+    }
+  }
+  return (
+    <Card title="Linear" status={<TrackerState on={saved} />}>
+      <SettingRow
+        htmlFor="set-linear-key"
+        title="API key"
+        description={
+          saved
+            ? tr("Đã lưu. Nhập key mới để thay.")
+            : tr("Tạo ở Linear › Settings › Account › Security & access › Personal API keys. Lưu vào Keychain, ikeTerm không hiện lại key.")
+        }
+        keywords="linear api key token keychain"
+      >
+        <Input
+          id="set-linear-key"
+          type="password"
+          autoComplete="off"
+          className="w-72"
+          value={key}
+          placeholder={saved ? "••••••••" : "lin_api_…"}
+          onChange={(e) => setKey(e.target.value)}
+        />
+      </SettingRow>
+      <SettingRow
+        title={tr("Lưu và thử kết nối")}
+        description={message?.text ?? tr("Gọi viewer để kiểm tra key. Chỉ đọc issue giao cho bạn.")}
+        keywords="linear test"
+      >
+        <div className="flex gap-2">
+          {saved && (
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void remove()}>
+              {tr("Xóa key")}
+            </Button>
+          )}
+          <Button type="button" size="sm" disabled={busy || (!key.trim() && !saved)} onClick={() => void save()}>
+            {busy ? <LoaderCircle className="animate-spin" /> : message?.ok ? <Check /> : null}
+            {tr("Lưu")}
+          </Button>
+        </div>
+      </SettingRow>
+    </Card>
+  );
+}
 
 /** Jira site and token for monitors, and whether glab and gh are signed in. The token goes straight to the keychain. */
 export function Integrations({
@@ -210,6 +297,7 @@ export function Integrations({
               </Button>
             </SettingRow>
           </Card>
+          <LinearSettings />
           <SentrySettings config={config} onSaved={onSaved} />
           <GitLabSettings status={tools.glab} onStatus={(s) => setTools((x) => ({ ...x, glab: s }))} />
           <Card title={tr("Ghi lên tracker")}>

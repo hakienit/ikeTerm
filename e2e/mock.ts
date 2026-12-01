@@ -92,6 +92,8 @@ export type Fake = {
   exec?: Record<string, unknown>;
   /** Commands (a regex over the joined command line) that fail, with what they print on stderr. */
   execFail?: Record<string, string>;
+  /** Names of the secrets saved in the keychain: `secret_exists` answers from this list, `secret_set` and `secret_delete` change it. */
+  secrets?: string[];
   /** What `monitors_load` returns. */
   monitorsJson?: string | null;
   /** Browser tab id -> the URL its webview shows, for `browser_url`. */
@@ -558,9 +560,15 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           { host: "gitlab.example.com", user: "ike", error: null },
         ],
       }),
-      secret_exists: () => false,
-      secret_set: () => null,
-      secret_delete: () => null,
+      secret_exists: (a) => (state.secrets ?? []).includes(a.name),
+      secret_set: (a) => {
+        state.secrets = [...(state.secrets ?? []).filter((n) => n !== a.name), a.name];
+        return null;
+      },
+      secret_delete: (a) => {
+        state.secrets = (state.secrets ?? []).filter((n) => n !== a.name);
+        return null;
+      },
       set_lang: () => null,
       set_dock_icon: () => null,
       tab_usage: (a) => Object.fromEntries(a.pids.filter((p: number) => state.tabUsage[p]).map((p: number) => [p, state.tabUsage[p]])),

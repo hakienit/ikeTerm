@@ -3,9 +3,10 @@
 // Pure code, no Tauri: src/lib/monitor.check.ts runs it under node.
 
 import type { GiveHow, WorkflowChoice } from "./assign.ts";
+import { linearError, linearListRequest, parseLinearIssues } from "./linear.ts";
 
 export type MonitorKind = "issue" | "review" | "ci" | "error" | "local" | "cron" | "agent" | "custom";
-export type MonitorTool = "jira" | "gitlab" | "github" | "sentry" | "cron" | "shell" | "agent";
+export type MonitorTool = "jira" | "linear" | "gitlab" | "github" | "sentry" | "cron" | "shell" | "agent";
 
 export type Monitor = {
   id: string;
@@ -151,6 +152,26 @@ const jiraIssues: Template = {
       url: jira ? `https://${jira.host}/browse/${i.key}` : undefined,
       author: i.fields.reporter?.emailAddress ?? i.fields.reporter?.name ?? i.fields.reporter?.displayName,
     })),
+  wants: (c, m) => (c.from === null ? events(m).has("new") : events(m).has("status")),
+  describe: (c) =>
+    c.from === null ? tr("Mới: {title} [{state}]", { title: c.item.title, state: c.item.state }) : `${c.item.title}: ${c.from} → ${c.item.state}`,
+};
+
+/** Linear: the issues assigned to the user that are not done or canceled; a new one or a changed state is an event. */
+const linearIssues: Template = {
+  requests: () => [linearListRequest("assigned")],
+  items: ([out]) => {
+    const text = JSON.stringify(out);
+    const problem = linearError(text);
+    if (problem) throw new Error(problem);
+    return parseLinearIssues(text).map((i) => ({
+      id: i.key,
+      state: i.state,
+      title: `${i.key} ${i.title}`,
+      url: i.url || undefined,
+      author: i.assignee || undefined,
+    }));
+  },
   wants: (c, m) => (c.from === null ? events(m).has("new") : events(m).has("status")),
   describe: (c) =>
     c.from === null ? tr("Mới: {title} [{state}]", { title: c.item.title, state: c.item.state }) : `${c.item.title}: ${c.from} → ${c.item.state}`,
@@ -441,6 +462,7 @@ export function template(m: Pick<Monitor, "kind" | "tool" | "params">): Template
   const key = `${m.tool}:${m.kind}`;
   const t = {
     "jira:issue": jiraIssues,
+    "linear:issue": linearIssues,
     "gitlab:issue": gitlabIssues,
     "gitlab:review": gitlabReview,
     "gitlab:ci": gitlabCi,
@@ -478,6 +500,7 @@ export function buildPrompt(m: Monitor, lines: Line[], source: string, project: 
 
 export const TOOL_NAME: Record<MonitorTool, string> = {
   jira: "Jira",
+  linear: "Linear",
   gitlab: "GitLab",
   github: "GitHub",
   sentry: "Sentry",

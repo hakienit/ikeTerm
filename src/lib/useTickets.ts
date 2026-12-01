@@ -14,7 +14,9 @@ import {
   type TicketScope,
   type TicketSource,
 } from "@/lib/tickets";
+import { linearError } from "@/lib/linear";
 import { ticketRef } from "@/lib/trace";
+import { useLinearKey } from "@/lib/useLinearKey";
 import { envOf, execIn } from "@/lib/useJobTrace";
 
 const MAX_REPOS = 12;
@@ -50,6 +52,7 @@ export function useTickets({
   monitors: Monitor[];
   lastRun: Record<string, number>;
 }) {
+  const linear = useLinearKey();
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -112,6 +115,22 @@ export function useTickets({
         })(),
       );
     }
+    if (linear) {
+      jobs.push(
+        (async () => {
+          try {
+            const req = listRequest("linear", { jira: null, host: null }, scope);
+            if (!req) return;
+            const out = await run(repos[0] ?? "", req);
+            const problem = linearError(out);
+            if (problem) throw new Error(problem);
+            found.push(...parseList("linear", { jira: null, host: null }, out, null));
+          } catch (e) {
+            errs.push(`Linear: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        })(),
+      );
+    }
     await Promise.all(jobs);
     if (mine !== token.current) return; // a newer read has started
     // a ticket read twice (gh re-reads earlier pages) is listed once
@@ -121,7 +140,7 @@ export function useTickets({
     setErrors(errs);
     setAt(Date.now());
     setLoading(false);
-  }, [reposKey, jira, scope, pages]);
+  }, [reposKey, jira, linear, scope, pages]);
 
   useEffect(() => {
     if (active) void load();

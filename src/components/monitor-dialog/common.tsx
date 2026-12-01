@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 
 /** Kinds in the order the dialog shows them; the last three come later. */
 export const KINDS: { id: MonitorKind | "error" | "local" | "agent"; desc: string; tools: MonitorTool[]; soon?: boolean }[] = [
-  { id: "issue", desc: "Assign cho tôi, đổi status (Reopened, To Do), comment mới.", tools: ["jira", "gitlab", "github"] },
+  { id: "issue", desc: "Assign cho tôi, đổi status (Reopened, To Do), comment mới.", tools: ["jira", "linear", "gitlab", "github"] },
   { id: "review", desc: "Tôi được giao review, comment mới, approve hay yêu cầu sửa.", tools: ["gitlab", "github"] },
   { id: "ci", desc: "Pipeline MR fail/pass, MR merged, pipeline nhánh đích pass (đã deploy).", tools: ["gitlab", "github"] },
   { id: "cron", desc: "Gửi prompt cố định theo giờ, kèm output của một lệnh nếu muốn.", tools: ["cron"] },
@@ -46,6 +46,11 @@ export function eventChoices(kind: MonitorKind, tool: MonitorTool): [string, str
       ["new", tr("Tôi được giao review"), "", true],
       ...(tool === "gitlab" ? ([["comment", tr("Comment mới"), "", true]] as [string, string, string, boolean][]) : []),
       ["status", tr("Đổi trạng thái review hoặc merge"), "", true],
+    ];
+  if (tool === "linear")
+    return [
+      ["new", tr("Issue mới assign cho tôi"), "", true],
+      ["status", tr("Đổi status"), tr("Todo → In Progress, In Review → Done…"), true],
     ];
   if (tool === "jira")
     return [

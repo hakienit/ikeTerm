@@ -59,6 +59,7 @@ export const KIND_META: Record<MonitorKind | "error" | "local" | "agent", { labe
 };
 export const TOOL_COLOR: Record<MonitorTool, string> = {
   jira: "var(--kind-issue)",
+  linear: "var(--kind-issue)",
   gitlab: "var(--kind-ci)",
   github: "var(--tool-github)",
   sentry: "var(--kind-error)",

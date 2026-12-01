@@ -69,6 +69,34 @@ eq(items, [{ id: "HBA-2", state: "Reopened", title: "HBA-2 b", url: "https://x.a
 eq(jt.wants({ item: items[0], from: "In QA" }, jm), true, "status change wanted");
 eq(jt.wants({ item: items[0], from: null }, jm), false, "new item not asked for");
 
+// Linear: assigned issues through the GraphQL API, the key from the keychain, new and status events.
+const lm1 = m("issue", "linear", { events: "new,status" });
+const lin = template(lm1);
+const [lreq] = lin.requests(lm1, { jira: null, sentry: null });
+eq(lreq.argv, ["curl", "-K", "-"], "linear runs curl with a config on stdin");
+eq(lreq.secret, "linear:api", "linear secret name");
+eq(lreq.stdin!.includes("assignedIssues") && lreq.stdin!.includes('header = "Authorization: {{secret}}"'), true, "linear stdin");
+const lanswer = {
+  data: {
+    viewer: {
+      assignedIssues: {
+        nodes: [{ identifier: "IKE-9", title: "Fix it", url: "u", state: { name: "Todo", type: "unstarted" }, assignee: { displayName: "Ike" } }],
+      },
+    },
+  },
+};
+const litems = lin.items([lanswer], lm1, { jira: null, sentry: null });
+eq(litems, [{ id: "IKE-9", state: "Todo", title: "IKE-9 Fix it", url: "u", author: "Ike" }], "linear items");
+eq(lin.wants({ item: litems[0], from: null }, lm1) && lin.wants({ item: litems[0], from: "Todo" }, lm1), true, "new and status wanted");
+eq(lin.wants({ item: litems[0], from: null }, m("issue", "linear", { events: "status" })), false, "new not asked for");
+let lerr = "";
+try {
+  lin.items([{ errors: [{ message: "Authentication required" }] }], lm1, { jira: null, sentry: null });
+} catch (e) {
+  lerr = (e as Error).message;
+}
+eq(lerr, "Authentication required", "an error answer is an error, not an empty list");
+
 // GitLab CI: MR pipeline failures, merges, and a success on the target branch.
 const cm = m("ci", "gitlab", { branch: "develop", events: "fail,merged,deployed" });
 const ct = template(cm);

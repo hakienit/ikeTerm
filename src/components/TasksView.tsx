@@ -64,7 +64,7 @@ const SCOPES: { id: TicketScope; label: string }[] = [
   { id: "created", label: "Tôi tạo" },
   { id: "open", label: "Tất cả mở" },
 ];
-const SOURCE_NAME: Record<TicketSource, string> = { jira: "Jira", github: "GitHub", gitlab: "GitLab" };
+const SOURCE_NAME: Record<TicketSource, string> = { jira: "Jira", linear: "Linear", github: "GitHub", gitlab: "GitLab" };
 /** A tracker status as a small pill, coloured by what it means: done, in progress, or not started. */
 function StatePill({ state }: { state: string }) {
   const s = state.toLowerCase();
@@ -109,7 +109,7 @@ export function TasksView({
   onCount,
 }: Props) {
   const [scope, setScope] = useState<TicketScope>("assigned");
-  const [sources, setSources] = useState<Record<TicketSource, boolean>>({ jira: true, github: true, gitlab: true });
+  const [sources, setSources] = useState<Record<TicketSource, boolean>>({ jira: true, linear: true, github: true, gitlab: true });
   const [repoFilter, setRepoFilter] = useState("");
   const [layout, setLayout] = useState<"list" | "board">(() => {
     try {

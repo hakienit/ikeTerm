@@ -5996,7 +5996,9 @@ test("Settings › Integrations › Tracker shows each tracker's state by its ti
   await expect(state("GitHub")).toHaveText("Đã đăng nhập");
   await expect(state("GitLab")).toHaveText("Đã đăng nhập");
   const soon = page.getByRole("heading", { name: "Sắp có", exact: true }).locator("..").locator("..");
-  for (const name of ["Linear", "Bitbucket", "Datadog", "Slack"]) await expect(soon).toContainText(name);
+  for (const name of ["Bitbucket", "Datadog", "Slack"]) await expect(soon).toContainText(name);
+  await expect(soon).not.toContainText("Linear");
+  await expect(state("Linear")).toHaveText("Chưa cấu hình");
   await expect(soon.getByRole("button")).toHaveCount(0);
   await expect(soon.getByRole("textbox")).toHaveCount(0);
 });
@@ -7379,6 +7381,61 @@ test("the Tasks list loads the next page when its end comes into view, the toolb
   // after scrolling, the way of looking and the search box are still on screen
   await expect(page.getByRole("group", { name: "Cách xem", exact: true })).toBeInViewport();
   await expect(page.getByRole("textbox", { name: "Tìm việc" })).toBeInViewport();
+});
+
+test("Linear: the key goes to the keychain once, a viewer call tries it, and the card says who is signed in or why Linear refused", async ({ page }) => {
+  await boot(page, { exec: { "api.linear.app": { data: { viewer: { name: "ikeha", displayName: "Ike Ha", email: "i@x" } } } } } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  const card = page.getByRole("heading", { name: "Linear", exact: true }).locator("..").locator("..");
+  await expect(card.locator("[data-tracker-state]")).toHaveText("Chưa cấu hình");
+  await expect(card.getByRole("button", { name: "Lưu" })).toBeDisabled();
+  await card.getByLabel("API key").fill("lin_api_secret123");
+  await card.getByRole("button", { name: "Lưu" }).click();
+  await expect(card).toContainText("Kết nối được, đăng nhập là Ike Ha.");
+  await expect(card.locator("[data-tracker-state]")).toHaveText("Đã kết nối");
+  // the key reached the keychain under its name, and was never sent as an argument or kept in the field
+  expect((await callsTo(page, "secret_set")).map((c) => c.args)).toEqual([{ name: "linear:api", value: "lin_api_secret123" }]);
+  await expect(card.getByLabel("API key")).toHaveValue("");
+  const exec = (await callsTo(page, "monitor_exec")).map((c) => c.args).find((a: any) => a.secret === "linear:api")!;
+  expect(JSON.stringify(exec)).not.toContain("lin_api_secret123");
+  expect(exec.stdin).toContain("Authorization: {{secret}}");
+  // a refused key says why
+  await setFake(page, { exec: { "api.linear.app": { errors: [{ message: "Authentication required, not authenticated" }] } } } as any);
+  await card.getByRole("button", { name: "Lưu" }).click();
+  await expect(card).toContainText("Linear từ chối: Authentication required, not authenticated");
+  // removing the key puts the card back
+  await card.getByRole("button", { name: "Xóa key" }).click();
+  await expect(card.locator("[data-tracker-state]")).toHaveText("Chưa cấu hình");
+  expect((await callsTo(page, "secret_delete")).map((c) => c.args)).toEqual([{ name: "linear:api" }]);
+});
+
+test("Linear issues assigned to the user are listed in Tasks beside the other trackers, with no repo until one is chosen", async ({ page }) => {
+  const issue = (n: number, state: string) => ({
+    identifier: `IKE-${n}`,
+    title: `Linear issue ${n}`,
+    url: `https://linear.app/x/issue/IKE-${n}`,
+    updatedAt: "2026-12-01T01:00:00Z",
+    state: { name: state, type: "started" },
+    assignee: { name: "ikeha", displayName: "Ike Ha" },
+    labels: { nodes: [{ name: "bug" }] },
+  });
+  await boot(page, {
+    secrets: ["linear:api"],
+    exec: {
+      "git remote get-url": "git@github.com:o/r.git",
+      "api.linear.app": { data: { viewer: { assignedIssues: { nodes: [issue(77, "In Progress"), issue(78, "Todo")] } } } },
+    },
+  } as any);
+  await page.setViewportSize({ width: 1500, height: 800 });
+  await openTasks(page);
+  const list = page.getByRole("region", { name: "Danh sách việc" });
+  await expect(list.locator("[data-ticket]")).toHaveCount(2, { timeout: 8000 });
+  await expect(list.locator('[data-ticket="IKE-77"]')).toContainText("Linear issue 77");
+  await list.locator('[data-ticket="IKE-77"]').click();
+  await expect(page.getByRole("region", { name: "Chi tiết việc" })).toContainText("chưa gắn repo");
+  // the filter column names Linear as a source
+  await expect(page.getByRole("complementary", { name: "Bộ lọc việc" })).toContainText("Linear");
 });
 
 test("the design system page: tree of rules, tokens and components, each with a canvas, controls, a matrix, code and do/don't", async ({ page }) => {

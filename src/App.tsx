@@ -763,7 +763,7 @@ export default function App() {
 
   /** The title of an issue monitor's item without the id the monitor put in front of it. */
   const issueTitle = (item: { id: string; title: string }) => (item.title.startsWith(item.id) ? item.title.slice(item.id.length).trim() : item.title);
-  const issueSource = (m: Monitor): TicketSource => (m.tool === "jira" ? "jira" : m.tool === "gitlab" ? "gitlab" : "github");
+  const issueSource = (m: Monitor): TicketSource => (m.tool === "jira" ? "jira" : m.tool === "linear" ? "linear" : m.tool === "gitlab" ? "gitlab" : "github");
 
   /** "Giao cho agent" on a Monitor's inbox line: the issue's text is read with its tool, then the dialog opens. */
   function giveFromMonitor(m: Monitor, item: { id: string; title: string }, url?: string) {
@@ -1545,6 +1545,7 @@ export default function App() {
             cfg={{ jira: config?.jira ?? null, sentry: config?.sentry ?? null }}
             ready={{
               jira: toolsReady.jira && !!config?.jira,
+              linear: toolsReady.linear,
               gitlab: toolsReady.glab,
               github: toolsReady.gh,
               sentry: toolsReady.sentry && !!config?.sentry,

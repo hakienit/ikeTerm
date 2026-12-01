@@ -40,6 +40,13 @@ export const en: Record<string, string> = {
   "Tài khoản": "Accounts",
   "Tài khoản Claude mà tab claude dùng.": "The Claude account claude tabs use.",
   "Nhiều tài khoản Claude": "Multiple Claude accounts",
+  "Todo → In Progress, In Review → Done…": "Todo → In Progress, In Review → Done…",
+  "Linear từ chối: {detail}": "Linear refused: {detail}",
+  "Đã lưu. Nhập key mới để thay.": "Saved. Enter a new key to replace it.",
+  "Tạo ở Linear › Settings › Account › Security & access › Personal API keys. Lưu vào Keychain, ikeTerm không hiện lại key.":
+    "Create one in Linear › Settings › Account › Security & access › Personal API keys. Saved in the Keychain; ikeTerm never shows the key again.",
+  "Gọi viewer để kiểm tra key. Chỉ đọc issue giao cho bạn.": "Calls viewer to check the key. Only reads the issues assigned to you.",
+  "Xóa key": "Remove key",
   "Tài khoản Claude": "Claude account",
   "Bản Dev chỉ dùng tài khoản hệ thống (~/.claude). Không thêm hay chọn tài khoản khác.":
     "The Dev app only uses the system account (~/.claude). No adding or choosing other accounts.",
@@ -1965,7 +1972,6 @@ export const en: Record<string, string> = {
     "The active Claude account, every project (user). Nothing is written to a repo's files.",
   "Chưa cấu hình": "Not set up",
   "Sắp có": "Coming soon",
-  "Issue của Linear vào Hộp thư và bảng Task.": "Linear issues in the Inbox and on the Tasks board.",
   "Pull request và pipeline của Bitbucket cho monitor.": "Bitbucket pull requests and pipelines for monitors.",
   "Cảnh báo và lỗi của Datadog thành sự kiện monitor.": "Datadog alerts and errors as monitor events.",
   "Tin nhắc tới bạn trong các kênh đã chọn.": "Messages that mention you in the channels you pick.",

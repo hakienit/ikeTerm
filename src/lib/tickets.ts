@@ -4,8 +4,9 @@
 // Pure code, no Tauri: src/lib/tickets.check.ts runs it under node.
 import { jiraRequest, type Env } from "./tracker.ts";
 import type { Request } from "./monitor.ts";
+import { linearDetailRequest, linearListRequest, parseLinearDetail, parseLinearIssues } from "./linear.ts";
 
-export type TicketSource = "jira" | "github" | "gitlab";
+export type TicketSource = "jira" | "linear" | "github" | "gitlab";
 export type TicketScope = "assigned" | "created" | "open";
 export type Ticket = {
   /** `PROJ-12`, or `#12`. */
@@ -37,6 +38,8 @@ export type Page = { n: number; token?: string };
 /** The request that lists one page of open tickets of one source and scope, or null when this repo has no such tool. */
 export function listRequest(source: TicketSource, env: Env, scope: TicketScope, page: Page = { n: 0 }): Request | null {
   const size = PAGE_SIZE;
+  // Linear has no repo and no site setting: the caller asks only when a key is saved. One page of 50.
+  if (source === "linear") return page.n === 0 ? linearListRequest(scope) : null;
   if (source === "jira") {
     if (!env.jira) return null;
     const q = `jql=${enc(JQL[scope])}&fields=summary,status,labels,assignee,updated&maxResults=${size}`;
@@ -89,6 +92,17 @@ const opt = (assignee: string, updated: string) => ({ ...(assignee ? { assignee 
 
 /** The tickets a list answer holds. Anything that is not the expected shape gives an empty list. */
 export function parseList(source: TicketSource, env: Env, stdout: string, repo: string | null): Ticket[] {
+  if (source === "linear")
+    return parseLinearIssues(stdout).map((i) => ({
+      key: i.key,
+      title: i.title,
+      url: i.url,
+      state: i.state,
+      source,
+      repo: null,
+      labels: i.labels,
+      ...opt(i.assignee, i.updated),
+    }));
   const o = json(stdout) as any;
   if (source === "jira") {
     const issues: any[] = Array.isArray(o?.issues) ? o.issues : [];
@@ -148,6 +162,7 @@ export function adfText(node: unknown): string {
 /** The request that reads one ticket's title and description. The key was checked by the caller (src/lib/trace.ts). */
 export function detailRequest(t: Pick<Ticket, "source" | "key">, env: Env): Request | null {
   const number = t.key.replace(/^#/, "");
+  if (t.source === "linear") return linearDetailRequest(t.key);
   if (t.source === "jira")
     return env.jira && /^[A-Z][A-Z0-9_]*-\d+$/.test(t.key) ? jiraRequest(env.jira, `/issue/${enc(t.key)}?fields=summary,description`) : null;
   if (!/^\d+$/.test(number)) return null;
@@ -157,6 +172,7 @@ export function detailRequest(t: Pick<Ticket, "source" | "key">, env: Env): Requ
 
 export type TicketDetail = { title: string; body: string; url: string };
 export function parseDetail(source: TicketSource, env: Env, stdout: string, key: string): TicketDetail | null {
+  if (source === "linear") return parseLinearDetail(stdout);
   const o = json(stdout) as any;
   if (!o || typeof o !== "object") return null;
   if (source === "jira")

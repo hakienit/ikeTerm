@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { stuckNote } from "@/components/AgentStatus";
 import { tr } from "@/lib/i18n";
+import { linearSecret } from "@/lib/linear";
 import { jiraSecret, sentrySecret, TOOL_NAME, type Line, type Monitor } from "@/lib/monitor";
 import { notifyDone, notifyOn } from "@/lib/notify";
 import { submitPrompt } from "@/lib/paste";
@@ -32,7 +33,7 @@ type Deps = {
  */
 export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError, noPrompt, claim }: Deps) {
   const [monitorEdit, setMonitorEdit] = useState<Monitor | "new" | null>(null);
-  const [toolsReady, setToolsReady] = useState({ glab: false, gh: false, jira: false, sentry: false });
+  const [toolsReady, setToolsReady] = useState({ glab: false, gh: false, jira: false, linear: false, sentry: false });
   // Checked again each time the dialog opens, so a sign-in done meanwhile counts.
   useEffect(() => {
     for (const t of ["glab", "gh"] as const)
@@ -40,6 +41,10 @@ export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, 
         (s) => setToolsReady((r) => ({ ...r, [t]: s.signedIn })),
         () => {},
       );
+    invoke<boolean>("secret_exists", { name: linearSecret }).then(
+      (ok) => setToolsReady((r) => ({ ...r, linear: ok })),
+      () => {},
+    );
     const host = config?.jira?.host;
     if (host)
       invoke<boolean>("secret_exists", { name: jiraSecret(host) }).then(
