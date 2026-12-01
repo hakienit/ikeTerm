@@ -408,6 +408,22 @@ fn a_finished_run_keeps_its_result_trimmed_so_a_gate_can_be_read_from_it() {
     assert!(workflows::finished_run(&serde_json::json!({ "runId": "wf_3" })).result.is_none());
 }
 
+/// A record Claude Code 2.1.332 wrote for a stage ikeTerm generated and a real haiku ran (2026-12-01), script and progress cut down.
+#[test]
+fn a_real_stage_run_record_reads_back_as_a_gate() {
+    let v: serde_json::Value = serde_json::json!({
+        "runId": "wf_7798ebce-f08", "workflowName": "ike-qa1-1", "status": "completed",
+        "phases": [{ "title": "Say hi", "detail": "Developer" }],
+        "workflowProgress": [{ "type": "workflow_phase", "title": "Say hi" }, { "type": "workflow_agent", "agentId": "a1", "label": "Developer", "phaseTitle": "Say hi", "state": "done", "model": "claude-haiku-5-5" }],
+        "result": { "ikeJob": "qa1", "ikeStage": "s1", "stage": "Say hi", "status": "GATE", "gate": "GATE1", "rounds": 0, "blockingLeft": 0, "trace": {}, "results": [{ "role": "Developer", "summary": "pong.", "findings": [] }] }
+    });
+    let run = workflows::finished_run(&v);
+    assert_eq!(run.name, "ike-qa1-1", "the name the job looks the stage up by");
+    let r = run.result.unwrap();
+    assert_eq!((r["status"].as_str(), r["gate"].as_str(), r["results"][0]["summary"].as_str()), (Some("GATE"), Some("GATE1"), Some("pong.")));
+    assert_eq!(run.agents.len(), 1);
+}
+
 #[test]
 fn digest_leaves_out_claude_codes_own_meta_lines() {
     // Claude Code writes a pasted picture's source as a separate user line marked isMeta: it is not a message the user sent,
