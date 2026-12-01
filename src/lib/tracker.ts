@@ -2,15 +2,22 @@
 // token of Settings › Integrations, and the signed-in gh and glab. Each lookup is one `monitor_exec` request: a program and
 // its arguments, never a shell line. Everything that reaches a request was checked first (src/lib/trace.ts).
 // Pure code, no Tauri: src/lib/tracker.check.ts runs it under node.
+import { linearCommentRequest, linearMoveRequest, linearStatesRequest, linearWriteOk, linearError, parseLinearStates, pickLinearState } from "./linear.ts";
 import { jiraSecret, rollup, type JiraConfig, type Request } from "./monitor.ts";
-import { numberOf, validBranch, type MrCheck, type TicketCheck } from "./trace.ts";
+import { numberOf, ticketRef, validBranch, type MrCheck, type TicketCheck } from "./trace.ts";
 import type { Monitor, Snapshot } from "./monitor.ts";
 
 type Say = (key: string, params?: Record<string, string | number>) => string;
 
 /** What the lookups can use: the Jira site, and the code host of the repo (from its `origin`). */
 export type Env = { jira: JiraConfig | null; host: "github" | "gitlab" | null };
-export type Ref = { kind: "jira"; key: string } | { kind: "number"; n: string };
+export type Ref = { kind: "jira"; key: string } | { kind: "linear"; key: string } | { kind: "number"; n: string };
+
+/** The reference of a ticket given as text. A Jira-shaped key (`IKE-77`) is a Linear issue when it was given from Linear. */
+export function refFor(ticket: string, source?: string): Ref | null {
+  const r = ticketRef(ticket);
+  return r && r.kind === "jira" && source === "linear" ? { kind: "linear", key: r.key } : r;
+}
 
 /** The code host named by a git remote URL (`git@gitlab.x.sg:a/b.git`, `https://github.com/a/b`), or null. */
 export function remoteHost(url: string): Env["host"] {
@@ -43,6 +50,7 @@ export function jiraRequest(jira: JiraConfig, path: string, body?: unknown): Req
 
 /** The request that reads a ticket, or null when this repo and this reference have no tool. */
 export function ticketRequest(ref: Ref, env: Env): Request | null {
+  if (ref.kind === "linear") return linearStatesRequest(ref.key);
   if (ref.kind === "jira") return env.jira ? jiraRequest(env.jira, `/issue/${enc(ref.key)}?fields=status`) : null;
   if (env.host === "github") return { argv: ["gh", "issue", "view", ref.n, "--json", "number,state,title,url"] };
   if (env.host === "gitlab") return { argv: ["glab", "api", `projects/:fullpath/issues/${ref.n}`] };
@@ -58,6 +66,10 @@ const json = (text: string): unknown => {
 };
 
 export function parseTicket(ref: Ref, env: Env, stdout: string): TicketCheck | null {
+  if (ref.kind === "linear") {
+    const l = parseLinearStates(stdout);
+    return l ? { key: ref.key, state: l.state, done: l.stateType === "completed" || l.stateType === "canceled", url: l.url || undefined } : null;
+  }
   const o = json(stdout) as Record<string, any> | null;
   if (!o || typeof o !== "object") return null;
   if (ref.kind === "jira") {
@@ -138,6 +150,12 @@ const failure = (r: { code: number | null; stdout: string; stderr: string }) =>
 /** What closing does, in lines for the user to read before confirming; null when ikeTerm has no tool for it here. */
 export function closeDescribe(ref: Ref, env: Env, doneStatus: string, comment: string, say: Say): string[] | null {
   const text = clean(comment);
+  if (ref.kind === "linear")
+    return [
+      say("Linear {key}: thêm comment", { key: ref.key }),
+      `“${text}”`,
+      say("Linear {key}: chuyển sang “{status}”", { key: ref.key, status: doneStatus }),
+    ];
   if (ref.kind === "jira")
     return env.jira
       ? [say("Jira {key}: thêm comment", { key: ref.key }), `“${text}”`, say("Jira {key}: chuyển sang “{status}”", { key: ref.key, status: doneStatus })]
@@ -158,6 +176,23 @@ export async function closeTicket(
 ): Promise<CloseResult> {
   const text = clean(comment);
   const steps: Request[] = [];
+  if (ref.kind === "linear") {
+    const read = await exec(linearStatesRequest(ref.key)!);
+    if (read.code !== 0) return { ok: false, error: failure(read) };
+    const issue = parseLinearStates(read.stdout);
+    if (!issue) return { ok: false, error: linearError(read.stdout) ?? say("Không đọc được issue {key} trên Linear", { key: ref.key }) };
+    // Find the state first: when it does not exist, nothing is posted at all.
+    const to = pickLinearState(issue.states, doneStatus);
+    if (!to)
+      return {
+        ok: false,
+        error: say("Không có trạng thái “{status}”. Có: {list}", { status: doneStatus, list: issue.states.map((s) => s.name).join(", ") || say("(không có)") }),
+      };
+    const sent = await exec(linearCommentRequest(issue.id, text));
+    if (sent.code !== 0 || !linearWriteOk(sent.stdout, "commentCreate")) return { ok: false, error: linearError(sent.stdout) ?? failure(sent) };
+    const moved = await exec(linearMoveRequest(issue.id, to.id));
+    return moved.code === 0 && linearWriteOk(moved.stdout, "issueUpdate") ? { ok: true } : { ok: false, error: linearError(moved.stdout) ?? failure(moved) };
+  }
   if (ref.kind === "jira") {
     const jira = env.jira;
     if (!jira) return { ok: false, error: say("Jira chưa được cấu hình") };
@@ -227,6 +262,7 @@ export const validStatus = (s: string) => STATUS_NAME.test(s.trim());
 export function statusDescribe(ref: Ref, env: Env, status: string, say: Say): string[] | null {
   const target = status.trim();
   if (!validStatus(target)) return null;
+  if (ref.kind === "linear") return [say("Linear {key}: chuyển sang “{status}”", { key: ref.key, status: target })];
   if (ref.kind === "jira") return env.jira ? [say("Jira {key}: chuyển sang “{status}”", { key: ref.key, status: target })] : null;
   const word = target.toLowerCase();
   if (word !== "open" && word !== "closed") return null;
@@ -251,6 +287,22 @@ export async function setTicketStatus(
 ): Promise<StatusResult> {
   const target = status.trim();
   if (!validStatus(target)) return { ok: false, error: say("Trạng thái không hợp lệ.") };
+  if (ref.kind === "linear") {
+    const read = await exec(linearStatesRequest(ref.key)!);
+    if (read.code !== 0) return { ok: false, error: failure(read) };
+    const issue = parseLinearStates(read.stdout);
+    if (!issue) return { ok: false, error: linearError(read.stdout) ?? say("Không đọc được issue {key} trên Linear", { key: ref.key }) };
+    const to = pickLinearState(issue.states, target);
+    const available = issue.states.map((s) => s.name);
+    if (!to)
+      return {
+        ok: false,
+        available,
+        error: say("Không có trạng thái “{status}”. Có: {list}", { status: target, list: available.join(", ") || say("(không có)") }),
+      };
+    const moved = await exec(linearMoveRequest(issue.id, to.id));
+    return moved.code === 0 && linearWriteOk(moved.stdout, "issueUpdate") ? { ok: true } : { ok: false, error: linearError(moved.stdout) ?? failure(moved) };
+  }
   if (ref.kind === "jira") {
     const jira = env.jira;
     if (!jira) return { ok: false, error: say("Jira chưa được cấu hình") };

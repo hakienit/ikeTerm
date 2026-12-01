@@ -255,4 +255,63 @@ eq(
   { ok: false, error: "403 Forbidden" },
   "a failure says why",
 );
+
+// Linear: the state is found among the team's states first, then the comment, then the move; each failing step stops the rest.
+const lin = { kind: "linear" as const, key: "IKE-77" };
+const noEnv: Env = { jira: null, host: null };
+const issueAnswer = JSON.stringify({
+  data: {
+    issue: {
+      id: "u-1",
+      url: "https://linear.app/x/IKE-77",
+      state: { name: "In Progress", type: "started" },
+      team: {
+        states: {
+          nodes: [
+            { id: "s-todo", name: "Todo", type: "unstarted" },
+            { id: "s-done", name: "Done", type: "completed" },
+          ],
+        },
+      },
+    },
+  },
+});
+const linCalls: Request[] = [];
+const linExec =
+  (over: Record<string, string> = {}) =>
+  async (r: Request) => {
+    linCalls.push(r);
+    const body = r.stdin ?? "";
+    if (body.includes("commentCreate")) return { code: 0, stdout: over.comment ?? '{"data":{"commentCreate":{"success":true}}}', stderr: "" };
+    if (body.includes("issueUpdate")) return { code: 0, stdout: over.move ?? '{"data":{"issueUpdate":{"success":true}}}', stderr: "" };
+    return { code: 0, stdout: over.read ?? issueAnswer, stderr: "" };
+  };
+eq(
+  parseTicket(lin, noEnv, issueAnswer),
+  { key: "IKE-77", state: "In Progress", done: false, url: "https://linear.app/x/IKE-77" },
+  "a Linear ticket is read from its states query",
+);
+eq(ticketRequest(lin, noEnv)?.secret, "linear:api", "Linear reads with the Linear key");
+eq(
+  closeDescribe(lin, noEnv, "Done", "ok", say),
+  ["Linear IKE-77: thêm comment", "“ok”", "Linear IKE-77: chuyển sang “Done”"],
+  "what closing a Linear issue does",
+);
+eq(statusDescribe(lin, noEnv, "Todo", say), ["Linear IKE-77: chuyển sang “Todo”"], "what setting a Linear state does");
+eq(await closeTicket(linExec(), lin, noEnv, "MR merged", "done", say), { ok: true }, "Linear close");
+eq(linCalls.length, 3, "read the states, comment, move");
+eq(linCalls[1].stdin!.includes("MR merged") && linCalls[2].stdin!.includes("s-done"), true, "the comment text and the Done state travel");
+linCalls.length = 0;
+const missing = await closeTicket(linExec(), lin, noEnv, "x", "Shipped", say);
+eq(missing.ok === false && missing.error.includes("Todo, Done"), true, "no such state lists the states");
+eq(linCalls.length, 1, "nothing is written when the state does not exist");
+linCalls.length = 0;
+const refused = await closeTicket(linExec({ comment: '{"errors":[{"message":"no access"}]}' }), lin, noEnv, "x", "Done", say);
+eq(refused, { ok: false, error: "no access" }, "a refused comment stops before the move");
+eq(linCalls.length, 2, "no move after a failed comment");
+eq(await setTicketStatus(linExec(), lin, noEnv, "Todo", say), { ok: true }, "Linear set status");
+const bad = await setTicketStatus(linExec(), lin, noEnv, "Nope", say);
+eq(bad.ok === false && bad.available?.join() === "Todo,Done", true, "an unknown state names the available ones");
+eq((await setTicketStatus(linExec({ read: '{"data":{"issue":null}}' }), lin, noEnv, "Done", say)).ok, false, "an unreadable issue is an error");
+
 console.log("tracker ok");

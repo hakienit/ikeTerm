@@ -94,3 +94,40 @@ export function parseLinearDetail(stdout: string): { title: string; body: string
   const i = json(stdout)?.data?.issue;
   return typeof i?.title === "string" ? { title: i.title, body: str(i.description).trim(), url: str(i.url) } : null;
 }
+
+// ---- writing: set a state, comment. Only done after the user confirmed what will be written (src/lib/tracker.ts). ----
+
+export type LinearState = { id: string; name: string; type: string };
+/** The issue's own id and the workflow states of its team: a state is chosen by name among these. */
+export const linearStatesRequest = (key: string): Request | null =>
+  /^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(key)
+    ? linearRequest("query($id: String!) { issue(id: $id) { id identifier url state { name type } team { states(first: 100) { nodes { id name type } } } } }", {
+        id: key,
+      })
+    : null;
+
+export function parseLinearStates(stdout: string): { id: string; url: string; state: string; stateType: string; states: LinearState[] } | null {
+  const i = json(stdout)?.data?.issue;
+  if (typeof i?.id !== "string") return null;
+  const nodes: any[] = Array.isArray(i.team?.states?.nodes) ? i.team.states.nodes : [];
+  return {
+    id: i.id,
+    url: str(i.url),
+    state: str(i.state?.name),
+    stateType: str(i.state?.type),
+    states: nodes.filter((n) => typeof n?.id === "string" && typeof n?.name === "string").map((n) => ({ id: n.id, name: n.name, type: str(n.type) })),
+  };
+}
+
+/** The state to move to: the one named `name` (any case), else the first of the type `completed` when asked for "done". */
+export function pickLinearState(states: LinearState[], name: string): LinearState | null {
+  const want = name.trim().toLowerCase();
+  return states.find((s) => s.name.toLowerCase() === want) ?? null;
+}
+
+export const linearMoveRequest = (issueId: string, stateId: string): Request =>
+  linearRequest("mutation($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }", { id: issueId, state: stateId });
+export const linearCommentRequest = (issueId: string, body: string): Request =>
+  linearRequest("mutation($id: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } }", { id: issueId, body });
+/** Whether a write answered `success: true` for this mutation. */
+export const linearWriteOk = (stdout: string, mutation: "issueUpdate" | "commentCreate"): boolean => json(stdout)?.data?.[mutation]?.success === true;

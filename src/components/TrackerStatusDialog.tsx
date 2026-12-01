@@ -4,8 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
 import type { JiraConfig } from "@/lib/monitor";
-import { ticketRef } from "@/lib/trace";
-import { setTicketStatus, statusDescribe, type Env } from "@/lib/tracker";
+import { refFor, setTicketStatus, statusDescribe, type Env } from "@/lib/tracker";
 import { envOf, execIn } from "@/lib/useJobTrace";
 
 type Props = {
@@ -13,6 +12,8 @@ type Props = {
   /** The ticket key (`TB-214`, `#12`) and the status the column sets. */
   ticket: string;
   status: string;
+  /** The tracker the ticket is in, when a key could be Jira or Linear. */
+  source?: string;
   jira: JiraConfig | null;
   onClose: () => void;
   /** The status was set on the tracker. */
@@ -24,12 +25,12 @@ type Props = {
  * done and does it once, when the user confirms; nothing else is written. When it fails the card stays where it was and the
  * reason is shown, with the statuses Jira can move to.
  */
-export function TrackerStatusDialog({ repo, ticket, status, jira, onClose, onDone }: Props) {
+export function TrackerStatusDialog({ repo, ticket, status, source, jira, onClose, onDone }: Props) {
   const [env, setEnv] = useState<Env | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => void envOf(repo, jira).then(setEnv, () => setEnv({ jira, host: null })), [repo, jira]);
-  const ref = ticketRef(ticket);
+  const ref = refFor(ticket, source);
   const lines = ref && env ? statusDescribe(ref, env, status, tr) : null;
   const run = async () => {
     if (!ref || !env) return;

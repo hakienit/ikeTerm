@@ -47,6 +47,12 @@ export const en: Record<string, string> = {
     "Create one in Linear › Settings › Account › Security & access › Personal API keys. Saved in the Keychain; ikeTerm never shows the key again.",
   "Gọi viewer để kiểm tra key. Chỉ đọc issue giao cho bạn.": "Calls viewer to check the key. Only reads the issues assigned to you.",
   "Xóa key": "Remove key",
+  "Tải lại cửa sổ": "Reload the window",
+  "ikeTerm gặp lỗi khi vẽ màn hình": "ikeTerm hit an error drawing the screen",
+  "Linear {key}: thêm comment": "Linear {key}: add a comment",
+  "Linear {key}: chuyển sang “{status}”": "Linear {key}: move to “{status}”",
+  "Không có trạng thái “{status}”. Có: {list}": "There is no state “{status}”. Available: {list}",
+  "Không đọc được issue {key} trên Linear": "Could not read issue {key} on Linear",
   "Tài khoản Claude": "Claude account",
   "Bản Dev chỉ dùng tài khoản hệ thống (~/.claude). Không thêm hay chọn tài khoản khác.":
     "The Dev app only uses the system account (~/.claude). No adding or choosing other accounts.",

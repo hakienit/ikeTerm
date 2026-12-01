@@ -7753,3 +7753,60 @@ test("when no options can be read from the terminal, Luôn cho phép is off inst
   const always = page.locator("main").getByTestId("agent-card").getByRole("button", { name: "Luôn cho phép", exact: true });
   await expect(always).toBeDisabled({ timeout: 8000 });
 });
+
+test("choosing another finished workflow in the flow list redraws its lines and never blanks the window", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const agent = (id: string, label: string, phase: string) => ({
+    id,
+    label,
+    agentType: `hba-${id}`,
+    phase,
+    state: "done",
+    model: "claude-sonnet-5-5",
+    tokens: 1200,
+    toolCalls: 3,
+    durationMs: 4000,
+    lastTool: null,
+    prompt: null,
+    result: null,
+  });
+  const run = (id: string, name: string, phases: string[], agents: ReturnType<typeof agent>[]) => ({
+    id,
+    name,
+    status: "completed",
+    summary: name,
+    phases,
+    agents,
+    updated: null,
+  });
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "a", name: null } } });
+  await setFake(page, {
+    activity: {
+      a: {
+        subagents: [],
+        tasks: [],
+        workflows: [
+          run("wf_1", "hba-plan", ["Spec", "Plan"], [agent("analyst", "spec it", "Spec"), agent("architect", "plan it", "Plan")]),
+          run("wf_2", "hba-deliver", ["Build", "Verify"], [agent("dev", "build it", "Build"), agent("qa", "verify it", "Verify")]),
+        ],
+      },
+    },
+  } as any);
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page
+    .getByRole("button", { name: /^Xem flow của/ })
+    .first()
+    .click();
+  const list = page.getByRole("group", { name: "Luồng" });
+  await list.getByRole("button", { name: /hba-plan/ }).click();
+  await expect(page.locator("svg[aria-hidden] path[marker-end]")).toHaveCount(1);
+  // the lines of the first workflow were routed; choosing the second must not draw them for cards that are gone
+  await list.getByRole("button", { name: /hba-deliver/ }).click();
+  await expect(page.locator("section[aria-label] h3")).toHaveText([/Build/, /Verify/]);
+  await expect(page.locator("svg[aria-hidden] path[marker-end]")).toHaveCount(1);
+  await list.getByRole("button", { name: /hba-plan/ }).click();
+  await expect(page.locator("section[aria-label] h3")).toHaveText([/Spec/, /Plan/]);
+  expect(errors).toEqual([]);
+});

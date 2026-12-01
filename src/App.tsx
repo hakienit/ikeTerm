@@ -714,6 +714,7 @@ export default function App() {
   /** Links a session that runs in its own folder to a ticket: an assignment in that folder, and the ticket on a job there that has none. */
   function linkSession(session: Session, ticket: Ticket, repo: string) {
     void updateAssigns((s) => recordAssign(s, linkRecord(repo, ticket.key, session.cwd, Date.now()), null)).catch((e) => setError(String(e)));
+    if (ticket.source === "linear") rememberLinear(ticket.key);
     const job = jobs.find((j) => j.cwd === session.cwd && !j.ticket);
     if (job) void patchJob(job.id, { ticket: ticket.key }).catch((e) => setError(String(e)));
   }
@@ -748,9 +749,17 @@ export default function App() {
     }
   }
 
+  /** `IKE-77` looks like a Jira key: remember that it is a Linear issue, so closing it and setting its status go to Linear. */
+  function rememberLinear(key: string) {
+    void updateAssigns((s) => (s.ticketSource?.[key] === "linear" ? s : { ...s, ticketSource: { ...s.ticketSource, [key]: "linear" } })).catch((e) =>
+      setError(String(e)),
+    );
+  }
+
   /** Gives a ticket to an agent: the run dialog opens on its repo with the ticket's text, the workflow last chosen there, and a worktree name from the ticket. */
   function giveTicket(t: Ticket, detail: TicketDetail | null, repo: string, choice?: WorkflowChoice) {
     const key = assignKey(repo, t.key);
+    if (t.source === "linear") rememberLinear(t.key);
     setRunTarget({
       repo,
       ticket: t.key,
@@ -799,6 +808,7 @@ export default function App() {
    */
   function autoGive(repo: string, source: TicketSource, item: { id: string; title: string; url: string }, how: GiveHow, choice: WorkflowChoice) {
     const key = assignKey(repo, item.id);
+    if (source === "linear") rememberLinear(item.id);
     void updateAssigns((s) => recordAssign(s, { key, repo, ticket: item.id, at: Date.now(), how, auto: true }, choice));
     readTicket(repo, config?.jira ?? null, source, item.id)
       .catch(() => null)
@@ -1610,6 +1620,7 @@ export default function App() {
             repo={statusDlg.card.repo}
             ticket={statusDlg.card.ticket.key}
             status={statusDlg.col.setStatus}
+            source={statusDlg.card.ticket.source}
             jira={config?.jira ?? null}
             onClose={() => setStatusDlg(null)}
             onDone={() => afterMove(statusDlg.card, statusDlg.col)}
@@ -1630,6 +1641,7 @@ export default function App() {
             job={jobs.find((j) => j.id === closingJob)!}
             jobRuns={jobRuns}
             jira={config?.jira ?? null}
+            source={assigns.ticketSource?.[jobs.find((j) => j.id === closingJob)!.ticket]}
             onClose={() => setClosingJob(null)}
             onFill={typeIntoJob}
             via={closeViaFor(framework, jobs.find((j) => j.id === closingJob)!.repo)}

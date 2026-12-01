@@ -8,8 +8,8 @@ import type { CloseVia } from "@/lib/framework";
 import { jobStages, type Job, type RunLike } from "@/lib/jobs";
 import { tr } from "@/lib/i18n";
 import type { JiraConfig } from "@/lib/monitor";
-import { reported, ticketRef } from "@/lib/trace";
-import { closeDescribe, closeTicket, type Env } from "@/lib/tracker";
+import { reported } from "@/lib/trace";
+import { closeDescribe, closeTicket, refFor, type Env } from "@/lib/tracker";
 import { envOf, execIn } from "@/lib/useJobTrace";
 import { cn } from "@/lib/utils";
 
@@ -17,6 +17,8 @@ type Props = {
   job: Job;
   jobRuns: RunLike[];
   jira: JiraConfig | null;
+  /** The tracker the job's ticket is in, when a key could be Jira or Linear. */
+  source?: string;
   onClose: () => void;
   /** Types the prompt into the job's Claude tab, unsent. */
   onFill: (job: Job, text: string) => void;
@@ -32,7 +34,7 @@ type Props = {
  * included). B: ikeTerm does it with the tools of Settings › Integrations, after the user reads exactly what it will do
  * and confirms; B needs the live test to have passed.
  */
-export function CloseTicketDialog({ job, jobRuns, jira, onClose, onFill, onClosed, via, onVia }: Props) {
+export function CloseTicketDialog({ job, jobRuns, jira, source, onClose, onFill, onClosed, via, onVia }: Props) {
   const v = useMemo(() => reported(job, jobStages(job, jobRuns)), [job, jobRuns]);
   const live = job.marks?.liveTest ?? v.liveTest;
   const mr = job.checks?.mr?.n ?? v.mr;
@@ -44,7 +46,7 @@ export function CloseTicketDialog({ job, jobRuns, jira, onClose, onFill, onClose
   const [error, setError] = useState<string | null>(null);
   const [env, setEnv] = useState<Env | null>(null);
   useEffect(() => void envOf(job.repo, jira).then(setEnv, () => setEnv({ jira, host: null })), [job.repo, jira]);
-  const ref = ticketRef(job.ticket);
+  const ref = refFor(job.ticket, source);
   const lines = ref && env ? closeDescribe(ref, env, status, comment, tr) : null;
   const prompt = tr(
     "Đóng ticket {ticket} (job {id}). {summary}\nGhi vào ticket: link MR, commit và báo cáo test live. Dùng công cụ tracker (MCP) đã cấu hình cho repo này. Xong báo lại trạng thái ticket rồi DỪNG.",

@@ -28,6 +28,8 @@ export type AssignStore = {
   placed?: Record<string, string>;
   /** The tracker status of a ticket when it was last read, to see a change into an automatic column. */
   seenState?: Record<string, string>;
+  /** Tickets given from Linear, by key: `IKE-77` looks like a Jira key, and this says which tracker it is in. */
+  ticketSource?: Record<string, string>;
   /** The user lets ikeTerm set a ticket's status on the tracker (Settings › Integrations). Off until turned on. */
   statusWrites?: boolean;
 };

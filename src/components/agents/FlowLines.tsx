@@ -154,7 +154,9 @@ export function WorkflowLines({
     <svg ref={svg} aria-hidden className="pointer-events-none absolute top-0 left-0 z-20 overflow-visible" width={routes.w} height={routes.h}>
       <SharedDefs />
       {routes.list.map((r) => {
-        const e = edges.find((x) => x.from === r.from && x.to === r.to)!;
+        // `routes` is from the last layout: after the board changes (another workflow chosen) it still names cards that are gone, until the layout effect runs.
+        const e = edges.find((x) => x.from === r.from && x.to === r.to);
+        if (!e) return null;
         const tone = e.live ? "live" : e.kind;
         const mine = !!focus && (r.from === focus || r.to === focus);
         return (

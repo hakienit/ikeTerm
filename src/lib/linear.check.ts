@@ -2,12 +2,18 @@
 import {
   linearDetailRequest,
   linearError,
+  linearCommentRequest,
   linearListRequest,
+  linearMoveRequest,
   linearSecret,
+  linearStatesRequest,
+  linearWriteOk,
   linearViewerRequest,
   parseLinearDetail,
   parseLinearIssues,
+  parseLinearStates,
   parseLinearViewer,
+  pickLinearState,
 } from "./linear.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
@@ -77,4 +83,37 @@ eq(parseLinearViewer('{"data":{"viewer":{"name":"ikeha","displayName":"Ike Ha","
 eq(parseLinearViewer('{"data":{"viewer":null}}'), null, "no viewer");
 eq(parseLinearDetail('{"data":{"issue":{"title":"T","description":" body \\n","url":"u"}}}'), { title: "T", body: "body", url: "u" }, "detail");
 eq(parseLinearDetail('{"data":{"issue":null}}'), null, "no issue");
+// writing: the states of the issue's team, the choice by name, and the two mutations
+eq(linearStatesRequest('IKE-1"; x'), null, "a key that is not a key makes no request");
+const states = parseLinearStates(
+  JSON.stringify({
+    data: {
+      issue: {
+        id: "uuid-1",
+        url: "u",
+        state: { name: "Todo", type: "unstarted" },
+        team: {
+          states: {
+            nodes: [
+              { id: "s1", name: "Todo", type: "unstarted" },
+              { id: "s2", name: "Done", type: "completed" },
+              { id: "s3", name: "In Review", type: "started" },
+              { name: "no id" },
+            ],
+          },
+        },
+      },
+    },
+  }),
+)!;
+eq([states.id, states.state, states.states.length], ["uuid-1", "Todo", 3], "states of the team, one without an id dropped");
+eq(parseLinearStates('{"data":{"issue":null}}'), null, "no issue");
+eq(pickLinearState(states.states, " done ")?.id, "s2", "a state by name, any case");
+eq(pickLinearState(states.states, "Shipped"), null, "no such state");
+const move = linearMoveRequest("uuid-1", "s2");
+eq(move.stdin!.includes("issueUpdate") && move.stdin!.includes("uuid-1") && move.stdin!.includes("s2"), true, "move request");
+eq(linearCommentRequest("uuid-1", 'He said "hi"\nline 2').stdin!.split("\n").length, 10, "a comment with quotes and a line break stays one config value");
+eq(linearWriteOk('{"data":{"issueUpdate":{"success":true}}}', "issueUpdate"), true, "write ok");
+eq(linearWriteOk('{"data":{"issueUpdate":{"success":false}}}', "issueUpdate"), false, "write refused");
+eq(linearWriteOk('{"errors":[{"message":"x"}]}', "commentCreate"), false, "error answer is not ok");
 console.log("linear ok");
