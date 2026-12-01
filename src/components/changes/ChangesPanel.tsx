@@ -36,7 +36,7 @@ export function ChangesPanel(props: Props) {
       aria-label={tr("Panel thay đổi")}
       // Full screen takes the place of the terminal area and keeps the app sidebar (App hides [data-workspace]).
       data-changes-full={full || undefined}
-      style={full ? undefined : { width, maxWidth: "max(320px, 100vw - 640px)" }}
+      style={full ? undefined : { width, maxWidth: "max(300px, 100vw - 640px)" }}
       className={cn("@container relative flex min-h-0 flex-col border-l bg-sidebar text-sidebar-foreground", full ? "min-w-0 flex-1" : "shrink-0")}
     >
       <div
@@ -201,7 +201,7 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskCl
   const [running, setRunning] = useState<string | null>(null);
   // Bumped after a git action, so the list reloads at once instead of on the next 3 s tick.
   const [reload, setReload] = useState(0);
-  const { width, handle } = usePanelWidth("iketerm.changesWidth", "right", 720, 320, 1800);
+  const { width, handle } = usePanelWidth("iketerm.changesWidth", "right", 720, 300, 1800);
   // ponytail: comments key on file + line number of the diff as it was when written. They are not re-anchored if the file changes under them.
   const [comments, setComments] = useState<ReviewComment[]>([]);
   const [editing, setEditing] = useState<string | null>(null);

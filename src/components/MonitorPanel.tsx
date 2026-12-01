@@ -174,7 +174,7 @@ async function removeMonitor(mon: Monitors, m: Monitor) {
 
 /** Right panel of the Terminal and Agents views: monitors by project, what they sent, and what waits in the inbox. */
 export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, tabsOf, onClose }: Props) {
-  const { width, handle } = usePanelWidth("iketerm.monitorWidth", "right", 400, 320, 640);
+  const { width, handle } = usePanelWidth("iketerm.monitorWidth", "right", 400, 300, 640);
   const [tab, setTab] = useState<"list" | "events" | "inbox">("list");
   const [filter, setFilter] = useState("");
   const repos = [...new Set(mon.monitors.map((m) => m.repo))];

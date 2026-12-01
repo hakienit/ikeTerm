@@ -71,7 +71,7 @@ function useOverlayOpen() {
 
 /** Web pages beside the terminals: one native webview (Tauri child webview) per tab, laid over the panel body. */
 export function BrowserPanel({ pids, onClose }: Props) {
-  const { width, handle } = usePanelWidth("iketerm.browserWidth", "right", 520, 320, 1400);
+  const { width, handle } = usePanelWidth("iketerm.browserWidth", "right", 520, 300, 1400);
   const box = useRef<HTMLDivElement>(null);
   const [saved, setSaved] = useState(load);
   const { tabs, active: activeId } = saved;

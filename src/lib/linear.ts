@@ -34,15 +34,23 @@ const OPEN = { state: { type: { nin: ["completed", "canceled"] } } };
 const FIELDS = "identifier title url updatedAt state { name type } assignee { name displayName } labels { nodes { name } }";
 export const PAGE = 50;
 
-/** The request that lists up to 50 issues of a scope, newest change first. */
-export function linearListRequest(scope: LinearScope): Request {
-  const args = `first: ${PAGE}, filter: $filter, orderBy: updatedAt`;
+const PAGE_INFO = "pageInfo { hasNextPage endCursor }";
+/** The request that lists one page of 50 issues of a scope, newest change first; `after` is the cursor the page before gave. */
+export function linearListRequest(scope: LinearScope, after?: string): Request {
+  const args = `first: ${PAGE}, filter: $filter, orderBy: updatedAt, after: $after`;
   const body = {
-    assigned: `viewer { assignedIssues(${args}) { nodes { ${FIELDS} } } }`,
-    created: `viewer { createdIssues(${args}) { nodes { ${FIELDS} } } }`,
-    open: `issues(${args}) { nodes { ${FIELDS} } }`,
+    assigned: `viewer { assignedIssues(${args}) { nodes { ${FIELDS} } ${PAGE_INFO} } }`,
+    created: `viewer { createdIssues(${args}) { nodes { ${FIELDS} } ${PAGE_INFO} } }`,
+    open: `issues(${args}) { nodes { ${FIELDS} } ${PAGE_INFO} }`,
   }[scope];
-  return linearRequest(`query($filter: IssueFilter) { ${body} }`, { filter: OPEN });
+  return linearRequest(`query($filter: IssueFilter, $after: String) { ${body} }`, { filter: OPEN, after: after ?? null });
+}
+
+/** The cursor of the next page of a list answer, or null when this was the last. */
+export function linearNext(stdout: string): string | null {
+  const d = json(stdout)?.data;
+  const info = d?.viewer?.assignedIssues?.pageInfo ?? d?.viewer?.createdIssues?.pageInfo ?? d?.issues?.pageInfo;
+  return info?.hasNextPage === true && typeof info.endCursor === "string" ? info.endCursor : null;
 }
 
 export const linearViewerRequest = (): Request => linearRequest("query { viewer { name displayName email } }");

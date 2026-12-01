@@ -8,6 +8,10 @@ import { IS_DEV_APP } from "@/lib/dev";
 import { tr } from "@/lib/i18n";
 
 const RECHECK_MS = 6 * 60 * 60 * 1000;
+/** Settings › About asks the banner to look for a release now, and the banner answers with the second event. */
+export const CHECK_UPDATE_EVENT = "iketerm-check-update";
+export const UPDATE_RESULT_EVENT = "iketerm-update-result";
+export type UpdateResult = { state: "found"; version: string } | { state: "current" } | { state: "error"; error: string };
 
 /** Offers a newer release: one click downloads it with progress, installs it, and restarts the app. */
 export function UpdateBanner({ busyCount }: { busyCount: number }) {
@@ -18,14 +22,23 @@ export function UpdateBanner({ busyCount }: { busyCount: number }) {
 
   useEffect(() => {
     if (IS_DEV_APP) return; // the Dev app never replaces itself with a release
-    // A failed check (offline, no release yet) stays silent; the next one retries.
-    const run = () =>
+    // A failed check (offline, no release yet) stays silent; the next one retries. A check the user asked for says how it went.
+    const answer = (r: UpdateResult) => window.dispatchEvent(new CustomEvent(UPDATE_RESULT_EVENT, { detail: r }));
+    const run = (asked: boolean) =>
       void check()
-        .then((u) => u && setUpdate(u))
-        .catch(() => {});
-    run();
-    const timer = setInterval(run, RECHECK_MS);
-    return () => clearInterval(timer);
+        .then((u) => {
+          if (u) setUpdate(u);
+          if (asked) answer(u ? { state: "found", version: u.version } : { state: "current" });
+        })
+        .catch((e) => asked && answer({ state: "error", error: String(e) }));
+    run(false);
+    const timer = setInterval(() => run(false), RECHECK_MS);
+    const ask = () => run(true);
+    window.addEventListener(CHECK_UPDATE_EVENT, ask);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener(CHECK_UPDATE_EVENT, ask);
+    };
   }, []);
 
   if (!update) return null;

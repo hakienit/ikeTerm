@@ -1769,7 +1769,13 @@ test("the branch menu creates a branch from a chosen base, and deletes one only 
   await branchMenu();
   await page.getByRole("menuitem", { name: "Tạo branch…" }).click();
   const dialog = page.getByRole("dialog", { name: "Tạo branch" });
+  // a name git would refuse is said so in the dialog, and stays in its field: nothing is sent
+  await dialog.getByLabel("Tên branch").fill("bad name~1");
+  await expect(dialog).toContainText("Tên branch không được có dấu cách");
+  await expect(dialog.getByRole("button", { name: "Tạo branch" })).toBeDisabled();
+  expect(await callsTo(page, "git_branch_create")).toHaveLength(0);
   await dialog.getByLabel("Tên branch").fill("feat/csv");
+  await expect(dialog).not.toContainText("Tên branch không được");
   await pick(dialog.getByRole("combobox", { name: "Từ branch" }), "t1");
   await dialog.getByRole("checkbox", { name: "Chuyển sang branch mới" }).check();
   await dialog.getByRole("button", { name: "Tạo branch" }).click();
@@ -3027,6 +3033,14 @@ test("in a narrow window a second side panel closes the first, so the terminal k
   expect(w).toBeGreaterThanOrEqual(320);
 });
 
+test("at the smallest window one side panel still leaves the terminal its 320 px", async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 600 });
+  await boot(page);
+  await openChanges(page);
+  await expect(page.getByRole("complementary", { name: "Panel thay đổi" })).toBeVisible();
+  await expect.poll(async () => page.locator("[data-workspace]").evaluate((e) => e.getBoundingClientRect().width)).toBeGreaterThanOrEqual(320);
+});
+
 test("in a wide window side panels stay open side by side", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await boot(page);
@@ -3061,6 +3075,29 @@ test("the Agents board says so when the repo has no Claude tab, and a tab picked
   await page.keyboard.press(`${mod}+j`);
   await page.getByRole("option", { name: /Shell/ }).first().click();
   await expect(page.getByText("Chưa có agent nào")).toHaveCount(0);
+});
+
+test("Settings › About checks for updates on request and says how it went; a newer release also shows the bar", async ({ page }) => {
+  await boot(page, { update: null });
+  await expect.poll(async () => (await callsTo(page, "plugin:updater|check")).length).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Giới thiệu", exact: true }).click();
+  const row = page.getByRole("region", { name: "Cài đặt" });
+  await expect(row).toContainText("Kiểm tra khi mở app và mỗi 6 giờ.");
+  const before = (await callsTo(page, "plugin:updater|check")).length;
+  await row.getByRole("button", { name: "Kiểm tra cập nhật" }).click();
+  await expect(row).toContainText("Bạn đang dùng bản mới nhất.");
+  expect((await callsTo(page, "plugin:updater|check")).length).toBe(before + 1);
+  await expect(page.getByTestId("update-banner")).toHaveCount(0);
+  // a newer release: the row says so and the bar appears
+  await setFake(page, { update: { version: "9.9.9" } } as any);
+  await row.getByRole("button", { name: "Kiểm tra cập nhật" }).click();
+  await expect(row).toContainText("Có bản 9.9.9.");
+  await expect(page.getByTestId("update-banner")).toContainText("9.9.9");
+  // a failed check says why instead of staying silent
+  await setFake(page, { updateCheckFails: true } as any);
+  await row.getByRole("button", { name: "Kiểm tra cập nhật" }).click();
+  await expect(row).toContainText("Không kiểm tra được:");
 });
 
 test("no banner when the app is current or the update check fails", async ({ page }) => {
@@ -7436,6 +7473,33 @@ test("Linear issues assigned to the user are listed in Tasks beside the other tr
   await expect(page.getByRole("region", { name: "Chi tiết việc" })).toContainText("chưa gắn repo");
   // the filter column names Linear as a source
   await expect(page.getByRole("complementary", { name: "Bộ lọc việc" })).toContainText("Linear");
+});
+
+test("the Linear list follows its cursor to the next page when the end of the Tasks list comes into view", async ({ page }) => {
+  const issue = (n: number) => ({
+    identifier: `IKE-${n}`,
+    title: `Linear issue ${n}`,
+    url: `u${n}`,
+    updatedAt: "2026-12-01T01:00:00Z",
+    state: { name: "Todo", type: "unstarted" },
+    labels: { nodes: [] },
+  });
+  const nodes = (from: number, n: number) => Array.from({ length: n }, (_, i) => issue(from + i));
+  await boot(page, {
+    secrets: ["linear:api"],
+    exec: {
+      "git remote get-url": "git@github.com:o/r.git",
+      // the second page is asked for with the cursor the first gave
+      "api.linear.app[\\s\\S]*cursor-1": { data: { viewer: { assignedIssues: { nodes: nodes(51, 10), pageInfo: { hasNextPage: false, endCursor: null } } } } },
+      "api.linear.app": { data: { viewer: { assignedIssues: { nodes: nodes(1, 50), pageInfo: { hasNextPage: true, endCursor: "cursor-1" } } } } },
+    },
+  } as any);
+  await page.setViewportSize({ width: 1500, height: 800 });
+  await openTasks(page);
+  const list = page.getByRole("region", { name: "Danh sách việc" });
+  await expect(list.locator("[data-ticket]")).toHaveCount(50, { timeout: 8000 });
+  await list.locator('[data-ticket="IKE-50"]').scrollIntoViewIfNeeded();
+  await expect(list.locator("[data-ticket]")).toHaveCount(60, { timeout: 8000 });
 });
 
 test("the design system page: tree of rules, tokens and components, each with a canvas, controls, a matrix, code and do/don't", async ({ page }) => {

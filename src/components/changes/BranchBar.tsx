@@ -1,4 +1,5 @@
 /** The branch bar: switch, make, rename, delete and merge local branches, the Sync button, and the note while a merge is open. */
+import { branchNameProblem } from "@/lib/branchName";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "@/lib/toast";
@@ -559,7 +560,8 @@ function CreateDialog({
   const bases = from ? [[from, `commit ${from.slice(0, 8)}`] as const, ...local.map((b) => [b, b] as const)] : local.map((b) => [b, b] as const);
   const [switchTo, setSwitchTo] = useState(true);
   const taken = local.includes(name.trim());
-  const ok = name.trim() !== "" && !taken && base !== "";
+  const problem = branchNameProblem(name);
+  const ok = name.trim() !== "" && !taken && !problem && base !== "";
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-md">
@@ -575,8 +577,16 @@ function CreateDialog({
         >
           <div className="grid gap-1.5">
             <Label htmlFor="branch-name">{tr("Tên branch")}</Label>
-            <Input id="branch-name" autoFocus placeholder="feat/…" value={name} aria-invalid={taken || undefined} onChange={(e) => setName(e.target.value)} />
+            <Input
+              id="branch-name"
+              autoFocus
+              placeholder="feat/…"
+              value={name}
+              aria-invalid={taken || !!problem || undefined}
+              onChange={(e) => setName(e.target.value)}
+            />
             {taken && <p className="text-xs text-destructive">{tr("Đã có branch {branch}", { branch: name.trim() })}</p>}
+            {problem && <p className="text-xs text-destructive">{tr(problem)}</p>}
           </div>
           <div className="grid gap-1.5">
             <Label>{tr("Từ branch")}</Label>
@@ -602,7 +612,8 @@ function CreateDialog({
 
 function RenameDialog({ from, onRename, onClose }: { from: string; onRename: (to: string) => void; onClose: () => void }) {
   const [to, setTo] = useState(from);
-  const ok = to.trim() !== "" && to.trim() !== from;
+  const problem = branchNameProblem(to);
+  const ok = to.trim() !== "" && to.trim() !== from && !problem;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-md">
@@ -619,7 +630,8 @@ function RenameDialog({ from, onRename, onClose }: { from: string; onRename: (to
         >
           <div className="grid gap-1.5">
             <Label htmlFor="branch-rename">{tr("Tên mới")}</Label>
-            <Input id="branch-rename" autoFocus value={to} onChange={(e) => setTo(e.target.value)} />
+            <Input id="branch-rename" autoFocus value={to} aria-invalid={!!problem || undefined} onChange={(e) => setTo(e.target.value)} />
+            {problem && <p className="text-xs text-destructive">{tr(problem)}</p>}
           </div>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>

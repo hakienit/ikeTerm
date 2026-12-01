@@ -4,6 +4,7 @@ import {
   linearError,
   linearCommentRequest,
   linearListRequest,
+  linearNext,
   linearMoveRequest,
   linearSecret,
   linearStatesRequest,
@@ -74,6 +75,15 @@ eq(
 eq(parseLinearIssues("not json"), [], "not json gives no issues");
 eq(parseLinearIssues('{"data":{"viewer":null}}'), [], "a missing list gives no issues");
 eq(parseLinearIssues(JSON.stringify({ data: { issues: { nodes: [{ identifier: "A-1", title: "t" }] } } })).length, 1, "the open list reads from `issues`");
+// paging: a cursor in, a cursor out
+eq(linearNext('{"data":{"viewer":{"assignedIssues":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"abc"}}}}}'), "abc", "the next cursor");
+eq(linearNext('{"data":{"issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":"abc"}}}}'), null, "the last page has none");
+eq(linearNext("not json"), null, "no cursor from a bad answer");
+eq(
+  JSON.parse(/^data = "(.*)"$/m.exec(linearListRequest("assigned", "abc").stdin!)![1].replace(/\\"/g, '"').replace(/\\\\/g, "\\")).variables.after,
+  "abc",
+  "the cursor travels as a variable",
+);
 // errors
 eq(linearError('{"errors":[{"message":"Authentication required"}]}'), "Authentication required", "an error answer");
 eq(linearError(answer), null, "a good answer is no error");

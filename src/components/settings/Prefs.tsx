@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Switch } from "@/components/ui/switch";
 import { tr } from "@/lib/i18n";
+import { CHECK_UPDATE_EVENT, UPDATE_RESULT_EVENT, type UpdateResult } from "@/components/UpdateBanner";
+import { IS_DEV_APP } from "@/lib/dev";
 import { notifyDone, notifyOn, setNotifyOn, type NotifyKind } from "@/lib/notify";
 import { DEFAULT_FONT_SIZE, TERMINAL_FONTS, fontSize, setTerminalFont, terminalFontId, zoomFont } from "@/lib/terminals";
 import { toast } from "@/lib/toast";
@@ -192,6 +194,43 @@ export function ShortcutsSection() {
   );
 }
 
+/** Looks for a newer release now. The app also looks when it starts and every 6 hours; a newer one shows as a bar at the top of the window. */
+function UpdateRow() {
+  const [state, setState] = useState<"idle" | "checking" | UpdateResult>("idle");
+  useEffect(() => {
+    const on = (e: Event) => setState((e as CustomEvent<UpdateResult>).detail);
+    window.addEventListener(UPDATE_RESULT_EVENT, on);
+    return () => window.removeEventListener(UPDATE_RESULT_EVENT, on);
+  }, []);
+  const text = IS_DEV_APP
+    ? tr("Bản Dev không tự cập nhật.")
+    : state === "checking"
+      ? tr("Đang kiểm tra…")
+      : state === "idle"
+        ? tr("Kiểm tra khi mở app và mỗi 6 giờ.")
+        : state.state === "found"
+          ? tr("Có bản {version}. Bấm Cập nhật ở thanh trên cùng.", { version: state.version })
+          : state.state === "current"
+            ? tr("Bạn đang dùng bản mới nhất.")
+            : tr("Không kiểm tra được: {error}", { error: state.error });
+  return (
+    <SettingRow title={tr("Cập nhật")} description={text} keywords="update upgrade check version release">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={IS_DEV_APP || state === "checking"}
+        onClick={() => {
+          setState("checking");
+          window.dispatchEvent(new Event(CHECK_UPDATE_EVENT));
+        }}
+      >
+        {tr("Kiểm tra cập nhật")}
+      </Button>
+    </SettingRow>
+  );
+}
+
 /** The running version and where the config lives. */
 export function AboutSection() {
   const [version, setVersion] = useState<string | null>(null);
@@ -203,6 +242,7 @@ export function AboutSection() {
       <SettingRow title="ikeTerm" description={tr("Phiên bản đang chạy.")} keywords="version about">
         <span className="font-mono text-sm">{version ?? "—"}</span>
       </SettingRow>
+      <UpdateRow />
       <SettingRow title={tr("Cấu hình")} description={tr("Các mục Agent, Worktree, Preset và Prompt đã lưu ghi vào file này.")} keywords="config json path">
         <code className="text-xs">~/.iketerm/config.json</code>
       </SettingRow>

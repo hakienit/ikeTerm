@@ -39,7 +39,7 @@ export type Page = { n: number; token?: string };
 export function listRequest(source: TicketSource, env: Env, scope: TicketScope, page: Page = { n: 0 }): Request | null {
   const size = PAGE_SIZE;
   // Linear has no repo and no site setting: the caller asks only when a key is saved. One page of 50.
-  if (source === "linear") return page.n === 0 ? linearListRequest(scope) : null;
+  if (source === "linear") return page.n === 0 || page.token ? linearListRequest(scope, page.token) : null;
   if (source === "jira") {
     if (!env.jira) return null;
     const q = `jql=${enc(JQL[scope])}&fields=summary,status,labels,assignee,updated&maxResults=${size}`;

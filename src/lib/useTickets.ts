@@ -14,7 +14,7 @@ import {
   type TicketScope,
   type TicketSource,
 } from "@/lib/tickets";
-import { linearError } from "@/lib/linear";
+import { linearError, linearNext } from "@/lib/linear";
 import { ticketRef } from "@/lib/trace";
 import { useLinearKey } from "@/lib/useLinearKey";
 import { envOf, execIn } from "@/lib/useJobTrace";
@@ -119,12 +119,18 @@ export function useTickets({
       jobs.push(
         (async () => {
           try {
-            const req = listRequest("linear", { jira: null, host: null }, scope);
-            if (!req) return;
-            const out = await run(repos[0] ?? "", req);
-            const problem = linearError(out);
-            if (problem) throw new Error(problem);
-            found.push(...parseList("linear", { jira: null, host: null }, out, null));
+            let page: Page | null = { n: 0 };
+            while (page && page.n < pages) {
+              const req = listRequest("linear", { jira: null, host: null }, scope, page);
+              if (!req) break;
+              const out = await run(repos[0] ?? "", req);
+              const problem = linearError(out);
+              if (problem) throw new Error(problem);
+              found.push(...parseList("linear", { jira: null, host: null }, out, null));
+              const next = linearNext(out);
+              page = next ? { n: page.n + 1, token: next } : null;
+            }
+            if (page) full = true;
           } catch (e) {
             errs.push(`Linear: ${e instanceof Error ? e.message : String(e)}`);
           }

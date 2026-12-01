@@ -9,7 +9,7 @@ import { TABS_KEY, baseName, load, pending, type Saved } from "@/components/prev
 
 /** Files named in terminals, shown beside them: Markdown, code, JSON, CSV, images, PDF, diffs, logs, HTML. */
 export function PreviewPanel({ onClose }: { onClose: () => void }) {
-  const { width, handle } = usePanelWidth("iketerm.previewWidth", "right", 560, 320, 1400);
+  const { width, handle } = usePanelWidth("iketerm.previewWidth", "right", 560, 300, 1400);
   const [saved, setSaved] = useState(load);
   const active = saved.tabs.find((t) => t.id === saved.active) ?? saved.tabs[0] ?? null;
   const update = (fn: (s: Saved) => Saved) =>
