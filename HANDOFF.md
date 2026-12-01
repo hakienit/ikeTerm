@@ -1,5 +1,7 @@
 # Handoff: ikeTerm (cập nhật 2026-11-30)
 
+**v0.0.6 (2026-12-01):** nút "Kiểm tra cập nhật" trong Cài đặt, tên branch được kiểm ngay trong hộp tạo và đổi tên, terminal giữ 320 px ở cửa sổ 920 px, Linear phân trang theo con trỏ.
+
 **v0.0.5 (2026-12-01):** phát hành có Linear (lần 1 đọc, lần 2 ghi), sửa trắng màn hình khi chọn workflow cũ đã xong và khung bắt lỗi toàn app, lỗi History hiện stash, thẻ flow tràn viền, đồng hồ idle của agent.
 
 **v0.0.4 (2026-12-01):** bản phát hành có 8 lỗi QA đã sửa (hộp thoại, file lưu hỏng, panel Thay đổi, thẻ Agents), lỗi `target=_blank` của Browser, ikeTerm Dev và cổng điều khiển Dev (cổng chỉ có ở bản debug `.dev`, không có trong release). Người dùng tự test sau khi release; tự cập nhật từ 0.0.3 lên 0.0.4 đã được người dùng thử thật: thấy banner sau khi mở lại app và cập nhật thành công. Lưu ý: app chỉ kiểm cập nhật lúc khởi động và mỗi 6 giờ, chưa có nút "Kiểm tra cập nhật" bấm tay.
