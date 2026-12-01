@@ -12,7 +12,7 @@ Cách làm: giao diện ikeTerm trong Chromium với backend giả, đi như m�
 
 Kiểm không thấy lỗi: 15 mục Cài đặt ở 1100×600, luồng cập nhật (tải, lỗi, hỏi khi agent đang chạy), tab 300 ký tự, 11 pane, tab đóng hết, XSS qua tên tab và tên agent, push lỗi dài. `real_claude_status_contract` (Claude thật, claude 2.1.332) qua. Không đổi: giới hạn 16 pane và tự đổi hướng chia là thiết kế đã duyệt.
 
-Chưa làm: ở 920 px với panel Thay đổi mở, terminal còn khoảng 280 px (HANDOFF cũ nói giữ ≥320 px); Browser dựa vào webview thật nên chưa thử ngoài unit test Rust; luồng workflow + gate đã chạy thật 2026-12-01 (xem dưới); chưa chạy qua tab trong cửa sổ Tauri.
+Đo lại ở 920 px với panel Thay đổi mở (2026-12-01): terminal 312 px (sidebar 288 + panel 320, panel đã ở mức nhỏ nhất), thiếu 8 px so với 320, không phải 280; chưa sửa vì chỉ lệch ở đúng cỡ này. Chưa làm: Browser dựa vào webview thật nên chưa thử ngoài unit test Rust; luồng workflow + gate đã chạy thật 2026-12-01 (xem dưới); chưa chạy qua tab trong cửa sổ Tauri.
 
 Claude thật, workflow + gate (claude 2.1.332, haiku, `claude -p` với `--add-dir` thư mục script, prompt qua stdin): `stageScript` sinh script chặng có gate `GATE1`, `stagePrompt` bảo Claude chạy bằng Workflow. Kết quả: Claude chạy đúng scriptPath, run xong `status: GATE`, `ikeJob`, `results` đúng, dừng, không duyệt gate. Bản ghi run (`workflows/wf_*.json`) có `workflowName` = tên chặng và `result` khớp parser: test `a_real_stage_run_record_reads_back_as_a_gate`. Chặng 2 nhận `{{prev}}` đúng. Vòng sửa không ép được bằng model thật: haiku từ chối bịa lỗi, nên vòng sửa chỉ được kiểm bằng logic cố định. Lưu ý khi tự chạy: `--add-dir` nuốt đối số sau nó, nên đưa prompt qua stdin.
 
