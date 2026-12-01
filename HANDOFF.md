@@ -1,5 +1,7 @@
 # Handoff: ikeTerm (cập nhật 2026-11-30)
 
+**Browser trong webview thật (ikeTerm Dev, 2026-12-01):** điều khiển bằng con trỏ thật và ảnh chụp màn hình. Đạt: mở panel, gõ địa chỉ, tải trang, tab đổi tên theo `<title>`, bấm liên kết, nút lùi, `window.open` (mở trong tab), liên kết `javascript:` chạy trong trang, ô nhập nhận phím, `alert()` của trang không làm treo (không hiện hộp). **Lỗi thật đã sửa:** `<a target=_blank>` không làm gì trên macOS (WKWebView không gọi `on_new_window` cho cú bấm liên kết, chỉ gọi cho `window.open`); `browser.rs` thêm `OPEN_IN_TAB` (init script) giữ cú bấm trong tab. Chưa thử: tải file, upload, trang https thật, nhiều tab.
+
 **ikeTerm Dev (2026-12-01):** bản riêng để code ikeTerm, không đụng bản release. `src-tauri/tauri.dev.conf.json` đổi tên "ikeTerm Dev", identifier `vn.ikeha.iketerm.dev`, tắt artifact updater. `npm run build:dev` dựng `src-tauri/target/debug/bundle/macos/ikeTerm Dev.app` (bản debug nên dữ liệu ở `~/.iketerm-dev`, tách khỏi `~/.iketerm`); `npm run dev:app` chạy `tauri dev` cùng cấu hình. Cờ `VITE_IKETERM_DEV=1` (`src/lib/dev.ts`, `IS_DEV_APP`): không kiểm cập nhật, mục Tài khoản chỉ nói dùng tài khoản hệ thống, `claudeAccountNow` luôn null. Rust: `account_add` và `device_import` từ chối khi identifier kết thúc `.dev` (`accounts::is_dev_app`). Đã dựng và mở thử với `HOME` riêng: chạy, ghi `.iketerm-dev`. Chưa có test e2e riêng cho nhánh dev (cờ đặt lúc build).
 
 ## Mới nhất (2026-12-01): QA khám phá như người dùng, 8 lỗi thật đã sửa (đã push lên main)

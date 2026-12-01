@@ -79,6 +79,12 @@ pub fn clear_marker_on_exit(app: &AppHandle) {
     }
 }
 
+/// Runs in every page of a browser tab: a click on a link that targets a new window goes to the same tab.
+const OPEN_IN_TAB: &str = r#"document.addEventListener("click", (e) => {
+  const a = e.target instanceof Element ? e.target.closest("a[target]") : null;
+  if (a && !e.defaultPrevented && /^_(blank|new)$/i.test(a.target) && /^(https?|file):/.test(a.href)) { e.preventDefault(); location.href = a.href; }
+}, true);"#;
+
 /// Webview label of a browser tab. Ids come from the panel and must be letters, digits, `-` or `_`.
 fn label(id: &str) -> Result<String, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -122,6 +128,8 @@ pub fn browser_show(app: AppHandle, id: String, url: String, x: f64, y: f64, wid
     let popups = app.clone();
     let tab_id = id.clone();
     let builder = WebviewBuilder::new(&l, WebviewUrl::External(url))
+        // WKWebView on macOS never calls the new-window handler for a clicked `<a target=_blank>` (checked in the real app, 2026-12-01), so the click itself stays in the tab.
+        .initialization_script(OPEN_IN_TAB)
         .on_document_title_changed(move |_, title| {
             let _ = titles.emit("browser-title", (&tab_id, title));
         })
