@@ -2785,7 +2785,16 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
             status: "running",
             summary: "fix a typo",
             phases: ["Plan", "Verify", "Retro"],
-            agents: [wfAgent("architect", "plan it", "Plan", "done"), wfAgent("qa", "verify it", "Verify", "running", "Bash(pnpm test:e2e)")],
+            agents: [
+              wfAgent(
+                "architect",
+                "plan it",
+                "Plan",
+                "done",
+                `Read(/Users/ikeha/iketerm/workspaces/hba-fe/${"feat-hba-588-bd-log-summary-".repeat(5)}/.hba-agents/w)`,
+              ),
+              wfAgent("qa", "verify it", "Verify", "running", "Bash(pnpm test:e2e)"),
+            ],
             updated: null,
           },
         ],
@@ -2852,6 +2861,14 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
     .click();
   await expect(page.getByRole("group", { name: "Luồng" }).getByRole("button", { name: /hba-run/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("section[aria-label] h3")).toHaveText([/Plan/, /Verify/, /Retro/]);
+  // the line of the tool an agent is running is cut with an ellipsis inside its card, it does not spill past the border
+  for (const card of await page.getByTestId("flow-card").all()) {
+    const box = (await card.boundingBox())!;
+    for (const line of await card.locator("span").all()) {
+      const b = (await line.boundingBox())!;
+      expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width);
+    }
+  }
   // A line from the planner to the QA agent that took its result, with an arrow head.
   await expect(page.locator("svg[aria-hidden] path[marker-end]")).toHaveCount(1);
   await page.getByRole("region", { name: "Verify" }).getByTestId("flow-card").click();

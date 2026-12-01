@@ -1610,13 +1610,13 @@ function FlowCardView({
         card.state === "running" && "border-state-busy/55 shadow-[0_0_0_3px] shadow-state-busy/12",
       )}
     >
-      <span className="truncate font-mono text-(length:--text-caption) text-muted-foreground">
+      <span className="max-w-full truncate font-mono text-(length:--text-caption) text-muted-foreground">
         {kind}
         {card.round ? ` · ${tr("vòng {n}", { n: card.round })}` : ""}
         {card.attempt && card.attempt > 1 ? ` · ${tr("lần {n}", { n: card.attempt })}` : ""}
       </span>
       <span className="line-clamp-2 text-sm wrap-anywhere">{card.title}</span>
-      {card.last && <span className="truncate text-(length:--text-caption) text-muted-foreground">⏺ {card.last}</span>}
+      {card.last && <span className="max-w-full truncate text-(length:--text-caption) text-muted-foreground">⏺ {card.last}</span>}
       <span className="flex items-center gap-2 text-(length:--text-caption) text-muted-foreground">
         <span
           className={cn(
