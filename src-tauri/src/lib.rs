@@ -5,6 +5,7 @@ mod browser;
 mod claude;
 mod claude_admin;
 mod config;
+mod bridge;
 mod dock;
 mod git;
 mod lang;
@@ -75,6 +76,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PtyState::default())
+        .manage(bridge::BridgeState::default())
         .manage(claude::AskState::default())
         .manage(usage::UsageState::default())
         .manage(quota::QuotaCache::default())
@@ -119,9 +121,11 @@ pub fn run() {
             });
             // Resolve PATH in the background so the first tab does not wait for the login shell.
             std::thread::spawn(pty::login_path);
+            bridge::start(handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            bridge::bridge_result,
             open::open_apps,
             open::existing_paths,
             open::open_with,
