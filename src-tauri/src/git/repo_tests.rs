@@ -658,6 +658,10 @@ fn history_lists_pages_and_searches_shows_a_commit_and_its_diff_reverts_and_bran
     let subjects = |list: Vec<Commit>| list.into_iter().map(|c| c.subject).collect::<Vec<_>>();
     assert_eq!(subjects(git_log(p.into(), false, None, 0, 200, None).unwrap()), ["fix login", "add sync", "init"]);
     assert_eq!(subjects(git_log(p.into(), true, None, 0, 200, None).unwrap()).len(), 4, "every branch");
+    // A stash is two commits no branch holds ("On main: …" and "index on main: …"): they are not history.
+    fs::write(repo.join("f.txt"), "stashed\n").unwrap();
+    run(&repo, &["stash", "push", "-q", "-m", "wip"]);
+    assert_eq!(subjects(git_log(p.into(), true, None, 0, 200, None).unwrap()).len(), 4, "a stash is not in the history of every branch");
     assert_eq!(subjects(git_log(p.into(), false, None, 1, 1, None).unwrap()), ["add sync"], "a page");
     assert_eq!(subjects(git_log(p.into(), false, Some("LOGIN".into()), 0, 200, None).unwrap()), ["fix login"], "message, any case");
     // `run` commits as t <t@t>: the email matches no message, only the author line

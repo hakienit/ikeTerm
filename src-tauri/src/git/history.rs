@@ -77,12 +77,13 @@ pub fn git_log(path: String, all: bool, query: Option<String>, skip: u32, limit:
         return Ok(vec![]);
     }
     let limit = limit.min(1000);
-    let tip = if all { "--all" } else { "HEAD" };
+    // Not `--all`: that also walks refs/stash, and a stash is no history.
+    let tips: &[&str] = if all { &["--branches", "--tags", "--remotes", "HEAD"] } else { &["HEAD"] };
     let run = |extra: &[&str], n: u32, from: u32| -> Vec<Commit> {
         let (n, from) = (n.to_string(), from.to_string());
         let mut args = vec!["--no-optional-locks", "log", "--date-order", FORMAT, "-n", &n, "--skip", &from];
         args.extend(extra);
-        args.push(tip);
+        args.extend(tips);
         // One file's commits, across its renames.
         if let Some(f) = &file {
             args.extend(["--follow", "--", f.as_str()]);
