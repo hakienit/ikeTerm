@@ -126,12 +126,13 @@ fn attaching_from_where_you_left_off_gets_only_what_is_new() {
     wait_until(20, "some output", || info(&h, "tick").next_seq > 20);
     let (first, _) = replay(&h, "tick", 0);
     std::thread::sleep(Duration::from_millis(700));
+    // Stopped first: a running ticker would print between the two replays below and the tail would no longer end the whole.
+    h.stop_all(Duration::from_secs(10));
     let (second, tail) = replay(&h, "tick", first.next_seq);
     assert_eq!((second.from_seq, second.truncated), (first.next_seq, false));
     let (_, all) = replay(&h, "tick", 0);
     // (a replay leaves out terminal questions, so offsets in its text are not byte offsets: compare the end, not the position)
     assert!(!tail.is_empty() && all.ends_with(&tail), "the tail is the end of the whole replay");
-    h.stop_all(Duration::from_secs(10));
 }
 
 #[test]
