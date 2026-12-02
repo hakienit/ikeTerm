@@ -300,3 +300,20 @@ Hai điều mới so với đặc tả, cần ghi lại:
 - **Quy tắc trả lời `ESC[6n`** đã làm và có test: host chỉ trả lời (`ESC[1;1R`) khi phiên không có máy khách nào gắn vào; trên Windows nếu thiếu thì phiên đứng ở dòng đầu.
 
 Giới hạn đã biết: nếu chương trình con để lại tiến trình khác còn giữ terminal mở, luồng đọc còn sống tới khi tiến trình đó thoát; việc ghi nhận `exited` vẫn xảy ra sau tối đa 2,5 giây. Sự kiện `exit` và `state` hiện chỉ gửi cho máy khách đã gắn vào phiên; W5 sẽ phát cho mọi kết nối.
+
+## 20. Quyết định và kết quả W3 (IKE-90, 2026-12-02)
+
+Quyết định của người dùng trước khi làm:
+- File chia theo **ngày giờ địa phương** (`YYYY-MM-DD.jsonl`); dấu thời gian `ts` trong dòng vẫn là UTC. Dùng `chrono` (đã có trong cây phụ thuộc).
+- `fsync` **mỗi giây và khi host dừng**.
+- Ghi **cả `cwd` và `agent.status`** (không ghi dòng lệnh đầy đủ, chỉ `argv0`).
+- Giữ **30 ngày** và thêm **trần 200 MB** cho thư mục (quá trần thì xoá file cũ nhất, giữ file của hôm nay).
+
+Mã: `src-tauri/src/host/eventlog.rs` (`EventLog`, cũng là `Observer` nên cắm thẳng vào `Host`), `agentwatch.rs` (`AgentWatcher`, `spawn_watch`); `agents::status_in` tách khỏi `agent_status` để host (không có `AppHandle`) hỏi cùng một câu. 10 test mới.
+
+Hành vi đã chốt khi viết:
+- Một dòng một lần `write`, nên sập máy để lại tối đa một dòng cụt ở cuối; khi mở lại, dòng cụt được thêm xuống dòng để sự kiện sau không dính vào, và khi đọc dòng cụt bị bỏ qua. `seq` nối tiếp từ dòng hợp lệ cuối cùng.
+- `tail(since, limit)` đọc từ file mới nhất lùi lại và dừng ở file đầu tiên chạm tới `since`, nên không đọc cả 200 MB.
+- Dọn file khi mở và mỗi khi đổi ngày. Lỗi ghi (đĩa đầy) không làm host dừng: đếm số sự kiện mất (`lost`) và báo một lần ra `host.log`.
+- `agent.status` ghi một lần mỗi khi trạng thái đổi (kèm `waitingFor` và id phiên Claude), bỏ qua phiên không có file trạng thái của Claude Code, và quên phiên đã thoát để lần chạy sau cùng id được ghi lại.
+- Chưa có: `host.started`, `host.stopping`, `host.stopped`, `state.reconciled` (host ghi ở W4, W8).

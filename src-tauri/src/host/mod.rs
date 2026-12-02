@@ -2,6 +2,8 @@
 //!
 //! No socket yet: callers use `Host` directly and clients are channels. The transport (W4, W5) and the event log (W3) plug in
 //! through `Observer`.
+pub mod agentwatch;
+pub mod eventlog;
 pub mod replay;
 pub mod ring;
 mod session;

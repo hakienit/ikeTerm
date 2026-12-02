@@ -252,3 +252,227 @@ fn a_replay_leaves_out_the_questions_a_terminal_would_answer() {
     assert!(text.starts_with("abc") && !text.contains("\x1b[6n") && !text.contains("\x1b[c"), "the queries are not replayed: {text:?}");
     h.stop_all(Duration::from_secs(10));
 }
+
+// ---- the event log (IKE-90) ----
+
+mod log {
+    use super::super::agentwatch::AgentWatcher;
+    use super::super::eventlog::{EventLog, Limits};
+    use super::*;
+    use chrono::{DateTime, Local, TimeZone};
+    use serde_json::json;
+
+    type Now = Arc<Mutex<DateTime<Local>>>;
+
+    fn at(y: i32, m: u32, d: u32) -> DateTime<Local> {
+        Local.with_ymd_and_hms(y, m, d, 12, 0, 0).unwrap()
+    }
+
+    fn dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("iketerm-eventlog-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn open(d: &std::path::Path, limits: Limits, now: &Now) -> Arc<EventLog> {
+        let n = now.clone();
+        EventLog::open_with(d, 77, limits, Box::new(move || *n.lock().unwrap())).unwrap()
+    }
+
+    fn clock(t: DateTime<Local>) -> Now {
+        Arc::new(Mutex::new(t))
+    }
+
+    fn lines(d: &std::path::Path, day: &str) -> Vec<Value> {
+        std::fs::read_to_string(d.join(format!("{day}.jsonl"))).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn an_event_is_one_json_line_with_the_fields_of_the_spec() {
+        let (d, now) = (dir("line"), clock(at(2026, 12, 2)));
+        let log = open(&d, Limits::default(), &now);
+        assert_eq!(log.append(Some("tab-1"), "session.spawned", json!({ "argv0": "claude", "cwd": "/r/app" })).unwrap(), 1);
+        assert_eq!(log.append(None, "host.started", json!({})).unwrap(), 2);
+        let l = lines(&d, "2026-12-02");
+        assert_eq!(l.len(), 2);
+        assert_eq!((l[0]["v"].clone(), l[0]["seq"].clone(), l[0]["host"].clone(), l[0]["session"].clone(), l[0]["type"].clone()), (json!(1), json!(1), json!(77), json!("tab-1"), json!("session.spawned")));
+        assert_eq!(l[0]["data"], json!({ "argv0": "claude", "cwd": "/r/app" }));
+        assert!(l[1]["session"].is_null());
+        let ts = l[0]["ts"].as_str().unwrap();
+        assert!(ts.ends_with('Z') && ts.len() == 24 && ts.as_bytes()[10] == b'T', "{ts}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn seq_goes_on_after_a_restart_and_across_days() {
+        let (d, now) = (dir("seq"), clock(at(2026, 12, 2)));
+        let log = open(&d, Limits::default(), &now);
+        log.append(None, "a", json!({})).unwrap();
+        log.append(None, "b", json!({})).unwrap();
+        *now.lock().unwrap() = at(2026, 12, 3);
+        assert_eq!(log.append(None, "c", json!({})).unwrap(), 3, "a new day is a new file, the same count");
+        assert_eq!((lines(&d, "2026-12-02").len(), lines(&d, "2026-12-03").len()), (2, 1));
+        let again = open(&d, Limits::default(), &now);
+        assert_eq!(again.append(None, "d", json!({})).unwrap(), 4, "a new host carries on");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_line_cut_by_a_crash_is_skipped_and_does_not_swallow_the_next_event() {
+        let (d, now) = (dir("cut"), clock(at(2026, 12, 2)));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("2026-12-02.jsonl"), "{\"v\":1,\"seq\":1,\"type\":\"a\",\"data\":{}}\n{\"v\":1,\"seq\":2,\"type\":\"b\",\"da").unwrap();
+        let log = open(&d, Limits::default(), &now);
+        assert_eq!(log.append(None, "c", json!({})).unwrap(), 2, "the cut line had no seq of its own to keep");
+        let text = std::fs::read_to_string(d.join("2026-12-02.jsonl")).unwrap();
+        assert_eq!(text.lines().count(), 3);
+        let seqs: Vec<u64> = log.tail(0, 10).iter().map(|v| v["seq"].as_u64().unwrap()).collect();
+        assert_eq!(seqs, [1, 2], "the cut line is not an event; the new one is intact");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn tail_gives_what_is_newer_than_since_in_order_and_up_to_the_limit() {
+        let (d, now) = (dir("tail"), clock(at(2026, 12, 2)));
+        let log = open(&d, Limits::default(), &now);
+        for i in 0..3 {
+            log.append(None, "x", json!({ "i": i })).unwrap();
+        }
+        *now.lock().unwrap() = at(2026, 12, 3);
+        for i in 3..6 {
+            log.append(None, "x", json!({ "i": i })).unwrap();
+        }
+        let seqs = |since, limit| log.tail(since, limit).iter().map(|v| v["seq"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(seqs(0, 100), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(seqs(2, 100), [3, 4, 5, 6], "across the two days");
+        assert_eq!(seqs(4, 100), [5, 6], "only the newest file is read");
+        assert_eq!(seqs(0, 2), [1, 2]);
+        assert_eq!(seqs(6, 10), Vec::<u64>::new());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn files_older_than_the_retention_go_and_the_rest_stay() {
+        let (d, now) = (dir("keep"), clock(at(2026, 12, 2)));
+        std::fs::create_dir_all(&d).unwrap();
+        for day in ["2026-10-01", "2026-11-01", "2026-11-02", "2026-12-01"] {
+            std::fs::write(d.join(format!("{day}.jsonl")), "{\"seq\":1}\n").unwrap();
+        }
+        std::fs::write(d.join("notes.txt"), "not a log").unwrap();
+        let log = open(&d, Limits::default(), &now); // opening prunes
+        let left: Vec<String> = { let mut v: Vec<String> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(); v.sort(); v };
+        // 2026-11-01 is 31 days before 12-02: gone. 11-02 is 30: kept.
+        assert_eq!(left, ["2026-11-02.jsonl", "2026-12-01.jsonl", "notes.txt"]);
+        assert_eq!(log.prune(), 0, "nothing more to remove");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn over_the_size_cap_the_oldest_files_go_first_and_today_stays() {
+        let (d, now) = (dir("cap"), clock(at(2026, 12, 5)));
+        std::fs::create_dir_all(&d).unwrap();
+        for day in ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-05"] {
+            std::fs::write(d.join(format!("{day}.jsonl")), "x".repeat(1000)).unwrap();
+        }
+        let log = open(&d, Limits { retention_days: 30, max_bytes: 2500 }, &now);
+        assert_eq!(log.prune(), 0, "the first prune already ran when it was opened");
+        let mut left: Vec<String> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["2026-12-03.jsonl", "2026-12-05.jsonl"].map(String::from), "{left:?}");
+        // a cap so small that only today's file is left still keeps today's
+        let tiny = open(&d, Limits { retention_days: 30, max_bytes: 1 }, &now);
+        tiny.prune();
+        assert!(d.join("2026-12-05.jsonl").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn what_was_written_is_synced_and_the_log_can_be_closed() {
+        let (d, now) = (dir("sync"), clock(at(2026, 12, 2)));
+        let log = open(&d, Limits::default(), &now);
+        assert!(!log.is_dirty());
+        log.append(None, "a", json!({})).unwrap();
+        assert!(log.is_dirty());
+        log.sync();
+        assert!(!log.is_dirty());
+        log.close();
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_host_writes_the_life_of_a_session_with_its_folder_and_no_command_line() {
+        let (d, now) = (dir("host"), clock(at(2026, 12, 2)));
+        let log = open(&d, Limits::default(), &now);
+        let h = Host::new(log.clone(), RING_BYTES);
+        let argv = on(&["sh", "-c", "echo secret-token-123; exit 0"], &["cmd", "/c", "echo secret-token-123"]);
+        let mut a = spawn_args("one", &argv);
+        a.cwd = Some(std::env::temp_dir().to_string_lossy().into_owned());
+        a.env.insert("MY_TOKEN".into(), "do-not-log-me".into());
+        h.spawn(&a).unwrap();
+        wait_until(15, "the session to end", || info(&h, "one").observed == Observed::Exited);
+        let (tx, _rx) = mpsc::channel();
+        h.attach("one", 5, 0, tx).unwrap();
+        h.detach("one", 5).unwrap();
+        let events = log.tail(0, 100);
+        let kinds: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["session.spawned", "session.running", "session.exited", "client.attached", "client.detached"]);
+        let spawned = &events[0]["data"];
+        assert_eq!((spawned["argv0"].as_str().is_some(), spawned["cwd"].is_string(), spawned.get("argv").is_none()), (true, true, true));
+        let raw = std::fs::read_to_string(d.join("2026-12-02.jsonl")).unwrap();
+        assert!(!raw.contains("secret-token-123") && !raw.contains("do-not-log-me"), "no terminal output, no environment, in the log");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    fn fake_claude(root: &std::path::Path, pid: u32, status: &str, waiting: Option<&str>) {
+        let sessions = root.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let body = json!({ "pid": pid, "status": status, "waitingFor": waiting, "sessionId": "claude-abc" });
+        std::fs::write(sessions.join(format!("{pid}.json")), body.to_string()).unwrap();
+    }
+
+    fn running(session: &str, pid: u32) -> SessionInfo {
+        SessionInfo { session: session.into(), pid: Some(pid), desired: Desired::Running, observed: Observed::Running, started_at: String::new(), exited_at: None, exit_code: None, cols: 80, rows: 24, next_seq: 0, buffer_bytes: 0, argv0: "claude".into() }
+    }
+
+    #[test]
+    fn agent_status_is_written_once_per_change_and_forgotten_when_the_session_goes() {
+        let root = dir("claude");
+        fake_claude(&root, 4242, "busy", None);
+        let mut w = AgentWatcher::new(vec![root.clone()], vec![]);
+        let s = running("tab-1", 4242);
+        let first = w.tick(std::slice::from_ref(&s));
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].0, "tab-1");
+        assert_eq!(first[0].1["status"], "busy");
+        assert!(w.tick(std::slice::from_ref(&s)).is_empty(), "no change, no event");
+        fake_claude(&root, 4242, "waiting", Some("permission prompt"));
+        let changed = w.tick(std::slice::from_ref(&s));
+        assert_eq!((changed[0].1["status"].clone(), changed[0].1["waitingFor"].clone()), (json!("waiting"), json!("permission prompt")));
+        // the session ends: forgotten, and a new run of the same id is written again
+        let gone = SessionInfo { observed: Observed::Exited, ..s.clone() };
+        assert!(w.tick(&[gone]).is_empty());
+        assert_eq!(w.tick(&[s]).len(), 1);
+        // a session with no Claude status file writes nothing
+        assert!(w.tick(&[running("tab-2", 1)]).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_watch_thread_writes_agent_status_into_the_log() {
+        let (d, now) = (dir("watch"), clock(at(2026, 12, 2)));
+        let log = open(&d, Limits::default(), &now);
+        let h = Arc::new(Host::new(log.clone(), RING_BYTES));
+        h.spawn(&spawn_args("w", &sleeper())).unwrap();
+        let pid = info(&h, "w").pid.unwrap();
+        let root = dir("watch-claude");
+        fake_claude(&root, pid, "idle", None);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let handle = super::super::agentwatch::spawn_watch(h.clone(), log.clone(), AgentWatcher::new(vec![root.clone()], vec![]), Duration::from_millis(100), stop.clone());
+        wait_until(10, "the status in the log", || log.tail(0, 100).iter().any(|e| e["type"] == "agent.status" && e["data"]["status"] == "idle"));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        handle.join().unwrap();
+        h.stop_all(Duration::from_secs(10));
+        std::fs::remove_dir_all(&d).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

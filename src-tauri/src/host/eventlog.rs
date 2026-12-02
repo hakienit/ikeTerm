@@ -1,0 +1,252 @@
+//! The host's event log: append-only JSON lines, one file per local day (`events/YYYY-MM-DD.jsonl`).
+//! Docs/p0-host-spec.md section 8 and Linear IKE-90.
+//!
+//! A line is `{ "v": 1, "seq", "ts" (UTC), "host", "session", "type", "data" }`. `seq` runs on across files and restarts. What the
+//! log holds is the life of hosts and sessions and the status of agents; never the contents of a terminal, an environment
+//! variable, a token or a full command line.
+use super::Observer;
+use chrono::{DateTime, Local, NaiveDate, Utc};
+use serde_json::{json, Value};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub struct Limits {
+    pub retention_days: i64,
+    pub max_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits { retention_days: 30, max_bytes: 200 * 1024 * 1024 }
+    }
+}
+
+type Clock = Box<dyn Fn() -> DateTime<Local> + Send + Sync>;
+
+struct State {
+    day: Option<NaiveDate>,
+    file: Option<File>,
+    next_seq: u64,
+    dirty: bool,
+    pruned_on: Option<NaiveDate>,
+}
+
+pub struct EventLog {
+    dir: PathBuf,
+    host: u32,
+    limits: Limits,
+    clock: Clock,
+    state: Mutex<State>,
+    stop: AtomicBool,
+    /// Lines that could not be written (a full disk). The host keeps running; this says how many events were lost.
+    lost: AtomicU64,
+}
+
+/// `(day, path)` of every log file in `dir`, oldest first. Other names are left alone.
+fn files(dir: &Path) -> Vec<(NaiveDate, PathBuf)> {
+    let mut all: Vec<(NaiveDate, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let day = NaiveDate::parse_from_str(name.strip_suffix(".jsonl")?, "%Y-%m-%d").ok()?;
+            Some((day, e.path()))
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+fn parse(line: &str) -> Option<Value> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    v.get("seq")?.as_u64()?;
+    Some(v)
+}
+
+/// The highest `seq` on the last whole line of the newest file that has one.
+fn last_seq(dir: &Path) -> u64 {
+    for (_, path) in files(dir).into_iter().rev() {
+        let Ok(mut f) = File::open(&path) else { continue };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let from = len.saturating_sub(256 * 1024);
+        let mut tail = Vec::new();
+        if f.seek(SeekFrom::Start(from)).is_err() || f.read_to_end(&mut tail).is_err() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&tail);
+        if let Some(seq) = text.lines().rev().find_map(|l| parse(l).and_then(|v| v["seq"].as_u64())) {
+            return seq;
+        }
+    }
+    0
+}
+
+impl EventLog {
+    /// Opens the log in `dir` for host process `host`, and starts the thread that syncs it to disk every second and prunes it daily.
+    pub fn open(dir: &Path, host: u32) -> std::io::Result<Arc<EventLog>> {
+        let log = Self::open_with(dir, host, Limits::default(), Box::new(Local::now))?;
+        let l = log.clone();
+        std::thread::spawn(move || {
+            let mut since_sync = 0;
+            while !l.stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(100));
+                since_sync += 1;
+                if since_sync >= 10 {
+                    since_sync = 0;
+                    l.sync();
+                    l.prune_once_a_day();
+                }
+            }
+        });
+        Ok(log)
+    }
+
+    /// The same without the thread, with the limits and the clock given. Tests use it.
+    pub fn open_with(dir: &Path, host: u32, limits: Limits, clock: Clock) -> std::io::Result<Arc<EventLog>> {
+        std::fs::create_dir_all(dir)?;
+        let log = Arc::new(EventLog {
+            dir: dir.to_path_buf(),
+            host,
+            limits,
+            clock,
+            state: Mutex::new(State { day: None, file: None, next_seq: last_seq(dir) + 1, dirty: false, pruned_on: None }),
+            stop: AtomicBool::new(false),
+            lost: AtomicU64::new(0),
+        });
+        log.prune_once_a_day();
+        Ok(log)
+    }
+
+    pub fn lost(&self) -> u64 {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    /// Opens the file of `day`; a last line cut by a crash gets its newline first, so the next event does not join it.
+    fn open_day(&self, day: NaiveDate) -> std::io::Result<File> {
+        let path = self.dir.join(format!("{}.jsonl", day.format("%Y-%m-%d")));
+        let mut f = OpenOptions::new().create(true).read(true).append(true).open(path)?;
+        let len = f.metadata()?.len();
+        if len > 0 {
+            f.seek(SeekFrom::Start(len - 1))?;
+            let mut last = [0u8; 1];
+            f.read_exact(&mut last)?;
+            if last[0] != b'\n' {
+                f.write_all(b"\n")?;
+            }
+        }
+        Ok(f)
+    }
+
+    /// Adds one event and returns its `seq`.
+    pub fn append(&self, session: Option<&str>, kind: &str, data: Value) -> std::io::Result<u64> {
+        let now = (self.clock)();
+        let day = now.date_naive();
+        let mut st = self.state.lock().unwrap();
+        if st.day != Some(day) || st.file.is_none() {
+            st.file = Some(self.open_day(day)?);
+            st.day = Some(day);
+        }
+        let seq = st.next_seq;
+        let line = json!({ "v": 1, "seq": seq, "ts": now.with_timezone(&Utc).format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(), "host": self.host, "session": session, "type": kind, "data": data });
+        let mut bytes = serde_json::to_vec(&line)?;
+        bytes.push(b'\n');
+        // One write per line, so a crash leaves at most one cut line, at the end.
+        st.file.as_mut().unwrap().write_all(&bytes)?;
+        st.next_seq += 1;
+        st.dirty = true;
+        Ok(seq)
+    }
+
+    /// Forces what was written to the disk. Called every second and when the host stops.
+    pub fn sync(&self) {
+        let mut st = self.state.lock().unwrap();
+        if st.dirty {
+            if let Some(f) = st.file.as_ref() {
+                let _ = f.sync_data();
+            }
+            st.dirty = false;
+        }
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.state.lock().unwrap().dirty
+    }
+
+    /// Syncs and ends the sync thread.
+    pub fn close(&self) {
+        self.sync();
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// Events with `seq` above `since`, oldest first, at most `limit`. Lines that are not events are skipped.
+    pub fn tail(&self, since: u64, limit: u32) -> Vec<Value> {
+        let mut found: Vec<Value> = Vec::new();
+        // Newest file first, and stop at the first file that reaches back to `since`: older ones hold nothing newer.
+        for (_, path) in files(&self.dir).into_iter().rev() {
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let events: Vec<Value> = text.lines().filter_map(parse).collect();
+            let reaches_back = events.iter().any(|v| v["seq"].as_u64().is_some_and(|s| s <= since));
+            found.extend(events.into_iter().filter(|v| v["seq"].as_u64().is_some_and(|s| s > since)));
+            if reaches_back {
+                break;
+            }
+        }
+        found.sort_by_key(|v| v["seq"].as_u64());
+        found.truncate(limit as usize);
+        found
+    }
+
+    /// Deletes files older than the retention, then the oldest files while the folder is over its size cap. The file of today stays.
+    /// Returns how many files went.
+    pub fn prune(&self) -> usize {
+        let today = (self.clock)().date_naive();
+        let mut gone = 0;
+        let mut all = files(&self.dir);
+        all.retain(|(day, path)| {
+            let old = (today - *day).num_days() > self.limits.retention_days;
+            if old && std::fs::remove_file(path).is_ok() {
+                gone += 1;
+                return false;
+            }
+            true
+        });
+        let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        let mut total: u64 = all.iter().map(|(_, p)| size(p)).sum();
+        for (day, path) in &all {
+            if total <= self.limits.max_bytes || *day >= today {
+                break;
+            }
+            let n = size(path);
+            if std::fs::remove_file(path).is_ok() {
+                total -= n;
+                gone += 1;
+            }
+        }
+        gone
+    }
+
+    fn prune_once_a_day(&self) {
+        let today = (self.clock)().date_naive();
+        let mut st = self.state.lock().unwrap();
+        if st.pruned_on == Some(today) {
+            return;
+        }
+        st.pruned_on = Some(today);
+        drop(st);
+        self.prune();
+    }
+}
+
+/// The session lifecycle goes to the log as it happens.
+impl Observer for EventLog {
+    fn lifecycle(&self, session: &str, kind: &str, data: Value) {
+        if self.append(Some(session), kind, data).is_err() && self.lost.fetch_add(1, Ordering::Relaxed) == 0 {
+            eprintln!("host: the event log cannot be written; events are being dropped");
+        }
+    }
+}

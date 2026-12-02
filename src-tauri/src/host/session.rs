@@ -99,7 +99,7 @@ impl Session {
             killer: Mutex::new(child.clone_killer()),
             observer,
         });
-        session.observer.lifecycle(&session.id, "session.spawned", json!({ "argv0": session.argv0, "pid": pid, "cols": a.cols, "rows": a.rows }));
+        session.observer.lifecycle(&session.id, "session.spawned", json!({ "argv0": session.argv0, "pid": pid, "cols": a.cols, "rows": a.rows, "cwd": a.cwd }));
         session.observer.lifecycle(&session.id, "session.running", json!({ "pid": pid }));
         let s = session.clone();
         std::thread::spawn(move || s.read_loop(reader));

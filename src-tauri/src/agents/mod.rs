@@ -82,7 +82,15 @@ pub(crate) fn project_dirs(projects: &Path) -> Vec<std::path::PathBuf> {
 pub fn agent_status(app: AppHandle, pids: Vec<u32>) -> Result<HashMap<u32, AgentInfo>, String> {
     let claude_dirs = crate::accounts::claude_dirs(&app)?;
     let dirs = crate::accounts::all_project_dirs(&app)?;
-    Ok(pids
+    Ok(status_in(&claude_dirs, &dirs, pids))
+}
+
+/// `agent_status` with the account folders given, so the host (which has no `AppHandle`) can ask the same question.
+pub fn status_in(claude_dirs: &[std::path::PathBuf], dirs: &[std::path::PathBuf], pids: Vec<u32>) -> HashMap<u32, AgentInfo> {
+    if claude_dirs.is_empty() {
+        return HashMap::new();
+    }
+    pids
         .into_iter()
         .filter_map(|pid| {
             // A tab's pid has a file in the sessions folder of the account it runs with.
@@ -90,12 +98,12 @@ pub fn agent_status(app: AppHandle, pids: Vec<u32>) -> Result<HashMap<u32, Agent
             // On Windows a `.cmd` shim is the PTY child and the real `claude` runs below it, so its pid carries the file.
             let mut info = read_session(&sessions, pid)
                 .or_else(|| crate::platform::descendants(pid).into_iter().find_map(|child| read_session(&sessions, child)))?;
-            let transcript = info.session_id.as_deref().and_then(|id| find_transcript(&dirs, id));
+            let transcript = info.session_id.as_deref().and_then(|id| find_transcript(dirs, id));
             info.last_activity = transcript.as_deref().and_then(modified_ms);
             info.session_id = info.session_id.filter(|_| transcript.is_some());
             Some((pid, info))
         })
-        .collect())
+        .collect()
 }
 
 #[derive(Serialize, Debug, PartialEq)]
