@@ -1,0 +1,282 @@
+use super::auth::*;
+use super::*;
+use serde_json::json;
+use std::collections::BTreeMap;
+
+fn req(id: u64, cmd: Command) -> Frame {
+    Frame::Req(Request { id, cmd })
+}
+
+/// The JSON a frame becomes, as a value, so tests state the wire format and not its key order.
+fn wire(frame: &Frame) -> serde_json::Value {
+    serde_json::from_slice(&encode(frame).unwrap()[4..]).unwrap()
+}
+
+fn roundtrip(frame: Frame) {
+    let mut r = FrameReader::new();
+    r.push(&encode(&frame).unwrap());
+    assert_eq!(r.next_frame().unwrap(), Some(frame));
+    assert_eq!(r.next_frame().unwrap(), None);
+}
+
+#[test]
+fn every_command_has_the_wire_shape_of_the_spec_and_comes_back_equal() {
+    let spawn = Spawn {
+        session: "tab-1".into(),
+        cols: 80,
+        rows: 24,
+        argv: vec!["claude".into(), "--resume".into(), "abc".into()],
+        cwd: Some("/r/app".into()),
+        env: BTreeMap::from([("CLAUDE_CONFIG_DIR".to_string(), "/p".to_string())]),
+        env_remove: vec!["ANTHROPIC_API_KEY".into()],
+    };
+    let cases = vec![
+        (
+            req(1, Command::Hello(Hello { proto: 1, token: "t".into(), client: "desktop".into(), version: "0.0.7".into() })),
+            json!({ "t": "req", "id": 1, "cmd": "hello", "args": { "proto": 1, "token": "t", "client": "desktop", "version": "0.0.7" } }),
+        ),
+        (
+            req(2, Command::Spawn(spawn)),
+            json!({ "t": "req", "id": 2, "cmd": "spawn", "args": { "session": "tab-1", "cols": 80, "rows": 24, "argv": ["claude", "--resume", "abc"], "cwd": "/r/app", "env": { "CLAUDE_CONFIG_DIR": "/p" }, "envRemove": ["ANTHROPIC_API_KEY"] } }),
+        ),
+        (req(3, Command::Write(Write { session: "tab-1".into(), data: "ls\r".into() })), json!({ "t": "req", "id": 3, "cmd": "write", "args": { "session": "tab-1", "data": "ls\r" } })),
+        (req(4, Command::Resize(Resize { session: "tab-1".into(), cols: 120, rows: 40 })), json!({ "t": "req", "id": 4, "cmd": "resize", "args": { "session": "tab-1", "cols": 120, "rows": 40 } })),
+        (req(5, Command::Attach(Attach { session: "tab-1".into(), since_seq: 4096 })), json!({ "t": "req", "id": 5, "cmd": "attach", "args": { "session": "tab-1", "sinceSeq": 4096 } })),
+        (req(6, Command::Detach(SessionRef { session: "tab-1".into() })), json!({ "t": "req", "id": 6, "cmd": "detach", "args": { "session": "tab-1" } })),
+        (req(7, Command::Kill(SessionRef { session: "tab-1".into() })), json!({ "t": "req", "id": 7, "cmd": "kill", "args": { "session": "tab-1" } })),
+        (req(8, Command::List(Empty {})), json!({ "t": "req", "id": 8, "cmd": "list", "args": {} })),
+        (req(9, Command::EventsTail(EventsTail { since_seq: 10, limit: 50 })), json!({ "t": "req", "id": 9, "cmd": "events.tail", "args": { "sinceSeq": 10, "limit": 50 } })),
+        (req(10, Command::Shutdown(Shutdown { mode: ShutdownMode::Graceful })), json!({ "t": "req", "id": 10, "cmd": "shutdown", "args": { "mode": "graceful" } })),
+    ];
+    for (frame, want) in cases {
+        assert_eq!(wire(&frame), want);
+        roundtrip(frame);
+    }
+}
+
+#[test]
+fn responses_and_events_have_the_wire_shape_of_the_spec() {
+    let ok = Frame::Res(Response::ok(7, &SpawnOk { pid: Some(4242) }));
+    assert_eq!(wire(&ok), json!({ "t": "res", "id": 7, "ok": true, "data": { "pid": 4242 } }));
+    let err = Frame::Res(Response::err(7, ErrorCode::NotFound, "no session tab-9"));
+    assert_eq!(wire(&err), json!({ "t": "res", "id": 7, "ok": false, "error": { "code": "not_found", "message": "no session tab-9" } }));
+    let attach = Frame::Res(Response::ok(5, &AttachOk { from_seq: 100, truncated: true, next_seq: 9000 }));
+    assert_eq!(wire(&attach), json!({ "t": "res", "id": 5, "ok": true, "data": { "fromSeq": 100, "truncated": true, "nextSeq": 9000 } }));
+    let output = Frame::Evt(Event::Output { session: "tab-1".into(), seq: 4096, text: "héllo\n".into() });
+    assert_eq!(wire(&output), json!({ "t": "evt", "type": "output", "session": "tab-1", "seq": 4096, "text": "héllo\n" }));
+    let exit = Frame::Evt(Event::Exit { session: "tab-1".into(), code: Some(0), signal: None });
+    assert_eq!(wire(&exit), json!({ "t": "evt", "type": "exit", "session": "tab-1", "code": 0, "signal": null }));
+    let state = Frame::Evt(Event::State { session: "tab-1".into(), desired: Desired::Stopped, observed: Observed::Running });
+    assert_eq!(wire(&state), json!({ "t": "evt", "type": "state", "session": "tab-1", "desired": "stopped", "observed": "running" }));
+    let host = Frame::Evt(Event::Host { state: HostState::Stopping });
+    assert_eq!(wire(&host), json!({ "t": "evt", "type": "host", "state": "stopping" }));
+    for f in [ok, err, attach, output, exit, state, host] {
+        roundtrip(f);
+    }
+}
+
+#[test]
+fn a_session_info_uses_the_camel_case_of_the_spec() {
+    let info = SessionInfo {
+        session: "tab-1".into(),
+        pid: Some(11),
+        desired: Desired::Running,
+        observed: Observed::Starting,
+        started_at: "2026-12-02T09:00:00Z".into(),
+        exited_at: None,
+        exit_code: None,
+        cols: 80,
+        rows: 24,
+        next_seq: 0,
+        buffer_bytes: 0,
+        argv0: "claude".into(),
+    };
+    let v = serde_json::to_value(&info).unwrap();
+    for key in ["session", "pid", "desired", "observed", "startedAt", "exitedAt", "exitCode", "cols", "rows", "nextSeq", "bufferBytes", "argv0"] {
+        assert!(v.get(key).is_some(), "missing {key}");
+    }
+    assert_eq!(serde_json::from_value::<SessionInfo>(v).unwrap(), info);
+}
+
+#[test]
+fn a_frame_in_pieces_or_in_a_pile_comes_out_whole_and_in_order() {
+    let a = req(1, Command::List(Empty {}));
+    let b = Frame::Evt(Event::Output { session: "s".into(), seq: 0, text: "x".repeat(5000) });
+    let bytes = [encode(&a).unwrap(), encode(&b).unwrap()].concat();
+    // byte by byte
+    let mut r = FrameReader::new();
+    let mut got = vec![];
+    for byte in &bytes {
+        r.push(&[*byte]);
+        while let Some(f) = r.next_frame().unwrap() {
+            got.push(f);
+        }
+    }
+    assert_eq!(got, vec![a.clone(), b.clone()]);
+    // both at once, then nothing left
+    let mut r = FrameReader::new();
+    r.push(&bytes);
+    assert_eq!((r.next_frame().unwrap(), r.next_frame().unwrap(), r.next_frame().unwrap()), (Some(a), Some(b), None));
+    // a header alone, then the rest
+    let mut r = FrameReader::new();
+    let one = encode(&req(2, Command::List(Empty {}))).unwrap();
+    r.push(&one[..4]);
+    assert_eq!(r.next_frame().unwrap(), None);
+    r.push(&one[4..]);
+    assert!(r.next_frame().unwrap().is_some());
+}
+
+#[test]
+fn a_length_over_the_limit_is_refused_from_the_header_alone() {
+    let mut r = FrameReader::new();
+    r.push(&((MAX_FRAME as u32) + 1).to_be_bytes());
+    assert_eq!(r.next_frame(), Err(FrameError::TooLarge(MAX_FRAME + 1)));
+    // exactly the limit is only waiting for its body
+    let mut r = FrameReader::new();
+    r.push(&(MAX_FRAME as u32).to_be_bytes());
+    assert_eq!(r.next_frame(), Ok(None));
+    // a frame too big to send is not sent
+    let big = Frame::Evt(Event::Output { session: "s".into(), seq: 0, text: "x".repeat(MAX_FRAME) });
+    assert!(matches!(encode(&big), Err(FrameError::TooLarge(_))));
+}
+
+#[test]
+fn what_is_not_a_frame_of_this_protocol_is_an_error_not_a_panic() {
+    let bad = |body: &[u8]| {
+        let mut r = FrameReader::new();
+        r.push(&(body.len() as u32).to_be_bytes());
+        r.push(body);
+        r.next_frame()
+    };
+    assert!(matches!(bad(b"not json"), Err(FrameError::Invalid(_))));
+    assert!(matches!(bad(b""), Err(FrameError::Invalid(_))));
+    assert!(matches!(bad(br#"{"t":"req","id":1,"cmd":"format_disk","args":{}}"#), Err(FrameError::Invalid(_))));
+    assert!(matches!(bad(br#"{"t":"zap"}"#), Err(FrameError::Invalid(_))));
+    assert!(matches!(bad(br#"{"t":"req","id":1,"cmd":"kill","args":{}}"#), Err(FrameError::Invalid(_))), "missing session");
+    assert!(matches!(bad(br#"{"t":"req","cmd":"list","args":{}}"#), Err(FrameError::Invalid(_))), "missing id");
+}
+
+#[test]
+fn blocking_read_and_write_agree_and_end_cleanly() {
+    let frames = vec![req(1, Command::List(Empty {})), Frame::Res(Response::ok(1, &ListOk { sessions: vec![] }))];
+    let mut wire = Vec::new();
+    for f in &frames {
+        write_frame(&mut wire, f).unwrap();
+    }
+    let mut src = std::io::Cursor::new(wire.clone());
+    assert_eq!(read_frame(&mut src).unwrap(), Some(frames[0].clone()));
+    assert_eq!(read_frame(&mut src).unwrap(), Some(frames[1].clone()));
+    assert_eq!(read_frame(&mut src).unwrap(), None, "a clean end between frames");
+    // the stream ends inside a frame
+    let mut cut = std::io::Cursor::new(wire[..wire.len() - 3].to_vec());
+    read_frame(&mut cut).unwrap();
+    assert!(matches!(read_frame(&mut cut), Err(FrameError::Io(_))));
+    // a header cut in two reads still counts as a header
+    struct Dribble(Vec<u8>);
+    impl std::io::Read for Dribble {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.0.is_empty() {
+                return Ok(0);
+            }
+            buf[0] = self.0.remove(0);
+            Ok(1)
+        }
+    }
+    assert_eq!(read_frame(&mut Dribble(wire[..wire.len() / 2].to_vec())).unwrap(), Some(frames[0].clone()));
+}
+
+#[test]
+fn output_is_split_between_characters_and_seq_counts_bytes() {
+    let text = "aé中😀".repeat(100); // 1, 2, 3 and 4 byte characters
+    let events = split_output("tab-1", 1000, &text, 37);
+    let mut seq = 1000;
+    let mut joined = String::new();
+    for e in &events {
+        let Event::Output { session, seq: s, text: t } = e else { panic!("not output") };
+        assert_eq!((session.as_str(), *s), ("tab-1", seq));
+        assert!(t.len() <= 37 && !t.is_empty());
+        seq += t.len() as u64;
+        joined.push_str(t);
+    }
+    assert_eq!(joined, text);
+    assert_eq!(seq, 1000 + text.len() as u64);
+    assert!(split_output("s", 0, "", 10).is_empty());
+    // the worst case for JSON, every byte a control character, still fits in one frame
+    let worst = "\u{1}".repeat(OUTPUT_CHUNK);
+    for e in split_output("s", 0, &worst, OUTPUT_CHUNK) {
+        assert!(encode(&Frame::Evt(e)).is_ok());
+    }
+}
+
+#[test]
+fn tokens_are_random_hex_and_compared_without_leaking_length() {
+    let (a, b) = (new_token().unwrap(), new_token().unwrap());
+    assert_eq!((a.len(), b.len()), (32, 32));
+    assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+    assert_ne!(a, b);
+    assert!(token_eq(&a, &a.clone()));
+    assert!(!token_eq(&a, &b));
+    assert!(!token_eq(&a, &a[..31]), "a prefix is not equal");
+    assert!(!token_eq(&a[..31], &a));
+    assert!(!token_eq("", &a));
+    assert!(token_eq("", ""));
+}
+
+#[test]
+fn hello_checks_the_token_before_the_protocol() {
+    let hello = |token: &str, proto: u32| Hello { proto, token: token.into(), client: "desktop".into(), version: "0.0.7".into() };
+    assert_eq!(check_hello(&hello("secret", PROTO), "secret"), Ok(()));
+    let bad = check_hello(&hello("guess", PROTO), "secret").unwrap_err();
+    assert_eq!((bad.code, bad.host_proto), (ErrorCode::BadToken, None));
+    // a stranger with the wrong protocol learns nothing about it
+    let both = check_hello(&hello("guess", PROTO + 1), "secret").unwrap_err();
+    assert_eq!((both.code, both.host_proto), (ErrorCode::BadToken, None));
+    // a friend with an old protocol is told which one to speak
+    let old = check_hello(&hello("secret", PROTO + 1), "secret").unwrap_err();
+    assert_eq!((old.code, old.host_proto), (ErrorCode::ProtoMismatch, Some(PROTO)));
+    assert!(!bad.message.contains("secret") && !old.message.contains("secret"), "a message never holds the token");
+}
+
+#[test]
+fn a_whole_handshake_over_the_wire() {
+    // client side: a hello; host side: read it, check it, answer; client: read the answer
+    let hello = Hello { proto: PROTO, token: "tok".into(), client: "desktop".into(), version: "0.0.7".into() };
+    let mut to_host = Vec::new();
+    write_frame(&mut to_host, &req(1, Command::Hello(hello))).unwrap();
+    let Some(Frame::Req(Request { id, cmd: Command::Hello(h) })) = read_frame(&mut std::io::Cursor::new(to_host)).unwrap() else { panic!("not a hello") };
+    let answer = match check_hello(&h, "tok") {
+        Ok(()) => Response::ok(id, &HelloOk { proto: PROTO, host_version: "0.0.7".into(), pid: 7, sessions: vec![] }),
+        Err(e) => Response::from_error(id, e),
+    };
+    let mut to_client = Vec::new();
+    write_frame(&mut to_client, &Frame::Res(answer)).unwrap();
+    let Some(Frame::Res(res)) = read_frame(&mut std::io::Cursor::new(to_client)).unwrap() else { panic!("not an answer") };
+    assert!(res.ok && res.id == 1);
+    let ok: HelloOk = serde_json::from_value(res.data.unwrap()).unwrap();
+    assert_eq!((ok.proto, ok.pid), (PROTO, 7));
+}
+
+#[test]
+fn host_json_is_written_whole_read_back_and_private() {
+    let dir = std::env::temp_dir().join(format!("iketerm-hostproto-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(read_host_info(&dir), None, "no file, no host");
+    let info = HostInfo { proto: PROTO, pid: 4242, token: new_token().unwrap(), started_at: "2026-12-02T09:00:00Z".into(), version: "0.0.7".into() };
+    write_host_info(&dir, &info).unwrap();
+    assert_eq!(read_host_info(&dir), Some(info.clone()));
+    assert!(!dir.join("host.json.tmp").exists(), "the temporary file is gone");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(host_info_path(&dir)).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    // a second write replaces it
+    let next = HostInfo { pid: 1, ..info };
+    write_host_info(&dir, &next).unwrap();
+    assert_eq!(read_host_info(&dir), Some(next));
+    // a damaged file is no host
+    std::fs::write(host_info_path(&dir), b"{").unwrap();
+    assert_eq!(read_host_info(&dir), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

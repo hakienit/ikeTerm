@@ -1,0 +1,13 @@
+//! The contract between the ikeTerm Host and its clients (P0, docs/p0-host-spec.md sections 5 and 8; Linear IKE-88).
+//!
+//! No sockets or processes here: only what both sides must agree on, so the host, the Desktop and the tests share one definition.
+//! `msg` holds the messages, `frame` the length-prefixed JSON framing, `auth` the token, `host.json` and the `hello` check.
+pub mod auth;
+pub mod frame;
+pub mod msg;
+
+pub use frame::{encode, read_frame, split_output, write_frame, FrameError, FrameReader, MAX_FRAME, OUTPUT_CHUNK};
+pub use msg::*;
+
+#[cfg(test)]
+mod tests;

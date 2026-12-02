@@ -67,7 +67,7 @@ Mỗi khung: 4 byte độ dài (big endian) + JSON UTF-8. Tối đa 1 MiB một 
 | Lệnh | Args | Kết quả | Ghi chú |
 | --- | --- | --- | --- |
 | `hello` | `{ proto, token, client: "desktop", version }` | `{ proto, hostVersion, pid, sessions: [SessionInfo] }` | `proto` không tương thích: lỗi `proto_mismatch`, kèm `hostProto`. |
-| `spawn` | `{ session, cols, rows, argv, cwd, env, ... }` | `{ pid }` | `argv`, `env`, `cwd` đã được Desktop dựng xong (giữ nguyên logic `pty_spawn` hiện nay). Phiên đã có và còn chạy: `exists`, không tạo lại. |
+| `spawn` | `{ session, cols, rows, argv, cwd, env, envRemove }` | `{ pid }` | `argv`, `cwd` đã được Desktop dựng xong (giữ nguyên logic `pty_spawn` hiện nay). Host bắt đầu từ môi trường của chính nó, có thể cũ hơn của Desktop, nên cái cần khác được nêu rõ: `env` được đặt, `envRemove` bị xoá. Phiên đã có và còn chạy: `exists`, không tạo lại. |
 | `write` | `{ session, data }` | `{}` | |
 | `resize` | `{ session, cols, rows }` | `{}` | |
 | `attach` | `{ session, sinceSeq }` | `{ fromSeq, truncated, nextSeq }` rồi luồng `output` | Phát lại từ `sinceSeq`; thiếu thì `truncated: true` và bắt đầu từ phần cũ nhất còn giữ. |
@@ -84,7 +84,7 @@ Mỗi khung: 4 byte độ dài (big endian) + JSON UTF-8. Tối đa 1 MiB một 
 - `output { session, seq, text }`: chỉ cho phiên đã `attach`.
 - `exit { session, code, signal }`: phiên kết thúc (observed = `exited`).
 - `state { session, desired, observed }`: đổi trạng thái.
-- `host { type: "stopping" }`: host sắp thoát.
+- `host { state: "stopping" }`: host sắp thoát. (Trường là `state`, không phải `type`, vì `type` là khoá phân loại sự kiện.)
 
 ### 5.5. Mã lỗi
 
@@ -278,3 +278,13 @@ Spike: `spikes/host-detach/`, workflow `.github/workflows/host-spike.yml` (chạ
 - Tách tiến trình trên Windows chạy được cả khi breakaway bị từ chối, miễn là job không kill-on-close.
 
 **Quyết định:** giữ nguyên phạm vi P0 trên cả ba hệ điều hành; không phải hạ Windows. Mục 16 đã cập nhật.
+
+## 18. Kết quả W1 (IKE-88, 2026-12-02)
+
+Mã: `src-tauri/src/host_proto/` (`msg.rs` thông điệp, `frame.rs` khung và chia đầu ra, `auth.rs` token, `host.json`, kiểm `hello`; `tests.rs` 12 test). Không có socket hay tiến trình: chỉ phần hai bên phải thống nhất, để host (W2), Desktop (W5) và test dùng chung một định nghĩa.
+
+Điểm đã chốt khi viết:
+- Tên trường trong dữ liệu là camelCase (`sinceSeq`, `envRemove`, `startedAt`, `hostProto`), tên lệnh và loại sự kiện là snake_case hoặc có dấu chấm (`events.tail`). `args` luôn có mặt, `{}` khi lệnh không có đối số.
+- Một khung tối đa 1 MiB JSON, từ chối theo độ dài ở phần đầu (không giữ thân). Đầu ra chia thành sự kiện tối đa 128 KiB văn bản, đủ cho trường hợp xấu nhất khi mọi byte là ký tự điều khiển (JSON viết thành 6 byte).
+- `hello` kiểm token trước giao thức: người lạ sai token không biết gì về giao thức; người quen sai phiên bản nhận `proto_mismatch` kèm `hostProto`. So sánh token theo thời gian không phụ thuộc nội dung.
+- `host.json` ghi qua tệp tạm rồi đổi tên (người đọc không thấy nửa tệp), quyền `0600` trên Unix; trên Windows theo quyền của thư mục dữ liệu trong hồ sơ người dùng.

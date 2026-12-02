@@ -1,0 +1,259 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// Protocol version. A change of meaning of a command or a removed field raises it; an added optional field does not.
+pub const PROTO: u32 = 1;
+
+/// One message on the wire: `{ "t": "req" | "res" | "evt", ... }`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "t")]
+pub enum Frame {
+    #[serde(rename = "req")]
+    Req(Request),
+    #[serde(rename = "res")]
+    Res(Response),
+    #[serde(rename = "evt")]
+    Evt(Event),
+}
+
+/// A command with an `id` the client chooses; the host answers with a `Response` of the same `id`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Request {
+    pub id: u64,
+    #[serde(flatten)]
+    pub cmd: Command,
+}
+
+/// `{ "cmd": "spawn", "args": { ... } }`. `args` is always present, `{}` when a command takes none.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "cmd", content = "args")]
+pub enum Command {
+    #[serde(rename = "hello")]
+    Hello(Hello),
+    #[serde(rename = "spawn")]
+    Spawn(Spawn),
+    #[serde(rename = "write")]
+    Write(Write),
+    #[serde(rename = "resize")]
+    Resize(Resize),
+    #[serde(rename = "attach")]
+    Attach(Attach),
+    #[serde(rename = "detach")]
+    Detach(SessionRef),
+    #[serde(rename = "kill")]
+    Kill(SessionRef),
+    #[serde(rename = "list")]
+    List(Empty),
+    #[serde(rename = "events.tail")]
+    EventsTail(EventsTail),
+    #[serde(rename = "shutdown")]
+    Shutdown(Shutdown),
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct Empty {}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Hello {
+    pub proto: u32,
+    pub token: String,
+    /// `"desktop"` for now.
+    pub client: String,
+    pub version: String,
+}
+
+/// Everything the host needs to start a session. The Desktop builds it (account, Claude flags, working folder) as `pty_spawn` does
+/// today. The host starts from its own environment, which may be older than the Desktop's, so what must differ is stated
+/// explicitly: `env` is set, `envRemove` is removed.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Spawn {
+    pub session: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub argv: Vec<String>,
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub env_remove: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Write {
+    pub session: String,
+    pub data: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Resize {
+    pub session: String,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Attach {
+    pub session: String,
+    pub since_seq: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SessionRef {
+    pub session: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EventsTail {
+    pub since_seq: u64,
+    pub limit: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum ShutdownMode {
+    /// Stop taking new sessions and let the host end by itself.
+    Graceful,
+    /// Stop every session at once, then end.
+    Kill,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Shutdown {
+    pub mode: ShutdownMode,
+}
+
+/// The answer to one request. `ok` is true with `data`, or false with `error`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Response {
+    pub id: u64,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ErrorBody>,
+}
+
+impl Response {
+    pub fn ok<T: Serialize>(id: u64, data: &T) -> Response {
+        Response { id, ok: true, data: Some(serde_json::to_value(data).unwrap_or(Value::Null)), error: None }
+    }
+    pub fn err(id: u64, code: ErrorCode, message: impl Into<String>) -> Response {
+        Response { id, ok: false, data: None, error: Some(ErrorBody { code, message: message.into(), host_proto: None }) }
+    }
+    pub fn from_error(id: u64, error: ErrorBody) -> Response {
+        Response { id, ok: false, data: None, error: Some(error) }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    BadToken,
+    ProtoMismatch,
+    NotFound,
+    Exists,
+    InvalidArgs,
+    SpawnFailed,
+    HostStopping,
+    Internal,
+}
+
+/// An error. `message` is for people and never holds a secret; `hostProto` is set with `proto_mismatch`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorBody {
+    pub code: ErrorCode,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_proto: Option<u32>,
+}
+
+/// Pushed by the host without a request. `output` goes only to a client attached to that session.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    Output { session: String, seq: u64, text: String },
+    Exit { session: String, code: Option<i32>, signal: Option<String> },
+    State { session: String, desired: Desired, observed: Observed },
+    Host { state: HostState },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HostState {
+    Stopping,
+}
+
+/// What we want of a session.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Desired {
+    Running,
+    Stopped,
+}
+
+/// What is confirmed. `Exited` only once the process is verified gone.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Observed {
+    Starting,
+    Running,
+    Exited,
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub session: String,
+    pub pid: Option<u32>,
+    pub desired: Desired,
+    pub observed: Observed,
+    pub started_at: String,
+    pub exited_at: Option<String>,
+    pub exit_code: Option<i32>,
+    pub cols: u16,
+    pub rows: u16,
+    pub next_seq: u64,
+    pub buffer_bytes: u64,
+    pub argv0: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HelloOk {
+    pub proto: u32,
+    pub host_version: String,
+    pub pid: u32,
+    pub sessions: Vec<SessionInfo>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SpawnOk {
+    pub pid: Option<u32>,
+}
+
+/// `truncated` is true when the asked-for start was older than what the host still holds; replay then starts at `fromSeq`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachOk {
+    pub from_seq: u64,
+    pub truncated: bool,
+    pub next_seq: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ListOk {
+    pub sessions: Vec<SessionInfo>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct EventsTailOk {
+    pub events: Vec<Value>,
+}

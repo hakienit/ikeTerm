@@ -1762,6 +1762,7 @@ dependencies = [
 name = "iketerm"
 version = "0.0.7"
 dependencies = [
+ "getrandom 0.3.4",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
