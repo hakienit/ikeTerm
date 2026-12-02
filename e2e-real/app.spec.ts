@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { closeApp, events, invoke, openApp, printed } from "./session.ts";
@@ -33,7 +33,9 @@ describe("ikeTerm app", () => {
   it("can run a command in the Shell tab", async function () {
     this.timeout(60000);
     // The terminal draws on a canvas (no text in the DOM), so the command writes a file the test reads.
-    const out = join(tmpdir(), `iketerm-e2e-${Date.now()}.txt`);
+    // The name has no letter twice in a row: the Linux driver drops the second of two equal keys typed together ("1722" came out "172").
+    const out = join(tmpdir(), "iketerm-e2e-ok.txt");
+    rmSync(out, { force: true });
     let text = "";
     for (let i = 0; i < 150 && !text.includes("iketerm-ok"); i++) {
       // the shell may not read input yet when the tab opens: type the command again every 9 s, into xterm's own
