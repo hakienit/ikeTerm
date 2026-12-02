@@ -5,6 +5,7 @@ import { ArrowUp, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { basename } from "@/lib/worktrees";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { tr } from "@/lib/i18n";
@@ -107,6 +108,22 @@ export function AgentSection({ form, set }: FormProps) {
           keywords="host daemon background terminal process"
         >
           <Switch id="set-host" checked={form.viaHost} onCheckedChange={(on) => set({ viaHost: on })} />
+        </SettingRow>
+        <SettingRow
+          title={tr("Khi thoát app mà terminal còn chạy")}
+          description={tr("Chỉ áp dụng khi terminal chạy qua host. Hỏi mỗi lần, hoặc luôn giữ chạy nền, hoặc luôn dừng tất cả.")}
+          keywords="quit exit background keep stop host"
+        >
+          <Segmented
+            value={form.quitAction}
+            onChange={(quitAction) => set({ quitAction })}
+            label={tr("Khi thoát app mà terminal còn chạy")}
+            options={[
+              ["ask", tr("Hỏi")],
+              ["keep", tr("Giữ chạy nền")],
+              ["stop", tr("Dừng tất cả")],
+            ]}
+          />
         </SettingRow>
       </Card>
     </>

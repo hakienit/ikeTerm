@@ -376,3 +376,14 @@ Mã:
 - Đóng tab vẫn gọi `pty_kill`; `pty_kill_all` lúc tải lại trang không làm gì khi chạy qua host. Component terminal luôn gắn cho mọi tab (đổi lưới/pane không gỡ), nên gỡ component chỉ xảy ra khi đóng tab hoặc mở lại.
 
 Kiểm: 5 test e2e mới (gắn lại không spawn, phiên đã thoát + mở lại, phiên mồ côi thành tab, file cũ không có id, phát lại bị cắt), `session.check.ts` thêm ca `id`, `cargo test host` và clippy sạch.
+
+## 24. Quyết định và kết quả W7 (IKE-94, 2026-12-02)
+
+Quyết định của người dùng trước khi làm:
+- Hộp thoát có **3 nút** (Hủy / Dừng tất cả / Giữ chạy nền), danh sách terminal đang chạy và ô "Nhớ lựa chọn này".
+- Lựa chọn nhớ được lưu ở cài đặt **"Khi thoát app mà terminal còn chạy"** (Hỏi / Giữ chạy nền / Dừng tất cả; `quitAction` trong `config.json`, mặc định `ask`). Không còn phiên đang chạy thì thoát luôn, không hỏi.
+- Chỉ áp dụng khi terminal chạy **qua host**; đường PTY trong app giữ hành vi cũ (thoát là dừng hết, không hỏi).
+
+Mã: `RunEvent::ExitRequested { code: None }` (⌘Q, đóng cửa sổ cuối) gọi `pty_host::quit_step(quitAction, số phiên chạy)`: `Quit{keep}` thì cho thoát, `Ask` thì `prevent_exit` và phát `quit-requested` (id các phiên) tới trang. `QuitDialog` trả lời bằng lệnh `quit_app(keep)` (đặt cờ giữ rồi `app.exit(0)`, mang mã nên không hỏi lại); ô nhớ ghi `quitAction` qua `save_config` trước. `on_exit` chỉ dừng phiên khi không có cờ giữ; thay hành vi tạm của W5. Phiên được giữ thì host sống tiếp (tự thoát sau 10 phút khi không còn phiên), mở lại app gắn vào như W6.
+
+Kiểm: test đơn vị `quit_step`, e2e hộp thoát (Hủy không thoát, Dừng tất cả, Giữ chạy nền + nhớ ghi `quitAction`) và công tắc Settings; clippy sạch. Chưa kiểm ⌘Q trong app Dev thật.

@@ -65,6 +65,8 @@ pub struct LoadedConfig {
     pub claude_fullscreen: bool,
     /// Terminals run in the ikeTerm host (their own process), not in this app. Off in the release app until P0 is approved; on in the Dev app.
     pub terminals_via_host: bool,
+    /// What quitting does while the host runs sessions: `ask` (the default), `keep` them running in the background, or `stop` them all.
+    pub quit_action: String,
     /// Warn when more agents than this are busy at once. Never blocks.
     pub max_busy_agents: u32,
     /// Added to the end of every `claude` tab's command line, resumed ones too.
@@ -103,6 +105,8 @@ struct ConfigFile {
     claude_fullscreen: bool,
     #[serde(default)]
     terminals_via_host: Option<bool>,
+    #[serde(default)]
+    quit_action: Option<String>,
     #[serde(default)]
     claude_args: Vec<String>,
     #[serde(default)]
@@ -171,6 +175,7 @@ fn default_config() -> ConfigFile {
         snippets: vec![],
         claude_fullscreen: true,
         terminals_via_host: None,
+        quit_action: None,
         claude_args: vec![],
         claude_env: BTreeMap::new(),
         claude_accounts: false,
@@ -208,6 +213,11 @@ pub fn terminals_via_host(app: &AppHandle) -> bool {
     read_config(app).ok().and_then(|f| f.terminals_via_host).unwrap_or_else(|| crate::accounts::is_dev_app(app))
 }
 
+/// What quitting does while the host runs sessions: `keep`, `stop`, or (anything else, the default) `ask`.
+pub fn quit_action(app: &AppHandle) -> String {
+    read_config(app).ok().and_then(|f| f.quit_action).unwrap_or_else(|| "ask".into())
+}
+
 pub fn compare_command(app: &AppHandle) -> Result<String, String> {
     Ok(read_config(app)?.compare_command)
 }
@@ -228,6 +238,7 @@ pub fn load_config(app: AppHandle) -> LoadedConfig {
         snippets: file.snippets,
         claude_fullscreen: file.claude_fullscreen,
         terminals_via_host: file.terminals_via_host.unwrap_or_else(|| crate::accounts::is_dev_app(&app)),
+        quit_action: file.quit_action.unwrap_or_else(|| "ask".into()),
         claude_args: file.claude_args,
         claude_env: file.claude_env,
         claude_accounts: file.claude_accounts,

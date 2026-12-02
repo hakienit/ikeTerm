@@ -50,6 +50,15 @@ export const en: Record<string, string> = {
   "Tải lại cửa sổ": "Reload the window",
   "Phần đầu của đầu ra đã bị cắt: host chỉ giữ 4 MB gần nhất của mỗi terminal.":
     "The start of the output was cut: the host keeps the last 4 MB of each terminal.",
+  "Khi thoát app mà terminal còn chạy": "When quitting while terminals still run",
+  "Chỉ áp dụng khi terminal chạy qua host. Hỏi mỗi lần, hoặc luôn giữ chạy nền, hoặc luôn dừng tất cả.":
+    "Only when terminals run through the host. Ask each time, always keep them running in the background, or always stop them all.",
+  "Giữ chạy nền": "Keep running in the background",
+  "Dừng tất cả": "Stop all",
+  "Còn {count} terminal đang chạy": "{count} terminals still running",
+  "Giữ chạy nền thì host vẫn chạy chúng sau khi thoát; mở lại app sẽ gắn vào tiếp.":
+    "If kept, the host keeps running them after the app quits; opening the app again attaches to them.",
+  "Nhớ lựa chọn này": "Remember this choice",
   "Chạy terminal qua host (thử nghiệm)": "Run terminals through the host (experimental)",
   "Terminal chạy trong một tiến trình riêng của ikeTerm. Áp dụng khi mở lại app. Bản Dev mặc định bật.":
     "Terminals run in a process of their own, apart from this app. Applies when the app is opened again. The Dev app has it on by default.",

@@ -7521,6 +7521,12 @@ test("Settings: terminals through the host is a switch that is saved, and a host
   await page.getByRole("button", { name: "Lưu", exact: true }).click();
   const saved = (await callsTo(page, "save_config")).map((c) => c.args.patch).at(-1);
   expect(saved.terminalsViaHost).toBe(true);
+  // what quitting does while terminals run: asks until the user picks
+  const quit = page.getByRole("group", { name: "Khi thoát app mà terminal còn chạy" });
+  await expect(quit.getByRole("button", { name: "Hỏi" })).toHaveAttribute("aria-pressed", "true");
+  await quit.getByRole("button", { name: "Dừng tất cả" }).click();
+  await page.getByRole("button", { name: "Lưu", exact: true }).click();
+  expect((await callsTo(page, "save_config")).map((c) => c.args.patch).at(-1).quitAction).toBe("stop");
 });
 
 test.describe("terminals that live in the ikeTerm host", () => {
@@ -7571,6 +7577,25 @@ test.describe("terminals that live in the ikeTerm host", () => {
     await open(page, { session: saved([tab({})]), hostSessions: [] });
     await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(1);
     expect(await callsTo(page, "pty_attach")).toHaveLength(0);
+  });
+
+  test("quitting with terminals running asks: stay, stop all, or keep them running (and remember it)", async ({ page }) => {
+    await open(page, { session: saved([tab({ id: "tab-live" })]), hostSessions: [host("tab-live", "running")] });
+    await emit(page, "quit-requested", ["tab-live"]);
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Còn 1 terminal đang chạy")).toBeVisible();
+    await dialog.getByRole("button", { name: "Hủy" }).click();
+    await expect(dialog).toBeHidden();
+    expect(await callsTo(page, "quit_app")).toHaveLength(0);
+    await emit(page, "quit-requested", ["tab-live"]);
+    await dialog.getByRole("button", { name: "Dừng tất cả" }).click();
+    await expect.poll(async () => (await callsTo(page, "quit_app")).map((c) => c.args.keep)).toEqual([false]);
+    expect(await callsTo(page, "save_config")).toHaveLength(0);
+    await emit(page, "quit-requested", ["tab-live"]);
+    await dialog.getByText("Nhớ lựa chọn này").click();
+    await dialog.getByRole("button", { name: "Giữ chạy nền" }).click();
+    await expect.poll(async () => (await callsTo(page, "quit_app")).map((c) => c.args.keep)).toEqual([false, true]);
+    expect((await callsTo(page, "save_config")).map((c) => c.args.patch)).toEqual([{ quitAction: "keep" }]);
   });
 
   test("a replay that lost its beginning says so", async ({ page }) => {

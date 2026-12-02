@@ -158,11 +158,13 @@ enum State_ {
 pub struct HostLink {
     state: Mutex<State_>,
     changed: Condvar,
+    /// The user chose to leave the sessions running when the app ends.
+    keep: AtomicBool,
 }
 
 impl Default for HostLink {
     fn default() -> Self {
-        HostLink { state: Mutex::new(State_::Starting), changed: Condvar::new() }
+        HostLink { state: Mutex::new(State_::Starting), changed: Condvar::new(), keep: AtomicBool::new(false) }
     }
 }
 
@@ -252,12 +254,52 @@ pub fn pty_detach(link: State<HostLink>, id: String) -> Result<(), String> {
     }
 }
 
-/// When the app ends, the sessions end with it: a host that outlived its page with nobody to show them would leave agents running
-/// unseen. W7 replaces this with the question "keep running in the background, or stop all".
+/// What quitting does, given the setting and how many sessions run. `Ask` shows the page's dialog; the rest quit at once.
+#[derive(Debug, PartialEq)]
+pub enum QuitStep {
+    Quit { keep: bool },
+    Ask,
+}
+
+pub fn quit_step(action: &str, running: usize) -> QuitStep {
+    match (running, action) {
+        (0, _) | (_, "stop") => QuitStep::Quit { keep: false },
+        (_, "keep") => QuitStep::Quit { keep: true },
+        _ => QuitStep::Ask,
+    }
+}
+
+impl HostLink {
+    /// The sessions the host runs, or none in the in-app mode (which asks nothing and stops everything, as before).
+    pub fn running(&self) -> Vec<String> {
+        match self.core() {
+            Some(c) if !c.is_lost() => c.sessions().into_iter().filter(|s| s.observed == Observed::Running).map(|s| s.session).collect(),
+            _ => vec![],
+        }
+    }
+
+    pub fn keep_on_exit(&self) {
+        self.keep.store(true, Ordering::Relaxed);
+    }
+}
+
+/// When the app ends the sessions end with it, unless the user chose to keep them running (the host then outlives the app).
 pub fn on_exit(link: &HostLink) {
+    if link.keep.load(Ordering::Relaxed) {
+        return;
+    }
     if let Some(core) = link.core() {
         core.kill_all();
     }
+}
+
+/// The page's answer to the quit dialog: leave the sessions running (`keep`) or stop them, then quit.
+#[tauri::command]
+pub fn quit_app(app: AppHandle, link: State<HostLink>, keep: bool) {
+    if keep {
+        link.keep_on_exit();
+    }
+    app.exit(0);
 }
 
 #[cfg(test)]
@@ -280,6 +322,16 @@ mod tests {
         fn has(&self, event: &str) -> bool {
             self.0.lock().unwrap().iter().any(|(e, _)| e == event)
         }
+    }
+
+    #[test]
+    fn quit_asks_only_when_sessions_run_and_nothing_was_chosen() {
+        assert_eq!(quit_step("ask", 0), QuitStep::Quit { keep: false });
+        assert_eq!(quit_step("ask", 2), QuitStep::Ask);
+        assert_eq!(quit_step("keep", 2), QuitStep::Quit { keep: true });
+        assert_eq!(quit_step("stop", 2), QuitStep::Quit { keep: false });
+        assert_eq!(quit_step("keep", 0), QuitStep::Quit { keep: false });
+        assert_eq!(quit_step("garbage", 1), QuitStep::Ask);
     }
 
     fn dir(name: &str) -> std::path::PathBuf {

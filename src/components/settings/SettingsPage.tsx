@@ -149,6 +149,7 @@ export function SettingsPage({
           maxBusyAgents: Number(form.maxBusy.trim()),
           claudeFullscreen: form.fullscreen,
           terminalsViaHost: form.viaHost,
+          quitAction: form.quitAction,
           claudeArgs: splitArgs(form.claudeArgs),
           claudeEnv: parseEnv(form.claudeEnv).env,
         },

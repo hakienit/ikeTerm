@@ -164,6 +164,7 @@ pub fn run() {
             pty_host::host_status,
             pty_host::pty_attach,
             pty_host::pty_detach,
+            pty_host::quit_app,
             config::load_config,
             config::save_config,
             state::recent_repos,
@@ -296,9 +297,28 @@ pub fn run() {
         .build(context())
         .expect("error while building ikeTerm")
         .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                pty_host::on_exit(&tauri::Manager::state::<pty_host::HostLink>(app));
-                browser::clear_marker_on_exit(app);
+            match event {
+                // Quit asked by the user (⌘Q, the last window closing); `app.exit` carries a code and passes.
+                tauri::RunEvent::ExitRequested { api, code: None, .. } => {
+                    let link = tauri::Manager::state::<pty_host::HostLink>(app);
+                    let running = link.running();
+                    match pty_host::quit_step(&config::quit_action(app), running.len()) {
+                        pty_host::QuitStep::Quit { keep } => {
+                            if keep {
+                                link.keep_on_exit();
+                            }
+                        }
+                        pty_host::QuitStep::Ask => {
+                            api.prevent_exit();
+                            let _ = tauri::Emitter::emit(app, "quit-requested", running);
+                        }
+                    }
+                }
+                tauri::RunEvent::Exit => {
+                    pty_host::on_exit(&tauri::Manager::state::<pty_host::HostLink>(app));
+                    browser::clear_marker_on_exit(app);
+                }
+                _ => {}
             }
         });
 }

@@ -30,6 +30,7 @@ import { basename, branchOf, tabDir } from "@/lib/worktrees";
 import { TopBar, type View } from "@/components/TopBar";
 import { SettingsPage } from "@/components/settings/SettingsPage";
 import type { Section } from "@/components/settings/sections";
+import { QuitDialog } from "@/components/QuitDialog";
 import { RenameDialog } from "@/components/RenameDialog";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { AgentsBoard } from "@/components/AgentsBoard";
@@ -1613,6 +1614,7 @@ export default function App() {
             </span>
           </Floating>
         )}
+        <QuitDialog tabs={tabs} />
         <RenameDialog tab={renaming} onClose={() => setRenaming(null)} onRename={(id, name) => patchTab(id, { name: name || null })} />
         <NewTaskDialog
           repo={newTaskRepo}

@@ -90,6 +90,7 @@ export type Fake = {
   claudeVersion?: { version: string; tested: boolean } | null;
   /** Settings: terminals through the ikeTerm host. */
   terminalsViaHost?: boolean;
+  quitAction?: "ask" | "keep" | "stop";
   /** The terminals the ikeTerm host holds when the page starts: `host_status` then answers in host mode. */
   hostSessions?: { session: string; pid: number | null; desired: string; observed: string; argv: string[]; cwd: string | null }[];
   /** What `pty_attach` says of the replay. */
@@ -187,6 +188,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         worktreeRoot: state.worktreeRoot ?? null,
         claudeFullscreen: state.claudeFullscreen ?? true,
         terminalsViaHost: state.terminalsViaHost ?? false,
+        quitAction: state.quitAction ?? "ask",
         claudeArgs: state.claudeArgs ?? [],
         claudeEnv: state.claudeEnv ?? {},
         claudeAccounts: state.claudeAccounts ?? false,
@@ -601,6 +603,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       }),
       pty_attach: () => ({ fromSeq: 0, truncated: state.hostTruncated ?? false, nextSeq: 0 }),
       pty_detach: () => null,
+      quit_app: () => null,
       "plugin:dialog|open": () => state.pickFolder ?? state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
       "plugin:app|version": () => "0.0.1",
