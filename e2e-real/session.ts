@@ -107,8 +107,8 @@ export async function reset() {
   mkdirSync(dataDir, { recursive: true });
 }
 
-/** A button by its text, in Vietnamese or English. */
-export const button = (vi: string, en: string) => `//button[contains(., "${vi}") or contains(., "${en}")]`;
+/** A button of the open dialog by its text, in Vietnamese or English (other buttons of the page may carry the same words). */
+export const button = (vi: string, en: string) => `//*[@role="dialog"]//button[contains(., "${vi}") or contains(., "${en}")]`;
 
 /** The running session of the first tab, as the host reports it. */
 export async function running(browser: any) {

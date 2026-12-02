@@ -32,7 +32,8 @@ describe("ikeTerm host in the real app", function () {
     await open();
     const before = await running(browser);
     await quitDialog();
-    await click(button("Giữ chạy nền", "Keep running"));
+    // the app quits as the click lands, so the driver may answer "invalid session"
+    await click(button("Giữ chạy nền", "Keep running")).catch(() => {});
     await closeApp(browser);
     expect(alive(before.host), "the host outlives the app").to.equal(true);
     expect(alive(before.pid), "so does the shell").to.equal(true);
@@ -54,7 +55,7 @@ describe("ikeTerm host in the real app", function () {
     expect(alive(term.pid)).to.equal(true);
 
     await quitDialog();
-    await click(button("Dừng tất cả", "Stop all"));
+    await click(button("Dừng tất cả", "Stop all")).catch(() => {});
     await until("the shell to end", 20000, () => !alive(term.pid));
     await until("the exit in the log", 10000, () => events().some((e) => e.session === term.session && e.type === "session.exited"));
   });
