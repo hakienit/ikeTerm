@@ -433,7 +433,8 @@ mod tests {
         assert!(pid.is_some());
         wait(20, "the output", || page.text("t1").contains("hello"));
         wait(20, "the exit event", || page.has("pty-exit:t1"));
-        assert!(page.has("pty-state:t1"));
+        // The state event is its own host event: it may land just after the exit event.
+        wait(20, "the state event", || page.has("pty-state:t1"));
         rt.stop();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);
