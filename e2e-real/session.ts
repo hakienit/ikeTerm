@@ -110,6 +110,21 @@ export async function reset() {
 /** A button of the open dialog by its text, in Vietnamese or English (other buttons of the page may carry the same words). */
 export const button = (vi: string, en: string) => `//*[@role="dialog"]//button[contains(., "${vi}") or contains(., "${en}")]`;
 
+/** What the first terminal printed so far, for a failure message: asks the host to send it again and collects what the page is sent. */
+export async function printed(browser: any): Promise<string> {
+  const id = (await invoke(browser, "host_status")).sessions?.[0]?.session;
+  if (!id) return "(no session)";
+  await browser.execute((session: string) => {
+    const w = window as any;
+    w.__seen = "";
+    const handler = w.__TAURI_INTERNALS__.transformCallback((e: { payload: string }) => (w.__seen += e.payload));
+    w.__TAURI_INTERNALS__.invoke("plugin:event|listen", { event: `pty-data:${session}`, target: { kind: "Any" }, handler });
+  }, id);
+  await invoke(browser, "pty_attach", { id, sinceSeq: 0 });
+  await browser.pause(1500);
+  return (await browser.execute(() => (window as any).__seen as string)).slice(-600);
+}
+
 /** The running session of the first tab, as the host reports it. */
 export async function running(browser: any) {
   return until("a running session", 40000, async () => {

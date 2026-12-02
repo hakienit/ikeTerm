@@ -26,7 +26,8 @@ describe("ikeTerm host in the real app", function () {
     await dialog.waitForDisplayed({ timeout: 10000 });
     return dialog;
   };
-  const click = async (xpath: string) => (await browser.$(xpath)).click();
+  // a script click: the dialog zooms in, and a click by position may land while its buttons still move
+  const click = async (xpath: string) => browser.execute((b: HTMLElement) => b.click(), await browser.$(xpath));
 
   it("the app closes with the terminal kept, and the next app finds the same session again", async () => {
     await open();

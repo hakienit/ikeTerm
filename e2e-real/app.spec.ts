@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { existsSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { closeApp, events, invoke, openApp } from "./session.ts";
+import { closeApp, events, invoke, openApp, printed } from "./session.ts";
 
 describe("ikeTerm app", () => {
   let browser: any;
@@ -48,7 +48,13 @@ describe("ikeTerm app", () => {
       if (existsSync(out)) text = readFileSync(out, "latin1").replace(/\0/g, "");
     }
     // what the host says, to tell a terminal that never started from one that did not get the keys
-    const why = text ? "" : JSON.stringify({ status: await invoke(browser, "host_status").catch((e: Error) => String(e)), log: events().map((e) => e.type) });
+    const why = text
+      ? ""
+      : JSON.stringify({
+          status: await invoke(browser, "host_status").catch((e: Error) => String(e)),
+          log: events().map((e) => e.type),
+          printed: await printed(browser).catch((e: Error) => String(e)),
+        });
     expect(text, why).to.include("iketerm-ok");
   });
 
