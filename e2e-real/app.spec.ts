@@ -1,44 +1,19 @@
-import { remote } from "webdriverio";
 import { expect } from "chai";
 import { existsSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { closeApp, openApp } from "./session.ts";
 
 describe("ikeTerm app", () => {
   let browser: any;
-  const appBinaryPath = process.env.APP_BINARY_PATH;
-
-  if (!appBinaryPath || !existsSync(appBinaryPath)) {
-    throw new Error(`APP_BINARY_PATH not set or binary not found at ${appBinaryPath}`);
-  }
 
   before(async function () {
     this.timeout(120000);
-    browser = await remote({
-      automationProtocol: "webdriver",
-      hostname: "127.0.0.1",
-      port: 4444,
-      path: "/",
-      logLevel: "info",
-      // Linux: tauri-driver in front of WebKitWebDriver. Windows: msedgedriver itself (its verbose log is kept by
-      // the workflow), with the capabilities tauri-driver would send. WebdriverIO 9 asks for BiDi by default; both reject it.
-      capabilities: (process.platform === "win32"
-        ? { browserName: "webview2", "ms:edgeOptions": { binary: appBinaryPath, webviewOptions: {} }, "wdio:enforceWebDriverClassic": true }
-        : { "tauri:options": { application: appBinaryPath }, "wdio:enforceWebDriverClassic": true }) as any,
-    });
-
-    // Wait for app to stabilize
-    await browser.pause(2000);
+    browser = await openApp();
   });
 
   after(async function () {
-    if (browser) {
-      try {
-        await browser.deleteSession();
-      } catch (e) {
-        // ignore
-      }
-    }
+    if (browser) await closeApp(browser);
   });
 
   it("window opens with sidebar and the quick-jump button", async function () {

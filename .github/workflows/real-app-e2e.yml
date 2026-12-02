@@ -73,7 +73,7 @@ jobs:
               fi
               sleep 1
             done
-            timeout 300 npx mocha e2e-real/app.spec.ts
+            timeout 900 npx mocha
             TEST_RESULT=$?
             kill $DRIVER_PID 2>/dev/null || true
             exit $TEST_RESULT
@@ -101,7 +101,7 @@ jobs:
           }
           $result = 0
           try {
-            & npx mocha e2e-real/app.spec.ts
+            & npx mocha
             $result = $LASTEXITCODE
           } finally {
             Stop-Process -Id $driverProc.Id -ErrorAction SilentlyContinue
