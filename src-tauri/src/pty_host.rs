@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
@@ -164,12 +164,12 @@ pub struct HostLink {
     state: Mutex<State_>,
     changed: Condvar,
     /// The user chose to leave the sessions running when the app ends.
-    keep: AtomicBool,
+    choice: AtomicU8,
 }
 
 impl Default for HostLink {
     fn default() -> Self {
-        HostLink { state: Mutex::new(State_::Starting), changed: Condvar::new(), keep: AtomicBool::new(false) }
+        HostLink { state: Mutex::new(State_::Starting), changed: Condvar::new(), choice: AtomicU8::new(CHOSE_NONE) }
     }
 }
 
@@ -279,6 +279,10 @@ pub fn pty_detach(link: State<HostLink>, id: String) -> Result<(), String> {
     }
 }
 
+const CHOSE_NONE: u8 = 0;
+const CHOSE_KEEP: u8 = 1;
+const CHOSE_STOP: u8 = 2;
+
 /// What quitting does, given the setting and how many sessions run. `Ask` shows the page's dialog; the rest quit at once.
 #[derive(Debug, PartialEq)]
 pub enum QuitStep {
@@ -303,14 +307,21 @@ impl HostLink {
         }
     }
 
-    pub fn keep_on_exit(&self) {
-        self.keep.store(true, Ordering::Relaxed);
+    /// The sessions are left running (`keep`) or stopped when the app ends.
+    pub fn choose(&self, keep: bool) {
+        self.choice.store(if keep { CHOSE_KEEP } else { CHOSE_STOP }, Ordering::Relaxed);
     }
 }
 
-/// When the app ends the sessions end with it, unless the user chose to keep them running (the host then outlives the app).
-pub fn on_exit(link: &HostLink) {
-    if link.keep.load(Ordering::Relaxed) {
+/// When the app ends: the sessions are kept or stopped as chosen. Quitting by the system (Dock menu, `osascript`, shutdown) cannot
+/// be intercepted, so nothing was chosen: the setting decides, and "ask" keeps them running (reopening attaches again; nothing is lost).
+pub fn on_exit(link: &HostLink, action: &str) {
+    let keep = match link.choice.load(Ordering::Relaxed) {
+        CHOSE_KEEP => true,
+        CHOSE_STOP => false,
+        _ => action != "stop",
+    };
+    if keep {
         return;
     }
     if let Some(core) = link.core() {
@@ -318,12 +329,31 @@ pub fn on_exit(link: &HostLink) {
     }
 }
 
+/// The user asked to quit (⌘Q, the last window closing): quit at once, or ask the page, as the setting and the sessions say.
+pub fn request_quit(app: &AppHandle) {
+    let link = tauri::Manager::state::<HostLink>(app);
+    let running = link.running();
+    match quit_step(&crate::config::quit_action(app), running.len()) {
+        QuitStep::Quit { keep } => {
+            link.choose(keep);
+            app.exit(0);
+        }
+        QuitStep::Ask => {
+            let _ = Emitter::emit(app, "quit-requested", running);
+        }
+    }
+}
+
+/// Quit as ⌘Q does (the page and the Dev bridge can ask for it too).
+#[tauri::command]
+pub fn quit_request(app: AppHandle) {
+    request_quit(&app);
+}
+
 /// The page's answer to the quit dialog: leave the sessions running (`keep`) or stop them, then quit.
 #[tauri::command]
 pub fn quit_app(app: AppHandle, link: State<HostLink>, keep: bool) {
-    if keep {
-        link.keep_on_exit();
-    }
+    link.choose(keep);
     app.exit(0);
 }
 

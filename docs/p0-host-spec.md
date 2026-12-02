@@ -425,3 +425,18 @@ Quyết định của người dùng trước khi làm:
 Làm: `pty_host::failed` đổi lỗi `ProtoMismatch` thành câu dễ hiểu (host bản cũ, giao thức N, cách xử lý) có test; HANDOFF ghi P0 và 0.0.8; `session.json` cũ (không có `id`) đã được kiểm ở W6 (e2e "saved file from before has no ids"), nên AC8 đạt. Phiên bản 0.0.8 ở `package.json`, `Cargo.toml`, `tauri.conf.json`.
 
 Còn lại sau P0 (ngoài phạm vi, chờ người dùng): app thật trên CI (tauri-driver), bật host mặc định ở release rồi bỏ đường PTY cũ, host sống qua khởi động lại máy, kiểm ⌘Q và Khôi phục trong Dev thật.
+
+## 28. Duyệt P0 và thử Dev thật (2026-12-02)
+
+Người dùng duyệt P0 và chọn: thử app Dev thật trước, rồi bật host mặc định ở release (đường PTY trong app và công tắc vẫn giữ làm dự phòng; chưa bỏ).
+
+Thử trong app Dev thật qua cổng điều khiển:
+- Hộp thoát hiện đủ ("Còn 3 terminal đang chạy", danh sách tab); Hủy giữ app; Giữ chạy nền thoát app mà host và 3 phiên còn sống (nhật ký không có `session.exited`).
+- Mở lại app: cùng host, cùng pid phiên, nhật ký chỉ có `client.attached`, không có `session.spawned`.
+- `kill -9` host: biểu ngữ hiện; Khôi phục: host mới, nhật ký có `state.reconciled` cho các phiên cũ rồi `host.started`, 2 tab Claude chạy lại với `--resume <session>`, shell mới.
+
+Lỗi tìm ra: mục Quit có sẵn của menu macOS (`PredefinedMenuItem::quit`) kết thúc tiến trình thẳng, không qua `RunEvent::ExitRequested`, nên lần thử đầu app thoát mà không hỏi và dừng cả 3 phiên. Test e2e với backend giả không thể bắt được. Sửa: mục Quit riêng (⌘Q / Ctrl+Q) gọi `pty_host::request_quit`; `ExitRequested` (đóng cửa sổ cuối trên Windows/Linux) gọi cùng hàm; lệnh `quit_request` cho trang và cổng Dev. Thoát từ hệ thống (Dock, `osascript`, tắt máy) vẫn không chặn được (tao 0.37 không có `applicationShouldTerminate`): lúc đó cài đặt quyết định, `ask` giữ chạy nền (mở lại gắn lại, không mất gì), `stop` dừng hết.
+
+Chưa kiểm bằng tay: bấm ⌘Q thật trong Dev (`osascript` không có quyền Accessibility để bấm mục menu).
+
+Mặc định: `terminalsViaHost` không đặt trong `config.json` thì **bật** (cả release); bản 0.0.8 đã phát hành với mặc định tắt.

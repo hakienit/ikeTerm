@@ -65,8 +65,8 @@ export const en: Record<string, string> = {
   "Terminal chưa thoát sau vài giây. Gửi lại lệnh dừng.": "The terminal has not exited after a few seconds. Send the stop again.",
   "Chưa dừng được, dừng cưỡng bức": "Not stopped, force stop",
   "Chạy terminal qua host (thử nghiệm)": "Run terminals through the host (experimental)",
-  "Terminal chạy trong một tiến trình riêng của ikeTerm. Áp dụng khi mở lại app. Bản Dev mặc định bật.":
-    "Terminals run in a process of their own, apart from this app. Applies when the app is opened again. The Dev app has it on by default.",
+  "Terminal chạy trong một tiến trình riêng của ikeTerm. Áp dụng khi mở lại app. Mặc định bật.":
+    "Terminals run in a process of their own, apart from this app. Applies when the app is opened again. On by default.",
   "Host không chạy, terminal đang chạy trong app như trước: {reason}": "The host is not running, terminals run inside the app as before: {reason}",
   "Bản Dev để thử thay đổi. Không tự cập nhật, chỉ dùng tài khoản hệ thống.":
     "The Dev app is for trying changes. It never updates itself and only uses the system account.",

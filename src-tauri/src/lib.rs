@@ -109,7 +109,8 @@ pub fn run() {
                     &PredefinedMenuItem::hide_others(handle, None)?,
                     &PredefinedMenuItem::show_all(handle, None)?,
                     &PredefinedMenuItem::separator(handle)?,
-                    &PredefinedMenuItem::quit(handle, None)?,
+                    // Not the predefined item: that one ends the process without asking anything.
+                    &MenuItem::with_id(handle, "quit", "Quit ikeTerm", true, Some("CmdOrCtrl+Q"))?,
                 ],
             )?;
             let window_menu = Submenu::with_items(
@@ -126,6 +127,9 @@ pub fn run() {
             let edit_menu = Submenu::with_items(handle, "Edit", true, &[&PredefinedMenuItem::paste(handle, None)?])?;
             handle.set_menu(Menu::with_items(handle, &[&app_menu, &edit_menu, &window_menu])?)?;
             app.on_menu_event(|app, e| {
+                if e.id().0 == "quit" {
+                    return pty_host::request_quit(app);
+                }
                 let _ = app.emit("menu", e.id().0.clone());
             });
             // Resolve PATH in the background so the first tab does not wait for the login shell.
@@ -165,6 +169,7 @@ pub fn run() {
             pty_host::pty_attach,
             pty_host::pty_detach,
             pty_host::quit_app,
+            pty_host::quit_request,
             pty_host::host_recover,
             config::load_config,
             config::save_config,
@@ -299,24 +304,13 @@ pub fn run() {
         .expect("error while building ikeTerm")
         .run(|app, event| {
             match event {
-                // Quit asked by the user (⌘Q, the last window closing); `app.exit` carries a code and passes.
+                // The last window closing (Windows, Linux): the same question as ⌘Q. `app.exit` carries a code and passes.
                 tauri::RunEvent::ExitRequested { api, code: None, .. } => {
-                    let link = tauri::Manager::state::<pty_host::HostLink>(app);
-                    let running = link.running();
-                    match pty_host::quit_step(&config::quit_action(app), running.len()) {
-                        pty_host::QuitStep::Quit { keep } => {
-                            if keep {
-                                link.keep_on_exit();
-                            }
-                        }
-                        pty_host::QuitStep::Ask => {
-                            api.prevent_exit();
-                            let _ = tauri::Emitter::emit(app, "quit-requested", running);
-                        }
-                    }
+                    api.prevent_exit();
+                    pty_host::request_quit(app);
                 }
                 tauri::RunEvent::Exit => {
-                    pty_host::on_exit(&tauri::Manager::state::<pty_host::HostLink>(app));
+                    pty_host::on_exit(&tauri::Manager::state::<pty_host::HostLink>(app), &config::quit_action(app));
                     browser::clear_marker_on_exit(app);
                 }
                 _ => {}

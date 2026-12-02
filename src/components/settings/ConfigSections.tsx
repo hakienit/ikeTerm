@@ -104,7 +104,7 @@ export function AgentSection({ form, set }: FormProps) {
         <SettingRow
           htmlFor="set-host"
           title={tr("Chạy terminal qua host (thử nghiệm)")}
-          description={tr("Terminal chạy trong một tiến trình riêng của ikeTerm. Áp dụng khi mở lại app. Bản Dev mặc định bật.")}
+          description={tr("Terminal chạy trong một tiến trình riêng của ikeTerm. Áp dụng khi mở lại app. Mặc định bật.")}
           keywords="host daemon background terminal process"
         >
           <Switch id="set-host" checked={form.viaHost} onCheckedChange={(on) => set({ viaHost: on })} />
