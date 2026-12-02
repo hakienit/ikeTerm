@@ -31,6 +31,8 @@ pub struct LinkCore {
     /// Where each session's output has reached for this app, to attach again from there (W6).
     seq: Mutex<HashMap<String, u64>>,
     lost: AtomicBool,
+    /// The page has a terminal (xterm.js) that answers the questions programs ask. False only where nothing does, in tests.
+    answers_queries: bool,
 }
 
 fn failed(e: crate::host::client::ClientError) -> String {
@@ -43,8 +45,8 @@ fn failed(e: crate::host::client::ClientError) -> String {
 
 impl LinkCore {
     /// Takes the connection and starts reading what the host pushes.
-    pub fn start(client: HostClient, emit: Arc<dyn Emit>) -> Arc<LinkCore> {
-        let core = Arc::new(LinkCore { client, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false) });
+    pub fn start(client: HostClient, emit: Arc<dyn Emit>, answers_queries: bool) -> Arc<LinkCore> {
+        let core = Arc::new(LinkCore { client, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries });
         let c = core.clone();
         std::thread::spawn(move || c.pump());
         core
@@ -98,7 +100,7 @@ impl LinkCore {
 
     pub fn attach(&self, id: &str, since_seq: u64) -> Result<AttachOk, String> {
         self.check()?;
-        self.client.call(Command::Attach(Attach { session: id.to_string(), since_seq, answers_queries: true })).map_err(failed)
+        self.client.call(Command::Attach(Attach { session: id.to_string(), since_seq, answers_queries: self.answers_queries })).map_err(failed)
     }
 
     pub fn detach(&self, id: &str) -> Result<(), String> {
@@ -207,7 +209,7 @@ pub fn init(link: &HostLink, wanted: bool, dir: &Path, exe: &Path, emit: Arc<dyn
         return link.set(State_::App(None));
     }
     match ensure_host(dir, exe) {
-        Ok(client) => link.set(State_::Host(LinkCore::start(client, emit))),
+        Ok(client) => link.set(State_::Host(LinkCore::start(client, emit, true))),
         Err(e) => {
             let message = failed(e);
             emit.emit("host-fallback", Value::String(message.clone()));
@@ -305,7 +307,7 @@ mod tests {
         let d = dir(name);
         let rt = start(HostOptions::new(&d)).unwrap();
         let page = Arc::new(Page::default());
-        let core = LinkCore::start(HostClient::connect(&d).unwrap(), page.clone());
+        let core = LinkCore::start(HostClient::connect(&d).unwrap(), page.clone(), false);
         (d, rt, core, page)
     }
 

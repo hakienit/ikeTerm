@@ -130,7 +130,7 @@ fn when_the_host_process_dies_the_page_is_told_and_commands_fail_cleanly() {
     let client = ensure_host(&d, Path::new(EXE)).unwrap();
     let pid = client.hello.pid;
     let page = Arc::new(Page::default());
-    let core = LinkCore::start(client, page.clone());
+    let core = LinkCore::start(client, page.clone(), false);
     let argv: Vec<String> = if cfg!(windows) { ["powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 60"].map(String::from).to_vec() } else { ["sh", "-c", "sleep 60"].map(String::from).to_vec() };
     core.spawn("t", 80, 24, &Launch { argv, cwd: std::env::temp_dir(), env: Default::default(), env_remove: vec![] }).unwrap();
     #[cfg(unix)]
