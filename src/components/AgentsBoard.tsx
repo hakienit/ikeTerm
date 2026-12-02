@@ -1372,7 +1372,7 @@ function SessionFlow(p: FlowProps) {
       )}
       <div role="group" aria-label={tr("Luồng")} className="flex flex-wrap items-center gap-2 px-4 pt-2.5 text-xs">
         <Button size="xs" variant={run ? "outline" : "default"} aria-pressed={!run} onClick={() => pickRun(null)}>
-          {tr("Theo prompt")}
+          {tr("Agent con")}
         </Button>
         {runs.map((r) => (
           <Button
@@ -1391,7 +1391,7 @@ function SessionFlow(p: FlowProps) {
             ? jobRunOf(run.name, p.job?.job)
               ? tr("Bước của {name}, do ikeTerm sinh từ workflow của job", { name: stageName(run, p.job?.job) ?? runName(run, p.job?.job) })
               : tr("Phase do workflow {name} của repo khai báo", { name: run.name || run.id })
-            : tr("Không có workflow: mỗi cột là một prompt")}
+            : tr("Không có workflow: mỗi cột là một prompt đã mở agent con")}
         </span>
       </div>
       <Collapsible asChild defaultOpen={ins.length + outs.length > 0}>
@@ -1434,7 +1434,11 @@ function SessionFlow(p: FlowProps) {
       </Collapsible>
       <div className="min-h-0 flex-1 overflow-hidden">
         <div ref={board} className={cn("relative flex h-full min-w-0 items-start overflow-auto px-4 pt-2.5 pb-16", run ? "gap-12" : "gap-3")}>
-          {columns.length === 0 && <p className="text-sm text-muted-foreground">{tr("Session chưa có prompt nào.")}</p>}
+          {columns.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              {tr("Chưa có agent con, workflow hay liên kết nào. Lời bạn nhắn trong terminal nằm ở dải Hội thoại.")}
+            </p>
+          )}
           {columns.map((c, i) => (
             <section
               key={`${i}-${c.title}`}

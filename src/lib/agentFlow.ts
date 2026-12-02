@@ -66,8 +66,9 @@ export function workflowColumns(run: WorkflowRun): FlowColumn[] {
 }
 
 /**
- * A session without a Workflow script: one column per prompt, holding the session's own agent and the subagents that prompt
- * started. A subagent whose Agent call is not in a listed prompt (older, or started by another subagent) and every running
+ * A session without a Workflow script: one column per prompt that did something beyond answering (started a subagent, sent a
+ * message to another tab, handed off), holding the session's own agent and what it started. A prompt that was only answered is
+ * the chat, which the Chat strip shows; it gets no column. A subagent whose Agent call is not in a listed prompt (older, or started by another subagent) and every running
  * background command go in the last column. `live` is true while the session works on its latest prompt.
  */
 export function sessionColumns(
@@ -141,7 +142,8 @@ export function sessionColumns(
     if (columns.length === 0) columns.push({ title: "", cards: [], source: undefined });
     columns.at(-1)!.cards.push(...rest);
   }
-  return columns.map((c) => ({ ...c, state: columnState(c.cards) }));
+  // A column that holds only its prompt is the chat, not the flow.
+  return columns.filter((c) => c.cards.some((k) => k.kind !== "main")).map((c) => ({ ...c, state: columnState(c.cards) }));
 }
 
 function subagentCard(s: Subagent): FlowCard {

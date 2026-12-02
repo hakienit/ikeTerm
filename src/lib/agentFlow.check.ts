@@ -77,6 +77,15 @@ eq(
 );
 eq(session[1].cards[2].last, "watching", "a command shows its last line");
 eq(sessionColumns([], [], [], false), [], "no prompts and nothing running: no columns");
+// a prompt that was only answered is chat, not flow: it gets no column
+eq(
+  sessionColumns([digestRun("just chat"), digestRun("with agent", ["toolu_1"]), digestRun("more chat")], [sub("found", "toolu_1", true)], [], false).map(
+    (c) => c.title,
+  ),
+  ["with agent"],
+  "only the prompt that started a subagent has a column",
+);
+eq(sessionColumns([digestRun("a"), digestRun("b")], [], [], true), [], "answered prompts only: no columns, the board says there is nothing to draw");
 
 // Links between agents, read from the order Claude Code lists them: a retry after a failure, and a Fix → Verify loop.
 const wa = (id: string, phase: string, state: WorkflowAgent["state"], agentType = id.replace(/\d/, "")) => ({ ...agent(phase, state, id), agentType });

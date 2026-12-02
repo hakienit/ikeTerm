@@ -2881,7 +2881,7 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
   await expect(page.getByText("hba-qa · claude-sonnet-5-5 · Đang chạy")).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Chi tiết" })).toContainText("Bash(pnpm test:e2e)");
   // "By prompt" shows the same session's prompts instead.
-  await page.getByRole("button", { name: "Theo prompt" }).click();
+  await page.getByRole("button", { name: "Agent con" }).click();
   await expect(page.getByRole("region", { name: "Verify" })).toHaveCount(0);
 });
 
