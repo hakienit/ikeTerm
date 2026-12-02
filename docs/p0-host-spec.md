@@ -319,3 +319,26 @@ Hành vi đã chốt khi viết:
 - Chưa có: `host.started`, `host.stopping`, `host.stopped`, `state.reconciled` (host ghi ở W4, W8).
 
 Sửa sau khi CI Windows báo lỗi ở W2 (2026-12-02): trên Windows, đoạn đầu của đầu ra có câu hỏi `ESC[6n` bị bỏ khỏi phần phát lại, nên độ dài văn bản không còn bằng độ dài byte; hai test dùng độ dài văn bản làm vị trí tiếp theo đã sai. Sửa gốc ở hợp đồng: sự kiện `output` có thêm `end`; máy khách (và test) dùng `end` làm vị trí tiếp theo.
+
+## 21. Quyết định và kết quả W4 (IKE-91, 2026-12-02)
+
+Quyết định của người dùng trước khi làm:
+- Kênh nối cục bộ: thư viện **`interprocess`** (Unix socket trên macOS và Linux, named pipe trên Windows), không dùng TCP.
+- Host tự thoát sau **10 phút** không còn phiên chạy và không còn client nối vào.
+- Đường cũ (PTY trong app) **giữ làm dự phòng có công tắc**: cài đặt "Chạy terminal qua host (thử nghiệm)", mặc định tắt ở release, bật ở Dev. Việc này làm ở W5 và W6; khi người dùng duyệt P0 mới bật mặc định ở release và bỏ đường cũ.
+
+Mã: `src-tauri/src/host/` gồm `transport.rs` (tên socket hoặc pipe), `server.rs` (một kết nối: `hello`, các lệnh, đẩy sự kiện), `lifecycle.rs` (khoá, nghe, tự thoát, `shutdown`, `run_cli`), `client.rs` (`HostClient`, `ensure_host`), `detach.rs` (tách tiến trình, đã kiểm ở W0). `iketerm --host --data-dir <thư mục>` chạy host (qua `cli()` đã có cho hook). 14 test mới, trong đó 3 test tiến trình thật (`tests/host_process.rs`) dùng chính file chạy `iketerm`.
+
+Đã chốt khi viết:
+- **Một host mỗi thư mục dữ liệu**, chứng minh bằng khoá tệp `host.lock` (std `File::try_lock`): host thứ hai thoát với mã 3 (không phải lỗi với người khởi động). Khoá còn là bằng chứng để dọn `host.json` và socket mồ côi của host đã chết.
+- Thứ tự ghi: nghe xong mới ghi `host.json`, nên client không thấy thông tin của một host chưa nghe.
+- `attach`: trả lời trước, rồi mới phát lại và các sự kiện sau (đã sắp xếp đúng thứ tự). Gắn lại cùng một phiên từ một client thay thế đăng ký cũ, không nhân đôi sự kiện.
+- `shutdown`: `graceful` từ chối phiên mới (`host_stopping`) và kết thúc khi phiên cuối xong; `kill` dừng mọi phiên rồi kết thúc. Cả hai phát `host stopping` tới mọi client trước khi dừng.
+- Hai Desktop khởi động cùng lúc cho kết quả một host (test với ba luồng).
+- Host bị `kill -9`: lần `ensure_host` kế tiếp dọn và mở host mới.
+- Tiến trình do `ensure_host` mở được thu dọn bằng một luồng chờ, để khi host thoát nó không thành zombie của Desktop.
+
+Điểm khác đặc tả:
+- Quyền socket: `interprocess` đặt quyền lúc bind bằng `fchmod`, macOS từ chối trên socket, nên quyền `0600` đặt theo đường dẫn ngay sau khi bind (token là lớp khoá thứ hai).
+- Windows: pipe dùng tên theo băm của thư mục dữ liệu và quyền mặc định của pipe; chỉ token chắn người lạ. Chưa đặt ACL riêng (ghi nhận, làm khi cần).
+- Giới hạn: một kết nối không gửi `hello` giữ một luồng cho tới khi phía kia đóng (pipe là của chính người dùng).

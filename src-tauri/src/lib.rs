@@ -7,10 +7,9 @@ mod claude_admin;
 mod config;
 mod bridge;
 // Used from the host (W2 and later); until then nothing calls it outside its tests.
-#[allow(dead_code, unused_imports)]
-mod host;
-#[allow(dead_code, unused_imports)]
-mod host_proto;
+// The host and its protocol are used by the `--host` process and, from W5, the Desktop; `pub` so the process tests can reach them.
+pub mod host;
+pub mod host_proto;
 mod dock;
 mod git;
 mod lang;
@@ -34,6 +33,9 @@ use tauri::Emitter;
 /// ikeTerm's binary run as a hook by a Claude tab (see `primary`): its exit code, or None to start the app.
 pub fn cli() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--host") {
+        return Some(host::run_cli(&args[2..]));
+    }
     (args.get(1).map(String::as_str) == Some(primary::FLAG)).then(|| primary::hook(args.get(2).map(String::as_str), args.get(3).map(String::as_str)))
 }
 

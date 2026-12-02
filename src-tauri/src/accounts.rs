@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager};
 
 /// Claude Code config dirs ikeTerm reads: the system account's ~/.claude, then each profile saved in
 /// `<profiles>/<id>/home`. A tab runs with one of them; status, transcripts and usage are looked up in all.
-fn config_dirs(home: &Path, profiles: &Path) -> Vec<PathBuf> {
+pub(crate) fn config_dirs(home: &Path, profiles: &Path) -> Vec<PathBuf> {
     std::iter::once(home.join(".claude")).chain(profile_homes(profiles).into_iter().map(|(_, h)| h)).collect()
 }
 
@@ -70,7 +70,7 @@ fn link(_target: &Path, _at: &Path) -> Result<(), String> {
 }
 
 /// Each account's transcript folder once: a profile's `projects` links to the system one.
-fn projects_of(dirs: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn projects_of(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut seen = std::collections::HashSet::new();
     dirs.iter().map(|d| d.join("projects")).filter(|p| seen.insert(fs::canonicalize(p).unwrap_or_else(|_| p.clone()))).collect()
 }

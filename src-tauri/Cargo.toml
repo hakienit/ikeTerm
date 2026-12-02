@@ -17,6 +17,7 @@ portable-pty = "0.9.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 getrandom = "0.3"
+interprocess = { version = "2", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 sha2 = "0.10.9"
 tauri = { version = "2", features = ["unstable", "devtools", "macos-private-api"] }
@@ -47,3 +48,6 @@ objc2-foundation = "0.3"
 # Dependencies build without debug info: target/debug shrinks by gigabytes. Our own crate keeps it.
 [profile.dev.package."*"]
 debug = false
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -3,9 +3,15 @@
 //! No socket yet: callers use `Host` directly and clients are channels. The transport (W4, W5) and the event log (W3) plug in
 //! through `Observer`.
 pub mod agentwatch;
+pub mod client;
+pub mod detach;
+pub mod lifecycle;
+pub mod server;
 pub mod eventlog;
 pub mod replay;
+pub use lifecycle::run_cli;
 pub mod ring;
+pub mod transport;
 mod session;
 pub mod time;
 
@@ -36,6 +42,7 @@ pub struct Host {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     observer: Arc<dyn Observer>,
     ring_cap: usize,
+    stopping: std::sync::atomic::AtomicBool,
 }
 
 fn error(code: ErrorCode, message: impl Into<String>) -> ErrorBody {
@@ -48,7 +55,7 @@ fn valid_id(id: &str) -> bool {
 
 impl Host {
     pub fn new(observer: Arc<dyn Observer>, ring_cap: usize) -> Host {
-        Host { sessions: Mutex::new(HashMap::new()), observer, ring_cap }
+        Host { sessions: Mutex::new(HashMap::new()), observer, ring_cap, stopping: std::sync::atomic::AtomicBool::new(false) }
     }
 
     fn get(&self, id: &str) -> Result<Arc<Session>, ErrorBody> {
@@ -57,6 +64,9 @@ impl Host {
 
     /// Starts a session. One that is still running under the same id is `exists`; one that has ended is replaced.
     pub fn spawn(&self, a: &Spawn) -> Result<SpawnOk, ErrorBody> {
+        if self.stopping.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(error(ErrorCode::HostStopping, "the host is stopping"));
+        }
         if !valid_id(&a.session) || a.cols == 0 || a.rows == 0 {
             return Err(error(ErrorCode::InvalidArgs, "a session id of letters, digits and - _ . : (1 to 128), and a size above zero"));
         }
@@ -103,6 +113,16 @@ impl Host {
         let mut all: Vec<SessionInfo> = self.sessions.lock().unwrap().values().map(|s| s.info()).collect();
         all.sort_by(|a, b| a.started_at.cmp(&b.started_at).then(a.session.cmp(&b.session)));
         all
+    }
+
+    /// From now on `spawn` is refused: the host is going down.
+    pub fn set_stopping(&self) {
+        self.stopping.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// True when some session is still running.
+    pub fn any_running(&self) -> bool {
+        self.sessions.lock().unwrap().values().any(|s| s.observed() != Observed::Exited)
     }
 
     /// Asks every running session to stop and waits for them, up to `timeout`. True when none is left running.

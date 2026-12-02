@@ -478,3 +478,220 @@ mod log {
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
+
+// ---- the host as a running service (IKE-91) ----
+
+mod service {
+    use super::super::client::{ClientError, HostClient};
+    use super::super::lifecycle::{start, HostOptions, HostRuntime, StartError};
+    use super::*;
+    use crate::host_proto::auth::{host_info_path, read_host_info, HostInfo};
+
+    /// A short folder name: a Unix socket path may not be long, and macOS temp folders already are.
+    fn dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("ikh-{name}-{}", std::process::id() % 100000));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn running(d: &std::path::Path, idle_ms: u64) -> HostRuntime {
+        let mut o = HostOptions::new(d);
+        o.idle = Duration::from_millis(idle_ms);
+        start(o).unwrap()
+    }
+
+    fn open_until_down(d: &std::path::Path, rt: HostRuntime) {
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    fn output_until(c: &HostClient, session: &str, what: &str) -> String {
+        let mut text = String::new();
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end {
+            if let Ok(Event::Output { session: s, text: t, .. }) = c.events.recv_timeout(Duration::from_millis(200))
+                && s == session
+            {
+                text.push_str(&t);
+            }
+            if text.contains(what) {
+                return text;
+            }
+        }
+        panic!("never saw {what:?} in {text:?}");
+    }
+
+    fn spawn(c: &HostClient, session: &str, argv: Vec<String>) {
+        let _: SpawnOk = c.call(Command::Spawn(spawn_args(session, &argv))).unwrap();
+    }
+
+    fn attach(c: &HostClient, session: &str, since: u64) -> AttachOk {
+        c.call(Command::Attach(Attach { session: session.into(), since_seq: since })).unwrap()
+    }
+
+    #[test]
+    fn a_client_spawns_attaches_types_and_sees_the_end_through_the_socket() {
+        let d = dir("rt");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        assert!(c.hello.sessions.is_empty() && c.hello.proto == PROTO);
+        spawn(&c, "ask", on(&["sh", "-c", "read x; echo GOT-$x; exit 4"], &["powershell", "-NoProfile", "-Command", "$x = Read-Host; Write-Output ('GOT-' + $x); exit 4"]));
+        let ok = attach(&c, "ask", 0);
+        assert!(!ok.truncated);
+        std::thread::sleep(Duration::from_millis(400));
+        let _: Empty = c.call(Command::Write(Write { session: "ask".into(), data: "abc\r".into() })).unwrap();
+        output_until(&c, "ask", "GOT-abc");
+        wait_until(15, "the exit event", || matches!(c.events.recv_timeout(Duration::from_millis(100)), Ok(Event::Exit { code: Some(4), .. })));
+        let list: ListOk = c.call(Command::List(Empty {})).unwrap();
+        assert_eq!((list.sessions[0].observed, list.sessions[0].exit_code), (Observed::Exited, Some(4)));
+        let tail: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 50 })).unwrap();
+        let kinds: Vec<&str> = tail.events.iter().filter_map(|e| e["type"].as_str()).collect();
+        assert!(kinds.contains(&"host.started") && kinds.contains(&"session.exited"), "{kinds:?}");
+        open_until_down(&d, rt);
+    }
+
+    #[test]
+    fn a_wrong_token_or_protocol_is_refused_and_a_command_before_hello_is_not_served() {
+        let d = dir("auth");
+        let rt = running(&d, 60_000);
+        let good = read_host_info(&d).unwrap();
+        // wrong token
+        std::fs::write(host_info_path(&d), serde_json::to_vec(&HostInfo { token: "0".repeat(32), ..good.clone() }).unwrap()).unwrap();
+        match HostClient::connect(&d) {
+            Err(ClientError::Rejected(e)) => assert_eq!(e.code, ErrorCode::BadToken),
+            other => panic!("expected a refusal, got {:?}", other.map(|_| ())),
+        }
+        // a command before hello: the connection is dropped without an answer
+        std::fs::write(host_info_path(&d), serde_json::to_vec(&good).unwrap()).unwrap();
+        let stream = super::super::transport::connect(&d).unwrap();
+        write_frame(&mut &stream, &Frame::Req(Request { id: 1, cmd: Command::List(Empty {}) })).unwrap();
+        assert_eq!(read_frame(&mut &stream).unwrap_or(None), None);
+        // and the host is still fine
+        assert!(HostClient::connect(&d).is_ok());
+        open_until_down(&d, rt);
+    }
+
+    #[test]
+    fn leaving_does_not_stop_the_session_and_a_new_client_picks_up_where_the_first_left() {
+        let d = dir("re");
+        let rt = running(&d, 60_000);
+        let first = HostClient::connect(&d).unwrap();
+        spawn(&first, "tick", ticker());
+        attach(&first, "tick", 0);
+        output_until(&first, "tick", "tick 1");
+        let seen_to = loop {
+            // the end of the last output the first client got
+            match first.events.recv_timeout(Duration::from_millis(300)) {
+                Ok(Event::Output { end, .. }) => break end,
+                _ => continue,
+            }
+        };
+        drop(first); // the Desktop closes
+        std::thread::sleep(Duration::from_millis(800));
+        let second = HostClient::connect(&d).unwrap();
+        assert_eq!(second.hello.sessions.len(), 1);
+        let s = &second.hello.sessions[0];
+        assert_eq!((s.observed, s.desired), (Observed::Running, Desired::Running));
+        assert!(s.next_seq > seen_to, "the session went on without a client");
+        let ok = attach(&second, "tick", seen_to);
+        assert_eq!((ok.from_seq, ok.truncated), (seen_to, false));
+        output_until(&second, "tick", "tick");
+        open_until_down(&d, rt);
+    }
+
+    #[test]
+    fn two_clients_see_the_same_output() {
+        let d = dir("two");
+        let rt = running(&d, 60_000);
+        let a = HostClient::connect(&d).unwrap();
+        let b = HostClient::connect(&d).unwrap();
+        spawn(&a, "tick", ticker());
+        attach(&a, "tick", 0);
+        attach(&b, "tick", 0);
+        output_until(&a, "tick", "tick 2");
+        output_until(&b, "tick", "tick 2");
+        let _: Empty = b.call(Command::Detach(SessionRef { session: "tick".into() })).unwrap();
+        open_until_down(&d, rt);
+    }
+
+    #[test]
+    fn one_host_per_folder_and_what_a_dead_host_left_behind_is_cleared() {
+        let d = dir("one");
+        let rt = running(&d, 60_000);
+        match start(HostOptions::new(&d)) {
+            Err(StartError::AlreadyRunning) => {}
+            other => panic!("a second host must not start: {:?}", other.map(|_| ())),
+        }
+        open_until_down(&d, rt);
+        // a host that died leaves host.json and, on Unix, a socket file; the lock is free again, so a new host takes over
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(host_info_path(&d), r#"{"proto":1,"pid":1,"token":"old","startedAt":"x","version":"0"}"#).unwrap();
+        #[cfg(unix)]
+        std::fs::write(super::super::transport::socket_path(&d), b"").unwrap();
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        assert_ne!(read_host_info(&d).unwrap().token, "old");
+        drop(c);
+        open_until_down(&d, rt);
+    }
+
+    #[test]
+    fn with_nothing_to_do_the_host_ends_by_itself_and_leaves_nothing_for_a_client_to_find() {
+        let d = dir("idle");
+        let rt = running(&d, 600);
+        assert!(read_host_info(&d).is_some());
+        rt.wait();
+        assert!(read_host_info(&d).is_none(), "host.json is gone");
+        assert!(matches!(HostClient::connect(&d), Err(ClientError::NoHost(_))));
+        let log: Vec<String> = std::fs::read_dir(d.join("events")).unwrap().flatten().flat_map(|f| std::fs::read_to_string(f.path()).unwrap().lines().map(String::from).collect::<Vec<_>>()).collect();
+        let kinds: Vec<String> = log.iter().map(|l| serde_json::from_str::<Value>(l).unwrap()["type"].as_str().unwrap().to_string()).collect();
+        assert_eq!(kinds, ["host.started", "host.stopping", "host.stopped"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_running_session_or_a_connected_client_keeps_the_host_alive() {
+        let d = dir("busy");
+        let rt = running(&d, 600);
+        let c = HostClient::connect(&d).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(HostClient::connect(&d).is_ok(), "a connected client: still up");
+        spawn(&c, "s", sleeper());
+        drop(c);
+        std::thread::sleep(Duration::from_millis(1500));
+        let again = HostClient::connect(&d).expect("a running session: still up");
+        assert_eq!(again.hello.sessions[0].observed, Observed::Running);
+        open_until_down(&d, rt);
+    }
+
+    #[test]
+    fn graceful_shutdown_waits_for_the_last_session_and_refuses_new_ones() {
+        let d = dir("grace");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        spawn(&c, "short", on(&["sh", "-c", "sleep 2"], &["powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 2"]));
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Graceful })).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        match c.call::<SpawnOk>(Command::Spawn(spawn_args("late", &sleeper()))) {
+            Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::HostStopping),
+            other => panic!("a new session must be refused, got {:?}", other.map(|_| ())),
+        }
+        rt.wait(); // ends once "short" has
+        assert!(read_host_info(&d).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_kill_shutdown_stops_the_sessions_and_tells_the_clients() {
+        let d = dir("kill");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        spawn(&c, "long", sleeper());
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        wait_until(15, "the host stopping event", || matches!(c.events.recv_timeout(Duration::from_millis(100)), Ok(Event::Host { state: HostState::Stopping })));
+        rt.wait();
+        assert!(read_host_info(&d).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

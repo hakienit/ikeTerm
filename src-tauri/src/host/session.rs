@@ -268,6 +268,7 @@ impl Session {
     /// ponytail: a query cut exactly at a 128 KiB replay boundary is not recognised and stays.
     pub fn attach(&self, sub: u64, since: u64, tx: Sender<Event>) -> AttachOk {
         let mut i = self.inner.lock().unwrap();
+        i.subs.retain(|s| s.id != sub);
         let replay = i.ring.read_from(since);
         for event in split_output(&self.id, replay.from_seq, &replay.text, OUTPUT_CHUNK) {
             if let Event::Output { session, seq, end, text } = event {

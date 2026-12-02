@@ -30,6 +30,10 @@ impl Ring {
         self.buf.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+
     /// Appends whole characters (the reader hands over only complete UTF-8). Over `cap`, the oldest bytes go.
     pub fn append(&mut self, text: &str) {
         self.buf.extend(text.as_bytes());
