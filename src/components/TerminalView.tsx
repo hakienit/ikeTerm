@@ -28,6 +28,8 @@ async function pasteImage(term: Terminal, file: File) {
 const LINE_HEIGHT = 1;
 
 type Props = {
+  /** The terminal already exists in the ikeTerm host: attach to it (its output so far comes first) instead of starting one. */
+  host?: "live" | "ended";
   id: string;
   command: string[];
   cwd: string | null;
@@ -47,7 +49,20 @@ type Props = {
   onTopic: (topic: string | null) => void;
 };
 
-export function TerminalView({ id, command, cwd, liveCwd = null, primary = null, configDir = null, active, onSpawn, onExit, onTrace, onTopic }: Props) {
+export function TerminalView({
+  id,
+  host: existing,
+  command,
+  cwd,
+  liveCwd = null,
+  primary = null,
+  configDir = null,
+  active,
+  onSpawn,
+  onExit,
+  onTrace,
+  onTopic,
+}: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const [openAt, setOpenAt] = useState<OpenTarget | null>(null);
@@ -185,11 +200,18 @@ export function TerminalView({ id, command, cwd, liveCwd = null, primary = null,
     });
     Promise.all([listening, listeningExit])
       .then(() => {
-        if (!disposed) {
-          return invoke<number | null>("pty_spawn", { id, cols: term.cols, rows: term.rows, command, cwd, configDir, primary }).then(
-            (pid) => !disposed && onSpawn(pid),
-          );
+        if (disposed) return;
+        // A terminal the host already runs (or ran): its output so far is replayed, no process is started. Its size is the page's now.
+        if (existing) {
+          return invoke<{ truncated: boolean }>("pty_attach", { id }).then((ok) => {
+            if (disposed) return;
+            invoke("pty_resize", { id, cols: term.cols, rows: term.rows }).catch(() => {});
+            if (ok.truncated) toast.info(tr("Phần đầu của đầu ra đã bị cắt: host chỉ giữ 4 MB gần nhất của mỗi terminal."));
+          });
         }
+        return invoke<number | null>("pty_spawn", { id, cols: term.cols, rows: term.rows, command, cwd, configDir, primary }).then(
+          (pid) => !disposed && onSpawn(pid),
+        );
       })
       .catch((e) => {
         if (disposed) return;

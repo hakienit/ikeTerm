@@ -90,6 +90,10 @@ export type Fake = {
   claudeVersion?: { version: string; tested: boolean } | null;
   /** Settings: terminals through the ikeTerm host. */
   terminalsViaHost?: boolean;
+  /** The terminals the ikeTerm host holds when the page starts: `host_status` then answers in host mode. */
+  hostSessions?: { session: string; pid: number | null; desired: string; observed: string; argv: string[]; cwd: string | null }[];
+  /** What `pty_attach` says of the replay. */
+  hostTruncated?: boolean;
   /** Why `host_status` says the host is not used although it was wanted. */
   hostFallback?: string | null;
   /** What `monitor_exec` and `claude_admin` print, by a regex over the joined command line. Unmatched commands print `[]` (`claude_admin`: nothing). */
@@ -588,8 +592,14 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       pty_resize: () => null,
       pty_kill: () => null,
       pty_kill_all: () => null,
-      host_status: () => ({ mode: state.hostFallback ? "app" : "app", pid: null, lost: false, fallback: state.hostFallback ?? null, sessions: [] }),
-      pty_attach: () => ({ fromSeq: 0, truncated: false, nextSeq: 0 }),
+      host_status: () => ({
+        mode: state.hostSessions ? "host" : "app",
+        pid: state.hostSessions ? 4242 : null,
+        lost: false,
+        fallback: state.hostFallback ?? null,
+        sessions: state.hostSessions ?? [],
+      }),
+      pty_attach: () => ({ fromSeq: 0, truncated: state.hostTruncated ?? false, nextSeq: 0 }),
       pty_detach: () => null,
       "plugin:dialog|open": () => state.pickFolder ?? state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,

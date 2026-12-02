@@ -12,6 +12,8 @@ export type Tab = {
   pid: number | null;
   /** The process ended. The pane stays open with a reopen button. */
   exited: boolean;
+  /** The terminal runs in the ikeTerm host and already existed when the app opened: attach to it instead of starting one. `ended` when it had finished by then, so its last output shows and the reopen button starts it again. */
+  host?: "live" | "ended";
   /** Bumped on reopen, so the terminal remounts and spawns again. */
   run: number;
   /** What the conversation is about, from the title Claude Code sets on the terminal. Null until the first prompt. */
@@ -97,6 +99,17 @@ export type AccountQuota = {
 };
 
 export type ClaudeAccount = { id: string; source: "system" | "iketerm"; configDir: string; email: string | null; active: boolean };
+
+/** What the ikeTerm host says of one of its terminals (`host_status`). */
+export type HostSession = {
+  session: string;
+  pid: number | null;
+  desired: "running" | "stopped";
+  observed: "starting" | "running" | "exited" | "unknown";
+  argv: string[];
+  cwd: string | null;
+};
+export type HostStatus = { mode: "host" | "app"; pid: number | null; lost: boolean; fallback: string | null; sessions: HostSession[] };
 
 /** Commands guessed from a repo's files (`repo_scripts`), used when config.json leaves them empty. */
 export type RepoScripts = { install: string | null; test: string | null };

@@ -38,6 +38,8 @@ struct Inner {
 pub struct Session {
     pub id: String,
     argv0: String,
+    argv: Vec<String>,
+    cwd: Option<String>,
     started_at: String,
     inner: Mutex<Inner>,
     cv: Condvar,
@@ -79,6 +81,8 @@ impl Session {
         let session = Arc::new(Session {
             id: a.session.clone(),
             argv0: argv[0].clone(),
+            argv: argv.clone(),
+            cwd: a.cwd.clone(),
             started_at: now_iso(),
             inner: Mutex::new(Inner {
                 desired: Desired::Running,
@@ -129,6 +133,8 @@ impl Session {
             next_seq: i.ring.next_seq(),
             buffer_bytes: i.ring.len() as u64,
             argv0: self.argv0.clone(),
+            argv: self.argv.clone(),
+            cwd: self.cwd.clone(),
         }
     }
 

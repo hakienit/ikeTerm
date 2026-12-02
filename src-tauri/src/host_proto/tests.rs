@@ -90,9 +90,11 @@ fn a_session_info_uses_the_camel_case_of_the_spec() {
         next_seq: 0,
         buffer_bytes: 0,
         argv0: "claude".into(),
+        argv: vec!["claude".into(), "--resume".into(), "x".into()],
+        cwd: Some("/r/app".into()),
     };
     let v = serde_json::to_value(&info).unwrap();
-    for key in ["session", "pid", "desired", "observed", "startedAt", "exitedAt", "exitCode", "cols", "rows", "nextSeq", "bufferBytes", "argv0"] {
+    for key in ["session", "pid", "desired", "observed", "startedAt", "exitedAt", "exitCode", "cols", "rows", "nextSeq", "bufferBytes", "argv0", "argv", "cwd"] {
         assert!(v.get(key).is_some(), "missing {key}");
     }
     assert_eq!(serde_json::from_value::<SessionInfo>(v).unwrap(), info);

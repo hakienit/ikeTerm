@@ -194,7 +194,13 @@ export function Pane(p: PaneProps) {
                 variant="ghost"
                 size="xs"
                 onClick={() =>
-                  p.onPatch({ exited: false, pid: null, command: resumeCommand({ command: t.command, sessionId: t.sessionId ?? null }), run: t.run + 1 })
+                  p.onPatch({
+                    exited: false,
+                    pid: null,
+                    host: undefined,
+                    command: resumeCommand({ command: t.command, sessionId: t.sessionId ?? null }),
+                    run: t.run + 1,
+                  })
                 }
               >
                 <RotateCw data-icon="inline-start" />
@@ -233,6 +239,7 @@ export function Pane(p: PaneProps) {
             <TerminalView
               key={t.run}
               id={t.id}
+              host={t.host}
               command={t.command}
               cwd={tabDir(t)}
               liveCwd={p.liveCwd}

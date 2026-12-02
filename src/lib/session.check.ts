@@ -128,4 +128,25 @@ eq(
 );
 eq(readSession(JSON.stringify({ tabs: [good], active: "0" }))?.active, 0, "active not a number: the first tab");
 eq(readSession(JSON.stringify({ tabs: [good], active: 99 }))?.active, 99, "active out of range is the restore's to clamp");
+// the id of a tab is saved and read back, and a missing or wrong one is no id
+eq(
+  snapshot([tab("a"), tab("b")], "a", {}).tabs.map((t) => t.id),
+  ["a", "b"],
+  "a saved tab carries its id",
+);
+eq(readSession(JSON.stringify({ tabs: [{ ...good, id: "tab-1" }], active: 0 }))?.tabs[0].id, "tab-1", "the id is read back");
+eq(readSession(JSON.stringify({ tabs: [good], active: 0 }))?.tabs[0].id, undefined, "an old file has no id");
+eq(
+  readSession(
+    JSON.stringify({
+      tabs: [
+        { ...good, id: 7 },
+        { ...good, id: "" },
+      ],
+      active: 0,
+    }),
+  )?.tabs.map((t) => t.id),
+  [undefined, undefined],
+  "a wrong or empty id is no id",
+);
 console.log("session ok");

@@ -3,7 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { mapTree, type PaneNode } from "@/lib/paneTree";
 import { tr } from "@/lib/i18n";
 import { readSession, resumeCommand, snapshot, type SavedSession } from "@/lib/session";
-import type { AgentInfo, Preset, Tab } from "@/types";
+import { basename } from "@/lib/worktrees";
+import type { AgentInfo, HostSession, HostStatus, Preset, Tab } from "@/types";
+
+/** A terminal that runs the user's default shell is a Shell tab, whose command is empty. */
+const SHELLS = new Set(["zsh", "bash", "sh", "fish", "dash", "powershell", "powershell.exe", "pwsh", "pwsh.exe", "cmd", "cmd.exe"]);
+const shellCommand = (argv: string[]) => argv.length <= 1 && SHELLS.has(basename(argv[0] ?? "").toLowerCase());
 
 type Deps = {
   presets: Preset[];
@@ -37,33 +42,65 @@ export function useSessionStore(d: Deps) {
     const { presets, nextSeq } = d;
     if (presets.length === 0 || started.current) return;
     started.current = true;
-    invoke<string | null>("load_session")
-      .then((json) => {
+    // What the ikeTerm host holds, when terminals run through it: those terminals outlive the page, so the tabs find them again.
+    const hostSessions = invoke<HostStatus>("host_status").then(
+      (s) => (s.mode === "host" ? s.sessions : []),
+      () => [] as HostSession[],
+    );
+    Promise.all([invoke<string | null>("load_session"), hostSessions])
+      .then(([json, held]) => {
         const saved: SavedSession | null = json ? readSession(json) : null;
         if (json && !saved) throw new Error(tr("file phiên bị hỏng"));
-        if (!saved || saved.tabs.length === 0) return d.addTab(presets[0]);
-        const opened: Tab[] = saved.tabs.map((s) => ({
-          id: crypto.randomUUID(),
-          seq: s.seq ?? nextSeq.current++,
-          title: s.title.replace(/ \d+$/, ""),
-          name: s.name ?? null,
-          muted: s.muted === true,
-          command: resumeCommand(s),
-          account: s.account,
-          repo: s.repo,
-          cwd: s.cwd,
-          pid: null,
-          exited: false,
-          run: 0,
-        }));
+        const byId = new Map(held.map((h) => [h.session, h]));
+        const claimed = new Set<string>();
+        const opened: Tab[] = (saved?.tabs ?? []).map((s) => {
+          const id = s.id ?? crypto.randomUUID();
+          const there = s.id ? byId.get(s.id) : undefined;
+          if (there) claimed.add(there.session);
+          return {
+            id,
+            seq: s.seq ?? nextSeq.current++,
+            title: s.title.replace(/ \d+$/, ""),
+            name: s.name ?? null,
+            muted: s.muted === true,
+            // A terminal that exists is attached to, not started again: its command stays as it was run.
+            command: there?.observed === "exited" || !there ? resumeCommand(s) : s.command,
+            account: s.account,
+            repo: s.repo,
+            cwd: s.cwd,
+            pid: there?.observed === "running" ? there.pid : null,
+            exited: false,
+            run: 0,
+            ...(there ? { host: there.observed === "exited" ? ("ended" as const) : ("live" as const) } : {}),
+          };
+        });
+        // A terminal the host runs that no saved tab owns (the file was lost, or the tab was closed and the terminal kept): a tab of its own.
+        for (const h of held.filter((x) => !claimed.has(x.session) && x.observed !== "exited")) {
+          opened.push({
+            id: h.session,
+            seq: nextSeq.current++,
+            title: presets.find((p) => p.command[0] && p.command[0] === h.argv[0])?.name ?? (basename(h.argv[0] ?? "") || "Shell"),
+            name: null,
+            muted: false,
+            command: shellCommand(h.argv) ? [] : h.argv,
+            account: null,
+            repo: null,
+            cwd: h.cwd,
+            pid: h.pid,
+            exited: false,
+            run: 0,
+            host: "live",
+          });
+        }
+        if (opened.length === 0) return d.addTab(presets[0]);
         nextSeq.current = Math.max(nextSeq.current, ...opened.map((t) => (t.seq ?? -1) + 1));
         d.setTabs(opened);
-        const current = opened[Math.min(saved.active, opened.length - 1)];
+        const current = opened[Math.min(saved?.active ?? 0, opened.length - 1)];
         d.setRepo(current.repo);
         d.setActiveId(current.id);
-        d.setGrid(saved.grid === true);
-        d.setPaneTree(mapTree(saved.tree ?? null, (i) => opened[i]?.id ?? null));
-        d.setPanes((saved.panes ?? []).flatMap((i) => (opened[i] ? [opened[i].id] : [])));
+        d.setGrid(saved?.grid === true);
+        d.setPaneTree(mapTree(saved?.tree ?? null, (i) => opened[i]?.id ?? null));
+        d.setPanes((saved?.panes ?? []).flatMap((i) => (opened[i] ? [opened[i].id] : [])));
       })
       .catch((e) => {
         d.setError(tr("Không khôi phục được phiên trước: {error}", { error: String(e) }));

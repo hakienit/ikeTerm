@@ -287,8 +287,9 @@ pub fn pty_kill(state: State<PtyState>, link: State<crate::pty_host::HostLink>, 
 /// and its Claude sessions resume in new tabs.
 #[tauri::command]
 pub fn pty_kill_all(state: State<PtyState>, link: State<crate::pty_host::HostLink>) {
-    if let Some(core) = link.core() {
-        return core.kill_all();
+    // Through the host the terminals outlive the page: the page that starts next attaches to them again.
+    if link.core().is_some() {
+        return;
     }
     let all: Vec<Session> = state.0.lock().unwrap().drain().map(|(_, s)| s).collect();
     for mut session in all {

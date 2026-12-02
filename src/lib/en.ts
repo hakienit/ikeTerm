@@ -48,6 +48,8 @@ export const en: Record<string, string> = {
   "Gọi viewer để kiểm tra key. Chỉ đọc issue giao cho bạn.": "Calls viewer to check the key. Only reads the issues assigned to you.",
   "Xóa key": "Remove key",
   "Tải lại cửa sổ": "Reload the window",
+  "Phần đầu của đầu ra đã bị cắt: host chỉ giữ 4 MB gần nhất của mỗi terminal.":
+    "The start of the output was cut: the host keeps the last 4 MB of each terminal.",
   "Chạy terminal qua host (thử nghiệm)": "Run terminals through the host (experimental)",
   "Terminal chạy trong một tiến trình riêng của ikeTerm. Áp dụng khi mở lại app. Bản Dev mặc định bật.":
     "Terminals run in a process of their own, apart from this app. Applies when the app is opened again. The Dev app has it on by default.",

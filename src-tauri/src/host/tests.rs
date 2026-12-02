@@ -434,7 +434,7 @@ mod log {
     }
 
     fn running(session: &str, pid: u32) -> SessionInfo {
-        SessionInfo { session: session.into(), pid: Some(pid), desired: Desired::Running, observed: Observed::Running, started_at: String::new(), exited_at: None, exit_code: None, cols: 80, rows: 24, next_seq: 0, buffer_bytes: 0, argv0: "claude".into() }
+        SessionInfo { session: session.into(), pid: Some(pid), desired: Desired::Running, observed: Observed::Running, started_at: String::new(), exited_at: None, exit_code: None, cols: 80, rows: 24, next_seq: 0, buffer_bytes: 0, argv0: "claude".into(), argv: vec![], cwd: None }
     }
 
     #[test]

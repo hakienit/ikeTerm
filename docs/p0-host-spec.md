@@ -361,3 +361,18 @@ Hành vi tạm thời, thay ở các gói sau (đã chủ ý, để bản Dev d�
 - Gỡ component terminal vẫn gọi `pty_kill`; W6 tách đóng tab (kill) khỏi đổi chế độ xem (detach).
 
 Spawn một `id` đang chạy thì chỉ gắn vào (cùng pid, phát lại từ đầu): đây là cơ sở cho việc tải lại trang không mất phiên.
+
+## 23. Quyết định và kết quả W6 (IKE-93, 2026-12-02)
+
+Quyết định của người dùng trước khi làm:
+- Phiên đã kết thúc trong lúc app đóng: tab **hiện đầu ra cuối cùng kèm nút "Mở lại"** (mở lại chạy `--resume` với Claude).
+- Phiên host đang chạy mà không tab đã lưu nào nhận: **tự mở thành tab mới**.
+
+Mã:
+- `session.json` lưu thêm `id` của tab (file cũ không có `id` vẫn đọc được, tab chạy như cũ). `useSessionStore` đọc `load_session` và `host_status` cùng lúc; tab có `id` khớp phiên của host thì gắn lại (`Tab.host = "live"`, hoặc `"ended"` nếu phiên đã thoát), không chạy lệnh mới.
+- `SessionInfo` có thêm `argv` và `cwd` (mặc định rỗng khi đọc bản cũ) để tab mồ côi dựng lại được lệnh: lệnh là shell thì thành tab Shell, còn lại giữ nguyên `argv`.
+- `TerminalView` nhận `host`: có thì gọi `pty_attach` (phát lại đầu ra, không `pty_spawn`), rồi `pty_resize` theo kích thước trang; phát lại bị cắt (`truncated`) thì báo một dòng "host chỉ giữ 4 MB".
+- Tab đã kết thúc dùng `resumeCommand` ngay khi dựng lại, nên nút "Mở lại" chạy `claude --resume <session>`.
+- Đóng tab vẫn gọi `pty_kill`; `pty_kill_all` lúc tải lại trang không làm gì khi chạy qua host. Component terminal luôn gắn cho mọi tab (đổi lưới/pane không gỡ), nên gỡ component chỉ xảy ra khi đóng tab hoặc mở lại.
+
+Kiểm: 5 test e2e mới (gắn lại không spawn, phiên đã thoát + mở lại, phiên mồ côi thành tab, file cũ không có id, phát lại bị cắt), `session.check.ts` thêm ca `id`, `cargo test host` và clippy sạch.

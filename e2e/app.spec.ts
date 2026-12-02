@@ -7523,6 +7523,62 @@ test("Settings: terminals through the host is a switch that is saved, and a host
   expect(saved.terminalsViaHost).toBe(true);
 });
 
+test.describe("terminals that live in the ikeTerm host", () => {
+  // Opens the app without waiting for a spawn: these tests are about terminals that are attached to, not started.
+  const open = async (page: Page, fake: object) => {
+    await installTauri(page, fake as any);
+    await page.goto("/");
+  };
+  const saved = (tabs: object[]) => JSON.stringify({ tabs, active: 0 });
+  const tab = (over: object) => ({ title: "Claude", command: ["claude"], repo: null, cwd: null, sessionId: "claude-s1", ...over });
+  const host = (session: string, observed: string, over: object = {}) => ({
+    session,
+    pid: 777,
+    desired: "running",
+    observed,
+    argv: ["claude", "--resume", "claude-s1"],
+    cwd: "/r/app",
+    ...over,
+  });
+
+  test("a tab whose terminal the host still runs attaches to it and starts nothing", async ({ page }) => {
+    await open(page, { session: saved([tab({ id: "tab-live" })]), hostSessions: [host("tab-live", "running")] });
+    await expect.poll(async () => (await callsTo(page, "pty_attach")).map((c) => c.args.id)).toEqual(["tab-live"]);
+    expect(await callsTo(page, "pty_spawn")).toHaveLength(0);
+  });
+
+  test("a terminal that ended while the app was closed shows its last output with the reopen button, and reopening starts it again", async ({ page }) => {
+    await open(page, { session: saved([tab({ id: "tab-done" })]), hostSessions: [host("tab-done", "exited")] });
+    await expect.poll(async () => (await callsTo(page, "pty_attach")).length).toBe(1);
+    expect(await callsTo(page, "pty_spawn")).toHaveLength(0);
+    await emit(page, "pty-exit:tab-done", null);
+    await page.getByRole("button", { name: /Mở lại/ }).click();
+    await expect.poll(async () => (await callsTo(page, "pty_spawn")).map((c) => c.args.id)).toEqual(["tab-done"]);
+    expect((await callsTo(page, "pty_spawn"))[0].args.command).toEqual(["claude", "--resume", "claude-s1"]);
+  });
+
+  test("a terminal the host runs that no saved tab owns opens as a tab of its own", async ({ page }) => {
+    await open(page, {
+      session: saved([tab({ id: "tab-a" })]),
+      hostSessions: [host("tab-a", "running"), host("lost-one", "running", { argv: ["claude"], cwd: "/r/other" })],
+    });
+    await expect.poll(async () => (await callsTo(page, "pty_attach")).map((c) => c.args.id).sort()).toEqual(["lost-one", "tab-a"]);
+    expect(await callsTo(page, "pty_spawn")).toHaveLength(0);
+    await expect(page.getByRole("button", { name: /Claude/ }).first()).toBeVisible();
+  });
+
+  test("a saved file from before has no ids: its tabs start as they always did", async ({ page }) => {
+    await open(page, { session: saved([tab({})]), hostSessions: [] });
+    await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(1);
+    expect(await callsTo(page, "pty_attach")).toHaveLength(0);
+  });
+
+  test("a replay that lost its beginning says so", async ({ page }) => {
+    await open(page, { session: saved([tab({ id: "tab-cut" })]), hostSessions: [host("tab-cut", "running")], hostTruncated: true });
+    await expect(page.getByText(/Phần đầu của đầu ra đã bị cắt/)).toBeVisible({ timeout: 8000 });
+  });
+});
+
 test("the design system page: tree of rules, tokens and components, each with a canvas, controls, a matrix, code and do/don't", async ({ page }) => {
   await boot(page);
   await page.getByRole("button", { name: "Cài đặt" }).click();

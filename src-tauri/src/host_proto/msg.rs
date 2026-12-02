@@ -232,6 +232,11 @@ pub struct SessionInfo {
     pub next_seq: u64,
     pub buffer_bytes: u64,
     pub argv0: String,
+    /// The command and folder the session started with, so a client that finds it with no tab can open one for it.
+    #[serde(default)]
+    pub argv: Vec<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

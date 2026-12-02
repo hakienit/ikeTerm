@@ -3,6 +3,8 @@ import type { AgentInfo, Tab } from "@/types";
 
 /** What is saved about a tab, enough to open it again. */
 export type SavedTab = Pick<Tab, "title" | "command" | "repo" | "cwd"> & {
+  /** The tab's id, which is also the id of its terminal in the ikeTerm host: how a new run finds the terminal again. Old files have none. */
+  id?: string;
   sessionId: string | null;
   name?: string | null;
   seq?: number;
@@ -25,6 +27,7 @@ export function snapshot(
   const live = tabs.filter((t) => !t.exited && !t.configDir);
   return {
     tabs: live.map((t) => ({
+      id: t.id,
       title: t.title,
       command: t.command,
       repo: t.repo,
@@ -120,6 +123,7 @@ export function readSession(text: string): SavedSession | null {
         repo: s.repo ?? null,
         cwd: str(s.cwd) ? s.cwd : null,
         sessionId: str(s.sessionId) ? s.sessionId : null,
+        id: str(s.id) && s.id !== "" ? s.id : undefined,
       } as SavedTab,
     ];
   });

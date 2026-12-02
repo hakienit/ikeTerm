@@ -124,7 +124,7 @@ impl LinkCore {
         self.seq.lock().unwrap().remove(id);
     }
 
-    /// Stops every session that runs. A reloaded page has no tab left for the old ones (until W6 attaches them again).
+    /// Stops every session that runs. Only the end of the app uses it (W7 asks first): a reloaded page attaches to what runs again.
     pub fn kill_all(&self) {
         if let Ok(list) = self.client.call::<ListOk>(Command::List(Empty {})) {
             for s in list.sessions.iter().filter(|s| s.observed != Observed::Exited) {
