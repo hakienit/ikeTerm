@@ -1,5 +1,7 @@
 # Handoff: ikeTerm (cập nhật 2026-11-30)
 
+**v0.0.7 (2026-12-02):** bỏ `unsafe-eval` khỏi CSP, bảng Agents không còn cột cho mỗi tin nhắn chat (nút "Agent con"), dải cảnh báo Browser tự tắt khi gõ địa chỉ mới, bỏ chữ 4×4 khỏi giới hạn pane.
+
 **Bảng Agents, cột theo prompt (2026-12-02, người dùng báo "không cần xem by prompt"):** chế độ không có workflow không còn một cột cho mỗi tin nhắn gõ trong terminal. `sessionColumns` (`agentFlow.ts`) chỉ giữ cột có thứ ngoài chính prompt (agent con, SendMessage, chuyển tiếp, việc nền); lời chat nằm ở dải Hội thoại. Nút "Theo prompt" đổi tên "Agent con"; khi trống bảng nói chat nằm ở đâu. Có unit check và e2e đã cập nhật. Lưu ý test: e2e "the Agents view's Run workflow button opens the run dialog" chập chờn (lệch 1px ở chân hộp thoại cao 420 px), khi qua khi lỗi trên cùng một commit; không do thay đổi này. Đừng bisect bằng cách checkout commit cũ trong worktree chính: hook của ikeTerm chặn quay về `main`; dùng `git worktree add` ở thư mục khác.
 
 **Rà lại việc còn dở sau đợt enhancement + audit (2026-12-02):**
