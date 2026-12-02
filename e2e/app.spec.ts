@@ -4560,6 +4560,7 @@ test("the Agents view's Run workflow button opens the run dialog on the repo", a
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Chạy workflow" })).toBeVisible();
   await expect(dialog.getByText("whenToUse: After approval. Args: { ticket }")).toBeVisible();
+  // (Rounded pixel positions of a scrolling box can be one apart on a slow runner, so the edges are compared to within 1 px.)
   // In a short window the dialog scrolls, and its buttons stay pinned to its bottom edge.
   await page.setViewportSize({ width: 1280, height: 420 });
   await dialog.evaluate((e) => (e.scrollTop = 0));
@@ -4569,16 +4570,16 @@ test("the Agents view's Run workflow button opens the run dialog on the repo", a
     return Math.round(d.y + d.height - (f.y + f.height));
   };
   expect(await dialog.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
-  await expect.poll(bottom).toBe(0);
+  await expect.poll(async () => Math.abs(await bottom())).toBeLessThanOrEqual(1);
   await dialog.evaluate((e) => (e.scrollTop = e.scrollHeight));
-  await expect.poll(bottom).toBe(0);
+  await expect.poll(async () => Math.abs(await bottom())).toBeLessThanOrEqual(1);
   expect(await footer.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toMatch(/\/ 0\.|, 0\.\d+\)$/);
   // the header stays at the top with its close button, and the scrollbar runs only between header and footer
   const top = async () => {
     const [d, h] = [(await dialog.boundingBox())!, (await dialog.locator("[data-slot=dialog-header]").boundingBox())!];
     return Math.round(h.y - d.y);
   };
-  await expect.poll(top).toBe(0);
+  await expect.poll(async () => Math.abs(await top())).toBeLessThanOrEqual(1);
   const shadow = () => dialog.locator("[data-slot=dialog-header]").evaluate((e) => getComputedStyle(e).boxShadow);
   await expect.poll(shadow).not.toBe("none");
   await dialog.evaluate((e) => (e.scrollTop = 0));

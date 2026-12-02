@@ -270,10 +270,10 @@ impl Session {
         let mut i = self.inner.lock().unwrap();
         let replay = i.ring.read_from(since);
         for event in split_output(&self.id, replay.from_seq, &replay.text, OUTPUT_CHUNK) {
-            if let Event::Output { session, seq, text } = event {
+            if let Event::Output { session, seq, end, text } = event {
                 let text = strip_queries(&text);
                 if !text.is_empty() {
-                    let _ = tx.send(Event::Output { session, seq, text });
+                    let _ = tx.send(Event::Output { session, seq, end, text });
                 }
             }
         }

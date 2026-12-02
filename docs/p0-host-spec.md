@@ -81,7 +81,7 @@ Mỗi khung: 4 byte độ dài (big endian) + JSON UTF-8. Tối đa 1 MiB một 
 
 ### 5.4. Sự kiện đẩy về máy khách
 
-- `output { session, seq, text }`: chỉ cho phiên đã `attach`.
+- `output { session, seq, end, text }`: chỉ cho phiên đã `attach`. `seq` là chỗ đoạn này bắt đầu trong đầu ra của phiên, `end` là chỗ nó kết thúc. Máy khách giữ `end` làm điểm nối lại, vì văn bản của phần phát lại có thể ngắn hơn `end - seq` (các câu hỏi của terminal đã được bỏ khỏi đó).
 - `exit { session, code, signal }`: phiên kết thúc (observed = `exited`).
 - `state { session, desired, observed }`: đổi trạng thái.
 - `host { state: "stopping" }`: host sắp thoát. (Trường là `state`, không phải `type`, vì `type` là khoá phân loại sự kiện.)
@@ -317,3 +317,5 @@ Hành vi đã chốt khi viết:
 - Dọn file khi mở và mỗi khi đổi ngày. Lỗi ghi (đĩa đầy) không làm host dừng: đếm số sự kiện mất (`lost`) và báo một lần ra `host.log`.
 - `agent.status` ghi một lần mỗi khi trạng thái đổi (kèm `waitingFor` và id phiên Claude), bỏ qua phiên không có file trạng thái của Claude Code, và quên phiên đã thoát để lần chạy sau cùng id được ghi lại.
 - Chưa có: `host.started`, `host.stopping`, `host.stopped`, `state.reconciled` (host ghi ở W4, W8).
+
+Sửa sau khi CI Windows báo lỗi ở W2 (2026-12-02): trên Windows, đoạn đầu của đầu ra có câu hỏi `ESC[6n` bị bỏ khỏi phần phát lại, nên độ dài văn bản không còn bằng độ dài byte; hai test dùng độ dài văn bản làm vị trí tiếp theo đã sai. Sửa gốc ở hợp đồng: sự kiện `output` có thêm `end`; máy khách (và test) dùng `end` làm vị trí tiếp theo.

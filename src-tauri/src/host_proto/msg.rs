@@ -173,11 +173,13 @@ pub struct ErrorBody {
     pub host_proto: Option<u32>,
 }
 
-/// Pushed by the host without a request. `output` goes only to a client attached to that session.
+/// Pushed by the host without a request. `output` goes only to a client attached to that session. `seq` is where the chunk starts in
+/// the session's output and `end` where it ends there: a client keeps `end` as the place to resume from, because the text of a replay
+/// may be shorter than `end - seq` (the questions in old output are taken out of it).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
-    Output { session: String, seq: u64, text: String },
+    Output { session: String, seq: u64, end: u64, text: String },
     Exit { session: String, code: Option<i32>, signal: Option<String> },
     State { session: String, desired: Desired, observed: Observed },
     Host { state: HostState },

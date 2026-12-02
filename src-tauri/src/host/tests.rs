@@ -106,9 +106,10 @@ fn an_attached_client_gets_the_replay_then_every_new_byte_once_in_order() {
     h.stop_all(Duration::from_secs(10));
     let (mut next, mut got) = (0u64, String::new());
     for e in rx.try_iter() {
-        if let Event::Output { seq, text, .. } = e {
+        if let Event::Output { seq, end, text, .. } = e {
             assert_eq!(seq, next, "no gap and no repeat");
-            next += text.len() as u64;
+            assert!(end >= seq + text.len() as u64, "end covers the text, and more when questions were taken out");
+            next = end;
             got.push_str(&text);
         }
     }
@@ -127,7 +128,8 @@ fn attaching_from_where_you_left_off_gets_only_what_is_new() {
     let (second, tail) = replay(&h, "tick", first.next_seq);
     assert_eq!((second.from_seq, second.truncated), (first.next_seq, false));
     let (_, all) = replay(&h, "tick", 0);
-    assert_eq!(tail, all[first.next_seq as usize..], "the tail is exactly the bytes after the first replay");
+    // (a replay leaves out terminal questions, so offsets in its text are not byte offsets: compare the end, not the position)
+    assert!(!tail.is_empty() && all.ends_with(&tail), "the tail is the end of the whole replay");
     h.stop_all(Duration::from_secs(10));
 }
 

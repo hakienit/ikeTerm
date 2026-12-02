@@ -107,8 +107,9 @@ pub fn split_output(session: &str, seq: u64, text: &str, max: usize) -> Vec<Even
         while !text.is_char_boundary(end) {
             end -= 1;
         }
-        events.push(Event::Output { session: session.to_string(), seq, text: text[at..end].to_string() });
-        seq += (end - at) as u64;
+        let next = seq + (end - at) as u64;
+        events.push(Event::Output { session: session.to_string(), seq, end: next, text: text[at..end].to_string() });
+        seq = next;
         at = end;
     }
     events

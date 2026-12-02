@@ -62,8 +62,8 @@ fn responses_and_events_have_the_wire_shape_of_the_spec() {
     assert_eq!(wire(&err), json!({ "t": "res", "id": 7, "ok": false, "error": { "code": "not_found", "message": "no session tab-9" } }));
     let attach = Frame::Res(Response::ok(5, &AttachOk { from_seq: 100, truncated: true, next_seq: 9000 }));
     assert_eq!(wire(&attach), json!({ "t": "res", "id": 5, "ok": true, "data": { "fromSeq": 100, "truncated": true, "nextSeq": 9000 } }));
-    let output = Frame::Evt(Event::Output { session: "tab-1".into(), seq: 4096, text: "héllo\n".into() });
-    assert_eq!(wire(&output), json!({ "t": "evt", "type": "output", "session": "tab-1", "seq": 4096, "text": "héllo\n" }));
+    let output = Frame::Evt(Event::Output { session: "tab-1".into(), seq: 4096, end: 4103, text: "héllo\n".into() });
+    assert_eq!(wire(&output), json!({ "t": "evt", "type": "output", "session": "tab-1", "seq": 4096, "end": 4103, "text": "héllo\n" }));
     let exit = Frame::Evt(Event::Exit { session: "tab-1".into(), code: Some(0), signal: None });
     assert_eq!(wire(&exit), json!({ "t": "evt", "type": "exit", "session": "tab-1", "code": 0, "signal": null }));
     let state = Frame::Evt(Event::State { session: "tab-1".into(), desired: Desired::Stopped, observed: Observed::Running });
@@ -101,7 +101,7 @@ fn a_session_info_uses_the_camel_case_of_the_spec() {
 #[test]
 fn a_frame_in_pieces_or_in_a_pile_comes_out_whole_and_in_order() {
     let a = req(1, Command::List(Empty {}));
-    let b = Frame::Evt(Event::Output { session: "s".into(), seq: 0, text: "x".repeat(5000) });
+    let b = Frame::Evt(Event::Output { session: "s".into(), seq: 0, end: 5000, text: "x".repeat(5000) });
     let bytes = [encode(&a).unwrap(), encode(&b).unwrap()].concat();
     // byte by byte
     let mut r = FrameReader::new();
@@ -136,7 +136,7 @@ fn a_length_over_the_limit_is_refused_from_the_header_alone() {
     r.push(&(MAX_FRAME as u32).to_be_bytes());
     assert_eq!(r.next_frame(), Ok(None));
     // a frame too big to send is not sent
-    let big = Frame::Evt(Event::Output { session: "s".into(), seq: 0, text: "x".repeat(MAX_FRAME) });
+    let big = Frame::Evt(Event::Output { session: "s".into(), seq: 0, end: 0, text: "x".repeat(MAX_FRAME) });
     assert!(matches!(encode(&big), Err(FrameError::TooLarge(_))));
 }
 
@@ -192,10 +192,11 @@ fn output_is_split_between_characters_and_seq_counts_bytes() {
     let mut seq = 1000;
     let mut joined = String::new();
     for e in &events {
-        let Event::Output { session, seq: s, text: t } = e else { panic!("not output") };
+        let Event::Output { session, seq: s, end, text: t } = e else { panic!("not output") };
         assert_eq!((session.as_str(), *s), ("tab-1", seq));
         assert!(t.len() <= 37 && !t.is_empty());
         seq += t.len() as u64;
+        assert_eq!(*end, seq, "end is where the next chunk starts");
         joined.push_str(t);
     }
     assert_eq!(joined, text);
