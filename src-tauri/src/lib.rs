@@ -8,6 +8,8 @@ mod config;
 mod bridge;
 // Used from the host (W2 and later); until then nothing calls it outside its tests.
 #[allow(dead_code, unused_imports)]
+mod host;
+#[allow(dead_code, unused_imports)]
 mod host_proto;
 mod dock;
 mod git;

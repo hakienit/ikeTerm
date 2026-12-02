@@ -107,7 +107,7 @@ Observed: `starting → running → exited`; `unknown` khi host vừa khởi đ�
 | `running` | host khởi động lại, pid còn sống | `unknown` rồi `running` | `state.reconciled` |
 | `running` | host khởi động lại, pid chết | `exited` (code `null`) | `state.reconciled` |
 
-Quy tắc: **không coi là đã dừng cho tới khi xác nhận child đã thoát** (`try_wait` hoặc pid không còn). `kill` thất bại sau thời hạn (mặc định 5 giây SIGTERM rồi SIGKILL, Windows `TerminateProcess`) vẫn giữ observed = `running` và ghi `session.stop_failed`.
+Quy tắc: **không coi là đã dừng cho tới khi xác nhận child đã thoát** (`try_wait`). Dừng: Unix gửi SIGHUP (như đóng terminal; shell tương tác bỏ qua SIGTERM) rồi SIGKILL sau một khoảng ngắn (do `portable-pty` làm), Windows `TerminateProcess`. Quá 5 giây vẫn chưa thoát thì giữ observed = `running` và ghi `session.stop_failed`.
 
 ## 7. Vòng đệm đầu ra
 
@@ -288,3 +288,15 @@ Mã: `src-tauri/src/host_proto/` (`msg.rs` thông điệp, `frame.rs` khung và 
 - Một khung tối đa 1 MiB JSON, từ chối theo độ dài ở phần đầu (không giữ thân). Đầu ra chia thành sự kiện tối đa 128 KiB văn bản, đủ cho trường hợp xấu nhất khi mọi byte là ký tự điều khiển (JSON viết thành 6 byte).
 - `hello` kiểm token trước giao thức: người lạ sai token không biết gì về giao thức; người quen sai phiên bản nhận `proto_mismatch` kèm `hostProto`. So sánh token theo thời gian không phụ thuộc nội dung.
 - `host.json` ghi qua tệp tạm rồi đổi tên (người đọc không thấy nửa tệp), quyền `0600` trên Unix; trên Windows theo quyền của thư mục dữ liệu trong hồ sơ người dùng.
+
+## 19. Kết quả W2 (IKE-89, 2026-12-02)
+
+Mã: `src-tauri/src/host/` (`ring.rs` vòng đệm, `replay.rs` xử lý câu hỏi của terminal, `session.rs` một phiên, `mod.rs` bảng phiên và API, `time.rs`, `tests.rs`). Chưa có socket: gọi trực tiếp `Host`, máy khách là kênh (`mpsc`), `Observer` là chỗ nối nhật ký sự kiện (W3) và truyền tải (W4, W5). 16 test dùng PTY thật, chạy trên ba hệ.
+
+Đã làm đúng đặc tả: spawn, write, resize, kill, list, attach và detach; máy trạng thái desired/observed (chỉ `exited` sau khi xác nhận tiến trình đã thoát và đầu ra cuối đã đọc); vòng đệm 4 MB có `seq` và cắt ở ranh giới ký tự; `exists` cho phiên đang chạy, phiên đã kết thúc được thay thế; lỗi có mã.
+
+Hai điều mới so với đặc tả, cần ghi lại:
+- **Phát lại không được chứa câu hỏi của terminal.** Chương trình hỏi terminal (vị trí con trỏ, thuộc tính thiết bị, màu nền...) và nhận câu trả lời như phím gõ. Phát lại đầu ra cũ cho một cửa sổ mới sẽ làm xterm.js trả lời lại những câu hỏi cũ và gõ ký tự lạ vào chương trình. `strip_queries` bỏ các câu hỏi đó khỏi phần phát lại (đầu ra trực tiếp giữ nguyên). Giới hạn: câu hỏi bị cắt đúng ở ranh giới 128 KiB của phát lại thì không nhận ra.
+- **Quy tắc trả lời `ESC[6n`** đã làm và có test: host chỉ trả lời (`ESC[1;1R`) khi phiên không có máy khách nào gắn vào; trên Windows nếu thiếu thì phiên đứng ở dòng đầu.
+
+Giới hạn đã biết: nếu chương trình con để lại tiến trình khác còn giữ terminal mở, luồng đọc còn sống tới khi tiến trình đó thoát; việc ghi nhận `exited` vẫn xảy ra sau tối đa 2,5 giây. Sự kiện `exit` và `state` hiện chỉ gửi cho máy khách đã gắn vào phiên; W5 sẽ phát cho mọi kết nối.

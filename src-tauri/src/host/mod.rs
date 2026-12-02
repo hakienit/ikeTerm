@@ -1,0 +1,118 @@
+//! The core of the ikeTerm Host (P0, docs/p0-host-spec.md; Linear IKE-89): the sessions, their output buffers and their states.
+//!
+//! No socket yet: callers use `Host` directly and clients are channels. The transport (W4, W5) and the event log (W3) plug in
+//! through `Observer`.
+pub mod replay;
+pub mod ring;
+mod session;
+pub mod time;
+
+use crate::host_proto::*;
+use serde_json::Value;
+use session::Session;
+use std::collections::HashMap;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Hears the lifecycle of every session: `session.spawned`, `session.running`, `session.stop_requested`, `session.stop_failed`,
+/// `session.exited`, `client.attached`, `client.detached`. The event log is one; tests are another.
+pub trait Observer: Send + Sync {
+    fn lifecycle(&self, session: &str, kind: &str, data: Value);
+}
+
+pub struct NoObserver;
+
+impl Observer for NoObserver {
+    fn lifecycle(&self, _: &str, _: &str, _: Value) {}
+}
+
+/// Output kept per session, in bytes.
+pub const RING_BYTES: usize = 4 * 1024 * 1024;
+
+pub struct Host {
+    sessions: Mutex<HashMap<String, Arc<Session>>>,
+    observer: Arc<dyn Observer>,
+    ring_cap: usize,
+}
+
+fn error(code: ErrorCode, message: impl Into<String>) -> ErrorBody {
+    ErrorBody { code, message: message.into(), host_proto: None }
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+}
+
+impl Host {
+    pub fn new(observer: Arc<dyn Observer>, ring_cap: usize) -> Host {
+        Host { sessions: Mutex::new(HashMap::new()), observer, ring_cap }
+    }
+
+    fn get(&self, id: &str) -> Result<Arc<Session>, ErrorBody> {
+        self.sessions.lock().unwrap().get(id).cloned().ok_or_else(|| error(ErrorCode::NotFound, format!("no session {id}")))
+    }
+
+    /// Starts a session. One that is still running under the same id is `exists`; one that has ended is replaced.
+    pub fn spawn(&self, a: &Spawn) -> Result<SpawnOk, ErrorBody> {
+        if !valid_id(&a.session) || a.cols == 0 || a.rows == 0 {
+            return Err(error(ErrorCode::InvalidArgs, "a session id of letters, digits and - _ . : (1 to 128), and a size above zero"));
+        }
+        let mut table = self.sessions.lock().unwrap();
+        if table.get(&a.session).is_some_and(|s| s.observed() != Observed::Exited) {
+            return Err(error(ErrorCode::Exists, format!("session {} is running", a.session)));
+        }
+        let session = Session::launch(a, self.ring_cap, self.observer.clone())?;
+        let pid = session.info().pid;
+        table.insert(a.session.clone(), session);
+        Ok(SpawnOk { pid })
+    }
+
+    pub fn write(&self, session: &str, data: &str) -> Result<(), ErrorBody> {
+        self.get(session)?.write(data)
+    }
+
+    pub fn resize(&self, session: &str, cols: u16, rows: u16) -> Result<(), ErrorBody> {
+        if cols == 0 || rows == 0 {
+            return Err(error(ErrorCode::InvalidArgs, "a size above zero"));
+        }
+        self.get(session)?.resize(cols, rows)
+    }
+
+    pub fn kill(&self, session: &str) -> Result<(), ErrorBody> {
+        self.get(session)?.kill();
+        Ok(())
+    }
+
+    /// `client` names the connection; it is how `detach` finds the one to remove.
+    pub fn attach(&self, session: &str, client: u64, since_seq: u64, tx: Sender<Event>) -> Result<AttachOk, ErrorBody> {
+        let ok = self.get(session)?.attach(client, since_seq, tx);
+        self.observer.lifecycle(session, "client.attached", serde_json::json!({ "client": client, "sinceSeq": since_seq, "fromSeq": ok.from_seq, "truncated": ok.truncated }));
+        Ok(ok)
+    }
+
+    pub fn detach(&self, session: &str, client: u64) -> Result<(), ErrorBody> {
+        self.get(session)?.detach(client);
+        self.observer.lifecycle(session, "client.detached", serde_json::json!({ "client": client }));
+        Ok(())
+    }
+
+    pub fn list(&self) -> Vec<SessionInfo> {
+        let mut all: Vec<SessionInfo> = self.sessions.lock().unwrap().values().map(|s| s.info()).collect();
+        all.sort_by(|a, b| a.started_at.cmp(&b.started_at).then(a.session.cmp(&b.session)));
+        all
+    }
+
+    /// Asks every running session to stop and waits for them, up to `timeout`. True when none is left running.
+    pub fn stop_all(&self, timeout: Duration) -> bool {
+        let all: Vec<Arc<Session>> = self.sessions.lock().unwrap().values().cloned().collect();
+        for s in &all {
+            s.kill();
+        }
+        let end = Instant::now() + timeout;
+        all.iter().all(|s| s.wait_exited(end.saturating_duration_since(Instant::now())))
+    }
+}
+
+#[cfg(test)]
+mod tests;

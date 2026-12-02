@@ -25,7 +25,7 @@ fn size(cols: u16, rows: u16) -> PtySize {
     }
 }
 
-fn default_shell() -> String {
+pub(crate) fn default_shell() -> String {
     if cfg!(windows) {
         "powershell.exe".into()
     } else {
@@ -253,7 +253,7 @@ pub fn pty_kill_all(state: State<PtyState>) {
 
 /// Drains complete UTF-8 from `buf`. A trailing partial char stays for the next read.
 /// Invalid bytes become U+FFFD.
-fn take_utf8(buf: &mut Vec<u8>) -> String {
+pub(crate) fn take_utf8(buf: &mut Vec<u8>) -> String {
     let mut out = String::new();
     loop {
         let (good, invalid) = match std::str::from_utf8(buf) {
