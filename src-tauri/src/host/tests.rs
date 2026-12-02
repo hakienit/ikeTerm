@@ -101,21 +101,22 @@ fn an_attached_client_gets_the_replay_then_every_new_byte_once_in_order() {
     let (tx, rx) = mpsc::channel();
     let ok = h.attach("tick", 1, 0, tx).unwrap();
     assert!(!ok.truncated && ok.from_seq == 0);
-    std::thread::sleep(Duration::from_millis(1200));
-    h.detach("tick", 1).unwrap();
-    h.stop_all(Duration::from_secs(10));
+    // listen until a few more lines have come (a slow runner takes its time), checking each event on arrival
     let (mut next, mut got) = (0u64, String::new());
-    for e in rx.try_iter() {
-        if let Event::Output { seq, end, text, .. } = e {
+    let end = Instant::now() + Duration::from_secs(30);
+    while got.matches("tick").count() < 4 && Instant::now() < end {
+        if let Ok(Event::Output { seq, end, text, .. }) = rx.recv_timeout(Duration::from_millis(200)) {
             assert_eq!(seq, next, "no gap and no repeat");
             assert!(end >= seq + text.len() as u64, "end covers the text, and more when questions were taken out");
             next = end;
             got.push_str(&text);
         }
     }
+    h.detach("tick", 1).unwrap();
+    h.stop_all(Duration::from_secs(10));
     let (_, all) = replay(&h, "tick", 0);
     assert!(all.starts_with(&got), "what the client saw is the start of what the host kept");
-    assert!(got.matches("tick").count() >= 3);
+    assert!(got.matches("tick").count() >= 4, "{got:?}");
 }
 
 #[test]
