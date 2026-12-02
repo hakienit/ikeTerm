@@ -1,0 +1,118 @@
+# Phase 1: Agent Operations, Task và Execution do host sở hữu
+
+Linear: IKE-101 (epic) và các gói W1 đến W7 (con của IKE-101). Nguồn: `docs/product-goal-v2-discovery.md` mục 3, 4.4, 5 và 7; nền: `docs/p0-host-spec.md`.
+
+## 1. Mục tiêu và ngoài phạm vi
+
+Mục tiêu: host biết **việc cần làm** (Task) và **mỗi lần agent chạy cho việc đó** (Execution) như thực thể có id, trạng thái muốn và quan sát, lịch sử và khôi phục sau khi host hoặc máy khởi động lại. Desktop chỉ hỏi và ra lệnh, không giữ sự thật.
+
+Ngoài phạm vi Phase 1: giao diện mới cho Task (Agent Board vẫn như cũ), adapter cho agent khác ngoài Claude Code (Phase 2), orchestrator và giao việc tự động (Phase 3), workflow (Phase 4), host từ xa (Phase 5). Không di chuyển dữ liệu cũ.
+
+## 2. Quyết định đã chốt (hỏi người dùng 2026-12-03)
+
+| Câu hỏi | Quyết định |
+| --- | --- |
+| Lưu ở đâu | **SQLite ngay từ Phase 1.** Tệp `<dữ liệu>/host.db`, chỉ host mở. Nguồn sự thật của Task và Execution. Event log JSONL giữ nguyên làm nhật ký kiểm toán và nhận thêm sự kiện `task.*`, `execution.*`. |
+| Execution chạy thế nào | **Một phiên terminal của host chạy Claude.** Execution trỏ tới một `session` đã có (resume, vòng đệm, khôi phục sau sập đều dùng lại). Một Task có nhiều Execution (thử lại). |
+| Dữ liệu cũ (Agent Board, job trong JSON của Desktop) | **Giữ nguyên.** Task mới sống song song, có trường `legacy` tuỳ chọn để nối dần. Không nhập, không sửa dữ liệu cũ. |
+| Cỡ lát | **Lõi host trước**: mô hình, lưu trữ, lệnh, sự kiện, chạy, nối Desktop (lệnh Tauri). Chưa có UI mới. |
+
+Quyết định phụ (đề xuất của tôi, đổi được trước W1):
+
+- **Không tăng `PROTO`.** Lệnh mới là thêm vào, nên `hello` trả thêm `caps: ["tasks"]`. Desktop chỉ bật tính năng Task khi host có `tasks`. Lý do: host thường trú (autostart) có thể đang giữ phiên cũ; tăng `PROTO` làm app mới từ chối host đó (xem P0 mục 31).
+- **`rusqlite` với `bundled`** (SQLite biên dịch cùng binary): không phụ thuộc thư viện hệ thống, chạy giống nhau trên 3 OS. Đổi lại cần trình biên dịch C trên CI (đã có sẵn).
+- Id Task, Execution: chuỗi 12 ký tự hex ngẫu nhiên có tiền tố (`tk-…`, `ex-…`), do host cấp.
+
+## 3. Hiện trạng đã kiểm
+
+Host chỉ có phiên terminal, vòng đệm đầu ra và event log vòng đời. Agent Board, job, trace nằm trong JSON của Desktop (`jobs`, `assignments`). Chưa có thực thể Task/Execution do host quản lý. `src-tauri/Cargo.toml` chưa có SQLite.
+
+## 4. Mô hình
+
+### 4.1. Task
+
+`{ id, title, prompt, cwd, repo, desired, observed, createdAt, updatedAt, legacy }`
+
+- `desired`: `active` | `cancelled`.
+- `observed` (suy ra từ Execution, không do máy khách đặt): `new` (chưa có Execution) · `running` (có Execution đang chạy) · `succeeded` · `failed` · `cancelled`.
+- `legacy`: `null` hoặc `{ kind: "card" | "job", id }` trỏ tới dữ liệu cũ của Desktop.
+- `prompt` có thể chứa thông tin riêng: không ghi vào event log, chỉ vào `host.db` (quyền `0600`).
+
+### 4.2. Execution
+
+`{ id, taskId, attempt, session, desired, observed, claudeSession, startedAt, endedAt, exitCode }`
+
+- `desired`: `running` | `stopped`. `observed`: `starting` | `running` | `exited` | `lost`.
+- `session`: id phiên host; `claudeSession`: id phiên Claude (để `--resume`), điền khi biết.
+- `lost`: host khởi động lại, phiên đã mất và không đối chiếu được (cùng tinh thần `state.reconciled` của phiên).
+- Kết quả Task: Execution `exited` với code 0 thì Task `succeeded`; code khác 0 thì `failed`; người dùng huỷ thì `cancelled`. Một Claude tương tác thoát code 0 khi người dùng đóng nó, nên "xong thật" là điều người dùng xác nhận (xem câu hỏi mở).
+
+### 4.3. Máy trạng thái Execution
+
+| Từ | Sự kiện | Đến | Ghi sự kiện |
+| --- | --- | --- | --- |
+| (không có) | `execution.start` ok | `starting` | `execution.started` |
+| `starting` | phiên chạy | `running` | `execution.running` |
+| `running` | `execution.cancel` | `running`, desired = `stopped` | `execution.stop_requested` |
+| `running` | phiên thoát | `exited` | `execution.exited` |
+| `running`/`starting` | host khởi động lại, phiên còn | giữ nguyên | `state.reconciled` |
+| `running`/`starting` | host khởi động lại, phiên mất | `lost` | `execution.lost` |
+
+Quy tắc giống phiên: không coi là đã dừng cho tới khi phiên xác nhận thoát.
+
+## 5. Lưu trữ
+
+- Tệp `<dữ liệu>/host.db`, WAL, chỉ host mở (một host một thư mục dữ liệu, đã có `host.lock`).
+- Bảng `schema(version)`; di chuyển (migration) đánh số, chạy khi mở, trong giao dịch. Không có đường lùi: bản host cũ gặp DB mới hơn thì từ chối mở và báo lý do.
+- Bảng `tasks`, `executions` (khoá ngoại, chỉ mục `executions(task_id)`, `tasks(observed)`).
+- Mỗi thay đổi ghi DB **trước**, rồi ghi event log. DB lỗi thì lệnh lỗi `internal`; event log lỗi không làm lệnh lỗi (như hiện nay).
+- Giữ: Task không tự xoá. Execution đã `exited` giữ vô thời hạn (nhỏ); vòng đệm đầu ra vẫn theo quy tắc P0 mục 7.
+
+## 6. Lệnh mới (cộng thêm, `caps: ["tasks"]`)
+
+| Lệnh | Args | Kết quả |
+| --- | --- | --- |
+| `task.create` | `{ title, prompt, cwd, repo?, legacy? }` | `{ task }` |
+| `task.get` | `{ id }` | `{ task, executions }` |
+| `task.list` | `{ observed?, limit?, before? }` | `{ tasks }` |
+| `task.cancel` | `{ id }` | `{}`; desired = `cancelled`, dừng Execution đang chạy |
+| `execution.start` | `{ task, session, cols, rows, argv, cwd, env, envRemove }` | `{ execution }`; host gọi `spawn` nội bộ như lệnh `spawn` |
+| `execution.cancel` | `{ id }` | `{}` |
+| `task.watch` | `{ sinceSeq? }` | luồng `task.event` |
+
+Sự kiện đẩy: `task.event { type, task|execution }` cho mọi thay đổi. Mã lỗi thêm: không có mã mới ngoài `not_found`, `exists`, `invalid_args`, `internal`; Task đã `cancelled` mà `execution.start` thì `invalid_args`.
+
+Desktop dựng `argv`, `cwd`, `env` như `pty_spawn` hiện nay (host không biết Claude là gì ở Phase 1; Phase 2 mới có adapter).
+
+## 7. Tính tương thích
+
+- Host cũ (không có `tasks`) với app mới: tính năng Task tắt, terminal chạy như cũ.
+- App cũ với host mới: bỏ qua lệnh mới, không ảnh hưởng.
+- Nhập dữ liệu cũ: không làm. `legacy` chỉ để người dùng nối tay hoặc gói sau nối.
+
+## 8. Kế hoạch (gói việc, mỗi gói một ticket con của IKE-101)
+
+| Gói | Việc | Xong khi |
+| --- | --- | --- |
+| W1 | Lưu trữ: `rusqlite` bundled, mở `host.db`, migration, kiểu `Task`/`Execution`, kho (CRUD), test bằng DB tạm | clippy sạch, test kho xanh, CI 3 OS biên dịch được SQLite |
+| W2 | Giao thức: kiểu lệnh và sự kiện trong `host_proto`, `caps` trong `hello`, test tuần tự hoá | test `host_proto` xanh, host cũ vẫn bắt tay được |
+| W3 | Lệnh host: `task.*`, `execution.cancel` và máy trạng thái, sự kiện vào event log | test host (không PTY thật) xanh |
+| W4 | Chạy: `execution.start` nối phiên, theo dõi thoát, đối chiếu khi khởi động (`lost`), Task suy ra trạng thái | test tiến trình `host_process` thật xanh gồm sập và khởi động lại |
+| W5 | Desktop: lệnh Tauri và sự kiện `task-event`, bật theo `caps` | test link xanh, host cũ không lỗi |
+| W6 | Nối Board (chỉ dữ liệu): lệnh Tauri trả Task cùng dạng thẻ cũ để UI sau này dùng; chưa đổi giao diện | test có dữ liệu cũ và mới cùng lúc |
+| W7 | Kiểm thật và tài liệu: test app thật, HANDOFF, spec này cập nhật | CI 3 OS xanh, tài liệu khớp code |
+
+Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → W7. Mỗi gói: tạo ticket trước, commit có mã ticket, đóng ticket khi CI xanh.
+
+## 9. Rủi ro
+
+- SQLite bundled tăng thời gian biên dịch và cỡ binary (đo ở W1; chấp nhận nếu dưới vài MB).
+- Hai nguồn (DB và event log) có thể lệch: DB là sự thật, log để kiểm toán; lệch không sửa tự động.
+- DB hỏng: host báo lỗi rõ khi mở, không tự xoá. Có chỉ dẫn sao lưu `host.db` trong tài liệu.
+- Windows: khoá tệp khi `host.db` bị mở hai lần; đã có `host.lock` chặn host thứ hai, test ở W1.
+
+## 10. Câu hỏi mở (hỏi trước khi làm W3)
+
+- "Xong" của Task: tự suy từ mã thoát, hay người dùng bấm xác nhận? Đề xuất: Phase 1 suy từ mã thoát, thêm `task.complete` thủ công ở phase sau nếu cần.
+- Một Task chạy nhiều Execution cùng lúc được không? Đề xuất: không, một Execution đang chạy mỗi Task (`start` lần hai báo `exists`).
+- Giữ `prompt` bao lâu và có cần xoá Task không? Đề xuất: chưa có lệnh xoá ở Phase 1.
