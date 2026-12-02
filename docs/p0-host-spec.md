@@ -1,0 +1,263 @@
+# P0 – ikeTerm Host: đặc tả chi tiết
+
+Ngày: 2026-12-02. Trạng thái: **đặc tả để duyệt, chưa có mã**. Căn cứ: `docs/product-goal-v2-discovery.md` (mục 4 và 6) và code hiện tại. Mọi gói việc W0 đến W10 bên dưới là một ticket Linear.
+
+## 1. Mục tiêu và ngoài phạm vi
+
+**Mục tiêu.** Agent (và mọi tab terminal) tiếp tục chạy khi cửa sổ ikeTerm đóng hoặc tải lại. Mở lại, app gắn vào đúng phiên, thấy trạng thái thực tế và phần đầu ra đã bỏ lỡ. Mọi sự kiện vòng đời ghi vào một nhật ký bền.
+
+**Tiêu chí thoát (nguồn v2.0).** Giao task cho agent, đóng Desktop, agent chạy tiếp, mở lại Desktop xem được đầy đủ trạng thái, log, phiên và kết quả.
+
+**Ngoài phạm vi P0:** remote host, bot, đa agent, orchestrator, workflow engine riêng, SDK plugin, dịch vụ hệ điều hành (LaunchAgent, Windows Service, systemd), giữ phiên qua reboot, SQLite.
+
+## 2. Thuật ngữ
+
+- **Host**: tiến trình `iketerm --host`, không có webview, sở hữu PTY, child và vòng đệm đầu ra.
+- **Desktop**: tiến trình ikeTerm có cửa sổ. Là máy khách của host.
+- **Phiên (session)**: một PTY cùng child của nó. `id` là id tab hiện có (chuỗi ổn định).
+- **seq**: số thứ tự byte đầu ra của một phiên, tăng đơn điệu từ 0.
+- **Desired state / observed state**: điều ta muốn (`running`, `stopped`) và điều đã xác nhận (`starting`, `running`, `exited`, `unknown`).
+
+## 3. Hiện trạng cần thay đổi (đã kiểm trong code)
+
+- `pty.rs`: `PtyState(Mutex<HashMap<String, Session>>)` nằm trong tiến trình Tauri; `Session { master, writer, child }` (portable-pty 0.9).
+- Đầu ra: thread đọc PTY, `take_utf8`, rồi `app.emit("pty-data:<id>", text)`. Kết thúc: `app.emit("pty-exit:<id>")`. Rust không giữ bộ đệm.
+- `TerminalView.tsx`: `listen("pty-data:<id>")`, `invoke("pty_spawn" | "pty_write" | "pty_resize")`; khi gỡ component gọi `pty_kill`.
+- `main.tsx`: `pty_kill_all` lúc khởi động trang (sau Cmd+R).
+- Windows: ConPTY giữ ống đầu ra mở sau khi child thoát; `pty.rs` có thread thăm dò `try_wait`.
+- `useQueuedPrompts.ts`: ghi nhận ⌘Q trên macOS bỏ qua sự kiện đóng cửa sổ.
+- Trạng thái Claude: `agent_status` đọc `~/.claude/sessions/<pid>.json` theo pid, không đổi khi pid thuộc host.
+
+## 4. Kiến trúc
+
+```
+Webview ──Tauri invoke/event──▶ Desktop (Rust) ──socket/pipe──▶ Host (Rust, không webview)
+                                                                   ├─ session table + PTY + child
+                                                                   ├─ ring buffer mỗi phiên (4 MB)
+                                                                   └─ event log JSONL
+```
+
+- Một file chạy, hai chế độ: `iketerm` (Desktop) và `iketerm --host` (Host). Không thêm artifact cho trình cập nhật. Tiền lệ: `--keep-primary-hook`.
+- Webview **không** nối socket. Desktop giữ kết nối, chuyển lệnh và đẩy đầu ra thành sự kiện Tauri như hiện nay (`pty-data:<id>`), nên CSP và capabilities không đổi.
+- Mỗi thư mục dữ liệu có đúng một host. Bản Dev (`~/.iketerm-dev`) và bản release (`~/.iketerm`) có host và socket riêng.
+
+## 5. Giao thức host
+
+### 5.1. Vận chuyển và xác thực
+
+- macOS, Linux: Unix domain socket `<dữ liệu>/host.sock`, quyền `0600`. Windows: named pipe `\\.\pipe\iketerm-host-<hash của thư mục dữ liệu và tên người dùng>`.
+- Token 16 byte ngẫu nhiên, ghi `<dữ liệu>/host.json` (`{ "proto", "pid", "token", "startedAt", "version" }`, quyền `0600`). Lệnh đầu tiên bắt buộc là `hello` kèm token; sai token đóng kết nối ngay.
+- Chỉ chấp nhận cùng người dùng hệ điều hành. Không mở cổng TCP.
+
+### 5.2. Khung dữ liệu
+
+Mỗi khung: 4 byte độ dài (big endian) + JSON UTF-8. Tối đa 1 MiB một khung (đầu ra lớn chia nhiều khung).
+
+```json
+{ "t": "req", "id": 7, "cmd": "spawn", "args": { … } }
+{ "t": "res", "id": 7, "ok": true, "data": { … } }
+{ "t": "res", "id": 7, "ok": false, "error": { "code": "not_found", "message": "…" } }
+{ "t": "evt", "type": "output", "session": "tab-1", "seq": 4096, "text": "…" }
+```
+
+`id` do máy khách đặt, host trả đúng `id`. Mọi khung có `proto` ngầm định từ `hello`.
+
+### 5.3. Lệnh
+
+| Lệnh | Args | Kết quả | Ghi chú |
+| --- | --- | --- | --- |
+| `hello` | `{ proto, token, client: "desktop", version }` | `{ proto, hostVersion, pid, sessions: [SessionInfo] }` | `proto` không tương thích: lỗi `proto_mismatch`, kèm `hostProto`. |
+| `spawn` | `{ session, cols, rows, argv, cwd, env, ... }` | `{ pid }` | `argv`, `env`, `cwd` đã được Desktop dựng xong (giữ nguyên logic `pty_spawn` hiện nay). Phiên đã có và còn chạy: `exists`, không tạo lại. |
+| `write` | `{ session, data }` | `{}` | |
+| `resize` | `{ session, cols, rows }` | `{}` | |
+| `attach` | `{ session, sinceSeq }` | `{ fromSeq, truncated, nextSeq }` rồi luồng `output` | Phát lại từ `sinceSeq`; thiếu thì `truncated: true` và bắt đầu từ phần cũ nhất còn giữ. |
+| `detach` | `{ session }` | `{}` | Ngừng đẩy đầu ra; phiên vẫn chạy. |
+| `kill` | `{ session }` | `{}` | Đặt desired = `stopped`. Trả về ngay; observed đổi khi xác nhận. |
+| `list` | `{}` | `{ sessions: [SessionInfo] }` | |
+| `events.tail` | `{ sinceSeq, limit }` | `{ events: [...] }` | Đọc nhật ký sự kiện. |
+| `shutdown` | `{ mode: "graceful" \| "kill" }` | `{}` | `graceful`: dừng nhận phiên mới, đợi hoặc dừng phiên theo `mode`. |
+
+`SessionInfo`: `{ session, pid, desired, observed, startedAt, exitedAt, exitCode, cols, rows, nextSeq, bufferBytes, argv0 }`.
+
+### 5.4. Sự kiện đẩy về máy khách
+
+- `output { session, seq, text }`: chỉ cho phiên đã `attach`.
+- `exit { session, code, signal }`: phiên kết thúc (observed = `exited`).
+- `state { session, desired, observed }`: đổi trạng thái.
+- `host { type: "stopping" }`: host sắp thoát.
+
+### 5.5. Mã lỗi
+
+`bad_token`, `proto_mismatch`, `not_found`, `exists`, `invalid_args`, `spawn_failed`, `host_stopping`, `internal`. Lỗi luôn có `message` đọc được và không chứa bí mật.
+
+### 5.6. Phiên bản
+
+`proto` là số nguyên, bắt đầu 1. Thêm trường tuỳ chọn không đổi `proto`. Đổi nghĩa lệnh hay bỏ trường thì tăng `proto`. Hợp đồng kiểu nằm ở một module dùng chung `host_proto` cho host, Desktop và test.
+
+## 6. Máy trạng thái của phiên
+
+Observed: `starting → running → exited`; `unknown` khi host vừa khởi động lại chưa đối chiếu được.
+
+| Từ | Sự kiện | Đến | Ghi sự kiện |
+| --- | --- | --- | --- |
+| (không có) | `spawn` ok | `starting` | `session.spawned` |
+| `starting` | child có pid | `running` | `session.running` |
+| `running` | `kill` | `running`, desired = `stopped` | `session.stop_requested` |
+| `running` | child thoát | `exited` | `session.exited` |
+| `running` | host khởi động lại, pid còn sống | `unknown` rồi `running` | `state.reconciled` |
+| `running` | host khởi động lại, pid chết | `exited` (code `null`) | `state.reconciled` |
+
+Quy tắc: **không coi là đã dừng cho tới khi xác nhận child đã thoát** (`try_wait` hoặc pid không còn). `kill` thất bại sau thời hạn (mặc định 5 giây SIGTERM rồi SIGKILL, Windows `TerminateProcess`) vẫn giữ observed = `running` và ghi `session.stop_failed`.
+
+## 7. Vòng đệm đầu ra
+
+- Mỗi phiên một vòng đệm byte, mặc định **4 MB**. `seq` đếm byte UTF-8 đã phát từ lúc spawn; `nextSeq` là seq của byte kế tiếp.
+- Ranh giới UTF-8: chỉ đẩy ra phần đã trọn ký tự (như `take_utf8` hiện nay), nên `seq` luôn rơi vào ranh giới ký tự khi phát lại.
+- `attach(sinceSeq)`: nếu `sinceSeq` nhỏ hơn byte cũ nhất còn giữ thì `truncated: true`, phát từ byte cũ nhất (lùi tới ranh giới ký tự đầu tiên hợp lệ). Desktop báo "đã cắt phần đầu" và xterm hiển thị phần còn lại.
+- Phát lại không được trùng hay mất: Desktop nhớ `nextSeq` đã nhận mỗi phiên; gắn lại dùng đúng giá trị đó. Đầu ra mới trong lúc phát lại xếp hàng theo seq.
+- Phiên đã thoát: giữ vòng đệm tới khi Desktop đóng tab hoặc quá 24 giờ, để vẫn xem được kết quả.
+- Đầu ra **không** ghi vào event log (tránh lưu bí mật).
+
+## 8. Nhật ký sự kiện
+
+- Thư mục `<dữ liệu>/events/`, một file `YYYY-MM-DD.jsonl` theo giờ địa phương; mỗi dòng một sự kiện, chỉ thêm vào cuối.
+- Dòng: `{ "v": 1, "seq": 1234, "ts": "2026-12-02T09:00:00.123Z", "host": "<pid>", "session": "tab-1"|null, "type": "session.spawned", "data": { … } }`. `seq` là số thứ tự toàn cục của nhật ký, nối tiếp qua các lần khởi động (đọc dòng cuối khi mở).
+- Loại sự kiện P0: `host.started`, `host.stopping`, `host.stopped`, `client.attached`, `client.detached`, `session.spawned`, `session.running`, `session.stop_requested`, `session.stop_failed`, `session.exited`, `state.reconciled`, `agent.status` (đổi trạng thái Claude: `idle`, `busy`, `waiting`).
+- Không ghi: nội dung terminal, biến môi trường, đối số lệnh đầy đủ (chỉ `argv0`), token, đường dẫn tới secret.
+- Độ bền: ghi một dòng bằng một `write` có xuống dòng cuối; `fsync` khi `host.stopping` và mỗi 1 giây. Dòng cuối bị cụt do sập máy thì bị bỏ qua khi đọc (kiểm JSON hợp lệ), không làm hỏng file.
+- Giữ **30 ngày**: lúc khởi động và mỗi 24 giờ xoá file cũ hơn 30 ngày.
+- Chỉ host ghi. Desktop đọc qua `events.tail`.
+
+## 9. Vòng đời host
+
+### 9.1. Tìm hoặc khởi động
+
+1. Desktop đọc `host.json`, thử kết nối và `hello`.
+2. Không được (không có file, socket chết, `bad_token`): coi là host chưa chạy hoặc cũ; xoá `host.json` và socket mồ côi nếu pid không sống.
+3. Mở host mới tách khỏi Desktop, đợi tối đa 10 giây có `hello` thành công.
+4. Đảm bảo một host duy nhất: host lấy **khoá độc quyền** trên `<dữ liệu>/host.lock` (khoá tệp của hệ điều hành) trước khi bind socket; không lấy được thì thoát.
+
+### 9.2. Tách tiến trình theo hệ điều hành
+
+- macOS, Linux: `setsid` (tiến trình mới là trưởng phiên); đóng stdin, chuyển stdout và stderr vào `<dữ liệu>/host.log` (xoay vòng 5 MB).
+- Windows: `CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS` và thoát khỏi job object của Desktop (`CREATE_BREAKAWAY_FROM_JOB` khi được phép). **Rủi ro lớn nhất, xem W0.**
+
+### 9.3. Tự thoát
+
+Host thoát khi không còn phiên `running` **và** không còn Desktop nào gắn trong **10 phút**. Ghi `host.stopping` rồi `host.stopped`, xoá `host.json` và socket.
+
+### 9.4. Khởi động lại sau sập
+
+Host chết đột ngột: lần mở Desktop sau thấy socket chết, dọn, mở host mới. Host mới **không** nhận lại các child cũ (không thể gắn lại PTY của tiến trình đã mất chủ). Các phiên cũ thành `exited` (code `null`), ghi `state.reconciled`. Desktop khôi phục phiên Claude bằng `--resume` như hiện nay. Phần này **không mất dữ liệu logic** nhưng mất tiến trình đang chạy; ghi rõ trong tiêu chí.
+
+### 9.5. Nâng cấp
+
+- `hello` trả `hostVersion` và `proto`. Cùng `proto`: dùng tiếp host cũ.
+- Khác `proto` mà còn phiên đang chạy: Desktop hỏi người dùng "Giữ host cũ tới khi phiên xong" (Desktop mới chạy ở chế độ tương thích hẹp: chỉ xem và dừng) hoặc "Dừng hết và dùng bản mới". Không tự giết.
+- Cập nhật app (`downloadAndInstall` rồi `relaunch`) trong lúc còn phiên: dùng lại hộp hỏi ở mục 10.3.
+
+## 10. Thay đổi phía Desktop và giao diện
+
+### 10.1. Lớp Tauri
+
+- `pty_spawn`, `pty_write`, `pty_resize`, `pty_kill` giữ nguyên tên và tham số, đổi thân thành lời gọi host. `pty_spawn` vẫn dựng `argv`, `cwd`, `env`, tài khoản, cờ Claude như hiện nay (logic ở Desktop), rồi gửi `spawn` cho host.
+- Thêm `pty_attach(id, sinceSeq)` và `pty_detach(id)`; đầu ra phát lại và mới đều đi qua sự kiện `pty-data:<id>` quen thuộc, kèm seq.
+- `pty_kill_all` bỏ. Thay bằng "gắn lại phiên đã có" lúc khởi động trang.
+
+### 10.2. Frontend (`TerminalView`, `main.tsx`)
+
+- Id tab ổn định qua tải lại (đã có trong `session.json`).
+- Khi gắn component: `pty_spawn` (nếu host báo `exists` thì chỉ `attach`). Nhớ `nextSeq` theo id trong bộ nhớ trang; trang mới (sau tải lại) đọc `list` để biết `nextSeq` của host và bắt đầu từ vòng đệm.
+- Gỡ component **do đóng tab**: `pty_kill`. Gỡ component do **đổi chế độ xem** (lưới, Agents): `pty_detach`, không kill. Cần phân biệt rõ hai trường hợp; hiện cả hai đi qua cùng một cleanup.
+- Tải lại cửa sổ: không giết; trang mới gắn lại bằng id tab.
+- `truncated`: hiện dòng nhắc nhỏ "đã cắt phần đầu".
+
+### 10.3. Đóng app khi còn phiên (quyết định: luôn hỏi)
+
+- Thay mục `quit` có sẵn của menu bằng mục tuỳ biến, và chặn `RunEvent::ExitRequested` (`api.prevent_exit()`), vì ⌘Q macOS không đi qua sự kiện đóng cửa sổ (ghi chú `useQueuedPrompts.ts`).
+- Còn phiên `running`: hộp hỏi **"Giữ chạy nền"** hoặc **"Dừng tất cả"** hoặc "Hủy", có ô "Nhớ lựa chọn này" (lưu trong cấu hình, đổi lại được ở Cài đặt › Agent).
+- Không còn phiên: thoát luôn, host tự thoát theo 9.3.
+- Đóng cửa sổ bằng nút đỏ: cùng hộp hỏi (macOS vẫn là thoát app hiện nay).
+
+### 10.4. Trạng thái hiển thị
+
+- Thẻ tab và bảng Agents hiện observed state thật. Khi người dùng dừng: hiện "đang dừng…" (desired = `stopped`, observed = `running`) cho tới khi xác nhận.
+- Mất kết nối tới host: biểu ngữ "Mất kết nối tới host", thử nối lại; không giả định phiên đã chết.
+
+### 10.5. Bản Dev và release
+
+Host theo thư mục dữ liệu, nên hai bản không dùng chung. Cổng điều khiển Dev (`bridge.rs`) không đổi.
+
+## 11. Bảo mật
+
+- Socket và `host.json` quyền `0600`; named pipe ACL chỉ người dùng hiện tại.
+- Token ngẫu nhiên từ nguồn của hệ điều hành; so sánh hằng thời gian.
+- Host chỉ làm việc với phiên do chính nó tạo; `spawn` nhận `argv` dạng mảng, không đi qua shell.
+- Log và sự kiện không chứa bí mật; lỗi trả về không kèm biến môi trường.
+- Không cổng mạng; không tải dữ liệu từ ngoài.
+
+## 12. Các chế độ lỗi
+
+| Lỗi | Hành vi |
+| --- | --- |
+| Socket bị xoá khi host còn chạy | Host phát hiện (kiểm định kỳ) và bind lại; Desktop nối lại. |
+| `host.json` thiếu hay hỏng | Coi như chưa có host; dọn rồi mở mới. Nếu host cũ còn chạy giữ khoá, host mới thoát; Desktop nối vào host cũ qua socket mặc định. |
+| Hai Desktop cùng mở | Cho phép; mỗi nơi `attach` riêng, đầu ra tới cả hai; `write` từ cả hai hợp lệ. (Dev và release không chung host.) |
+| Đĩa đầy | Ghi nhật ký lỗi vào `host.log`, bỏ sự kiện mới, phiên vẫn chạy; báo một lần ở Desktop. |
+| Child bị giết ngoài ý muốn | Observed đổi `exited` với code từ `wait`, ghi `session.exited`. |
+| Cổng nhận vượt 1 MiB | Chia khung ở phía gửi; khung quá lớn bị từ chối `invalid_args`. |
+
+## 13. Kiểm thử và CI
+
+Mọi tầng chạy trên macOS, Windows, Linux (CI hiện có ba job).
+
+1. **Giao thức** (`host_proto`): mã hoá, giải mã, khung cắt vụn, `proto_mismatch`, token sai.
+2. **Vòng đệm**: ghi vượt giới hạn, ranh giới UTF-8, `attach` với `sinceSeq` cũ hơn phần còn giữ, không trùng không mất.
+3. **Nhật ký**: ghi, đọc lại, dòng cuối cụt, xoay ngày, xoá file quá 30 ngày, `seq` nối tiếp qua khởi động.
+4. **Máy trạng thái và đối chiếu**: `kill` chỉ thành `exited` khi xác nhận; pid chết lúc khởi động.
+5. **Tích hợp host thật, tiến trình giả** (`sleep` hoặc `cmd /c` in số đều đặn, không dùng Claude): dựng host, tạo phiên, ngắt máy khách, gắn lại với `sinceSeq`, kiểm đầu ra liên tục; kiểm host sống sau khi máy khách (tiến trình cha) thoát.
+6. **Playwright (mock)**: gắn lại phiên sau tải lại, hộp hỏi khi thoát, biểu ngữ mất kết nối, dòng "đã cắt phần đầu".
+7. **Bản Dev thật trên macOS** qua cổng điều khiển: đóng và mở lại cửa sổ với agent chạy.
+8. **Claude thật**: đúng **một** test có tên, mô hình haiku, tài khoản hệ thống (nhớ: không đăng nhập lại được tài khoản). Chạy tay, không đưa vào CI.
+
+## 14. Tiêu chí chấp nhận P0
+
+| # | Tiêu chí | Gói việc |
+| --- | --- | --- |
+| AC1 | Giao việc cho agent trong một tab, đóng hẳn Desktop: host và agent vẫn chạy (kiểm bằng tiến trình, và agent vẫn ghi file). | W2, W4, W5, W6 |
+| AC2 | Mở lại Desktop: thấy đúng phiên, trạng thái thật, phần đầu ra đã bỏ lỡ, kết quả. | W5, W6 |
+| AC3 | Hủy phiên: desired = `stopped` ngay, observed chỉ thành `exited` sau khi xác nhận. | W2, W8 |
+| AC4 | Giết host bằng tay: lần mở sau phát hiện, ghi sự kiện, khôi phục phiên Claude bằng `--resume`. | W4, W8 |
+| AC5 | Nhật ký đọc lại được toàn bộ vòng đời, không có nội dung terminal, giữ 30 ngày. | W3 |
+| AC6 | CI xanh trên ba hệ điều hành, gồm tích hợp host thật. | W0, W9 |
+| AC7 | ⌘Q khi còn phiên: hiện hộp hỏi; lựa chọn được nhớ nếu chọn. | W7 |
+| AC8 | Dữ liệu cũ (`session.json`) vẫn mở được, không mất tab. | W10 |
+
+## 15. Gói việc (mỗi gói là một ticket Linear)
+
+Thứ tự theo lát cắt dọc, kiểm rủi ro lớn trước.
+
+| Gói | Tên | Phụ thuộc | Cỡ | Nội dung | Xong khi |
+| --- | --- | --- | --- | --- | --- |
+| W0 | Spike: host tách tiến trình sống sau khi app thoát (3 hệ) | none | M | Chứng minh bằng một chương trình nhỏ trên CI ba hệ: tiến trình cha tạo con tách khỏi nó, cha thoát, con giữ PTY và vẫn chạy. Windows: job object và ConPTY. | Kết quả ghi lại; quyết định cách tách cho từng hệ. |
+| W1 | `host_proto`: hợp đồng, khung, `hello`, token | W0 | M | Kiểu, mã hoá khung, phiên bản, lỗi, xác thực, test. | Test giao thức qua ở ba hệ. |
+| W2 | Lõi host: bảng phiên, spawn, write, resize, kill, vòng đệm | W1 | L | Chuyển logic PTY hiện có sang host; reader thread; máy trạng thái; vòng đệm 4 MB. | Test vòng đệm và máy trạng thái; host chạy không đầu. |
+| W3 | Nhật ký sự kiện JSONL | W1 | M | Ghi, đọc, xoay, giữ 30 ngày, `events.tail`. | Test nhật ký ba hệ. |
+| W4 | Vòng đời host: khoá, tìm hoặc mở, tách tiến trình, tự thoát, dọn | W2, W3 | L | Đúng mục 9. | Mở và đóng Desktop không kéo host chết; host đơn nhất. |
+| W5 | Máy khách Desktop và lớp Tauri | W4 | L | `pty_*` thành proxy, `pty_attach`, `pty_detach`, đẩy sự kiện `pty-data`, nối lại. | Terminal chạy qua host trong Dev. |
+| W6 | Frontend: gắn lại, tách khỏi kill | W5 | L | Id ổn định, phân biệt đóng tab và detach, tải lại không giết, phát lại, `truncated`. | AC1 và AC2 trên Dev. |
+| W7 | Luồng đóng app: hộp hỏi, nhớ lựa chọn | W5 | M | Mục `quit` tuỳ biến, `ExitRequested`, cài đặt. | AC7. |
+| W8 | Đối chiếu và phục hồi, trạng thái hiển thị | W4, W6 | M | Phát hiện host chết, `--resume`, "đang dừng…", biểu ngữ mất kết nối. | AC3 và AC4. |
+| W9 | Bộ kiểm thử CI ba hệ và e2e | W5 | L | Tích hợp host thật với tiến trình giả; Playwright; kiểm Dev thật. | AC6. |
+| W10 | Di trú dữ liệu, tài liệu, sẵn sàng phát hành | W6, W8 | S | Đọc `session.json` cũ, HANDOFF, đường cập nhật và tương thích `proto`. | AC8; bản phát hành thử. |
+
+Ước lượng tương đối (S nhỏ, M vừa, L lớn); chưa quy ra ngày. Có thể làm song song W1 với W0 sau khi W0 chọn cách tách, W2 với W3, và W7 với W6.
+
+## 16. Rủi ro
+
+- **Windows:** thoát khỏi job object và ConPTY qua tiến trình tách. Nếu W0 cho thấy không làm được, P0 trên Windows hạ xuống "giữ phiên khi tải lại cửa sổ nhưng không khi thoát app", ghi rõ, và đề xuất hướng khác (dịch vụ). Quyết định sau W0.
+- **Tách "đóng tab" và "đổi chế độ xem":** cleanup hiện chung một đường; sai là mất terminal hoặc rò tiến trình. Phủ bằng e2e.
+- **Phát lại đầu ra:** lệch seq làm xterm hiển thị sai (đặc biệt chuỗi điều khiển bị cắt giữa chừng). Giảm bằng ranh giới ký tự và, nếu cần, gửi tín hiệu vẽ lại (`SIGWINCH` qua `resize`).
+- **Hai bản host khi cập nhật:** xử lý bằng `proto` và hộp hỏi; không tự giết.
+- **Phạm vi phình:** giữ P0 ở một host cục bộ, không mạng, không dịch vụ hệ điều hành.
+- **Tài khoản Claude không đăng nhập lại được:** chỉ chạy một test Claude thật có tên mỗi lần.
