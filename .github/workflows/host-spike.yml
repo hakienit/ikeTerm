@@ -1,0 +1,32 @@
+# W0 spike (Linear IKE-87): a detached host process keeps a PTY and its child alive after the process that started it exits.
+# Runs the spike on macOS, Windows (also inside a kill-on-close job) and Linux. Manual, or when the spike changes.
+name: host-spike
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - spikes/host-detach/**
+      - .github/workflows/host-spike.yml
+
+jobs:
+  spike:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: spikes/host-detach
+      - run: cargo build --release --manifest-path spikes/host-detach/Cargo.toml
+      - name: detached host outlives its parent
+        shell: bash
+        run: |
+          BIN=spikes/host-detach/target/release/host-spike
+          [ "$RUNNER_OS" = "Windows" ] && BIN="$BIN.exe"
+          bash spikes/host-detach/run.sh "$PWD/$BIN"

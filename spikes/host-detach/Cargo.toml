@@ -1,0 +1,17 @@
+# W0 spike (Linear IKE-87). Not part of the app: proves a detached host process can keep a PTY alive after its parent exits.
+[package]
+name = "host-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+portable-pty = "0.9.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[workspace]
