@@ -140,7 +140,7 @@ Quy tắc: **không coi là đã dừng cho tới khi xác nhận child đã tho
 ### 9.2. Tách tiến trình theo hệ điều hành
 
 - macOS, Linux: `setsid` (tiến trình mới là trưởng phiên); đóng stdin, chuyển stdout và stderr vào `<dữ liệu>/host.log` (xoay vòng 5 MB).
-- Windows: `CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS` và thoát khỏi job object của Desktop (`CREATE_BREAKAWAY_FROM_JOB` khi được phép). **Rủi ro lớn nhất, xem W0.**
+- Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB`; nếu hệ thống từ chối breakaway thì thử lại không có cờ đó. **Đã kiểm ở W0, xem mục 17.**
 
 ### 9.3. Tự thoát
 
@@ -255,9 +255,26 @@ Thứ tự theo lát cắt dọc, kiểm rủi ro lớn trước.
 
 ## 16. Rủi ro
 
-- **Windows:** thoát khỏi job object và ConPTY qua tiến trình tách. Nếu W0 cho thấy không làm được, P0 trên Windows hạ xuống "giữ phiên khi tải lại cửa sổ nhưng không khi thoát app", ghi rõ, và đề xuất hướng khác (dịch vụ). Quyết định sau W0.
+- **Windows:** W0 đã chứng minh host tách tiến trình sống sau khi app thoát, kể cả khi app nằm trong job kill-on-close có cho breakaway (mục 17). Còn một trường hợp chưa kiểm và không tái tạo được trên CI: app nằm trong job kill-on-close **không** cho breakaway; khi đó host chết theo app. Ghi nhận là giới hạn đã biết; Desktop sẽ phát hiện host mất và khôi phục bằng `--resume`.
 - **Tách "đóng tab" và "đổi chế độ xem":** cleanup hiện chung một đường; sai là mất terminal hoặc rò tiến trình. Phủ bằng e2e.
 - **Phát lại đầu ra:** lệch seq làm xterm hiển thị sai (đặc biệt chuỗi điều khiển bị cắt giữa chừng). Giảm bằng ranh giới ký tự và, nếu cần, gửi tín hiệu vẽ lại (`SIGWINCH` qua `resize`).
 - **Hai bản host khi cập nhật:** xử lý bằng `proto` và hộp hỏi; không tự giết.
 - **Phạm vi phình:** giữ P0 ở một host cục bộ, không mạng, không dịch vụ hệ điều hành.
 - **Tài khoản Claude không đăng nhập lại được:** chỉ chạy một test Claude thật có tên mỗi lần.
+
+## 17. Kết quả W0 (IKE-87, 2026-12-02)
+
+Spike: `spikes/host-detach/`, workflow `.github/workflows/host-spike.yml` (chạy tay hoặc khi spike đổi). Chương trình: tiến trình cha mở host tách khỏi nó, host mở PTY chạy lệnh in số đều đặn và ghi ra file, cha thoát, rồi một bước kiểm tra xác nhận host và con PTY còn sống và đầu ra vẫn tăng.
+
+| Hệ điều hành | Cách tách | Kết quả |
+| --- | --- | --- |
+| macOS | `setsid` trong `pre_exec` | Đạt |
+| Linux (ubuntu) | `setsid` trong `pre_exec` | Đạt |
+| Windows, trường hợp thường | `DETACHED_PROCESS \| CREATE_NEW_PROCESS_GROUP`; runner từ chối breakaway nên chạy không có cờ đó | Đạt: host và con còn sống, đầu ra tăng |
+| Windows, cha nằm trong job kill-on-close (cho breakaway) | thêm `CREATE_BREAKAWAY_FROM_JOB` | Đạt: host thoát khỏi job nên không bị giết khi cha thoát |
+
+**Phát hiện cần đưa vào W2 (lõi host):**
+- **ConPTY chặn đầu ra tới khi có ai trả lời truy vấn vị trí con trỏ `ESC [ 6 n`.** Lần chạy Windows đầu tiên, host sống nhưng đầu ra dừng ở đúng 4 byte (độ dài truy vấn này). Trong app, xterm.js trả lời; host chạy không cửa sổ phải tự trả lời (`ESC [ 1 ; 1 R`) cho tới khi có Desktop gắn vào. Cần quy tắc tránh trả lời hai lần: host chỉ trả lời khi phiên không có máy khách đang gắn.
+- Tách tiến trình trên Windows chạy được cả khi breakaway bị từ chối, miễn là job không kill-on-close.
+
+**Quyết định:** giữ nguyên phạm vi P0 trên cả ba hệ điều hành; không phải hạ Windows. Mục 16 đã cập nhật.
