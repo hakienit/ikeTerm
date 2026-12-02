@@ -1,5 +1,7 @@
 # Handoff: ikeTerm (cập nhật 2026-11-30)
 
+**Làm việc với hai bản (2026-12-01, người dùng dùng ikeTerm để code ikeTerm):** bản release (`/Applications/ikeTerm.app`) là nơi chạy phiên Claude viết code; ikeTerm Dev chỉ để thử thay đổi, với repo thử riêng (không mở repo ikeTerm thật để ghi git: hai bản tranh `index.lock`). Không đặt phiên viết code trong Dev vì Dev bị dựng lại và tắt liên tục. Không tắt Dev bằng `pkill -f` theo tên (có thể giết cả release và phiên bên trong). `npm run dev:relaunch` (`scripts/dev-relaunch.sh`): dựng, tắt đúng tiến trình Dev theo đường dẫn binary đầy đủ, chép vào `/Applications`, mở lại. `DevBadge` hiện chữ "DEV" cạnh tên app (sidebar mở và thanh trên khi thu gọn); bản release không có. Đã kiểm trong Dev thật qua cổng điều khiển: badge hiện.
+
 **v0.0.6 (2026-12-01):** nút "Kiểm tra cập nhật" trong Cài đặt, tên branch được kiểm ngay trong hộp tạo và đổi tên, terminal giữ 320 px ở cửa sổ 920 px, Linear phân trang theo con trỏ.
 
 **v0.0.5 (2026-12-01):** phát hành có Linear (lần 1 đọc, lần 2 ghi), sửa trắng màn hình khi chọn workflow cũ đã xong và khung bắt lỗi toàn app, lỗi History hiện stash, thẻ flow tràn viền, đồng hồ idle của agent.

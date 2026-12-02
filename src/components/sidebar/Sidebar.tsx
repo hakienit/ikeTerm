@@ -21,6 +21,7 @@ import { usePanelWidth } from "@/lib/panelWidth";
 import { cn } from "@/lib/utils";
 import { needsYou, type AgentInfo, type PastSession, type Tab, type Worktree, type WorktreeStatus } from "@/types";
 import { PRIMARY_KEY, basename, branchOf, loadPrimary } from "@/lib/worktrees";
+import { DevBadge } from "@/components/DevBadge";
 import { RepoGroup } from "@/components/sidebar/RepoGroup";
 import { Rail } from "@/components/sidebar/Rail";
 
@@ -190,6 +191,7 @@ export function Sidebar({
       >
         <Logo className="mr-2.5 size-[22px] shrink-0" />
         <span className="min-w-0 truncate">ikeTerm</span>
+        <DevBadge />
         <Button
           variant="ghost"
           size="icon-sm"

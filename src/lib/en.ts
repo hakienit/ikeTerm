@@ -48,6 +48,8 @@ export const en: Record<string, string> = {
   "Gọi viewer để kiểm tra key. Chỉ đọc issue giao cho bạn.": "Calls viewer to check the key. Only reads the issues assigned to you.",
   "Xóa key": "Remove key",
   "Tải lại cửa sổ": "Reload the window",
+  "Bản Dev để thử thay đổi. Không tự cập nhật, chỉ dùng tài khoản hệ thống.":
+    "The Dev app is for trying changes. It never updates itself and only uses the system account.",
   "Tên branch không được có dấu cách hay ký tự ~ ^ : ? * [ \\.": "A branch name cannot hold spaces or the characters ~ ^ : ? * [ \\.",
   "Tên branch không được có .. @{ hay //.": "A branch name cannot hold .. @{ or //.",
   "Tên branch không được bắt đầu bằng - . / hay kết thúc bằng / . .lock.": "A branch name cannot start with - . / or end with / . .lock.",

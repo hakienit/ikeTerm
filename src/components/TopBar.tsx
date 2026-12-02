@@ -15,6 +15,7 @@ import {
   Settings,
   TerminalSquare,
 } from "lucide-react";
+import { DevBadge } from "@/components/DevBadge";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
@@ -128,6 +129,7 @@ export function TopBar({
           <div className="flex shrink-0 items-center text-sm font-semibold tracking-tight">
             <Logo className="mr-2.5 size-[22px] shrink-0" />
             ikeTerm
+            <DevBadge />
             <Button
               variant="ghost"
               size="icon-sm"
