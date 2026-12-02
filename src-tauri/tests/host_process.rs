@@ -151,3 +151,119 @@ fn when_the_host_process_dies_the_page_is_told_and_commands_fail_cleanly() {
     next.kill_all();
     let _ = std::fs::remove_dir_all(&d);
 }
+
+// ---- W9: the scenarios of the spec, on a real host process (Linux, macOS and Windows run the same tests) ----
+
+/// Keeps what the page would be sent, text of `pty-data:<id>` by session.
+#[derive(Default)]
+struct Text(Mutex<Vec<(String, String)>>);
+impl Emit for Text {
+    fn emit(&self, event: &str, payload: serde_json::Value) {
+        if let (Some(id), Some(t)) = (event.strip_prefix("pty-data:"), payload.as_str()) {
+            self.0.lock().unwrap().push((id.to_string(), t.to_string()));
+        }
+    }
+}
+impl Text {
+    fn of(&self, id: &str) -> String {
+        self.0.lock().unwrap().iter().filter(|(i, _)| i == id).map(|(_, t)| t.as_str()).collect()
+    }
+}
+
+fn launch(unix: &[&str], windows: &[&str]) -> Launch {
+    let argv = if cfg!(windows) { windows } else { unix };
+    Launch { argv: argv.iter().map(|s| s.to_string()).collect(), cwd: std::env::temp_dir(), env: Default::default(), env_remove: vec![] }
+}
+
+/// The numbers N of every `lineN` in `text`, in order.
+fn numbers(text: &str) -> Vec<u32> {
+    text.split("line").skip(1).filter_map(|rest| rest.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()).collect()
+}
+
+fn counter() -> Launch {
+    launch(
+        &["sh", "-c", "i=1; while [ $i -le 40 ]; do echo line$i; i=$((i+1)); sleep 0.1; done; sleep 60"],
+        &["powershell", "-NoProfile", "-Command", "1..40 | ForEach-Object { 'line' + $_; Start-Sleep -Milliseconds 100 }; Start-Sleep -Seconds 60"],
+    )
+}
+
+#[test]
+fn the_app_closes_and_opens_again_and_finds_the_session_with_all_its_output_once() {
+    let d = dir("reopen");
+    let first = ensure_host(&d, Path::new(EXE)).unwrap();
+    let pid = first.hello.pid;
+    let page1 = Arc::new(Text::default());
+    let core1 = LinkCore::start(first, page1.clone(), false);
+    core1.spawn("c", 80, 24, &counter()).unwrap();
+    wait_for(30, "some output", || numbers(&page1.of("c")).len() >= 8);
+    // the app is gone: its connection is cut while the host and the session go on
+    drop(core1);
+    std::thread::sleep(Duration::from_millis(1200));
+    assert!(alive(pid));
+    // the app opens again and attaches from the start: the replay and what follows join without a gap or a repeat
+    let page2 = Arc::new(Text::default());
+    let core2 = LinkCore::start(HostClient::connect(&d).unwrap(), page2.clone(), false);
+    assert_eq!(core2.host_pid(), pid);
+    core2.attach("c", 0).unwrap();
+    wait_for(30, "all 40 lines", || numbers(&page2.of("c")).contains(&40));
+    assert_eq!(numbers(&page2.of("c")), (1..=40).collect::<Vec<_>>());
+    // a page that already has everything and attaches from where it was gets nothing again
+    let page3 = Arc::new(Text::default());
+    let core3 = LinkCore::start(HostClient::connect(&d).unwrap(), page3.clone(), false);
+    let ok = core2.attach("c", 0).unwrap();
+    core3.attach("c", ok.next_seq).unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(numbers(&page3.of("c")).is_empty(), "nothing is replayed twice: {:?}", page3.of("c"));
+    core3.kill_all();
+    wait_for(30, "the session to end", || core3.sessions().iter().all(|s| s.observed == Observed::Exited));
+    let c = HostClient::connect(&d).unwrap();
+    stop(&d, &c, pid);
+}
+
+#[test]
+fn a_session_that_ignores_hangup_is_stopped_all_the_same_and_the_log_says_so() {
+    let d = dir("force");
+    let client = ensure_host(&d, Path::new(EXE)).unwrap();
+    let pid = client.hello.pid;
+    let core = LinkCore::start(client, Arc::new(Text::default()), false);
+    let stubborn = launch(&["sh", "-c", "trap '' HUP; echo ready; while :; do sleep 1; done"], &["powershell", "-NoProfile", "-Command", "Write-Output ready; Start-Sleep -Seconds 600"]);
+    core.spawn("s", 80, 24, &stubborn).unwrap();
+    wait_for(20, "the session to run", || core.sessions().iter().any(|s| s.session == "s" && s.observed == Observed::Running));
+    std::thread::sleep(Duration::from_millis(500)); // the shell has set its trap
+    core.kill("s");
+    wait_for(20, "the session to be confirmed gone", || core.sessions().iter().any(|s| s.session == "s" && s.observed == Observed::Exited));
+    let log: String = std::fs::read_dir(d.join("events")).unwrap().filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok()).collect();
+    for kind in ["session.stop_requested", "session.exited"] {
+        assert!(log.contains(&format!("\"{kind}\"")), "{kind} in the log:\n{log}");
+    }
+    let c = HostClient::connect(&d).unwrap();
+    stop(&d, &c, pid);
+}
+
+#[test]
+fn the_log_tells_the_life_of_the_host_and_its_session_in_order() {
+    let d = dir("life");
+    let client = ensure_host(&d, Path::new(EXE)).unwrap();
+    let pid = client.hello.pid;
+    let core = LinkCore::start(client, Arc::new(Text::default()), false);
+    core.spawn("e", 80, 24, &launch(&["sh", "-c", "echo hi"], &["cmd", "/c", "echo hi"])).unwrap();
+    wait_for(20, "the session to end", || core.sessions().iter().any(|s| s.session == "e" && s.observed == Observed::Exited));
+    let c = HostClient::connect(&d).unwrap();
+    let _ = c.request(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill }));
+    wait_for(30, "the host process to end", || !alive(pid) && read_host_info(&d).is_none());
+    let mut events: Vec<(u64, String)> = std::fs::read_dir(d.join("events"))
+        .unwrap()
+        .flat_map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap().lines().map(String::from).collect::<Vec<_>>())
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(&l).ok())
+        .map(|v| (v["seq"].as_u64().unwrap(), v["type"].as_str().unwrap().to_string()))
+        .collect();
+    events.sort();
+    let kinds: Vec<&str> = events.iter().map(|(_, k)| k.as_str()).filter(|k| *k != "agent.status").collect();
+    let at = |k: &str| kinds.iter().position(|x| *x == k).unwrap_or_else(|| panic!("{k} missing in {kinds:?}"));
+    assert!(at("host.started") < at("session.spawned"));
+    assert!(at("session.spawned") < at("session.running"));
+    assert!(at("session.running") < at("session.exited"));
+    assert!(at("session.exited") < at("host.stopping"));
+    assert!(at("host.stopping") < at("host.stopped"));
+    let _ = std::fs::remove_dir_all(&d);
+}

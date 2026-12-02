@@ -54,6 +54,8 @@ fn fail(message: impl std::fmt::Display) -> ErrorBody {
 
 /// How long a stop request may take before the host says it failed.
 const STOP_WITHIN: Duration = Duration::from_secs(5);
+/// How long a program gets to end after the hangup before it is killed (Unix).
+const HANGUP_GRACE: Duration = Duration::from_secs(2);
 
 impl Session {
     pub fn launch(a: &Spawn, ring_cap: usize, observer: Arc<dyn Observer>) -> Result<Arc<Session>, ErrorBody> {
@@ -233,10 +235,19 @@ impl Session {
         self.observer.lifecycle(&self.id, "session.stop_requested", json!({}));
         let me = self.clone();
         std::thread::spawn(move || {
-            // Unix: hangs up, as closing a terminal does, then kills after a short grace. Windows: ends the process.
+            // Unix: hangs up, as closing a terminal does. Windows: ends the process.
             let _ = me.killer.lock().unwrap().kill();
             let i = me.inner.lock().unwrap();
-            let (mut i, _) = me.cv.wait_timeout_while(i, STOP_WITHIN, |i| i.observed != Observed::Exited).unwrap();
+            let (i, _) = me.cv.wait_timeout_while(i, HANGUP_GRACE, |i| i.observed != Observed::Exited).unwrap();
+            // A program that ignores the hangup is killed outright (its whole process group; the child leads its own).
+            #[cfg(unix)]
+            if let (Some(pid), true) = (i.pid, i.observed != Observed::Exited) {
+                unsafe {
+                    libc::kill(-(pid as i32), libc::SIGKILL);
+                    libc::kill(pid as i32, libc::SIGKILL);
+                }
+            }
+            let (mut i, _) = me.cv.wait_timeout_while(i, STOP_WITHIN - HANGUP_GRACE, |i| i.observed != Observed::Exited).unwrap();
             if i.observed != Observed::Exited {
                 i.killing = false;
                 drop(i);

@@ -402,3 +402,15 @@ Mã:
 - Tab nghe `pty-state:<id>`: `desired=stopped` mà chưa `exited` thì `Tab.stopping`, hiện nhãn `Đang dừng…`; sau 6 giây hiện nút dừng cưỡng bức (gửi lại `pty_kill`); `pty-exit` xóa nhãn.
 
 Kiểm: test đơn vị `reconcile`, test tiến trình thật khôi phục, 2 e2e mới (biểu ngữ + khôi phục, nhãn dừng + dừng cưỡng bức); clippy sạch.
+
+## 26. Quyết định và kết quả W9 (IKE-96, 2026-12-02)
+
+Quyết định của người dùng trước khi làm: thêm **test host thật đủ kịch bản**, chạy cùng một bộ trên Linux, macOS và Windows (AC6). Không làm app Dev thật trên CI (tauri-driver) và không chạy lặp để đo độ chập chờn; câu hỏi "OS nào" cho app thật được trả lời "cả 3 OS" nhưng lựa chọn app thật không được chọn, nên coi như để sau.
+
+Test mới trong `src-tauri/tests/host_process.rs` (tiến trình host thật, `LinkCore` như Desktop):
+- App đóng rồi mở lại: phiên vẫn chạy; kết nối mới gắn từ đầu nhận `line1…line40` đúng thứ tự, không thiếu không lặp; gắn tiếp từ vị trí đã có thì không nhận lại gì.
+- Phiên phớt lờ hangup vẫn bị dừng, nhật ký có `session.stop_requested` và `session.exited`.
+- Nhật ký kể đúng thứ tự `host.started` → `session.spawned` → `session.running` → `session.exited` → `host.stopping` → `host.stopped`.
+- (Từ W8) host bị `kill -9`, `recover` mở host mới, `state.reconciled` trong nhật ký.
+
+Lỗi tìm ra nhờ test: trên Unix `kill` của host chỉ gửi SIGHUP (portable-pty), không leo thang; chương trình bỏ qua SIGHUP không bao giờ thoát, chỉ có `session.stop_failed` sau 5 giây. Sửa: sau `HANGUP_GRACE` (2 giây) host gửi SIGKILL tới cả nhóm tiến trình; `stop_failed` chỉ còn khi SIGKILL cũng không làm phiên thoát trong 5 giây. Windows vẫn dùng `TerminateProcess` ngay.
