@@ -8000,3 +8000,28 @@ test("choosing another finished workflow in the flow list redraws its lines and 
   await expect(page.locator("section[aria-label] h3")).toHaveText([/Spec/, /Plan/]);
   expect(errors).toEqual([]);
 });
+
+test("Settings: starting the host at login is off by default and is saved when turned on", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  const sw = page.getByRole("switch", { name: "Host tự chạy khi đăng nhập" });
+  await expect(sw).not.toBeChecked();
+  await sw.click();
+  await page.getByRole("button", { name: "Lưu", exact: true }).click();
+  expect((await callsTo(page, "save_config")).map((c) => c.args.patch).at(-1).hostAutostart).toBe(true);
+  await expect(sw).toBeChecked();
+});
+
+test("Settings: when the system refuses the host at login, the reason shows and the switch is not saved", async ({ page }) => {
+  await boot(page, { hostAutostartError: "systemctl: no systemd here" } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  const sw = page.getByRole("switch", { name: "Host tự chạy khi đăng nhập" });
+  await sw.click();
+  await page.getByRole("button", { name: "Lưu", exact: true }).click();
+  await expect(page.getByText(/systemctl: no systemd here/)).toBeVisible();
+  // nothing was saved: discarding the change shows the saved state, off
+  await page.getByRole("button", { name: "Bỏ thay đổi" }).click();
+  await expect(sw).not.toBeChecked();
+});

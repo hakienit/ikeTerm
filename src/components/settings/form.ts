@@ -50,6 +50,7 @@ export function initial(config: LoadedConfig) {
     maxBusy: String(config.maxBusyAgents),
     fullscreen: config.claudeFullscreen,
     quitAction: config.quitAction,
+    hostAutostart: config.hostAutostart,
     claudeArgs: joinArgs(config.claudeArgs),
     claudeEnv: Object.entries(config.claudeEnv)
       .map(([k, v]) => `${k}=${v}`)

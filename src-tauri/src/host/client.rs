@@ -106,10 +106,25 @@ impl HostClient {
 
 /// A client of the host of `dir`; starts one (`exe --host --data-dir dir`, detached) when none answers. Two Desktops starting at once
 /// is fine: the host's lock lets one win, and both connect to it.
+/// Gives a host that refused our protocol a few seconds to end. It stays (with sessions, or an older build that does not end): the refusal stands.
+fn wait_until_gone(dir: &Path, refusal: ErrorBody) -> Result<(), ClientError> {
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(100));
+        match HostClient::connect(dir) {
+            Err(ClientError::NoHost(_)) | Err(ClientError::Io(_)) => return Ok(()),
+            _ => {}
+        }
+    }
+    Err(ClientError::Rejected(refusal))
+}
+
 pub fn ensure_host(dir: &Path, exe: &Path) -> Result<HostClient, ClientError> {
     match HostClient::connect(dir) {
         Ok(c) => return Ok(c),
         Err(ClientError::NoHost(_)) | Err(ClientError::Io(_)) => {}
+        // A host of another protocol with nothing to run ends once it has heard from us (see `serve`): wait for that, then start our own.
+        Err(ClientError::Rejected(e)) if e.code == ErrorCode::ProtoMismatch => wait_until_gone(dir, e)?,
         Err(other) => return Err(other),
     }
     let cmd = detach::host_command(exe, dir).map_err(|e| ClientError::Io(e.to_string()))?;

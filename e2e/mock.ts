@@ -90,6 +90,9 @@ export type Fake = {
   claudeVersion?: { version: string; tested: boolean } | null;
   /** Settings: what quitting does while terminals run. */
   quitAction?: "ask" | "keep" | "stop";
+  /** The registration at login (Settings). `hostAutostartError` makes the system refuse turning it on. */
+  hostAutostart?: boolean;
+  hostAutostartError?: string;
   /** The terminals the ikeTerm host holds when the page starts. */
   hostSessions?: { session: string; pid: number | null; desired: string; observed: string; argv: string[]; cwd: string | null }[];
   /** What `pty_attach` says of the replay. */
@@ -187,6 +190,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         worktreeRoot: state.worktreeRoot ?? null,
         claudeFullscreen: state.claudeFullscreen ?? true,
         quitAction: state.quitAction ?? "ask",
+        hostAutostart: state.hostAutostart ?? false,
         claudeArgs: state.claudeArgs ?? [],
         claudeEnv: state.claudeEnv ?? {},
         claudeAccounts: state.claudeAccounts ?? false,
@@ -198,6 +202,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       }),
       // Like the Rust side: the patch's keys replace the saved ones, and the result is what load_config now returns.
       save_config: (a) => {
+        // the system refusing the registration saves nothing
+        if (a.patch.hostAutostart === true && state.hostAutostartError) throw new Error(state.hostAutostartError);
         Object.assign(state, a.patch);
         return handlers.load_config({});
       },

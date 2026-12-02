@@ -52,6 +52,9 @@ export const en: Record<string, string> = {
     "The start of the output was cut: the host keeps the last 4 MB of each terminal.",
   "Khi thoát app mà terminal còn chạy": "When quitting while terminals still run",
   "Hỏi mỗi lần, hoặc luôn giữ chạy nền, hoặc luôn dừng tất cả.": "Ask each time, always keep them running in the background, or always stop them all.",
+  "Host tự chạy khi đăng nhập": "Start the host at login",
+  "Host chạy nền từ lúc đăng nhập, kể cả khi chưa mở ikeTerm. Terminal đang chạy mất khi khởi động lại máy; tab Claude chạy lại bằng --resume khi mở app. Mặc định tắt.":
+    "The host runs in the background from login, even before ikeTerm is opened. Running terminals are lost when the computer restarts; Claude tabs run again with --resume when the app opens. Off by default.",
   "Giữ chạy nền": "Keep running in the background",
   "Dừng tất cả": "Stop all",
   "Còn {count} terminal đang chạy": "{count} terminals still running",

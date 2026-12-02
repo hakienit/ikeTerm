@@ -65,6 +65,8 @@ pub struct LoadedConfig {
     pub claude_fullscreen: bool,
     /// What quitting does while the host runs sessions: `ask` (the default), `keep` them running in the background, or `stop` them all.
     pub quit_action: String,
+    /// The host is registered to start when the user logs in (see `host::autostart`). Off unless the user turns it on.
+    pub host_autostart: bool,
     /// Warn when more agents than this are busy at once. Never blocks.
     pub max_busy_agents: u32,
     /// Added to the end of every `claude` tab's command line, resumed ones too.
@@ -103,6 +105,8 @@ struct ConfigFile {
     claude_fullscreen: bool,
     #[serde(default)]
     quit_action: Option<String>,
+    #[serde(default)]
+    host_autostart: Option<bool>,
     #[serde(default)]
     claude_args: Vec<String>,
     #[serde(default)]
@@ -171,6 +175,7 @@ fn default_config() -> ConfigFile {
         snippets: vec![],
         claude_fullscreen: true,
         quit_action: None,
+        host_autostart: None,
         claude_args: vec![],
         claude_env: BTreeMap::new(),
         claude_accounts: false,
@@ -203,6 +208,11 @@ pub fn worktree_root(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     }
 }
 
+/// The host is registered to start at login.
+pub fn host_autostart(app: &AppHandle) -> bool {
+    read_config(app).ok().and_then(|f| f.host_autostart).unwrap_or(false)
+}
+
 /// What quitting does while the host runs sessions: `keep`, `stop`, or (anything else, the default) `ask`.
 pub fn quit_action(app: &AppHandle) -> String {
     read_config(app).ok().and_then(|f| f.quit_action).unwrap_or_else(|| "ask".into())
@@ -228,6 +238,7 @@ pub fn load_config(app: AppHandle) -> LoadedConfig {
         snippets: file.snippets,
         claude_fullscreen: file.claude_fullscreen,
         quit_action: file.quit_action.unwrap_or_else(|| "ask".into()),
+        host_autostart: file.host_autostart.unwrap_or(false),
         claude_args: file.claude_args,
         claude_env: file.claude_env,
         claude_accounts: file.claude_accounts,
@@ -258,6 +269,11 @@ fn merge_config(text: Option<&str>, patch: serde_json::Map<String, serde_json::V
 /// Saves the Settings screen into config.json and returns the config as the app now loads it.
 #[tauri::command]
 pub fn save_config(app: AppHandle, patch: serde_json::Map<String, serde_json::Value>) -> Result<LoadedConfig, String> {
+    // The registration first: when the system refuses it, nothing is saved, and the switch does not claim what is not so.
+    if let Some(on) = patch.get("hostAutostart").and_then(|v| v.as_bool()) {
+        let (dir, exe) = (crate::state::data_dir(&app)?, std::env::current_exe().map_err(|e| e.to_string())?);
+        if on { crate::host::autostart::enable(&exe, &dir) } else { crate::host::autostart::disable() }.map_err(|e| tr(format!("không đăng ký được việc tự chạy host: {e}"), format!("could not register the host to start at login: {e}")))?;
+    }
     let file = crate::state::data_dir(&app)?.join("config.json");
     let text = match fs::read_to_string(&file) {
         Ok(text) => Some(text),
@@ -299,6 +315,15 @@ mod tests {
         assert_eq!(presets.len(), 2);
         assert!(presets[0].command.is_empty());
         assert_eq!(presets[1].command, ["claude", "--continue"]);
+    }
+
+    #[test]
+    fn the_host_autostart_setting_is_off_until_the_file_says_so() {
+        assert_eq!(parse_config(r#"{"presets":[{"name":"Shell"}]}"#).unwrap().host_autostart, None);
+        assert_eq!(parse_config(r#"{"presets":[{"name":"Shell"}],"hostAutostart":true}"#).unwrap().host_autostart, Some(true));
+        let patch = serde_json::json!({"hostAutostart": true}).as_object().unwrap().clone();
+        let out = merge_config(Some(r#"{"presets":[{"name":"Shell"}],"quitAction":"keep"}"#), patch).unwrap();
+        assert_eq!(parse_config(&out).unwrap().host_autostart, Some(true), "saved with the rest of the file");
     }
 
     #[test]

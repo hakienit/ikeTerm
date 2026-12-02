@@ -117,6 +117,16 @@ export function AgentSection({ form, set }: FormProps) {
             ]}
           />
         </SettingRow>
+        <SettingRow
+          htmlFor="set-host-login"
+          title={tr("Host tự chạy khi đăng nhập")}
+          description={tr(
+            "Host chạy nền từ lúc đăng nhập, kể cả khi chưa mở ikeTerm. Terminal đang chạy mất khi khởi động lại máy; tab Claude chạy lại bằng --resume khi mở app. Mặc định tắt.",
+          )}
+          keywords="host autostart login startup background boot"
+        >
+          <Switch id="set-host-login" checked={form.hostAutostart} onCheckedChange={(on) => set({ hostAutostart: on })} />
+        </SettingRow>
       </Card>
     </>
   );

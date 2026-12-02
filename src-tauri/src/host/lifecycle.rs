@@ -152,7 +152,7 @@ fn end(server: &Arc<Server>, reason: &str, kill: bool) {
     std::thread::sleep(Duration::from_millis(150));
 }
 
-/// `iketerm --host --data-dir <dir>`: runs the host in this process until it ends. The exit code is 0, or 3 when another host
+/// `iketerm --host --data-dir <dir> [--resident]`: runs the host in this process until it ends. The exit code is 0, or 3 when another host
 /// already runs in that folder (a second start is not an error for whoever started it), or 1.
 pub fn run_cli(args: &[String]) -> i32 {
     let Some(dir) = args.iter().position(|a| a == "--data-dir").and_then(|i| args.get(i + 1)).map(PathBuf::from) else {
@@ -160,6 +160,10 @@ pub fn run_cli(args: &[String]) -> i32 {
         return 2;
     };
     let mut opts = HostOptions::new(&dir);
+    // Started at login (see `autostart`): stays for good, not only while there is something to run.
+    if args.iter().any(|a| a == "--resident") {
+        opts.idle = Duration::MAX;
+    }
     if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from) {
         opts.claude_dirs = crate::accounts::config_dirs(&home, &dir.join("claude-profiles"));
         opts.project_dirs = crate::accounts::projects_of(&opts.claude_dirs).iter().flat_map(|p| crate::agents::project_dirs(p)).collect();

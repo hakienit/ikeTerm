@@ -472,3 +472,20 @@ Chạy trên CI mất 4 lần dispatch. Bài học:
 
 Kết quả: Windows và Linux xanh 8/8 (run 46912882732).
 
+## 31. Dọn P0, bước 3: host tự bật khi đăng nhập (2026-12-02; IKE-100, IKE-109 đến IKE-112)
+
+Quyết định của người dùng: nghiệm thu là "host tự bật khi đăng nhập, phiên cũ khôi phục"; cơ chế mức người dùng (LaunchAgent, Task Scheduler, systemd user); bật tắt ở Settings, mặc định tắt. Terminal đang chạy mất khi tắt máy (không giữ được); sau khởi động lại, host ghi `state.reconciled` cho phiên cũ, app mở lên gắn vào host sẵn, tab Claude chạy lại bằng `--resume`. Host không tự resume agent (phương án lớn hơn, không chọn).
+
+Hành vi:
+- `iketerm --host --data-dir <dir> --resident`: không có thời hạn rảnh. Không có cờ thì host tự thoát sau 10 phút không phiên và không máy khách, như cũ.
+- Công tắc Settings "Host tự chạy khi đăng nhập" (`hostAutostart` trong `config.json`, mặc định tắt). `save_config` đăng ký hoặc gỡ đăng ký trước, ghi tệp sau: hệ thống từ chối thì lỗi hiện ra ở Settings và không lưu gì. Mỗi lần app khởi động với công tắc bật, đăng ký được ghi lại để đúng đường dẫn sau khi app cập nhật hoặc đổi chỗ.
+- Đăng ký (`host/autostart.rs`): macOS `~/Library/LaunchAgents/com.iketerm.host.plist` (`RunAtLoad`, không `KeepAlive`); Linux `~/.config/systemd/user/iketerm-host.service` và `systemctl --user enable`; Windows tác vụ `ikeTerm Host` qua `schtasks /Create /SC ONLOGON /RL LIMITED`. Bản debug (Dev) dùng tên có hậu tố `dev`. Có hiệu lực từ lần đăng nhập sau; host đang chạy giữ nguyên.
+- Nhường chỗ cho host khác giao thức: host (token đúng) nhận `hello` khác giao thức mà không có phiên nào chạy thì tự kết thúc; máy khách (`ensure_host`) chờ tối đa 5 giây cho nó biến mất rồi khởi động host của mình. Có phiên chạy thì host ở lại và máy khách báo như cũ. Cần thiết vì host thường trú không tự thoát và đường PTY trong app đã bỏ (mục 29).
+
+Kiểm:
+- Test Rust: nội dung plist (thoát XML), unit systemd (trích dẫn, `%%`), đối số `schtasks`, ghi và xóa tệp theo OS (kể cả gỡ hai lần), tên riêng của bản debug; host khác giao thức rảnh thì kết thúc và có phiên thì ở lại; host thường trú không kết thúc vì rảnh; `hostAutostart` trong config.
+- `real_registration_round_trip` (`cargo test real_registration -- --ignored --nocapture`): đăng ký và gỡ thật trên máy này, `plutil -lint` đạt, không để lại tệp. Chạy trên macOS.
+- e2e Playwright: công tắc mặc định tắt và được lưu; hệ thống từ chối thì hiện lý do và không lưu.
+
+Không kiểm được: khởi động lại máy thật; Windows Task Scheduler và Linux systemd chỉ kiểm nội dung (CI ba hệ), chưa đăng ký thật trên hai hệ đó.
+

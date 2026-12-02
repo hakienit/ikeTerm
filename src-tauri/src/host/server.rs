@@ -72,6 +72,11 @@ impl Server {
                     true
                 }
                 Err(e) => {
+                    // A host of another protocol than the app that asks (the app was updated) with nothing to run has no use left: it ends, and
+                    // the app starts one of its own (`ensure_host`). With sessions it stays, as they are the user's.
+                    if e.code == ErrorCode::ProtoMismatch && !self.host.any_running() {
+                        *self.shutdown.lock().unwrap() = Some(ShutdownMode::Graceful);
+                    }
                     let _ = out.send(Frame::Res(Response::from_error(id, e)));
                     false
                 }

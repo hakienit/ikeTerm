@@ -123,6 +123,7 @@ export type LoadedConfig = {
   /** Terminals run in the ikeTerm host, their own process, not in this app. Takes effect when the app is opened again. */
   /** What quitting does while the host runs terminals: ask, keep them running, or stop them. */
   quitAction: "ask" | "keep" | "stop";
+  hostAutostart: boolean;
   worktreePostCreate: string;
   compareCommand: string;
   maxBusyAgents: number;

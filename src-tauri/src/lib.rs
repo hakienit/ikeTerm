@@ -143,6 +143,10 @@ pub fn run() {
                     };
                     let emit: std::sync::Arc<dyn pty_host::Emit> = std::sync::Arc::new(app.clone());
                     pty_host::init(&tauri::Manager::state::<pty_host::HostLink>(&app), &dir, &exe, emit);
+                    // Registered at login: written again, so it names this executable after the app was updated or moved.
+                    if config::host_autostart(&app) {
+                        let _ = host::autostart::enable(&exe, &dir);
+                    }
                 });
             }
             Ok(())

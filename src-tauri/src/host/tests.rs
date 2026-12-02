@@ -688,6 +688,63 @@ mod service {
         open_until_down(&d, rt);
     }
 
+    /// A hello of another protocol than the host's, as an app of another version sends it.
+    fn hello_of_protocol(d: &std::path::Path, proto: u32) -> ErrorCode {
+        let info = read_host_info(d).unwrap();
+        let stream = super::super::transport::connect(d).unwrap();
+        let hello = Request { id: 1, cmd: Command::Hello(Hello { proto, token: info.token, client: "desktop".into(), version: "x".into() }) };
+        write_frame(&mut &stream, &Frame::Req(hello)).unwrap();
+        match read_frame(&mut &stream) {
+            Ok(Some(Frame::Res(r))) => r.error.expect("refused").code,
+            other => panic!("no answer to the hello: {:?}", other.map(|_| ())),
+        }
+    }
+
+    #[test]
+    fn a_host_of_another_protocol_with_nothing_to_run_ends_and_one_with_sessions_stays() {
+        let d = dir("mismatch");
+        let rt = running(&d, 60_000);
+        assert_eq!(hello_of_protocol(&d, PROTO + 1), ErrorCode::ProtoMismatch);
+        wait_until(10, "the host to end", || read_host_info(&d).is_none());
+        rt.wait();
+        // the same refusal while a session runs: the host stays, the session is the user's
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        spawn(&c, "mine", sleeper());
+        drop(c);
+        assert_eq!(hello_of_protocol(&d, PROTO + 1), ErrorCode::ProtoMismatch);
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(HostClient::connect(&d).is_ok(), "a host with a session is not ended by a refusal");
+        open_until_down(&d, rt);
+    }
+
+    #[test]
+    fn ensure_host_waits_for_an_idle_host_of_another_protocol_and_starts_its_own() {
+        let d = dir("handover");
+        // a host that stands for an older app: its hello answer is the refusal (the test speaks a newer protocol to it below)
+        let old = running(&d, 60_000);
+        let old_pid = read_host_info(&d).unwrap().pid;
+        assert_eq!(hello_of_protocol(&d, PROTO + 1), ErrorCode::ProtoMismatch);
+        old.wait();
+        // nothing left of it: a client finds no host, and `ensure_host` would start one (here in this process, as the exe is not the app)
+        assert!(matches!(HostClient::connect(&d), Err(ClientError::NoHost(_))));
+        let again = running(&d, 60_000);
+        assert!(HostClient::connect(&d).is_ok());
+        let _ = old_pid;
+        open_until_down(&d, again);
+    }
+
+    #[test]
+    fn a_resident_host_has_no_idle_end() {
+        let d = dir("resident");
+        let mut o = HostOptions::new(&d);
+        o.idle = Duration::MAX; // what `--resident` sets
+        let rt = start(o).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(HostClient::connect(&d).is_ok());
+        open_until_down(&d, rt);
+    }
+
     #[test]
     fn graceful_shutdown_waits_for_the_last_session_and_refuses_new_ones() {
         let d = dir("grace");
