@@ -131,15 +131,28 @@ fn host(dir: &Path, secs: u64) -> i32 {
     drop(pair.slave);
     fs::write(dir.join("child.pid"), child.process_id().unwrap_or(0).to_string()).unwrap();
     let mut reader = pair.master.try_clone_reader().unwrap();
+    let mut writer = pair.master.take_writer().unwrap();
     let out_path = dir.join("out.log");
     let ready = dir.join("ready");
     std::thread::spawn(move || {
         let mut out = OpenOptions::new().create(true).append(true).open(&out_path).unwrap();
         let mut buf = [0u8; 4096];
+        // ConPTY opens with a cursor position query (ESC [ 6 n) and sends nothing more until a terminal answers it. In the app
+        // xterm.js answers; a host with no window attached must answer itself. Found by the first Windows CI run of this spike:
+        // output stopped at 4 bytes, exactly that query.
+        let mut tail: Vec<u8> = Vec::new();
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    tail.extend_from_slice(&buf[..n]);
+                    if tail.windows(4).any(|w| w == b"\x1b[6n") {
+                        let _ = writer.write_all(b"\x1b[1;1R");
+                        let _ = writer.flush();
+                        tail.clear();
+                    } else if tail.len() > 3 {
+                        tail.drain(..tail.len() - 3);
+                    }
                     let _ = out.write_all(&buf[..n]);
                     let _ = out.flush();
                     if !ready.exists() {
