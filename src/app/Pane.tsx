@@ -344,7 +344,12 @@ function Stopping({ id }: { id: string }) {
     return () => clearTimeout(timer);
   }, []);
   return stuck ? (
-    <Button variant="ghost" size="xs" title={tr("Terminal chưa thoát sau vài giây. Gửi lại lệnh dừng.")} onClick={() => void invoke("pty_kill", { id }).catch(() => {})}>
+    <Button
+      variant="ghost"
+      size="xs"
+      title={tr("Terminal chưa thoát sau vài giây. Gửi lại lệnh dừng.")}
+      onClick={() => void invoke("pty_kill", { id }).catch(() => {})}
+    >
       <Square data-icon="inline-start" />
       {tr("Chưa dừng được, dừng cưỡng bức")}
     </Button>

@@ -201,7 +201,9 @@ export function TerminalView({
       term.write(`\r\n\x1b[2m[${tr("Process đã thoát")}]\x1b[0m\r\n`);
       onExit();
     });
-    const listeningState = listen<{ desired: string; observed: string }>(`pty-state:${id}`, (e) => onStopping?.(e.payload.desired === "stopped" && e.payload.observed !== "exited"));
+    const listeningState = listen<{ desired: string; observed: string }>(`pty-state:${id}`, (e) =>
+      onStopping?.(e.payload.desired === "stopped" && e.payload.observed !== "exited"),
+    );
     Promise.all([listening, listeningExit])
       .then(() => {
         if (disposed) return;
