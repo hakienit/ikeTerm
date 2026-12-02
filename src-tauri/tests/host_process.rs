@@ -2,6 +2,9 @@
 use iketerm_lib::host::client::{ensure_host, HostClient};
 use iketerm_lib::host_proto::auth::{host_info_path, read_host_info};
 use iketerm_lib::host_proto::*;
+use iketerm_lib::pty::Launch;
+use iketerm_lib::pty_host::{Emit, LinkCore};
+use std::sync::{Arc, Mutex};
 use std::path::{Path, PathBuf};
 use std::process::Command as Proc;
 use std::time::{Duration, Instant};
@@ -111,4 +114,31 @@ fn a_host_killed_by_hand_is_replaced_by_the_next_client() {
     let next = ensure_host(&d, Path::new(EXE)).expect("a new host takes over the folder");
     assert_ne!(next.hello.pid, pid);
     stop(&d, &next, next.hello.pid);
+}
+
+#[derive(Default)]
+struct Page(Mutex<Vec<String>>);
+impl Emit for Page {
+    fn emit(&self, event: &str, _payload: serde_json::Value) {
+        self.0.lock().unwrap().push(event.to_string());
+    }
+}
+
+#[test]
+fn when_the_host_process_dies_the_page_is_told_and_commands_fail_cleanly() {
+    let d = dir("lost");
+    let client = ensure_host(&d, Path::new(EXE)).unwrap();
+    let pid = client.hello.pid;
+    let page = Arc::new(Page::default());
+    let core = LinkCore::start(client, page.clone());
+    let argv: Vec<String> = if cfg!(windows) { ["powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 60"].map(String::from).to_vec() } else { ["sh", "-c", "sleep 60"].map(String::from).to_vec() };
+    core.spawn("t", 80, 24, &Launch { argv, cwd: std::env::temp_dir(), env: Default::default(), env_remove: vec![] }).unwrap();
+    #[cfg(unix)]
+    Proc::new("kill").args(["-9", &pid.to_string()]).status().unwrap();
+    #[cfg(windows)]
+    Proc::new("taskkill").args(["/F", "/PID", &pid.to_string()]).status().unwrap();
+    wait_for(20, "the page to hear the host is gone", || page.0.lock().unwrap().iter().any(|e| e == "host-lost"));
+    assert!(core.is_lost());
+    assert!(core.write("t", "x").is_err(), "a command after the loss is an error, not a hang");
+    let _ = std::fs::remove_dir_all(&d);
 }

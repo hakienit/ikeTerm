@@ -283,6 +283,17 @@ export default function App() {
   }, [activeId]);
 
   // The macOS app menu's own items (Settings…, Reload) arrive as a `menu` event.
+  // Terminals were asked to run through the host and it could not start: they run in this app, and this says so once.
+  useEffect(() => {
+    invoke<{ fallback: string | null }>("host_status")
+      .then((s) => s.fallback && setNotice(tr("Host không chạy, terminal đang chạy trong app như trước: {reason}", { reason: s.fallback })))
+      .catch(() => {});
+    const unlisten = listen<string>("host-fallback", (e) =>
+      setNotice(tr("Host không chạy, terminal đang chạy trong app như trước: {reason}", { reason: e.payload })),
+    );
+    return () => void unlisten.then((off) => off());
+  }, []);
+
   const menuActions = useRef<Record<string, () => void>>({});
   menuActions.current = { settings: () => openSettings(), reload: () => void reloadApp() };
   useEffect(() => {

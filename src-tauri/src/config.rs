@@ -63,6 +63,8 @@ pub struct LoadedConfig {
     pub snippets: Vec<Snippet>,
     /// Run `claude` tabs in Claude Code's fullscreen renderer, which pins the input box to the bottom of the pane.
     pub claude_fullscreen: bool,
+    /// Terminals run in the ikeTerm host (their own process), not in this app. Off in the release app until P0 is approved; on in the Dev app.
+    pub terminals_via_host: bool,
     /// Warn when more agents than this are busy at once. Never blocks.
     pub max_busy_agents: u32,
     /// Added to the end of every `claude` tab's command line, resumed ones too.
@@ -99,6 +101,8 @@ struct ConfigFile {
     snippets: Vec<Snippet>,
     #[serde(default = "default_true")]
     claude_fullscreen: bool,
+    #[serde(default)]
+    terminals_via_host: Option<bool>,
     #[serde(default)]
     claude_args: Vec<String>,
     #[serde(default)]
@@ -166,6 +170,7 @@ fn default_config() -> ConfigFile {
         max_busy_agents: default_max_busy(),
         snippets: vec![],
         claude_fullscreen: true,
+        terminals_via_host: None,
         claude_args: vec![],
         claude_env: BTreeMap::new(),
         claude_accounts: false,
@@ -198,6 +203,11 @@ pub fn worktree_root(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     }
 }
 
+/// Whether terminals run through the host: what config.json says, else the Dev app yes and the release app no.
+pub fn terminals_via_host(app: &AppHandle) -> bool {
+    read_config(app).ok().and_then(|f| f.terminals_via_host).unwrap_or_else(|| crate::accounts::is_dev_app(app))
+}
+
 pub fn compare_command(app: &AppHandle) -> Result<String, String> {
     Ok(read_config(app)?.compare_command)
 }
@@ -217,6 +227,7 @@ pub fn load_config(app: AppHandle) -> LoadedConfig {
         max_busy_agents: file.max_busy_agents,
         snippets: file.snippets,
         claude_fullscreen: file.claude_fullscreen,
+        terminals_via_host: file.terminals_via_host.unwrap_or_else(|| crate::accounts::is_dev_app(&app)),
         claude_args: file.claude_args,
         claude_env: file.claude_env,
         claude_accounts: file.claude_accounts,

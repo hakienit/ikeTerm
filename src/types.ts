@@ -105,6 +105,8 @@ export type LoadedConfig = {
   presets: Preset[];
   worktreeRoot: string | null;
   claudeFullscreen: boolean;
+  /** Terminals run in the ikeTerm host, their own process, not in this app. Takes effect when the app is opened again. */
+  terminalsViaHost: boolean;
   worktreePostCreate: string;
   compareCommand: string;
   maxBusyAgents: number;

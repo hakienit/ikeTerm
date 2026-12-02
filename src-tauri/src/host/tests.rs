@@ -511,7 +511,7 @@ mod service {
         let mut text = String::new();
         let end = Instant::now() + Duration::from_secs(20);
         while Instant::now() < end {
-            if let Ok(Event::Output { session: s, text: t, .. }) = c.events.recv_timeout(Duration::from_millis(200))
+            if let Ok(Event::Output { session: s, text: t, .. }) = c.recv_event(Duration::from_millis(200))
                 && s == session
             {
                 text.push_str(&t);
@@ -543,7 +543,7 @@ mod service {
         std::thread::sleep(Duration::from_millis(400));
         let _: Empty = c.call(Command::Write(Write { session: "ask".into(), data: "abc\r".into() })).unwrap();
         output_until(&c, "ask", "GOT-abc");
-        wait_until(15, "the exit event", || matches!(c.events.recv_timeout(Duration::from_millis(100)), Ok(Event::Exit { code: Some(4), .. })));
+        wait_until(15, "the exit event", || matches!(c.recv_event(Duration::from_millis(100)), Ok(Event::Exit { code: Some(4), .. })));
         let list: ListOk = c.call(Command::List(Empty {})).unwrap();
         assert_eq!((list.sessions[0].observed, list.sessions[0].exit_code), (Observed::Exited, Some(4)));
         let tail: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 50 })).unwrap();
@@ -583,7 +583,7 @@ mod service {
         output_until(&first, "tick", "tick 1");
         let seen_to = loop {
             // the end of the last output the first client got
-            match first.events.recv_timeout(Duration::from_millis(300)) {
+            match first.recv_event(Duration::from_millis(300)) {
                 Ok(Event::Output { end, .. }) => break end,
                 _ => continue,
             }
@@ -690,7 +690,7 @@ mod service {
         let c = HostClient::connect(&d).unwrap();
         spawn(&c, "long", sleeper());
         let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
-        wait_until(15, "the host stopping event", || matches!(c.events.recv_timeout(Duration::from_millis(100)), Ok(Event::Host { state: HostState::Stopping })));
+        wait_until(15, "the host stopping event", || matches!(c.recv_event(Duration::from_millis(100)), Ok(Event::Host { state: HostState::Stopping })));
         rt.wait();
         assert!(read_host_info(&d).is_none());
         let _ = std::fs::remove_dir_all(&d);

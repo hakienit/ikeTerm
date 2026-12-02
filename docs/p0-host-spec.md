@@ -344,3 +344,20 @@ Mã: `src-tauri/src/host/` gồm `transport.rs` (tên socket hoặc pipe), `serv
 - Giới hạn: một kết nối không gửi `hello` giữ một luồng cho tới khi phía kia đóng (pipe là của chính người dùng).
 
 Sửa sau khi CI Windows chạy W4 (2026-12-02): `attach` có thêm `answersQueries` (mặc định `true`). Host chỉ tự trả lời câu hỏi `ESC[6n` của ConPTY khi **không có client nào gắn vào có terminal biết trả lời**. Client chỉ quan sát (không có terminal, như công cụ hay test) đặt `false`, nếu không phiên Windows đứng ở dòng đầu vì host im lặng chờ một terminal không bao giờ trả lời. Desktop (xterm.js) dùng giá trị mặc định.
+
+## 22. Quyết định và kết quả W5 (IKE-92, 2026-12-02)
+
+Quyết định của người dùng trước khi làm:
+- Công tắc "Chạy terminal qua host (thử nghiệm)" có hiệu lực **sau khi khởi động lại app**.
+- Công tắc bật mà host không khởi động được: **rơi về PTY trong app** và báo một dòng (kèm lý do).
+- Host chết giữa chừng: **hiện biểu ngữ, người dùng bấm Khôi phục** (`--resume`). Biểu ngữ và nút làm ở W8; W5 chỉ phát sự kiện `host-lost`.
+- Bản Dev mặc định bật, release mặc định tắt (`terminalsViaHost` trong `config.json`; không đặt thì theo loại app).
+
+Mã: `src-tauri/src/pty_host.rs` (`LinkCore` nối với host và đẩy sự kiện về trang, `HostLink` trạng thái liên kết, lệnh `host_status`, `pty_attach`, `pty_detach`); `pty.rs` tách `build_launch` và `launch_env` (chung cho PTY trong app và host, có test cho phần môi trường); `pty_spawn`, `pty_write`, `pty_resize`, `pty_kill`, `pty_kill_all` đi qua host khi có; trang vẫn nghe `pty-data:<id>` và `pty-exit:<id>` như cũ, thêm `pty-state:<id>`, `host-lost`, `host-stopping`, `host-fallback`. Cài đặt có công tắc; thông báo một dòng khi rơi về cách cũ. Đã chạy thật trong bản Dev: app nối host, các phiên Claude và zsh chạy qua host, gõ lệnh qua `pty_write` làm bộ đếm đầu ra của host tăng.
+
+Hành vi tạm thời, thay ở các gói sau (đã chủ ý, để bản Dev dùng hằng ngày không có tiến trình mồ côi):
+- Khi app thoát, mọi phiên của host bị dừng (`on_exit`); W7 thay bằng hộp hỏi "Giữ chạy nền / Dừng tất cả".
+- `pty_kill_all` lúc tải lại trang vẫn dừng hết phiên; W6 thay bằng gắn lại. Hiện `id` của tab không lưu qua lần mở lại app (`session.json` không có `id`), nên W6 phải lưu `id` để gắn lại đúng phiên.
+- Gỡ component terminal vẫn gọi `pty_kill`; W6 tách đóng tab (kill) khỏi đổi chế độ xem (detach).
+
+Spawn một `id` đang chạy thì chỉ gắn vào (cùng pid, phát lại từ đầu): đây là cơ sở cho việc tải lại trang không mất phiên.

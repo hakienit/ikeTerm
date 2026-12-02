@@ -31,8 +31,8 @@ pub struct HostClient {
     write: Mutex<()>,
     pending: Pending,
     next_id: AtomicU64,
-    /// Everything the host pushes: output, exits, state changes, `host stopping`.
-    pub events: Receiver<Event>,
+    /// Everything the host pushes: output, exits, state changes, `host stopping`. Read through `recv_event`.
+    events: Mutex<Receiver<Event>>,
     pub hello: HelloOk,
 }
 
@@ -74,7 +74,12 @@ impl HostClient {
             // the connection ended: every command still waiting is answered by the channel closing
             p.lock().unwrap().clear();
         });
-        Ok(HostClient { stream, write: Mutex::new(()), pending, next_id: AtomicU64::new(2), events, hello })
+        Ok(HostClient { stream, write: Mutex::new(()), pending, next_id: AtomicU64::new(2), events: Mutex::new(events), hello })
+    }
+
+    /// The next pushed event. `Disconnected` means the connection to the host is gone. One reader at a time.
+    pub fn recv_event(&self, timeout: Duration) -> Result<Event, mpsc::RecvTimeoutError> {
+        self.events.lock().unwrap().recv_timeout(timeout)
     }
 
     /// One command and its answer. Waits up to 20 seconds.

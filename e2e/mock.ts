@@ -88,6 +88,10 @@ export type Fake = {
   frameworkSaveDelay?: number;
   /** What `claude_version` answers. Default is a release the app was checked against. */
   claudeVersion?: { version: string; tested: boolean } | null;
+  /** Settings: terminals through the ikeTerm host. */
+  terminalsViaHost?: boolean;
+  /** Why `host_status` says the host is not used although it was wanted. */
+  hostFallback?: string | null;
   /** What `monitor_exec` and `claude_admin` print, by a regex over the joined command line. Unmatched commands print `[]` (`claude_admin`: nothing). */
   exec?: Record<string, unknown>;
   /** Commands (a regex over the joined command line) that fail, with what they print on stderr. */
@@ -178,6 +182,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         snippets: state.snippets,
         worktreeRoot: state.worktreeRoot ?? null,
         claudeFullscreen: state.claudeFullscreen ?? true,
+        terminalsViaHost: state.terminalsViaHost ?? false,
         claudeArgs: state.claudeArgs ?? [],
         claudeEnv: state.claudeEnv ?? {},
         claudeAccounts: state.claudeAccounts ?? false,
@@ -583,6 +588,9 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       pty_resize: () => null,
       pty_kill: () => null,
       pty_kill_all: () => null,
+      host_status: () => ({ mode: state.hostFallback ? "app" : "app", pid: null, lost: false, fallback: state.hostFallback ?? null, sessions: [] }),
+      pty_attach: () => ({ fromSeq: 0, truncated: false, nextSeq: 0 }),
+      pty_detach: () => null,
       "plugin:dialog|open": () => state.pickFolder ?? state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
       "plugin:app|version": () => "0.0.1",

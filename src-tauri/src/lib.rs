@@ -10,6 +10,7 @@ mod bridge;
 // The host and its protocol are used by the `--host` process and, from W5, the Desktop; `pub` so the process tests can reach them.
 pub mod host;
 pub mod host_proto;
+pub mod pty_host;
 mod dock;
 mod git;
 mod lang;
@@ -20,7 +21,7 @@ mod open;
 mod device_import;
 mod platform;
 mod primary;
-mod pty;
+pub mod pty;
 mod quota;
 mod shell;
 mod state;
@@ -83,6 +84,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PtyState::default())
+        .manage(pty_host::HostLink::default())
         .manage(bridge::BridgeState::default())
         .manage(claude::AskState::default())
         .manage(usage::UsageState::default())
@@ -129,6 +131,18 @@ pub fn run() {
             // Resolve PATH in the background so the first tab does not wait for the login shell.
             std::thread::spawn(pty::login_path);
             bridge::start(handle);
+            // Terminals through the host, or in-app: off unless config.json (or the Dev app) says so. Starting the host may take a moment, so
+            // it is done off this thread; the first terminal command waits for it.
+            {
+                let (app, wanted) = (handle.clone(), config::terminals_via_host(handle));
+                std::thread::spawn(move || {
+                    let (Ok(dir), Ok(exe)) = (state::data_dir(&app), std::env::current_exe()) else {
+                        return tauri::Manager::state::<pty_host::HostLink>(&app).set_app(Some("no data folder or executable".into()));
+                    };
+                    let emit: std::sync::Arc<dyn pty_host::Emit> = std::sync::Arc::new(app.clone());
+                    pty_host::init(&tauri::Manager::state::<pty_host::HostLink>(&app), wanted, &dir, &exe, emit);
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -147,6 +161,9 @@ pub fn run() {
             pty::pty_resize,
             pty::pty_kill,
             pty::pty_kill_all,
+            pty_host::host_status,
+            pty_host::pty_attach,
+            pty_host::pty_detach,
             config::load_config,
             config::save_config,
             state::recent_repos,
@@ -280,6 +297,7 @@ pub fn run() {
         .expect("error while building ikeTerm")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                pty_host::on_exit(&tauri::Manager::state::<pty_host::HostLink>(app));
                 browser::clear_marker_on_exit(app);
             }
         });

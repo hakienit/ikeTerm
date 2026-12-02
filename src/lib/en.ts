@@ -48,6 +48,10 @@ export const en: Record<string, string> = {
   "Gọi viewer để kiểm tra key. Chỉ đọc issue giao cho bạn.": "Calls viewer to check the key. Only reads the issues assigned to you.",
   "Xóa key": "Remove key",
   "Tải lại cửa sổ": "Reload the window",
+  "Chạy terminal qua host (thử nghiệm)": "Run terminals through the host (experimental)",
+  "Terminal chạy trong một tiến trình riêng của ikeTerm. Áp dụng khi mở lại app. Bản Dev mặc định bật.":
+    "Terminals run in a process of their own, apart from this app. Applies when the app is opened again. The Dev app has it on by default.",
+  "Host không chạy, terminal đang chạy trong app như trước: {reason}": "The host is not running, terminals run inside the app as before: {reason}",
   "Bản Dev để thử thay đổi. Không tự cập nhật, chỉ dùng tài khoản hệ thống.":
     "The Dev app is for trying changes. It never updates itself and only uses the system account.",
   "Tên branch không được có dấu cách hay ký tự ~ ^ : ? * [ \\.": "A branch name cannot hold spaces or the characters ~ ^ : ? * [ \\.",

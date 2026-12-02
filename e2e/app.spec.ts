@@ -7509,6 +7509,20 @@ test("the Linear list follows its cursor to the next page when the end of the Ta
   await expect(list.locator("[data-ticket]")).toHaveCount(60, { timeout: 8000 });
 });
 
+test("Settings: terminals through the host is a switch that is saved, and a host that could not start says so once", async ({ page }) => {
+  await boot(page, { hostFallback: "no data folder or executable" } as any);
+  await expect(page.getByText(/Host không chạy, terminal đang chạy trong app như trước: no data folder/)).toBeVisible({ timeout: 8000 });
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  const sw = page.getByRole("switch", { name: "Chạy terminal qua host (thử nghiệm)" });
+  await expect(sw).not.toBeChecked();
+  await expect(page.getByText("Áp dụng khi mở lại app.")).toBeVisible();
+  await sw.click();
+  await page.getByRole("button", { name: "Lưu", exact: true }).click();
+  const saved = (await callsTo(page, "save_config")).map((c) => c.args.patch).at(-1);
+  expect(saved.terminalsViaHost).toBe(true);
+});
+
 test("the design system page: tree of rules, tokens and components, each with a canvas, controls, a matrix, code and do/don't", async ({ page }) => {
   await boot(page);
   await page.getByRole("button", { name: "Cài đặt" }).click();
