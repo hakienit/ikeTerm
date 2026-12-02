@@ -452,3 +452,23 @@ Mã: `pty.rs` chỉ còn lệnh `pty_spawn/write/resize/kill` đi qua `HostLink:
 
 Kiểm: clippy sạch, test `pty`/`pty_host` (gồm `no_host_to_be_had_fails_the_terminals_with_the_reason_and_tells_the_page_once`), 16 e2e liên quan (biểu ngữ host, Thử lại chạy lại tab, Settings không còn công tắc).
 
+## 30. Dọn P0, bước 2: test app thật trên CI (2026-12-02)
+
+Quyết định của người dùng: bốn kịch bản về host; workflow `real-app-e2e.yml` vẫn chạy tay (`workflow_dispatch`), tôi chạy trước mỗi lần phát hành và khi sửa host; chỉ Linux + Windows (tauri-driver không hỗ trợ macOS; macOS giữ test tiến trình host trong CI chính).
+
+`e2e-real/host.spec.ts` (app thật, host thật, thư mục dữ liệu `~/.iketerm-dev` được dọn trước mỗi test):
+1. Đóng app bằng "Giữ chạy nền": host và shell còn sống; mở app lại thì cùng host, cùng session, cùng pid; nhật ký có đúng 1 `session.spawned` và có `client.attached`.
+2. Hộp thoát: Hủy giữ app và terminal; Dừng tất cả làm shell chết, nhật ký có `session.exited`.
+3. `kill -9` host: biểu ngữ hiện; Khôi phục cho host mới, tab chạy lại, nhật ký có `state.reconciled`.
+4. Host không khởi động được (một thư mục nằm ở chỗ `host.lock`): biểu ngữ báo lý do; gỡ nguyên nhân rồi Thử lại thì chạy.
+
+`e2e-real/session.ts` gom phần dùng chung (mở app, gọi lệnh Tauri từ trang, đọc `host.json` và nhật ký, dọn dữ liệu). `.mocharc.json` chạy mọi `e2e-real/*.spec.ts`.
+
+Chạy trên CI mất 4 lần dispatch. Bài học:
+- Hộp thoại phóng to khi mở, bấm bằng vị trí có thể trượt ("click intercepted"/"not interactable"): bấm bằng script. Nút của hộp thoại tìm trong `[role=dialog]`.
+- Bấm "Giữ chạy nền" làm app thoát ngay khi click, driver trả "invalid session id": bỏ qua lỗi đó.
+- Driver Linux bỏ phím thứ hai khi gõ hai phím giống nhau liền nhau ("1722" thành "172"), nên tên file của test shell cũ (có `Date.now()`) không khớp: dùng tên cố định không có ký tự lặp.
+- Khi test shell đỏ, thông báo lỗi kèm trạng thái host, nhật ký và phần terminal đã hiện, để phân biệt "terminal không chạy" với "phím không tới".
+
+Kết quả: Windows và Linux xanh 8/8 (run 46912882732).
+
