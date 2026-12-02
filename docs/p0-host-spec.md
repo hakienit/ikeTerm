@@ -414,3 +414,14 @@ Test mới trong `src-tauri/tests/host_process.rs` (tiến trình host thật, `
 - (Từ W8) host bị `kill -9`, `recover` mở host mới, `state.reconciled` trong nhật ký.
 
 Lỗi tìm ra nhờ test: trên Unix `kill` của host chỉ gửi SIGHUP (portable-pty), không leo thang; chương trình bỏ qua SIGHUP không bao giờ thoát, chỉ có `session.stop_failed` sau 5 giây. Sửa: sau `HANGUP_GRACE` (2 giây) host gửi SIGKILL tới cả nhóm tiến trình; `stop_failed` chỉ còn khi SIGKILL cũng không làm phiên thoát trong 5 giây. Windows vẫn dùng `TerminateProcess` ngay.
+
+## 27. Quyết định và kết quả W10 (IKE-97, 2026-12-02)
+
+Quyết định của người dùng trước khi làm:
+- Host của bản cũ (khác `proto`) còn chạy: **giữ nguyên host cũ, báo một dòng**; terminal chạy bằng PTY trong app. Host cũ tự thoát 10 phút sau phiên cuối.
+- Bản release **vẫn tắt** mặc định, bản thử bật tay trong Settings; bật mặc định khi người dùng duyệt P0.
+- **Phát hành 0.0.8** ngay sau W10.
+
+Làm: `pty_host::failed` đổi lỗi `ProtoMismatch` thành câu dễ hiểu (host bản cũ, giao thức N, cách xử lý) có test; HANDOFF ghi P0 và 0.0.8; `session.json` cũ (không có `id`) đã được kiểm ở W6 (e2e "saved file from before has no ids"), nên AC8 đạt. Phiên bản 0.0.8 ở `package.json`, `Cargo.toml`, `tauri.conf.json`.
+
+Còn lại sau P0 (ngoài phạm vi, chờ người dùng): app thật trên CI (tauri-driver), bật host mặc định ở release rồi bỏ đường PTY cũ, host sống qua khởi động lại máy, kiểm ⌘Q và Khôi phục trong Dev thật.

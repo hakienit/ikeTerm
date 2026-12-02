@@ -39,6 +39,11 @@ fn failed(e: crate::host::client::ClientError) -> String {
     use crate::host::client::ClientError::*;
     match e {
         NoHost(m) | Io(m) => m,
+        // A host of an older version still runs (it holds sessions): it is left alone, and ends by itself 10 minutes after its last one.
+        Rejected(ErrorBody { code: ErrorCode::ProtoMismatch, host_proto, .. }) => crate::lang::tr(
+            format!("host của bản ikeTerm cũ (giao thức {}) vẫn chạy; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới", host_proto.map_or("?".into(), |p| p.to_string())),
+            format!("a host from an older ikeTerm (protocol {}) is still running; stop its terminals and open ikeTerm again to use the new host", host_proto.map_or("?".into(), |p| p.to_string())),
+        ),
         Rejected(b) | Failed(b) => b.message,
     }
 }
@@ -342,6 +347,13 @@ mod tests {
         fn has(&self, event: &str) -> bool {
             self.0.lock().unwrap().iter().any(|(e, _)| e == event)
         }
+    }
+
+    #[test]
+    fn a_host_of_another_protocol_is_explained_not_replaced() {
+        let e = crate::host::client::ClientError::Rejected(ErrorBody { code: ErrorCode::ProtoMismatch, message: "x".into(), host_proto: Some(1) });
+        let m = failed(e);
+        assert!(m.contains("(giao thức 1)") || m.contains("(protocol 1)"), "{m}");
     }
 
     #[test]
