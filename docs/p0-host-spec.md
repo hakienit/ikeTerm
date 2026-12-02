@@ -70,7 +70,7 @@ Mỗi khung: 4 byte độ dài (big endian) + JSON UTF-8. Tối đa 1 MiB một 
 | `spawn` | `{ session, cols, rows, argv, cwd, env, envRemove }` | `{ pid }` | `argv`, `cwd` đã được Desktop dựng xong (giữ nguyên logic `pty_spawn` hiện nay). Host bắt đầu từ môi trường của chính nó, có thể cũ hơn của Desktop, nên cái cần khác được nêu rõ: `env` được đặt, `envRemove` bị xoá. Phiên đã có và còn chạy: `exists`, không tạo lại. |
 | `write` | `{ session, data }` | `{}` | |
 | `resize` | `{ session, cols, rows }` | `{}` | |
-| `attach` | `{ session, sinceSeq }` | `{ fromSeq, truncated, nextSeq }` rồi luồng `output` | Phát lại từ `sinceSeq`; thiếu thì `truncated: true` và bắt đầu từ phần cũ nhất còn giữ. |
+| `attach` | `{ session, sinceSeq, answersQueries }` | `{ fromSeq, truncated, nextSeq }` rồi luồng `output` | Phát lại từ `sinceSeq`; thiếu thì `truncated: true` và bắt đầu từ phần cũ nhất còn giữ. |
 | `detach` | `{ session }` | `{}` | Ngừng đẩy đầu ra; phiên vẫn chạy. |
 | `kill` | `{ session }` | `{}` | Đặt desired = `stopped`. Trả về ngay; observed đổi khi xác nhận. |
 | `list` | `{}` | `{ sessions: [SessionInfo] }` | |
@@ -342,3 +342,5 @@ Mã: `src-tauri/src/host/` gồm `transport.rs` (tên socket hoặc pipe), `serv
 - Quyền socket: `interprocess` đặt quyền lúc bind bằng `fchmod`, macOS từ chối trên socket, nên quyền `0600` đặt theo đường dẫn ngay sau khi bind (token là lớp khoá thứ hai).
 - Windows: pipe dùng tên theo băm của thư mục dữ liệu và quyền mặc định của pipe; chỉ token chắn người lạ. Chưa đặt ACL riêng (ghi nhận, làm khi cần).
 - Giới hạn: một kết nối không gửi `hello` giữ một luồng cho tới khi phía kia đóng (pipe là của chính người dùng).
+
+Sửa sau khi CI Windows chạy W4 (2026-12-02): `attach` có thêm `answersQueries` (mặc định `true`). Host chỉ tự trả lời câu hỏi `ESC[6n` của ConPTY khi **không có client nào gắn vào có terminal biết trả lời**. Client chỉ quan sát (không có terminal, như công cụ hay test) đặt `false`, nếu không phiên Windows đứng ở dòng đầu vì host im lặng chờ một terminal không bao giờ trả lời. Desktop (xterm.js) dùng giá trị mặc định.

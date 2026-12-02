@@ -97,8 +97,8 @@ impl Host {
     }
 
     /// `client` names the connection; it is how `detach` finds the one to remove.
-    pub fn attach(&self, session: &str, client: u64, since_seq: u64, tx: Sender<Event>) -> Result<AttachOk, ErrorBody> {
-        let ok = self.get(session)?.attach(client, since_seq, tx);
+    pub fn attach(&self, session: &str, client: u64, since_seq: u64, answers_queries: bool, tx: Sender<Event>) -> Result<AttachOk, ErrorBody> {
+        let ok = self.get(session)?.attach(client, since_seq, answers_queries, tx);
         self.observer.lifecycle(session, "client.attached", serde_json::json!({ "client": client, "sinceSeq": since_seq, "fromSeq": ok.from_seq, "truncated": ok.truncated }));
         Ok(ok)
     }

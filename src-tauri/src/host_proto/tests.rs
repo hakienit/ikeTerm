@@ -41,7 +41,7 @@ fn every_command_has_the_wire_shape_of_the_spec_and_comes_back_equal() {
         ),
         (req(3, Command::Write(Write { session: "tab-1".into(), data: "ls\r".into() })), json!({ "t": "req", "id": 3, "cmd": "write", "args": { "session": "tab-1", "data": "ls\r" } })),
         (req(4, Command::Resize(Resize { session: "tab-1".into(), cols: 120, rows: 40 })), json!({ "t": "req", "id": 4, "cmd": "resize", "args": { "session": "tab-1", "cols": 120, "rows": 40 } })),
-        (req(5, Command::Attach(Attach { session: "tab-1".into(), since_seq: 4096 })), json!({ "t": "req", "id": 5, "cmd": "attach", "args": { "session": "tab-1", "sinceSeq": 4096 } })),
+        (req(5, Command::Attach(Attach { session: "tab-1".into(), since_seq: 4096, answers_queries: true })), json!({ "t": "req", "id": 5, "cmd": "attach", "args": { "session": "tab-1", "sinceSeq": 4096, "answersQueries": true } })),
         (req(6, Command::Detach(SessionRef { session: "tab-1".into() })), json!({ "t": "req", "id": 6, "cmd": "detach", "args": { "session": "tab-1" } })),
         (req(7, Command::Kill(SessionRef { session: "tab-1".into() })), json!({ "t": "req", "id": 7, "cmd": "kill", "args": { "session": "tab-1" } })),
         (req(8, Command::List(Empty {})), json!({ "t": "req", "id": 8, "cmd": "list", "args": {} })),

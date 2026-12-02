@@ -120,7 +120,7 @@ impl Server {
             }
             Command::Attach(a) => {
                 let (tx, rx) = mpsc::channel();
-                match self.host.attach(&a.session, client, a.since_seq, tx) {
+                match self.host.attach(&a.session, client, a.since_seq, a.answers_queries, tx) {
                     Ok(ok) => {
                         attached.insert(a.session.clone());
                         // The answer goes first, then the replay and what follows: the events already wait in `rx`.

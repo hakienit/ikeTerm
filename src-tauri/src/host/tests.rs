@@ -57,7 +57,7 @@ fn wait_until(secs: u64, what: &str, mut f: impl FnMut() -> bool) {
 /// What a client attaching at `since` receives as a replay: the answer and the text.
 fn replay(h: &Host, session: &str, since: u64) -> (AttachOk, String) {
     let (tx, rx) = mpsc::channel();
-    let ok = h.attach(session, 9000, since, tx).unwrap();
+    let ok = h.attach(session, 9000, since, false, tx).unwrap();
     h.detach(session, 9000).unwrap();
     let text: String = rx.try_iter().filter_map(|e| if let Event::Output { text, .. } = e { Some(text) } else { None }).collect();
     (ok, text)
@@ -99,7 +99,7 @@ fn an_attached_client_gets_the_replay_then_every_new_byte_once_in_order() {
     h.spawn(&spawn_args("tick", &ticker())).unwrap();
     wait_until(20, "some output", || info(&h, "tick").next_seq > 0);
     let (tx, rx) = mpsc::channel();
-    let ok = h.attach("tick", 1, 0, tx).unwrap();
+    let ok = h.attach("tick", 1, 0, false, tx).unwrap();
     assert!(!ok.truncated && ok.from_seq == 0);
     // listen until a few more lines have come (a slow runner takes its time), checking each event on arrival
     let (mut next, mut got) = (0u64, String::new());
@@ -183,7 +183,7 @@ fn what_is_not_valid_or_not_there_is_an_error_with_a_code() {
     assert_eq!(code(h.kill("ghost")), ErrorCode::NotFound);
     assert_eq!(code(h.detach("ghost", 1)), ErrorCode::NotFound);
     let (tx, _rx) = mpsc::channel();
-    assert_eq!(code(h.attach("ghost", 1, 0, tx)), ErrorCode::NotFound);
+    assert_eq!(code(h.attach("ghost", 1, 0, false, tx)), ErrorCode::NotFound);
     h.spawn(&spawn_args("real", &sleeper())).unwrap();
     assert_eq!(code(h.resize("real", 0, 24)), ErrorCode::InvalidArgs);
     h.resize("real", 100, 30).unwrap();
@@ -234,7 +234,7 @@ fn the_host_answers_the_cursor_query_only_when_no_client_is_attached() {
     // with a client attached the host stays silent: the program keeps waiting until the client's own terminal answers
     let (tx, rx) = mpsc::channel();
     h.spawn(&spawn_args("some", &argv)).unwrap();
-    h.attach("some", 1, 0, tx).unwrap();
+    h.attach("some", 1, 0, true, tx).unwrap();
     std::thread::sleep(Duration::from_millis(800));
     let seen: String = rx.try_iter().filter_map(|e| if let Event::Output { text, .. } = e { Some(text) } else { None }).collect();
     assert!(!seen.contains("END"), "no answer from the host while a client is attached: {seen:?}");
@@ -414,7 +414,7 @@ mod log {
         h.spawn(&a).unwrap();
         wait_until(15, "the session to end", || info(&h, "one").observed == Observed::Exited);
         let (tx, _rx) = mpsc::channel();
-        h.attach("one", 5, 0, tx).unwrap();
+        h.attach("one", 5, 0, false, tx).unwrap();
         h.detach("one", 5).unwrap();
         let events = log.tail(0, 100);
         let kinds: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
@@ -528,7 +528,7 @@ mod service {
     }
 
     fn attach(c: &HostClient, session: &str, since: u64) -> AttachOk {
-        c.call(Command::Attach(Attach { session: session.into(), since_seq: since })).unwrap()
+        c.call(Command::Attach(Attach { session: session.into(), since_seq: since, answers_queries: false })).unwrap()
     }
 
     #[test]

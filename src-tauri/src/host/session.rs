@@ -13,6 +13,8 @@ use std::time::Duration;
 struct Sub {
     id: u64,
     tx: Sender<Event>,
+    /// Its terminal answers the questions programs ask (see `Attach::answers_queries`).
+    answers: bool,
 }
 
 struct Inner {
@@ -139,7 +141,7 @@ impl Session {
                     let queries = count_cursor_queries(&mut carry, &buf[..n]);
                     pending.extend_from_slice(&buf[..n]);
                     let text = crate::pty::take_utf8(&mut pending);
-                    let attached = if text.is_empty() { !self.inner.lock().unwrap().subs.is_empty() } else { self.push_output(&text) };
+                    let attached = if text.is_empty() { self.inner.lock().unwrap().subs.iter().any(|s| s.answers) } else { self.push_output(&text) };
                     // ConPTY asks where the cursor is and sends nothing more until it is told. With a window attached its terminal
                     // answers; with none, the host does, or the session would stall on its first line.
                     if queries > 0 && !attached {
@@ -160,7 +162,7 @@ impl Session {
         self.cv.notify_all();
     }
 
-    /// Keeps `text` in the ring and sends it to every attached client. True when at least one is attached.
+    /// Keeps `text` in the ring and sends it to every attached client. True when an attached client's terminal answers queries.
     fn push_output(&self, text: &str) -> bool {
         let mut i = self.inner.lock().unwrap();
         let seq = i.ring.next_seq();
@@ -171,7 +173,7 @@ impl Session {
         for event in split_output(&self.id, seq, text, OUTPUT_CHUNK) {
             i.subs.retain(|s| s.tx.send(event.clone()).is_ok());
         }
-        !i.subs.is_empty()
+        i.subs.iter().any(|s| s.answers)
     }
 
     fn broadcast(&self, i: &mut Inner, event: Event) {
@@ -266,7 +268,7 @@ impl Session {
     /// Replays what the client missed (from `since`), then sends it everything new. The questions in old output are taken out of the
     /// replay: its terminal would answer them again and type the answers into the program.
     /// ponytail: a query cut exactly at a 128 KiB replay boundary is not recognised and stays.
-    pub fn attach(&self, sub: u64, since: u64, tx: Sender<Event>) -> AttachOk {
+    pub fn attach(&self, sub: u64, since: u64, answers: bool, tx: Sender<Event>) -> AttachOk {
         let mut i = self.inner.lock().unwrap();
         i.subs.retain(|s| s.id != sub);
         let replay = i.ring.read_from(since);
@@ -282,7 +284,7 @@ impl Session {
             let _ = tx.send(Event::Exit { session: self.id.clone(), code: i.exit_code, signal: i.exit_signal.clone() });
             let _ = tx.send(Event::State { session: self.id.clone(), desired: i.desired, observed: Observed::Exited });
         } else {
-            i.subs.push(Sub { id: sub, tx });
+            i.subs.push(Sub { id: sub, tx, answers });
         }
         AttachOk { from_seq: replay.from_seq, truncated: replay.truncated, next_seq: replay.next_seq }
     }

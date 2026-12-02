@@ -99,6 +99,14 @@ pub struct Resize {
 pub struct Attach {
     pub session: String,
     pub since_seq: u64,
+    /// True (the default) when this client's terminal answers the questions programs ask it (where is the cursor...), as xterm.js does.
+    /// While no attached client does, the host answers the one question ConPTY always asks; a client that only watches says false.
+    #[serde(default = "yes")]
+    pub answers_queries: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
