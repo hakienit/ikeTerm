@@ -4560,26 +4560,30 @@ test("the Agents view's Run workflow button opens the run dialog on the repo", a
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Chạy workflow" })).toBeVisible();
   await expect(dialog.getByText("whenToUse: After approval. Args: { ticket }")).toBeVisible();
-  // (Rounded pixel positions of a scrolling box can be one apart on a slow runner, so the edges are compared to within 1 px.)
   // In a short window the dialog scrolls, and its buttons stay pinned to its bottom edge.
   await page.setViewportSize({ width: 1280, height: 420 });
   await dialog.evaluate((e) => (e.scrollTop = 0));
   const footer = dialog.locator("[data-slot=dialog-footer]");
-  const bottom = async () => {
-    const [d, f] = [(await dialog.boundingBox())!, (await footer.boundingBox())!];
-    return Math.round(d.y + d.height - (f.y + f.height));
-  };
+  // Both edges are read in one call, in the same frame. The dialog's height is a fraction of a pixel here (max-height is 100dvh minus
+  // 2rem, and rem is not a whole number of pixels), and a sticky header or footer of a box like that sits up to a pixel from its edge
+  // once the scroll position has snapped to whole pixels: measured 0.55 px with the scroll at its end. That is layout rounding, not a
+  // fault, so the edges are asserted to within less than one pixel. (Rounding the two positions to whole pixels first, as this test
+  // once did, turns 0.55 into a full pixel and fails it.)
+  const gaps = () =>
+    dialog.evaluate((e) => {
+      const d = e.getBoundingClientRect();
+      return {
+        bottom: d.bottom - e.querySelector("[data-slot=dialog-footer]")!.getBoundingClientRect().bottom,
+        top: e.querySelector("[data-slot=dialog-header]")!.getBoundingClientRect().top - d.top,
+      };
+    });
   expect(await dialog.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
-  await expect.poll(async () => Math.abs(await bottom())).toBeLessThanOrEqual(1);
+  await expect.poll(async () => Math.abs((await gaps()).bottom)).toBeLessThan(1);
   await dialog.evaluate((e) => (e.scrollTop = e.scrollHeight));
-  await expect.poll(async () => Math.abs(await bottom())).toBeLessThanOrEqual(1);
+  await expect.poll(async () => Math.abs((await gaps()).bottom)).toBeLessThan(1);
   expect(await footer.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toMatch(/\/ 0\.|, 0\.\d+\)$/);
   // the header stays at the top with its close button, and the scrollbar runs only between header and footer
-  const top = async () => {
-    const [d, h] = [(await dialog.boundingBox())!, (await dialog.locator("[data-slot=dialog-header]").boundingBox())!];
-    return Math.round(h.y - d.y);
-  };
-  await expect.poll(async () => Math.abs(await top())).toBeLessThanOrEqual(1);
+  await expect.poll(async () => Math.abs((await gaps()).top)).toBeLessThan(1);
   const shadow = () => dialog.locator("[data-slot=dialog-header]").evaluate((e) => getComputedStyle(e).boxShadow);
   await expect.poll(shadow).not.toBe("none");
   await dialog.evaluate((e) => (e.scrollTop = 0));
