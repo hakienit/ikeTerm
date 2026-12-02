@@ -102,16 +102,8 @@ export function AgentSection({ form, set }: FormProps) {
           <Switch id="set-full" checked={form.fullscreen} onCheckedChange={(on) => set({ fullscreen: on })} />
         </SettingRow>
         <SettingRow
-          htmlFor="set-host"
-          title={tr("Chạy terminal qua host (thử nghiệm)")}
-          description={tr("Terminal chạy trong một tiến trình riêng của ikeTerm. Áp dụng khi mở lại app. Mặc định bật.")}
-          keywords="host daemon background terminal process"
-        >
-          <Switch id="set-host" checked={form.viaHost} onCheckedChange={(on) => set({ viaHost: on })} />
-        </SettingRow>
-        <SettingRow
           title={tr("Khi thoát app mà terminal còn chạy")}
-          description={tr("Chỉ áp dụng khi terminal chạy qua host. Hỏi mỗi lần, hoặc luôn giữ chạy nền, hoặc luôn dừng tất cả.")}
+          description={tr("Hỏi mỗi lần, hoặc luôn giữ chạy nền, hoặc luôn dừng tất cả.")}
           keywords="quit exit background keep stop host"
         >
           <Segmented

@@ -1,6 +1,5 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { invoke } from "@tauri-apps/api/core";
 import App from "./App";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import "./index.css";
@@ -16,10 +15,6 @@ applyUi();
 applyDockIcon(currentThemeId());
 void applyBackdrop();
 applyLang();
-
-// After Cmd+R the old page's terminals still run in the backend. Kill them before any tab spawns its own.
-// Commands run in order on the main thread, so this lands before the first pty_spawn.
-invoke("pty_kill_all").catch(console.error);
 
 // The WebView's own menu (Reload, Inspect Element) is not the app's. Text fields keep theirs for copy and paste.
 document.addEventListener("contextmenu", (e) => {

@@ -440,3 +440,15 @@ Lỗi tìm ra: mục Quit có sẵn của menu macOS (`PredefinedMenuItem::quit`
 Chưa kiểm bằng tay: bấm ⌘Q thật trong Dev (`osascript` không có quyền Accessibility để bấm mục menu).
 
 Mặc định: `terminalsViaHost` không đặt trong `config.json` thì **bật** (cả release); bản 0.0.8 đã phát hành với mặc định tắt.
+
+## 29. Dọn P0, bước 1: bỏ đường PTY trong app (2026-12-02)
+
+Người dùng chọn dọn P0 gồm ba việc, làm lần lượt: (1) bỏ đường PTY trong app, (2) test app thật trên CI, (3) host sống qua khởi động lại máy. Mục này là bước 1. Quyết định:
+- Host là cách duy nhất chạy terminal. Host không khởi động được thì terminal báo lỗi kèm lý do, không rơi về PTY trong app.
+- Biểu ngữ trên đầu app ("Host không chạy, terminal không mở được: <lý do>" hoặc "Host mất kết nối, các terminal đã dừng.") có nút "Thử lại" (host chưa từng chạy) hoặc "Khôi phục" (host đã mất); cả hai gọi `host_recover` rồi chạy lại các tab.
+- Công tắc `terminalsViaHost` bị bỏ khỏi Settings và config; giá trị cũ trong `config.json` bị bỏ qua, không báo gì.
+
+Mã: `pty.rs` chỉ còn lệnh `pty_spawn/write/resize/kill` đi qua `HostLink::connected()` (lỗi kèm lý do) cùng phần dựng `Launch` và `login_path`; `PtyState`, `pty_kill_all` và nhánh PTY trong app đã xóa. `HostLink` có trạng thái `Down(lý do)` thay cho `App`; `host_status` trả `mode: "host" | "down"` và `reason`; sự kiện `host-fallback` đổi thành `host-down`. Frontend: `main.tsx` không gọi `pty_kill_all` nữa (terminal sống qua tải lại trang, trang mới gắn lại).
+
+Kiểm: clippy sạch, test `pty`/`pty_host` (gồm `no_host_to_be_had_fails_the_terminals_with_the_reason_and_tells_the_page_once`), 16 e2e liên quan (biểu ngữ host, Thử lại chạy lại tab, Settings không còn công tắc).
+

@@ -1,6 +1,7 @@
 //! The Desktop's side of the ikeTerm Host (P0, docs/p0-host-spec.md; Linear IKE-92). When terminals run through the host, `pty_spawn`,
 //! `pty_write`, `pty_resize` and `pty_kill` are answered by it, and what it pushes comes back to the page as the same `pty-data:<id>`
-//! and `pty-exit:<id>` events the page already listens to. Without a host they are the in-app PTYs of `pty.rs`, as before.
+//! and `pty-exit:<id>` events the page already listens to. There is no other way to run a terminal: with no host, they fail with the
+//! reason, and the page offers to try again (`host_recover`).
 use crate::host::client::{ensure_host, HostClient};
 use crate::host_proto::*;
 use crate::pty::Launch;
@@ -155,11 +156,11 @@ impl LinkCore {
 enum State_ {
     Starting,
     Host(Arc<LinkCore>),
-    /// In-app PTYs, with the reason when the host was wanted and could not start.
-    App(Option<String>),
+    /// The host could not be had, and why. Terminals fail with this reason until `recover` succeeds.
+    Down(String),
 }
 
-/// The state of the link, shared with every command: starting, through the host, or in-app.
+/// The state of the link, shared with every command: starting, connected to the host, or down.
 pub struct HostLink {
     state: Mutex<State_>,
     changed: Condvar,
@@ -174,9 +175,8 @@ impl Default for HostLink {
 }
 
 impl HostLink {
-    /// In-app terminals, for the reason given (none: they were asked for).
-    pub fn set_app(&self, reason: Option<String>) {
-        self.set(State_::App(reason));
+    pub fn set_down(&self, reason: String) {
+        self.set(State_::Down(reason));
     }
 
     fn set(&self, s: State_) {
@@ -184,43 +184,45 @@ impl HostLink {
         self.changed.notify_all();
     }
 
-    /// The connection to the host, or `None` for in-app PTYs. Waits while the host is still starting, at most 15 seconds.
-    pub fn core(&self) -> Option<Arc<LinkCore>> {
+    /// The connection to the host, or why there is none. Waits while the host is still starting, at most 15 seconds.
+    pub fn connected(&self) -> Result<Arc<LinkCore>, String> {
         let end = Instant::now() + Duration::from_secs(15);
         let mut st = self.state.lock().unwrap();
         while matches!(*st, State_::Starting) {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return None;
+                return Err(crate::lang::tr("host chưa khởi động xong", "the host has not finished starting"));
             }
             st = self.changed.wait_timeout(st, left).unwrap().0;
         }
         match &*st {
-            State_::Host(core) => Some(core.clone()),
-            _ => None,
+            State_::Host(core) => Ok(core.clone()),
+            State_::Down(reason) => Err(reason.clone()),
+            State_::Starting => unreachable!(),
         }
     }
 
-    fn fallback(&self) -> Option<String> {
+    pub fn core(&self) -> Option<Arc<LinkCore>> {
+        self.connected().ok()
+    }
+
+    fn down(&self) -> Option<String> {
         match &*self.state.lock().unwrap() {
-            State_::App(reason) => reason.clone(),
+            State_::Down(reason) => Some(reason.clone()),
             _ => None,
         }
     }
 }
 
-/// Connects to the host of `dir` (starting one when none runs) if terminals should go through it, and says how it went in `link`.
-/// With no host to be had, the terminals stay in-app and the reason is kept for the page.
-pub fn init(link: &HostLink, wanted: bool, dir: &Path, exe: &Path, emit: Arc<dyn Emit>) {
-    if !wanted {
-        return link.set(State_::App(None));
-    }
+/// Connects to the host of `dir` (starting one when none runs), and says how it went in `link`.
+/// With no host to be had, the reason is kept for the page, which offers to try again.
+pub fn init(link: &HostLink, dir: &Path, exe: &Path, emit: Arc<dyn Emit>) {
     match ensure_host(dir, exe) {
         Ok(client) => link.set(State_::Host(LinkCore::start(client, emit, true))),
         Err(e) => {
             let message = failed(e);
-            emit.emit("host-fallback", Value::String(message.clone()));
-            link.set(State_::App(Some(message)));
+            emit.emit("host-down", Value::String(message.clone()));
+            link.set_down(message);
         }
     }
 }
@@ -248,27 +250,27 @@ pub async fn host_recover(app: AppHandle) -> Result<(), String> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostStatus {
-    /// `host` or `app`.
+    /// `host` or `down`.
     mode: &'static str,
     pid: Option<u32>,
     lost: bool,
-    /// Why the host is not used although it was wanted.
-    fallback: Option<String>,
+    /// Why there is no host.
+    reason: Option<String>,
     sessions: Vec<SessionInfo>,
 }
 
 #[tauri::command]
 pub fn host_status(link: State<HostLink>) -> HostStatus {
     match link.core() {
-        Some(core) => HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), fallback: None, sessions: core.sessions() },
-        None => HostStatus { mode: "app", pid: None, lost: false, fallback: link.fallback(), sessions: vec![] },
+        Some(core) => HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, sessions: core.sessions() },
+        None => HostStatus { mode: "down", pid: None, lost: false, reason: link.down(), sessions: vec![] },
     }
 }
 
 /// Attaches the page to a session the host already runs, from where its output reached last (or the start).
 #[tauri::command]
 pub fn pty_attach(link: State<HostLink>, id: String, since_seq: Option<u64>) -> Result<AttachOk, String> {
-    link.core().ok_or_else(|| "terminals run in this app, not in a host".to_string())?.attach(&id, since_seq.unwrap_or(0))
+    link.connected()?.attach(&id, since_seq.unwrap_or(0))
 }
 
 #[tauri::command]
@@ -299,7 +301,7 @@ pub fn quit_step(action: &str, running: usize) -> QuitStep {
 }
 
 impl HostLink {
-    /// The sessions the host runs, or none in the in-app mode (which asks nothing and stops everything, as before).
+    /// The sessions the host runs, or none when there is no host.
     pub fn running(&self) -> Vec<String> {
         match self.core() {
             Some(c) if !c.is_lost() => c.sessions().into_iter().filter(|s| s.observed == Observed::Running).map(|s| s.session).collect(),
@@ -481,17 +483,15 @@ mod tests {
     }
 
     #[test]
-    fn no_host_wanted_or_possible_keeps_terminals_in_the_app_and_says_why() {
-        let link = HostLink::default();
-        init(&link, false, Path::new("/nowhere"), Path::new("/nowhere"), Arc::new(Page::default()));
-        assert!(link.core().is_none() && link.fallback().is_none());
+    fn no_host_to_be_had_fails_the_terminals_with_the_reason_and_tells_the_page_once() {
         let link = HostLink::default();
         let page = Arc::new(Page::default());
-        // wanted, but the executable does not exist: the terminals stay in-app and the page gets one reason
+        // the executable does not exist: there is no other way to run a terminal, so they fail with the reason, and the page is told
         let d = dir("nohost");
-        init(&link, true, &d, Path::new("/no/such/iketerm"), page.clone());
-        assert!(link.core().is_none());
-        assert!(link.fallback().is_some() && page.has("host-fallback"));
+        init(&link, &d, Path::new("/no/such/iketerm"), page.clone());
+        let reason = link.connected().err().expect("no host, no connection");
+        assert_eq!(Some(reason), link.down());
+        assert!(page.has("host-down"));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

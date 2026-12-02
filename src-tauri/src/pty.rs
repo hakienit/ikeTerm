@@ -1,29 +1,8 @@
-use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
-use tauri::{AppHandle, Emitter, Manager, State};
-
-#[derive(Default)]
-pub struct PtyState(Mutex<HashMap<String, Session>>);
-
-struct Session {
-    master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
-    child: Box<dyn Child + Send + Sync>,
-}
-
-fn size(cols: u16, rows: u16) -> PtySize {
-    PtySize {
-        rows,
-        cols,
-        pixel_width: 0,
-        pixel_height: 0,
-    }
-}
+use tauri::{AppHandle, Manager, State};
 
 pub(crate) fn default_shell() -> String {
     if cfg!(windows) {
@@ -152,16 +131,14 @@ fn build_launch(app: &AppHandle, command: &[String], cwd: Option<String>, config
     Ok(Launch { argv, cwd, env, env_remove })
 }
 
-/// Starts `command`, or the default shell when it is empty, under a PTY in `cwd`
-/// (home when unset). Output goes out as `pty-data:<id>`, and `pty-exit:<id>` fires when
-/// the process ends. The caller picks `id`, so it can listen before the first byte arrives.
-/// Returns the process id, which is also the pid in `~/.claude/sessions` for a `claude` tab.
+/// Starts `command`, or the default shell when it is empty, in `cwd` (home when unset), as a session of the ikeTerm host. Output goes
+/// out as `pty-data:<id>`, and `pty-exit:<id>` fires when the process ends. The caller picks `id`, so it can listen before the first byte
+/// arrives. Returns the process id, which is also the pid in `~/.claude/sessions` for a `claude` tab. With no host it fails with the reason.
 // A Tauri command takes its arguments flat, as the page sends them.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn pty_spawn(
     app: AppHandle,
-    state: State<PtyState>,
     link: State<crate::pty_host::HostLink>,
     id: String,
     cols: u16,
@@ -171,132 +148,25 @@ pub fn pty_spawn(
     config_dir: Option<String>,
     primary: Option<String>,
 ) -> Result<Option<u32>, String> {
-    let launch = build_launch(&app, &command, cwd, config_dir, primary)?;
-    // Through the host when there is one: the process then belongs to it, not to this app.
-    if let Some(core) = link.core() {
-        return core.spawn(&id, cols, rows, &launch);
-    }
-    let pair = native_pty_system()
-        .openpty(size(cols, rows))
-        .map_err(|e| e.to_string())?;
-    let mut cmd = CommandBuilder::new(&launch.argv[0]);
-    cmd.args(&launch.argv[1..]);
-    for key in &launch.env_remove {
-        cmd.env_remove(key);
-    }
-    for (key, value) in &launch.env {
-        cmd.env(key, value);
-    }
-    cmd.cwd(&launch.cwd);
-    let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
-    drop(pair.slave);
-    let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
-
-    let pid = child.process_id();
-    #[cfg(windows)]
-    let app_for_exit = app.clone();
-    let event = format!("pty-data:{id}");
-    let exit_event = format!("pty-exit:{id}");
-    std::thread::spawn(move || {
-        let mut buf = [0u8; 8192];
-        let mut pending = Vec::new();
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    pending.extend_from_slice(&buf[..n]);
-                    let text = take_utf8(&mut pending);
-                    if !text.is_empty() {
-                        let _ = app.emit(&event, text);
-                    }
-                }
-            }
-        }
-        let _ = app.emit(&exit_event, ());
-    });
-
-    state
-        .0
-        .lock()
-        .unwrap()
-        .insert(id.clone(), Session { master: pair.master, writer, child });
-    // ConPTY keeps the output pipe open after the child exits, so the reader above never ends and
-    // `pty-exit` never fires. Poll the child, and drop its session once it is gone: closing the master ends the reader.
-    #[cfg(windows)]
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        let state = app_for_exit.state::<PtyState>();
-        let mut sessions = state.0.lock().unwrap();
-        let Some(session) = sessions.get_mut(&id) else { return };
-        if session.child.try_wait().ok().flatten().is_some() {
-            let gone = sessions.remove(&id);
-            drop(sessions);
-            drop(gone); // closing the pseudo console can block, so not under the lock
-            return;
-        }
-    });
-    #[cfg(not(windows))]
-    let _ = id;
-    Ok(pid)
+    let core = link.connected()?;
+    core.spawn(&id, cols, rows, &build_launch(&app, &command, cwd, config_dir, primary)?)
 }
 
 #[tauri::command]
-pub fn pty_write(state: State<PtyState>, link: State<crate::pty_host::HostLink>, id: String, data: String) -> Result<(), String> {
-    if let Some(core) = link.core() {
-        return core.write(&id, &data);
-    }
-    let mut sessions = state.0.lock().unwrap();
-    let session = sessions.get_mut(&id).ok_or("pty not found")?;
-    session
-        .writer
-        .write_all(data.as_bytes())
-        .map_err(|e| e.to_string())
+pub fn pty_write(link: State<crate::pty_host::HostLink>, id: String, data: String) -> Result<(), String> {
+    link.connected()?.write(&id, &data)
 }
 
 #[tauri::command]
-pub fn pty_resize(state: State<PtyState>, link: State<crate::pty_host::HostLink>, id: String, cols: u16, rows: u16) -> Result<(), String> {
-    if let Some(core) = link.core() {
-        return core.resize(&id, cols, rows);
-    }
-    let sessions = state.0.lock().unwrap();
-    let session = sessions.get(&id).ok_or("pty not found")?;
-    session
-        .master
-        .resize(size(cols, rows))
-        .map_err(|e| e.to_string())
+pub fn pty_resize(link: State<crate::pty_host::HostLink>, id: String, cols: u16, rows: u16) -> Result<(), String> {
+    link.connected()?.resize(&id, cols, rows)
 }
 
-/// Unknown ids are a no-op, so a kill that races a spawn is safe.
+/// Unknown ids are a no-op, so a kill that races a spawn is safe. With no host there is nothing to stop.
 #[tauri::command]
-pub fn pty_kill(state: State<PtyState>, link: State<crate::pty_host::HostLink>, id: String) {
-    if let Some(core) = link.core() {
-        return core.kill(&id);
-    }
-    let Some(mut session) = state.0.lock().unwrap().remove(&id) else {
-        return;
-    };
-    let _ = session.child.kill();
-    // Reap off the UI thread so the shell does not stay a zombie.
-    std::thread::spawn(move || {
-        let _ = session.child.wait();
-    });
-}
-
-/// Kills every PTY. A reloaded page calls it first: the old page's terminals have no tab left to show them,
-/// and its Claude sessions resume in new tabs.
-#[tauri::command]
-pub fn pty_kill_all(state: State<PtyState>, link: State<crate::pty_host::HostLink>) {
-    // Through the host the terminals outlive the page: the page that starts next attaches to them again.
-    if link.core().is_some() {
-        return;
-    }
-    let all: Vec<Session> = state.0.lock().unwrap().drain().map(|(_, s)| s).collect();
-    for mut session in all {
-        let _ = session.child.kill();
-        std::thread::spawn(move || {
-            let _ = session.child.wait();
-        });
+pub fn pty_kill(link: State<crate::pty_host::HostLink>, id: String) {
+    if let Ok(core) = link.connected() {
+        core.kill(&id);
     }
 }
 
@@ -326,6 +196,8 @@ pub(crate) fn take_utf8(buf: &mut Vec<u8>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+    use std::io::{Read, Write};
 
     #[test]
     fn a_terminal_environment_is_the_changes_the_old_code_made_in_the_same_order_of_precedence() {
@@ -387,7 +259,7 @@ mod tests {
         let (done, result) = mpsc::channel();
         let at = stage.clone();
         std::thread::spawn(move || {
-            let pair = native_pty_system().openpty(size(80, 24)).unwrap();
+            let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
             at.store(1, Ordering::SeqCst); // pty open
             // `echo` is a cmd.exe builtin on Windows, not a program.
             let mut cmd = if cfg!(windows) { CommandBuilder::new("cmd.exe") } else { CommandBuilder::new("echo") };

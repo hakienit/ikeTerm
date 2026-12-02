@@ -63,8 +63,6 @@ pub struct LoadedConfig {
     pub snippets: Vec<Snippet>,
     /// Run `claude` tabs in Claude Code's fullscreen renderer, which pins the input box to the bottom of the pane.
     pub claude_fullscreen: bool,
-    /// Terminals run in the ikeTerm host (their own process), not in this app. On unless config.json turns it off (P0 approved 2026-12-02); the in-app terminals stay as the fallback.
-    pub terminals_via_host: bool,
     /// What quitting does while the host runs sessions: `ask` (the default), `keep` them running in the background, or `stop` them all.
     pub quit_action: String,
     /// Warn when more agents than this are busy at once. Never blocks.
@@ -103,8 +101,6 @@ struct ConfigFile {
     snippets: Vec<Snippet>,
     #[serde(default = "default_true")]
     claude_fullscreen: bool,
-    #[serde(default)]
-    terminals_via_host: Option<bool>,
     #[serde(default)]
     quit_action: Option<String>,
     #[serde(default)]
@@ -174,7 +170,6 @@ fn default_config() -> ConfigFile {
         max_busy_agents: default_max_busy(),
         snippets: vec![],
         claude_fullscreen: true,
-        terminals_via_host: None,
         quit_action: None,
         claude_args: vec![],
         claude_env: BTreeMap::new(),
@@ -208,11 +203,6 @@ pub fn worktree_root(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     }
 }
 
-/// Whether terminals run through the host: what config.json says, else yes.
-pub fn terminals_via_host(app: &AppHandle) -> bool {
-    read_config(app).ok().and_then(|f| f.terminals_via_host).unwrap_or(true)
-}
-
 /// What quitting does while the host runs sessions: `keep`, `stop`, or (anything else, the default) `ask`.
 pub fn quit_action(app: &AppHandle) -> String {
     read_config(app).ok().and_then(|f| f.quit_action).unwrap_or_else(|| "ask".into())
@@ -237,7 +227,6 @@ pub fn load_config(app: AppHandle) -> LoadedConfig {
         max_busy_agents: file.max_busy_agents,
         snippets: file.snippets,
         claude_fullscreen: file.claude_fullscreen,
-        terminals_via_host: file.terminals_via_host.unwrap_or(true),
         quit_action: file.quit_action.unwrap_or_else(|| "ask".into()),
         claude_args: file.claude_args,
         claude_env: file.claude_env,

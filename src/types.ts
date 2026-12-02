@@ -111,7 +111,7 @@ export type HostSession = {
   argv: string[];
   cwd: string | null;
 };
-export type HostStatus = { mode: "host" | "app"; pid: number | null; lost: boolean; fallback: string | null; sessions: HostSession[] };
+export type HostStatus = { mode: "host" | "down"; pid: number | null; lost: boolean; reason: string | null; sessions: HostSession[] };
 
 /** Commands guessed from a repo's files (`repo_scripts`), used when config.json leaves them empty. */
 export type RepoScripts = { install: string | null; test: string | null };
@@ -121,7 +121,6 @@ export type LoadedConfig = {
   worktreeRoot: string | null;
   claudeFullscreen: boolean;
   /** Terminals run in the ikeTerm host, their own process, not in this app. Takes effect when the app is opened again. */
-  terminalsViaHost: boolean;
   /** What quitting does while the host runs terminals: ask, keep them running, or stop them. */
   quitAction: "ask" | "keep" | "stop";
   worktreePostCreate: string;

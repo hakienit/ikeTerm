@@ -95,9 +95,8 @@ test("a worktree marked primary moves to the top, takes the badge, and stays pri
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).at(-1)?.args.primary).toBe("/w/app/t1");
 });
 
-test("Cmd+R reloads the page and kills the old page's terminals first; the WebView's own right-click menu is gone", async ({ page }) => {
+test("Cmd+R reloads the page; the WebView's own right-click menu is gone", async ({ page }) => {
   await boot(page);
-  expect(await callsTo(page, "pty_kill_all")).toHaveLength(1);
   // Outside a text field the WebView menu (Reload, Inspect Element) does not open.
   const prevented = (selector: string) =>
     page.evaluate((s) => {
@@ -7509,18 +7508,18 @@ test("the Linear list follows its cursor to the next page when the end of the Ta
   await expect(list.locator("[data-ticket]")).toHaveCount(60, { timeout: 8000 });
 });
 
-test("Settings: terminals through the host is a switch that is saved, and a host that could not start says so once", async ({ page }) => {
-  await boot(page, { hostFallback: "no data folder or executable" } as any);
-  await expect(page.getByText(/Host không chạy, terminal đang chạy trong app như trước: no data folder/)).toBeVisible({ timeout: 8000 });
+test("a host that could not start says so with a Try again button that starts the tabs again; Settings: what quitting does", async ({ page }) => {
+  await boot(page, { hostDown: "no data folder or executable" } as any);
+  const banner = page.getByTestId("host-lost-banner");
+  await expect(banner).toContainText("Host không chạy, terminal không mở được: no data folder or executable", { timeout: 8000 });
+  const spawns = (await callsTo(page, "pty_spawn")).length;
+  await banner.getByRole("button", { name: "Thử lại" }).click();
+  expect(await callsTo(page, "host_recover")).toHaveLength(1);
+  await expect(banner).toHaveCount(0);
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(spawns);
   await page.getByRole("button", { name: "Cài đặt" }).first().click();
   await page.getByRole("button", { name: "Agent", exact: true }).click();
-  const sw = page.getByRole("switch", { name: "Chạy terminal qua host (thử nghiệm)" });
-  await expect(sw).not.toBeChecked();
-  await expect(page.getByText("Áp dụng khi mở lại app.")).toBeVisible();
-  await sw.click();
-  await page.getByRole("button", { name: "Lưu", exact: true }).click();
-  const saved = (await callsTo(page, "save_config")).map((c) => c.args.patch).at(-1);
-  expect(saved.terminalsViaHost).toBe(true);
+  await expect(page.getByRole("switch", { name: /qua host/ })).toHaveCount(0);
   // what quitting does while terminals run: asks until the user picks
   const quit = page.getByRole("group", { name: "Khi thoát app mà terminal còn chạy" });
   await expect(quit.getByRole("button", { name: "Hỏi" })).toHaveAttribute("aria-pressed", "true");

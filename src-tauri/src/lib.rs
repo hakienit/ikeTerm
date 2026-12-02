@@ -27,7 +27,6 @@ mod shell;
 mod state;
 mod usage;
 
-use pty::PtyState;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Emitter;
 
@@ -83,7 +82,6 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(PtyState::default())
         .manage(pty_host::HostLink::default())
         .manage(bridge::BridgeState::default())
         .manage(claude::AskState::default())
@@ -135,16 +133,16 @@ pub fn run() {
             // Resolve PATH in the background so the first tab does not wait for the login shell.
             std::thread::spawn(pty::login_path);
             bridge::start(handle);
-            // Terminals through the host, or in-app: off unless config.json (or the Dev app) says so. Starting the host may take a moment, so
-            // it is done off this thread; the first terminal command waits for it.
+            // Every terminal runs in the ikeTerm host. Starting it may take a moment, so it is done off this thread; the first terminal command
+            // waits for it.
             {
-                let (app, wanted) = (handle.clone(), config::terminals_via_host(handle));
+                let app = handle.clone();
                 std::thread::spawn(move || {
                     let (Ok(dir), Ok(exe)) = (state::data_dir(&app), std::env::current_exe()) else {
-                        return tauri::Manager::state::<pty_host::HostLink>(&app).set_app(Some("no data folder or executable".into()));
+                        return tauri::Manager::state::<pty_host::HostLink>(&app).set_down("no data folder or executable".into());
                     };
                     let emit: std::sync::Arc<dyn pty_host::Emit> = std::sync::Arc::new(app.clone());
-                    pty_host::init(&tauri::Manager::state::<pty_host::HostLink>(&app), wanted, &dir, &exe, emit);
+                    pty_host::init(&tauri::Manager::state::<pty_host::HostLink>(&app), &dir, &exe, emit);
                 });
             }
             Ok(())
@@ -164,7 +162,6 @@ pub fn run() {
             pty::pty_write,
             pty::pty_resize,
             pty::pty_kill,
-            pty::pty_kill_all,
             pty_host::host_status,
             pty_host::pty_attach,
             pty_host::pty_detach,
