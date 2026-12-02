@@ -186,7 +186,7 @@ export function TopBar({
           size="icon-sm"
           aria-pressed={grid}
           aria-label={tr("Xem các tab cạnh nhau")}
-          title={tr("Xem các tab của repo cạnh nhau (tối đa 4×4)")}
+          title={tr("Xem các tab của repo cạnh nhau")}
           onClick={onToggleGrid}
         >
           <LayoutGrid />

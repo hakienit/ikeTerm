@@ -173,6 +173,7 @@ export function BrowserPanel({ pids, onClose }: Props) {
 
   const go = (input: string) => {
     setDraft(null);
+    setCrashed(null); // the note is about the page that was open when the app died; a new address is the answer to it
     const id = active.id;
     invoke<string>("browser_navigate", { id, url: input }).then(
       (url) => {

@@ -71,7 +71,7 @@ export function useAgents(tabs: Tab[]): Record<string, AgentInfo> {
       setAgents((prev) => {
         const now = Date.now();
         const next: Record<string, AgentInfo> = {};
-        // ponytail: `since` is the first poll that saw the status, so it restarts at app launch and is up to one poll late.
+        // ponytail: `since` is the first poll that saw the status, so it restarts at app launch and is up to one poll late; an idle agent's clock follows its transcript (`statusSince`).
         for (const t of live) {
           const info = byPid[agentPid(t)!];
           if (info) next[t.id] = { ...info, since: statusSince(prev[t.id], info, now) };

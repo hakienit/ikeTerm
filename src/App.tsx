@@ -321,7 +321,7 @@ export default function App() {
   function splitPane(preset: Preset | undefined, from: Tab, side: Side = "right") {
     if (!preset) return;
     if (tabs.filter((t) => t.repo === from.repo).length >= MAX_PANES) {
-      setError(tr("Tối đa {max} pane (lưới 4×4). Đóng bớt tab rồi chia tiếp.", { max: MAX_PANES }));
+      setError(tr("Tối đa {max} pane. Đóng bớt tab rồi chia tiếp.", { max: MAX_PANES }));
       return;
     }
     const placeSide = fitSide(from.id, side);

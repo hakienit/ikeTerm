@@ -6315,6 +6315,8 @@ test("after a crash with a Browser page open, the panel does not load that page 
   await address.fill("http://localhost:5199/");
   await address.press("Enter");
   await expect.poll(async () => (await callsTo(page, "browser_show")).at(-1)?.args.url).toBe("http://localhost:5199/");
+  // typing an address answers the note: it goes away by itself
+  await expect(panel.getByRole("alert")).toHaveCount(0);
 });
 
 test("a clean last run restores the Browser page as before", async ({ page }) => {

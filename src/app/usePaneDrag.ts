@@ -145,7 +145,7 @@ export function usePaneDrag(d: Deps) {
           if (inGrid) d.swapPanes(tab.id, last.over);
         }
       } else if (!inGrid) {
-        if (current.length >= MAX_PANES) return d.setError(tr("Tối đa {max} pane (lưới 4×4). Đóng bớt tab rồi chia tiếp.", { max: MAX_PANES }));
+        if (current.length >= MAX_PANES) return d.setError(tr("Tối đa {max} pane. Đóng bớt tab rồi chia tiếp.", { max: MAX_PANES }));
         if (last.over && last.zone !== "center") d.hintRef.current = { id: tab.id, near: last.over, side: last.zone };
         d.setPanes([...current, tab.id]);
       }

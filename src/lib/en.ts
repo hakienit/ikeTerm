@@ -202,7 +202,7 @@ export const en: Record<string, string> = {
   "Không khôi phục được phiên trước: {error}": "Could not restore the previous session: {error}",
   "{title} đã xong{where}": "{title} is done{where}",
   "{title} cần bạn{where}": "{title} needs you{where}",
-  "Tối đa {max} pane (lưới 4×4). Đóng bớt tab rồi chia tiếp.": "At most {max} panes (4×4 grid). Close a tab, then split again.",
+  "Tối đa {max} pane. Đóng bớt tab rồi chia tiếp.": "At most {max} panes. Close a tab, then split again.",
   'Agent trong tab "{title}" đang chạy. Đóng tab sẽ dừng agent.': 'The agent in tab "{title}" is running. Closing the tab stops it.',
   "Đóng tab": "Close tab",
   Trang: "Pages",
@@ -501,7 +501,7 @@ export const en: Record<string, string> = {
   "{count} đang chạy": "{count} running",
   "Chế độ xem": "View",
   "Xem các tab cạnh nhau": "View tabs side by side",
-  "Xem các tab của repo cạnh nhau (tối đa 4×4)": "View the repo's tabs side by side (up to 4×4)",
+  "Xem các tab của repo cạnh nhau": "View the repo's tabs side by side",
   "Gửi một prompt tới nhiều tab Claude": "Send one prompt to several Claude tabs",
   "Thay đổi của worktree": "Worktree changes",
   "{count} agent đang chạy. Cập nhật sẽ khởi động lại app và dừng agent. Phiên Claude được khôi phục khi mở lại.":

@@ -1,5 +1,12 @@
 # Handoff: ikeTerm (cập nhật 2026-11-30)
 
+**Rà lại việc còn dở sau đợt enhancement + audit (2026-12-02):**
+- **Đã làm:** bỏ `unsafe-eval` khỏi CSP (`tauri.conf.json`). Thử bằng bản Dev dựng với CSP không có nó (eval bị chặn thật): PDF vẽ được trong ikePreview (pdf.js đã đặt `isEvalSupported: false`; chỗ `new Function` còn lại nằm trong `try/catch`), 15 mục Cài đặt, Agents, terminal, Changes, History, không có vi phạm CSP. Dải "ikeTerm đã thoát đột ngột" của Browser tự tắt khi gõ địa chỉ mới. Bỏ chữ "4×4" khỏi thông báo giới hạn pane và tooltip nút xem cạnh nhau (giới hạn 16 pane giữ nguyên). Cập nhật chú thích `ponytail:` của `since`.
+- **Ghi chú cũ đã lỗi thời, bỏ:** "hộp thoại dùng `<select>` gốc" (không còn `<select>` nào trong `src`), "CI chưa chạy Linux" (CI có job `ubuntu-latest`), "chưa thử Browser trong cửa sổ Tauri thật" (đã thử).
+- **Quyết không làm:** `alert()` của trang trong Browser không hiện hộp (webview con của WKWebView; trang vẫn chạy tiếp, không treo). Lỗi git hiện nguyên văn tiếng Anh (là lời của git, tìm trên mạng được; dịch từng câu dễ sai). Danh sách Việc chưa ảo hoá (giới hạn 500 dòng, chưa chậm).
+- **Rà 36 chỗ `ponytail:`:** đều là đường tắt có chủ đích kèm trần; không cái nào đến hạn. Đáng chú ý nhất: `useQueuedPrompts.ts` (⌘Q trên macOS bỏ qua sự kiện đóng nên prompt xếp hàng mất).
+- **Còn mở:** Linear sự kiện "comment mới"; thử ghi Linear trên issue thật; thông báo hệ thống (người dùng thử tay); workflow + gate qua tab trong Dev; trả lời bằng chữ ở pane câu hỏi và dán `/compact` với Claude Code thật; nhánh Dev và cổng điều khiển chưa có e2e (cờ đặt lúc build).
+
 **Làm việc với hai bản (2026-12-01, người dùng dùng ikeTerm để code ikeTerm):** bản release (`/Applications/ikeTerm.app`) là nơi chạy phiên Claude viết code; ikeTerm Dev chỉ để thử thay đổi, với repo thử riêng (không mở repo ikeTerm thật để ghi git: hai bản tranh `index.lock`). Không đặt phiên viết code trong Dev vì Dev bị dựng lại và tắt liên tục. Không tắt Dev bằng `pkill -f` theo tên (có thể giết cả release và phiên bên trong). `npm run dev:relaunch` (`scripts/dev-relaunch.sh`): dựng, tắt đúng tiến trình Dev theo đường dẫn binary đầy đủ, chép vào `/Applications`, mở lại. `DevBadge` hiện chữ "DEV" cạnh tên app (sidebar mở và thanh trên khi thu gọn); bản release không có. Đã kiểm trong Dev thật qua cổng điều khiển: badge hiện.
 
 **v0.0.6 (2026-12-01):** nút "Kiểm tra cập nhật" trong Cài đặt, tên branch được kiểm ngay trong hộp tạo và đổi tên, terminal giữ 320 px ở cửa sổ 920 px, Linear phân trang theo con trỏ.
