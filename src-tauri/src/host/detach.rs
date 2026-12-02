@@ -36,9 +36,12 @@ pub fn spawn_detached(mut cmd: Command) -> io::Result<()> {
         const DETACHED_PROCESS: u32 = 0x0000_0008;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-        let again = || {
-            let mut c = Command::new(cmd.get_program());
-            c.args(cmd.get_args());
+        // The same program and arguments, for the retry: `cmd` is borrowed mutably by the first try.
+        let program = cmd.get_program().to_owned();
+        let args: Vec<std::ffi::OsString> = cmd.get_args().map(|a| a.to_owned()).collect();
+        let again = move || {
+            let mut c = Command::new(&program);
+            c.args(&args);
             c
         };
         // The retry needs the same redirections: they are set on `cmd` and cannot be cloned, so the first try is the one that keeps them.
