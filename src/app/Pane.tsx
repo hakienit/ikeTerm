@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { Activity, BellOff, Columns2, Cpu, GitBranch, RotateCw, Rows2, Sparkles, Square, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -189,6 +191,7 @@ export function Pane(p: PaneProps) {
                 {tr("Hỏi Claude về lỗi")}
               </Button>
             )}
+            {t.stopping && !t.exited && <Stopping id={t.id} />}
             {t.exited && (
               <Button
                 variant="ghost"
@@ -247,7 +250,8 @@ export function Pane(p: PaneProps) {
               configDir={t.configDir ?? null}
               active={p.active}
               onSpawn={(pid) => p.onPatch({ pid })}
-              onExit={() => p.onPatch({ exited: true })}
+              onExit={() => p.onPatch({ exited: true, stopping: false })}
+              onStopping={(on) => p.onPatch({ stopping: on })}
               onTrace={p.onTrace}
               onTopic={(topic) => p.onPatch({ topic })}
             />
@@ -328,6 +332,25 @@ function PaneWorktree({ tab, list, showRepo }: { tab: Tab; list: Worktree[]; sho
         {showRepo && tab.repo ? `${basename(tab.repo)} · ` : ""}
         {wt.branch ?? basename(wt.path)}
       </span>
+    </span>
+  );
+}
+
+/** The host has been told to stop the terminal. After a few seconds without the process ending, it says so and offers to try again. */
+function Stopping({ id }: { id: string }) {
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setStuck(true), 6000);
+    return () => clearTimeout(timer);
+  }, []);
+  return stuck ? (
+    <Button variant="ghost" size="xs" title={tr("Terminal chưa thoát sau vài giây. Gửi lại lệnh dừng.")} onClick={() => void invoke("pty_kill", { id }).catch(() => {})}>
+      <Square data-icon="inline-start" />
+      {tr("Chưa dừng được, dừng cưỡng bức")}
+    </Button>
+  ) : (
+    <span role="status" className="text-xs text-muted-foreground">
+      {tr("Đang dừng…")}
     </span>
   );
 }

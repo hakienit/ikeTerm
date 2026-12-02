@@ -165,6 +165,7 @@ pub fn run() {
             pty_host::pty_attach,
             pty_host::pty_detach,
             pty_host::quit_app,
+            pty_host::host_recover,
             config::load_config,
             config::save_config,
             state::recent_repos,

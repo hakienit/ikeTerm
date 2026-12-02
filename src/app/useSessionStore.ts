@@ -66,6 +66,7 @@ export function useSessionStore(d: Deps) {
             // A terminal that exists is attached to, not started again: its command stays as it was run.
             command: there?.observed === "exited" || !there ? resumeCommand(s) : s.command,
             account: s.account,
+            sessionId: s.sessionId,
             repo: s.repo,
             cwd: s.cwd,
             pid: there?.observed === "running" ? there.pid : null,

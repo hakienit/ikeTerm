@@ -28,6 +28,8 @@ export type Tab = {
   account?: string | null;
   /** The user turned off desktop notifications for this tab. */
   muted?: boolean;
+  /** The host was told to stop this tab's terminal and has not yet confirmed that the process is gone. */
+  stopping?: boolean;
   /** Last Claude session seen in the tab. Kept after the process exits, so Reopen resumes that conversation. */
   sessionId?: string | null;
   /**

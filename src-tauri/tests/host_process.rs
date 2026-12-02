@@ -140,5 +140,14 @@ fn when_the_host_process_dies_the_page_is_told_and_commands_fail_cleanly() {
     wait_for(20, "the page to hear the host is gone", || page.0.lock().unwrap().iter().any(|e| e == "host-lost"));
     assert!(core.is_lost());
     assert!(core.write("t", "x").is_err(), "a command after the loss is an error, not a hang");
+    // Recover: a new host takes over, the same id can start again, and the log says the old session died with its host.
+    let link = iketerm_lib::pty_host::HostLink::default();
+    iketerm_lib::pty_host::recover(&link, &d, Path::new(EXE), page.clone()).expect("a new host");
+    let next = link.core().expect("linked to the new host");
+    assert_ne!(next.host_pid(), pid);
+    next.spawn("t", 80, 24, &Launch { argv: vec![if cfg!(windows) { "cmd".into() } else { "sh".into() }], cwd: std::env::temp_dir(), env: Default::default(), env_remove: vec![] }).unwrap();
+    let logged: String = std::fs::read_dir(d.join("events")).unwrap().filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok()).collect();
+    assert!(logged.lines().any(|l| l.contains("\"state.reconciled\"") && l.contains("\"session\":\"t\"")), "reconciled in the log:\n{logged}");
+    next.kill_all();
     let _ = std::fs::remove_dir_all(&d);
 }

@@ -43,6 +43,8 @@ type Props = {
   onSpawn: (pid: number | null) => void;
   /** The process ended, or could not start. */
   onExit: () => void;
+  /** The host is stopping the terminal (true) until it confirms the process ended. */
+  onStopping?: (on: boolean) => void;
   /** Stack trace near the bottom of a Shell tab's output, or null when there is none. */
   onTrace: (trace: string | null) => void;
   /** Topic of a Claude tab's conversation, taken from the terminal title. */
@@ -60,6 +62,7 @@ export function TerminalView({
   active,
   onSpawn,
   onExit,
+  onStopping,
   onTrace,
   onTopic,
 }: Props) {
@@ -198,6 +201,7 @@ export function TerminalView({
       term.write(`\r\n\x1b[2m[${tr("Process đã thoát")}]\x1b[0m\r\n`);
       onExit();
     });
+    const listeningState = listen<{ desired: string; observed: string }>(`pty-state:${id}`, (e) => onStopping?.(e.payload.desired === "stopped" && e.payload.observed !== "exited"));
     Promise.all([listening, listeningExit])
       .then(() => {
         if (disposed) return;
@@ -317,6 +321,7 @@ export function TerminalView({
       input.dispose();
       listening.then((unlisten) => unlisten());
       listeningExit.then((unlisten) => unlisten());
+      listeningState.then((unlisten) => unlisten());
       invoke("pty_kill", { id }).catch(() => {});
       terminals.delete(id);
       hosts.delete(id);

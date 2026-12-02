@@ -7598,6 +7598,31 @@ test.describe("terminals that live in the ikeTerm host", () => {
     expect((await callsTo(page, "save_config")).map((c) => c.args.patch)).toEqual([{ quitAction: "keep" }]);
   });
 
+  test("when the host is lost a banner offers Recover, which starts the tabs again and resumes Claude", async ({ page }) => {
+    await open(page, { session: saved([tab({ id: "tab-live" })]), hostSessions: [host("tab-live", "running")] });
+    await emit(page, "host-lost", { sessions: ["tab-live"] });
+    const banner = page.getByTestId("host-lost-banner");
+    await expect(banner).toBeVisible();
+    expect(await callsTo(page, "pty_spawn")).toHaveLength(0);
+    await banner.getByRole("button", { name: "Khôi phục" }).click();
+    await expect(banner).toBeHidden();
+    expect(await callsTo(page, "host_recover")).toHaveLength(1);
+    await expect.poll(async () => (await callsTo(page, "pty_spawn")).map((c) => c.args.command)).toEqual([["claude", "--resume", "claude-s1"]]);
+  });
+
+  test("a terminal the host is stopping says so, and says when it will not stop", async ({ page }) => {
+    await open(page, { session: saved([tab({ id: "tab-live" })]), hostSessions: [host("tab-live", "running")] });
+    await expect.poll(async () => (await callsTo(page, "pty_attach")).length).toBe(1);
+    await emit(page, "pty-state:tab-live", { desired: "stopped", observed: "running" });
+    await expect(page.getByRole("status").filter({ hasText: "Đang dừng…" })).toBeVisible();
+    const stuck = page.getByRole("button", { name: "Chưa dừng được, dừng cưỡng bức" });
+    await expect(stuck).toBeVisible({ timeout: 9000 });
+    await stuck.click();
+    await expect.poll(async () => (await callsTo(page, "pty_kill")).map((c) => c.args.id)).toContain("tab-live");
+    await emit(page, "pty-exit:tab-live", null);
+    await expect(stuck).toBeHidden();
+  });
+
   test("a replay that lost its beginning says so", async ({ page }) => {
     await open(page, { session: saved([tab({ id: "tab-cut" })]), hostSessions: [host("tab-cut", "running")], hostTruncated: true });
     await expect(page.getByText(/Phần đầu của đầu ra đã bị cắt/)).toBeVisible({ timeout: 8000 });

@@ -604,6 +604,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       pty_attach: () => ({ fromSeq: 0, truncated: state.hostTruncated ?? false, nextSeq: 0 }),
       pty_detach: () => null,
       quit_app: () => null,
+      host_recover: () => null,
       "plugin:dialog|open": () => state.pickFolder ?? state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
       "plugin:app|version": () => "0.0.1",

@@ -80,7 +80,9 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
     let token = new_token().map_err(StartError::Io)?;
     write_host_info(&dir, &HostInfo { proto: PROTO, pid, token: token.clone(), started_at: now_iso(), version: opts.version.clone() })?;
     let server = Server::new(host.clone(), log.clone(), token, opts.version.clone());
-    let _ = log.append(None, "host.started", json!({ "pid": pid, "version": opts.version }));
+    // Sessions the last host died with are closed in the log before this one says it started.
+    let reconciled = log.reconcile();
+    let _ = log.append(None, "host.started", json!({ "pid": pid, "version": opts.version, "reconciled": reconciled.len() }));
     let stop_watch = Arc::new(AtomicBool::new(false));
     let watch = spawn_watch(host.clone(), log.clone(), AgentWatcher::new(opts.claude_dirs.clone(), opts.project_dirs.clone()), Duration::from_secs(3), stop_watch.clone());
     let s = server.clone();

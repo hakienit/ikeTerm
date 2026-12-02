@@ -32,13 +32,14 @@ import { SettingsPage } from "@/components/settings/SettingsPage";
 import type { Section } from "@/components/settings/sections";
 import { QuitDialog } from "@/components/QuitDialog";
 import { RenameDialog } from "@/components/RenameDialog";
+import { HostLostBanner } from "@/components/HostLostBanner";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { AgentsBoard } from "@/components/AgentsBoard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Toaster } from "@/components/Toaster";
 import { toast } from "@/lib/toast";
 import { tr, useLang } from "@/lib/i18n";
-import { freshCommand, isClaudeCommand } from "@/lib/session";
+import { freshCommand, isClaudeCommand, resumeCommand } from "@/lib/session";
 import { bracketedPaste, submitPrompt } from "@/lib/paste";
 import { autoName } from "@/lib/workspaceName";
 import { useGateRules } from "@/lib/useGateRules";
@@ -391,6 +392,21 @@ export default function App() {
   /** Esc interrupts the turn that Claude Code is on and keeps the tab and the session. ponytail: background commands it started keep running. Kill the process tree if people need that. */
   function stopAgent(id: string) {
     invoke("pty_write", { id, data: "\x1b" }).catch((e) => setError(String(e)));
+  }
+
+  /** The host was lost and is connected again: every tab starts again, Claude tabs resuming their session, as the Reopen button does. */
+  function recoverTabs() {
+    setTabs((prev) =>
+      prev.map((t) => ({
+        ...t,
+        exited: false,
+        stopping: false,
+        pid: null,
+        host: undefined,
+        command: resumeCommand({ command: t.command, sessionId: t.sessionId ?? null }),
+        run: t.run + 1,
+      })),
+    );
   }
 
   async function closeTab(id: string) {
@@ -1306,6 +1322,7 @@ export default function App() {
               busyCount={busyCount}
             />
             <UpdateBanner busyCount={busyCount} />
+            <HostLostBanner onRecover={recoverTabs} />
             {untested && (
               <Alert className="rounded-none">
                 <AlertDescription>

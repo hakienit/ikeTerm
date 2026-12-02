@@ -390,6 +390,27 @@ mod log {
     }
 
     #[test]
+    fn a_session_left_open_by_a_dead_host_is_reconciled_once() {
+        let (d, now) = (dir("reconcile"), clock(at(2026, 12, 2)));
+        let log = open(&d, Limits::default(), &now);
+        log.append(Some("a"), "session.spawned", json!({})).unwrap();
+        log.append(Some("b"), "session.spawned", json!({})).unwrap();
+        log.append(Some("b"), "session.exited", json!({})).unwrap();
+        log.append(None, "agent.status", json!({})).unwrap();
+        log.close();
+        // the next host
+        let log = open(&d, Limits::default(), &now);
+        assert_eq!(log.reconcile(), vec!["a".to_string()]);
+        let l = lines(&d, "2026-12-02");
+        let r = l.last().unwrap();
+        assert_eq!((r["type"].as_str(), r["session"].as_str(), r["data"]["reason"].as_str()), (Some("state.reconciled"), Some("a"), Some("host_restarted")));
+        // a third host finds nothing left open
+        log.close();
+        assert!(open(&d, Limits::default(), &now).reconcile().is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn what_was_written_is_synced_and_the_log_can_be_closed() {
         let (d, now) = (dir("sync"), clock(at(2026, 12, 2)));
         let log = open(&d, Limits::default(), &now);

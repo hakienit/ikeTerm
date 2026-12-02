@@ -220,6 +220,26 @@ pub fn init(link: &HostLink, wanted: bool, dir: &Path, exe: &Path, emit: Arc<dyn
     }
 }
 
+/// After the host was lost: connects again, starting a new host when none runs (a host that still runs is simply joined, and its
+/// sessions are attached to by the next `pty_spawn` of the same id).
+pub fn recover(link: &HostLink, dir: &Path, exe: &Path, emit: Arc<dyn Emit>) -> Result<(), String> {
+    let client = ensure_host(dir, exe).map_err(failed)?;
+    link.set(State_::Host(LinkCore::start(client, emit, true)));
+    Ok(())
+}
+
+/// The page's Recover button on the lost-host banner.
+#[tauri::command]
+pub async fn host_recover(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (dir, exe) = (crate::state::data_dir(&app)?, std::env::current_exe().map_err(|e| e.to_string())?);
+        let link = tauri::Manager::state::<HostLink>(&app);
+        recover(&link, &dir, &exe, Arc::new(app.clone()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostStatus {

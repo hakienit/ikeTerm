@@ -316,7 +316,7 @@ Hành vi đã chốt khi viết:
 - `tail(since, limit)` đọc từ file mới nhất lùi lại và dừng ở file đầu tiên chạm tới `since`, nên không đọc cả 200 MB.
 - Dọn file khi mở và mỗi khi đổi ngày. Lỗi ghi (đĩa đầy) không làm host dừng: đếm số sự kiện mất (`lost`) và báo một lần ra `host.log`.
 - `agent.status` ghi một lần mỗi khi trạng thái đổi (kèm `waitingFor` và id phiên Claude), bỏ qua phiên không có file trạng thái của Claude Code, và quên phiên đã thoát để lần chạy sau cùng id được ghi lại.
-- Chưa có: `host.started`, `host.stopping`, `host.stopped`, `state.reconciled` (host ghi ở W4, W8).
+- `host.started`, `host.stopping`, `host.stopped` có từ W4; `state.reconciled` thêm ở W8.
 
 Sửa sau khi CI Windows báo lỗi ở W2 (2026-12-02): trên Windows, đoạn đầu của đầu ra có câu hỏi `ESC[6n` bị bỏ khỏi phần phát lại, nên độ dài văn bản không còn bằng độ dài byte; hai test dùng độ dài văn bản làm vị trí tiếp theo đã sai. Sửa gốc ở hợp đồng: sự kiện `output` có thêm `end`; máy khách (và test) dùng `end` làm vị trí tiếp theo.
 
@@ -387,3 +387,18 @@ Quyết định của người dùng trước khi làm:
 Mã: `RunEvent::ExitRequested { code: None }` (⌘Q, đóng cửa sổ cuối) gọi `pty_host::quit_step(quitAction, số phiên chạy)`: `Quit{keep}` thì cho thoát, `Ask` thì `prevent_exit` và phát `quit-requested` (id các phiên) tới trang. `QuitDialog` trả lời bằng lệnh `quit_app(keep)` (đặt cờ giữ rồi `app.exit(0)`, mang mã nên không hỏi lại); ô nhớ ghi `quitAction` qua `save_config` trước. `on_exit` chỉ dừng phiên khi không có cờ giữ; thay hành vi tạm của W5. Phiên được giữ thì host sống tiếp (tự thoát sau 10 phút khi không còn phiên), mở lại app gắn vào như W6.
 
 Kiểm: test đơn vị `quit_step`, e2e hộp thoát (Hủy không thoát, Dừng tất cả, Giữ chạy nền + nhớ ghi `quitAction`) và công tắc Settings; clippy sạch. Chưa kiểm ⌘Q trong app Dev thật.
+
+## 25. Quyết định và kết quả W8 (IKE-95, 2026-12-02)
+
+Quyết định của người dùng trước khi làm:
+- Host chết giữa chừng: **biểu ngữ + nút Khôi phục**, không tự chạy gì khi chưa bấm.
+- Đang dừng: **nhãn "Đang dừng…" trên tab**; quá vài giây mà chưa thoát thì hiện "Chưa dừng được" kèm nút dừng cưỡng bức.
+- Nhật ký: ghi thêm **`state.reconciled`** (các sự kiện `host.started`, `host.stopping`, `host.stopped` đã có từ W4).
+
+Mã:
+- Host: `EventLog::reconcile` đọc 20 000 sự kiện cuối; phiên có `session.spawned` mà không có `session.exited` hay `state.reconciled` sau đó là phiên chết cùng host trước, nên ghi `state.reconciled { was: "running", observed: "exited", reason: "host_restarted" }` rồi mới ghi `host.started` (có thêm `reconciled: <số phiên>`). Phiên cũ hơn 20 000 sự kiện bị bỏ sót (ghi chú `ponytail:` trong mã).
+- Desktop: `pty_host::recover` + lệnh `host_recover` nối lại host (mở host mới khi không có; host còn sống thì chỉ nối, phiên cùng `id` được gắn lại khi spawn). Test tiến trình thật: giết host bằng `kill -9`, `recover` cho host mới, spawn lại cùng `id`, nhật ký có `state.reconciled`.
+- Trang: `HostLostBanner` nghe `host-lost`; Khôi phục gọi `host_recover` rồi `recoverTabs` chạy lại mọi tab (Claude `--resume`, shell mới). Tab dựng lại từ `session.json` giờ giữ `sessionId` (trước đó mất khi gắn vào phiên host đang chạy).
+- Tab nghe `pty-state:<id>`: `desired=stopped` mà chưa `exited` thì `Tab.stopping`, hiện nhãn `Đang dừng…`; sau 6 giây hiện nút dừng cưỡng bức (gửi lại `pty_kill`); `pty-exit` xóa nhãn.
+
+Kiểm: test đơn vị `reconcile`, test tiến trình thật khôi phục, 2 e2e mới (biểu ngữ + khôi phục, nhãn dừng + dừng cưỡng bức); clippy sạch.

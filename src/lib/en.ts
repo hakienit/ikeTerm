@@ -59,6 +59,11 @@ export const en: Record<string, string> = {
   "Giữ chạy nền thì host vẫn chạy chúng sau khi thoát; mở lại app sẽ gắn vào tiếp.":
     "If kept, the host keeps running them after the app quits; opening the app again attaches to them.",
   "Nhớ lựa chọn này": "Remember this choice",
+  "Host mất kết nối, các terminal đã dừng.": "The host lost its connection; the terminals stopped.",
+  "Khôi phục": "Recover",
+  "Đang dừng…": "Stopping…",
+  "Terminal chưa thoát sau vài giây. Gửi lại lệnh dừng.": "The terminal has not exited after a few seconds. Send the stop again.",
+  "Chưa dừng được, dừng cưỡng bức": "Not stopped, force stop",
   "Chạy terminal qua host (thử nghiệm)": "Run terminals through the host (experimental)",
   "Terminal chạy trong một tiến trình riêng của ikeTerm. Áp dụng khi mở lại app. Bản Dev mặc định bật.":
     "Terminals run in a process of their own, apart from this app. Applies when the app is opened again. The Dev app has it on by default.",

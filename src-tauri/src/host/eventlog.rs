@@ -201,6 +201,26 @@ impl EventLog {
         found
     }
 
+    /// Closes the books on sessions an earlier host left open: one that was spawned and never exited or reconciled died with its host.
+    /// Writes `state.reconciled` for each and returns their ids. Only the last 20 000 events are read. ponytail: a session older than
+    /// that is missed; add a persistent open-sessions list if a host ever lives that long under heavy `agent.status` traffic.
+    pub fn reconcile(&self) -> Vec<String> {
+        let next = self.state.lock().unwrap().next_seq;
+        let mut open: Vec<String> = Vec::new();
+        for ev in self.tail(next.saturating_sub(20_000), u32::MAX) {
+            let Some(id) = ev["session"].as_str() else { continue };
+            match ev["type"].as_str() {
+                Some("session.spawned") if !open.iter().any(|s| s == id) => open.push(id.to_string()),
+                Some("session.exited" | "state.reconciled") => open.retain(|s| s != id),
+                _ => {}
+            }
+        }
+        for id in &open {
+            let _ = self.append(Some(id), "state.reconciled", json!({ "was": "running", "observed": "exited", "reason": "host_restarted" }));
+        }
+        open
+    }
+
     /// Deletes files older than the retention, then the oldest files while the folder is over its size cap. The file of today stays.
     /// Returns how many files went.
     pub fn prune(&self) -> usize {
