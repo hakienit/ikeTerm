@@ -754,8 +754,9 @@ mod tests {
         wait_for("the run to end", || last_run(&t, &task.id).observed == ExecutionObserved::Exited);
         let got = last_run(&t, &task.id);
         assert_eq!(got.outcome, Some(RunOutcome::Cancelled));
-        assert_eq!(state(&t, &task.id), TaskObserved::Failed, "a run cancelled under an active Task failed it, as a terminal run killed did");
-        assert!(!t.host.any_running());
+        // the Task follows the Execution a moment after it is written (the adapter's thread does both), so it is waited for
+        wait_for("the Task to follow", || state(&t, &task.id) == TaskObserved::Failed);
+        wait_for("the host to be idle", || !t.host.any_running());
         // cancelling the Task cancels its run and the Task stays cancelled when the run ends
         let again = start_fake(&t, &task.id).unwrap();
         wait_for("the second run", || last_run(&t, &task.id).observed == ExecutionObserved::Running);
