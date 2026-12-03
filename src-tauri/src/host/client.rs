@@ -37,17 +37,30 @@ pub struct HostClient {
 }
 
 impl HostClient {
-    /// Connects to the host of `dir` and says `hello` with the token in its `host.json`.
+    /// Connects to the host of `dir` and says `hello` with the token in its `host.json`. A host that takes the connection and never
+    /// answers is given 15 seconds.
     pub fn connect(dir: &Path) -> Result<HostClient, ClientError> {
+        Self::connect_within(dir, Duration::from_secs(15))
+    }
+
+    /// `connect`, with the time the host has to answer the hello. A socket has no read timeout here, so the read is made on a thread that
+    /// is left behind when the time is up (it ends when the connection does): a host that is stuck must not hold whoever asks, for ever.
+    pub fn connect_within(dir: &Path, answer_within: Duration) -> Result<HostClient, ClientError> {
         let info = read_host_info(dir).ok_or_else(|| ClientError::NoHost("no host.json".into()))?;
         let stream = transport::connect(dir).map_err(|e| ClientError::NoHost(e.to_string()))?;
         let stream = Arc::new(stream);
         let hello = Request { id: 1, cmd: Command::Hello(Hello { proto: PROTO, token: info.token, client: "desktop".into(), version: env!("CARGO_PKG_VERSION").into() }) };
         write_frame(&mut &*stream, &Frame::Req(hello)).map_err(|e| ClientError::Io(e.to_string()))?;
-        let reply = match read_frame(&mut &*stream) {
-            Ok(Some(Frame::Res(r))) => r,
-            Ok(_) => return Err(ClientError::Io("the host did not answer the hello".into())),
-            Err(e) => return Err(ClientError::Io(e.to_string())),
+        let (tx, rx) = mpsc::channel();
+        let first = stream.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_frame(&mut &*first));
+        });
+        let reply = match rx.recv_timeout(answer_within) {
+            Ok(Ok(Some(Frame::Res(r)))) => r,
+            Ok(Ok(_)) => return Err(ClientError::Io("the host did not answer the hello".into())),
+            Ok(Err(e)) => return Err(ClientError::Io(e.to_string())),
+            Err(_) => return Err(ClientError::Io("the host did not answer the hello in time".into())),
         };
         if !reply.ok {
             return Err(ClientError::Rejected(reply.error.unwrap_or(ErrorBody { code: ErrorCode::Internal, message: "refused".into(), host_proto: None })));

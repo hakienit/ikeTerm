@@ -1054,4 +1054,20 @@ mod service {
         assert_eq!(rt.task_watchers(), 0, "no watcher is left for a connection that is gone");
         open_until_down(&d, rt);
     }
+
+    #[test]
+    fn a_host_that_takes_the_connection_and_never_answers_does_not_hold_the_client_for_ever() {
+        let d = dir("stuck");
+        std::fs::create_dir_all(&d).unwrap();
+        // a listener that nobody serves: the connection is taken, the hello is never read
+        let _listener = super::super::transport::listen(&d).unwrap();
+        crate::host_proto::auth::write_host_info(&d, &HostInfo { proto: PROTO, pid: std::process::id(), token: "t".repeat(32), started_at: "x".into(), version: "x".into() }).unwrap();
+        let started = Instant::now();
+        match HostClient::connect_within(&d, Duration::from_millis(800)) {
+            Err(ClientError::Io(m)) => assert!(m.contains("in time"), "{m}"),
+            other => panic!("expected a timeout: {:?}", other.map(|_| ())),
+        }
+        assert!(started.elapsed() < Duration::from_secs(5), "it gave up after about the time given");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
