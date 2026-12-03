@@ -115,3 +115,19 @@ Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → QA. Mỗi gói hỏi spec 
 - **Dữ liệu cũ:** migration 3 chỉ cộng cột (`runtime`, `mode`, `runtime_session`, `cost_usd`, `turns`, `result`, `denied`); `claude_session` giữ nguyên; `Execution.runtime_session` đọc `COALESCE(runtime_session, claude_session)`; hàng cũ đọc ra `runtime = terminal`, `mode = terminal`. Một Execution từ host cũ (không có các trường mới) đọc ra như vậy.
 - **Bảo đảm của hợp đồng (làm ở `Registry::start`, nên mọi adapter đều có):** đúng một `Finished` và là sự kiện cuối; sự kiện sau `Finished` bị bỏ; adapter buông sink mà chưa nói run kết thúc thế nào (luồng chết, tiến trình biến mất) thì sink nói `Failed`; lỗi `start` không để lại sự kiện nào; yêu cầu so với `caps` (chế độ, `resume`) trước khi chạy gì.
 
+## 10. Quyết định thêm khi làm W2 (hỏi người dùng 2026-12-03)
+
+- **Tiếp lượt:** `execution.start` nhận `resume: "last"` (host lấy `runtime_session` của lần chạy gần nhất cùng runtime; không có thì `invalid_args`; giá trị khác `"last"` cũng `invalid_args`) và `prompt` tuỳ chọn, chỉ cho lần chạy này, **không lưu** (`Task.prompt` giữ nguyên).
+- **Hết hạn mức:** Task `failed`; Execution ghi `outcome = limit_reached`, `limit_kind` và `limit_resets_at` (nếu runtime nói). Không thêm trạng thái Task mới.
+- **Lý do thất bại:** cột `failure` công khai (câu ngắn do adapter tự viết, không trích văn bản của agent, cắt 200 byte), có trong push và nhật ký.
+- **Thêm theo thiết kế (không phải câu hỏi):**
+  - Migration 4 cộng cột `outcome`, `failure`, `limit_kind`, `limit_resets_at`, `run_phase`.
+  - `ExecutionStart`: `session`, `cols`, `rows`, `argv` thành tuỳ chọn (cần khi `runtime` vắng hoặc `terminal`, như Phase 1); thêm `runtime`, `mode` (mặc định `headless`), `model`, `permissions`, `limits`, `resume`, `prompt`, `account`.
+  - `hello` thêm cap `runtime` và `runtimes`. `ensure_host` giữ host chỉ khi nó có cap `runtime` (host 0.0.10 rảnh được thay).
+  - Run của runtime có phiên tên `run:<execution id>`, không nằm trong `list` của host.
+  - Kết quả Task theo `outcome` khi có (`succeeded` là `succeeded`; mọi kết thúc khác, kể cả `cancelled` dưới một Task còn hoạt động, là `failed`), theo mã thoát khi không có (run terminal).
+  - Sự kiện mới: `execution.state`, `execution.usage`, `execution.tool_denied`, `execution.limit`. Nhật ký giữ trạng thái, số, tên công cụ bị từ chối và `failure`; không có kết quả, prompt hay văn bản của agent.
+  - Host có run đang chạy **không rảnh** (không tự thoát sau thời hạn rảnh) và `shutdown` kill huỷ các run (qua adapter) trước khi dừng terminal.
+  - Một Task một run tại một thời điểm (`exists`), như Phase 1.
+  - Lỗi sau khi Execution đã tạo (kịch bản sai, adapter không chạy được) kết thúc Execution `failed` kèm lý do, không bỏ rơi Execution `starting`.
+

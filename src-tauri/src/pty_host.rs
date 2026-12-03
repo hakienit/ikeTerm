@@ -166,14 +166,15 @@ impl LinkCore {
     pub fn execution_start(&self, task: &str, session: &str, cols: u16, rows: u16, l: &Launch, claude_session: Option<String>) -> Result<Execution, String> {
         let start = ExecutionStart {
             task: task.to_string(),
-            session: session.to_string(),
-            cols,
-            rows,
+            session: Some(session.to_string()),
+            cols: Some(cols),
+            rows: Some(rows),
             argv: l.argv.clone(),
             cwd: Some(l.cwd.to_string_lossy().into_owned()),
             env: l.env.clone(),
             env_remove: l.env_remove.clone(),
             claude_session,
+            ..Default::default()
         };
         self.tasks()?.call::<ExecutionOk>(Command::ExecutionStart(start)).map(|o| o.execution).map_err(failed)
     }

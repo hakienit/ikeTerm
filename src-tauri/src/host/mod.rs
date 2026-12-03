@@ -47,6 +47,8 @@ pub struct Host {
     observer: Arc<dyn Observer>,
     ring_cap: usize,
     stopping: std::sync::atomic::AtomicBool,
+    /// Runs of a runtime that are going (Phase 2). They are not sessions, but a host with one is not idle and has something to lose.
+    runs: std::sync::atomic::AtomicUsize,
 }
 
 fn error(code: ErrorCode, message: impl Into<String>) -> ErrorBody {
@@ -59,7 +61,7 @@ fn valid_id(id: &str) -> bool {
 
 impl Host {
     pub fn new(observer: Arc<dyn Observer>, ring_cap: usize) -> Host {
-        Host { sessions: Mutex::new(HashMap::new()), observer, ring_cap, stopping: std::sync::atomic::AtomicBool::new(false) }
+        Host { sessions: Mutex::new(HashMap::new()), observer, ring_cap, stopping: std::sync::atomic::AtomicBool::new(false), runs: std::sync::atomic::AtomicUsize::new(0) }
     }
 
     fn get(&self, id: &str) -> Result<Arc<Session>, ErrorBody> {
@@ -129,9 +131,21 @@ impl Host {
         self.sessions.lock().unwrap().get(session).is_some_and(|s| s.observed() != Observed::Exited)
     }
 
-    /// True when some session is still running.
+    /// True when some session is still running, or a run of a runtime is going.
     pub fn any_running(&self) -> bool {
-        self.sessions.lock().unwrap().values().any(|s| s.observed() != Observed::Exited)
+        self.runs_going() > 0 || self.sessions.lock().unwrap().values().any(|s| s.observed() != Observed::Exited)
+    }
+
+    pub fn run_started(&self) {
+        self.runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn run_ended(&self) {
+        let _ = self.runs.try_update(std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed, |n| n.checked_sub(1));
+    }
+
+    pub fn runs_going(&self) -> usize {
+        self.runs.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Asks every running session to stop and waits for them, up to `timeout`. True when none is left running.

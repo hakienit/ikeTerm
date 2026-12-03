@@ -5,13 +5,17 @@
 //! client: it follows from the Task's `desired` and its latest Execution (`observe`). `execution.start` is W4; the rules it needs
 //! (`update_execution`) are here.
 use super::eventlog::EventLog;
+use super::runtime::{Limits, Outcome, Permissions, Registry, RunEvent, RunHandle, RunRequest, RunSink, RunState, RuntimeError};
 use super::store::{ExecutionPatch, Store};
 use super::time::now_iso;
 use super::{valid_id, Host, Observer};
 use crate::host_proto::*;
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 pub struct Tasks {
     store: Store,
@@ -20,6 +24,32 @@ pub struct Tasks {
     watchers: Mutex<Vec<Sender<Event>>>,
     /// One `execution.start` at a time, so two for the same Task cannot both pass the "none runs" check.
     starting: Mutex<()>,
+    /// The runtimes an Execution can be run on (Phase 2).
+    registry: Registry,
+    /// The runs of a runtime that are going, by Execution id, to cancel them. A terminal run is a host session and is not here.
+    runs: Mutex<HashMap<String, Arc<dyn RunHandle>>>,
+    /// This `Tasks`, for the sinks it gives the adapters (they outlive the call that made them).
+    me: Weak<Tasks>,
+}
+
+/// What an adapter says a run does, brought to the Execution of the run. It holds the Task machinery weakly: a host that ends does not wait
+/// for an adapter's thread.
+struct Bridge {
+    tasks: Weak<Tasks>,
+    execution: String,
+    done: AtomicBool,
+}
+
+impl RunSink for Bridge {
+    fn event(&self, e: RunEvent) {
+        let finished = matches!(e, RunEvent::Finished { .. });
+        if let Some(t) = self.tasks.upgrade() {
+            t.run_event(&self.execution, e);
+        }
+        if finished {
+            self.done.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 /// The host's observer: the event log hears every session event as before, and the Tasks hear the two that matter to an Execution,
@@ -79,24 +109,35 @@ fn from_store(message: String) -> ErrorBody {
 }
 
 /// Where a Task stands. A cancelled Task is cancelled. Otherwise the latest Execution decides: running while it runs, `succeeded` when it
-/// exited with code 0, `failed` when it exited with another code (or none) or was lost. No Execution: `new`.
+/// exited with code 0 (a run of a runtime: ended `succeeded`), `failed` for any other end (a cancelled run, a limit reached, another exit
+/// code, none) or when it was lost. No Execution: `new`.
 pub fn observe(desired: TaskDesired, executions: &[Execution]) -> TaskObserved {
     if desired == TaskDesired::Cancelled {
         return TaskObserved::Cancelled;
     }
     match executions.iter().max_by_key(|e| e.attempt) {
         None => TaskObserved::New,
-        Some(e) => match (e.observed, e.exit_code) {
-            (ExecutionObserved::Starting | ExecutionObserved::Running, _) => TaskObserved::Running,
-            (ExecutionObserved::Exited, Some(0)) => TaskObserved::Succeeded,
-            (ExecutionObserved::Exited | ExecutionObserved::Lost, _) => TaskObserved::Failed,
+        Some(e) => match (e.observed, e.outcome, e.exit_code) {
+            (ExecutionObserved::Starting | ExecutionObserved::Running, _, _) => TaskObserved::Running,
+            // a run of a runtime says how it ended; a terminal run has the exit code to say
+            (ExecutionObserved::Exited, Some(RunOutcome::Succeeded), _) | (ExecutionObserved::Exited, None, Some(0)) => TaskObserved::Succeeded,
+            (ExecutionObserved::Exited | ExecutionObserved::Lost, _, _) => TaskObserved::Failed,
         },
     }
 }
 
 impl Tasks {
     pub fn new(store: Store, log: Arc<EventLog>, host: Arc<Host>) -> Arc<Tasks> {
-        Arc::new(Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()) })
+        Tasks::with_registry(store, log, host, Registry::standard())
+    }
+
+    pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), me: me.clone() })
+    }
+
+    /// The runtimes `execution.start` can name, for `hello`.
+    pub fn runtimes(&self) -> Vec<String> {
+        self.registry.kinds().into_iter().map(String::from).collect()
     }
 
     pub fn watching(&self) -> usize {
@@ -112,9 +153,23 @@ impl Tasks {
 
     /// Log and push one change. The log entry holds ids, states and the title, never the prompt.
     fn announce(&self, kind: &str, task: &Task, execution: Option<&Execution>) {
+        self.announce_with(kind, task, execution, None);
+    }
+
+    /// `announce`, with one more thing for the log entry of an Execution (the name of a tool that was refused).
+    fn announce_with(&self, kind: &str, task: &Task, execution: Option<&Execution>, extra: Option<(&str, Value)>) {
         let mut data = json!({ "task": task.id, "title": task.title, "desired": task.desired, "observed": task.observed });
         if let Some(e) = execution {
-            data["execution"] = json!({ "id": e.id, "attempt": e.attempt, "desired": e.desired, "observed": e.observed, "exitCode": e.exit_code });
+            // What the log keeps of a run: states, numbers, tool names and the adapter's own short reason. Never the prompt, the final
+            // text or anything the agent wrote.
+            data["execution"] = json!({
+                "id": e.id, "attempt": e.attempt, "desired": e.desired, "observed": e.observed, "exitCode": e.exit_code,
+                "runtime": e.runtime, "mode": e.mode, "outcome": e.outcome, "failure": e.failure, "costUsd": e.cost_usd, "turns": e.turns,
+                "phase": e.run_phase, "limit": e.limit_kind, "limitResetsAt": e.limit_resets_at,
+            });
+            if let Some((k, v)) = extra {
+                data["execution"][k] = v;
+            }
         }
         let _ = self.log.append(execution.map(|e| e.session.as_str()), kind, data);
         // Without the prompt: it can be large, and a push goes to every watcher; `task.get` has it.
@@ -195,8 +250,13 @@ impl Tasks {
     fn stop(&self, task: &Task, e: &Execution) -> Result<(), ErrorBody> {
         self.store.execution_update(&e.id, &ExecutionPatch { desired: Some(ExecutionDesired::Stopped), ..Default::default() }).map_err(from_store)?;
         let stopping = self.execution(&e.id)?;
-        // The session may be gone already (it ended, or the host restarted): then there is nothing to kill, and W4's reconcile settles it.
-        let _ = self.host.kill(&e.session);
+        // The session may be gone already (it ended, or the host restarted): then there is nothing to kill, and the next start settles it.
+        // A run of a runtime is cancelled through its adapter, and ends when the adapter says so.
+        if e.runtime == "terminal" {
+            let _ = self.host.kill(&e.session);
+        } else if let Some(h) = self.runs.lock().unwrap().get(&e.id) {
+            h.cancel();
+        }
         self.announce("execution.stop_requested", task, Some(&stopping));
         Ok(())
     }
@@ -205,25 +265,42 @@ impl Tasks {
     /// A cancelled Task does not run, and a Task with an Execution that has not ended answers `exists`: a Task has one run at a time.
     /// A Task that failed or succeeded can run again; its attempt goes up.
     pub fn start(&self, a: &ExecutionStart) -> Result<Execution, ErrorBody> {
-        if !valid_id(&a.session) || a.cols == 0 || a.rows == 0 || a.argv.is_empty() {
-            return Err(err(ErrorCode::InvalidArgs, "a session id of letters, digits and - _ . : (1 to 128), a size above zero and a command"));
-        }
         if a.claude_session.as_ref().is_some_and(|c| c.len() > super::store::SESSION_MAX) {
             return Err(err(ErrorCode::InvalidArgs, "the Claude session id is too long"));
         }
-        let _one_at_a_time = self.starting.lock().unwrap();
-        let task = self.task(&a.task)?;
+        match a.runtime.as_deref() {
+            None | Some("terminal") => self.start_terminal(a),
+            Some(runtime) => self.start_run(a, runtime),
+        }
+    }
+
+    /// The Task a run may start for: it exists, it is not cancelled, and none of its runs is going.
+    fn startable(&self, id: &str) -> Result<Task, ErrorBody> {
+        let task = self.task(id)?;
         if task.desired == TaskDesired::Cancelled {
             return Err(err(ErrorCode::InvalidArgs, format!("task {} is cancelled", task.id)));
         }
         if self.store.executions_of(&task.id).map_err(from_store)?.iter().any(|e| matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running)) {
             return Err(err(ErrorCode::Exists, format!("task {} is already running", task.id)));
         }
-        // A session that ended but whose end is not yet recorded on its run still has an open run: the id is not free.
-        if self.host.is_running(&a.session) || self.store.execution_open_on(&a.session).map_err(from_store)?.is_some() {
-            return Err(err(ErrorCode::Exists, format!("session {} is running", a.session)));
+        Ok(task)
+    }
+
+    /// A run on a host session, as Phase 1 ran it.
+    fn start_terminal(&self, a: &ExecutionStart) -> Result<Execution, ErrorBody> {
+        let (Some(session), Some(cols), Some(rows)) = (a.session.as_deref(), a.cols, a.rows) else {
+            return Err(err(ErrorCode::InvalidArgs, "a terminal run needs a session, a size and a command"));
+        };
+        if !valid_id(session) || cols == 0 || rows == 0 || a.argv.is_empty() {
+            return Err(err(ErrorCode::InvalidArgs, "a session id of letters, digits and - _ . : (1 to 128), a size above zero and a command"));
         }
-        let e = self.store.execution_create(&task.id, &a.session).map_err(from_store)?;
+        let _one_at_a_time = self.starting.lock().unwrap();
+        let task = self.startable(&a.task)?;
+        // A session that ended but whose end is not yet recorded on its run still has an open run: the id is not free.
+        if self.host.is_running(session) || self.store.execution_open_on(session).map_err(from_store)?.is_some() {
+            return Err(err(ErrorCode::Exists, format!("session {session} is running")));
+        }
+        let e = self.store.execution_create(&task.id, session).map_err(from_store)?;
         // From here on the run exists: whatever goes wrong before a session runs it ends the run, so it is never left `starting`.
         let spawn_it = || -> Result<(), ErrorBody> {
             if a.claude_session.is_some() {
@@ -233,7 +310,7 @@ impl Tasks {
             let task = self.task(&task.id)?;
             self.announce("execution.started", &task, Some(&started));
             self.sync_task(&task.id)?;
-            let spawn = Spawn { session: a.session.clone(), cols: a.cols, rows: a.rows, argv: a.argv.clone(), cwd: a.cwd.clone(), env: a.env.clone(), env_remove: a.env_remove.clone() };
+            let spawn = Spawn { session: session.to_string(), cols, rows, argv: a.argv.clone(), cwd: a.cwd.clone(), env: a.env.clone(), env_remove: a.env_remove.clone() };
             self.host.spawn(&spawn).map(|_| ())
         };
         if let Err(failure) = spawn_it() {
@@ -243,6 +320,157 @@ impl Tasks {
         }
         // `session.running` came through the hooks while `spawn` ran.
         self.execution(&e.id)
+    }
+
+    /// A run of a runtime: a new Execution that the adapter of `runtime` runs in the Task's folder with the Task's prompt (or the one given for
+    /// this run). The adapter says what happens as events, which `run_event` brings to the Execution; the Execution ends when it says
+    /// `Finished`. Nothing here is a host session.
+    fn start_run(&self, a: &ExecutionStart, runtime: &str) -> Result<Execution, ErrorBody> {
+        let mode = a.mode.unwrap_or(RunMode::Headless);
+        if mode == RunMode::Terminal {
+            return Err(err(ErrorCode::InvalidArgs, "a run of a runtime is headless or interactive"));
+        }
+        let caps = self.registry.caps(runtime).ok_or_else(|| err(ErrorCode::InvalidArgs, format!("no runtime {runtime}")))?;
+        if !caps.modes.contains(&mode) {
+            return Err(err(ErrorCode::InvalidArgs, format!("the {runtime} runtime does not run in {} mode", mode.as_str())));
+        }
+        if a.resume.as_deref().is_some_and(|r| r != "last") {
+            return Err(err(ErrorCode::InvalidArgs, "resume is \"last\""));
+        }
+        if a.prompt.as_ref().is_some_and(|p| p.len() > super::store::PROMPT_MAX) {
+            return Err(err(ErrorCode::InvalidArgs, "the prompt is too long"));
+        }
+        let _one_at_a_time = self.starting.lock().unwrap();
+        let task = self.startable(&a.task)?;
+        let resume = match a.resume {
+            None => None,
+            Some(_) => Some(
+                self.store
+                    .executions_of(&task.id)
+                    .map_err(from_store)?
+                    .into_iter()
+                    .rev()
+                    .find(|e| e.runtime == runtime && e.runtime_session.is_some())
+                    .and_then(|e| e.runtime_session)
+                    .ok_or_else(|| err(ErrorCode::InvalidArgs, format!("task {} has no earlier {runtime} run to go on from", task.id)))?,
+            ),
+        };
+        let e = self.store.execution_create_with(&task.id, "", runtime, mode).map_err(from_store)?;
+        let started = self.execution(&e.id)?;
+        self.announce("execution.started", &task, Some(&started));
+        self.sync_task(&task.id)?;
+        let perms = a.permissions.clone().unwrap_or_default();
+        let limits = a.limits.clone().unwrap_or_default();
+        let mut req = RunRequest::new(&e.id, a.cwd.as_deref().unwrap_or(&task.cwd), a.prompt.as_deref().unwrap_or(&task.prompt), mode);
+        req.model = a.model.clone();
+        req.permissions = Permissions { mode: perms.mode, allow: perms.allow, deny: perms.deny };
+        req.limits = Limits { max_turns: limits.max_turns, max_budget_usd: limits.max_budget_usd };
+        req.resume = resume;
+        req.account = a.account.clone();
+        req.env = a.env.clone();
+        req.env_remove = a.env_remove.clone();
+        self.host.run_started();
+        let bridge = Arc::new(Bridge { tasks: self.me.clone(), execution: e.id.clone(), done: AtomicBool::new(false) });
+        match self.registry.start(runtime, req, bridge.clone()) {
+            Ok(handle) => {
+                // an adapter may have finished before it returned: then there is nothing left to cancel
+                if !bridge.done.load(Ordering::Relaxed) {
+                    self.runs.lock().unwrap().insert(e.id.clone(), handle);
+                    // ...or it finished between the look and the insert
+                    if bridge.done.load(Ordering::Relaxed) {
+                        self.runs.lock().unwrap().remove(&e.id);
+                    }
+                }
+                self.execution(&e.id)
+            }
+            Err(failure) => {
+                // Nothing started and nothing will be said: the run ends here, failed, with the reason.
+                self.run_ended(&e.id, Outcome::Failed(failure.to_string()), None, None);
+                Err(match failure {
+                    RuntimeError::Spawn(m) | RuntimeError::Unavailable(m) => err(ErrorCode::SpawnFailed, m),
+                    RuntimeError::Invalid(m) => err(ErrorCode::InvalidArgs, m),
+                })
+            }
+        }
+    }
+
+    /// What an adapter says about a run, brought to its Execution. An Execution that has ended hears nothing more (a late event of an
+    /// adapter, or of a run that was lost).
+    fn run_event(&self, id: &str, event: RunEvent) {
+        if let RunEvent::Finished { outcome, result, exit_code } = event {
+            return self.run_ended(id, outcome, result, exit_code);
+        }
+        let Ok(e) = self.execution(id) else { return };
+        if !matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running) {
+            return;
+        }
+        let (patch, kind, extra) = match event {
+            RunEvent::Started { runtime_session, .. } => (
+                ExecutionPatch { observed: Some(ExecutionObserved::Running), runtime_session, run_phase: Some(RunPhase::Running), ..Default::default() },
+                "execution.running",
+                None,
+            ),
+            RunEvent::State(s) => (
+                ExecutionPatch {
+                    run_phase: Some(match s {
+                        RunState::Running => RunPhase::Running,
+                        RunState::Waiting => RunPhase::Waiting,
+                        RunState::Idle => RunPhase::Idle,
+                    }),
+                    ..Default::default()
+                },
+                "execution.state",
+                None,
+            ),
+            RunEvent::ToolDenied { tool } => {
+                let mut denied = e.denied.clone();
+                denied.push(tool.clone());
+                (ExecutionPatch { denied: Some(denied), ..Default::default() }, "execution.tool_denied", Some(("tool", Value::String(tool))))
+            }
+            RunEvent::Usage { cost_usd, turns } => (ExecutionPatch { cost_usd: Some(cost_usd), turns: Some(turns), ..Default::default() }, "execution.usage", None),
+            RunEvent::Limit { kind, resets_at } => (ExecutionPatch { limit_kind: Some(kind), limit_resets_at: resets_at, ..Default::default() }, "execution.limit", None),
+            RunEvent::Finished { .. } => return,
+        };
+        let _ = self.update_execution_with(id, &patch, kind, extra);
+    }
+
+    /// A run of a runtime ended: the Execution is `exited` with how it ended, once. Its number is given back to the host.
+    fn run_ended(&self, id: &str, outcome: Outcome, result: Option<String>, exit_code: Option<i32>) {
+        let Ok(e) = self.execution(id) else { return };
+        if !matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running) {
+            return;
+        }
+        self.runs.lock().unwrap().remove(id);
+        let (word, failure) = match outcome {
+            Outcome::Succeeded => (RunOutcome::Succeeded, None),
+            Outcome::Failed(reason) => (RunOutcome::Failed, Some(reason)),
+            Outcome::Cancelled => (RunOutcome::Cancelled, None),
+            Outcome::LimitReached => (RunOutcome::LimitReached, None),
+        };
+        let patch = ExecutionPatch {
+            observed: Some(ExecutionObserved::Exited),
+            outcome: Some(word),
+            failure,
+            result,
+            exit_code,
+            ended_at: Some(now_iso()),
+            clear_phase: true,
+            ..Default::default()
+        };
+        let _ = self.update_execution(id, &patch, "execution.exited");
+        self.host.run_ended();
+    }
+
+    /// Asks every run of a runtime to stop and waits a few seconds for them: what a host does before it ends and takes its terminals down.
+    pub fn cancel_all_runs(&self) {
+        let handles: Vec<Arc<dyn RunHandle>> = self.runs.lock().unwrap().values().cloned().collect();
+        for h in handles {
+            h.cancel();
+        }
+        let end = Instant::now() + Duration::from_secs(5);
+        while self.host.runs_going() > 0 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(25));
+        }
     }
 
     /// The Task's `observed` follows its Executions; written and announced when it changed.
@@ -299,12 +527,16 @@ impl Tasks {
     /// A change to an Execution (its session started, ended, was lost): written, the Task's `observed` follows, both announced.
     /// `kind` is the log word, for example `execution.exited`. Used by W4.
     pub fn update_execution(&self, id: &str, patch: &ExecutionPatch, kind: &str) -> Result<(), ErrorBody> {
+        self.update_execution_with(id, patch, kind, None)
+    }
+
+    fn update_execution_with(&self, id: &str, patch: &ExecutionPatch, kind: &str, extra: Option<(&str, Value)>) -> Result<(), ErrorBody> {
         if !self.store.execution_update(id, patch).map_err(from_store)? {
             return Err(err(ErrorCode::NotFound, format!("no execution {id}")));
         }
         let e = self.execution(id)?;
         let task = self.task(&e.task_id)?;
-        self.announce(kind, &task, Some(&e));
+        self.announce_with(kind, &task, Some(&e), extra);
         self.sync_task(&task.id)
     }
 }
@@ -351,6 +583,11 @@ mod tests {
             turns: None,
             result: None,
             denied: vec![],
+            outcome: None,
+            failure: None,
+            limit_kind: None,
+            limit_resets_at: None,
+            run_phase: None,
         }
     }
 
@@ -423,6 +660,168 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    // ---- runs of a runtime (Phase 2, W2) ----
+
+    fn run_task(t: &Tasks, script: &str) -> Task {
+        t.create(&NewTask { title: "A run".into(), prompt: script.into(), cwd: "/tmp".into(), repo: None, legacy: None }).unwrap()
+    }
+
+    fn start_fake(t: &Tasks, task: &str) -> Result<Execution, ErrorBody> {
+        t.start(&ExecutionStart { task: task.into(), runtime: Some("fake".into()), ..Default::default() })
+    }
+
+    fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !f() {
+            assert!(Instant::now() < end, "gave up waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn state(t: &Tasks, task: &str) -> TaskObserved {
+        t.get(task).unwrap().task.observed
+    }
+
+    fn last_run(t: &Tasks, task: &str) -> Execution {
+        t.get(task).unwrap().executions.into_iter().last().unwrap()
+    }
+
+    const FULL: &str = r#"[
+        {"event":"started","runtime_session":"s-1","version":"9.9"},
+        {"event":"state","to":"waiting"},
+        {"event":"usage","cost_usd":0.25,"turns":3},
+        {"event":"tool_denied","tool":"Bash"},
+        {"event":"limit","kind":"session","resets_at":"3:45pm"},
+        {"event":"finished","outcome":"succeeded","result":"the private answer","exit_code":0}
+    ]"#;
+
+    #[test]
+    fn a_run_of_a_runtime_follows_what_its_adapter_says_to_its_execution_its_task_the_push_and_the_log() {
+        let (t, log, d) = rig("run");
+        let rx = t.watch();
+        let task = run_task(&t, FULL);
+        let e = start_fake(&t, &task.id).unwrap();
+        assert!(e.session.starts_with("run:") && e.runtime == "fake" && e.mode == RunMode::Headless, "{e:?}");
+        wait_for("the Task to succeed", || state(&t, &task.id) == TaskObserved::Succeeded);
+        let got = last_run(&t, &task.id);
+        assert_eq!((got.observed, got.outcome, got.exit_code), (ExecutionObserved::Exited, Some(RunOutcome::Succeeded), Some(0)));
+        assert_eq!((got.runtime_session.as_deref(), got.cost_usd, got.turns), (Some("s-1"), Some(0.25), Some(3)));
+        assert_eq!((got.result.as_deref(), got.denied.as_slice()), (Some("the private answer"), &["Bash".to_string()][..]));
+        assert_eq!((got.limit_kind.as_deref(), got.limit_resets_at.as_deref(), got.run_phase), (Some("session"), Some("3:45pm"), None));
+        let kinds: Vec<String> = rx.try_iter().filter_map(|ev| if let Event::TaskEvent { kind, execution, .. } = ev {
+            if let Some(x) = execution { assert!(x.result.is_none() && x.denied.is_empty(), "a push is public: {kind}"); }
+            Some(kind)
+        } else { None }).collect();
+        let pos = |k: &str| kinds.iter().position(|x| x == k).unwrap_or_else(|| panic!("{k} in {kinds:?}"));
+        assert!(pos("execution.started") < pos("execution.running") && pos("execution.running") < pos("execution.state"));
+        assert!(pos("execution.usage") < pos("execution.tool_denied") && pos("execution.tool_denied") < pos("execution.limit") && pos("execution.limit") < pos("execution.exited"));
+        let logged = serde_json::to_string(&log.tail(0, 200)).unwrap();
+        assert!(!logged.contains("the private answer") && !logged.contains("hang"), "the log has no result and no prompt (the script is both here)");
+        assert!(logged.contains("Bash") && logged.contains("costUsd"), "the log has the refused tool and the numbers");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_run_that_fails_says_why_a_limit_is_a_failed_task_with_its_outcome_and_a_run_that_vanishes_fails_too() {
+        let (t, _, d) = rig("ends");
+        for (script, outcome, failure) in [
+            (r#"[{"event":"finished","outcome":"failed","reason":"ran out of turns"}]"#, RunOutcome::Failed, Some("ran out of turns")),
+            (r#"[{"event":"limit","kind":"weekly"},{"event":"finished","outcome":"limit_reached"}]"#, RunOutcome::LimitReached, None),
+            (r#"[{"event":"started"},{"event":"die"}]"#, RunOutcome::Failed, Some("the runtime ended without saying how the run ended")),
+        ] {
+            let task = run_task(&t, script);
+            start_fake(&t, &task.id).unwrap();
+            wait_for("the Task to fail", || state(&t, &task.id) == TaskObserved::Failed);
+            let got = last_run(&t, &task.id);
+            assert_eq!((got.outcome, got.failure.as_deref()), (Some(outcome), failure), "{script}");
+            assert_eq!(got.observed, ExecutionObserved::Exited);
+        }
+        assert_eq!(t.host.runs_going(), 0, "every run gave its number back");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_run_is_cancelled_through_its_adapter_the_host_is_busy_meanwhile_and_a_cancelled_task_stays_cancelled() {
+        let (t, _, d) = rig("cancelrun");
+        let task = run_task(&t, r#"[{"event":"started","runtime_session":"s"},{"event":"hang"}]"#);
+        let e = start_fake(&t, &task.id).unwrap();
+        wait_for("the run to be running", || last_run(&t, &task.id).observed == ExecutionObserved::Running);
+        assert!(t.host.any_running() && t.host.runs_going() == 1, "a host with a run going is not idle");
+        // one run at a time
+        assert_eq!(start_fake(&t, &task.id).unwrap_err().code, ErrorCode::Exists);
+        t.cancel_execution(&e.id).unwrap();
+        assert_eq!(last_run(&t, &task.id).desired, ExecutionDesired::Stopped);
+        wait_for("the run to end", || last_run(&t, &task.id).observed == ExecutionObserved::Exited);
+        let got = last_run(&t, &task.id);
+        assert_eq!(got.outcome, Some(RunOutcome::Cancelled));
+        assert_eq!(state(&t, &task.id), TaskObserved::Failed, "a run cancelled under an active Task failed it, as a terminal run killed did");
+        assert!(!t.host.any_running());
+        // cancelling the Task cancels its run and the Task stays cancelled when the run ends
+        let again = start_fake(&t, &task.id).unwrap();
+        wait_for("the second run", || last_run(&t, &task.id).observed == ExecutionObserved::Running);
+        t.cancel_task(&task.id).unwrap();
+        wait_for("the second run to end", || last_run(&t, &task.id).observed == ExecutionObserved::Exited);
+        assert_eq!((again.attempt, state(&t, &task.id)), (2, TaskObserved::Cancelled));
+        assert_eq!(start_fake(&t, &task.id).unwrap_err().code, ErrorCode::InvalidArgs, "a cancelled Task does not run");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_run_goes_on_from_the_runtime_session_of_the_last_one_with_a_prompt_of_its_own() {
+        let (t, _, d) = rig("resume");
+        let task = run_task(&t, r#"[{"event":"started","runtime_session":"s-1"},{"event":"finished","outcome":"succeeded","result":"first"}]"#);
+        // nothing to go on from yet, and only "last" is a way to say it
+        let resume = |r: &str, prompt: Option<&str>| t.start(&ExecutionStart { task: task.id.clone(), runtime: Some("fake".into()), resume: Some(r.into()), prompt: prompt.map(String::from), ..Default::default() });
+        assert_eq!(resume("last", None).unwrap_err().code, ErrorCode::InvalidArgs);
+        assert_eq!(resume("s-1", None).unwrap_err().code, ErrorCode::InvalidArgs);
+        assert!(t.get(&task.id).unwrap().executions.is_empty(), "a refused start leaves nothing behind");
+        start_fake(&t, &task.id).unwrap();
+        wait_for("the first run", || state(&t, &task.id) == TaskObserved::Succeeded);
+        resume("last", Some(r#"[{"event":"started","runtime_session":"$resume"},{"event":"finished","outcome":"succeeded","result":"followed up"}]"#)).unwrap();
+        wait_for("the second run", || last_run(&t, &task.id).observed == ExecutionObserved::Exited && last_run(&t, &task.id).attempt == 2);
+        let got = last_run(&t, &task.id);
+        assert_eq!((got.runtime_session.as_deref(), got.result.as_deref()), (Some("s-1"), Some("followed up")), "it went on from s-1, with the prompt given for this run");
+        assert!(t.get(&task.id).unwrap().task.prompt.contains("first"), "the Task's own prompt is not changed");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_request_a_runtime_cannot_serve_is_refused_and_a_script_that_is_not_one_is_a_failed_run_with_its_reason() {
+        let (t, _, d) = rig("refuse");
+        let task = run_task(&t, "[]");
+        let ask = |runtime: &str, mode: Option<RunMode>| t.start(&ExecutionStart { task: task.id.clone(), runtime: Some(runtime.into()), mode, ..Default::default() });
+        assert_eq!(ask("nothing", None).unwrap_err().code, ErrorCode::InvalidArgs);
+        assert_eq!(ask("fake", Some(RunMode::Terminal)).unwrap_err().code, ErrorCode::InvalidArgs);
+        // a terminal run asks for what it needs
+        assert_eq!(t.start(&ExecutionStart { task: task.id.clone(), ..Default::default() }).unwrap_err().code, ErrorCode::InvalidArgs);
+        assert!(t.get(&task.id).unwrap().executions.is_empty());
+        let bad = run_task(&t, "not a script");
+        assert_eq!(start_fake(&t, &bad.id).unwrap_err().code, ErrorCode::InvalidArgs);
+        let got = last_run(&t, &bad.id);
+        assert_eq!((got.observed, got.outcome), (ExecutionObserved::Exited, Some(RunOutcome::Failed)));
+        assert!(got.failure.unwrap().contains("script"), "the reason is the adapter's own sentence");
+        assert_eq!((state(&t, &bad.id), t.host.runs_going()), (TaskObserved::Failed, 0));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_host_that_goes_down_cancels_its_runs_and_one_that_starts_again_loses_what_was_left_open() {
+        let (t, _, d) = rig("down");
+        let task = run_task(&t, r#"[{"event":"started"},{"event":"hang"}]"#);
+        start_fake(&t, &task.id).unwrap();
+        wait_for("the run", || last_run(&t, &task.id).observed == ExecutionObserved::Running);
+        t.cancel_all_runs();
+        assert_eq!(last_run(&t, &task.id).outcome, Some(RunOutcome::Cancelled));
+        assert_eq!(t.host.runs_going(), 0);
+        // an open run left by a host that died: lost, and the Task failed
+        let other = run_task(&t, "[]");
+        let open = t.store.execution_create_with(&other.id, "", "fake", RunMode::Headless).unwrap();
+        assert_eq!(t.reconcile(), 1);
+        assert_eq!(t.get(&other.id).unwrap().executions[0].observed, ExecutionObserved::Lost);
+        assert_eq!((open.session.starts_with("run:"), state(&t, &other.id)), (true, TaskObserved::Failed));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_session_id_with_a_run_not_yet_closed_is_not_free() {
         let (t, _, d) = rig("sessionid");
@@ -430,7 +829,7 @@ mod tests {
         let b = t.create(&new_task("b")).unwrap();
         // the old session ended and its run is not recorded as ended yet: the host has no such session, the store has an open run on it
         run(&t, &a.id, "same-session");
-        let start = ExecutionStart { task: b.id.clone(), session: "same-session".into(), cols: 80, rows: 24, argv: vec!["true".into()], cwd: None, env: Default::default(), env_remove: vec![], claude_session: None };
+        let start = ExecutionStart { task: b.id.clone(), session: Some("same-session".into()), cols: Some(80), rows: Some(24), argv: vec!["true".into()], ..Default::default() };
         assert_eq!(t.start(&start).unwrap_err().code, ErrorCode::Exists);
         assert!(t.get(&b.id).unwrap().executions.is_empty(), "nothing left behind");
         let _ = std::fs::remove_dir_all(&d);

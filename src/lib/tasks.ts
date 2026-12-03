@@ -38,6 +38,14 @@ export type Execution = {
   result?: string | null;
   /** Tools the runtime refused: held like `result`. */
   denied?: string[];
+  /** How a run of a runtime ended (a terminal run has none: its exit code says). */
+  outcome?: "succeeded" | "failed" | "cancelled" | "limit_reached" | null;
+  /** Why it failed: one short sentence from the adapter, public. */
+  failure?: string | null;
+  limitKind?: string | null;
+  limitResetsAt?: string | null;
+  /** What a run is doing while it runs. */
+  runPhase?: "running" | "waiting" | "idle" | null;
   startedAt: string;
   endedAt: string | null;
   exitCode: number | null;

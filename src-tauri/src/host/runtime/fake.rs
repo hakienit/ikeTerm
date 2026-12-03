@@ -5,7 +5,7 @@
 //!
 //! | `event` | fields | says |
 //! | --- | --- | --- |
-//! | `started` | `runtime_session`, `version` | `Started` |
+//! | `started` | `runtime_session` (`"$resume"`: the session the run was asked to go on from), `version` | `Started` |
 //! | `state` | `to`: `running`, `waiting`, `idle` | `State` |
 //! | `tool_denied` | `tool` | `ToolDenied` |
 //! | `usage` | `cost_usd`, `turns` | `Usage` |
@@ -35,7 +35,7 @@ fn text(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(String::from)
 }
 
-fn parse_step(v: &Value) -> Result<(u64, Step), RuntimeError> {
+fn parse_step(v: &Value, resume: &Option<String>) -> Result<(u64, Step), RuntimeError> {
     let bad = |m: String| RuntimeError::Invalid(format!("the script is not valid: {m}"));
     let after = match v.get("after_ms") {
         None => 0,
@@ -43,7 +43,10 @@ fn parse_step(v: &Value) -> Result<(u64, Step), RuntimeError> {
     };
     let event = v.get("event").and_then(Value::as_str).ok_or_else(|| bad("a step has no event".into()))?;
     let step = match event {
-        "started" => Step::Say(RunEvent::Started { runtime_session: text(v, "runtime_session"), version: text(v, "version") }),
+        "started" => Step::Say(RunEvent::Started {
+            runtime_session: text(v, "runtime_session").map(|s| if s == "$resume" { resume.clone().unwrap_or_default() } else { s }),
+            version: text(v, "version"),
+        }),
         "state" => Step::Say(RunEvent::State(match v.get("to").and_then(Value::as_str) {
             Some("running") => RunState::Running,
             Some("waiting") => RunState::Waiting,
@@ -74,13 +77,13 @@ fn parse_step(v: &Value) -> Result<(u64, Step), RuntimeError> {
     Ok((after, step))
 }
 
-fn parse(script: &str) -> Result<Vec<(u64, Step)>, RuntimeError> {
+fn parse(script: &str, resume: &Option<String>) -> Result<Vec<(u64, Step)>, RuntimeError> {
     let v: Value = serde_json::from_str(script).map_err(|e| RuntimeError::Invalid(format!("the script is not JSON: {e}")))?;
     let steps = v.as_array().ok_or_else(|| RuntimeError::Invalid("the script is a JSON list of steps".into()))?;
     if steps.len() > MAX_STEPS {
         return Err(RuntimeError::Invalid(format!("a script has at most {MAX_STEPS} steps")));
     }
-    steps.iter().map(parse_step).collect()
+    steps.iter().map(|v| parse_step(v, resume)).collect()
 }
 
 struct Cancel(Arc<AtomicBool>);
@@ -115,7 +118,7 @@ impl RuntimeAdapter for FakeAdapter {
     }
 
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
-        let steps = parse(&req.prompt)?;
+        let steps = parse(&req.prompt, &req.resume)?;
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         std::thread::Builder::new()

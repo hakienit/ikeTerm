@@ -59,6 +59,13 @@ impl Server {
         Arc::new(Server { host, log, tasks, token, version, conns: Mutex::new(Vec::new()), next_client: AtomicU64::new(1), connected: AtomicUsize::new(0), shutdown: Mutex::new(None) })
     }
 
+    /// Asks every run of a runtime to stop and waits a few seconds for them (the host is going down).
+    pub fn cancel_runs(&self) {
+        if let Ok(t) = &self.tasks {
+            t.cancel_all_runs();
+        }
+    }
+
     /// How many Task watchers are listed (tests: one that ended is dropped from the list at the next change).
     pub fn task_watchers(&self) -> usize {
         self.tasks.as_ref().map(|t| t.watching()).unwrap_or(0)
@@ -96,7 +103,7 @@ impl Server {
         let welcomed = match hello {
             Some((id, h)) => match check_hello(&h, &self.token) {
                 Ok(()) => {
-                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: vec![CAP_TASKS.to_string()] };
+                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string()], runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default() };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
                     true
                 }

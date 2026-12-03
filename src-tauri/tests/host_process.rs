@@ -122,16 +122,34 @@ fn a_client_starts_a_host_process_that_keeps_a_session_after_the_client_is_gone(
 #[test]
 fn clients_starting_at_once_end_up_on_one_host_and_a_second_host_start_is_not_an_error() {
     let d = dir("race");
-    let handles: Vec<_> = (0..3)
-        .map(|_| {
-            let d = d.clone();
-            std::thread::spawn(move || ensure_host(&d, Path::new(EXE)).map(|c| c.hello.pid))
+    // Each step is bounded, so that a hang (it was seen twice, once on macOS CI and once here, and not reproduced in 100 runs) says which step.
+    let (tx, rx) = std::sync::mpsc::channel();
+    for n in 0..3 {
+        let (d, tx) = (d.clone(), tx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send((n, ensure_host(&d, Path::new(EXE)).map(|c| c.hello.pid)));
+        });
+    }
+    let pids: Vec<u32> = (0..3)
+        .map(|_| match rx.recv_timeout(Duration::from_secs(60)) {
+            Ok((_, got)) => got.expect("every client gets a host"),
+            Err(_) => panic!("a client of the three did not get a host in 60 seconds (ensure_host)"),
         })
         .collect();
-    let pids: Vec<u32> = handles.into_iter().map(|h| h.join().unwrap().expect("every client gets a host")).collect();
     assert!(pids.windows(2).all(|w| w[0] == w[1]), "one host for all: {pids:?}");
     // starting a host in a folder that has one exits quietly with 3
-    let code = Proc::new(EXE).args(["--host", "--data-dir"]).arg(d.as_path()).status().unwrap().code();
+    let mut second = Proc::new(EXE).args(["--host", "--data-dir"]).arg(d.as_path()).spawn().unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    let code = loop {
+        if let Some(status) = second.try_wait().unwrap() {
+            break status.code();
+        }
+        if Instant::now() > end {
+            let _ = second.kill();
+            panic!("a second host start did not end in 30 seconds (it should exit 3 at once)");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     assert_eq!(code, Some(3));
     let c = HostClient::connect(&d).unwrap();
     stop(&d, &c, pids[0]);

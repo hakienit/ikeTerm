@@ -168,6 +168,8 @@ fn end(server: &Arc<Server>, reason: &str, kill: bool) {
     let _ = server.log.append(None, "host.stopping", json!({ "reason": reason }));
     server.broadcast(Event::Host { state: HostState::Stopping });
     if kill {
+        // The runs of runtimes first (they are cancelled through their adapters and say how they ended), then the terminals.
+        server.cancel_runs();
         server.host.stop_all(Duration::from_secs(10));
     }
     // give a client the moment it needs to read the last answer and event

@@ -44,6 +44,15 @@ text_enum!(
     RunMode { Terminal = "terminal", Headless = "headless", Interactive = "interactive" }
 );
 
+text_enum!(
+    /// How a run of a runtime ended (Phase 2). A terminal run has none: its exit code says.
+    RunOutcome { Succeeded = "succeeded", Failed = "failed", Cancelled = "cancelled", LimitReached = "limit_reached" }
+);
+text_enum!(
+    /// What a run of a runtime is doing, as the runtime says.
+    RunPhase { Running = "running", Waiting = "waiting", Idle = "idle" }
+);
+
 // not derived: the `text_enum` macro does not mark a default variant
 #[allow(clippy::derivable_impls)]
 impl Default for RunMode {
@@ -116,6 +125,20 @@ pub struct Execution {
     /// Names of tools the runtime refused because they were not allowed. Held like `result`.
     #[serde(default)]
     pub denied: Vec<String>,
+    /// How the run ended, when it is a run of a runtime and it has ended.
+    #[serde(default)]
+    pub outcome: Option<RunOutcome>,
+    /// Why it failed: one short sentence the adapter wrote itself (never the agent's text), at most 200 bytes. Public: pushes and the log have it.
+    #[serde(default)]
+    pub failure: Option<String>,
+    /// The usage limit the runtime reported (`session`, `weekly`...) and when it resets, if it said.
+    #[serde(default)]
+    pub limit_kind: Option<String>,
+    #[serde(default)]
+    pub limit_resets_at: Option<String>,
+    /// What the run is doing now, while it runs.
+    #[serde(default)]
+    pub run_phase: Option<RunPhase>,
 }
 
 /// What `task.create` takes.

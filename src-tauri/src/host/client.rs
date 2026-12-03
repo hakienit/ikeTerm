@@ -150,11 +150,11 @@ fn start_failure(dir: &Path, e: ClientError, since: std::time::SystemTime) -> Cl
 /// A client of the host of `dir`; starts one (`exe --host --data-dir dir`, detached) when none answers. Two Desktops starting at once
 /// is fine: the host's lock lets one win, and both connect to it.
 ///
-/// A host of this protocol from before Tasks (an earlier release left it running) has nothing to offer the Task commands. When it runs no
+/// A host of this protocol from before runtimes (an earlier release left it running) has nothing to offer the runtime commands. When it runs no
 /// session it is asked to end and a new one takes its place; with sessions it is joined as it is, and the Tasks stay off until it is gone.
 pub fn ensure_host(dir: &Path, exe: &Path) -> Result<HostClient, ClientError> {
     match HostClient::connect(dir) {
-        Ok(c) if c.hello.caps.iter().any(|x| x == CAP_TASKS) || c.hello.sessions.iter().any(|s| s.observed != Observed::Exited) => return Ok(c),
+        Ok(c) if c.hello.caps.iter().any(|x| x == CAP_RUNTIME) || c.hello.sessions.iter().any(|s| s.observed != Observed::Exited) => return Ok(c),
         Ok(old) => {
             let _ = old.request(Command::Shutdown(Shutdown { mode: ShutdownMode::Graceful }));
             drop(old);

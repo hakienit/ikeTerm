@@ -248,7 +248,7 @@ fn a_whole_handshake_over_the_wire() {
     write_frame(&mut to_host, &req(1, Command::Hello(hello))).unwrap();
     let Some(Frame::Req(Request { id, cmd: Command::Hello(h) })) = read_frame(&mut std::io::Cursor::new(to_host)).unwrap() else { panic!("not a hello") };
     let answer = match check_hello(&h, "tok") {
-        Ok(()) => Response::ok(id, &HelloOk { proto: PROTO, host_version: "0.0.7".into(), pid: 7, sessions: vec![], caps: vec![] }),
+        Ok(()) => Response::ok(id, &HelloOk { proto: PROTO, host_version: "0.0.7".into(), pid: 7, sessions: vec![], caps: vec![], runtimes: vec![] }),
         Err(e) => Response::from_error(id, e),
     };
     let mut to_client = Vec::new();
@@ -316,16 +316,17 @@ fn the_task_commands_have_the_wire_shape_of_the_spec_and_come_back_equal() {
         (
             Command::ExecutionStart(ExecutionStart {
                 task: "tk-1".into(),
-                session: "ex-tab".into(),
-                cols: 80,
-                rows: 24,
+                session: Some("ex-tab".into()),
+                cols: Some(80),
+                rows: Some(24),
                 argv: vec!["claude".into()],
-                cwd: None,
-                env: BTreeMap::new(),
-                env_remove: vec![],
                 claude_session: Some("c-1".into()),
+                ..Default::default()
             }),
-            json!({ "cmd": "execution.start", "args": { "task": "tk-1", "session": "ex-tab", "cols": 80, "rows": 24, "argv": ["claude"], "cwd": null, "env": {}, "envRemove": [], "claudeSession": "c-1" } }),
+            json!({ "cmd": "execution.start", "args": {
+                "task": "tk-1", "session": "ex-tab", "cols": 80, "rows": 24, "argv": ["claude"], "cwd": null, "env": {}, "envRemove": [], "claudeSession": "c-1",
+                "runtime": null, "mode": null, "model": null, "permissions": null, "limits": null, "resume": null, "prompt": null, "account": null
+            } }),
         ),
         (Command::ExecutionCancel(IdRef { id: "ex-1".into() }), json!({ "cmd": "execution.cancel", "args": { "id": "ex-1" } })),
     ];
@@ -363,6 +364,11 @@ fn a_task_and_its_execution_are_camel_case_on_the_wire() {
         turns: None,
         result: None,
         denied: vec![],
+        outcome: None,
+        failure: None,
+        limit_kind: None,
+        limit_resets_at: None,
+        run_phase: None,
     };
     let v = serde_json::to_value(&e).unwrap();
     assert_eq!((v["taskId"].as_str(), v["observed"].as_str(), v["claudeSession"].is_null()), (Some("tk-1"), Some("lost"), true));
@@ -382,7 +388,7 @@ fn a_task_event_is_pushed_with_its_kind_and_the_execution_it_is_about() {
 fn a_hello_answer_from_before_caps_reads_as_no_caps_and_a_new_one_lists_them() {
     let old = json!({ "proto": 1, "hostVersion": "0.0.9", "pid": 9, "sessions": [] });
     assert!(serde_json::from_value::<HelloOk>(old).unwrap().caps.is_empty());
-    let new = HelloOk { proto: PROTO, host_version: "0.0.10".into(), pid: 9, sessions: vec![], caps: vec![CAP_TASKS.into()] };
+    let new = HelloOk { proto: PROTO, host_version: "0.0.10".into(), pid: 9, sessions: vec![], caps: vec![CAP_TASKS.into()], runtimes: vec![] };
     assert_eq!(serde_json::to_value(&new).unwrap()["caps"], json!(["tasks"]));
 }
 

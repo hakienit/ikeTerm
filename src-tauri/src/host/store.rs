@@ -52,16 +52,23 @@ const MIGRATIONS: &[&str] = &["
  ALTER TABLE executions ADD COLUMN cost_usd REAL;
  ALTER TABLE executions ADD COLUMN turns INTEGER;
  ALTER TABLE executions ADD COLUMN result TEXT;
- ALTER TABLE executions ADD COLUMN denied TEXT NOT NULL DEFAULT '[]';"];
+ ALTER TABLE executions ADD COLUMN denied TEXT NOT NULL DEFAULT '[]';",
+// How a run of a runtime ended and why, the usage limit it reported, and what it is doing.
+"ALTER TABLE executions ADD COLUMN outcome TEXT;
+ ALTER TABLE executions ADD COLUMN failure TEXT;
+ ALTER TABLE executions ADD COLUMN limit_kind TEXT;
+ ALTER TABLE executions ADD COLUMN limit_resets_at TEXT;
+ ALTER TABLE executions ADD COLUMN run_phase TEXT;"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
-const PROMPT_MAX: usize = 128 * 1024;
+pub const PROMPT_MAX: usize = 128 * 1024;
 /// What a path, a link or a Claude session id may take: a Task and its Executions are answered whole in one frame.
 pub const PATH_MAX: usize = 4096;
 pub const LINK_MAX: usize = 512;
 pub const SESSION_MAX: usize = 128;
 const RUNTIME_MAX: usize = 32;
+const FAILURE_MAX: usize = 200;
 /// How many tool names an Execution keeps as refused, and how long one may be.
 const DENIED_MAX: usize = 64;
 const TOOL_NAME_MAX: usize = 128;
@@ -83,6 +90,14 @@ pub struct ExecutionPatch {
     pub result: Option<String>,
     /// Replaces the list; kept to 64 names of 128 bytes.
     pub denied: Option<Vec<String>>,
+    pub outcome: Option<RunOutcome>,
+    /// Kept to 200 bytes.
+    pub failure: Option<String>,
+    pub limit_kind: Option<String>,
+    pub limit_resets_at: Option<String>,
+    pub run_phase: Option<RunPhase>,
+    /// The run has ended: it is doing nothing now (a `None` phase leaves the field, this empties it).
+    pub clear_phase: bool,
     pub ended_at: Option<String>,
     pub exit_code: Option<i32>,
 }
@@ -241,7 +256,7 @@ impl Store {
         self.execution_create_with(task_id, session, "terminal", RunMode::Terminal)
     }
 
-    /// The same for a run of `runtime` in `mode`.
+    /// The same for a run of `runtime` in `mode`. An empty `session` is the run's own name, `run:<id>`.
     pub fn execution_create_with(&self, task_id: &str, session: &str, runtime: &str, mode: RunMode) -> Result<Execution, String> {
         if runtime.is_empty() || runtime.len() > RUNTIME_MAX || !runtime.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return Err(format!("a runtime is 1 to {RUNTIME_MAX} letters, digits, - or _"));
@@ -255,11 +270,14 @@ impl Store {
         let attempt: u32 = tx
             .query_row("SELECT COALESCE(MAX(attempt), 0) + 1 FROM executions WHERE task_id = ?1", [task_id], |r| r.get(0))
             .map_err(db_err)?;
+        let id = new_id("ex")?;
+        // A run of a runtime has no host session: its session name, which finds its open run, is derived from its id.
+        let session = if session.is_empty() { format!("run:{id}") } else { session.to_string() };
         let e = Execution {
-            id: new_id("ex")?,
+            id,
             task_id: task_id.into(),
             attempt,
-            session: session.into(),
+            session,
             desired: ExecutionDesired::Running,
             observed: ExecutionObserved::Starting,
             claude_session: None,
@@ -273,6 +291,11 @@ impl Store {
             turns: None,
             result: None,
             denied: vec![],
+            outcome: None,
+            failure: None,
+            limit_kind: None,
+            limit_resets_at: None,
+            run_phase: None,
         };
         tx.execute(
             "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, runtime, mode) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -326,7 +349,10 @@ impl Store {
                 "UPDATE executions SET desired = COALESCE(?2, desired), observed = COALESCE(?3, observed),
                  claude_session = COALESCE(?4, claude_session), ended_at = COALESCE(?5, ended_at), exit_code = COALESCE(?6, exit_code),
                  runtime_session = COALESCE(?7, runtime_session), cost_usd = COALESCE(?8, cost_usd), turns = COALESCE(?9, turns),
-                 result = COALESCE(?10, result), denied = COALESCE(?11, denied)
+                 result = COALESCE(?10, result), denied = COALESCE(?11, denied),
+                 outcome = COALESCE(?12, outcome), failure = COALESCE(?13, failure), limit_kind = COALESCE(?14, limit_kind),
+                 limit_resets_at = COALESCE(?15, limit_resets_at),
+                 run_phase = CASE WHEN ?17 THEN NULL ELSE COALESCE(?16, run_phase) END
                  WHERE id = ?1",
                 params![
                     id,
@@ -340,6 +366,12 @@ impl Store {
                     p.turns,
                     p.result.as_deref().map(|r| crate::host::runtime::cut_text(r, crate::host::runtime::RESULT_MAX)),
                     p.denied.as_ref().map(|d| denied_json(d)),
+                    p.outcome.map(|o| o.as_str()),
+                    p.failure.as_deref().map(|f| crate::host::runtime::cut_text(f, FAILURE_MAX)),
+                    p.limit_kind.as_deref().map(|k| crate::host::runtime::cut_text(k, TOOL_NAME_MAX)),
+                    p.limit_resets_at.as_deref().map(|k| crate::host::runtime::cut_text(k, TOOL_NAME_MAX)),
+                    p.run_phase.map(|r| r.as_str()),
+                    p.clear_phase,
                 ],
             )
             .map_err(db_err)?;
@@ -349,7 +381,8 @@ impl Store {
 
 const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id FROM tasks";
 const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
-    runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied FROM executions";
+    runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied,
+    outcome, failure, limit_kind, limit_resets_at, run_phase FROM executions";
 
 /// The refused tool names as the column keeps them: a JSON list, at most `DENIED_MAX` names of `TOOL_NAME_MAX` bytes.
 fn denied_json(names: &[String]) -> String {
@@ -398,6 +431,11 @@ fn execution_row(r: &Row) -> rusqlite::Result<Execution> {
         turns: r.get(14)?,
         result: r.get(15)?,
         denied: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(16)?).unwrap_or_default(),
+        outcome: r.get::<_, Option<String>>(17)?.as_deref().and_then(RunOutcome::parse),
+        failure: r.get(18)?,
+        limit_kind: r.get(19)?,
+        limit_resets_at: r.get(20)?,
+        run_phase: r.get::<_, Option<String>>(21)?.as_deref().and_then(RunPhase::parse),
     })
 }
 

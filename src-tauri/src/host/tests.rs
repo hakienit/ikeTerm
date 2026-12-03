@@ -838,7 +838,7 @@ mod service {
             Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::NotFound),
             other => panic!("{:?}", other.map(|_| ())),
         }
-        match c.call::<Empty>(Command::ExecutionStart(ExecutionStart { task: made.task.id.clone(), session: "s".into(), cols: 80, rows: 24, argv: vec!["sh".into()], cwd: None, env: Default::default(), env_remove: vec![], claude_session: None })) {
+        match c.call::<Empty>(Command::ExecutionStart(ExecutionStart { task: made.task.id.clone(), session: Some("s".into()), cols: Some(80), rows: Some(24), argv: vec!["sh".into()], ..Default::default() })) {
             Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::InvalidArgs),
             other => panic!("{:?}", other.map(|_| ())),
         }
@@ -890,14 +890,12 @@ mod service {
     fn start_run(c: &HostClient, task: &str, session: &str, argv: Vec<String>) -> Result<Execution, ClientError> {
         c.call::<ExecutionOk>(Command::ExecutionStart(ExecutionStart {
             task: task.into(),
-            session: session.into(),
-            cols: 80,
-            rows: 24,
+            session: Some(session.into()),
+            cols: Some(80),
+            rows: Some(24),
             argv,
-            cwd: None,
-            env: Default::default(),
-            env_remove: vec![],
             claude_session: Some("claude-1".into()),
+            ..Default::default()
         }))
         .map(|o| o.execution)
     }
@@ -924,7 +922,8 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME]);
+        assert_eq!(c.hello.runtimes, ["fake"], "a debug build has the fake runtime and no other");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
         let e = start_run(&c, &t.id, "run-1", exits_with(0)).unwrap();
@@ -1085,5 +1084,102 @@ mod service {
             other => panic!("expected a failure: {:?}", other.map(|_| ())),
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ---- runs of a runtime through the socket (Phase 2, W2) ----
+
+    fn start_runtime(c: &HostClient, task: &str) -> Result<Execution, ClientError> {
+        c.call::<ExecutionOk>(Command::ExecutionStart(ExecutionStart { task: task.into(), runtime: Some("fake".into()), ..Default::default() })).map(|o| o.execution)
+    }
+
+    fn task_with_script(c: &HostClient, script: &str) -> Task {
+        c.call::<TaskOk>(Command::TaskCreate(NewTask { title: "Run".into(), prompt: script.into(), cwd: "/tmp".into(), repo: None, legacy: None })).unwrap().task
+    }
+
+    #[test]
+    fn a_runtime_runs_a_task_through_the_socket_and_the_result_comes_back_only_by_task_get() {
+        let d = dir("rtrun");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        assert!(c.hello.caps.iter().any(|x| x == CAP_RUNTIME));
+        let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
+        let t = task_with_script(&c, r#"[{"event":"started","runtime_session":"s-9"},{"event":"usage","cost_usd":0.5,"turns":2},{"event":"finished","outcome":"succeeded","result":"secret result"}]"#);
+        let e = start_runtime(&c, &t.id).unwrap();
+        assert_eq!((e.runtime.as_str(), e.mode), ("fake", RunMode::Headless));
+        wait_until(15, "the Task to succeed", || state_of(&c, &t.id).0 == TaskObserved::Succeeded);
+        let got: TaskWithExecutions = c.call(Command::TaskGet(IdRef { id: t.id.clone() })).unwrap();
+        let x = &got.executions[0];
+        assert_eq!((x.result.as_deref(), x.runtime_session.as_deref(), x.cost_usd, x.outcome), (Some("secret result"), Some("s-9"), Some(0.5), Some(RunOutcome::Succeeded)));
+        // every push of the run is public
+        let mut pushed = 0;
+        while let Ok(ev) = c.recv_event(Duration::from_millis(300)) {
+            if let Event::TaskEvent { execution: Some(x), .. } = ev {
+                assert!(x.result.is_none() && x.denied.is_empty());
+                pushed += 1;
+            }
+        }
+        assert!(pushed >= 3, "started, running, usage, exited: {pushed}");
+        let tail: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 200 })).unwrap();
+        assert!(!serde_json::to_string(&tail.events).unwrap().contains("secret result"));
+        // asked for what the host cannot do: an answer, not a dropped connection
+        match c.call::<ExecutionOk>(Command::ExecutionStart(ExecutionStart { task: t.id.clone(), runtime: Some("nothing".into()), ..Default::default() })) {
+            Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::InvalidArgs),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        open_until_down(&d, rt);
+    }
+
+    #[test]
+    fn a_host_told_to_stop_cancels_the_runs_it_has_and_says_so_in_its_log() {
+        let d = dir("rtdown");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let t = task_with_script(&c, r#"[{"event":"started"},{"event":"hang"}]"#);
+        start_runtime(&c, &t.id).unwrap();
+        wait_until(15, "the run to be running", || state_of(&c, &t.id).1.first().is_some_and(|r| r.1 == ExecutionObserved::Running));
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+        let log: String = std::fs::read_dir(d.join("events")).unwrap().flatten().filter_map(|f| std::fs::read_to_string(f.path()).ok()).collect();
+        let exited = log.lines().find(|l| l.contains("\"execution.exited\"")).expect("the run's end is in the log");
+        assert!(exited.contains("\"outcome\":\"cancelled\""), "{exited}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// One request on a connection of its own (a `HostClient` keeps its stream open on a thread after it is dropped, so it cannot stand for a
+    /// Desktop that goes away): the answer's `ok` and data.
+    fn raw_call(stream: &interprocess::local_socket::Stream, id: u64, cmd: Command) -> serde_json::Value {
+        write_frame(&mut &*stream, &Frame::Req(Request { id, cmd })).unwrap();
+        loop {
+            match read_frame(&mut &*stream) {
+                Ok(Some(Frame::Res(r))) if r.id == id => {
+                    assert!(r.ok, "{:?}", r.error);
+                    return r.data.unwrap_or_default();
+                }
+                Ok(Some(_)) => continue,
+                other => panic!("no answer: {:?}", other.map(|_| ())),
+            }
+        }
+    }
+
+    #[test]
+    fn a_host_with_a_run_going_and_nobody_connected_does_not_end_by_itself() {
+        let d = dir("rtidle");
+        let rt = running(&d, 1_500);
+        let info = read_host_info(&d).unwrap();
+        let stream = super::super::transport::connect(&d).unwrap();
+        let hello = Request { id: 1, cmd: Command::Hello(Hello { proto: PROTO, token: info.token, client: "desktop".into(), version: "x".into() }) };
+        write_frame(&mut &stream, &Frame::Req(hello)).unwrap();
+        assert!(matches!(read_frame(&mut &stream), Ok(Some(Frame::Res(r))) if r.ok));
+        let task = raw_call(&stream, 2, Command::TaskCreate(NewTask { title: "T".into(), prompt: r#"[{"event":"started"},{"event":"hang"}]"#.into(), cwd: "/tmp".into(), repo: None, legacy: None }));
+        let task_id = task["task"]["id"].as_str().unwrap().to_string();
+        let exec = raw_call(&stream, 3, Command::ExecutionStart(ExecutionStart { task: task_id.clone(), runtime: Some("fake".into()), ..Default::default() }));
+        let exec_id = exec["execution"]["id"].as_str().unwrap().to_string();
+        drop(stream);
+        // no connection and no session, but a run: well past the idle time the host is still there
+        std::thread::sleep(Duration::from_millis(3_500));
+        let c = HostClient::connect(&d).expect("a host with a run going stays");
+        let _: Empty = c.call(Command::ExecutionCancel(IdRef { id: exec_id })).unwrap();
+        wait_until(10, "the run to end", || state_of(&c, &task_id).1.first().is_some_and(|r| r.1 == ExecutionObserved::Exited));
+        open_until_down(&d, rt);
     }
 }

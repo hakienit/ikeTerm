@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use super::task::{Execution, NewTask, Task, TaskObserved};
+use super::task::{Execution, NewTask, RunMode, Task, TaskObserved};
 use std::collections::BTreeMap;
 
 /// Protocol version. A change of meaning of a command or a removed field raises it; an added optional field does not.
@@ -9,6 +9,7 @@ pub const PROTO: u32 = 1;
 /// One message on the wire: `{ "t": "req" | "res" | "evt", ... }`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "t")]
+#[allow(clippy::large_enum_variant)] // a request that starts a run is the large one (see `Command`)
 pub enum Frame {
     #[serde(rename = "req")]
     Req(Request),
@@ -29,6 +30,8 @@ pub struct Request {
 /// `{ "cmd": "spawn", "args": { ... } }`. `args` is always present, `{}` when a command takes none.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "cmd", content = "args")]
+// `execution.start` carries every option of a run: it is built once per run, so the size of the variant is not a cost worth a Box on every use.
+#[allow(clippy::large_enum_variant)]
 pub enum Command {
     #[serde(rename = "hello")]
     Hello(Hello),
@@ -69,6 +72,8 @@ pub enum Command {
 
 /// The cap a host lists in `hello` when it handles the Task commands.
 pub const CAP_TASKS: &str = "tasks";
+/// The cap of a host that runs Executions through runtime adapters (`execution.start` with a `runtime`), and lists them in `hello`.
+pub const CAP_RUNTIME: &str = "runtime";
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct Empty {}
@@ -145,16 +150,43 @@ pub struct TaskList {
     pub before: Option<String>,
 }
 
-/// `execution.start`: the Task and the session to run it on. `argv`, `cwd`, `env` and `envRemove` are as in `spawn`; the host makes the
-/// session with them.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+/// What a run of a runtime may do with tools: the runtime's permission mode, and the tools allowed and refused by name.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct PermissionsArg {
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub allow: Vec<String>,
+    #[serde(default)]
+    pub deny: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitsArg {
+    #[serde(default)]
+    pub max_turns: Option<u32>,
+    #[serde(default)]
+    pub max_budget_usd: Option<f64>,
+}
+
+/// `execution.start`: the Task and how to run it. Without `runtime` (or `terminal`) it is a host session as in Phase 1: `session`, `cols`,
+/// `rows` and `argv` are needed, `cwd`, `env` and `envRemove` as in `spawn`. With a `runtime` (Phase 2) the host runs it through that
+/// runtime's adapter in the Task's folder with the Task's prompt (or `prompt`, for this run only): `session`, `cols`, `rows` and `argv` are
+/// not used, `env` and `envRemove` are for what the adapter starts.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutionStart {
     pub task: String,
-    pub session: String,
-    pub cols: u16,
-    pub rows: u16,
+    #[serde(default)]
+    pub session: Option<String>,
+    #[serde(default)]
+    pub cols: Option<u16>,
+    #[serde(default)]
+    pub rows: Option<u16>,
+    #[serde(default)]
     pub argv: Vec<String>,
+    #[serde(default)]
     pub cwd: Option<String>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
@@ -163,6 +195,27 @@ pub struct ExecutionStart {
     /// The Claude session id the Desktop gave the command (`--session-id` or `--resume`), kept on the Execution for a later `--resume`.
     #[serde(default)]
     pub claude_session: Option<String>,
+    /// `claude`, `fake`...: absent or `terminal` is Phase 1's host session.
+    #[serde(default)]
+    pub runtime: Option<String>,
+    /// `headless` (the default) or `interactive`.
+    #[serde(default)]
+    pub mode: Option<RunMode>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub permissions: Option<PermissionsArg>,
+    #[serde(default)]
+    pub limits: Option<LimitsArg>,
+    /// `"last"`: go on from the runtime session of the Task's latest run of this runtime. Nothing to go on from is an error.
+    #[serde(default)]
+    pub resume: Option<String>,
+    /// For this run only, instead of the Task's prompt (a follow-up on a resumed run). Not kept.
+    #[serde(default)]
+    pub prompt: Option<String>,
+    /// The folder of the runtime's own configuration for the account to use (Claude: `CLAUDE_CONFIG_DIR`).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -329,6 +382,9 @@ pub struct HelloOk {
     /// What this host offers beyond the first commands: `"tasks"`. A host from before this field sends none.
     #[serde(default)]
     pub caps: Vec<String>,
+    /// The runtimes `execution.start` can name (`fake` only in a debug build). A host from before sends none.
+    #[serde(default)]
+    pub runtimes: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
