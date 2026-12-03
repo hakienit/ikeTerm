@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { existsSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { closeApp, events, invoke, openApp, printed } from "./session.ts";
+import { closeApp, events, invoke, openApp, printed, shown, stopHost, typeLine, until } from "./session.ts";
 
 describe("ikeTerm app", () => {
   let browser: any;
@@ -14,6 +14,7 @@ describe("ikeTerm app", () => {
 
   after(async function () {
     if (browser) await closeApp(browser);
+    await stopHost();
   });
 
   it("window opens with sidebar and the quick-jump button", async function () {
@@ -40,11 +41,7 @@ describe("ikeTerm app", () => {
     for (let i = 0; i < 150 && !text.includes("iketerm-ok"); i++) {
       // the shell may not read input yet when the tab opens: type the command again every 9 s, into xterm's own
       // input (a click on the canvas does not always give it the focus)
-      if (i % 30 === 0) {
-        await browser.execute(() => (document.querySelector(".xterm-helper-textarea") as HTMLTextAreaElement | null)?.focus());
-        await browser.keys(`echo iketerm-ok > "${out}"`.split(""));
-        await browser.keys(["Enter"]);
-      }
+      if (i % 30 === 0) await typeLine(browser, `echo iketerm-ok > "${out}"`);
       await browser.pause(300);
       // PowerShell writes UTF-16; dropping NULs reads both encodings.
       if (existsSync(out)) text = readFileSync(out, "latin1").replace(/\0/g, "");
@@ -66,15 +63,22 @@ describe("ikeTerm app", () => {
     const buttons = await browser.$$('//button[@aria-label="Cài đặt" or @aria-label="Settings"]');
     let clicked = false;
     for (const b of buttons) {
-      if (!clicked && (await b.isDisplayed())) {
+      if (!clicked && (await browser.execute((el: HTMLElement) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length), b))) {
         await b.click();
         clicked = true;
       }
     }
     // none on screen (a small runner screen folds the top bar): the shortcut opens it too
-    if (!clicked) await browser.keys(process.platform === "darwin" ? ["Meta", ","] : ["Control", "Shift", ","]);
-    const page = await browser.$('//section[@aria-label="Cài đặt" or @aria-label="Settings"]');
-    await page.waitForDisplayed({ timeout: 10000 });
+    if (!clicked && process.platform === "darwin") {
+      // On macOS the shortcut belongs to the app menu, which tells the page with a `menu` event. The embedded driver presses each key twice
+      // (the page would toggle Settings open and shut), so the same event is sent once.
+      await invoke(browser, "plugin:event|emit", { event: "menu", payload: "settings" });
+    } else if (!clicked) {
+      await browser.keys(["Control", "Shift", ","]);
+    }
+    const section = '//section[@aria-label="Cài đặt" or @aria-label="Settings"]';
+    await until(`Settings to show (buttons: ${buttons.length}, clicked: ${clicked})`, 10000, () => shown(browser, section));
+    const page = await browser.$(section);
     expect(await (await page.$('.//nav//button[contains(., "Framework")]')).isExisting()).to.be.true;
   });
 });

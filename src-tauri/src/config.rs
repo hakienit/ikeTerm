@@ -267,10 +267,16 @@ fn merge_config(text: Option<&str>, patch: serde_json::Map<String, serde_json::V
 }
 
 /// Saves the Settings screen into config.json and returns the config as the app now loads it.
+/// The registration to make for a save: only when the switch changed. The Settings page sends every field on each save, and the system
+/// (a process, a console window, a refusal) is not asked again for a value it already has.
+fn autostart_to_apply(saved: bool, asked: Option<bool>) -> Option<bool> {
+    asked.filter(|on| *on != saved)
+}
+
 #[tauri::command]
 pub fn save_config(app: AppHandle, patch: serde_json::Map<String, serde_json::Value>) -> Result<LoadedConfig, String> {
     // The registration first: when the system refuses it, nothing is saved, and the switch does not claim what is not so.
-    if let Some(on) = patch.get("hostAutostart").and_then(|v| v.as_bool()) {
+    if let Some(on) = autostart_to_apply(host_autostart(&app), patch.get("hostAutostart").and_then(|v| v.as_bool())) {
         let (dir, exe) = (crate::state::data_dir(&app)?, std::env::current_exe().map_err(|e| e.to_string())?);
         if on { crate::host::autostart::enable(&exe, &dir) } else { crate::host::autostart::disable() }.map_err(|e| tr(format!("không đăng ký được việc tự chạy host: {e}"), format!("could not register the host to start at login: {e}")))?;
     }
@@ -315,6 +321,15 @@ mod tests {
         assert_eq!(presets.len(), 2);
         assert!(presets[0].command.is_empty());
         assert_eq!(presets[1].command, ["claude", "--continue"]);
+    }
+
+    #[test]
+    fn the_login_registration_is_asked_of_the_system_only_when_the_switch_changes() {
+        assert_eq!(autostart_to_apply(false, Some(true)), Some(true));
+        assert_eq!(autostart_to_apply(true, Some(false)), Some(false));
+        assert_eq!(autostart_to_apply(true, Some(true)), None, "a save that leaves it on does not register again");
+        assert_eq!(autostart_to_apply(false, Some(false)), None);
+        assert_eq!(autostart_to_apply(false, None), None, "a save without the field leaves it");
     }
 
     #[test]

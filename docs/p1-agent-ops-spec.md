@@ -13,7 +13,7 @@ Ngoài phạm vi Phase 1: giao diện mới cho Task (Agent Board vẫn như cũ
 | Câu hỏi | Quyết định |
 | --- | --- |
 | Lưu ở đâu | **SQLite ngay từ Phase 1.** Tệp `<dữ liệu>/host.db`, chỉ host mở. Nguồn sự thật của Task và Execution. Event log JSONL giữ nguyên làm nhật ký kiểm toán và nhận thêm sự kiện `task.*`, `execution.*`. |
-| Execution chạy thế nào | **Một phiên terminal của host chạy Claude.** Execution trỏ tới một `session` đã có (resume, vòng đệm, khôi phục sau sập đều dùng lại). Một Task có nhiều Execution (thử lại). |
+| Execution chạy thế nào | **Một phiên terminal của host chạy Claude.** Execution chạy trên một phiên host **mới** do `execution.start` tạo (vòng đệm, resume và khôi phục dùng lại cơ chế phiên của host). Một Task có nhiều Execution (thử lại). |
 | Dữ liệu cũ (Agent Board, job trong JSON của Desktop) | **Giữ nguyên.** Task mới sống song song, có trường `legacy` tuỳ chọn để nối dần. Không nhập, không sửa dữ liệu cũ. |
 | Cỡ lát | **Lõi host trước**: mô hình, lưu trữ, lệnh, sự kiện, chạy, nối Desktop (lệnh Tauri). Chưa có UI mới. |
 
@@ -36,7 +36,7 @@ Host chỉ có phiên terminal, vòng đệm đầu ra và event log vòng đờ
 - `desired`: `active` | `cancelled`.
 - `observed` (suy ra từ Execution, không do máy khách đặt): `new` (chưa có Execution) · `running` (có Execution đang chạy) · `succeeded` · `failed` · `cancelled`.
 - `legacy`: `null` hoặc `{ kind: "card" | "job", id }` trỏ tới dữ liệu cũ của Desktop.
-- `prompt` có thể chứa thông tin riêng: không ghi vào event log, chỉ vào `host.db` (quyền `0600`).
+- `prompt` có thể chứa thông tin riêng: không ghi vào event log; nằm trong `host.db` (quyền `0600`) và chỉ đi qua dây trong `task.get` và kết quả `task.create`, không có trong `task.list` và `task_event` (mục 16).
 
 ### 4.2. Execution
 
@@ -63,7 +63,7 @@ Quy tắc giống phiên: không coi là đã dừng cho tới khi phiên xác n
 ## 5. Lưu trữ
 
 - Tệp `<dữ liệu>/host.db`, WAL, chỉ host mở (một host một thư mục dữ liệu, đã có `host.lock`).
-- Bảng `schema(version)`; di chuyển (migration) đánh số, chạy khi mở, trong giao dịch. Không có đường lùi: bản host cũ gặp DB mới hơn thì từ chối mở và báo lý do.
+- Phiên bản schema nằm ở `PRAGMA user_version`; di chuyển (migration) đánh số, chạy khi mở, trong giao dịch. Không có đường lùi: bản host cũ gặp DB mới hơn thì từ chối mở và báo lý do.
 - Bảng `tasks`, `executions` (khoá ngoại, chỉ mục `executions(task_id)`, `tasks(observed)`).
 - Mỗi thay đổi ghi DB **trước**, rồi ghi event log. DB lỗi thì lệnh lỗi `internal`; event log lỗi không làm lệnh lỗi (như hiện nay).
 - Giữ: Task không tự xoá. Execution đã `exited` giữ vô thời hạn (nhỏ); vòng đệm đầu ra vẫn theo quy tắc P0 mục 7.
@@ -108,7 +108,7 @@ Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → W7. Mỗi gói: tạo tick
 
 - SQLite bundled tăng thời gian biên dịch và cỡ binary (đo ở W1; chấp nhận nếu dưới vài MB).
 - Hai nguồn (DB và event log) có thể lệch: DB là sự thật, log để kiểm toán; lệch không sửa tự động.
-- DB hỏng: host báo lỗi rõ khi mở, không tự xoá. Có chỉ dẫn sao lưu `host.db` trong tài liệu.
+- DB hỏng: host báo lỗi rõ khi mở, không tự xoá. Sao lưu: dừng host rồi chép `host.db` cùng `host.db-wal` và `host.db-shm` (nếu có) trong thư mục dữ liệu (`~/.iketerm`, bản Dev `~/.iketerm-dev`).
 - Windows: khoá tệp khi `host.db` bị mở hai lần; đã có `host.lock` chặn host thứ hai, test ở W1.
 
 ## 10. Câu hỏi mở: đã chốt (hỏi người dùng 2026-12-03, trước W3)
@@ -159,7 +159,7 @@ Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → W7. Mỗi gói: tạo tick
 | W4 chạy Execution | IKE-116 | 5c3e176, 5840968 | Xong. |
 | W5 Desktop | IKE-117 | 789d9c4 | Xong. |
 | W6 nối Board (dữ liệu) | IKE-118 | 53111f2 | Xong; phạm vi khác bản đầu, xem dưới. |
-| W7 kiểm thật + tài liệu | IKE-119 | (commit này) | Test app thật viết xong; chạy tay chưa. |
+| W7 kiểm thật + tài liệu | IKE-119 | f73181c | Xong; `real-app-e2e.yml` chạy tay run 47024135801 xanh 11/11 trên Linux và Windows. |
 | QA một lần | IKE-120 | | Sau W7, trước khi hỏi phát hành. |
 
 Khác với bản đầu (mục 1 đến 8):
@@ -169,4 +169,50 @@ Khác với bản đầu (mục 1 đến 8):
 - **W6 không nối Board đọc Task.** Nó tạo Task khi giao ticket và cho trang hàm thuần; kho Task phía trang để cùng giao diện Task (mục 14).
 - **Không có `task.delete`, không chạy song song, "xong" suy từ mã thoát** (mục 10).
 - **Test app thật** `e2e-real/tasks.spec.ts` (Linux và Windows, chạy tay `real-app-e2e.yml`): Task chạy tới khi thoát kèm sự kiện đến trang; đóng app giữ chạy nền rồi mở lại, Task còn `running`, huỷ được; host chết rồi Khôi phục, Execution `lost`, Task `failed`, chạy lại được. **Chưa có** kịch bản "giao ticket trong UI app thật thì có Task kèm legacy": nó cần repo git và nguồn ticket thật trên runner; phần đó đã có test Playwright với dữ liệu giả (W6). Để vòng QA kiểm tay bằng app Dev.
+
+## 16. Sửa sau QA (2026-12-03, IKE-120)
+
+Agent review độc lập (`les-review`) đọc `9714611..f73181c` và nêu 9 phát hiện; mỗi cái đã kiểm lại trên code trước khi sửa.
+
+| # | Phát hiện | Xử lý |
+| --- | --- | --- |
+| 1 | Một câu trả lời lớn hơn 1 MiB làm luồng ghi của kết nối chết trong im lặng; máy khách đợi 20 giây mỗi lệnh. `task.list` 50 Task × prompt 25 KB đã vượt. | `task.list` và mọi `task_event` **không mang `prompt`** (rỗng); `task.get` và kết quả `task.create` có. Prompt tối đa **128 KiB** (JSON viết một byte điều khiển thành 6 ký tự, nên 128 KiB vẫn lọt một khung). Khung quá lớn không còn giết kết nối: câu trả lời đổi thành lỗi `internal` nói rõ, một push bị bỏ. |
+| 2 | Giao ticket tự động tạo Task hai lần (từ `autoGive` và từ `giveRecord`): một Task theo thẻ, một theo job. | Bỏ lần gọi trong `autoGive`; `giveRecord` là nơi mọi đường giao ticket đi qua, có prompt và worktree thật. |
+| 3 | Huỷ Task đúng lúc một run kết thúc có thể để `desired = cancelled` mà `observed = succeeded`. | Ghi `observed` theo run chỉ khi `desired = active` (một câu lệnh SQL có điều kiện). |
+| 4 | `e2e-real` xoá `~/.iketerm-dev` và giết host của nó: một nhà phát triển chạy `npx mocha` trên máy mình mất dữ liệu app Dev. | `reset()` từ chối chạy trừ khi có `CI` hoặc `IKETERM_E2E_RESET=1`. |
+| 5 | Windows: `schtasks /SC ONLOGON` có thể cần admin; mỗi lần Lưu Settings chạy `schtasks`; không ẩn cửa sổ. | Xem `docs/p0-host-spec.md` mục 31, "Sửa sau QA". |
+| 6 | Lỗi DB sau khi tạo Execution để Execution kẹt `starting`, Task `running` mãi. | Mọi lỗi sau khi tạo Execution đi qua cùng đường với spawn lỗi: Execution kết thúc không mã thoát. |
+| 7 | `task.cancel` không giữ khoá `starting`: một `start` từ kết nối khác có thể spawn sau khi huỷ. | `task.cancel` giữ khoá (hook không bao giờ gọi nó nên không bế tắc). |
+| 8 | Hook thoát tìm run theo tên phiên: phiên đã thoát nhưng run chưa ghi, phiên cùng tên có thể bị chiếm. | `execution.start` từ chối (`exists`) khi còn run mở trên id phiên đó. |
+| 9 | Hai máy khách có thể tạo hai Task cho một liên kết; `$` trong unit systemd. | Chỉ mục UNIQUE `(legacy_kind, legacy_id)` (migration 2); bên thua trả Task đã có. `$` nhân đôi. |
+
+**Chưa sửa (đã biết, mức thấp):** luồng theo dõi của một kết nối đã `task.watch` còn sống tới khi có thêm hai sự kiện Task sau khi nó đóng; `task.list` với `before` không tồn tại trả trang rỗng thay vì lỗi; lỗi `getrandom` bị xếp `invalid_args`; `%VAR%` trong đường dẫn không còn là vấn đề (Run key dùng REG_SZ, không mở rộng biến).
+
+Phát hiện khác của vòng QA: test `tasks_are_made_...` và `a_host_that_starts_again_...` từng đỏ trên Windows vì tên pipe còn bị giữ (lỗi test, đã sửa ở `5840968`); một host test bị bỏ rơi chạy hơn một ngày vì test bị ngắt giữa chừng (chưa có cơ chế tự dọn khi lỗi).
+
+### Phát hiện của QA độc lập (`les-qa`, 2026-12-03) và xử lý
+
+| # | Phát hiện | Xử lý |
+| --- | --- | --- |
+| F1 | **Host 0.0.9 cùng `PROTO`** do bản phát hành trước để lại được app mới nối vào, không có Task; host đó không bao giờ rảnh vì app đang nối; lời khuyên "dừng terminal rồi mở lại" không có tác dụng. Đây là đường nâng cấp thật. | `ensure_host`: host cùng `PROTO` không có cap `tasks` **và không chạy phiên nào** thì được yêu cầu kết thúc (`shutdown` êm) và app bật host mới; còn phiên thì nối như cũ, Task tắt tới khi host đó hết phiên. Kiểm với host 0.0.9 thật (`OLD_HOST_EXE`, test bị `ignore`): host rảnh bị thay (pid khác, có cap), host có một terminal được giữ (pid cũ, không cap). |
+| F2 | Host không khởi động được: biểu ngữ ghi `no host.json` thay vì nguyên nhân. | Lỗi trả về kèm dòng cuối `host: ...` trong `host.log` nếu host tự nói lý do. |
+| F3 | Quy tắc "đợi host khác giao thức kết thúc" không có test (test có tên đó không gọi hàm). | Thay bằng test gọi `wait_until_gone`: host rảnh kết thúc thì trả `Ok`; host có phiên thì chờ rồi trả lỗi từ chối. |
+| F4, F6, F8 | Đua huỷ/bắt đầu; đăng ký lại mỗi lần Lưu; hai Task cho một liên kết. | Đã sửa ở mục này (#7, #5, #9). |
+| F5 | Test app thật nuốt lỗi bấm "Giữ chạy nền": nếu bấm trượt thì app vẫn bị đóng và kịch bản vẫn đạt. | `clickAndQuit`: chỉ nhận lỗi "driver mất phiên", rồi đợi app thoát; còn sống nghĩa là bấm trượt và test đỏ. |
+| F7 | Ghi không nguyên tử: sập giữa hai lần ghi để Task `running` mà không còn run. | Khi host khởi động, Task `running` được đồng bộ lại theo các run của nó (test). Execution kẹt do lỗi DB đã sửa ở #6. |
+| F9 | Test `echo_output_reaches_reader` kiểm `portable_pty` chứ không phải mã của app, sót lại từ đường PTY đã bỏ. | Đã xoá; phiên thật được kiểm bởi test host. |
+| F10 | Tài liệu lệch mã (HANDOFF, spec). | Đã sửa các dòng nêu trên và HANDOFF. |
+| F11 | Test host 0.0.9 thật chưa có trong HEAD. | Đã thêm hai test `ignore` (`pty_host.rs`, `host_process.rs`), chạy tay với `OLD_HOST_EXE`. |
+
+## 17. Phần còn lại của QA (IKE-122, IKE-123, IKE-124; 2026-12-03)
+
+**IKE-122, gõ nhanh vào hộp thoại Đổi tên bị mất chữ.** Nguyên nhân đã đo (không còn là giả thuyết): menu chuột phải trả focus cho ô vừa mở, rồi bẫy focus của hộp thoại (Radix) lấy lại focus và **chọn hết ô**; ký tự kế tiếp thay thế những gì vừa gõ ("typed at once" thành "ce"). Sửa: sau khi người dùng đã gõ, lần chọn hết đến ngay sau một sự kiện focus bị hoàn lại; tên cũ vẫn được chọn sẵn lúc mở. Test mới tái hiện tất định (blur, focus, select giữa chừng): đỏ khi bỏ bản sửa, xanh khi có; test cũ chạy lặp 40 lần song song 4 luồng không lỗi (trước đó 4/15 lỗi).
+
+**IKE-123, mức thấp còn lại.** Luồng theo dõi của kết nối đã đóng kết thúc cùng kết nối (test dùng kết nối thô, vì `HostClient` giữ luồng mở sau khi bị bỏ); `task.list` với `before` không tồn tại trả `not_found`; lỗi tạo id ngẫu nhiên là `internal`; test host (`host_process.rs`) có lớp bảo vệ dừng host và terminal của nó khi test kết thúc dù lỗi hay không (một test cũ còn để host sống vì xoá thư mục trước khi bảo vệ chạy, đã sửa). **"Hộp thoại thoát tự hiện" trong app Dev là báo động giả:** nút "Keep running in the background" tôi thấy là một lựa chọn của mục Settings "Khi thoát app mà terminal còn chạy" (Hỏi / Giữ chạy nền / Dừng tất cả), khi trang Settings đang mở.
+
+**Chưa kiểm được, và vì sao.** Giao ticket trong giao diện app thật rồi thấy Task kèm `legacy`: luồng này tạo worktree và mở tab chạy `claude`; chạy nó trên app thật sẽ khởi động một phiên Claude thật (và trên CI không có `claude`). Hai nửa đã kiểm riêng: giao diện gọi `task_create` kèm `legacy` (Playwright), host tạo Task một lần cho mỗi `legacy` (test Rust, và trên app Dev thật qua cổng điều khiển). Khởi động lại máy, đăng xuất rồi đăng nhập, máy Windows thật: không làm được (xem mục 16).
+
+**IKE-124, e2e app thật trên macOS.** Dùng plugin `tauri-plugin-webdriver` (0.2.4) trong app, sau feature Cargo `webdriver`; chỉ build e2e macOS bật nó (`npx tauri build --debug --no-bundle --config src-tauri/tauri.e2e.conf.json -- --features webdriver`, bundle id `vn.ikeha.iketerm.e2e`). CI có bước kiểm `cargo tree` rằng plugin không nằm trong build mặc định (mọi bản phát hành). Chạy không giao diện: cửa sổ đặt ngoài màn hình (`x`, `y` = -30000), không lấy focus, và chính sách kích hoạt `Accessory` (không có biểu tượng Dock, không thành app đang hoạt động). `e2e-real/session.ts` tự khởi chạy app (cổng 4445), đợi trang chạy (trang lưu `session.json` ngay khi chạy; một lệnh tới cửa sổ chưa có trang làm app thoát vì wry đọc URL rỗng), tắt app khi `closeApp`. Chạy cục bộ không đụng dữ liệu của người dùng: `HOME=$(mktemp -d) APP_BINARY_PATH=src-tauri/target-e2e/debug/iketerm ./node_modules/.bin/mocha` (hook `stopHost` dừng host và terminal của nó sau mỗi kịch bản). Kết quả cục bộ: **11/11 xanh, 59 giây**; host của app Dev của người dùng giữ nguyên pid trước và sau.
+
+Giới hạn của driver nhúng đã gặp và cách vòng qua, trong `session.ts`: (1) mỗi phím tới xterm hai lần ("echo" thành "eechhoo"): trên macOS dòng lệnh được ghi vào phiên qua `pty_write` (`typeLine`); (2) `isDisplayed` của nó coi phần tử `position: fixed` là ẩn (dựa vào `offsetParent`): kiểm hiển thị ngay trong trang (`shown`); (3) phím tắt Settings trên macOS là mục menu, nên gửi một sự kiện `menu`.
 

@@ -37,10 +37,13 @@ const MIGRATIONS: &[&str] = &["
         exit_code INTEGER,
         UNIQUE (task_id, attempt)
     );
-"];
+",
+// A card or job of the Desktop's files stands for one Task, even when two clients ask at once.
+"CREATE UNIQUE INDEX tasks_legacy ON tasks(legacy_kind, legacy_id) WHERE legacy_kind IS NOT NULL;"];
 
 const TITLE_MAX: usize = 200;
-const PROMPT_MAX: usize = 256 * 1024;
+/// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
+const PROMPT_MAX: usize = 128 * 1024;
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -62,7 +65,8 @@ pub fn db_path(dir: &Path) -> PathBuf {
 
 fn new_id(prefix: &str) -> Result<String, String> {
     let mut b = [0u8; 6];
-    getrandom::fill(&mut b).map_err(|e| e.to_string())?;
+    // "host.db" first: `from_store` in tasks.rs takes the host's own failures for `internal`, not for the asker's fault.
+    getrandom::fill(&mut b).map_err(|e| format!("host.db: no random id: {e}"))?;
     Ok(format!("{prefix}-{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()))
 }
 
@@ -185,6 +189,18 @@ impl Store {
                 "UPDATE tasks SET desired = COALESCE(?2, desired), observed = COALESCE(?3, observed), updated_at = ?4 WHERE id = ?1",
                 params![id, desired.map(|d| d.as_str()), observed.map(|o| o.as_str()), now_iso()],
             )
+            .map_err(db_err)?;
+        Ok(n > 0)
+    }
+
+    /// Sets what the Task's runs say it is, unless the user cancelled it meanwhile: a cancelled Task stays cancelled, whatever order a
+    /// session's end and the cancel came in. False when nothing changed.
+    pub fn task_follow(&self, id: &str, observed: TaskObserved) -> Result<bool, String> {
+        let n = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE tasks SET observed = ?2, updated_at = ?3 WHERE id = ?1 AND desired = 'active' AND observed <> ?2", params![id, observed.as_str(), now_iso()])
             .map_err(db_err)?;
         Ok(n > 0)
     }
@@ -361,6 +377,50 @@ mod tests {
         s.task_create(&new_task("plain")).unwrap();
         assert_eq!(s.task_by_legacy(&card).unwrap(), Some(t));
         assert_eq!(s.task_by_legacy(&job).unwrap(), None, "the kind is part of the link");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_cancelled_task_is_not_moved_by_a_run_that_ends_after_the_cancel() {
+        let d = dir("follow");
+        let s = Store::open(&d).unwrap();
+        let t = s.task_create(&new_task("t")).unwrap();
+        assert!(s.task_follow(&t.id, TaskObserved::Running).unwrap());
+        assert!(!s.task_follow(&t.id, TaskObserved::Running).unwrap(), "no change, nothing to announce");
+        // the cancel lands between a reader's look and its write: the late write finds the Task cancelled and leaves it
+        s.task_set(&t.id, Some(TaskDesired::Cancelled), Some(TaskObserved::Cancelled)).unwrap();
+        assert!(!s.task_follow(&t.id, TaskObserved::Succeeded).unwrap());
+        assert_eq!(s.task_get(&t.id).unwrap().unwrap().observed, TaskObserved::Cancelled);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_card_or_job_cannot_have_two_tasks_even_when_asked_at_once() {
+        let d = dir("unique");
+        let s = Store::open(&d).unwrap();
+        let link = Legacy { kind: "card".into(), id: "repo|IKE-1".into() };
+        s.task_create(&NewTask { legacy: Some(link.clone()), ..new_task("first") }).unwrap();
+        assert!(s.task_create(&NewTask { legacy: Some(link), ..new_task("second") }).is_err(), "the database refuses the second");
+        // Tasks with no link are many
+        s.task_create(&new_task("a")).unwrap();
+        s.task_create(&new_task("b")).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_database_made_before_the_link_was_unique_is_brought_up_to_date() {
+        let d = dir("migrate");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            c.execute_batch(MIGRATIONS[0]).unwrap();
+            c.pragma_update(None, "user_version", 1).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+        }
+        let s = Store::open(&d).unwrap();
+        assert_eq!(s.task_get("tk-old").unwrap().unwrap().title, "t", "what was there stays");
+        let link = Legacy { kind: "job".into(), id: "j".into() };
+        s.task_create(&NewTask { legacy: Some(link.clone()), ..new_task("x") }).unwrap();
+        assert!(s.task_create(&NewTask { legacy: Some(link), ..new_task("y") }).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 

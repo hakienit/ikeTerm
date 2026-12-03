@@ -76,7 +76,11 @@ pub fn run() {
             prev(info);
         }));
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // The control port of the macOS real-app e2e (docs/p1-agent-ops-spec.md, IKE-124): only a build made with `--features webdriver`.
+    #[cfg(feature = "webdriver")]
+    let builder = builder.plugin(tauri_plugin_webdriver::init());
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -88,6 +92,9 @@ pub fn run() {
         .manage(usage::UsageState::default())
         .manage(quota::QuotaCache::default())
         .setup(|app| {
+            // The macOS e2e build runs without taking the screen or the focus: no Dock icon, never the active app (its window is off screen).
+            #[cfg(all(feature = "webdriver", target_os = "macos"))]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             // Replaces the default menu, whose Close Window item would take Cmd+W from the tabs.
             let handle = app.handle();
             // Settings and Reload go to the page as a `menu` event; their keys are the page's own shortcuts.

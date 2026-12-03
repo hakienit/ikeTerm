@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { homedir } from "os";
-import { alive, button, closeApp, events, hostInfo, invoke, openApp, reset, running, until } from "./session.ts";
+import { alive, button, clickAndQuit, closeApp, events, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
 
 /** Tasks and Executions seen from the real app (Phase 1): run to the end, outlive the app, and be marked lost when the host dies. */
 describe("ikeTerm Tasks in the real app", function () {
@@ -13,6 +13,7 @@ describe("ikeTerm Tasks in the real app", function () {
   });
   afterEach(async () => {
     if (browser) await closeApp(browser);
+    await stopHost();
   });
 
   const quick = (code: number) => (process.platform === "win32" ? ["cmd", "/c", `exit ${code}`] : ["sh", "-c", `exit ${code}`]);
@@ -26,8 +27,6 @@ describe("ikeTerm Tasks in the real app", function () {
   const run = (task: string, session: string, command: string[]) =>
     invoke(browser, "execution_start", { task, id: session, cols: 80, rows: 24, command, cwd: homedir() });
   const get = (id: string) => invoke(browser, "task_get", { id });
-  // a script click: the dialog zooms in, and a click by position may land while its buttons still move
-  const click = async (xpath: string) => browser.execute((b: HTMLElement) => b.click(), await browser.$(xpath));
 
   /** Collects the `task-event`s the page is sent, as `kind` words, in `window.__taskKinds`. */
   const watchEvents = () =>
@@ -68,8 +67,7 @@ describe("ikeTerm Tasks in the real app", function () {
     const host = (await running(browser)).host;
     await invoke(browser, "quit_request");
     await (await browser.$('//*[@role="dialog"]')).waitForDisplayed({ timeout: 10000 });
-    // the app quits as the click lands, so the driver may answer "invalid session"
-    await click(button("Giữ chạy nền", "Keep running")).catch(() => {});
+    await clickAndQuit(browser, button("Giữ chạy nền", "Keep running"));
     await closeApp(browser);
     expect(alive(host), "the host outlives the app").to.equal(true);
 

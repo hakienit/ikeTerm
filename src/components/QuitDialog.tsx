@@ -43,8 +43,7 @@ export function QuitDialog({ tabs }: { tabs: Tab[] }) {
           <Checkbox checked={remember} onCheckedChange={(v) => setRemember(v === true)} />
           {tr("Nhớ lựa chọn này")}
         </label>
-        {/* Three buttons: in English their labels are longer than the width of the dialog, so the row wraps instead of running out of its left edge. */}
-        <DialogFooter className="sm:flex-wrap">
+        <DialogFooter>
           <Button variant="ghost" onClick={() => setRunning(null)}>
             {tr("Hủy")}
           </Button>

@@ -8,8 +8,9 @@ use crate::host_proto::*;
 use interprocess::local_socket::Stream;
 use serde::Serialize;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
 
 pub struct Server {
     pub host: Arc<Host>,
@@ -40,9 +41,27 @@ fn invalid(message: &str) -> ErrorBody {
     ErrorBody { code: ErrorCode::InvalidArgs, message: message.into(), host_proto: None }
 }
 
+/// Writes a frame. One that is too large for the wire is not written and does not end the connection: an answer is replaced by an
+/// `internal` error saying so (the client would otherwise wait for it), a push is dropped. False when the connection is broken.
+fn write_or_say_too_large(w: &mut impl std::io::Write, frame: Frame) -> bool {
+    match write_frame(w, &frame) {
+        Ok(()) => true,
+        Err(FrameError::TooLarge(n)) => match frame {
+            Frame::Res(r) => write_frame(w, &Frame::Res(Response::err(r.id, ErrorCode::Internal, format!("the answer is too large for one frame ({n} bytes)")))).is_ok(),
+            _ => true,
+        },
+        Err(_) => false,
+    }
+}
+
 impl Server {
     pub fn new(host: Arc<Host>, log: Arc<EventLog>, tasks: Result<Arc<Tasks>, String>, token: String, version: String) -> Arc<Server> {
         Arc::new(Server { host, log, tasks, token, version, conns: Mutex::new(Vec::new()), next_client: AtomicU64::new(1), connected: AtomicUsize::new(0), shutdown: Mutex::new(None) })
+    }
+
+    /// How many Task watchers are listed (tests: one that ended is dropped from the list at the next change).
+    pub fn task_watchers(&self) -> usize {
+        self.tasks.as_ref().map(|t| t.watching()).unwrap_or(0)
     }
 
     fn tasks(&self) -> Result<&Arc<Tasks>, ErrorBody> {
@@ -65,7 +84,7 @@ impl Server {
         let to_write = stream.clone();
         let writer = std::thread::spawn(move || {
             while let Ok(frame) = out_rx.recv() {
-                if write_frame(&mut &*to_write, &frame).is_err() {
+                if !write_or_say_too_large(&mut &*to_write, frame) {
                     break;
                 }
             }
@@ -102,13 +121,16 @@ impl Server {
         self.conns.lock().unwrap().push((client, out.clone()));
         self.connected.fetch_add(1, Ordering::Relaxed);
         let mut attached: HashSet<String> = HashSet::new();
+        // Set when this connection ends, so what it started (the Task watcher) ends with it.
+        let closed = Arc::new(AtomicBool::new(false));
         // ponytail: a connection that never sends its hello holds a thread until the other side closes; the pipe is the user's own.
         while let Ok(Some(frame)) = read_frame(&mut &*stream) {
             match frame {
-                Frame::Req(Request { id, cmd }) => self.dispatch(client, &out, &mut attached, id, cmd),
+                Frame::Req(Request { id, cmd }) => self.dispatch(client, &out, &mut attached, &closed, id, cmd),
                 _ => break,
             }
         }
+        closed.store(true, Ordering::Relaxed);
         for session in attached {
             let _ = self.host.detach(&session, client);
         }
@@ -116,7 +138,7 @@ impl Server {
         self.connected.fetch_sub(1, Ordering::Relaxed);
     }
 
-    fn dispatch(&self, client: u64, out: &mpsc::Sender<Frame>, attached: &mut HashSet<String>, id: u64, cmd: Command) {
+    fn dispatch(&self, client: u64, out: &mpsc::Sender<Frame>, attached: &mut HashSet<String>, closed: &Arc<AtomicBool>, id: u64, cmd: Command) {
         let response = match cmd {
             Command::Hello(_) => Response::from_error(id, invalid("hello is the first command, and only once")),
             Command::TaskCreate(a) => answer(id, self.tasks().and_then(|t| t.create(&a)).map(|task| TaskOk { task })),
@@ -131,11 +153,17 @@ impl Server {
                     if attached.insert(WATCHING.to_string()) {
                         let rx = tasks.watch();
                         let out = out.clone();
-                        std::thread::spawn(move || {
-                            for event in rx {
-                                if out.send(Frame::Evt(event)).is_err() {
-                                    break;
+                        let closed = closed.clone();
+                        std::thread::spawn(move || loop {
+                            match rx.recv_timeout(Duration::from_millis(300)) {
+                                Ok(event) => {
+                                    if out.send(Frame::Evt(event)).is_err() {
+                                        break;
+                                    }
                                 }
+                                // nothing to say: the connection may have ended meanwhile, and then so does this (and the writer it keeps open)
+                                Err(mpsc::RecvTimeoutError::Timeout) if !closed.load(Ordering::Relaxed) => {}
+                                Err(_) => break,
                             }
                         });
                     }
@@ -179,5 +207,28 @@ impl Server {
             }
         };
         let _ = out.send(Frame::Res(response));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_too_large_for_a_frame_becomes_an_error_and_the_connection_goes_on() {
+        let big = Response::ok(7, &serde_json::json!({ "text": "x".repeat(MAX_FRAME + 10) }));
+        let mut wire = Vec::new();
+        assert!(write_or_say_too_large(&mut wire, Frame::Res(big)), "the connection is not broken");
+        assert!(write_or_say_too_large(&mut wire, Frame::Res(Response::ok(8, &Empty {}))));
+        let mut r = std::io::Cursor::new(wire);
+        let Some(Frame::Res(first)) = read_frame(&mut r).unwrap() else { panic!("no answer") };
+        assert_eq!((first.id, first.ok, first.error.unwrap().code), (7, false, ErrorCode::Internal));
+        let Some(Frame::Res(second)) = read_frame(&mut r).unwrap() else { panic!("no second answer") };
+        assert_eq!((second.id, second.ok), (8, true), "what comes after is still written");
+        // a push that is too large is dropped and nothing else is lost
+        let mut none = Vec::new();
+        let evt = Event::Output { session: "s".into(), seq: 0, end: 0, text: "x".repeat(MAX_FRAME + 10) };
+        assert!(write_or_say_too_large(&mut none, Frame::Evt(evt)));
+        assert!(none.is_empty());
     }
 }

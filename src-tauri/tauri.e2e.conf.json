@@ -1,0 +1,27 @@
+{
+  "productName": "ikeTerm E2E",
+  "identifier": "vn.ikeha.iketerm.e2e",
+  "bundle": {
+    "createUpdaterArtifacts": false
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "ikeTerm",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 920,
+        "minHeight": 560,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 14,
+          "y": 27
+        },
+        "focus": false,
+        "x": -30000,
+        "y": -30000
+      }
+    ]
+  }
+}

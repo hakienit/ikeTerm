@@ -148,7 +148,8 @@ function DialogFooter({
       ref={ref}
       data-slot="dialog-footer"
       className={cn(
-        "sticky -bottom-6 z-10 -mx-6 -mb-6 flex flex-col-reverse gap-3 rounded-b-xl border-t bg-popover px-6 py-3.5 sm:flex-row sm:justify-end",
+        // Wraps: a row of long labels (English is longer than Vietnamese here) would run out of the dialog's left edge, where it is cut.
+        "sticky -bottom-6 z-10 -mx-6 -mb-6 flex flex-col-reverse gap-3 rounded-b-xl border-t bg-popover px-6 py-3.5 sm:flex-row sm:flex-wrap sm:justify-end",
         className,
       )}
       {...props}

@@ -613,6 +613,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// QA (IKE-120): a REAL host of an earlier release (no `caps`, and it drops a connection on a command it does not know) joined by this
+    /// Desktop's link. Needs the earlier release's binary: `OLD_HOST_EXE=/Applications/ikeTerm.app/Contents/MacOS/iketerm cargo test
+    /// real_old_host -- --ignored`. It runs in a folder of its own, never the user's data folder.
+    #[test]
+    #[ignore = "needs OLD_HOST_EXE, the binary of an earlier release"]
+    fn real_old_host_is_joined_terminals_run_and_task_commands_say_why_they_cannot() {
+        let exe = std::env::var("OLD_HOST_EXE").expect("OLD_HOST_EXE");
+        let d = dir("realold");
+        std::fs::create_dir_all(&d).unwrap();
+        let mut child = std::process::Command::new(&exe).args(["--host", "--data-dir"]).arg(&d).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        wait(20, "the old host to be up", || crate::host_proto::auth::read_host_info(&d).is_some());
+        let client = HostClient::connect(&d).unwrap();
+        assert!(client.hello.caps.is_empty(), "a host of the earlier release lists no caps: {:?}", client.hello.caps);
+        // why the link must not send one: the earlier host does not answer a command it does not know (a separate connection, so the test's
+        // own link is untouched)
+        let probe = HostClient::connect(&d).unwrap();
+        let answer = probe.call::<TaskListOk>(Command::TaskList(TaskList::default()));
+        assert!(answer.is_err(), "the earlier host answered a Task command: {:?}", answer.map(|a| a.tasks.len()));
+        println!("what the earlier host did with a Task command: {:?}", answer.err());
+        let page = Arc::new(Page::default());
+        let core = LinkCore::start(client, page.clone(), false);
+        assert!(!core.has_tasks());
+        let err = core.task_create(new_task("x")).unwrap_err();
+        assert!(err.contains("Task"), "{err}");
+        // the connection survived: an older host would have dropped it on a Task command, so no command was sent
+        let argv = vec!["sh", "-c", "echo old-host-ok"];
+        core.spawn("t1", 80, 24, &launch(&argv)).unwrap();
+        wait(20, "the terminal output", || page.text("t1").contains("old-host-ok"));
+        assert!(!core.is_lost());
+        assert_eq!(core.sessions().len(), 1);
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn the_page_gets_what_a_terminal_prints_as_the_events_it_already_listens_to() {
         let (d, rt, core, page) = linked("pg");

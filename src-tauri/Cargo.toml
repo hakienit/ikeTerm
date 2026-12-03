@@ -27,6 +27,13 @@ tauri-plugin-notification = "2.7.0"
 tauri-plugin-opener = "2.7.2"
 tauri-plugin-process = "2.4.0"
 
+# An embedded WebDriver server for the real-app e2e on macOS (e2e-real, IKE-124), where tauri-driver has no driver for WKWebView. It opens a
+# control port in the app, so it is never a default and never in a release: only `--features webdriver` builds it.
+tauri-plugin-webdriver = { version = "0.2.4", optional = true }
+
+[features]
+webdriver = ["dep:tauri-plugin-webdriver"]
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1

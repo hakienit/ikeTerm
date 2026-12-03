@@ -104,24 +104,50 @@ impl HostClient {
     }
 }
 
-/// A client of the host of `dir`; starts one (`exe --host --data-dir dir`, detached) when none answers. Two Desktops starting at once
-/// is fine: the host's lock lets one win, and both connect to it.
-/// Gives a host that refused our protocol a few seconds to end. It stays (with sessions, or an older build that does not end): the refusal stands.
-fn wait_until_gone(dir: &Path, refusal: ErrorBody) -> Result<(), ClientError> {
+/// True when no host answers in `dir` within a few seconds.
+fn wait_gone(dir: &Path) -> bool {
     let end = Instant::now() + Duration::from_secs(5);
     while Instant::now() < end {
         std::thread::sleep(Duration::from_millis(100));
-        match HostClient::connect(dir) {
-            Err(ClientError::NoHost(_)) | Err(ClientError::Io(_)) => return Ok(()),
-            _ => {}
+        if matches!(HostClient::connect(dir), Err(ClientError::NoHost(_)) | Err(ClientError::Io(_))) {
+            return true;
         }
     }
-    Err(ClientError::Rejected(refusal))
+    false
 }
 
+/// Gives a host that refused our protocol a few seconds to end. It stays (with sessions, or an older build that does not end): the refusal stands.
+pub(crate) fn wait_until_gone(dir: &Path, refusal: ErrorBody) -> Result<(), ClientError> {
+    if wait_gone(dir) { Ok(()) } else { Err(ClientError::Rejected(refusal)) }
+}
+
+/// The reason a host could not start: what the connect said, and the last line the host wrote to `host.log` when it was the host that said why
+/// (`host: cannot start: ...`).
+fn start_failure(dir: &Path, e: ClientError) -> ClientError {
+    let said = std::fs::read_to_string(dir.join("host.log")).ok().and_then(|t| t.lines().rev().find(|l| !l.trim().is_empty()).map(str::to_string)).filter(|l| l.starts_with("host:"));
+    match (e, said) {
+        (ClientError::NoHost(m), Some(l)) => ClientError::NoHost(format!("{l} ({m})")),
+        (ClientError::Io(m), Some(l)) => ClientError::Io(format!("{l} ({m})")),
+        (e, _) => e,
+    }
+}
+
+/// A client of the host of `dir`; starts one (`exe --host --data-dir dir`, detached) when none answers. Two Desktops starting at once
+/// is fine: the host's lock lets one win, and both connect to it.
+///
+/// A host of this protocol from before Tasks (an earlier release left it running) has nothing to offer the Task commands. When it runs no
+/// session it is asked to end and a new one takes its place; with sessions it is joined as it is, and the Tasks stay off until it is gone.
 pub fn ensure_host(dir: &Path, exe: &Path) -> Result<HostClient, ClientError> {
     match HostClient::connect(dir) {
-        Ok(c) => return Ok(c),
+        Ok(c) if c.hello.caps.iter().any(|x| x == CAP_TASKS) || c.hello.sessions.iter().any(|s| s.observed != Observed::Exited) => return Ok(c),
+        Ok(old) => {
+            let _ = old.request(Command::Shutdown(Shutdown { mode: ShutdownMode::Graceful }));
+            drop(old);
+            // another Desktop may still be connected: then it stays, and is joined as it is
+            if !wait_gone(dir) {
+                return HostClient::connect(dir);
+            }
+        }
         Err(ClientError::NoHost(_)) | Err(ClientError::Io(_)) => {}
         // A host of another protocol with nothing to run ends once it has heard from us (see `serve`): wait for that, then start our own.
         Err(ClientError::Rejected(e)) if e.code == ErrorCode::ProtoMismatch => wait_until_gone(dir, e)?,
@@ -134,7 +160,7 @@ pub fn ensure_host(dir: &Path, exe: &Path) -> Result<HostClient, ClientError> {
         match HostClient::connect(dir) {
             Ok(c) => return Ok(c),
             Err(ClientError::Rejected(e)) => return Err(ClientError::Rejected(e)),
-            Err(e) if Instant::now() >= end => return Err(e),
+            Err(e) if Instant::now() >= end => return Err(start_failure(dir, e)),
             Err(_) => std::thread::sleep(Duration::from_millis(100)),
         }
     }

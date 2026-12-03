@@ -1,6 +1,8 @@
 import { remote } from "webdriverio";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "fs";
-import { homedir } from "os";
+import { spawn, type ChildProcess } from "child_process";
+import { connect } from "net";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "fs";
+import { homedir, userInfo } from "os";
 import { join } from "path";
 
 /** The debug build's data folder (a release build uses `.iketerm`): the host, its log and the saved tabs live here. */
@@ -9,19 +11,79 @@ export const dataDir = join(homedir(), ".iketerm-dev");
 export const appBinaryPath = process.env.APP_BINARY_PATH ?? "";
 if (!appBinaryPath || !existsSync(appBinaryPath)) throw new Error(`APP_BINARY_PATH not set or binary not found at ${appBinaryPath}`);
 
+/** macOS: no driver exists for WKWebView, so the app is built with an embedded WebDriver server (cargo feature `webdriver`, IKE-124). */
+const embedded = process.platform === "darwin";
+const embeddedPort = Number(process.env.TAURI_WEBDRIVER_PORT ?? 4445);
+let appProcess: ChildProcess | null = null;
+let appExit: string | null = null;
+
+/** Stops the app process the tests started, if one still runs. */
+async function killApp() {
+  const p = appProcess;
+  appProcess = null;
+  if (!p || p.exitCode !== null || p.signalCode !== null) return;
+  p.kill("SIGTERM");
+  const end = Date.now() + 5000;
+  while (p.exitCode === null && p.signalCode === null && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+  if (p.exitCode === null && p.signalCode === null) p.kill("SIGKILL");
+}
+
+/** When the page last saved the open tabs (0: never). The page does so as soon as it runs. */
+const savedAt = () => {
+  try {
+    return statSync(join(dataDir, "session.json")).mtimeMs;
+  } catch {
+    return 0;
+  }
+};
+
+/** Starts the app (macOS) with its embedded WebDriver server and waits until the server answers and the page runs. */
+async function startEmbedded() {
+  await killApp();
+  appExit = null;
+  const before = savedAt();
+  const p = spawn(appBinaryPath, [], { env: { ...process.env, TAURI_WEBDRIVER_PORT: String(embeddedPort) }, stdio: "ignore" });
+  appProcess = p;
+  p.on("exit", (code, signal) => (appExit = `exit ${code ?? signal}`));
+  const end = Date.now() + 60000;
+  for (;;) {
+    if (appExit) throw new Error(`the app ended before its WebDriver server answered (${appExit})`);
+    try {
+      const r = await fetch(`http://127.0.0.1:${embeddedPort}/status`);
+      if (r.ok) break;
+    } catch {
+      // not yet
+    }
+    if (Date.now() > end) throw new Error(`no WebDriver server on port ${embeddedPort}: was the app built with --features webdriver?`);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  // The server answers before the window has loaded its page, and a command that reaches a window with no page yet ends the app (wry reads
+  // the URL of the web view and finds none). The page saves the open tabs as it starts: that is the sign it runs.
+  const ready = Date.now() + 20000;
+  while (savedAt() <= before && Date.now() < ready) {
+    if (appExit) throw new Error(`the app ended while its page loaded (${appExit})`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  await new Promise((r) => setTimeout(r, 500));
+}
+
 /** Opens the app under the driver. Each call is a new app process; closing the session ends it. */
 export async function openApp(): Promise<any> {
+  if (embedded) await startEmbedded();
   const browser = await remote({
     automationProtocol: "webdriver",
     hostname: "127.0.0.1",
-    port: 4444,
+    port: embedded ? embeddedPort : 4444,
     path: "/",
     logLevel: "info",
     // Linux: tauri-driver in front of WebKitWebDriver. Windows: msedgedriver itself (its verbose log is kept by
-    // the workflow), with the capabilities tauri-driver would send. WebdriverIO 9 asks for BiDi by default; both reject it.
-    capabilities: (process.platform === "win32"
-      ? { browserName: "webview2", "ms:edgeOptions": { binary: appBinaryPath, webviewOptions: {} }, "wdio:enforceWebDriverClassic": true }
-      : { "tauri:options": { application: appBinaryPath }, "wdio:enforceWebDriverClassic": true }) as any,
+    // the workflow), with the capabilities tauri-driver would send. macOS: the server inside the app, which takes no capabilities.
+    // WebdriverIO 9 asks for BiDi by default; all of them reject it.
+    capabilities: (embedded
+      ? { "wdio:enforceWebDriverClassic": true }
+      : process.platform === "win32"
+        ? { browserName: "webview2", "ms:edgeOptions": { binary: appBinaryPath, webviewOptions: {} }, "wdio:enforceWebDriverClassic": true }
+        : { "tauri:options": { application: appBinaryPath }, "wdio:enforceWebDriverClassic": true }) as any,
   });
   await browser.pause(2000);
   return browser;
@@ -33,6 +95,7 @@ export async function closeApp(browser: any) {
   } catch {
     // the app may be gone already
   }
+  if (embedded) await killApp();
 }
 
 /** Calls a Tauri command from the page. */
@@ -92,8 +155,51 @@ export function events(): { type: string; session: string | null; data: any }[] 
     .map((l) => JSON.parse(l));
 }
 
+/**
+ * Ends the host of `dir` and the terminals it runs, as the app's own "Stop all" does: by the host's own `shutdown` command (framed JSON over
+ * its socket, with the token of host.json). A host killed from outside would leave its shells running. Windows (a named pipe) gets the plain kill.
+ */
+export async function stopHost(dir: string = dataDir) {
+  let info: { pid: number; token: string };
+  try {
+    info = JSON.parse(readFileSync(join(dir, "host.json"), "utf8"));
+  } catch {
+    return;
+  }
+  if (process.platform !== "win32") {
+    await new Promise<void>((done) => {
+      const frame = (o: object) => {
+        const body = Buffer.from(JSON.stringify(o));
+        const head = Buffer.alloc(4);
+        head.writeUInt32BE(body.length);
+        return Buffer.concat([head, body]);
+      };
+      const sock = connect(join(dir, "host.sock"));
+      sock.on("error", () => done());
+      sock.on("close", () => done());
+      sock.on("connect", () => {
+        sock.write(frame({ t: "req", id: 1, cmd: "hello", args: { proto: 1, token: info.token, client: "desktop", version: "e2e" } }));
+        sock.write(frame({ t: "req", id: 2, cmd: "shutdown", args: { mode: "kill" } }));
+      });
+      setTimeout(() => (sock.destroy(), done()), 15000);
+    });
+  }
+  await until("the host to end", 20000, () => !alive(info.pid)).catch(() => {
+    try {
+      process.kill(info.pid, "SIGKILL");
+    } catch {
+      // gone
+    }
+  });
+}
+
 /** A clean start: the host of an earlier test is stopped, and its folder (log, saved tabs) is gone. */
 export async function reset() {
+  // This deletes the debug build's data folder (~/.iketerm-dev, which a developer's own Dev app uses) and kills its host: only on a CI runner,
+  // with a HOME of its own (`HOME=$(mktemp -d) npx mocha`), or when asked for on purpose.
+  if (!process.env.CI && homedir() === userInfo().homedir && process.env.IKETERM_E2E_RESET !== "1") {
+    throw new Error(`these tests delete ${dataDir} and stop its host: run them on CI or with a HOME of their own, or set IKETERM_E2E_RESET=1 to do it here`);
+  }
   const host = hostInfo();
   if (host) {
     try {
@@ -109,6 +215,53 @@ export async function reset() {
 
 /** A button of the open dialog by its text, in Vietnamese or English (other buttons of the page may carry the same words). */
 export const button = (vi: string, en: string) => `//*[@role="dialog"]//button[contains(., "${vi}") or contains(., "${en}")]`;
+
+/**
+ * Clicks a button of the quit dialog and waits for the app to go. A click that quits the app may be answered by the driver with "invalid
+ * session"; any other error is a failed click, and an app that is still there afterwards means the click did not land.
+ */
+export async function clickAndQuit(browser: any, xpath: string) {
+  try {
+    await browser.execute((b: HTMLElement) => b.click(), await browser.$(xpath));
+  } catch (e) {
+    if (!/invalid session|session (is )?deleted|not connected|no such window|disconnected|target window already closed/i.test(String(e))) throw e;
+  }
+  await until("the app to quit", 30000, async () => {
+    try {
+      await browser.getTitle();
+      return false;
+    } catch {
+      return true;
+    }
+  });
+}
+
+/**
+ * Whether the element at an XPath takes up room on the page. WebDriver's own "displayed" of the embedded macOS driver says no to anything
+ * with `position: fixed` (it asks for an offsetParent), so the page is asked directly.
+ */
+export const shown = (browser: any, xpath: string): Promise<boolean> =>
+  browser.execute((x: string) => {
+    const el = document.evaluate(x, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue as HTMLElement | null;
+    return !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  }, xpath);
+
+/**
+ * Types a line into the first terminal. Where the driver can press keys (Linux, Windows) they go through the page's own terminal. The
+ * embedded driver of macOS sends each key twice to xterm ("echo" arrives as "eechhoo"), so there the line is written to the terminal's
+ * session through the app, which is the same path the page's own input takes after xterm.
+ */
+export async function typeLine(browser: any, text: string) {
+  if (embedded) {
+    const id = (await invoke(browser, "host_status")).sessions?.find((s: any) => s.observed === "running")?.session;
+    if (!id) throw new Error("no running terminal to type into");
+    await invoke(browser, "pty_write", { id, data: `${text}\r` });
+    return;
+  }
+  await browser.execute(() => (document.querySelector(".xterm-helper-textarea") as HTMLTextAreaElement | null)?.focus());
+  await browser.keys(text.split(""));
+  await browser.keys(["Enter"]);
+}
 
 /** What the first terminal printed so far, for a failure message: asks the host to send it again and collects what the page is sent. */
 export async function printed(browser: any): Promise<string> {

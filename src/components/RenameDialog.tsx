@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
@@ -25,6 +25,11 @@ export function RenameDialog({ tab, onClose, onRename }: Props) {
 
 function Form({ tab, onClose, onRename }: { tab: Tab; onClose: () => void; onRename: Props["onRename"] }) {
   const [name, setName] = useState(tab.name ?? tab.title);
+  // The old name is selected when the field first gets the focus, so typing replaces it. The focus can leave and come back a moment later
+  // (the menu that opened this dialog hands it back, and the dialog's focus trap takes it again and selects the whole field). That second
+  // selection, once the user has typed, would take what was typed and the next key would replace it: it is undone at once.
+  const typed = useRef(false);
+  const focusedAt = useRef(0);
   return (
     <form
       onSubmit={(e) => {
@@ -39,7 +44,24 @@ function Form({ tab, onClose, onRename }: { tab: Tab; onClose: () => void; onRen
       </DialogHeader>
       <Field className="my-4">
         <FieldLabel htmlFor="tab-name">{tr("Tên tab")}</FieldLabel>
-        <Input id="tab-name" autoFocus onFocus={(e) => e.currentTarget.select()} value={name} onChange={(e) => setName(e.target.value)} />
+        <Input
+          id="tab-name"
+          autoFocus
+          onFocus={(e) => {
+            focusedAt.current = performance.now();
+            if (!typed.current) e.currentTarget.select();
+          }}
+          onSelect={(e) => {
+            const f = e.currentTarget;
+            if (typed.current && performance.now() - focusedAt.current < 100 && f.selectionStart === 0 && f.selectionEnd === f.value.length)
+              f.setSelectionRange(f.value.length, f.value.length);
+          }}
+          value={name}
+          onChange={(e) => {
+            typed.current = true;
+            setName(e.target.value);
+          }}
+        />
         <FieldDescription>{tr("Để trống để quay lại tên tự động.")}</FieldDescription>
       </Field>
       <DialogFooter>

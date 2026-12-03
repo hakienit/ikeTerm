@@ -11,10 +11,48 @@ use std::time::{Duration, Instant};
 
 const EXE: &str = env!("CARGO_BIN_EXE_iketerm");
 
-fn dir(name: &str) -> PathBuf {
+/// A folder for one test's host. When the test ends, however it ends (a failed assertion included), the host of the folder and the
+/// terminals it runs are stopped and the folder goes: a host left behind by a test that panicked once ran for more than a day.
+struct TestDir(PathBuf);
+
+impl std::ops::Deref for TestDir {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TestDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        if let Some(info) = read_host_info(&self.0) {
+            if let Ok(c) = HostClient::connect(&self.0) {
+                let _ = c.request(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill }));
+            }
+            let end = Instant::now() + Duration::from_secs(15);
+            while alive(info.pid) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            if alive(info.pid) {
+                #[cfg(unix)]
+                let _ = Proc::new("kill").args(["-9", &info.pid.to_string()]).status();
+                #[cfg(windows)]
+                let _ = Proc::new("taskkill").args(["/F", "/T", "/PID", &info.pid.to_string()]).status();
+            }
+        }
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn dir(name: &str) -> TestDir {
     let d = std::env::temp_dir().join(format!("ikp-{name}-{}", std::process::id() % 100000));
     let _ = std::fs::remove_dir_all(&d);
-    d
+    TestDir(d)
 }
 
 fn spawn_ticker(c: &HostClient, session: &str) {
@@ -93,7 +131,7 @@ fn clients_starting_at_once_end_up_on_one_host_and_a_second_host_start_is_not_an
     let pids: Vec<u32> = handles.into_iter().map(|h| h.join().unwrap().expect("every client gets a host")).collect();
     assert!(pids.windows(2).all(|w| w[0] == w[1]), "one host for all: {pids:?}");
     // starting a host in a folder that has one exits quietly with 3
-    let code = Proc::new(EXE).args(["--host", "--data-dir"]).arg(&d).status().unwrap().code();
+    let code = Proc::new(EXE).args(["--host", "--data-dir"]).arg(d.as_path()).status().unwrap().code();
     assert_eq!(code, Some(3));
     let c = HostClient::connect(&d).unwrap();
     stop(&d, &c, pids[0]);
@@ -149,7 +187,7 @@ fn when_the_host_process_dies_the_page_is_told_and_commands_fail_cleanly() {
     let logged: String = std::fs::read_dir(d.join("events")).unwrap().filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok()).collect();
     assert!(logged.lines().any(|l| l.contains("\"state.reconciled\"") && l.contains("\"session\":\"t\"")), "reconciled in the log:\n{logged}");
     next.kill_all();
-    let _ = std::fs::remove_dir_all(&d);
+    // the new host is stopped by the folder's guard when the test ends
 }
 
 // ---- W9: the scenarios of the spec, on a real host process (Linux, macOS and Windows run the same tests) ----
@@ -267,3 +305,36 @@ fn the_log_tells_the_life_of_the_host_and_its_session_in_order() {
     assert!(at("host.stopping") < at("host.stopped"));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// QA (IKE-120), with the binary of the earlier release (`OLD_HOST_EXE=/Applications/ikeTerm.app/Contents/MacOS/iketerm cargo test --test
+/// host_process real_old_host -- --ignored`): an old host of this protocol that runs nothing is replaced by a host with Tasks, and one that
+/// runs a terminal is joined as it is.
+#[test]
+#[ignore = "needs OLD_HOST_EXE, the binary of an earlier release"]
+fn real_old_host_with_nothing_running_is_replaced_and_one_with_a_session_is_kept() {
+    let old_exe = std::env::var("OLD_HOST_EXE").expect("OLD_HOST_EXE");
+    // idle old host: replaced
+    let d = dir("oldidle");
+    let old = ensure_host(&d, Path::new(&old_exe)).unwrap();
+    assert!(old.hello.caps.is_empty(), "the earlier release lists no caps");
+    let old_pid = old.hello.pid;
+    drop(old);
+    let new = ensure_host(&d, Path::new(EXE)).unwrap();
+    assert_ne!(new.hello.pid, old_pid, "a new host took its place");
+    assert!(new.hello.caps.iter().any(|c| c == CAP_TASKS));
+    wait_for(20, "the old host to end", || !alive(old_pid));
+    let pid = new.hello.pid;
+    stop(&d, &new, pid);
+    // an old host with a terminal: joined as it is, nothing of the user's is ended
+    let d = dir("oldbusy");
+    let old = ensure_host(&d, Path::new(&old_exe)).unwrap();
+    let old_pid = old.hello.pid;
+    spawn_ticker(&old, "mine");
+    drop(old);
+    let joined = ensure_host(&d, Path::new(EXE)).unwrap();
+    assert_eq!(joined.hello.pid, old_pid, "the host with a session stays");
+    assert!(joined.hello.caps.is_empty());
+    assert!(alive(old_pid));
+    stop(&d, &joined, old_pid);
+}
+

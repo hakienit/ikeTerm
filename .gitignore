@@ -6,3 +6,4 @@ src-tauri/gen
 .DS_Store
 test-results
 playwright-report
+src-tauri/target-e2e

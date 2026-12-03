@@ -474,7 +474,7 @@ Kết quả: Windows và Linux xanh 8/8 (run 46912882732).
 
 ## 31. Dọn P0, bước 3: host tự bật khi đăng nhập (2026-12-02; IKE-100, IKE-109 đến IKE-112)
 
-Quyết định của người dùng: nghiệm thu là "host tự bật khi đăng nhập, phiên cũ khôi phục"; cơ chế mức người dùng (LaunchAgent, Task Scheduler, systemd user); bật tắt ở Settings, mặc định tắt. Terminal đang chạy mất khi tắt máy (không giữ được); sau khởi động lại, host ghi `state.reconciled` cho phiên cũ, app mở lên gắn vào host sẵn, tab Claude chạy lại bằng `--resume`. Host không tự resume agent (phương án lớn hơn, không chọn).
+Quyết định của người dùng: nghiệm thu là "host tự bật khi đăng nhập, phiên cũ khôi phục"; cơ chế mức người dùng (LaunchAgent, Windows Run key của người dùng, systemd user); bật tắt ở Settings, mặc định tắt. Terminal đang chạy mất khi tắt máy (không giữ được); sau khởi động lại, host ghi `state.reconciled` cho phiên cũ, app mở lên gắn vào host sẵn, tab Claude chạy lại bằng `--resume`. Host không tự resume agent (phương án lớn hơn, không chọn).
 
 Hành vi:
 - `iketerm --host --data-dir <dir> --resident`: không có thời hạn rảnh. Không có cờ thì host tự thoát sau 10 phút không phiên và không máy khách, như cũ.
@@ -487,5 +487,11 @@ Kiểm:
 - `real_registration_round_trip` (`cargo test real_registration -- --ignored --nocapture`): đăng ký và gỡ thật trên máy này, `plutil -lint` đạt, không để lại tệp. Chạy trên macOS.
 - e2e Playwright: công tắc mặc định tắt và được lưu; hệ thống từ chối thì hiện lý do và không lưu.
 
-Không kiểm được: khởi động lại máy thật; Windows Task Scheduler và Linux systemd chỉ kiểm nội dung (CI ba hệ), chưa đăng ký thật trên hai hệ đó.
+Không kiểm được: khởi động lại máy thật; Linux systemd chỉ kiểm nội dung (CI ba hệ), chưa đăng ký thật.
+
+### Sửa sau QA (2026-12-03, IKE-120)
+
+- **Windows: Run key thay Task Scheduler.** Agent review chỉ ra trigger `schtasks /SC ONLOGON` thường cần quyền admin, nên người dùng thường sẽ gặp "Access is denied"; runner CI chạy bằng admin nên không bắt được. Người dùng chọn đổi sang giá trị trong `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (không cần admin). Tên giá trị `ikeTerm Host` (bản Dev: `ikeTerm Host (dev)`), dữ liệu `"<exe>" --host --data-dir "<dir>" --resident`; cài và gỡ bằng `reg.exe`. Có test thật trên Windows (không cần admin) chạy trong CI.
+- Chỉ đăng ký lại khi công tắc đổi giá trị (trang gửi mọi trường mỗi lần Lưu); `reg`, `schtasks`, `systemctl` chạy không hiện cửa sổ console; `$` trong đường dẫn được nhân đôi trong unit systemd.
+- Thay đổi này **chưa chạy trên máy Windows thật** của người dùng.
 

@@ -704,8 +704,9 @@ export default function App() {
   }
 
   /**
-   * A ticket given to an agent also becomes a Task of the ikeTerm host, linked to the card or job (Phase 1). Best effort: the work goes on
-   * when there is no host, or one without Tasks. The Task is made once per link, so a ticket given again is the same Task.
+   * A ticket given to an agent also becomes a Task of the ikeTerm host, linked to the job (or the card when there is no job), made with
+   * the prompt and the worktree the run really has: from `giveRecord`, which every way of giving a ticket ends in (the dialog and the
+   * automatic one). Best effort: the work goes on when there is no host, or one without Tasks. The Task is made once per link.
    */
   function mirrorTask(given: Parameters<typeof taskForGiven>[0]) {
     invoke("task_create", taskForGiven(given)).catch((e) => console.warn("task_create:", e));
@@ -837,7 +838,6 @@ export default function App() {
     const key = assignKey(repo, item.id);
     if (source === "linear") rememberLinear(item.id);
     void updateAssigns((s) => recordAssign(s, { key, repo, ticket: item.id, at: Date.now(), how, auto: true }, choice));
-    mirrorTask({ repo, ticket: item.id, key, prompt: item.title, cwd: null });
     readTicket(repo, config?.jira ?? null, source, item.id)
       .catch(() => null)
       .then(async (d) => {

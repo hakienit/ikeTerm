@@ -56,6 +56,12 @@ fn err(code: ErrorCode, message: impl Into<String>) -> ErrorBody {
     ErrorBody { code, message: message.into(), host_proto: None }
 }
 
+/// A Task as `task.list` and the pushes show it: the prompt is left out (it can be 128 KiB, and a list of fifty would pass the 1 MiB frame).
+fn without_prompt(mut t: Task) -> Task {
+    t.prompt = String::new();
+    t
+}
+
 /// The store says "database: ..." for its own failures and anything else for an input it refuses.
 fn from_store(message: String) -> ErrorBody {
     if message.starts_with("database") || message.starts_with("host.db") {
@@ -86,6 +92,10 @@ impl Tasks {
         Arc::new(Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()) })
     }
 
+    pub fn watching(&self) -> usize {
+        self.watchers.lock().unwrap().len()
+    }
+
     /// Events from now on, until the receiver is dropped.
     pub fn watch(&self) -> Receiver<Event> {
         let (tx, rx) = channel();
@@ -100,7 +110,8 @@ impl Tasks {
             data["execution"] = json!({ "id": e.id, "attempt": e.attempt, "desired": e.desired, "observed": e.observed, "exitCode": e.exit_code });
         }
         let _ = self.log.append(execution.map(|e| e.session.as_str()), kind, data);
-        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(task.clone()), execution: execution.cloned().map(Box::new) };
+        // Without the prompt: it can be large, and a push goes to every watcher; `task.get` has it.
+        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: execution.cloned().map(Box::new) };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
     }
 
@@ -120,7 +131,14 @@ impl Tasks {
         {
             return Ok(found);
         }
-        let task = self.store.task_create(new).map_err(from_store)?;
+        let task = match self.store.task_create(new) {
+            Ok(task) => task,
+            // Another client made the Task for this link between the look and the insert: that one is the Task, and it announced itself.
+            Err(e) => match new.legacy.as_ref().map(|l| self.store.task_by_legacy(l)) {
+                Some(Ok(Some(found))) => return Ok(found),
+                _ => return Err(from_store(e)),
+            },
+        };
         self.announce("task.created", &task, None);
         Ok(task)
     }
@@ -130,11 +148,18 @@ impl Tasks {
     }
 
     pub fn list(&self, q: &TaskList) -> Result<Vec<Task>, ErrorBody> {
-        self.store.task_list(q.observed, q.limit.unwrap_or(50), q.before.as_deref()).map_err(from_store)
+        // A page after a Task that is not there is a mistake of the asker, not an empty page.
+        if let Some(before) = &q.before {
+            self.task(before)?;
+        }
+        self.store.task_list(q.observed, q.limit.unwrap_or(50), q.before.as_deref()).map(|v| v.into_iter().map(without_prompt).collect()).map_err(from_store)
     }
 
     /// Cancels the Task now and asks every Execution that runs to stop. Cancelling a cancelled Task does nothing.
     pub fn cancel_task(&self, id: &str) -> Result<(), ErrorBody> {
+        // Not while a run for this Task is being started: the start would pass its "not cancelled" check and spawn after the cancel looked.
+        // The hooks never call this, so the lock cannot be waited on from inside a spawn.
+        let _one_at_a_time = self.starting.lock().unwrap();
         let task = self.task(id)?;
         if task.desired == TaskDesired::Cancelled {
             return Ok(());
@@ -184,22 +209,27 @@ impl Tasks {
         if self.store.executions_of(&task.id).map_err(from_store)?.iter().any(|e| matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running)) {
             return Err(err(ErrorCode::Exists, format!("task {} is already running", task.id)));
         }
-        if self.host.is_running(&a.session) {
+        // A session that ended but whose end is not yet recorded on its run still has an open run: the id is not free.
+        if self.host.is_running(&a.session) || self.store.execution_open_on(&a.session).map_err(from_store)?.is_some() {
             return Err(err(ErrorCode::Exists, format!("session {} is running", a.session)));
         }
         let e = self.store.execution_create(&task.id, &a.session).map_err(from_store)?;
-        if a.claude_session.is_some() {
-            self.store.execution_update(&e.id, &ExecutionPatch { claude_session: a.claude_session.clone(), ..Default::default() }).map_err(from_store)?;
-        }
-        let started = self.execution(&e.id)?;
-        let task = self.task(&task.id)?;
-        self.announce("execution.started", &task, Some(&started));
-        self.sync_task(&task.id)?;
-        let spawn = Spawn { session: a.session.clone(), cols: a.cols, rows: a.rows, argv: a.argv.clone(), cwd: a.cwd.clone(), env: a.env.clone(), env_remove: a.env_remove.clone() };
-        if let Err(e2) = self.host.spawn(&spawn) {
+        // From here on the run exists: whatever goes wrong before a session runs it ends the run, so it is never left `starting`.
+        let spawn_it = || -> Result<(), ErrorBody> {
+            if a.claude_session.is_some() {
+                self.store.execution_update(&e.id, &ExecutionPatch { claude_session: a.claude_session.clone(), ..Default::default() }).map_err(from_store)?;
+            }
+            let started = self.execution(&e.id)?;
+            let task = self.task(&task.id)?;
+            self.announce("execution.started", &task, Some(&started));
+            self.sync_task(&task.id)?;
+            let spawn = Spawn { session: a.session.clone(), cols: a.cols, rows: a.rows, argv: a.argv.clone(), cwd: a.cwd.clone(), env: a.env.clone(), env_remove: a.env_remove.clone() };
+            self.host.spawn(&spawn).map(|_| ())
+        };
+        if let Err(failure) = spawn_it() {
             // No session came of it: the run ends with no exit code, and the Task stands as failed.
             let _ = self.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), ended_at: Some(now_iso()), ..Default::default() }, "execution.exited");
-            return Err(e2);
+            return Err(failure);
         }
         // `session.running` came through the hooks while `spawn` ran.
         self.execution(&e.id)
@@ -209,8 +239,7 @@ impl Tasks {
     fn sync_task(&self, id: &str) -> Result<(), ErrorBody> {
         let task = self.task(id)?;
         let observed = observe(task.desired, &self.store.executions_of(id).map_err(from_store)?);
-        if observed != task.observed {
-            self.store.task_set(id, None, Some(observed)).map_err(from_store)?;
+        if observed != task.observed && self.store.task_follow(id, observed).map_err(from_store)? {
             self.announce("task.updated", &self.task(id)?, None);
         }
         Ok(())
@@ -242,6 +271,17 @@ impl Tasks {
         let open = self.store.executions_open().unwrap_or_default();
         for e in &open {
             let _ = self.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Lost), ended_at: Some(now_iso()), ..Default::default() }, "execution.lost");
+        }
+        // A crash between a run's write and its Task's write left a Task `running` that no run backs: every Task is brought in line with its runs.
+        let mut before = None;
+        while let Ok(page) = self.store.task_list(Some(TaskObserved::Running), 100, before.as_deref()) {
+            for t in &page {
+                let _ = self.sync_task(&t.id);
+            }
+            match page.last() {
+                Some(last) if page.len() == 100 => before = Some(last.id.clone()),
+                _ => break,
+            }
         }
         open.len()
     }
@@ -315,6 +355,38 @@ mod tests {
     }
 
     #[test]
+    fn a_list_and_a_push_carry_no_prompt_and_a_get_does() {
+        let (t, _, d) = rig("noprompt");
+        let rx = t.watch();
+        let made = t.create(&new_task(&"p".repeat(100_000))).unwrap();
+        assert_eq!(made.prompt.len(), 100_000, "the answer to the create has it");
+        assert!(t.list(&TaskList::default()).unwrap().iter().all(|x| x.prompt.is_empty()));
+        let Some(Event::TaskEvent { task, .. }) = rx.try_iter().next() else { panic!("no push") };
+        assert!(task.prompt.is_empty());
+        assert_eq!(t.get(&made.id).unwrap().task.prompt.len(), 100_000);
+        // fifty such Tasks still fit one frame as a list
+        for _ in 0..49 {
+            t.create(&new_task(&"p".repeat(100_000))).unwrap();
+        }
+        let list = TaskListOk { tasks: t.list(&TaskList::default()).unwrap() };
+        assert!(encode(&Frame::Res(Response::ok(1, &list))).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_session_id_with_a_run_not_yet_closed_is_not_free() {
+        let (t, _, d) = rig("sessionid");
+        let a = t.create(&new_task("a")).unwrap();
+        let b = t.create(&new_task("b")).unwrap();
+        // the old session ended and its run is not recorded as ended yet: the host has no such session, the store has an open run on it
+        run(&t, &a.id, "same-session");
+        let start = ExecutionStart { task: b.id.clone(), session: "same-session".into(), cols: 80, rows: 24, argv: vec!["true".into()], cwd: None, env: Default::default(), env_remove: vec![], claude_session: None };
+        assert_eq!(t.start(&start).unwrap_err().code, ErrorCode::Exists);
+        assert!(t.get(&b.id).unwrap().executions.is_empty(), "nothing left behind");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn creating_getting_and_listing_a_task() {
         let (t, _, d) = rig("crud");
         let a = t.create(&new_task("secret prompt")).unwrap();
@@ -366,6 +438,30 @@ mod tests {
         assert!(text.contains("Fix the login"), "the title is in it");
         let task = t.get(&task.id).unwrap().task;
         assert_eq!(task.observed, TaskObserved::Succeeded);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_host_that_starts_again_settles_a_task_left_running_with_no_run_behind_it() {
+        let (t, _, d) = rig("settle");
+        let task = t.create(&new_task("x")).unwrap();
+        let e = run(&t, &task.id, "s1");
+        // the crash: the run was recorded as ended, and the Task's own write did not happen
+        t.store.execution_update(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), exit_code: Some(0), ..Default::default() }).unwrap();
+        t.store.task_set(&task.id, None, Some(TaskObserved::Running)).unwrap();
+        assert_eq!(t.reconcile(), 0, "no run was open");
+        assert_eq!(t.get(&task.id).unwrap().task.observed, TaskObserved::Succeeded);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_page_after_a_task_that_is_not_there_is_an_error_and_a_failure_of_the_host_is_internal() {
+        let (t, _, d) = rig("before");
+        t.create(&new_task("x")).unwrap();
+        assert_eq!(t.list(&TaskList { before: Some("tk-nope".into()), ..Default::default() }).unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(from_store("host.db: no random id: x".into()).code, ErrorCode::Internal);
+        assert_eq!(from_store("database: disk full".into()).code, ErrorCode::Internal);
+        assert_eq!(from_store("title must be 1 to 200 characters".into()).code, ErrorCode::InvalidArgs);
         let _ = std::fs::remove_dir_all(&d);
     }
 

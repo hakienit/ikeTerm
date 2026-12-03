@@ -736,19 +736,33 @@ mod service {
     }
 
     #[test]
-    fn ensure_host_waits_for_an_idle_host_of_another_protocol_and_starts_its_own() {
+    fn a_client_refused_for_its_protocol_waits_for_an_idle_host_to_end_and_not_for_one_with_a_session() {
+        use super::super::client::wait_until_gone;
+        let refusal = || ErrorBody { code: ErrorCode::ProtoMismatch, message: "x".into(), host_proto: Some(PROTO) };
+        // idle: the refusal ends it, and the wait returns once it is gone
         let d = dir("handover");
-        // a host that stands for an older app: its hello answer is the refusal (the test speaks a newer protocol to it below)
         let old = running(&d, 60_000);
-        let old_pid = read_host_info(&d).unwrap().pid;
+        let dd = d.clone();
+        let waiter = std::thread::spawn(move || wait_until_gone(&dd, refusal()));
         assert_eq!(hello_of_protocol(&d, PROTO + 1), ErrorCode::ProtoMismatch);
         old.wait();
-        // nothing left of it: a client finds no host, and `ensure_host` would start one (here in this process, as the exe is not the app)
-        assert!(matches!(HostClient::connect(&d), Err(ClientError::NoHost(_))));
-        let again = running(&d, 60_000);
-        assert!(HostClient::connect(&d).is_ok());
-        let _ = old_pid;
-        open_until_down(&d, again);
+        assert!(waiter.join().unwrap().is_ok(), "the host ended: the client may start its own");
+        // a session runs: the host stays, and the wait gives the refusal back after its few seconds
+        let d = dir("handover2");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        spawn(&c, "mine", sleeper());
+        drop(c);
+        let started = Instant::now();
+        let dd = d.clone();
+        let waiter = std::thread::spawn(move || wait_until_gone(&dd, refusal()));
+        assert_eq!(hello_of_protocol(&d, PROTO + 1), ErrorCode::ProtoMismatch);
+        match waiter.join().unwrap() {
+            Err(ClientError::Rejected(e)) => assert_eq!(e.code, ErrorCode::ProtoMismatch),
+            other => panic!("expected the refusal to stand: {:?}", other.map(|_| ())),
+        }
+        assert!(started.elapsed() >= Duration::from_secs(4), "it waited for the host to end before giving up");
+        open_until_down(&d, rt);
     }
 
     #[test]
@@ -1010,6 +1024,34 @@ mod service {
         assert!(tail.events.iter().any(|e| e["type"] == "execution.lost"));
         // and it runs again
         assert!(start_run(&c, &t.id, "lost-2", exits_with(0)).is_ok());
+        open_until_down(&d, rt);
+    }
+
+    /// A connection of its own, opened with the protocol by hand: a `HostClient` keeps its stream open on a thread after it is dropped, so it
+    /// cannot stand for a Desktop that goes away.
+    fn raw_connection_watching_tasks(d: &std::path::Path) -> interprocess::local_socket::Stream {
+        let info = read_host_info(d).unwrap();
+        let stream = super::super::transport::connect(d).unwrap();
+        let hello = Request { id: 1, cmd: Command::Hello(Hello { proto: PROTO, token: info.token, client: "desktop".into(), version: "x".into() }) };
+        write_frame(&mut &stream, &Frame::Req(hello)).unwrap();
+        assert!(matches!(read_frame(&mut &stream), Ok(Some(Frame::Res(r))) if r.ok));
+        write_frame(&mut &stream, &Frame::Req(Request { id: 2, cmd: Command::TaskWatch(Empty {}) })).unwrap();
+        assert!(matches!(read_frame(&mut &stream), Ok(Some(Frame::Res(r))) if r.ok));
+        stream
+    }
+
+    #[test]
+    fn what_a_connection_watches_ends_with_the_connection() {
+        let d = dir("watchend");
+        let rt = running(&d, 60_000);
+        let gone = raw_connection_watching_tasks(&d);
+        assert_eq!(rt.task_watchers(), 1);
+        drop(gone);
+        // the watcher notices the end of its connection, and the list drops it at the next change
+        std::thread::sleep(Duration::from_millis(1200));
+        let b = HostClient::connect(&d).unwrap();
+        make_task(&b, "any");
+        assert_eq!(rt.task_watchers(), 0, "no watcher is left for a connection that is gone");
         open_until_down(&d, rt);
     }
 }

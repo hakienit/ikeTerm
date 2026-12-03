@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import { mkdirSync, rmSync } from "fs";
 import { join } from "path";
-import { alive, button, closeApp, dataDir, events, hostInfo, invoke, openApp, reset, running, until } from "./session.ts";
+import { alive, button, clickAndQuit, closeApp, dataDir, events, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
 
 /** The ikeTerm host seen from the real app: the terminals outlive the app, quitting asks, a dead host is recovered, a missing one is explained. */
 describe("ikeTerm host in the real app", function () {
@@ -14,6 +14,7 @@ describe("ikeTerm host in the real app", function () {
   });
   afterEach(async () => {
     if (browser) await closeApp(browser);
+    await stopHost();
   });
 
   const open = async () => {
@@ -33,8 +34,7 @@ describe("ikeTerm host in the real app", function () {
     await open();
     const before = await running(browser);
     await quitDialog();
-    // the app quits as the click lands, so the driver may answer "invalid session"
-    await click(button("Giữ chạy nền", "Keep running")).catch(() => {});
+    await clickAndQuit(browser, button("Giữ chạy nền", "Keep running"));
     await closeApp(browser);
     expect(alive(before.host), "the host outlives the app").to.equal(true);
     expect(alive(before.pid), "so does the shell").to.equal(true);
@@ -56,7 +56,7 @@ describe("ikeTerm host in the real app", function () {
     expect(alive(term.pid)).to.equal(true);
 
     await quitDialog();
-    await click(button("Dừng tất cả", "Stop all")).catch(() => {});
+    await clickAndQuit(browser, button("Dừng tất cả", "Stop all"));
     await until("the shell to end", 20000, () => !alive(term.pid));
     await until("the exit in the log", 10000, () => events().some((e) => e.session === term.session && e.type === "session.exited"));
   });

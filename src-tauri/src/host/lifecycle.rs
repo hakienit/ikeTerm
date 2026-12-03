@@ -52,6 +52,11 @@ pub struct HostRuntime {
 }
 
 impl HostRuntime {
+    /// How many Task watchers the host lists (tests).
+    pub fn task_watchers(&self) -> usize {
+        self.server.task_watchers()
+    }
+
     /// Asks the host to stop every session and end, as the `shutdown` command in `kill` mode does.
     pub fn stop(&self) {
         *self.server.shutdown.lock().unwrap() = Some(ShutdownMode::Kill);

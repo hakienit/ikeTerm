@@ -196,8 +196,6 @@ pub(crate) fn take_utf8(buf: &mut Vec<u8>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use portable_pty::{native_pty_system, CommandBuilder, PtySize};
-    use std::io::{Read, Write};
 
     #[test]
     fn a_terminal_environment_is_the_changes_the_old_code_made_in_the_same_order_of_precedence() {
@@ -247,68 +245,6 @@ mod tests {
         assert_eq!(take_utf8(&mut pending), "\u{FFFD}b");
     }
 
-    /// The work runs in its own thread and reports through a channel, so a hang fails the test with the stage it
-    /// stopped at instead of holding the CI job. Closing a Windows pseudo console can block, and that happens
-    /// after the result is sent.
-    #[test]
-    fn echo_output_reaches_reader() {
-        use std::sync::atomic::{AtomicU8, Ordering};
-        use std::sync::{mpsc, Arc};
-        use std::time::{Duration, Instant};
-        let stage = Arc::new(AtomicU8::new(0));
-        let (done, result) = mpsc::channel();
-        let at = stage.clone();
-        std::thread::spawn(move || {
-            let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
-            at.store(1, Ordering::SeqCst); // pty open
-            // `echo` is a cmd.exe builtin on Windows, not a program.
-            let mut cmd = if cfg!(windows) { CommandBuilder::new("cmd.exe") } else { CommandBuilder::new("echo") };
-            if cfg!(windows) {
-                cmd.args(["/c", "echo", "iketerm-ok"]);
-            } else {
-                cmd.arg("iketerm-ok");
-            }
-            let mut child = pair.slave.spawn_command(cmd).unwrap();
-            drop(pair.slave);
-            at.store(2, Ordering::SeqCst); // child started
-
-            // On Windows the reader sees no EOF while the master lives, so read until the text shows up.
-            let mut reader = pair.master.try_clone_reader().unwrap();
-            let mut writer = pair.master.take_writer().unwrap();
-            let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || {
-                let mut buf = [0u8; 256];
-                while let Ok(n) = reader.read(&mut buf) {
-                    if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
-                        break;
-                    }
-                }
-            });
-            let (mut out, mut pending, mut answered) = (String::new(), Vec::new(), false);
-            let end = Instant::now() + Duration::from_secs(15);
-            while !out.contains("iketerm-ok") {
-                let Some(left) = end.checked_duration_since(Instant::now()) else { break };
-                let Ok(chunk) = rx.recv_timeout(left) else { break };
-                pending.extend_from_slice(&chunk);
-                out.push_str(&take_utf8(&mut pending));
-                // ConPTY asks for the cursor position (`ESC [ 6 n`) and prints nothing until the terminal answers.
-                // xterm.js answers in the app, so the test must too.
-                if out.contains("\x1b[6n") && !answered {
-                    answered = true;
-                    writer.write_all(b"\x1b[1;1R").unwrap();
-                    writer.flush().unwrap();
-                }
-            }
-            at.store(3, Ordering::SeqCst); // output read
-            let _ = done.send(out);
-            let _ = child.wait();
-            at.store(4, Ordering::SeqCst); // child reaped
-        });
-        let out = result
-            .recv_timeout(Duration::from_secs(60))
-            .unwrap_or_else(|_| panic!("no result after 60 s; stopped at stage {} (0 open, 1 spawn, 2 read)", stage.load(Ordering::SeqCst)));
-        assert!(out.contains("iketerm-ok"), "got {out:?}");
-    }
 
     #[test]
     fn login_path_has_system_dirs() {

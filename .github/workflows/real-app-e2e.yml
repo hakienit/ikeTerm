@@ -57,6 +57,22 @@ jobs:
       - name: Build debug app
         run: npx tauri build --debug --no-bundle
 
+      # The login registration for real (IKE-123): a systemd user unit on Linux, a Run key value on Windows. The Linux runner may have no
+      # systemd user manager: then this says so and the e2e goes on.
+      - name: Registration at login (Linux, real)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          sudo loginctl enable-linger "$USER" || true
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          systemctl --user is-system-running || true
+          cargo test --manifest-path src-tauri/Cargo.toml --lib real_registration -- --ignored --nocapture
+
+      - name: Registration at login (Windows, real)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib real_registration -- --ignored --nocapture
+
       - name: Run E2E tests (Linux)
         if: runner.os == 'Linux'
         env:
@@ -114,6 +130,54 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: e2e-test-${{ matrix.os }}-failure
+          path: |
+            e2e-real/
+            ${{ github.workspace }}/.mocharc.json
+          retention-days: 7
+
+  # macOS (IKE-124): tauri-driver has no driver for WKWebView, so the app is built with an embedded WebDriver server (cargo feature
+  # `webdriver`, a plugin that is never in a release) and a bundle identifier of its own, and e2e-real/session.ts starts it itself.
+  test-macos:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target-e2e"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the app with the embedded WebDriver server
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target-e2e
+        run: npx tauri build --debug --no-bundle --config src-tauri/tauri.e2e.conf.json -- --features webdriver
+
+      - name: Registration at login (macOS, real)
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib real_registration -- --ignored --nocapture
+
+      - name: Run E2E tests (macOS)
+        env:
+          APP_BINARY_PATH: ${{ github.workspace }}/src-tauri/target-e2e/debug/iketerm
+        run: npx mocha
+
+      - name: Upload test artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-macos-failure
           path: |
             e2e-real/
             ${{ github.workspace }}/.mocharc.json

@@ -3388,6 +3388,29 @@ test("a dialog with a field puts the keyboard in the field, not on its close but
   await expect(page.locator("main section:visible [data-pane-header]")).toContainText("typed at once");
 });
 
+test("the rename field keeps what is typed when the focus trap takes the focus back and selects the field", async ({ page }) => {
+  await boot(page);
+  await panes(page).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Đổi tên tab" }).click();
+  const field = page.getByRole("textbox", { name: "Tên tab" });
+  await expect(field).toBeFocused();
+  await page.keyboard.type("typed");
+  // what the dialog's focus trap does when the focus slipped out for a moment: focus the field again and select all of it
+  await field.evaluate((el: HTMLInputElement) => {
+    el.blur();
+    el.focus();
+    el.select();
+  });
+  await page.keyboard.type(" at once");
+  await expect(field).toHaveValue("typed at once");
+  // the old name is still selected when the dialog opens, so typing replaces it
+  await page.keyboard.press("Escape");
+  await panes(page).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Đổi tên tab" }).click();
+  await page.keyboard.type("fresh");
+  await expect(field).toHaveValue("fresh");
+});
+
 test("a damaged monitors.json does not blank the app, and is never overwritten", async ({ page }) => {
   await boot(page, { monitorsJson: JSON.stringify({ monitors: "nope" }) });
   await expect(page.getByRole("complementary")).toBeVisible();
@@ -5468,6 +5491,22 @@ test("dragging a stage node down the diagram reorders the stages", async ({ page
   const first = canvas.getByRole("group", { name: "Chặng 1: Triage" });
   const last = canvas.getByRole("group", { name: "Chặng 5: Watch" });
   await expect(last).toBeVisible();
+  // The diagram moves its viewport once more after it first shows (it starts the view at the top), so the boxes are read only once they stop
+  // changing: read early on a slow machine, they are where the nodes were and the drag lands on nothing (macOS CI, 2026-12-03, not reproduced locally).
+  for (const node of [first, last]) {
+    let before = "";
+    await expect
+      .poll(
+        async () => {
+          const now = JSON.stringify(await node.boundingBox());
+          const settled = now === before;
+          before = now;
+          return settled;
+        },
+        { intervals: [250], timeout: 10_000 },
+      )
+      .toBe(true);
+  }
   const from = (await first.boundingBox())!;
   const to = (await last.boundingBox())!;
   await page.mouse.move(from.x + from.width / 2, from.y + 10);
@@ -7636,6 +7675,44 @@ test.describe("terminals that live in the ikeTerm host", () => {
       expect(b.x, name).toBeGreaterThanOrEqual(box.x);
       expect(b.x + b.width, name).toBeLessThanOrEqual(box.x + box.width);
     }
+  });
+
+  test("in English the buttons of the dialogs stay inside them (rename, new pane, quit) in the app's own wide font", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
+    await page.setViewportSize({ width: 800, height: 700 });
+    await open(page, { session: saved([tab({ id: "tab-live" })]), hostSessions: [host("tab-live", "running")] });
+    const wide = () =>
+      page.addStyleTag({
+        content: "[role=dialog], [role=dialog] * { font-family: Menlo, 'Courier New', monospace !important; font-size: 14px !important; }",
+      });
+    const inside = async (what: string) => {
+      const dialog = page.getByRole("dialog");
+      await expect(dialog, what).toBeVisible();
+      await wide();
+      const box = (await dialog.boundingBox())!;
+      const buttons = await dialog.getByRole("button").all();
+      for (const b of buttons) {
+        const r = await b.boundingBox();
+        if (!r) continue;
+        const name = (await b.innerText()) || (await b.getAttribute("aria-label")) || "?";
+        expect(r.x, `${what}: ${name}`).toBeGreaterThanOrEqual(box.x - 0.5);
+        expect(r.x + r.width, `${what}: ${name}`).toBeLessThanOrEqual(box.x + box.width + 0.5);
+      }
+    };
+    // rename
+    await page
+      .locator("main section:visible [data-pane-header]")
+      .first()
+      .dblclick({ position: { x: 60, y: 20 } });
+    await inside("rename");
+    await page.keyboard.press("Escape");
+    // new pane
+    await page.keyboard.press(`${mod}+Shift+d`);
+    await inside("new pane");
+    await page.keyboard.press("Escape");
+    // quit
+    await emit(page, "quit-requested", ["tab-live"]);
+    await inside("quit");
   });
 
   test("when the host is lost a banner offers Recover, which starts the tabs again and resumes Claude", async ({ page }) => {
