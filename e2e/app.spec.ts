@@ -7597,6 +7597,23 @@ test.describe("terminals that live in the ikeTerm host", () => {
     expect((await callsTo(page, "save_config")).map((c) => c.args.patch)).toEqual([{ quitAction: "keep" }]);
   });
 
+  test("in English the three buttons of the quit dialog stay inside it", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
+    await page.setViewportSize({ width: 800, height: 700 });
+    await open(page, { session: saved([tab({ id: "tab-live" })]), hostSessions: [host("tab-live", "running")] });
+    await emit(page, "quit-requested", ["tab-live"]);
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("1 terminals still running")).toBeVisible();
+    // The app's own monospace font is wide: the labels need more room than a proportional font gives them.
+    await page.addStyleTag({ content: "[role=dialog], [role=dialog] * { font-family: Menlo, 'Courier New', monospace !important; font-size: 14px !important; }" });
+    const box = (await dialog.boundingBox())!;
+    for (const name of ["Cancel", "Stop all", "Keep running in the background"]) {
+      const b = (await dialog.getByRole("button", { name }).boundingBox())!;
+      expect(b.x, name).toBeGreaterThanOrEqual(box.x);
+      expect(b.x + b.width, name).toBeLessThanOrEqual(box.x + box.width);
+    }
+  });
+
   test("when the host is lost a banner offers Recover, which starts the tabs again and resumes Claude", async ({ page }) => {
     await open(page, { session: saved([tab({ id: "tab-live" })]), hostSessions: [host("tab-live", "running")] });
     await emit(page, "host-lost", { sessions: ["tab-live"] });

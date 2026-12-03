@@ -29,7 +29,7 @@ export function QuitDialog({ tabs }: { tabs: Tab[] }) {
   const names = (running ?? []).map((id) => tabs.find((t) => t.id === id)?.name ?? tabs.find((t) => t.id === id)?.title ?? id);
   return (
     <Dialog open={running !== null} onOpenChange={(open) => !open && setRunning(null)}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{tr("Còn {count} terminal đang chạy", { count: String(names.length) })}</DialogTitle>
           <DialogDescription>{tr("Giữ chạy nền thì host vẫn chạy chúng sau khi thoát; mở lại app sẽ gắn vào tiếp.")}</DialogDescription>
@@ -43,7 +43,8 @@ export function QuitDialog({ tabs }: { tabs: Tab[] }) {
           <Checkbox checked={remember} onCheckedChange={(v) => setRemember(v === true)} />
           {tr("Nhớ lựa chọn này")}
         </label>
-        <DialogFooter>
+        {/* Three buttons: in English their labels are longer than the width of the dialog, so the row wraps instead of running out of its left edge. */}
+        <DialogFooter className="sm:flex-wrap">
           <Button variant="ghost" onClick={() => setRunning(null)}>
             {tr("Hủy")}
           </Button>
