@@ -78,9 +78,9 @@ Quy tắc giống phiên: không coi là đã dừng cho tới khi phiên xác n
 | `task.cancel` | `{ id }` | `{}`; desired = `cancelled`, dừng Execution đang chạy |
 | `execution.start` | `{ task, session, cols, rows, argv, cwd, env, envRemove }` | `{ execution }`; host gọi `spawn` nội bộ như lệnh `spawn` |
 | `execution.cancel` | `{ id }` | `{}` |
-| `task.watch` | `{ sinceSeq? }` | luồng `task.event` |
+| `task.watch` | `{}` | `{}` rồi luồng sự kiện `task_event` |
 
-Sự kiện đẩy: `task.event { type, task|execution }` cho mọi thay đổi. Mã lỗi thêm: không có mã mới ngoài `not_found`, `exists`, `invalid_args`, `internal`; Task đã `cancelled` mà `execution.start` thì `invalid_args`.
+Sự kiện đẩy: `{ "type": "task_event", "kind": "task.created" | "execution.exited" | …, "task": Task, "execution": Execution|null }` cho mọi thay đổi (`kind` là tên trong event log; `execution` có khi `kind` bắt đầu bằng `execution.`). Kết quả: `task.create` trả `{ task }`, `task.get` trả `{ task, executions }`, `task.list` trả `{ tasks }`, `execution.start` trả `{ execution }`. `hello` trả thêm `caps` (host cũ không có trường này, đọc ra rỗng). Mã lỗi thêm: không có mã mới ngoài `not_found`, `exists`, `invalid_args`, `internal`; Task đã `cancelled` mà `execution.start` thì `invalid_args`.
 
 Desktop dựng `argv`, `cwd`, `env` như `pty_spawn` hiện nay (host không biết Claude là gì ở Phase 1; Phase 2 mới có adapter).
 

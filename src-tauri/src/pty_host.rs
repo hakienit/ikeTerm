@@ -68,6 +68,8 @@ impl LinkCore {
                 Ok(Event::Exit { session, .. }) => self.emit.emit(&format!("pty-exit:{session}"), Value::Null),
                 Ok(Event::State { session, desired, observed }) => self.emit.emit(&format!("pty-state:{session}"), json!({ "desired": desired, "observed": observed })),
                 Ok(Event::Host { .. }) => self.emit.emit("host-stopping", Value::Null),
+                // Asked for only with `task.watch` (W5).
+                Ok(Event::TaskEvent { .. }) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     self.lost.store(true, Ordering::Relaxed);

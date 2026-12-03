@@ -248,7 +248,7 @@ fn a_whole_handshake_over_the_wire() {
     write_frame(&mut to_host, &req(1, Command::Hello(hello))).unwrap();
     let Some(Frame::Req(Request { id, cmd: Command::Hello(h) })) = read_frame(&mut std::io::Cursor::new(to_host)).unwrap() else { panic!("not a hello") };
     let answer = match check_hello(&h, "tok") {
-        Ok(()) => Response::ok(id, &HelloOk { proto: PROTO, host_version: "0.0.7".into(), pid: 7, sessions: vec![] }),
+        Ok(()) => Response::ok(id, &HelloOk { proto: PROTO, host_version: "0.0.7".into(), pid: 7, sessions: vec![], caps: vec![] }),
         Err(e) => Response::from_error(id, e),
     };
     let mut to_client = Vec::new();
@@ -282,4 +282,98 @@ fn host_json_is_written_whole_read_back_and_private() {
     std::fs::write(host_info_path(&dir), b"{").unwrap();
     assert_eq!(read_host_info(&dir), None);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn sample_task() -> Task {
+    Task {
+        id: "tk-0123456789ab".into(),
+        title: "Fix the login".into(),
+        prompt: "p".into(),
+        cwd: "/r/app".into(),
+        repo: None,
+        desired: TaskDesired::Active,
+        observed: TaskObserved::New,
+        created_at: "2026-12-03T09:00:00Z".into(),
+        updated_at: "2026-12-03T09:00:00Z".into(),
+        legacy: Some(Legacy { kind: "card".into(), id: "c1".into() }),
+    }
+}
+
+#[test]
+fn the_task_commands_have_the_wire_shape_of_the_spec_and_come_back_equal() {
+    let cases = [
+        (
+            Command::TaskCreate(NewTask { title: "t".into(), prompt: "p".into(), cwd: "/r".into(), repo: None, legacy: None }),
+            json!({ "cmd": "task.create", "args": { "title": "t", "prompt": "p", "cwd": "/r", "repo": null, "legacy": null } }),
+        ),
+        (Command::TaskGet(IdRef { id: "tk-1".into() }), json!({ "cmd": "task.get", "args": { "id": "tk-1" } })),
+        (
+            Command::TaskList(TaskList { observed: Some(TaskObserved::Running), limit: Some(20), before: None }),
+            json!({ "cmd": "task.list", "args": { "observed": "running", "limit": 20, "before": null } }),
+        ),
+        (Command::TaskCancel(IdRef { id: "tk-1".into() }), json!({ "cmd": "task.cancel", "args": { "id": "tk-1" } })),
+        (Command::TaskWatch(Empty {}), json!({ "cmd": "task.watch", "args": {} })),
+        (
+            Command::ExecutionStart(ExecutionStart {
+                task: "tk-1".into(),
+                session: "ex-tab".into(),
+                cols: 80,
+                rows: 24,
+                argv: vec!["claude".into()],
+                cwd: None,
+                env: BTreeMap::new(),
+                env_remove: vec![],
+            }),
+            json!({ "cmd": "execution.start", "args": { "task": "tk-1", "session": "ex-tab", "cols": 80, "rows": 24, "argv": ["claude"], "cwd": null, "env": {}, "envRemove": [] } }),
+        ),
+        (Command::ExecutionCancel(IdRef { id: "ex-1".into() }), json!({ "cmd": "execution.cancel", "args": { "id": "ex-1" } })),
+    ];
+    for (cmd, expected) in cases {
+        let frame = req(7, cmd);
+        let mut want = expected;
+        want["t"] = json!("req");
+        want["id"] = json!(7);
+        assert_eq!(wire(&frame), want);
+        roundtrip(frame);
+    }
+}
+
+#[test]
+fn a_task_and_its_execution_are_camel_case_on_the_wire() {
+    let t = serde_json::to_value(sample_task()).unwrap();
+    assert_eq!(t["createdAt"], "2026-12-03T09:00:00Z");
+    assert_eq!((t["desired"].as_str(), t["observed"].as_str()), (Some("active"), Some("new")));
+    assert_eq!(t["legacy"], json!({ "kind": "card", "id": "c1" }));
+    let e = Execution {
+        id: "ex-1".into(),
+        task_id: "tk-1".into(),
+        attempt: 1,
+        session: "s".into(),
+        desired: ExecutionDesired::Running,
+        observed: ExecutionObserved::Lost,
+        claude_session: None,
+        started_at: "2026-12-03T09:00:00Z".into(),
+        ended_at: None,
+        exit_code: None,
+    };
+    let v = serde_json::to_value(&e).unwrap();
+    assert_eq!((v["taskId"].as_str(), v["observed"].as_str(), v["claudeSession"].is_null()), (Some("tk-1"), Some("lost"), true));
+    assert_eq!(serde_json::from_value::<Execution>(v).unwrap(), e);
+}
+
+#[test]
+fn a_task_event_is_pushed_with_its_kind_and_the_execution_it_is_about() {
+    let evt = Frame::Evt(Event::TaskEvent { kind: "task.created".into(), task: Box::new(sample_task()), execution: None });
+    let w = wire(&evt);
+    assert_eq!((w["t"].as_str(), w["type"].as_str(), w["kind"].as_str()), (Some("evt"), Some("task_event"), Some("task.created")));
+    assert_eq!(w["task"]["id"], "tk-0123456789ab");
+    roundtrip(evt);
+}
+
+#[test]
+fn a_hello_answer_from_before_caps_reads_as_no_caps_and_a_new_one_lists_them() {
+    let old = json!({ "proto": 1, "hostVersion": "0.0.9", "pid": 9, "sessions": [] });
+    assert!(serde_json::from_value::<HelloOk>(old).unwrap().caps.is_empty());
+    let new = HelloOk { proto: PROTO, host_version: "0.0.10".into(), pid: 9, sessions: vec![], caps: vec![CAP_TASKS.into()] };
+    assert_eq!(serde_json::to_value(&new).unwrap()["caps"], json!(["tasks"]));
 }

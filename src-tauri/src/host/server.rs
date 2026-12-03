@@ -67,7 +67,7 @@ impl Server {
         let welcomed = match hello {
             Some((id, h)) => match check_hello(&h, &self.token) {
                 Ok(()) => {
-                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list() };
+                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: vec![] };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
                     true
                 }
@@ -109,6 +109,14 @@ impl Server {
     fn dispatch(&self, client: u64, out: &mpsc::Sender<Frame>, attached: &mut HashSet<String>, id: u64, cmd: Command) {
         let response = match cmd {
             Command::Hello(_) => Response::from_error(id, invalid("hello is the first command, and only once")),
+            // The commands are in the protocol (W2); the host answers them from W3 and then lists the cap "tasks".
+            Command::TaskCreate(_)
+            | Command::TaskGet(_)
+            | Command::TaskList(_)
+            | Command::TaskCancel(_)
+            | Command::TaskWatch(_)
+            | Command::ExecutionStart(_)
+            | Command::ExecutionCancel(_) => Response::from_error(id, invalid("this host does not handle tasks yet")),
             Command::Spawn(a) => answer(id, self.host.spawn(&a)),
             Command::Write(a) => answer(id, self.host.write(&a.session, &a.data).map(|_| Empty {})),
             Command::Resize(a) => answer(id, self.host.resize(&a.session, a.cols, a.rows).map(|_| Empty {})),

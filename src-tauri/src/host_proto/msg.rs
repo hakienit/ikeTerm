@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use super::task::{Execution, NewTask, Task, TaskObserved};
 use std::collections::BTreeMap;
 
 /// Protocol version. A change of meaning of a command or a removed field raises it; an added optional field does not.
@@ -49,7 +50,25 @@ pub enum Command {
     EventsTail(EventsTail),
     #[serde(rename = "shutdown")]
     Shutdown(Shutdown),
+    // Tasks and Executions (docs/p1-agent-ops-spec.md section 6). A host offers them when `hello` lists the cap "tasks".
+    #[serde(rename = "task.create")]
+    TaskCreate(NewTask),
+    #[serde(rename = "task.get")]
+    TaskGet(IdRef),
+    #[serde(rename = "task.list")]
+    TaskList(TaskList),
+    #[serde(rename = "task.cancel")]
+    TaskCancel(IdRef),
+    #[serde(rename = "task.watch")]
+    TaskWatch(Empty),
+    #[serde(rename = "execution.start")]
+    ExecutionStart(ExecutionStart),
+    #[serde(rename = "execution.cancel")]
+    ExecutionCancel(IdRef),
 }
+
+/// The cap a host lists in `hello` when it handles the Task commands.
+pub const CAP_TASKS: &str = "tasks";
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct Empty {}
@@ -107,6 +126,61 @@ pub struct Attach {
 
 fn yes() -> bool {
     true
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct IdRef {
+    pub id: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskList {
+    #[serde(default)]
+    pub observed: Option<TaskObserved>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+    /// The id of the last Task of the page before.
+    #[serde(default)]
+    pub before: Option<String>,
+}
+
+/// `execution.start`: the Task and the session to run it on. `argv`, `cwd`, `env` and `envRemove` are as in `spawn`; the host makes the
+/// session with them.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionStart {
+    pub task: String,
+    pub session: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub argv: Vec<String>,
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub env_remove: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct TaskOk {
+    pub task: Task,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct TaskWithExecutions {
+    pub task: Task,
+    pub executions: Vec<Execution>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct TaskListOk {
+    pub tasks: Vec<Task>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ExecutionOk {
+    pub execution: Execution,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -191,6 +265,9 @@ pub enum Event {
     Exit { session: String, code: Option<i32>, signal: Option<String> },
     State { session: String, desired: Desired, observed: Observed },
     Host { state: HostState },
+    /// A Task or an Execution changed; sent to a client that asked `task.watch`. `kind` is the event log's word, for example
+    /// `task.created` or `execution.exited`. `execution` is set for the `execution.*` kinds.
+    TaskEvent { kind: String, task: Box<Task>, execution: Option<Box<Execution>> },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,6 +323,9 @@ pub struct HelloOk {
     pub host_version: String,
     pub pid: u32,
     pub sessions: Vec<SessionInfo>,
+    /// What this host offers beyond the first commands: `"tasks"`. A host from before this field sends none.
+    #[serde(default)]
+    pub caps: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
