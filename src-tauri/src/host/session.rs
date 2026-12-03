@@ -57,6 +57,21 @@ const STOP_WITHIN: Duration = Duration::from_secs(5);
 /// How long a program gets to end after the hangup before it is killed (Unix).
 const HANGUP_GRACE: Duration = Duration::from_secs(2);
 
+/// An argument as `SessionInfo` shows it: at most 512 bytes (cut at a character, ended with `…`). The whole command stays with the session;
+/// what a client is told must stay small, because `hello` and `list` carry it for every session in one frame, and a command can carry
+/// a Task's prompt.
+const ARGV_SHOWN: usize = 512;
+pub(crate) fn cut_argument(a: &str) -> String {
+    if a.len() <= ARGV_SHOWN {
+        return a.to_string();
+    }
+    let mut end = ARGV_SHOWN;
+    while !a.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &a[..end])
+}
+
 impl Session {
     pub fn launch(a: &Spawn, ring_cap: usize, observer: Arc<dyn Observer>) -> Result<Arc<Session>, ErrorBody> {
         let pair = native_pty_system().openpty(PtySize { rows: a.rows, cols: a.cols, pixel_width: 0, pixel_height: 0 }).map_err(fail)?;
@@ -135,7 +150,7 @@ impl Session {
             next_seq: i.ring.next_seq(),
             buffer_bytes: i.ring.len() as u64,
             argv0: self.argv0.clone(),
-            argv: self.argv.clone(),
+            argv: self.argv.iter().map(|a| cut_argument(a)).collect(),
             cwd: self.cwd.clone(),
         }
     }
@@ -308,5 +323,22 @@ impl Session {
 
     pub fn detach(&self, sub: u64) {
         self.inner.lock().unwrap().subs.retain(|s| s.id != sub);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cut_argument;
+
+    #[test]
+    fn what_a_client_is_told_of_a_command_stays_small_and_cuts_at_a_character() {
+        assert_eq!(cut_argument("claude"), "claude");
+        let long = "x".repeat(5000);
+        let cut = cut_argument(&long);
+        assert!(cut.len() <= 512 + '…'.len_utf8() && cut.ends_with('…'));
+        // a multi-byte character on the cut is not split
+        let thai = "ก".repeat(400); // three bytes each
+        let cut = cut_argument(&thai);
+        assert!(cut.ends_with('…') && cut.chars().filter(|c| *c == 'ก').count() == 170);
     }
 }

@@ -1070,4 +1070,20 @@ mod service {
         assert!(started.elapsed() < Duration::from_secs(5), "it gave up after about the time given");
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    #[test]
+    fn a_line_in_host_log_from_an_earlier_start_is_not_given_as_the_reason() {
+        use super::super::client::ensure_host;
+        let d = dir("oldlog");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("host.log"), "host: cannot start: Is a directory (os error 21)\n").unwrap();
+        // a program that is not a host: it starts, writes nothing and no host answers
+        let exe = if cfg!(windows) { std::path::PathBuf::from("cmd.exe") } else { std::path::PathBuf::from("/usr/bin/true") };
+        std::thread::sleep(Duration::from_millis(1500)); // the old line is older than the start by more than the tolerance
+        match ensure_host(&d, &exe) {
+            Err(ClientError::NoHost(m)) | Err(ClientError::Io(m)) => assert!(!m.contains("Is a directory"), "an old line was shown as the cause: {m}"),
+            other => panic!("expected a failure: {:?}", other.map(|_| ())),
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

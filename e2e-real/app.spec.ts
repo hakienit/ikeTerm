@@ -2,13 +2,14 @@ import { expect } from "chai";
 import { existsSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { closeApp, events, invoke, openApp, printed, shown, stopHost, typeLine, until } from "./session.ts";
+import { assertDataIsSafe, closeApp, events, invoke, openApp, printed, shown, stopHost, typeLine, until } from "./session.ts";
 
 describe("ikeTerm app", () => {
   let browser: any;
 
   before(async function () {
     this.timeout(120000);
+    assertDataIsSafe();
     browser = await openApp();
   });
 

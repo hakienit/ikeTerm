@@ -136,8 +136,10 @@ pub(crate) fn wait_until_gone(dir: &Path, refusal: ErrorBody) -> Result<(), Clie
 
 /// The reason a host could not start: what the connect said, and the last line the host wrote to `host.log` when it was the host that said why
 /// (`host: cannot start: ...`).
-fn start_failure(dir: &Path, e: ClientError) -> ClientError {
-    let said = std::fs::read_to_string(dir.join("host.log")).ok().and_then(|t| t.lines().rev().find(|l| !l.trim().is_empty()).map(str::to_string)).filter(|l| l.starts_with("host:"));
+fn start_failure(dir: &Path, e: ClientError, since: std::time::SystemTime) -> ClientError {
+    // `host.log` only grows: a line from an earlier start is not the reason for this one, so the file must have been written since the start.
+    let fresh = std::fs::metadata(dir.join("host.log")).and_then(|m| m.modified()).is_ok_and(|m| m + Duration::from_secs(1) >= since);
+    let said = fresh.then_some(()).and_then(|_| std::fs::read_to_string(dir.join("host.log")).ok()).and_then(|t| t.lines().rev().find(|l| !l.trim().is_empty()).map(str::to_string)).filter(|l| l.starts_with("host:"));
     match (e, said) {
         (ClientError::NoHost(m), Some(l)) => ClientError::NoHost(format!("{l} ({m})")),
         (ClientError::Io(m), Some(l)) => ClientError::Io(format!("{l} ({m})")),
@@ -166,6 +168,7 @@ pub fn ensure_host(dir: &Path, exe: &Path) -> Result<HostClient, ClientError> {
         Err(ClientError::Rejected(e)) if e.code == ErrorCode::ProtoMismatch => wait_until_gone(dir, e)?,
         Err(other) => return Err(other),
     }
+    let started = std::time::SystemTime::now();
     let cmd = detach::host_command(exe, dir).map_err(|e| ClientError::Io(e.to_string()))?;
     detach::spawn_detached(cmd).map_err(|e| ClientError::Io(e.to_string()))?;
     let end = Instant::now() + Duration::from_secs(10);
@@ -173,7 +176,7 @@ pub fn ensure_host(dir: &Path, exe: &Path) -> Result<HostClient, ClientError> {
         match HostClient::connect(dir) {
             Ok(c) => return Ok(c),
             Err(ClientError::Rejected(e)) => return Err(ClientError::Rejected(e)),
-            Err(e) if Instant::now() >= end => return Err(start_failure(dir, e)),
+            Err(e) if Instant::now() >= end => return Err(start_failure(dir, e, started)),
             Err(_) => std::thread::sleep(Duration::from_millis(100)),
         }
     }

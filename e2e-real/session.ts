@@ -160,6 +160,8 @@ export function events(): { type: string; session: string | null; data: any }[] 
  * its socket, with the token of host.json). A host killed from outside would leave its shells running. Windows (a named pipe) gets the plain kill.
  */
 export async function stopHost(dir: string = dataDir) {
+  // A mocha `afterEach` runs even when the `beforeEach` before it refused to go on: with the developer's own data it must do nothing.
+  if (dir === dataDir && !dataIsSafeToWipe()) return;
   let info: { pid: number; token: string };
   try {
     info = JSON.parse(readFileSync(join(dir, "host.json"), "utf8"));
@@ -193,13 +195,22 @@ export async function stopHost(dir: string = dataDir) {
   });
 }
 
-/** A clean start: the host of an earlier test is stopped, and its folder (log, saved tabs) is gone. */
-export async function reset() {
-  // This deletes the debug build's data folder (~/.iketerm-dev, which a developer's own Dev app uses) and kills its host: only on a CI runner,
-  // with a HOME of its own (`HOME=$(mktemp -d) npx mocha`), or when asked for on purpose.
-  if (!process.env.CI && homedir() === userInfo().homedir && process.env.IKETERM_E2E_RESET !== "1") {
+/**
+ * These tests delete the debug build's data folder (~/.iketerm-dev, which a developer's own Dev app uses) and stop its host with the terminals
+ * it runs: so they run only on a CI runner, with a HOME of their own (`HOME=$(mktemp -d) npx mocha`), or when asked for on purpose.
+ */
+const dataIsSafeToWipe = () => !!process.env.CI || homedir() !== userInfo().homedir || process.env.IKETERM_E2E_RESET === "1";
+
+/** Refuses, loudly, to go on against data that is not safe to wipe. Called before anything opens the app or touches the folder. */
+export function assertDataIsSafe() {
+  if (!dataIsSafeToWipe()) {
     throw new Error(`these tests delete ${dataDir} and stop its host: run them on CI or with a HOME of their own, or set IKETERM_E2E_RESET=1 to do it here`);
   }
+}
+
+/** A clean start: the host of an earlier test is stopped, and its folder (log, saved tabs) is gone. */
+export async function reset() {
+  assertDataIsSafe();
   const host = hostInfo();
   if (host) {
     try {

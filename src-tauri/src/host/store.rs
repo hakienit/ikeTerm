@@ -39,11 +39,19 @@ const MIGRATIONS: &[&str] = &["
     );
 ",
 // A card or job of the Desktop's files stands for one Task, even when two clients ask at once.
-"CREATE UNIQUE INDEX tasks_legacy ON tasks(legacy_kind, legacy_id) WHERE legacy_kind IS NOT NULL;"];
+// Two Tasks for one link (only a race could have made them) would stop the index being made, and with it the Tasks of the host: the later
+// one is unlinked, not deleted.
+"UPDATE tasks SET legacy_kind = NULL, legacy_id = NULL
+ WHERE legacy_kind IS NOT NULL AND rowid NOT IN (SELECT MIN(rowid) FROM tasks WHERE legacy_kind IS NOT NULL GROUP BY legacy_kind, legacy_id);
+ CREATE UNIQUE INDEX tasks_legacy ON tasks(legacy_kind, legacy_id) WHERE legacy_kind IS NOT NULL;"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
 const PROMPT_MAX: usize = 128 * 1024;
+/// What a path, a link or a Claude session id may take: a Task and its Executions are answered whole in one frame.
+pub const PATH_MAX: usize = 4096;
+pub const LINK_MAX: usize = 512;
+pub const SESSION_MAX: usize = 128;
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -112,8 +120,11 @@ impl Store {
         if new.cwd.trim().is_empty() {
             return Err("cwd is empty".into());
         }
+        if new.cwd.len() > PATH_MAX || new.repo.as_ref().is_some_and(|r| r.len() > PATH_MAX) {
+            return Err(format!("cwd and repo are at most {PATH_MAX} bytes"));
+        }
         if let Some(l) = &new.legacy
-            && (!matches!(l.kind.as_str(), "card" | "job") || l.id.is_empty())
+            && (!matches!(l.kind.as_str(), "card" | "job") || l.id.is_empty() || l.id.len() > LINK_MAX)
         {
             return Err("legacy must be a card or a job with an id".into());
         }
@@ -425,6 +436,24 @@ mod tests {
     }
 
     #[test]
+    fn a_database_that_already_has_two_tasks_for_one_link_is_brought_up_to_date_without_losing_either() {
+        let d = dir("dups");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            c.execute_batch(MIGRATIONS[0]).unwrap();
+            c.pragma_update(None, "user_version", 1).unwrap();
+            for id in ["tk-a", "tk-b", "tk-c"] {
+                c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at, legacy_kind, legacy_id) VALUES (?1, ?1, 'p', '/', 'active', 'new', 'x', 'x', 'card', 'one-link')", [id]).unwrap();
+            }
+        }
+        let s = Store::open(&d).expect("the host database opens");
+        let linked: Vec<String> = ["tk-a", "tk-b", "tk-c"].iter().filter(|id| s.task_get(id).unwrap().unwrap().legacy.is_some()).map(|s| s.to_string()).collect();
+        assert_eq!(linked, ["tk-a"], "the first keeps the link, the others are kept without it");
+        assert_eq!(s.task_list(None, 10, None).unwrap().len(), 3, "nothing is deleted");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_task_that_is_not_valid_is_refused() {
         let d = dir("invalid");
         let s = Store::open(&d).unwrap();
@@ -433,6 +462,9 @@ mod tests {
             NewTask { title: "x".repeat(TITLE_MAX + 1), ..new_task("x") },
             NewTask { prompt: "x".repeat(PROMPT_MAX + 1), ..new_task("x") },
             NewTask { cwd: "".into(), ..new_task("x") },
+            NewTask { cwd: "/".repeat(PATH_MAX + 1), ..new_task("x") },
+            NewTask { repo: Some("r".repeat(PATH_MAX + 1)), ..new_task("x") },
+            NewTask { legacy: Some(Legacy { kind: "card".into(), id: "i".repeat(LINK_MAX + 1) }), ..new_task("x") },
             NewTask { legacy: Some(Legacy { kind: "other".into(), id: "1".into() }), ..new_task("x") },
         ] {
             assert!(s.task_create(&bad).is_err(), "{bad:?}");

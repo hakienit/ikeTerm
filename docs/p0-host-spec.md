@@ -492,6 +492,6 @@ Không kiểm được: khởi động lại máy thật; Linux systemd chỉ ki
 ### Sửa sau QA (2026-12-03, IKE-120)
 
 - **Windows: Run key thay Task Scheduler.** Agent review chỉ ra trigger `schtasks /SC ONLOGON` thường cần quyền admin, nên người dùng thường sẽ gặp "Access is denied"; runner CI chạy bằng admin nên không bắt được. Người dùng chọn đổi sang giá trị trong `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (không cần admin). Tên giá trị `ikeTerm Host` (bản Dev: `ikeTerm Host (dev)`), dữ liệu `"<exe>" --host --data-dir "<dir>" --resident`; cài và gỡ bằng `reg.exe`. Có test thật trên Windows (không cần admin) chạy trong CI.
-- Chỉ đăng ký lại khi công tắc đổi giá trị (trang gửi mọi trường mỗi lần Lưu); `reg`, `schtasks`, `systemctl` chạy không hiện cửa sổ console; `$` trong đường dẫn được nhân đôi trong unit systemd.
+- Khi Lưu Settings, chỉ đăng ký lại khi công tắc đổi giá trị (trang gửi mọi trường mỗi lần Lưu); app vẫn ghi lại đăng ký mỗi lần khởi động khi công tắc đang bật (để đường dẫn đúng sau khi cập nhật); `reg`, `schtasks`, `systemctl` chạy không hiện cửa sổ console; `$` trong đường dẫn được nhân đôi trong unit systemd.
 - Thay đổi này **chưa chạy trên máy Windows thật** của người dùng.
 

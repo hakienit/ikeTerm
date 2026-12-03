@@ -201,6 +201,9 @@ impl Tasks {
         if !valid_id(&a.session) || a.cols == 0 || a.rows == 0 || a.argv.is_empty() {
             return Err(err(ErrorCode::InvalidArgs, "a session id of letters, digits and - _ . : (1 to 128), a size above zero and a command"));
         }
+        if a.claude_session.as_ref().is_some_and(|c| c.len() > super::store::SESSION_MAX) {
+            return Err(err(ErrorCode::InvalidArgs, "the Claude session id is too long"));
+        }
         let _one_at_a_time = self.starting.lock().unwrap();
         let task = self.task(&a.task)?;
         if task.desired == TaskDesired::Cancelled {
@@ -370,6 +373,16 @@ mod tests {
         }
         let list = TaskListOk { tasks: t.list(&TaskList::default()).unwrap() };
         assert!(encode(&Frame::Res(Response::ok(1, &list))).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_largest_prompt_with_the_worst_escaping_still_comes_back_in_one_frame() {
+        let (t, _, d) = rig("worst");
+        // a control byte is written as six characters in JSON: 128 KiB of them is 768 KiB
+        let made = t.create(&new_task(&"\u{1}".repeat(128 * 1024))).unwrap();
+        assert!(encode(&Frame::Res(Response::ok(1, &TaskOk { task: made.clone() }))).is_ok(), "the answer to create");
+        assert!(encode(&Frame::Res(Response::ok(2, &t.get(&made.id).unwrap()))).is_ok(), "the answer to get");
         let _ = std::fs::remove_dir_all(&d);
     }
 
