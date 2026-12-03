@@ -38,6 +38,24 @@ text_enum!(
     ExecutionObserved { Starting = "starting", Running = "running", Exited = "exited", Lost = "lost" }
 );
 
+text_enum!(
+    /// How an Execution runs (Phase 2): `terminal` is a host session with a PTY as in Phase 1; `headless` is a runtime's own structured
+    /// process; `interactive` is a runtime's TUI in a PTY that reports its state through hooks.
+    RunMode { Terminal = "terminal", Headless = "headless", Interactive = "interactive" }
+);
+
+// not derived: the `text_enum` macro does not mark a default variant
+#[allow(clippy::derivable_impls)]
+impl Default for RunMode {
+    fn default() -> Self {
+        RunMode::Terminal
+    }
+}
+
+fn terminal_runtime() -> String {
+    "terminal".into()
+}
+
 /// A link to what the Desktop keeps in its own files: an Agent Board card or a job. Nothing reads or changes that data.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Legacy {
@@ -73,11 +91,31 @@ pub struct Execution {
     pub session: String,
     pub desired: ExecutionDesired,
     pub observed: ExecutionObserved,
-    /// The Claude session id, for `--resume`, once known.
+    /// The Claude session id, for `--resume`, once known. Kept as Phase 1 wrote it; `runtime_session` is the general one.
     pub claude_session: Option<String>,
     pub started_at: String,
     pub ended_at: Option<String>,
     pub exit_code: Option<i32>,
+    // Phase 2 (docs/p2-runtime-adapter-spec.md section 6). A host or a database from before has none of these: they read as `terminal`.
+    /// Which runtime runs it: `terminal` (Phase 1), `claude`, `fake`.
+    #[serde(default = "terminal_runtime")]
+    pub runtime: String,
+    #[serde(default)]
+    pub mode: RunMode,
+    /// The runtime's own session id, for resuming: `claude_session` of an older row is read into it.
+    #[serde(default)]
+    pub runtime_session: Option<String>,
+    /// What the run cost, as the runtime estimates it (not a bill).
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub turns: Option<u32>,
+    /// The final text of the run (at most 16 KiB). May be private: in the database, and in `task.get` only; never in the log, a list or a push.
+    #[serde(default)]
+    pub result: Option<String>,
+    /// Names of tools the runtime refused because they were not allowed. Held like `result`.
+    #[serde(default)]
+    pub denied: Vec<String>,
 }
 
 /// What `task.create` takes.

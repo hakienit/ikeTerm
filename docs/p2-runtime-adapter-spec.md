@@ -107,3 +107,11 @@ Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → QA. Mỗi gói hỏi spec 
 - **Hook interactive cần đường báo về host**: một lệnh mới trên socket, xác thực bằng token, cùng người dùng. Phải kiểm kỹ để một tiến trình khác không giả sự kiện (cùng giới hạn tin cậy với phần còn lại của socket).
 - **Chi phí và hạn mức**: ước lượng, không phải hoá đơn [V]; chạy tự động dùng chung hạn mức với phiên tương tác của người dùng. Phase 2 chỉ báo, không giới hạn thay người dùng (trừ `max_turns`, `max_budget_usd` do Task đặt).
 - **Chưa xác nhận [U]**: lược đồ stdin của `--input-format stream-json` (không dùng ở Phase 2), kênh báo hết hạn mức trong `result` của `-p`, `--verbose` có bắt buộc không.
+
+## 9. Quyết định thêm khi làm W1 (hỏi người dùng 2026-12-03)
+
+- **Adapter giả** điều khiển bằng **kịch bản JSON trong prompt**: danh sách bước `{ "after_ms": 50, "event": "...", ... }` với các `event` `started`, `state`, `tool_denied`, `usage`, `limit`, `finished`, và hai bước mô phỏng tiến trình lạ: `die` (kết thúc mà không nói) và `hang` (treo tới khi huỷ). Chỉ có trong bản debug và test (`#[cfg(any(test, debug_assertions))]`), nên không bản phát hành nào mang nó. Kịch bản sai bị từ chối lúc bắt đầu (`Invalid`), tối đa 100 bước, mỗi độ trễ tối đa 60 giây.
+- **`result` và danh sách công cụ bị từ chối** chỉ ở `host.db`; ra ngoài chỉ qua `task.get` (và kết quả các lệnh trả Execution đầy đủ). Không vào `task.list`, không vào `task_event` (đã bỏ khỏi Execution trong push), không vào nhật ký. `result` cắt ở 16 KiB (có dấu `… [cut]`), danh sách giữ 64 tên, mỗi tên tối đa 128 byte.
+- **Dữ liệu cũ:** migration 3 chỉ cộng cột (`runtime`, `mode`, `runtime_session`, `cost_usd`, `turns`, `result`, `denied`); `claude_session` giữ nguyên; `Execution.runtime_session` đọc `COALESCE(runtime_session, claude_session)`; hàng cũ đọc ra `runtime = terminal`, `mode = terminal`. Một Execution từ host cũ (không có các trường mới) đọc ra như vậy.
+- **Bảo đảm của hợp đồng (làm ở `Registry::start`, nên mọi adapter đều có):** đúng một `Finished` và là sự kiện cuối; sự kiện sau `Finished` bị bỏ; adapter buông sink mà chưa nói run kết thúc thế nào (luồng chết, tiến trình biến mất) thì sink nói `Failed`; lỗi `start` không để lại sự kiện nào; yêu cầu so với `caps` (chế độ, `resume`) trước khi chạy gì.
+

@@ -356,6 +356,13 @@ fn a_task_and_its_execution_are_camel_case_on_the_wire() {
         started_at: "2026-12-03T09:00:00Z".into(),
         ended_at: None,
         exit_code: None,
+        runtime: "terminal".into(),
+        mode: RunMode::Terminal,
+        runtime_session: None,
+        cost_usd: None,
+        turns: None,
+        result: None,
+        denied: vec![],
     };
     let v = serde_json::to_value(&e).unwrap();
     assert_eq!((v["taskId"].as_str(), v["observed"].as_str(), v["claudeSession"].is_null()), (Some("tk-1"), Some("lost"), true));
@@ -377,4 +384,18 @@ fn a_hello_answer_from_before_caps_reads_as_no_caps_and_a_new_one_lists_them() {
     assert!(serde_json::from_value::<HelloOk>(old).unwrap().caps.is_empty());
     let new = HelloOk { proto: PROTO, host_version: "0.0.10".into(), pid: 9, sessions: vec![], caps: vec![CAP_TASKS.into()] };
     assert_eq!(serde_json::to_value(&new).unwrap()["caps"], json!(["tasks"]));
+}
+
+#[test]
+fn an_execution_from_a_host_before_phase_two_reads_as_a_terminal_run_and_a_new_one_has_its_new_fields() {
+    let old = json!({
+        "id": "ex-1", "taskId": "tk-1", "attempt": 1, "session": "s", "desired": "running", "observed": "exited",
+        "claudeSession": "c", "startedAt": "x", "endedAt": null, "exitCode": 0
+    });
+    let e: Execution = serde_json::from_value(old).unwrap();
+    assert_eq!((e.runtime.as_str(), e.mode, e.runtime_session, e.cost_usd, e.result, e.denied.len()), ("terminal", RunMode::Terminal, None, None, None, 0));
+    let new = Execution { runtime: "claude".into(), mode: RunMode::Headless, runtime_session: Some("rs".into()), cost_usd: Some(0.1), turns: Some(2), result: Some("r".into()), denied: vec!["Bash".into()], ..e };
+    let v = serde_json::to_value(&new).unwrap();
+    assert_eq!((v["runtime"].as_str(), v["mode"].as_str(), v["runtimeSession"].as_str(), v["costUsd"].as_f64(), v["turns"].as_u64()), (Some("claude"), Some("headless"), Some("rs"), Some(0.1), Some(2)));
+    assert_eq!(serde_json::from_value::<Execution>(v).unwrap(), new);
 }

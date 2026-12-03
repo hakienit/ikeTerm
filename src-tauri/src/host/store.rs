@@ -43,7 +43,16 @@ const MIGRATIONS: &[&str] = &["
 // one is unlinked, not deleted.
 "UPDATE tasks SET legacy_kind = NULL, legacy_id = NULL
  WHERE legacy_kind IS NOT NULL AND rowid NOT IN (SELECT MIN(rowid) FROM tasks WHERE legacy_kind IS NOT NULL GROUP BY legacy_kind, legacy_id);
- CREATE UNIQUE INDEX tasks_legacy ON tasks(legacy_kind, legacy_id) WHERE legacy_kind IS NOT NULL;"];
+ CREATE UNIQUE INDEX tasks_legacy ON tasks(legacy_kind, legacy_id) WHERE legacy_kind IS NOT NULL;",
+// Phase 2: a run of a runtime (Claude...) has its own session id, a cost, a result and refused tools. Only columns are added: what Phase 1
+// wrote is read as a terminal run, with `claude_session` standing for the runtime's session.
+"ALTER TABLE executions ADD COLUMN runtime TEXT NOT NULL DEFAULT 'terminal';
+ ALTER TABLE executions ADD COLUMN mode TEXT NOT NULL DEFAULT 'terminal';
+ ALTER TABLE executions ADD COLUMN runtime_session TEXT;
+ ALTER TABLE executions ADD COLUMN cost_usd REAL;
+ ALTER TABLE executions ADD COLUMN turns INTEGER;
+ ALTER TABLE executions ADD COLUMN result TEXT;
+ ALTER TABLE executions ADD COLUMN denied TEXT NOT NULL DEFAULT '[]';"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -52,6 +61,10 @@ const PROMPT_MAX: usize = 128 * 1024;
 pub const PATH_MAX: usize = 4096;
 pub const LINK_MAX: usize = 512;
 pub const SESSION_MAX: usize = 128;
+const RUNTIME_MAX: usize = 32;
+/// How many tool names an Execution keeps as refused, and how long one may be.
+const DENIED_MAX: usize = 64;
+const TOOL_NAME_MAX: usize = 128;
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -63,6 +76,13 @@ pub struct ExecutionPatch {
     pub desired: Option<ExecutionDesired>,
     pub observed: Option<ExecutionObserved>,
     pub claude_session: Option<String>,
+    pub runtime_session: Option<String>,
+    pub cost_usd: Option<f64>,
+    pub turns: Option<u32>,
+    /// Kept to 16 KiB (cut with a mark).
+    pub result: Option<String>,
+    /// Replaces the list; kept to 64 names of 128 bytes.
+    pub denied: Option<Vec<String>>,
     pub ended_at: Option<String>,
     pub exit_code: Option<i32>,
 }
@@ -216,8 +236,16 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// The next run of a Task on `session`: attempt is one more than the last. The Task must exist.
+    /// The next run of a Task on `session`, as Phase 1 ran it (a terminal): attempt is one more than the last. The Task must exist.
     pub fn execution_create(&self, task_id: &str, session: &str) -> Result<Execution, String> {
+        self.execution_create_with(task_id, session, "terminal", RunMode::Terminal)
+    }
+
+    /// The same for a run of `runtime` in `mode`.
+    pub fn execution_create_with(&self, task_id: &str, session: &str, runtime: &str, mode: RunMode) -> Result<Execution, String> {
+        if runtime.is_empty() || runtime.len() > RUNTIME_MAX || !runtime.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Err(format!("a runtime is 1 to {RUNTIME_MAX} letters, digits, - or _"));
+        }
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
         let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1)", [task_id], |r| r.get(0)).map_err(db_err)?;
@@ -238,10 +266,17 @@ impl Store {
             started_at: now_iso(),
             ended_at: None,
             exit_code: None,
+            runtime: runtime.into(),
+            mode,
+            runtime_session: None,
+            cost_usd: None,
+            turns: None,
+            result: None,
+            denied: vec![],
         };
         tx.execute(
-            "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![e.id, e.task_id, e.attempt, e.session, e.desired.as_str(), e.observed.as_str(), e.started_at],
+            "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, runtime, mode) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![e.id, e.task_id, e.attempt, e.session, e.desired.as_str(), e.observed.as_str(), e.started_at, e.runtime, e.mode.as_str()],
         )
         .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
@@ -289,9 +324,23 @@ impl Store {
             .unwrap()
             .execute(
                 "UPDATE executions SET desired = COALESCE(?2, desired), observed = COALESCE(?3, observed),
-                 claude_session = COALESCE(?4, claude_session), ended_at = COALESCE(?5, ended_at), exit_code = COALESCE(?6, exit_code)
+                 claude_session = COALESCE(?4, claude_session), ended_at = COALESCE(?5, ended_at), exit_code = COALESCE(?6, exit_code),
+                 runtime_session = COALESCE(?7, runtime_session), cost_usd = COALESCE(?8, cost_usd), turns = COALESCE(?9, turns),
+                 result = COALESCE(?10, result), denied = COALESCE(?11, denied)
                  WHERE id = ?1",
-                params![id, p.desired.map(|d| d.as_str()), p.observed.map(|o| o.as_str()), p.claude_session, p.ended_at, p.exit_code],
+                params![
+                    id,
+                    p.desired.map(|d| d.as_str()),
+                    p.observed.map(|o| o.as_str()),
+                    p.claude_session,
+                    p.ended_at,
+                    p.exit_code,
+                    p.runtime_session,
+                    p.cost_usd,
+                    p.turns,
+                    p.result.as_deref().map(|r| crate::host::runtime::cut_text(r, crate::host::runtime::RESULT_MAX)),
+                    p.denied.as_ref().map(|d| denied_json(d)),
+                ],
             )
             .map_err(db_err)?;
         Ok(n > 0)
@@ -299,8 +348,14 @@ impl Store {
 }
 
 const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id FROM tasks";
-const EXECUTION_SELECT: &str =
-    "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code FROM executions";
+const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
+    runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied FROM executions";
+
+/// The refused tool names as the column keeps them: a JSON list, at most `DENIED_MAX` names of `TOOL_NAME_MAX` bytes.
+fn denied_json(names: &[String]) -> String {
+    let kept: Vec<String> = names.iter().take(DENIED_MAX).map(|n| crate::host::runtime::cut_text(n, TOOL_NAME_MAX)).collect();
+    serde_json::to_string(&kept).unwrap_or_else(|_| "[]".into())
+}
 
 fn word<T>(row: &Row, i: usize, parse: fn(&str) -> Option<T>) -> rusqlite::Result<T> {
     let s: String = row.get(i)?;
@@ -336,6 +391,13 @@ fn execution_row(r: &Row) -> rusqlite::Result<Execution> {
         started_at: r.get(7)?,
         ended_at: r.get(8)?,
         exit_code: r.get(9)?,
+        runtime: r.get(10)?,
+        mode: word(r, 11, RunMode::parse)?,
+        runtime_session: r.get(12)?,
+        cost_usd: r.get(13)?,
+        turns: r.get(14)?,
+        result: r.get(15)?,
+        denied: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(16)?).unwrap_or_default(),
     })
 }
 
@@ -450,6 +512,75 @@ mod tests {
         let linked: Vec<String> = ["tk-a", "tk-b", "tk-c"].iter().filter(|id| s.task_get(id).unwrap().unwrap().legacy.is_some()).map(|s| s.to_string()).collect();
         assert_eq!(linked, ["tk-a"], "the first keeps the link, the others are kept without it");
         assert_eq!(s.task_list(None, 10, None).unwrap().len(), 3, "nothing is deleted");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_run_of_a_runtime_keeps_its_session_cost_result_and_refused_tools_and_a_terminal_run_reads_as_before() {
+        let d = dir("runtime");
+        let s = Store::open(&d).unwrap();
+        let t = s.task_create(&new_task("t")).unwrap();
+        let old = s.execution_create(&t.id, "s1").unwrap();
+        assert_eq!((old.runtime.as_str(), old.mode, old.denied.len()), ("terminal", RunMode::Terminal, 0));
+        let run = s.execution_create_with(&t.id, "run:ex", "claude", RunMode::Headless).unwrap();
+        assert_eq!((run.runtime.as_str(), run.mode, run.attempt), ("claude", RunMode::Headless, 2));
+        let patch = ExecutionPatch {
+            runtime_session: Some("rs-1".into()),
+            cost_usd: Some(0.5),
+            turns: Some(4),
+            result: Some("the answer".into()),
+            denied: Some(vec!["Bash".into(), "Write".into()]),
+            ..Default::default()
+        };
+        assert!(s.execution_update(&run.id, &patch).unwrap());
+        let got = s.execution_get(&run.id).unwrap().unwrap();
+        assert_eq!((got.runtime_session.as_deref(), got.cost_usd, got.turns, got.result.as_deref()), (Some("rs-1"), Some(0.5), Some(4), Some("the answer")));
+        assert_eq!(got.denied, ["Bash", "Write"]);
+        // a later patch that leaves a field out leaves it
+        s.execution_update(&run.id, &ExecutionPatch { turns: Some(5), ..Default::default() }).unwrap();
+        let got = s.execution_get(&run.id).unwrap().unwrap();
+        assert_eq!((got.turns, got.result.as_deref(), got.denied.len()), (Some(5), Some("the answer"), 2));
+        // a runtime is a short word
+        for bad in ["", "has space", "x".repeat(RUNTIME_MAX + 1).as_str(), "a;b"] {
+            assert!(s.execution_create_with(&t.id, "s", bad, RunMode::Headless).is_err(), "{bad:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_final_text_and_the_refused_tools_are_kept_within_bounds() {
+        let d = dir("bounds");
+        let s = Store::open(&d).unwrap();
+        let t = s.task_create(&new_task("t")).unwrap();
+        let e = s.execution_create_with(&t.id, "run:1", "fake", RunMode::Headless).unwrap();
+        let many: Vec<String> = (0..200).map(|i| format!("tool-{i}-{}", "x".repeat(300))).collect();
+        s.execution_update(&e.id, &ExecutionPatch { result: Some("é".repeat(100_000)), denied: Some(many), ..Default::default() }).unwrap();
+        let got = s.execution_get(&e.id).unwrap().unwrap();
+        assert!(got.result.unwrap().len() <= crate::host::runtime::RESULT_MAX);
+        assert_eq!(got.denied.len(), DENIED_MAX);
+        assert!(got.denied.iter().all(|n| n.len() <= TOOL_NAME_MAX));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_database_of_phase_one_is_brought_to_phase_two_and_its_runs_read_as_terminal_runs_with_their_claude_session() {
+        let d = dir("phase1");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            c.execute_batch(MIGRATIONS[0]).unwrap();
+            c.execute_batch(MIGRATIONS[1]).unwrap();
+            c.pragma_update(None, "user_version", 2).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-1', 't', 'p', '/', 'active', 'running', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO executions (id, task_id, attempt, session, desired, observed, claude_session, started_at, exit_code) VALUES ('ex-1', 'tk-1', 1, 's', 'running', 'exited', 'claude-abc', 'x', 0)", []).unwrap();
+        }
+        let s = Store::open(&d).unwrap();
+        let e = s.execution_get("ex-1").unwrap().unwrap();
+        assert_eq!((e.runtime.as_str(), e.mode, e.exit_code), ("terminal", RunMode::Terminal, Some(0)));
+        assert_eq!(e.claude_session.as_deref(), Some("claude-abc"));
+        assert_eq!(e.runtime_session.as_deref(), Some("claude-abc"), "the old column stands for the runtime's session");
+        assert_eq!((e.cost_usd, e.turns, e.result, e.denied.len()), (None, None, None, 0));
+        let v: usize = Connection::open(db_path(&d)).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, MIGRATIONS.len());
         let _ = std::fs::remove_dir_all(&d);
     }
 

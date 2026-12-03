@@ -1,0 +1,263 @@
+//! The contract between the host and the agents it runs (Phase 2, docs/p2-runtime-adapter-spec.md section 4; Linear IKE-127).
+//!
+//! An adapter starts a run from a `RunRequest` and tells what happens through a `RunSink`, as `RunEvent`s. It knows nothing of Tasks, the
+//! database or the protocol: `host/tasks.rs` joins what it says to an Execution. The contract is not shaped by Claude: the adapter for
+//! Claude Code (W3, W4) and the fake one (`fake`, for tests) both fit it.
+//!
+//! The rule every adapter gets for free: **exactly one `Finished`, and it is the last event.** `Registry::start` hands the adapter a sink
+//! that drops what comes after the first `Finished`, and that says `Failed` for it when the adapter lets go of the sink without having said
+//! how the run ended (a thread that died, a process that vanished).
+use crate::host_proto::{RunMode, Spawn};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+#[cfg(any(test, debug_assertions))]
+pub mod fake;
+#[cfg(test)]
+mod tests;
+
+/// The final text of a run is kept to this much (cut with a mark).
+pub const RESULT_MAX: usize = 16 * 1024;
+
+/// `text` cut to at most `max` bytes at a character, with a mark when something was cut.
+pub fn cut_text(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    const MARK: &str = "… [cut]";
+    let mut end = max.saturating_sub(MARK.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{MARK}", &text[..end])
+}
+
+/// What the run may do with tools, as the Task set it before the run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Permissions {
+    /// The runtime's own permission mode (Claude: `default`, `acceptEdits`, `plan`...).
+    pub mode: Option<String>,
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Limits {
+    pub max_turns: Option<u32>,
+    pub max_budget_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RunRequest {
+    /// The Execution this run is for: the adapter uses it to name things, never to look anything up.
+    pub execution: String,
+    pub cwd: String,
+    pub prompt: String,
+    pub mode: RunMode,
+    pub model: Option<String>,
+    pub permissions: Permissions,
+    /// The runtime's session id of an earlier run to go on from.
+    pub resume: Option<String>,
+    /// The folder of the runtime's own configuration for the account to use (Claude: `CLAUDE_CONFIG_DIR`).
+    pub account: Option<String>,
+    pub limits: Limits,
+    /// The environment the Desktop built (the same changes `spawn` takes), for what the adapter starts.
+    pub env: BTreeMap<String, String>,
+    pub env_remove: Vec<String>,
+    /// For `interactive`: the terminal to start, as `spawn` takes it.
+    pub interactive: Option<Spawn>,
+}
+
+impl RunRequest {
+    /// A request with nothing but what every run needs.
+    pub fn new(execution: &str, cwd: &str, prompt: &str, mode: RunMode) -> RunRequest {
+        RunRequest {
+            execution: execution.into(),
+            cwd: cwd.into(),
+            prompt: prompt.into(),
+            mode,
+            model: None,
+            permissions: Permissions::default(),
+            resume: None,
+            account: None,
+            limits: Limits::default(),
+            env: BTreeMap::new(),
+            env_remove: vec![],
+            interactive: None,
+        }
+    }
+}
+
+/// What the runtime is doing, as far as it can tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunState {
+    Running,
+    /// Waiting for the user: a permission to give, a question to answer.
+    Waiting,
+    Idle,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    Succeeded,
+    /// The reason is a short sentence for people; it holds nothing private.
+    Failed(String),
+    Cancelled,
+    /// The runtime said the usage limit is reached.
+    LimitReached,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RunEvent {
+    /// The run is going. The runtime's session id (to resume from) and its version, when it says them.
+    Started { runtime_session: Option<String>, version: Option<String> },
+    State(RunState),
+    /// A tool call was refused because it was not allowed. The name only: the arguments may hold secrets.
+    ToolDenied { tool: String },
+    /// What the run cost so far, as the runtime estimates it (not a bill), and its turns.
+    Usage { cost_usd: f64, turns: u32 },
+    /// The runtime reports a usage limit (`session`, `weekly`, `credits`...), and when it resets, if it says.
+    Limit { kind: String, resets_at: Option<String> },
+    /// The last event, once. `result` is the final text (cut to `RESULT_MAX`).
+    Finished { outcome: Outcome, result: Option<String>, exit_code: Option<i32> },
+}
+
+/// Where an adapter says what happens. Called from the adapter's own threads, in order; it must not call back into the `Registry`.
+pub trait RunSink: Send + Sync {
+    fn event(&self, e: RunEvent);
+}
+
+/// A run that is going. `cancel` is a request: the end comes as `Finished`.
+pub trait RunHandle: Send + Sync {
+    fn cancel(&self);
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RuntimeError {
+    /// The request cannot be served as it is (a mode the runtime does not have, a script that is not one).
+    Invalid(String),
+    /// The runtime is not there (not installed, not signed in).
+    Unavailable(String),
+    /// The runtime could not be started.
+    Spawn(String),
+}
+
+impl fmt::Display for RuntimeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RuntimeError::Invalid(m) | RuntimeError::Unavailable(m) | RuntimeError::Spawn(m) => f.write_str(m),
+        }
+    }
+}
+
+/// What an adapter can do, so the host can refuse a request it cannot serve before it starts anything.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdapterCaps {
+    pub modes: Vec<RunMode>,
+    /// Can go on from `resume`.
+    pub resume: bool,
+    /// Says `Usage` (cost and turns).
+    pub structured_usage: bool,
+    /// Takes allow and deny lists for tools.
+    pub permission_rules: bool,
+}
+
+pub trait RuntimeAdapter: Send + Sync {
+    /// `claude`, `fake`: the word `execution.start` names it by.
+    fn kind(&self) -> &'static str;
+    fn caps(&self) -> AdapterCaps;
+    /// Starts the run and returns at once; what happens is told to `sink`. An `Err` means nothing started and nothing will be said.
+    fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError>;
+}
+
+/// The sink an adapter is given: it keeps the rule of one last `Finished` (see the module).
+struct Guard {
+    to: Arc<dyn RunSink>,
+    /// Held while an event is passed on, so two threads cannot both be the one that finishes.
+    finished: Mutex<bool>,
+    /// Set when `start` failed: the adapter was refused, nothing is said for it.
+    disarmed: AtomicBool,
+}
+
+impl RunSink for Guard {
+    fn event(&self, e: RunEvent) {
+        let mut done = self.finished.lock().unwrap();
+        if *done {
+            return;
+        }
+        let e = match e {
+            RunEvent::Finished { outcome, result, exit_code } => {
+                *done = true;
+                RunEvent::Finished { outcome, result: result.map(|r| cut_text(&r, RESULT_MAX)), exit_code }
+            }
+            other => other,
+        };
+        self.to.event(e);
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if self.disarmed.load(Ordering::Relaxed) || *self.finished.lock().unwrap() {
+            return;
+        }
+        self.to.event(RunEvent::Finished { outcome: Outcome::Failed("the runtime ended without saying how the run ended".into()), result: None, exit_code: None });
+    }
+}
+
+/// The adapters the host has, by kind.
+#[derive(Default)]
+pub struct Registry {
+    adapters: BTreeMap<&'static str, Arc<dyn RuntimeAdapter>>,
+}
+
+impl Registry {
+    pub fn new() -> Registry {
+        Registry::default()
+    }
+
+    /// What a host has: the fake one in a debug build (for tests), and the real ones as they are written (W3, W4).
+    pub fn standard() -> Registry {
+        #[allow(unused_mut)]
+        let mut r = Registry::new();
+        #[cfg(any(test, debug_assertions))]
+        r.register(Arc::new(fake::FakeAdapter));
+        r
+    }
+
+    pub fn register(&mut self, a: Arc<dyn RuntimeAdapter>) {
+        self.adapters.insert(a.kind(), a);
+    }
+
+    /// The kinds that can be asked for, in order.
+    pub fn kinds(&self) -> Vec<&'static str> {
+        self.adapters.keys().copied().collect()
+    }
+
+    pub fn caps(&self, kind: &str) -> Option<AdapterCaps> {
+        self.adapters.get(kind).map(|a| a.caps())
+    }
+
+    /// Starts a run on the adapter of `kind`. The request is checked against what the adapter says it can do; `sink` hears the run through the
+    /// guard of the module, so it gets exactly one `Finished`, last.
+    pub fn start(&self, kind: &str, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
+        let adapter = self.adapters.get(kind).ok_or_else(|| RuntimeError::Unavailable(format!("no runtime {kind}")))?;
+        let caps = adapter.caps();
+        if !caps.modes.contains(&req.mode) {
+            return Err(RuntimeError::Invalid(format!("the {kind} runtime does not run in {} mode", req.mode.as_str())));
+        }
+        if req.resume.is_some() && !caps.resume {
+            return Err(RuntimeError::Invalid(format!("the {kind} runtime cannot go on from an earlier session")));
+        }
+        let guard = Arc::new(Guard { to: sink, finished: Mutex::new(false), disarmed: AtomicBool::new(false) });
+        match adapter.start(req, guard.clone()) {
+            Ok(handle) => Ok(handle),
+            Err(e) => {
+                guard.disarmed.store(true, Ordering::Relaxed);
+                Err(e)
+            }
+        }
+    }
+}

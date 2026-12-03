@@ -28,6 +28,16 @@ export type Execution = {
   desired: "running" | "stopped";
   observed: ExecutionObserved;
   claudeSession: string | null;
+  // Phase 2 (a host from before sends none of these: a terminal run).
+  runtime?: string;
+  mode?: "terminal" | "headless" | "interactive";
+  runtimeSession?: string | null;
+  costUsd?: number | null;
+  turns?: number | null;
+  /** The final text: only `task_get` has it, a `task-event` has not. */
+  result?: string | null;
+  /** Tools the runtime refused: held like `result`. */
+  denied?: string[];
   startedAt: string;
   endedAt: string | null;
   exitCode: number | null;

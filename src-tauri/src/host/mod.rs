@@ -10,6 +10,7 @@ pub mod lifecycle;
 pub mod server;
 pub mod eventlog;
 pub mod replay;
+pub mod runtime;
 pub use lifecycle::run_cli;
 pub mod ring;
 pub mod store;

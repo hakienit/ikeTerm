@@ -1,0 +1,143 @@
+//! The fake adapter (Phase 2, Linear IKE-127): a runtime that does what its prompt says, for tests that must not need Claude. It is in debug
+//! builds and in tests only, so no release carries it.
+//!
+//! The prompt of the run is a script: a JSON list of steps, each `{ "after_ms": 50, "event": "...", ... }`.
+//!
+//! | `event` | fields | says |
+//! | --- | --- | --- |
+//! | `started` | `runtime_session`, `version` | `Started` |
+//! | `state` | `to`: `running`, `waiting`, `idle` | `State` |
+//! | `tool_denied` | `tool` | `ToolDenied` |
+//! | `usage` | `cost_usd`, `turns` | `Usage` |
+//! | `limit` | `kind`, `resets_at` | `Limit` |
+//! | `finished` | `outcome`: `succeeded`, `failed`, `cancelled`, `limit_reached`; `reason`, `result`, `exit_code` | `Finished` |
+//! | `die` | | nothing: the run ends without saying how (what a vanished process looks like) |
+//! | `hang` | | nothing, until the run is cancelled |
+//!
+//! A script that is not one is refused when the run starts. Cancelling ends the run with `Cancelled` at the next step (or at once, in a delay
+//! or a `hang`).
+use super::*;
+use serde_json::Value;
+use std::time::Duration;
+
+pub struct FakeAdapter;
+
+const MAX_STEPS: usize = 100;
+const MAX_DELAY_MS: u64 = 60_000;
+
+enum Step {
+    Say(RunEvent),
+    Die,
+    Hang,
+}
+
+fn text(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(Value::as_str).map(String::from)
+}
+
+fn parse_step(v: &Value) -> Result<(u64, Step), RuntimeError> {
+    let bad = |m: String| RuntimeError::Invalid(format!("the script is not valid: {m}"));
+    let after = match v.get("after_ms") {
+        None => 0,
+        Some(a) => a.as_u64().filter(|a| *a <= MAX_DELAY_MS).ok_or_else(|| bad(format!("after_ms is a number up to {MAX_DELAY_MS}")))?,
+    };
+    let event = v.get("event").and_then(Value::as_str).ok_or_else(|| bad("a step has no event".into()))?;
+    let step = match event {
+        "started" => Step::Say(RunEvent::Started { runtime_session: text(v, "runtime_session"), version: text(v, "version") }),
+        "state" => Step::Say(RunEvent::State(match v.get("to").and_then(Value::as_str) {
+            Some("running") => RunState::Running,
+            Some("waiting") => RunState::Waiting,
+            Some("idle") => RunState::Idle,
+            other => return Err(bad(format!("state to {other:?}"))),
+        })),
+        "tool_denied" => Step::Say(RunEvent::ToolDenied { tool: text(v, "tool").ok_or_else(|| bad("tool_denied has no tool".into()))? }),
+        "usage" => Step::Say(RunEvent::Usage {
+            cost_usd: v.get("cost_usd").and_then(Value::as_f64).ok_or_else(|| bad("usage has no cost_usd".into()))?,
+            turns: v.get("turns").and_then(Value::as_u64).ok_or_else(|| bad("usage has no turns".into()))? as u32,
+        }),
+        "limit" => Step::Say(RunEvent::Limit { kind: text(v, "kind").ok_or_else(|| bad("limit has no kind".into()))?, resets_at: text(v, "resets_at") }),
+        "finished" => Step::Say(RunEvent::Finished {
+            outcome: match v.get("outcome").and_then(Value::as_str) {
+                Some("succeeded") => Outcome::Succeeded,
+                Some("failed") => Outcome::Failed(text(v, "reason").unwrap_or_else(|| "failed".into())),
+                Some("cancelled") => Outcome::Cancelled,
+                Some("limit_reached") => Outcome::LimitReached,
+                other => return Err(bad(format!("outcome {other:?}"))),
+            },
+            result: text(v, "result"),
+            exit_code: v.get("exit_code").and_then(Value::as_i64).map(|c| c as i32),
+        }),
+        "die" => Step::Die,
+        "hang" => Step::Hang,
+        other => return Err(bad(format!("unknown event {other:?}"))),
+    };
+    Ok((after, step))
+}
+
+fn parse(script: &str) -> Result<Vec<(u64, Step)>, RuntimeError> {
+    let v: Value = serde_json::from_str(script).map_err(|e| RuntimeError::Invalid(format!("the script is not JSON: {e}")))?;
+    let steps = v.as_array().ok_or_else(|| RuntimeError::Invalid("the script is a JSON list of steps".into()))?;
+    if steps.len() > MAX_STEPS {
+        return Err(RuntimeError::Invalid(format!("a script has at most {MAX_STEPS} steps")));
+    }
+    steps.iter().map(parse_step).collect()
+}
+
+struct Cancel(Arc<AtomicBool>);
+
+impl RunHandle for Cancel {
+    fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Waits `ms`, in short slices; false when the run was cancelled meanwhile.
+fn wait(ms: u64, cancelled: &AtomicBool) -> bool {
+    let mut left = ms;
+    while left > 0 {
+        if cancelled.load(Ordering::Relaxed) {
+            return false;
+        }
+        let slice = left.min(10);
+        std::thread::sleep(Duration::from_millis(slice));
+        left -= slice;
+    }
+    !cancelled.load(Ordering::Relaxed)
+}
+
+impl RuntimeAdapter for FakeAdapter {
+    fn kind(&self) -> &'static str {
+        "fake"
+    }
+
+    fn caps(&self) -> AdapterCaps {
+        AdapterCaps { modes: vec![RunMode::Headless, RunMode::Interactive], resume: true, structured_usage: true, permission_rules: true }
+    }
+
+    fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
+        let steps = parse(&req.prompt)?;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = cancelled.clone();
+        std::thread::Builder::new()
+            .name(format!("fake-run-{}", req.execution))
+            .spawn(move || {
+                let cancel = || sink.event(RunEvent::Finished { outcome: Outcome::Cancelled, result: None, exit_code: None });
+                for (after, step) in steps {
+                    if !wait(after, &flag) {
+                        return cancel();
+                    }
+                    match step {
+                        Step::Say(e) => sink.event(e),
+                        Step::Die => return,
+                        Step::Hang => {
+                            while wait(50, &flag) {}
+                            return cancel();
+                        }
+                    }
+                }
+                // a script that ends without a `finished` is a run that ended without saying how: the guard says it
+            })
+            .map_err(|e| RuntimeError::Spawn(e.to_string()))?;
+        Ok(Arc::new(Cancel(cancelled)))
+    }
+}

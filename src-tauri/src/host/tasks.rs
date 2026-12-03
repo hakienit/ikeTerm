@@ -62,6 +62,13 @@ fn without_prompt(mut t: Task) -> Task {
     t
 }
 
+/// An Execution as a push shows it: without the final text and the refused tools (they may be private; `task.get` has them).
+fn without_result(mut e: Execution) -> Execution {
+    e.result = None;
+    e.denied.clear();
+    e
+}
+
 /// The store says "database: ..." for its own failures and anything else for an input it refuses.
 fn from_store(message: String) -> ErrorBody {
     if message.starts_with("database") || message.starts_with("host.db") {
@@ -111,7 +118,7 @@ impl Tasks {
         }
         let _ = self.log.append(execution.map(|e| e.session.as_str()), kind, data);
         // Without the prompt: it can be large, and a push goes to every watcher; `task.get` has it.
-        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: execution.cloned().map(Box::new) };
+        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: execution.cloned().map(|e| Box::new(without_result(e))) };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
     }
 
@@ -337,6 +344,13 @@ mod tests {
             started_at: String::new(),
             ended_at: None,
             exit_code: code,
+            runtime: "terminal".into(),
+            mode: RunMode::Terminal,
+            runtime_session: None,
+            cost_usd: None,
+            turns: None,
+            result: None,
+            denied: vec![],
         }
     }
 
@@ -383,6 +397,29 @@ mod tests {
         let made = t.create(&new_task(&"\u{1}".repeat(128 * 1024))).unwrap();
         assert!(encode(&Frame::Res(Response::ok(1, &TaskOk { task: made.clone() }))).is_ok(), "the answer to create");
         assert!(encode(&Frame::Res(Response::ok(2, &t.get(&made.id).unwrap()))).is_ok(), "the answer to get");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_push_carries_neither_the_final_text_nor_the_refused_tools_and_task_get_carries_both() {
+        let (t, log, d) = rig("private");
+        let rx = t.watch();
+        let task = t.create(&new_task("x")).unwrap();
+        let e = t.store.execution_create_with(&task.id, "run:1", "fake", RunMode::Headless).unwrap();
+        t.update_execution(
+            &e.id,
+            &ExecutionPatch { observed: Some(ExecutionObserved::Exited), exit_code: Some(0), result: Some("the private answer".into()), denied: Some(vec!["Bash".into()]), ..Default::default() },
+            "execution.exited",
+        )
+        .unwrap();
+        for ev in rx.try_iter() {
+            if let Event::TaskEvent { execution: Some(x), .. } = ev {
+                assert!(x.result.is_none() && x.denied.is_empty(), "the push is public");
+            }
+        }
+        assert!(!serde_json::to_string(&log.tail(0, 100)).unwrap().contains("the private answer"), "the log never has it");
+        let got = t.get(&task.id).unwrap().executions.remove(0);
+        assert_eq!((got.result.as_deref(), got.denied.as_slice()), (Some("the private answer"), &["Bash".to_string()][..]));
         let _ = std::fs::remove_dir_all(&d);
     }
 
