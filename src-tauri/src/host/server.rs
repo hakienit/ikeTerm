@@ -77,7 +77,7 @@ impl Server {
         let welcomed = match hello {
             Some((id, h)) => match check_hello(&h, &self.token) {
                 Ok(()) => {
-                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: if self.tasks.is_ok() { vec![CAP_TASKS.to_string()] } else { vec![] } };
+                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: vec![CAP_TASKS.to_string()] };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
                     true
                 }

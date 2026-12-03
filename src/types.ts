@@ -111,7 +111,14 @@ export type HostSession = {
   argv: string[];
   cwd: string | null;
 };
-export type HostStatus = { mode: "host" | "down"; pid: number | null; lost: boolean; reason: string | null; sessions: HostSession[] };
+export type HostStatus = {
+  mode: "host" | "down";
+  pid: number | null;
+  lost: boolean;
+  reason: string | null;
+  /** The host understands Tasks. */ tasks: boolean;
+  sessions: HostSession[];
+};
 
 /** Commands guessed from a repo's files (`repo_scripts`), used when config.json leaves them empty. */
 export type RepoScripts = { install: string | null; test: string | null };

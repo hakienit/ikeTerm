@@ -97,7 +97,7 @@ pub(crate) fn launch_env(
     (set, remove)
 }
 
-fn build_launch(app: &AppHandle, command: &[String], cwd: Option<String>, config_dir: Option<String>, primary: Option<String>) -> Result<Launch, String> {
+pub(crate) fn build_launch(app: &AppHandle, command: &[String], cwd: Option<String>, config_dir: Option<String>, primary: Option<String>) -> Result<Launch, String> {
     let config = crate::config::load_config(app.clone());
     // A tab of another Claude account: checked before anything starts. None runs with the system account.
     let config_dir = match config_dir {

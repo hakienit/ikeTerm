@@ -123,7 +123,7 @@ Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → W7. Mỗi gói: tạo tick
 - **Chạy lại** (W4): Task `failed` hoặc `succeeded` vẫn `execution.start` được (Execution mới, `attempt` tăng, Task về `running`). Chỉ Task `cancelled` bị chặn.
 - **Event log:** `task.*` và `execution.*` ghi id, trạng thái, tiêu đề; không ghi `prompt`. Loại: `task.created`, `task.updated` (observed đổi), `task.cancelled`, `execution.stop_requested`, và (W4) `execution.started/running/exited/lost`.
 - **DB không mở được** (host mới hơn tạo, tệp hỏng): host vẫn chạy terminal, ghi `host.db_failed` vào log, mọi lệnh Task trả `invalid_args` kèm lý do.
-- **`caps: ["tasks"]`** bật ở W4, cùng lúc `execution.start` chạy được (host có kho Task mở được).
+- **`caps: ["tasks"]`** bật ở W4, cùng lúc `execution.start` chạy được. Từ W5, cap nghĩa là "host hiểu các lệnh Task", không phụ thuộc DB: host có DB không mở được vẫn liệt kê cap, và lệnh Task trả lý do (xem mục 13). Lý do: host cũ (0.0.9) bỏ kết nối khi gặp lệnh lạ, nên Desktop chỉ gửi lệnh khi thấy cap.
 
 ## 12. Quyết định thêm khi làm W4 (hỏi người dùng 2026-12-03)
 
@@ -132,4 +132,11 @@ Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → W7. Mỗi gói: tạo tick
 - **Host khởi động lại:** mọi Execution còn `starting` hay `running` thành `lost` (ghi `execution.lost`), Task `failed`, chạy lại được. Host dừng êm làm phiên chết, nên Execution đó thường được ghi `exited` kèm mã thoát, không phải `lost`; `lost` chỉ cho host sập.
 - **`execution.start`:** từ chối khi Task đã `cancelled` (`invalid_args`), khi Task còn Execution chưa kết thúc hoặc phiên cùng tên đang chạy (`exists`), khi id phiên sai hay `argv` rỗng (`invalid_args`). Từ chối thì không để lại Execution nào. Nếu host không dựng được phiên (`spawn_failed`), Execution kết thúc không mã thoát và Task `failed`.
 - **`claudeSession`** (tuỳ chọn) trong `execution.start`: Desktop gửi id phiên Claude, host giữ trên Execution để `--resume` sau này.
+
+## 13. Quyết định thêm khi làm W5 (hỏi người dùng 2026-12-03)
+
+- **`execution_start` (lệnh Tauri):** tham số như `pty_spawn` (`id` phiên, `cols`, `rows`, `command`, `cwd`, `configDir`, `primary`) cộng `task` và `claudeSession`. Rust dùng lại `build_launch` để dựng `argv`/`env`; một đường dựng lệnh duy nhất. Trang gắn vào phiên bằng `pty_attach` để xem.
+- **Lệnh Tauri khác:** `task_create`, `task_get`, `task_list`, `task_cancel`, `execution_cancel`.
+- **Sự kiện:** một sự kiện Tauri `task-event` `{ kind, task, execution }`, trang tự lọc. Desktop gửi `task.watch` khi nối host có cap `tasks`, kể cả sau `host_recover` (nối mới thì gửi lại).
+- **Host cũ hoặc DB lỗi:** lệnh Task trả lỗi có lý do; terminal chạy như thường. Host không có cap thì Desktop không gửi lệnh nào (host cũ sẽ bỏ kết nối). Host có cap nhưng DB lỗi thì lý do của host đến thẳng trang. `host_status` thêm `tasks: bool`.
 

@@ -34,6 +34,8 @@ pub struct LinkCore {
     lost: AtomicBool,
     /// The page has a terminal (xterm.js) that answers the questions programs ask. False only where nothing does, in tests.
     answers_queries: bool,
+    /// The host understands the Task commands (its `hello` lists the cap). An older host would drop a command it does not know.
+    tasks: bool,
 }
 
 fn failed(e: crate::host::client::ClientError) -> String {
@@ -52,7 +54,12 @@ fn failed(e: crate::host::client::ClientError) -> String {
 impl LinkCore {
     /// Takes the connection and starts reading what the host pushes.
     pub fn start(client: HostClient, emit: Arc<dyn Emit>, answers_queries: bool) -> Arc<LinkCore> {
-        let core = Arc::new(LinkCore { client, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries });
+        let tasks = client.hello.caps.iter().any(|c| c == CAP_TASKS);
+        // From now on the host pushes each change to a Task as it happens (`task-event`). Without the answer, Tasks still work by asking.
+        if tasks {
+            let _ = client.call::<Empty>(Command::TaskWatch(Empty {}));
+        }
+        let core = Arc::new(LinkCore { client, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks });
         let c = core.clone();
         std::thread::spawn(move || c.pump());
         core
@@ -68,8 +75,7 @@ impl LinkCore {
                 Ok(Event::Exit { session, .. }) => self.emit.emit(&format!("pty-exit:{session}"), Value::Null),
                 Ok(Event::State { session, desired, observed }) => self.emit.emit(&format!("pty-state:{session}"), json!({ "desired": desired, "observed": observed })),
                 Ok(Event::Host { .. }) => self.emit.emit("host-stopping", Value::Null),
-                // Asked for only with `task.watch` (W5).
-                Ok(Event::TaskEvent { .. }) => {}
+                Ok(Event::TaskEvent { kind, task, execution }) => self.emit.emit("task-event", json!({ "kind": kind, "task": task, "execution": execution })),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     self.lost.store(true, Ordering::Relaxed);
@@ -79,6 +85,10 @@ impl LinkCore {
                 }
             }
         }
+    }
+
+    pub fn has_tasks(&self) -> bool {
+        self.tasks
     }
 
     fn check(&self) -> Result<(), String> {
@@ -124,6 +134,52 @@ impl LinkCore {
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
         self.check()?;
         self.client.call::<Empty>(Command::Resize(Resize { session: id.to_string(), cols, rows })).map(|_| ()).map_err(failed)
+    }
+
+    /// The Task commands, or why this host has none.
+    fn tasks(&self) -> Result<&HostClient, String> {
+        self.check()?;
+        if self.tasks {
+            Ok(&self.client)
+        } else {
+            Err(crate::lang::tr("host này chưa hỗ trợ Task; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới", "this host does not support tasks yet; stop its terminals and open ikeTerm again to use the new host"))
+        }
+    }
+
+    pub fn task_create(&self, new: NewTask) -> Result<Task, String> {
+        self.tasks()?.call::<TaskOk>(Command::TaskCreate(new)).map(|o| o.task).map_err(failed)
+    }
+
+    pub fn task_get(&self, id: &str) -> Result<TaskWithExecutions, String> {
+        self.tasks()?.call(Command::TaskGet(IdRef { id: id.to_string() })).map_err(failed)
+    }
+
+    pub fn task_list(&self, q: TaskList) -> Result<Vec<Task>, String> {
+        self.tasks()?.call::<TaskListOk>(Command::TaskList(q)).map(|o| o.tasks).map_err(failed)
+    }
+
+    pub fn task_cancel(&self, id: &str) -> Result<(), String> {
+        self.tasks()?.call::<Empty>(Command::TaskCancel(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
+    }
+
+    /// Runs the Task on a new host session made from `l`, as `spawn` makes a terminal's.
+    pub fn execution_start(&self, task: &str, session: &str, cols: u16, rows: u16, l: &Launch, claude_session: Option<String>) -> Result<Execution, String> {
+        let start = ExecutionStart {
+            task: task.to_string(),
+            session: session.to_string(),
+            cols,
+            rows,
+            argv: l.argv.clone(),
+            cwd: Some(l.cwd.to_string_lossy().into_owned()),
+            env: l.env.clone(),
+            env_remove: l.env_remove.clone(),
+            claude_session,
+        };
+        self.tasks()?.call::<ExecutionOk>(Command::ExecutionStart(start)).map(|o| o.execution).map_err(failed)
+    }
+
+    pub fn execution_cancel(&self, id: &str) -> Result<(), String> {
+        self.tasks()?.call::<Empty>(Command::ExecutionCancel(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
     }
 
     /// An unknown id is not an error, as with an in-app PTY: a kill that races a spawn is safe.
@@ -258,15 +314,64 @@ pub struct HostStatus {
     lost: bool,
     /// Why there is no host.
     reason: Option<String>,
+    /// The host understands Tasks.
+    tasks: bool,
     sessions: Vec<SessionInfo>,
 }
 
 #[tauri::command]
 pub fn host_status(link: State<HostLink>) -> HostStatus {
     match link.core() {
-        Some(core) => HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, sessions: core.sessions() },
-        None => HostStatus { mode: "down", pid: None, lost: false, reason: link.down(), sessions: vec![] },
+        Some(core) => HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, tasks: core.has_tasks(), sessions: core.sessions() },
+        None => HostStatus { mode: "down", pid: None, lost: false, reason: link.down(), tasks: false, sessions: vec![] },
     }
+}
+
+/// The Task commands of the page. Each answers with the host's reason when there is no host, or when it has no Tasks.
+#[tauri::command]
+pub fn task_create(link: State<HostLink>, title: String, prompt: String, cwd: String, repo: Option<String>, legacy: Option<Legacy>) -> Result<Task, String> {
+    link.connected()?.task_create(NewTask { title, prompt, cwd, repo, legacy })
+}
+
+#[tauri::command]
+pub fn task_get(link: State<HostLink>, id: String) -> Result<TaskWithExecutions, String> {
+    link.connected()?.task_get(&id)
+}
+
+#[tauri::command]
+pub fn task_list(link: State<HostLink>, observed: Option<TaskObserved>, limit: Option<u32>, before: Option<String>) -> Result<Vec<Task>, String> {
+    link.connected()?.task_list(TaskList { observed, limit, before })
+}
+
+#[tauri::command]
+pub fn task_cancel(link: State<HostLink>, id: String) -> Result<(), String> {
+    link.connected()?.task_cancel(&id)
+}
+
+/// Runs a Task: the arguments are those of `pty_spawn` (the page builds the Claude command as it does for a tab) plus the Task and the
+/// session id the run takes. The page attaches to the session with `pty_attach` to watch it.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub fn execution_start(
+    app: AppHandle,
+    link: State<HostLink>,
+    task: String,
+    id: String,
+    cols: u16,
+    rows: u16,
+    command: Vec<String>,
+    cwd: Option<String>,
+    config_dir: Option<String>,
+    primary: Option<String>,
+    claude_session: Option<String>,
+) -> Result<Execution, String> {
+    let core = link.connected()?;
+    core.execution_start(&task, &id, cols, rows, &crate::pty::build_launch(&app, &command, cwd, config_dir, primary)?, claude_session)
+}
+
+#[tauri::command]
+pub fn execution_cancel(link: State<HostLink>, id: String) -> Result<(), String> {
+    link.connected()?.execution_cancel(&id)
 }
 
 /// Attaches the page to a session the host already runs, from where its output reached last (or the start).
@@ -427,6 +532,85 @@ mod tests {
         let page = Arc::new(Page::default());
         let core = LinkCore::start(HostClient::connect(&d).unwrap(), page.clone(), false);
         (d, rt, core, page)
+    }
+
+    fn new_task(title: &str) -> NewTask {
+        NewTask { title: title.into(), prompt: "p".into(), cwd: "/tmp".into(), repo: None, legacy: None }
+    }
+
+    fn task_events(page: &Page) -> Vec<(String, Value)> {
+        page.0.lock().unwrap().iter().filter(|(e, _)| e == "task-event").map(|(_, v)| (v["kind"].as_str().unwrap().to_string(), v.clone())).collect()
+    }
+
+    #[test]
+    fn tasks_made_and_run_through_the_link_come_back_to_the_page_as_task_events() {
+        let (d, rt, core, page) = linked("tk");
+        assert!(core.has_tasks());
+        let t = core.task_create(new_task("Fix")).unwrap();
+        assert_eq!(core.task_get(&t.id).unwrap().task.title, "Fix");
+        assert_eq!(core.task_list(TaskList::default()).unwrap().len(), 1);
+        let argv = if cfg!(windows) { vec!["cmd", "/c", "echo ran& exit 0"] } else { vec!["sh", "-c", "echo ran; exit 0"] };
+        let e = core.execution_start(&t.id, "run-1", 80, 24, &launch(&argv), Some("c-1".into())).unwrap();
+        assert_eq!((e.attempt, e.claude_session.as_deref()), (1, Some("c-1")));
+        wait(20, "the Task to succeed", || core.task_get(&t.id).map(|g| g.task.observed == TaskObserved::Succeeded).unwrap_or(false));
+        wait(20, "the exit as an event", || task_events(&page).iter().any(|(k, v)| k == "task.updated" && v["task"]["observed"] == "succeeded"));
+        let kinds: Vec<String> = task_events(&page).into_iter().map(|(k, _)| k).collect();
+        assert_eq!(&kinds[..2], ["task.created", "execution.started"], "{kinds:?}");
+        assert!(kinds.iter().any(|k| k == "execution.exited"));
+        // an event carries the Task and, for an execution kind, the Execution
+        let started = task_events(&page).into_iter().find(|(k, _)| k == "execution.started").unwrap().1;
+        assert_eq!((started["task"]["id"].as_str(), started["execution"]["session"].as_str()), (Some(t.id.as_str()), Some("run-1")));
+        // cancel: nothing to stop on an ended run, and the Task is cancelled
+        core.task_cancel(&t.id).unwrap();
+        assert_eq!(core.task_get(&t.id).unwrap().task.observed, TaskObserved::Cancelled);
+        core.execution_cancel(&e.id).unwrap();
+        assert!(core.task_get("tk-nope").is_err());
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_host_that_does_not_list_tasks_is_not_sent_a_task_command_and_its_terminals_run() {
+        let d = dir("old");
+        let rt = start(HostOptions::new(&d)).unwrap();
+        let page = Arc::new(Page::default());
+        let mut client = HostClient::connect(&d).unwrap();
+        client.hello.caps.clear();
+        let core = LinkCore::start(client, page.clone(), false);
+        assert!(!core.has_tasks());
+        let err = core.task_create(new_task("x")).unwrap_err();
+        assert!(err.contains("Task"), "{err}");
+        assert!(core.task_list(TaskList::default()).is_err() && core.execution_cancel("ex-1").is_err());
+        let log = core.client.call::<EventsTailOk>(Command::EventsTail(EventsTail { since_seq: 0, limit: 200 })).unwrap();
+        assert!(!log.events.iter().any(|e| e["type"].as_str().is_some_and(|t| t.starts_with("task."))), "no command reached the host");
+        let argv = if cfg!(windows) { vec!["cmd", "/c", "echo hi"] } else { vec!["sh", "-c", "echo hi"] };
+        core.spawn("t1", 80, 24, &launch(&argv)).unwrap();
+        wait(20, "the output", || page.text("t1").contains("hi"));
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_host_whose_task_database_would_not_open_says_why_and_still_runs_terminals() {
+        let d = dir("nodb");
+        std::fs::create_dir_all(&d).unwrap();
+        rusqlite::Connection::open(d.join("host.db")).unwrap().pragma_update(None, "user_version", 99).unwrap();
+        let (rt, page);
+        let core = {
+            rt = start(HostOptions::new(&d)).unwrap();
+            page = Arc::new(Page::default());
+            LinkCore::start(HostClient::connect(&d).unwrap(), page.clone(), false)
+        };
+        let err = core.task_list(TaskList::default()).unwrap_err();
+        assert!(err.contains("newer"), "the host's reason reaches the page: {err}");
+        let argv = if cfg!(windows) { vec!["cmd", "/c", "echo hi"] } else { vec!["sh", "-c", "echo hi"] };
+        core.spawn("t1", 80, 24, &launch(&argv)).unwrap();
+        wait(20, "the output", || page.text("t1").contains("hi"));
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
