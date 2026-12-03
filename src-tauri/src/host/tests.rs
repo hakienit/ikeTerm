@@ -523,6 +523,19 @@ mod service {
         start(o).unwrap()
     }
 
+    /// A host that starts where one just ended. Windows keeps the old host's pipe name for a moment while its connections close
+    /// ("Access is denied" on the new first instance), so the start is tried again for a few seconds.
+    fn running_again(d: &std::path::Path) -> HostRuntime {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            match start(HostOptions::new(d)) {
+                Ok(rt) => return rt,
+                Err(StartError::Io(_)) if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
+                Err(e) => panic!("the host did not start again: {e:?}"),
+            }
+        }
+    }
+
     fn open_until_down(d: &std::path::Path, rt: HostRuntime) {
         rt.stop();
         rt.wait();
@@ -817,7 +830,7 @@ mod service {
         drop(c);
         open_until_down_keep(&d, rt);
         // a new host of the same folder still has the Task
-        let rt = running(&d, 60_000);
+        let rt = running_again(&d);
         let c = HostClient::connect(&d).unwrap();
         let got: TaskWithExecutions = c.call(Command::TaskGet(IdRef { id: made.task.id.clone() })).unwrap();
         assert_eq!(got.task.observed, TaskObserved::Cancelled);
@@ -987,7 +1000,7 @@ mod service {
             db.execute("UPDATE executions SET observed = 'running', exit_code = NULL, ended_at = NULL", []).unwrap();
             db.execute("UPDATE tasks SET observed = 'running'", []).unwrap();
         }
-        let rt = running(&d, 60_000);
+        let rt = running_again(&d);
         let c = HostClient::connect(&d).unwrap();
         assert_eq!(state_of(&c, &t.id), (TaskObserved::Failed, vec![(1, ExecutionObserved::Lost, None)]));
         let tail: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 500 })).unwrap();
