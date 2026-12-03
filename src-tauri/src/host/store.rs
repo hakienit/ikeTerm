@@ -1,0 +1,418 @@
+//! The host's database (Phase 1, docs/p1-agent-ops-spec.md section 5; Linear IKE-113): Tasks and Executions in
+//! `<data dir>/host.db`, the source of truth for them. Only the host opens it (one host per data dir: `host.lock`).
+//!
+//! The event log stays the audit trail; the caller writes the database first, then the log.
+use crate::host::time::now_iso;
+use crate::host_proto::*;
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// Numbered steps, run in order inside one transaction each. Never edit a step that shipped: add one. `user_version` is the number done.
+const MIGRATIONS: &[&str] = &["
+    CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        repo TEXT,
+        desired TEXT NOT NULL,
+        observed TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        legacy_kind TEXT,
+        legacy_id TEXT
+    );
+    CREATE INDEX tasks_observed ON tasks(observed);
+    CREATE TABLE executions (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id),
+        attempt INTEGER NOT NULL,
+        session TEXT NOT NULL,
+        desired TEXT NOT NULL,
+        observed TEXT NOT NULL,
+        claude_session TEXT,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        exit_code INTEGER,
+        UNIQUE (task_id, attempt)
+    );
+"];
+
+const TITLE_MAX: usize = 200;
+const PROMPT_MAX: usize = 256 * 1024;
+
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+/// What to change on an Execution; `None` leaves a field as it is.
+#[derive(Default, Debug, Clone)]
+pub struct ExecutionPatch {
+    pub desired: Option<ExecutionDesired>,
+    pub observed: Option<ExecutionObserved>,
+    pub claude_session: Option<String>,
+    pub ended_at: Option<String>,
+    pub exit_code: Option<i32>,
+}
+
+pub fn db_path(dir: &Path) -> PathBuf {
+    dir.join("host.db")
+}
+
+fn new_id(prefix: &str) -> Result<String, String> {
+    let mut b = [0u8; 6];
+    getrandom::fill(&mut b).map_err(|e| e.to_string())?;
+    Ok(format!("{prefix}-{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()))
+}
+
+fn db_err(e: rusqlite::Error) -> String {
+    format!("database: {e}")
+}
+
+impl Store {
+    /// Opens `host.db` in `dir`, creating it and bringing it up to date. A database made by a newer host is refused, not touched.
+    pub fn open(dir: &Path) -> Result<Store, String> {
+        let path = db_path(dir);
+        // The file is made before SQLite opens it, so that it is private from the first byte.
+        {
+            let mut o = std::fs::OpenOptions::new();
+            o.create(true).append(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+            o.open(&path).map_err(|e| format!("host.db: {e}"))?;
+        }
+        let mut conn = Connection::open(&path).map_err(db_err)?;
+        conn.pragma_update(None, "journal_mode", "WAL").map_err(db_err)?;
+        conn.pragma_update(None, "foreign_keys", true).map_err(db_err)?;
+        let done: usize = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(db_err)?;
+        if done > MIGRATIONS.len() {
+            return Err(format!("host.db is version {done}, newer than this host knows ({}); update ikeTerm", MIGRATIONS.len()));
+        }
+        for (i, sql) in MIGRATIONS.iter().enumerate().skip(done) {
+            let tx = conn.transaction().map_err(db_err)?;
+            tx.execute_batch(sql).map_err(db_err)?;
+            tx.pragma_update(None, "user_version", i + 1).map_err(db_err)?;
+            tx.commit().map_err(db_err)?;
+        }
+        Ok(Store { conn: Mutex::new(conn) })
+    }
+
+    pub fn task_create(&self, new: &NewTask) -> Result<Task, String> {
+        if new.title.trim().is_empty() || new.title.chars().count() > TITLE_MAX {
+            return Err(format!("title must be 1 to {TITLE_MAX} characters"));
+        }
+        if new.prompt.len() > PROMPT_MAX {
+            return Err(format!("prompt is over {PROMPT_MAX} bytes"));
+        }
+        if new.cwd.trim().is_empty() {
+            return Err("cwd is empty".into());
+        }
+        if let Some(l) = &new.legacy
+            && (!matches!(l.kind.as_str(), "card" | "job") || l.id.is_empty())
+        {
+            return Err("legacy must be a card or a job with an id".into());
+        }
+        let now = now_iso();
+        let task = Task {
+            id: new_id("tk")?,
+            title: new.title.clone(),
+            prompt: new.prompt.clone(),
+            cwd: new.cwd.clone(),
+            repo: new.repo.clone(),
+            desired: TaskDesired::Active,
+            observed: TaskObserved::New,
+            created_at: now.clone(),
+            updated_at: now,
+            legacy: new.legacy.clone(),
+        };
+        self.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO tasks (id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    task.id,
+                    task.title,
+                    task.prompt,
+                    task.cwd,
+                    task.repo,
+                    task.desired.as_str(),
+                    task.observed.as_str(),
+                    task.created_at,
+                    task.updated_at,
+                    task.legacy.as_ref().map(|l| &l.kind),
+                    task.legacy.as_ref().map(|l| &l.id)
+                ],
+            )
+            .map_err(db_err)?;
+        Ok(task)
+    }
+
+    pub fn task_get(&self, id: &str) -> Result<Option<Task>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row(&format!("{TASK_SELECT} WHERE id = ?1"), [id], task_row).optional().map_err(db_err)
+    }
+
+    /// Newest first. `before` is the id of the last Task of the page before, to take the next page.
+    pub fn task_list(&self, observed: Option<TaskObserved>, limit: u32, before: Option<&str>) -> Result<Vec<Task>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(&format!(
+                "{TASK_SELECT} WHERE (?1 IS NULL OR observed = ?1)
+                 AND (?2 IS NULL OR rowid < (SELECT rowid FROM tasks WHERE id = ?2))
+                 ORDER BY rowid DESC LIMIT ?3"
+            ))
+            .map_err(db_err)?;
+        let rows = st.query_map(params![observed.map(|o| o.as_str()), before, limit.clamp(1, 500)], task_row).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// Sets what is given; false when there is no such Task.
+    pub fn task_set(&self, id: &str, desired: Option<TaskDesired>, observed: Option<TaskObserved>) -> Result<bool, String> {
+        let n = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE tasks SET desired = COALESCE(?2, desired), observed = COALESCE(?3, observed), updated_at = ?4 WHERE id = ?1",
+                params![id, desired.map(|d| d.as_str()), observed.map(|o| o.as_str()), now_iso()],
+            )
+            .map_err(db_err)?;
+        Ok(n > 0)
+    }
+
+    /// The next run of a Task on `session`: attempt is one more than the last. The Task must exist.
+    pub fn execution_create(&self, task_id: &str, session: &str) -> Result<Execution, String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1)", [task_id], |r| r.get(0)).map_err(db_err)?;
+        if !exists {
+            return Err(format!("no task {task_id}"));
+        }
+        let attempt: u32 = tx
+            .query_row("SELECT COALESCE(MAX(attempt), 0) + 1 FROM executions WHERE task_id = ?1", [task_id], |r| r.get(0))
+            .map_err(db_err)?;
+        let e = Execution {
+            id: new_id("ex")?,
+            task_id: task_id.into(),
+            attempt,
+            session: session.into(),
+            desired: ExecutionDesired::Running,
+            observed: ExecutionObserved::Starting,
+            claude_session: None,
+            started_at: now_iso(),
+            ended_at: None,
+            exit_code: None,
+        };
+        tx.execute(
+            "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![e.id, e.task_id, e.attempt, e.session, e.desired.as_str(), e.observed.as_str(), e.started_at],
+        )
+        .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok(e)
+    }
+
+    pub fn execution_get(&self, id: &str) -> Result<Option<Execution>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row(&format!("{EXECUTION_SELECT} WHERE id = ?1"), [id], execution_row).optional().map_err(db_err)
+    }
+
+    /// The Executions of a Task, first run first.
+    pub fn executions_of(&self, task_id: &str) -> Result<Vec<Execution>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&format!("{EXECUTION_SELECT} WHERE task_id = ?1 ORDER BY attempt")).map_err(db_err)?;
+        let rows = st.query_map([task_id], execution_row).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// Every Execution that has not ended, for the host to check against its sessions when it starts.
+    pub fn executions_open(&self) -> Result<Vec<Execution>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&format!("{EXECUTION_SELECT} WHERE observed IN ('starting', 'running') ORDER BY started_at")).map_err(db_err)?;
+        let rows = st.query_map([], execution_row).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// Applies the patch; false when there is no such Execution.
+    pub fn execution_update(&self, id: &str, p: &ExecutionPatch) -> Result<bool, String> {
+        let n = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE executions SET desired = COALESCE(?2, desired), observed = COALESCE(?3, observed),
+                 claude_session = COALESCE(?4, claude_session), ended_at = COALESCE(?5, ended_at), exit_code = COALESCE(?6, exit_code)
+                 WHERE id = ?1",
+                params![id, p.desired.map(|d| d.as_str()), p.observed.map(|o| o.as_str()), p.claude_session, p.ended_at, p.exit_code],
+            )
+            .map_err(db_err)?;
+        Ok(n > 0)
+    }
+}
+
+const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id FROM tasks";
+const EXECUTION_SELECT: &str =
+    "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code FROM executions";
+
+fn word<T>(row: &Row, i: usize, parse: fn(&str) -> Option<T>) -> rusqlite::Result<T> {
+    let s: String = row.get(i)?;
+    parse(&s).ok_or_else(|| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, format!("unknown value {s:?}").into()))
+}
+
+fn task_row(r: &Row) -> rusqlite::Result<Task> {
+    let kind: Option<String> = r.get(9)?;
+    let id: Option<String> = r.get(10)?;
+    Ok(Task {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        prompt: r.get(2)?,
+        cwd: r.get(3)?,
+        repo: r.get(4)?,
+        desired: word(r, 5, TaskDesired::parse)?,
+        observed: word(r, 6, TaskObserved::parse)?,
+        created_at: r.get(7)?,
+        updated_at: r.get(8)?,
+        legacy: kind.zip(id).map(|(kind, id)| Legacy { kind, id }),
+    })
+}
+
+fn execution_row(r: &Row) -> rusqlite::Result<Execution> {
+    Ok(Execution {
+        id: r.get(0)?,
+        task_id: r.get(1)?,
+        attempt: r.get(2)?,
+        session: r.get(3)?,
+        desired: word(r, 4, ExecutionDesired::parse)?,
+        observed: word(r, 5, ExecutionObserved::parse)?,
+        claude_session: r.get(6)?,
+        started_at: r.get(7)?,
+        ended_at: r.get(8)?,
+        exit_code: r.get(9)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("iketerm-store-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn new_task(title: &str) -> NewTask {
+        NewTask { title: title.into(), prompt: "do it".into(), cwd: "/tmp/repo".into(), repo: None, legacy: None }
+    }
+
+    #[test]
+    fn a_task_is_made_read_listed_and_changed() {
+        let d = dir("task");
+        let s = Store::open(&d).unwrap();
+        let a = s.task_create(&new_task("first")).unwrap();
+        let b = s.task_create(&NewTask { repo: Some("r".into()), legacy: Some(Legacy { kind: "card".into(), id: "c1".into() }), ..new_task("second") }).unwrap();
+        assert!(a.id.starts_with("tk-") && a.id.len() == 15 && a.id != b.id);
+        assert_eq!((a.desired, a.observed), (TaskDesired::Active, TaskObserved::New));
+        assert_eq!(s.task_get(&b.id).unwrap().unwrap(), b);
+        assert_eq!(s.task_get("tk-nope").unwrap(), None);
+        // newest first, and the page after the first Task
+        let ids = |v: Vec<Task>| v.into_iter().map(|t| t.title).collect::<Vec<_>>();
+        assert_eq!(ids(s.task_list(None, 10, None).unwrap()), ["second", "first"]);
+        assert_eq!(ids(s.task_list(None, 1, None).unwrap()), ["second"]);
+        assert_eq!(ids(s.task_list(None, 10, Some(&b.id)).unwrap()), ["first"]);
+        assert!(s.task_set(&a.id, Some(TaskDesired::Cancelled), Some(TaskObserved::Cancelled)).unwrap());
+        assert!(!s.task_set("tk-nope", None, None).unwrap());
+        let a2 = s.task_get(&a.id).unwrap().unwrap();
+        assert_eq!((a2.desired, a2.observed), (TaskDesired::Cancelled, TaskObserved::Cancelled));
+        assert_eq!(ids(s.task_list(Some(TaskObserved::Cancelled), 10, None).unwrap()), ["first"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_task_that_is_not_valid_is_refused() {
+        let d = dir("invalid");
+        let s = Store::open(&d).unwrap();
+        for bad in [
+            NewTask { title: " ".into(), ..new_task("x") },
+            NewTask { title: "x".repeat(TITLE_MAX + 1), ..new_task("x") },
+            NewTask { prompt: "x".repeat(PROMPT_MAX + 1), ..new_task("x") },
+            NewTask { cwd: "".into(), ..new_task("x") },
+            NewTask { legacy: Some(Legacy { kind: "other".into(), id: "1".into() }), ..new_task("x") },
+        ] {
+            assert!(s.task_create(&bad).is_err(), "{bad:?}");
+        }
+        assert!(s.task_list(None, 10, None).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn executions_count_their_attempts_and_follow_their_patches() {
+        let d = dir("exec");
+        let s = Store::open(&d).unwrap();
+        let t = s.task_create(&new_task("t")).unwrap();
+        let other = s.task_create(&new_task("other")).unwrap();
+        assert!(s.execution_create("tk-nope", "s0").is_err());
+        let e1 = s.execution_create(&t.id, "s1").unwrap();
+        let e2 = s.execution_create(&t.id, "s2").unwrap();
+        let o1 = s.execution_create(&other.id, "s3").unwrap();
+        assert_eq!((e1.attempt, e2.attempt, o1.attempt), (1, 2, 1));
+        assert_eq!((e1.desired, e1.observed), (ExecutionDesired::Running, ExecutionObserved::Starting));
+        assert_eq!(s.executions_of(&t.id).unwrap().iter().map(|e| e.session.as_str()).collect::<Vec<_>>(), ["s1", "s2"]);
+        assert_eq!(s.executions_open().unwrap().len(), 3);
+
+        let patch = ExecutionPatch { observed: Some(ExecutionObserved::Exited), ended_at: Some("2026-12-03T10:00:00Z".into()), exit_code: Some(0), claude_session: Some("abc".into()), ..Default::default() };
+        assert!(s.execution_update(&e1.id, &patch).unwrap());
+        assert!(!s.execution_update("ex-nope", &patch).unwrap());
+        let got = s.execution_get(&e1.id).unwrap().unwrap();
+        assert_eq!((got.observed, got.exit_code, got.claude_session.as_deref()), (ExecutionObserved::Exited, Some(0), Some("abc")));
+        // a field left out stays
+        assert_eq!(got.desired, ExecutionDesired::Running);
+        assert_eq!(s.executions_open().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_was_written_is_there_after_opening_again() {
+        let d = dir("reopen");
+        let id = {
+            let s = Store::open(&d).unwrap();
+            let t = s.task_create(&new_task("kept")).unwrap();
+            s.execution_create(&t.id, "s1").unwrap();
+            t.id
+        };
+        let s = Store::open(&d).unwrap();
+        assert_eq!(s.task_get(&id).unwrap().unwrap().title, "kept");
+        assert_eq!(s.executions_of(&id).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_database_of_a_newer_host_is_refused_and_left_alone() {
+        let d = dir("newer");
+        drop(Store::open(&d).unwrap());
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            c.pragma_update(None, "user_version", MIGRATIONS.len() + 1).unwrap();
+        }
+        let err = Store::open(&d).err().unwrap();
+        assert!(err.contains("newer"), "{err}");
+        let c = Connection::open(db_path(&d)).unwrap();
+        let v: usize = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, MIGRATIONS.len() + 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_database_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("mode");
+        drop(Store::open(&d).unwrap());
+        assert_eq!(std::fs::metadata(db_path(&d)).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
