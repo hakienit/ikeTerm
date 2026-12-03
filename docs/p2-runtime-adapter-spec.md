@@ -1,0 +1,109 @@
+# Phase 2: Hợp đồng Runtime Adapter
+
+Linear: IKE-102 (epic) và các gói W1 đến W6 cùng gói QA (con của IKE-102). Nguồn: `docs/product-goal-v2-discovery.md` mục 3, 5 và 7; nền: `docs/p1-agent-ops-spec.md`; nghiên cứu: `docs/p2-runtime-adapter-research.md` (đọc trước, các ký hiệu [V] [S] [U] của nó dùng lại ở đây).
+
+## 1. Mục tiêu và ngoài phạm vi
+
+Mục tiêu: host giao việc cho một agent, nhận trạng thái và kết quả **có cấu trúc**, và dừng nó, không dựa vào gõ phím. Adapter đầu tiên là Claude Code. Hợp đồng không được đúc theo riêng Claude.
+
+Ngoài phạm vi Phase 2: giao diện xem luồng tin nhắn của một lần chạy; orchestrator và giao việc tự động giữa các agent (Phase 3); workflow (Phase 4); runtime thứ hai thật (chỉ một adapter giả để kiểm hợp đồng); host từ xa; duyệt quyền tương tác từ ikeTerm (cầu nối `--permission-prompt-tool` qua MCP, để phase sau); đọc hay lưu token đăng nhập.
+
+## 2. Quyết định đã chốt (hỏi người dùng 2026-12-03)
+
+| Câu hỏi | Quyết định |
+| --- | --- |
+| Cách điều khiển Claude Code | **Hai chế độ.** *Headless*: một tiến trình `claude -p --output-format stream-json` cho mỗi Execution, nhận sự kiện có cấu trúc, tiếp lượt bằng `--resume` (tiến trình mới). *Interactive*: TUI trong PTY của host như tab hôm nay, trạng thái qua hook (`--settings`), cho việc người dùng muốn xem và can thiệp. |
+| Chạy ở đâu | **Trong host**, một mô-đun Rust sau trait `RuntimeAdapter`. Host đã giữ tiến trình và nhật ký; không thêm dịch vụ nền. Adapter spawn `claude` làm tiến trình con của host. |
+| Phạm vi hợp đồng | **Trait chung + adapter Claude + một adapter giả** cho test (chạy một lệnh cố định, phát sự kiện mô phỏng). Adapter giả chứng minh hợp đồng không mang hình Claude và cho test không cần Claude thật. Runtime thứ hai thật để phase sau. |
+| Xác thực và quyền | **Đăng nhập có sẵn** của người dùng (chính tệp `claude` đã cài, như tab hôm nay; ikeTerm không đọc, không lưu token). **Quyền công cụ đặt trước theo Task** (chế độ quyền + danh sách cho phép/cấm); lời gọi bị từ chối được báo lại trong kết quả. |
+
+Hệ quả và giới hạn:
+
+- **Rủi ro điều khoản (nêu rõ).** Tài liệu của Anthropic cấm bên thứ ba cung cấp đăng nhập claude.ai hoặc chuyển tiếp yêu cầu qua thông tin đăng nhập đăng ký, và không nói rõ trường hợp một ứng dụng chạy tệp `claude` của chính người dùng ([U], nghiên cứu mục 2). ikeTerm là công cụ cá nhân; adapter không thu thập hay chuyển tiếp thông tin đăng nhập, không dùng `--bare` (chế độ đó không đọc đăng nhập đăng ký), không sửa tệp nhị phân. Nếu ikeTerm tới lúc phân phối rộng thì phải xác nhận lại với Anthropic.
+- **Không dùng** `--bare`, khoá API (adapter bỏ `ANTHROPIC_API_KEY` khỏi môi trường như `pty.rs` đã làm cho tab, trừ khi tài khoản được đặt khác), Agent SDK, `--bg`, hay ghi tệp trong `~/.claude`.
+- Mọi thử nghiệm Claude thật: **một test có tên**, `--model claude-haiku-5-5`, tài khoản hệ thống, chạy tay, không bao giờ trong CI.
+
+## 3. Hiện trạng đã kiểm
+
+- Host chạy mỗi Execution như một phiên PTY (`execution.start` nhận `argv`/`cwd`/`env` do Desktop dựng, có thể chứa prompt; D2 của QA: đối số hiển thị bị cắt 512 byte).
+- Trạng thái agent đọc qua `~/.claude/sessions/<pid>.json` (`host/agentwatch.rs`), định dạng nội bộ, không ổn định ([U] trong tài liệu).
+- Không có giao diện có cấu trúc để giao việc hay nhận kết quả; kết quả của Task suy từ mã thoát (Phase 1, mục 10 của spec p1).
+
+## 4. Hợp đồng `RuntimeAdapter`
+
+Trait trong host (`src-tauri/src/host/runtime/`), đồng bộ như phần còn lại của host (luồng và kênh `mpsc`, không async).
+
+```text
+trait RuntimeAdapter: Send + Sync {
+    fn kind(&self) -> &'static str;                 // "claude", "fake"
+    fn caps(&self) -> AdapterCaps;                  // modes, resume, structured_usage, permission_rules
+    fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<RunHandle, RuntimeError>;
+}
+RunHandle { fn cancel(&self), fn id(&self) }        // cancel là yêu cầu; kết thúc báo qua sink
+RunSink   { fn event(&self, e: RunEvent) }          // gọi từ luồng của adapter
+```
+
+`RunRequest`: `execution` (id), `cwd`, `prompt`, `mode` (`headless` | `interactive`), `model` (tuỳ chọn), `permissions { mode, allow[], deny[] }`, `resume` (id phiên của runtime, tuỳ chọn), `account` (thư mục cấu hình của runtime, tuỳ chọn), `limits { max_turns, max_budget_usd }` (tuỳ chọn), và với *interactive* thêm `launch` (argv, env, kích thước terminal như `Spawn` của P0).
+
+`RunEvent` (cái mà mọi adapter phải nói được):
+
+| Sự kiện | Nghĩa |
+| --- | --- |
+| `Started { runtime_session, version }` | tiến trình chạy; id phiên của runtime (Claude: `session_id`), phiên bản runtime (Claude: `claude_code_version`) |
+| `State(Running \| Waiting \| Idle)` | trạng thái quan sát; `Waiting` khi runtime chờ người dùng (duyệt quyền, hỏi) |
+| `ToolDenied { tool }` | một lời gọi công cụ bị từ chối vì chưa được phép (chỉ tên công cụ, không đối số: có thể chứa bí mật) |
+| `Usage { cost_usd, turns }` | chi phí ước lượng và số lượt (chi phí là ước lượng phía máy khách [V]) |
+| `Limit { kind, resets_at }` | runtime báo hết hạn mức (`session`, `weekly`, `credits`...); `resets_at` nếu biết |
+| `Finished { outcome, result, exit_code }` | luôn là sự kiện cuối, đúng một lần |
+
+`outcome`: `Succeeded` · `Failed { reason }` · `Cancelled` · `LimitReached`. `result` là văn bản cuối, tối đa 16 KiB (cắt có đánh dấu). Quy tắc: bộ phân tích **dung thứ** (loại sự kiện hay trường lạ bị bỏ qua, không làm hỏng lần chạy), luôn có đúng một `Finished` kể cả khi tiến trình chết bất thường (mã thoát và dòng cuối stderr làm lý do).
+
+Adapter không biết Task, DB hay giao thức: chỉ nhận `RunRequest` và nói qua `RunSink`. Lớp `host/tasks.rs` nối các sự kiện vào Execution (mục 6).
+
+## 5. Adapter Claude Code
+
+### 5.1. Headless
+
+- Lệnh: `claude -p --output-format stream-json --verbose --session-id <uuid> [--model m] [--permission-mode p] [--allowedTools ...] [--disallowedTools ...] [--max-turns n] [--max-budget-usd x] [--resume id]`, prompt qua đối số cuối hoặc stdin (chọn ở W3 theo độ dài và thoát ký tự), thư mục làm việc = `cwd` của Task. `--verbose` cần cho stream-json ([U] có bắt buộc không: kiểm ở W3 với `claude --help` và một lần chạy thật).
+- Môi trường: như `build_launch` cho tab (`CLAUDE_CONFIG_DIR` theo tài khoản, bỏ `ANTHROPIC_API_KEY`, bỏ `CLAUDECODE`), cộng `DISABLE_AUTOUPDATER=1` cho tiến trình con để host không bị thay tệp nhị phân giữa chừng [V].
+- Phân tích NDJSON: `system/init` → `Started`; `assistant`/`user` → (không phát cho khách; chỉ đếm); `system/api_retry` với `rate_limit` → ghi nhật ký; `rate_limit_event` `rejected` → `Limit`; `result` → `Usage` + `Finished` (subtype `success` → `Succeeded`; `error_max_turns`, `error_max_budget_usd`, `error_during_execution` → `Failed` kèm lý do; `permission_denials` → các `ToolDenied`); các cờ `is_error`.
+- Huỷ: SIGINT, đợi ngắn, rồi SIGTERM, rồi giết cây tiến trình (Windows: kết thúc cây qua job object hoặc `taskkill /T`); `outcome = Cancelled`. Host sập: tiến trình con phải chết theo (nhóm tiến trình trên Unix, job object trên Windows), nếu không Execution `lost` mà tiến trình vẫn chạy.
+- Tiếp lượt: một Execution mới của cùng Task với `resume = runtime_session` của lần trước; không bao giờ hai tiến trình cùng `--resume` một phiên (có thể mất tin nhắn [V]).
+
+### 5.2. Interactive (TUI + hook)
+
+- Phiên PTY của host như Phase 1; adapter thêm `--settings '<JSON>'` với hook `PreToolUse`, `PermissionRequest`, `Notification` (`permission_prompt`, `idle_prompt`), `Stop` và `SessionEnd`; mỗi hook chạy `iketerm --adapter-hook <execution> <event>` (cùng kiểu `--keep-primary-hook` đã có), đọc JSON trên stdin và báo về host qua socket với token trong `host.json` (lệnh `runtime.event`, cùng người dùng hệ điều hành, không mở cổng).
+- Ánh xạ: `PermissionRequest` hoặc `Notification permission_prompt` → `State(Waiting)`; `Stop`/`idle_prompt` → `State(Idle)`; `PreToolUse` → `State(Running)`; `SessionEnd` → `Finished`.
+- Thay phần của `agentwatch` (đọc `sessions/<pid>.json`) cho các Execution do adapter chạy; tab thường vẫn dùng `agentwatch` như hôm nay.
+
+## 6. Thay đổi mô hình và giao thức (cộng thêm, không đổi `PROTO`)
+
+- `Execution` thêm: `runtime` (`terminal` cho cách Phase 1, `claude`, `fake`), `mode` (`headless` | `interactive` | `terminal`), `runtime_session` (thay `claude_session`; giữ cột cũ, đọc cả hai), `cost_usd`, `turns`, `result` (≤ 16 KiB), `denied` (danh sách tên công cụ). Migration 3 (cộng thêm). Execution headless không có phiên PTY: `session` là `run:<execution id>` (không nằm trong `list` của host).
+- `execution.start` mở rộng: `runtime`, `mode`, `model`, `permissions`, `limits`, `resume`; thiếu `runtime` thì là `terminal` như Phase 1 (tương thích). Prompt của Execution headless lấy từ `Task.prompt` ở host: Desktop không phải gửi prompt qua `argv` nữa (xử lý tận gốc D2 của QA).
+- `hello` thêm `runtimes: ["terminal","claude"]` (`"fake"` chỉ có ở bản debug). `caps` thêm `"runtime"`.
+- Kết quả của Task: `Succeeded` → `succeeded`; `Failed`, `LimitReached` → `failed` (kèm lý do trong Execution); `Cancelled` → theo luật huỷ của Phase 1. Quy tắc "Claude tương tác thoát 0 khi người dùng đóng nó" của Phase 1 chỉ còn cho `terminal`.
+- Sự kiện: `task_event` có thêm `execution.state`, `execution.usage`, `execution.limit`, `execution.tool_denied`; nhật ký sự kiện ghi cùng loại (không có `prompt`, không có đối số công cụ, không có văn bản kết quả). Không đẩy luồng tin nhắn (ngoài phạm vi).
+- Host khởi động lại: Execution headless còn mở thành `lost` (như Phase 1); tiến trình con đã chết cùng host (mục 5.1).
+
+## 7. Kế hoạch (gói việc, mỗi gói một ticket con của IKE-102)
+
+| Gói | Việc | Xong khi |
+| --- | --- | --- |
+| W1 | Hợp đồng và mô hình: trait, kiểu, `RunSink`, bộ đăng ký adapter; `Execution` mở rộng (migration 3); adapter giả; test hợp đồng (đúng một `Finished`, huỷ, lỗi) | clippy sạch, test hợp đồng xanh trên adapter giả, migration kiểm trên DB cũ |
+| W2 | Host: `execution.start` mở rộng, `hello.runtimes`, nối sự kiện adapter vào Execution và Task, huỷ, `lost`; kiểm bằng adapter giả qua socket thật | test host qua socket thật xanh, host cũ không lỗi |
+| W3 | Adapter Claude headless: dựng lệnh, môi trường, bộ phân tích dung thứ, ánh xạ, huỷ, giết cây; fixture NDJSON; test thật `ignore` (haiku, một test có tên) | test fixture xanh 3 OS; test thật chạy tay một lần, kết quả ghi lại |
+| W4 | Adapter Claude interactive: `--settings` hook, `iketerm --adapter-hook`, lệnh `runtime.event`, ánh xạ trạng thái | test với hook giả qua socket thật xanh; chạy tay một phiên thật |
+| W5 | Desktop: lệnh Tauri và kiểu cho `execution.start` mới, `runtime_list`, chuyển sự kiện; bật theo cap | test link với host có và không có cap xanh |
+| W6 | Kiểm thật và tài liệu: kịch bản `e2e-real` với adapter giả (không cần Claude) trên 3 hệ, HANDOFF, spec | CI ba hệ xanh, `real-app-e2e` xanh |
+| QA | Một vòng QA cuối phase (quy tắc đã chốt): agent độc lập, kiểm tay, test Claude thật có tên | báo cáo ghi đã kiểm và chưa kiểm |
+
+Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → QA. Mỗi gói hỏi spec riêng, tạo ticket trước khi làm, commit có mã ticket, đóng khi CI xanh và ghi cả phần chưa kiểm.
+
+## 8. Rủi ro
+
+- **Lược đồ `stream-json` chỉ có tài liệu một phần** ([S] và [U] trong nghiên cứu). Giảm: bộ phân tích dung thứ, fixture từ chính đầu ra của `claude` đã cài (ghi phiên bản vào nhật ký), kiểm một lần chạy thật, và ghi `claude_code_version` mỗi lần.
+- **Điều khoản** (mục 2).
+- **Giết cây tiến trình và tiến trình mồ côi** khác nhau giữa ba hệ điều hành; chỉ macOS thử tay được (đã biết từ P0).
+- **Hook interactive cần đường báo về host**: một lệnh mới trên socket, xác thực bằng token, cùng người dùng. Phải kiểm kỹ để một tiến trình khác không giả sự kiện (cùng giới hạn tin cậy với phần còn lại của socket).
+- **Chi phí và hạn mức**: ước lượng, không phải hoá đơn [V]; chạy tự động dùng chung hạn mức với phiên tương tác của người dùng. Phase 2 chỉ báo, không giới hạn thay người dùng (trừ `max_turns`, `max_budget_usd` do Task đặt).
+- **Chưa xác nhận [U]**: lược đồ stdin của `--input-format stream-json` (không dùng ở Phase 2), kênh báo hết hạn mức trong `result` của `-p`, `--verbose` có bắt buộc không.
