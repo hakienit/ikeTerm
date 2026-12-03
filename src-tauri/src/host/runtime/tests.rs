@@ -35,7 +35,7 @@ impl Collect {
 
 fn run(script: &str) -> (Arc<Collect>, Result<Arc<dyn RunHandle>, RuntimeError>) {
     let sink = Arc::new(Collect::default());
-    let started = Registry::standard().start("fake", RunRequest::new("ex-1", "/tmp", script, RunMode::Headless), sink.clone());
+    let started = Registry::standard(None).start("fake", RunRequest::new("ex-1", "/tmp", script, RunMode::Headless), sink.clone());
     (sink, started)
 }
 
@@ -161,7 +161,7 @@ fn the_final_text_is_cut_to_what_one_answer_can_carry() {
 #[test]
 fn a_request_the_runtime_cannot_serve_is_refused_before_anything_starts_and_says_nothing() {
     let sink = Arc::new(Collect::default());
-    let registry = Registry::standard();
+    let registry = Registry::standard(None);
     // a script that is not one
     for bad in ["not json", r#"{"a":1}"#, r#"[{"event":"nope"}]"#, r#"[{"event":"state","to":"asleep"}]"#, r#"[{"after_ms":999999,"event":"hang"}]"#, r#"[{"event":"usage"}]"#] {
         let r = registry.start("fake", RunRequest::new("ex", "/", bad, RunMode::Headless), sink.clone());
@@ -197,7 +197,7 @@ impl RuntimeAdapter for Careless {
 
 #[test]
 fn an_adapter_that_ends_a_run_twice_is_heard_once_and_the_registry_keeps_the_kinds_apart() {
-    let mut registry = Registry::standard();
+    let mut registry = Registry::standard(None);
     registry.register(Arc::new(Careless));
     let sink = Arc::new(Collect::default());
     registry.start("careless", RunRequest::new("ex", "/", "", RunMode::Headless), sink.clone()).unwrap();

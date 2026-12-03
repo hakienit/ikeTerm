@@ -1,0 +1,664 @@
+//! The Claude Code adapter, headless mode (Phase 2 W3, docs/p2-runtime-adapter-spec.md section 5.1; Linear IKE-129): a run is one
+//! `claude -p --output-format stream-json` process. The prompt goes in on stdin (not in the argument list, where any process of the
+//! machine can read it), what Claude says comes back as one JSON object per line, and the adapter turns it into `RunEvent`s.
+//!
+//! It runs the user's own `claude` with the user's own login, as a tab does: it never reads or keeps a credential, never uses `--bare`
+//! (which does not read the login) and never an API key (`ANTHROPIC_API_KEY` is taken out of the environment unless the request puts it
+//! back). Permissions are set before the run: `default` when the request says nothing, and `bypassPermissions` is refused.
+//!
+//! Three parts, each tested alone: `build` (the command), `Parser` (the lines, tolerant of what it does not know), and the process
+//! supervisor (`run_process`: start, feed, read, cancel in steps, time limit, the end).
+use super::*;
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// A run that takes longer than this is stopped, unless the request says another time.
+pub const DEFAULT_MAX_SECONDS: u64 = 2 * 60 * 60;
+
+/// The waits of the supervisor; tests make them short.
+#[derive(Debug, Clone, Copy)]
+pub struct Timing {
+    /// After Claude has answered, how long the process may take to exit before it is stopped.
+    pub exit_grace: Duration,
+    /// How long a stop gives each step: interrupt, terminate, then kill.
+    pub step: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Timing { exit_grace: Duration::from_secs(15), step: Duration::from_secs(3) }
+    }
+}
+
+/// How a `claude` is started: the program, and arguments that come before the ones the adapter builds (a test starts `sh -c script claude`
+/// to stand for it).
+#[derive(Debug, Clone)]
+pub struct Launcher {
+    pub program: PathBuf,
+    pub lead: Vec<String>,
+}
+
+pub struct ClaudeAdapter {
+    /// Where `claude` is: asked for at each start (it may be installed meanwhile); a test gives a fixed one.
+    launcher: Option<Launcher>,
+    /// Where a note of each started process is kept, to end the ones a dead host left behind.
+    state_dir: Option<PathBuf>,
+    timing: Timing,
+}
+
+impl ClaudeAdapter {
+    /// The adapter of a host: the `claude` found on the user's PATH.
+    pub fn system(state_dir: Option<PathBuf>) -> ClaudeAdapter {
+        if let Some(dir) = &state_dir {
+            reap_orphans(dir);
+        }
+        ClaudeAdapter { launcher: None, state_dir, timing: Timing::default() }
+    }
+
+    /// The adapter with a given way to start `claude` (tests).
+    pub fn with_launcher(launcher: Launcher, state_dir: Option<PathBuf>) -> ClaudeAdapter {
+        ClaudeAdapter { launcher: Some(launcher), state_dir, timing: Timing::default() }
+    }
+
+    pub fn with_timing(mut self, timing: Timing) -> ClaudeAdapter {
+        self.timing = timing;
+        self
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Finding `claude`
+
+/// The file called `name` (with the extensions a program has on this system) in the folders of `path`.
+fn find_in(path: &str, name: &str) -> Option<PathBuf> {
+    let exts: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd", ".bat"] } else { &[""] };
+    for dir in std::env::split_paths(path) {
+        for ext in exts {
+            let f = dir.join(format!("{name}{ext}"));
+            if f.is_file() {
+                return Some(f);
+            }
+        }
+    }
+    None
+}
+
+/// `claude` on the user's PATH: the one their login shell has (a host started by the app has a bare PATH), then the host's own, then the
+/// places Claude Code installs itself.
+fn find_claude() -> Option<PathBuf> {
+    let mut candidates: Vec<String> = vec![];
+    if let Some(p) = crate::pty::login_path() {
+        candidates.push(p.to_string());
+    }
+    if let Ok(p) = std::env::var("PATH") {
+        candidates.push(p);
+    }
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from) {
+        let extra = [home.join(".local").join("bin"), home.join(".claude").join("local"), home.join(".npm-global").join("bin")];
+        candidates.push(std::env::join_paths(extra).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+    }
+    candidates.iter().find_map(|p| find_in(p, "claude"))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The command
+
+/// What `claude` is started with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandSpec {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    /// Set in the environment of the process, on top of the host's; and taken out of it.
+    pub env: BTreeMap<String, String>,
+    pub env_remove: Vec<String>,
+    pub cwd: String,
+    /// What goes to its stdin: the prompt.
+    pub stdin: String,
+}
+
+const PERMISSION_MODES: [&str; 6] = ["default", "acceptEdits", "plan", "auto", "dontAsk", "manual"];
+
+fn plain(s: &str, what: &str, max: usize) -> Result<(), RuntimeError> {
+    if s.is_empty() || s.len() > max || s.starts_with('-') || s.chars().any(|c| c.is_control()) {
+        return Err(RuntimeError::Invalid(format!("{what} is not valid")));
+    }
+    Ok(())
+}
+
+/// A version 4 UUID, for `--session-id` (Claude takes only a UUID there).
+fn new_uuid() -> Result<String, RuntimeError> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| RuntimeError::Spawn(format!("no random id: {e}")))?;
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    Ok(format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]))
+}
+
+/// The command for a request. Nothing is started; an invalid request is refused here.
+pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, RuntimeError> {
+    if req.mode != RunMode::Headless {
+        return Err(RuntimeError::Invalid("this adapter runs headless".into()));
+    }
+    if !Path::new(&req.cwd).is_dir() {
+        return Err(RuntimeError::Invalid(format!("the folder {} does not exist", req.cwd)));
+    }
+    let mut args: Vec<String> = launcher.lead.clone();
+    args.extend(["-p".into(), "--output-format".into(), "stream-json".into(), "--verbose".into()]);
+    match &req.resume {
+        Some(id) => {
+            if id.len() < 8 || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                return Err(RuntimeError::Invalid("the session to go on from is not valid".into()));
+            }
+            args.extend(["--resume".into(), id.clone()]);
+        }
+        None => args.extend(["--session-id".into(), new_uuid()?]),
+    }
+    if let Some(m) = &req.model {
+        if m.is_empty() || m.len() > 100 || !m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-' | '[' | ']')) || m.starts_with('-') {
+            return Err(RuntimeError::Invalid("the model is not valid".into()));
+        }
+        args.extend(["--model".into(), m.clone()]);
+    }
+    // Permissions are set before the run. Nothing said is `default`: what needs approval is refused, and told.
+    let mode = req.permissions.mode.as_deref().unwrap_or("default");
+    if mode == "bypassPermissions" {
+        return Err(RuntimeError::Invalid("a run does not bypass permissions".into()));
+    }
+    if !PERMISSION_MODES.contains(&mode) {
+        return Err(RuntimeError::Invalid(format!("permission mode {mode:?} is not one Claude Code has")));
+    }
+    args.extend(["--permission-mode".into(), mode.into()]);
+    for (flag, tools) in [("--allowedTools", &req.permissions.allow), ("--disallowedTools", &req.permissions.deny)] {
+        if tools.is_empty() {
+            continue;
+        }
+        for t in tools {
+            plain(t, "a tool name", 200)?;
+        }
+        args.push(flag.into());
+        args.extend(tools.iter().cloned());
+    }
+    if let Some(n) = req.limits.max_turns {
+        args.extend(["--max-turns".into(), n.to_string()]);
+    }
+    if let Some(x) = req.limits.max_budget_usd {
+        if !x.is_finite() || x <= 0.0 {
+            return Err(RuntimeError::Invalid("the budget is a number above zero".into()));
+        }
+        args.extend(["--max-budget-usd".into(), x.to_string()]);
+    }
+    // The environment: as a tab's (no API key, not a Claude Code inside Claude Code), the account's configuration folder, no background
+    // update that could replace the binary under a run; then what the Desktop asked for.
+    let mut env: BTreeMap<String, String> = BTreeMap::new();
+    let mut env_remove: Vec<String> = ["ANTHROPIC_API_KEY", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"].map(String::from).to_vec();
+    env.insert("DISABLE_AUTOUPDATER".into(), "1".into());
+    if let Some(dir) = &req.account {
+        plain(dir, "the account folder", 4096)?;
+        env.insert("CLAUDE_CONFIG_DIR".into(), dir.clone());
+    }
+    for (k, v) in &req.env {
+        env_remove.retain(|r| r != k);
+        env.insert(k.clone(), v.clone());
+    }
+    env_remove.extend(req.env_remove.iter().cloned());
+    Ok(CommandSpec { program: launcher.program.clone(), args, env, env_remove, cwd: req.cwd.clone(), stdin: req.prompt.clone() })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The lines
+
+/// What a line made of: events to tell, and, when it is the `result`, how the run ended.
+#[derive(Debug, Default, PartialEq)]
+pub struct Parsed {
+    pub events: Vec<RunEvent>,
+    pub ended: Option<(Outcome, Option<String>)>,
+}
+
+/// Reads the lines `claude -p --output-format stream-json` writes. It is tolerant: a line that is not JSON, a type it does not know and a
+/// field that is not there are passed over, and never end the run (the format is only partly documented, docs/p2-runtime-adapter-research.md).
+#[derive(Default)]
+pub struct Parser {
+    denied: Vec<String>,
+    limit_told: bool,
+}
+
+fn word(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from)
+}
+
+/// The usage-limit message of Claude Code ("You've hit your session limit · resets 3:45pm"): the kind and when it resets.
+fn limit_message(text: &str) -> Option<(String, Option<String>)> {
+    let t = text.trim_start();
+    let lower = t.to_ascii_lowercase();
+    if !(lower.starts_with("you've hit your") || lower.starts_with("you\u{2019}ve hit your")) || !lower.contains("limit") {
+        return None;
+    }
+    let kind = if lower.contains("weekly") || lower.contains("week") {
+        "weekly"
+    } else if lower.contains("opus") || lower.contains("sonnet") {
+        "model"
+    } else {
+        "session"
+    };
+    let resets = lower.find("resets").map(|i| t[i + "resets".len()..].trim().trim_matches(|c: char| c == '.' || c == ')').to_string()).filter(|s| !s.is_empty());
+    Some((kind.into(), resets))
+}
+
+impl Parser {
+    pub fn line(&mut self, line: &str) -> Parsed {
+        let mut out = Parsed::default();
+        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { return out };
+        match v.get("type").and_then(Value::as_str) {
+            Some("system") => match v.get("subtype").and_then(Value::as_str) {
+                Some("init") => out.events.push(RunEvent::Started { runtime_session: word(&v, "session_id"), version: word(&v, "claude_code_version").or_else(|| word(&v, "version")) }),
+                Some(s) if s.contains("permission_denied") => {
+                    if let Some(tool) = word(&v, "tool_name").or_else(|| word(&v, "tool")) {
+                        self.deny(&mut out, tool);
+                    }
+                }
+                _ => {}
+            },
+            Some("rate_limit_event") => {
+                let info = v.get("rate_limit_info").unwrap_or(&v);
+                if info.get("status").and_then(Value::as_str) == Some("rejected") {
+                    let kind = word(info, "rateLimitType").or_else(|| word(info, "limit_type")).unwrap_or_else(|| "limit".into());
+                    let resets = info.get("resetsAt").map(|r| r.as_str().map(String::from).unwrap_or_else(|| r.to_string())).filter(|s| s != "null");
+                    self.limit_told = true;
+                    out.events.push(RunEvent::Limit { kind, resets_at: resets });
+                }
+            }
+            Some("result") => self.result(&v, &mut out),
+            _ => {}
+        }
+        out
+    }
+
+    fn deny(&mut self, out: &mut Parsed, tool: String) {
+        if !self.denied.contains(&tool) {
+            self.denied.push(tool.clone());
+            out.events.push(RunEvent::ToolDenied { tool });
+        }
+    }
+
+    fn result(&mut self, v: &Value, out: &mut Parsed) {
+        let cost = v.get("total_cost_usd").and_then(Value::as_f64);
+        let turns = v.get("num_turns").and_then(Value::as_u64);
+        if cost.is_some() || turns.is_some() {
+            out.events.push(RunEvent::Usage { cost_usd: cost.unwrap_or(0.0), turns: turns.unwrap_or(0) as u32 });
+        }
+        if let Some(list) = v.get("permission_denials").and_then(Value::as_array) {
+            for d in list {
+                if let Some(tool) = word(d, "tool_name") {
+                    self.deny(out, tool);
+                }
+            }
+        }
+        let text = word(v, "result");
+        let failed = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+        let subtype = word(v, "subtype").unwrap_or_default();
+        let outcome = if let Some((kind, resets)) = text.as_deref().and_then(limit_message) {
+            if !self.limit_told {
+                out.events.push(RunEvent::Limit { kind, resets_at: resets });
+            }
+            Outcome::LimitReached
+        } else if self.limit_told && failed {
+            Outcome::LimitReached
+        } else {
+            match subtype.as_str() {
+                "success" if !failed => Outcome::Succeeded,
+                "error_max_turns" => Outcome::Failed("reached the maximum number of turns".into()),
+                "error_max_budget_usd" => Outcome::Failed("reached the maximum budget".into()),
+                "error_during_execution" => Outcome::Failed("claude stopped on an error".into()),
+                "" => Outcome::Failed("claude reported an error".into()),
+                other => Outcome::Failed(format!("claude reported {}", other.chars().take(60).collect::<String>())),
+            }
+        };
+        out.ended = Some((outcome, text));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The process
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stopping {
+    No,
+    Cancel,
+    Timeout,
+}
+
+struct Handle {
+    cancelled: Arc<AtomicBool>,
+}
+
+impl RunHandle for Handle {
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+#[cfg(unix)]
+fn signal_group(pid: u32, sig: i32) {
+    // The process leads its own group (see `start_process`): the signal reaches whatever it started too.
+    unsafe {
+        libc::kill(-(pid as i32), sig);
+    }
+}
+
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+/// Ends the process and its children: `step` 0 asks (interrupt), 1 ends (terminate), 2 forces (kill).
+#[cfg(unix)]
+fn stop_step(pid: u32, step: u8) {
+    signal_group(pid, [libc::SIGINT, libc::SIGTERM, libc::SIGKILL][step.min(2) as usize]);
+}
+
+#[cfg(windows)]
+fn stop_step(pid: u32, step: u8) {
+    // `taskkill /T` takes the children with it; without /F it asks, with it it forces.
+    let mut cmd = Command::new("taskkill");
+    cmd.args(["/PID", &pid.to_string(), "/T"]);
+    if step >= 1 {
+        cmd.arg("/F");
+    }
+    crate::platform::hide_window(&mut cmd);
+    let _ = cmd.output();
+}
+
+#[cfg(windows)]
+mod job {
+    //! A job object that ends its processes when the host that made it ends, however it ends: a run does not outlive its host.
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::JobObjects::*;
+
+    static JOB: OnceLock<isize> = OnceLock::new();
+
+    pub fn assign(process: HANDLE) {
+        let job = *JOB.get_or_init(|| unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if !job.is_null() {
+                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32);
+            }
+            job as isize
+        });
+        if job != 0 {
+            unsafe {
+                AssignProcessToJobObject(job as HANDLE, process);
+            }
+        }
+    }
+}
+
+/// A note of a started process, so a host that starts again can end the ones a host that died left. Unix; Windows has the job object.
+fn note_path(dir: &Path, execution: &str) -> PathBuf {
+    dir.join(format!("{execution}.json"))
+}
+
+#[cfg(unix)]
+fn started_at(pid: u32) -> Option<String> {
+    let out = Command::new("ps").args(["-o", "lstart=", "-p", &pid.to_string()]).output().ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+/// Ends the processes that runs of a host that died left behind: each note names a process and when it started; one that is still there
+/// and started then (not another process that has the number now) is ended.
+fn reap_orphans(dir: &Path) {
+    #[cfg(unix)]
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = f.path();
+        let note = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        if let Some(note) = note
+            && let (Some(pid), Some(at)) = (note["pid"].as_u64().map(|p| p as u32), note["startedAt"].as_str())
+            && alive(pid)
+            && started_at(pid).as_deref() == Some(at)
+        {
+            stop_step(pid, 1);
+            std::thread::sleep(Duration::from_millis(500));
+            if alive(pid) {
+                stop_step(pid, 2);
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+    #[cfg(windows)]
+    let _ = dir;
+}
+
+fn start_process(spec: &CommandSpec) -> std::io::Result<std::process::Child> {
+    let mut cmd = Command::new(&spec.program);
+    cmd.args(&spec.args).current_dir(&spec.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    for k in &spec.env_remove {
+        cmd.env_remove(k);
+    }
+    cmd.envs(&spec.env);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe {
+            cmd.pre_exec(|| {
+                // Its own group, so that a stop reaches what it started; on Linux it also ends when the host does.
+                libc::setsid();
+                #[cfg(target_os = "linux")]
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                Ok(())
+            });
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    }
+    let child = cmd.spawn()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        job::assign(child.as_raw_handle() as _);
+    }
+    Ok(child)
+}
+
+enum Msg {
+    Line(String),
+    /// The output has ended (its reader is done).
+    Eof,
+}
+
+/// The run, on its own thread: starts the process, feeds it the prompt, reads what it says, and ends the run exactly as it ended.
+#[allow(clippy::too_many_arguments)]
+fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timing, state_dir: Option<PathBuf>, sink: Arc<dyn RunSink>, cancelled: Arc<AtomicBool>, child: std::process::Child) {
+    let mut child = child;
+    let pid = child.id();
+    if let Some(dir) = &state_dir {
+        let _ = std::fs::create_dir_all(dir);
+        #[cfg(unix)]
+        let at = started_at(pid);
+        #[cfg(not(unix))]
+        let at: Option<String> = None;
+        let _ = std::fs::write(note_path(dir, &execution), serde_json::json!({ "pid": pid, "startedAt": at, "execution": execution }).to_string());
+    }
+    let prompt = spec.stdin;
+    if let Some(mut stdin) = child.stdin.take() {
+        // On its own thread: a prompt larger than the pipe waits for the process to read it.
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(prompt.as_bytes());
+        });
+    }
+    let (tx, rx) = mpsc::channel::<Msg>();
+    if let Some(out) = child.stdout.take() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines() {
+                match line {
+                    Ok(l) => {
+                        if tx.send(Msg::Line(l)).is_err() {
+                            return;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let _ = tx.send(Msg::Eof);
+        });
+    }
+    // What it wrote on stderr is read so that it never fills the pipe, and the end of it kept to tell an exit apart; it is not shown.
+    let stderr_tail = Arc::new(Mutex::new(String::new()));
+    if let Some(mut err) = child.stderr.take() {
+        let tail = stderr_tail.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            while let Ok(n) = err.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let mut t = tail.lock().unwrap();
+                t.push_str(&String::from_utf8_lossy(&buf[..n]));
+                let len = t.len();
+                if len > 4096 {
+                    let mut cut = len - 4096;
+                    while !t.is_char_boundary(cut) {
+                        cut += 1;
+                    }
+                    t.drain(..cut);
+                }
+            }
+        });
+    }
+    drop(tx);
+
+    let begun = Instant::now();
+    let mut parser = Parser::default();
+    let mut ended: Option<(Outcome, Option<String>)> = None;
+    let mut ended_at: Option<Instant> = None;
+    let mut stopping = Stopping::No;
+    let mut stop_started = Instant::now();
+    let mut step: u8 = 0;
+    let mut exited_at: Option<Instant> = None;
+    let mut exit: Option<std::process::ExitStatus> = None;
+    let mut eof = false;
+    loop {
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(Msg::Line(l)) => {
+                let p = parser.line(&l);
+                for e in p.events {
+                    sink.event(e);
+                }
+                if p.ended.is_some() && ended.is_none() {
+                    ended = p.ended;
+                    ended_at = Some(Instant::now());
+                }
+            }
+            Ok(Msg::Eof) | Err(mpsc::RecvTimeoutError::Disconnected) => eof = true,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if exit.is_none() {
+            exit = child.try_wait().ok().flatten();
+            if exit.is_some() {
+                exited_at = Some(Instant::now());
+                // What the process started and left (a child that ignores an interrupt, a server a tool began) goes with it: the group is ended.
+                // At once, while its number cannot be anyone else's yet. Windows has `taskkill /T` for a stop, and the job object for a dead host.
+                #[cfg(unix)]
+                stop_step(pid, 2);
+            }
+        }
+        if exit.is_some() && eof {
+            break;
+        }
+        // an exited process whose output does not end (a child of it holds the pipe) is not waited for for ever
+        if exited_at.is_some_and(|t| t.elapsed() > Duration::from_secs(3)) {
+            break;
+        }
+        if exit.is_none() {
+            // why the process has to be stopped, if it does
+            if stopping == Stopping::No {
+                if cancelled.load(Ordering::Relaxed) {
+                    stopping = Stopping::Cancel;
+                } else if begun.elapsed() > max {
+                    stopping = Stopping::Timeout;
+                } else if ended_at.is_some_and(|t| t.elapsed() > timing.exit_grace) {
+                    // it answered and did not go: it is ended, and the answer stands
+                    stopping = Stopping::Cancel;
+                }
+                if stopping != Stopping::No {
+                    stop_started = Instant::now();
+                    stop_step(pid, 0);
+                }
+            } else if stop_started.elapsed() > timing.step * (step as u32 + 1) && step < 2 {
+                step += 1;
+                stop_step(pid, step);
+            }
+        }
+    }
+    if exit.is_none() {
+        stop_step(pid, 2);
+        exit = child.wait().ok();
+    }
+    if let Some(dir) = &state_dir {
+        let _ = std::fs::remove_file(note_path(dir, &execution));
+    }
+    let code = exit.and_then(|s| s.code());
+    // The end is what Claude said when it said it; otherwise why the process ended.
+    let (outcome, result) = match (ended, stopping) {
+        (Some(done), _) => done,
+        (None, Stopping::Cancel) => (Outcome::Cancelled, None),
+        (None, Stopping::Timeout) => (Outcome::Failed(format!("the run took longer than the maximum time ({} seconds)", max.as_secs())), None),
+        (None, Stopping::No) => {
+            let said = stderr_tail.lock().unwrap().to_ascii_lowercase();
+            let why = match code {
+                Some(c) if said.contains("not logged in") || said.contains("please run /login") || said.contains("invalid api key") => format!("claude is not signed in (exit code {c})"),
+                Some(c) => format!("claude exited with code {c} before it answered"),
+                None => "claude was stopped before it answered".to_string(),
+            };
+            (Outcome::Failed(why), None)
+        }
+    };
+    sink.event(RunEvent::Finished { outcome, result, exit_code: code });
+}
+
+impl RuntimeAdapter for ClaudeAdapter {
+    fn kind(&self) -> &'static str {
+        "claude"
+    }
+
+    fn caps(&self) -> AdapterCaps {
+        AdapterCaps { modes: vec![RunMode::Headless], resume: true, structured_usage: true, permission_rules: true }
+    }
+
+    fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
+        let launcher = match &self.launcher {
+            Some(l) => l.clone(),
+            None => Launcher {
+                program: find_claude().ok_or_else(|| RuntimeError::Unavailable("claude is not installed, or not on the PATH of the user's login shell".into()))?,
+                lead: vec![],
+            },
+        };
+        let spec = build(&launcher, &req)?;
+        let child = start_process(&spec).map_err(|e| RuntimeError::Spawn(format!("claude could not be started: {e}")))?;
+        let max = Duration::from_secs(req.limits.max_seconds.filter(|s| *s > 0).unwrap_or(DEFAULT_MAX_SECONDS));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (flag, dir, execution, timing) = (cancelled.clone(), self.state_dir.clone(), req.execution.clone(), self.timing);
+        std::thread::Builder::new()
+            .name(format!("claude-run-{execution}"))
+            .spawn(move || run_process(spec, execution, max, timing, dir, sink, flag, child))
+            .map_err(|e| RuntimeError::Spawn(e.to_string()))?;
+        Ok(Arc::new(Handle { cancelled }))
+    }
+}
+
+#[cfg(test)]
+mod tests;

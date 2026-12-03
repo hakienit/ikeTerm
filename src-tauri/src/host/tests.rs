@@ -923,7 +923,7 @@ mod service {
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
         assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME]);
-        assert_eq!(c.hello.runtimes, ["fake"], "a debug build has the fake runtime and no other");
+        assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
         let e = start_run(&c, &t.id, "run-1", exits_with(0)).unwrap();

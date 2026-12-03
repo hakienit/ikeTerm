@@ -168,6 +168,9 @@ pub struct LimitsArg {
     pub max_turns: Option<u32>,
     #[serde(default)]
     pub max_budget_usd: Option<f64>,
+    /// Wall-clock seconds; a run that takes longer is stopped (Claude: two hours when this is absent).
+    #[serde(default)]
+    pub max_seconds: Option<u64>,
 }
 
 /// `execution.start`: the Task and how to run it. Without `runtime` (or `terminal`) it is a host session as in Phase 1: `session`, `cols`,

@@ -1,0 +1,481 @@
+//! The Claude Code adapter (Phase 2 W3): the command, the lines, the process. A real `claude` is only in the one ignored test at the end.
+use super::*;
+
+fn launcher() -> Launcher {
+    Launcher { program: "claude".into(), lead: vec![] }
+}
+
+fn request(prompt: &str) -> RunRequest {
+    RunRequest::new("ex-1", &std::env::temp_dir().to_string_lossy(), prompt, RunMode::Headless)
+}
+
+// ---- the command ----
+
+#[test]
+fn the_command_has_the_flags_of_a_headless_run_and_the_prompt_is_not_in_the_arguments() {
+    let spec = build(&launcher(), &request("a private prompt")).unwrap();
+    for flag in ["-p", "--output-format", "stream-json", "--verbose", "--session-id", "--permission-mode", "default"] {
+        assert!(spec.args.iter().any(|a| a == flag), "{flag} in {:?}", spec.args);
+    }
+    assert!(!spec.args.iter().any(|a| a.contains("private")), "the prompt is on stdin, not where `ps` shows it");
+    assert_eq!(spec.stdin, "a private prompt");
+    for never in ["--bare", "--dangerously-skip-permissions", "--no-session-persistence", "--resume"] {
+        assert!(!spec.args.iter().any(|a| a == never), "{never}");
+    }
+    // the session id is a UUID, a new one each time
+    let id = |s: &CommandSpec| s.args[s.args.iter().position(|a| a == "--session-id").unwrap() + 1].clone();
+    let (a, b) = (id(&spec), id(&build(&launcher(), &request("x")).unwrap()));
+    assert_ne!(a, b);
+    assert!(a.len() == 36 && a.as_bytes()[14] == b'4' && a.matches('-').count() == 4, "{a}");
+}
+
+#[test]
+fn a_run_goes_on_with_resume_and_carries_its_model_tools_and_limits() {
+    let mut req = request("p");
+    req.resume = Some("11111111-2222-3333-4444-555555555555".into());
+    req.model = Some("claude-haiku-5-5".into());
+    req.permissions = Permissions { mode: Some("acceptEdits".into()), allow: vec!["Read".into(), "Bash(git log:*)".into()], deny: vec!["WebFetch".into()] };
+    req.limits = Limits { max_turns: Some(7), max_budget_usd: Some(0.5), max_seconds: Some(60) };
+    let a = build(&launcher(), &req).unwrap().args;
+    let after = |flag: &str| a[a.iter().position(|x| x == flag).unwrap() + 1..].to_vec();
+    assert_eq!(after("--resume")[0], "11111111-2222-3333-4444-555555555555");
+    assert!(!a.iter().any(|x| x == "--session-id"), "a resumed run keeps its session");
+    assert_eq!(after("--model")[0], "claude-haiku-5-5");
+    assert_eq!(after("--permission-mode")[0], "acceptEdits");
+    assert_eq!(&after("--allowedTools")[..2], ["Read", "Bash(git log:*)"]);
+    assert_eq!(after("--disallowedTools")[0], "WebFetch");
+    assert_eq!((after("--max-turns")[0].as_str(), after("--max-budget-usd")[0].as_str()), ("7", "0.5"));
+}
+
+#[test]
+fn a_request_that_cannot_be_served_safely_is_refused_before_anything_starts() {
+    let bad = |edit: &dyn Fn(&mut RunRequest)| {
+        let mut r = request("p");
+        edit(&mut r);
+        assert!(matches!(build(&launcher(), &r), Err(RuntimeError::Invalid(_))), "{r:?}");
+    };
+    bad(&|r| r.permissions.mode = Some("bypassPermissions".into()));
+    bad(&|r| r.permissions.mode = Some("whatever".into()));
+    bad(&|r| r.permissions.allow = vec!["--dangerously-skip-permissions".into()]);
+    bad(&|r| r.permissions.deny = vec!["".into()]);
+    bad(&|r| r.model = Some("--bare".into()));
+    bad(&|r| r.model = Some("a model".into()));
+    bad(&|r| r.resume = Some("short".into()));
+    bad(&|r| r.resume = Some("a;rm -rf /".into()));
+    bad(&|r| r.cwd = "/no/such/folder/iketerm".into());
+    bad(&|r| r.mode = RunMode::Interactive);
+    bad(&|r| r.limits.max_budget_usd = Some(-1.0));
+    bad(&|r| r.account = Some("-x".into()));
+}
+
+#[test]
+fn the_environment_is_a_tabs_without_an_api_key_unless_the_request_puts_it_back() {
+    let spec = build(&launcher(), &request("p")).unwrap();
+    for gone in ["ANTHROPIC_API_KEY", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"] {
+        assert!(spec.env_remove.iter().any(|k| k == gone), "{gone}");
+    }
+    assert_eq!(spec.env.get("DISABLE_AUTOUPDATER").map(String::as_str), Some("1"));
+    let mut req = request("p");
+    req.account = Some("/home/u/.claude-work".into());
+    req.env.insert("ANTHROPIC_API_KEY".into(), "sk-test".into());
+    req.env.insert("MY".into(), "1".into());
+    req.env_remove = vec!["OTHER".into()];
+    let spec = build(&launcher(), &req).unwrap();
+    assert_eq!(spec.env.get("CLAUDE_CONFIG_DIR").map(String::as_str), Some("/home/u/.claude-work"));
+    assert_eq!(spec.env.get("ANTHROPIC_API_KEY").map(String::as_str), Some("sk-test"), "a key the request names is kept");
+    assert!(!spec.env_remove.iter().any(|k| k == "ANTHROPIC_API_KEY") && spec.env_remove.iter().any(|k| k == "OTHER"));
+}
+
+// ---- the lines ----
+
+const INIT: &str = r#"{"type":"system","subtype":"init","session_id":"s-123","claude_code_version":"2.1.332","model":"claude-haiku-5-5","tools":["Read"]}"#;
+
+fn feed(lines: &[&str]) -> (Vec<RunEvent>, Option<(Outcome, Option<String>)>) {
+    let mut p = Parser::default();
+    let (mut events, mut ended) = (vec![], None);
+    for l in lines {
+        let got = p.line(l);
+        events.extend(got.events);
+        if got.ended.is_some() {
+            ended = got.ended;
+        }
+    }
+    (events, ended)
+}
+
+#[test]
+fn a_run_that_succeeds_is_started_counted_and_ended_with_its_text() {
+    let (events, ended) = feed(&[
+        INIT,
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"pong"}]}}"#,
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"pong","total_cost_usd":0.0123,"num_turns":2,"session_id":"s-123","permission_denials":[]}"#,
+    ]);
+    assert_eq!(
+        events,
+        [
+            RunEvent::Started { runtime_session: Some("s-123".into()), version: Some("2.1.332".into()) },
+            RunEvent::Usage { cost_usd: 0.0123, turns: 2 },
+        ]
+    );
+    assert_eq!(ended, Some((Outcome::Succeeded, Some("pong".into()))));
+}
+
+#[test]
+fn every_way_claude_ends_a_run_is_one_outcome_with_a_sentence_of_the_adapters_own() {
+    for (subtype, want) in [
+        ("error_max_turns", "reached the maximum number of turns"),
+        ("error_max_budget_usd", "reached the maximum budget"),
+        ("error_during_execution", "claude stopped on an error"),
+    ] {
+        let line = format!(r#"{{"type":"result","subtype":"{subtype}","is_error":true,"result":"text the agent wrote","num_turns":3}}"#);
+        let (_, ended) = feed(&[INIT, &line]);
+        assert!(matches!(&ended, Some((Outcome::Failed(r), Some(t))) if r == want && t == "text the agent wrote"), "{subtype}: {ended:?}");
+    }
+    // a subtype it has not met still ends the run, and says so in a word of Claude's, cut short
+    let (_, ended) = feed(&[r#"{"type":"result","subtype":"error_new_thing","is_error":true}"#]);
+    assert!(matches!(ended, Some((Outcome::Failed(r), None)) if r == "claude reported error_new_thing"));
+    let (_, ended) = feed(&[r#"{"type":"result","is_error":true}"#]);
+    assert!(matches!(ended, Some((Outcome::Failed(_), None))));
+}
+
+#[test]
+fn refused_tools_are_told_once_each_from_the_live_message_and_from_the_result() {
+    let (events, ended) = feed(&[
+        INIT,
+        r#"{"type":"system","subtype":"permission_denied","tool_name":"Bash"}"#,
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"done","permission_denials":[{"tool_name":"Bash","tool_input":{"command":"rm -rf /secret"}},{"tool_name":"Write","tool_input":{}}]}"#,
+    ]);
+    let denied: Vec<&str> = events.iter().filter_map(|e| if let RunEvent::ToolDenied { tool } = e { Some(tool.as_str()) } else { None }).collect();
+    assert_eq!(denied, ["Bash", "Write"], "once each, the name only");
+    assert!(!format!("{events:?}").contains("rm -rf"), "the arguments of a tool never leave the adapter");
+    assert!(matches!(ended, Some((Outcome::Succeeded, _))));
+}
+
+#[test]
+fn a_usage_limit_is_told_as_a_limit_by_the_event_and_by_the_message_alone() {
+    let (events, ended) = feed(&[
+        INIT,
+        r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","utilization":0.9}}"#,
+        r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":1790000000}}"#,
+        r#"{"type":"result","subtype":"success","is_error":true,"result":"anything"}"#,
+    ]);
+    assert!(events.contains(&RunEvent::Limit { kind: "five_hour".into(), resets_at: Some("1790000000".into()) }));
+    assert_eq!(events.iter().filter(|e| matches!(e, RunEvent::Limit { .. })).count(), 1, "a warning is not a limit");
+    assert!(matches!(ended, Some((Outcome::LimitReached, _))));
+    // no event, only the message Claude Code prints
+    let (events, ended) = feed(&[r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your session limit · resets 3:45pm"}"#]);
+    assert_eq!(events, [RunEvent::Limit { kind: "session".into(), resets_at: Some("3:45pm".into()) }]);
+    assert!(matches!(ended, Some((Outcome::LimitReached, _))));
+    let (events, _) = feed(&[r#"{"type":"result","is_error":true,"result":"You've hit your weekly limit · resets Mon 9:00am"}"#]);
+    assert_eq!(events, [RunEvent::Limit { kind: "weekly".into(), resets_at: Some("Mon 9:00am".into()) }]);
+    // an ordinary answer that talks about limits is not one
+    let (_, ended) = feed(&[r#"{"type":"result","subtype":"success","is_error":false,"result":"You've hit your target. The limit is fine."}"#]);
+    assert!(matches!(ended, Some((Outcome::LimitReached, _))), "a message that starts like the limit message is taken for it");
+}
+
+/// What `claude` 2.1.332 printed for a haiku run of "Reply with exactly one word: pong" (2026-12-03, `real_claude_headless_haiku`), with the
+/// paths, the long lists and the user's hooks taken out. A new version of Claude Code that changes the format shows here first.
+const REAL_HAIKU: &str = include_str!("fixtures/haiku-pong-2.1.332.ndjson");
+
+#[test]
+fn the_real_output_of_claude_code_is_read_as_it_was_written() {
+    let lines: Vec<&str> = REAL_HAIKU.lines().collect();
+    assert!(lines.len() >= 5, "a real run is hook lines, init, the answer, the rate limit and the result");
+    let (events, ended) = feed(&lines);
+    assert!(matches!(&events[0], RunEvent::Started { runtime_session: Some(s), version: Some(v) } if s.len() == 36 && v == "2.1.332"), "{events:?}");
+    assert_eq!(events.iter().filter(|e| matches!(e, RunEvent::Started { .. })).count(), 1);
+    assert!(events.iter().any(|e| matches!(e, RunEvent::Usage { cost_usd, turns: 1 } if *cost_usd > 0.0)), "{events:?}");
+    assert!(!events.iter().any(|e| matches!(e, RunEvent::Limit { .. } | RunEvent::ToolDenied { .. })), "an allowed rate limit is not a limit: {events:?}");
+    assert_eq!(ended, Some((Outcome::Succeeded, Some("pong".into()))));
+}
+
+#[test]
+fn what_the_parser_does_not_know_is_passed_over_and_never_ends_the_run() {
+    let (events, ended) = feed(&[
+        "",
+        "not json at all",
+        "{broken",
+        r#"[1,2,3]"#,
+        r#"{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"p"}}}"#,
+        r#"{"type":"a_new_type_of_a_later_version","x":1}"#,
+        r#"{"type":"system","subtype":"api_retry","attempt":1,"error":"rate_limit"}"#,
+        r#"{"type":"system","subtype":"init"}"#,
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","a_field":"from the future"}"#,
+    ]);
+    assert_eq!(events, [RunEvent::Started { runtime_session: None, version: None }], "an init with no session still starts the run");
+    assert_eq!(ended, Some((Outcome::Succeeded, Some("ok".into()))));
+}
+
+// ---- the process (a `claude` made of a shell script: Unix) ----
+
+#[cfg(unix)]
+mod process {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Collect(Mutex<Vec<RunEvent>>);
+    impl RunSink for Collect {
+        fn event(&self, e: RunEvent) {
+            self.0.lock().unwrap().push(e);
+        }
+    }
+    impl Collect {
+        fn wait(&self, secs: u64) -> Vec<RunEvent> {
+            let end = Instant::now() + Duration::from_secs(secs);
+            loop {
+                let all = self.0.lock().unwrap().clone();
+                if all.iter().any(|e| matches!(e, RunEvent::Finished { .. })) {
+                    return all;
+                }
+                assert!(Instant::now() < end, "the run did not end: {all:?}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ikc-{name}-{}", std::process::id() % 100000));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A `claude` that is a script: it gets the adapter's arguments as `$@`.
+    fn fake(script: &str) -> Launcher {
+        Launcher { program: "sh".into(), lead: vec!["-c".into(), script.into(), "claude".into()] }
+    }
+
+    fn run(adapter: ClaudeAdapter, req: RunRequest) -> (Arc<Collect>, Result<Arc<dyn RunHandle>, RuntimeError>) {
+        let sink = Arc::new(Collect::default());
+        let mut registry = Registry::new();
+        registry.register(Arc::new(adapter));
+        let started = registry.start("claude", req, sink.clone());
+        (sink, started)
+    }
+
+    fn quick() -> Timing {
+        Timing { exit_grace: Duration::from_millis(600), step: Duration::from_millis(500) }
+    }
+
+    fn req_in(d: &Path, prompt: &str) -> RunRequest {
+        RunRequest::new("ex-p", &d.to_string_lossy(), prompt, RunMode::Headless)
+    }
+
+    #[test]
+    fn a_run_reads_the_prompt_from_stdin_tells_what_claude_says_and_ends_with_its_exit_code() {
+        let d = dir("ok");
+        let script = format!(
+            r#"cat > "{d}/prompt"; echo "$@" > "{d}/args"; printf '%s\n' '{init}' '{result}'; exit 0"#,
+            d = d.display(),
+            init = INIT,
+            result = r#"{"type":"result","subtype":"success","is_error":false,"result":"pong","total_cost_usd":0.5,"num_turns":1}"#
+        );
+        let (sink, started) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()), req_in(&d, "say pong, please"));
+        assert!(started.is_ok());
+        let events = sink.wait(20);
+        assert_eq!(std::fs::read_to_string(d.join("prompt")).unwrap(), "say pong, please", "the prompt reached stdin");
+        assert!(!std::fs::read_to_string(d.join("args")).unwrap().contains("pong"), "and not the argument list");
+        assert!(matches!(&events[0], RunEvent::Started { runtime_session: Some(s), .. } if s == "s-123"));
+        assert!(events.contains(&RunEvent::Usage { cost_usd: 0.5, turns: 1 }));
+        assert_eq!(events.last(), Some(&RunEvent::Finished { outcome: Outcome::Succeeded, result: Some("pong".into()), exit_code: Some(0) }));
+        assert_eq!(events.iter().filter(|e| matches!(e, RunEvent::Finished { .. })).count(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_process_that_ends_without_answering_fails_the_run_with_its_exit_code_or_says_it_is_not_signed_in() {
+        let d = dir("exit");
+        for (script, want) in [
+            ("cat >/dev/null; exit 3", "claude exited with code 3 before it answered"),
+            ("cat >/dev/null; echo 'Please run /login' >&2; exit 1", "claude is not signed in (exit code 1)"),
+        ] {
+            let (sink, _) = run(ClaudeAdapter::with_launcher(fake(script), None).with_timing(quick()), req_in(&d, "p"));
+            let events = sink.wait(20);
+            assert!(matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Failed(r), exit_code: Some(_), .. }) if r == want), "{script}: {events:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn pid_of(file: &Path) -> Option<u32> {
+        std::fs::read_to_string(file).ok()?.trim().parse().ok()
+    }
+
+    fn gone(pid: u32, secs: u64) -> bool {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < end {
+            if !alive(pid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn a_cancelled_run_ends_cancelled_and_what_it_started_is_ended_with_it() {
+        let d = dir("cancel");
+        // the script starts a child of its own and then waits: both must go
+        let script = format!(r#"cat >/dev/null; printf '%s\n' '{INIT}'; sleep 300 & echo $! > "{d}/child"; echo $$ > "{d}/me"; wait"#, d = d.display());
+        let (sink, started) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()), req_in(&d, "p"));
+        let handle = started.unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while pid_of(&d.join("child")).is_none() || pid_of(&d.join("me")).is_none() {
+            assert!(Instant::now() < end, "the script did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (me, child) = (pid_of(&d.join("me")).unwrap(), pid_of(&d.join("child")).unwrap());
+        assert!(alive(me) && alive(child));
+        handle.cancel();
+        let events = sink.wait(20);
+        assert!(matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Cancelled, .. })), "{events:?}");
+        assert!(gone(me, 10) && gone(child, 10), "the process and its child are gone");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_run_that_takes_longer_than_its_time_is_stopped_and_fails_with_the_reason() {
+        let d = dir("timeout");
+        let script = format!(r#"cat >/dev/null; printf '%s\n' '{INIT}'; echo $$ > "{d}/me"; sleep 300"#, d = d.display());
+        let mut req = req_in(&d, "p");
+        req.limits.max_seconds = Some(1);
+        let begun = Instant::now();
+        let (sink, _) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()), req);
+        let events = sink.wait(30);
+        assert!(matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Failed(r), .. }) if r.contains("longer than the maximum time")), "{events:?}");
+        assert!(begun.elapsed() < Duration::from_secs(20));
+        assert!(gone(pid_of(&d.join("me")).unwrap(), 10));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_process_that_answers_and_does_not_leave_is_ended_and_the_answer_stands() {
+        let d = dir("linger");
+        let script = format!(
+            r#"cat >/dev/null; printf '%s\n' '{INIT}' '{r}'; echo $$ > "{d}/me"; sleep 300"#,
+            d = d.display(),
+            r = r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#
+        );
+        let (sink, _) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()), req_in(&d, "p"));
+        let events = sink.wait(30);
+        assert!(matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Succeeded, result: Some(t), .. }) if t == "done"), "{events:?}");
+        assert!(gone(pid_of(&d.join("me")).unwrap(), 10), "the lingering process was ended");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_claude_that_cannot_be_started_is_an_error_at_start_and_a_request_that_is_not_valid_starts_nothing() {
+        let d = dir("nostart");
+        let missing = Launcher { program: "/no/such/claude-iketerm".into(), lead: vec![] };
+        let (sink, started) = run(ClaudeAdapter::with_launcher(missing, None), req_in(&d, "p"));
+        assert!(matches!(started, Err(RuntimeError::Spawn(_))));
+        let mut bad = req_in(&d, "p");
+        bad.permissions.mode = Some("bypassPermissions".into());
+        let (_, started) = run(ClaudeAdapter::with_launcher(fake("exit 0"), None), bad);
+        assert!(matches!(started, Err(RuntimeError::Invalid(_))));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(sink.0.lock().unwrap().is_empty(), "a start that fails says nothing");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_host_that_starts_again_ends_the_process_a_dead_one_left_and_leaves_another_process_alone() {
+        let d = dir("reap");
+        let runs = d.join("runs");
+        std::fs::create_dir_all(&runs).unwrap();
+        let spawn = || {
+            use std::os::unix::process::CommandExt;
+            let mut c = Command::new("sleep");
+            c.arg("300");
+            unsafe {
+                c.pre_exec(|| {
+                    libc::setsid();
+                    Ok(())
+                });
+            }
+            c.spawn().unwrap()
+        };
+        let (mut orphan, mut other) = (spawn(), spawn());
+        let note = |pid: u32, at: &str, name: &str| std::fs::write(runs.join(name), serde_json::json!({ "pid": pid, "startedAt": at, "execution": name }).to_string()).unwrap();
+        note(orphan.id(), &started_at(orphan.id()).unwrap(), "ex-orphan.json");
+        // a note whose process has another start time: the number was reused, and that process is not ours
+        note(other.id(), "Mon Jan  1 00:00:00 1990", "ex-reused.json");
+        reap_orphans(&runs);
+        assert!(orphan.wait().is_ok() && orphan.try_wait().unwrap().is_some(), "the orphan was ended");
+        assert!(other.try_wait().unwrap().is_none(), "the process that only shares the number is alive");
+        assert!(std::fs::read_dir(&runs).unwrap().next().is_none(), "the notes are gone");
+        let _ = other.kill();
+        let _ = other.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_run_writes_a_note_of_its_process_while_it_runs_and_takes_it_away_when_it_ends() {
+        let d = dir("note");
+        let runs = d.join("runs");
+        let script = format!(r#"cat >/dev/null; printf '%s\n' '{INIT}'; sleep 1; printf '%s\n' '{r}'"#, r = r#"{"type":"result","subtype":"success","is_error":false,"result":"x"}"#);
+        let (sink, _) = run(ClaudeAdapter::with_launcher(fake(&script), Some(runs.clone())).with_timing(quick()), req_in(&d, "p"));
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(runs.join("ex-p.json").is_file(), "the note is there while the process runs");
+        sink.wait(20);
+        assert!(!runs.join("ex-p.json").exists(), "and gone when it ended");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+// ---- Claude Code itself: one test, by name, by hand ----
+
+/// The one test that runs the real `claude` (docs/p2-runtime-adapter-spec.md section 2): haiku, one short prompt, in an empty folder, with the
+/// login the user already has. It writes what claude printed to `$IKETERM_CLAUDE_CAPTURE` (a fixture) when that is set.
+/// `cargo test real_claude_headless_haiku -- --ignored --nocapture`. Never in CI.
+#[test]
+#[ignore = "runs the real claude with the user's login (haiku, a few tokens)"]
+fn real_claude_headless_haiku() {
+    let d = std::env::temp_dir().join(format!("ikc-real-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let launcher = Launcher { program: find_claude().expect("claude is installed"), lead: vec![] };
+    let mut req = RunRequest::new("ex-real", &d.to_string_lossy(), "Reply with exactly one word: pong", RunMode::Headless);
+    req.model = Some("claude-haiku-5-5".into());
+    req.limits.max_turns = Some(2);
+    req.limits.max_seconds = Some(180);
+    // the same command, run once by hand to keep what it prints
+    let spec = build(&launcher, &req).unwrap();
+    if let Ok(capture) = std::env::var("IKETERM_CLAUDE_CAPTURE") {
+        let mut child = start_process(&spec).unwrap();
+        child.stdin.take().unwrap().write_all(spec.stdin.as_bytes()).unwrap();
+        let mut out = String::new();
+        child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+        let _ = child.wait();
+        std::fs::write(&capture, &out).unwrap();
+        println!("captured {} bytes of output to {capture}", out.len());
+    }
+    req.execution = "ex-real-2".into();
+    let sink = Arc::new(Collect::default());
+    let mut registry = Registry::new();
+    registry.register(Arc::new(ClaudeAdapter::with_launcher(launcher, None)));
+    registry.start("claude", req, sink.clone()).unwrap();
+    let end = Instant::now() + Duration::from_secs(200);
+    let events = loop {
+        let all = sink.0.lock().unwrap().clone();
+        if all.iter().any(|e| matches!(e, RunEvent::Finished { .. })) {
+            break all;
+        }
+        assert!(Instant::now() < end, "no end: {all:?}");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    println!("{events:#?}");
+    assert!(matches!(&events[0], RunEvent::Started { runtime_session: Some(_), version: Some(_) }), "started with a session and a version: {:?}", events[0]);
+    let Some(RunEvent::Finished { outcome, result, exit_code }) = events.last() else { panic!() };
+    assert_eq!(*outcome, Outcome::Succeeded, "{events:?}");
+    assert!(result.as_deref().unwrap_or("").to_lowercase().contains("pong"), "{result:?}");
+    assert_eq!(*exit_code, Some(0));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[derive(Default)]
+struct Collect(Mutex<Vec<RunEvent>>);
+impl RunSink for Collect {
+    fn event(&self, e: RunEvent) {
+        self.0.lock().unwrap().push(e);
+    }
+}

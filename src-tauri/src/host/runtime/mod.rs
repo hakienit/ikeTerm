@@ -13,6 +13,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+pub mod claude;
 #[cfg(any(test, debug_assertions))]
 pub mod fake;
 #[cfg(test)]
@@ -47,6 +48,8 @@ pub struct Permissions {
 pub struct Limits {
     pub max_turns: Option<u32>,
     pub max_budget_usd: Option<f64>,
+    /// The wall-clock time a run may take; none given, the adapter holds it to its own default (Claude: two hours).
+    pub max_seconds: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -218,10 +221,11 @@ impl Registry {
         Registry::default()
     }
 
-    /// What a host has: the fake one in a debug build (for tests), and the real ones as they are written (W3, W4).
-    pub fn standard() -> Registry {
-        #[allow(unused_mut)]
+    /// What a host has: Claude Code, and the fake runtime in a debug build (for tests). `state_dir` is where the Claude adapter keeps a note
+    /// of each process it starts, so a host that starts again can end the ones a host that died left behind.
+    pub fn standard(state_dir: Option<std::path::PathBuf>) -> Registry {
         let mut r = Registry::new();
+        r.register(Arc::new(claude::ClaudeAdapter::system(state_dir)));
         #[cfg(any(test, debug_assertions))]
         r.register(Arc::new(fake::FakeAdapter));
         r

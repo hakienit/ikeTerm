@@ -60,3 +60,8 @@ Hôm nay mỗi tab Claude chạy TUI trong PTY của host, và ikeTerm đọc `~
 ## 10. Nguồn
 
 headless, cli-reference, agent-sdk (overview, typescript, python, streaming-vs-single-mode, user-input, cost-tracking), hooks, sessions, agent-view, claude-directory, cross-session-messaging, authentication, legal-and-compliance, permission-modes, env-vars, errors, workflows, setup; tất cả dưới `https://code.claude.com/docs/en/`.
+
+## 11. Đã xác nhận bằng một lần chạy thật (2026-12-03, Claude Code 2.1.332)
+
+Xem `docs/p2-runtime-adapter-spec.md` mục 11. Tóm tắt: `claude -p --output-format stream-json --verbose` với prompt trên stdin chạy được; các trường đọc ở `system/init`, `rate_limit_event`, `result` khớp tài liệu; `rate_limit_info.overageStatus` có thể là `rejected` khi `status` là `allowed`. Các [U] còn lại: `--verbose` có bắt buộc không, kênh báo hết hạn mức trong `result` (chỉ biết thông điệp văn bản), lược đồ stdin của `--input-format stream-json` (không dùng).
+

@@ -128,7 +128,7 @@ pub fn observe(desired: TaskDesired, executions: &[Execution]) -> TaskObserved {
 
 impl Tasks {
     pub fn new(store: Store, log: Arc<EventLog>, host: Arc<Host>) -> Arc<Tasks> {
-        Tasks::with_registry(store, log, host, Registry::standard())
+        Tasks::with_registry(store, log, host, Registry::standard(None))
     }
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
@@ -364,7 +364,7 @@ impl Tasks {
         let mut req = RunRequest::new(&e.id, a.cwd.as_deref().unwrap_or(&task.cwd), a.prompt.as_deref().unwrap_or(&task.prompt), mode);
         req.model = a.model.clone();
         req.permissions = Permissions { mode: perms.mode, allow: perms.allow, deny: perms.deny };
-        req.limits = Limits { max_turns: limits.max_turns, max_budget_usd: limits.max_budget_usd };
+        req.limits = Limits { max_turns: limits.max_turns, max_budget_usd: limits.max_budget_usd, max_seconds: limits.max_seconds };
         req.resume = resume;
         req.account = a.account.clone();
         req.env = a.env.clone();

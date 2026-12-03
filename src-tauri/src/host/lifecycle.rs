@@ -90,7 +90,7 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
     // The database may not open (a newer host made it, the file is damaged): the host then runs terminals without Tasks.
     let tasks = match Store::open(&dir) {
         Ok(store) => {
-            let tasks = Tasks::new(store, log.clone(), host.clone());
+            let tasks = Tasks::with_registry(store, log.clone(), host.clone(), super::runtime::Registry::standard(Some(dir.join("runs"))));
             hooks.attach(&tasks);
             // No session survived the last host: the Executions it left open are lost.
             tasks.reconcile();
