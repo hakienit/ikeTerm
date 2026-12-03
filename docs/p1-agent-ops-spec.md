@@ -140,3 +140,12 @@ Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → W7. Mỗi gói: tạo tick
 - **Sự kiện:** một sự kiện Tauri `task-event` `{ kind, task, execution }`, trang tự lọc. Desktop gửi `task.watch` khi nối host có cap `tasks`, kể cả sau `host_recover` (nối mới thì gửi lại).
 - **Host cũ hoặc DB lỗi:** lệnh Task trả lỗi có lý do; terminal chạy như thường. Host không có cap thì Desktop không gửi lệnh nào (host cũ sẽ bỏ kết nối). Host có cap nhưng DB lỗi thì lý do của host đến thẳng trang. `host_status` thêm `tasks: bool`.
 
+## 14. Quyết định thêm khi làm W6 (hỏi người dùng 2026-12-03)
+
+- **Phạm vi:** hàm thuần phía trang (`src/lib/tasks.ts`: kiểu, cột Board của Task, tham số `task_create` cho một ticket được giao) có test `tasks.check.ts` chạy bằng node, cộng việc **tự tạo Task cho mỗi lần giao ticket** (`giveRecord` và `autoGive` trong `App.tsx`), kèm `legacy`. Board và dữ liệu cũ không đổi, không đọc Task.
+- **Ánh xạ cột** (bốn cột Board hiện có): `new` Cần bạn, `running` Đang chạy, `succeeded` Chờ review, `failed` Cần bạn, `cancelled` Xong.
+- **`legacy`:** ticket giao có job thì `{ kind: "job", id: jobId }`; không có thì `{ kind: "card", id: <key giao> }` (key `repo|ticket`). Host tạo Task một lần cho mỗi liên kết: gọi `task.create` lần nữa với cùng `legacy` trả Task đã có, không tạo Task thứ hai và không phát sự kiện. Giao lại cùng ticket (không job) là cùng một Task; mỗi job mới là một Task mới.
+- **Best effort:** host cũ, không có host hay DB lỗi thì việc tạo Task thất bại im lặng (chỉ `console.warn`); việc giao ticket không bị ảnh hưởng.
+- **Giới hạn đã biết:** tab đang chạy ticket là luồng cũ, không phải Execution của host, nên Task tạo ra từ giao ticket ở `new` (Cần bạn) mãi cho tới khi Phase 3 nối tab với Execution. Vì vậy W6 chưa cho Board đọc Task.
+- **Chưa làm (cố ý):** kho/hook phía trang nạp `task_list` rồi theo dõi `task-event`. Nó chưa có chỗ dùng, sẽ thêm cùng giao diện Task. Hàm `applyTaskEvent` đã sẵn và có test.
+

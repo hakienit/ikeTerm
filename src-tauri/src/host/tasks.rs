@@ -112,7 +112,14 @@ impl Tasks {
         self.store.execution_get(id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no execution {id}")))
     }
 
+    /// Makes a Task. One made for a card or job of the Desktop's files (`legacy`) is made once: asking again for the same link gives the
+    /// Task already made, so a ticket given twice is one Task.
     pub fn create(&self, new: &NewTask) -> Result<Task, ErrorBody> {
+        if let Some(l) = &new.legacy
+            && let Some(found) = self.store.task_by_legacy(l).map_err(from_store)?
+        {
+            return Ok(found);
+        }
         let task = self.store.task_create(new).map_err(from_store)?;
         self.announce("task.created", &task, None);
         Ok(task)
@@ -320,6 +327,21 @@ mod tests {
         assert_eq!(t.list(&TaskList { observed: Some(TaskObserved::Running), ..Default::default() }).unwrap().len(), 0);
         let bad = t.create(&NewTask { title: "".into(), ..new_task("x") }).unwrap_err();
         assert_eq!(bad.code, ErrorCode::InvalidArgs);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_task_made_for_the_same_card_twice_is_one_task_and_one_event() {
+        let (t, _, d) = rig("legacy");
+        let rx = t.watch();
+        let card = Legacy { kind: "card".into(), id: "repo|IKE-1".into() };
+        let a = t.create(&NewTask { legacy: Some(card.clone()), ..new_task("x") }).unwrap();
+        let b = t.create(&NewTask { legacy: Some(card), ..new_task("again") }).unwrap();
+        assert_eq!((a.id.clone(), b.title.as_str()), (b.id.clone(), "Fix the login"), "the first one comes back");
+        assert_eq!(t.list(&TaskList::default()).unwrap().len(), 1);
+        assert_eq!(rx.try_iter().count(), 1);
+        let job = t.create(&NewTask { legacy: Some(Legacy { kind: "job".into(), id: "repo|IKE-1".into() }), ..new_task("x") }).unwrap();
+        assert_ne!(job.id, a.id);
         let _ = std::fs::remove_dir_all(&d);
     }
 

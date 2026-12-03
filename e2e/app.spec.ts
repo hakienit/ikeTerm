@@ -6965,6 +6965,28 @@ test("the Tasks pane lists tickets read with gh, shows the text, and giving one 
   // a worktree named after the ticket, and the assignment kept
   await expect.poll(async () => (await callsTo(page, "worktree_add")).map((c) => c.args.name)).toEqual(["issue-12-crash-khi-tai-file-lon"]);
   await expect.poll(async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json).assignments.map((a: any) => a.key)).toEqual(["/r/app|#12"]);
+  // the same ticket is also a Task of the host, linked to the card by its key
+  await expect
+    .poll(async () => (await callsTo(page, "task_create")).map((c) => [c.args.title, c.args.repo, c.args.legacy]))
+    .toEqual([["#12", "/r/app", { kind: "card", id: "/r/app|#12" }]]);
+});
+
+test("giving a ticket works when the host has no Tasks: the refusal changes nothing the user sees", async ({ page }) => {
+  await boot(page, {
+    exec: ghTasks,
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    taskCreateError: "this host does not support tasks yet",
+  });
+  await openTasks(page);
+  await page.getByRole("button", { name: /#12/ }).first().click();
+  await page.getByRole("button", { name: "Giao cho agent…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("checkbox", { name: /Gửi việc dạng văn bản thường cho lead/ }).check();
+  await dialog.getByRole("button", { name: "Gửi cho lead" }).click();
+  await expect.poll(async () => (await callsTo(page, "worktree_add")).length).toBe(1);
+  await expect.poll(async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json).assignments.map((a: any) => a.key)).toEqual(["/r/app|#12"]);
+  expect(await callsTo(page, "task_create")).toHaveLength(1);
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("a ticket already given says so when it is given again", async ({ page }) => {

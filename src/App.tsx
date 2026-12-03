@@ -56,6 +56,7 @@ import { SkillDialog } from "@/components/SkillDialog";
 import { withSkill } from "@/lib/skillPrompt";
 import { readSkills, skillsOf } from "@/lib/skillTexts";
 import { assignKey, ticketBranch, uniqueName } from "@/lib/tickets";
+import { taskForGiven } from "@/lib/tasks";
 import { jiraProject, assignedTo, place as placeCard, record as recordAssign, runningAuto, type GiveHow, type WorkflowChoice } from "@/lib/assign";
 import { composeRun } from "@/lib/composeRun";
 import { linkRecord, type Card, type Session } from "@/lib/taskBoard";
@@ -702,6 +703,14 @@ export default function App() {
     );
   }
 
+  /**
+   * A ticket given to an agent also becomes a Task of the ikeTerm host, linked to the card or job (Phase 1). Best effort: the work goes on
+   * when there is no host, or one without Tasks. The Task is made once per link, so a ticket given again is the same Task.
+   */
+  function mirrorTask(given: Parameters<typeof taskForGiven>[0]) {
+    invoke("task_create", taskForGiven(given)).catch((e) => console.warn("task_create:", e));
+  }
+
   /** Remembers that a ticket was given, and the workflow chosen for the repo. */
   function giveRecord(r: WorkflowRun, cwd: string | null) {
     const auto = !!r.assign?.auto;
@@ -710,6 +719,7 @@ export default function App() {
       void updateAssigns((s) => ({ ...s, lastWorkflow: { ...s.lastWorkflow, [r.repo]: r.choice } })).catch((e) => setError(String(e)));
       return;
     }
+    mirrorTask({ repo: r.repo, ticket, key: assignKey(r.repo, ticket), prompt: r.prompt, cwd, jobId: r.job?.job.id });
     void updateAssigns((s) =>
       recordAssign(
         s,
@@ -827,6 +837,7 @@ export default function App() {
     const key = assignKey(repo, item.id);
     if (source === "linear") rememberLinear(item.id);
     void updateAssigns((s) => recordAssign(s, { key, repo, ticket: item.id, at: Date.now(), how, auto: true }, choice));
+    mirrorTask({ repo, ticket: item.id, key, prompt: item.title, cwd: null });
     readTicket(repo, config?.jira ?? null, source, item.id)
       .catch(() => null)
       .then(async (d) => {

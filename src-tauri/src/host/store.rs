@@ -150,6 +150,12 @@ impl Store {
         Ok(task)
     }
 
+    /// The Task made for a card or job of the Desktop's own files, if there is one: a link names one Task.
+    pub fn task_by_legacy(&self, l: &Legacy) -> Result<Option<Task>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row(&format!("{TASK_SELECT} WHERE legacy_kind = ?1 AND legacy_id = ?2 ORDER BY rowid LIMIT 1"), params![l.kind, l.id], task_row).optional().map_err(db_err)
+    }
+
     pub fn task_get(&self, id: &str) -> Result<Option<Task>, String> {
         let c = self.conn.lock().unwrap();
         c.query_row(&format!("{TASK_SELECT} WHERE id = ?1"), [id], task_row).optional().map_err(db_err)
@@ -341,6 +347,20 @@ mod tests {
         let a2 = s.task_get(&a.id).unwrap().unwrap();
         assert_eq!((a2.desired, a2.observed), (TaskDesired::Cancelled, TaskObserved::Cancelled));
         assert_eq!(ids(s.task_list(Some(TaskObserved::Cancelled), 10, None).unwrap()), ["first"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_task_is_found_by_the_card_or_job_it_was_made_for() {
+        let d = dir("legacy");
+        let s = Store::open(&d).unwrap();
+        let card = Legacy { kind: "card".into(), id: "repo|IKE-1".into() };
+        let job = Legacy { kind: "job".into(), id: "repo|IKE-1".into() };
+        assert_eq!(s.task_by_legacy(&card).unwrap(), None);
+        let t = s.task_create(&NewTask { legacy: Some(card.clone()), ..new_task("linked") }).unwrap();
+        s.task_create(&new_task("plain")).unwrap();
+        assert_eq!(s.task_by_legacy(&card).unwrap(), Some(t));
+        assert_eq!(s.task_by_legacy(&job).unwrap(), None, "the kind is part of the link");
         let _ = std::fs::remove_dir_all(&d);
     }
 

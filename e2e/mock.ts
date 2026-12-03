@@ -93,6 +93,8 @@ export type Fake = {
   /** The registration at login (Settings). `hostAutostartError` makes the system refuse turning it on. */
   hostAutostart?: boolean;
   hostAutostartError?: string;
+  /** The host has no Tasks (an older host): `task_create` answers with this reason. */
+  taskCreateError?: string;
   /** The terminals the ikeTerm host holds when the page starts. */
   hostSessions?: { session: string; pid: number | null; desired: string; observed: string; argv: string[]; cwd: string | null }[];
   /** What `pty_attach` says of the replay. */
@@ -608,6 +610,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       pty_detach: () => null,
       quit_app: () => null,
       host_recover: () => null,
+      task_create: () => {
+        if (state.taskCreateError) throw state.taskCreateError;
+        return { id: "tk-000000000001" };
+      },
       "plugin:dialog|open": () => state.pickFolder ?? state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
       "plugin:app|version": () => "0.0.1",
