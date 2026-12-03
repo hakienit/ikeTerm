@@ -3,6 +3,8 @@
 use super::agentwatch::{spawn_watch, AgentWatcher};
 use super::eventlog::EventLog;
 use super::server::Server;
+use super::store::Store;
+use super::tasks::Tasks;
 use super::time::now_iso;
 use super::{transport, Host, RING_BYTES};
 use crate::host_proto::auth::{host_info_path, new_token, write_host_info, HostInfo};
@@ -79,7 +81,15 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
     let listener = transport::listen(&dir)?;
     let token = new_token().map_err(StartError::Io)?;
     write_host_info(&dir, &HostInfo { proto: PROTO, pid, token: token.clone(), started_at: now_iso(), version: opts.version.clone() })?;
-    let server = Server::new(host.clone(), log.clone(), token, opts.version.clone());
+    // The database may not open (a newer host made it, the file is damaged): the host then runs terminals without Tasks.
+    let tasks = match Store::open(&dir) {
+        Ok(store) => Ok(Tasks::new(store, log.clone(), host.clone())),
+        Err(e) => {
+            let _ = log.append(None, "host.db_failed", json!({ "message": e }));
+            Err(e)
+        }
+    };
+    let server = Server::new(host.clone(), log.clone(), tasks, token, opts.version.clone());
     // Sessions the last host died with are closed in the log before this one says it started.
     let reconciled = log.reconcile();
     let _ = log.append(None, "host.started", json!({ "pid": pid, "version": opts.version, "reconciled": reconciled.len() }));

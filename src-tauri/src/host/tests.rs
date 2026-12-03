@@ -774,4 +774,81 @@ mod service {
         assert!(read_host_info(&d).is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    fn task_kinds(c: &HostClient, n: usize, secs: u64) -> Vec<String> {
+        let mut kinds = Vec::new();
+        let end = Instant::now() + Duration::from_secs(secs);
+        while kinds.len() < n && Instant::now() < end {
+            if let Ok(Event::TaskEvent { kind, .. }) = c.recv_event(Duration::from_millis(100)) {
+                kinds.push(kind);
+            }
+        }
+        kinds
+    }
+
+    #[test]
+    fn tasks_are_made_listed_watched_and_cancelled_through_the_socket_and_outlive_the_host() {
+        let d = dir("tk");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
+        // a second ask does not send every event twice
+        let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
+        let made: TaskOk = c.call(Command::TaskCreate(NewTask { title: "Fix".into(), prompt: "p".into(), cwd: "/r".into(), repo: None, legacy: None })).unwrap();
+        assert_eq!(made.task.observed, TaskObserved::New);
+        let got: TaskWithExecutions = c.call(Command::TaskGet(IdRef { id: made.task.id.clone() })).unwrap();
+        assert_eq!((got.task.title.as_str(), got.executions.len()), ("Fix", 0));
+        let list: TaskListOk = c.call(Command::TaskList(TaskList::default())).unwrap();
+        assert_eq!(list.tasks.len(), 1);
+        let _: Empty = c.call(Command::TaskCancel(IdRef { id: made.task.id.clone() })).unwrap();
+        assert_eq!(task_kinds(&c, 2, 10), ["task.created", "task.cancelled"]);
+        assert!(task_kinds(&c, 1, 1).is_empty(), "no event twice");
+        match c.call::<TaskWithExecutions>(Command::TaskGet(IdRef { id: "tk-nope".into() })) {
+            Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::NotFound),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        match c.call::<Empty>(Command::ExecutionStart(ExecutionStart { task: made.task.id.clone(), session: "s".into(), cols: 80, rows: 24, argv: vec!["sh".into()], cwd: None, env: Default::default(), env_remove: vec![] })) {
+            Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::InvalidArgs),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        let tail: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 50 })).unwrap();
+        let kinds: Vec<&str> = tail.events.iter().filter_map(|e| e["type"].as_str()).collect();
+        assert!(kinds.contains(&"task.created") && kinds.contains(&"task.cancelled"), "{kinds:?}");
+        drop(c);
+        open_until_down_keep(&d, rt);
+        // a new host of the same folder still has the Task
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let got: TaskWithExecutions = c.call(Command::TaskGet(IdRef { id: made.task.id.clone() })).unwrap();
+        assert_eq!(got.task.observed, TaskObserved::Cancelled);
+        open_until_down(&d, rt);
+    }
+
+    fn open_until_down_keep(_d: &std::path::Path, rt: HostRuntime) {
+        rt.stop();
+        rt.wait();
+    }
+
+    #[test]
+    fn a_host_whose_database_will_not_open_still_runs_terminals_and_says_why_tasks_are_off() {
+        let d = dir("tkdb");
+        std::fs::create_dir_all(&d).unwrap();
+        // a database of a newer host
+        {
+            let c = rusqlite::Connection::open(d.join("host.db")).unwrap();
+            c.pragma_update(None, "user_version", 99).unwrap();
+        }
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        match c.call::<TaskListOk>(Command::TaskList(TaskList::default())) {
+            Err(ClientError::Failed(e)) => assert!(e.message.contains("newer"), "{}", e.message),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        spawn(&c, "t", on(&["sh", "-c", "exit 0"], &["powershell", "-NoProfile", "-Command", "exit 0"]));
+        let list: ListOk = c.call(Command::List(Empty {})).unwrap();
+        assert_eq!(list.sessions.len(), 1);
+        let tail: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 50 })).unwrap();
+        assert!(tail.events.iter().any(|e| e["type"] == "host.db_failed"));
+        open_until_down(&d, rt);
+    }
 }

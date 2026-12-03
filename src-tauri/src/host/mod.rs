@@ -13,6 +13,7 @@ pub mod replay;
 pub use lifecycle::run_cli;
 pub mod ring;
 pub mod store;
+pub mod tasks;
 pub mod transport;
 mod session;
 pub mod time;

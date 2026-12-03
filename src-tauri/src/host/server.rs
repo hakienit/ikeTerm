@@ -1,6 +1,7 @@
 //! The host's side of a connection: the `hello`, then one command after another, with events pushed back as they happen.
 //! A connection owns what it attached to: when it ends, the sessions are detached and keep running.
 use super::eventlog::EventLog;
+use super::tasks::Tasks;
 use super::Host;
 use crate::host_proto::auth::check_hello;
 use crate::host_proto::*;
@@ -13,6 +14,8 @@ use std::sync::{mpsc, Arc, Mutex};
 pub struct Server {
     pub host: Arc<Host>,
     pub log: Arc<EventLog>,
+    /// The Task commands, or why this host has none (its database would not open): terminals do not depend on it.
+    tasks: Result<Arc<Tasks>, String>,
     token: String,
     version: String,
     conns: Mutex<Vec<(u64, mpsc::Sender<Frame>)>>,
@@ -30,13 +33,20 @@ fn answer<T: Serialize>(id: u64, r: Result<T, ErrorBody>) -> Response {
     }
 }
 
+/// What a connection that asked `task.watch` is listed under in the set of what it attached to: not a valid session id.
+const WATCHING: &str = "\0task.watch";
+
 fn invalid(message: &str) -> ErrorBody {
     ErrorBody { code: ErrorCode::InvalidArgs, message: message.into(), host_proto: None }
 }
 
 impl Server {
-    pub fn new(host: Arc<Host>, log: Arc<EventLog>, token: String, version: String) -> Arc<Server> {
-        Arc::new(Server { host, log, token, version, conns: Mutex::new(Vec::new()), next_client: AtomicU64::new(1), connected: AtomicUsize::new(0), shutdown: Mutex::new(None) })
+    pub fn new(host: Arc<Host>, log: Arc<EventLog>, tasks: Result<Arc<Tasks>, String>, token: String, version: String) -> Arc<Server> {
+        Arc::new(Server { host, log, tasks, token, version, conns: Mutex::new(Vec::new()), next_client: AtomicU64::new(1), connected: AtomicUsize::new(0), shutdown: Mutex::new(None) })
+    }
+
+    fn tasks(&self) -> Result<&Arc<Tasks>, ErrorBody> {
+        self.tasks.as_ref().map_err(|why| invalid(&format!("this host has no tasks: {why}")))
     }
 
     /// Sends an event to every connected client.
@@ -109,14 +119,31 @@ impl Server {
     fn dispatch(&self, client: u64, out: &mpsc::Sender<Frame>, attached: &mut HashSet<String>, id: u64, cmd: Command) {
         let response = match cmd {
             Command::Hello(_) => Response::from_error(id, invalid("hello is the first command, and only once")),
-            // The commands are in the protocol (W2); the host answers them from W3 and then lists the cap "tasks".
-            Command::TaskCreate(_)
-            | Command::TaskGet(_)
-            | Command::TaskList(_)
-            | Command::TaskCancel(_)
-            | Command::TaskWatch(_)
-            | Command::ExecutionStart(_)
-            | Command::ExecutionCancel(_) => Response::from_error(id, invalid("this host does not handle tasks yet")),
+            Command::TaskCreate(a) => answer(id, self.tasks().and_then(|t| t.create(&a)).map(|task| TaskOk { task })),
+            Command::TaskGet(a) => answer(id, self.tasks().and_then(|t| t.get(&a.id))),
+            Command::TaskList(a) => answer(id, self.tasks().and_then(|t| t.list(&a)).map(|tasks| TaskListOk { tasks })),
+            Command::TaskCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_task(&a.id)).map(|_| Empty {})),
+            Command::ExecutionCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_execution(&a.id)).map(|_| Empty {})),
+            // W4 starts the session.
+            Command::ExecutionStart(_) => Response::from_error(id, invalid("this host does not start executions yet")),
+            Command::TaskWatch(_) => match self.tasks() {
+                Ok(tasks) => {
+                    // Once per connection: a second ask would send every event twice. The key cannot be a session id.
+                    if attached.insert(WATCHING.to_string()) {
+                        let rx = tasks.watch();
+                        let out = out.clone();
+                        std::thread::spawn(move || {
+                            for event in rx {
+                                if out.send(Frame::Evt(event)).is_err() {
+                                    break;
+                                }
+                            }
+                        });
+                    }
+                    answer(id, Ok::<_, ErrorBody>(Empty {}))
+                }
+                Err(e) => Response::from_error(id, e),
+            },
             Command::Spawn(a) => answer(id, self.host.spawn(&a)),
             Command::Write(a) => answer(id, self.host.write(&a.session, &a.data).map(|_| Empty {})),
             Command::Resize(a) => answer(id, self.host.resize(&a.session, a.cols, a.rows).map(|_| Empty {})),

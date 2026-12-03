@@ -111,8 +111,17 @@ Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → W7. Mỗi gói: tạo tick
 - DB hỏng: host báo lỗi rõ khi mở, không tự xoá. Có chỉ dẫn sao lưu `host.db` trong tài liệu.
 - Windows: khoá tệp khi `host.db` bị mở hai lần; đã có `host.lock` chặn host thứ hai, test ở W1.
 
-## 10. Câu hỏi mở (hỏi trước khi làm W3)
+## 10. Câu hỏi mở: đã chốt (hỏi người dùng 2026-12-03, trước W3)
 
-- "Xong" của Task: tự suy từ mã thoát, hay người dùng bấm xác nhận? Đề xuất: Phase 1 suy từ mã thoát, thêm `task.complete` thủ công ở phase sau nếu cần.
-- Một Task chạy nhiều Execution cùng lúc được không? Đề xuất: không, một Execution đang chạy mỗi Task (`start` lần hai báo `exists`).
-- Giữ `prompt` bao lâu và có cần xoá Task không? Đề xuất: chưa có lệnh xoá ở Phase 1.
+- **"Xong" của Task:** suy từ mã thoát (0 là `succeeded`, khác 0 là `failed`). Xác nhận tay để phase sau nếu cần.
+- **Đồng thời:** một Execution đang chạy mỗi Task. `execution.start` khi còn một cái `starting` hoặc `running` thì lỗi `exists`.
+- **Xoá:** Phase 1 không có lệnh xoá Task; chỉ huỷ (`cancelled`).
+
+## 11. Quyết định thêm khi làm W3 (hỏi người dùng 2026-12-03)
+
+- **Huỷ Task** (`task.cancel`): Task thành `cancelled` ngay. Execution đang chạy nhận `desired = stopped` và host kill phiên; Execution vẫn `running` cho tới khi phiên được xác nhận thoát (W4 báo). Huỷ lần hai không làm gì. Task đã `cancelled` thì Execution thoát sau đó không đổi Task.
+- **Chạy lại** (W4): Task `failed` hoặc `succeeded` vẫn `execution.start` được (Execution mới, `attempt` tăng, Task về `running`). Chỉ Task `cancelled` bị chặn.
+- **Event log:** `task.*` và `execution.*` ghi id, trạng thái, tiêu đề; không ghi `prompt`. Loại: `task.created`, `task.updated` (observed đổi), `task.cancelled`, `execution.stop_requested`, và (W4) `execution.started/running/exited/lost`.
+- **DB không mở được** (host mới hơn tạo, tệp hỏng): host vẫn chạy terminal, ghi `host.db_failed` vào log, mọi lệnh Task trả `invalid_args` kèm lý do.
+- **`caps: ["tasks"]`** chỉ bật ở W4, khi `execution.start` đã chạy. Đến lúc đó `execution.start` trả `invalid_args`.
+
