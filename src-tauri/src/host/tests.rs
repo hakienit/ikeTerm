@@ -523,17 +523,21 @@ mod service {
         start(o).unwrap()
     }
 
-    /// A host that starts where one just ended. Windows keeps the old host's pipe name for a moment while its connections close
-    /// ("Access is denied" on the new first instance), so the start is tried again for a few seconds.
-    fn running_again(d: &std::path::Path) -> HostRuntime {
-        let end = Instant::now() + Duration::from_secs(10);
-        loop {
-            match start(HostOptions::new(d)) {
-                Ok(rt) => return rt,
-                Err(StartError::Io(_)) if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
-                Err(e) => panic!("the host did not start again: {e:?}"),
+    /// A folder for a host that takes over from one that ended: the database and the event log it left, in a folder of another name.
+    /// Not the same folder: the client of the first host is still open in this process, and Windows keeps the pipe name of a host while
+    /// any connection to it is open, so a second host of the same folder cannot listen (a separate Desktop process closes its end).
+    fn successor(d: &std::path::Path, name: &str) -> std::path::PathBuf {
+        let n = dir(name);
+        std::fs::create_dir_all(n.join("events")).unwrap();
+        for f in ["host.db", "host.db-wal", "host.db-shm"] {
+            if d.join(f).exists() {
+                std::fs::copy(d.join(f), n.join(f)).unwrap();
             }
         }
+        for f in std::fs::read_dir(d.join("events")).unwrap().flatten() {
+            std::fs::copy(f.path(), n.join("events").join(f.file_name())).unwrap();
+        }
+        n
     }
 
     fn open_until_down(d: &std::path::Path, rt: HostRuntime) {
@@ -828,18 +832,16 @@ mod service {
         let kinds: Vec<&str> = tail.events.iter().filter_map(|e| e["type"].as_str()).collect();
         assert!(kinds.contains(&"task.created") && kinds.contains(&"task.cancelled"), "{kinds:?}");
         drop(c);
-        open_until_down_keep(&d, rt);
-        // a new host of the same folder still has the Task
-        let rt = running_again(&d);
-        let c = HostClient::connect(&d).unwrap();
-        let got: TaskWithExecutions = c.call(Command::TaskGet(IdRef { id: made.task.id.clone() })).unwrap();
-        assert_eq!(got.task.observed, TaskObserved::Cancelled);
-        open_until_down(&d, rt);
-    }
-
-    fn open_until_down_keep(_d: &std::path::Path, rt: HostRuntime) {
         rt.stop();
         rt.wait();
+        // a new host that takes over what the first left still has the Task
+        let d2 = successor(&d, "tk2");
+        let rt = running(&d2, 60_000);
+        let c = HostClient::connect(&d2).unwrap();
+        let got: TaskWithExecutions = c.call(Command::TaskGet(IdRef { id: made.task.id.clone() })).unwrap();
+        assert_eq!(got.task.observed, TaskObserved::Cancelled);
+        open_until_down(&d2, rt);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -926,8 +928,7 @@ mod service {
         }
         let tail: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 500 })).unwrap();
         assert!(!serde_json::to_string(&tail.events).unwrap().contains("the secret prompt"));
-        open_until_down_keep(&d, rt);
-        let _ = std::fs::remove_dir_all(&d);
+        open_until_down(&d, rt);
     }
 
     #[test]
@@ -994,13 +995,15 @@ mod service {
         // the host dies with its sessions; what it wrote stays
         rt.stop();
         rt.wait();
+        let d2 = successor(&d, "lost2");
+        let _ = std::fs::remove_dir_all(&d);
         {
             // the old host recorded the exit as it stopped its sessions; put the run back as it would be after a crash
-            let db = rusqlite::Connection::open(d.join("host.db")).unwrap();
+            let db = rusqlite::Connection::open(d2.join("host.db")).unwrap();
             db.execute("UPDATE executions SET observed = 'running', exit_code = NULL, ended_at = NULL", []).unwrap();
             db.execute("UPDATE tasks SET observed = 'running'", []).unwrap();
         }
-        let rt = running_again(&d);
+        let (d, rt) = (d2.clone(), running(&d2, 60_000));
         let c = HostClient::connect(&d).unwrap();
         assert_eq!(state_of(&c, &t.id), (TaskObserved::Failed, vec![(1, ExecutionObserved::Lost, None)]));
         let tail: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 500 })).unwrap();
