@@ -149,3 +149,24 @@ Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → W7. Mỗi gói: tạo tick
 - **Giới hạn đã biết:** tab đang chạy ticket là luồng cũ, không phải Execution của host, nên Task tạo ra từ giao ticket ở `new` (Cần bạn) mãi cho tới khi Phase 3 nối tab với Execution. Vì vậy W6 chưa cho Board đọc Task.
 - **Chưa làm (cố ý):** kho/hook phía trang nạp `task_list` rồi theo dõi `task-event`. Nó chưa có chỗ dùng, sẽ thêm cùng giao diện Task. Hàm `applyTaskEvent` đã sẵn và có test.
 
+## 15. Trạng thái các gói và chỗ khác bản đầu (W7, 2026-12-03)
+
+| Gói | Ticket | Commit | Ghi chú |
+| --- | --- | --- | --- |
+| W1 kho SQLite | IKE-113 | 6140351 | Xong, CI xanh 3 OS. |
+| W2 giao thức | IKE-114 | 3e450a9 | Xong. Sự kiện là `task_event` (không phải `task.event`). |
+| W3 lệnh host | IKE-115 | 1e68e3c, 5840968 | Xong. |
+| W4 chạy Execution | IKE-116 | 5c3e176, 5840968 | Xong. |
+| W5 Desktop | IKE-117 | 789d9c4 | Xong. |
+| W6 nối Board (dữ liệu) | IKE-118 | 53111f2 | Xong; phạm vi khác bản đầu, xem dưới. |
+| W7 kiểm thật + tài liệu | IKE-119 | (commit này) | Test app thật viết xong; chạy tay chưa. |
+| QA một lần | IKE-120 | | Sau W7, trước khi hỏi phát hành. |
+
+Khác với bản đầu (mục 1 đến 8):
+
+- **`caps`** nghĩa là "host hiểu các lệnh Task", không phụ thuộc DB (mục 13). Bản đầu: chỉ bật khi DB mở được.
+- **`execution.start`** nhận thêm `claudeSession`; `task.create` với cùng `legacy` trả Task đã có (mục 14).
+- **W6 không nối Board đọc Task.** Nó tạo Task khi giao ticket và cho trang hàm thuần; kho Task phía trang để cùng giao diện Task (mục 14).
+- **Không có `task.delete`, không chạy song song, "xong" suy từ mã thoát** (mục 10).
+- **Test app thật** `e2e-real/tasks.spec.ts` (Linux và Windows, chạy tay `real-app-e2e.yml`): Task chạy tới khi thoát kèm sự kiện đến trang; đóng app giữ chạy nền rồi mở lại, Task còn `running`, huỷ được; host chết rồi Khôi phục, Execution `lost`, Task `failed`, chạy lại được. **Chưa có** kịch bản "giao ticket trong UI app thật thì có Task kèm legacy": nó cần repo git và nguồn ticket thật trên runner; phần đó đã có test Playwright với dữ liệu giả (W6). Để vòng QA kiểm tay bằng app Dev.
+

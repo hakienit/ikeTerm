@@ -75,6 +75,7 @@ The **Changes** panel lists changed files with a colored diff. Line comments go 
 - **Saved prompts, usage, search, zoom.** Usage counts tokens, estimated from Claude Code transcripts. It is not money and not a remaining quota.
 - **Drag and drop files, paste clipboard images** as file paths.
 - **Two languages.** English and Vietnamese. The app follows the system language until you pick one in Appearance (`⌘,`).
+- **Terminals outlive the app.** Terminals run in a small background process, the ikeTerm host. Quitting asks whether to keep them running; opening the app again attaches to the same sessions with their output. If the host dies, a banner offers Recover, which starts a new one and resumes Claude tabs. Settings can start the host at login. Details: [`docs/p0-host-spec.md`](docs/p0-host-spec.md).
 - **Keeps your computer awake** while an agent is busy (macOS and Windows).
 - **In-app updates.** A banner offers a newer release. One click downloads it with a progress bar, installs it, and restarts the app.
 
@@ -156,6 +157,7 @@ Version 0.0.3 is a personal tool in early release.
 
 - [`PLAN.md`](PLAN.md): scope, decisions, risks.
 - [`HANDOFF.md`](HANDOFF.md): latest working state, unverified items, pitfalls.
+- [`docs/product-goal-v2-discovery.md`](docs/product-goal-v2-discovery.md), [`docs/p0-host-spec.md`](docs/p0-host-spec.md), [`docs/p1-agent-ops-spec.md`](docs/p1-agent-ops-spec.md): the host, its event log, and the Tasks and Executions it owns (no interface for Tasks yet).
 - [`docs/ui-redesign-spec.md`](docs/ui-redesign-spec.md) and [`docs/ui-redesign-plan.md`](docs/ui-redesign-plan.md): the 2026-10-19 UI redesign.
 - [`docs/competitors/`](docs/competitors/): competitor research.
 - [`docs/index.html`](docs/index.html): one page with all 16 screens.
