@@ -77,7 +77,7 @@ impl Server {
         let welcomed = match hello {
             Some((id, h)) => match check_hello(&h, &self.token) {
                 Ok(()) => {
-                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: vec![] };
+                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: if self.tasks.is_ok() { vec![CAP_TASKS.to_string()] } else { vec![] } };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
                     true
                 }
@@ -124,8 +124,7 @@ impl Server {
             Command::TaskList(a) => answer(id, self.tasks().and_then(|t| t.list(&a)).map(|tasks| TaskListOk { tasks })),
             Command::TaskCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_task(&a.id)).map(|_| Empty {})),
             Command::ExecutionCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_execution(&a.id)).map(|_| Empty {})),
-            // W4 starts the session.
-            Command::ExecutionStart(_) => Response::from_error(id, invalid("this host does not start executions yet")),
+            Command::ExecutionStart(a) => answer(id, self.tasks().and_then(|t| t.start(&a)).map(|execution| ExecutionOk { execution })),
             Command::TaskWatch(_) => match self.tasks() {
                 Ok(tasks) => {
                     // Once per connection: a second ask would send every event twice. The key cannot be a session id.

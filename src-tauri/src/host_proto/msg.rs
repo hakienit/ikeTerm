@@ -160,6 +160,9 @@ pub struct ExecutionStart {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub env_remove: Vec<String>,
+    /// The Claude session id the Desktop gave the command (`--session-id` or `--resume`), kept on the Execution for a later `--resume`.
+    #[serde(default)]
+    pub claude_session: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

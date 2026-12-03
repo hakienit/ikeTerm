@@ -323,8 +323,9 @@ fn the_task_commands_have_the_wire_shape_of_the_spec_and_come_back_equal() {
                 cwd: None,
                 env: BTreeMap::new(),
                 env_remove: vec![],
+                claude_session: Some("c-1".into()),
             }),
-            json!({ "cmd": "execution.start", "args": { "task": "tk-1", "session": "ex-tab", "cols": 80, "rows": 24, "argv": ["claude"], "cwd": null, "env": {}, "envRemove": [] } }),
+            json!({ "cmd": "execution.start", "args": { "task": "tk-1", "session": "ex-tab", "cols": 80, "rows": 24, "argv": ["claude"], "cwd": null, "env": {}, "envRemove": [], "claudeSession": "c-1" } }),
         ),
         (Command::ExecutionCancel(IdRef { id: "ex-1".into() }), json!({ "cmd": "execution.cancel", "args": { "id": "ex-1" } })),
     ];

@@ -123,6 +123,11 @@ impl Host {
         self.stopping.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// True when a session of this id exists and has not exited.
+    pub fn is_running(&self, session: &str) -> bool {
+        self.sessions.lock().unwrap().get(session).is_some_and(|s| s.observed() != Observed::Exited)
+    }
+
     /// True when some session is still running.
     pub fn any_running(&self) -> bool {
         self.sessions.lock().unwrap().values().any(|s| s.observed() != Observed::Exited)

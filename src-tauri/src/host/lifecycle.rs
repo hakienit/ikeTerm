@@ -4,7 +4,7 @@ use super::agentwatch::{spawn_watch, AgentWatcher};
 use super::eventlog::EventLog;
 use super::server::Server;
 use super::store::Store;
-use super::tasks::Tasks;
+use super::tasks::{Hooks, Tasks};
 use super::time::now_iso;
 use super::{transport, Host, RING_BYTES};
 use crate::host_proto::auth::{host_info_path, new_token, write_host_info, HostInfo};
@@ -77,13 +77,20 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
     let _ = std::fs::remove_file(host_info_path(&dir));
     let pid = std::process::id();
     let log = EventLog::open(&dir.join("events"), pid)?;
-    let host = Arc::new(Host::new(log.clone(), opts.ring_cap));
+    let hooks = Hooks::new(log.clone());
+    let host = Arc::new(Host::new(hooks.clone(), opts.ring_cap));
     let listener = transport::listen(&dir)?;
     let token = new_token().map_err(StartError::Io)?;
     write_host_info(&dir, &HostInfo { proto: PROTO, pid, token: token.clone(), started_at: now_iso(), version: opts.version.clone() })?;
     // The database may not open (a newer host made it, the file is damaged): the host then runs terminals without Tasks.
     let tasks = match Store::open(&dir) {
-        Ok(store) => Ok(Tasks::new(store, log.clone(), host.clone())),
+        Ok(store) => {
+            let tasks = Tasks::new(store, log.clone(), host.clone());
+            hooks.attach(&tasks);
+            // No session survived the last host: the Executions it left open are lost.
+            tasks.reconcile();
+            Ok(tasks)
+        }
         Err(e) => {
             let _ = log.append(None, "host.db_failed", json!({ "message": e }));
             Err(e)

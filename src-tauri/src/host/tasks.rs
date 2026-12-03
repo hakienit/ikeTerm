@@ -6,17 +6,50 @@
 //! (`update_execution`) are here.
 use super::eventlog::EventLog;
 use super::store::{ExecutionPatch, Store};
-use super::Host;
+use super::time::now_iso;
+use super::{valid_id, Host, Observer};
 use crate::host_proto::*;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 pub struct Tasks {
     store: Store,
     log: Arc<EventLog>,
     host: Arc<Host>,
     watchers: Mutex<Vec<Sender<Event>>>,
+    /// One `execution.start` at a time, so two for the same Task cannot both pass the "none runs" check.
+    starting: Mutex<()>,
+}
+
+/// The host's observer: the event log hears every session event as before, and the Tasks hear the two that matter to an Execution,
+/// `session.running` and `session.exited`. The Tasks need the host and the host needs this observer, so they are joined after both exist.
+pub struct Hooks {
+    log: Arc<EventLog>,
+    tasks: OnceLock<Weak<Tasks>>,
+}
+
+impl Hooks {
+    pub fn new(log: Arc<EventLog>) -> Arc<Hooks> {
+        Arc::new(Hooks { log, tasks: OnceLock::new() })
+    }
+
+    pub fn attach(&self, tasks: &Arc<Tasks>) {
+        let _ = self.tasks.set(Arc::downgrade(tasks));
+    }
+}
+
+impl Observer for Hooks {
+    fn lifecycle(&self, session: &str, kind: &str, data: Value) {
+        self.log.lifecycle(session, kind, data.clone());
+        if let Some(tasks) = self.tasks.get().and_then(Weak::upgrade) {
+            match kind {
+                "session.running" => tasks.session_running(session),
+                "session.exited" => tasks.session_exited(session, data["exitCode"].as_i64().map(|c| c as i32)),
+                _ => {}
+            }
+        }
+    }
 }
 
 fn err(code: ErrorCode, message: impl Into<String>) -> ErrorBody {
@@ -50,7 +83,7 @@ pub fn observe(desired: TaskDesired, executions: &[Execution]) -> TaskObserved {
 
 impl Tasks {
     pub fn new(store: Store, log: Arc<EventLog>, host: Arc<Host>) -> Arc<Tasks> {
-        Arc::new(Tasks { store, log, host, watchers: Mutex::new(Vec::new()) })
+        Arc::new(Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()) })
     }
 
     /// Events from now on, until the receiver is dropped.
@@ -129,6 +162,83 @@ impl Tasks {
         Ok(())
     }
 
+    /// Runs a Task: a new Execution on a new host session, made from what the Desktop built (`argv`, `cwd`, `env`) as `spawn` takes it.
+    /// A cancelled Task does not run, and a Task with an Execution that has not ended answers `exists`: a Task has one run at a time.
+    /// A Task that failed or succeeded can run again; its attempt goes up.
+    pub fn start(&self, a: &ExecutionStart) -> Result<Execution, ErrorBody> {
+        if !valid_id(&a.session) || a.cols == 0 || a.rows == 0 || a.argv.is_empty() {
+            return Err(err(ErrorCode::InvalidArgs, "a session id of letters, digits and - _ . : (1 to 128), a size above zero and a command"));
+        }
+        let _one_at_a_time = self.starting.lock().unwrap();
+        let task = self.task(&a.task)?;
+        if task.desired == TaskDesired::Cancelled {
+            return Err(err(ErrorCode::InvalidArgs, format!("task {} is cancelled", task.id)));
+        }
+        if self.store.executions_of(&task.id).map_err(from_store)?.iter().any(|e| matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running)) {
+            return Err(err(ErrorCode::Exists, format!("task {} is already running", task.id)));
+        }
+        if self.host.is_running(&a.session) {
+            return Err(err(ErrorCode::Exists, format!("session {} is running", a.session)));
+        }
+        let e = self.store.execution_create(&task.id, &a.session).map_err(from_store)?;
+        if a.claude_session.is_some() {
+            self.store.execution_update(&e.id, &ExecutionPatch { claude_session: a.claude_session.clone(), ..Default::default() }).map_err(from_store)?;
+        }
+        let started = self.execution(&e.id)?;
+        let task = self.task(&task.id)?;
+        self.announce("execution.started", &task, Some(&started));
+        self.sync_task(&task.id)?;
+        let spawn = Spawn { session: a.session.clone(), cols: a.cols, rows: a.rows, argv: a.argv.clone(), cwd: a.cwd.clone(), env: a.env.clone(), env_remove: a.env_remove.clone() };
+        if let Err(e2) = self.host.spawn(&spawn) {
+            // No session came of it: the run ends with no exit code, and the Task stands as failed.
+            let _ = self.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), ended_at: Some(now_iso()), ..Default::default() }, "execution.exited");
+            return Err(e2);
+        }
+        // `session.running` came through the hooks while `spawn` ran.
+        self.execution(&e.id)
+    }
+
+    /// The Task's `observed` follows its Executions; written and announced when it changed.
+    fn sync_task(&self, id: &str) -> Result<(), ErrorBody> {
+        let task = self.task(id)?;
+        let observed = observe(task.desired, &self.store.executions_of(id).map_err(from_store)?);
+        if observed != task.observed {
+            self.store.task_set(id, None, Some(observed)).map_err(from_store)?;
+            self.announce("task.updated", &self.task(id)?, None);
+        }
+        Ok(())
+    }
+
+    /// The session of an Execution is running.
+    fn session_running(&self, session: &str) {
+        if let Ok(Some(e)) = self.store.execution_open_on(session)
+            && e.observed == ExecutionObserved::Starting
+        {
+            let _ = self.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Running), ..Default::default() }, "execution.running");
+        }
+    }
+
+    /// The session of an Execution ended, by itself, by `kill` or by a click on its tab: the run is over with that code, and the Task
+    /// follows (0 is `succeeded`, anything else `failed`, unless the Task was cancelled).
+    fn session_exited(&self, session: &str, code: Option<i32>) {
+        if let Ok(Some(e)) = self.store.execution_open_on(session) {
+            let _ = self.update_execution(
+                &e.id,
+                &ExecutionPatch { observed: Some(ExecutionObserved::Exited), exit_code: code, ended_at: Some(now_iso()), ..Default::default() },
+                "execution.exited",
+            );
+        }
+    }
+
+    /// When the host starts: no session survived the last host, so every Execution that had not ended is `lost`. Returns how many.
+    pub fn reconcile(&self) -> usize {
+        let open = self.store.executions_open().unwrap_or_default();
+        for e in &open {
+            let _ = self.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Lost), ended_at: Some(now_iso()), ..Default::default() }, "execution.lost");
+        }
+        open.len()
+    }
+
     /// A change to an Execution (its session started, ended, was lost): written, the Task's `observed` follows, both announced.
     /// `kind` is the log word, for example `execution.exited`. Used by W4.
     pub fn update_execution(&self, id: &str, patch: &ExecutionPatch, kind: &str) -> Result<(), ErrorBody> {
@@ -138,12 +248,7 @@ impl Tasks {
         let e = self.execution(id)?;
         let task = self.task(&e.task_id)?;
         self.announce(kind, &task, Some(&e));
-        let observed = observe(task.desired, &self.store.executions_of(&task.id).map_err(from_store)?);
-        if observed != task.observed {
-            self.store.task_set(&task.id, None, Some(observed)).map_err(from_store)?;
-            self.announce("task.updated", &self.task(&task.id)?, None);
-        }
-        Ok(())
+        self.sync_task(&task.id)
     }
 }
 

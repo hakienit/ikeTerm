@@ -807,7 +807,7 @@ mod service {
             Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::NotFound),
             other => panic!("{:?}", other.map(|_| ())),
         }
-        match c.call::<Empty>(Command::ExecutionStart(ExecutionStart { task: made.task.id.clone(), session: "s".into(), cols: 80, rows: 24, argv: vec!["sh".into()], cwd: None, env: Default::default(), env_remove: vec![] })) {
+        match c.call::<Empty>(Command::ExecutionStart(ExecutionStart { task: made.task.id.clone(), session: "s".into(), cols: 80, rows: 24, argv: vec!["sh".into()], cwd: None, env: Default::default(), env_remove: vec![], claude_session: None })) {
             Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::InvalidArgs),
             other => panic!("{:?}", other.map(|_| ())),
         }
@@ -849,6 +849,151 @@ mod service {
         assert_eq!(list.sessions.len(), 1);
         let tail: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 50 })).unwrap();
         assert!(tail.events.iter().any(|e| e["type"] == "host.db_failed"));
+        open_until_down(&d, rt);
+    }
+
+    // ---- Executions (Phase 1, W4) ----
+
+    fn make_task(c: &HostClient, title: &str) -> Task {
+        c.call::<TaskOk>(Command::TaskCreate(NewTask { title: title.into(), prompt: "the secret prompt".into(), cwd: "/tmp".into(), repo: None, legacy: None })).unwrap().task
+    }
+
+    fn start_run(c: &HostClient, task: &str, session: &str, argv: Vec<String>) -> Result<Execution, ClientError> {
+        c.call::<ExecutionOk>(Command::ExecutionStart(ExecutionStart {
+            task: task.into(),
+            session: session.into(),
+            cols: 80,
+            rows: 24,
+            argv,
+            cwd: None,
+            env: Default::default(),
+            env_remove: vec![],
+            claude_session: Some("claude-1".into()),
+        }))
+        .map(|o| o.execution)
+    }
+
+    fn state_of(c: &HostClient, task: &str) -> (TaskObserved, Vec<(u32, ExecutionObserved, Option<i32>)>) {
+        let g: TaskWithExecutions = c.call(Command::TaskGet(IdRef { id: task.into() })).unwrap();
+        (g.task.observed, g.executions.iter().map(|e| (e.attempt, e.observed, e.exit_code)).collect())
+    }
+
+    fn exits_with(code: i32) -> Vec<String> {
+        let c = code.to_string();
+        on(&["sh", "-c", &format!("exit {c}")], &["powershell", "-NoProfile", "-Command", &format!("exit {c}")])
+    }
+
+    fn failed(r: Result<Execution, ClientError>) -> ErrorCode {
+        match r {
+            Err(ClientError::Failed(e)) => e.code,
+            other => panic!("expected a refusal, got {:?}", other.map(|e| e.id)),
+        }
+    }
+
+    #[test]
+    fn a_task_runs_on_a_host_session_and_follows_its_exit_code_and_runs_again() {
+        let d = dir("run");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        assert_eq!(c.hello.caps, [CAP_TASKS]);
+        let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
+        let t = make_task(&c, "Fix");
+        let e = start_run(&c, &t.id, "run-1", exits_with(0)).unwrap();
+        assert_eq!((e.attempt, e.session.as_str(), e.claude_session.as_deref()), (1, "run-1", Some("claude-1")));
+        wait_until(15, "the first run to end", || state_of(&c, &t.id).0 == TaskObserved::Succeeded);
+        assert_eq!(state_of(&c, &t.id).1, [(1, ExecutionObserved::Exited, Some(0))]);
+        // run again: a new Execution, the Task is running, then failed by the exit code
+        let e2 = start_run(&c, &t.id, "run-2", exits_with(3)).unwrap();
+        assert_eq!(e2.attempt, 2);
+        wait_until(15, "the second run to end", || state_of(&c, &t.id).0 == TaskObserved::Failed);
+        assert_eq!(state_of(&c, &t.id).1, [(1, ExecutionObserved::Exited, Some(0)), (2, ExecutionObserved::Exited, Some(3))]);
+        let kinds = task_kinds(&c, 40, 1);
+        for k in ["execution.started", "execution.running", "execution.exited", "task.updated"] {
+            assert!(kinds.iter().any(|x| x == k), "{k} in {kinds:?}");
+        }
+        let tail: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 500 })).unwrap();
+        assert!(!serde_json::to_string(&tail.events).unwrap().contains("the secret prompt"));
+        open_until_down_keep(&d, rt);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_task_has_one_run_at_a_time_and_a_cancelled_task_does_not_run() {
+        let d = dir("one-run");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let t = make_task(&c, "Long");
+        let e = start_run(&c, &t.id, "long-1", ticker()).unwrap();
+        wait_until(15, "the run to be running", || state_of(&c, &t.id).1.first().is_some_and(|r| r.1 == ExecutionObserved::Running));
+        // a second start, on the same or another session, is refused; so is a session that is taken
+        assert_eq!(failed(start_run(&c, &t.id, "long-2", ticker())), ErrorCode::Exists);
+        let other = make_task(&c, "Other");
+        assert_eq!(failed(start_run(&c, &other.id, "long-1", ticker())), ErrorCode::Exists);
+        assert_eq!(state_of(&c, &other.id), (TaskObserved::New, vec![]), "a refused start leaves nothing behind");
+        assert_eq!(failed(start_run(&c, "tk-nope", "x", ticker())), ErrorCode::NotFound);
+        assert_eq!(failed(start_run(&c, &t.id, "bad id!", ticker())), ErrorCode::InvalidArgs);
+        // cancelling the Task stops the run; the Task stays cancelled when the session ends
+        let _: Empty = c.call(Command::TaskCancel(IdRef { id: t.id.clone() })).unwrap();
+        wait_until(20, "the session to end", || state_of(&c, &t.id).1.first().is_some_and(|r| r.1 == ExecutionObserved::Exited));
+        assert_eq!(state_of(&c, &t.id).0, TaskObserved::Cancelled);
+        assert_eq!(failed(start_run(&c, &t.id, "long-3", ticker())), ErrorCode::InvalidArgs);
+        let _ = e;
+        open_until_down(&d, rt);
+    }
+
+    #[test]
+    fn a_session_that_cannot_start_ends_its_run_and_fails_the_task() {
+        let d = dir("nospawn");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let t = make_task(&c, "Nothing to run");
+        assert_eq!(failed(start_run(&c, &t.id, "no-1", vec!["/no/such/program-iketerm".into()])), ErrorCode::SpawnFailed);
+        assert_eq!(state_of(&c, &t.id), (TaskObserved::Failed, vec![(1, ExecutionObserved::Exited, None)]));
+        // the Task can run again
+        assert!(start_run(&c, &t.id, "no-2", exits_with(0)).is_ok());
+        wait_until(15, "the rerun to end", || state_of(&c, &t.id).0 == TaskObserved::Succeeded);
+        open_until_down(&d, rt);
+    }
+
+    #[test]
+    fn a_session_killed_by_hand_ends_its_run_and_fails_the_task() {
+        let d = dir("byhand");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let t = make_task(&c, "Closed tab");
+        start_run(&c, &t.id, "hand-1", ticker()).unwrap();
+        wait_until(15, "the run to be running", || state_of(&c, &t.id).0 == TaskObserved::Running);
+        let _: Empty = c.call(Command::Kill(SessionRef { session: "hand-1".into() })).unwrap();
+        wait_until(20, "the run to end", || state_of(&c, &t.id).0 == TaskObserved::Failed);
+        assert_eq!(state_of(&c, &t.id).1[0].1, ExecutionObserved::Exited);
+        open_until_down(&d, rt);
+    }
+
+    #[test]
+    fn a_host_that_starts_again_marks_the_runs_the_last_one_left_open_as_lost() {
+        let d = dir("lost");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let t = make_task(&c, "Cut off");
+        start_run(&c, &t.id, "lost-1", ticker()).unwrap();
+        wait_until(15, "the run to be running", || state_of(&c, &t.id).0 == TaskObserved::Running);
+        drop(c);
+        // the host dies with its sessions; what it wrote stays
+        rt.stop();
+        rt.wait();
+        {
+            // the old host recorded the exit as it stopped its sessions; put the run back as it would be after a crash
+            let db = rusqlite::Connection::open(d.join("host.db")).unwrap();
+            db.execute("UPDATE executions SET observed = 'running', exit_code = NULL, ended_at = NULL", []).unwrap();
+            db.execute("UPDATE tasks SET observed = 'running'", []).unwrap();
+        }
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        assert_eq!(state_of(&c, &t.id), (TaskObserved::Failed, vec![(1, ExecutionObserved::Lost, None)]));
+        let tail: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 500 })).unwrap();
+        assert!(tail.events.iter().any(|e| e["type"] == "execution.lost"));
+        // and it runs again
+        assert!(start_run(&c, &t.id, "lost-2", exits_with(0)).is_ok());
         open_until_down(&d, rt);
     }
 }

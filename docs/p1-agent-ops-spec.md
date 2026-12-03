@@ -123,5 +123,13 @@ Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → W7. Mỗi gói: tạo tick
 - **Chạy lại** (W4): Task `failed` hoặc `succeeded` vẫn `execution.start` được (Execution mới, `attempt` tăng, Task về `running`). Chỉ Task `cancelled` bị chặn.
 - **Event log:** `task.*` và `execution.*` ghi id, trạng thái, tiêu đề; không ghi `prompt`. Loại: `task.created`, `task.updated` (observed đổi), `task.cancelled`, `execution.stop_requested`, và (W4) `execution.started/running/exited/lost`.
 - **DB không mở được** (host mới hơn tạo, tệp hỏng): host vẫn chạy terminal, ghi `host.db_failed` vào log, mọi lệnh Task trả `invalid_args` kèm lý do.
-- **`caps: ["tasks"]`** chỉ bật ở W4, khi `execution.start` đã chạy. Đến lúc đó `execution.start` trả `invalid_args`.
+- **`caps: ["tasks"]`** bật ở W4, cùng lúc `execution.start` chạy được (host có kho Task mở được).
+
+## 12. Quyết định thêm khi làm W4 (hỏi người dùng 2026-12-03)
+
+- **Đưa prompt tới Claude:** Desktop dựng `argv` (claude kèm prompt), chạy tương tác như tab thường. Host không biết Claude là gì. Vì vậy "xong" suy từ mã thoát chỉ gần đúng: Claude tương tác thoát 0 khi người dùng đóng nó.
+- **Phiên bị kill tay** (đóng tab) không qua `execution.cancel`: Execution `exited` với mã thoát của phiên, Task theo luật mã thoát (khác 0 là `failed`).
+- **Host khởi động lại:** mọi Execution còn `starting` hay `running` thành `lost` (ghi `execution.lost`), Task `failed`, chạy lại được. Host dừng êm làm phiên chết, nên Execution đó thường được ghi `exited` kèm mã thoát, không phải `lost`; `lost` chỉ cho host sập.
+- **`execution.start`:** từ chối khi Task đã `cancelled` (`invalid_args`), khi Task còn Execution chưa kết thúc hoặc phiên cùng tên đang chạy (`exists`), khi id phiên sai hay `argv` rỗng (`invalid_args`). Từ chối thì không để lại Execution nào. Nếu host không dựng được phiên (`spawn_failed`), Execution kết thúc không mã thoát và Task `failed`.
+- **`claudeSession`** (tuỳ chọn) trong `execution.start`: Desktop gửi id phiên Claude, host giữ trên Execution để `--resume` sau này.
 

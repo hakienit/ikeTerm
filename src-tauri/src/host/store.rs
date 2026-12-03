@@ -236,6 +236,18 @@ impl Store {
         rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
+    /// The Execution that has not ended and runs on `session`, if any.
+    pub fn execution_open_on(&self, session: &str) -> Result<Option<Execution>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row(
+            &format!("{EXECUTION_SELECT} WHERE session = ?1 AND observed IN ('starting', 'running') ORDER BY started_at DESC LIMIT 1"),
+            [session],
+            execution_row,
+        )
+        .optional()
+        .map_err(db_err)
+    }
+
     /// Applies the patch; false when there is no such Execution.
     pub fn execution_update(&self, id: &str, p: &ExecutionPatch) -> Result<bool, String> {
         let n = self
