@@ -296,6 +296,7 @@ fn sample_task() -> Task {
         created_at: "2026-12-03T09:00:00Z".into(),
         updated_at: "2026-12-03T09:00:00Z".into(),
         legacy: Some(Legacy { kind: "card".into(), id: "c1".into() }),
+        grant: None,
     }
 }
 
@@ -303,7 +304,7 @@ fn sample_task() -> Task {
 fn the_task_commands_have_the_wire_shape_of_the_spec_and_come_back_equal() {
     let cases = [
         (
-            Command::TaskCreate(NewTask { title: "t".into(), prompt: "p".into(), cwd: "/r".into(), repo: None, legacy: None }),
+            Command::TaskCreate(NewTask { title: "t".into(), prompt: "p".into(), cwd: "/r".into(), repo: None, legacy: None, grant: None }),
             json!({ "cmd": "task.create", "args": { "title": "t", "prompt": "p", "cwd": "/r", "repo": null, "legacy": null } }),
         ),
         (Command::TaskGet(IdRef { id: "tk-1".into() }), json!({ "cmd": "task.get", "args": { "id": "tk-1" } })),
@@ -380,8 +381,50 @@ fn a_task_and_its_execution_are_camel_case_on_the_wire() {
 }
 
 #[test]
+fn a_grant_and_the_gate_commands_have_their_wire_shape_and_an_older_task_reads_without_a_grant() {
+    let grant = Grant {
+        runtimes: vec!["claude".into()],
+        modes: vec![RunMode::Headless],
+        model: Some("m".into()),
+        permission_modes: vec!["plan".into()],
+        allow: vec!["Read".into()],
+        deny: vec!["Bash".into()],
+        limits: LimitsArg { max_turns: Some(3), max_budget_usd: Some(0.5), max_seconds: Some(60) },
+        dirs: vec!["/x".into()],
+        gates: vec![GateKind::BeforeRun, GateKind::AfterResult],
+    };
+    let new = Command::TaskCreate(NewTask { title: "t".into(), prompt: "p".into(), cwd: "/r".into(), repo: None, legacy: None, grant: Some(grant.clone()) });
+    let w = serde_json::to_value(&new).unwrap();
+    assert_eq!(
+        w["args"]["grant"],
+        json!({
+            "runtimes": ["claude"], "modes": ["headless"], "model": "m", "permissionModes": ["plan"], "allow": ["Read"], "deny": ["Bash"],
+            "limits": { "maxTurns": 3, "maxBudgetUsd": 0.5, "maxSeconds": 60 }, "dirs": ["/x"], "gates": ["before_run", "after_result"]
+        })
+    );
+    assert_eq!(serde_json::from_value::<Command>(w).unwrap(), new);
+    // an empty grant is all defaults, and no grant is no key
+    assert_eq!(serde_json::from_value::<Grant>(json!({})).unwrap(), Grant::default());
+    assert!(serde_json::to_value(Command::TaskCreate(NewTask { title: "t".into(), prompt: "p".into(), cwd: "/r".into(), repo: None, legacy: None, grant: None })).unwrap()["args"].get("grant").is_none());
+    // a Task from a host or a database from before has no `grant`
+    let mut t = serde_json::to_value(sample_task()).unwrap();
+    t.as_object_mut().unwrap().remove("grant");
+    assert_eq!(serde_json::from_value::<Task>(t).unwrap().grant, None);
+    let list = Command::GateList(GateList { task: Some("tk-1".into()), state: Some(GateState::Pending), limit: None });
+    assert_eq!(serde_json::to_value(&list).unwrap(), json!({ "cmd": "gate.list", "args": { "task": "tk-1", "state": "pending", "limit": null } }));
+    let decide = Command::GateDecide(GateDecide { id: "gt-1".into(), approve: false });
+    assert_eq!(serde_json::to_value(&decide).unwrap(), json!({ "cmd": "gate.decide", "args": { "id": "gt-1", "approve": false } }));
+    assert_eq!(serde_json::to_value(ErrorCode::GateRequired).unwrap(), "gate_required");
+    assert_eq!(serde_json::to_value(ErrorCode::Forbidden).unwrap(), "forbidden");
+    // a push from a host of before reads without a gate; one with a gate carries it
+    let old = json!({ "t": "evt", "type": "task_event", "kind": "task.created", "task": serde_json::to_value(sample_task()).unwrap(), "execution": null });
+    let Frame::Evt(Event::TaskEvent { gate, .. }) = serde_json::from_value(old).unwrap() else { panic!("not a task event") };
+    assert!(gate.is_none());
+}
+
+#[test]
 fn a_task_event_is_pushed_with_its_kind_and_the_execution_it_is_about() {
-    let evt = Frame::Evt(Event::TaskEvent { kind: "task.created".into(), task: Box::new(sample_task()), execution: None });
+    let evt = Frame::Evt(Event::TaskEvent { kind: "task.created".into(), task: Box::new(sample_task()), execution: None, gate: None });
     let w = wire(&evt);
     assert_eq!((w["t"].as_str(), w["type"].as_str(), w["kind"].as_str()), (Some("evt"), Some("task_event"), Some("task.created")));
     assert_eq!(w["task"]["id"], "tk-0123456789ab");

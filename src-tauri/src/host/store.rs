@@ -58,7 +58,23 @@ const MIGRATIONS: &[&str] = &["
  ALTER TABLE executions ADD COLUMN failure TEXT;
  ALTER TABLE executions ADD COLUMN limit_kind TEXT;
  ALTER TABLE executions ADD COLUMN limit_resets_at TEXT;
- ALTER TABLE executions ADD COLUMN run_phase TEXT;"];
+ ALTER TABLE executions ADD COLUMN run_phase TEXT;",
+// Phase 3: the ceiling a Task was given (JSON), and the gates. A Task has at most one `before_run` gate, an Execution at most one
+// `after_result` gate: the indexes keep it so, even when two clients ask at once.
+"ALTER TABLE tasks ADD COLUMN grant_json TEXT;
+ CREATE TABLE gates (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    kind TEXT NOT NULL,
+    state TEXT NOT NULL,
+    execution_id TEXT,
+    created_at TEXT NOT NULL,
+    decided_at TEXT,
+    decided_by TEXT
+ );
+ CREATE INDEX gates_task ON gates(task_id);
+ CREATE UNIQUE INDEX gates_before_run ON gates(task_id) WHERE kind = 'before_run';
+ CREATE UNIQUE INDEX gates_after_result ON gates(execution_id) WHERE kind = 'after_result';"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -163,6 +179,9 @@ impl Store {
         {
             return Err("legacy must be a card or a job with an id".into());
         }
+        if let Some(g) = &new.grant {
+            crate::host::grant::validate(g)?;
+        }
         let now = now_iso();
         let task = Task {
             id: new_id("tk")?,
@@ -175,13 +194,15 @@ impl Store {
             created_at: now.clone(),
             updated_at: now,
             legacy: new.legacy.clone(),
+            grant: new.grant.clone(),
         };
+        let grant_json = task.grant.as_ref().map(|g| serde_json::to_string(g).map_err(|e| format!("grant: {e}"))).transpose()?;
         self.conn
             .lock()
             .unwrap()
             .execute(
-                "INSERT INTO tasks (id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                "INSERT INTO tasks (id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     task.id,
                     task.title,
@@ -193,7 +214,8 @@ impl Store {
                     task.created_at,
                     task.updated_at,
                     task.legacy.as_ref().map(|l| &l.kind),
-                    task.legacy.as_ref().map(|l| &l.id)
+                    task.legacy.as_ref().map(|l| &l.id),
+                    grant_json
                 ],
             )
             .map_err(db_err)?;
@@ -377,9 +399,56 @@ impl Store {
             .map_err(db_err)?;
         Ok(n > 0)
     }
+
+    /// The gate of `kind` for the Task (for `after_result`, for the Execution), made `pending` when there is none. The bool is true when
+    /// this call made it. One per Task for `before_run` and one per Execution for `after_result`, whoever asks.
+    pub fn gate_ensure(&self, task_id: &str, kind: GateKind, execution: Option<&str>) -> Result<(Gate, bool), String> {
+        let c = self.conn.lock().unwrap();
+        let made = c
+            .execute(
+                "INSERT OR IGNORE INTO gates (id, task_id, kind, state, execution_id, created_at) VALUES (?1, ?2, ?3, 'pending', ?4, ?5)",
+                params![new_id("gt")?, task_id, kind.as_str(), execution, now_iso()],
+            )
+            .map_err(db_err)?;
+        let gate = c
+            .query_row(
+                &format!("{GATE_SELECT} WHERE task_id = ?1 AND kind = ?2 AND execution_id IS ?3"),
+                params![task_id, kind.as_str(), execution],
+                gate_row,
+            )
+            .map_err(db_err)?;
+        Ok((gate, made > 0))
+    }
+
+    pub fn gate_get(&self, id: &str) -> Result<Option<Gate>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row(&format!("{GATE_SELECT} WHERE id = ?1"), [id], gate_row).optional().map_err(db_err)
+    }
+
+    /// Newest first.
+    pub fn gates_list(&self, task: Option<&str>, state: Option<GateState>, limit: u32) -> Result<Vec<Gate>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(&format!("{GATE_SELECT} WHERE (?1 IS NULL OR task_id = ?1) AND (?2 IS NULL OR state = ?2) ORDER BY rowid DESC LIMIT ?3"))
+            .map_err(db_err)?;
+        let rows = st.query_map(params![task, state.map(|s| s.as_str()), limit.clamp(1, 500)], gate_row).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// Decides a gate that is still pending; false when it is not (decided already, or not there). A decision is final.
+    pub fn gate_decide(&self, id: &str, state: GateState, by: &str) -> Result<bool, String> {
+        let n = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE gates SET state = ?2, decided_at = ?3, decided_by = ?4 WHERE id = ?1 AND state = 'pending'", params![id, state.as_str(), now_iso(), by])
+            .map_err(db_err)?;
+        Ok(n > 0)
+    }
 }
 
-const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id FROM tasks";
+const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json FROM tasks";
+const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by FROM gates";
 const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
     runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied,
     outcome, failure, limit_kind, limit_resets_at, run_phase FROM executions";
@@ -409,6 +478,24 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
         legacy: kind.zip(id).map(|(kind, id)| Legacy { kind, id }),
+        // A grant that cannot be read is an error, never "no grant": a Task must not lose its ceiling.
+        grant: r
+            .get::<_, Option<String>>(11)?
+            .map(|j| serde_json::from_str(&j).map_err(|e| rusqlite::Error::FromSqlConversionFailure(11, rusqlite::types::Type::Text, e.into())))
+            .transpose()?,
+    })
+}
+
+fn gate_row(r: &Row) -> rusqlite::Result<Gate> {
+    Ok(Gate {
+        id: r.get(0)?,
+        task_id: r.get(1)?,
+        kind: word(r, 2, GateKind::parse)?,
+        state: word(r, 3, GateState::parse)?,
+        execution: r.get(4)?,
+        created_at: r.get(5)?,
+        decided_at: r.get(6)?,
+        decided_by: r.get(7)?,
     })
 }
 
@@ -451,7 +538,7 @@ mod tests {
     }
 
     fn new_task(title: &str) -> NewTask {
-        NewTask { title: title.into(), prompt: "do it".into(), cwd: "/tmp/repo".into(), repo: None, legacy: None }
+        NewTask { title: title.into(), prompt: "do it".into(), cwd: "/tmp/repo".into(), repo: None, legacy: None, grant: None }
     }
 
     #[test]
@@ -706,6 +793,63 @@ mod tests {
         let d = dir("mode");
         drop(Store::open(&d).unwrap());
         assert_eq!(std::fs::metadata(db_path(&d)).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn a_database_of_phase_two_is_brought_to_phase_three_with_its_tasks_unchanged_and_without_a_grant() {
+        let d = dir("phase2");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for m in &MIGRATIONS[..4] {
+                c.execute_batch(m).unwrap();
+            }
+            c.pragma_update(None, "user_version", 4).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-1', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+        }
+        let s = Store::open(&d).unwrap();
+        let t = s.task_get("tk-1").unwrap().unwrap();
+        assert_eq!((t.title.as_str(), t.grant), ("t", None), "an old Task has no ceiling: it runs as before");
+        assert!(s.gates_list(None, None, 10).unwrap().is_empty());
+        let v: usize = Connection::open(db_path(&d)).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, MIGRATIONS.len());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_grant_is_kept_as_given_and_one_that_cannot_be_read_is_an_error_not_no_grant() {
+        let d = dir("grant");
+        let s = Store::open(&d).unwrap();
+        let g = Grant { deny: vec!["Bash".into()], gates: vec![GateKind::BeforeRun], dirs: vec!["/x".into()], ..Default::default() };
+        let t = s.task_create(&NewTask { grant: Some(g.clone()), ..new_task("a") }).unwrap();
+        assert_eq!(s.task_get(&t.id).unwrap().unwrap().grant, Some(g));
+        assert!(s.task_create(&NewTask { grant: Some(Grant { permission_modes: vec!["bypassPermissions".into()], ..Default::default() }), ..new_task("b") }).is_err());
+        // damaged by hand: the Task is not read, so it cannot run without its ceiling
+        Connection::open(db_path(&d)).unwrap().execute("UPDATE tasks SET grant_json = '{not json' WHERE id = ?1", [&t.id]).unwrap();
+        assert!(s.task_get(&t.id).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_gate_is_one_per_task_for_before_run_and_one_per_execution_for_after_result_and_a_decision_is_final() {
+        let d = dir("gates");
+        let s = Store::open(&d).unwrap();
+        let t = s.task_create(&new_task("a")).unwrap();
+        let (g, made) = s.gate_ensure(&t.id, GateKind::BeforeRun, None).unwrap();
+        assert!(made && g.state == GateState::Pending && g.execution.is_none());
+        let (again, made) = s.gate_ensure(&t.id, GateKind::BeforeRun, None).unwrap();
+        assert!(!made && again.id == g.id, "a second ask finds the same gate");
+        let (a1, m1) = s.gate_ensure(&t.id, GateKind::AfterResult, Some("ex-1")).unwrap();
+        let (a2, m2) = s.gate_ensure(&t.id, GateKind::AfterResult, Some("ex-2")).unwrap();
+        let (a1b, m1b) = s.gate_ensure(&t.id, GateKind::AfterResult, Some("ex-1")).unwrap();
+        assert!(m1 && m2 && !m1b && a1.id != a2.id && a1.id == a1b.id);
+        assert!(s.gate_ensure("tk-none", GateKind::BeforeRun, None).is_err(), "a gate needs its Task");
+        assert!(s.gate_decide(&g.id, GateState::Approved, "desktop").unwrap());
+        assert!(!s.gate_decide(&g.id, GateState::Rejected, "desktop").unwrap(), "final");
+        let got = s.gate_get(&g.id).unwrap().unwrap();
+        assert_eq!((got.state, got.decided_by.as_deref()), (GateState::Approved, Some("desktop")));
+        assert!(!s.gate_decide("gt-none", GateState::Approved, "desktop").unwrap());
+        assert_eq!(s.gates_list(Some(&t.id), Some(GateState::Pending), 10).unwrap().len(), 2);
+        assert_eq!(s.gates_list(None, None, 10).unwrap().len(), 3);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -79,7 +79,7 @@ impl LinkCore {
                 Ok(Event::Exit { session, .. }) => self.emit.emit(&format!("pty-exit:{session}"), Value::Null),
                 Ok(Event::State { session, desired, observed }) => self.emit.emit(&format!("pty-state:{session}"), json!({ "desired": desired, "observed": observed })),
                 Ok(Event::Host { .. }) => self.emit.emit("host-stopping", Value::Null),
-                Ok(Event::TaskEvent { kind, task, execution }) => self.emit.emit("task-event", json!({ "kind": kind, "task": task, "execution": execution })),
+                Ok(Event::TaskEvent { kind, task, execution, gate }) => self.emit.emit("task-event", json!({ "kind": kind, "task": task, "execution": execution, "gate": gate })),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     self.lost.store(true, Ordering::Relaxed);
@@ -359,7 +359,7 @@ pub fn host_status(link: State<HostLink>) -> HostStatus {
 /// The Task commands of the page. Each answers with the host's reason when there is no host, or when it has no Tasks.
 #[tauri::command]
 pub fn task_create(link: State<HostLink>, title: String, prompt: String, cwd: String, repo: Option<String>, legacy: Option<Legacy>) -> Result<Task, String> {
-    link.connected()?.task_create(NewTask { title, prompt, cwd, repo, legacy })
+    link.connected()?.task_create(NewTask { title, prompt, cwd, repo, legacy, grant: None })
 }
 
 #[tauri::command]
@@ -610,7 +610,7 @@ mod tests {
     }
 
     fn new_task(title: &str) -> NewTask {
-        NewTask { title: title.into(), prompt: "p".into(), cwd: "/tmp".into(), repo: None, legacy: None }
+        NewTask { title: title.into(), prompt: "p".into(), cwd: "/tmp".into(), repo: None, legacy: None, grant: None }
     }
 
     fn task_events(page: &Page) -> Vec<(String, Value)> {

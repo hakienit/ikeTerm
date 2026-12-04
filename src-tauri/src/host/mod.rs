@@ -9,6 +9,7 @@ pub mod detach;
 pub mod lifecycle;
 pub mod server;
 pub mod eventlog;
+pub mod grant;
 pub mod replay;
 pub mod runtime;
 pub use lifecycle::run_cli;

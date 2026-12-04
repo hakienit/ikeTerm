@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use super::task::{Execution, NewTask, RunMode, Task, TaskObserved};
+use super::task::{Execution, Gate, GateState, NewTask, RunMode, Task, TaskObserved};
 use std::collections::BTreeMap;
 
 /// Protocol version. A change of meaning of a command or a removed field raises it; an added optional field does not.
@@ -71,12 +71,22 @@ pub enum Command {
     /// A hook of a runtime running in a terminal tells the host what the runtime is doing (Phase 2, W4). Sent by `iketerm --adapter-hook`.
     #[serde(rename = "runtime.event")]
     RuntimeEvent(RuntimeEventArgs),
+    /// Gates (Phase 3). A host offers them when `hello` lists the cap "delegation".
+    #[serde(rename = "gate.list")]
+    GateList(GateList),
+    /// Only a client that said `desktop` in its `hello` is heard.
+    #[serde(rename = "gate.decide")]
+    GateDecide(GateDecide),
 }
 
 /// The cap a host lists in `hello` when it handles the Task commands.
 pub const CAP_TASKS: &str = "tasks";
 /// The cap of a host that runs Executions through runtime adapters (`execution.start` with a `runtime`), and lists them in `hello`.
 pub const CAP_RUNTIME: &str = "runtime";
+/// The cap of a host that holds Grants and Gates (Phase 3).
+pub const CAP_DELEGATION: &str = "delegation";
+/// The `client` of a `hello` that may decide a Gate.
+pub const CLIENT_DESKTOP: &str = "desktop";
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct Empty {}
@@ -239,6 +249,33 @@ pub struct ExecutionStart {
     pub account: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GateList {
+    #[serde(default)]
+    pub task: Option<String>,
+    #[serde(default)]
+    pub state: Option<GateState>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct GateDecide {
+    pub id: String,
+    pub approve: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct GateListOk {
+    pub gates: Vec<Gate>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct GateOk {
+    pub gate: Gate,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct TaskOk {
     pub task: Task,
@@ -320,6 +357,10 @@ pub enum ErrorCode {
     SpawnFailed,
     HostStopping,
     Internal,
+    /// A run waits for a Gate the user has not approved (or rejected).
+    GateRequired,
+    /// The client may not do this (a Gate is decided by the Desktop only).
+    Forbidden,
 }
 
 /// An error. `message` is for people and never holds a secret; `hostProto` is set with `proto_mismatch`.
@@ -344,7 +385,14 @@ pub enum Event {
     Host { state: HostState },
     /// A Task or an Execution changed; sent to a client that asked `task.watch`. `kind` is the event log's word, for example
     /// `task.created` or `execution.exited`. `execution` is set for the `execution.*` kinds.
-    TaskEvent { kind: String, task: Box<Task>, execution: Option<Box<Execution>> },
+    TaskEvent {
+        kind: String,
+        task: Box<Task>,
+        execution: Option<Box<Execution>>,
+        /// For `gate.created` and `gate.decided`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gate: Option<Box<Gate>>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

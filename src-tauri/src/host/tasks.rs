@@ -6,6 +6,7 @@
 //! (`update_execution`) are here.
 use super::eventlog::EventLog;
 use super::runtime::{HookEvent, Limits, Outcome, Permissions, Registry, RegistryOptions, RunEvent, RunHandle, RunRequest, RunSink, RunState, RuntimeError};
+use super::grant::{self, Effective};
 use super::store::{ExecutionPatch, Store};
 use super::time::now_iso;
 use super::{valid_id, Host, Observer};
@@ -89,9 +90,11 @@ fn err(code: ErrorCode, message: impl Into<String>) -> ErrorBody {
     ErrorBody { code, message: message.into(), host_proto: None }
 }
 
-/// A Task as `task.list` and the pushes show it: the prompt is left out (it can be 128 KiB, and a list of fifty would pass the 1 MiB frame).
+/// A Task as `task.list` and the pushes show it: the prompt is left out (it can be 128 KiB, and a list of fifty would pass the 1 MiB frame),
+/// and so is the grant (up to 4 KiB: `task.get` has it).
 fn without_prompt(mut t: Task) -> Task {
     t.prompt = String::new();
+    t.grant = None;
     t
 }
 
@@ -176,7 +179,7 @@ impl Tasks {
         }
         let _ = self.log.append(execution.map(|e| e.session.as_str()), kind, data);
         // Without the prompt: it can be large, and a push goes to every watcher; `task.get` has it.
-        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: execution.cloned().map(|e| Box::new(without_result(e))) };
+        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: execution.cloned().map(|e| Box::new(without_result(e))), gate: None };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
     }
 
@@ -191,16 +194,24 @@ impl Tasks {
     /// Makes a Task. One made for a card or job of the Desktop's files (`legacy`) is made once: asking again for the same link gives the
     /// Task already made, so a ticket given twice is one Task.
     pub fn create(&self, new: &NewTask) -> Result<Task, ErrorBody> {
+        // A grant is fixed when the Task is made, so a Task found for the link must hold the grant that is asked: otherwise it would run
+        // under another ceiling than the one the asker thinks it has.
+        let same_grant = |found: Task| -> Result<Task, ErrorBody> {
+            if new.grant.is_some() && found.grant != new.grant {
+                return Err(err(ErrorCode::Exists, format!("task {} already stands for this link with another grant (a grant is not changed)", found.id)));
+            }
+            Ok(found)
+        };
         if let Some(l) = &new.legacy
             && let Some(found) = self.store.task_by_legacy(l).map_err(from_store)?
         {
-            return Ok(found);
+            return same_grant(found);
         }
         let task = match self.store.task_create(new) {
             Ok(task) => task,
             // Another client made the Task for this link between the look and the insert: that one is the Task, and it announced itself.
             Err(e) => match new.legacy.as_ref().map(|l| self.store.task_by_legacy(l)) {
-                Some(Ok(Some(found))) => return Ok(found),
+                Some(Ok(Some(found))) => return same_grant(found),
                 _ => return Err(from_store(e)),
             },
         };
@@ -312,6 +323,7 @@ impl Tasks {
         }
         let _one_at_a_time = self.starting.lock().unwrap();
         let task = self.startable(&a.task)?;
+        self.admit(&task, a, "terminal", RunMode::Terminal)?;
         // A session that ended but whose end is not yet recorded on its run still has an open run: the id is not free.
         if self.host.is_running(session) || self.store.execution_open_on(session).map_err(from_store)?.is_some() {
             return Err(err(ErrorCode::Exists, format!("session {session} is running")));
@@ -336,6 +348,69 @@ impl Tasks {
         }
         // `session.running` came through the hooks while `spawn` ran.
         self.execution(&e.id)
+    }
+
+    /// A run is let through when the Task's grant allows it and its `before_run` gate, if the grant has one, is approved. Without a grant
+    /// there is nothing to check. The refusal says why; a gate that is not there yet is made (once) and announced.
+    fn admit(&self, task: &Task, a: &ExecutionStart, runtime: &str, mode: RunMode) -> Result<Option<Effective>, ErrorBody> {
+        let Some(g) = &task.grant else { return Ok(None) };
+        let effective = grant::compose(task, g, a, runtime, mode).map_err(|m| err(ErrorCode::InvalidArgs, m))?;
+        if g.gates.contains(&GateKind::BeforeRun) {
+            let (gate, made) = self.store.gate_ensure(&task.id, GateKind::BeforeRun, None).map_err(from_store)?;
+            if made {
+                self.announce_gate("gate.created", task, &gate);
+            }
+            match gate.state {
+                GateState::Approved => {}
+                GateState::Pending => return Err(err(ErrorCode::GateRequired, format!("task {} waits for the gate {} (the user has not decided)", task.id, gate.id))),
+                GateState::Rejected => return Err(err(ErrorCode::GateRequired, format!("the user rejected the gate {} of task {}", gate.id, task.id))),
+            }
+        }
+        Ok(Some(effective))
+    }
+
+    /// The gates of a Task or of the host, newest first.
+    pub fn gate_list(&self, q: &GateList) -> Result<Vec<Gate>, ErrorBody> {
+        self.store.gates_list(q.task.as_deref(), q.state, q.limit.unwrap_or(100)).map_err(from_store)
+    }
+
+    /// The user decides a pending gate. Only a client that said `desktop` in its `hello` may: `client` is what the connection said. A decision
+    /// is final. The log has the gate, the state and the client name, nothing the user wrote.
+    pub fn gate_decide(&self, a: &GateDecide, client: &str) -> Result<Gate, ErrorBody> {
+        if client != CLIENT_DESKTOP {
+            return Err(err(ErrorCode::Forbidden, "a gate is decided from the Desktop"));
+        }
+        let gate = self.store.gate_get(&a.id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no gate {}", a.id)))?;
+        let state = if a.approve { GateState::Approved } else { GateState::Rejected };
+        if !self.store.gate_decide(&gate.id, state, client).map_err(from_store)? {
+            return Err(err(ErrorCode::Exists, format!("gate {} is decided already", gate.id)));
+        }
+        let gate = self.store.gate_get(&gate.id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::Internal, "host.db: the gate is gone"))?;
+        self.announce_gate("gate.decided", &self.task(&gate.task_id)?, &gate);
+        Ok(gate)
+    }
+
+    fn announce_gate(&self, kind: &str, task: &Task, gate: &Gate) {
+        let data = json!({
+            "task": task.id, "title": task.title,
+            "gate": { "id": gate.id, "kind": gate.kind, "state": gate.state, "execution": gate.execution, "decidedBy": gate.decided_by },
+        });
+        let _ = self.log.append(None, kind, data);
+        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: Some(Box::new(gate.clone())) };
+        self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
+    }
+
+    /// A run that succeeded under a grant with an `after_result` gate leaves that gate pending. It is only recorded: nothing in this
+    /// host waits for it (the orchestrator of W3 holds the steps that depend on it).
+    fn after_result(&self, task: &Task, e: &Execution) {
+        let succeeded = e.observed == ExecutionObserved::Exited && (e.outcome == Some(RunOutcome::Succeeded) || (e.outcome.is_none() && e.exit_code == Some(0)));
+        if succeeded
+            && task.desired == TaskDesired::Active
+            && task.grant.as_ref().is_some_and(|g| g.gates.contains(&GateKind::AfterResult))
+            && let Ok((gate, true)) = self.store.gate_ensure(&task.id, GateKind::AfterResult, Some(&e.id))
+        {
+            self.announce_gate("gate.created", task, &gate);
+        }
     }
 
     /// A hook of a runtime says what its run does (`runtime.event`). Told of a run that ended or never was, it changes nothing.
@@ -393,6 +468,7 @@ impl Tasks {
         };
         let _one_at_a_time = self.starting.lock().unwrap();
         let task = self.startable(&a.task)?;
+        let granted = self.admit(&task, a, runtime, mode)?;
         if let Some((session, _, _)) = &terminal
             && (self.host.is_running(session) || self.store.execution_open_on(session).map_err(from_store)?.is_some())
         {
@@ -422,10 +498,15 @@ impl Tasks {
             let _ = self.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), outcome: Some(RunOutcome::Failed), failure: Some("the host could not start the run".into()), ended_at: Some(now_iso()), ..Default::default() }, "execution.exited");
             return Err(failure);
         }
-        let perms = a.permissions.clone().unwrap_or_default();
-        let limits = a.limits.clone().unwrap_or_default();
-        let mut req = RunRequest::new(&e.id, a.cwd.as_deref().unwrap_or(&task.cwd), a.prompt.as_deref().unwrap_or(&task.prompt), mode);
-        req.model = a.model.clone();
+        // Under a grant the run is what the grant leaves of the request; without one, what was asked.
+        let Effective { permissions: perms, limits, model, cwd } = granted.unwrap_or_else(|| Effective {
+            permissions: a.permissions.clone().unwrap_or_default(),
+            limits: a.limits.clone().unwrap_or_default(),
+            model: a.model.clone(),
+            cwd: a.cwd.clone().unwrap_or_else(|| task.cwd.clone()),
+        });
+        let mut req = RunRequest::new(&e.id, &cwd, a.prompt.as_deref().unwrap_or(&task.prompt), mode);
+        req.model = model;
         req.permissions = Permissions { mode: perms.mode, allow: perms.allow, deny: perms.deny };
         req.limits = Limits { max_turns: limits.max_turns, max_budget_usd: limits.max_budget_usd, max_seconds: limits.max_seconds };
         req.resume = resume;
@@ -619,6 +700,9 @@ impl Tasks {
         let e = self.execution(id)?;
         let task = self.task(&e.task_id)?;
         self.announce_with(kind, &task, Some(&e), extra);
+        if patch.observed == Some(ExecutionObserved::Exited) {
+            self.after_result(&task, &e);
+        }
         self.sync_task(&task.id)
     }
 }
@@ -638,7 +722,7 @@ mod tests {
     }
 
     fn new_task(prompt: &str) -> NewTask {
-        NewTask { title: "Fix the login".into(), prompt: prompt.into(), cwd: "/r/app".into(), repo: None, legacy: None }
+        NewTask { title: "Fix the login".into(), prompt: prompt.into(), cwd: "/r/app".into(), repo: None, legacy: None, grant: None }
     }
 
     /// The Executions go in through the store: starting one is W4.
@@ -745,7 +829,7 @@ mod tests {
     // ---- runs of a runtime (Phase 2, W2) ----
 
     fn run_task(t: &Tasks, script: &str) -> Task {
-        t.create(&NewTask { title: "A run".into(), prompt: script.into(), cwd: "/tmp".into(), repo: None, legacy: None }).unwrap()
+        t.create(&NewTask { title: "A run".into(), prompt: script.into(), cwd: "/tmp".into(), repo: None, legacy: None, grant: None }).unwrap()
     }
 
     fn start_fake(t: &Tasks, task: &str) -> Result<Execution, ErrorBody> {
@@ -1084,6 +1168,221 @@ mod tests {
         assert_eq!(t.cancel_execution("ex-nope").unwrap_err().code, ErrorCode::NotFound);
         assert_eq!(t.update_execution("ex-nope", &ExecutionPatch::default(), "execution.running").unwrap_err().code, ErrorCode::NotFound);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The delegation contract (Phase 3, W1): a grant on a Task, and the gates.
+    mod grants {
+        use super::*;
+        use crate::host::runtime::{AdapterCaps, RuntimeAdapter};
+
+        /// An adapter that keeps what it was asked and ends each run at once, succeeded or failed as the prompt says.
+        struct Spy(Seen);
+        struct Done;
+        impl RunHandle for Done {
+            fn cancel(&self) {}
+        }
+        impl RuntimeAdapter for Spy {
+            fn kind(&self) -> &'static str {
+                "fake"
+            }
+            fn caps(&self) -> AdapterCaps {
+                AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true }
+            }
+            fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
+                let ok = req.prompt != "fail";
+                self.0.lock().unwrap().push(req);
+                sink.event(RunEvent::Started { runtime_session: None, version: None });
+                sink.event(RunEvent::Finished { outcome: if ok { Outcome::Succeeded } else { Outcome::Failed("asked to".into()) }, result: None, exit_code: None });
+                Ok(Arc::new(Done))
+            }
+        }
+
+        type Seen = Arc<Mutex<Vec<RunRequest>>>;
+
+        fn spy_rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, Seen, std::path::PathBuf) {
+            let d = std::env::temp_dir().join(format!("iketerm-grants-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            let log = EventLog::open(&d.join("events"), 1).unwrap();
+            let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let mut registry = Registry::new();
+            registry.register(Arc::new(Spy(seen.clone())));
+            (Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), host, registry), log, seen, d)
+        }
+
+        fn granted(t: &Tasks, prompt: &str, grant: Grant) -> Task {
+            t.create(&NewTask { grant: Some(grant), ..new_task(prompt) }).unwrap()
+        }
+
+        fn words(w: &[&str]) -> Vec<String> {
+            w.iter().map(|s| s.to_string()).collect()
+        }
+
+        fn kinds(rx: &Receiver<Event>) -> Vec<String> {
+            rx.try_iter().filter_map(|ev| if let Event::TaskEvent { kind, .. } = ev { Some(kind) } else { None }).collect()
+        }
+
+        #[test]
+        fn a_run_gets_what_the_grant_leaves_of_its_request_and_a_run_over_the_grant_is_refused_without_an_execution() {
+            let (t, _, seen, d) = spy_rig("compose");
+            let task = granted(
+                &t,
+                "go",
+                Grant { deny: words(&["Bash"]), allow: words(&["Read", "Grep"]), model: Some("claude-haiku-5-5".into()), limits: LimitsArg { max_turns: Some(5), ..Default::default() }, ..Default::default() },
+            );
+            let ask = ExecutionStart {
+                task: task.id.clone(),
+                runtime: Some("fake".into()),
+                permissions: Some(PermissionsArg { mode: None, allow: words(&["Read"]), deny: words(&["Edit"]) }),
+                limits: Some(LimitsArg { max_turns: Some(50), max_budget_usd: Some(2.0), max_seconds: None }),
+                ..Default::default()
+            };
+            t.start(&ask).unwrap();
+            wait_for("the Task to succeed", || state(&t, &task.id) == TaskObserved::Succeeded);
+            let r = seen.lock().unwrap()[0].clone();
+            assert_eq!((r.permissions.allow, r.permissions.deny), (words(&["Read"]), words(&["Bash", "Edit"])));
+            assert_eq!((r.limits.max_turns, r.limits.max_budget_usd, r.model.as_deref(), r.cwd.as_str()), (Some(5), Some(2.0), Some("claude-haiku-5-5"), "/r/app"));
+            // over the grant: refused with the reason, and no Execution was made for it
+            let before = t.get(&task.id).unwrap().executions.len();
+            for bad in [
+                ExecutionStart { permissions: Some(PermissionsArg { mode: Some("bypassPermissions".into()), ..Default::default() }), ..ask.clone() },
+                ExecutionStart { cwd: Some("/etc".into()), ..ask.clone() },
+                ExecutionStart { model: Some("claude-opus-5-5".into()), ..ask.clone() },
+                ExecutionStart { mode: Some(RunMode::Interactive), ..ask.clone() },
+            ] {
+                assert_eq!(t.start(&bad).unwrap_err().code, ErrorCode::InvalidArgs, "{bad:?}");
+            }
+            assert_eq!(t.get(&task.id).unwrap().executions.len(), before);
+            assert_eq!(seen.lock().unwrap().len(), 1, "the adapter was asked once");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_task_without_a_grant_runs_as_in_phase_2() {
+            let (t, _, seen, d) = spy_rig("none");
+            let task = t.create(&new_task("go")).unwrap();
+            let ask = ExecutionStart {
+                task: task.id.clone(),
+                runtime: Some("fake".into()),
+                cwd: Some("/anywhere".into()),
+                permissions: Some(PermissionsArg { mode: Some("plan".into()), allow: words(&["Write"]), deny: vec![] }),
+                ..Default::default()
+            };
+            t.start(&ask).unwrap();
+            let r = seen.lock().unwrap()[0].clone();
+            assert_eq!((r.cwd.as_str(), r.permissions.mode.as_deref(), r.permissions.allow), ("/anywhere", Some("plan"), words(&["Write"])));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn the_grant_is_in_get_and_create_and_not_in_a_list_or_a_push_and_a_link_found_again_keeps_its_own() {
+            let (t, _, _, d) = spy_rig("shape");
+            let rx = t.watch();
+            let g = Grant { deny: words(&["Bash"]), ..Default::default() };
+            let card = Legacy { kind: "card".into(), id: "c1".into() };
+            let made = t.create(&NewTask { grant: Some(g.clone()), legacy: Some(card.clone()), ..new_task("x") }).unwrap();
+            assert_eq!(made.grant.as_ref(), Some(&g));
+            assert_eq!(t.get(&made.id).unwrap().task.grant.as_ref(), Some(&g));
+            assert!(t.list(&TaskList::default()).unwrap().iter().all(|x| x.grant.is_none()));
+            let Some(Event::TaskEvent { task, .. }) = rx.try_iter().next() else { panic!("no push") };
+            assert!(task.grant.is_none());
+            // the same link with the same grant, or with none, is the Task already made; with another grant it is refused
+            assert_eq!(t.create(&NewTask { grant: Some(g.clone()), legacy: Some(card.clone()), ..new_task("again") }).unwrap().id, made.id);
+            assert_eq!(t.create(&NewTask { legacy: Some(card.clone()), ..new_task("again") }).unwrap().id, made.id);
+            let other = Grant { deny: words(&["Edit"]), ..Default::default() };
+            assert_eq!(t.create(&NewTask { grant: Some(other), legacy: Some(card), ..new_task("again") }).unwrap_err().code, ErrorCode::Exists);
+            // a Task made without one is not given one by a later ask
+            let plain = Legacy { kind: "card".into(), id: "c2".into() };
+            let first = t.create(&NewTask { legacy: Some(plain.clone()), ..new_task("x") }).unwrap();
+            assert_eq!(t.create(&NewTask { grant: Some(g), legacy: Some(plain), ..new_task("x") }).unwrap_err().code, ErrorCode::Exists, "{first:?}");
+            // a bad grant is refused at creation
+            let bad = Grant { permission_modes: words(&["bypassPermissions"]), ..Default::default() };
+            assert_eq!(t.create(&NewTask { grant: Some(bad), ..new_task("x") }).unwrap_err().code, ErrorCode::InvalidArgs);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_before_run_gate_holds_the_first_run_until_the_desktop_approves_it() {
+            let (t, log, seen, d) = spy_rig("before");
+            let rx = t.watch();
+            let task = granted(&t, "go", Grant { gates: vec![GateKind::BeforeRun], ..Default::default() });
+            let ask = ExecutionStart { task: task.id.clone(), runtime: Some("fake".into()), ..Default::default() };
+            let refused = t.start(&ask).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::GateRequired);
+            // a second ask does not make a second gate
+            assert_eq!(t.start(&ask).unwrap_err().code, ErrorCode::GateRequired);
+            let gates = t.gate_list(&GateList { task: Some(task.id.clone()), ..Default::default() }).unwrap();
+            assert_eq!(gates.len(), 1);
+            let gate = gates[0].clone();
+            assert_eq!((gate.kind, gate.state, gate.decided_by.as_deref()), (GateKind::BeforeRun, GateState::Pending, None));
+            assert!(t.get(&task.id).unwrap().executions.is_empty() && seen.lock().unwrap().is_empty(), "nothing ran");
+            // a client that is not the Desktop cannot decide, and nothing changed
+            for who in ["hook", "", "Desktop", "desktop "] {
+                assert_eq!(t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true }, who).unwrap_err().code, ErrorCode::Forbidden, "{who:?}");
+            }
+            assert_eq!(t.start(&ask).unwrap_err().code, ErrorCode::GateRequired);
+            // the Desktop approves; the decision is final
+            let done = t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true }, "desktop").unwrap();
+            assert_eq!((done.state, done.decided_by.as_deref()), (GateState::Approved, Some("desktop")));
+            assert!(done.decided_at.is_some());
+            assert_eq!(t.gate_decide(&GateDecide { id: gate.id.clone(), approve: false }, "desktop").unwrap_err().code, ErrorCode::Exists);
+            assert_eq!(t.gate_decide(&GateDecide { id: "gt-nope".into(), approve: true }, "desktop").unwrap_err().code, ErrorCode::NotFound);
+            t.start(&ask).unwrap();
+            wait_for("the Task to succeed", || state(&t, &task.id) == TaskObserved::Succeeded);
+            // approved once for the Task: a later run is not held again
+            t.start(&ask).unwrap();
+            wait_for("two runs", || t.get(&task.id).unwrap().executions.len() == 2 && state(&t, &task.id) == TaskObserved::Succeeded);
+            assert_eq!(t.gate_list(&GateList::default()).unwrap().len(), 1);
+            // events: created, then decided; the log has the client name and ids, no prompt
+            let k = kinds(&rx);
+            assert!(k.iter().position(|x| x == "gate.created") < k.iter().position(|x| x == "gate.decided"), "{k:?}");
+            let logged = serde_json::to_string(&log.tail(0, 200)).unwrap();
+            assert!(logged.contains("gate.created") && logged.contains("gate.decided") && logged.contains("\"decidedBy\":\"desktop\""), "{logged}");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_rejected_gate_keeps_the_task_from_running_and_a_listing_can_be_cut_by_state() {
+            let (t, _, _, d) = spy_rig("reject");
+            let task = granted(&t, "go", Grant { gates: vec![GateKind::BeforeRun], ..Default::default() });
+            let ask = ExecutionStart { task: task.id.clone(), runtime: Some("fake".into()), ..Default::default() };
+            t.start(&ask).unwrap_err();
+            let other = granted(&t, "go", Grant { gates: vec![GateKind::BeforeRun], ..Default::default() });
+            t.start(&ExecutionStart { task: other.id.clone(), ..ask.clone() }).unwrap_err();
+            let gate = t.gate_list(&GateList { task: Some(task.id.clone()), ..Default::default() }).unwrap().remove(0);
+            t.gate_decide(&GateDecide { id: gate.id, approve: false }, "desktop").unwrap();
+            let refused = t.start(&ask).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::GateRequired);
+            assert!(refused.message.contains("rejected"), "{}", refused.message);
+            assert_eq!(t.gate_list(&GateList { state: Some(GateState::Pending), ..Default::default() }).unwrap().len(), 1);
+            assert_eq!(t.gate_list(&GateList { state: Some(GateState::Rejected), ..Default::default() }).unwrap().len(), 1);
+            assert_eq!(t.gate_list(&GateList::default()).unwrap().len(), 2);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn an_after_result_gate_is_recorded_for_a_run_that_succeeded_and_holds_nothing() {
+            let (t, _, _, d) = spy_rig("after");
+            let rx = t.watch();
+            let task = granted(&t, "go", Grant { gates: vec![GateKind::AfterResult], ..Default::default() });
+            let ask = ExecutionStart { task: task.id.clone(), runtime: Some("fake".into()), ..Default::default() };
+            t.start(&ask).unwrap();
+            wait_for("the gate", || !t.gate_list(&GateList::default()).unwrap().is_empty());
+            let gate = t.gate_list(&GateList::default()).unwrap().remove(0);
+            let run = last_run(&t, &task.id);
+            assert_eq!((gate.kind, gate.state, gate.execution.as_deref(), gate.task_id.as_str()), (GateKind::AfterResult, GateState::Pending, Some(run.id.as_str()), task.id.as_str()));
+            // pending, and the Task is not held: it can run again, and each success gets its own gate
+            t.start(&ask).unwrap();
+            wait_for("a second gate", || t.gate_list(&GateList::default()).unwrap().len() == 2);
+            // a run that fails leaves none
+            let failing = granted(&t, "fail", Grant { gates: vec![GateKind::AfterResult], ..Default::default() });
+            t.start(&ExecutionStart { task: failing.id.clone(), ..ask }).unwrap();
+            wait_for("the failure", || state(&t, &failing.id) == TaskObserved::Failed);
+            assert_eq!(t.gate_list(&GateList { task: Some(failing.id), ..Default::default() }).unwrap().len(), 0);
+            assert_eq!(kinds(&rx).iter().filter(|k| *k == "gate.created").count(), 2);
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     /// Claude in a terminal of the host (W4): the Task flow starts the session, the hooks (`runtime.event`) give the phase, the end of the

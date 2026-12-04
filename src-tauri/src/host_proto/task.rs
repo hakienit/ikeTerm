@@ -45,6 +45,15 @@ text_enum!(
 );
 
 text_enum!(
+    /// Where a Gate stops a Task: before its first run, or after a run that succeeded.
+    GateKind { BeforeRun = "before_run", AfterResult = "after_result" }
+);
+text_enum!(
+    /// What the user decided about a Gate.
+    GateState { Pending = "pending", Approved = "approved", Rejected = "rejected" }
+);
+
+text_enum!(
     /// How a run of a runtime ended (Phase 2). A terminal run has none: its exit code says.
     RunOutcome { Succeeded = "succeeded", Failed = "failed", Cancelled = "cancelled", LimitReached = "limit_reached" }
 );
@@ -87,6 +96,61 @@ pub struct Task {
     pub created_at: String,
     pub updated_at: String,
     pub legacy: Option<Legacy>,
+    /// The ceiling the user gave this Task (Phase 3). `task.get` and `task.create` carry it; a list and a push do not (like the prompt), so
+    /// there `None` does not mean the Task has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<Grant>,
+}
+
+/// The delegation contract (Phase 3, docs/p3-orchestrator-spec.md section 4): what every run of a Task may do at most. Set when the Task is
+/// made and never changed. A Task without one runs as in Phase 2.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Grant {
+    /// Runtimes a run may use. Empty: any.
+    #[serde(default)]
+    pub runtimes: Vec<String>,
+    /// How a run may run. Empty: `headless` only. `interactive` and `terminal` run a command the Desktop built, which the host cannot limit:
+    /// `interactive` is refused while the grant limits permissions, limits or the model; `terminal` only has the folder checked.
+    #[serde(default)]
+    pub modes: Vec<RunMode>,
+    /// The model a run uses; a run that asks for another is refused, one that asks for none gets this one.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Permission modes a run may ask for. Empty: `default` only. `bypassPermissions` is never allowed.
+    #[serde(default)]
+    pub permission_modes: Vec<String>,
+    /// Tools a run may be allowed. Empty: no ceiling. A run's own list is cut to these.
+    #[serde(default)]
+    pub allow: Vec<String>,
+    /// Tools that are always refused; a run's own list is added to these.
+    #[serde(default)]
+    pub deny: Vec<String>,
+    /// The most a run may spend; a run's own limit is the smaller one.
+    #[serde(default)]
+    pub limits: super::msg::LimitsArg,
+    /// Folders besides the Task's own folder that a run may work in.
+    #[serde(default)]
+    pub dirs: Vec<String>,
+    /// Gates the Task must pass.
+    #[serde(default)]
+    pub gates: Vec<GateKind>,
+}
+
+/// A stop that needs the user: made by the host, decided only by the Desktop (`gate.decide`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Gate {
+    pub id: String,
+    pub task_id: String,
+    pub kind: GateKind,
+    pub state: GateState,
+    /// For `after_result`: the Execution whose result it holds.
+    pub execution: Option<String>,
+    pub created_at: String,
+    pub decided_at: Option<String>,
+    /// The client name the decision came from (`desktop`).
+    pub decided_by: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -152,4 +216,8 @@ pub struct NewTask {
     pub repo: Option<String>,
     #[serde(default)]
     pub legacy: Option<Legacy>,
+    /// The ceiling for every run of the Task; fixed once made. A host that does not list the cap `delegation` in `hello` ignores it, and
+    /// would run the Task with no ceiling: a client sends it only to a host that lists the cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<Grant>,
 }

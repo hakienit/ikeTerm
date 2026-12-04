@@ -384,7 +384,7 @@ fn the_hook_program_tells_a_real_host_what_claude_does_and_never_fails() {
     let client = ensure_host(&d, Path::new(EXE)).unwrap();
     let pid = client.hello.pid;
     assert!(client.hello.runtimes.iter().any(|r| r == "claude"), "{:?}", client.hello.runtimes);
-    let task: TaskOk = client.call(Command::TaskCreate(NewTask { title: "Hooked".into(), prompt: "unused".into(), cwd: "/tmp".into(), repo: None, legacy: None })).unwrap();
+    let task: TaskOk = client.call(Command::TaskCreate(NewTask { title: "Hooked".into(), prompt: "unused".into(), cwd: "/tmp".into(), repo: None, legacy: None, grant: None })).unwrap();
     let start = ExecutionStart {
         task: task.task.id.clone(),
         runtime: Some("claude".into()),
@@ -441,7 +441,7 @@ fn real_claude_interactive_haiku() {
     let client = ensure_host(&d, Path::new(EXE)).unwrap();
     let pid = client.hello.pid;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_string_lossy().into_owned();
-    let task: TaskOk = client.call(Command::TaskCreate(NewTask { title: "Real interactive".into(), prompt: "unused".into(), cwd: repo, repo: None, legacy: None })).unwrap();
+    let task: TaskOk = client.call(Command::TaskCreate(NewTask { title: "Real interactive".into(), prompt: "unused".into(), cwd: repo, repo: None, legacy: None, grant: None })).unwrap();
     let start = ExecutionStart {
         task: task.task.id.clone(),
         runtime: Some("claude".into()),

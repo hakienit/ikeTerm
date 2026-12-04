@@ -96,6 +96,8 @@ impl Server {
                 }
             }
         });
+        // What the connection called itself in its `hello`: a gate is decided only by `desktop`.
+        let mut name = String::new();
         let hello = match read_frame(&mut &*stream) {
             Ok(Some(Frame::Req(Request { id, cmd: Command::Hello(h) }))) => Some((id, h)),
             _ => None,
@@ -103,7 +105,8 @@ impl Server {
         let welcomed = match hello {
             Some((id, h)) => match check_hello(&h, &self.token) {
                 Ok(()) => {
-                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string()], runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default() };
+                    name = h.client.clone();
+                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string(), CAP_DELEGATION.to_string()], runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default() };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
                     true
                 }
@@ -133,7 +136,7 @@ impl Server {
         // ponytail: a connection that never sends its hello holds a thread until the other side closes; the pipe is the user's own.
         while let Ok(Some(frame)) = read_frame(&mut &*stream) {
             match frame {
-                Frame::Req(Request { id, cmd }) => self.dispatch(client, &out, &mut attached, &closed, id, cmd),
+                Frame::Req(Request { id, cmd }) => self.dispatch((client, &name), &out, &mut attached, &closed, id, cmd),
                 _ => break,
             }
         }
@@ -145,7 +148,9 @@ impl Server {
         self.connected.fetch_sub(1, Ordering::Relaxed);
     }
 
-    fn dispatch(&self, client: u64, out: &mpsc::Sender<Frame>, attached: &mut HashSet<String>, closed: &Arc<AtomicBool>, id: u64, cmd: Command) {
+    /// `who` is the connection: its number, and the name it gave in its `hello`.
+    fn dispatch(&self, who: (u64, &str), out: &mpsc::Sender<Frame>, attached: &mut HashSet<String>, closed: &Arc<AtomicBool>, id: u64, cmd: Command) {
+        let (client, name) = who;
         let response = match cmd {
             Command::Hello(_) => Response::from_error(id, invalid("hello is the first command, and only once")),
             Command::TaskCreate(a) => answer(id, self.tasks().and_then(|t| t.create(&a)).map(|task| TaskOk { task })),
@@ -154,6 +159,8 @@ impl Server {
             Command::TaskCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_task(&a.id)).map(|_| Empty {})),
             Command::ExecutionCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_execution(&a.id)).map(|_| Empty {})),
             Command::ExecutionStart(a) => answer(id, self.tasks().and_then(|t| t.start(&a)).map(|execution| ExecutionOk { execution })),
+            Command::GateList(a) => answer(id, self.tasks().and_then(|t| t.gate_list(&a)).map(|gates| GateListOk { gates })),
+            Command::GateDecide(a) => answer(id, self.tasks().and_then(|t| t.gate_decide(&a, name)).map(|gate| GateOk { gate })),
             Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),
             Command::TaskWatch(_) => match self.tasks() {
                 Ok(tasks) => {

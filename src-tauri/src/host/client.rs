@@ -46,10 +46,15 @@ impl HostClient {
     /// `connect`, with the time the host has to answer the hello. A socket has no read timeout here, so the read is made on a thread that
     /// is left behind when the time is up (it ends when the connection does): a host that is stuck must not hold whoever asks, for ever.
     pub fn connect_within(dir: &Path, answer_within: Duration) -> Result<HostClient, ClientError> {
+        Self::connect_as(dir, answer_within, CLIENT_DESKTOP)
+    }
+
+    /// `connect_within`, saying `client` in the hello. Only `desktop` may decide a Gate: a helper that is not the Desktop says what it is.
+    pub fn connect_as(dir: &Path, answer_within: Duration, client: &str) -> Result<HostClient, ClientError> {
         let info = read_host_info(dir).ok_or_else(|| ClientError::NoHost("no host.json".into()))?;
         let stream = transport::connect(dir).map_err(|e| ClientError::NoHost(e.to_string()))?;
         let stream = Arc::new(stream);
-        let hello = Request { id: 1, cmd: Command::Hello(Hello { proto: PROTO, token: info.token, client: "desktop".into(), version: env!("CARGO_PKG_VERSION").into() }) };
+        let hello = Request { id: 1, cmd: Command::Hello(Hello { proto: PROTO, token: info.token, client: client.into(), version: env!("CARGO_PKG_VERSION").into() }) };
         write_frame(&mut &*stream, &Frame::Req(hello)).map_err(|e| ClientError::Io(e.to_string()))?;
         let (tx, rx) = mpsc::channel();
         let first = stream.clone();

@@ -806,6 +806,56 @@ mod service {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[test]
+    fn a_gate_is_decided_only_by_a_connection_that_said_desktop_and_the_push_carries_the_gate() {
+        let d = dir("gate");
+        let rt = running(&d, 60_000);
+        let desktop = HostClient::connect(&d).unwrap();
+        assert!(desktop.hello.caps.iter().any(|x| x == CAP_DELEGATION));
+        let hook = HostClient::connect_as(&d, Duration::from_secs(5), "hook").unwrap();
+        let _: Empty = desktop.call(Command::TaskWatch(Empty {})).unwrap();
+        let grant = Grant { gates: vec![GateKind::BeforeRun], ..Default::default() };
+        let made: TaskOk = desktop
+            .call(Command::TaskCreate(NewTask { title: "Held".into(), prompt: r#"[{"event":"finished","outcome":"succeeded"}]"#.into(), cwd: "/tmp".into(), repo: None, legacy: None, grant: Some(grant.clone()) }))
+            .unwrap();
+        assert_eq!(made.task.grant, Some(grant));
+        let start = ExecutionStart { task: made.task.id.clone(), runtime: Some("fake".into()), ..Default::default() };
+        let code = |r: Result<ExecutionOk, ClientError>| match r {
+            Err(ClientError::Failed(e)) => e.code,
+            other => panic!("{:?}", other.map(|_| ())),
+        };
+        assert_eq!(code(desktop.call(Command::ExecutionStart(start.clone()))), ErrorCode::GateRequired);
+        let listed: GateListOk = desktop.call(Command::GateList(GateList { task: Some(made.task.id.clone()), ..Default::default() })).unwrap();
+        assert_eq!(listed.gates.len(), 1);
+        let gate = listed.gates[0].clone();
+        // the helper that says `hook` cannot decide, and reads what it likes
+        match hook.call::<GateOk>(Command::GateDecide(GateDecide { id: gate.id.clone(), approve: true })) {
+            Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::Forbidden),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        let still: GateListOk = hook.call(Command::GateList(GateList::default())).unwrap();
+        assert_eq!(still.gates[0].state, GateState::Pending);
+        let decided: GateOk = desktop.call(Command::GateDecide(GateDecide { id: gate.id.clone(), approve: true })).unwrap();
+        assert_eq!((decided.gate.state, decided.gate.decided_by.as_deref()), (GateState::Approved, Some("desktop")));
+        let run: ExecutionOk = desktop.call(Command::ExecutionStart(start)).unwrap();
+        assert_eq!(run.execution.runtime, "fake");
+        // the watcher heard the gate made and decided, each with the gate in it
+        let mut seen = Vec::new();
+        let end = Instant::now() + Duration::from_secs(10);
+        while !seen.iter().any(|(k, _): &(String, Option<Gate>)| k == "gate.decided") && Instant::now() < end {
+            if let Ok(Event::TaskEvent { kind, gate, .. }) = desktop.recv_event(Duration::from_millis(100))
+                && kind.starts_with("gate.")
+            {
+                seen.push((kind, gate.map(|g| *g)));
+            }
+        }
+        assert_eq!(seen.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["gate.created", "gate.decided"]);
+        assert_eq!(seen[0].1.as_ref().map(|g| g.state), Some(GateState::Pending));
+        assert_eq!(seen[1].1.as_ref().map(|g| (g.state, g.decided_by.clone())), Some((GateState::Approved, Some("desktop".to_string()))));
+        let _: Empty = desktop.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+    }
+
     fn task_kinds(c: &HostClient, n: usize, secs: u64) -> Vec<String> {
         let mut kinds = Vec::new();
         let end = Instant::now() + Duration::from_secs(secs);
@@ -825,7 +875,7 @@ mod service {
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         // a second ask does not send every event twice
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
-        let made: TaskOk = c.call(Command::TaskCreate(NewTask { title: "Fix".into(), prompt: "p".into(), cwd: "/r".into(), repo: None, legacy: None })).unwrap();
+        let made: TaskOk = c.call(Command::TaskCreate(NewTask { title: "Fix".into(), prompt: "p".into(), cwd: "/r".into(), repo: None, legacy: None, grant: None })).unwrap();
         assert_eq!(made.task.observed, TaskObserved::New);
         let got: TaskWithExecutions = c.call(Command::TaskGet(IdRef { id: made.task.id.clone() })).unwrap();
         assert_eq!((got.task.title.as_str(), got.executions.len()), ("Fix", 0));
@@ -884,7 +934,7 @@ mod service {
     // ---- Executions (Phase 1, W4) ----
 
     fn make_task(c: &HostClient, title: &str) -> Task {
-        c.call::<TaskOk>(Command::TaskCreate(NewTask { title: title.into(), prompt: "the secret prompt".into(), cwd: "/tmp".into(), repo: None, legacy: None })).unwrap().task
+        c.call::<TaskOk>(Command::TaskCreate(NewTask { title: title.into(), prompt: "the secret prompt".into(), cwd: "/tmp".into(), repo: None, legacy: None, grant: None })).unwrap().task
     }
 
     fn start_run(c: &HostClient, task: &str, session: &str, argv: Vec<String>) -> Result<Execution, ClientError> {
@@ -922,7 +972,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -1093,7 +1143,7 @@ mod service {
     }
 
     fn task_with_script(c: &HostClient, script: &str) -> Task {
-        c.call::<TaskOk>(Command::TaskCreate(NewTask { title: "Run".into(), prompt: script.into(), cwd: "/tmp".into(), repo: None, legacy: None })).unwrap().task
+        c.call::<TaskOk>(Command::TaskCreate(NewTask { title: "Run".into(), prompt: script.into(), cwd: "/tmp".into(), repo: None, legacy: None, grant: None })).unwrap().task
     }
 
     #[test]
@@ -1170,7 +1220,7 @@ mod service {
         let hello = Request { id: 1, cmd: Command::Hello(Hello { proto: PROTO, token: info.token, client: "desktop".into(), version: "x".into() }) };
         write_frame(&mut &stream, &Frame::Req(hello)).unwrap();
         assert!(matches!(read_frame(&mut &stream), Ok(Some(Frame::Res(r))) if r.ok));
-        let task = raw_call(&stream, 2, Command::TaskCreate(NewTask { title: "T".into(), prompt: r#"[{"event":"started"},{"event":"hang"}]"#.into(), cwd: "/tmp".into(), repo: None, legacy: None }));
+        let task = raw_call(&stream, 2, Command::TaskCreate(NewTask { title: "T".into(), prompt: r#"[{"event":"started"},{"event":"hang"}]"#.into(), cwd: "/tmp".into(), repo: None, legacy: None, grant: None }));
         let task_id = task["task"]["id"].as_str().unwrap().to_string();
         let exec = raw_call(&stream, 3, Command::ExecutionStart(ExecutionStart { task: task_id.clone(), runtime: Some("fake".into()), ..Default::default() }));
         let exec_id = exec["execution"]["id"].as_str().unwrap().to_string();

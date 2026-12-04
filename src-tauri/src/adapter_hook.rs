@@ -29,7 +29,7 @@ pub fn run(execution: Option<&str>, event: Option<&str>) -> i32 {
     let mut input = String::new();
     let _ = std::io::stdin().take(INPUT_MAX).read_to_string(&mut input);
     let (session_id, notification_type) = fields(&input);
-    if let Ok(client) = HostClient::connect_within(&dir, Duration::from_secs(2)) {
+    if let Ok(client) = HostClient::connect_as(&dir, Duration::from_secs(2), "hook") {
         let _ = client.request(Command::RuntimeEvent(RuntimeEventArgs { execution: execution.into(), event: event.into(), session_id, notification_type }));
     }
     0
