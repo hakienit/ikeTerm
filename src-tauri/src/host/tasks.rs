@@ -946,7 +946,7 @@ mod tests {
     }
 
     const FULL: &str = r#"[
-        {"event":"started","runtime_session":"s-1","version":"9.9"},
+        {"event":"started","runtime_session":"s-1","version":"9.9-only-in-the-script"},
         {"event":"state","to":"waiting"},
         {"event":"usage","cost_usd":0.25,"turns":3},
         {"event":"tool_denied","tool":"Bash"},
@@ -975,7 +975,7 @@ mod tests {
         assert!(pos("execution.started") < pos("execution.running") && pos("execution.running") < pos("execution.state"));
         assert!(pos("execution.usage") < pos("execution.tool_denied") && pos("execution.tool_denied") < pos("execution.limit") && pos("execution.limit") < pos("execution.exited"));
         let logged = serde_json::to_string(&log.tail(0, 200)).unwrap();
-        assert!(!logged.contains("the private answer") && !logged.contains("9.9") && !logged.contains("exit_code"), "the log has no result and no prompt (the script is the prompt here: \"9.9\" and \"exit_code\" are only in it)");
+        assert!(!logged.contains("the private answer") && !logged.contains("only-in-the-script") && !logged.contains("exit_code"), "the log has no result and no prompt (the script is the prompt here: \"only-in-the-script\" and \"exit_code\" are only in it)");
         assert!(logged.contains("Bash") && logged.contains("costUsd"), "the log has the refused tool and the numbers");
         let _ = std::fs::remove_dir_all(&d);
     }

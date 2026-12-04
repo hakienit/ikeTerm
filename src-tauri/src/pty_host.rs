@@ -882,7 +882,8 @@ mod tests {
         assert!(core.has_delegation());
         let grant = Grant { gates: vec![GateKind::BeforeRun], ..Default::default() };
         let script = r#"[{"event":"started"},{"event":"finished","outcome":"succeeded"}]"#;
-        let held = core.task_create(NewTask { prompt: script.into(), grant: Some(grant.clone()), ..new_task("Held") }).unwrap();
+        // an absolute path on every system: a grant compares the folder of a run with the Task's, and `/tmp` has no drive on Windows
+        let held = core.task_create(NewTask { prompt: script.into(), cwd: crate::host::grant::abs("/tmp"), grant: Some(grant.clone()), ..new_task("Held") }).unwrap();
         assert_eq!(core.task_get(&held.id).unwrap().task.grant, Some(grant));
         // the run is held at its gate; the Desktop decides the gate and the run goes
         let err = core.execution_run(fake_run(&held.id, script)).unwrap_err();
