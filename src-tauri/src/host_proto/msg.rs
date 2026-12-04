@@ -68,6 +68,9 @@ pub enum Command {
     ExecutionStart(ExecutionStart),
     #[serde(rename = "execution.cancel")]
     ExecutionCancel(IdRef),
+    /// A hook of a runtime running in a terminal tells the host what the runtime is doing (Phase 2, W4). Sent by `iketerm --adapter-hook`.
+    #[serde(rename = "runtime.event")]
+    RuntimeEvent(RuntimeEventArgs),
 }
 
 /// The cap a host lists in `hello` when it handles the Task commands.
@@ -151,6 +154,21 @@ pub struct TaskList {
 }
 
 /// What a run of a runtime may do with tools: the runtime's permission mode, and the tools allowed and refused by name.
+/// What a hook tells the host: which Execution, which event, and the two fields of the hook's input the host needs. The rest of the input
+/// (prompts, tool arguments) stays with the hook process: it is never sent.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeEventArgs {
+    pub execution: String,
+    /// The hook event: `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `Notification`, `Stop`.
+    pub event: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// For `Notification`: `permission_prompt`, `idle_prompt`...
+    #[serde(default)]
+    pub notification_type: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct PermissionsArg {
     #[serde(default)]
@@ -176,7 +194,7 @@ pub struct LimitsArg {
 /// `execution.start`: the Task and how to run it. Without `runtime` (or `terminal`) it is a host session as in Phase 1: `session`, `cols`,
 /// `rows` and `argv` are needed, `cwd`, `env` and `envRemove` as in `spawn`. With a `runtime` (Phase 2) the host runs it through that
 /// runtime's adapter in the Task's folder with the Task's prompt (or `prompt`, for this run only): `session`, `cols`, `rows` and `argv` are
-/// not used, `env` and `envRemove` are for what the adapter starts.
+/// used by `interactive` only (the terminal Claude runs in); `env` and `envRemove` are for what the adapter starts.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutionStart {

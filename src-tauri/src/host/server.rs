@@ -154,6 +154,7 @@ impl Server {
             Command::TaskCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_task(&a.id)).map(|_| Empty {})),
             Command::ExecutionCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_execution(&a.id)).map(|_| Empty {})),
             Command::ExecutionStart(a) => answer(id, self.tasks().and_then(|t| t.start(&a)).map(|execution| ExecutionOk { execution })),
+            Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),
             Command::TaskWatch(_) => match self.tasks() {
                 Ok(tasks) => {
                     // Once per connection: a second ask would send every event twice. The key cannot be a session id.

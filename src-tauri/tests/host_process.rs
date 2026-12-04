@@ -356,3 +356,74 @@ fn real_old_host_with_nothing_running_is_replaced_and_one_with_a_session_is_kept
     stop(&d, &joined, old_pid);
 }
 
+
+/// Runs `iketerm --adapter-hook <execution> <event>` as Claude Code would: the hook's input on stdin, the folder of the host in the
+/// environment (`env_dir`; none given, the variable is not set). Returns its exit code and how long it took.
+fn run_hook(env_dir: Option<&Path>, execution: &str, event: &str, input: &str) -> (Option<i32>, Duration) {
+    use std::io::Write;
+    let mut cmd = Proc::new(EXE);
+    cmd.args(["--adapter-hook", execution, event]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    cmd.env_remove("IKETERM_HOST_DIR");
+    if let Some(d) = env_dir {
+        cmd.env("IKETERM_HOST_DIR", d);
+    }
+    let begun = Instant::now();
+    let mut child = cmd.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let status = child.wait().unwrap();
+    (status.code(), begun.elapsed())
+}
+
+/// W4 (IKE-130): the hook program of a Claude in a terminal tells a real host what Claude does, and never holds Claude up. The shell stands
+/// for Claude: it ignores the `--settings` the adapter adds. Unix only (the arguments after `-Command` of a PowerShell are its command).
+#[cfg(unix)]
+#[test]
+fn the_hook_program_tells_a_real_host_what_claude_does_and_never_fails() {
+    let d = dir("hook");
+    let client = ensure_host(&d, Path::new(EXE)).unwrap();
+    let pid = client.hello.pid;
+    assert!(client.hello.runtimes.iter().any(|r| r == "claude"), "{:?}", client.hello.runtimes);
+    let task: TaskOk = client.call(Command::TaskCreate(NewTask { title: "Hooked".into(), prompt: "unused".into(), cwd: "/tmp".into(), repo: None, legacy: None })).unwrap();
+    let start = ExecutionStart {
+        task: task.task.id.clone(),
+        runtime: Some("claude".into()),
+        mode: Some(RunMode::Interactive),
+        session: Some("hooked".into()),
+        cols: Some(80),
+        rows: Some(24),
+        argv: ["sh", "-c", "sleep 60", "claude"].map(String::from).to_vec(),
+        ..Default::default()
+    };
+    let started: ExecutionOk = client.call(Command::ExecutionStart(start)).unwrap();
+    let id = started.execution.id.clone();
+    let now = || -> Execution { client.call::<TaskWithExecutions>(Command::TaskGet(IdRef { id: task.task.id.clone() })).unwrap().executions.pop().unwrap() };
+    assert_eq!(now().observed, ExecutionObserved::Starting);
+
+    // the hook's input holds a prompt: it must not reach the host
+    let (code, _) = run_hook(Some(&d), &id, "SessionStart", r#"{"hook_event_name":"SessionStart","session_id":"sid-hook","prompt":"SECRET-PROMPT"}"#);
+    assert_eq!(code, Some(0));
+    wait_for(20, "the run to be going", || now().observed == ExecutionObserved::Running);
+    assert_eq!(now().runtime_session.as_deref(), Some("sid-hook"));
+    assert_eq!(run_hook(Some(&d), &id, "Notification", r#"{"notification_type":"permission_prompt","message":"SECRET-PROMPT"}"#).0, Some(0));
+    wait_for(20, "the run to wait", || now().run_phase == Some(RunPhase::Waiting));
+    assert_eq!(run_hook(Some(&d), &id, "Stop", "{}").0, Some(0));
+    wait_for(20, "the run to be idle", || now().run_phase == Some(RunPhase::Idle));
+
+    // whatever is wrong, the hook ends with 0 and quickly: no folder in the environment, a folder with no host, garbage on stdin
+    let nowhere = d.join("no-host-here");
+    for (env_dir, input) in [(None, "{}"), (Some(nowhere.as_path()), "{}"), (Some(d.as_path()), "not json at all")] {
+        let (code, took) = run_hook(env_dir, &id, "Stop", input);
+        assert_eq!(code, Some(0));
+        assert!(took < Duration::from_secs(10), "{took:?}");
+    }
+    // a hook for a run that is not there changes nothing and fails nothing
+    assert_eq!(run_hook(Some(&d), "ex-nope", "Stop", "{}").0, Some(0));
+
+    let _: Empty = client.call(Command::ExecutionCancel(IdRef { id: id.clone() })).unwrap();
+    wait_for(30, "the run to end", || now().observed == ExecutionObserved::Exited);
+    assert_eq!(now().outcome, Some(RunOutcome::Cancelled));
+    let log: String = std::fs::read_dir(d.join("events")).unwrap().filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok()).collect();
+    assert!(!log.contains("SECRET-PROMPT"), "what a prompt says stays out of the log");
+    assert!(log.contains("execution.state"), "the phases are in the log");
+    stop(&d, &client, pid);
+}

@@ -6,6 +6,8 @@
 //! (which does not read the login) and never an API key (`ANTHROPIC_API_KEY` is taken out of the environment unless the request puts it
 //! back). Permissions are set before the run: `default` when the request says nothing, and `bypassPermissions` is refused.
 //!
+//! Interactive mode, where Claude runs in a terminal of the host, is `interactive`.
+//!
 //! Three parts, each tested alone: `build` (the command), `Parser` (the lines, tolerant of what it does not know), and the process
 //! supervisor (`run_process`: start, feed, read, cancel in steps, time limit, the end).
 use super::*;
@@ -48,20 +50,33 @@ pub struct ClaudeAdapter {
     /// Where a note of each started process is kept, to end the ones a dead host left behind.
     state_dir: Option<PathBuf>,
     timing: Timing,
+    /// For `interactive`: the host's terminals, its folder (the hook finds the host there) and the program the hooks run (a test gives one).
+    sessions: Option<Arc<dyn SessionHost>>,
+    data_dir: Option<PathBuf>,
+    hook_exe: Option<PathBuf>,
+    runs: Arc<interactive::Runs>,
 }
 
 impl ClaudeAdapter {
     /// The adapter of a host: the `claude` found on the user's PATH.
-    pub fn system(state_dir: Option<PathBuf>) -> ClaudeAdapter {
-        if let Some(dir) = &state_dir {
+    pub fn system(options: RegistryOptions) -> ClaudeAdapter {
+        if let Some(dir) = &options.state_dir {
             reap_orphans(dir);
         }
-        ClaudeAdapter { launcher: None, state_dir, timing: Timing::default() }
+        ClaudeAdapter { launcher: None, state_dir: options.state_dir, timing: Timing::default(), sessions: options.sessions, data_dir: options.data_dir, hook_exe: None, runs: Default::default() }
     }
 
     /// The adapter with a given way to start `claude` (tests).
     pub fn with_launcher(launcher: Launcher, state_dir: Option<PathBuf>) -> ClaudeAdapter {
-        ClaudeAdapter { launcher: Some(launcher), state_dir, timing: Timing::default() }
+        ClaudeAdapter { launcher: Some(launcher), state_dir, timing: Timing::default(), sessions: None, data_dir: None, hook_exe: None, runs: Default::default() }
+    }
+
+    /// The terminals of a host and the folder the hooks find it in, for `interactive` runs (tests); `hook_exe` is the program the hooks run.
+    pub fn with_sessions(mut self, sessions: Arc<dyn SessionHost>, data_dir: Option<PathBuf>, hook_exe: Option<PathBuf>) -> ClaudeAdapter {
+        self.sessions = Some(sessions);
+        self.data_dir = data_dir;
+        self.hook_exe = hook_exe;
+        self
     }
 
     pub fn with_timing(mut self, timing: Timing) -> ClaudeAdapter {
@@ -636,10 +651,17 @@ impl RuntimeAdapter for ClaudeAdapter {
     }
 
     fn caps(&self) -> AdapterCaps {
-        AdapterCaps { modes: vec![RunMode::Headless], resume: true, structured_usage: true, permission_rules: true }
+        AdapterCaps { modes: vec![RunMode::Headless, RunMode::Interactive], resume: true, structured_usage: true, permission_rules: true }
+    }
+
+    fn hook(&self, execution: &str, event: &HookEvent) -> bool {
+        self.runs.hook(execution, event)
     }
 
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
+        if req.mode == RunMode::Interactive {
+            return interactive::start(self, req, sink);
+        }
         let launcher = match &self.launcher {
             Some(l) => l.clone(),
             None => Launcher {
@@ -660,5 +682,6 @@ impl RuntimeAdapter for ClaudeAdapter {
     }
 }
 
+pub mod interactive;
 #[cfg(test)]
 mod tests;

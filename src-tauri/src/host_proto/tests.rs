@@ -329,6 +329,10 @@ fn the_task_commands_have_the_wire_shape_of_the_spec_and_come_back_equal() {
             } }),
         ),
         (Command::ExecutionCancel(IdRef { id: "ex-1".into() }), json!({ "cmd": "execution.cancel", "args": { "id": "ex-1" } })),
+        (
+            Command::RuntimeEvent(RuntimeEventArgs { execution: "ex-1".into(), event: "Notification".into(), session_id: Some("s".into()), notification_type: Some("idle_prompt".into()) }),
+            json!({ "cmd": "runtime.event", "args": { "execution": "ex-1", "event": "Notification", "sessionId": "s", "notificationType": "idle_prompt" } }),
+        ),
     ];
     for (cmd, expected) in cases {
         let frame = req(7, cmd);
@@ -404,4 +408,10 @@ fn an_execution_from_a_host_before_phase_two_reads_as_a_terminal_run_and_a_new_o
     let v = serde_json::to_value(&new).unwrap();
     assert_eq!((v["runtime"].as_str(), v["mode"].as_str(), v["runtimeSession"].as_str(), v["costUsd"].as_f64(), v["turns"].as_u64()), (Some("claude"), Some("headless"), Some("rs"), Some(0.1), Some(2)));
     assert_eq!(serde_json::from_value::<Execution>(v).unwrap(), new);
+}
+
+#[test]
+fn a_runtime_event_needs_only_its_execution_and_event() {
+    let c: Command = serde_json::from_value(json!({ "cmd": "runtime.event", "args": { "execution": "ex-1", "event": "Stop" } })).unwrap();
+    assert_eq!(c, Command::RuntimeEvent(RuntimeEventArgs { execution: "ex-1".into(), event: "Stop".into(), session_id: None, notification_type: None }));
 }

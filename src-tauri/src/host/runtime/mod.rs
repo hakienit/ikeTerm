@@ -7,7 +7,7 @@
 //! The rule every adapter gets for free: **exactly one `Finished`, and it is the last event.** `Registry::start` hands the adapter a sink
 //! that drops what comes after the first `Finished`, and that says `Failed` for it when the adapter lets go of the sink without having said
 //! how the run ended (a thread that died, a process that vanished).
-use crate::host_proto::{RunMode, Spawn};
+use crate::host_proto::{Observed, RunMode, Spawn};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -167,12 +167,56 @@ pub struct AdapterCaps {
     pub permission_rules: bool,
 }
 
+/// What a hook of a runtime tells (see `RuntimeEventArgs`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HookEvent {
+    pub event: String,
+    pub session_id: Option<String>,
+    pub notification_type: Option<String>,
+}
+
+/// The host's terminals, as an adapter that runs a runtime in one needs them. `Host` is the one that matters; tests have another.
+pub trait SessionHost: Send + Sync {
+    fn spawn(&self, spawn: &Spawn) -> Result<(), String>;
+    /// Asks the session to stop (as `kill` does).
+    fn kill(&self, session: &str);
+    /// The session's state and exit code; `None` when the host has no such session.
+    fn state(&self, session: &str) -> Option<(Observed, Option<i32>)>;
+}
+
+impl SessionHost for super::Host {
+    fn spawn(&self, spawn: &Spawn) -> Result<(), String> {
+        super::Host::spawn(self, spawn).map(|_| ()).map_err(|e| e.message)
+    }
+    fn kill(&self, session: &str) {
+        let _ = super::Host::kill(self, session);
+    }
+    fn state(&self, session: &str) -> Option<(Observed, Option<i32>)> {
+        self.list().into_iter().find(|s| s.session == session).map(|s| (s.observed, s.exit_code))
+    }
+}
+
+/// What a host gives the adapters it builds.
+#[derive(Default)]
+pub struct RegistryOptions {
+    /// Where the Claude adapter keeps a note of each process it starts (see `claude`).
+    pub state_dir: Option<std::path::PathBuf>,
+    /// The terminals of the host, for runs in `interactive` mode.
+    pub sessions: Option<Arc<dyn SessionHost>>,
+    /// The data folder of the host: a hook in a terminal finds the host there.
+    pub data_dir: Option<std::path::PathBuf>,
+}
+
 pub trait RuntimeAdapter: Send + Sync {
     /// `claude`, `fake`: the word `execution.start` names it by.
     fn kind(&self) -> &'static str;
     fn caps(&self) -> AdapterCaps;
     /// Starts the run and returns at once; what happens is told to `sink`. An `Err` means nothing started and nothing will be said.
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError>;
+    /// A hook of the runtime says something about a run of this adapter (`runtime.event`). False when this adapter has no such run.
+    fn hook(&self, _execution: &str, _event: &HookEvent) -> bool {
+        false
+    }
 }
 
 /// The sink an adapter is given: it keeps the rule of one last `Finished` (see the module).
@@ -223,9 +267,9 @@ impl Registry {
 
     /// What a host has: Claude Code, and the fake runtime in a debug build (for tests). `state_dir` is where the Claude adapter keeps a note
     /// of each process it starts, so a host that starts again can end the ones a host that died left behind.
-    pub fn standard(state_dir: Option<std::path::PathBuf>) -> Registry {
+    pub fn standard(options: RegistryOptions) -> Registry {
         let mut r = Registry::new();
-        r.register(Arc::new(claude::ClaudeAdapter::system(state_dir)));
+        r.register(Arc::new(claude::ClaudeAdapter::system(options)));
         #[cfg(any(test, debug_assertions))]
         r.register(Arc::new(fake::FakeAdapter));
         r
@@ -238,6 +282,11 @@ impl Registry {
     /// The kinds that can be asked for, in order.
     pub fn kinds(&self) -> Vec<&'static str> {
         self.adapters.keys().copied().collect()
+    }
+
+    /// Hands a hook's event to the adapter of `kind`.
+    pub fn hook(&self, kind: &str, execution: &str, event: &HookEvent) -> bool {
+        self.adapters.get(kind).is_some_and(|a| a.hook(execution, event))
     }
 
     pub fn caps(&self, kind: &str) -> Option<AdapterCaps> {

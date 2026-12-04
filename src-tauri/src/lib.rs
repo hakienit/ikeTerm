@@ -1,5 +1,6 @@
 mod accounts;
 mod activity;
+mod adapter_hook;
 mod agents;
 mod browser;
 mod claude;
@@ -35,6 +36,9 @@ pub fn cli() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--host") {
         return Some(host::run_cli(&args[2..]));
+    }
+    if args.get(1).map(String::as_str) == Some(adapter_hook::FLAG) {
+        return Some(adapter_hook::run(args.get(2).map(String::as_str), args.get(3).map(String::as_str)));
     }
     (args.get(1).map(String::as_str) == Some(primary::FLAG)).then(|| primary::hook(args.get(2).map(String::as_str), args.get(3).map(String::as_str)))
 }
