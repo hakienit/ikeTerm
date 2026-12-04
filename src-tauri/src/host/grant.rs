@@ -97,6 +97,20 @@ pub fn compose(task: &Task, g: &Grant, a: &ExecutionStart, runtime: &str, mode: 
     let Some(cwd) = cwd else {
         return Err("a terminal run under a grant names its folder".into());
     };
+    // A terminal or interactive run in a folder that is not there would start in the home folder instead.
+    if mode != RunMode::Headless && !Path::new(&cwd).is_dir() {
+        return Err(format!("the folder {cwd} is not there"));
+    }
+    // What the run starts with is not the Grant's to limit one by one, but these change which program or which settings it runs with.
+    if a.account.is_some() {
+        return Err("an account is outside a grant".into());
+    }
+    if let Some(k) = a.env.keys().find(|k| {
+        let k = k.to_ascii_uppercase();
+        k == "PATH" || k == "LD_PRELOAD" || k.starts_with("NODE_") || k.starts_with("DYLD_") || k.starts_with("CLAUDE") || k.starts_with("ANTHROPIC")
+    }) {
+        return Err(format!("the variable {k} is outside a grant"));
+    }
     if !std::iter::once(&task.cwd).chain(g.dirs.iter()).any(|root| within(&cwd, root)) {
         return Err(format!("the folder {cwd} is outside the grant of task {}", task.id));
     }
@@ -250,14 +264,41 @@ mod tests {
 
     #[test]
     fn interactive_and_terminal_runs_need_the_mode_and_no_limit_the_host_cannot_keep() {
+        let here = std::env::temp_dir();
+        let mut t = task();
+        t.cwd = here.to_string_lossy().into_owned();
         let open = Grant { modes: vec![RunMode::Interactive, RunMode::Terminal], ..Default::default() };
-        assert!(compose(&task(), &open, &start(), "claude", RunMode::Interactive).is_ok());
+        assert!(compose(&t, &open, &start(), "claude", RunMode::Interactive).is_ok());
         let limited = Grant { allow: words(&["Read"]), ..open.clone() };
-        assert!(compose(&task(), &limited, &start(), "claude", RunMode::Interactive).unwrap_err().contains("interactive"));
+        assert!(compose(&t, &limited, &start(), "claude", RunMode::Interactive).unwrap_err().contains("interactive"));
         // a terminal run says where it goes, and that is checked
-        assert!(compose(&task(), &open, &start(), "terminal", RunMode::Terminal).is_err());
-        let there = ExecutionStart { cwd: Some(abs("/r/app")), ..start() };
-        assert!(compose(&task(), &open, &there, "terminal", RunMode::Terminal).is_ok());
+        assert!(compose(&t, &open, &start(), "terminal", RunMode::Terminal).is_err());
+        let there = ExecutionStart { cwd: Some(t.cwd.clone()), ..start() };
+        assert!(compose(&t, &open, &there, "terminal", RunMode::Terminal).is_ok());
+        // a folder that is not there would start in the home folder, so a terminal run is refused for it, and a headless run is left to its adapter
+        let nope = ExecutionStart { cwd: Some(here.join("iketerm-not-there").to_string_lossy().into_owned()), ..start() };
+        assert!(compose(&t, &open, &nope, "terminal", RunMode::Terminal).unwrap_err().contains("not there"));
+        assert!(compose(&t, &Grant::default(), &nope, "claude", RunMode::Headless).is_ok());
+    }
+
+    #[test]
+    fn an_account_and_the_variables_that_change_what_runs_are_outside_a_grant() {
+        let g = Grant::default();
+        let with = |k: &str| ExecutionStart { env: [(k.to_string(), "x".to_string())].into(), ..start() };
+        for k in ["PATH", "path", "NODE_OPTIONS", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"] {
+            assert!(compose(&task(), &g, &with(k), "claude", RunMode::Headless).unwrap_err().contains("outside a grant"), "{k}");
+        }
+        assert!(compose(&task(), &g, &with("MY_FLAG"), "claude", RunMode::Headless).is_ok());
+        let account = ExecutionStart { account: Some("work".into()), ..start() };
+        assert!(compose(&task(), &g, &account, "claude", RunMode::Headless).unwrap_err().contains("account"));
+    }
+
+    #[test]
+    fn a_grant_with_a_field_it_does_not_know_is_refused_not_read_as_open() {
+        for typo in [r#"{"gate":["before_run"]}"#, r#"{"disallow":["Bash"]}"#, r#"{"deny":["Bash"],"maxBudget":1}"#] {
+            assert!(serde_json::from_str::<Grant>(typo).is_err(), "{typo}");
+        }
+        assert!(serde_json::from_str::<Grant>(r#"{"deny":["Bash"],"gates":["before_run"]}"#).is_ok());
     }
 
     #[test]

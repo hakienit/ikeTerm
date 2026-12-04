@@ -178,6 +178,34 @@ Không có kịch bản host cũ không có cap `delegation`: app thật luôn t
 
 **Tài liệu:** `HANDOFF.md` có đoạn Phase 3 (các gói, những gì chưa kiểm); `README.md` mục Delegation ghi rõ chưa có giao diện. Không phát hành: chờ người dùng.
 
+### QA của Phase 3 (2026-12-04, IKE-140)
+
+Hỏi người dùng: review và security do hai agent độc lập chạy song song trên cả diff Phase 3 (chỉ đọc); client `desktop` tự khai báo được giữ nguyên, giới hạn đã ghi ở trên; một test Claude thật có tên, chạy tay một lần, cả một Plan với haiku.
+
+**Đã sửa sau review (có test):**
+- Hai lần duyệt cùng lúc: bên thua xoá tuỳ chọn chạy của bên thắng, Plan thất bại với ghi chú "the host restarted". `decide_plan` giờ giữ khoá `sched` suốt lần quyết định.
+- Task của bước được thông báo trước khi cổng của nó có: một client phản ứng với `task.created` chạy được bước đó qua cổng. Giờ cổng có trước, rồi mới thông báo.
+- Client chạy tay hay đề xuất Plan con trên Task của một bước: bước bị coi là xong mà prompt không chạy. `execution.start` và `plan.propose` trên Task có liên kết `plan` bị từ chối (`Forbidden`); huỷ vẫn được.
+- Bước thất bại ngay trong cùng một lượt vẫn để lượt đó chạy tiếp bước khác: lượt dừng ngay.
+- Lần `plan.step` đầu của lượt đầu mang trạng thái Plan cũ (`approved`): sửa thành `running`.
+- `plan.cancel` ghi `cancelled` cho bước đã xong: bước đã `succeeded` hoặc `failed` giữ nguyên.
+- Lần chạy đề xuất (có schema) giờ chạy với `--tools` đúng danh sách `allow` của nó và `--strict-mcp-config`. `--allowedTools` chỉ cho phép trước, nên cài đặt, hook hay máy chủ MCP của người dùng vẫn có thể thêm công cụ.
+- Dưới một Grant, `account` và các biến `PATH`, `LD_PRELOAD`, `NODE_*`, `DYLD_*`, `CLAUDE*`, `ANTHROPIC*` bị từ chối (chúng đổi chương trình hoặc cài đặt mà lần chạy dùng).
+- Dưới một Grant, lần chạy terminal hay interactive trong thư mục không tồn tại bị từ chối (trước đó shell sẽ bắt đầu ở thư mục home).
+- Grant có trường lạ (gõ sai như `gate`, `disallow`) bị từ chối thay vì đọc thành "không giới hạn".
+- Lý do lỗi của Plan không còn chép chữ do agent viết (tên bước trong `dependsOn` không hợp lệ, thông báo của serde): chỉ còn dòng và cột.
+
+**Đã kiểm, không phải lỗi:** tab Browser không gọi được lệnh `gate_decide` hay `plan_decide`. Mã nguồn Tauri 2.12.3 (`webview/mod.rs`) từ chối lệnh tuỳ biến từ nguồn không cục bộ khi không có capability `remote`, và `capabilities/default.json` không có.
+
+**Test Claude thật (haiku, tay, hai lần):** Plan 2 bước do agent đề xuất, duyệt, chạy hết, đều `succeeded` trong 32 và 38 giây (lần hai sau khi đề xuất chạy với `--tools`). Test có tên `real_claude_whole_plan_haiku` (`#[ignore]`, không chạy trong CI). Phát hiện: **bước sau không nhận kết quả của bước trước**. Mỗi bước là một Task với prompt của chính nó, không có gì chuyển đáp án sang bước phụ thuộc. Lần một, bước hai tự đọc lại tệp và ra đáp án đúng; lần hai, bước hai dừng và nói thiếu đầu vào. Cần một quyết định có tên trong phase sau: đưa kết quả của bước trước vào prompt của bước sau, hoặc buộc agent viết bước tự đủ ý và trao đổi qua tệp.
+
+**Còn lại, chưa sửa, ghi để quyết định sau:**
+- `allow` của Grant chỉ cho phép trước công cụ, không giới hạn công cụ mà cài đặt người dùng, hook hay MCP đã cho. `deny` mới là giới hạn cứng. Giới hạn thật cần `--tools` cho mọi lần chạy có `allow`, nhưng `--tools` chỉ nhận tên công cụ có sẵn, không nhận mẫu như `Bash(git status)`: phải thử với Claude thật trước khi đổi.
+- Race kiểm tra thư mục rồi dùng (liên kết biểu tượng bị đổi giữa lúc kiểm và lúc chạy): cửa sổ vài mili giây, cần bước đang chạy có Bash. Cách sửa là truyền đường dẫn đã phân giải; chưa làm.
+- Đường UNC trên Windows tính là "cục bộ". Chỉ Desktop đặt được.
+- Khi làm màn hình duyệt Plan: tác nhân chọn `gate` của từng bước, và tiêu đề được phép chứa ký tự định dạng vô hình (bidi). Màn hình phải hiện prompt và cổng dạng chữ thường, và nên lọc ký tự định dạng.
+- Huỷ Task gốc không dừng Plan đã duyệt của nó. Spec chưa nói điều này nên làm gì.
+
 ## 10. Rủi ro và điều chưa biết
 
 - `--json-schema` với `-p` và `stream-json`: đã đo ở W2 (§9), đầu ra nằm ở `result` (văn bản) và `structured_output` (đối tượng). Còn lại: trích dẫn đối số trên Windows.

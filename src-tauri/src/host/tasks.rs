@@ -311,6 +311,14 @@ impl Tasks {
         }
     }
 
+    /// The runs of a step's Task are the orchestrator's: a client may cancel such a Task, not start a run or a proposal on it.
+    pub fn refuse_step(&self, id: &str) -> Result<(), ErrorBody> {
+        match self.task(id)?.plan {
+            Some(l) => Err(err(ErrorCode::Forbidden, format!("task {id} is the step {} of plan {}: its runs are the plan's", l.step, l.plan))),
+            None => Ok(()),
+        }
+    }
+
     /// The Task a run may start for: it exists, it is not cancelled, and none of its runs is going.
     fn startable(&self, id: &str) -> Result<Task, ErrorBody> {
         let task = self.task(id)?;
@@ -1885,6 +1893,70 @@ mod tests {
         }
 
         #[test]
+        fn two_approvals_at_once_leave_one_winner_whose_plan_runs_to_the_end() {
+            let (t, _, d) = rig("orch-race");
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("a", OK, &[], false), ("b", OK, &["a"], false)]);
+            let answers: Vec<Result<Plan, ErrorBody>> = (0..4)
+                .map(|_| {
+                    let (t, id) = (t.clone(), plan.id.clone());
+                    std::thread::spawn(move || t.decide_plan(&PlanDecide { id, approve: true, runtime: Some("fake".into()), ..Default::default() }, "desktop"))
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect();
+            assert_eq!(answers.iter().filter(|r| r.is_ok()).count(), 1, "{answers:?}");
+            assert!(answers.iter().filter_map(|r| r.as_ref().err()).all(|e| e.code == ErrorCode::Exists));
+            wait_for("the plan to end", || plan_state(&t, &plan.id) != PlanState::Approved && plan_state(&t, &plan.id) != PlanState::Running);
+            assert_eq!(plan_state(&t, &plan.id), PlanState::Done, "a loser must not take the winner's options away");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_client_cannot_start_a_run_or_a_proposal_on_the_task_of_a_step() {
+            let (t, _, d) = rig("orch-step-owned");
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("a", HANG, &[], false)]);
+            approve(&t, &plan, None);
+            wait_for("a to run", || step(&t, &plan.id, "a").state == StepState::Running);
+            let child = child(&t, &plan.id, "a");
+            let refused = t.refuse_step(&child.id).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::Forbidden);
+            assert!(refused.message.contains("plan"), "{}", refused.message);
+            assert!(t.refuse_step(&root.id).is_ok(), "the Task a plan is for is not a step");
+            t.cancel_plan(&plan.id).unwrap();
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn cancelling_a_plan_leaves_a_step_that_ended_as_it_ended() {
+            let (t, _, d) = rig("orch-cancel-ended");
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("a", OK, &[], false), ("b", HANG, &["a"], false)]);
+            approve(&t, &plan, None);
+            wait_for("b to run", || step(&t, &plan.id, "b").state == StepState::Running);
+            let cancelled = t.cancel_plan(&plan.id).unwrap();
+            let states: Vec<_> = cancelled.steps.iter().map(|s| (s.key.as_str(), s.state)).collect();
+            assert_eq!(states, [("a", StepState::Succeeded), ("b", StepState::Cancelled)]);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn the_task_of_a_gated_step_is_told_after_its_gate_is_there() {
+            let (t, _, d) = rig("orch-gate-order");
+            let rx = t.watch();
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("a", OK, &[], true)]);
+            approve(&t, &plan, None);
+            wait_for("the gate", || step(&t, &plan.id, "a").task.is_some_and(|id| t.store.gates_list(Some(&id), None, 10).is_ok_and(|g| !g.is_empty())));
+            let kinds: Vec<String> = rx.try_iter().filter_map(|ev| if let Event::TaskEvent { kind, .. } = ev { Some(kind) } else { None }).collect();
+            let at = |k: &str| kinds.iter().position(|x| x == k);
+            assert!(at("task.created").is_some() && at("task.created") < at("gate.created"), "{kinds:?}");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
         fn the_steps_run_on_the_local_host_in_the_folder_given_and_the_grants_folders_hold() {
             use super::grants::{granted, spy_rig, words};
             let (t, _, seen, d) = spy_rig("orch-place");
@@ -2036,6 +2108,75 @@ mod tests {
             let flag = RuntimeEventArgs { session_id: Some("--dangerously-skip-permissions".into()), ..ev(&last_run(&t, &task.id).id, "SessionStart") };
             assert_eq!(t.runtime_event(&flag).unwrap_err().code, ErrorCode::InvalidArgs, "a session id cannot be a flag");
             assert_eq!(t.runtime_event(&ev(&last_run(&t, &task.id).id, &"x".repeat(65))).unwrap_err().code, ErrorCode::InvalidArgs);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    mod real {
+        use super::*;
+        use crate::host::runtime::claude::ClaudeAdapter;
+        use crate::host::runtime::RegistryOptions;
+
+        /// The third real test (Phase 3, QA): a whole Plan with the real `claude` (haiku, the user's login): proposed by the agent, approved
+        /// through the host, run step by step as Tasks. The steps may only read, in a folder holding one small file.
+        /// `cargo test real_claude_whole_plan_haiku -- --ignored --nocapture`. By hand, one run, never in CI.
+        #[test]
+        #[ignore = "runs the real claude with the user's login (haiku, a proposal and a few read-only steps)"]
+        fn real_claude_whole_plan_haiku() {
+            let d = std::env::temp_dir().join(format!("iketerm-real-plan-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            let work = d.join("work");
+            std::fs::create_dir_all(&work).unwrap();
+            std::fs::write(work.join("notes.txt"), "alpha: 3\nbeta: 5\n").unwrap();
+            let log = EventLog::open(&d.join("events"), 1).unwrap();
+            let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
+            let mut registry = Registry::new();
+            registry.register(Arc::new(ClaudeAdapter::system(RegistryOptions::default())));
+            let t = Tasks::with_registry(Store::open(&d).unwrap(), log, host, registry);
+            let root = t
+                .create(&NewTask {
+                    title: "Sum the notes".into(),
+                    prompt: "notes.txt holds two numbers. Plan exactly two small read-only steps: the first reads notes.txt and says the numbers, the second depends on the first and says their sum. Nothing is to be written.".into(),
+                    cwd: work.to_string_lossy().into(),
+                    repo: None,
+                    legacy: None,
+                    grant: None,
+                })
+                .unwrap();
+            let until = |what: &str, secs: u64, mut f: Box<dyn FnMut() -> bool + '_>| {
+                let end = Instant::now() + Duration::from_secs(secs);
+                while !f() {
+                    assert!(Instant::now() < end, "gave up waiting for {what}");
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            };
+            t.propose_plan(&PlanPropose { task: root.id.clone(), runtime: Some("claude".into()), model: Some("claude-haiku-5-5".into()), ..Default::default() }).unwrap();
+            until("the plan to be proposed", 300, Box::new(|| !t.plan_list(&PlanList { task: Some(root.id.clone()), ..Default::default() }).unwrap().is_empty()));
+            let plan = t.plan_list(&PlanList { task: Some(root.id.clone()), ..Default::default() }).unwrap().remove(0);
+            let proposed = t.plan_get(&plan.id).unwrap();
+            println!("proposed {} steps: {:?}", proposed.steps.len(), proposed.steps.iter().map(|s| (&s.key, &s.depends_on, s.gate)).collect::<Vec<_>>());
+            let approve = PlanDecide {
+                id: plan.id.clone(),
+                approve: true,
+                runtime: Some("claude".into()),
+                model: Some("claude-haiku-5-5".into()),
+                permissions: Some(PermissionsArg { mode: None, allow: ["Read", "Grep", "Glob"].map(String::from).to_vec(), deny: ["Bash", "Edit", "Write", "NotebookEdit"].map(String::from).to_vec() }),
+                limits: Some(LimitsArg { max_turns: Some(6), max_budget_usd: Some(0.5), max_seconds: Some(240) }),
+                max_parallel: Some(1),
+                ..Default::default()
+            };
+            let approved = t.decide_plan(&approve, "desktop");
+            if let Err(e) = &approved {
+                panic!("approve refused: {e:?}");
+            }
+            until("the plan to end", 900, Box::new(|| !matches!(t.plan_get(&plan.id).unwrap().state, PlanState::Approved | PlanState::Running)));
+            let end = t.plan_get(&plan.id).unwrap();
+            for s in &end.steps {
+                let result = s.task.as_ref().map(|id| t.get(id).unwrap().executions.last().and_then(|e| e.result.clone()));
+                println!("step {} {:?} note {:?} result {:?}", s.key, s.state, s.note, result);
+            }
+            assert_eq!(end.state, PlanState::Done, "{:?}", end.steps);
+            assert!(end.steps.iter().all(|s| s.state == StepState::Succeeded));
             let _ = std::fs::remove_dir_all(&d);
         }
     }

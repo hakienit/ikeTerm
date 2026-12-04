@@ -125,7 +125,7 @@ pub struct Task {
 /// The delegation contract (Phase 3, docs/p3-orchestrator-spec.md section 4): what every run of a Task may do at most. Set when the Task is
 /// made and never changed. A Task without one runs as in Phase 2.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Grant {
     /// Runtimes a run may use. Empty: any.
     #[serde(default)]

@@ -57,7 +57,7 @@ fn plain_key(k: &str) -> bool {
 
 /// The steps of a Plan from the text an agent answered, or why it is not one. The reason is short and holds nothing of the prompts.
 pub fn parse(text: &str) -> Result<Vec<Step>, String> {
-    let p: Proposal = serde_json::from_str(text.trim()).map_err(|e| format!("the answer is not a plan: {e}"))?;
+    let p: Proposal = serde_json::from_str(text.trim()).map_err(|e| format!("the answer is not a plan (line {}, column {})", e.line(), e.column()))?;
     if p.steps.is_empty() || p.steps.len() > MAX_STEPS {
         return Err(format!("a plan has 1 to {MAX_STEPS} steps, this has {}", p.steps.len()));
     }
@@ -84,7 +84,7 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                 return Err(format!("step {} depends on itself", s.key));
             }
             if !seen.contains(d.as_str()) {
-                return Err(format!("step {} depends on {d}, which is not in the plan", s.key));
+                return Err(format!("step {} depends on {}, which is not in the plan", s.key, if plain_key(d) { d.as_str() } else { "(not a key)" }));
             }
             if !deps.insert(d) {
                 return Err(format!("step {} names {d} twice", s.key));

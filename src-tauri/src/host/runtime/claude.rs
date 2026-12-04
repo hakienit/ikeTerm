@@ -210,6 +210,11 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
             return Err(RuntimeError::Invalid("the schema is not JSON, or is over 16 KiB".into()));
         }
         args.extend(["--json-schema".into(), schema.clone()]);
+        // Only a proposal runs with a schema, and it must read and nothing more: its tools are exactly its allow list. `--allowedTools` only
+        // pre-approves, so the tools the user's own settings, hooks or MCP servers approve would still be there.
+        args.push("--tools".into());
+        args.extend(req.permissions.allow.iter().cloned());
+        args.push("--strict-mcp-config".into());
     }
     if let Some(n) = req.limits.max_turns {
         args.extend(["--max-turns".into(), n.to_string()]);

@@ -81,6 +81,8 @@ impl Tasks {
         if client != CLIENT_DESKTOP {
             return Err(err(ErrorCode::Forbidden, "a plan is decided by the Desktop"));
         }
+        // One decision at a time, and not while a pass runs: two clients that approve at once must not swap the options of the one that wins.
+        let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
         let plan = self.plan_get(&a.id)?;
         if plan.state != PlanState::Proposed {
             return Err(err(ErrorCode::Exists, format!("plan {} is decided already", plan.id)));
@@ -157,13 +159,21 @@ impl Tasks {
         }
         self.plan_runs.lock().unwrap().remove(id);
         for s in plan.steps.iter().filter(|s| !done(s.state)) {
+            // a step whose Task has ended already stays as it ended
+            let mut state = StepState::Cancelled;
             if let Some(tid) = &s.task
                 && let Ok(t) = self.task(tid)
-                && !matches!(t.observed, TaskObserved::Succeeded | TaskObserved::Failed | TaskObserved::Cancelled)
             {
-                let _ = self.cancel_task(&t.id);
+                match t.observed {
+                    TaskObserved::Succeeded => state = StepState::Succeeded,
+                    TaskObserved::Failed => state = StepState::Failed,
+                    TaskObserved::Cancelled => {}
+                    _ => {
+                        let _ = self.cancel_task(&t.id);
+                    }
+                }
             }
-            let _ = self.store.step_set(id, &s.key, StepState::Cancelled, None);
+            let _ = self.store.step_set(id, &s.key, state, None);
         }
         let plan = self.plan_get(id)?;
         if let Ok(root) = self.task(&plan.task_id) {
@@ -208,9 +218,12 @@ impl Tasks {
             self.end_plan(&root, plan_id, PlanState::Failed);
             return;
         };
-        if plan.state == PlanState::Approved {
+        let plan = if plan.state == PlanState::Approved {
             let _ = self.store.plan_move(plan_id, &[PlanState::Approved], PlanState::Running);
-        }
+            Plan { state: PlanState::Running, ..plan }
+        } else {
+            plan
+        };
         let mut steps = plan.steps.clone();
         // Where each step stands is what the Task made for it says. A step that has ended is not read again.
         for s in steps.iter_mut().filter(|s| !done(s.state)) {
@@ -250,6 +263,15 @@ impl Tasks {
                         going += 1;
                         steps[i].state = StepState::Running;
                         self.set_step(&root, &plan, &steps[i].key.clone(), StepState::Running, None);
+                        // a run that ended before this was read stops the pass as well: no new step after a failure
+                        if let Ok(Some(t)) = self.store.task_of_step(&plan.id, &steps[i].key)
+                            && matches!(t.observed, TaskObserved::Failed | TaskObserved::Cancelled)
+                        {
+                            steps[i].state = if t.observed == TaskObserved::Failed { StepState::Failed } else { StepState::Cancelled };
+                            self.set_step(&root, &plan, &steps[i].key.clone(), steps[i].state, None);
+                            broken = true;
+                            break;
+                        }
                     }
                     Launch::Waiting => {}
                     Launch::Skipped(why) => {
@@ -306,6 +328,7 @@ impl Tasks {
 
     /// Starts a step: makes its Task (once), holds it at its own gate if it has one, and runs it.
     fn launch(&self, plan: &Plan, root: &Task, ctx: &PlanRun, step: &Step) -> Launch {
+        let mut fresh = false;
         let child = match self.store.task_of_step(&plan.id, &step.key) {
             Ok(Some(t)) => t,
             Ok(None) => {
@@ -319,7 +342,7 @@ impl Tasks {
                 let new = NewTask { title, prompt: step.prompt.clone(), cwd: root.cwd.clone(), repo: root.repo.clone(), legacy: None, grant };
                 match self.store.task_create_in(&new, Some(&PlanLink { plan: plan.id.clone(), step: step.key.clone() })) {
                     Ok(t) => {
-                        self.announce("task.created", &t, None);
+                        fresh = true;
                         t
                     }
                     Err(e) => return Launch::Failed(crate::host::runtime::cut_text(&format!("the task for the step could not be made: {e}"), 300)),
@@ -334,6 +357,11 @@ impl Tasks {
         if step.gate {
             match self.store.gate_ensure(&child.id, GateKind::BeforeRun, None) {
                 Ok((gate, made)) => {
+                    // told once its gate is there: a client that reacts to the new Task finds the gate
+                    if fresh {
+                        self.announce("task.created", &child, None);
+                        fresh = false;
+                    }
                     if made {
                         self.announce_gate("gate.created", &child, &gate);
                     }
@@ -345,6 +373,9 @@ impl Tasks {
                 }
                 Err(e) => return Launch::Failed(crate::host::runtime::cut_text(&e, 300)),
             }
+        }
+        if fresh {
+            self.announce("task.created", &child, None);
         }
         match self.start(&ctx.start_for(&child.id)) {
             Ok(_) => Launch::Started,
