@@ -1949,8 +1949,12 @@ mod tests {
             let root = root_task(&t, None);
             let plan = plan_of(&t, &root, &[("a", OK, &[], true)]);
             approve(&t, &plan, None);
-            wait_for("the gate", || step(&t, &plan.id, "a").task.is_some_and(|id| t.store.gates_list(Some(&id), None, 10).is_ok_and(|g| !g.is_empty())));
-            let kinds: Vec<String> = rx.try_iter().filter_map(|ev| if let Event::TaskEvent { kind, .. } = ev { Some(kind) } else { None }).collect();
+            // the gate is made before it is told, so wait for the telling, not for the row
+            let mut kinds: Vec<String> = vec![];
+            wait_for("gate.created to be told", || {
+                kinds.extend(rx.try_iter().filter_map(|ev| if let Event::TaskEvent { kind, .. } = ev { Some(kind) } else { None }));
+                kinds.iter().any(|k| k == "gate.created")
+            });
             let at = |k: &str| kinds.iter().position(|x| x == k);
             assert!(at("task.created").is_some() && at("task.created") < at("gate.created"), "{kinds:?}");
             let _ = std::fs::remove_dir_all(&d);
