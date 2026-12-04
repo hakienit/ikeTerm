@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/tasks.check.ts
-import { applyTaskEvent, taskColumn, taskForGiven, type Task, type TaskObserved } from "./tasks.ts";
+import { applyTaskEvent, runArgs, taskColumn, taskForGiven, type Task, type TaskObserved } from "./tasks.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -49,5 +49,18 @@ eq(
   taskForGiven({ ...given, cwd: "/r/app-wt", jobId: "j1" }),
   { title: "IKE-1", prompt: "do it", cwd: "/r/app-wt", repo: "/r/app", legacy: { kind: "job", id: "j1" } },
   "a job: the job, in its worktree",
+);
+
+// a run of a runtime: only what was given goes, a terminal's parts become the arguments `execution_start` has
+eq(runArgs("tk-1", { runtime: "claude" }), { task: "tk-1", runtime: "claude" }, "the least a run needs");
+eq(
+  runArgs("tk-1", { runtime: "claude", mode: "headless", model: "claude-haiku-5-5", limits: { maxTurns: 3 }, resume: "last", prompt: undefined }),
+  { task: "tk-1", runtime: "claude", mode: "headless", model: "claude-haiku-5-5", limits: { maxTurns: 3 }, resume: "last" },
+  "options, none undefined",
+);
+eq(
+  runArgs("tk-1", { runtime: "claude", mode: "interactive", terminal: { id: "tab-1", cols: 80, rows: 24, command: ["claude"], primary: "/r" } }),
+  { task: "tk-1", runtime: "claude", mode: "interactive", id: "tab-1", cols: 80, rows: 24, command: ["claude"], primary: "/r" },
+  "an interactive run carries its terminal",
 );
 console.log("tasks.check ok");

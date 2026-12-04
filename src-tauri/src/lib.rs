@@ -188,6 +188,8 @@ pub fn run() {
             pty_host::task_list,
             pty_host::task_cancel,
             pty_host::execution_start,
+            pty_host::execution_run,
+            pty_host::runtime_list,
             pty_host::execution_cancel,
             config::load_config,
             config::save_config,

@@ -77,3 +77,32 @@ export function taskForGiven(p: { repo: string; ticket: string; key: string; pro
     legacy: p.jobId ? ({ kind: "job", id: p.jobId } as Legacy) : ({ kind: "card", id: p.key } as Legacy),
   };
 }
+
+export type RunMode = "headless" | "interactive";
+
+/** What a run of a runtime may use (`execution_run`); all of it is optional. */
+export type RunOptions = {
+  /** `claude`; `fake` only in debug builds. `runtime_list` says which the host has. */
+  runtime: string;
+  /** `headless` when absent. */
+  mode?: RunMode;
+  model?: string;
+  permissions?: { mode?: string; allow?: string[]; deny?: string[] };
+  limits?: { maxTurns?: number; maxBudgetUsd?: number; maxSeconds?: number };
+  /** `"last"`: go on from the Task's last run of this runtime. */
+  resume?: "last";
+  /** For this run only; the Task's prompt is used when absent. */
+  prompt?: string;
+  /** The Claude configuration folder of the account to use. */
+  account?: string;
+  /** `interactive` only: the terminal the page builds as for a tab (the session id, its size and the command). */
+  terminal?: { id: string; cols: number; rows: number; command: string[]; cwd?: string; primary?: string };
+};
+
+/** The arguments of `execution_run` for a Task: only what was given is sent, so the host's defaults hold for the rest. */
+export function runArgs(task: string, o: RunOptions) {
+  const { terminal: t, ...rest } = o;
+  const args: Record<string, unknown> = { task, ...rest };
+  if (t) Object.assign(args, { id: t.id, cols: t.cols, rows: t.rows, command: t.command, cwd: t.cwd, primary: t.primary });
+  return Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
+}

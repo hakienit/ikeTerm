@@ -36,6 +36,9 @@ pub struct LinkCore {
     answers_queries: bool,
     /// The host understands the Task commands (its `hello` lists the cap). An older host would drop a command it does not know.
     tasks: bool,
+    /// The host runs Executions through runtimes (its `hello` lists the cap), and the ones it names: an older host would drop `runtime.event`
+    /// and an `execution.start` it cannot serve.
+    runtimes: Vec<String>,
 }
 
 fn failed(e: crate::host::client::ClientError) -> String {
@@ -59,7 +62,8 @@ impl LinkCore {
         if tasks {
             let _ = client.call::<Empty>(Command::TaskWatch(Empty {}));
         }
-        let core = Arc::new(LinkCore { client, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks });
+        let runtimes = if client.hello.caps.iter().any(|c| c == CAP_RUNTIME) { client.hello.runtimes.clone() } else { vec![] };
+        let core = Arc::new(LinkCore { client, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes });
         let c = core.clone();
         std::thread::spawn(move || c.pump());
         core
@@ -177,6 +181,30 @@ impl LinkCore {
             ..Default::default()
         };
         self.tasks()?.call::<ExecutionOk>(Command::ExecutionStart(start)).map(|o| o.execution).map_err(failed)
+    }
+
+    /// The runtimes the host runs Executions through (`terminal` is always there and not listed): empty for a host without the cap.
+    pub fn runtime_list(&self) -> Vec<String> {
+        self.runtimes.clone()
+    }
+
+    /// Starts a run of a runtime (`start.runtime` is not `terminal`). Refused here, with the reason, when the host has no runtimes or not
+    /// this one: nothing is sent to a host that would not know the command.
+    pub fn execution_run(&self, start: ExecutionStart) -> Result<Execution, String> {
+        let client = self.tasks()?;
+        let Some(runtime) = start.runtime.as_deref().filter(|r| *r != "terminal") else {
+            return Err("a run of a runtime names its runtime".into());
+        };
+        if self.runtimes.is_empty() {
+            return Err(crate::lang::tr(
+                "host này chưa chạy được runtime; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
+                "this host does not run runtimes yet; stop its terminals and open ikeTerm again to use the new host",
+            ));
+        }
+        if !self.runtimes.iter().any(|r| r == runtime) {
+            return Err(crate::lang::tr(format!("host không có runtime {runtime} (có: {})", self.runtimes.join(", ")), format!("this host has no runtime {runtime} (it has: {})", self.runtimes.join(", "))));
+        }
+        client.call::<ExecutionOk>(Command::ExecutionStart(start)).map(|o| o.execution).map_err(failed)
     }
 
     pub fn execution_cancel(&self, id: &str) -> Result<(), String> {
@@ -368,6 +396,52 @@ pub fn execution_start(
 ) -> Result<Execution, String> {
     let core = link.connected()?;
     core.execution_start(&task, &id, cols, rows, &crate::pty::build_launch(&app, &command, cwd, config_dir, primary)?, claude_session)
+}
+
+/// The runtimes the host can run Executions through (empty for a host that has none).
+#[tauri::command]
+pub fn runtime_list(link: State<HostLink>) -> Result<Vec<String>, String> {
+    Ok(link.connected()?.runtime_list())
+}
+
+/// Runs a Task through a runtime (`claude`, and `fake` in debug builds). `headless` needs only the Task and what the run may do; the host
+/// starts Claude in the Task's folder with the Task's prompt (or `prompt`, for this run only) and `account` is the Claude configuration
+/// folder to use. `interactive` also takes what `execution_start` takes (`id`, `cols`, `rows`, `command`, `cwd`, `primary`): the page builds
+/// the Claude command as for a tab, and the host adds the hooks.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub fn execution_run(
+    app: AppHandle,
+    link: State<HostLink>,
+    task: String,
+    runtime: String,
+    mode: Option<RunMode>,
+    model: Option<String>,
+    permissions: Option<PermissionsArg>,
+    limits: Option<LimitsArg>,
+    resume: Option<String>,
+    prompt: Option<String>,
+    account: Option<String>,
+    id: Option<String>,
+    cols: Option<u16>,
+    rows: Option<u16>,
+    command: Option<Vec<String>>,
+    cwd: Option<String>,
+    primary: Option<String>,
+) -> Result<Execution, String> {
+    let core = link.connected()?;
+    let mut start = ExecutionStart { task, runtime: Some(runtime), mode, model, permissions, limits, resume, prompt, account: account.clone(), cwd: cwd.clone(), ..Default::default() };
+    if let Some(command) = command {
+        let launch = crate::pty::build_launch(&app, &command, cwd, account, primary)?;
+        start.session = id;
+        start.cols = cols;
+        start.rows = rows;
+        start.argv = launch.argv;
+        start.cwd = Some(launch.cwd.to_string_lossy().into_owned());
+        start.env = launch.env;
+        start.env_remove = launch.env_remove;
+    }
+    core.execution_run(start)
 }
 
 #[tauri::command]
@@ -566,6 +640,65 @@ mod tests {
         assert_eq!(core.task_get(&t.id).unwrap().task.observed, TaskObserved::Cancelled);
         core.execution_cancel(&e.id).unwrap();
         assert!(core.task_get("tk-nope").is_err());
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn fake_run(task: &str, script: &str) -> ExecutionStart {
+        ExecutionStart { task: task.into(), runtime: Some("fake".into()), prompt: Some(script.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn a_run_of_a_runtime_goes_through_the_link_and_its_phases_come_back_as_task_events() {
+        let (d, rt, core, page) = linked("run");
+        assert!(core.runtime_list().iter().any(|r| r == "claude") && core.runtime_list().iter().any(|r| r == "fake"), "{:?}", core.runtime_list());
+        let t = core.task_create(new_task("Headless")).unwrap();
+        let script = r#"[{"event":"started","runtime_session":"s-1"},{"event":"state","to":"waiting"},{"event":"usage","cost_usd":0.5,"turns":2},{"event":"finished","outcome":"succeeded","result":"done"}]"#;
+        let e = core.execution_run(fake_run(&t.id, script)).unwrap();
+        assert_eq!((e.runtime.as_str(), e.mode), ("fake", RunMode::Headless));
+        wait(20, "the Task to succeed", || core.task_get(&t.id).map(|g| g.task.observed == TaskObserved::Succeeded).unwrap_or(false));
+        let got = core.task_get(&t.id).unwrap().executions.pop().unwrap();
+        assert_eq!((got.result.as_deref(), got.turns, got.runtime_session.as_deref(), got.outcome), (Some("done"), Some(2), Some("s-1"), Some(RunOutcome::Succeeded)));
+        wait(20, "the end as an event", || task_events(&page).iter().any(|(k, _)| k == "execution.exited"));
+        let kinds: Vec<String> = task_events(&page).into_iter().map(|(k, _)| k).collect();
+        for kind in ["execution.started", "execution.running", "execution.state", "execution.usage", "execution.exited"] {
+            assert!(kinds.iter().any(|k| k == kind), "{kind} in {kinds:?}");
+        }
+        // what the host refuses comes back as its reason
+        let again = core.execution_run(ExecutionStart { runtime: Some("fake".into()), prompt: Some("not a script".into()), ..fake_run(&t.id, "") }).unwrap_err();
+        assert!(again.contains("script"), "{again}");
+        assert!(core.execution_run(ExecutionStart { runtime: Some("terminal".into()), ..fake_run(&t.id, "") }).is_err(), "terminal runs go through execution_start");
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_host_without_the_runtime_cap_or_without_the_runtime_is_refused_before_anything_is_sent() {
+        let d = dir("norun");
+        let rt = start(HostOptions::new(&d)).unwrap();
+        let page = Arc::new(Page::default());
+        let mut client = HostClient::connect(&d).unwrap();
+        // a host of the earlier release: Tasks, and no runtimes
+        client.hello.caps = vec![CAP_TASKS.to_string()];
+        let core = LinkCore::start(client, page.clone(), false);
+        assert!(core.runtime_list().is_empty());
+        let t = core.task_create(new_task("x")).unwrap();
+        let err = core.execution_run(fake_run(&t.id, "[]")).unwrap_err();
+        assert!(err.contains("runtime"), "{err}");
+        core.client.call::<EventsTailOk>(Command::EventsTail(EventsTail { since_seq: 0, limit: 200 })).map(|log| {
+            assert!(!log.events.iter().any(|e| e["type"].as_str().is_some_and(|t| t.starts_with("execution."))), "no run reached the host");
+        }).unwrap();
+        drop(core);
+        // a host that has the cap, but not this runtime
+        let mut client = HostClient::connect(&d).unwrap();
+        client.hello.runtimes = vec!["claude".into()];
+        let core = LinkCore::start(client, page, false);
+        assert_eq!(core.runtime_list(), ["claude"]);
+        let err = core.execution_run(ExecutionStart { runtime: Some("codex".into()), ..fake_run(&t.id, "[]") }).unwrap_err();
+        assert!(err.contains("codex") && err.contains("claude"), "the runtime asked for and the ones there are: {err}");
+        assert!(core.execution_run(ExecutionStart { runtime: None, ..fake_run(&t.id, "[]") }).is_err());
         rt.stop();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);
