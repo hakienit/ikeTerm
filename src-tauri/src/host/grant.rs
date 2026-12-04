@@ -65,6 +65,12 @@ fn within(dir: &str, root: &str) -> bool {
     }
 }
 
+/// An absolute path for a test: `/r/app` is not absolute on Windows, where a path needs a drive.
+#[cfg(test)]
+pub(crate) fn abs(p: &str) -> String {
+    if cfg!(windows) { format!("C:{p}") } else { p.to_string() }
+}
+
 fn smaller<T: PartialOrd + Copy>(a: Option<T>, b: Option<T>) -> Option<T> {
     match (a, b) {
         (Some(x), Some(y)) => Some(if y < x { y } else { x }),
@@ -142,7 +148,7 @@ mod tests {
             id: "tk-1".into(),
             title: "t".into(),
             prompt: String::new(),
-            cwd: "/r/app".into(),
+            cwd: abs("/r/app"),
             repo: None,
             desired: TaskDesired::Active,
             observed: TaskObserved::New,
@@ -173,7 +179,7 @@ mod tests {
     fn an_empty_grant_is_the_least_a_run_can_do() {
         let g = Grant::default();
         let e = headless(&g, &start()).unwrap();
-        assert_eq!((e.cwd.as_str(), e.model, e.permissions.mode), ("/r/app", None, None));
+        assert_eq!((e.cwd.as_str(), e.model, e.permissions.mode), (abs("/r/app").as_str(), None, None));
         // modes: headless only; permission modes: default only
         assert!(compose(&task(), &g, &start(), "claude", RunMode::Interactive).is_err());
         assert!(compose(&task(), &g, &start(), "terminal", RunMode::Terminal).is_err());
@@ -213,13 +219,13 @@ mod tests {
 
     #[test]
     fn the_folder_must_be_the_tasks_or_a_granted_one() {
-        let g = Grant { dirs: words(&["/r/lib"]), ..Default::default() };
-        for ok in ["/r/app", "/r/app/sub", "/r/lib", "/r/lib/x"] {
-            let a = ExecutionStart { cwd: Some(ok.into()), ..start() };
+        let g = Grant { dirs: words(&[&abs("/r/lib")]), ..Default::default() };
+        for ok in ["/r/app", "/r/app/sub", "/r/lib", "/r/lib/x"].map(abs) {
+            let a = ExecutionStart { cwd: Some(ok.clone()), ..start() };
             assert_eq!(headless(&g, &a).unwrap().cwd, ok);
         }
-        for bad in ["/r", "/r/application", "/r/app/../secret", "/etc", "relative"] {
-            let a = ExecutionStart { cwd: Some(bad.into()), ..start() };
+        for bad in ["/r", "/r/application", "/r/app/../secret", "/etc"].map(abs).into_iter().chain(["relative".to_string()]) {
+            let a = ExecutionStart { cwd: Some(bad.clone()), ..start() };
             assert!(headless(&g, &a).is_err(), "{bad}");
         }
     }
@@ -249,7 +255,7 @@ mod tests {
         assert!(compose(&task(), &limited, &start(), "claude", RunMode::Interactive).unwrap_err().contains("interactive"));
         // a terminal run says where it goes, and that is checked
         assert!(compose(&task(), &open, &start(), "terminal", RunMode::Terminal).is_err());
-        let there = ExecutionStart { cwd: Some("/r/app".into()), ..start() };
+        let there = ExecutionStart { cwd: Some(abs("/r/app")), ..start() };
         assert!(compose(&task(), &open, &there, "terminal", RunMode::Terminal).is_ok());
     }
 

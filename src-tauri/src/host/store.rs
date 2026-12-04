@@ -819,7 +819,7 @@ mod tests {
     fn a_grant_is_kept_as_given_and_one_that_cannot_be_read_is_an_error_not_no_grant() {
         let d = dir("grant");
         let s = Store::open(&d).unwrap();
-        let g = Grant { deny: vec!["Bash".into()], gates: vec![GateKind::BeforeRun], dirs: vec!["/x".into()], ..Default::default() };
+        let g = Grant { deny: vec!["Bash".into()], gates: vec![GateKind::BeforeRun], dirs: vec![crate::host::grant::abs("/x")], ..Default::default() };
         let t = s.task_create(&NewTask { grant: Some(g.clone()), ..new_task("a") }).unwrap();
         assert_eq!(s.task_get(&t.id).unwrap().unwrap().grant, Some(g));
         assert!(s.task_create(&NewTask { grant: Some(Grant { permission_modes: vec!["bypassPermissions".into()], ..Default::default() }), ..new_task("b") }).is_err());

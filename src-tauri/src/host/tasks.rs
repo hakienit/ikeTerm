@@ -722,7 +722,7 @@ mod tests {
     }
 
     fn new_task(prompt: &str) -> NewTask {
-        NewTask { title: "Fix the login".into(), prompt: prompt.into(), cwd: "/r/app".into(), repo: None, legacy: None, grant: None }
+        NewTask { title: "Fix the login".into(), prompt: prompt.into(), cwd: crate::host::grant::abs("/r/app"), repo: None, legacy: None, grant: None }
     }
 
     /// The Executions go in through the store: starting one is W4.
@@ -1242,12 +1242,12 @@ mod tests {
             wait_for("the Task to succeed", || state(&t, &task.id) == TaskObserved::Succeeded);
             let r = seen.lock().unwrap()[0].clone();
             assert_eq!((r.permissions.allow, r.permissions.deny), (words(&["Read"]), words(&["Bash", "Edit"])));
-            assert_eq!((r.limits.max_turns, r.limits.max_budget_usd, r.model.as_deref(), r.cwd.as_str()), (Some(5), Some(2.0), Some("claude-haiku-5-5"), "/r/app"));
+            assert_eq!((r.limits.max_turns, r.limits.max_budget_usd, r.model.as_deref(), r.cwd.as_str()), (Some(5), Some(2.0), Some("claude-haiku-5-5"), crate::host::grant::abs("/r/app").as_str()));
             // over the grant: refused with the reason, and no Execution was made for it
             let before = t.get(&task.id).unwrap().executions.len();
             for bad in [
                 ExecutionStart { permissions: Some(PermissionsArg { mode: Some("bypassPermissions".into()), ..Default::default() }), ..ask.clone() },
-                ExecutionStart { cwd: Some("/etc".into()), ..ask.clone() },
+                ExecutionStart { cwd: Some(crate::host::grant::abs("/etc")), ..ask.clone() },
                 ExecutionStart { model: Some("claude-opus-5-5".into()), ..ask.clone() },
                 ExecutionStart { mode: Some(RunMode::Interactive), ..ask.clone() },
             ] {

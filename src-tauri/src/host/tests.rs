@@ -816,7 +816,7 @@ mod service {
         let _: Empty = desktop.call(Command::TaskWatch(Empty {})).unwrap();
         let grant = Grant { gates: vec![GateKind::BeforeRun], ..Default::default() };
         let made: TaskOk = desktop
-            .call(Command::TaskCreate(NewTask { title: "Held".into(), prompt: r#"[{"event":"finished","outcome":"succeeded"}]"#.into(), cwd: "/tmp".into(), repo: None, legacy: None, grant: Some(grant.clone()) }))
+            .call(Command::TaskCreate(NewTask { title: "Held".into(), prompt: r#"[{"event":"finished","outcome":"succeeded"}]"#.into(), cwd: crate::host::grant::abs("/tmp"), repo: None, legacy: None, grant: Some(grant.clone()) }))
             .unwrap();
         assert_eq!(made.task.grant, Some(grant));
         let start = ExecutionStart { task: made.task.id.clone(), runtime: Some("fake".into()), ..Default::default() };
