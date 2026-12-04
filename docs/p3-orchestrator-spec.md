@@ -56,7 +56,7 @@ Linear: IKE-103 (epic) và các gói W1 đến W5 cùng gói QA (con của IKE-1
 | W2 | Kế hoạch: kiểu, JSON Schema, kiểm tra, dựng yêu cầu cho người đề xuất, adapter giả trả kế hoạch, một lần chạy `--json-schema` thật có tên | test kiểm tra kế hoạch (vòng, trùng, vượt Grant), test với adapter giả, kết quả test thật ghi lại. **Đã làm (2026-12-04), chờ CI** |
 | W3 | Orchestrator lõi: máy trạng thái kế hoạch, bộ lập lịch, phụ thuộc, đồng thời, cổng, huỷ, `lost` | test qua socket thật với adapter giả: đủ vòng, bước lỗi, huỷ, host chết. **Đã làm (2026-12-04), chờ CI** |
 | W4 | Desktop: lệnh Tauri và kiểu (`plan_*`, `gate_*`), bật theo cap, `Placement` | test link với host có và không có cap. **Đã làm (2026-12-04), chờ CI** |
-| W5 | Kiểm thật và tài liệu: kịch bản `e2e-real` với adapter giả trên ba hệ, HANDOFF, README, spec | CI ba hệ xanh, `real-app-e2e` xanh |
+| W5 | Kiểm thật và tài liệu: kịch bản `e2e-real` với adapter giả trên ba hệ, HANDOFF, README, spec | CI ba hệ xanh, `real-app-e2e` xanh. **Đã làm (2026-12-04), chờ CI** |
 | QA | Một vòng QA cuối phase: review và security độc lập, kiểm tay, một test Claude thật có tên | báo cáo ghi đã kiểm và chưa kiểm |
 
 Thứ tự: W1, W2, W3, W4, W5, QA. Mỗi gói hỏi spec riêng, tạo ticket trước khi làm, commit có mã ticket, đóng khi CI xanh và ghi cả phần chưa kiểm. Chỉ phát hành khi người dùng nói.
@@ -160,6 +160,23 @@ Ba câu hỏi, ba trả lời:
 **Kiểu TS** (`src/lib/tasks.ts`): `Grant`, `Gate`, `GateKind`, `GateState`, `Plan`, `Step`, `PlanState`, `StepState`, `PlanLink`, `Placement`, `PlanRunOptions`; `Task` có `grant?` và `plan?`; `TaskEvent` có `gate?` và `plan?`. Hàm: `taskArgs`, `planDecideArgs` (bác thì không mang tuỳ chọn chạy), `planProposeArgs`. `applyTaskEvent` không đưa Task lên đầu danh sách vì một sự kiện `gate.*` hay `plan.*` (chúng không đổi Task mà sự kiện nêu). `HostStatus.delegation` ở `src/types.ts`. Chưa có màn hình nào dùng chúng.
 
 **Kiểm.** Test link với host thật trong tiến trình: host có cap (Task có Grant, cổng bị giữ rồi duyệt qua link, sự kiện `gate.decided` về trang, Plan đề xuất rồi duyệt rồi `done` qua link, sự kiện `plan.done`, runtime lạ bị từ chối trước khi gửi) và host không có cap (Task không Grant vẫn tạo được, Task có Grant bị từ chối, bảy lệnh còn lại bị từ chối, nhật ký host chứng minh không lệnh nào tới nơi). Test host cho `placement` (host khác, đường dẫn xấu, thư mục ngoài Grant bị từ chối lúc duyệt, thư mục trong Grant thành `cwd` của yêu cầu chạy). Test dây của `placement`. Test node của `tasks.check.ts`. **Chưa kiểm:** chưa có một host thật của bản cũ (`OLD_HOST_EXE`) cho các lệnh mới (test cũ `real_old_host_…` vẫn là test tay, `#[ignore]`); chưa có màn hình nên chưa có kiểm bằng ứng dụng thật (W5 làm kịch bản `e2e-real`).
+
+### W5: kiểm thật và tài liệu (hỏi 2026-12-04, IKE-139)
+
+Hai câu hỏi, hai trả lời: một file `e2e-real/delegation.spec.ts` với bốn kịch bản; tài liệu cập nhật HANDOFF, README và spec này, ghi rõ chưa có giao diện.
+
+**Kịch bản** (app thật, host thật, adapter giả của bản debug, qua cầu IPC của webview; chạy tay bằng `real-app-e2e.yml` trên ba hệ, như Phase 1 và 2):
+
+1. Task có Grant và cổng `before_run`: `host_status.delegation` là `true`; lần chạy đầu bị từ chối vì cổng và không tạo Execution; `gate_list` có đúng một cổng `pending`; `gate_decide` từ trang duyệt (`decidedBy` là `desktop`) rồi lần chạy thành công; một lần chạy ra ngoài thư mục của Grant bị từ chối; trang nghe `gate.created` rồi `gate.decided` với cổng trong sự kiện; nhật ký có hai kind này.
+2. Kế hoạch do một kịch bản trả lời làm đề xuất: `plan_propose` rồi `plan_list` (không có bước) và `plan_get` (có bước); `plan_decide` với `placement.host` khác `local` bị từ chối và Plan vẫn `proposed`; duyệt thì Plan `done`, các bước là Task có liên kết `plan` (danh sách phân biệt được), bước phụ thuộc bắt đầu sau khi bước nó chờ kết thúc; trang nghe `plan.proposed`, `plan.approved`, `plan.step`, `plan.done` và mọi push có Plan không kèm bước; nhật ký không có prompt của bước hay tiêu đề do agent viết.
+3. Một bước lỗi làm Plan `failed` và bước phụ thuộc `skipped` (không có Task); một Plan có bước `hang` bị `plan_cancel` thì Plan `cancelled` và lần chạy của bước kết thúc `cancelled`; huỷ lần hai nhận lỗi "ended".
+4. Host bị giết giữa lúc Plan chạy (`SIGKILL`): banner mất host, khôi phục, host mới đánh dấu lần chạy `lost`, Task `failed`, Plan `failed` với ghi chú "the host restarted", bước sau `skipped` và không có Task mới (không tự chạy tiếp). Đây là kiểm bằng tiến trình thật cho điều mà test của `Tasks` chỉ kiểm qua `reconcile`.
+
+**Kiểm cục bộ (2026-12-04, macOS):** bản build e2e (`--features webdriver`) chạy `delegation.spec.ts` với `HOME` tạm: cả 4 kịch bản qua (và 15 test e2e-real cũ cùng lượt, 19 passed). Chưa chạy trên Windows và Linux: chờ `real-app-e2e.yml` sau khi đẩy.
+
+Không có kịch bản host cũ không có cap `delegation`: app thật luôn tự khởi động host của chính bản build, nên không có host cũ để nối. Phần đó được kiểm bằng test link ở W4 (host trong tiến trình, cap bị bỏ khỏi `hello`), và `real_old_host_…` vẫn là test tay `#[ignore]`.
+
+**Tài liệu:** `HANDOFF.md` có đoạn Phase 3 (các gói, những gì chưa kiểm); `README.md` mục Delegation ghi rõ chưa có giao diện. Không phát hành: chờ người dùng.
 
 ## 10. Rủi ro và điều chưa biết
 
