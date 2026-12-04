@@ -28,6 +28,8 @@ pub(super) struct PlanRun {
     permissions: Option<PermissionsArg>,
     limits: Option<LimitsArg>,
     max_parallel: usize,
+    /// The folder every step runs in; none, the Task's own.
+    cwd: Option<String>,
 }
 
 impl PlanRun {
@@ -42,6 +44,7 @@ impl PlanRun {
             env_remove: self.env_remove.clone(),
             permissions: self.permissions.clone(),
             limits: self.limits.clone(),
+            cwd: self.cwd.clone(),
             ..Default::default()
         }
     }
@@ -97,6 +100,22 @@ impl Tasks {
         if self.host.is_stopping() {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
         }
+        let cwd = match &a.placement {
+            None => None,
+            Some(p) => {
+                if p.host.as_deref().is_some_and(|h| h != "local") {
+                    return Err(err(ErrorCode::InvalidArgs, "the steps run on the local host: no other host is there yet"));
+                }
+                match p.cwd.as_deref() {
+                    None => None,
+                    // Phase 2 and the Grant check the folder at each run; this only refuses what is no folder path at all
+                    Some(c) if c.is_empty() || c.len() > 4096 || !std::path::Path::new(c).is_absolute() || std::path::Path::new(c).components().any(|x| matches!(x, std::path::Component::ParentDir)) => {
+                        return Err(err(ErrorCode::InvalidArgs, "the folder of the steps is an absolute path without .. (at most 4096 bytes)"));
+                    }
+                    Some(c) => Some(c.to_string()),
+                }
+            }
+        };
         let ctx = PlanRun {
             runtime: a.runtime.clone().unwrap_or_else(|| "claude".into()),
             model: a.model.clone(),
@@ -106,6 +125,7 @@ impl Tasks {
             permissions: a.permissions.clone(),
             limits: a.limits.clone(),
             max_parallel: a.max_parallel.unwrap_or(PARALLEL_DEFAULT).clamp(1, PARALLEL_MAX) as usize,
+            cwd,
         };
         // What can be checked now is, so that a Plan that could never run is not approved: the runtime is there, and a step asked this way
         // composes with the Grant (its folder is the Task's own).

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use super::task::{Execution, Gate, GateState, NewTask, Plan, PlanState, RunMode, Task, TaskObserved};
+use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
 use std::collections::BTreeMap;
 
 /// Protocol version. A change of meaning of a command or a removed field raises it; an added optional field does not.
@@ -335,6 +335,9 @@ pub struct PlanDecide {
     /// Steps that may run at once: 2 by default, held to 1..4.
     #[serde(default)]
     pub max_parallel: Option<u32>,
+    /// Where the steps run: the local host, in the folder given (the Task's own by default). The Grant's folders still hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]

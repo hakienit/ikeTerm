@@ -117,6 +117,7 @@ export type HostStatus = {
   lost: boolean;
   reason: string | null;
   /** The host understands Tasks. */ tasks: boolean;
+  /** The host holds Grants, Gates and Plans: a Task is made with a grant only when this is true (`taskArgs`). */ delegation: boolean;
   sessions: HostSession[];
 };
 

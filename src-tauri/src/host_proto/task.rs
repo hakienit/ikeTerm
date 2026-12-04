@@ -202,6 +202,18 @@ impl Step {
     }
 }
 
+/// Where a Plan's steps run (Phase 3). Only the local host is there; the field is the one a remote host will use (Phase 5) without changing
+/// the shape. `cwd` is the folder every step runs in, in place of the folder of the Task the Plan is for.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Placement {
+    /// `local` (the default): any other host is refused.
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+}
+
 /// Which step of which Plan a Task was made for.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]

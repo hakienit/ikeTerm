@@ -39,6 +39,9 @@ pub struct LinkCore {
     /// The host runs Executions through runtimes (its `hello` lists the cap), and the ones it names: an older host would drop `runtime.event`
     /// and an `execution.start` it cannot serve.
     runtimes: Vec<String>,
+    /// The host holds Grants, Gates and Plans (its `hello` lists the cap `delegation`). A host without it ignores a `grant` it is sent, and
+    /// would run the Task with no ceiling, so a Grant is never sent to one.
+    delegation: bool,
 }
 
 fn failed(e: crate::host::client::ClientError) -> String {
@@ -63,7 +66,8 @@ impl LinkCore {
             let _ = client.call::<Empty>(Command::TaskWatch(Empty {}));
         }
         let runtimes = if client.hello.caps.iter().any(|c| c == CAP_RUNTIME) { client.hello.runtimes.clone() } else { vec![] };
-        let core = Arc::new(LinkCore { client, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes });
+        let delegation = tasks && client.hello.caps.iter().any(|c| c == CAP_DELEGATION);
+        let core = Arc::new(LinkCore { client, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation });
         let c = core.clone();
         std::thread::spawn(move || c.pump());
         core
@@ -93,6 +97,10 @@ impl LinkCore {
 
     pub fn has_tasks(&self) -> bool {
         self.tasks
+    }
+
+    pub fn has_delegation(&self) -> bool {
+        self.delegation
     }
 
     fn check(&self) -> Result<(), String> {
@@ -150,8 +158,74 @@ impl LinkCore {
         }
     }
 
+    /// The delegation commands (Grants, Gates, Plans), or why this host has none.
+    fn delegated(&self) -> Result<&HostClient, String> {
+        let client = self.tasks()?;
+        if self.delegation {
+            Ok(client)
+        } else {
+            Err(crate::lang::tr(
+                "host này chưa hỗ trợ giao việc (delegation: mức trần, cổng, kế hoạch); dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
+                "this host does not support delegation (grants, gates, plans) yet; stop its terminals and open ikeTerm again to use the new host",
+            ))
+        }
+    }
+
+    /// A Task made with a grant needs a host that holds it: an older host would drop the grant and run the Task with no ceiling.
     pub fn task_create(&self, new: NewTask) -> Result<Task, String> {
-        self.tasks()?.call::<TaskOk>(Command::TaskCreate(new)).map(|o| o.task).map_err(failed)
+        let client = if new.grant.is_some() { self.delegated()? } else { self.tasks()? };
+        client.call::<TaskOk>(Command::TaskCreate(new)).map(|o| o.task).map_err(failed)
+    }
+
+    pub fn gate_list(&self, q: GateList) -> Result<Vec<Gate>, String> {
+        self.delegated()?.call::<GateListOk>(Command::GateList(q)).map(|o| o.gates).map_err(failed)
+    }
+
+    /// Only this link decides a gate: the host takes the decision from a client that said `desktop`.
+    pub fn gate_decide(&self, id: &str, approve: bool) -> Result<Gate, String> {
+        self.delegated()?.call::<GateOk>(Command::GateDecide(GateDecide { id: id.to_string(), approve })).map(|o| o.gate).map_err(failed)
+    }
+
+    /// Asks an agent to propose a Plan for a Task. Answers with the run; the Plan arrives as `plan.proposed` and `plan_list` has it.
+    pub fn plan_propose(&self, a: PlanPropose) -> Result<Execution, String> {
+        let client = self.delegated()?;
+        self.runtime_known(a.runtime.as_deref().unwrap_or("claude"))?;
+        client.call::<ExecutionOk>(Command::PlanPropose(a)).map(|o| o.execution).map_err(failed)
+    }
+
+    pub fn plan_get(&self, id: &str) -> Result<Plan, String> {
+        self.delegated()?.call::<PlanOk>(Command::PlanGet(IdRef { id: id.to_string() })).map(|o| o.plan).map_err(failed)
+    }
+
+    pub fn plan_list(&self, q: PlanList) -> Result<Vec<Plan>, String> {
+        self.delegated()?.call::<PlanListOk>(Command::PlanList(q)).map(|o| o.plans).map_err(failed)
+    }
+
+    /// Approves or rejects a Plan; approving starts it. The runtime the steps run on must be one the host has.
+    pub fn plan_decide(&self, a: PlanDecide) -> Result<Plan, String> {
+        let client = self.delegated()?;
+        if a.approve {
+            self.runtime_known(a.runtime.as_deref().unwrap_or("claude"))?;
+        }
+        client.call::<PlanOk>(Command::PlanDecide(a)).map(|o| o.plan).map_err(failed)
+    }
+
+    pub fn plan_cancel(&self, id: &str) -> Result<Plan, String> {
+        self.delegated()?.call::<PlanOk>(Command::PlanCancel(IdRef { id: id.to_string() })).map(|o| o.plan).map_err(failed)
+    }
+
+    /// The host has this runtime, as `execution_run` asks before it sends anything.
+    fn runtime_known(&self, runtime: &str) -> Result<(), String> {
+        if self.runtimes.is_empty() {
+            return Err(crate::lang::tr(
+                "host này chưa chạy được runtime; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
+                "this host does not run runtimes yet; stop its terminals and open ikeTerm again to use the new host",
+            ));
+        }
+        if !self.runtimes.iter().any(|r| r == runtime) {
+            return Err(crate::lang::tr(format!("host không có runtime {runtime} (có: {})", self.runtimes.join(", ")), format!("this host has no runtime {runtime} (it has: {})", self.runtimes.join(", "))));
+        }
+        Ok(())
     }
 
     pub fn task_get(&self, id: &str) -> Result<TaskWithExecutions, String> {
@@ -345,21 +419,76 @@ pub struct HostStatus {
     reason: Option<String>,
     /// The host understands Tasks.
     tasks: bool,
+    /// The host holds Grants, Gates and Plans: a Task is made with a grant only when this is true.
+    delegation: bool,
     sessions: Vec<SessionInfo>,
 }
 
 #[tauri::command]
 pub fn host_status(link: State<HostLink>) -> HostStatus {
     match link.core() {
-        Some(core) => HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, tasks: core.has_tasks(), sessions: core.sessions() },
-        None => HostStatus { mode: "down", pid: None, lost: false, reason: link.down(), tasks: false, sessions: vec![] },
+        Some(core) => HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, tasks: core.has_tasks(), delegation: core.has_delegation(), sessions: core.sessions() },
+        None => HostStatus { mode: "down", pid: None, lost: false, reason: link.down(), tasks: false, delegation: false, sessions: vec![] },
     }
 }
 
 /// The Task commands of the page. Each answers with the host's reason when there is no host, or when it has no Tasks.
 #[tauri::command]
-pub fn task_create(link: State<HostLink>, title: String, prompt: String, cwd: String, repo: Option<String>, legacy: Option<Legacy>) -> Result<Task, String> {
-    link.connected()?.task_create(NewTask { title, prompt, cwd, repo, legacy, grant: None })
+pub fn task_create(link: State<HostLink>, title: String, prompt: String, cwd: String, repo: Option<String>, legacy: Option<Legacy>, grant: Option<Grant>) -> Result<Task, String> {
+    link.connected()?.task_create(NewTask { title, prompt, cwd, repo, legacy, grant })
+}
+
+#[tauri::command]
+pub fn gate_list(link: State<HostLink>, task: Option<String>, state: Option<GateState>, limit: Option<u32>) -> Result<Vec<Gate>, String> {
+    link.connected()?.gate_list(GateList { task, state, limit })
+}
+
+/// The user's decision on a gate. The page calls this only from what the user clicked.
+#[tauri::command]
+pub fn gate_decide(link: State<HostLink>, id: String, approve: bool) -> Result<Gate, String> {
+    link.connected()?.gate_decide(&id, approve)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub fn plan_propose(link: State<HostLink>, task: String, runtime: Option<String>, model: Option<String>, account: Option<String>, env: Option<std::collections::BTreeMap<String, String>>, env_remove: Option<Vec<String>>) -> Result<Execution, String> {
+    link.connected()?.plan_propose(PlanPropose { task, runtime, model, account, env: env.unwrap_or_default(), env_remove: env_remove.unwrap_or_default() })
+}
+
+#[tauri::command]
+pub fn plan_get(link: State<HostLink>, id: String) -> Result<Plan, String> {
+    link.connected()?.plan_get(&id)
+}
+
+#[tauri::command]
+pub fn plan_list(link: State<HostLink>, task: Option<String>, state: Option<PlanState>, limit: Option<u32>) -> Result<Vec<Plan>, String> {
+    link.connected()?.plan_list(PlanList { task, state, limit })
+}
+
+/// The user's decision on a proposed Plan. Approving runs it: `runtime`, `model`, `account`, `env`, `permissions` and `limits` are how every
+/// step runs, kept by the host in memory only.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub fn plan_decide(
+    link: State<HostLink>,
+    id: String,
+    approve: bool,
+    runtime: Option<String>,
+    model: Option<String>,
+    account: Option<String>,
+    env: Option<std::collections::BTreeMap<String, String>>,
+    env_remove: Option<Vec<String>>,
+    permissions: Option<PermissionsArg>,
+    limits: Option<LimitsArg>,
+    max_parallel: Option<u32>,
+    placement: Option<Placement>,
+) -> Result<Plan, String> {
+    link.connected()?.plan_decide(PlanDecide { id, approve, runtime, model, account, env: env.unwrap_or_default(), env_remove: env_remove.unwrap_or_default(), permissions, limits, max_parallel, placement })
+}
+
+#[tauri::command]
+pub fn plan_cancel(link: State<HostLink>, id: String) -> Result<Plan, String> {
+    link.connected()?.plan_cancel(&id)
 }
 
 #[tauri::command]
@@ -742,6 +871,85 @@ mod tests {
         let argv = if cfg!(windows) { vec!["cmd", "/c", "echo hi"] } else { vec!["sh", "-c", "echo hi"] };
         core.spawn("t1", 80, 24, &launch(&argv)).unwrap();
         wait(20, "the output", || page.text("t1").contains("hi"));
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn grants_gates_and_plans_go_through_the_link_of_a_host_that_has_the_delegation_cap() {
+        let (d, rt, core, page) = linked("deleg");
+        assert!(core.has_delegation());
+        let grant = Grant { gates: vec![GateKind::BeforeRun], ..Default::default() };
+        let script = r#"[{"event":"started"},{"event":"finished","outcome":"succeeded"}]"#;
+        let held = core.task_create(NewTask { prompt: script.into(), grant: Some(grant.clone()), ..new_task("Held") }).unwrap();
+        assert_eq!(core.task_get(&held.id).unwrap().task.grant, Some(grant));
+        // the run is held at its gate; the Desktop decides the gate and the run goes
+        let err = core.execution_run(fake_run(&held.id, script)).unwrap_err();
+        assert!(err.contains("gate"), "{err}");
+        let gates = core.gate_list(GateList { task: Some(held.id.clone()), ..Default::default() }).unwrap();
+        assert_eq!((gates.len(), gates[0].state), (1, GateState::Pending));
+        let decided = core.gate_decide(&gates[0].id, true).unwrap();
+        assert_eq!((decided.state, decided.decided_by.as_deref()), (GateState::Approved, Some("desktop")));
+        core.execution_run(fake_run(&held.id, script)).unwrap();
+        wait(20, "the held Task to succeed", || core.task_get(&held.id).map(|g| g.task.observed == TaskObserved::Succeeded).unwrap_or(false));
+        // the page heard the gate, with the gate in the event
+        wait(20, "the gate as an event", || task_events(&page).iter().any(|(k, v)| k == "gate.decided" && v["gate"]["state"] == "approved"));
+        // a Plan: proposed by an agent, approved here, run to the end
+        let plan_json = r#"{"steps":[{"key":"a","title":"A","prompt":"[{\"event\":\"finished\",\"outcome\":\"succeeded\"}]","dependsOn":[],"gate":false}]}"#;
+        let root_script = serde_json::json!([{ "event": "finished", "outcome": "succeeded", "result": plan_json }]).to_string();
+        let root = core.task_create(NewTask { prompt: root_script, ..new_task("Root") }).unwrap();
+        core.plan_propose(PlanPropose { task: root.id.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap();
+        wait(20, "the plan to be proposed", || core.plan_list(PlanList { task: Some(root.id.clone()), ..Default::default() }).map(|l| !l.is_empty()).unwrap_or(false));
+        let plan = core.plan_list(PlanList { task: Some(root.id.clone()), ..Default::default() }).unwrap().remove(0);
+        assert!(plan.steps.is_empty() && core.plan_get(&plan.id).unwrap().steps.len() == 1);
+        let approved = core.plan_decide(PlanDecide { id: plan.id.clone(), approve: true, runtime: Some("fake".into()), placement: Some(Placement { host: Some("local".into()), cwd: None }), ..Default::default() }).unwrap();
+        assert_eq!((approved.state, approved.decided_by.as_deref()), (PlanState::Approved, Some("desktop")));
+        wait(20, "the plan to be done", || core.plan_get(&plan.id).map(|p| p.state == PlanState::Done).unwrap_or(false));
+        wait(20, "the plan as an event", || task_events(&page).iter().any(|(k, v)| k == "plan.done" && v["plan"]["id"] == plan.id.as_str()));
+        // a Plan can be cancelled, and a runtime the host does not have is refused before anything is sent
+        assert!(core.plan_cancel(&plan.id).is_err(), "a plan that ended stays as it ended");
+        let err = core.plan_decide(PlanDecide { id: plan.id.clone(), approve: true, runtime: Some("codex".into()), ..Default::default() }).unwrap_err();
+        assert!(err.contains("codex"), "{err}");
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_host_without_the_delegation_cap_is_never_sent_a_grant_a_gate_or_a_plan_command() {
+        let d = dir("nodeleg");
+        let rt = start(HostOptions::new(&d)).unwrap();
+        let page = Arc::new(Page::default());
+        let mut client = HostClient::connect(&d).unwrap();
+        // the host of the release before: Tasks and runtimes, and no delegation
+        client.hello.caps = vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string()];
+        let core = LinkCore::start(client, page, false);
+        assert!(!core.has_delegation());
+        // a Task with no grant is made as before
+        let plain = core.task_create(new_task("plain")).unwrap();
+        // a grant would be dropped by that host and the Task would run with no ceiling: it is refused, with the reason, and not sent
+        let err = core.task_create(NewTask { grant: Some(Grant::default()), ..new_task("granted") }).unwrap_err();
+        assert!(err.contains("delegation"), "{err}");
+        assert_eq!(core.task_list(TaskList::default()).unwrap().len(), 1, "no second Task was made");
+        for r in [
+            core.gate_list(GateList::default()).map(|_| ()),
+            core.gate_decide("gt-1", true).map(|_| ()),
+            core.plan_propose(PlanPropose { task: plain.id.clone(), ..Default::default() }).map(|_| ()),
+            core.plan_get("pl-1").map(|_| ()),
+            core.plan_list(PlanList::default()).map(|_| ()),
+            core.plan_decide(PlanDecide { id: "pl-1".into(), approve: true, ..Default::default() }).map(|_| ()),
+            core.plan_cancel("pl-1").map(|_| ()),
+        ] {
+            assert!(r.unwrap_err().contains("delegation"));
+        }
+        let log = core.client.call::<EventsTailOk>(Command::EventsTail(EventsTail { since_seq: 0, limit: 200 })).unwrap();
+        assert!(!log.events.iter().any(|e| e["type"].as_str().is_some_and(|t| t.starts_with("gate.") || t.starts_with("plan."))), "no such command reached the host");
+        // a host with no Tasks at all has no delegation either, whatever it lists
+        let mut client = HostClient::connect(&d).unwrap();
+        client.hello.caps = vec![CAP_DELEGATION.to_string()];
+        let core = LinkCore::start(client, Arc::new(Page::default()), false);
+        assert!(!core.has_delegation());
         rt.stop();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);

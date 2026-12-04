@@ -1885,6 +1885,38 @@ mod tests {
         }
 
         #[test]
+        fn the_steps_run_on_the_local_host_in_the_folder_given_and_the_grants_folders_hold() {
+            use super::grants::{granted, spy_rig, words};
+            let (t, _, seen, d) = spy_rig("orch-place");
+            let other = crate::host::grant::abs("/r/other");
+            let root = granted(&t, "go", Grant { dirs: words(&[&other]), ..Default::default() });
+            let plan = plan_of(&t, &root, &[("a", "x", &[], false)]);
+            let ask = |placement: Option<Placement>| t.decide_plan(&PlanDecide { id: plan.id.clone(), approve: true, runtime: Some("fake".into()), placement, ..Default::default() }, "desktop");
+            // another host, and a folder that is no folder path, are refused, and the plan stays proposed
+            let remote = ask(Some(Placement { host: Some("build-box".into()), cwd: None })).unwrap_err();
+            assert!(remote.code == ErrorCode::InvalidArgs && remote.message.contains("local"), "{remote:?}");
+            for bad in ["relative", "", "/r/other/../secret"] {
+                let bad = if bad.starts_with('/') { crate::host::grant::abs(bad) } else { bad.to_string() };
+                assert_eq!(ask(Some(Placement { host: None, cwd: Some(bad.clone()) })).unwrap_err().code, ErrorCode::InvalidArgs, "{bad:?}");
+            }
+            // a folder the grant does not give is refused at the decision, not at the first run
+            let outside = ask(Some(Placement { host: Some("local".into()), cwd: Some(crate::host::grant::abs("/etc")) })).unwrap_err();
+            assert!(outside.code == ErrorCode::InvalidArgs && outside.message.contains("grant"), "{outside:?}");
+            assert_eq!(plan_state(&t, &plan.id), PlanState::Proposed);
+            // a folder the grant gives is the folder of every step; the Task of the step keeps the folder of the Task the plan is for
+            ask(Some(Placement { host: Some("local".into()), cwd: Some(other.clone()) })).unwrap();
+            wait_for("the plan to end", || plan_state(&t, &plan.id) == PlanState::Done);
+            assert_eq!(seen.lock().unwrap()[0].cwd, other);
+            assert_eq!(child(&t, &plan.id, "a").cwd, root.cwd);
+            // no placement: the folder of the Task
+            let plain = plan_of(&t, &root, &[("a", "x", &[], false)]);
+            t.decide_plan(&PlanDecide { id: plain.id.clone(), approve: true, runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap();
+            wait_for("the second plan to end", || plan_state(&t, &plain.id) == PlanState::Done);
+            assert_eq!(seen.lock().unwrap()[1].cwd, root.cwd);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
         fn a_plan_that_was_running_when_the_host_stopped_is_failed_by_the_next_host() {
             let (t, _, d) = rig("orch-restart");
             let root = root_task(&t, None);

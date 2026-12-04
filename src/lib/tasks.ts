@@ -18,7 +18,75 @@ export type Task = {
   createdAt: string;
   updatedAt: string;
   legacy: Legacy | null;
+  /** The ceiling the user gave the Task (Phase 3). Only `task_get` and `task_create` carry it: a list and a `task-event` do not, so absent is not "none". */
+  grant?: Grant;
+  /** The step of a Plan this Task was made for (Phase 3). */
+  plan?: PlanLink;
 };
+
+// ---- Phase 3: delegation (docs/p3-orchestrator-spec.md) ----
+
+export type GateKind = "before_run" | "after_result";
+export type GateState = "pending" | "approved" | "rejected";
+export type Limits = { maxTurns?: number; maxBudgetUsd?: number; maxSeconds?: number };
+export type Permissions = { mode?: string; allow?: string[]; deny?: string[] };
+
+/** The most every run of a Task may do. Set when the Task is made and never changed; empty lists mean the strictest meaning (spec section 9). */
+export type Grant = {
+  runtimes?: string[];
+  modes?: ("headless" | "interactive" | "terminal")[];
+  model?: string;
+  permissionModes?: string[];
+  allow?: string[];
+  deny?: string[];
+  limits?: Limits;
+  dirs?: string[];
+  gates?: GateKind[];
+};
+
+/** A stop that needs the user. Only the Desktop decides it (`gate_decide`). */
+export type Gate = {
+  id: string;
+  taskId: string;
+  kind: GateKind;
+  state: GateState;
+  /** For `after_result`: the run whose result it holds. */
+  execution: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+};
+
+export type PlanState = "proposed" | "approved" | "running" | "done" | "failed" | "cancelled";
+export type StepState = "pending" | "running" | "succeeded" | "failed" | "skipped" | "cancelled";
+export type Step = {
+  key: string;
+  title: string;
+  prompt: string;
+  dependsOn: string[];
+  /** The user approves this step before it runs. */
+  gate: boolean;
+  state: StepState;
+  /** The Task made for the step, once it was started or held at its gate. */
+  task?: string;
+  /** Why the step failed or was skipped, when it had no run to say so. */
+  note?: string;
+};
+/** What an agent proposed for a Task. A list and a `task-event` leave `steps` out; `plan_get` has them. */
+export type Plan = {
+  id: string;
+  taskId: string;
+  state: PlanState;
+  /** The run of the agent that proposed it. */
+  execution: string | null;
+  createdAt: string;
+  decidedAt?: string;
+  decidedBy?: string;
+  steps?: Step[];
+};
+export type PlanLink = { plan: string; step: string };
+/** Where a Plan's steps run. Only `local` is there; `cwd` is the folder of every step (the Task's own by default). */
+export type Placement = { host?: "local"; cwd?: string };
 
 export type Execution = {
   id: string;
@@ -52,7 +120,15 @@ export type Execution = {
 };
 
 /** The `task-event` the host's pushes reach the page as. */
-export type TaskEvent = { kind: string; task: Task; execution: Execution | null };
+export type TaskEvent = {
+  kind: string;
+  task: Task;
+  execution: Execution | null;
+  /** For `gate.created` and `gate.decided`. */
+  gate?: Gate | null;
+  /** For the `plan.*` kinds: the Plan, without its steps. */
+  plan?: Plan | null;
+};
 
 /** The columns of the Agents board. */
 export type AgentColumn = "you" | "run" | "review" | "done";
@@ -64,8 +140,12 @@ export type AgentColumn = "you" | "run" | "review" | "done";
 const COLUMN: Record<TaskObserved, AgentColumn> = { new: "you", running: "run", succeeded: "review", failed: "you", cancelled: "done" };
 export const taskColumn = (t: Pick<Task, "observed">): AgentColumn => COLUMN[t.observed];
 
-/** The tasks list after an event: the Task replaced (or added first), newest first. Another Task's event leaves the rest as they were. */
-export const applyTaskEvent = (tasks: Task[], e: TaskEvent): Task[] => [e.task, ...tasks.filter((t) => t.id !== e.task.id)];
+/**
+ * The tasks list after an event: the Task replaced (or added first), newest first. Another Task's event leaves the rest as they were. A gate
+ * or a Plan changing is not a change to the Task its event names (the Task of the gate, or the one the Plan is for): the list stays.
+ */
+export const applyTaskEvent = (tasks: Task[], e: TaskEvent): Task[] =>
+  e.kind.startsWith("plan.") || e.kind.startsWith("gate.") ? tasks : [e.task, ...tasks.filter((t) => t.id !== e.task.id)];
 
 /** What `task_create` takes for a ticket given to an agent: the Task stands for the assignment (`card`) or its job (`job`). */
 export function taskForGiven(p: { repo: string; ticket: string; key: string; prompt: string; cwd: string | null; jobId?: string }) {
@@ -106,3 +186,40 @@ export function runArgs(task: string, o: RunOptions) {
   if (t) Object.assign(args, { id: t.id, cols: t.cols, rows: t.rows, command: t.command, cwd: t.cwd, primary: t.primary });
   return Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
 }
+
+/**
+ * The arguments of `task_create` with a grant. A host that does not list `delegation` (`HostStatus.delegation`) would drop the grant and run
+ * the Task with no ceiling, so this refuses to build the call, as the link does when it is sent one.
+ */
+export function taskArgs(
+  task: ReturnType<typeof taskForGiven> | { title: string; prompt: string; cwd: string; repo?: string; legacy?: Legacy; grant?: Grant },
+  host: { delegation: boolean },
+) {
+  const t = task as { grant?: Grant };
+  if (t.grant !== undefined && !host.delegation) throw new Error("this host does not hold grants: a Task with a grant is not made for it");
+  return Object.fromEntries(Object.entries(task).filter(([, v]) => v !== undefined));
+}
+
+/** How a Plan's steps run, as the user's decision gives it (`plan_decide`). The host keeps it in memory only. */
+export type PlanRunOptions = {
+  /** `claude` when absent. */
+  runtime?: string;
+  model?: string;
+  account?: string;
+  env?: Record<string, string>;
+  envRemove?: string[];
+  /** For every step: a step with none cannot edit files or run commands. Each step still runs under the Grant of the Task the Plan is for. */
+  permissions?: Permissions;
+  limits?: Limits;
+  /** Steps at once: 2 when absent, held to 1..4 by the host. */
+  maxParallel?: number;
+  placement?: Placement;
+};
+
+const given = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+
+/** The arguments of `plan_decide`. A rejection carries no run options: nothing runs. */
+export const planDecideArgs = (id: string, approve: boolean, o: PlanRunOptions = {}) => (approve ? given({ id, approve, ...o }) : { id, approve });
+
+/** The arguments of `plan_propose`: only what was given, so the host's defaults hold for the rest. */
+export const planProposeArgs = (task: string, o: Pick<PlanRunOptions, "runtime" | "model" | "account" | "env" | "envRemove"> = {}) => given({ task, ...o });

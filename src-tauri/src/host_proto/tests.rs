@@ -510,10 +510,15 @@ fn a_plan_decision_a_cancel_and_a_task_of_a_step_have_their_wire_shape() {
         permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: vec!["Edit".into()], deny: vec![] }),
         limits: Some(LimitsArg { max_turns: Some(5), max_budget_usd: None, max_seconds: None }),
         max_parallel: Some(3),
+        placement: Some(Placement { host: Some("local".into()), cwd: Some("/r/app".into()) }),
     });
     let w = serde_json::to_value(&full).unwrap();
     assert_eq!(w["cmd"], "plan.decide");
     assert_eq!((w["args"]["maxParallel"].clone(), w["args"]["envRemove"].clone(), w["args"]["permissions"]["mode"].clone()), (json!(3), json!(["X"]), json!("acceptEdits")));
+    assert_eq!(w["args"]["placement"], json!({ "host": "local", "cwd": "/r/app" }));
+    // no placement is no key, and a placement with nothing in it is the local host in the Task's folder
+    assert!(serde_json::to_value(Command::PlanDecide(PlanDecide { id: "pl-1".into(), approve: true, ..Default::default() })).unwrap()["args"].get("placement").is_none());
+    assert_eq!(serde_json::from_value::<Placement>(json!({})).unwrap(), Placement::default());
     assert_eq!(serde_json::from_value::<Command>(w).unwrap(), full);
     assert_eq!(serde_json::to_value(Command::PlanCancel(IdRef { id: "pl-1".into() })).unwrap(), json!({ "cmd": "plan.cancel", "args": { "id": "pl-1" } }));
     // a step says where it stands; a Task says which step it is for, and a Task that is not one has no `plan` key
