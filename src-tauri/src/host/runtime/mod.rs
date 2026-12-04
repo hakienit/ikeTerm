@@ -77,6 +77,8 @@ pub struct RunRequest {
     pub env_remove: Vec<String>,
     /// For `interactive`: the terminal to start, as `spawn` takes it.
     pub interactive: Option<Spawn>,
+    /// A JSON Schema the final answer must fit (Claude: `--json-schema`). The answer still comes as text; whoever asked checks it.
+    pub json_schema: Option<String>,
 }
 
 impl RunRequest {
@@ -95,6 +97,7 @@ impl RunRequest {
             env: BTreeMap::new(),
             env_remove: vec![],
             interactive: None,
+            json_schema: None,
         }
     }
 }

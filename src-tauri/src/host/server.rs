@@ -161,6 +161,9 @@ impl Server {
             Command::ExecutionStart(a) => answer(id, self.tasks().and_then(|t| t.start(&a)).map(|execution| ExecutionOk { execution })),
             Command::GateList(a) => answer(id, self.tasks().and_then(|t| t.gate_list(&a)).map(|gates| GateListOk { gates })),
             Command::GateDecide(a) => answer(id, self.tasks().and_then(|t| t.gate_decide(&a, name)).map(|gate| GateOk { gate })),
+            Command::PlanPropose(a) => answer(id, self.tasks().and_then(|t| t.propose_plan(&a)).map(|execution| ExecutionOk { execution })),
+            Command::PlanGet(a) => answer(id, self.tasks().and_then(|t| t.plan_get(&a.id)).map(|plan| PlanOk { plan })),
+            Command::PlanList(a) => answer(id, self.tasks().and_then(|t| t.plan_list(&a)).map(|plans| PlanListOk { plans })),
             Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),
             Command::TaskWatch(_) => match self.tasks() {
                 Ok(tasks) => {

@@ -7,12 +7,13 @@
 use super::eventlog::EventLog;
 use super::runtime::{HookEvent, Limits, Outcome, Permissions, Registry, RegistryOptions, RunEvent, RunHandle, RunRequest, RunSink, RunState, RuntimeError};
 use super::grant::{self, Effective};
+use super::plan;
 use super::store::{ExecutionPatch, Store};
 use super::time::now_iso;
 use super::{valid_id, Host, Observer};
 use crate::host_proto::*;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -32,6 +33,8 @@ pub struct Tasks {
     registry: Registry,
     /// The runs of a runtime that are going, by Execution id, to cancel them. A terminal run is a host session and is not here.
     runs: Mutex<HashMap<String, Arc<dyn RunHandle>>>,
+    /// The Executions that are running to propose a Plan. Only memory: a host that restarts loses such a run, and with it the Plan.
+    proposals: Mutex<HashSet<String>>,
     /// This `Tasks`, for the sinks it gives the adapters (they outlive the call that made them).
     me: Weak<Tasks>,
 }
@@ -138,7 +141,7 @@ impl Tasks {
     }
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.
@@ -297,7 +300,7 @@ impl Tasks {
         }
         match a.runtime.as_deref() {
             None | Some("terminal") => self.start_terminal(a),
-            Some(runtime) => self.start_run(a, runtime),
+            Some(runtime) => self.start_run(a, runtime, false),
         }
     }
 
@@ -432,7 +435,10 @@ impl Tasks {
     /// A run of a runtime: a new Execution that the adapter of `runtime` runs in the Task's folder with the Task's prompt (or the one given for
     /// this run). The adapter says what happens as events, which `run_event` brings to the Execution; the Execution ends when it says
     /// `Finished`. Nothing here is a host session.
-    fn start_run(&self, a: &ExecutionStart, runtime: &str) -> Result<Execution, ErrorBody> {
+    ///
+    /// `proposing`: the run is an agent proposing a Plan. Its answer must fit the Plan schema, and when it ends the answer is checked and
+    /// the Plan made (`run_ended`).
+    fn start_run(&self, a: &ExecutionStart, runtime: &str, proposing: bool) -> Result<Execution, ErrorBody> {
         let mode = a.mode.unwrap_or(RunMode::Headless);
         if mode == RunMode::Terminal {
             return Err(err(ErrorCode::InvalidArgs, "a run of a runtime is headless or interactive"));
@@ -513,8 +519,14 @@ impl Tasks {
         req.account = a.account.clone();
         req.env = a.env.clone();
         req.env_remove = a.env_remove.clone();
+        if proposing {
+            req.json_schema = Some(plan::SCHEMA.into());
+        }
         req.interactive = terminal.map(|(session, cols, rows)| Spawn { session, cols, rows, argv: a.argv.clone(), cwd: Some(req.cwd.clone()), env: a.env.clone(), env_remove: a.env_remove.clone() });
         self.host.run_started();
+        if proposing {
+            self.proposals.lock().unwrap().insert(e.id.clone());
+        }
         let bridge = Arc::new(Bridge { tasks: self.me.clone(), execution: e.id.clone(), done: AtomicBool::new(false) });
         match self.registry.start(runtime, req, bridge.clone()) {
             Ok(handle) => {
@@ -540,6 +552,60 @@ impl Tasks {
                     RuntimeError::Invalid(m) => err(ErrorCode::InvalidArgs, m),
                 })
             }
+        }
+    }
+
+    /// Starts an agent that proposes a Plan for the Task: a headless run with the Task's prompt followed by the host's instructions, tools
+    /// that only read, a short limit, and an answer held to the Plan schema. It is a run of the Task like any other: the Task's grant and
+    /// its `before_run` gate apply to it. Answers with the Execution; the Plan is there when it has succeeded (`plan.list`), and a Plan that
+    /// does not hold up makes the Execution fail with the reason.
+    pub fn propose_plan(&self, a: &PlanPropose) -> Result<Execution, ErrorBody> {
+        let task = self.task(&a.task)?;
+        let run = ExecutionStart {
+            task: task.id.clone(),
+            runtime: Some(a.runtime.clone().unwrap_or_else(|| "claude".into())),
+            mode: Some(RunMode::Headless),
+            model: a.model.clone(),
+            account: a.account.clone(),
+            env: a.env.clone(),
+            env_remove: a.env_remove.clone(),
+            prompt: Some(plan::proposal_prompt(&task.prompt)),
+            permissions: Some(PermissionsArg {
+                mode: None,
+                allow: ["Read", "Grep", "Glob"].map(String::from).to_vec(),
+                deny: ["Bash", "Edit", "Write", "NotebookEdit"].map(String::from).to_vec(),
+            }),
+            limits: Some(LimitsArg { max_turns: Some(10), max_budget_usd: None, max_seconds: Some(600) }),
+            ..Default::default()
+        };
+        if run.runtime.as_deref() == Some("terminal") {
+            return Err(err(ErrorCode::InvalidArgs, "a plan is proposed by a runtime, not a terminal"));
+        }
+        let runtime = run.runtime.clone().unwrap_or_default();
+        self.start_run(&run, &runtime, true)
+    }
+
+    pub fn plan_get(&self, id: &str) -> Result<Plan, ErrorBody> {
+        self.store.plan_get(id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no plan {id}")))
+    }
+
+    pub fn plan_list(&self, q: &PlanList) -> Result<Vec<Plan>, ErrorBody> {
+        self.store.plans_list(q.task.as_deref(), q.state, q.limit.unwrap_or(50)).map_err(from_store)
+    }
+
+    /// An agent that proposed a Plan has ended. If it succeeded, its answer is checked: a Plan that holds up is kept; one that does not
+    /// turns the outcome into a failure with the reason, and nothing is kept.
+    fn settle_proposal(&self, e: &Execution, outcome: Outcome, result: Option<&str>) -> (Outcome, Option<Plan>) {
+        if outcome != Outcome::Succeeded {
+            return (outcome, None);
+        }
+        let steps = match result.ok_or_else(|| "the agent gave no answer".to_string()).and_then(plan::parse) {
+            Ok(steps) => steps,
+            Err(why) => return (Outcome::Failed(format!("the plan is not valid: {}", super::runtime::cut_text(&why, 300))), None),
+        };
+        match self.store.plan_create(&e.task_id, Some(&e.id), &steps) {
+            Ok(p) => (Outcome::Succeeded, Some(p)),
+            Err(_) => (Outcome::Failed("the host could not keep the plan".into()), None),
         }
     }
 
@@ -589,6 +655,7 @@ impl Tasks {
 
     /// A run of a runtime ended: the Execution is `exited` with how it ended, once. Its number is given back to the host.
     fn run_ended(&self, id: &str, outcome: Outcome, result: Option<String>, exit_code: Option<i32>) {
+        let proposing = self.proposals.lock().unwrap().remove(id);
         let Ok(e) = self.execution(id) else {
             // the database could not be read: the run is over all the same, and the host must not think it still goes
             self.runs.lock().unwrap().remove(id);
@@ -599,6 +666,7 @@ impl Tasks {
             return;
         }
         self.runs.lock().unwrap().remove(id);
+        let (outcome, plan) = if proposing { self.settle_proposal(&e, outcome, result.as_deref()) } else { (outcome, None) };
         let (word, failure) = match outcome {
             Outcome::Succeeded => (RunOutcome::Succeeded, None),
             Outcome::Failed(reason) => (RunOutcome::Failed, Some(reason)),
@@ -616,6 +684,9 @@ impl Tasks {
             ..Default::default()
         };
         let _ = self.update_execution(id, &patch, "execution.exited");
+        if let (Some(plan), Ok(task)) = (plan, self.task(&e.task_id)) {
+            self.announce_with("plan.proposed", &task, self.execution(id).ok().as_ref(), Some(("plan", Value::String(plan.id))));
+        }
         self.host.run_ended();
     }
 
@@ -1199,7 +1270,7 @@ mod tests {
 
         type Seen = Arc<Mutex<Vec<RunRequest>>>;
 
-        fn spy_rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, Seen, std::path::PathBuf) {
+        pub(super) fn spy_rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, Seen, std::path::PathBuf) {
             let d = std::env::temp_dir().join(format!("iketerm-grants-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(&d).unwrap();
@@ -1211,11 +1282,11 @@ mod tests {
             (Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), host, registry), log, seen, d)
         }
 
-        fn granted(t: &Tasks, prompt: &str, grant: Grant) -> Task {
+        pub(super) fn granted(t: &Tasks, prompt: &str, grant: Grant) -> Task {
             t.create(&NewTask { grant: Some(grant), ..new_task(prompt) }).unwrap()
         }
 
-        fn words(w: &[&str]) -> Vec<String> {
+        pub(super) fn words(w: &[&str]) -> Vec<String> {
             w.iter().map(|s| s.to_string()).collect()
         }
 
@@ -1388,6 +1459,154 @@ mod tests {
     /// Claude in a terminal of the host (W4): the Task flow starts the session, the hooks (`runtime.event`) give the phase, the end of the
     /// session ends the run. Unix only: the shell stands for Claude, and the arguments the adapter adds are for it to ignore.
     #[cfg(unix)]
+    /// A Plan proposed by an agent (Phase 3, W2).
+    mod plans {
+        use super::grants::{granted, spy_rig, words};
+        use super::*;
+
+        fn script(outcome: &str, result: Option<&str>) -> String {
+            let mut finished = json!({ "event": "finished", "outcome": outcome });
+            if let Some(r) = result {
+                finished["result"] = json!(r);
+            }
+            json!([{ "event": "started" }, finished]).to_string()
+        }
+
+        fn two_steps() -> String {
+            json!({ "steps": [
+                { "key": "read", "title": "Read it", "prompt": "Read the code", "dependsOn": [], "gate": false },
+                { "key": "fix", "title": "Fix it", "prompt": "Fix the bug", "dependsOn": ["read"], "gate": true },
+            ] })
+            .to_string()
+        }
+
+        fn propose(t: &Tasks, task: &str) -> Result<Execution, ErrorBody> {
+            t.propose_plan(&PlanPropose { task: task.into(), runtime: Some("fake".into()), ..Default::default() })
+        }
+
+        fn ended(t: &Tasks, task: &str) {
+            wait_for("the proposing run to end", || state(t, task) != TaskObserved::Running && state(t, task) != TaskObserved::New);
+        }
+
+        #[test]
+        fn a_plan_the_agent_answered_is_checked_kept_with_its_steps_and_told_to_watchers() {
+            let (t, log, d) = rig("plan-ok");
+            let rx = t.watch();
+            let task = run_task(&t, &script("succeeded", Some(&two_steps())));
+            let e = propose(&t, &task.id).unwrap();
+            ended(&t, &task.id);
+            let plans = t.plan_list(&PlanList { task: Some(task.id.clone()), ..Default::default() }).unwrap();
+            assert_eq!(plans.len(), 1);
+            assert_eq!((plans[0].state, plans[0].execution.as_deref(), plans[0].task_id.as_str()), (PlanState::Proposed, Some(e.id.as_str()), task.id.as_str()));
+            assert!(plans[0].steps.is_empty(), "a list has no steps");
+            let got = t.plan_get(&plans[0].id).unwrap();
+            assert_eq!(got.steps.iter().map(|s| (s.key.as_str(), s.depends_on.clone(), s.gate)).collect::<Vec<_>>(), [("read", vec![], false), ("fix", vec!["read".to_string()], true)]);
+            assert_eq!(t.plan_list(&PlanList { state: Some(PlanState::Approved), ..Default::default() }).unwrap().len(), 0);
+            let proposed: Vec<_> = rx.try_iter().filter_map(|ev| if let Event::TaskEvent { kind, .. } = ev { Some(kind) } else { None }).filter(|k| k == "plan.proposed").collect();
+            assert_eq!(proposed.len(), 1);
+            let logged = serde_json::to_string(&log.tail(0, 200)).unwrap();
+            assert!(logged.contains("plan.proposed") && logged.contains(&got.id) && !logged.contains("Fix the bug"), "the log has the Plan's id and none of its prompts");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn an_answer_that_is_not_a_plan_fails_the_run_with_the_reason_and_makes_no_plan() {
+            let (t, _, d) = rig("plan-bad");
+            for (i, result) in [Some(r#"{"steps":[]}"#), Some("sure, here is a plan"), None].into_iter().enumerate() {
+                let task = run_task(&t, &script("succeeded", result));
+                propose(&t, &task.id).unwrap();
+                ended(&t, &task.id);
+                let run = last_run(&t, &task.id);
+                assert_eq!((run.outcome, run.exit_code), (Some(RunOutcome::Failed), None), "case {i}");
+                assert!(run.failure.as_deref().is_some_and(|f| f.starts_with("the plan is not valid: ")), "{:?}", run.failure);
+                assert_eq!(state(&t, &task.id), TaskObserved::Failed);
+                assert!(t.plan_list(&PlanList { task: Some(task.id.clone()), ..Default::default() }).unwrap().is_empty(), "case {i}");
+            }
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_run_that_failed_or_was_cancelled_keeps_its_own_outcome_and_makes_no_plan() {
+            let (t, _, d) = rig("plan-failed");
+            let task = run_task(&t, &script("failed", Some(&two_steps())));
+            propose(&t, &task.id).unwrap();
+            ended(&t, &task.id);
+            let run = last_run(&t, &task.id);
+            assert_eq!((run.outcome, run.failure.as_deref()), (Some(RunOutcome::Failed), Some("failed")));
+            assert!(t.plan_list(&PlanList::default()).unwrap().is_empty());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_run_that_is_not_a_proposal_makes_no_plan_even_with_a_plan_as_its_answer() {
+            let (t, _, d) = rig("plan-notme");
+            let task = run_task(&t, &script("succeeded", Some(&two_steps())));
+            propose(&t, &task.id).unwrap();
+            ended(&t, &task.id);
+            assert_eq!(t.plan_list(&PlanList::default()).unwrap().len(), 1);
+            // the same Task runs again as a plain run: its answer is only a result
+            start_fake(&t, &task.id).unwrap();
+            wait_for("the second run", || t.get(&task.id).unwrap().executions.iter().all(|e| e.observed == ExecutionObserved::Exited) && t.get(&task.id).unwrap().executions.len() == 2);
+            assert_eq!(t.plan_list(&PlanList::default()).unwrap().len(), 1);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn the_agent_that_proposes_gets_the_host_prompt_a_schema_and_tools_that_only_read() {
+            let (t, _, seen, d) = spy_rig("plan-req");
+            let task = t.create(&new_task("Fix the login")).unwrap();
+            propose(&t, &task.id).unwrap();
+            let r = seen.lock().unwrap()[0].clone();
+            assert_eq!(r.mode, RunMode::Headless);
+            assert_eq!(r.json_schema.as_deref(), Some(plan::SCHEMA));
+            assert!(r.prompt.starts_with("Fix the login") && r.prompt.contains(plan::PROPOSAL_MARK) && r.prompt.contains("Do not do the work above"), "{}", r.prompt);
+            assert_eq!(r.permissions.allow, ["Read", "Grep", "Glob"]);
+            assert!(["Bash", "Edit", "Write"].iter().all(|x| r.permissions.deny.iter().any(|d| d == x)));
+            assert_eq!((r.permissions.mode.as_deref(), r.limits.max_turns, r.limits.max_seconds), (None, Some(10), Some(600)));
+            // a plain run of a Task has no schema (this proposer ended with no answer, so its run failed)
+            ended(&t, &task.id);
+            t.start(&ExecutionStart { task: task.id.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap();
+            assert!(seen.lock().unwrap()[1].json_schema.is_none());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_proposal_runs_under_the_grant_of_its_task() {
+            let (t, _, seen, d) = spy_rig("plan-grant");
+            // the grant lists tools the proposer does not ask for: it would run with none of its own, and is refused
+            let narrow = granted(&t, "go", Grant { allow: words(&["Bash"]), ..Default::default() });
+            assert_eq!(propose(&t, &narrow.id).unwrap_err().code, ErrorCode::InvalidArgs);
+            assert_eq!(t.get(&narrow.id).unwrap().executions.len(), 0);
+            // a grant that fixes the model and adds a deny
+            let fixed = granted(&t, "go", Grant { model: Some("claude-haiku-5-5".into()), deny: words(&["WebFetch"]), limits: LimitsArg { max_turns: Some(3), ..Default::default() }, ..Default::default() });
+            propose(&t, &fixed.id).unwrap();
+            let r = seen.lock().unwrap()[0].clone();
+            assert_eq!((r.model.as_deref(), r.limits.max_turns), (Some("claude-haiku-5-5"), Some(3)));
+            assert!(r.permissions.deny.iter().any(|d| d == "WebFetch") && r.permissions.deny.iter().any(|d| d == "Bash"));
+            // a gate before the first run holds the proposal too
+            let gated = granted(&t, "go", Grant { gates: vec![GateKind::BeforeRun], ..Default::default() });
+            assert_eq!(propose(&t, &gated.id).unwrap_err().code, ErrorCode::GateRequired);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_proposal_that_cannot_start_says_why() {
+            let (t, _, d) = rig("plan-refuse");
+            assert_eq!(propose(&t, "tk-none").unwrap_err().code, ErrorCode::NotFound);
+            let task = run_task(&t, &script("succeeded", None));
+            let terminal = t.propose_plan(&PlanPropose { task: task.id.clone(), runtime: Some("terminal".into()), ..Default::default() }).unwrap_err();
+            assert_eq!(terminal.code, ErrorCode::InvalidArgs);
+            let unknown = t.propose_plan(&PlanPropose { task: task.id.clone(), runtime: Some("nope".into()), ..Default::default() }).unwrap_err();
+            assert_eq!(unknown.code, ErrorCode::InvalidArgs);
+            let busy = run_task(&t, r#"[{"event":"started"},{"event":"hang"}]"#);
+            start_fake(&t, &busy.id).unwrap();
+            assert_eq!(propose(&t, &busy.id).unwrap_err().code, ErrorCode::Exists);
+            t.cancel_all_runs();
+            assert_eq!(t.plan_get("pl-none").unwrap_err().code, ErrorCode::NotFound);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
     mod interactive {
         use super::*;
         use crate::host::runtime::claude::{ClaudeAdapter, Launcher};

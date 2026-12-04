@@ -55,6 +55,19 @@ fn a_run_goes_on_with_resume_and_carries_its_model_tools_and_limits() {
 }
 
 #[test]
+fn a_schema_goes_to_claude_as_json_schema_and_one_that_is_not_json_is_refused() {
+    let mut req = request("p");
+    assert!(!build(&launcher(), &req).unwrap().args.iter().any(|a| a == "--json-schema"), "no schema, no flag");
+    req.json_schema = Some(crate::host::plan::SCHEMA.into());
+    let a = build(&launcher(), &req).unwrap().args;
+    assert_eq!(a[a.iter().position(|x| x == "--json-schema").unwrap() + 1], crate::host::plan::SCHEMA);
+    for bad in ["not json".to_string(), "{".repeat(10), format!("\"{}\"", "x".repeat(16 * 1024))] {
+        req.json_schema = Some(bad);
+        assert!(matches!(build(&launcher(), &req), Err(RuntimeError::Invalid(_))));
+    }
+}
+
+#[test]
 fn a_request_that_cannot_be_served_safely_is_refused_before_anything_starts() {
     let bad = |edit: &dyn Fn(&mut RunRequest)| {
         let mut r = request("p");
@@ -204,6 +217,24 @@ fn the_real_output_of_claude_code_is_read_as_it_was_written() {
     assert!(events.iter().any(|e| matches!(e, RunEvent::Usage { cost_usd, turns: 1 } if *cost_usd > 0.0)), "{events:?}");
     assert!(!events.iter().any(|e| matches!(e, RunEvent::Limit { .. } | RunEvent::ToolDenied { .. })), "an allowed rate limit is not a limit: {events:?}");
     assert_eq!(ended, Some((Outcome::Succeeded, Some("pong".into()))));
+}
+
+/// What `claude` 2.1.336 printed for a haiku run of "plan the work in at most 2 steps" with `--json-schema` set to the Plan schema
+/// (2026-12-04, run by hand once; docs/p3-orchestrator-spec.md section 10), with the path and the credential time taken out. The final line has
+/// the answer twice: as `result` (text) and as `structured_output` (the object).
+const REAL_SCHEMA_RUN: &str = include_str!("fixtures/json-schema-plan-2.1.336.ndjson");
+
+#[test]
+fn a_run_with_a_json_schema_ends_with_the_answer_as_text_and_the_host_reads_it_as_a_plan() {
+    let lines: Vec<&str> = REAL_SCHEMA_RUN.lines().collect();
+    let (_, ended) = feed(&lines);
+    let Some((Outcome::Succeeded, Some(text))) = ended else { panic!("{ended:?}") };
+    // the text is what `structured_output` holds, so the host can take either
+    let object: serde_json::Value = serde_json::from_str(lines.last().unwrap()).unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), object["structured_output"]);
+    let steps = crate::host::plan::parse(&text).unwrap();
+    assert_eq!(steps.iter().map(|s| (s.key.as_str(), s.depends_on.len())).collect::<Vec<_>>(), [("step1", 0), ("step2", 1)]);
+    assert!(text.len() < crate::host::runtime::RESULT_MAX, "a plan of two steps is well within what a run keeps");
 }
 
 #[test]
@@ -533,4 +564,40 @@ impl RunSink for Collect {
     fn event(&self, e: RunEvent) {
         self.0.lock().unwrap().push(e);
     }
+}
+
+/// The second real test (Phase 3, W2): the request `plan.propose` makes (the host prompt, tools that only read, the Plan schema) run through
+/// the adapter, and the answer must pass the host's check. Haiku, an empty folder, the user's login.
+/// `cargo test real_claude_plan_haiku -- --ignored --nocapture`. Never in CI.
+#[test]
+#[ignore = "runs the real claude with the user's login (haiku, one short plan)"]
+fn real_claude_plan_haiku() {
+    let d = std::env::temp_dir().join(format!("ikc-real-plan-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let launcher = Launcher { program: find_claude().expect("claude is installed"), lead: vec![] };
+    let prompt = crate::host::plan::proposal_prompt("Add a --version flag to a small command line tool, and a test for it.");
+    let mut req = RunRequest::new("ex-real-plan", &d.to_string_lossy(), &prompt, RunMode::Headless);
+    req.model = Some("claude-haiku-5-5".into());
+    req.permissions = Permissions { mode: None, allow: ["Read", "Grep", "Glob"].map(String::from).to_vec(), deny: ["Bash", "Edit", "Write", "NotebookEdit"].map(String::from).to_vec() };
+    req.limits = Limits { max_turns: Some(10), max_budget_usd: None, max_seconds: Some(240) };
+    req.json_schema = Some(crate::host::plan::SCHEMA.into());
+    let sink = Arc::new(Collect::default());
+    let mut registry = Registry::new();
+    registry.register(Arc::new(ClaudeAdapter::with_launcher(launcher, None)));
+    registry.start("claude", req, sink.clone()).unwrap();
+    let end = Instant::now() + Duration::from_secs(300);
+    let events = loop {
+        let all = sink.0.lock().unwrap().clone();
+        if all.iter().any(|e| matches!(e, RunEvent::Finished { .. })) {
+            break all;
+        }
+        assert!(Instant::now() < end, "no end: {all:?}");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    let Some(RunEvent::Finished { outcome, result, exit_code }) = events.last() else { panic!() };
+    println!("outcome {outcome:?}, exit {exit_code:?}, result {result:?}");
+    assert_eq!(*outcome, Outcome::Succeeded, "{events:?}");
+    let steps = crate::host::plan::parse(result.as_deref().expect("an answer")).expect("the host accepts the plan");
+    println!("{} steps: {:?}", steps.len(), steps.iter().map(|s| (&s.key, &s.depends_on, s.gate)).collect::<Vec<_>>());
+    let _ = std::fs::remove_dir_all(&d);
 }

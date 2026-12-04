@@ -118,7 +118,8 @@ impl RuntimeAdapter for FakeAdapter {
     }
 
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
-        let steps = parse(&req.prompt, &req.resume)?;
+        // A run that proposes a Plan has the host's instructions after the Task's prompt; the script is the prompt before them.
+        let steps = parse(req.prompt.split(crate::host::plan::PROPOSAL_MARK).next().unwrap_or(""), &req.resume)?;
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         std::thread::Builder::new()

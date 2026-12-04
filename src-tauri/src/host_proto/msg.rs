@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use super::task::{Execution, Gate, GateState, NewTask, RunMode, Task, TaskObserved};
+use super::task::{Execution, Gate, GateState, NewTask, Plan, PlanState, RunMode, Task, TaskObserved};
 use std::collections::BTreeMap;
 
 /// Protocol version. A change of meaning of a command or a removed field raises it; an added optional field does not.
@@ -77,6 +77,14 @@ pub enum Command {
     /// Only a client that said `desktop` in its `hello` is heard.
     #[serde(rename = "gate.decide")]
     GateDecide(GateDecide),
+    /// Plans (Phase 3), under the cap "delegation". `plan.propose` runs an agent for the Task and answers with its Execution; the Plan
+    /// is there when that Execution has succeeded.
+    #[serde(rename = "plan.propose")]
+    PlanPropose(PlanPropose),
+    #[serde(rename = "plan.get")]
+    PlanGet(IdRef),
+    #[serde(rename = "plan.list")]
+    PlanList(PlanList),
 }
 
 /// The cap a host lists in `hello` when it handles the Task commands.
@@ -274,6 +282,46 @@ pub struct GateListOk {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct GateOk {
     pub gate: Gate,
+}
+
+/// What the Desktop says of the run that proposes a Plan: the same choices `execution.start` has for where and as whom it runs. The host
+/// sets the prompt, the tools and the limits itself.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanPropose {
+    pub task: String,
+    /// `claude` by default.
+    #[serde(default)]
+    pub runtime: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub account: Option<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub env_remove: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanList {
+    #[serde(default)]
+    pub task: Option<String>,
+    #[serde(default)]
+    pub state: Option<PlanState>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PlanOk {
+    pub plan: Plan,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PlanListOk {
+    pub plans: Vec<Plan>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

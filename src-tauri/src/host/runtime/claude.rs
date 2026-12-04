@@ -205,6 +205,12 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
         args.push(flag.into());
         args.extend(tools.iter().cloned());
     }
+    if let Some(schema) = &req.json_schema {
+        if schema.len() > 16 * 1024 || serde_json::from_str::<Value>(schema).is_err() {
+            return Err(RuntimeError::Invalid("the schema is not JSON, or is over 16 KiB".into()));
+        }
+        args.extend(["--json-schema".into(), schema.clone()]);
+    }
     if let Some(n) = req.limits.max_turns {
         args.extend(["--max-turns".into(), n.to_string()]);
     }

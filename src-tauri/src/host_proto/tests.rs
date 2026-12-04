@@ -458,3 +458,36 @@ fn a_runtime_event_needs_only_its_execution_and_event() {
     let c: Command = serde_json::from_value(json!({ "cmd": "runtime.event", "args": { "execution": "ex-1", "event": "Stop" } })).unwrap();
     assert_eq!(c, Command::RuntimeEvent(RuntimeEventArgs { execution: "ex-1".into(), event: "Stop".into(), session_id: None, notification_type: None }));
 }
+
+#[test]
+fn the_plan_commands_and_a_plan_have_their_wire_shape_and_a_list_leaves_out_the_steps() {
+    let propose = Command::PlanPropose(PlanPropose { task: "tk-1".into(), runtime: Some("claude".into()), model: Some("m".into()), account: None, env: BTreeMap::new(), env_remove: vec![] });
+    assert_eq!(
+        serde_json::to_value(&propose).unwrap(),
+        json!({ "cmd": "plan.propose", "args": { "task": "tk-1", "runtime": "claude", "model": "m", "account": null, "env": {}, "envRemove": [] } })
+    );
+    // only the Task is needed
+    let c: Command = serde_json::from_value(json!({ "cmd": "plan.propose", "args": { "task": "tk-1" } })).unwrap();
+    assert_eq!(c, Command::PlanPropose(PlanPropose { task: "tk-1".into(), ..Default::default() }));
+    assert_eq!(serde_json::to_value(Command::PlanGet(IdRef { id: "pl-1".into() })).unwrap(), json!({ "cmd": "plan.get", "args": { "id": "pl-1" } }));
+    let list = Command::PlanList(PlanList { task: Some("tk-1".into()), state: Some(PlanState::Proposed), limit: None });
+    assert_eq!(serde_json::to_value(&list).unwrap(), json!({ "cmd": "plan.list", "args": { "task": "tk-1", "state": "proposed", "limit": null } }));
+    let plan = Plan {
+        id: "pl-1".into(),
+        task_id: "tk-1".into(),
+        state: PlanState::Proposed,
+        execution: Some("ex-1".into()),
+        created_at: "t".into(),
+        steps: vec![Step { key: "a".into(), title: "A".into(), prompt: "p".into(), depends_on: vec!["b".into()], gate: true }],
+    };
+    assert_eq!(
+        serde_json::to_value(&plan).unwrap(),
+        json!({ "id": "pl-1", "taskId": "tk-1", "state": "proposed", "execution": "ex-1", "createdAt": "t", "steps": [{ "key": "a", "title": "A", "prompt": "p", "dependsOn": ["b"], "gate": true }] })
+    );
+    let listed = Plan { steps: vec![], ..plan.clone() };
+    assert!(serde_json::to_value(&listed).unwrap().get("steps").is_none(), "a list has no steps key");
+    assert_eq!(serde_json::from_value::<Plan>(serde_json::to_value(&listed).unwrap()).unwrap(), listed);
+    for (s, w) in [(PlanState::Proposed, "proposed"), (PlanState::Approved, "approved"), (PlanState::Running, "running"), (PlanState::Done, "done"), (PlanState::Failed, "failed"), (PlanState::Cancelled, "cancelled")] {
+        assert_eq!((serde_json::to_value(s).unwrap(), PlanState::parse(w)), (json!(w), Some(s)));
+    }
+}

@@ -807,6 +807,41 @@ mod service {
     }
 
     #[test]
+    fn a_plan_is_proposed_through_the_socket_and_read_back_by_id_and_in_a_list() {
+        let d = dir("plan");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let plan = r#"{"steps":[{"key":"a","title":"A","prompt":"do a","dependsOn":[],"gate":false},{"key":"b","title":"B","prompt":"do b","dependsOn":["a"],"gate":true}]}"#;
+        let script = serde_json::json!([{ "event": "finished", "outcome": "succeeded", "result": plan }]).to_string();
+        let made: TaskOk = c.call(Command::TaskCreate(NewTask { title: "Plan me".into(), prompt: script, cwd: "/tmp".into(), repo: None, legacy: None, grant: None })).unwrap();
+        let run: ExecutionOk = c.call(Command::PlanPropose(PlanPropose { task: made.task.id.clone(), runtime: Some("fake".into()), ..Default::default() })).unwrap();
+        assert_eq!((run.execution.runtime.as_str(), run.execution.mode), ("fake", RunMode::Headless));
+        let end = Instant::now() + Duration::from_secs(10);
+        let listed = loop {
+            let l: PlanListOk = c.call(Command::PlanList(PlanList { task: Some(made.task.id.clone()), ..Default::default() })).unwrap();
+            if !l.plans.is_empty() || Instant::now() > end {
+                break l;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(listed.plans.len(), 1);
+        assert!(listed.plans[0].steps.is_empty(), "a list has no steps");
+        let got: PlanOk = c.call(Command::PlanGet(IdRef { id: listed.plans[0].id.clone() })).unwrap();
+        assert_eq!((got.plan.state, got.plan.execution.as_deref(), got.plan.steps.len()), (PlanState::Proposed, Some(run.execution.id.as_str()), 2));
+        assert_eq!(got.plan.steps[1].depends_on, ["a"]);
+        match c.call::<PlanOk>(Command::PlanGet(IdRef { id: "pl-none".into() })) {
+            Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::NotFound),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        match c.call::<ExecutionOk>(Command::PlanPropose(PlanPropose { task: "tk-none".into(), ..Default::default() })) {
+            Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::NotFound),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+    }
+
+    #[test]
     fn a_gate_is_decided_only_by_a_connection_that_said_desktop_and_the_push_carries_the_gate() {
         let d = dir("gate");
         let rt = running(&d, 60_000);

@@ -33,7 +33,8 @@ Linear: IKE-103 (epic) và các gói W1 đến W5 cùng gói QA (con của IKE-1
 
 - **Hình dạng (JSON Schema, một nguồn cho host và cho `--json-schema`):** `{ steps: [{ key, title, prompt, dependsOn: [key], gate: bool }] }`. Giới hạn: tối đa 20 bước, khoá và tiêu đề ngắn, `prompt` không quá `PROMPT_MAX`, không vòng phụ thuộc, khoá không trùng.
 - **Người đề xuất:** một Execution headless của Task gốc (`claude -p --json-schema ... --permission-mode plan`, chỉ công cụ đọc), prompt do host dựng. Đầu ra là văn bản JSON; host phân tích và kiểm tra, **không tin** vào nó. Kế hoạch hỏng thì Execution của người đề xuất ghi lỗi, không có kế hoạch nào được tạo.
-- Một kế hoạch không được chứa bước nào có Grant rộng hơn Grant của Task gốc.
+- Một kế hoạch không được chứa bước nào có Grant rộng hơn Grant của Task gốc. Hình dạng không có trường `grant` (và host từ chối mọi trường lạ), nên điều này đúng theo cấu trúc: mỗi bước là Task con chạy dưới Grant của Task gốc (W3).
+- Đã làm ở W2 (2026-12-04): chi tiết ở §9.
 
 ## 6. Orchestrator (W3)
 
@@ -52,7 +53,7 @@ Linear: IKE-103 (epic) và các gói W1 đến W5 cùng gói QA (con của IKE-1
 | Gói | Việc | Xong khi |
 | --- | --- | --- |
 | W1 | Hợp đồng giao việc: `grant` trên Task (migration 5), hợp thành với quyền của Execution, bảng cổng, `gate.list`, `gate.decide` chỉ từ Desktop | test hợp thành quyền, test cổng, migration kiểm trên DB cũ, clippy sạch. **Đã làm (2026-12-04), chờ CI** |
-| W2 | Kế hoạch: kiểu, JSON Schema, kiểm tra, dựng yêu cầu cho người đề xuất, adapter giả trả kế hoạch, một lần chạy `--json-schema` thật có tên | test kiểm tra kế hoạch (vòng, trùng, vượt Grant), test với adapter giả, kết quả test thật ghi lại |
+| W2 | Kế hoạch: kiểu, JSON Schema, kiểm tra, dựng yêu cầu cho người đề xuất, adapter giả trả kế hoạch, một lần chạy `--json-schema` thật có tên | test kiểm tra kế hoạch (vòng, trùng, vượt Grant), test với adapter giả, kết quả test thật ghi lại. **Đã làm (2026-12-04), chờ CI** |
 | W3 | Orchestrator lõi: máy trạng thái kế hoạch, bộ lập lịch, phụ thuộc, đồng thời, cổng, huỷ, `lost` | test qua socket thật với adapter giả: đủ vòng, bước lỗi, huỷ, host chết |
 | W4 | Desktop: lệnh Tauri và kiểu (`plan_*`, `gate_*`), bật theo cap, `Placement` | test link với host có và không có cap |
 | W5 | Kiểm thật và tài liệu: kịch bản `e2e-real` với adapter giả trên ba hệ, HANDOFF, README, spec | CI ba hệ xanh, `real-app-e2e` xanh |
@@ -94,9 +95,34 @@ Kích thước: danh sách tối đa 32 từ, mỗi từ tối đa 128 byte, Gra
 
 **Migration 5** (cộng thêm): cột `tasks.grant_json`; bảng `gates` với hai chỉ mục duy nhất (một cổng `before_run` cho mỗi Task, một cổng `after_result` cho mỗi Execution) để hai máy khách hỏi cùng lúc vẫn chỉ ra một cổng. Một Grant trong cơ sở dữ liệu mà không đọc được là lỗi đọc Task, không phải "không có Grant".
 
+### W2: kế hoạch (hỏi 2026-12-04, IKE-136)
+
+Ba câu hỏi, ba trả lời:
+
+1. **Lưu trong bảng riêng `plans` và `plan_steps` (migration 6).** Một Task gốc có thể có nhiều Plan (đề xuất lại). Bước giữ thứ tự agent đưa (`ord`), khoá chính `(plan_id, key)`. Plan và các bước ghi cùng một giao dịch hoặc không ghi gì.
+2. **Người đề xuất là một Execution headless của Task gốc.** Lệnh `plan.propose` (`task`, và tuỳ chọn `runtime` mặc định `claude`, `model`, `account`, `env`, `envRemove`) trả về Execution. Host tự đặt prompt (prompt của Task, rồi một dấu phân cách cố định, rồi chỉ dẫn của host), công cụ, giới hạn và schema; client không đặt được.
+3. **Một lần chạy thật có tên, bằng tay, haiku.** Kết quả ở dưới.
+
+**Quyết định chi tiết.**
+
+- **Công cụ của người đề xuất:** `allow` là `Read`, `Grep`, `Glob`; `deny` là `Bash`, `Edit`, `Write`, `NotebookEdit`; chế độ quyền để trống (`default`). Spec §5 ghi `--permission-mode plan`, nhưng Grant mặc định chỉ cho chế độ `default` (§9 W1), nên một Task có Grant sẽ không bao giờ đề xuất được. `default` cộng công cụ chỉ đọc cho cùng kết quả: thứ cần quyền khác bị từ chối trong `-p`. Giới hạn: tối đa 10 lượt, 600 giây.
+- **Đề xuất là một lần chạy của Task như mọi lần chạy.** Grant của Task áp lên nó (Grant có `allow` chỉ gồm công cụ ngoài danh sách chỉ-đọc thì bị từ chối, đúng với luật hợp thành), cổng `before_run` cũng áp (đề xuất bị giữ tới khi duyệt), và nếu Grant có cổng `after_result` thì lần đề xuất thành công cũng ghi một cổng.
+- **Khi lần chạy kết thúc `succeeded`, host kiểm câu trả lời** (`host/plan.rs`, `parse`). Đạt thì tạo Plan `proposed` và push kind `plan.proposed` (id Plan nằm trong `execution.plan` của dữ liệu push và nhật ký; nhật ký không có prompt của bước). Không đạt thì Execution đổi thành `failed` với lý do `the plan is not valid: ...` và không có Plan nào. Lần chạy `failed`, `cancelled` hay `limit_reached` giữ nguyên kết cục của nó.
+- **Luật kiểm:** 1 đến 20 bước; khoá 1 đến 32 ký tự `[A-Za-z0-9_-]`, không trùng; tiêu đề 1 đến 120 ký tự một dòng; prompt 1 đến 8 KiB (chặt hơn `PROMPT_MAX` của §5 vì cả câu trả lời phải nằm trong 16 KiB mà một lần chạy giữ, `RESULT_MAX`); `dependsOn` chỉ khoá có trong kế hoạch, không tự phụ thuộc, không lặp, không vòng; mọi trường lạ bị từ chối (`grant`, `permissions`, `model` trong một bước là lỗi). `dependsOn` và `gate` được phép vắng (mặc định rỗng và `false`).
+- **Hợp đồng dây.** `plan.propose`, `plan.get` (`id`), `plan.list` (`task`, `state`, `limit`; danh sách không mang `steps`, như danh sách Task không mang prompt). Kiểu `Plan` (`id`, `taskId`, `state`, `execution`, `createdAt`, `steps`) và `Step` (`key`, `title`, `prompt`, `dependsOn`, `gate`). Trạng thái Plan có đủ sáu từ của §6, W2 chỉ tạo `proposed`. Không thêm cap: các lệnh này nằm dưới cap `delegation`.
+- **Adapter giả:** kịch bản là phần prompt trước dấu phân cách, nên một Task có kịch bản kết thúc kèm `result` là JSON kế hoạch sẽ cho Plan.
+- **Chưa có ở W2:** duyệt Plan, chạy các bước, trạng thái Plan sau `proposed` (W3). Cờ "đang đề xuất" của một Execution nằm trong bộ nhớ: host khởi động lại thì lần chạy thành `lost` và không có Plan. Trạng thái Task gốc theo Execution đề xuất như mọi Execution (Task thành `succeeded` sau một đề xuất đạt); W3 quyết định Task gốc theo Plan.
+
+**Kết quả chạy thật (2026-12-04, `claude` 2.1.336, haiku).**
+
+- Chạy tay một lần với `claude -p --output-format stream-json --verbose --setting-sources user --model claude-haiku-5-5 --permission-mode default --allowedTools Read Grep Glob --json-schema <schema>`: thoát 0, 2 lượt, 0,009 USD, 14 giây. **`--json-schema` chạy cùng `-p` và `stream-json`.** Dòng `result` cuối có đáp án hai lần: `result` là văn bản JSON và `structured_output` là đối tượng giống hệt. Parser của adapter đã đọc `result`, nên adapter chỉ cần truyền cờ. Dòng đó (đã bỏ đường dẫn và thời hạn credential) là fixture `fixtures/json-schema-plan-2.1.336.ndjson`, và một test khẳng định `result` bằng `structured_output` và host nhận nó là Plan hợp lệ.
+- Test có tên `real_claude_plan_haiku` (`#[ignore]`, không bao giờ chạy trong CI): chạy qua adapter với đúng yêu cầu `plan.propose` dựng, host nhận được Plan 2 bước (bước sửa có `gate: true`, tự agent đặt), 86 giây.
+- **Chưa kiểm:** Windows thật. Schema đi qua đối số dòng lệnh dạng JSON có dấu nháy kép; qua `claude.cmd` của npm trên Windows việc trích dẫn có thể hỏng. Hệ thống chỉ kiểm bằng CI và không có `claude` thật ở CI. W5 hoặc QA phải thử trên Windows, hoặc chuyển sang truyền schema qua tệp nếu CLI cho phép.
+- Người đề xuất dùng cài đặt người dùng của `claude` (`--setting-sources user`), nên chỉ dẫn toàn cục của họ có thể ảnh hưởng nội dung kế hoạch (thấy trong lần chạy thật); host không kiểm ý nghĩa, và mọi kế hoạch qua cổng của người dùng.
+
 ## 10. Rủi ro và điều chưa biết
 
-- `--json-schema` có chạy cùng `-p` và `stream-json`, và đầu ra nằm ở trường nào của dòng `result`: chưa đo.
+- `--json-schema` với `-p` và `stream-json`: đã đo ở W2 (§9), đầu ra nằm ở `result` (văn bản) và `structured_output` (đối tượng). Còn lại: trích dẫn đối số trên Windows.
 - Chất lượng kế hoạch do agent đề xuất: host chỉ kiểm hình dạng và giới hạn, không kiểm ý nghĩa; vì vậy kế hoạch luôn qua cổng của người dùng.
 - Chi phí: người đề xuất và mỗi bước tốn token; mức trần `maxBudgetUsd` của Grant áp cho từng Execution, chưa có ngân sách cho cả kế hoạch (cân nhắc ở W3).
 - Đệ quy: một bước không được tự đề xuất kế hoạch con trong Phase 3.

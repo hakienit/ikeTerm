@@ -74,7 +74,26 @@ const MIGRATIONS: &[&str] = &["
  );
  CREATE INDEX gates_task ON gates(task_id);
  CREATE UNIQUE INDEX gates_before_run ON gates(task_id) WHERE kind = 'before_run';
- CREATE UNIQUE INDEX gates_after_result ON gates(execution_id) WHERE kind = 'after_result';"];
+ CREATE UNIQUE INDEX gates_after_result ON gates(execution_id) WHERE kind = 'after_result';",
+// Phase 3: the Plans an agent proposed for a Task, and their steps (in the order the agent gave them).
+"CREATE TABLE plans (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    state TEXT NOT NULL,
+    execution_id TEXT,
+    created_at TEXT NOT NULL
+ );
+ CREATE INDEX plans_task ON plans(task_id);
+ CREATE TABLE plan_steps (
+    plan_id TEXT NOT NULL REFERENCES plans(id),
+    ord INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    depends_on TEXT NOT NULL,
+    gate INTEGER NOT NULL,
+    PRIMARY KEY (plan_id, key)
+ );"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -445,6 +464,66 @@ impl Store {
             .map_err(db_err)?;
         Ok(n > 0)
     }
+
+    /// Keeps a Plan for the Task, `proposed`, with its steps. The Plan and its steps are written together or not at all.
+    pub fn plan_create(&self, task_id: &str, execution: Option<&str>, steps: &[Step]) -> Result<Plan, String> {
+        let id = new_id("pl")?;
+        let created_at = now_iso();
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        tx.execute(
+            "INSERT INTO plans (id, task_id, state, execution_id, created_at) VALUES (?1, ?2, 'proposed', ?3, ?4)",
+            params![id, task_id, execution, created_at],
+        )
+        .map_err(db_err)?;
+        for (i, s) in steps.iter().enumerate() {
+            let deps = serde_json::to_string(&s.depends_on).map_err(|e| format!("database: {e}"))?;
+            tx.execute(
+                "INSERT INTO plan_steps (plan_id, ord, key, title, prompt, depends_on, gate) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![id, i as i64, s.key, s.title, s.prompt, deps, s.gate],
+            )
+            .map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(Plan { id, task_id: task_id.into(), state: PlanState::Proposed, execution: execution.map(String::from), created_at, steps: steps.to_vec() })
+    }
+
+    pub fn plan_get(&self, id: &str) -> Result<Option<Plan>, String> {
+        let c = self.conn.lock().unwrap();
+        let Some(mut plan) = c.query_row(&format!("{PLAN_SELECT} WHERE id = ?1"), [id], plan_row).optional().map_err(db_err)? else { return Ok(None) };
+        let mut st = c.prepare("SELECT key, title, prompt, depends_on, gate FROM plan_steps WHERE plan_id = ?1 ORDER BY ord").map_err(db_err)?;
+        plan.steps = st
+            .query_map([id], |r| {
+                let deps: String = r.get(3)?;
+                Ok(Step {
+                    key: r.get(0)?,
+                    title: r.get(1)?,
+                    prompt: r.get(2)?,
+                    depends_on: serde_json::from_str(&deps).map_err(|e| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, e.into()))?,
+                    gate: r.get(4)?,
+                })
+            })
+            .map_err(db_err)?
+            .collect::<Result<_, _>>()
+            .map_err(db_err)?;
+        Ok(Some(plan))
+    }
+
+    /// Newest first, without their steps.
+    pub fn plans_list(&self, task: Option<&str>, state: Option<PlanState>, limit: u32) -> Result<Vec<Plan>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(&format!("{PLAN_SELECT} WHERE (?1 IS NULL OR task_id = ?1) AND (?2 IS NULL OR state = ?2) ORDER BY rowid DESC LIMIT ?3"))
+            .map_err(db_err)?;
+        let rows = st.query_map(params![task, state.map(|s| s.as_str()), limit.clamp(1, 500)], plan_row).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+}
+
+const PLAN_SELECT: &str = "SELECT id, task_id, state, execution_id, created_at FROM plans";
+
+fn plan_row(r: &Row) -> rusqlite::Result<Plan> {
+    Ok(Plan { id: r.get(0)?, task_id: r.get(1)?, state: word(r, 2, PlanState::parse)?, execution: r.get(3)?, created_at: r.get(4)?, steps: vec![] })
 }
 
 const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json FROM tasks";
@@ -812,6 +891,64 @@ mod tests {
         assert!(s.gates_list(None, None, 10).unwrap().is_empty());
         let v: usize = Connection::open(db_path(&d)).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(v, MIGRATIONS.len());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn step(key: &str, deps: &[&str], gate: bool) -> Step {
+        Step { key: key.into(), title: format!("Do {key}"), prompt: format!("Do {key} now"), depends_on: deps.iter().map(|d| d.to_string()).collect(), gate }
+    }
+
+    #[test]
+    fn a_database_of_the_gates_is_brought_to_plans_with_its_tasks_and_gates_unchanged() {
+        let d = dir("phase3-w1");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for m in &MIGRATIONS[..5] {
+                c.execute_batch(m).unwrap();
+            }
+            c.pragma_update(None, "user_version", 5).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at, grant_json) VALUES ('tk-1', 't', 'p', '/', 'active', 'new', 'x', 'x', '{\"deny\":[\"Bash\"]}')", []).unwrap();
+            c.execute("INSERT INTO gates (id, task_id, kind, state, created_at) VALUES ('gt-1', 'tk-1', 'before_run', 'pending', 'x')", []).unwrap();
+        }
+        let s = Store::open(&d).unwrap();
+        assert_eq!(s.task_get("tk-1").unwrap().unwrap().grant.unwrap().deny, ["Bash"]);
+        assert_eq!(s.gates_list(Some("tk-1"), None, 10).unwrap().len(), 1);
+        assert!(s.plans_list(None, None, 10).unwrap().is_empty());
+        let v: usize = Connection::open(db_path(&d)).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, MIGRATIONS.len());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_plan_is_kept_with_its_steps_in_order_and_a_list_has_none_of_them() {
+        let d = dir("plan");
+        let s = Store::open(&d).unwrap();
+        let t = s.task_create(&new_task("a")).unwrap();
+        let steps = [step("b", &[], false), step("a", &["b"], true), step("c", &["a", "b"], false)];
+        let p = s.plan_create(&t.id, Some("ex-1"), &steps).unwrap();
+        assert_eq!((p.state, p.execution.as_deref(), p.steps.len()), (PlanState::Proposed, Some("ex-1"), 3));
+        let got = s.plan_get(&p.id).unwrap().unwrap();
+        assert_eq!(got, p, "what is read is what was made");
+        assert_eq!(got.steps.iter().map(|x| x.key.as_str()).collect::<Vec<_>>(), ["b", "a", "c"], "the order the agent gave, not alphabetical");
+        let other = s.task_create(&new_task("o")).unwrap();
+        let later = s.plan_create(&other.id, None, &[step("x", &[], false)]).unwrap();
+        let all = s.plans_list(None, None, 10).unwrap();
+        assert_eq!(all.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), [later.id.as_str(), p.id.as_str()], "newest first");
+        assert!(all.iter().all(|x| x.steps.is_empty()));
+        assert_eq!(s.plans_list(Some(&t.id), None, 10).unwrap().len(), 1);
+        assert_eq!(s.plans_list(None, Some(PlanState::Done), 10).unwrap().len(), 0);
+        assert!(s.plan_get("pl-none").unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_plan_whose_steps_cannot_all_be_kept_is_not_kept_at_all() {
+        let d = dir("plan-atomic");
+        let s = Store::open(&d).unwrap();
+        let t = s.task_create(&new_task("a")).unwrap();
+        // the same key twice breaks the table's key after the plan row went in
+        assert!(s.plan_create(&t.id, None, &[step("k", &[], false), step("k", &[], false)]).is_err());
+        assert!(s.plans_list(None, None, 10).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -54,6 +54,11 @@ text_enum!(
 );
 
 text_enum!(
+    /// Where a Plan stands. W2 makes `proposed`; the orchestrator (W3) moves it on.
+    PlanState { Proposed = "proposed", Approved = "approved", Running = "running", Done = "done", Failed = "failed", Cancelled = "cancelled" }
+);
+
+text_enum!(
     /// How a run of a runtime ended (Phase 2). A terminal run has none: its exit code says.
     RunOutcome { Succeeded = "succeeded", Failed = "failed", Cancelled = "cancelled", LimitReached = "limit_reached" }
 );
@@ -151,6 +156,34 @@ pub struct Gate {
     pub decided_at: Option<String>,
     /// The client name the decision came from (`desktop`).
     pub decided_by: Option<String>,
+}
+
+/// One piece of a Plan: a run of an agent that may start when every step in `depends_on` has succeeded. It has no grant of its own: a step
+/// runs as a Task under the grant of the Task the Plan is for, so a step can never ask for more than that Task was given.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    /// Short, unique in the Plan; what `depends_on` names.
+    pub key: String,
+    pub title: String,
+    pub prompt: String,
+    pub depends_on: Vec<String>,
+    /// The user approves this step before it runs.
+    pub gate: bool,
+}
+
+/// What an agent proposed for a Task, checked by the host (`host/plan.rs`) and kept. A list leaves out the steps; `plan.get` has them.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    pub id: String,
+    pub task_id: String,
+    pub state: PlanState,
+    /// The Execution of the agent that proposed it.
+    pub execution: Option<String>,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
