@@ -841,6 +841,122 @@ mod service {
         rt.wait();
     }
 
+    // ---- the orchestrator, through the socket (Phase 3, W3) ----
+
+    const STEP_OK: &str = r#"[{"event":"started"},{"event":"finished","outcome":"succeeded"}]"#;
+    const STEP_FAIL: &str = r#"[{"event":"started"},{"event":"finished","outcome":"failed","reason":"boom"}]"#;
+    const STEP_HANG: &str = r#"[{"event":"started"},{"event":"hang"}]"#;
+
+    /// A Plan proposed through the socket: the Task's script answers with `steps` as its plan. Returns the Plan, proposed.
+    fn proposed_plan(c: &HostClient, title: &str, steps: &[(&str, &str, &[&str])]) -> Plan {
+        let plan = serde_json::json!({ "steps": steps.iter().map(|(k, script, deps)| serde_json::json!({ "key": k, "title": format!("Do {k}"), "prompt": script, "dependsOn": deps, "gate": false })).collect::<Vec<_>>() }).to_string();
+        let script = serde_json::json!([{ "event": "finished", "outcome": "succeeded", "result": plan }]).to_string();
+        let made: TaskOk = c.call(Command::TaskCreate(NewTask { title: title.into(), prompt: script, cwd: "/tmp".into(), repo: None, legacy: None, grant: None })).unwrap();
+        let _: ExecutionOk = c.call(Command::PlanPropose(PlanPropose { task: made.task.id.clone(), runtime: Some("fake".into()), ..Default::default() })).unwrap();
+        wait_value("the plan to be proposed", || {
+            let l: PlanListOk = c.call(Command::PlanList(PlanList { task: Some(made.task.id.clone()), ..Default::default() })).unwrap();
+            l.plans.first().cloned()
+        })
+    }
+
+    fn wait_value<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+        let end = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(v) = f() {
+                return v;
+            }
+            assert!(Instant::now() < end, "gave up waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn plan_now(c: &HostClient, id: &str) -> Plan {
+        c.call::<PlanOk>(Command::PlanGet(IdRef { id: id.into() })).unwrap().plan
+    }
+
+    fn code_of<T: std::fmt::Debug>(r: Result<T, ClientError>) -> ErrorCode {
+        match r {
+            Err(ClientError::Failed(e)) => e.code,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn approve(id: &str) -> Command {
+        Command::PlanDecide(PlanDecide { id: id.into(), approve: true, runtime: Some("fake".into()), ..Default::default() })
+    }
+
+    #[test]
+    fn a_plan_is_approved_by_the_desktop_only_and_runs_to_the_end_with_the_steps_as_tasks() {
+        let d = dir("orch-cycle");
+        let rt = running(&d, 60_000);
+        let desktop = HostClient::connect(&d).unwrap();
+        let hook = HostClient::connect_as(&d, Duration::from_secs(5), "hook").unwrap();
+        let _: Empty = desktop.call(Command::TaskWatch(Empty {})).unwrap();
+        let plan = proposed_plan(&desktop, "Ship", &[("a", STEP_OK, &[]), ("b", STEP_OK, &["a"]), ("c", STEP_OK, &["a"])]);
+        assert_eq!(plan.state, PlanState::Proposed);
+        // a client that is not the Desktop cannot approve, and the plan stays as it was
+        assert_eq!(code_of(hook.call::<PlanOk>(approve(&plan.id))), ErrorCode::Forbidden);
+        assert_eq!(plan_now(&hook, &plan.id).state, PlanState::Proposed);
+        let approved: PlanOk = desktop.call(approve(&plan.id)).unwrap();
+        assert_eq!((approved.plan.state, approved.plan.decided_by.as_deref()), (PlanState::Approved, Some("desktop")));
+        assert_eq!(code_of(desktop.call::<PlanOk>(approve(&plan.id))), ErrorCode::Exists);
+        let done = wait_value("the plan to be done", || Some(plan_now(&desktop, &plan.id)).filter(|p| p.state == PlanState::Done));
+        assert!(done.steps.iter().all(|s| s.state == StepState::Succeeded && s.task.is_some()), "{:?}", done.steps);
+        // the steps are Tasks that name their step, and their runs are Executions like any other
+        let tasks: TaskListOk = desktop.call(Command::TaskList(TaskList::default())).unwrap();
+        let mine: Vec<_> = tasks.tasks.iter().filter(|t| t.plan.as_ref().is_some_and(|l| l.plan == plan.id)).collect();
+        assert_eq!(mine.len(), 3);
+        let got: TaskWithExecutions = desktop.call(Command::TaskGet(IdRef { id: mine[0].id.clone() })).unwrap();
+        assert_eq!((got.task.observed, got.executions[0].runtime.as_str(), got.executions[0].mode), (TaskObserved::Succeeded, "fake", RunMode::Headless));
+        // the Desktop heard it: the plan comes with the push and has no steps
+        let mut kinds = Vec::new();
+        let end = Instant::now() + Duration::from_secs(5);
+        while !kinds.iter().any(|k: &String| k == "plan.done") && Instant::now() < end {
+            if let Ok(Event::TaskEvent { kind, plan: p, .. }) = desktop.recv_event(Duration::from_millis(100))
+                && kind.starts_with("plan.")
+            {
+                assert!(p.is_some_and(|p| p.steps.is_empty()), "{kind}");
+                kinds.push(kind);
+            }
+        }
+        assert!(kinds.iter().any(|k| k == "plan.approved") && kinds.iter().any(|k| k == "plan.step") && kinds.last().map(String::as_str) == Some("plan.done"), "{kinds:?}");
+        let listed: PlanListOk = desktop.call(Command::PlanList(PlanList { state: Some(PlanState::Done), ..Default::default() })).unwrap();
+        assert_eq!(listed.plans.len(), 1);
+        assert!(listed.plans[0].steps.is_empty());
+        let _: Empty = desktop.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+    }
+
+    #[test]
+    fn a_failing_step_fails_the_plan_and_a_plan_can_be_cancelled_by_any_client_while_it_runs() {
+        let d = dir("orch-fail");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let hook = HostClient::connect_as(&d, Duration::from_secs(5), "hook").unwrap();
+        // a step fails: the ones after it are skipped and the plan fails
+        let bad = proposed_plan(&c, "Bad", &[("a", STEP_FAIL, &[]), ("b", STEP_OK, &["a"])]);
+        let _: PlanOk = c.call(Command::PlanDecide(PlanDecide { id: bad.id.clone(), approve: true, runtime: Some("fake".into()), max_parallel: Some(1), ..Default::default() })).unwrap();
+        let failed = wait_value("the plan to fail", || Some(plan_now(&c, &bad.id)).filter(|p| p.state == PlanState::Failed));
+        assert_eq!(failed.steps.iter().map(|s| s.state).collect::<Vec<_>>(), [StepState::Failed, StepState::Skipped]);
+        assert!(failed.steps[1].task.is_none());
+        // a plan that runs a step that does not end is cancelled by a client that is not the Desktop, and the run is cancelled with it
+        let hung = proposed_plan(&c, "Hung", &[("a", STEP_HANG, &[]), ("b", STEP_OK, &["a"])]);
+        let _: PlanOk = c.call(approve(&hung.id)).unwrap();
+        let live = wait_value("a to run", || Some(plan_now(&c, &hung.id)).filter(|p| p.steps[0].state == StepState::Running));
+        let a_task = live.steps[0].task.clone().unwrap();
+        let cancelled: PlanOk = hook.call(Command::PlanCancel(IdRef { id: hung.id.clone() })).unwrap();
+        assert_eq!(cancelled.plan.state, PlanState::Cancelled);
+        let run = wait_value("the run to end", || {
+            let g: TaskWithExecutions = c.call(Command::TaskGet(IdRef { id: a_task.clone() })).unwrap();
+            Some(g).filter(|g| g.executions[0].observed == ExecutionObserved::Exited)
+        });
+        assert_eq!((run.executions[0].outcome, run.task.observed), (Some(RunOutcome::Cancelled), TaskObserved::Cancelled));
+        assert_eq!(code_of(c.call::<PlanOk>(Command::PlanCancel(IdRef { id: hung.id.clone() }))), ErrorCode::Exists);
+        assert_eq!(code_of(c.call::<PlanOk>(Command::PlanCancel(IdRef { id: "pl-none".into() }))), ErrorCode::NotFound);
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+    }
+
     #[test]
     fn a_gate_is_decided_only_by_a_connection_that_said_desktop_and_the_push_carries_the_gate() {
         let d = dir("gate");

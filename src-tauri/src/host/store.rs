@@ -93,7 +93,15 @@ const MIGRATIONS: &[&str] = &["
     depends_on TEXT NOT NULL,
     gate INTEGER NOT NULL,
     PRIMARY KEY (plan_id, key)
- );"];
+ );",
+// Phase 3: the user's decision on a Plan, where each step stands, and the step a Task was made for (one Task for each step of a Plan).
+"ALTER TABLE plans ADD COLUMN decided_at TEXT;
+ ALTER TABLE plans ADD COLUMN decided_by TEXT;
+ ALTER TABLE plan_steps ADD COLUMN state TEXT NOT NULL DEFAULT 'pending';
+ ALTER TABLE plan_steps ADD COLUMN note TEXT;
+ ALTER TABLE tasks ADD COLUMN plan_id TEXT;
+ ALTER TABLE tasks ADD COLUMN step_key TEXT;
+ CREATE UNIQUE INDEX tasks_step ON tasks(plan_id, step_key) WHERE plan_id IS NOT NULL;"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -181,6 +189,11 @@ impl Store {
     }
 
     pub fn task_create(&self, new: &NewTask) -> Result<Task, String> {
+        self.task_create_in(new, None)
+    }
+
+    /// A Task, made for a step of a Plan when `link` is there. Two Tasks cannot be made for the same step.
+    pub fn task_create_in(&self, new: &NewTask, link: Option<&PlanLink>) -> Result<Task, String> {
         if new.title.trim().is_empty() || new.title.chars().count() > TITLE_MAX {
             return Err(format!("title must be 1 to {TITLE_MAX} characters"));
         }
@@ -214,14 +227,15 @@ impl Store {
             updated_at: now,
             legacy: new.legacy.clone(),
             grant: new.grant.clone(),
+            plan: link.cloned(),
         };
         let grant_json = task.grant.as_ref().map(|g| serde_json::to_string(g).map_err(|e| format!("grant: {e}"))).transpose()?;
         self.conn
             .lock()
             .unwrap()
             .execute(
-                "INSERT INTO tasks (id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                "INSERT INTO tasks (id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![
                     task.id,
                     task.title,
@@ -234,7 +248,9 @@ impl Store {
                     task.updated_at,
                     task.legacy.as_ref().map(|l| &l.kind),
                     task.legacy.as_ref().map(|l| &l.id),
-                    grant_json
+                    grant_json,
+                    task.plan.as_ref().map(|p| &p.plan),
+                    task.plan.as_ref().map(|p| &p.step)
                 ],
             )
             .map_err(db_err)?;
@@ -485,13 +501,18 @@ impl Store {
             .map_err(db_err)?;
         }
         tx.commit().map_err(db_err)?;
-        Ok(Plan { id, task_id: task_id.into(), state: PlanState::Proposed, execution: execution.map(String::from), created_at, steps: steps.to_vec() })
+        Ok(Plan { id, task_id: task_id.into(), state: PlanState::Proposed, execution: execution.map(String::from), created_at, decided_at: None, decided_by: None, steps: steps.to_vec() })
     }
 
     pub fn plan_get(&self, id: &str) -> Result<Option<Plan>, String> {
         let c = self.conn.lock().unwrap();
         let Some(mut plan) = c.query_row(&format!("{PLAN_SELECT} WHERE id = ?1"), [id], plan_row).optional().map_err(db_err)? else { return Ok(None) };
-        let mut st = c.prepare("SELECT key, title, prompt, depends_on, gate FROM plan_steps WHERE plan_id = ?1 ORDER BY ord").map_err(db_err)?;
+        let mut st = c
+            .prepare(
+                "SELECT key, title, prompt, depends_on, gate, state, note, (SELECT id FROM tasks WHERE plan_id = plan_steps.plan_id AND step_key = plan_steps.key)
+                 FROM plan_steps WHERE plan_id = ?1 ORDER BY ord",
+            )
+            .map_err(db_err)?;
         plan.steps = st
             .query_map([id], |r| {
                 let deps: String = r.get(3)?;
@@ -501,6 +522,9 @@ impl Store {
                     prompt: r.get(2)?,
                     depends_on: serde_json::from_str(&deps).map_err(|e| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, e.into()))?,
                     gate: r.get(4)?,
+                    state: word(r, 5, StepState::parse)?,
+                    note: r.get(6)?,
+                    task: r.get(7)?,
                 })
             })
             .map_err(db_err)?
@@ -518,15 +542,66 @@ impl Store {
         let rows = st.query_map(params![task, state.map(|s| s.as_str()), limit.clamp(1, 500)], plan_row).map_err(db_err)?;
         rows.collect::<Result<_, _>>().map_err(db_err)
     }
+
+    /// The user decides a Plan that is still `proposed`: one conditional write, so two clients deciding at once cannot both win. False when
+    /// it is not `proposed` (decided already, or not there).
+    pub fn plan_decide(&self, id: &str, to: PlanState, by: &str) -> Result<bool, String> {
+        let n = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE plans SET state = ?2, decided_at = ?3, decided_by = ?4 WHERE id = ?1 AND state = 'proposed'", params![id, to.as_str(), now_iso(), by])
+            .map_err(db_err)?;
+        Ok(n > 0)
+    }
+
+    /// Moves a Plan to `to` when it is in one of the states `from`; false when it is not (a Plan that ended stays as it ended).
+    pub fn plan_move(&self, id: &str, from: &[PlanState], to: PlanState) -> Result<bool, String> {
+        let list = from.iter().map(|s| format!("'{}'", s.as_str())).collect::<Vec<_>>().join(",");
+        let n = self.conn.lock().unwrap().execute(&format!("UPDATE plans SET state = ?2 WHERE id = ?1 AND state IN ({list})"), params![id, to.as_str()]).map_err(db_err)?;
+        Ok(n > 0)
+    }
+
+    /// The Plans that are approved or running: the ones a host that has just started has lost.
+    pub fn plans_open(&self) -> Result<Vec<String>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id FROM plans WHERE state IN ('approved', 'running') ORDER BY rowid").map_err(db_err)?;
+        let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    pub fn step_set(&self, plan_id: &str, key: &str, state: StepState, note: Option<&str>) -> Result<(), String> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE plan_steps SET state = ?3, note = COALESCE(?4, note) WHERE plan_id = ?1 AND key = ?2", params![plan_id, key, state.as_str(), note])
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// The Task made for a step, if it has been.
+    pub fn task_of_step(&self, plan_id: &str, key: &str) -> Result<Option<Task>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row(&format!("{TASK_SELECT} WHERE plan_id = ?1 AND step_key = ?2"), params![plan_id, key], task_row).optional().map_err(db_err)
+    }
 }
 
-const PLAN_SELECT: &str = "SELECT id, task_id, state, execution_id, created_at FROM plans";
+const PLAN_SELECT: &str = "SELECT id, task_id, state, execution_id, created_at, decided_at, decided_by FROM plans";
 
 fn plan_row(r: &Row) -> rusqlite::Result<Plan> {
-    Ok(Plan { id: r.get(0)?, task_id: r.get(1)?, state: word(r, 2, PlanState::parse)?, execution: r.get(3)?, created_at: r.get(4)?, steps: vec![] })
+    Ok(Plan {
+        id: r.get(0)?,
+        task_id: r.get(1)?,
+        state: word(r, 2, PlanState::parse)?,
+        execution: r.get(3)?,
+        created_at: r.get(4)?,
+        decided_at: r.get(5)?,
+        decided_by: r.get(6)?,
+        steps: vec![],
+    })
 }
 
-const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json FROM tasks";
+const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key FROM tasks";
 const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by FROM gates";
 const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
     runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied,
@@ -562,6 +637,7 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
             .get::<_, Option<String>>(11)?
             .map(|j| serde_json::from_str(&j).map_err(|e| rusqlite::Error::FromSqlConversionFailure(11, rusqlite::types::Type::Text, e.into())))
             .transpose()?,
+        plan: r.get::<_, Option<String>>(12)?.zip(r.get::<_, Option<String>>(13)?).map(|(plan, step)| PlanLink { plan, step }),
     })
 }
 
@@ -895,7 +971,7 @@ mod tests {
     }
 
     fn step(key: &str, deps: &[&str], gate: bool) -> Step {
-        Step { key: key.into(), title: format!("Do {key}"), prompt: format!("Do {key} now"), depends_on: deps.iter().map(|d| d.to_string()).collect(), gate }
+        Step::new(key, &format!("Do {key}"), &format!("Do {key} now"), deps.iter().map(|d| d.to_string()).collect(), gate)
     }
 
     #[test]
@@ -938,6 +1014,62 @@ mod tests {
         assert_eq!(s.plans_list(Some(&t.id), None, 10).unwrap().len(), 1);
         assert_eq!(s.plans_list(None, Some(PlanState::Done), 10).unwrap().len(), 0);
         assert!(s.plan_get("pl-none").unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_database_with_plans_is_brought_to_the_orchestrator_with_its_plans_steps_and_tasks_unchanged() {
+        let d = dir("phase3-w2");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for m in &MIGRATIONS[..6] {
+                c.execute_batch(m).unwrap();
+            }
+            c.pragma_update(None, "user_version", 6).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-1', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO plans (id, task_id, state, created_at) VALUES ('pl-1', 'tk-1', 'proposed', 'x')", []).unwrap();
+            c.execute("INSERT INTO plan_steps (plan_id, ord, key, title, prompt, depends_on, gate) VALUES ('pl-1', 0, 'a', 'A', 'p', '[]', 0)", []).unwrap();
+        }
+        let s = Store::open(&d).unwrap();
+        let p = s.plan_get("pl-1").unwrap().unwrap();
+        assert_eq!((p.state, p.decided_at, p.steps.len()), (PlanState::Proposed, None, 1));
+        assert_eq!((p.steps[0].state, p.steps[0].task.clone(), p.steps[0].note.clone()), (StepState::Pending, None, None), "an old step has not started");
+        assert_eq!(s.task_get("tk-1").unwrap().unwrap().plan, None, "an old Task is not the Task of a step");
+        let v: usize = Connection::open(db_path(&d)).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, MIGRATIONS.len());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_plan_is_decided_once_moves_only_from_the_states_given_and_each_step_has_one_task() {
+        let d = dir("plan-state");
+        let s = Store::open(&d).unwrap();
+        let root = s.task_create(&new_task("root")).unwrap();
+        let p = s.plan_create(&root.id, None, &[step("a", &[], false), step("b", &["a"], false)]).unwrap();
+        assert!(s.plan_decide(&p.id, PlanState::Approved, "desktop").unwrap());
+        assert!(!s.plan_decide(&p.id, PlanState::Cancelled, "desktop").unwrap(), "a decision is final");
+        let got = s.plan_get(&p.id).unwrap().unwrap();
+        assert_eq!((got.state, got.decided_by.as_deref(), got.decided_at.is_some()), (PlanState::Approved, Some("desktop"), true));
+        assert_eq!(s.plans_open().unwrap(), std::slice::from_ref(&p.id));
+        assert!(!s.plan_move(&p.id, &[PlanState::Proposed], PlanState::Running).unwrap());
+        assert!(s.plan_move(&p.id, &[PlanState::Approved, PlanState::Running], PlanState::Running).unwrap());
+        assert!(s.plan_move(&p.id, &[PlanState::Running], PlanState::Done).unwrap());
+        assert!(!s.plan_move(&p.id, &[PlanState::Running], PlanState::Failed).unwrap(), "a plan that ended stays as it ended");
+        assert!(s.plans_open().unwrap().is_empty());
+        // a note stays when a later write has none
+        s.step_set(&p.id, "a", StepState::Failed, Some("why")).unwrap();
+        s.step_set(&p.id, "a", StepState::Skipped, None).unwrap();
+        let a = s.plan_get(&p.id).unwrap().unwrap().steps.remove(0);
+        assert_eq!((a.state, a.note.as_deref()), (StepState::Skipped, Some("why")));
+        // one Task for a step, found again by the step, and told by the Task
+        let link = PlanLink { plan: p.id.clone(), step: "a".into() };
+        let t = s.task_create_in(&new_task("step"), Some(&link)).unwrap();
+        assert_eq!(t.plan.as_ref(), Some(&link));
+        assert_eq!(s.task_get(&t.id).unwrap().unwrap().plan, Some(link.clone()));
+        assert_eq!(s.task_of_step(&p.id, "a").unwrap().map(|x| x.id), Some(t.id.clone()));
+        assert!(s.task_of_step(&p.id, "b").unwrap().is_none());
+        assert!(s.task_create_in(&new_task("again"), Some(&link)).is_err(), "two Tasks cannot be made for one step");
+        assert_eq!(s.plan_get(&p.id).unwrap().unwrap().steps[0].task, Some(t.id));
         let _ = std::fs::remove_dir_all(&d);
     }
 

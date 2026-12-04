@@ -85,6 +85,12 @@ pub enum Command {
     PlanGet(IdRef),
     #[serde(rename = "plan.list")]
     PlanList(PlanList),
+    /// Approve or reject a proposed Plan. Only a client that said `desktop` in its `hello` is heard. Approving starts the Plan.
+    #[serde(rename = "plan.decide")]
+    PlanDecide(PlanDecide),
+    /// Stops a Plan: its steps that have not started will not, and the runs of those that are going are cancelled.
+    #[serde(rename = "plan.cancel")]
+    PlanCancel(IdRef),
 }
 
 /// The cap a host lists in `hello` when it handles the Task commands.
@@ -303,6 +309,34 @@ pub struct PlanPropose {
     pub env_remove: Vec<String>,
 }
 
+/// The user's decision on a proposed Plan. The rest is how its steps run: it is held in memory for the life of the Plan and not written
+/// to the database (the environment may hold secrets), so a host that restarts fails a Plan that was running.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanDecide {
+    pub id: String,
+    pub approve: bool,
+    /// `claude` by default.
+    #[serde(default)]
+    pub runtime: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub account: Option<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub env_remove: Vec<String>,
+    /// What every step may do with tools, and the most it may spend; each step still runs under the Grant of the Task the Plan is for.
+    #[serde(default)]
+    pub permissions: Option<PermissionsArg>,
+    #[serde(default)]
+    pub limits: Option<LimitsArg>,
+    /// Steps that may run at once: 2 by default, held to 1..4.
+    #[serde(default)]
+    pub max_parallel: Option<u32>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanList {
@@ -440,6 +474,9 @@ pub enum Event {
         /// For `gate.created` and `gate.decided`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gate: Option<Box<Gate>>,
+        /// For the `plan.*` kinds: the Plan, without its steps (`plan.get` has them).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<Box<Plan>>,
     },
 }
 

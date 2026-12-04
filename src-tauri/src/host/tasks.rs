@@ -8,6 +8,8 @@ use super::eventlog::EventLog;
 use super::runtime::{HookEvent, Limits, Outcome, Permissions, Registry, RegistryOptions, RunEvent, RunHandle, RunRequest, RunSink, RunState, RuntimeError};
 use super::grant::{self, Effective};
 use super::plan;
+mod orchestrator;
+use orchestrator::PlanRun;
 use super::store::{ExecutionPatch, Store};
 use super::time::now_iso;
 use super::{valid_id, Host, Observer};
@@ -35,6 +37,10 @@ pub struct Tasks {
     runs: Mutex<HashMap<String, Arc<dyn RunHandle>>>,
     /// The Executions that are running to propose a Plan. Only memory: a host that restarts loses such a run, and with it the Plan.
     proposals: Mutex<HashSet<String>>,
+    /// One pass of the orchestrator over a Plan at a time (see `orchestrator.rs`; taken before `starting`).
+    sched: Mutex<()>,
+    /// How the steps of each Plan that was approved run. Only memory.
+    plan_runs: Mutex<HashMap<String, PlanRun>>,
     /// This `Tasks`, for the sinks it gives the adapters (they outlive the call that made them).
     me: Weak<Tasks>,
 }
@@ -141,7 +147,7 @@ impl Tasks {
     }
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.
@@ -182,7 +188,7 @@ impl Tasks {
         }
         let _ = self.log.append(execution.map(|e| e.session.as_str()), kind, data);
         // Without the prompt: it can be large, and a push goes to every watcher; `task.get` has it.
-        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: execution.cloned().map(|e| Box::new(without_result(e))), gate: None };
+        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: execution.cloned().map(|e| Box::new(without_result(e))), gate: None, plan: None };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
     }
 
@@ -264,6 +270,7 @@ impl Tasks {
                 self.stop(&task, &e)?;
             }
         }
+        self.kick_for(&task);
         Ok(())
     }
 
@@ -356,20 +363,26 @@ impl Tasks {
     /// A run is let through when the Task's grant allows it and its `before_run` gate, if the grant has one, is approved. Without a grant
     /// there is nothing to check. The refusal says why; a gate that is not there yet is made (once) and announced.
     fn admit(&self, task: &Task, a: &ExecutionStart, runtime: &str, mode: RunMode) -> Result<Option<Effective>, ErrorBody> {
-        let Some(g) = &task.grant else { return Ok(None) };
-        let effective = grant::compose(task, g, a, runtime, mode).map_err(|m| err(ErrorCode::InvalidArgs, m))?;
-        if g.gates.contains(&GateKind::BeforeRun) {
+        let effective = task.grant.as_ref().map(|g| grant::compose(task, g, a, runtime, mode).map_err(|m| err(ErrorCode::InvalidArgs, m))).transpose()?;
+        // A `before_run` gate is made when the grant asks for it. One that is there is enforced all the same: the orchestrator makes one for a
+        // step marked `gate`, and the Task of a step has no grant of its own to say so.
+        let gate = if task.grant.as_ref().is_some_and(|g| g.gates.contains(&GateKind::BeforeRun)) {
             let (gate, made) = self.store.gate_ensure(&task.id, GateKind::BeforeRun, None).map_err(from_store)?;
             if made {
                 self.announce_gate("gate.created", task, &gate);
             }
+            Some(gate)
+        } else {
+            self.store.gates_list(Some(&task.id), None, 50).map_err(from_store)?.into_iter().find(|g| g.kind == GateKind::BeforeRun)
+        };
+        if let Some(gate) = gate {
             match gate.state {
                 GateState::Approved => {}
                 GateState::Pending => return Err(err(ErrorCode::GateRequired, format!("task {} waits for the gate {} (the user has not decided)", task.id, gate.id))),
                 GateState::Rejected => return Err(err(ErrorCode::GateRequired, format!("the user rejected the gate {} of task {}", gate.id, task.id))),
             }
         }
-        Ok(Some(effective))
+        Ok(effective)
     }
 
     /// The gates of a Task or of the host, newest first.
@@ -389,7 +402,10 @@ impl Tasks {
             return Err(err(ErrorCode::Exists, format!("gate {} is decided already", gate.id)));
         }
         let gate = self.store.gate_get(&gate.id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::Internal, "host.db: the gate is gone"))?;
-        self.announce_gate("gate.decided", &self.task(&gate.task_id)?, &gate);
+        let task = self.task(&gate.task_id)?;
+        self.announce_gate("gate.decided", &task, &gate);
+        // a step of a Plan may have been waiting for it
+        self.kick_for(&task);
         Ok(gate)
     }
 
@@ -399,7 +415,7 @@ impl Tasks {
             "gate": { "id": gate.id, "kind": gate.kind, "state": gate.state, "execution": gate.execution, "decidedBy": gate.decided_by },
         });
         let _ = self.log.append(None, kind, data);
-        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: Some(Box::new(gate.clone())) };
+        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: Some(Box::new(gate.clone())), plan: None };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
     }
 
@@ -685,7 +701,7 @@ impl Tasks {
         };
         let _ = self.update_execution(id, &patch, "execution.exited");
         if let (Some(plan), Ok(task)) = (plan, self.task(&e.task_id)) {
-            self.announce_with("plan.proposed", &task, self.execution(id).ok().as_ref(), Some(("plan", Value::String(plan.id))));
+            self.announce_plan("plan.proposed", &task, &plan, None);
         }
         self.host.run_ended();
     }
@@ -755,6 +771,7 @@ impl Tasks {
                 _ => break,
             }
         }
+        self.reconcile_plans();
         open.len()
     }
 
@@ -774,7 +791,12 @@ impl Tasks {
         if patch.observed == Some(ExecutionObserved::Exited) {
             self.after_result(&task, &e);
         }
-        self.sync_task(&task.id)
+        let synced = self.sync_task(&task.id);
+        // a step of a Plan: the Plan goes on (after the gate of its result was made, and the Task follows its run)
+        if matches!(patch.observed, Some(ExecutionObserved::Exited | ExecutionObserved::Lost)) {
+            self.kick_for(&task);
+        }
+        synced
     }
 }
 
@@ -1604,6 +1626,284 @@ mod tests {
             assert_eq!(propose(&t, &busy.id).unwrap_err().code, ErrorCode::Exists);
             t.cancel_all_runs();
             assert_eq!(t.plan_get("pl-none").unwrap_err().code, ErrorCode::NotFound);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    /// The orchestrator (Phase 3, W3): an approved Plan runs, step by step, as Tasks.
+    mod orchestrate {
+        use super::*;
+
+        const OK: &str = r#"[{"event":"started"},{"event":"finished","outcome":"succeeded"}]"#;
+        const FAIL: &str = r#"[{"event":"started"},{"event":"finished","outcome":"failed","reason":"boom"}]"#;
+        const HANG: &str = r#"[{"event":"started"},{"event":"hang"}]"#;
+
+        fn root_task(t: &Tasks, grant: Option<Grant>) -> Task {
+            t.create(&NewTask { grant, ..new_task("Ship it") }).unwrap()
+        }
+
+        /// A proposed Plan for `root`: `(key, script, depends_on, gate)`.
+        fn plan_of(t: &Tasks, root: &Task, steps: &[(&str, &str, &[&str], bool)]) -> Plan {
+            let steps: Vec<Step> = steps.iter().map(|(k, script, deps, gate)| Step::new(k, &format!("SECRET-TITLE {k}"), script, deps.iter().map(|d| d.to_string()).collect(), *gate)).collect();
+            t.store.plan_create(&root.id, None, &steps).unwrap()
+        }
+
+        fn approve(t: &Tasks, plan: &Plan, max_parallel: Option<u32>) -> Plan {
+            t.decide_plan(&PlanDecide { id: plan.id.clone(), approve: true, runtime: Some("fake".into()), max_parallel, ..Default::default() }, "desktop").unwrap()
+        }
+
+        fn plan_state(t: &Tasks, id: &str) -> PlanState {
+            t.plan_get(id).unwrap().state
+        }
+
+        fn step(t: &Tasks, plan: &str, key: &str) -> Step {
+            t.plan_get(plan).unwrap().steps.into_iter().find(|s| s.key == key).unwrap()
+        }
+
+        fn running(t: &Tasks, plan: &str) -> usize {
+            t.plan_get(plan).unwrap().steps.iter().filter(|s| s.state == StepState::Running).count()
+        }
+
+        fn child(t: &Tasks, plan: &str, key: &str) -> Task {
+            t.task(&step(t, plan, key).task.expect("the step has a task")).unwrap()
+        }
+
+        #[test]
+        fn an_approved_plan_runs_its_steps_after_the_steps_they_wait_for_and_ends_done() {
+            let (t, log, d) = rig("orch-cycle");
+            let rx = t.watch();
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("a", OK, &[], false), ("b", OK, &["a"], false), ("c", OK, &["a"], false), ("d", OK, &["b", "c"], false)]);
+            let approved = approve(&t, &plan, None);
+            assert_eq!((approved.decided_by.as_deref(), approved.state), (Some("desktop"), PlanState::Approved));
+            wait_for("the plan to end", || plan_state(&t, &plan.id) == PlanState::Done);
+            let got = t.plan_get(&plan.id).unwrap();
+            assert!(got.steps.iter().all(|s| s.state == StepState::Succeeded && s.task.is_some()), "{:?}", got.steps);
+            // a step never started before the steps it waits for had ended
+            let run = |k: &str| t.get(&child(&t, &plan.id, k).id).unwrap().executions.remove(0);
+            for (after, before) in [("b", "a"), ("c", "a"), ("d", "b"), ("d", "c")] {
+                let (x, y) = (run(after), run(before));
+                assert!(x.started_at >= y.ended_at.clone().unwrap(), "{after} started {} before {before} ended {:?}", x.started_at, y.ended_at);
+            }
+            // each step is a Task that says which step of which plan it is for, in a list too
+            let c = child(&t, &plan.id, "b");
+            assert_eq!(c.plan, Some(PlanLink { plan: plan.id.clone(), step: "b".into() }));
+            assert_eq!((c.cwd.as_str(), c.prompt.as_str(), c.grant), (root.cwd.as_str(), OK, None));
+            assert!(t.list(&TaskList::default()).unwrap().iter().any(|x| x.plan.as_ref().is_some_and(|l| l.plan == plan.id)));
+            // watchers heard it, with the plan and no steps; the log has ids, states and keys, and nothing the agent wrote
+            let heard: Vec<(String, Option<Plan>)> = rx.try_iter().filter_map(|ev| if let Event::TaskEvent { kind, plan, .. } = ev { Some((kind, plan.map(|p| *p))) } else { None }).filter(|(k, _)| k.starts_with("plan.")).collect();
+            let kinds: Vec<&str> = heard.iter().map(|(k, _)| k.as_str()).collect();
+            assert!(kinds.first() == Some(&"plan.approved") && kinds.last() == Some(&"plan.done") && kinds.contains(&"plan.step"), "{kinds:?}");
+            assert!(heard.iter().all(|(_, p)| p.as_ref().is_some_and(|p| p.steps.is_empty())));
+            let logged = serde_json::to_string(&log.tail(0, 500)).unwrap();
+            assert!(logged.contains("plan.done") && !logged.contains("SECRET-TITLE") && !logged.contains("hang"), "no step title and no prompt in the log");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn no_more_steps_run_at_once_than_the_user_allowed_and_the_cap_is_held_to_one_to_four() {
+            let (t, _, d) = rig("orch-cap");
+            let root = root_task(&t, None);
+            let five = [("a", HANG, &[][..], false), ("b", HANG, &[], false), ("c", HANG, &[], false), ("d", HANG, &[], false), ("e", HANG, &[], false)];
+            let p2 = plan_of(&t, &root, &five);
+            approve(&t, &p2, None);
+            wait_for("two steps going", || running(&t, &p2.id) == 2);
+            std::thread::sleep(Duration::from_millis(200));
+            assert_eq!(running(&t, &p2.id), 2, "the default is two");
+            assert_eq!(t.plan_get(&p2.id).unwrap().steps.iter().filter(|s| s.task.is_none()).count(), 3, "a step that waits for a place has no task yet");
+            t.cancel_plan(&p2.id).unwrap();
+            let other = root_task(&t, None);
+            let p9 = plan_of(&t, &other, &five);
+            approve(&t, &p9, Some(9));
+            wait_for("four steps going", || running(&t, &p9.id) == 4);
+            std::thread::sleep(Duration::from_millis(200));
+            assert_eq!(running(&t, &p9.id), 4, "nine is held to four");
+            let p1 = plan_of(&t, &other, &five[..2]);
+            approve(&t, &p1, Some(0));
+            wait_for("one step going", || running(&t, &p1.id) == 1);
+            t.cancel_plan(&p9.id).unwrap();
+            t.cancel_plan(&p1.id).unwrap();
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn cancelling_a_plan_cancels_the_runs_that_are_going_and_the_steps_that_have_not_started() {
+            let (t, _, d) = rig("orch-cancel");
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("a", HANG, &[], false), ("b", OK, &["a"], false)]);
+            approve(&t, &plan, None);
+            wait_for("a to run", || step(&t, &plan.id, "a").state == StepState::Running);
+            let a_task = child(&t, &plan.id, "a");
+            let cancelled = t.cancel_plan(&plan.id).unwrap();
+            assert_eq!(cancelled.state, PlanState::Cancelled);
+            assert_eq!(cancelled.steps.iter().map(|s| s.state).collect::<Vec<_>>(), [StepState::Cancelled, StepState::Cancelled]);
+            wait_for("the run to end", || t.get(&a_task.id).unwrap().executions[0].observed == ExecutionObserved::Exited);
+            assert_eq!((t.get(&a_task.id).unwrap().executions[0].outcome, t.get(&a_task.id).unwrap().task.observed), (Some(RunOutcome::Cancelled), TaskObserved::Cancelled));
+            assert!(step(&t, &plan.id, "b").task.is_none(), "a step that never started has no task");
+            assert_eq!(t.cancel_plan(&plan.id).unwrap_err().code, ErrorCode::Exists, "a plan that ended stays as it ended");
+            std::thread::sleep(Duration::from_millis(100));
+            assert_eq!(plan_state(&t, &plan.id), PlanState::Cancelled);
+            // a proposed plan can be cancelled too
+            let proposed = plan_of(&t, &root, &[("x", OK, &[], false)]);
+            assert_eq!(t.cancel_plan(&proposed.id).unwrap().state, PlanState::Cancelled);
+            assert_eq!(t.cancel_plan("pl-none").unwrap_err().code, ErrorCode::NotFound);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_step_that_fails_skips_what_has_not_started_leaves_what_is_going_to_end_and_the_plan_fails() {
+            let (t, _, d) = rig("orch-fail");
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("bad", FAIL, &[], false), ("side", HANG, &[], false), ("after", OK, &["bad"], false), ("later", OK, &[], false)]);
+            approve(&t, &plan, Some(2));
+            wait_for("the step to fail", || step(&t, &plan.id, "bad").state == StepState::Failed);
+            wait_for("the rest to be skipped", || step(&t, &plan.id, "after").state == StepState::Skipped && step(&t, &plan.id, "later").state == StepState::Skipped);
+            // the step that was going is left to end, and the plan fails when it has
+            assert_eq!(step(&t, &plan.id, "side").state, StepState::Running);
+            assert_eq!(plan_state(&t, &plan.id), PlanState::Running);
+            assert!(step(&t, &plan.id, "after").task.is_none() && step(&t, &plan.id, "later").task.is_none());
+            t.cancel_task(&child(&t, &plan.id, "side").id).unwrap();
+            wait_for("the plan to fail", || plan_state(&t, &plan.id) == PlanState::Failed);
+            assert_eq!(step(&t, &plan.id, "side").state, StepState::Cancelled);
+            // nothing is tried again
+            std::thread::sleep(Duration::from_millis(150));
+            assert_eq!(t.get(&child(&t, &plan.id, "bad").id).unwrap().executions.len(), 1);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_step_the_runtime_refuses_to_start_fails_with_the_reason_and_is_not_tried_again() {
+            let (t, _, d) = rig("orch-refused");
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("odd", "not a script", &[], false), ("next", OK, &["odd"], false)]);
+            approve(&t, &plan, None);
+            wait_for("the plan to fail", || plan_state(&t, &plan.id) == PlanState::Failed);
+            let odd = step(&t, &plan.id, "odd");
+            assert!(odd.state == StepState::Failed && odd.note.as_deref().is_some_and(|n| n.contains("script")), "{odd:?}");
+            assert_eq!(step(&t, &plan.id, "next").state, StepState::Skipped);
+            // the Task was made and has no run, and a later pass does not run it
+            let task = t.task(&odd.task.unwrap()).unwrap();
+            t.schedule(&plan.id);
+            std::thread::sleep(Duration::from_millis(100));
+            assert_eq!(t.get(&task.id).unwrap().executions.len(), 1, "the one run the refusal left, failed");
+            assert_eq!(step(&t, &plan.id, "odd").state, StepState::Failed);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_step_marked_gate_waits_for_the_user_and_a_rejected_gate_skips_it() {
+            let (t, _, d) = rig("orch-gate");
+            let rx = t.watch();
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("a", OK, &[], false), ("deploy", OK, &["a"], true)]);
+            approve(&t, &plan, None);
+            wait_for("the gate", || !t.gate_list(&GateList { state: Some(GateState::Pending), ..Default::default() }).unwrap().is_empty());
+            let gate = t.gate_list(&GateList::default()).unwrap().remove(0);
+            let held = child(&t, &plan.id, "deploy");
+            assert_eq!((gate.kind, gate.task_id.as_str()), (GateKind::BeforeRun, held.id.as_str()));
+            assert_eq!(held.grant, None, "a gate on a step does not give the Task of a Plan without a grant a ceiling");
+            std::thread::sleep(Duration::from_millis(150));
+            assert_eq!((step(&t, &plan.id, "deploy").state, plan_state(&t, &plan.id)), (StepState::Pending, PlanState::Running));
+            assert!(t.get(&held.id).unwrap().executions.is_empty());
+            // a client that is not the Desktop cannot let it through
+            assert_eq!(t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true }, "hook").unwrap_err().code, ErrorCode::Forbidden);
+            t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true }, "desktop").unwrap();
+            wait_for("the plan to end", || plan_state(&t, &plan.id) == PlanState::Done);
+            let created = rx.try_iter().filter(|ev| matches!(ev, Event::TaskEvent { kind, .. } if kind == "gate.created")).count();
+            assert_eq!(created, 1, "the gate is made and told once, though the plan was passed over many times");
+            // a rejected one
+            let other = plan_of(&t, &root, &[("go", OK, &[], true), ("then", OK, &["go"], false)]);
+            approve(&t, &other, None);
+            wait_for("the gate of go", || t.gate_list(&GateList { state: Some(GateState::Pending), ..Default::default() }).unwrap().len() == 1);
+            let g = t.gate_list(&GateList { state: Some(GateState::Pending), ..Default::default() }).unwrap().remove(0);
+            t.gate_decide(&GateDecide { id: g.id, approve: false }, "desktop").unwrap();
+            wait_for("the plan to fail", || plan_state(&t, &other.id) == PlanState::Failed);
+            let go = step(&t, &other.id, "go");
+            assert!(go.state == StepState::Skipped && go.note.as_deref().is_some_and(|n| n.contains("rejected")), "{go:?}");
+            assert_eq!(step(&t, &other.id, "then").state, StepState::Skipped);
+            // and the Task of the step cannot be run by hand to get round the gate
+            assert_eq!(start_fake(&t, &child(&t, &other.id, "go").id).unwrap_err().code, ErrorCode::GateRequired);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn the_grant_of_the_task_holds_for_every_step_and_its_after_result_gate_holds_the_steps_that_wait() {
+            let (t, _, d) = rig("orch-grant");
+            let grant = Grant { deny: vec!["Bash".into()], gates: vec![GateKind::BeforeRun, GateKind::AfterResult], ..Default::default() };
+            let root = root_task(&t, Some(grant));
+            // the Plan is approved, so the Task's own gate is not asked again for each step
+            let plan = plan_of(&t, &root, &[("a", OK, &[], false), ("b", OK, &["a"], false)]);
+            approve(&t, &plan, None);
+            wait_for("a to succeed", || step(&t, &plan.id, "a").state == StepState::Succeeded);
+            let a = child(&t, &plan.id, "a");
+            assert_eq!(a.grant.as_ref().map(|g| (g.deny.clone(), g.gates.clone())), Some((vec!["Bash".to_string()], vec![GateKind::AfterResult])), "the grant, less before_run");
+            wait_for("the after_result gate", || !t.gate_list(&GateList { task: Some(a.id.clone()), ..Default::default() }).unwrap().is_empty());
+            std::thread::sleep(Duration::from_millis(150));
+            assert!(step(&t, &plan.id, "b").task.is_none(), "b waits for the user to look at the result of a");
+            let gate = t.gate_list(&GateList { task: Some(a.id.clone()), ..Default::default() }).unwrap().remove(0);
+            assert_eq!(gate.kind, GateKind::AfterResult);
+            t.gate_decide(&GateDecide { id: gate.id, approve: true }, "desktop").unwrap();
+            wait_for("b to succeed", || step(&t, &plan.id, "b").state == StepState::Succeeded);
+            // the last step's own gate does not hold the plan
+            wait_for("the plan to end", || plan_state(&t, &plan.id) == PlanState::Done);
+            // a rejected result gate stops what waits for it
+            let other = plan_of(&t, &root, &[("a", OK, &[], false), ("b", OK, &["a"], false)]);
+            approve(&t, &other, None);
+            wait_for("a to succeed", || step(&t, &other.id, "a").state == StepState::Succeeded);
+            let other_a = child(&t, &other.id, "a");
+            wait_for("the gate of a", || !t.gate_list(&GateList { task: Some(other_a.id.clone()), ..Default::default() }).unwrap().is_empty());
+            let g = t.gate_list(&GateList { task: Some(other_a.id.clone()), ..Default::default() }).unwrap().remove(0);
+            t.gate_decide(&GateDecide { id: g.id, approve: false }, "desktop").unwrap();
+            wait_for("the plan to fail", || plan_state(&t, &other.id) == PlanState::Failed);
+            assert_eq!((step(&t, &other.id, "a").state, step(&t, &other.id, "b").state), (StepState::Succeeded, StepState::Skipped));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn only_the_desktop_decides_a_plan_once_and_what_could_never_run_is_not_approved() {
+            let (t, _, d) = rig("orch-decide");
+            let root = root_task(&t, Some(Grant { runtimes: vec!["claude".into()], ..Default::default() }));
+            let plan = plan_of(&t, &root, &[("a", OK, &[], false)]);
+            let ask = |approve: bool, runtime: &str, client: &str| t.decide_plan(&PlanDecide { id: plan.id.clone(), approve, runtime: Some(runtime.into()), ..Default::default() }, client);
+            assert_eq!(ask(true, "fake", "hook").unwrap_err().code, ErrorCode::Forbidden);
+            assert_eq!(ask(true, "fake", "").unwrap_err().code, ErrorCode::Forbidden);
+            // the grant lists claude only; the steps would run on fake: refused now, and the plan can still be decided
+            let refused = ask(true, "fake", "desktop").unwrap_err();
+            assert_eq!(refused.code, ErrorCode::InvalidArgs);
+            assert!(refused.message.contains("grant"), "{}", refused.message);
+            assert_eq!(ask(true, "nope", "desktop").unwrap_err().code, ErrorCode::InvalidArgs);
+            assert_eq!(ask(true, "terminal", "desktop").unwrap_err().code, ErrorCode::InvalidArgs);
+            assert_eq!(plan_state(&t, &plan.id), PlanState::Proposed);
+            assert_eq!(t.decide_plan(&PlanDecide { id: "pl-none".into(), approve: true, ..Default::default() }, "desktop").unwrap_err().code, ErrorCode::NotFound);
+            // rejecting ends it, with nothing made
+            let rejected = ask(false, "fake", "desktop").unwrap();
+            assert_eq!((rejected.state, rejected.decided_by.as_deref()), (PlanState::Cancelled, Some("desktop")));
+            assert!(rejected.steps.iter().all(|s| s.state == StepState::Cancelled && s.task.is_none()));
+            assert_eq!(ask(true, "fake", "desktop").unwrap_err().code, ErrorCode::Exists, "a decision is final");
+            assert_eq!(ask(false, "fake", "desktop").unwrap_err().code, ErrorCode::Exists);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_plan_that_was_running_when_the_host_stopped_is_failed_by_the_next_host() {
+            let (t, _, d) = rig("orch-restart");
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("a", HANG, &[], false), ("b", OK, &["a"], false)]);
+            approve(&t, &plan, None);
+            wait_for("a to run", || step(&t, &plan.id, "a").state == StepState::Running);
+            // the next host: the same database, no memory of how the steps ran
+            let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
+            let log = EventLog::open(&d.join("events2"), 1).unwrap();
+            let next = Tasks::new(Store::open(&d).unwrap(), log, host);
+            assert_eq!(next.reconcile(), 1, "the run that was going is lost");
+            let got = next.plan_get(&plan.id).unwrap();
+            assert_eq!(got.state, PlanState::Failed);
+            assert_eq!(got.steps.iter().map(|s| (s.state, s.note.as_deref())).collect::<Vec<_>>(), [(StepState::Failed, Some("the host restarted")), (StepState::Skipped, Some("the host restarted"))]);
+            assert_eq!(next.get(&child(&next, &plan.id, "a").id).unwrap().task.observed, TaskObserved::Failed);
+            // it does not go on by itself
+            next.schedule(&plan.id);
+            assert!(step(&next, &plan.id, "b").task.is_none());
+            t.cancel_all_runs();
             let _ = std::fs::remove_dir_all(&d);
         }
     }

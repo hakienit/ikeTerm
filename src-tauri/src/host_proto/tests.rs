@@ -297,6 +297,7 @@ fn sample_task() -> Task {
         updated_at: "2026-12-03T09:00:00Z".into(),
         legacy: Some(Legacy { kind: "card".into(), id: "c1".into() }),
         grant: None,
+        plan: None,
     }
 }
 
@@ -424,7 +425,7 @@ fn a_grant_and_the_gate_commands_have_their_wire_shape_and_an_older_task_reads_w
 
 #[test]
 fn a_task_event_is_pushed_with_its_kind_and_the_execution_it_is_about() {
-    let evt = Frame::Evt(Event::TaskEvent { kind: "task.created".into(), task: Box::new(sample_task()), execution: None, gate: None });
+    let evt = Frame::Evt(Event::TaskEvent { kind: "task.created".into(), task: Box::new(sample_task()), execution: None, gate: None, plan: None });
     let w = wire(&evt);
     assert_eq!((w["t"].as_str(), w["type"].as_str(), w["kind"].as_str()), (Some("evt"), Some("task_event"), Some("task.created")));
     assert_eq!(w["task"]["id"], "tk-0123456789ab");
@@ -478,11 +479,13 @@ fn the_plan_commands_and_a_plan_have_their_wire_shape_and_a_list_leaves_out_the_
         state: PlanState::Proposed,
         execution: Some("ex-1".into()),
         created_at: "t".into(),
-        steps: vec![Step { key: "a".into(), title: "A".into(), prompt: "p".into(), depends_on: vec!["b".into()], gate: true }],
+        decided_at: None,
+        decided_by: None,
+        steps: vec![Step::new("a", "A", "p", vec!["b".into()], true)],
     };
     assert_eq!(
         serde_json::to_value(&plan).unwrap(),
-        json!({ "id": "pl-1", "taskId": "tk-1", "state": "proposed", "execution": "ex-1", "createdAt": "t", "steps": [{ "key": "a", "title": "A", "prompt": "p", "dependsOn": ["b"], "gate": true }] })
+        json!({ "id": "pl-1", "taskId": "tk-1", "state": "proposed", "execution": "ex-1", "createdAt": "t", "steps": [{ "key": "a", "title": "A", "prompt": "p", "dependsOn": ["b"], "gate": true, "state": "pending" }] })
     );
     let listed = Plan { steps: vec![], ..plan.clone() };
     assert!(serde_json::to_value(&listed).unwrap().get("steps").is_none(), "a list has no steps key");
@@ -490,4 +493,49 @@ fn the_plan_commands_and_a_plan_have_their_wire_shape_and_a_list_leaves_out_the_
     for (s, w) in [(PlanState::Proposed, "proposed"), (PlanState::Approved, "approved"), (PlanState::Running, "running"), (PlanState::Done, "done"), (PlanState::Failed, "failed"), (PlanState::Cancelled, "cancelled")] {
         assert_eq!((serde_json::to_value(s).unwrap(), PlanState::parse(w)), (json!(w), Some(s)));
     }
+}
+
+#[test]
+fn a_plan_decision_a_cancel_and_a_task_of_a_step_have_their_wire_shape() {
+    let c: Command = serde_json::from_value(json!({ "cmd": "plan.decide", "args": { "id": "pl-1", "approve": true } })).unwrap();
+    assert_eq!(c, Command::PlanDecide(PlanDecide { id: "pl-1".into(), approve: true, ..Default::default() }));
+    let full = Command::PlanDecide(PlanDecide {
+        id: "pl-1".into(),
+        approve: true,
+        runtime: Some("claude".into()),
+        model: Some("m".into()),
+        account: None,
+        env: BTreeMap::from([("A".to_string(), "b".to_string())]),
+        env_remove: vec!["X".into()],
+        permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: vec!["Edit".into()], deny: vec![] }),
+        limits: Some(LimitsArg { max_turns: Some(5), max_budget_usd: None, max_seconds: None }),
+        max_parallel: Some(3),
+    });
+    let w = serde_json::to_value(&full).unwrap();
+    assert_eq!(w["cmd"], "plan.decide");
+    assert_eq!((w["args"]["maxParallel"].clone(), w["args"]["envRemove"].clone(), w["args"]["permissions"]["mode"].clone()), (json!(3), json!(["X"]), json!("acceptEdits")));
+    assert_eq!(serde_json::from_value::<Command>(w).unwrap(), full);
+    assert_eq!(serde_json::to_value(Command::PlanCancel(IdRef { id: "pl-1".into() })).unwrap(), json!({ "cmd": "plan.cancel", "args": { "id": "pl-1" } }));
+    // a step says where it stands; a Task says which step it is for, and a Task that is not one has no `plan` key
+    for (s, w) in [(StepState::Pending, "pending"), (StepState::Running, "running"), (StepState::Succeeded, "succeeded"), (StepState::Failed, "failed"), (StepState::Skipped, "skipped"), (StepState::Cancelled, "cancelled")] {
+        assert_eq!((serde_json::to_value(s).unwrap(), StepState::parse(w)), (json!(w), Some(s)));
+    }
+    let mut step = Step::new("a", "A", "p", vec![], false);
+    assert_eq!(serde_json::to_value(&step).unwrap(), json!({ "key": "a", "title": "A", "prompt": "p", "dependsOn": [], "gate": false, "state": "pending" }));
+    step.task = Some("tk-2".into());
+    step.note = Some("why".into());
+    assert_eq!(serde_json::to_value(&step).unwrap()["task"], "tk-2");
+    // a step from a host of before has no state: it has not started
+    let old: Step = serde_json::from_value(json!({ "key": "a", "title": "A", "prompt": "p", "dependsOn": [], "gate": false })).unwrap();
+    assert_eq!(old, Step::new("a", "A", "p", vec![], false));
+    let mut t = sample_task();
+    assert!(serde_json::to_value(&t).unwrap().get("plan").is_none());
+    t.plan = Some(PlanLink { plan: "pl-1".into(), step: "a".into() });
+    assert_eq!(serde_json::to_value(&t).unwrap()["plan"], json!({ "plan": "pl-1", "step": "a" }));
+    // a push of a plan carries it without steps
+    let plan = Plan { id: "pl-1".into(), task_id: "tk-1".into(), state: PlanState::Running, execution: None, created_at: "t".into(), decided_at: Some("d".into()), decided_by: Some("desktop".into()), steps: vec![] };
+    let evt = Frame::Evt(Event::TaskEvent { kind: "plan.step".into(), task: Box::new(sample_task()), execution: None, gate: None, plan: Some(Box::new(plan)) });
+    let w = wire(&evt);
+    assert_eq!((w["plan"]["state"].as_str(), w["plan"]["decidedBy"].as_str(), w["plan"].get("steps").is_none()), (Some("running"), Some("desktop"), true));
+    roundtrip(evt);
 }

@@ -54,7 +54,7 @@ Linear: IKE-103 (epic) và các gói W1 đến W5 cùng gói QA (con của IKE-1
 | --- | --- | --- |
 | W1 | Hợp đồng giao việc: `grant` trên Task (migration 5), hợp thành với quyền của Execution, bảng cổng, `gate.list`, `gate.decide` chỉ từ Desktop | test hợp thành quyền, test cổng, migration kiểm trên DB cũ, clippy sạch. **Đã làm (2026-12-04), chờ CI** |
 | W2 | Kế hoạch: kiểu, JSON Schema, kiểm tra, dựng yêu cầu cho người đề xuất, adapter giả trả kế hoạch, một lần chạy `--json-schema` thật có tên | test kiểm tra kế hoạch (vòng, trùng, vượt Grant), test với adapter giả, kết quả test thật ghi lại. **Đã làm (2026-12-04), chờ CI** |
-| W3 | Orchestrator lõi: máy trạng thái kế hoạch, bộ lập lịch, phụ thuộc, đồng thời, cổng, huỷ, `lost` | test qua socket thật với adapter giả: đủ vòng, bước lỗi, huỷ, host chết |
+| W3 | Orchestrator lõi: máy trạng thái kế hoạch, bộ lập lịch, phụ thuộc, đồng thời, cổng, huỷ, `lost` | test qua socket thật với adapter giả: đủ vòng, bước lỗi, huỷ, host chết. **Đã làm (2026-12-04), chờ CI** |
 | W4 | Desktop: lệnh Tauri và kiểu (`plan_*`, `gate_*`), bật theo cap, `Placement` | test link với host có và không có cap |
 | W5 | Kiểm thật và tài liệu: kịch bản `e2e-real` với adapter giả trên ba hệ, HANDOFF, README, spec | CI ba hệ xanh, `real-app-e2e` xanh |
 | QA | Một vòng QA cuối phase: review và security độc lập, kiểm tay, một test Claude thật có tên | báo cáo ghi đã kiểm và chưa kiểm |
@@ -120,12 +120,41 @@ Ba câu hỏi, ba trả lời:
 - **Chưa kiểm:** Windows thật. Schema đi qua đối số dòng lệnh dạng JSON có dấu nháy kép; qua `claude.cmd` của npm trên Windows việc trích dẫn có thể hỏng. Hệ thống chỉ kiểm bằng CI và không có `claude` thật ở CI. W5 hoặc QA phải thử trên Windows, hoặc chuyển sang truyền schema qua tệp nếu CLI cho phép.
 - Người đề xuất dùng cài đặt người dùng của `claude` (`--setting-sources user`), nên chỉ dẫn toàn cục của họ có thể ảnh hưởng nội dung kế hoạch (thấy trong lần chạy thật); host không kiểm ý nghĩa, và mọi kế hoạch qua cổng của người dùng.
 
+### W3: orchestrator lõi (hỏi 2026-12-04, IKE-137)
+
+Bốn câu hỏi, bốn trả lời:
+
+1. **Duyệt Plan bằng lệnh `plan.decide`, chỉ từ Desktop.** `{ id, approve, ... }`; client không xưng `desktop` nhận `forbidden` (cùng giới hạn tự khai như `gate.decide`, §9 W1). Duyệt thì Plan thành `approved` rồi bộ lập lịch chạy ngay (nó chuyển sang `running` ở lượt đầu); bác thì Plan thành `cancelled`, các bước `cancelled`, không có Task nào. Quyết định cuối cùng: duyệt hay bác lần hai nhận `exists`. Ghi `decidedAt`, `decidedBy` trên Plan (migration 7).
+2. **Duyệt Plan thay `before_run` của Grant gốc; `gate` của bước thêm cổng.** Task con nhận Grant của Task gốc **bỏ `before_run`** (người dùng đã duyệt cả Plan). Cổng `after_result` của Grant gốc giữ nguyên: một bước phụ thuộc chỉ chạy khi bước nó chờ đã `succeeded` và cổng `after_result` của bước đó được duyệt (bác thì các bước chờ nó `skipped` và Plan `failed`). Bước có `gate: true` có cổng `before_run` riêng, do bộ lập lịch tạo trực tiếp trong bảng `gates` (một lần, một push `gate.created`) và `admit` thi hành. Task con của Task gốc **không có Grant** vẫn không có Grant: gắn một Grant rỗng chỉ để mang cổng sẽ thành mức trần (chỉ `headless`, chỉ chế độ `default`).
+3. **`plan.decide` mang cách chạy các bước, chỉ giữ trong bộ nhớ:** `runtime` (mặc định `claude`), `model`, `account`, `env`, `envRemove`, và (thêm so với câu trả lời, xem dưới) `permissions`, `limits`. Không ghi xuống đĩa: `env` có thể chứa bí mật. Host khởi động lại thì Plan `approved` hoặc `running` thành `failed` (bước đang chạy `failed` kèm ghi chú, bước chưa chạy `skipped`), không tự chạy tiếp, đúng §6.
+4. **`maxParallel` khi duyệt:** mặc định 2, host kẹp trong 1 đến 4. Bước bị giữ ở cổng hay chờ bước khác không tính vào số đang chạy.
+
+**Thêm so với câu trả lời, và vì sao.** Một bước chạy không có `permissions` thì chạy ở chế độ `default` không có `allow` (`claude -p` không sửa được tệp, không chạy được lệnh), nên `plan.decide` phải mang `permissions` và `limits` cho mọi bước. Grant của Task gốc vẫn hợp thành cho từng bước như mọi Execution, và lúc duyệt host thử hợp thành một yêu cầu mẫu với Grant: Plan không bao giờ chạy được (runtime ngoài `runtimes` của Grant, quyền bị cấm...) thì bị từ chối `invalid_args` ngay và Plan vẫn `proposed`.
+
+**Cách chạy.**
+
+- **Một lượt (`schedule`)** đọc tình trạng mỗi bước từ Task con của nó (bước đã kết thúc thì không đọc lại), chạy các bước sẵn sàng đến mức `maxParallel`, và kết thúc Plan khi hết việc. Lượt lặp lại được (idempotent) và được gọi lại mỗi khi có gì đổi: lần chạy của một bước kết thúc hoặc `lost`, một cổng được quyết, một Task bị huỷ, host khởi động. **Không bao giờ chạy trên luồng của adapter**: `kick` giao cho một luồng riêng, vì lượt khởi động Execution (và một adapter có thể báo `Finished` ngay trong `start`). Một khoá `sched` cho mỗi lượt; thứ tự khoá luôn là `sched` rồi `starting`.
+- **Task con** có tên `<tên Task gốc> / <khoá bước>` (lời của host; tiêu đề và prompt do agent viết nằm trong Plan, không vào nhật ký), thư mục và `repo` của Task gốc, prompt là prompt của bước. Mỗi bước đúng một Task (chỉ mục duy nhất `(plan_id, step_key)`).
+- **Bước thất bại** (Task con `failed`, host không khởi động được nó, cổng của bước bị bác, hoặc cổng `after_result` của bước nó chờ bị bác): các bước chưa bắt đầu thành `skipped` (kể cả bước độc lập: **không chạy thêm bước mới sau một lỗi**), các bước đang chạy được để chạy hết, rồi Plan `failed`. Không thử lại.
+- **Bị từ chối trước khi có Execution** (ví dụ runtime báo kịch bản sai) làm bước `failed` kèm ghi chú (`note`) và không bao giờ bị thử lại; ghi chú là câu của host hay của adapter, ngắn, không có prompt.
+- **`plan.cancel`** (mọi client, như `task.cancel`): Plan `cancelled`, bước chưa bắt đầu `cancelled`, Task con đang chạy bị huỷ. Một Plan đã kết thúc nhận `exists`.
+- **Hoàn thành:** mọi bước `succeeded` thì Plan `done`. Một cổng `after_result` còn chờ ở bước cuối **không** giữ `done` (không còn gì chờ nó).
+- **Task gốc** giữ trạng thái theo các Execution của chính nó (kể cả lần đề xuất): không đổi gì ở W3. Giao diện theo Plan để W4.
+- **Nơi chạy.** Mỗi bước chạy ở thư mục của Task gốc trên host `local`. Kiểu `Placement` (và chọn thư mục theo bước) để W4, cùng kiểu Desktop; agent không đặt được thư mục vì hình dạng bước không có trường đó.
+- **`parent`, `plan`, `stepKey` ở §3:** nằm trên Task như một trường `plan: { plan, step }` (cột `tasks.plan_id`, `tasks.step_key`), có trong danh sách và push, để W4 phân biệt Task con với Task thường.
+
+**Hợp đồng dây.** `plan.decide` và `plan.cancel` (trả `{ plan }`). `Step` có thêm `state` (`pending`, `running`, `succeeded`, `failed`, `skipped`, `cancelled`), `task`, `note`. `Plan` có thêm `decidedAt`, `decidedBy`. Push `task_event` có thêm trường `plan` (Plan không có `steps`) cho các kind `plan.proposed`, `plan.approved`, `plan.rejected`, `plan.step` (nhật ký ghi thêm `step`, `stepState`), `plan.done`, `plan.failed`, `plan.cancelled`. Nhật ký chỉ có id, trạng thái và khoá bước. **Migration 7** (cộng thêm): `plans.decided_at`, `plans.decided_by`, `plan_steps.state`, `plan_steps.note`, `tasks.plan_id`, `tasks.step_key` và chỉ mục duy nhất.
+
+**Kiểm.** Test của `Tasks` với adapter giả: vòng đủ có phụ thuộc kim cương (bước không bắt đầu trước khi bước nó chờ kết thúc, so thời gian), giới hạn song song bằng bước `hang` (2, 4, 1; 9 và 0 bị kẹp), bước lỗi (bước đang chạy được để kết thúc, không thử lại), bước bị từ chối khi khởi động, cổng của bước (duyệt và bác, `hook` bị `forbidden`, một `gate.created`), Grant và `after_result` (Task con có Grant bỏ `before_run`, bước chờ bị giữ, duyệt và bác), luật `plan.decide`, huỷ, và host khởi động lại (một `Tasks` thứ hai trên cùng cơ sở dữ liệu). Hai test socket: một vòng đủ có `hook` bị `forbidden`, và một Plan lỗi cùng một Plan bị huỷ. **Chưa có test giết một tiến trình host thật giữa lúc một Plan chạy**: "host chết" được kiểm ở mức `Tasks::reconcile`, không phải bằng `kill` tiến trình.
+
 ## 10. Rủi ro và điều chưa biết
 
 - `--json-schema` với `-p` và `stream-json`: đã đo ở W2 (§9), đầu ra nằm ở `result` (văn bản) và `structured_output` (đối tượng). Còn lại: trích dẫn đối số trên Windows.
 - Chất lượng kế hoạch do agent đề xuất: host chỉ kiểm hình dạng và giới hạn, không kiểm ý nghĩa; vì vậy kế hoạch luôn qua cổng của người dùng.
 - Chi phí: người đề xuất và mỗi bước tốn token; mức trần `maxBudgetUsd` của Grant áp cho từng Execution, chưa có ngân sách cho cả kế hoạch (cân nhắc ở W3).
 - Đệ quy: một bước không được tự đề xuất kế hoạch con trong Phase 3.
+- Một Plan đang chạy mất khi host khởi động lại (cách chạy các bước chỉ ở bộ nhớ): người dùng đề xuất và duyệt lại, và các Task con đã chạy xong vẫn còn (§9 W3).
+- Chi phí cả kế hoạch: `maxParallel` và giới hạn của từng bước chặn tốc độ, không chặn tổng; chưa có ngân sách cho cả Plan.
 - Windows và Linux thật: chỉ kiểm bằng CI, như các phase trước.
 
 ## 11. Không làm trong Phase 3

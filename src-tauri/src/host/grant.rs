@@ -156,6 +156,7 @@ mod tests {
             updated_at: String::new(),
             legacy: None,
             grant: None,
+            plan: None,
         }
     }
 

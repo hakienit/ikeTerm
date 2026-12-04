@@ -1,0 +1,375 @@
+//! The orchestrator (Phase 3, W3; docs/p3-orchestrator-spec.md sections 6 and 9; Linear IKE-137): a Plan the user approved is run, step by step,
+//! as Tasks.
+//!
+//! - The user decides a proposed Plan (`plan.decide`, from a client that said `desktop`). Approving keeps, in memory only, how the steps run
+//!   (`PlanRun`) and starts the Plan.
+//! - `schedule` is one pass over a Plan: it reads where each step stands from the Task made for it, starts the steps that are ready (every
+//!   `dependsOn` has succeeded and passed its `after_result` gate, at most `maxParallel` going), and ends the Plan when nothing more can
+//!   happen. It is idempotent and called again whenever something changes: a step's run ends or is lost, a gate is decided, a Task is
+//!   cancelled. It never runs on the thread of an adapter: `kick` hands it to a thread of its own, because a pass starts runs.
+//! - A step is a Task under the Grant of the Task the Plan is for (without its `before_run` gate: approving the Plan took its place). A step
+//!   marked `gate` has its own `before_run` gate, made here and enforced by `admit` like any other.
+//! - A step that fails (or is refused, or whose gate is rejected) stops the Plan: the steps that have not started are `skipped`, the steps
+//!   going are left to end, and the Plan is `failed`. Nothing is retried.
+//!
+//! Lock order: `sched` is taken before `starting`, always.
+use super::*;
+use std::collections::BTreeMap;
+
+/// How the steps of a Plan run, as the user's decision gave it. Kept in memory: the environment may hold secrets, and a host that restarts
+/// fails a Plan that was running (spec section 6), so there is nothing to keep it for.
+#[derive(Clone)]
+pub(super) struct PlanRun {
+    runtime: String,
+    model: Option<String>,
+    account: Option<String>,
+    env: BTreeMap<String, String>,
+    env_remove: Vec<String>,
+    permissions: Option<PermissionsArg>,
+    limits: Option<LimitsArg>,
+    max_parallel: usize,
+}
+
+impl PlanRun {
+    fn start_for(&self, task: &str) -> ExecutionStart {
+        ExecutionStart {
+            task: task.into(),
+            runtime: Some(self.runtime.clone()),
+            mode: Some(RunMode::Headless),
+            model: self.model.clone(),
+            account: self.account.clone(),
+            env: self.env.clone(),
+            env_remove: self.env_remove.clone(),
+            permissions: self.permissions.clone(),
+            limits: self.limits.clone(),
+            ..Default::default()
+        }
+    }
+}
+
+pub const PARALLEL_DEFAULT: u32 = 2;
+pub const PARALLEL_MAX: u32 = 4;
+
+fn done(s: StepState) -> bool {
+    !matches!(s, StepState::Pending | StepState::Running)
+}
+
+/// What a pass found about a step it wanted to start.
+enum Launch {
+    Started,
+    /// Held at its own gate, or by a step it waits for: tried again when something changes.
+    Waiting,
+    /// Not started and never will be: the reason.
+    Skipped(String),
+    Failed(String),
+}
+
+/// Whether a step may start, as far as the steps it depends on say.
+enum Ready {
+    Yes,
+    Held,
+    /// A step it depends on passed, but the user rejected its `after_result` gate.
+    Blocked,
+}
+
+impl Tasks {
+    /// The user decides a proposed Plan. Approving starts it; rejecting ends it as `cancelled`.
+    pub fn decide_plan(&self, a: &PlanDecide, client: &str) -> Result<Plan, ErrorBody> {
+        if client != CLIENT_DESKTOP {
+            return Err(err(ErrorCode::Forbidden, "a plan is decided by the Desktop"));
+        }
+        let plan = self.plan_get(&a.id)?;
+        if plan.state != PlanState::Proposed {
+            return Err(err(ErrorCode::Exists, format!("plan {} is decided already", plan.id)));
+        }
+        let root = self.task(&plan.task_id)?;
+        if !a.approve {
+            if !self.store.plan_decide(&plan.id, PlanState::Cancelled, client).map_err(from_store)? {
+                return Err(err(ErrorCode::Exists, format!("plan {} is decided already", plan.id)));
+            }
+            for s in &plan.steps {
+                let _ = self.store.step_set(&plan.id, &s.key, StepState::Cancelled, None);
+            }
+            let plan = self.plan_get(&plan.id)?;
+            self.announce_plan("plan.rejected", &root, &plan, None);
+            return Ok(plan);
+        }
+        if self.host.is_stopping() {
+            return Err(err(ErrorCode::HostStopping, "the host is stopping"));
+        }
+        let ctx = PlanRun {
+            runtime: a.runtime.clone().unwrap_or_else(|| "claude".into()),
+            model: a.model.clone(),
+            account: a.account.clone(),
+            env: a.env.clone(),
+            env_remove: a.env_remove.clone(),
+            permissions: a.permissions.clone(),
+            limits: a.limits.clone(),
+            max_parallel: a.max_parallel.unwrap_or(PARALLEL_DEFAULT).clamp(1, PARALLEL_MAX) as usize,
+        };
+        // What can be checked now is, so that a Plan that could never run is not approved: the runtime is there, and a step asked this way
+        // composes with the Grant (its folder is the Task's own).
+        if ctx.runtime == "terminal" || self.registry.caps(&ctx.runtime).is_none() {
+            return Err(err(ErrorCode::InvalidArgs, format!("no runtime {} to run the steps on", ctx.runtime)));
+        }
+        if let Some(g) = &root.grant {
+            grant::compose(&root, g, &ctx.start_for(&root.id), &ctx.runtime, RunMode::Headless).map_err(|m| err(ErrorCode::InvalidArgs, format!("the steps would not be allowed by the grant of the task: {m}")))?;
+        }
+        // In memory before the Plan is approved: a pass that runs the moment it is approved must find it.
+        self.plan_runs.lock().unwrap().insert(plan.id.clone(), ctx);
+        if !self.store.plan_decide(&plan.id, PlanState::Approved, client).map_err(from_store)? {
+            self.plan_runs.lock().unwrap().remove(&plan.id);
+            return Err(err(ErrorCode::Exists, format!("plan {} is decided already", plan.id)));
+        }
+        let plan = self.plan_get(&plan.id)?;
+        self.announce_plan("plan.approved", &root, &plan, None);
+        self.kick(&plan.id);
+        Ok(plan)
+    }
+
+    /// Stops a Plan (any client may, as any may cancel a Task): its steps that have not started will not, and the runs that are going are
+    /// cancelled. A Plan that has ended stays as it ended.
+    pub fn cancel_plan(&self, id: &str) -> Result<Plan, ErrorBody> {
+        let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+        let plan = self.plan_get(id)?;
+        if !self.store.plan_move(id, &[PlanState::Proposed, PlanState::Approved, PlanState::Running], PlanState::Cancelled).map_err(from_store)? {
+            return Err(err(ErrorCode::Exists, format!("plan {id} has ended already ({})", plan.state.as_str())));
+        }
+        self.plan_runs.lock().unwrap().remove(id);
+        for s in plan.steps.iter().filter(|s| !done(s.state)) {
+            if let Some(tid) = &s.task
+                && let Ok(t) = self.task(tid)
+                && !matches!(t.observed, TaskObserved::Succeeded | TaskObserved::Failed | TaskObserved::Cancelled)
+            {
+                let _ = self.cancel_task(&t.id);
+            }
+            let _ = self.store.step_set(id, &s.key, StepState::Cancelled, None);
+        }
+        let plan = self.plan_get(id)?;
+        if let Ok(root) = self.task(&plan.task_id) {
+            self.announce_plan("plan.cancelled", &root, &plan, None);
+        }
+        Ok(plan)
+    }
+
+    /// Asks for a pass over the Plan, on a thread of its own (see the module).
+    pub(super) fn kick(&self, plan: &str) {
+        let Some(me) = self.me.upgrade() else { return };
+        let plan = plan.to_string();
+        let _ = std::thread::Builder::new().name("plan-pass".into()).spawn(move || me.schedule(&plan));
+    }
+
+    /// The Plan a Task was made for a step of, told that something about the Task changed.
+    pub(super) fn kick_for(&self, task: &Task) {
+        if let Some(l) = &task.plan {
+            self.kick(&l.plan);
+        }
+    }
+
+    /// One pass over a Plan. See the module.
+    pub(super) fn schedule(&self, plan_id: &str) {
+        let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+        // A host that is going down leaves its Plans as they are: the next host fails them (`reconcile`).
+        if self.host.is_stopping() {
+            return;
+        }
+        let Ok(plan) = self.plan_get(plan_id) else { return };
+        if !matches!(plan.state, PlanState::Approved | PlanState::Running) {
+            return;
+        }
+        let Ok(root) = self.task(&plan.task_id) else { return };
+        let ctx = self.plan_runs.lock().unwrap().get(plan_id).cloned();
+        let Some(ctx) = ctx else {
+            // a Plan that was running when the host stopped: how its steps ran is gone, and it does not go on by itself
+            for s in plan.steps.iter().filter(|s| !done(s.state)) {
+                let (state, note) = if s.state == StepState::Running { (StepState::Failed, "the host restarted") } else { (StepState::Skipped, "the host restarted") };
+                let _ = self.store.step_set(plan_id, &s.key, state, Some(note));
+            }
+            self.end_plan(&root, plan_id, PlanState::Failed);
+            return;
+        };
+        if plan.state == PlanState::Approved {
+            let _ = self.store.plan_move(plan_id, &[PlanState::Approved], PlanState::Running);
+        }
+        let mut steps = plan.steps.clone();
+        // Where each step stands is what the Task made for it says. A step that has ended is not read again.
+        for s in steps.iter_mut().filter(|s| !done(s.state)) {
+            let Some(t) = s.task.as_deref().and_then(|id| self.task(id).ok()) else { continue };
+            let now = match t.observed {
+                TaskObserved::Running => StepState::Running,
+                TaskObserved::Succeeded => StepState::Succeeded,
+                TaskObserved::Failed => StepState::Failed,
+                TaskObserved::Cancelled => StepState::Cancelled,
+                TaskObserved::New => StepState::Pending,
+            };
+            if now != s.state {
+                self.set_step(&root, &plan, &s.key, now, None);
+                s.state = now;
+            }
+        }
+        let mut broken = steps.iter().any(|s| matches!(s.state, StepState::Failed | StepState::Cancelled | StepState::Skipped));
+        if !broken {
+            let mut going = steps.iter().filter(|s| s.state == StepState::Running).count();
+            for i in 0..steps.len() {
+                if steps[i].state != StepState::Pending {
+                    continue;
+                }
+                match self.ready(&steps, &steps[i]) {
+                    Ready::Held => continue,
+                    Ready::Blocked => {
+                        broken = true;
+                        break;
+                    }
+                    Ready::Yes => {}
+                }
+                if going >= ctx.max_parallel {
+                    continue;
+                }
+                match self.launch(&plan, &root, &ctx, &steps[i]) {
+                    Launch::Started => {
+                        going += 1;
+                        steps[i].state = StepState::Running;
+                        self.set_step(&root, &plan, &steps[i].key.clone(), StepState::Running, None);
+                    }
+                    Launch::Waiting => {}
+                    Launch::Skipped(why) => {
+                        steps[i].state = StepState::Skipped;
+                        self.set_step(&root, &plan, &steps[i].key.clone(), StepState::Skipped, Some(&why));
+                        broken = true;
+                        break;
+                    }
+                    Launch::Failed(why) => {
+                        steps[i].state = StepState::Failed;
+                        self.set_step(&root, &plan, &steps[i].key.clone(), StepState::Failed, Some(&why));
+                        broken = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if broken {
+            for s in steps.iter_mut().filter(|s| s.state == StepState::Pending) {
+                s.state = StepState::Skipped;
+                self.set_step(&root, &plan, &s.key, StepState::Skipped, Some("an earlier step did not go through"));
+            }
+            if !steps.iter().any(|s| s.state == StepState::Running) {
+                self.end_plan(&root, plan_id, PlanState::Failed);
+            }
+        } else if steps.iter().all(|s| s.state == StepState::Succeeded) {
+            self.end_plan(&root, plan_id, PlanState::Done);
+        }
+    }
+
+    /// Whether the steps a step waits for let it start: each has succeeded and, if the Grant has an `after_result` gate, the user approved it.
+    fn ready(&self, steps: &[Step], step: &Step) -> Ready {
+        let mut ready = Ready::Yes;
+        for key in &step.depends_on {
+            let Some(dep) = steps.iter().find(|s| &s.key == key) else { return Ready::Blocked };
+            if dep.state != StepState::Succeeded {
+                ready = Ready::Held;
+                continue;
+            }
+            let Some(task) = dep.task.as_deref().and_then(|id| self.task(id).ok()) else { return Ready::Blocked };
+            if !task.grant.as_ref().is_some_and(|g| g.gates.contains(&GateKind::AfterResult)) {
+                continue;
+            }
+            let gate = self.store.gates_list(Some(&task.id), None, 50).unwrap_or_default().into_iter().find(|g| g.kind == GateKind::AfterResult);
+            match gate.map(|g| g.state) {
+                Some(GateState::Approved) => {}
+                Some(GateState::Rejected) => return Ready::Blocked,
+                // not decided, or not made yet: the step waits
+                _ => ready = Ready::Held,
+            }
+        }
+        ready
+    }
+
+    /// Starts a step: makes its Task (once), holds it at its own gate if it has one, and runs it.
+    fn launch(&self, plan: &Plan, root: &Task, ctx: &PlanRun, step: &Step) -> Launch {
+        let child = match self.store.task_of_step(&plan.id, &step.key) {
+            Ok(Some(t)) => t,
+            Ok(None) => {
+                // The Grant of the Task the Plan is for, less its `before_run` gate: approving the Plan took that gate's place.
+                let grant = root.grant.clone().map(|mut g| {
+                    g.gates.retain(|k| *k != GateKind::BeforeRun);
+                    g
+                });
+                // The title is the host's own words: the agent's title is in the Plan, and the log holds nothing the agent wrote.
+                let title = crate::host::runtime::cut_text(&format!("{} / {}", root.title, step.key), 200);
+                let new = NewTask { title, prompt: step.prompt.clone(), cwd: root.cwd.clone(), repo: root.repo.clone(), legacy: None, grant };
+                match self.store.task_create_in(&new, Some(&PlanLink { plan: plan.id.clone(), step: step.key.clone() })) {
+                    Ok(t) => {
+                        self.announce("task.created", &t, None);
+                        t
+                    }
+                    Err(e) => return Launch::Failed(crate::host::runtime::cut_text(&format!("the task for the step could not be made: {e}"), 300)),
+                }
+            }
+            Err(e) => return Launch::Failed(crate::host::runtime::cut_text(&e, 300)),
+        };
+        if child.desired == TaskDesired::Cancelled {
+            return Launch::Failed("the task of the step was cancelled".into());
+        }
+        let own_gate = |this: &Tasks| this.store.gates_list(Some(&child.id), None, 50).unwrap_or_default().into_iter().find(|g| g.kind == GateKind::BeforeRun);
+        if step.gate {
+            match self.store.gate_ensure(&child.id, GateKind::BeforeRun, None) {
+                Ok((gate, made)) => {
+                    if made {
+                        self.announce_gate("gate.created", &child, &gate);
+                    }
+                    match gate.state {
+                        GateState::Pending => return Launch::Waiting,
+                        GateState::Rejected => return Launch::Skipped("the user rejected the gate of the step".into()),
+                        GateState::Approved => {}
+                    }
+                }
+                Err(e) => return Launch::Failed(crate::host::runtime::cut_text(&e, 300)),
+            }
+        }
+        match self.start(&ctx.start_for(&child.id)) {
+            Ok(_) => Launch::Started,
+            // read what the gate says, not the error: a pending gate and a rejected one answer the same code
+            Err(e) if e.code == ErrorCode::GateRequired => match own_gate(self).map(|g| g.state) {
+                Some(GateState::Rejected) => Launch::Skipped("the user rejected the gate of the step".into()),
+                _ => Launch::Waiting,
+            },
+            Err(e) => Launch::Failed(crate::host::runtime::cut_text(&e.message, 300)),
+        }
+    }
+
+    fn end_plan(&self, root: &Task, plan_id: &str, state: PlanState) {
+        if self.store.plan_move(plan_id, &[PlanState::Approved, PlanState::Running], state).unwrap_or(false) {
+            self.plan_runs.lock().unwrap().remove(plan_id);
+            if let Ok(plan) = self.plan_get(plan_id) {
+                self.announce_plan(&format!("plan.{}", state.as_str()), root, &plan, None);
+            }
+        }
+    }
+
+    fn set_step(&self, root: &Task, plan: &Plan, key: &str, state: StepState, note: Option<&str>) {
+        if self.store.step_set(&plan.id, key, state, note).is_ok() {
+            self.announce_plan("plan.step", root, plan, Some((key, state)));
+        }
+    }
+
+    /// Log and push one change of a Plan. The log holds ids, states and the step key (which is plain characters), never a prompt, a title the
+    /// agent wrote or a note. The push carries the Plan without its steps.
+    pub(super) fn announce_plan(&self, kind: &str, task: &Task, plan: &Plan, step: Option<(&str, StepState)>) {
+        let mut data = json!({ "task": task.id, "title": task.title, "plan": plan.id, "state": plan.state });
+        if let Some((key, state)) = step {
+            data["step"] = json!(key);
+            data["stepState"] = json!(state);
+        }
+        let _ = self.log.append(None, kind, data);
+        let summary = Plan { steps: vec![], ..plan.clone() };
+        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: None, plan: Some(Box::new(summary)) };
+        self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
+    }
+
+    /// When the host starts: a Plan that was approved or running has lost how its steps ran, and ends as failed.
+    pub(super) fn reconcile_plans(&self) {
+        for id in self.store.plans_open().unwrap_or_default() {
+            self.schedule(&id);
+        }
+    }
+}

@@ -59,6 +59,11 @@ text_enum!(
 );
 
 text_enum!(
+    /// Where a step of a Plan stands. `skipped`: never started, because an earlier step failed or its gate was rejected.
+    StepState { Pending = "pending", Running = "running", Succeeded = "succeeded", Failed = "failed", Skipped = "skipped", Cancelled = "cancelled" }
+);
+
+text_enum!(
     /// How a run of a runtime ended (Phase 2). A terminal run has none: its exit code says.
     RunOutcome { Succeeded = "succeeded", Failed = "failed", Cancelled = "cancelled", LimitReached = "limit_reached" }
 );
@@ -66,6 +71,13 @@ text_enum!(
     /// What a run of a runtime is doing, as the runtime says.
     RunPhase { Running = "running", Waiting = "waiting", Idle = "idle" }
 );
+
+#[allow(clippy::derivable_impls)]
+impl Default for StepState {
+    fn default() -> Self {
+        StepState::Pending
+    }
+}
 
 // not derived: the `text_enum` macro does not mark a default variant
 #[allow(clippy::derivable_impls)]
@@ -105,6 +117,9 @@ pub struct Task {
     /// there `None` does not mean the Task has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<Grant>,
+    /// The step of a Plan this Task was made for (Phase 3): lets a list tell the Tasks of a Plan from the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<PlanLink>,
 }
 
 /// The delegation contract (Phase 3, docs/p3-orchestrator-spec.md section 4): what every run of a Task may do at most. Set when the Task is
@@ -170,6 +185,29 @@ pub struct Step {
     pub depends_on: Vec<String>,
     /// The user approves this step before it runs.
     pub gate: bool,
+    #[serde(default)]
+    pub state: StepState,
+    /// The Task made for this step when it was started or held at its gate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// Why the step failed or was skipped, when it never had a run to say so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl Step {
+    /// A step as an agent proposed it: not started.
+    pub fn new(key: &str, title: &str, prompt: &str, depends_on: Vec<String>, gate: bool) -> Step {
+        Step { key: key.into(), title: title.into(), prompt: prompt.into(), depends_on, gate, state: StepState::Pending, task: None, note: None }
+    }
+}
+
+/// Which step of which Plan a Task was made for.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanLink {
+    pub plan: String,
+    pub step: String,
 }
 
 /// What an agent proposed for a Task, checked by the host (`host/plan.rs`) and kept. A list leaves out the steps; `plan.get` has them.
@@ -182,6 +220,11 @@ pub struct Plan {
     /// The Execution of the agent that proposed it.
     pub execution: Option<String>,
     pub created_at: String,
+    /// When the user decided it, and the client name the decision came from (`desktop`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
 }

@@ -94,7 +94,7 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
     if let Some(k) = in_a_cycle(&p.steps) {
         return Err(format!("the steps depend on each other in a circle (at {k})"));
     }
-    Ok(p.steps.into_iter().map(|s| Step { key: s.key, title: s.title.trim().to_string(), prompt: s.prompt, depends_on: s.depends_on, gate: s.gate }).collect())
+    Ok(p.steps.into_iter().map(|s| Step::new(&s.key, s.title.trim(), &s.prompt, s.depends_on, s.gate)).collect())
 }
 
 /// A step that cannot be reached by taking away, again and again, the steps with nothing left to wait for.
