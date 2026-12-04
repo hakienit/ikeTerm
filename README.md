@@ -76,6 +76,7 @@ The **Changes** panel lists changed files with a colored diff. Line comments go 
 - **Drag and drop files, paste clipboard images** as file paths.
 - **Two languages.** English and Vietnamese. The app follows the system language until you pick one in Appearance (`⌘,`).
 - **Terminals outlive the app.** Terminals run in a small background process, the ikeTerm host. Quitting asks whether to keep them running; opening the app again attaches to the same sessions with their output. If the host dies, a banner offers Recover, which starts a new one and resumes Claude tabs. Settings can start the host at login. Details: [`docs/p0-host-spec.md`](docs/p0-host-spec.md).
+- **Runtimes (in progress).** The host can run a Task's Execution through a runtime adapter: Claude Code headless (`claude -p`, no terminal) or interactive (in a host terminal, followed by hooks). Permissions default to `default`, and `bypassPermissions` is refused. There is no UI yet. Details: [`docs/p2-runtime-adapter-spec.md`](docs/p2-runtime-adapter-spec.md).
 - **Keeps your computer awake** while an agent is busy (macOS and Windows).
 - **In-app updates.** A banner offers a newer release. One click downloads it with a progress bar, installs it, and restarts the app.
 

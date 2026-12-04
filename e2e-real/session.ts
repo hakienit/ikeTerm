@@ -229,13 +229,13 @@ export const button = (vi: string, en: string) => `//*[@role="dialog"]//button[c
 
 /**
  * Clicks a button of the quit dialog and waits for the app to go. A click that quits the app may be answered by the driver with "invalid
- * session"; any other error is a failed click, and an app that is still there afterwards means the click did not land.
+ * session", or (the embedded macOS driver goes with the app) by a refused connection; any other error is a failed click, and an app that is still there afterwards means the click did not land.
  */
 export async function clickAndQuit(browser: any, xpath: string) {
   try {
     await browser.execute((b: HTMLElement) => b.click(), await browser.$(xpath));
   } catch (e) {
-    if (!/invalid session|session (is )?deleted|not connected|no such window|disconnected|target window already closed/i.test(String(e))) throw e;
+    if (!/invalid session|session (is )?deleted|not connected|no such window|disconnected|target window already closed|ECONNREFUSED/i.test(String(e))) throw e;
   }
   await until("the app to quit", 30000, async () => {
     try {
