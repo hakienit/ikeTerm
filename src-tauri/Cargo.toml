@@ -1,6 +1,6 @@
 [package]
 name = "iketerm"
-version = "0.0.10"
+version = "0.0.11"
 description = "Terminal for vibecoding with Claude Code"
 authors = ["Ike Ha"]
 edition = "2024"
