@@ -973,7 +973,8 @@ mod tests {
             assert_eq!((got.outcome, got.failure.as_deref()), (Some(outcome), failure), "{script}");
             assert_eq!(got.observed, ExecutionObserved::Exited);
         }
-        assert_eq!(t.host.runs_going(), 0, "every run gave its number back");
+        // the Task stands as failed a moment before the adapter's thread gives the run's number back
+        wait_for("every run to give its number back", || t.host.runs_going() == 0);
         let _ = std::fs::remove_dir_all(&d);
     }
 
