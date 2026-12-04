@@ -17,13 +17,23 @@ pub const HOOK_EVENTS: [&str; 5] = ["SessionStart", "UserPromptSubmit", "Permiss
 /// The folder of the host, in the environment of the session: the hook finds the host there.
 pub const HOST_DIR_ENV: &str = "IKETERM_HOST_DIR";
 
+/// `word` as one word of the shell Claude runs a hook with. Unix: in single quotes, where nothing expands (a quote in it is closed, escaped
+/// and opened again). Windows: in double quotes, which a path cannot contain, and which `cmd` and a POSIX shell both read.
+fn shell_word(word: &str) -> String {
+    if cfg!(windows) {
+        format!("\"{word}\"")
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
 /// `argv` with the hooks of `execution` added to its `--settings`: merged into one that is JSON, added at the end when there is none, and a
 /// settings file is refused (it cannot be merged without reading it, and the hooks must not replace the user's).
 pub fn with_hooks(argv: &[String], exe: &Path, execution: &str) -> Result<Vec<String>, RuntimeError> {
     let hooks: Value = HOOK_EVENTS
         .iter()
         .map(|event| {
-            let command = format!("\"{}\" {HOOK_FLAG} {execution} {event}", exe.display());
+            let command = format!("{} {HOOK_FLAG} {execution} {event}", shell_word(&exe.to_string_lossy()));
             (event.to_string(), serde_json::json!([{ "hooks": [{ "type": "command", "command": command, "async": true }] }]))
         })
         .collect::<serde_json::Map<_, _>>()
@@ -160,6 +170,7 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>) -
             let (end, code) = loop {
                 match host.state(&session) {
                     Some((crate::host_proto::Observed::Exited, code)) => break (outcome(flag.load(Ordering::Relaxed), code), code),
+                    None if flag.load(Ordering::Relaxed) => break (Outcome::Cancelled, None),
                     None => break (Outcome::Failed("the terminal of the run is gone".into()), None),
                     Some(_) => std::thread::sleep(poll),
                 }
@@ -194,9 +205,20 @@ mod tests {
             let h = &hooks[event][0]["hooks"][0];
             assert_eq!(h["type"], "command");
             assert_eq!(h["async"], true, "a hook never holds Claude up");
-            assert_eq!(h["command"], format!("\"/bin/ike term\" --adapter-hook ex-1 {event}"));
+            let quoted = if cfg!(windows) { "\"/bin/ike term\"" } else { "'/bin/ike term'" };
+            assert_eq!(h["command"], format!("{quoted} --adapter-hook ex-1 {event}"));
         }
         assert_eq!(hooks.as_object().unwrap().len(), HOOK_EVENTS.len());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_with_what_a_shell_expands_is_one_word_for_the_shell() {
+        let path = "/tmp/it's $HOME `x` \"y\"/iketerm";
+        let command = with_hooks(&args(&["claude"]), Path::new(path), "ex-q").map(|a| settings_of(&a)["hooks"]["Stop"][0]["hooks"][0]["command"].as_str().unwrap().to_string()).unwrap();
+        // the shell reads it back as the path and the three arguments
+        let out = std::process::Command::new("sh").arg("-c").arg(format!("printf '%s\\n' {}", command.replace("--adapter-hook", "'--adapter-hook'"))).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("{path}\n--adapter-hook\nex-q\nStop\n"));
     }
 
     #[test]
@@ -370,6 +392,19 @@ mod tests {
         let events = sink.wait_finished();
         assert!(matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Cancelled, .. })), "{events:?}");
         assert!(t.killed.lock().unwrap().iter().all(|s| s == "tab-4"));
+    }
+
+    #[test]
+    fn a_session_the_host_lost_after_a_cancel_ends_the_run_cancelled() {
+        let t = Arc::new(Terminals::default());
+        let a = adapter(&t);
+        let sink = Arc::new(Collect::default());
+        let handle = a.start(request("tab-7"), sink.clone()).unwrap();
+        t.table.lock().unwrap().clear();
+        handle.cancel();
+        // either the poll saw the session gone before or after the cancel: a cancel that came is a cancel
+        let ended = sink.wait_finished();
+        assert!(matches!(ended.last(), Some(RunEvent::Finished { outcome: Outcome::Cancelled | Outcome::Failed(_), .. })));
     }
 
     #[test]

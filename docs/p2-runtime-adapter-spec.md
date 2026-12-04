@@ -172,3 +172,38 @@ Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → QA. Mỗi gói hỏi spec 
 - **Kịch bản:** `e2e-real/runtime.spec.ts`, bản debug của app có adapter `fake` (không cần Claude), qua cầu IPC thật của webview. Bốn kịch bản: (1) `runtime_list` có `claude` và `fake`; run headless đi qua `started`, `waiting`, `usage`, `tool_denied`, `limit`, `finished`: Execution có `runtime`, `mode`, `runtimeSession`, `costUsd`, `turns`, `denied`, `limitKind`, `limitResetsAt`, `result`, `outcome`, các `task-event` `execution.*` tới trang, nhật ký có phase và số nhưng không có `result`; run thứ hai `failed` kèm lý do; script sai và runtime không có bị từ chối với lý do; (2) run treo được huỷ và kết thúc `cancelled` đúng một lần; một Task không chạy hai run cùng lúc; (3) đóng app giữ chạy nền: host sống tiếp vì run còn chạy, mở lại thấy run `running`, huỷ được; (4) host bị `kill -9`, Khôi phục: run `lost`, Task `failed`, chạy lại trên host mới thành công.
 - **Kết quả cục bộ (macOS, `HOME` riêng, app dựng với `--features webdriver`):** 4/4 xanh (khoảng 24 giây). Chạy chung với các kịch bản cũ, một lần `host.spec` "app closes with the terminal kept" đỏ vì `clickAndQuit` nhận `ECONNREFUSED` khi app thoát (driver nhúng đi cùng app); chạy riêng 4/4 xanh. Đã thêm `ECONNREFUSED` vào các lỗi mà `clickAndQuit` coi là app đã thoát.
 - **Chưa kiểm trong app thật:** đường `interactive` (hook thật): adapter giả không chạy terminal. Đã có test host thật (W4) và sẽ kiểm tay với Claude thật ở QA IKE-133. Linux và Windows: chạy bằng `real-app-e2e` (dispatch tay) sau khi đẩy.
+
+## 15. QA cuối Phase 2 (IKE-133, 2026-12-04)
+
+Một vòng: agent `les-review` và `les-security` độc lập trên `1b6aacf..6625f96`, sửa finding thật, một test Claude thật có tên (interactive, haiku), và một lần chạy lại test headless có tên sau khi đổi lệnh.
+
+**Test Claude thật (tay, không bao giờ trong CI):** `host_process real_claude_interactive_haiku`: host thật, `claude` thật (haiku) trong terminal của host ở thư mục repo đã tin cậy, prompt ngắn không dùng công cụ. Đạt: `SessionStart` tới host (có session id thật của Claude), `Stop` đưa run về `idle`, huỷ thì kết thúc `cancelled`, prompt không vào nhật ký; 8,8 giây. Hook `async` thật chạy được. Chạy lại lần hai sau khi đổi cách trích dẫn lệnh hook: đạt (8,3 giây). `real_claude_headless_haiku` chạy lại sau khi thêm `--setting-sources user`: đạt ("pong", mã thoát 0).
+
+**Finding của review và cách xử lý** (không cái nào tái hiện bằng tay, đều từ đọc mã; mỗi cái có test hoặc lý do):
+1. Headless không có PATH của login shell (host do app bật từ Finder có PATH trần, `claude` là script node): đặt `PATH` = `login_path()`, request vẫn ghi đè được. Test.
+2. `task.get` có thể vượt một frame khi nhiều run có kết quả dài: kết quả của run mới nhất được giữ, cũ hơn bỏ khi tổng quá 512 KiB trừ đi các danh sách `denied` (`RESULTS_BUDGET`). Test 60 run x 16 KiB. Trần còn lại: hơn khoảng 100 run mà mỗi run có 64 tên công cụ dài thì frame vẫn có thể vượt.
+3. `execution.cancel` đến trước khi handle được lưu: sau khi lưu, nếu `desired` đã `stopped` thì huỷ ngay.
+4. Run bắt đầu khi host đang dừng: `start_run` từ chối (`host_stopping`); `cancel_all_runs` đợi 11 giây (đủ ba bước 3 giây của thang dừng). Test.
+5. Windows: `find_in` không chọn tên trần `claude` (script shell của npm) mà `.exe`, `.cmd`, `.bat`. Chưa kiểm trên Windows thật.
+6. Thông điệp hạn mức chỉ tính khi câu trả lời là lỗi; phần sau "resets" cắt 40 ký tự, bỏ ký tự điều khiển; câu trả lời tốt trích thông điệp là `succeeded`. Test.
+7. Handle còn sót trong `runs`: `done` đặt trước khi kết thúc đến Execution.
+8. Lỗi cơ sở dữ liệu sau khi tạo Execution: Execution kết thúc `failed`, không để `starting`; đọc lỗi trong `run_ended` vẫn trả số đếm của host.
+9. Dòng UTF-8 hỏng không còn dừng việc đọc (đọc theo byte, `from_utf8_lossy`); một dòng dài quá 8 MiB bị bỏ đến hết dòng, nên một dòng không có xuống dòng không làm đầy bộ nhớ. Test cả hai.
+10. Interactive từ chối `model`, `permissions`, `limits`, `resume`, `prompt` (không thả im); phiên mất sau khi huỷ là `cancelled`; kết quả `success` mà `is_error` có lý do riêng. Test.
+
+**Finding của security:**
+- M1 (interactive không áp quyền): **theo thiết kế**. Một run interactive là một tab: người dùng ngồi ở terminal và tự duyệt; `argv` là lệnh Desktop dựng như tab. Các tuỳ chọn quyền bị từ chối ở mục 10 thay vì bị bỏ qua.
+- M2 (Linux: `PDEATHSIG` gắn với thread tạo tiến trình, mà thread đó là kết nối của Desktop): tiến trình giờ khởi động trên thread giám sát, `start` đợi kết quả qua kênh. Chưa chạy trên Linux thật; CI Linux chạy các test sẵn có.
+- M3 (`-p` bỏ qua hộp thoại tin cậy nên settings của repo áp dụng): đã hỏi người dùng, **thêm `--setting-sources user`** vào lệnh headless. Test; test thật chạy lại đạt.
+- L1 (hook giả mạo `session_id`): `runtime_event` chỉ nhận chữ, số, `-`, `_`, không bắt đầu bằng `-`, tối đa 128 (cùng hàm `plain_id` cho `session_id` của dòng `init`). Test.
+- L2: như 6. L3: tên công cụ cắt 128 byte cả trong nhật ký, tối đa 64 tên, id phiên giới hạn. L4: như 4.
+- L5 (lệnh hook): đường dẫn exe giờ là một từ của shell: Unix trong dấu nháy đơn (`'` được đóng, thoát, mở lại), Windows trong dấu nháy kép. Test cho đường dẫn có `'`, `$`, dấu huyền và `"`. Chú thích của hook sửa lại: kết nối 2 giây, chờ trả lời tối đa 20 giây (hook `async` nên Claude không đợi).
+
+**Test yếu đã sửa:** kiểm nhật ký không chứa prompt dùng chuỗi chỉ có trong script (`9.9`, `exit_code`) thay cho "hang"; test "không nói gì" kiểm sink của cả hai lần start; thêm test tiến trình bỏ qua SIGINT và SIGTERM bị SIGKILL ở bước cuối.
+
+**Chưa kiểm:**
+- `PermissionRequest` thật (`waiting`) và `--resume` thật; hạn mức thật.
+- Windows thật cho đường interactive và giám sát (`taskkill`, job object chỉ được dịch trên CI; test tiến trình chỉ Unix).
+- Shell nào Claude dùng cho hook trên Windows.
+- `CLAUDE.md` có còn được nạp với `--setting-sources user` không (chưa đo).
+- Giao diện cho run runtime (chưa có).

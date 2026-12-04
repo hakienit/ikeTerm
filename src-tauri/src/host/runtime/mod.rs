@@ -35,6 +35,12 @@ pub fn cut_text(text: &str, max: usize) -> String {
     format!("{}{MARK}", &text[..end])
 }
 
+/// A session id as a runtime gives it (a UUID for Claude): letters, digits, `-` and `_`, not starting with `-`, up to 128. What a hook or
+/// a run says about its session is checked with this, so a later `--resume <id>` cannot be given a flag.
+pub fn plain_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 128 && !s.starts_with('-') && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// What the run may do with tools, as the Task set it before the run.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Permissions {

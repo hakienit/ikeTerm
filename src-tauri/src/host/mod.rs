@@ -126,6 +126,10 @@ impl Host {
         self.stopping.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    pub fn is_stopping(&self) -> bool {
+        self.stopping.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// True when a session of this id exists and has not exited.
     pub fn is_running(&self, session: &str) -> bool {
         self.sessions.lock().unwrap().get(session).is_some_and(|s| s.observed() != Observed::Exited)

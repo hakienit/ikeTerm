@@ -18,6 +18,9 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+/// The longest line of Claude's output that is read (a line is one JSON message, which holds a whole tool output at most).
+const LINE_MAX: usize = 8 * 1024 * 1024;
+
 /// A run that takes longer than this is stopped, unless the request says another time.
 pub const DEFAULT_MAX_SECONDS: u64 = 2 * 60 * 60;
 
@@ -90,7 +93,8 @@ impl ClaudeAdapter {
 
 /// The file called `name` (with the extensions a program has on this system) in the folders of `path`.
 fn find_in(path: &str, name: &str) -> Option<PathBuf> {
-    let exts: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd", ".bat"] } else { &[""] };
+    // Windows: never the bare name (an npm install leaves a shell script called `claude` beside `claude.cmd`, which cannot be started).
+    let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
     for dir in std::env::split_paths(path) {
         for ext in exts {
             let f = dir.join(format!("{name}{ext}"));
@@ -164,6 +168,9 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
     }
     let mut args: Vec<String> = launcher.lead.clone();
     args.extend(["-p".into(), "--output-format".into(), "stream-json".into(), "--verbose".into()]);
+    // `-p` skips the trust dialog of the folder, so the settings of the repo (hooks, allowed tools, env) would apply with no one having
+    // trusted them: only the user's own settings are read (docs/p2-runtime-adapter-spec.md section 15).
+    args.extend(["--setting-sources".into(), "user".into()]);
     match &req.resume {
         Some(id) => {
             if id.len() < 8 || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
@@ -212,6 +219,11 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
     let mut env: BTreeMap<String, String> = BTreeMap::new();
     let mut env_remove: Vec<String> = ["ANTHROPIC_API_KEY", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"].map(String::from).to_vec();
     env.insert("DISABLE_AUTOUPDATER".into(), "1".into());
+    // The host may have been started by the app from Finder, with a bare PATH: `claude` (a script run by node) and the tools it runs need the
+    // user's login PATH, as a tab has it. A request can still set its own.
+    if let Some(path) = crate::pty::login_path() {
+        env.insert("PATH".into(), path.to_string());
+    }
     if let Some(dir) = &req.account {
         plain(dir, "the account folder", 4096)?;
         env.insert("CLAUDE_CONFIG_DIR".into(), dir.clone());
@@ -260,7 +272,11 @@ fn limit_message(text: &str) -> Option<(String, Option<String>)> {
     } else {
         "session"
     };
-    let resets = lower.find("resets").map(|i| t[i + "resets".len()..].trim().trim_matches(|c: char| c == '.' || c == ')').to_string()).filter(|s| !s.is_empty());
+    // The time is the agent's own text: short and plain, as it goes to the log.
+    let resets = lower
+        .find("resets")
+        .map(|i| t[i + "resets".len()..].trim().trim_matches(|c: char| c == '.' || c == ')').chars().filter(|c| !c.is_control()).take(40).collect::<String>())
+        .filter(|s| !s.is_empty());
     Some((kind.into(), resets))
 }
 
@@ -270,7 +286,7 @@ impl Parser {
         let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { return out };
         match v.get("type").and_then(Value::as_str) {
             Some("system") => match v.get("subtype").and_then(Value::as_str) {
-                Some("init") => out.events.push(RunEvent::Started { runtime_session: word(&v, "session_id"), version: word(&v, "claude_code_version").or_else(|| word(&v, "version")) }),
+                Some("init") => out.events.push(RunEvent::Started { runtime_session: word(&v, "session_id").filter(|s| crate::host::runtime::plain_id(s)), version: word(&v, "claude_code_version").or_else(|| word(&v, "version")) }),
                 Some(s) if s.contains("permission_denied") => {
                     if let Some(tool) = word(&v, "tool_name").or_else(|| word(&v, "tool")) {
                         self.deny(&mut out, tool);
@@ -294,7 +310,9 @@ impl Parser {
     }
 
     fn deny(&mut self, out: &mut Parsed, tool: String) {
-        if !self.denied.contains(&tool) {
+        // as many as the Execution keeps, of the length it keeps
+        let tool = cut_text(&tool, 128);
+        if !self.denied.contains(&tool) && self.denied.len() < 64 {
             self.denied.push(tool.clone());
             out.events.push(RunEvent::ToolDenied { tool });
         }
@@ -316,7 +334,8 @@ impl Parser {
         let text = word(v, "result");
         let failed = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
         let subtype = word(v, "subtype").unwrap_or_default();
-        let outcome = if let Some((kind, resets)) = text.as_deref().and_then(limit_message) {
+        // Only an answer that is an error is a limit: a good answer may quote the message.
+        let outcome = if let Some((kind, resets)) = text.as_deref().filter(|_| failed || subtype != "success").and_then(limit_message) {
             if !self.limit_told {
                 out.events.push(RunEvent::Limit { kind, resets_at: resets });
             }
@@ -326,6 +345,7 @@ impl Parser {
         } else {
             match subtype.as_str() {
                 "success" if !failed => Outcome::Succeeded,
+                "success" => Outcome::Failed("claude answered with an error".into()),
                 "error_max_turns" => Outcome::Failed("reached the maximum number of turns".into()),
                 "error_max_budget_usd" => Outcome::Failed("reached the maximum budget".into()),
                 "error_during_execution" => Outcome::Failed("claude stopped on an error".into()),
@@ -518,14 +538,26 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
     if let Some(out) = child.stdout.take() {
         let tx = tx.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(out).lines() {
-                match line {
-                    Ok(l) => {
-                        if tx.send(Msg::Line(l)).is_err() {
-                            return;
+            // Bytes, not `lines()`: one line that is not UTF-8 must not end the reading (the pipe would fill and Claude block).
+            // A line is read up to `LINE_MAX` bytes: what is longer is dropped to its end, so one without a newline cannot fill the memory.
+            let mut reader = BufReader::new(out);
+            let mut buf = Vec::new();
+            let mut skipping = false;
+            loop {
+                buf.clear();
+                match (&mut reader).take(LINE_MAX as u64).read_until(b'\n', &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        let whole = buf.last() == Some(&b'\n');
+                        if !skipping && whole {
+                            let line = String::from_utf8_lossy(&buf).trim_end_matches(['\n', '\r']).to_string();
+                            if tx.send(Msg::Line(line)).is_err() {
+                                return;
+                            }
                         }
+                        // not whole: the line goes on past the limit, and what is left of it is dropped (`skipping` until its newline)
+                        skipping = !whole;
                     }
-                    Err(_) => break,
                 }
             }
             let _ = tx.send(Msg::Eof);
@@ -670,15 +702,29 @@ impl RuntimeAdapter for ClaudeAdapter {
             },
         };
         let spec = build(&launcher, &req)?;
-        let child = start_process(&spec).map_err(|e| RuntimeError::Spawn(format!("claude could not be started: {e}")))?;
         let max = Duration::from_secs(req.limits.max_seconds.filter(|s| *s > 0).unwrap_or(DEFAULT_MAX_SECONDS));
         let cancelled = Arc::new(AtomicBool::new(false));
         let (flag, dir, execution, timing) = (cancelled.clone(), self.state_dir.clone(), req.execution.clone(), self.timing);
+        // The process is started on the thread that supervises it, not on the caller's: on Linux `PDEATHSIG` fires when the thread that started
+        // the process ends, and the caller is a connection of a Desktop that may close while the run goes on.
+        let (ready, started) = mpsc::channel::<Result<(), String>>();
         std::thread::Builder::new()
             .name(format!("claude-run-{execution}"))
-            .spawn(move || run_process(spec, execution, max, timing, dir, sink, flag, child))
+            .spawn(move || match start_process(&spec) {
+                Ok(child) => {
+                    let _ = ready.send(Ok(()));
+                    run_process(spec, execution, max, timing, dir, sink, flag, child)
+                }
+                Err(e) => {
+                    let _ = ready.send(Err(e.to_string()));
+                }
+            })
             .map_err(|e| RuntimeError::Spawn(e.to_string()))?;
-        Ok(Arc::new(Handle { cancelled }))
+        match started.recv() {
+            Ok(Ok(())) => Ok(Arc::new(Handle { cancelled })),
+            Ok(Err(e)) => Err(RuntimeError::Spawn(format!("claude could not be started: {e}"))),
+            Err(_) => Err(RuntimeError::Spawn("claude could not be started".into())),
+        }
     }
 }
 

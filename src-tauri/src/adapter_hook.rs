@@ -2,8 +2,8 @@
 //! docs/p2-runtime-adapter-spec.md section 12). It reads the hook's input on stdin, keeps the two fields the host needs (the session id and
 //! the kind of a notification: never a prompt, never the arguments of a tool) and tells the host with `runtime.event`.
 //!
-//! It must never hold Claude up or fail it: it ends with 0 whatever happens (no host, no folder, a host that does not answer), and waits at
-//! most a couple of seconds for the host.
+//! It must never hold Claude up or fail it: it ends with 0 whatever happens (no host, no folder, a host that does not answer). The hook is
+//! `async`, so Claude does not wait for it; it connects within 2 seconds and waits for the answer for at most 20.
 use crate::host::client::HostClient;
 use crate::host::runtime::claude::interactive::HOST_DIR_ENV;
 use crate::host_proto::{Command, RuntimeEventArgs};

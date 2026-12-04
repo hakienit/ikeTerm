@@ -428,3 +428,53 @@ fn the_hook_program_tells_a_real_host_what_claude_does_and_never_fails() {
     assert!(log.contains("execution.state"), "the phases are in the log");
     stop(&d, &client, pid);
 }
+
+/// QA of Phase 2 (IKE-133), by hand, never in CI: `cargo test --test host_process real_claude_interactive_haiku -- --ignored --nocapture`.
+/// A real host process, a real `claude` (haiku, one short prompt, no tools) in a terminal of the host, in this repository's folder (one the
+/// user has trusted), and the real hook program: the run must report the session id of Claude (SessionStart), go idle after the answer
+/// (Stop) and end `cancelled` when cancelled. It uses the user's own Claude login (it reads nothing of it) and costs a few thousand tokens.
+#[cfg(unix)]
+#[test]
+#[ignore = "runs the real claude with the user's login (haiku, a few thousand tokens)"]
+fn real_claude_interactive_haiku() {
+    let d = dir("realclaude");
+    let client = ensure_host(&d, Path::new(EXE)).unwrap();
+    let pid = client.hello.pid;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_string_lossy().into_owned();
+    let task: TaskOk = client.call(Command::TaskCreate(NewTask { title: "Real interactive".into(), prompt: "unused".into(), cwd: repo, repo: None, legacy: None })).unwrap();
+    let start = ExecutionStart {
+        task: task.task.id.clone(),
+        runtime: Some("claude".into()),
+        mode: Some(RunMode::Interactive),
+        session: Some("real-int".into()),
+        cols: Some(100),
+        rows: Some(30),
+        argv: ["claude", "--model", "claude-haiku-5-5", "--permission-mode", "default", "Reply with the single word pong. Do not use any tool."].map(String::from).to_vec(),
+        // as the Desktop starts a tab: not a Claude inside a Claude, and no API key
+        env_remove: ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTHROPIC_API_KEY"].map(String::from).to_vec(),
+        ..Default::default()
+    };
+    let id = client.call::<ExecutionOk>(Command::ExecutionStart(start)).unwrap().execution.id;
+    let now = || -> Execution { client.call::<TaskWithExecutions>(Command::TaskGet(IdRef { id: task.task.id.clone() })).unwrap().executions.pop().unwrap() };
+    let phases = || -> Vec<String> {
+        std::fs::read_dir(d.join("events"))
+            .unwrap()
+            .filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok())
+            .flat_map(|t| t.lines().map(String::from).collect::<Vec<_>>())
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(&l).ok())
+            .filter(|v| v["type"].as_str().is_some_and(|t| t.starts_with("execution.")))
+            .map(|v| format!("{} {}", v["type"].as_str().unwrap(), v["data"]["runPhase"].as_str().unwrap_or("")))
+            .collect()
+    };
+    wait_for(120, "SessionStart: the run going with Claude's own session id", || now().observed == ExecutionObserved::Running);
+    println!("session id of Claude: {:?}", now().runtime_session);
+    assert!(now().runtime_session.as_deref().is_some_and(|s| s.len() >= 8), "{:?}", now());
+    wait_for(180, "Stop: the run idle after the answer", || now().run_phase == Some(RunPhase::Idle));
+    println!("events: {:#?}", phases());
+    let _: Empty = client.call(Command::ExecutionCancel(IdRef { id })).unwrap();
+    wait_for(60, "the run to end", || now().observed == ExecutionObserved::Exited);
+    assert_eq!(now().outcome, Some(RunOutcome::Cancelled));
+    let log: String = std::fs::read_dir(d.join("events")).unwrap().filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok()).collect();
+    assert!(!log.contains("single word pong"), "the prompt stays out of the log");
+    stop(&d, &client, pid);
+}

@@ -17,6 +17,9 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+/// The results `task.get` carries, together (see `get`).
+const RESULTS_BUDGET: usize = 512 * 1024;
+
 pub struct Tasks {
     store: Store,
     log: Arc<EventLog>,
@@ -42,12 +45,12 @@ struct Bridge {
 
 impl RunSink for Bridge {
     fn event(&self, e: RunEvent) {
-        let finished = matches!(e, RunEvent::Finished { .. });
+        // `done` before the end is brought to the Execution: `start_run` looks at it after it stored the handle, and the end removes the handle.
+        if matches!(e, RunEvent::Finished { .. }) {
+            self.done.store(true, Ordering::Relaxed);
+        }
         if let Some(t) = self.tasks.upgrade() {
             t.run_event(&self.execution, e);
-        }
-        if finished {
-            self.done.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -206,7 +209,20 @@ impl Tasks {
     }
 
     pub fn get(&self, id: &str) -> Result<TaskWithExecutions, ErrorBody> {
-        Ok(TaskWithExecutions { task: self.task(id)?, executions: self.store.executions_of(id).map_err(from_store)? })
+        let mut executions = self.store.executions_of(id).map_err(from_store)?;
+        // One answer is one frame (1 MiB): the results of the newest runs are kept up to a budget and older ones are left out, so a Task with
+        // many long answers can still be read (its latest run is always whole).
+        let denied: usize = executions.iter().map(|e| e.denied.iter().map(String::len).sum::<usize>()).sum();
+        let mut left = RESULTS_BUDGET.saturating_sub(denied);
+        for e in executions.iter_mut().rev() {
+            let n = e.result.as_ref().map_or(0, String::len);
+            if n > left {
+                e.result = None;
+            } else {
+                left -= n;
+            }
+        }
+        Ok(TaskWithExecutions { task: self.task(id)?, executions })
     }
 
     pub fn list(&self, q: &TaskList) -> Result<Vec<Task>, ErrorBody> {
@@ -328,6 +344,9 @@ impl Tasks {
         if a.event.is_empty() || a.event.len() > 64 || !short(&a.session_id, super::store::SESSION_MAX) || !short(&a.notification_type, 64) {
             return Err(err(ErrorCode::InvalidArgs, "an event of up to 64 characters, a session id and a notification type of plain text"));
         }
+        if a.session_id.as_deref().is_some_and(|s| !super::runtime::plain_id(s)) {
+            return Err(err(ErrorCode::InvalidArgs, "a session id of letters, digits, - and _"));
+        }
         let e = self.execution(&a.execution)?;
         if matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running) {
             self.registry.hook(&e.runtime, &e.id, &HookEvent { event: a.event.clone(), session_id: a.session_id.clone(), notification_type: a.notification_type.clone() });
@@ -342,6 +361,12 @@ impl Tasks {
         let mode = a.mode.unwrap_or(RunMode::Headless);
         if mode == RunMode::Terminal {
             return Err(err(ErrorCode::InvalidArgs, "a run of a runtime is headless or interactive"));
+        }
+        if self.host.is_stopping() {
+            return Err(err(ErrorCode::HostStopping, "the host is stopping"));
+        }
+        if mode == RunMode::Interactive && (a.model.is_some() || a.permissions.is_some() || a.limits.is_some() || a.resume.is_some() || a.prompt.is_some()) {
+            return Err(err(ErrorCode::InvalidArgs, "an interactive run takes its model, permissions and prompt from the command it starts, not from these options"));
         }
         let caps = self.registry.caps(runtime).ok_or_else(|| err(ErrorCode::InvalidArgs, format!("no runtime {runtime}")))?;
         if !caps.modes.contains(&mode) {
@@ -387,9 +412,16 @@ impl Tasks {
             ),
         };
         let e = self.store.execution_create_with(&task.id, terminal.as_ref().map_or("", |t| t.0.as_str()), runtime, mode).map_err(from_store)?;
-        let started = self.execution(&e.id)?;
-        self.announce("execution.started", &task, Some(&started));
-        self.sync_task(&task.id)?;
+        // From here on the run exists: a database error before the adapter starts ends it, so it is never left `starting`.
+        let announce = || -> Result<(), ErrorBody> {
+            let started = self.execution(&e.id)?;
+            self.announce("execution.started", &task, Some(&started));
+            self.sync_task(&task.id)
+        };
+        if let Err(failure) = announce() {
+            let _ = self.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), outcome: Some(RunOutcome::Failed), failure: Some("the host could not start the run".into()), ended_at: Some(now_iso()), ..Default::default() }, "execution.exited");
+            return Err(failure);
+        }
         let perms = a.permissions.clone().unwrap_or_default();
         let limits = a.limits.clone().unwrap_or_default();
         let mut req = RunRequest::new(&e.id, a.cwd.as_deref().unwrap_or(&task.cwd), a.prompt.as_deref().unwrap_or(&task.prompt), mode);
@@ -407,7 +439,11 @@ impl Tasks {
             Ok(handle) => {
                 // an adapter may have finished before it returned: then there is nothing left to cancel
                 if !bridge.done.load(Ordering::Relaxed) {
-                    self.runs.lock().unwrap().insert(e.id.clone(), handle);
+                    self.runs.lock().unwrap().insert(e.id.clone(), handle.clone());
+                    // a cancel that came before the handle was stored found nothing to stop: it is made now
+                    if self.execution(&e.id).is_ok_and(|x| x.desired == ExecutionDesired::Stopped) {
+                        handle.cancel();
+                    }
                     // ...or it finished between the look and the insert
                     if bridge.done.load(Ordering::Relaxed) {
                         self.runs.lock().unwrap().remove(&e.id);
@@ -455,7 +491,11 @@ impl Tasks {
                 None,
             ),
             RunEvent::ToolDenied { tool } => {
+                let tool = crate::host::runtime::cut_text(&tool, 128);
                 let mut denied = e.denied.clone();
+                if denied.len() >= 64 {
+                    return;
+                }
                 denied.push(tool.clone());
                 (ExecutionPatch { denied: Some(denied), ..Default::default() }, "execution.tool_denied", Some(("tool", Value::String(tool))))
             }
@@ -468,7 +508,12 @@ impl Tasks {
 
     /// A run of a runtime ended: the Execution is `exited` with how it ended, once. Its number is given back to the host.
     fn run_ended(&self, id: &str, outcome: Outcome, result: Option<String>, exit_code: Option<i32>) {
-        let Ok(e) = self.execution(id) else { return };
+        let Ok(e) = self.execution(id) else {
+            // the database could not be read: the run is over all the same, and the host must not think it still goes
+            self.runs.lock().unwrap().remove(id);
+            self.host.run_ended();
+            return;
+        };
         if !matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running) {
             return;
         }
@@ -499,7 +544,8 @@ impl Tasks {
         for h in handles {
             h.cancel();
         }
-        let end = Instant::now() + Duration::from_secs(5);
+        // A process that ignores the interrupt and the terminate is killed after three steps of three seconds.
+        let end = Instant::now() + Duration::from_secs(11);
         while self.host.runs_going() > 0 && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(25));
         }
@@ -752,7 +798,7 @@ mod tests {
         assert!(pos("execution.started") < pos("execution.running") && pos("execution.running") < pos("execution.state"));
         assert!(pos("execution.usage") < pos("execution.tool_denied") && pos("execution.tool_denied") < pos("execution.limit") && pos("execution.limit") < pos("execution.exited"));
         let logged = serde_json::to_string(&log.tail(0, 200)).unwrap();
-        assert!(!logged.contains("the private answer") && !logged.contains("hang"), "the log has no result and no prompt (the script is both here)");
+        assert!(!logged.contains("the private answer") && !logged.contains("9.9") && !logged.contains("exit_code"), "the log has no result and no prompt (the script is the prompt here: \"9.9\" and \"exit_code\" are only in it)");
         assert!(logged.contains("Bash") && logged.contains("costUsd"), "the log has the refused tool and the numbers");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -951,6 +997,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+
+    #[test]
+    fn a_host_that_is_stopping_starts_no_run() {
+        let (t, _, d) = rig("stopping");
+        let task = run_task(&t, "[]");
+        t.host.set_stopping();
+        assert_eq!(start_fake(&t, &task.id).unwrap_err().code, ErrorCode::HostStopping);
+        assert_eq!(t.get(&task.id).unwrap().executions.len(), 0, "nothing was created");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn task_get_keeps_the_newest_results_within_one_frame_and_the_latest_run_whole() {
+        let (t, _, d) = rig("budget");
+        let task = run_task(&t, "[]");
+        let big = "x".repeat(super::super::runtime::RESULT_MAX);
+        for i in 0..60 {
+            let e = t.store.execution_create_with(&task.id, "", "fake", RunMode::Headless).unwrap();
+            let patch = ExecutionPatch { observed: Some(ExecutionObserved::Exited), result: Some(big.clone()), outcome: Some(RunOutcome::Succeeded), ended_at: Some(format!("t{i}")), ..Default::default() };
+            t.store.execution_update(&e.id, &patch).unwrap();
+        }
+        let got = t.get(&task.id).unwrap().executions;
+        assert_eq!(got.len(), 60);
+        assert!(got.last().unwrap().result.is_some(), "the latest run is whole");
+        assert!(got.first().unwrap().result.is_none(), "the oldest gave way");
+        let kept: usize = got.iter().map(|e| e.result.as_ref().map_or(0, String::len)).sum();
+        assert!(kept <= RESULTS_BUDGET && encode(&Frame::Res(Response::ok(1, &TaskWithExecutions { task: t.get(&task.id).unwrap().task, executions: got }))).is_ok(), "one frame holds it");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_dropped_watcher_is_forgotten() {
         let (t, _, d) = rig("watch");
@@ -1098,11 +1174,16 @@ mod tests {
             assert_eq!(t.start(&no_session).unwrap_err().code, ErrorCode::InvalidArgs);
             assert_eq!(t.start(&ExecutionStart { argv: vec![], session: Some("x".into()), cols: Some(80), rows: Some(24), ..no_session.clone() }).unwrap_err().code, ErrorCode::InvalidArgs);
             // a settings file in the command is refused, and the run ends failed with the reason
-            let file = ExecutionStart { argv: vec!["sh".into(), "--settings".into(), "/a/file.json".into()], session: Some("x".into()), cols: Some(80), rows: Some(24), ..no_session };
+            let file = ExecutionStart { argv: vec!["sh".into(), "--settings".into(), "/a/file.json".into()], session: Some("x".into()), cols: Some(80), rows: Some(24), ..no_session.clone() };
             assert_eq!(t.start(&file).unwrap_err().code, ErrorCode::InvalidArgs);
             assert_eq!(last_run(&t, &task.id).outcome, Some(RunOutcome::Failed));
+            // options the run could not honor are refused, not dropped
+            let with_model = ExecutionStart { model: Some("claude-haiku-5-5".into()), session: Some("y".into()), cols: Some(80), rows: Some(24), argv: vec!["sh".into()], ..no_session.clone() };
+            assert_eq!(t.start(&with_model).unwrap_err().code, ErrorCode::InvalidArgs);
             let ev = |execution: &str, event: &str| RuntimeEventArgs { execution: execution.into(), event: event.into(), session_id: None, notification_type: None };
             assert_eq!(t.runtime_event(&ev("ex-nope", "Stop")).unwrap_err().code, ErrorCode::NotFound);
+            let flag = RuntimeEventArgs { session_id: Some("--dangerously-skip-permissions".into()), ..ev(&last_run(&t, &task.id).id, "SessionStart") };
+            assert_eq!(t.runtime_event(&flag).unwrap_err().code, ErrorCode::InvalidArgs, "a session id cannot be a flag");
             assert_eq!(t.runtime_event(&ev(&last_run(&t, &task.id).id, &"x".repeat(65))).unwrap_err().code, ErrorCode::InvalidArgs);
             let _ = std::fs::remove_dir_all(&d);
         }

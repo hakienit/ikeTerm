@@ -30,6 +30,13 @@ fn the_command_has_the_flags_of_a_headless_run_and_the_prompt_is_not_in_the_argu
 }
 
 #[test]
+fn only_the_users_own_settings_are_read_in_a_headless_run() {
+    let args = build(&launcher(), &request("p")).unwrap().args;
+    let at = args.iter().position(|a| a == "--setting-sources").expect("--setting-sources");
+    assert_eq!(args[at + 1], "user");
+}
+
+#[test]
 fn a_run_goes_on_with_resume_and_carries_its_model_tools_and_limits() {
     let mut req = request("p");
     req.resume = Some("11111111-2222-3333-4444-555555555555".into());
@@ -75,6 +82,11 @@ fn the_environment_is_a_tabs_without_an_api_key_unless_the_request_puts_it_back(
         assert!(spec.env_remove.iter().any(|k| k == gone), "{gone}");
     }
     assert_eq!(spec.env.get("DISABLE_AUTOUPDATER").map(String::as_str), Some("1"));
+    // the PATH of the user's login shell, as a tab has it (a host the app started has a bare one), unless the request sets its own
+    assert_eq!(spec.env.get("PATH").map(String::as_str), crate::pty::login_path());
+    let mut own = request("x");
+    own.env.insert("PATH".into(), "/mine".into());
+    assert_eq!(build(&launcher(), &own).unwrap().env.get("PATH").map(String::as_str), Some("/mine"));
     let mut req = request("p");
     req.account = Some("/home/u/.claude-work".into());
     req.env.insert("ANTHROPIC_API_KEY".into(), "sk-test".into());
@@ -168,9 +180,14 @@ fn a_usage_limit_is_told_as_a_limit_by_the_event_and_by_the_message_alone() {
     assert!(matches!(ended, Some((Outcome::LimitReached, _))));
     let (events, _) = feed(&[r#"{"type":"result","is_error":true,"result":"You've hit your weekly limit · resets Mon 9:00am"}"#]);
     assert_eq!(events, [RunEvent::Limit { kind: "weekly".into(), resets_at: Some("Mon 9:00am".into()) }]);
-    // an ordinary answer that talks about limits is not one
-    let (_, ended) = feed(&[r#"{"type":"result","subtype":"success","is_error":false,"result":"You've hit your target. The limit is fine."}"#]);
-    assert!(matches!(ended, Some((Outcome::LimitReached, _))), "a message that starts like the limit message is taken for it");
+    // a good answer that quotes the message is an answer, and what it says after "resets" is short and plain
+    let (events, ended) = feed(&[r#"{"type":"result","subtype":"success","is_error":false,"result":"You've hit your session limit · resets 3:45pm"}"#]);
+    assert!(events.is_empty() && matches!(ended, Some((Outcome::Succeeded, _))), "{events:?} {ended:?}");
+    let (events, _) = feed(&[&format!(r#"{{"type":"result","is_error":true,"result":"You've hit your session limit · resets {}\u0007x"}}"#, "z".repeat(100))]);
+    assert!(matches!(&events[0], RunEvent::Limit { resets_at: Some(r), .. } if r.len() == 40 && !r.contains('\u{7}')), "{events:?}");
+    // a result that says success and is an error is not "success"
+    let (_, ended) = feed(&[r#"{"type":"result","subtype":"success","is_error":true,"result":"boom"}"#]);
+    assert!(matches!(&ended, Some((Outcome::Failed(r), _)) if !r.contains("success")), "{ended:?}");
 }
 
 /// What `claude` 2.1.332 printed for a haiku run of "Reply with exactly one word: pong" (2026-12-03, `real_claude_headless_haiku`), with the
@@ -284,6 +301,15 @@ mod process {
     }
 
     #[test]
+    fn a_line_that_is_not_utf8_does_not_stop_the_reading_and_the_run_still_ends_with_its_answer() {
+        let d = dir("utf8");
+        let script = format!(r#"cat >/dev/null; printf '\377\376 not text\n'; printf '%s\n' '{INIT}' '{}'"#, r#"{"type":"result","subtype":"success","is_error":false,"result":"still here"}"#);
+        let (sink, _) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()), req_in(&d, "p"));
+        let events = sink.wait(20);
+        assert!(matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Succeeded, result: Some(r), .. }) if r == "still here"), "{events:?}");
+    }
+
+    #[test]
     fn a_process_that_ends_without_answering_fails_the_run_with_its_exit_code_or_says_it_is_not_signed_in() {
         let d = dir("exit");
         for (script, want) in [
@@ -310,6 +336,35 @@ mod process {
             std::thread::sleep(Duration::from_millis(50));
         }
         false
+    }
+
+    #[test]
+    fn a_process_that_ignores_the_interrupt_and_the_terminate_is_killed() {
+        let d = dir("stubborn");
+        let script = format!(r#"cat >/dev/null; printf '%s\n' '{INIT}'; trap '' INT TERM; echo $$ > "{d}/me"; while :; do sleep 1; done"#, d = d.display());
+        let (sink, started) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()), req_in(&d, "p"));
+        let handle = started.unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while pid_of(&d.join("me")).is_none() {
+            assert!(Instant::now() < end, "the script did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let me = pid_of(&d.join("me")).unwrap();
+        handle.cancel();
+        let events = sink.wait(30);
+        assert!(matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Cancelled, .. })), "{events:?}");
+        assert!(gone(me, 10), "it was killed at the last step");
+    }
+
+    #[test]
+    fn a_line_longer_than_the_limit_is_dropped_and_the_next_lines_are_read() {
+        let d = dir("longline");
+        let big = LINE_MAX + 1000;
+        let script = format!(r#"cat >/dev/null; printf '%s\n' '{INIT}'; head -c {big} /dev/zero | tr '\0' x; echo; printf '%s\n' '{}'"#, r#"{"type":"result","subtype":"success","is_error":false,"result":"after the long line"}"#);
+        let (sink, _) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()), req_in(&d, "p"));
+        let events = sink.wait(30);
+        assert!(matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Succeeded, result: Some(r), .. }) if r == "after the long line"), "{events:?}");
+        assert!(matches!(&events[0], RunEvent::Started { .. }), "the lines before it were read");
     }
 
     #[test]
@@ -371,10 +426,10 @@ mod process {
         assert!(matches!(started, Err(RuntimeError::Spawn(_))));
         let mut bad = req_in(&d, "p");
         bad.permissions.mode = Some("bypassPermissions".into());
-        let (_, started) = run(ClaudeAdapter::with_launcher(fake("exit 0"), None), bad);
+        let (sink2, started) = run(ClaudeAdapter::with_launcher(fake("exit 0"), None), bad);
         assert!(matches!(started, Err(RuntimeError::Invalid(_))));
         std::thread::sleep(Duration::from_millis(100));
-        assert!(sink.0.lock().unwrap().is_empty(), "a start that fails says nothing");
+        assert!(sink.0.lock().unwrap().is_empty() && sink2.0.lock().unwrap().is_empty(), "a start that fails says nothing, whichever way it fails");
         let _ = std::fs::remove_dir_all(&d);
     }
 
