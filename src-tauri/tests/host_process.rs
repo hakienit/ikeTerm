@@ -359,6 +359,7 @@ fn real_old_host_with_nothing_running_is_replaced_and_one_with_a_session_is_kept
 
 /// Runs `iketerm --adapter-hook <execution> <event>` as Claude Code would: the hook's input on stdin, the folder of the host in the
 /// environment (`env_dir`; none given, the variable is not set). Returns its exit code and how long it took.
+#[cfg(unix)]
 fn run_hook(env_dir: Option<&Path>, execution: &str, event: &str, input: &str) -> (Option<i32>, Duration) {
     use std::io::Write;
     let mut cmd = Proc::new(EXE);
