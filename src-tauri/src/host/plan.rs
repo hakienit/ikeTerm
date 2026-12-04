@@ -18,6 +18,8 @@ pub const STEP_PROMPT_MAX: usize = 8 * 1024;
 
 /// Where the host's instructions start in the prompt of the run that proposes: the Task's own prompt comes before it.
 pub const PROPOSAL_MARK: &str = "\n\n--- host instructions: propose a plan ---\n";
+/// Where the results of the steps a step depends on start in its prompt for a run (the `fake` runtime reads its script before it).
+pub const RESULTS_MARK: &str = "\n\n--- host: what the steps this one depends on said ---\n";
 
 /// The shape of a Plan, one source for the host's check and for the agent (`--json-schema`).
 pub const SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["steps"],"properties":{"steps":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","additionalProperties":false,"required":["key","title","prompt","dependsOn","gate"],"properties":{"key":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,32}$"},"title":{"type":"string","maxLength":120},"prompt":{"type":"string","maxLength":8192},"dependsOn":{"type":"array","items":{"type":"string"}},"gate":{"type":"boolean"}}}}}}"#;

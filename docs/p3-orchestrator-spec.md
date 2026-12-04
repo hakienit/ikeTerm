@@ -58,6 +58,7 @@ Linear: IKE-103 (epic) và các gói W1 đến W5 cùng gói QA (con của IKE-1
 | W4 | Desktop: lệnh Tauri và kiểu (`plan_*`, `gate_*`), bật theo cap, `Placement` | test link với host có và không có cap. **Đã làm (2026-12-04), chờ CI** |
 | W5 | Kiểm thật và tài liệu: kịch bản `e2e-real` với adapter giả trên ba hệ, HANDOFF, README, spec | CI ba hệ xanh, `real-app-e2e` xanh. **Đã làm (2026-12-04), chờ CI** |
 | QA | Một vòng QA cuối phase: review và security độc lập, kiểm tay, một test Claude thật có tên | báo cáo ghi đã kiểm và chưa kiểm |
+| W6 | Kết quả của bước trước vào prompt của bước sau (tìm ra ở QA) | test đơn vị, một test haiku thật có tên. **Đã làm (2026-12-04, IKE-142)**, xem §9 |
 
 Thứ tự: W1, W2, W3, W4, W5, QA. Mỗi gói hỏi spec riêng, tạo ticket trước khi làm, commit có mã ticket, đóng khi CI xanh và ghi cả phần chưa kiểm. Chỉ phát hành khi người dùng nói.
 
@@ -197,7 +198,7 @@ Hỏi người dùng: review và security do hai agent độc lập chạy song 
 
 **Đã kiểm, không phải lỗi:** tab Browser không gọi được lệnh `gate_decide` hay `plan_decide`. Mã nguồn Tauri 2.12.3 (`webview/mod.rs`) từ chối lệnh tuỳ biến từ nguồn không cục bộ khi không có capability `remote`, và `capabilities/default.json` không có.
 
-**Test Claude thật (haiku, tay, hai lần):** Plan 2 bước do agent đề xuất, duyệt, chạy hết, đều `succeeded` trong 32 và 38 giây (lần hai sau khi đề xuất chạy với `--tools`). Test có tên `real_claude_whole_plan_haiku` (`#[ignore]`, không chạy trong CI). Phát hiện: **bước sau không nhận kết quả của bước trước**. Mỗi bước là một Task với prompt của chính nó, không có gì chuyển đáp án sang bước phụ thuộc. Lần một, bước hai tự đọc lại tệp và ra đáp án đúng; lần hai, bước hai dừng và nói thiếu đầu vào. Cần một quyết định có tên trong phase sau: đưa kết quả của bước trước vào prompt của bước sau, hoặc buộc agent viết bước tự đủ ý và trao đổi qua tệp.
+**Test Claude thật (haiku, tay, hai lần):** Plan 2 bước do agent đề xuất, duyệt, chạy hết, đều `succeeded` trong 32 và 38 giây (lần hai sau khi đề xuất chạy với `--tools`). Test có tên `real_claude_whole_plan_haiku` (`#[ignore]`, không chạy trong CI). Phát hiện: **bước sau không nhận kết quả của bước trước**. Mỗi bước là một Task với prompt của chính nó, không có gì chuyển đáp án sang bước phụ thuộc. Lần một, bước hai tự đọc lại tệp và ra đáp án đúng; lần hai, bước hai dừng và nói thiếu đầu vào. Đã quyết và làm ở W6 (xem dưới): host đưa kết quả của bước trước vào prompt của bước sau.
 
 **Còn lại, chưa sửa, ghi để quyết định sau:**
 - `allow` của Grant chỉ cho phép trước công cụ, không giới hạn công cụ mà cài đặt người dùng, hook hay MCP đã cho. `deny` mới là giới hạn cứng. Giới hạn thật cần `--tools` cho mọi lần chạy có `allow`, nhưng `--tools` chỉ nhận tên công cụ có sẵn, không nhận mẫu như `Bash(git status)`: phải thử với Claude thật trước khi đổi.
@@ -205,6 +206,18 @@ Hỏi người dùng: review và security do hai agent độc lập chạy song 
 - Đường UNC trên Windows tính là "cục bộ". Chỉ Desktop đặt được.
 - Khi làm màn hình duyệt Plan: tác nhân chọn `gate` của từng bước, và tiêu đề được phép chứa ký tự định dạng vô hình (bidi). Màn hình phải hiện prompt và cổng dạng chữ thường, và nên lọc ký tự định dạng.
 - Huỷ Task gốc không dừng Plan đã duyệt của nó. Spec chưa nói điều này nên làm gì.
+
+### W6: kết quả giữa các bước (hỏi 2026-12-04, IKE-142)
+
+Tìm ra ở QA: một bước là một Task với prompt của chính nó, và không có gì chuyển đáp án của bước trước sang bước phụ thuộc. Với haiku thật, lần một bước hai tự đọc lại tệp và đúng, lần hai nó dừng và nói thiếu đầu vào.
+
+Quyết định (người dùng chọn):
+- **Host thêm vào prompt của lần chạy.** Khi bắt đầu một bước có `dependsOn`, `prompt_with_results` nối sau prompt của bước đó, qua `RESULTS_MARK`, kết quả (`result` của lần chạy cuối) của từng bước nó chờ, kèm câu nói rõ đó là dữ liệu để làm việc, không phải chỉ thị. Dùng `prompt` riêng của lần chạy (`ExecutionStart.prompt`): Task giữ prompt gốc của bước, kết quả không lưu hai lần (nó đã nằm trong Execution của bước trước). Bước không phụ thuộc gì chạy với prompt gốc.
+- **Cắt:** 4 KiB mỗi bước, 16 KiB tổng. Phần quá được cắt và đánh dấu (`cut_text`); khi tổng đã đầy, các bước còn lại ghi "(left out: ...)".
+- **Không có kết quả** (lần chạy không trả văn bản, hoặc chỉ có khoảng trắng): ghi "(no result)" trong prompt, bước vẫn chạy.
+- Runtime `fake` đọc script từ phần prompt trước `RESULTS_MARK` (như với `PROPOSAL_MARK`), nên các test cũ không đổi.
+- Kết quả do agent viết, nên là đầu vào không tin cậy cho bước sau. Bước sau vẫn chạy dưới đúng Grant, nên không rộng quyền hơn; tuỳ chọn duy nhất là dặn trong prompt rằng đó là dữ liệu. Nhật ký và push không chứa kết quả (như trước).
+- Kết quả thật (haiku, 29 giây): bước hai nói rõ nó dùng kết quả của `read-numbers`, và không đọc lại tệp.
 
 ## 10. Rủi ro và điều chưa biết
 
