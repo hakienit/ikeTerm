@@ -1,0 +1,96 @@
+# Phase 5: Remote host (spec)
+
+Ticket: IKE-155 (W0). Epic: IKE-105. Ngày: 2026-12-05. Trạng thái: spec đã chốt với người dùng, chưa có code.
+
+## 1. Mục tiêu và ngoài phạm vi
+
+**Mục tiêu.** Agent chạy trên một máy khác (server, máy build, máy ở nhà) trong khi Desktop ở máy này điều khiển: giao Task, chạy workflow, xem kết quả, duyệt gate, hủy. Cùng giao thức host của Phase 0 đến 4; chỉ thêm đường vận chuyển và việc chọn host.
+
+**Ngoài phạm vi.** Terminal tương tác (PTY) từ xa, bot, API và webhook (Phase 7), SDK (Phase 6), host nhận kết nối từ nhiều người dùng, tự cài hay tự cập nhật host trên máy từ xa, mở cổng mạng.
+
+## 2. Quyết định của người dùng (2026-12-05)
+
+| Câu hỏi | Quyết định |
+| --- | --- |
+| Đường vận chuyển | **SSH + cầu stdio.** Desktop chạy `ssh user@máy iketerm-host proxy`; lệnh `proxy` nối stdio vào socket cục bộ của host trên máy đó. Host không mở cổng mạng. |
+| Ai cài host trên máy từ xa | **Người dùng tự cài.** Desktop chỉ nối, chào `hello`, kiểm phiên bản, và báo cách cài nếu không khớp. |
+| Host từ xa chạy gì | **Agent headless và workflow** (Task, Execution, Plan, workflow, gate). Không có terminal tương tác từ xa. |
+| Chọn host ở đâu | **Danh sách host trong Settings** (thêm, thử kết nối, xóa) và **ô chọn host** trong hộp thoại Chạy quy trình và tạo Task; mặc định là máy này. |
+
+## 3. Hiện trạng đã kiểm
+
+- Host là tiến trình của chính ứng dụng: `iketerm --host --data-dir <dir>` (`src-tauri/src/lib.rs`, `host/lifecycle.rs`). Nghe trên socket Unix `<dữ liệu>/host.sock` (macOS, Linux, quyền `0600`) hoặc named pipe (Windows, tên băm từ thư mục dữ liệu), qua `interprocess` (`host/transport.rs`).
+- Xác thực: token 16 byte trong `<dữ liệu>/host.json` (`0600`); lệnh đầu tiên phải là `hello` kèm token (`docs/p0-host-spec.md` 5.1, 11). Không có cổng TCP.
+- Desktop giữ **một** kết nối (`HostLink` trong `pty_host.rs`) và nhận push `task-event`, `host-lost`.
+- `Placement` là `{ host, cwd }`, hiện chỉ nhận `host: "local"` (`docs/p3-orchestrator-spec.md`): trường `host` có sẵn cho phase này.
+- Gate và Plan chỉ được quyết định bởi máy khách tự xưng `desktop` (tên khai trong `hello`), lệnh ghi role và workflow cũng vậy.
+- Mỗi host có `host.db` và nhật ký sự kiện riêng; Task id, run id sinh cục bộ nên **không duy nhất giữa các host**.
+
+**Phát hiện quan trọng:** host chạy bằng chính tệp thực thi của ứng dụng Tauri, nên máy chủ không có màn hình phải có thư viện giao diện (webkit2gtk, GTK trên Linux) mới chạy được, hoặc cả ứng dụng 100 MB chỉ để lấy host. Cần một tệp `iketerm-host` nhỏ, không phụ thuộc giao diện (W1).
+
+## 4. Thiết kế
+
+### 4.1. `iketerm-host`: tệp thực thi độc lập
+
+- Một target `bin` riêng, link thư viện host nhưng không link Tauri (tách bằng feature hoặc crate nhỏ). Lệnh con: `run` (giống `--host` hiện nay), `proxy`, `version`.
+- `proxy` đọc `host.json` **trên máy từ xa**, nối vào socket cục bộ, gửi token ở phía đó, rồi chuyển byte giữa stdio và socket. **Token không bao giờ đi qua mạng**: ai vào được qua SSH (khóa SSH) là người dùng của máy đó, đúng mô hình quyền hiện nay (cùng người dùng hệ điều hành).
+- Nếu host chưa chạy, `proxy` khởi động nó (như Desktop làm ở 9.1 của spec P0) rồi nối.
+- Ba hệ điều hành: macOS, Linux, Windows; tệp cho CI tải về như artifact.
+
+### 4.2. Vận chuyển ở Desktop
+
+- Một `Transport` có hai kiểu: cục bộ (như nay) và SSH (tiến trình con `ssh -T -o BatchMode=yes -o ServerAliveInterval=15 ... iketerm-host proxy`). Khung dữ liệu giữ nguyên (`docs/p0-host-spec.md` 5.2); `hello` do Desktop gửi như cũ, token để trống ở kiểu SSH vì `proxy` đã làm.
+- `BatchMode=yes`: không hỏi mật khẩu; chỉ khóa (ssh-agent hoặc tệp khóa). Kiểm tra khóa máy chủ nghiêm (`StrictHostKeyChecking` mặc định của người dùng, không bao giờ `no`). Lỗi ssh được trả nguyên văn đã lọc, không kèm biến môi trường.
+- Mất kết nối (mạng rớt, ssh chết): host từ xa **vẫn chạy**, agent chạy tiếp; Desktop báo mất kết nối riêng cho host đó, nối lại theo bước lùi, và đồng bộ lại từ `task.list` và nhật ký sự kiện khi nối được.
+- Phiên bản: `hello` trả `proto` và `version` của host; khác `proto` thì từ chối nối và báo "cài `iketerm-host` bản X trên máy đó".
+
+### 4.3. Nhiều host
+
+- `HostLink` thành một tập kết nối, khóa theo `hostId` (`local` hoặc id của host đã thêm). Mọi lệnh và push mang `hostId`.
+- Id Task, run, gate chỉ duy nhất trong một host: phía Desktop khóa mọi thứ bằng `(hostId, id)`.
+- Danh sách host lưu trong cấu hình Desktop: `{ id, tên, destination (user@máy), port, tệp khóa (đường dẫn, tùy chọn), đường dẫn iketerm-host (tùy chọn) }`. **Không lưu mật khẩu hay khóa riêng.**
+- Màn hình Agents và Quy trình gộp mọi host, mỗi dòng có nhãn host; hộp thoại Chạy quy trình và tạo Task có ô chọn host.
+
+### 4.4. Đặt chỗ chạy (`Placement`)
+
+- `Placement.host` nhận id host. `cwd` là đường dẫn **trên máy từ xa**: Desktop không kiểm tra thư mục cục bộ, để người dùng gõ; host kiểm tra thư mục tồn tại và nằm trong `dirs` của Grant.
+- Danh sách repo và agent của repo (`.claude/agents`) đọc **ở máy từ xa**; ở W4 chưa làm chọn thư mục từ xa bằng cửa sổ, chỉ nhập đường dẫn.
+- Claude trên máy từ xa dùng tài khoản đã đăng nhập ở đó; Desktop không gửi khóa hay token của máy này.
+
+### 4.5. Bảo mật
+
+- Không cổng mạng mới; toàn bộ xác thực và mã hóa do SSH. Host từ xa vẫn chỉ nhận máy khách cục bộ (qua `proxy`).
+- Danh tính `desktop` tự khai: qua SSH, người nối được đã có quyền của người dùng trên máy đó, nên không thêm quyền mới; ghi vào spec như ở Phase 3.
+- Biến môi trường (`env`, `envRemove`) và tài khoản không gửi sang host từ xa mặc định; `account` là đường dẫn cục bộ nên bị bỏ ở host từ xa.
+- Nhật ký và push không chứa bí mật (như P0); thêm: nhật ký của Desktop ghi `hostId` và lỗi ssh đã lọc, không ghi lệnh ssh đầy đủ.
+- Quyền ghi role, workflow, Framework, `gate_decide`: vẫn chỉ máy khách `desktop`; mỗi host từ xa có workflow và role riêng, nhập từ Framework khi chọn host lần đầu (như `framework_import` hôm nay, cho từng host).
+
+### 4.6. Kiểm thử
+
+- Đơn vị và CI ba hệ điều hành: `proxy` (nối, chuyển byte, host chưa chạy thì khởi động), `Transport` với tiến trình con giả, nối lại, kiểm `proto`.
+- Không cần sshd thật trong CI: cấu hình `sshCommand` cho phép thay `ssh` bằng một tệp lệnh chạy thẳng `iketerm-host proxy` ở máy này ("host vòng"). Kiểm bằng sshd thật chỉ làm tay một lần ở QA (Linux hoặc macOS vào chính máy này qua `ssh localhost`), và **ghi rõ là chưa kiểm** cho Windows tới khi có máy thật.
+
+## 5. Gói công việc
+
+| Gói | Nội dung | Phụ thuộc |
+| --- | --- | --- |
+| W1 | `iketerm-host` độc lập (không Tauri), lệnh `run`, `proxy`, `version`; artifact CI ba hệ điều hành | |
+| W2 | Transport SSH ở Desktop: tiến trình con, `hello`, kiểm `proto`, mất và nối lại, `sshCommand` cho test | W1 |
+| W3 | Danh sách host trong Settings: thêm, thử kết nối, xóa; lưu cấu hình; không lưu bí mật | W2 |
+| W4 | Nhiều host trong `HostLink`, `hostId` trong lệnh và push, `Placement.host`, ô chọn host ở hộp thoại, nhãn host trong Agents và Quy trình | W2, W3 |
+| W5 | Bảo mật và chính sách: env và account không sang host từ xa, nhập Framework theo host, ghi rõ danh tính | W4 |
+| W6 | Kiểm ba hệ điều hành: `e2e-real` với host vòng, tài liệu, HANDOFF | W5 |
+| QA | Một vòng: xem xét độc lập, bảo mật, một lần ssh thật qua `localhost`, một lần chạy Claude thật qua host vòng | W6 |
+
+## 6. Rủi ro và điều chưa biết
+
+- Tách host khỏi Tauri có thể kéo theo tách crate (module `host` có dùng kiểu của ứng dụng); nếu lớn, W1 chia đôi. Cần đo trước khi hứa.
+- OpenSSH trên Windows: có sẵn từ Windows 10, nhưng máy Windows làm host từ xa phải bật OpenSSH Server; chưa có máy để kiểm.
+- Mất mạng giữa chừng: Execution trên host từ xa vẫn chạy, nhưng gate chờ người duyệt sẽ chờ tới khi nối lại; lần chạy có `maxSeconds` vẫn tính giờ ở host.
+- Id không duy nhất giữa các host: mọi chỗ ở Desktop đang khóa bằng id Task phải đổi (W4 lớn hơn tưởng nếu có nhiều chỗ).
+- Đồng hồ và múi giờ hai máy khác nhau: dấu thời gian hiển thị là của host từ xa.
+- Khóa máy chủ SSH lần đầu cần người dùng xác nhận: ở `BatchMode` lần nối đầu sẽ lỗi; hướng dẫn người dùng chạy `ssh` một lần bằng tay (hoặc nút "Thử kết nối" mở một terminal tab để làm việc đó, quyết định ở W3).
+
+## 7. Không làm trong Phase 5
+
+Terminal tương tác từ xa, tự cài hoặc tự cập nhật host từ xa, TCP + TLS, nhiều người dùng trên một host, chọn thư mục từ xa bằng cửa sổ, đồng bộ Framework hai chiều, bot và API (Phase 7).
