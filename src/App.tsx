@@ -180,6 +180,8 @@ export default function App() {
   const [newTaskRepo, setNewTaskRepo] = useState<string | null>(null);
   const [runTarget, setRunTarget] = useState<RunTarget | null>(null);
   const { rules: gateRules, save: saveGateRules } = useGateRules();
+  /** Counts the times the host was recovered: screens that read the host read it again. */
+  const [hostEpoch, setHostEpoch] = useState(0);
   const { fw: framework, ready: frameworkReady, save: saveFramework, restore: restoreFramework, broken: frameworkBroken } = useFramework();
   const { jobs, add: addJob, patch: patchJob } = useJobs();
   const { store: assigns, update: updateAssigns, peek: peekAssigns } = useAssignments();
@@ -1323,7 +1325,12 @@ export default function App() {
               busyCount={busyCount}
             />
             <UpdateBanner busyCount={busyCount} />
-            <HostLostBanner onRecover={recoverTabs} />
+            <HostLostBanner
+              onRecover={() => {
+                setHostEpoch((e) => e + 1);
+                recoverTabs();
+              }}
+            />
             {untested && (
               <Alert className="rounded-none">
                 <AlertDescription>
@@ -1419,7 +1426,7 @@ export default function App() {
                       onMove={moveCard}
                     />
                   }
-                  runs={<WorkflowRunsView fw={framework} ready={frameworkReady && !frameworkBroken} repos={recent} />}
+                  runs={<WorkflowRunsView fw={framework} ready={frameworkReady && !frameworkBroken} repos={recent} epoch={hostEpoch} />}
                   tabs={agentTabs}
                   repo={repo}
                   activity={activity}

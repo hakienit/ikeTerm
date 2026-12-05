@@ -213,6 +213,10 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
     }
     if let Some(agent) = &req.agent {
         plain(agent, "an agent name", 100)?;
+        // the repo's own agent file is read by the host (see `agentfile`): `--agent` alone would not find it under `--setting-sources user`
+        if let Some(json) = agentfile::inline(&req.cwd, agent) {
+            args.extend(["--agents".into(), json]);
+        }
         args.extend(["--agent".into(), agent.clone()]);
     }
     if req.tools_only {
@@ -744,5 +748,6 @@ impl RuntimeAdapter for ClaudeAdapter {
 }
 
 pub mod interactive;
+mod agentfile;
 #[cfg(test)]
 mod tests;

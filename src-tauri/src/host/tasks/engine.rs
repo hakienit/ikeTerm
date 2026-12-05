@@ -210,6 +210,7 @@ impl Tasks {
             return Err(err(ErrorCode::Exists, format!("run {id} has ended already ({})", run.state.as_str())));
         }
         self.wf_runs.lock().unwrap().remove(id);
+        let _ = self.store.gates_settle_run(id);
         for st in &run.stages {
             for p in st.steps.iter().filter(|p| !ended(p.state)) {
                 // a step whose Task has ended already stays as it ended
@@ -597,6 +598,7 @@ impl Tasks {
     fn end_run(&self, root: &Task, run_id: &str, state: WfState) {
         if self.store.wfrun_move(run_id, &[WfState::Running], state).unwrap_or(false) {
             self.wf_runs.lock().unwrap().remove(run_id);
+            let _ = self.store.gates_settle_run(run_id);
             if let Ok(run) = self.wfrun_get(run_id) {
                 self.announce_run(&format!("wfrun.{}", state.as_str()), root, &run, None);
             }
@@ -708,6 +710,10 @@ impl Tasks {
         }
         let mut start = ctx.start_for(&child.id);
         start.agent = ctx.agents.get(role_id).cloned();
+        // a role's own model holds when the run names none and no repo agent stands for the role
+        if start.model.is_none() && start.agent.is_none() {
+            start.model = ctx.roles.iter().find(|r| r.id == role_id).and_then(|r| r.model.clone());
+        }
         match self.start_run(&start, &ctx.runtime, Purpose::Step) {
             Ok(_) => Launch::Started,
             Err(e) => Launch::Failed(cut_text(&e.message, NOTE_MAX)),
@@ -728,7 +734,8 @@ impl Tasks {
     /// Log and push one change of a run. The log holds ids, states and the stage and step ids (plain characters), never a prompt, an answer
     /// or a note. The push carries the run without its stages.
     pub(super) fn announce_run(&self, kind: &str, task: &Task, run: &WorkflowRun, at: Option<(&str, Option<&str>, StepState)>) {
-        let mut data = json!({ "task": task.id, "title": task.title, "run": run.id, "state": run.state });
+        // ids and states only: the title holds the user's words
+        let mut data = json!({ "task": task.id, "run": run.id, "state": run.state });
         if let Some((stage, step, state)) = at {
             data["stage"] = json!(stage);
             if let Some(p) = step {

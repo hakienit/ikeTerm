@@ -25,7 +25,7 @@ const WORKFLOW_BYTES_MAX: usize = 256 * 1024;
 pub const MAX_FIX_ROUNDS: u32 = 5;
 
 fn one_line(s: &str) -> bool {
-    !s.chars().any(char::is_control)
+    !s.chars().any(|c| c.is_control() || crate::host::steprun::is_format(c))
 }
 
 /// An id: letters, digits, `-` and `_`.

@@ -424,6 +424,14 @@ impl Tasks {
 
     /// The user decides a pending gate. Only a client that said `desktop` in its `hello` may: `client` is what the connection said. A decision
     /// is final. The log has the gate, the state and the client name, nothing the user wrote.
+    /// Roles and workflows are edited from the Desktop only: what they say goes into the prompt of every later run.
+    pub fn desktop_only(&self, client: &str) -> Result<(), ErrorBody> {
+        if client != CLIENT_DESKTOP {
+            return Err(err(ErrorCode::Forbidden, "roles and workflows are edited from the Desktop"));
+        }
+        Ok(())
+    }
+
     pub fn gate_decide(&self, a: &GateDecide, client: &str) -> Result<Gate, ErrorBody> {
         if client != CLIENT_DESKTOP {
             return Err(err(ErrorCode::Forbidden, "a gate is decided from the Desktop"));

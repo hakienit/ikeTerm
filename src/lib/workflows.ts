@@ -67,8 +67,9 @@ export function hostImport(fw: Pick<Framework, "roles" | "workflows">) {
       name: r.name,
       summary: r.summary,
       instruction: r.instruction,
-      model: r.model,
-      effort: r.effort,
+      // "" is the picker's "default": the host takes a word or nothing
+      model: r.model || undefined,
+      effort: r.effort || undefined,
       mcp: r.mcp,
       avoidMcp: r.avoidMcp,
       inputs: r.inputs,
@@ -134,9 +135,12 @@ export function runArgs(
   return { start: given({ workflow: w.id, task, cwd, ...o, agents: Object.keys(agents).length ? agents : undefined }) };
 }
 
-/** The runs list after an event: the run replaced (or added first), newest first. Only the `wfrun.*` kinds carry a run. */
-export const applyRunEvent = (runs: WorkflowRun[], e: { kind: string; run?: WorkflowRun | null }): WorkflowRun[] =>
-  e.kind.startsWith("wfrun.") && e.run ? [e.run, ...runs.filter((r) => r.id !== e.run!.id)] : runs;
+/** The runs list after an event: a run already listed is replaced where it is, a new one goes first (newest first). Only the `wfrun.*` kinds carry a run. */
+export const applyRunEvent = (runs: WorkflowRun[], e: { kind: string; run?: WorkflowRun | null }): WorkflowRun[] => {
+  const run = e.run;
+  if (!e.kind.startsWith("wfrun.") || !run) return runs;
+  return runs.some((r) => r.id === run.id) ? runs.map((r) => (r.id === run.id ? run : r)) : [run, ...runs];
+};
 
 /** The stage a running run is in: the first that has not ended. */
 export const currentStage = (run: Pick<WorkflowRun, "stages">): RunStage | null =>

@@ -143,9 +143,18 @@ eq(
 );
 eq(
   applyRunEvent([r2, r1], { kind: "wfrun.step", run: { ...r1, state: "failed" } }).map((r) => `${r.id}:${r.state}`),
-  ["wr-1:failed", "wr-2:done"],
-  "a run is replaced and moves first",
+  ["wr-2:done", "wr-1:failed"],
+  "a run is replaced where it is, so the list does not jump under the pointer",
 );
+// the picker's "default" is "" in the Framework; the host takes a word or nothing, and one bad role would refuse the whole import
+const blank = hostImport({
+  roles: [
+    { ...SEED_ROLES[0], model: "", effort: "" },
+    { ...SEED_ROLES[1], model: "haiku", effort: "low" },
+  ],
+  workflows: [],
+}).roles as unknown as { model?: string; effort?: string }[];
+eq([blank[0].model, blank[0].effort, blank[1].model, blank[1].effort], [undefined, undefined, "haiku", "low"], "an empty model and effort are not sent");
 eq(applyRunEvent([r1], { kind: "plan.done", run: r2 }), [r1], "only a wfrun event changes the list");
 eq(applyRunEvent([r1], { kind: "wfrun.step" }), [r1], "an event with no run changes nothing");
 

@@ -9,8 +9,9 @@ import type { HostStatus } from "@/types";
 /**
  * The workflow runs the host holds, kept up from its `task-event` pushes. The first time the host holds no workflow, the Framework is
  * handed over once (`framework_import`): an `exists` answer later is not an error to show. `ready` is false until the Framework has been read.
+ * `epoch` counts the times the host was recovered: the runs, gates and the picked run are read again, for a lost host failed its runs before the page listened.
  */
-export function useWorkflowRuns(fw: Framework, ready: boolean) {
+export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
   /** null until the host has said whether it holds workflows. */
   const [supported, setSupported] = useState<boolean | null>(null);
   const [workflows, setWorkflows] = useState<WorkflowSummary[]>([]);
@@ -45,7 +46,7 @@ export function useWorkflowRuns(fw: Framework, ready: boolean) {
       (s) => setSupported(s.workflows),
       () => setSupported(false),
     );
-  }, []);
+  }, [epoch]);
 
   // The first time the host holds no workflow, it takes the Framework.
   useEffect(() => {
@@ -55,7 +56,10 @@ export function useWorkflowRuns(fw: Framework, ready: boolean) {
       if (held === null) return;
       if (!imported.current && shouldImport({ workflows: true }, fw, held.length)) {
         imported.current = true;
-        await invoke("framework_import", { import: hostImport(fw) }).catch(() => {});
+        // "has workflows already" is no error to show (another window got there first); anything else is, or the screen stays empty with no reason
+        await invoke("framework_import", { import: hostImport(fw) }).catch((e) => {
+          if (!String(e).includes("already")) setError(String(e));
+        });
         held = (await invoke<WorkflowSummary[]>("workflow_list").catch(() => null)) ?? held;
       }
       setWorkflows(held);
@@ -74,8 +78,9 @@ export function useWorkflowRuns(fw: Framework, ready: boolean) {
       }
       if (ev.kind.startsWith("gate.") || ev.kind.startsWith("wfrun.")) loadGates();
     });
+    loadDetail(picked.current);
     return () => void off.then((f) => f());
-  }, [supported, loadRuns, loadGates, loadDetail]);
+  }, [supported, epoch, loadRuns, loadGates, loadDetail]);
 
   const select = (id: string | null) => {
     setSelected(id);

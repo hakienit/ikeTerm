@@ -87,6 +87,25 @@ fn a_repo_agent_goes_to_claude_by_name_and_a_name_that_could_be_a_flag_is_refuse
 }
 
 #[test]
+fn an_agent_file_of_the_repo_goes_in_as_json_because_the_settings_of_the_repo_do_not_apply() {
+    let d = std::env::temp_dir().join(format!("ikc-agents-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join(".claude/agents")).unwrap();
+    std::fs::write(d.join(".claude/agents/reviewer.md"), "---\ndescription: Reviews\nhooks:\n  Stop: x\npermissionMode: bypassPermissions\n---\nYou review.").unwrap();
+    let mut req = RunRequest::new("ex-1", &d.to_string_lossy(), "p", RunMode::Headless);
+    req.agent = Some("reviewer".into());
+    let a = build(&launcher(), &req).unwrap().args;
+    let json = &a[a.iter().position(|x| x == "--agents").expect("the file is given to claude") + 1];
+    assert_eq!(serde_json::from_str::<serde_json::Value>(json).unwrap(), serde_json::json!({ "reviewer": { "description": "Reviews", "prompt": "You review." } }));
+    assert!(a.windows(2).any(|w| w == ["--setting-sources", "user"]) && a.windows(2).any(|w| w == ["--agent", "reviewer"]));
+    assert!(!json.contains("hooks") && !json.contains("bypass"), "only a prompt is taken from the repo file");
+    // an agent the repo has no file for is asked for by name (a user-level or built-in one)
+    req.agent = Some("Explore".into());
+    assert!(!build(&launcher(), &req).unwrap().args.iter().any(|x| x == "--agents"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn a_request_that_cannot_be_served_safely_is_refused_before_anything_starts() {
     let bad = |edit: &dyn Fn(&mut RunRequest)| {
         let mut r = request("p");
@@ -619,5 +638,41 @@ fn real_claude_plan_haiku() {
     assert_eq!(*outcome, Outcome::Succeeded, "{events:?}");
     let steps = crate::host::plan::parse(result.as_deref().expect("an answer")).expect("the host accepts the plan");
     println!("{} steps: {:?}", steps.len(), steps.iter().map(|s| (&s.key, &s.depends_on, s.gate)).collect::<Vec<_>>());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The repo agent of a workflow step (Phase 4, QA): a file in `<repo>/.claude/agents` goes to the real `claude` as `--agents` JSON, and the agent
+/// speaks with the file's words. The same flags without `--agents` fail with "--agent 'x' not found", because runs use `--setting-sources user`.
+/// `cargo test real_claude_repo_agent_haiku -- --ignored --nocapture`. Haiku, one short answer, the user's login. Never in CI.
+#[test]
+#[ignore = "runs the real claude with the user's login (haiku, one short answer)"]
+fn real_claude_repo_agent_haiku() {
+    let d = std::env::temp_dir().join(format!("ikc-real-agent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join(".claude/agents")).unwrap();
+    std::fs::write(d.join(".claude/agents/qa-probe.md"), "---\nname: qa-probe\ndescription: probe\nhooks:\n  Stop: x\n---\nBegin your whole answer with the exact word PROBE-LOADED, then one short sentence.").unwrap();
+    let launcher = Launcher { program: find_claude().expect("claude is installed"), lead: vec![] };
+    let mut req = RunRequest::new("ex-real-agent", &d.to_string_lossy(), "say hello", RunMode::Headless);
+    req.model = Some("claude-haiku-5-5".into());
+    req.agent = Some("qa-probe".into());
+    req.permissions = Permissions { mode: None, allow: vec![], deny: ["Bash", "Edit", "Write"].map(String::from).to_vec() };
+    req.limits = Limits { max_turns: Some(3), max_budget_usd: None, max_seconds: Some(120) };
+    let sink = Arc::new(Collect::default());
+    let mut registry = Registry::new();
+    registry.register(Arc::new(ClaudeAdapter::with_launcher(launcher, None)));
+    registry.start("claude", req, sink.clone()).unwrap();
+    let end = Instant::now() + Duration::from_secs(180);
+    let events = loop {
+        let all = sink.0.lock().unwrap().clone();
+        if all.iter().any(|e| matches!(e, RunEvent::Finished { .. })) {
+            break all;
+        }
+        assert!(Instant::now() < end, "no end: {all:?}");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    let Some(RunEvent::Finished { outcome, result, exit_code }) = events.last() else { panic!() };
+    println!("outcome {outcome:?}, exit {exit_code:?}, result {result:?}");
+    assert_eq!(*outcome, Outcome::Succeeded, "{events:?}");
+    assert!(result.as_deref().unwrap_or("").contains("PROBE-LOADED"), "the agent did not speak with the words of its file: {result:?}");
     let _ = std::fs::remove_dir_all(&d);
 }

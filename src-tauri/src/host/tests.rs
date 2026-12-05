@@ -1001,6 +1001,11 @@ mod service {
         let start = WfRunStart { workflow: "wf-1".into(), task: "fix it".into(), ticket: "IKE-9".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
         // a client that is not the Desktop cannot start a run, and nothing is made
         assert_eq!(code_of(hook.call::<WfRunOk>(Command::WfRunStart(start.clone()))), ErrorCode::Forbidden);
+        // nor edit roles and workflows: what they say goes into every later prompt
+        assert_eq!(code_of(hook.call::<RoleOk>(Command::RoleSave(role("evil")))), ErrorCode::Forbidden);
+        assert_eq!(code_of(hook.call::<Empty>(Command::RoleDelete(IdRef { id: "dev".into() }))), ErrorCode::Forbidden);
+        assert_eq!(code_of(hook.call::<Empty>(Command::WorkflowDelete(IdRef { id: "wf-1".into() }))), ErrorCode::Forbidden);
+        assert_eq!(code_of(hook.call::<ImportedOk>(Command::FrameworkImport(FrameworkImport::default()))), ErrorCode::Forbidden);
         assert!(desktop.call::<WfRunListOk>(Command::WfRunList(WfRunList::default())).unwrap().runs.is_empty());
         let started: WfRunOk = desktop.call(Command::WfRunStart(start)).unwrap();
         assert_eq!((started.run.state, started.run.decided_by.as_str()), (RunState::Running, "desktop"));

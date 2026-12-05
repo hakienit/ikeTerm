@@ -2,7 +2,7 @@
 
 Linear: IKE-143 (epic) và các gói W0 đến W5 cùng gói QA (con của IKE-143). Nguồn: `docs/product-goal-v2-discovery.md` mục 5 ("Workflow Platform: schema chuẩn, engine riêng; hợp nhất với mô hình framework hiện có"); nền: `docs/p3-orchestrator-spec.md` (Task, Grant, Gate, Plan, Orchestrator trên host).
 
-Trạng thái: **W0 đến W4 xong (CI xanh).** W5 viết xong ở máy này (chờ CI). Mỗi gói hỏi spec riêng trước khi làm.
+Trạng thái: **W0 đến W5 xong (CI xanh).** QA viết xong ở máy này (chờ CI). Mỗi gói hỏi spec riêng trước khi làm.
 
 ## 1. Quyết định đã chốt (hỏi người dùng 2026-12-05)
 
@@ -95,7 +95,7 @@ Mỗi gói: tạo ticket trước khi làm, commit có mã ticket, đóng khi CI
 
 ### W4: Desktop dùng engine (hỏi 2026-12-05, IKE-148)
 
-- **Role thành agent của repo.** Mỗi `wfrun.start` có thêm `agents: {roleId: tên}` do Desktop gửi (từ bindings của Framework cho repo đã chọn: `agentsFor`); host không lưu gì. Chỉ runtime `claude` (và `fake` cho test): `wfrun.start` với `agents` mà runtime khác thì bị từ chối. Khóa là id phẳng, giá trị là một từ phẳng (không thể thành cờ), tối đa `ROLES_MAX` mục. Mỗi bước của role đó chạy với `claude --agent <tên>`: `ExecutionStart.agent` và `RunRequest.agent` (chỉ chế độ headless).
+- **Role thành agent của repo.** Mỗi `wfrun.start` có thêm `agents: {roleId: tên}` do Desktop gửi (từ bindings của Framework cho repo đã chọn: `agentsFor`); host không lưu gì. Chỉ runtime `claude` (và `fake` cho test): `wfrun.start` với `agents` mà runtime khác thì bị từ chối. Khóa là id phẳng, giá trị là một từ phẳng (không thể thành cờ), tối đa `ROLES_MAX` mục. Mỗi bước của role đó chạy với `claude --agent <tên>` (sau QA: kèm `--agents` JSON đọc từ tệp của repo, vì `--agent` một mình không tìm thấy agent của repo dưới `--setting-sources user`): `ExecutionStart.agent` và `RunRequest.agent` (chỉ chế độ headless).
 - **Cầu Tauri.** 15 lệnh: `role_save/list/delete`, `workflow_save/get/list/delete/export/import`, `framework_import`, `wfrun_start/get/list/cancel/stage_done`. `HostStatus.workflows` cho biết host có hiểu workflow; host cũ thì mọi lệnh trả lỗi rõ chứ không bỏ qua. `task-event` mang thêm `run` cho các loại `wfrun.*`.
 - **Cờ chặng thủ công.** Migration 11: `wf_run_stages.manual`; `RunStage.manual` để màn hình biết chặng nào chờ người.
 - **Nhập Framework một lần.** Khi Desktop mở phần Quy trình và host có hỗ trợ nhưng chưa có workflow nào, Desktop gọi `framework_import` một lần với roles và workflows của Framework (`hostImport` gửi từng trường, bỏ trường `undefined`). Câu trả lời `exists` về sau không phải lỗi để hiện. Sau đó Framework và host là hai bản: sửa Framework không tự đẩy sang host (xem rủi ro).
@@ -121,6 +121,38 @@ Người dùng chọn cả bốn kịch bản, tài liệu gồm README, và m�
 **Chưa kiểm:** vòng sửa mà lần sau qua (adapter giả chạy một kịch bản mỗi bước nên bước nào có lỗi chặn thì lỗi mãi; nhánh "một lần sửa rồi qua" chỉ có ở test đơn vị với adapter `Looped`); Claude thật (QA); màn hình ngoài cổng và chặng thủ công (danh sách, huỷ, hộp thoại Chạy không có trong kịch bản thật, chỉ trong test e2e giả).
 
 **Tài liệu:** `HANDOFF.md` có đoạn Phase 4; `README.md` có mục Workflows ghi rõ đã có màn hình Quy trình và chạy bằng Claude. Không phát hành: chờ người dùng.
+
+### QA của Phase 4 (2026-12-05, IKE-150)
+
+Người dùng chọn: review và security do hai agent độc lập chạy song song trên cả diff Phase 4 (chỉ đọc, `ffc1cf7` tới `17bd33d`); một test Claude thật cho cả workflow (haiku, tay, một lần); kiểm tay màn hình Quy trình trong app Dev thật với haiku.
+
+**Kiểm bằng Claude thật.**
+- `real_claude_whole_workflow_haiku` (haiku, tay): workflow hai chặng chỉ đọc chạy xong trong 22 giây; bước hai dùng kết quả bước một qua `{{prev}}` và không đọc lại tệp; câu trả lời đúng schema (`--json-schema`).
+- Kiểm tay trong app Dev (bản dựng lại từ HEAD, host thật, haiku, quyền chỉ đọc, giới hạn 6 lượt): mở Agents, Quy trình thì Framework thật của người dùng được nhập (8 workflow), một workflow ba chặng (bước đọc kèm cổng, chặng thủ công, bước cộng) chạy từ `wfrun_start`; trên màn hình thật bấm Duyệt (gate `approved`, `decidedBy: desktop`) và Đã xong (chặng thủ công "done by hand"); run `done`; chi phí bước cuối khoảng 0,006 USD.
+
+**Phát hiện lớn nhất, chỉ thấy khi chạy thật:** adapter chạy với `--setting-sources user` (chủ ý, để cài đặt của repo không áp dụng), và dưới cờ đó `claude --agent <agent của repo>` **không tìm thấy agent** ("--agent 'x' not found", thoát mã 1). Nghĩa là W4 làm hỏng mọi bước của role có agent gắn. Test giả không thể thấy. Đã sửa (có test và một test thật): host đọc tệp `<repo>/.claude/agents/<tên>.md` (tệp thường, không liên kết, tối đa 64 KiB) và đưa cho Claude qua `--agents` JSON chỉ mô tả, nội dung và danh sách công cụ (chỉ để thu hẹp); hooks, `permissionMode`, MCP và model trong tệp không áp dụng. Agent cấp người dùng hay có sẵn vẫn gọi theo tên. `real_claude_repo_agent_haiku` (`#[ignore]`): agent nói bằng lời của tệp.
+
+**Đã sửa sau review và security (có test):**
+- Nhập Framework hỏng thì cả màn hình trống và không báo lý do: `hostImport` gửi `model` và `effort` là `""` khi chọn "mặc định", host từ chối cả lô. Nay bỏ chuỗi rỗng, và lỗi nhập (trừ "already") hiện ra.
+- `model` của role không bao giờ tới bước: nay bước dùng model của role khi lần chạy không nêu model và role không gắn agent. (`effort` của role vẫn chưa tới, xem dưới.)
+- Cổng chặng còn `pending` khi lần chạy kết thúc (huỷ, host chết, chặng thủ công không xong): host nay đóng cổng thành `rejected` bởi `host`; màn hình chỉ đếm cổng của lần chạy còn chạy.
+- Nhật ký host chứa tiêu đề Task (có lời người dùng): nay chỉ id và trạng thái. (Push tới trang vẫn mang tiêu đề.)
+- `role.save/delete`, `workflow.save/delete/import`, `framework.import` chỉ nhận client `desktop` (spec đã nói thế, mã chưa kiểm).
+- Chữ do agent viết đi vào prompt bước sau: bỏ ký tự điều khiển và định dạng (bidi, zero-width), và dòng giống dấu của host (`--- host`, `## vai`) được trích dẫn (`> `) để không đóng khối hay giả vai khác. Tên chặng và nhãn cổng cũng không nhận ký tự định dạng.
+- Danh sách run nhảy chỗ khi có sự kiện: nay thay tại chỗ, chỉ run mới lên đầu.
+- Sau Khôi phục host, danh sách run và chi tiết đọc lại (`epoch` từ App).
+
+**Chưa sửa, ghi để quyết định sau:**
+- **Quyền của bước chạy từ Desktop.** Desktop không gửi quyền, nên bước chạy `--permission-mode default`: đọc được, còn sửa tệp và Bash bị từ chối nếu cài đặt của người dùng không cho. Fixer được bảo "sửa trong thư mục" nên có thể không sửa được. Chưa kiểm bằng Claude thật. Cần quyết định sản phẩm: hộp thoại Chạy quy trình có chọn quyền (ví dụ `acceptEdits` kèm danh sách cho phép), hoặc ghi rằng bước chỉ đọc.
+- `effort` của role chưa tới bước (`RunRequest` chưa có trường này).
+- `after_result` của Grant không giữ fixer và các bước sau trong cùng chặng, và quyết định ở vòng trước không còn tác dụng ở vòng sau. Chỉ đạt được khi gọi thẳng API host kèm Grant; Desktop không gửi Grant.
+- Cổng `after_result` bị từ chối thì chặng sau thành `failed`, không phải `skipped` như spec (chỉ khi có Grant); test cũ ghi nhận hành vi này.
+- Lần chạy và bản sao workflow của nó không có trần số lượng hay dọn (khoảng 1 MiB mỗi lần chạy trong `host.db`).
+- `{{prev}}` sau một chặng thủ công là "(no result)" (chặng thủ công không có kết quả); thấy ở lần kiểm tay. Có thể cho chặng thủ công mang ghi chú của người dùng.
+- Push `task-event` mang `trace` (có văn bản do agent viết) tới mọi watcher; `desktop` vẫn là tên tự khai (như P3).
+- `--agents` và `--json-schema` qua `claude.cmd` trên Windows (trích dẫn đối số JSON) chưa kiểm.
+
+**Đã kiểm, không phải lỗi:** khoá và thứ tự khoá, mỗi lần chạy kết thúc một lần, số lần chạy của bước và fixer, host khởi động lại thì không tự chạy tiếp, migration 8 sang 11, đường dẫn kỹ năng, tên agent không thành cờ, cổng chặng và `stage_done` chỉ do Desktop, adapter giả không có trong bản phát hành (`cfg(debug_assertions)`), SQL có tham số, giao diện không có HTML thô.
 
 ## 5. Rủi ro và điều chưa biết
 

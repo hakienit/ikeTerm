@@ -66,8 +66,8 @@ function Bar({ run, waiting }: { run: WorkflowRun; waiting: boolean }) {
   );
 }
 
-export function WorkflowRunsView({ fw, ready, repos }: { fw: Framework; ready: boolean; repos: string[] }) {
-  const w = useWorkflowRuns(fw, ready);
+export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; ready: boolean; repos: string[]; epoch: number }) {
+  const w = useWorkflowRuns(fw, ready, epoch);
   const [starting, setStarting] = useState(false);
   if (w.supported === null) return null;
   if (!w.supported)
@@ -79,7 +79,9 @@ export function WorkflowRunsView({ fw, ready, repos }: { fw: Framework; ready: b
         </EmptyHeader>
       </Empty>
     );
-  const waitingRuns = new Set(w.gates.filter((g) => g.kind === "stage" && g.run).map((g) => g.run));
+  // a gate counts while its run goes on: the host settles the gates of a run that ended, and the list may not know yet
+  const going = new Set(w.runs.filter((r) => r.state === "running").map((r) => r.id));
+  const waitingRuns = new Set(w.gates.filter((g) => g.kind === "stage" && g.run && going.has(g.run)).map((g) => g.run));
   const roleName = (id: string) => fw.roles.find((r) => r.id === id)?.name ?? id;
   const run = w.detail;
   const waits = run ? waitingFor(run, w.gates) : [];

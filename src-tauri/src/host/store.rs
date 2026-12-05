@@ -814,6 +814,12 @@ impl Store {
         Ok((gate, made > 0))
     }
 
+    /// A run has ended: the stage gates it left `pending` are over. They are rejected (by the host), so no screen waits for them.
+    pub fn gates_settle_run(&self, run: &str) -> Result<usize, String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE gates SET state = 'rejected', decided_at = ?2, decided_by = 'host' WHERE kind = 'stage' AND run_id = ?1 AND state = 'pending'", params![run, now_iso()]).map_err(db_err)
+    }
+
     // Roles and workflows (Phase 4, W1). Each is its JSON; `host/workflow.rs` says what is sound before anything is kept.
 
     pub fn wf_role_get(&self, id: &str) -> Result<Option<Role>, String> {

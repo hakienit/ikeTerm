@@ -546,6 +546,22 @@ fn a_stage_with_blockers_left_after_its_last_round_is_defects_left_and_the_run_f
 }
 
 #[test]
+fn a_stage_gate_left_pending_when_its_run_ends_is_settled_by_the_host() {
+    let (t, _, d) = rig("gate-orphan");
+    let fine = ok("fine", json!({}));
+    let mut s = stage("s1", Arrangement::Sequence, &[("a", "qa", &fine)]);
+    s.gate = "Go on?".into();
+    save(&t, "wf-orphan", vec![s, stage("s2", Arrangement::Sequence, &[("b", "qa", &fine)])]);
+    let r = begin(&t, &d, "wf-orphan");
+    let gate = open_gate(&t, &r.task_id);
+    assert_eq!((gate.kind, gate.state), (GateKind::Stage, GateState::Pending));
+    t.wfrun_cancel(&r.id).unwrap();
+    let after = t.gate_list(&GateList { task: Some(r.task_id.clone()), ..Default::default() }).unwrap().remove(0);
+    assert_eq!((after.state, after.decided_by.as_deref()), (GateState::Rejected, Some("host")), "nothing waits for a run that has ended");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn the_fake_adapter_runs_a_fixer_from_the_task_of_the_run() {
     let (t, _, d) = rig("fake-fixer");
     let blocked = script(0, "succeeded", &answer("looked", &[("blocker", "it does not build")], json!({})));
@@ -669,7 +685,7 @@ fn the_steps_of_a_role_work_as_the_repo_agent_the_run_names_for_it() {
     registry.register(Arc::new(Canned(seen.clone())));
     let t = Tasks::with_registry(Store::open(&d).unwrap(), EventLog::open(&d.join("events"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
     t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "You are DEV.".into(), ..Default::default() }).unwrap();
-    t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
+    t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), model: Some("haiku".into()), ..Default::default() }).unwrap();
     save(&t, "wf-ag", vec![stage("s1", Arrangement::Sequence, &[("a", "dev", "build"), ("b", "qa", "check")])]);
     // an agent for a role the workflow does not use is ignored; a role with none works as the run does
     let agents = [("dev".to_string(), "builder".to_string()), ("ghost".to_string(), "nobody".to_string())].into();
@@ -678,6 +694,8 @@ fn the_steps_of_a_role_work_as_the_repo_agent_the_run_names_for_it() {
     assert_eq!(run_state(&t, &r.id), WfState::Done);
     let sent = seen.lock().unwrap().clone();
     assert_eq!(sent.iter().map(|s| s.agent.as_deref()).collect::<Vec<_>>(), [Some("builder"), None]);
+    // a role's own model reaches its step when no repo agent stands for it (and the run names none)
+    assert_eq!(sent.iter().map(|s| s.model.as_deref()).collect::<Vec<_>>(), [None, Some("haiku")]);
     // a run of the host's own cannot be given a name that is a flag, nor an agent when it is not headless
     let task = t.create(&NewTask { title: "x".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
     for agent in ["--flag", "a/b"] {
