@@ -12,8 +12,11 @@ import { closeApp, dataDir, invoke, openApp, reset, stopHost, until } from "./se
 describe("ikeTerm remote host in the real app", function () {
   this.timeout(240000);
   const hostBinary = process.env.HOST_BINARY_PATH ?? "";
+  // On Linux and Windows the app is started by a driver that began before mocha, so the workflow sets `IKETERM_TEST_SSH` for the whole step and
+  // this spec reads the remote folder from it. Where it is not set (macOS starts the app itself; a run by hand) the spec sets it for its own app.
+  const preset = process.env.IKETERM_TEST_SSH ? (JSON.parse(process.env.IKETERM_TEST_SSH) as string[]) : null;
   /** The data folder of the remote host: not the app's. A short path: a Unix socket path has a limit. */
-  const remoteDir = join(tmpdir(), "ikt-remote-e2e");
+  const remoteDir = preset ? preset[preset.length - 1] : join(tmpdir(), "ikt-remote-e2e");
   let browser: any;
 
   before(function () {
@@ -25,11 +28,11 @@ describe("ikeTerm remote host in the real app", function () {
     await stopHost(remoteDir);
     rmSync(remoteDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     mkdirSync(remoteDir, { recursive: true });
-    process.env.IKETERM_TEST_SSH = JSON.stringify([hostBinary, "proxy", "--data-dir", remoteDir]);
+    if (!preset) process.env.IKETERM_TEST_SSH = JSON.stringify([hostBinary, "proxy", "--data-dir", remoteDir]);
   });
   afterEach(async () => {
     if (browser) await closeApp(browser);
-    delete process.env.IKETERM_TEST_SSH;
+    if (!preset) delete process.env.IKETERM_TEST_SSH;
     await stopHost();
     await stopHost(remoteDir);
   });
