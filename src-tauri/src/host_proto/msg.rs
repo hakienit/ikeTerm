@@ -127,6 +127,8 @@ pub enum Command {
     /// Stops a run: the steps that have not started will not, and the runs that are going are cancelled.
     #[serde(rename = "wfrun.cancel")]
     WfRunCancel(IdRef),
+    /// Deletes a run that has ended, with its Tasks, Executions and gates. The Desktop only.
+    WfRunDelete(IdRef),
     /// The user says a manual stage is done or failed (a client that said `desktop` only).
     #[serde(rename = "wfrun.stage_done")]
     WfRunStageDone(WfStageDone),

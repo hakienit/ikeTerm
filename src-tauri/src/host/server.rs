@@ -179,6 +179,7 @@ impl Server {
             Command::WfRunStart(a) => answer(id, self.tasks().and_then(|t| t.wfrun_start(&a, name)).map(|run| WfRunOk { run })),
             Command::WfRunGet(a) => answer(id, self.tasks().and_then(|t| t.wfrun_get(&a.id)).map(|run| WfRunOk { run })),
             Command::WfRunList(a) => answer(id, self.tasks().and_then(|t| t.wfrun_list(&a)).map(|runs| WfRunListOk { runs })),
+            Command::WfRunDelete(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.wfrun_delete(&a.id))).map(|_| Empty {})),
             Command::WfRunCancel(a) => answer(id, self.tasks().and_then(|t| t.wfrun_cancel(&a.id)).map(|run| WfRunOk { run })),
             Command::WfRunStageDone(a) => answer(id, self.tasks().and_then(|t| t.wfrun_stage_done(&a, name)).map(|run| WfRunOk { run })),
             Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),

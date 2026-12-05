@@ -828,6 +828,18 @@ impl Tasks {
         }
         self.reconcile_plans();
         self.reconcile_runs();
+        self.prune_runs();
+        // and once a day while the host stays up (a Weak, so a host that is dropped is not kept alive by its own timer)
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new().name("prune-runs".into()).spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(24 * 60 * 60));
+                match me.upgrade() {
+                    Some(t) if !t.host.is_stopping() => t.prune_runs(),
+                    _ => break,
+                }
+            }
+        });
         open.len()
     }
 

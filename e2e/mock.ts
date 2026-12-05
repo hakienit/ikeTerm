@@ -647,6 +647,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         (state.wfRuns ??= []).unshift(run);
         return run;
       },
+      wfrun_delete: (a) => {
+        state.wfRuns = (state.wfRuns ?? []).filter((r: any) => r.id !== a.id);
+        return null;
+      },
       wfrun_cancel: (a) => (state.wfRuns ?? []).find((r: any) => r.id === a.id),
       wfrun_stage_done: (a) => (state.wfRuns ?? []).find((r: any) => r.id === a.id),
       gate_list: () => state.wfGates ?? [],

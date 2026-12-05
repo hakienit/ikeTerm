@@ -265,6 +265,40 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
     })
 }
 
+/// The body of `wfrun_delete`, in the caller's transaction. Children go first: the foreign keys are on and none cascades.
+fn delete_run(tx: &rusqlite::Transaction, id: &str) -> Result<bool, String> {
+    let Some(root) = tx.query_row("SELECT task_id FROM wf_runs WHERE id = ?1 AND state != 'running'", [id], |r| r.get::<_, String>(0)).optional().map_err(db_err)? else {
+        return if tx.query_row("SELECT 1 FROM wf_runs WHERE id = ?1", [id], |_| Ok(())).optional().map_err(db_err)?.is_some() { Err(format!("run {id} is going")) } else { Ok(false) };
+    };
+    let mut tasks: Vec<String> = {
+        let mut st = tx.prepare("SELECT id FROM tasks WHERE run_id = ?1").map_err(db_err)?;
+        let rows = st.query_map([id], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)?
+    };
+    tasks.push(root);
+    for t in &tasks {
+        let going: i64 = tx.query_row("SELECT COUNT(*) FROM executions WHERE task_id = ?1 AND observed IN ('starting', 'running')", [t], |r| r.get(0)).map_err(db_err)?;
+        if going > 0 {
+            return Err(format!("run {id} still has an Execution that has not ended"));
+        }
+    }
+    for t in &tasks {
+        tx.execute("DELETE FROM executions WHERE task_id = ?1", [t]).map_err(db_err)?;
+        tx.execute("DELETE FROM gates WHERE task_id = ?1", [t]).map_err(db_err)?;
+        tx.execute("DELETE FROM plan_steps WHERE plan_id IN (SELECT id FROM plans WHERE task_id = ?1)", [t]).map_err(db_err)?;
+        tx.execute("UPDATE tasks SET plan_id = NULL WHERE plan_id IN (SELECT id FROM plans WHERE task_id = ?1)", [t]).map_err(db_err)?;
+        tx.execute("DELETE FROM plans WHERE task_id = ?1", [t]).map_err(db_err)?;
+    }
+    for table in ["wf_run_steps", "wf_run_stages"] {
+        tx.execute(&format!("DELETE FROM {table} WHERE run_id = ?1"), [id]).map_err(db_err)?;
+    }
+    tx.execute("DELETE FROM wf_runs WHERE id = ?1", [id]).map_err(db_err)?;
+    for t in &tasks {
+        tx.execute("DELETE FROM tasks WHERE id = ?1", [t]).map_err(db_err)?;
+    }
+    Ok(true)
+}
+
 fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
     let Some(mut run) = c.query_row(&format!("{RUN_SELECT} WHERE id = ?1"), [id], run_row).optional().map_err(db_err)? else { return Ok(None) };
     let mut stages = c.prepare("SELECT stage, name, state, note, round, manual FROM wf_run_stages WHERE run_id = ?1 ORDER BY ord").map_err(db_err)?;
@@ -768,6 +802,37 @@ impl Store {
         let ended = (to != RunState::Running).then(now_iso);
         let n = self.conn.lock().unwrap().execute(&format!("UPDATE wf_runs SET state = ?2, ended_at = COALESCE(?3, ended_at) WHERE id = ?1 AND state IN ({list})"), params![id, to.as_str(), ended]).map_err(db_err)?;
         Ok(n > 0)
+    }
+
+    /// Deletes one run that has ended, and everything that belongs only to it: its stages and steps, its root Task and the Tasks of its
+    /// steps, with their Executions, gates and Plans. false: there is no such run. An error: the run is going, or an Execution of it has not
+    /// ended (a cancelled run's process may still be going away), and nothing is deleted.
+    pub fn wfrun_delete(&self, id: &str) -> Result<bool, String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let done = delete_run(&tx, id)?;
+        tx.commit().map_err(db_err)?;
+        Ok(done)
+    }
+
+    /// Deletes the ended runs past the newest `keep` ended ones (a run that is going is never counted and never touched). A run that cannot be
+    /// deleted yet (an Execution still going away) stays for the next time. How many were deleted.
+    pub fn wfruns_prune(&self, keep: u32) -> Result<usize, String> {
+        let mut c = self.conn.lock().unwrap();
+        let old: Vec<String> = {
+            let mut st = c.prepare("SELECT id FROM wf_runs WHERE state != 'running' ORDER BY rowid DESC LIMIT -1 OFFSET ?1").map_err(db_err)?;
+            let rows = st.query_map([keep], |r| r.get(0)).map_err(db_err)?;
+            rows.collect::<Result<_, _>>().map_err(db_err)?
+        };
+        let mut n = 0;
+        for id in old {
+            let tx = c.transaction().map_err(db_err)?;
+            if matches!(delete_run(&tx, &id), Ok(true)) {
+                tx.commit().map_err(db_err)?;
+                n += 1;
+            }
+        }
+        Ok(n)
     }
 
     pub fn wfstage_set(&self, run: &str, stage: &str, state: StepState, note: Option<&str>) -> Result<(), String> {
@@ -1628,6 +1693,74 @@ mod tests {
         // a run from before the column has null there
         s.conn.lock().unwrap().execute("UPDATE wf_runs SET settings = NULL WHERE id = ?1", [&run.id]).unwrap();
         assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().settings, None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A run with a root Task, a Task for its step with an Execution (ended unless `going`), a stage gate and a Plan on the root.
+    fn run_with_children(s: &Store, name: &str, going: bool) -> (WorkflowRun, Vec<String>) {
+        let task = |t: &str| s.task_create(&NewTask { title: t.into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }).unwrap();
+        let root = task(&format!("root {name}"));
+        let stages = vec![RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name, snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", settings: "", stages: &stages }).unwrap();
+        let step = s.task_create_for(&NewTask { title: "step".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, None, Some(&RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into(), round: 0 })).unwrap();
+        let e = s.execution_create_with(&step.id, &format!("sess-{name}"), "claude", RunMode::Headless).unwrap();
+        if !going {
+            s.execution_update(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), ended_at: Some("2026-12-05T10:00:00Z".into()), ..Default::default() }).unwrap();
+        }
+        s.gate_ensure_stage(&root.id, &run.id, "s1", "Review").unwrap();
+        (run, vec![root.id, step.id, e.id])
+    }
+
+    #[test]
+    fn an_ended_run_is_deleted_with_what_belongs_to_it_and_a_running_one_never() {
+        let d = dir("wf-delete");
+        let s = Store::open(&d).unwrap();
+        let (run, ids) = run_with_children(&s, "one", false);
+        let (other, other_ids) = run_with_children(&s, "two", false);
+        // going: refused, nothing deleted
+        assert!(s.wfrun_delete(&run.id).unwrap_err().contains("is going"));
+        assert!(s.wfrun_get(&run.id).unwrap().is_some() && s.task_get(&ids[0]).unwrap().is_some());
+        s.wfrun_move(&run.id, &[RunState::Running], RunState::Done).unwrap();
+        assert!(!s.wfrun_delete("wr-nope").unwrap(), "no such run");
+        assert!(s.wfrun_delete(&run.id).unwrap());
+        assert!(s.wfrun_get(&run.id).unwrap().is_none());
+        assert!(s.task_get(&ids[0]).unwrap().is_none() && s.task_get(&ids[1]).unwrap().is_none(), "the root and the step Tasks go");
+        assert!(s.execution_get(&ids[2]).unwrap().is_none());
+        assert!(s.gates_list(Some(&ids[0]), None, 10).unwrap().is_empty());
+        // another run is left whole
+        assert!(s.wfrun_get(&other.id).unwrap().is_some() && s.task_get(&other_ids[1]).unwrap().is_some() && s.execution_get(&other_ids[2]).unwrap().is_some());
+        assert_eq!(s.gates_list(Some(&other_ids[0]), None, 10).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_execution_that_has_not_ended_keeps_its_run_from_being_deleted() {
+        let d = dir("wf-delete-going");
+        let s = Store::open(&d).unwrap();
+        let (run, ids) = run_with_children(&s, "busy", true);
+        s.wfrun_move(&run.id, &[RunState::Running], RunState::Cancelled).unwrap();
+        assert!(s.wfrun_delete(&run.id).unwrap_err().contains("has not ended"));
+        assert_eq!(s.wfruns_prune(0).unwrap(), 0, "a prune leaves it for next time");
+        assert!(s.wfrun_get(&run.id).unwrap().is_some() && s.execution_get(&ids[2]).unwrap().is_some(), "all of it is still there");
+        s.execution_update(&ids[2], &ExecutionPatch { observed: Some(ExecutionObserved::Exited), ended_at: Some("2026-12-05T10:00:00Z".into()), ..Default::default() }).unwrap();
+        assert!(s.wfrun_delete(&run.id).unwrap());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_prune_keeps_the_newest_ended_runs_and_never_a_running_one() {
+        let d = dir("wf-prune");
+        let s = Store::open(&d).unwrap();
+        let made: Vec<WorkflowRun> = (0..5).map(|i| run_with_children(&s, &format!("r{i}"), false).0).collect();
+        // r0, r1, r2 and r4 end; r3 is still running (the newest but one)
+        for r in [0, 1, 2, 4] {
+            s.wfrun_move(&made[r].id, &[RunState::Running], RunState::Done).unwrap();
+        }
+        assert_eq!(s.wfruns_prune(10).unwrap(), 0, "under the limit nothing goes");
+        assert_eq!(s.wfruns_prune(2).unwrap(), 2, "the two oldest of the four ended runs");
+        let left: Vec<String> = s.wfruns_list(None, None, 10).unwrap().into_iter().map(|r| r.name).collect();
+        assert_eq!(left, ["r4", "r3", "r2"], "newest first: the two newest ended and the running one");
+        assert_eq!(s.wfruns_prune(2).unwrap(), 0, "and again nothing");
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -8168,7 +8168,7 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   await boot(page, {
     hostWorkflows: true,
     wfWorkflows: [],
-    wfRuns: [run, { ...run, id: "wr-0", name: "Older run", settings: undefined, stages: [] }],
+    wfRuns: [run, { ...run, id: "wr-0", name: "Older run", state: "done", settings: undefined, stages: [] }],
     wfGates: [
       {
         id: "gt-1",
@@ -8198,7 +8198,18 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   await expect(view.getByTestId("run-how")).toHaveText("Cho sửa tệp · 25 lượt · 600 giây · haiku · effort low");
   await view.getByTestId("run-wr-0").click();
   await expect(view.getByText("Chưa ghi lại cách chạy")).toBeVisible();
+  // a run that has ended can be deleted after a confirm; one that is going cannot (it is cancelled instead)
+  await view.getByRole("button", { name: "Xóa lần chạy" }).click();
+  await page.getByRole("button", { name: "Hủy", exact: true }).click();
+  expect(await callsTo(page, "wfrun_delete")).toHaveLength(0);
+  await view.getByRole("button", { name: "Xóa lần chạy" }).click();
+  await page.getByRole("button", { name: "Xóa", exact: true }).click();
+  expect((await callsTo(page, "wfrun_delete")).at(-1)?.args).toEqual({ id: "wr-0" });
+  await expect(view.getByTestId("run-wr-0")).toHaveCount(0);
+  await expect(view.getByText("1 lần chạy")).toBeVisible();
   await view.getByTestId("run-wr-1").click();
+  await expect(view.getByRole("button", { name: "Xóa lần chạy" })).toHaveCount(0);
+  await expect(view.getByRole("button", { name: "Hủy lần chạy" })).toBeVisible();
   await expect(view.getByTestId("run-stage-build")).toContainText("Xong");
   await expect(view.getByTestId("run-stage-check")).toContainText("Vòng sửa 1");
   await view.getByTestId("run-stage-check").getByRole("button", { name: "Duyệt" }).click();

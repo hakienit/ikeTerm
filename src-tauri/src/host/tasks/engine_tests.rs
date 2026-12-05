@@ -801,6 +801,32 @@ fn a_manual_stage_may_end_in_a_gate_and_the_stage_after_it_does_not_wait_for_a_r
 }
 
 #[test]
+fn a_run_that_is_going_is_not_deleted_and_the_host_prunes_the_ended_runs_past_the_newest() {
+    let (t, _, d) = rig("run-delete");
+    // a step that never ends keeps the first run going
+    save(&t, "wf-slow", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &script(60_000, "succeeded", &ok("late", json!({}))))])]);
+    save(&t, "wf-quick", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &ok("fine", json!({})))])]);
+    let go = |wf: &str| t.wfrun_start(&WfRunStart { workflow: wf.into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap();
+    let slow = go("wf-slow");
+    let e = t.wfrun_delete(&slow.id).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+    assert!(t.wfrun_get(&slow.id).is_ok(), "a run that is going is left whole");
+    assert_eq!(t.wfrun_delete("wr-none").unwrap_err().code, ErrorCode::NotFound);
+    let quick: Vec<WorkflowRun> = (0..3).map(|_| go("wf-quick")).collect();
+    wait_for("the quick runs to end", || quick.iter().all(|r| run_state(&t, &r.id) == WfState::Done));
+    // one by hand
+    t.wfrun_delete(&quick[0].id).unwrap();
+    assert_eq!(t.wfrun_get(&quick[0].id).unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(t.task(&quick[0].task_id).unwrap_err().code, ErrorCode::NotFound, "the root Task goes with it");
+    // the cap is what `wfrun.list` reads at most
+    assert_eq!(Tasks::RUNS_KEPT, 200);
+    t.prune_runs();
+    assert_eq!(t.wfrun_list(&WfRunList::default()).unwrap().len(), 3, "under the cap nothing is pruned");
+    t.wfrun_cancel(&slow.id).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn a_run_reports_how_it_was_started_and_nothing_secret() {
     let (t, _, d) = rig("run-settings");
     save(&t, "wf-st", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &ok("fine", json!({})))])]);

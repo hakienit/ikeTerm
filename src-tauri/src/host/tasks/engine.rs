@@ -260,6 +260,33 @@ impl Tasks {
         let _ = std::thread::Builder::new().name("run-pass".into()).spawn(move || me.engine_pass(&run));
     }
 
+    /// Deletes a run that has ended, with its Tasks, Executions and gates (the Desktop only: it is the user's decision). A run that is going is
+    /// cancelled first, not deleted.
+    pub fn wfrun_delete(&self, id: &str) -> Result<(), ErrorBody> {
+        let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+        match self.store.wfrun_delete(id) {
+            Ok(true) => {
+                let _ = self.log.append(None, "wfrun.deleted", json!({ "run": id }));
+                Ok(())
+            }
+            Ok(false) => Err(err(ErrorCode::NotFound, format!("no run {id}"))),
+            Err(e) => Err(err(ErrorCode::InvalidArgs, e)),
+        }
+    }
+
+    /// The ended runs kept: the newest this many (what `wfrun.list` can read at most).
+    pub const RUNS_KEPT: u32 = 200;
+
+    /// Deletes the ended runs past the newest `RUNS_KEPT`. The log gets a count, never what a run held.
+    pub(super) fn prune_runs(&self) {
+        let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(n) = self.store.wfruns_prune(Self::RUNS_KEPT)
+            && n > 0
+        {
+            let _ = self.log.append(None, "wfrun.pruned", json!({ "count": n, "kept": Self::RUNS_KEPT }));
+        }
+    }
+
     /// When the host starts: a run that was going has lost how its steps ran, and ends as failed.
     pub(super) fn reconcile_runs(&self) {
         for id in self.store.wfruns_open().unwrap_or_default() {

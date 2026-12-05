@@ -113,6 +113,20 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
     error,
     select,
     cancel: (id: string) => act("wfrun_cancel", { id }),
+    /** Deletes a run that has ended, with its Tasks and results; the list drops it and a picked run is let go. */
+    remove: async (id: string) => {
+      setError(null);
+      try {
+        await invoke("wfrun_delete", { id });
+        setRuns((rs) => rs.filter((r) => r.id !== id));
+        if (picked.current === id) select(null);
+        loadGates();
+        return true;
+      } catch (e) {
+        setError(String(e));
+        return false;
+      }
+    },
     stageDone: (run: string, stage: string, ok: boolean) => act("wfrun_stage_done", { id: run, stage, ok }),
     decide: async (gate: string, approve: boolean) => {
       setError(null);

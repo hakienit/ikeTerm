@@ -215,6 +215,10 @@ impl LinkCore {
         self.workflowed()?.call::<WorkflowListOk>(Command::WorkflowList(Empty {})).map(|o| o.workflows).map_err(failed)
     }
 
+    pub fn wfrun_delete(&self, id: &str) -> Result<(), String> {
+        self.workflowed()?.call::<Empty>(Command::WfRunDelete(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
+    }
+
     pub fn workflow_delete(&self, id: &str) -> Result<(), String> {
         self.workflowed()?.call::<Empty>(Command::WorkflowDelete(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
     }
@@ -607,6 +611,11 @@ pub fn workflow_get(link: State<HostLink>, id: String) -> Result<Workflow, Strin
 #[tauri::command]
 pub fn workflow_list(link: State<HostLink>) -> Result<Vec<WorkflowSummary>, String> {
     link.connected()?.workflow_list()
+}
+
+#[tauri::command]
+pub fn wfrun_delete(link: State<HostLink>, id: String) -> Result<(), String> {
+    link.connected()?.wfrun_delete(&id)
 }
 
 #[tauri::command]

@@ -147,7 +147,7 @@ Người dùng chọn: review và security do hai agent độc lập chạy song
 - `effort` của role chưa tới bước (`RunRequest` chưa có trường này). Đã xử lý ở IKE-152 (xem mục dưới).
 - `after_result` của Grant không giữ fixer và các bước sau trong cùng chặng, và quyết định ở vòng trước không còn tác dụng ở vòng sau. Chỉ đạt được khi gọi thẳng API host kèm Grant; Desktop không gửi Grant.
 - Cổng `after_result` bị từ chối thì chặng sau thành `failed`, không phải `skipped` như spec (chỉ khi có Grant); test cũ ghi nhận hành vi này.
-- Lần chạy và bản sao workflow của nó không có trần số lượng hay dọn (khoảng 1 MiB mỗi lần chạy trong `host.db`).
+- Lần chạy và bản sao workflow của nó không có trần số lượng hay dọn (khoảng 1 MiB mỗi lần chạy trong `host.db`). Đã xử lý ở IKE-154 (xem mục dưới).
 - `{{prev}}` sau một chặng thủ công là "(no result)" (chặng thủ công không có kết quả); thấy ở lần kiểm tay. Có thể cho chặng thủ công mang ghi chú của người dùng.
 - Push `task-event` mang `trace` (có văn bản do agent viết) tới mọi watcher; `desktop` vẫn là tên tự khai (như P3).
 - `--agents` và `--json-schema` qua `claude.cmd` trên Windows (trích dẫn đối số JSON) chưa kiểm.
@@ -188,6 +188,16 @@ Quyết định (người dùng, 2026-12-05): một dòng ở đầu chi tiết 
 - Giao diện dùng thành phần của design system (`Card`, `Collapsible`, `CodeBlock`, `RadioGroup` và `RadioCard`, `Label`); phần hộp thoại của IKE-151 và IKE-152 làm bằng nút radio và `<details>` tự viết nay đã đổi sang các thành phần đó.
 - Kiểm: test store (giữ, đọc lại, danh sách, `{}` là bản ghi mặc định, JSON hỏng và null là không có), test engine (báo đúng cách chạy, không lộ env hay tài khoản), test proto (dạng dây), `workflows.check.ts` (`levelOf`), e2e (mock): dòng, lần chạy cũ, danh sách lệnh mở ra. Chưa chạy bằng Claude thật: thay đổi chỉ là lưu và hiện, không đổi lệnh `claude`.
 - **Chưa làm:** hiện cách chạy trong danh sách bên trái; đổi cách chạy của lần chạy đang diễn ra; hiện Grant.
+
+### IKE-154: trần số lần chạy và xóa lần chạy
+
+Quyết định (người dùng, 2026-12-05): xóa cả lần chạy đã kết thúc cùng Task, Execution, gate của nó; giữ 200 lần mới nhất đã kết thúc (khớp 200 mà `wfrun.list` đọc tối đa), không theo tuổi; dọn lúc host khởi động và mỗi ngày, và có nút Xóa lần chạy ở chi tiết (hộp xác nhận).
+
+- Host: `Store::wfrun_delete` và `wfruns_prune(keep)` xóa trong một giao dịch, con trước (khóa ngoại bật, không cascade): Execution, gate, Plan của Task gốc và Task bước, hàng chặng và bước, lần chạy, rồi các Task. Lần chạy `running` không bao giờ bị xóa hay đếm; lần chạy còn Execution chưa kết thúc (tiến trình của lần chạy bị hủy có thể còn đang thoát) bị bỏ lại cho lần sau.
+- Lệnh `wfrun.delete` (chỉ Desktop, như ghi role và workflow): lần chạy đang chạy là `InvalidArgs` (hủy trước), không có là `NotFound`. Nhật ký chỉ ghi `wfrun.deleted` (id) và `wfrun.pruned` (số lượng và số giữ), không ghi nội dung. Dọn lúc `reconcile` và một luồng 24 giờ (giữ `Weak`, nên host bị bỏ không bị giữ sống).
+- Desktop: lệnh `wfrun_delete`, `useWorkflowRuns.remove`, nút "Xóa lần chạy" ở chi tiết lần chạy đã kết thúc với hộp xác nhận (`Dialog`, `Button` destructive); lần chạy đang chạy chỉ có "Hủy lần chạy".
+- Kiểm: 3 test store (xóa cùng con, lần chạy đang chạy không bao giờ, Execution chưa kết thúc giữ lại, prune giữ N mới nhất và không đụng lần chạy đang chạy), test engine (đang chạy bị từ chối, xóa tay, dưới trần không dọn), test socket (hook bị `Forbidden`, Desktop xóa được, Task gốc mất theo), e2e (mock): hủy hộp xác nhận không gọi, xác nhận thì gọi và dòng biến mất, lần chạy đang chạy không có nút Xóa.
+- **Chưa làm, chưa kiểm:** không có sự kiện đẩy khi xóa, nên cửa sổ Desktop thứ hai giữ dòng đã xóa tới lần tải lại; chưa đo kích thước `host.db` sau nhiều lần chạy (200 lần chạy với Framework gốc chưa đo); dọn hằng ngày chỉ kiểm bằng hàm, không chờ 24 giờ; chưa có kịch bản `e2e-real` bấm nút xóa; Windows và Linux chỉ qua CI.
 
 ## 5. Rủi ro và điều chưa biết
 

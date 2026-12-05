@@ -200,6 +200,7 @@ pub fn run() {
             pty_host::workflow_save,
             pty_host::workflow_get,
             pty_host::workflow_list,
+            pty_host::wfrun_delete,
             pty_host::workflow_delete,
             pty_host::workflow_export,
             pty_host::workflow_import,

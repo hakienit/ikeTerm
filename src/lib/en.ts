@@ -2200,4 +2200,8 @@ export const en: Record<string, string> = {
   "effort theo role": "effort from role",
   "Chưa ghi lại cách chạy: lần chạy này bắt đầu trước khi ikeTerm lưu nó.": "Not recorded how it ran: this run started before ikeTerm kept it.",
   "Tùy chỉnh": "Custom",
+  "Xóa lần chạy": "Delete run",
+  "Xóa lần chạy?": "Delete run?",
+  "Lần chạy này, các Task và kết quả của các bước sẽ bị xóa khỏi host. Không hoàn tác được.":
+    "This run, its Tasks and the results of its steps are deleted from the host. This cannot be undone.",
 };

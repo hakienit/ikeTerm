@@ -1035,6 +1035,13 @@ mod service {
             }
         }
         assert!(heard.first().is_some_and(|k| k == "wfrun.started") && heard.last().is_some_and(|k| k == "wfrun.done") && heard.iter().any(|k| k == "wfrun.step"), "{heard:?}");
+        // deleting an ended run is the Desktop's decision; it takes the run and its Tasks with it
+        assert_eq!(code_of(hook.call::<Empty>(Command::WfRunDelete(IdRef { id: run.id.clone() }))), ErrorCode::Forbidden);
+        assert!(desktop.call::<WfRunOk>(Command::WfRunGet(IdRef { id: run.id.clone() })).is_ok(), "still there");
+        let _: Empty = desktop.call(Command::WfRunDelete(IdRef { id: run.id.clone() })).unwrap();
+        assert_eq!(code_of(desktop.call::<WfRunOk>(Command::WfRunGet(IdRef { id: run.id.clone() }))), ErrorCode::NotFound);
+        assert_eq!(code_of(desktop.call::<TaskWithExecutions>(Command::TaskGet(IdRef { id: run.task_id.clone() }))), ErrorCode::NotFound, "its root Task went too");
+        assert_eq!(code_of(desktop.call::<Empty>(Command::WfRunDelete(IdRef { id: run.id.clone() }))), ErrorCode::NotFound);
         let _: Empty = desktop.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
         rt.wait();
     }

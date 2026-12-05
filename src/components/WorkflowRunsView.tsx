@@ -94,6 +94,7 @@ function Bar({ run, waiting }: { run: WorkflowRun; waiting: boolean }) {
 export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; ready: boolean; repos: string[]; epoch: number }) {
   const w = useWorkflowRuns(fw, ready, epoch);
   const [starting, setStarting] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
   if (w.supported === null) return null;
   if (!w.supported)
     return (
@@ -246,6 +247,11 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
                       {tr("Hủy lần chạy")}
                     </Button>
                   )}
+                  {run.state !== "running" && (
+                    <Button size="sm" variant="outline" className="ml-auto text-state-error" onClick={() => setDeleting(run.id)}>
+                      {tr("Xóa lần chạy")}
+                    </Button>
+                  )}
                 </div>
                 <HowRan s={run.settings} />
                 <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
@@ -276,6 +282,31 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
             )}
           </div>
         </div>
+      )}
+      {deleting && (
+        <Dialog open onOpenChange={(o) => !o && setDeleting(null)}>
+          <DialogContent className="max-w-sm">
+            <DialogHeader>
+              <DialogTitle>{tr("Xóa lần chạy?")}</DialogTitle>
+              <DialogDescription>{tr("Lần chạy này, các Task và kết quả của các bước sẽ bị xóa khỏi host. Không hoàn tác được.")}</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setDeleting(null)}>
+                {tr("Hủy")}
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  const id = deleting;
+                  setDeleting(null);
+                  void w.remove(id);
+                }}
+              >
+                {tr("Xóa")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
       {starting && (
         <StartDialog
