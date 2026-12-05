@@ -3,6 +3,7 @@ use super::{detach, transport};
 use crate::host_proto::auth::read_host_info;
 use crate::host_proto::*;
 use interprocess::local_socket::Stream;
+use std::io::{Read, Write};
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,14 +27,33 @@ pub enum ClientError {
 type Pending = Arc<Mutex<HashMap<u64, Sender<Response>>>>;
 
 pub struct HostClient {
-    stream: Arc<Stream>,
     /// Whole frames only: one writer at a time.
-    write: Mutex<()>,
+    write: Mutex<Box<dyn Write + Send>>,
     pending: Pending,
     next_id: AtomicU64,
     /// Everything the host pushes: output, exits, state changes, `host stopping`. Read through `recv_event`.
     events: Mutex<Receiver<Event>>,
     pub hello: HelloOk,
+    /// Held for its `Drop`: the child process of an SSH connection ends with the client.
+    _guard: Box<dyn Send + Sync>,
+}
+
+/// One local socket, read and written from two sides (`&Stream` reads and writes).
+struct Shared(Arc<Stream>);
+
+impl Read for Shared {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        (&*self.0).read(buf)
+    }
+}
+
+impl Write for Shared {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        (&*self.0).write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        (&*self.0).flush()
+    }
 }
 
 impl HostClient {
@@ -52,31 +72,36 @@ impl HostClient {
     /// `connect_within`, saying `client` in the hello. Only `desktop` may decide a Gate: a helper that is not the Desktop says what it is.
     pub fn connect_as(dir: &Path, answer_within: Duration, client: &str) -> Result<HostClient, ClientError> {
         let info = read_host_info(dir).ok_or_else(|| ClientError::NoHost("no host.json".into()))?;
-        let stream = transport::connect(dir).map_err(|e| ClientError::NoHost(e.to_string()))?;
-        let stream = Arc::new(stream);
-        let hello = Request { id: 1, cmd: Command::Hello(Hello { proto: PROTO, token: info.token, client: client.into(), version: env!("CARGO_PKG_VERSION").into() }) };
-        write_frame(&mut &*stream, &Frame::Req(hello)).map_err(|e| ClientError::Io(e.to_string()))?;
+        let stream = Arc::new(transport::connect(dir).map_err(|e| ClientError::NoHost(e.to_string()))?);
+        Self::over(Box::new(Shared(stream.clone())), Box::new(Shared(stream)), Box::new(()), info.token, answer_within, client)
+    }
+
+    /// A client over any pair of byte streams (the local socket, or the stdio of an `ssh ... iketerm-host proxy`): says `hello` with `token`
+    /// (empty over SSH: the proxy puts the host's in), reads the answer within `answer_within`, then reads pushes and answers on a thread.
+    /// `guard` is dropped with the client.
+    pub(crate) fn over(
+        mut reader: Box<dyn Read + Send>,
+        mut writer: Box<dyn Write + Send>,
+        guard: Box<dyn Send + Sync>,
+        token: String,
+        answer_within: Duration,
+        client: &str,
+    ) -> Result<HostClient, ClientError> {
+        let hello = Request { id: 1, cmd: Command::Hello(Hello { proto: PROTO, token, client: client.into(), version: env!("CARGO_PKG_VERSION").into() }) };
+        write_frame(&mut writer, &Frame::Req(hello)).map_err(|e| ClientError::Io(e.to_string()))?;
         let (tx, rx) = mpsc::channel();
-        let first = stream.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(read_frame(&mut &*first));
-        });
-        let reply = match rx.recv_timeout(answer_within) {
-            Ok(Ok(Some(Frame::Res(r)))) => r,
-            Ok(Ok(_)) => return Err(ClientError::Io("the host did not answer the hello".into())),
-            Ok(Err(e)) => return Err(ClientError::Io(e.to_string())),
-            Err(_) => return Err(ClientError::Io("the host did not answer the hello in time".into())),
-        };
-        if !reply.ok {
-            return Err(ClientError::Rejected(reply.error.unwrap_or(ErrorBody { code: ErrorCode::Internal, message: "refused".into(), host_proto: None })));
-        }
-        let hello: HelloOk = serde_json::from_value(reply.data.unwrap_or_default()).map_err(|e| ClientError::Io(e.to_string()))?;
         let (ev_tx, events) = mpsc::channel();
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
         let p = pending.clone();
-        let reading = stream.clone();
         std::thread::spawn(move || {
-            while let Ok(Some(frame)) = read_frame(&mut &*reading) {
+            let first = read_frame(&mut reader);
+            let accepted = matches!(&first, Ok(Some(Frame::Res(r))) if r.ok);
+            let _ = tx.send(first);
+            // a refused hello is the end of this connection
+            if !accepted {
+                return;
+            }
+            while let Ok(Some(frame)) = read_frame(&mut reader) {
                 match frame {
                     Frame::Res(r) => {
                         if let Some(tx) = p.lock().unwrap().remove(&r.id) {
@@ -92,7 +117,17 @@ impl HostClient {
             // the connection ended: every command still waiting is answered by the channel closing
             p.lock().unwrap().clear();
         });
-        Ok(HostClient { stream, write: Mutex::new(()), pending, next_id: AtomicU64::new(2), events: Mutex::new(events), hello })
+        let reply = match rx.recv_timeout(answer_within) {
+            Ok(Ok(Some(Frame::Res(r)))) => r,
+            Ok(Ok(_)) => return Err(ClientError::Io("the host did not answer the hello".into())),
+            Ok(Err(e)) => return Err(ClientError::Io(e.to_string())),
+            Err(_) => return Err(ClientError::Io("the host did not answer the hello in time".into())),
+        };
+        if !reply.ok {
+            return Err(ClientError::Rejected(reply.error.unwrap_or(ErrorBody { code: ErrorCode::Internal, message: "refused".into(), host_proto: None })));
+        }
+        let hello: HelloOk = serde_json::from_value(reply.data.unwrap_or_default()).map_err(|e| ClientError::Io(e.to_string()))?;
+        Ok(HostClient { write: Mutex::new(writer), pending, next_id: AtomicU64::new(2), events: Mutex::new(events), hello, _guard: guard })
     }
 
     /// The next pushed event. `Disconnected` means the connection to the host is gone. One reader at a time.
@@ -105,10 +140,7 @@ impl HostClient {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.pending.lock().unwrap().insert(id, tx);
-        {
-            let _one_at_a_time = self.write.lock().unwrap();
-            write_frame(&mut &*self.stream, &Frame::Req(Request { id, cmd }))
-        }.map_err(|e| ClientError::Io(e.to_string()))?;
+        write_frame(&mut *self.write.lock().unwrap(), &Frame::Req(Request { id, cmd })).map_err(|e| ClientError::Io(e.to_string()))?;
         rx.recv_timeout(Duration::from_secs(20)).map_err(|_| ClientError::Io("no answer from the host".into()))
     }
 

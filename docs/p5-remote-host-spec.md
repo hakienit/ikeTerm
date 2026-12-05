@@ -91,6 +91,18 @@ Ticket: IKE-155 (W0). Epic: IKE-105. Ngày: 2026-12-05. Trạng thái: spec đã
 - CI: job `host-binary` trên ba hệ điều hành (clippy `--no-default-features`, build release, chạy `version`, Linux kiểm `ldd` không có webkit/gtk, tải artifact `iketerm-host-<OS>`). Runner Linux của job này **không** cài thư viện giao diện.
 - Kiểm: `tests/host_process.rs` (`the_host_only_binary_is_started_by_a_client_and_answers_as_a_whole_host`, `the_proxy_joins_stdio_to_the_host_and_adds_the_token_itself`).
 
+## 5c. W2 đã làm (IKE-157, 2026-12-05)
+
+Quyết định của người dùng: W2 chỉ làm lõi Rust (chưa nối Tauri, HostLink hay giao diện: W3, W4); mất kết nối thì nối lại bước lùi 1s đến 30s, không bỏ cuộc, trừ lỗi dứt khoát.
+
+- `HostClient::over(reader, writer, guard, token, ...)` (`host/client.rs`): máy khách trên bất kỳ cặp luồng byte nào; kiểu cục bộ (socket) và kiểu SSH dùng chung một đường code `hello`. `guard` bị hủy cùng máy khách (tiến trình `ssh` bị kết thúc).
+- `host/remote.rs`: `HostSpec { destination, port, identity, host_path, ssh_command }` (không mật khẩu, không khóa riêng; `identity` là đường dẫn tệp khóa). `command()` dựng `ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 [-p] [-i ... -o IdentitiesOnly=yes] -- <đích> <iketerm-host> proxy`; **không bao giờ** có `StrictHostKeyChecking`. Đích có dạng tùy chọn (`-o...`), có khoảng trắng, `;`, `$(`... bị từ chối; đường dẫn `iketerm-host` chỉ nhận `A-Za-z0-9_./~-`.
+- `ssh_command` thay **nguyên cả lệnh** (chương trình và đối số), nên test chạy "host vòng" `iketerm-host proxy --data-dir D` giống nhau trên cả ba hệ điều hành, không cần sshd.
+- `connect(spec)`: `hello` không token (proxy điền). Lỗi dứt khoát (không thử lại): chương trình không chạy được, `proto` khác (báo "cài iketerm-host bản X ở máy đó"), `hello` bị từ chối, ssh nói `Permission denied`, `Host key verification failed`, `REMOTE HOST IDENTIFICATION HAS CHANGED`, `not found`. Còn lại (mạng rớt, hết thời gian) thì thử lại. Lỗi ssh trả về là 5 dòng stderr cuối, bỏ ký tự điều khiển, mỗi dòng tối đa 300 ký tự; không kèm lệnh hay biến môi trường.
+- `Remote::start(spec, on)`: vòng nối: `Connected` (rồi `Remote::client()` có máy khách để chủ xin `task.list`), `Host(event)` cho mọi push, `Lost`, `Retrying { attempt, seconds, error }`, `Failed(message)` khi dứt khoát. Chờ 1, 2, 4, 8, 16, 30, 30... giây. `stop()` kết thúc trong 0,5 giây; host từ xa vẫn chạy.
+- Kiểm: 7 test đơn vị (`host::remote`), 3 test tiến trình (`a_client_reaches_a_host_through_the_ssh_transport...`, `a_remote_connects_loses_the_host_and_connects_again`, `a_key_that_ssh_refuses_ends_the_tries...`).
+- Chưa làm (W4): đồng bộ lại thật từ `task.list` ở phía dùng; mất kết nối không có ở `LinkCore` cục bộ hôm nay (host cục bộ mất thì không nối lại).
+
 ## 6. Rủi ro và điều chưa biết
 
 - Tách host khỏi Tauri: đã đo (2026-12-05): `src/host` và `src/host_proto` không gọi `tauri` trực tiếp, chỉ dùng năm mô-đun còn lại của ứng dụng (`platform`, `pty`, `agents`, `accounts`, `adapter_hook`, tổng cộng khoảng 12 chỗ). Vì cùng một crate và `tauri` là phụ thuộc bắt buộc, một target `bin` link `iketerm_lib` vẫn kéo Tauri vào; cách rẻ nhất là một feature (`gui`, mặc định bật) đặt `tauri` và các mô-đun giao diện sau `cfg`, rồi build `iketerm-host` với `--no-default-features`. Chưa thử biên dịch: W1 bắt đầu bằng việc đó, và nếu một trong năm mô-đun kéo giao diện vào thì chia W1.

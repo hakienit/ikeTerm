@@ -142,6 +142,80 @@ fn the_proxy_joins_stdio_to_the_host_and_adds_the_token_itself() {
     stop(&d, &c, pid);
 }
 
+/// Phase 5: the Desktop's SSH transport, with `ssh` replaced by a loop-back (`sshCommand` runs `iketerm-host proxy` on this machine).
+fn loopback(d: &Path) -> iketerm_lib::host::remote::HostSpec {
+    iketerm_lib::host::remote::HostSpec {
+        ssh_command: Some(vec![env!("CARGO_BIN_EXE_iketerm-host").into(), "proxy".into(), "--data-dir".into(), d.to_string_lossy().into_owned()]),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_client_reaches_a_host_through_the_ssh_transport_and_the_command_goes_through() {
+    use iketerm_lib::host::remote;
+    let d = dir("sshconn");
+    let c = remote::connect(&loopback(&d), Duration::from_secs(20)).expect("the host answers through the proxy");
+    assert!(c.hello.caps.iter().any(|x| x == CAP_TASKS));
+    let list: ListOk = c.call(Command::List(Empty {})).unwrap();
+    assert!(list.sessions.is_empty());
+    let pid = c.hello.pid;
+    drop(c);
+    // the connection is gone, the host stays
+    let local = HostClient::connect(d.as_path()).expect("the host stays when the SSH connection ends");
+    assert_eq!(local.hello.pid, pid);
+    stop(&d, &local, pid);
+}
+
+#[test]
+fn a_remote_connects_loses_the_host_and_connects_again() {
+    use iketerm_lib::host::remote::{Remote, RemoteEvent};
+    let d = dir("sshremote");
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
+    let s = seen.clone();
+    let remote = Remote::start(
+        loopback(&d),
+        Arc::new(move |e| {
+            s.lock().unwrap().push(match e {
+                RemoteEvent::Connected => "connected".into(),
+                RemoteEvent::Lost => "lost".into(),
+                RemoteEvent::Retrying { .. } => "retrying".into(),
+                RemoteEvent::Failed(m) => format!("failed {m}"),
+                RemoteEvent::Host(_) => return,
+            })
+        }),
+    );
+    let count = |what: &str| seen.lock().unwrap().iter().filter(|x| x.as_str() == what).count();
+    wait_for(30, "the first connection", || count("connected") == 1);
+    let first = remote.client().expect("a client while connected").hello.pid;
+    // the host ends (a crash, a reboot): the Remote tells, and a new host answers through the same transport
+    remote.client().unwrap().request(Command::Shutdown(Shutdown { mode: ShutdownMode::Graceful })).unwrap();
+    wait_for(30, "the loss and a second connection", || count("lost") >= 1 && count("connected") == 2);
+    let second = remote.client().expect("a client again").hello.pid;
+    assert_ne!(first, second, "a new host: {:?}", seen.lock().unwrap());
+    remote.stop();
+    let local = HostClient::connect(d.as_path()).unwrap();
+    let pid = local.hello.pid;
+    stop(&d, &local, pid);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_key_that_ssh_refuses_ends_the_tries_with_what_ssh_said() {
+    use iketerm_lib::host::remote::{HostSpec, Remote, RemoteEvent};
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
+    let s = seen.clone();
+    let _remote = Remote::start(
+        HostSpec { ssh_command: Some(vec!["sh".into(), "-c".into(), "echo 'me@m: Permission denied (publickey).' >&2; exit 255".into()]), ..Default::default() },
+        Arc::new(move |e| {
+            if let RemoteEvent::Failed(m) = e {
+                s.lock().unwrap().push(m)
+            }
+        }),
+    );
+    wait_for(20, "the failure", || !seen.lock().unwrap().is_empty());
+    assert!(seen.lock().unwrap()[0].contains("Permission denied"), "{:?}", seen.lock().unwrap());
+}
+
 #[test]
 fn a_client_starts_a_host_process_that_keeps_a_session_after_the_client_is_gone() {
     let d = dir("keep");

@@ -1,0 +1,298 @@
+//! A host on another machine, reached over SSH (Phase 5, docs/p5-remote-host-spec.md 4.2): the child process `ssh ... iketerm-host proxy`
+//! carries the host protocol on its stdio (the proxy puts the token in, see `proxy`), and `Remote` keeps that connection: it tells when it is
+//! lost and connects again, for ever, with a growing wait.
+//!
+//! SSH does the authentication and the encryption; this code opens no port and keeps no password or key. `BatchMode=yes`: ssh never asks
+//! anything, so a key must work without a prompt (ssh-agent or a key file), and a host key it does not know is refused (run `ssh` once by hand).
+use super::client::{ClientError, HostClient};
+use crate::host_proto::*;
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command as Proc, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// One remote host as the Desktop keeps it. No password, no key itself: `identity` is the path of a key file.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HostSpec {
+    /// `user@machine` (or an alias of `~/.ssh/config`).
+    pub destination: String,
+    pub port: Option<u16>,
+    /// A key file for `ssh -i`.
+    pub identity: Option<String>,
+    /// Where `iketerm-host` is on the remote machine; `iketerm-host` (the remote PATH) when none.
+    pub host_path: Option<String>,
+    /// Replaces the whole `ssh ...` command (program and arguments), as a test does with a loop-back to this machine. None: ssh.
+    pub ssh_command: Option<Vec<String>>,
+}
+
+/// Why a connection could not be made, and whether trying again can help.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoteError {
+    pub retry: bool,
+    pub message: String,
+}
+
+fn fatal(message: impl Into<String>) -> RemoteError {
+    RemoteError { retry: false, message: message.into() }
+}
+
+const DEFAULT_HOST: &str = "iketerm-host";
+
+/// The command that reaches the host: `ssh` with options that never ask and never relax the host key check, then the remote command. What is not
+/// safe to hand to `ssh` as an argument (a destination that looks like an option, a path with a space) is refused here.
+pub fn command(spec: &HostSpec) -> Result<Vec<String>, RemoteError> {
+    if let Some(c) = &spec.ssh_command {
+        return if c.is_empty() { Err(fatal("sshCommand is empty")) } else { Ok(c.clone()) };
+    }
+    let d = spec.destination.as_str();
+    if d.is_empty() || d.len() > 255 || d.starts_with('-') || !d.chars().all(|c| c.is_ascii_alphanumeric() || "@._-:[]%".contains(c)) {
+        return Err(fatal(format!("not a destination for ssh: {d:?} (use user@machine)")));
+    }
+    let path = spec.host_path.as_deref().unwrap_or(DEFAULT_HOST);
+    if path.is_empty() || path.len() > 200 || !path.chars().all(|c| c.is_ascii_alphanumeric() || "_./~-".contains(c)) {
+        return Err(fatal(format!("not a path for iketerm-host on the remote machine: {path:?}")));
+    }
+    let mut a: Vec<String> = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"].map(String::from).into();
+    if let Some(p) = spec.port {
+        a.extend(["-p".into(), p.to_string()]);
+    }
+    if let Some(i) = &spec.identity {
+        if i.is_empty() || i.starts_with('-') || i.chars().any(char::is_control) {
+            return Err(fatal("not a key file path"));
+        }
+        a.extend(["-i".into(), i.clone(), "-o".into(), "IdentitiesOnly=yes".into()]);
+    }
+    a.extend(["--".into(), d.into(), path.into(), "proxy".into()]);
+    Ok(a)
+}
+
+/// The child of an SSH connection: ended and reaped when the connection is dropped.
+struct Ssh(Child);
+
+impl Drop for Ssh {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Whether what ssh said means trying again will not help: a key refused, a host key that is wrong or unknown, no `iketerm-host` there.
+fn says_never(stderr: &str) -> bool {
+    ["Permission denied", "Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED", "Too many authentication failures", "not found"].iter().any(|m| stderr.contains(m))
+}
+
+/// The last lines ssh wrote, one line of at most 300 characters each and nothing but text. Never the command line or the environment.
+fn tidy(lines: &VecDeque<String>) -> String {
+    lines.iter().map(|l| l.chars().filter(|c| !c.is_control()).take(300).collect::<String>()).filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join(" | ")
+}
+
+fn proto_message(host_proto: Option<u32>) -> String {
+    format!(
+        "the iketerm-host on that machine speaks protocol {}, this ikeTerm speaks {PROTO}: install iketerm-host {} there",
+        host_proto.map_or("?".into(), |p| p.to_string()),
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// Connects to the host of `spec` and says `hello`; the host starts on the remote machine when none runs (that is `proxy`'s work).
+pub fn connect(spec: &HostSpec, answer_within: Duration) -> Result<HostClient, RemoteError> {
+    let argv = command(spec)?;
+    let mut cmd = Proc::new(&argv[0]);
+    cmd.args(&argv[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut child = cmd.spawn().map_err(|e| fatal(format!("cannot run {}: {e}", argv[0])))?;
+    let (stdin, stdout, stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let said = Arc::new(Mutex::new(VecDeque::<String>::new()));
+    let said2 = said.clone();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let mut l = said2.lock().unwrap();
+            if l.len() == 5 {
+                l.pop_front();
+            }
+            l.push_back(line);
+        }
+    });
+    let result = HostClient::over(Box::new(stdout), Box::new(stdin), Box::new(Ssh(child)), String::new(), answer_within, CLIENT_DESKTOP);
+    match result {
+        Ok(c) => Ok(c),
+        Err(e) => {
+            // the guard is gone with the error: the child is ended, so stderr is at its end
+            let _ = reader.join();
+            let said = tidy(&said.lock().unwrap());
+            Err(match e {
+                ClientError::Rejected(ErrorBody { code: ErrorCode::ProtoMismatch, host_proto, .. }) => fatal(proto_message(host_proto)),
+                ClientError::Rejected(b) | ClientError::Failed(b) => fatal(b.message),
+                ClientError::NoHost(m) | ClientError::Io(m) => {
+                    RemoteError { retry: !says_never(&said), message: if said.is_empty() { m } else { said } }
+                }
+            })
+        }
+    }
+}
+
+/// How long to wait before attempt `n` (0 is the first retry): 1, 2, 4, 8, 16, then 30 seconds.
+pub fn backoff(n: u32) -> u64 {
+    (1u64 << n.min(5)).min(30)
+}
+
+/// What a `Remote` tells.
+pub enum RemoteEvent {
+    /// Connected (again): `Remote::client` has the client, so the owner can ask for what it missed (`task.list`, the event log).
+    Connected,
+    /// What the host pushes: output, task events.
+    Host(Event),
+    /// The connection ended; the next try comes after the wait.
+    Lost,
+    /// A try failed: the wait before the next, and why.
+    Retrying { attempt: u32, seconds: u64, error: String },
+    /// A try failed for good (key refused, wrong protocol, no `iketerm-host` there): no more tries.
+    Failed(String),
+}
+
+/// The connection to one remote host, kept up: connects, forwards what the host pushes, reconnects when it is lost.
+pub struct Remote {
+    client: Arc<Mutex<Option<Arc<HostClient>>>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Remote {
+    pub fn start(spec: HostSpec, on: Arc<dyn Fn(RemoteEvent) + Send + Sync>) -> Remote {
+        let client: Arc<Mutex<Option<Arc<HostClient>>>> = Arc::new(Mutex::new(None));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (slot, stopped) = (client.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let mut attempt = 0u32;
+            let wait = |seconds: u64| {
+                for _ in 0..seconds * 10 {
+                    if stopped.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            };
+            while !stopped.load(Ordering::Relaxed) {
+                match connect(&spec, Duration::from_secs(30)) {
+                    Ok(c) => {
+                        attempt = 0;
+                        let c = Arc::new(c);
+                        *slot.lock().unwrap() = Some(c.clone());
+                        on(RemoteEvent::Connected);
+                        loop {
+                            match c.recv_event(Duration::from_millis(500)) {
+                                Ok(e) => on(RemoteEvent::Host(e)),
+                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !stopped.load(Ordering::Relaxed) => {}
+                                Err(_) => break,
+                            }
+                        }
+                        *slot.lock().unwrap() = None;
+                        if stopped.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        on(RemoteEvent::Lost);
+                        wait(backoff(0));
+                    }
+                    Err(e) if !e.retry => return on(RemoteEvent::Failed(e.message)),
+                    Err(e) => {
+                        let seconds = backoff(attempt);
+                        attempt += 1;
+                        on(RemoteEvent::Retrying { attempt, seconds, error: e.message });
+                        wait(seconds);
+                    }
+                }
+            }
+        });
+        Remote { client, stop }
+    }
+
+    /// The connection now, none while it is lost.
+    pub fn client(&self) -> Option<Arc<HostClient>> {
+        self.client.lock().unwrap().clone()
+    }
+
+    /// Ends the connection and the tries (within half a second); the host on the remote machine goes on.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Remote {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(d: &str) -> HostSpec {
+        HostSpec { destination: d.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn the_ssh_command_never_asks_and_never_relaxes_the_host_key_check() {
+        let a = command(&HostSpec { port: Some(2222), identity: Some("/home/me/.ssh/id_ed25519".into()), host_path: Some("~/bin/iketerm-host".into()), ..spec("me@build.example") }).unwrap();
+        assert_eq!(a[0], "ssh");
+        assert!(a.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
+        assert!(a.windows(2).any(|w| w == ["-p", "2222"]));
+        assert!(a.windows(2).any(|w| w == ["-i", "/home/me/.ssh/id_ed25519"]));
+        assert!(!a.iter().any(|x| x.contains("StrictHostKeyChecking")), "{a:?}");
+        // the destination follows `--`, and the remote command ends the line
+        assert_eq!(&a[a.len() - 4..], ["--", "me@build.example", "~/bin/iketerm-host", "proxy"]);
+        assert_eq!(command(&spec("me@m")).unwrap().last().map(String::as_str), Some("proxy"));
+        assert!(command(&spec("me@m")).unwrap().contains(&"iketerm-host".to_string()));
+    }
+
+    #[test]
+    fn what_ssh_would_take_for_an_option_or_a_second_command_is_refused() {
+        for d in ["", "-oProxyCommand=evil", "a b", "me@m;rm -rf ~", "me@m\nx", "$(x)"] {
+            assert!(command(&spec(d)).is_err(), "{d:?}");
+        }
+        for p in ["", "iketerm host", "x;y", "$(x)", "a\nb"] {
+            assert!(command(&HostSpec { host_path: Some(p.into()), ..spec("me@m") }).is_err(), "{p:?}");
+        }
+        assert!(command(&HostSpec { identity: Some("-oX".into()), ..spec("me@m") }).is_err());
+        assert!(command(&HostSpec { ssh_command: Some(vec![]), ..spec("me@m") }).is_err());
+    }
+
+    #[test]
+    fn an_ssh_command_replaces_the_whole_command_as_it_is() {
+        let c = vec!["/x/iketerm-host".to_string(), "proxy".into(), "--data-dir".into(), "/d".into()];
+        assert_eq!(command(&HostSpec { ssh_command: Some(c.clone()), ..Default::default() }).unwrap(), c);
+    }
+
+    #[test]
+    fn the_wait_between_tries_grows_to_thirty_seconds_and_stays() {
+        assert_eq!((0..9).map(backoff).collect::<Vec<_>>(), [1, 2, 4, 8, 16, 30, 30, 30, 30]);
+    }
+
+    #[test]
+    fn a_refused_key_or_host_key_is_for_good_a_dropped_network_is_not() {
+        assert!(says_never("me@m: Permission denied (publickey)."));
+        assert!(says_never("Host key verification failed."));
+        assert!(says_never("bash: iketerm-host: command not found"));
+        assert!(!says_never("ssh: connect to host m port 22: Connection timed out"));
+        assert!(!says_never("Connection closed by 10.0.0.1 port 22"));
+    }
+
+    #[test]
+    fn what_ssh_said_is_text_in_short_lines_and_at_most_the_last_five() {
+        let lines: VecDeque<String> = ["a\x1b[31mb".to_string(), "x".repeat(400), "".into()].into();
+        let t = tidy(&lines);
+        assert!(t.starts_with("a[31mb | xxx") && !t.contains('\x1b') && t.len() < 320, "{t}");
+    }
+
+    #[test]
+    fn a_command_that_cannot_run_is_for_good() {
+        let e = connect(&HostSpec { ssh_command: Some(vec!["/no/such/ssh-program".into()]), ..Default::default() }, Duration::from_secs(2)).err().unwrap();
+        assert!(!e.retry && e.message.contains("cannot run"), "{e:?}");
+    }
+}
