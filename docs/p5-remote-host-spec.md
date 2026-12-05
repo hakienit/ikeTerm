@@ -82,6 +82,15 @@ Ticket: IKE-155 (W0). Epic: IKE-105. Ngày: 2026-12-05. Trạng thái: spec đã
 | W6 | Kiểm ba hệ điều hành: `e2e-real` với host vòng, tài liệu, HANDOFF | W5 |
 | QA | Một vòng: xem xét độc lập, bảo mật, một lần ssh thật qua `localhost`, một lần chạy Claude thật qua host vòng | W6 |
 
+## 5b. W1 đã làm (IKE-156, 2026-12-05)
+
+- Cách tách: feature `gui` (mặc định bật) trong `src-tauri/Cargo.toml` đặt `tauri` và các plugin thành phụ thuộc tùy chọn; mô-đun giao diện (`pty_host`, `claude`, `git`, `monitor`, `browser`, `usage`...) và các hàm nhận `AppHandle` nằm sau `#[cfg(feature = "gui")]`. Host (`host`, `host_proto`) không đổi. Build host: `cargo build --release --no-default-features --bin iketerm-host`; bản ứng dụng (`iketerm`) có `required-features = ["gui"]`.
+- `iketerm-host run [--data-dir D] [--resident]` (cũng nhận `--host` để `ensure_host` khởi động được), `proxy [--data-dir D]`, `version`. Thư mục dữ liệu mặc định: `~/.iketerm`.
+- `proxy`: `ensure_host` (khởi động host nếu chưa chạy), đọc khung đầu từ stdin (phải là `hello`), **thay token bằng token của `host.json` trên máy này**, rồi chép byte hai chiều; một bên đóng thì tiến trình thoát, host vẫn chạy. Mã nguồn: `src/host/proxy.rs`.
+- Không có trong `iketerm-host`: hook tương tác của Claude (`adapter_hook`, `primary`) vì host từ xa chỉ chạy agent headless.
+- CI: job `host-binary` trên ba hệ điều hành (clippy `--no-default-features`, build release, chạy `version`, Linux kiểm `ldd` không có webkit/gtk, tải artifact `iketerm-host-<OS>`). Runner Linux của job này **không** cài thư viện giao diện.
+- Kiểm: `tests/host_process.rs` (`the_host_only_binary_is_started_by_a_client_and_answers_as_a_whole_host`, `the_proxy_joins_stdio_to_the_host_and_adds_the_token_itself`).
+
 ## 6. Rủi ro và điều chưa biết
 
 - Tách host khỏi Tauri: đã đo (2026-12-05): `src/host` và `src/host_proto` không gọi `tauri` trực tiếp, chỉ dùng năm mô-đun còn lại của ứng dụng (`platform`, `pty`, `agents`, `accounts`, `adapter_hook`, tổng cộng khoảng 12 chỗ). Vì cùng một crate và `tauri` là phụ thuộc bắt buộc, một target `bin` link `iketerm_lib` vẫn kéo Tauri vào; cách rẻ nhất là một feature (`gui`, mặc định bật) đặt `tauri` và các mô-đun giao diện sau `cfg`, rồi build `iketerm-host` với `--no-default-features`. Chưa thử biên dịch: W1 bắt đầu bằng việc đó, và nếu một trong năm mô-đun kéo giao diện vào thì chia W1.

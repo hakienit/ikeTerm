@@ -58,3 +58,42 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e
+
+  # iketerm-host (Phase 5, docs/p5-remote-host-spec.md): the host alone, with no Tauri and no GUI libraries, for a machine that has no screen.
+  # The Linux runner here has no webkit or GTK installed on purpose: the build proves the host needs none.
+  host-binary:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: host-only
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --no-default-features --lib --bin iketerm-host -- -D warnings
+      - run: cargo build --manifest-path src-tauri/Cargo.toml --release --no-default-features --bin iketerm-host
+        timeout-minutes: 15
+      - name: It runs, and links no GUI library (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          src-tauri/target/release/iketerm-host version
+          if ldd src-tauri/target/release/iketerm-host | grep -Ei 'webkit|gtk|soup|javascriptcore'; then
+            echo "iketerm-host links a GUI library"; exit 1
+          fi
+      - name: It runs
+        if: runner.os != 'Linux'
+        shell: bash
+        run: src-tauri/target/release/iketerm-host version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iketerm-host-${{ runner.os }}
+          path: src-tauri/target/release/iketerm-host${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+          retention-days: 14

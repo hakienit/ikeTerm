@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
 
+#[cfg(feature = "gui")]
 use tauri::{AppHandle, Manager, State};
 
 pub(crate) fn default_shell() -> String {
@@ -33,6 +34,7 @@ pub fn login_path() -> Option<&'static str> {
         .as_deref()
 }
 
+#[cfg(feature = "gui")]
 /// `command` with Settings' default arguments added, and the variables to set, when it starts Claude Code. Other commands are left alone.
 fn claude_launch(command: &[String], args: &[String], env: &std::collections::BTreeMap<String, String>) -> (Vec<String>, Vec<(String, String)>) {
     if !crate::claude::is_claude_command(command) {
@@ -55,6 +57,7 @@ pub struct Launch {
     pub env_remove: Vec<String>,
 }
 
+#[cfg(feature = "gui")]
 /// The environment changes of a terminal. `inherited` is the names in the starting process's environment.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn launch_env(
@@ -97,6 +100,7 @@ pub(crate) fn launch_env(
     (set, remove)
 }
 
+#[cfg(feature = "gui")]
 pub(crate) fn build_launch(app: &AppHandle, command: &[String], cwd: Option<String>, config_dir: Option<String>, primary: Option<String>) -> Result<Launch, String> {
     let config = crate::config::load_config(app.clone());
     // A tab of another Claude account: checked before anything starts. None runs with the system account.
@@ -131,6 +135,7 @@ pub(crate) fn build_launch(app: &AppHandle, command: &[String], cwd: Option<Stri
     Ok(Launch { argv, cwd, env, env_remove })
 }
 
+#[cfg(feature = "gui")]
 /// Starts `command`, or the default shell when it is empty, in `cwd` (home when unset), as a session of the ikeTerm host. Output goes
 /// out as `pty-data:<id>`, and `pty-exit:<id>` fires when the process ends. The caller picks `id`, so it can listen before the first byte
 /// arrives. Returns the process id, which is also the pid in `~/.claude/sessions` for a `claude` tab. With no host it fails with the reason.
@@ -152,16 +157,19 @@ pub fn pty_spawn(
     core.spawn(&id, cols, rows, &build_launch(&app, &command, cwd, config_dir, primary)?)
 }
 
+#[cfg(feature = "gui")]
 #[tauri::command]
 pub fn pty_write(link: State<crate::pty_host::HostLink>, id: String, data: String) -> Result<(), String> {
     link.connected()?.write(&id, &data)
 }
 
+#[cfg(feature = "gui")]
 #[tauri::command]
 pub fn pty_resize(link: State<crate::pty_host::HostLink>, id: String, cols: u16, rows: u16) -> Result<(), String> {
     link.connected()?.resize(&id, cols, rows)
 }
 
+#[cfg(feature = "gui")]
 /// Unknown ids are a no-op, so a kill that races a spawn is safe. With no host there is nothing to stop.
 #[tauri::command]
 pub fn pty_kill(link: State<crate::pty_host::HostLink>, id: String) {

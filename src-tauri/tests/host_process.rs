@@ -96,6 +96,52 @@ fn stop(d: &Path, c: &HostClient, pid: u32) {
     let _ = std::fs::remove_dir_all(d);
 }
 
+/// The host-only binary of Phase 5 (`iketerm-host`, no Tauri when built without `gui`): a client starts it the way it starts the app's, and it
+/// answers `hello` as a full host: Tasks, runtimes and workflows included.
+#[test]
+fn the_host_only_binary_is_started_by_a_client_and_answers_as_a_whole_host() {
+    let exe = env!("CARGO_BIN_EXE_iketerm-host");
+    let d = dir("hostbin");
+    let c = ensure_host(&d, Path::new(exe)).expect("iketerm-host starts and answers");
+    assert_ne!(c.hello.pid, std::process::id(), "the host is its own process");
+    for cap in [CAP_RUNTIME, CAP_TASKS, CAP_WORKFLOWS] {
+        assert!(c.hello.caps.iter().any(|x| x == cap), "no {cap} in {:?}", c.hello.caps);
+    }
+    let pid = c.hello.pid;
+    stop(&d, &c, pid);
+    // and its own words: a version, and a usage line for anything else
+    let v = Proc::new(exe).arg("version").output().unwrap();
+    assert!(v.status.success() && String::from_utf8_lossy(&v.stdout).trim() == env!("CARGO_PKG_VERSION"));
+    assert_eq!(Proc::new(exe).arg("nope").output().unwrap().status.code(), Some(2));
+}
+
+/// `iketerm-host proxy`: the stdio of the process is a connection to the host of the folder, started when none runs. The Desktop's hello has no token;
+/// the proxy puts the host's in, and the token is not in anything that came back.
+#[test]
+fn the_proxy_joins_stdio_to_the_host_and_adds_the_token_itself() {
+    use std::process::Stdio;
+    let exe = env!("CARGO_BIN_EXE_iketerm-host");
+    let d = dir("proxy");
+    let mut p = Proc::new(exe).arg("proxy").arg("--data-dir").arg(d.as_path()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let (mut input, mut output) = (p.stdin.take().unwrap(), p.stdout.take().unwrap());
+    let hello = |id| Frame::Req(Request { id, cmd: Command::Hello(Hello { proto: PROTO, token: String::new(), client: "desktop".into(), version: "test".into() }) });
+    write_frame(&mut input, &hello(1)).unwrap();
+    let Some(Frame::Res(r)) = read_frame(&mut output).unwrap() else { panic!("no answer to the hello") };
+    assert!(r.ok, "{:?}", r.error);
+    let hello_ok: HelloOk = serde_json::from_value(r.data.unwrap()).unwrap();
+    assert!(hello_ok.caps.iter().any(|c| c == CAP_TASKS));
+    // a second command goes through as bytes
+    write_frame(&mut input, &Frame::Req(Request { id: 2, cmd: Command::List(Empty {}) })).unwrap();
+    let Some(Frame::Res(r)) = read_frame(&mut output).unwrap() else { panic!("no answer to the list") };
+    assert!(r.ok && r.id == 2, "{r:?}");
+    // the Desktop hangs up: the proxy ends, the host it started stays
+    drop(input);
+    assert!(p.wait().unwrap().success());
+    let c = HostClient::connect(d.as_path()).expect("the host the proxy started is still there");
+    let pid = c.hello.pid;
+    stop(&d, &c, pid);
+}
+
 #[test]
 fn a_client_starts_a_host_process_that_keeps_a_session_after_the_client_is_gone() {
     let d = dir("keep");

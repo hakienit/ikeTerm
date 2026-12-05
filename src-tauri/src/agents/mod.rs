@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "gui")]
 use tauri::AppHandle;
 
 use crate::platform::Awake;
@@ -75,6 +76,7 @@ pub(crate) fn project_dirs(projects: &Path) -> Vec<std::path::PathBuf> {
     fs::read_dir(projects).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default()
 }
 
+#[cfg(feature = "gui")]
 /// Session info for each tab process id. Pids without a live session are left out. Claude writes the session id
 /// before the first message, but the transcript only after it, and `--resume` fails without a transcript.
 /// So an id without a transcript is reported as no id.
@@ -236,6 +238,7 @@ fn past_sessions_all(projects: &[std::path::PathBuf], cwd: &str, skip: &[String]
     all
 }
 
+#[cfg(feature = "gui")]
 /// Claude sessions that ran in folder `cwd` and are not open now, to resume with `claude --resume <id>`.
 #[tauri::command(async)]
 pub fn past_sessions_in(app: AppHandle, cwd: String, open: Vec<String>) -> Result<Vec<PastSession>, String> {
@@ -265,6 +268,7 @@ fn trash_session(projects: &[std::path::PathBuf], cwd: &str, id: &str, trash: &P
     Ok(moved)
 }
 
+#[cfg(feature = "gui")]
 /// Deletes a past session to the Trash (macOS), or to ikeTerm's own `trash` folder elsewhere, so it can be put back.
 #[tauri::command(async)]
 pub fn session_trash(app: AppHandle, cwd: String, session_id: String) -> Result<(), String> {
@@ -281,6 +285,7 @@ pub fn session_trash(app: AppHandle, cwd: String, session_id: String) -> Result<
     }
 }
 
+#[cfg(feature = "gui")]
 #[tauri::command(async)]
 pub fn session_search(app: AppHandle, session_ids: Vec<String>, query: String) -> Result<Vec<SessionHit>, String> {
     Ok(crate::accounts::projects_dirs(&app)?.iter().flat_map(|p| search_sessions(p, &session_ids, &query)).collect())
@@ -289,6 +294,7 @@ pub fn session_search(app: AppHandle, session_ids: Vec<String>, query: String) -
 static AWAKE: Mutex<Option<Awake>> = Mutex::new(None);
 
 /// Keeps the machine awake while an agent works. Dropping the guard lets it sleep again.
+#[cfg(feature = "gui")]
 #[tauri::command]
 pub fn keep_awake(on: bool) {
     let mut awake = AWAKE.lock().unwrap();

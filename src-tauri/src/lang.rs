@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static ENGLISH: AtomicBool = AtomicBool::new(false);
 
 /// The UI sends its language at startup and on every change, so error messages match it.
+#[cfg(feature = "gui")]
 #[tauri::command]
 pub fn set_lang(lang: String) {
     ENGLISH.store(lang == "en", Ordering::Relaxed);

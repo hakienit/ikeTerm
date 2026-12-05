@@ -11,6 +11,7 @@ pub mod server;
 pub mod eventlog;
 pub mod grant;
 pub mod plan;
+pub mod proxy;
 pub mod workflow;
 pub mod steprun;
 pub mod replay;

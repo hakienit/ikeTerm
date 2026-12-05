@@ -1,37 +1,101 @@
+// Without `gui` this crate is the host only (`iketerm-host`): what only the app calls is then dead code, and stays for the app.
+#![cfg_attr(not(feature = "gui"), allow(dead_code))]
+
 mod accounts;
+#[cfg(feature = "gui")]
 mod activity;
 mod adapter_hook;
 mod agents;
+#[cfg(feature = "gui")]
 mod browser;
+#[cfg(feature = "gui")]
 mod claude;
+#[cfg(feature = "gui")]
 mod claude_admin;
+#[cfg(feature = "gui")]
 mod config;
+#[cfg(feature = "gui")]
 mod bridge;
 // Used from the host (W2 and later); until then nothing calls it outside its tests.
 // The host and its protocol are used by the `--host` process and, from W5, the Desktop; `pub` so the process tests can reach them.
 pub mod host;
 pub mod host_proto;
+#[cfg(feature = "gui")]
 pub mod pty_host;
+#[cfg(feature = "gui")]
 mod dock;
+#[cfg(feature = "gui")]
 mod git;
 mod lang;
+#[cfg(feature = "gui")]
 mod jobs;
+#[cfg(feature = "gui")]
 mod library;
+#[cfg(feature = "gui")]
 mod monitor;
+#[cfg(feature = "gui")]
 mod open;
+#[cfg(feature = "gui")]
 mod device_import;
 mod platform;
+#[cfg(feature = "gui")]
 mod primary;
 pub mod pty;
+#[cfg(feature = "gui")]
 mod quota;
+#[cfg(feature = "gui")]
 mod shell;
+#[cfg(feature = "gui")]
 mod state;
+#[cfg(feature = "gui")]
 mod usage;
 
+#[cfg(feature = "gui")]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+#[cfg(feature = "gui")]
 use tauri::Emitter;
 
+/// What `iketerm-host` does (no GUI): `run [--data-dir <dir>] ...` is the host in this process, as `iketerm --host` is; `proxy` joins stdio to
+/// the host of this machine (started when none runs); `version` prints the version. Its exit code. The data folder is `--data-dir`, else `~/.iketerm`.
+pub fn host_cli(args: Vec<String>) -> i32 {
+    let dir = || {
+        args.iter().position(|a| a == "--data-dir").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from).or_else(|| {
+            std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| std::path::PathBuf::from(h).join(".iketerm"))
+        })
+    };
+    match args.first().map(String::as_str) {
+        // `--host` too: `ensure_host` starts any binary as `<exe> --host --data-dir <dir>`
+        Some("run" | "--host") => {
+            let mut rest = args[1..].to_vec();
+            if !rest.iter().any(|a| a == "--data-dir") {
+                let Some(d) = dir() else {
+                    eprintln!("host: no --data-dir and no home folder");
+                    return 2;
+                };
+                rest.extend(["--data-dir".into(), d.to_string_lossy().into_owned()]);
+            }
+            host::run_cli(&rest)
+        }
+        Some("proxy") => match (dir(), std::env::current_exe()) {
+            (Some(d), Ok(exe)) => host::proxy::run(&d, &exe),
+            _ => {
+                eprintln!("proxy: no --data-dir and no home folder");
+                2
+            }
+        },
+        Some("version") => {
+            println!("{}", env!("CARGO_PKG_VERSION"));
+            0
+        }
+        _ => {
+            eprintln!("usage: iketerm-host run [--data-dir <dir>] [--resident] | proxy [--data-dir <dir>] | version");
+            2
+        }
+    }
+}
+
 /// ikeTerm's binary run as a hook by a Claude tab (see `primary`): its exit code, or None to start the app.
+#[cfg(feature = "gui")]
 pub fn cli() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--host") {
@@ -46,12 +110,13 @@ pub fn cli() -> Option<i32> {
 /// The browser arguments of WebView2 when WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS is set: WebView2 drops the variable
 /// once the app passes its own arguments (wry always does), and msedgedriver asks for remote debugging through it.
 /// wry's defaults are kept. Every webview gets the same string: WebView2 refuses differing arguments on one data folder.
-#[cfg(windows)]
+#[cfg(all(feature = "gui", windows))]
 pub(crate) fn webview2_args() -> Option<String> {
     let extra = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok().filter(|a| !a.trim().is_empty())?;
     Some(format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required {extra}"))
 }
 
+#[cfg(feature = "gui")]
 fn context() -> tauri::Context<tauri::Wry> {
     #[allow(unused_mut)]
     let mut ctx = tauri::generate_context!();
@@ -64,6 +129,7 @@ fn context() -> tauri::Context<tauri::Wry> {
     ctx
 }
 
+#[cfg(feature = "gui")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Release builds abort on panic and are stripped: keep the panic message and its source line.

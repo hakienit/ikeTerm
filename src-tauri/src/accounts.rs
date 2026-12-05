@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "gui")]
 use tauri::{AppHandle, Manager};
 
 /// Claude Code config dirs ikeTerm reads: the system account's ~/.claude, then each profile saved in
@@ -75,6 +76,7 @@ pub(crate) fn projects_of(dirs: &[PathBuf]) -> Vec<PathBuf> {
     dirs.iter().map(|d| d.join("projects")).filter(|p| seen.insert(fs::canonicalize(p).unwrap_or_else(|_| p.clone()))).collect()
 }
 
+#[cfg(feature = "gui")]
 pub fn projects_dirs(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
     Ok(projects_of(&claude_dirs(app)?))
 }
@@ -88,11 +90,13 @@ pub fn launch_config_dir(is_claude: bool, enabled: bool, chosen: Option<&str>, d
     }
 }
 
+#[cfg(feature = "gui")]
 /// "ikeTerm Dev": the build for working on ikeTerm itself, which only uses the system account.
 pub fn is_dev_app(app: &AppHandle) -> bool {
     app.config().identifier.ends_with(".dev")
 }
 
+#[cfg(feature = "gui")]
 /// Adds an empty account. The page then opens a tab that runs `claude auth login --claudeai` in it.
 #[tauri::command(async)]
 pub fn account_add(app: AppHandle) -> Result<String, String> {
@@ -104,15 +108,18 @@ pub fn account_add(app: AppHandle) -> Result<String, String> {
     Ok(new_profile(&profiles_dir(&app)?, &format!("{nanos:x}"), &system)?.display().to_string())
 }
 
+#[cfg(feature = "gui")]
 /// Where ikeTerm keeps copied Claude profiles: `~/.iketerm/claude-profiles` (`~/.iketerm-dev/…` for a debug build).
 pub fn profiles_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::state::data_dir(app)?.join("claude-profiles"))
 }
 
+#[cfg(feature = "gui")]
 pub fn claude_dirs(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
     Ok(config_dirs(&app.path().home_dir().map_err(|e| e.to_string())?, &profiles_dir(app)?))
 }
 
+#[cfg(feature = "gui")]
 /// Transcript folders of every account: `<config dir>/projects/<project>`.
 pub fn all_project_dirs(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
     Ok(projects_dirs(app)?.iter().flat_map(|p| crate::agents::project_dirs(p)).collect())
@@ -181,6 +188,7 @@ fn list_accounts(home: &Path, saved: &Path) -> Vec<Account> {
     out
 }
 
+#[cfg(feature = "gui")]
 /// Accounts for the Settings page.
 #[tauri::command(async)]
 pub fn claude_accounts(app: AppHandle) -> Result<Vec<Account>, String> {
