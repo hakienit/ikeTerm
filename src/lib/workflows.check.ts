@@ -1,11 +1,14 @@
 // Run: node --experimental-strip-types src/lib/workflows.check.ts
 import {
   agentsFor,
+  applyHostRunEvent,
   applyRunEvent,
   DEFAULT_RUN_SETTINGS,
   currentStage,
   hostImport,
   levelOf,
+  mergeRuns,
+  runKey,
   parseRunSettings,
   progress,
   rolesOf,
@@ -255,5 +258,45 @@ eq(levelOf({ mode: "plan", allow: ["Read"] }), "custom", "another mode");
 eq(levelOf({ mode: "acceptEdits", allow: ["Bash"] }), "custom", "a bare Bash is not a list of commands");
 eq(levelOf({ mode: "acceptEdits", allow: ["Bash(ls)"], deny: ["WebFetch"] }), "custom", "a deny beside the commands");
 eq(levelOf({ allow: ["Read"] }), "custom", "some allow only");
+
+// Several hosts: a run id is only unique within a host, so a run is keyed by both and lists merge newest first
+{
+  const run = (id: string, at: string): WorkflowRun => ({
+    id,
+    workflowId: "w",
+    name: id,
+    taskId: "t",
+    state: "running",
+    ticket: "",
+    createdAt: at,
+    decidedBy: "",
+    trace: {},
+    stages: [],
+  });
+  eq(runKey("h1", "wr-1"), "h1/wr-1", "run key");
+  eq(runKey("local", "wr-1") !== runKey("h1", "wr-1"), true, "the same id on two hosts is two runs");
+  const by = { local: [run("wr-1", "2026-12-05T10:00:00Z"), run("wr-0", "2026-12-05T08:00:00Z")], h1: [run("wr-1", "2026-12-05T09:00:00Z")] };
+  eq(
+    mergeRuns(by, ["local", "h1"]).map((r) => runKey(r.hostId, r.id)),
+    ["local/wr-1", "h1/wr-1", "local/wr-0"],
+    "newest first, each with its host",
+  );
+  eq(
+    mergeRuns({ local: [run("a", "t")], h1: [run("a", "t")] }, ["local", "h1"]).map((r) => r.hostId),
+    ["local", "h1"],
+    "equal times keep the host order",
+  );
+  eq(mergeRuns({}, ["local"]), [], "no runs");
+  // an event changes only the host it is from; a kind that is no run's changes nothing (the same object back)
+  const after = applyHostRunEvent(by, "h1", { kind: "wfrun.updated", run: { ...run("wr-1", "2026-12-05T09:00:00Z"), state: "done" } });
+  eq(after.h1[0].state, "done", "the remote run is updated");
+  eq(after.local, by.local, "this machine's runs are untouched");
+  eq(applyHostRunEvent(by, "h1", { kind: "gate.created" }) === by, true, "not a run event");
+  eq(
+    applyHostRunEvent({}, "h2", { kind: "wfrun.created", run: run("x", "t") }).h2.map((r) => r.id),
+    ["x"],
+    "a first run of a host",
+  );
+}
 
 console.log("workflows.check: ok");

@@ -1,6 +1,9 @@
 // The remote hosts the user adds in Settings (Phase 5 W3, docs/p5-remote-host-spec.md 4.3): their shapes, the checks the form makes (the same as
 // the Rust side's, which has the last word), and the line to run by hand when ssh does not know the machine yet. Pure code: remoteHosts.check.ts.
 
+/** Fired on `window` when the list of hosts changed, so a screen that shows their runs reads it again. */
+export const HOSTS_CHANGED = "iketerm:hosts-changed";
+
 /** A host as the Desktop keeps it: no password, no key, only the path of a key file. */
 export type RemoteHost = { id: string; name: string; destination: string; port?: number; identity?: string; hostPath?: string };
 

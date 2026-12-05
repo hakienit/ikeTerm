@@ -476,6 +476,89 @@ test("Settings > Remote hosts: add with checks, test the connection, the first-c
   expect((await callsTo(page, "remote_host_delete")).at(-1)!.args.id).toBe("h3");
 });
 
+test("Agents, Quy trình: two hosts, runs keyed by host, a remote run started in a typed folder, the Framework offered once, and a connection that drops and returns", async ({
+  page,
+}) => {
+  const run = (id: string, name: string, at: string, state = "done") => ({
+    id,
+    workflowId: "wf",
+    name,
+    taskId: `tk-${id}`,
+    state,
+    ticket: "",
+    createdAt: at,
+    decidedBy: "desktop",
+    trace: {},
+    stages: [],
+  });
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "feature", name: "Feature", description: "", stages: 2, steps: 3, builtin: true }],
+    // the same run id on both hosts: ids belong to a host
+    wfRuns: [run("wr-1", "Local run", "2026-12-05T10:00:00Z")],
+    hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
+    remote: { h1: { workflows: [], runs: [run("wr-1", "Remote run", "2026-12-05T11:00:00Z")], gates: [] } },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  const view = page.getByTestId("workflow-runs");
+
+  // both hosts' runs are in one list, newest first, each with its host; the same id is two rows
+  await expect(view.getByText("2 lần chạy")).toBeVisible();
+  await expect(view.getByTestId("run-host")).toHaveText(["Build box", "Máy này"]);
+  await expect(view.getByTestId("host-chip")).toContainText("Build box: nối được");
+  // opening the remote run asks that host, by its id
+  await view.getByTestId("run-h1/wr-1").click();
+  await expect.poll(async () => (await callsTo(page, "wfrun_get")).at(-1)?.args).toEqual({ id: "wr-1", hostId: "h1" });
+  await expect(view.getByRole("heading", { name: "Remote run" })).toBeVisible();
+  await view.getByTestId("run-wr-1").click();
+  await expect.poll(async () => (await callsTo(page, "wfrun_get")).at(-1)?.args).toEqual({ id: "wr-1" });
+
+  // a push from the remote host changes only the remote row
+  await emit(page, "task-event", {
+    hostId: "h1",
+    kind: "wfrun.updated",
+    task: {},
+    execution: null,
+    run: run("wr-1", "Remote run", "2026-12-05T11:00:00Z", "failed"),
+  });
+  await expect(view.getByTestId("run-h1/wr-1")).toContainText("Hỏng");
+  await expect(view.getByTestId("run-wr-1")).toContainText("Xong");
+
+  // a remote host with no workflow is offered the Framework, once; nothing runs until it has it
+  await view.getByRole("button", { name: "Chạy quy trình" }).click();
+  const dialog = page.getByRole("dialog");
+  await pick(dialog.getByRole("combobox", { name: "Chạy ở" }), "Build box");
+  await expect(dialog.getByTestId("host-needs-framework")).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Việc cần làm" }).fill("Sửa lỗi lọc");
+  await dialog.getByRole("textbox", { name: "Thư mục" }).fill("/srv/app");
+  await expect(dialog.getByRole("button", { name: "Chạy", exact: true })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Nhập Framework vào host này" }).click();
+  await expect.poll(async () => (await callsTo(page, "framework_import")).at(-1)?.args.hostId).toBe("h1");
+  await expect(dialog.getByTestId("host-needs-framework")).toHaveCount(0);
+  // a remote folder is typed, no repo agent goes with it, and nothing of this machine's environment or account is sent
+  await dialog.getByRole("button", { name: "Chạy", exact: true }).click();
+  const started = (await callsTo(page, "wfrun_start")).at(-1)!.args;
+  expect(started.hostId).toBe("h1");
+  expect(started.start.cwd).toBe("/srv/app");
+  expect(started.start.agents).toBeUndefined();
+  expect(started.start.env).toBeUndefined();
+  expect(started.start.account).toBeUndefined();
+  await expect(view.getByTestId("run-h1/wr-new")).toBeVisible();
+  await expect(view.getByText("3 lần chạy")).toBeVisible();
+
+  // the connection drops and returns: told for that host, and its runs are read again
+  const before = (await callsTo(page, "wfrun_list")).filter((c) => c.args.hostId === "h1").length;
+  await emit(page, "host-state", { hostId: "h1", state: "lost" });
+  await expect(view.getByTestId("host-chip")).toContainText("Build box: mất kết nối, đang nối lại");
+  await emit(page, "host-state", { hostId: "h1", state: "connected" });
+  await expect(view.getByTestId("host-chip")).toContainText("Build box: nối được");
+  await expect.poll(async () => (await callsTo(page, "wfrun_list")).filter((c) => c.args.hostId === "h1").length).toBeGreaterThan(before);
+  await emit(page, "host-state", { hostId: "h1", state: "retrying", attempt: 1, seconds: 4, error: "timed out" });
+  await expect(view.getByTestId("host-chip")).toContainText("thử lại sau 4 giây");
+  await expect(view.getByRole("button", { name: "Nối lại Build box" })).toBeVisible();
+});
+
 test("the Usage dialog lists each session's tokens, not only worktrees and models", async ({ page }) => {
   const row = (sessionId: string, cwd: string, input: number) => ({
     sessionId,

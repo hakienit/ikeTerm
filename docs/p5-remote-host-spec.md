@@ -129,6 +129,17 @@ Quyết định của người dùng: tách W4 làm hai (W4a lõi Rust, W4b giao
 - Kiểm: `the_link_keeps_a_remote_host_next_to_this_one_and_tells_each_apart` (hai host, Task chỉ có ở host được gọi, `task-event` mang `hostId`, từ chối run tương tác, host từ xa tắt thì báo `lost` rồi nối lại host mới, máy này không bị đụng), hai test đơn vị (`without_local`, dạng `host-state`).
 - Chưa kiểm: nối lại bằng `ssh` thật; hợp nhất danh sách hai host ở trang (W4b); đồng bộ lại `task.list` từ trang sau `host-state connected` (W4b làm: trang tải lại khi nhận `connected` sau `lost`).
 
+## 5f. W4b đã làm (IKE-163, 2026-12-05)
+
+Quyết định của người dùng: ô chọn host chỉ ở hộp thoại Chạy quy trình (Tạo Task giữ nguyên, chỉ máy này, vì nó mở terminal tương tác mà host từ xa không có); host từ xa chưa có workflow thì **hỏi** rồi nhập Framework (không tự động).
+
+- `useWorkflowRuns` giữ dữ liệu theo host (`runsBy`, `workflowsBy`, `gatesBy`, `conn`); mọi lệnh có `hostId` (máy này: không gửi). Run chọn được khóa bằng `(hostId, id)` (`runKey`); danh sách gộp mọi host, mới nhất trước (`mergeRuns`); sự kiện chỉ đổi danh sách của host mang nó (`applyHostRunEvent`); gate theo host (`gatesOf`).
+- Mở màn hình: mọi host trong Settings được nối ở nền (`host_connect`); nối được thì đọc workflow, run, gate. `host-state connected` sau khi mất thì đọc lại (đồng bộ lại). Bỏ một host khỏi danh sách thì `host_disconnect` và bỏ dữ liệu của nó. Settings báo đổi danh sách bằng sự kiện `iketerm:hosts-changed`.
+- Thanh trên: một chip mỗi host từ xa ("Build box: nối được / đang nối / mất kết nối, đang nối lại / chưa nối được, thử lại sau N giây / không nối được") và nút "Nối lại". Mỗi dòng run và tiêu đề chi tiết có nhãn host khi có từ hai host.
+- Hộp thoại Chạy quy trình: ô "Chạy ở" khi có host từ xa (máy chưa nối được thì không chạy được); thư mục của host từ xa là **ô nhập đường dẫn** (không chọn repo của máy này, không gán agent repo); host chưa có quy trình hiện cảnh báo + nút "Nhập Framework vào host này" (`framework_import` cho host đó), không chạy được tới khi nhập xong.
+- Kiểm: `workflows.check.ts` (khóa theo host, gộp, sự kiện), e2e "two hosts" (cùng id `wr-1` trên hai host là hai dòng, `wfrun_get` gửi `hostId`, push từ host từ xa chỉ đổi dòng của nó, nhập Framework một lần, `wfrun_start` có `hostId` và cwd gõ tay, không `agents`/`env`/`account`, mất rồi nối lại thì đọc lại run, thử lại sau N giây + nút Nối lại).
+- Chưa kiểm: một host từ xa thật qua ssh; gate quyết định trên host từ xa từ giao diện (đường `decide(hostId, ...)` có, e2e chưa có); màn Agents/Task board vẫn chỉ máy này.
+
 ## 6. Rủi ro và điều chưa biết
 
 - Tách host khỏi Tauri: đã đo (2026-12-05): `src/host` và `src/host_proto` không gọi `tauri` trực tiếp, chỉ dùng năm mô-đun còn lại của ứng dụng (`platform`, `pty`, `agents`, `accounts`, `adapter_hook`, tổng cộng khoảng 12 chỗ). Vì cùng một crate và `tauri` là phụ thuộc bắt buộc, một target `bin` link `iketerm_lib` vẫn kéo Tauri vào; cách rẻ nhất là một feature (`gui`, mặc định bật) đặt `tauri` và các mô-đun giao diện sau `cfg`, rồi build `iketerm-host` với `--no-default-features`. Chưa thử biên dịch: W1 bắt đầu bằng việc đó, và nếu một trong năm mô-đun kéo giao diện vào thì chia W1.

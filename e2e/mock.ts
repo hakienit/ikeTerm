@@ -24,6 +24,10 @@ export type Fake = {
   hosts?: { id: string; name: string; destination: string; port?: number; identity?: string; hostPath?: string }[];
   /** What `remote_host_probe` answers, by destination; a host not named here connects. */
   probes?: Record<string, Record<string, unknown>>;
+  /** What each remote host holds, by host id (the `hostId` the page sends): its workflows, runs and pending gates. */
+  remote?: Record<string, { workflows: any[]; runs: any[]; gates: any[] }>;
+  /** What `host_connect` answers by host id; a host not named here connects. */
+  hostConn?: Record<string, Record<string, unknown>>;
   /** What `claude_accounts` lists. */
   accounts?: { id: string; source: string; configDir: string; email: string | null; active: boolean }[];
   /** What `repo_scripts` guesses for any repo. */
@@ -194,6 +198,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       return s.index;
     };
 
+    // the runs of the host a command names: this machine's when it names none
+    const runsOf = (a: any) => (a.hostId ? state.remote?.[a.hostId]?.runs : state.wfRuns);
     const handlers: Record<string, (args: any) => unknown> = {
       load_config: () => ({
         presets: state.presets,
@@ -631,9 +637,12 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         workflows: state.hostWorkflows ?? false,
         sessions: state.hostSessions ?? [],
       }),
-      workflow_list: () => state.wfWorkflows ?? [],
+      host_connect: (a) => state.hostConn?.[a.hostId] ?? { state: "connected" },
+      host_disconnect: () => null,
+      workflow_list: (a) => (a.hostId ? (state.remote?.[a.hostId]?.workflows ?? []) : (state.wfWorkflows ?? [])),
       framework_import: (a) => {
-        state.wfWorkflows = a.import.workflows.map((x: any) => ({
+        const into = a.hostId ? ((state.remote ??= {})[a.hostId] ??= { workflows: [], runs: [], gates: [] }) : state;
+        into[a.hostId ? "workflows" : "wfWorkflows"] = a.import.workflows.map((x: any) => ({
           id: x.id,
           name: x.name,
           description: x.description ?? "",
@@ -643,8 +652,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         }));
         return { roles: a.import.roles.length, workflows: a.import.workflows.length };
       },
-      wfrun_list: () => (state.wfRuns ?? []).map((r: any) => ({ ...r, stages: [] })),
-      wfrun_get: (a) => (state.wfRuns ?? []).find((r: any) => r.id === a.id),
+      wfrun_list: (a) => (runsOf(a) ?? []).map((r: any) => ({ ...r, stages: [] })),
+      wfrun_get: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
       wfrun_start: (a) => {
         const run = {
           id: "wr-new",
@@ -660,16 +669,18 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           settings: { permissions: a.start.permissions, limits: a.start.limits, model: a.start.model, effort: a.start.effort },
           stages: [],
         };
-        (state.wfRuns ??= []).unshift(run);
+        if (a.hostId) (((state.remote ??= {})[a.hostId] ??= { workflows: [], runs: [], gates: [] }).runs ??= []).unshift(run);
+        else (state.wfRuns ??= []).unshift(run);
         return run;
       },
       wfrun_delete: (a) => {
-        state.wfRuns = (state.wfRuns ?? []).filter((r: any) => r.id !== a.id);
+        if (a.hostId) state.remote![a.hostId].runs = state.remote![a.hostId].runs.filter((r: any) => r.id !== a.id);
+        else state.wfRuns = (state.wfRuns ?? []).filter((r: any) => r.id !== a.id);
         return null;
       },
-      wfrun_cancel: (a) => (state.wfRuns ?? []).find((r: any) => r.id === a.id),
-      wfrun_stage_done: (a) => (state.wfRuns ?? []).find((r: any) => r.id === a.id),
-      gate_list: () => state.wfGates ?? [],
+      wfrun_cancel: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
+      wfrun_stage_done: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
+      gate_list: (a) => (a.hostId ? (state.remote?.[a.hostId]?.gates ?? []) : (state.wfGates ?? [])),
       gate_decide: (a) => ({ id: a.id }),
       pty_attach: () => ({ fromSeq: 0, truncated: state.hostTruncated ?? false, nextSeq: 0 }),
       pty_detach: () => null,

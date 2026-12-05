@@ -252,3 +252,40 @@ export function waitingFor(run: WorkflowRun, gates: Gate[]): Waiting[] {
 
 /** How far a run is: stages that succeeded of all of them. */
 export const progress = (run: Pick<WorkflowRun, "stages">) => ({ done: run.stages.filter((s) => s.state === "succeeded").length, total: run.stages.length });
+
+/** The host of this machine: the `hostId` of a command or push that names none. */
+export const LOCAL_HOST = "local";
+
+/** A run and the host it is on: a run id is only unique within one host, so the page keys a run by both. */
+export type HostRun = WorkflowRun & { hostId: string };
+
+export const runKey = (hostId: string, id: string) => `${hostId}/${id}`;
+
+/** Where the connection to a host is (`host_connect`, `host-state`). */
+export type ConnState = {
+  state: "connecting" | "connected" | "retrying" | "lost" | "failed";
+  attempt?: number;
+  seconds?: number;
+  error?: string;
+  message?: string;
+};
+
+/** The runs of every host in one list, newest first, each with its host. Equal times keep the hosts' order. */
+export function mergeRuns(by: Record<string, WorkflowRun[]>, order: string[]): HostRun[] {
+  const all = order.flatMap((hostId) => (by[hostId] ?? []).map((r) => ({ ...r, hostId })));
+  return all
+    .map((r, i) => [r, i] as const)
+    .sort(([a, i], [b, j]) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : i - j))
+    .map(([r]) => r);
+}
+
+/** The runs of every host after an event from `hostId`: only that host's list changes. */
+export function applyHostRunEvent(
+  by: Record<string, WorkflowRun[]>,
+  hostId: string,
+  e: { kind: string; run?: WorkflowRun | null },
+): Record<string, WorkflowRun[]> {
+  const mine = by[hostId] ?? [];
+  const next = applyRunEvent(mine, e);
+  return next === mine ? by : { ...by, [hostId]: next };
+}

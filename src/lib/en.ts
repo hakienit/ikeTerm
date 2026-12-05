@@ -2249,4 +2249,20 @@ export const en: Record<string, string> = {
   "Host từ xa": "Remote hosts",
   "Các máy khác chạy agent và workflow cho ikeTerm, nối qua SSH. Không lưu mật khẩu hay khóa riêng.":
     "Other machines that run agents and workflows for ikeTerm, connected over SSH. No password or private key is kept.",
+  "Máy này": "This machine",
+  "nối được": "connected",
+  "đang nối": "connecting",
+  "mất kết nối, đang nối lại": "connection lost, connecting again",
+  "chưa nối được, thử lại sau {n} giây": "not connected, trying again in {n} s",
+  "không nối được": "cannot connect",
+  "Nối lại": "Reconnect",
+  "Chạy ở": "Run on",
+  "chưa nối được": "not connected",
+  "Host này chưa nối được. Xem trạng thái ở thanh trên.": "This host is not connected. See its status in the bar above.",
+  "Host này chưa có quy trình": "This host has no workflows",
+  "Nhập role và quy trình của ikeTerm vào host này một lần. Việc này ghi vào dữ liệu của host trên máy kia.":
+    "Hand ikeTerm's roles and workflows to this host once. This writes to the host's data on that machine.",
+  "Nhập Framework vào host này": "Import the Framework into this host",
+  "Đường dẫn trên máy đó. Host kiểm tra thư mục có tồn tại. Vai làm việc theo lời dặn của vai, không gán agent của repo.":
+    "A path on that machine. The host checks that the folder exists. Roles work from their own instructions, with no repo agent bound.",
 };

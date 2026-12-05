@@ -12,7 +12,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
-import { type HostDraft, type Probe, type RemoteHost, draftErrors, draftOf, hostOf, sshCheckCommand } from "@/lib/remoteHosts";
+import { HOSTS_CHANGED, type HostDraft, type Probe, type RemoteHost, draftErrors, draftOf, hostOf, sshCheckCommand } from "@/lib/remoteHosts";
 import { Card, SettingRow } from "./ui";
 
 type Props = {
@@ -66,6 +66,7 @@ export function RemoteHostsSection({ onError }: Props) {
     if (!ok) return;
     try {
       setHosts(await invoke<RemoteHost[]>("remote_host_delete", { id: h.id }));
+      window.dispatchEvent(new Event(HOSTS_CHANGED));
     } catch (e) {
       onError(String(e));
     }
@@ -184,6 +185,7 @@ export function RemoteHostsSection({ onError }: Props) {
         onClose={() => setEditing(null)}
         onSaved={(list) => {
           setHosts(list);
+          window.dispatchEvent(new Event(HOSTS_CHANGED));
           // an edited host is no longer what was tested
           setTests({});
           setEditing(null);

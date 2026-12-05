@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronRight, Plus } from "lucide-react";
-import { Alert } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -25,9 +25,13 @@ import {
   parseRunSettings,
   levelOf,
   progress,
+  runKey,
   settingsArgs,
   settingsErrors,
   waitingFor,
+  LOCAL_HOST,
+  type ConnState,
+  type HostRun,
   type PermLevel,
   type RunSettings,
   type RunStage,
@@ -35,6 +39,7 @@ import {
   type StartedWith,
   type RunState,
   type WorkflowRun,
+  type WorkflowSummary,
 } from "@/lib/workflows";
 import { basename } from "@/lib/worktrees";
 import { cn } from "@/lib/utils";
@@ -94,9 +99,9 @@ function Bar({ run, waiting }: { run: WorkflowRun; waiting: boolean }) {
 export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; ready: boolean; repos: string[]; epoch: number }) {
   const w = useWorkflowRuns(fw, ready, epoch);
   const [starting, setStarting] = useState(false);
-  const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<HostRun | null>(null);
   if (w.supported === null) return null;
-  if (!w.supported)
+  if (!w.supported && w.hosts.length === 1)
     return (
       <Empty>
         <EmptyHeader>
@@ -106,11 +111,20 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
       </Empty>
     );
   // a gate counts while its run goes on: the host settles the gates of a run that ended, and the list may not know yet
-  const going = new Set(w.runs.filter((r) => r.state === "running").map((r) => r.id));
-  const waitingRuns = new Set(w.gates.filter((g) => g.kind === "stage" && g.run && going.has(g.run)).map((g) => g.run));
+  const going = new Set(w.runs.filter((r) => r.state === "running").map((r) => runKey(r.hostId, r.id)));
+  const waitingRuns = new Set(
+    w.hosts.flatMap((h) =>
+      w
+        .gatesOf(h.id)
+        .filter((g) => g.kind === "stage" && g.run && going.has(runKey(h.id, g.run)))
+        .map((g) => runKey(h.id, g.run!)),
+    ),
+  );
+  const several = w.hosts.length > 1;
+  const hostName = (id: string) => (id === LOCAL_HOST ? tr("Máy này") : (w.hosts.find((h) => h.id === id)?.name ?? id));
   const roleName = (id: string) => fw.roles.find((r) => r.id === id)?.name ?? id;
   const run = w.detail;
-  const waits = run ? waitingFor(run, w.gates) : [];
+  const waits = run ? waitingFor(run, w.gatesOf(run.hostId)) : [];
 
   const stage = (s: RunStage, n: number) => {
     const gate = waits.find((x) => x.kind === "gate" && x.stage === s.id);
@@ -144,10 +158,10 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
               {tr("Giai đoạn này cần bạn duyệt trước khi đi tiếp:")} {gate.label && <b>{gate.label}</b>}
             </span>
             <span className="ml-auto flex gap-1.5">
-              <Button size="xs" variant="outline" onClick={() => void w.decide(gate.gate, false)}>
+              <Button size="xs" variant="outline" onClick={() => void w.decide(run?.hostId ?? LOCAL_HOST, gate.gate, false)}>
                 {tr("Từ chối")}
               </Button>
-              <Button size="xs" onClick={() => void w.decide(gate.gate, true)}>
+              <Button size="xs" onClick={() => void w.decide(run?.hostId ?? LOCAL_HOST, gate.gate, true)}>
                 {tr("Duyệt")}
               </Button>
             </span>
@@ -157,10 +171,10 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
           <div className="flex items-center gap-2 rounded-b-lg border-t border-state-waiting/35 bg-state-waiting/8 px-2.5 py-2 text-xs">
             <span>{tr("Giai đoạn này do bạn làm tay. Làm xong rồi thì báo ở đây.")}</span>
             <span className="ml-auto flex gap-1.5">
-              <Button size="xs" variant="outline" onClick={() => void w.stageDone(run.id, s.id, false)}>
+              <Button size="xs" variant="outline" onClick={() => void w.stageDone(run, s.id, false)}>
                 {tr("Không xong")}
               </Button>
-              <Button size="xs" onClick={() => void w.stageDone(run.id, s.id, true)}>
+              <Button size="xs" onClick={() => void w.stageDone(run, s.id, true)}>
                 {tr("Đã xong")}
               </Button>
             </span>
@@ -177,7 +191,15 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
           {tr("{count} lần chạy", { count: w.runs.length })}
           {waitingRuns.size > 0 && ` · ${tr("{count} đang chờ bạn", { count: waitingRuns.size })}`}
         </span>
-        <Button size="sm" className="ml-auto" disabled={w.workflows.length === 0} onClick={() => setStarting(true)}>
+        {w.hosts.slice(1).map((h) => (
+          <HostChip key={h.id} name={h.name} state={h.state} onRetry={() => w.reconnect(h.id)} />
+        ))}
+        <Button
+          size="sm"
+          className="ml-auto"
+          disabled={w.hosts.every((h) => w.workflowsOf(h.id).length === 0 && !w.needsFramework.includes(h.id))}
+          onClick={() => setStarting(true)}
+        >
           <Plus />
           {tr("Chạy quy trình")}
         </Button>
@@ -194,18 +216,19 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
         <div className="grid grid-cols-[minmax(230px,330px)_1fr] items-start gap-4">
           <div className="grid gap-1.5">
             {w.runs.map((r) => {
-              const waiting = waitingRuns.has(r.id);
-              const full = r.id === run?.id ? run : r;
+              const key = runKey(r.hostId, r.id);
+              const waiting = waitingRuns.has(key);
+              const full = run && runKey(run.hostId, run.id) === key ? run : r;
               const p = progress(full);
               return (
                 <button
-                  key={r.id}
+                  key={key}
                   type="button"
-                  data-testid={`run-${r.id}`}
-                  onClick={() => w.select(r.id)}
+                  data-testid={r.hostId === LOCAL_HOST ? `run-${r.id}` : `run-${key}`}
+                  onClick={() => w.select(r.hostId, r.id)}
                   className={cn(
                     "rounded-lg border bg-card p-2.5 text-left",
-                    r.id === w.selected && "border-primary",
+                    w.selected && runKey(w.selected.hostId, w.selected.id) === key && "border-primary",
                     waiting && "border-state-waiting/55 bg-state-waiting/5",
                   )}
                 >
@@ -216,7 +239,14 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
                       {waiting ? tr("Chờ bạn") : tr(RUN_LABEL[r.state])}
                     </Badge>
                   </span>
-                  <span className="mt-0.5 block text-xs text-muted-foreground">{when(r.createdAt)}</span>
+                  <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    {when(r.createdAt)}
+                    {several && (
+                      <Badge variant="outline" className="ml-auto font-normal" data-testid="run-host">
+                        {hostName(r.hostId)}
+                      </Badge>
+                    )}
+                  </span>
                   {full.stages.length > 0 && (
                     <>
                       <Bar run={full} waiting={waiting} />
@@ -238,17 +268,18 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
                   <div className="min-w-0">
                     <h2 className="text-base font-semibold">{run.name}</h2>
                     <p className="text-xs text-muted-foreground">
+                      {several && `${hostName(run.hostId)} · `}
                       {run.ticket && `${run.ticket} · `}
                       {when(run.createdAt)}
                     </p>
                   </div>
                   {run.state === "running" && (
-                    <Button size="sm" variant="outline" className="ml-auto text-state-error" onClick={() => void w.cancel(run.id)}>
+                    <Button size="sm" variant="outline" className="ml-auto text-state-error" onClick={() => void w.cancel(run)}>
                       {tr("Hủy lần chạy")}
                     </Button>
                   )}
                   {run.state !== "running" && (
-                    <Button size="sm" variant="outline" className="ml-auto text-state-error" onClick={() => setDeleting(run.id)}>
+                    <Button size="sm" variant="outline" className="ml-auto text-state-error" onClick={() => setDeleting(run)}>
                       {tr("Xóa lần chạy")}
                     </Button>
                   )}
@@ -297,9 +328,9 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
               <Button
                 variant="destructive"
                 onClick={() => {
-                  const id = deleting;
+                  const target = deleting;
                   setDeleting(null);
-                  void w.remove(id);
+                  void w.remove(target);
                 }}
               >
                 {tr("Xóa")}
@@ -312,15 +343,45 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
         <StartDialog
           fw={fw}
           repos={repos}
-          workflows={w.workflows}
+          hosts={w.hosts}
+          workflowsOf={w.workflowsOf}
+          needsFramework={w.needsFramework}
+          onImport={w.importFramework}
           onClose={() => setStarting(false)}
-          onStart={async (id, task, cwd, o) => {
-            const r = await w.start(id, task, cwd, o);
+          onStart={async (hostId, id, task, cwd, o) => {
+            const r = await w.start(hostId, id, task, cwd, o);
             if (r) setStarting(false);
           }}
         />
       )}
     </div>
+  );
+}
+
+/** Where the connection to a remote host is: one chip in the bar, with a button to try again when it will not on its own. */
+function HostChip({ name, state, onRetry }: { name: string; state: ConnState; onRetry: () => void }) {
+  const text =
+    state.state === "connected"
+      ? tr("nối được")
+      : state.state === "connecting"
+        ? tr("đang nối")
+        : state.state === "lost"
+          ? tr("mất kết nối, đang nối lại")
+          : state.state === "retrying"
+            ? tr("chưa nối được, thử lại sau {n} giây", { n: state.seconds ?? 0 })
+            : tr("không nối được");
+  const detail = state.error ?? state.message;
+  return (
+    <span className="flex items-center gap-1" data-testid="host-chip" title={detail}>
+      <Badge variant={state.state === "connected" ? "busy" : state.state === "failed" ? "error" : "waiting"}>
+        {name}: {text}
+      </Badge>
+      {(state.state === "failed" || state.state === "retrying") && (
+        <Button size="xs" variant="ghost" aria-label={`${tr("Nối lại")} ${name}`} onClick={onRetry}>
+          {tr("Nối lại")}
+        </Button>
+      )}
+    </span>
   );
 }
 
@@ -396,26 +457,43 @@ const summary = (s: RunSettings) =>
 function StartDialog({
   fw,
   repos,
-  workflows,
+  hosts,
+  workflowsOf,
+  needsFramework,
+  onImport,
   onClose,
   onStart,
 }: {
   fw: Framework;
   repos: string[];
-  workflows: { id: string; name: string; stages: number; steps: number }[];
+  hosts: { id: string; name: string; state: ConnState }[];
+  workflowsOf: (hostId: string) => WorkflowSummary[];
+  needsFramework: string[];
+  onImport: (hostId: string) => Promise<void>;
   onClose: () => void;
-  onStart: (workflow: string, task: string, cwd: string, o: RunStartOptions) => Promise<void>;
+  onStart: (hostId: string, workflow: string, task: string, cwd: string, o: RunStartOptions) => Promise<void>;
 }) {
-  const [workflow, setWorkflow] = useState(workflows[0]?.id ?? "");
+  const [hostId, setHostId] = useState(LOCAL_HOST);
+  const host = hosts.find((h) => h.id === hostId) ?? hosts[0];
+  const remote = hostId !== LOCAL_HOST;
+  const workflows = workflowsOf(hostId);
+  const [picked, setWorkflow] = useState("");
+  // a host has its own workflows: the one picked for another host does not carry over
+  const workflow = workflows.some((x) => x.id === picked) ? picked : (workflows[0]?.id ?? "");
   const [task, setTask] = useState("");
-  const [cwd, setCwd] = useState(repos[0] ?? "");
+  const [localCwd, setLocalCwd] = useState(repos[0] ?? "");
+  const [remoteCwd, setRemoteCwd] = useState("");
+  // on another machine the folder is typed: this machine's repos mean nothing there
+  const cwd = remote ? remoteCwd.trim() : localCwd;
+  const offerImport = needsFramework.includes(hostId);
+  const connected = host.state.state === "connected";
   const [busy, setBusy] = useState(false);
   // the last choice is the default, so a run is never started on a level the user did not see
   const [set, setSet] = useState<RunSettings>(() => parseRunSettings(localStorage.getItem(SETTINGS_KEY)));
   const change = (p: Partial<RunSettings>) => setSet((x) => ({ ...x, ...p }));
   const errors = settingsErrors(set);
   const def = fw.workflows.find((x) => x.id === workflow);
-  const agents = def && cwd ? agentsFor(fw, cwd, def) : {};
+  const agents = def && cwd && !remote ? agentsFor(fw, cwd, def) : {};
   const roles = def ? [...new Set(def.stages.flatMap((s) => [...s.steps.map((p) => p.role), ...(s.fixLoop ? [s.fixLoop.fixer] : [])]))] : [];
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
@@ -425,6 +503,32 @@ function StartDialog({
           <DialogDescription>{tr("Host chạy các bước. Bạn có thể đóng ứng dụng, lần chạy vẫn tiếp tục.")}</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3.5 text-sm">
+          {hosts.length > 1 && (
+            <div className="grid gap-1.5">
+              <span className="font-semibold">{tr("Chạy ở")}</span>
+              <PickSelect
+                value={hostId}
+                onChange={setHostId}
+                label={tr("Chạy ở")}
+                options={hosts.map((h) => [
+                  h.id,
+                  `${h.id === LOCAL_HOST ? tr("Máy này") : h.name}${h.state.state === "connected" ? "" : ` · ${tr("chưa nối được")}`}`,
+                ])}
+              />
+              {!connected && <span className="text-xs text-muted-foreground">{tr("Host này chưa nối được. Xem trạng thái ở thanh trên.")}</span>}
+            </div>
+          )}
+          {offerImport && (
+            <Alert variant="warning" data-testid="host-needs-framework">
+              <AlertTitle>{tr("Host này chưa có quy trình")}</AlertTitle>
+              <AlertDescription className="flex items-center gap-3 text-xs">
+                <span>{tr("Nhập role và quy trình của ikeTerm vào host này một lần. Việc này ghi vào dữ liệu của host trên máy kia.")}</span>
+                <Button size="sm" variant="outline" className="ml-auto shrink-0" disabled={busy} onClick={() => void onImport(hostId)}>
+                  {tr("Nhập Framework vào host này")}
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
           <div className="grid gap-1.5">
             <span className="font-semibold">{tr("Quy trình")}</span>
             <PickSelect
@@ -440,9 +544,18 @@ function StartDialog({
           </div>
           <div className="grid gap-1.5">
             <span className="font-semibold">{tr("Thư mục")}</span>
-            <PickSelect value={cwd} onChange={setCwd} label={tr("Thư mục")} options={repos.map((r) => [r, `${basename(r)} · ${r}`])} />
+            {remote ? (
+              <>
+                <Input value={remoteCwd} onChange={(e) => setRemoteCwd(e.target.value)} placeholder="/home/me/project" aria-label={tr("Thư mục")} />
+                <span className="text-xs text-muted-foreground">
+                  {tr("Đường dẫn trên máy đó. Host kiểm tra thư mục có tồn tại. Vai làm việc theo lời dặn của vai, không gán agent của repo.")}
+                </span>
+              </>
+            ) : (
+              <PickSelect value={localCwd} onChange={setLocalCwd} label={tr("Thư mục")} options={repos.map((r) => [r, `${basename(r)} · ${r}`])} />
+            )}
           </div>
-          {roles.length > 0 && (
+          {roles.length > 0 && !remote && (
             <div className="grid gap-1.5">
               <span className="font-semibold">
                 {tr("Mỗi vai làm việc như agent nào")} <span className="font-normal text-muted-foreground">· {tr("theo gán của repo")}</span>
@@ -575,11 +688,11 @@ function StartDialog({
             {tr("Hủy")}
           </Button>
           <Button
-            disabled={busy || !workflow || !cwd || !task.trim() || Object.keys(errors).length > 0}
+            disabled={busy || !workflow || !cwd || !task.trim() || Object.keys(errors).length > 0 || !connected || offerImport}
             onClick={() => {
               setBusy(true);
               localStorage.setItem(SETTINGS_KEY, JSON.stringify(set));
-              void onStart(workflow, task.trim(), cwd, settingsArgs(set)).finally(() => setBusy(false));
+              void onStart(hostId, workflow, task.trim(), cwd, settingsArgs(set)).finally(() => setBusy(false));
             }}
           >
             {tr("Chạy")}

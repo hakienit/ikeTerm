@@ -131,6 +131,8 @@ export type Execution = {
 
 /** The `task-event` the host's pushes reach the page as. */
 export type TaskEvent = {
+  /** The host the change is from: `local` (or none, from before several hosts) is this machine. */
+  hostId?: string;
   kind: string;
   task: Task;
   execution: Execution | null;
