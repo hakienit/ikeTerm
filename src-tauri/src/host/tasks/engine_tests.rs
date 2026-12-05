@@ -546,6 +546,25 @@ fn a_stage_with_blockers_left_after_its_last_round_is_defects_left_and_the_run_f
 }
 
 #[test]
+fn the_fake_adapter_runs_a_fixer_from_the_task_of_the_run() {
+    let (t, _, d) = rig("fake-fixer");
+    let blocked = script(0, "succeeded", &answer("looked", &[("blocker", "it does not build")], json!({})));
+    let mut s = stage("s1", Arrangement::Sequence, &[("a", "qa", &blocked)]);
+    s.fix_loop = Some(FixLoop { fixer: "dev".into(), max: 1 });
+    save(&t, "wf-fake-fix", vec![s]);
+    let fixed = ok("fixed", json!({ "commit": "by-the-fixer" }));
+    let r = t.wfrun_start(&WfRunStart { workflow: "wf-fake-fix".into(), task: fixed, cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap();
+    wait_for("the run to fail", || run_state(&t, &r.id) == WfState::Failed);
+    let got = t.wfrun_get(&r.id).unwrap();
+    assert_eq!((got.stages[0].state, got.stages[0].round), (StepState::DefectsLeft, 1), "{got:?}");
+    // the fixer ran, and what it answered is the task of the run
+    let fixer = t.store.task_of_run_step(&r.id, "s1", engine::FIXER, 0).unwrap().unwrap();
+    assert_eq!(run_of(&t, &fixer.id).outcome, Some(RunOutcome::Succeeded));
+    assert_eq!(got.trace.commit.as_deref(), Some("by-the-fixer"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn a_fixer_that_fails_fails_the_stage_and_the_run() {
     let (t, _, d) = looped("fix-bad", 99);
     t.workflow_save(&fixing("wf-bad", "bfx", 2)).unwrap();

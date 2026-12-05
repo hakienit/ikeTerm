@@ -108,6 +108,10 @@ fn wait(ms: u64, cancelled: &AtomicBool) -> bool {
     !cancelled.load(Ordering::Relaxed)
 }
 
+/// How the words `steprun::fix_text` writes begin, and where the task of the run follows in them.
+const FIX_START: &str = "The steps of the stage \"";
+const FIX_TASK: &str = "The task of the whole run: ";
+
 impl RuntimeAdapter for FakeAdapter {
     fn kind(&self) -> &'static str {
         "fake"
@@ -126,6 +130,11 @@ impl RuntimeAdapter for FakeAdapter {
         let own = match req.prompt.split_once(TASK_MARK.trim_start()) {
             Some((_, rest)) => rest.split(TASK_END).next().unwrap_or(""),
             None => req.prompt.split(crate::host::plan::PROPOSAL_MARK).next().unwrap_or("").split(crate::host::plan::RESULTS_MARK).next().unwrap_or(""),
+        };
+        // A fixer of a workflow has no script of its own: the host writes its words, which end with the task of the run. The script is that task.
+        let own = match own.strip_prefix(FIX_START).and_then(|t| t.split_once(FIX_TASK)) {
+            Some((_, task)) => task.split("\nTicket: ").next().unwrap_or(""),
+            None => own,
         };
         let steps = parse(own, &req.resume)?;
         let cancelled = Arc::new(AtomicBool::new(false));

@@ -2,7 +2,7 @@
 
 Linear: IKE-143 (epic) và các gói W0 đến W5 cùng gói QA (con của IKE-143). Nguồn: `docs/product-goal-v2-discovery.md` mục 5 ("Workflow Platform: schema chuẩn, engine riêng; hợp nhất với mô hình framework hiện có"); nền: `docs/p3-orchestrator-spec.md` (Task, Grant, Gate, Plan, Orchestrator trên host).
 
-Trạng thái: **W0 đến W3 xong (CI xanh).** W4 viết xong ở máy này (chờ CI). Mỗi gói hỏi spec riêng trước khi làm.
+Trạng thái: **W0 đến W4 xong (CI xanh).** W5 viết xong ở máy này (chờ CI). Mỗi gói hỏi spec riêng trước khi làm.
 
 ## 1. Quyết định đã chốt (hỏi người dùng 2026-12-05)
 
@@ -102,6 +102,25 @@ Mỗi gói: tạo ticket trước khi làm, commit có mã ticket, đóng khi CI
 - **Màn hình** (đã duyệt bản nháp `docs/ui-sandbox/2026-12-05-workflow-runs.html`): lựa chọn "Quy trình" trong Agents view. Danh sách lần chạy (trạng thái, thanh chặng, chờ bạn), chi tiết lần chạy (chặng, bước, vòng sửa, trace), nút Hủy, Duyệt/Từ chối (`gate_decide`), Đã xong/Không xong (`wfrun_stage_done`), hộp thoại Chạy quy trình (quy trình, việc cần làm, thư mục, bảng vai và agent chỉ để xem). Cập nhật theo `task-event` (`wfrun.*`, `gate.*`). Mọi quyết định chỉ chạy từ cú bấm của người dùng.
 - **Chưa làm:** chọn Grant, giới hạn, env, mô hình hay runtime cho lần chạy (host dùng mặc định, runtime `claude`); sửa workflow trên host từ UI; tự động đẩy Framework đã sửa sang host; nhập Framework chỉ chạy khi người dùng mở phần Quy trình lần đầu (không chạy lúc khởi động).
 - **Test:** `agents` ở engine (bước chạy như agent repo, tên giống cờ bị từ chối), kiểu dây, hai test của cầu, migration 11; `workflows.check.ts` (hostImport, runArgs, agentsFor, waitingFor, applyRunEvent, progress); một test e2e (nhập một lần, danh sách, chi tiết, duyệt cổng, báo chặng thủ công xong, chạy mới).
+
+### W5: kiểm thật và tài liệu (hỏi 2026-12-05, IKE-149)
+
+Người dùng chọn cả bốn kịch bản, tài liệu gồm README, và một kịch bản bấm màn hình thật. Một file `e2e-real/workflows.spec.ts` (app thật, host thật, adapter giả của bản debug, qua cầu IPC của webview; chạy tay bằng `real-app-e2e.yml` trên ba hệ, như Phase 1 đến 3). Kịch bản của một bước là `task` của bước trong workflow; kịch bản của fixer là `task` của lần chạy.
+
+**Sửa adapter giả để kiểm được vòng sửa.** Lời của fixer do host viết (`steprun::fix_text`), nên không có kịch bản riêng. Adapter giả nhận ra lời đó (bắt đầu bằng `The steps of the stage "`) và lấy kịch bản từ phần "The task of the whole run: ..." ở cuối. Chỉ adapter giả (bản debug) làm vậy; có test đơn vị `the_fake_adapter_runs_a_fixer_from_the_task_of_the_run`.
+
+**Kịch bản:**
+
+1. Nhập và chạy: `framework_import` trả `{roles: 2, workflows: 1}`, `workflow_list` có workflow; `wfrun_start` (có `ticket`, `agents`) cho run `running` do `desktop`; hai chặng chạy tới `done`, bước tuần tự chờ bước trước (b bắt đầu sau khi a kết thúc), bước song song cùng chạy; trace gộp (nhánh của a, commit của b); `wfrun_list` không có chặng, mỗi bước là một Task có liên kết `run`; trang nghe `wfrun.started`, `wfrun.step`, `wfrun.done`, mọi push không mang chặng; nhật ký host có `wfrun.done` mà không có tóm tắt, nhánh hay commit mà bước trả.
+2. Vòng sửa, cổng, chặng tay, và màn hình: chặng có lỗi chặn với `max` 2 thì hết vòng chặng `defects_left` (vòng 2), chặng sau `skipped`, run `failed`; bước chạy ba lần (vòng 0, 1, 2) và fixer hai lần (vòng 0, 1), mỗi lần là một Task; chặng không thủ công không đánh dấu xong được (`not a manual stage`). Rồi một run có cổng và chặng thủ công: `gate_list` có một gate `stage` đang `pending` (đúng run, chặng, nhãn), chặng sau cổng chờ; trên màn hình thật mở Agents, Quy trình, chọn run, bấm Duyệt (gate `approved` do `desktop`), chặng thủ công thành `running`, bấm Đã xong, run `done`, bước thủ công ghi "done by hand" và không có Task, trace của chặng cuối còn.
+3. Huỷ và lỗi: huỷ một run đang chạy cho run và các chặng `cancelled`, lần chạy của bước kết thúc `cancelled`, huỷ lần hai nhận lỗi "ended"; bước lỗi cho chặng `failed`, chặng sau `skipped` và không có Task; câu trả lời không đúng schema cho bước `failed` kèm lý do không trích câu trả lời (cả nhật ký cũng không có).
+4. Host bị `SIGKILL` giữa lúc chạy: banner mất host, Khôi phục, run `failed`, bước đang chạy `failed` và chặng sau `skipped` cùng ghi chú "the host restarted", lần chạy `lost`, Task `failed`; workflow vẫn còn trên host mới; không tự chạy tiếp (bước sau không có Task).
+
+**Kiểm cục bộ (2026-12-05, macOS):** bản build e2e (`--features webdriver`) chạy `workflows.spec.ts` với `HOME` tạm: cả 4 kịch bản qua (và 19 test e2e-real cũ cùng lượt, 23 passed). Chưa chạy trên Windows và Linux: chờ `real-app-e2e.yml` sau khi đẩy. Clippy và test engine sạch.
+
+**Chưa kiểm:** vòng sửa mà lần sau qua (adapter giả chạy một kịch bản mỗi bước nên bước nào có lỗi chặn thì lỗi mãi; nhánh "một lần sửa rồi qua" chỉ có ở test đơn vị với adapter `Looped`); Claude thật (QA); màn hình ngoài cổng và chặng thủ công (danh sách, huỷ, hộp thoại Chạy không có trong kịch bản thật, chỉ trong test e2e giả).
+
+**Tài liệu:** `HANDOFF.md` có đoạn Phase 4; `README.md` có mục Workflows ghi rõ đã có màn hình Quy trình và chạy bằng Claude. Không phát hành: chờ người dùng.
 
 ## 5. Rủi ro và điều chưa biết
 
