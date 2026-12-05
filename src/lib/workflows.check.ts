@@ -2,11 +2,15 @@
 import {
   agentsFor,
   applyRunEvent,
+  DEFAULT_RUN_SETTINGS,
   currentStage,
   hostImport,
+  parseRunSettings,
   progress,
   rolesOf,
   runArgs,
+  settingsArgs,
+  settingsErrors,
   shouldImport,
   waitingFor,
   type RunStage,
@@ -196,5 +200,39 @@ eq(
   "a manual stage already marked done is not waited for",
 );
 eq(waitingFor(run("wr-6", "running", [stage("s1", "running")]), []), [], "an auto stage is the host's");
+
+// the permissions and limits of the Run dialog
+const st = (o: Partial<typeof DEFAULT_RUN_SETTINGS>) => ({ ...DEFAULT_RUN_SETTINGS, ...o });
+eq(
+  settingsArgs(st({})),
+  {
+    permissions: { allow: ["Read", "Grep", "Glob"], deny: ["Bash", "Edit", "Write", "NotebookEdit"] },
+    limits: { maxTurns: 25, maxSeconds: 600 },
+    model: undefined,
+  },
+  "read only is the default, with a limit on every step",
+);
+eq(settingsArgs(st({ level: "edit" })).permissions, { mode: "acceptEdits", deny: ["Bash"] }, "edit level: no commands");
+eq(
+  settingsArgs(st({ level: "run", commands: " Bash(git status)\n\nBash(git diff:*) \n", turns: "40", seconds: "900", model: "haiku" })),
+  { permissions: { mode: "acceptEdits", allow: ["Bash(git status)", "Bash(git diff:*)"] }, limits: { maxTurns: 40, maxSeconds: 900 }, model: "haiku" },
+  "run level: the listed commands only",
+);
+eq(settingsArgs(st({ level: "run", commands: "  \n" })).permissions, { mode: "acceptEdits", deny: ["Bash"] }, "run level with no commands is the edit level");
+eq(settingsArgs(st({ level: "read", commands: "Bash(ls)" })).permissions?.allow, ["Read", "Grep", "Glob"], "commands are ignored below the run level");
+eq(settingsErrors(st({})), {}, "the default is fine");
+eq(settingsErrors(st({ level: "run", commands: "Bash(ls)\nrm -rf x" })), { commandLine: 2 }, "a line that is no pattern");
+eq(settingsErrors(st({ level: "run", commands: "Bash" })), { commandLine: 1 }, "a bare Bash allows every command");
+eq(settingsErrors(st({ level: "run", commands: "Bash(*)" })), { commandLine: 1 }, "Bash(*) allows every command");
+eq(settingsErrors(st({ level: "run", commands: "Bash(:*)" })), { commandLine: 1 }, "Bash(:*) allows every command");
+eq(settingsErrors(st({ level: "run", commands: "Bash(a\tb)" })), { commandLine: 1 }, "a control character");
+eq(settingsErrors(st({ level: "edit", commands: "junk" })), {}, "commands are not read below the run level");
+eq(settingsErrors(st({ turns: "0", seconds: "60000" })), { turns: true, seconds: true }, "out of range");
+eq(settingsErrors(st({ turns: "1.5", seconds: "-3" })), { turns: true, seconds: true }, "not whole numbers");
+eq(settingsErrors(st({ turns: "200", seconds: "10" })), {}, "the ends are in");
+eq(parseRunSettings(null), DEFAULT_RUN_SETTINGS, "nothing stored");
+eq(parseRunSettings("{oops"), DEFAULT_RUN_SETTINGS, "unreadable");
+eq(parseRunSettings('{"level":"bypass","turns":5,"model":"haiku"}'), st({ model: "haiku" }), "an unknown level is read only; a wrong type is empty");
+eq(parseRunSettings(JSON.stringify(st({ level: "run", commands: "Bash(ls)" }))).level, "run", "a stored choice is kept");
 
 console.log("workflows.check: ok");

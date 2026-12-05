@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run workflow dialog with permissions draft (IKE-151)</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --error: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 1px solid var(--line); color: var(--mut); padding: 4px 11px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--card); color: var(--text); border-color: #3a3a55; }
+  .screen { display: none; padding: 16px; }
+  .screen.on { display: block; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  button.b.ghost { border-color: transparent; background: none; color: var(--mut); }
+  select, input, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  textarea { width: 100%; resize: vertical; }
+  .hint { font-size: 11.5px; color: var(--mut); }
+  .warn { border: 1px solid color-mix(in srgb, var(--waiting) 45%, var(--line)); background: color-mix(in srgb, var(--waiting) 7%, transparent); border-radius: 10px; padding: 8px 11px; font-size: 12px; }
+  .warn b { color: var(--waiting); }
+  .dialog { max-width: 620px; margin: 0 auto; background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .dialog h3 { margin: 0 0 4px; font-size: 15px; }
+  .f { margin-top: 14px; }
+  .f > label, .f > .l { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 5px; }
+  .seg { display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--mut); padding: 4px 12px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  .map { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: var(--bg); font-size: 12px; }
+  .perm { display: grid; gap: 6px; margin-top: 4px; }
+  .perm .opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; cursor: pointer; background: var(--bg); }
+  .perm .opt[aria-checked="true"] { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 8%, var(--bg)); }
+  .perm .radio { width: 14px; height: 14px; border-radius: 50%; border: 1px solid #55557a; margin-top: 3px; flex: none; }
+  .perm .opt[aria-checked="true"] .radio { border-color: var(--acc); box-shadow: inset 0 0 0 3px var(--acc); }
+  .perm .t { font-weight: 600; }
+  .perm .d { color: var(--mut); font-size: 12px; }
+  .perm .tag { margin-left: auto; font-size: 11px; color: var(--mut); white-space: nowrap; }
+  details { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  details summary { cursor: pointer; font-size: 12.5px; font-weight: 600; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+  .grid3 label { display: block; font-size: 12px; margin-bottom: 3px; color: var(--mut); }
+  .grid3 input, .grid3 select { width: 100%; }
+  .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; align-items: center; }
+  .foot .sum { margin-right: auto; font-size: 11.5px; color: var(--mut); }
+  .err { color: var(--error); font-size: 12px; margin-top: 4px; }
+  .state-note { max-width: 620px; margin: 14px auto 0; }
+  .sent { max-width: 620px; margin: 14px auto 0; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 11.5px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="note"><b>Draft, not built.</b> The Run workflow dialog of IKE-151, with the permissions of the steps and the limits of a run. Decisions (user, 2026-12-05): chosen in the dialog each time, remembered as the next default; three levels; no Grant (only <span class="mono">permissions</span> and <span class="mono">limits</span> per step); advanced fields for turns, time and model. Text is Vietnamese like the rest of the app.</div>
+<div class="tabs" id="tabs">
+  <button data-s="s1" aria-pressed="true">1 · Hộp thoại, Chỉ đọc</button>
+  <button data-s="s2" aria-pressed="false">2 · Cho chạy lệnh + nâng cao</button>
+  <button data-s="s3" aria-pressed="false">3 · Lỗi nhập</button>
+  <button data-s="s4" aria-pressed="false">4 · Gì gửi cho host</button>
+</div>
+
+<!-- 1 -->
+<section class="screen on" id="s1">
+  <div class="dialog">
+    <h3>Chạy quy trình</h3>
+    <div class="hint">Host chạy các bước. Bạn có thể đóng ứng dụng, lần chạy vẫn tiếp tục.</div>
+    <div class="f"><label>Quy trình</label><select style="width:100%"><option>Feature to MR · 4 giai đoạn, 7 bước</option></select></div>
+    <div class="f"><label>Việc cần làm</label><textarea rows="2">IKE-152: thêm bộ lọc theo trạng thái cho danh sách đơn hàng</textarea></div>
+    <div class="f"><label>Thư mục</label><select style="width:100%"><option>app · ~/repos/app</option></select></div>
+    <div class="f"><label>Mỗi vai làm việc như agent nào <span class="mut" style="font-weight:400">· theo gán của repo</span></label>
+      <div class="map"><span>Business Analyst</span><span class="mono">ba-agent</span><span>Frontend Dev</span><span class="mono">frontend</span><span>Backend Dev</span><span class="mut">không gán · dùng lời dặn của vai</span></div>
+    </div>
+    <div class="f"><span class="l">Các bước được làm gì trong thư mục</span>
+      <div class="perm" role="radiogroup" aria-label="Quyền của các bước">
+        <div class="opt" role="radio" aria-checked="true"><span class="radio"></span><span><span class="t">Chỉ đọc</span><br><span class="d">Đọc và tìm trong tệp. Không sửa tệp, không chạy lệnh.</span></span><span class="tag">mặc định</span></div>
+        <div class="opt" role="radio" aria-checked="false"><span class="radio"></span><span><span class="t">Cho sửa tệp</span><br><span class="d">Thêm: sửa và tạo tệp trong thư mục. Vẫn không chạy lệnh.</span></span></div>
+        <div class="opt" role="radio" aria-checked="false"><span class="radio"></span><span><span class="t">Cho chạy lệnh</span><br><span class="d">Thêm: sửa tệp và chạy đúng những lệnh bạn liệt kê.</span></span></div>
+      </div>
+      <div class="hint" style="margin-top:6px">Chỉ đọc nên vòng sửa không sửa được gì: chọn Cho sửa tệp nếu quy trình có vòng sửa.</div>
+    </div>
+    <details><summary>Nâng cao</summary>
+      <div class="grid3">
+        <div><label>Số lượt mỗi bước</label><input value="25" inputmode="numeric"></div>
+        <div><label>Thời gian mỗi bước (giây)</label><input value="600" inputmode="numeric"></div>
+        <div><label>Model</label><select><option>Mặc định của Claude</option><option>opus</option><option>sonnet</option><option>haiku</option><option>fable</option></select></div>
+      </div>
+    </details>
+    <div class="foot"><span class="sum">Chỉ đọc · 25 lượt · 600 giây · model mặc định</span><button class="b ghost">Hủy</button><button class="b primary">Chạy</button></div>
+  </div>
+  <div class="state-note warn"><b>Vì sao:</b> trước đây hộp thoại không gửi quyền nên bước chạy chế độ mặc định của Claude, tùy cài đặt cá nhân của bạn. Giờ mức quyền rõ ràng, và lần chạy nhớ lựa chọn lần trước.</div>
+</section>
+
+<!-- 2 -->
+<section class="screen" id="s2">
+  <div class="dialog">
+    <h3>Chạy quy trình</h3>
+    <div class="f"><span class="l">Các bước được làm gì trong thư mục</span>
+      <div class="perm" role="radiogroup">
+        <div class="opt" role="radio" aria-checked="false"><span class="radio"></span><span><span class="t">Chỉ đọc</span><br><span class="d">Đọc và tìm trong tệp. Không sửa tệp, không chạy lệnh.</span></span></div>
+        <div class="opt" role="radio" aria-checked="false"><span class="radio"></span><span><span class="t">Cho sửa tệp</span><br><span class="d">Thêm: sửa và tạo tệp trong thư mục. Vẫn không chạy lệnh.</span></span></div>
+        <div class="opt" role="radio" aria-checked="true"><span class="radio"></span><span><span class="t">Cho chạy lệnh</span><br><span class="d">Thêm: sửa tệp và chạy đúng những lệnh bạn liệt kê.</span></span><span class="tag">đã nhớ từ lần trước</span></div>
+      </div>
+      <div class="f" style="margin-top:8px"><label>Lệnh được chạy <span class="mut" style="font-weight:400">· mỗi lệnh một dòng, dạng mẫu của Claude</span></label>
+        <textarea rows="4" class="mono">Bash(git status)
+Bash(git diff:*)
+Bash(npm test)</textarea>
+        <div class="hint">Lệnh không có trong danh sách bị từ chối. <span class="mono">Bash(git diff:*)</span> cho mọi lệnh bắt đầu bằng <span class="mono">git diff</span>. Để trống thì mức này giống Cho sửa tệp.</div>
+      </div>
+    </div>
+    <details open><summary>Nâng cao</summary>
+      <div class="grid3">
+        <div><label>Số lượt mỗi bước</label><input value="40" inputmode="numeric"></div>
+        <div><label>Thời gian mỗi bước (giây)</label><input value="900" inputmode="numeric"></div>
+        <div><label>Model</label><select><option>haiku</option></select></div>
+      </div>
+      <div class="hint" style="margin-top:8px">Để trống ô nào thì dùng mặc định (25 lượt, 600 giây, model mặc định của Claude). Mỗi bước nhận đúng giới hạn này, không phải cả lần chạy.</div>
+    </details>
+    <div class="foot"><span class="sum">Chạy lệnh · 3 lệnh · 40 lượt · 900 giây · haiku</span><button class="b ghost">Hủy</button><button class="b primary">Chạy</button></div>
+  </div>
+</section>
+
+<!-- 3 -->
+<section class="screen" id="s3">
+  <div class="dialog">
+    <h3>Chạy quy trình</h3>
+    <div class="f"><span class="l">Các bước được làm gì trong thư mục</span>
+      <div class="perm"><div class="opt" role="radio" aria-checked="true"><span class="radio"></span><span><span class="t">Cho chạy lệnh</span></span></div></div>
+      <div class="f" style="margin-top:8px"><label>Lệnh được chạy</label>
+        <textarea rows="3" class="mono" style="border-color:var(--error)">Bash(git status)
+rm -rf build
+--dangerously-skip-permissions</textarea>
+        <div class="err">Dòng 2 không phải mẫu lệnh (cần dạng <span class="mono">Bash(...)</span>). Dòng 3 không được bắt đầu bằng dấu gạch.</div>
+      </div>
+    </div>
+    <details open><summary>Nâng cao</summary>
+      <div class="grid3">
+        <div><label>Số lượt mỗi bước</label><input value="0" style="border-color:var(--error)"><div class="err">Từ 1 đến 200.</div></div>
+        <div><label>Thời gian mỗi bước (giây)</label><input value="60000" style="border-color:var(--error)"><div class="err">Từ 10 đến 7200.</div></div>
+        <div><label>Model</label><select><option>Mặc định của Claude</option></select></div>
+      </div>
+    </details>
+    <div class="foot"><button class="b ghost">Hủy</button><button class="b primary" disabled style="opacity:.5">Chạy</button></div>
+  </div>
+  <div class="state-note warn"><b>Kiểm trước khi gửi:</b> nút Chạy tắt khi còn lỗi. Host vẫn kiểm lại và từ chối cái nó không nhận (<span class="mono">bypassPermissions</span>, tên công cụ không hợp lệ).</div>
+</section>
+
+<!-- 4 -->
+<section class="screen" id="s4">
+  <div class="state-note"><b>Gửi cho <span class="mono">wfrun_start</span></b> (không Grant), theo mức quyền:</div>
+  <div class="sent">Chỉ đọc
+{ "permissions": { "allow": ["Read","Grep","Glob"], "deny": ["Bash","Edit","Write","NotebookEdit"] }, "limits": { "maxTurns": 25, "maxSeconds": 600 } }
+
+Cho sửa tệp
+{ "permissions": { "mode": "acceptEdits", "deny": ["Bash"] }, "limits": { ... } }
+
+Cho chạy lệnh
+{ "permissions": { "mode": "acceptEdits", "allow": ["Bash(git status)","Bash(git diff:*)","Bash(npm test)"] }, "limits": { ... } }
+
+Model khác mặc định
+{ "model": "haiku", ... }</div>
+  <div class="state-note warn"><b>Chưa có trong gói này:</b> hiện mức quyền trong chi tiết lần chạy (host chưa lưu quyền của lần chạy để trả lại), <span class="mono">effort</span> của role, và Grant. Giới hạn là của từng bước; chưa có ngân sách cho cả lần chạy.</div>
+</section>
+
+<script>
+  const tabs = document.querySelectorAll('#tabs button');
+  tabs.forEach(t => t.addEventListener('click', () => {
+    tabs.forEach(x => x.setAttribute('aria-pressed', String(x === t)));
+    document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === t.dataset.s));
+  }));
+</script>
+</body>
+</html>

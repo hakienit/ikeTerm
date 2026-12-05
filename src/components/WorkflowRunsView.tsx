@@ -5,12 +5,30 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { PickSelect } from "@/components/PickSelect";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { useWorkflowRuns } from "@/lib/useWorkflowRuns";
-import { agentsFor, currentStage, progress, waitingFor, type RunStage, type RunState, type WorkflowRun } from "@/lib/workflows";
+import {
+  DEFAULT_SECONDS,
+  DEFAULT_TURNS,
+  agentsFor,
+  commandLines,
+  currentStage,
+  parseRunSettings,
+  progress,
+  settingsArgs,
+  settingsErrors,
+  waitingFor,
+  type PermLevel,
+  type RunSettings,
+  type RunStage,
+  type RunStartOptions,
+  type RunState,
+  type WorkflowRun,
+} from "@/lib/workflows";
 import { basename } from "@/lib/worktrees";
 import { cn } from "@/lib/utils";
 
@@ -257,8 +275,8 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
           repos={repos}
           workflows={w.workflows}
           onClose={() => setStarting(false)}
-          onStart={async (id, task, cwd) => {
-            const r = await w.start(id, task, cwd);
+          onStart={async (id, task, cwd, o) => {
+            const r = await w.start(id, task, cwd, o);
             if (r) setStarting(false);
           }}
         />
@@ -266,6 +284,24 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
     </div>
   );
 }
+
+const SETTINGS_KEY = "iketerm.runSettings";
+const MODELS = ["opus", "sonnet", "haiku", "fable"];
+const LEVELS: [PermLevel, string, string][] = [
+  ["read", "Chỉ đọc", "Đọc và tìm trong tệp. Không sửa tệp, không chạy lệnh."],
+  ["edit", "Cho sửa tệp", "Thêm: sửa và tạo tệp trong thư mục. Vẫn không chạy lệnh."],
+  ["run", "Cho chạy lệnh", "Thêm: sửa tệp và chạy đúng những lệnh bạn liệt kê."],
+];
+
+/** The choice in one line, under the dialog. */
+const summary = (s: RunSettings) =>
+  [
+    tr(LEVELS.find((l) => l[0] === s.level)![1]),
+    ...(s.level === "run" ? [tr("{n} lệnh", { n: commandLines(s.commands).length })] : []),
+    tr("{n} lượt", { n: s.turns.trim() || DEFAULT_TURNS }),
+    tr("{n} giây", { n: s.seconds.trim() || DEFAULT_SECONDS }),
+    s.model || tr("model mặc định"),
+  ].join(" · ");
 
 function StartDialog({
   fw,
@@ -278,12 +314,16 @@ function StartDialog({
   repos: string[];
   workflows: { id: string; name: string; stages: number; steps: number }[];
   onClose: () => void;
-  onStart: (workflow: string, task: string, cwd: string) => Promise<void>;
+  onStart: (workflow: string, task: string, cwd: string, o: RunStartOptions) => Promise<void>;
 }) {
   const [workflow, setWorkflow] = useState(workflows[0]?.id ?? "");
   const [task, setTask] = useState("");
   const [cwd, setCwd] = useState(repos[0] ?? "");
   const [busy, setBusy] = useState(false);
+  // the last choice is the default, so a run is never started on a level the user did not see
+  const [set, setSet] = useState<RunSettings>(() => parseRunSettings(localStorage.getItem(SETTINGS_KEY)));
+  const change = (p: Partial<RunSettings>) => setSet((x) => ({ ...x, ...p }));
+  const errors = settingsErrors(set);
   const def = fw.workflows.find((x) => x.id === workflow);
   const agents = def && cwd ? agentsFor(fw, cwd, def) : {};
   const roles = def ? [...new Set(def.stages.flatMap((s) => [...s.steps.map((p) => p.role), ...(s.fixLoop ? [s.fixLoop.fixer] : [])]))] : [];
@@ -331,16 +371,110 @@ function StartDialog({
               </div>
             </div>
           )}
+          <div className="grid gap-1.5" role="radiogroup" aria-label={tr("Các bước được làm gì trong thư mục")}>
+            <span className="font-semibold">{tr("Các bước được làm gì trong thư mục")}</span>
+            {LEVELS.map(([id, name, hint]) => (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={set.level === id}
+                onClick={() => change({ level: id })}
+                className={cn(
+                  "flex items-start gap-2.5 rounded-lg border bg-background px-2.5 py-2 text-left",
+                  set.level === id && "border-primary bg-primary/10",
+                )}
+              >
+                <span className={cn("mt-1 size-3.5 shrink-0 rounded-full border", set.level === id && "border-primary bg-primary")} />
+                <span>
+                  <span className="font-semibold">{tr(name)}</span>
+                  <br />
+                  <span className="text-xs text-muted-foreground">{tr(hint)}</span>
+                </span>
+              </button>
+            ))}
+            {set.level === "read" && (
+              <span className="text-xs text-muted-foreground">{tr("Chỉ đọc nên vòng sửa không sửa được gì: chọn Cho sửa tệp nếu quy trình có vòng sửa.")}</span>
+            )}
+            {set.level === "run" && (
+              <div className="grid gap-1">
+                <span className="text-xs font-semibold">
+                  {tr("Lệnh được chạy")} <span className="font-normal text-muted-foreground">· {tr("mỗi lệnh một dòng, dạng mẫu của Claude")}</span>
+                </span>
+                <Textarea
+                  rows={4}
+                  className="font-mono text-xs"
+                  value={set.commands}
+                  aria-label={tr("Lệnh được chạy")}
+                  aria-invalid={errors.commandLine !== undefined}
+                  placeholder={"Bash(git status)\nBash(npm test)"}
+                  onChange={(e) => change({ commands: e.target.value })}
+                />
+                {errors.commandLine !== undefined ? (
+                  <span className="text-xs text-destructive">
+                    {tr("Dòng {n} không phải mẫu lệnh dạng Bash(...), hoặc cho chạy mọi lệnh.", { n: errors.commandLine })}
+                  </span>
+                ) : (
+                  <span className="text-xs text-muted-foreground">
+                    {tr(
+                      "Lệnh không có trong danh sách bị từ chối. Bash(git diff:*) cho mọi lệnh bắt đầu bằng git diff. Để trống thì mức này giống Cho sửa tệp.",
+                    )}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <details className="rounded-lg border px-2.5 py-2">
+            <summary className="cursor-pointer font-semibold">{tr("Nâng cao")}</summary>
+            <div className="mt-2.5 grid grid-cols-3 gap-2.5">
+              <label className="grid gap-1 text-xs text-muted-foreground">
+                {tr("Số lượt mỗi bước")}
+                <Input
+                  inputMode="numeric"
+                  value={set.turns}
+                  placeholder={String(DEFAULT_TURNS)}
+                  aria-invalid={!!errors.turns}
+                  onChange={(e) => change({ turns: e.target.value })}
+                />
+                {errors.turns && <span className="text-destructive">{tr("Từ 1 đến 200.")}</span>}
+              </label>
+              <label className="grid gap-1 text-xs text-muted-foreground">
+                {tr("Thời gian mỗi bước (giây)")}
+                <Input
+                  inputMode="numeric"
+                  value={set.seconds}
+                  placeholder={String(DEFAULT_SECONDS)}
+                  aria-invalid={!!errors.seconds}
+                  onChange={(e) => change({ seconds: e.target.value })}
+                />
+                {errors.seconds && <span className="text-destructive">{tr("Từ 10 đến 7200.")}</span>}
+              </label>
+              <label className="grid gap-1 text-xs text-muted-foreground">
+                {tr("Model")}
+                <PickSelect
+                  label={tr("Model")}
+                  value={set.model}
+                  onChange={(model) => change({ model })}
+                  options={[["", tr("Mặc định của Claude")], ...MODELS.map((m) => [m, m] as const)]}
+                />
+              </label>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {tr("Để trống ô nào thì dùng mặc định. Mỗi bước nhận đúng giới hạn này, không phải cả lần chạy.")}
+            </p>
+          </details>
         </div>
         <DialogFooter>
+          <span className="mr-auto self-center text-xs text-muted-foreground">{summary(set)}</span>
           <Button variant="ghost" disabled={busy} onClick={onClose}>
             {tr("Hủy")}
           </Button>
           <Button
-            disabled={busy || !workflow || !cwd || !task.trim()}
+            disabled={busy || !workflow || !cwd || !task.trim() || Object.keys(errors).length > 0}
             onClick={() => {
               setBusy(true);
-              void onStart(workflow, task.trim(), cwd).finally(() => setBusy(false));
+              localStorage.setItem(SETTINGS_KEY, JSON.stringify(set));
+              void onStart(workflow, task.trim(), cwd, settingsArgs(set)).finally(() => setBusy(false));
             }}
           >
             {tr("Chạy")}

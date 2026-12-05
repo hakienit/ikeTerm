@@ -8207,4 +8207,29 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   expect(sent.task).toBe("Thêm bộ lọc");
   expect(typeof sent.workflow).toBe("string");
   expect(typeof sent.cwd).toBe("string");
+  // nothing chosen is read only, with a limit on every step
+  expect(sent.permissions).toEqual({ allow: ["Read", "Grep", "Glob"], deny: ["Bash", "Edit", "Write", "NotebookEdit"] });
+  expect(sent.limits).toEqual({ maxTurns: 25, maxSeconds: 600 });
+  expect(sent.model).toBeUndefined();
+  // the commands level: a bad line stops the run, a good list goes as patterns; the choice is the default the next time
+  await view.getByRole("button", { name: "Chạy quy trình" }).click();
+  await page.getByRole("textbox", { name: "Việc cần làm" }).fill("Sửa lỗi");
+  const go = page.getByRole("button", { name: "Chạy", exact: true });
+  await page.getByRole("radio", { name: /Cho chạy lệnh/ }).click();
+  await page.getByRole("textbox", { name: "Lệnh được chạy" }).fill("Bash(git status)\nrm -rf x");
+  await expect(page.getByText("Dòng 2 không phải mẫu lệnh")).toBeVisible();
+  await expect(go).toBeDisabled();
+  await page.getByRole("textbox", { name: "Lệnh được chạy" }).fill("Bash(git status)\nBash(npm test)");
+  await page.getByText("Nâng cao", { exact: true }).click();
+  await page.getByLabel("Số lượt mỗi bước").fill("0");
+  await expect(go).toBeDisabled();
+  await page.getByLabel("Số lượt mỗi bước").fill("40");
+  await page.getByLabel("Thời gian mỗi bước (giây)").fill("900");
+  await go.click();
+  const second = (await callsTo(page, "wfrun_start")).at(-1)?.args.start;
+  expect(second.permissions).toEqual({ mode: "acceptEdits", allow: ["Bash(git status)", "Bash(npm test)"] });
+  expect(second.limits).toEqual({ maxTurns: 40, maxSeconds: 900 });
+  await view.getByRole("button", { name: "Chạy quy trình" }).click();
+  await expect(page.getByRole("radio", { name: /Cho chạy lệnh/ })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("textbox", { name: "Lệnh được chạy" })).toHaveValue("Bash(git status)\nBash(npm test)");
 });

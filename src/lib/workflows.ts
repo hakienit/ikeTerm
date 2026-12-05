@@ -135,6 +135,72 @@ export function runArgs(
   return { start: given({ workflow: w.id, task, cwd, ...o, agents: Object.keys(agents).length ? agents : undefined }) };
 }
 
+/** What the steps of a run may do in the folder: read only, also edit files, also run the commands listed. `bypassPermissions` is no level (the host refuses it). */
+export type PermLevel = "read" | "edit" | "run";
+
+/** What the Run dialog holds. Numbers stay text so an empty field means "the default". */
+export type RunSettings = { level: PermLevel; commands: string; turns: string; seconds: string; model: string };
+export const DEFAULT_RUN_SETTINGS: RunSettings = { level: "read", commands: "", turns: "", seconds: "", model: "" };
+export const DEFAULT_TURNS = 25;
+export const DEFAULT_SECONDS = 600;
+
+/** One `Bash(...)` pattern per line, blank lines left out. */
+export const commandLines = (text: string): string[] =>
+  text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+const inRange = (s: string, lo: number, hi: number) => s.trim() === "" || (/^\d+$/.test(s.trim()) && Number(s) >= lo && Number(s) <= hi);
+
+/** What is wrong with the settings: the 1-based line of the first bad command, and whether turns or seconds are out of range. Only the "run" level reads the commands. */
+export function settingsErrors(s: RunSettings): { commandLine?: number; turns?: true; seconds?: true } {
+  const e: { commandLine?: number; turns?: true; seconds?: true } = {};
+  if (s.level === "run") {
+    const bad = commandLines(s.commands).findIndex((l) => {
+      const inner = /^Bash\((.+)\)$/.exec(l)?.[1].trim();
+      return !inner || inner === "*" || inner === ":*" || l.length > 200 || [...l].some((c) => c < " " || c === "\x7f");
+    });
+    if (bad >= 0) e.commandLine = bad + 1;
+  }
+  if (!inRange(s.turns, 1, 200)) e.turns = true;
+  if (!inRange(s.seconds, 10, 7200)) e.seconds = true;
+  return e;
+}
+
+/** What `wfrun_start` takes for these settings (no Grant). An empty number is the default, so a step never runs with no limit. */
+export function settingsArgs(s: RunSettings): RunStartOptions {
+  const commands = s.level === "run" ? commandLines(s.commands) : [];
+  const permissions: Permissions =
+    s.level === "read"
+      ? { allow: ["Read", "Grep", "Glob"], deny: ["Bash", "Edit", "Write", "NotebookEdit"] }
+      : s.level === "edit" || !commands.length
+        ? { mode: "acceptEdits", deny: ["Bash"] }
+        : { mode: "acceptEdits", allow: commands };
+  return {
+    permissions,
+    limits: { maxTurns: Number(s.turns) || DEFAULT_TURNS, maxSeconds: Number(s.seconds) || DEFAULT_SECONDS },
+    model: s.model || undefined,
+  };
+}
+
+/** The last choice as it was stored; anything unreadable is the default. */
+export function parseRunSettings(raw: string | null): RunSettings {
+  try {
+    const v = JSON.parse(raw ?? "null") as Partial<RunSettings> | null;
+    const str = (x: unknown) => (typeof x === "string" ? x : "");
+    return {
+      level: v?.level === "edit" || v?.level === "run" ? v.level : "read",
+      commands: str(v?.commands),
+      turns: str(v?.turns),
+      seconds: str(v?.seconds),
+      model: str(v?.model),
+    };
+  } catch {
+    return DEFAULT_RUN_SETTINGS;
+  }
+}
+
 /** The runs list after an event: a run already listed is replaced where it is, a new one goes first (newest first). Only the `wfrun.*` kinds carry a run. */
 export const applyRunEvent = (runs: WorkflowRun[], e: { kind: string; run?: WorkflowRun | null }): WorkflowRun[] => {
   const run = e.run;

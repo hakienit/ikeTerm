@@ -143,7 +143,7 @@ Người dùng chọn: review và security do hai agent độc lập chạy song
 - Sau Khôi phục host, danh sách run và chi tiết đọc lại (`epoch` từ App).
 
 **Chưa sửa, ghi để quyết định sau:**
-- **Quyền của bước chạy từ Desktop.** Desktop không gửi quyền, nên bước chạy `--permission-mode default`: đọc được, còn sửa tệp và Bash bị từ chối nếu cài đặt của người dùng không cho. Fixer được bảo "sửa trong thư mục" nên có thể không sửa được. Chưa kiểm bằng Claude thật. Cần quyết định sản phẩm: hộp thoại Chạy quy trình có chọn quyền (ví dụ `acceptEdits` kèm danh sách cho phép), hoặc ghi rằng bước chỉ đọc.
+- **Quyền của bước chạy từ Desktop.** Đã xử lý ở IKE-151 (xem mục dưới).
 - `effort` của role chưa tới bước (`RunRequest` chưa có trường này).
 - `after_result` của Grant không giữ fixer và các bước sau trong cùng chặng, và quyết định ở vòng trước không còn tác dụng ở vòng sau. Chỉ đạt được khi gọi thẳng API host kèm Grant; Desktop không gửi Grant.
 - Cổng `after_result` bị từ chối thì chặng sau thành `failed`, không phải `skipped` như spec (chỉ khi có Grant); test cũ ghi nhận hành vi này.
@@ -153,6 +153,22 @@ Người dùng chọn: review và security do hai agent độc lập chạy song
 - `--agents` và `--json-schema` qua `claude.cmd` trên Windows (trích dẫn đối số JSON) chưa kiểm.
 
 **Đã kiểm, không phải lỗi:** khoá và thứ tự khoá, mỗi lần chạy kết thúc một lần, số lần chạy của bước và fixer, host khởi động lại thì không tự chạy tiếp, migration 8 sang 11, đường dẫn kỹ năng, tên agent không thành cờ, cổng chặng và `stage_done` chỉ do Desktop, adapter giả không có trong bản phát hành (`cfg(debug_assertions)`), SQL có tham số, giao diện không có HTML thô.
+
+### IKE-151: quyền và giới hạn của bước, chọn trong hộp thoại Chạy quy trình
+
+Quyết định (người dùng, 2026-12-05): chọn trong hộp thoại mỗi lần chạy, lựa chọn lần trước là mặc định; ba mức; không gửi Grant, chỉ `permissions` và `limits` cho từng bước; có ô nâng cao cho lượt, thời gian và model. Bản nháp: `docs/ui-sandbox/2026-12-05-run-permissions.html`.
+
+| Mức | `permissions` gửi cho `wfrun_start` |
+|---|---|
+| Chỉ đọc (mặc định) | `allow: [Read, Grep, Glob]`, `deny: [Bash, Edit, Write, NotebookEdit]` |
+| Cho sửa tệp | `mode: acceptEdits`, `deny: [Bash]` |
+| Cho chạy lệnh | `mode: acceptEdits`, `allow:` các mẫu `Bash(...)` người dùng gõ, mỗi dòng một mẫu; để trống thì như Cho sửa tệp |
+
+- Giới hạn của **từng bước**: lượt 1 đến 200 (mặc định 25), giây 10 đến 7200 (mặc định 600); ô trống là mặc định, nên không bước nào chạy không giới hạn. Model: mặc định của Claude hoặc opus, sonnet, haiku, fable.
+- Hộp thoại từ chối mẫu không có dạng `Bash(...)`, `Bash(*)`, `Bash(:*)` và ký tự điều khiển; nút Chạy tắt khi còn lỗi. Host vẫn kiểm lại và từ chối `bypassPermissions` và tên công cụ không hợp lệ.
+- Phần thuần ở `src/lib/workflows.ts` (`settingsArgs`, `settingsErrors`, `parseRunSettings`), lựa chọn nhớ trong `localStorage` (`iketerm.runSettings`).
+- Kiểm: `workflows.check.ts`; e2e (mock) kiểm cả JSON gửi đi, lỗi nhập và lựa chọn được nhớ; test engine `the_permissions_and_limits_of_a_run_reach_every_step_and_the_fixer`; test thật `real_claude_edit_level_haiku` (`#[ignore]`, haiku): một bước ở mức Cho sửa tệp sửa được tệp trong thư mục thử (11 giây).
+- **Chưa làm, chưa kiểm:** chi tiết lần chạy chưa hiện quyền (host không lưu quyền của lần chạy trong `WorkflowRun`); mức Cho chạy lệnh chưa chạy bằng Claude thật (chỉ kiểm cờ `--allowedTools` bằng test đơn vị đã có); fixer ở mức Cho sửa tệp chưa chạy bằng Claude thật (cùng cờ với bước thường, kiểm bằng test engine); `effort` của role vẫn không có đường gửi.
 
 ## 5. Rủi ro và điều chưa biết
 

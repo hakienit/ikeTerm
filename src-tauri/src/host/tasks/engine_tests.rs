@@ -457,6 +457,53 @@ fn real_claude_whole_workflow_haiku() {
 }
 
 
+/// What the Desktop sends for the "allow file edits" level (`acceptEdits`, Bash denied): a step really edits a file in a scratch folder with
+/// the real `claude` (haiku, the user's login), and the file holds the new text after the run.
+/// `cargo test real_claude_edit_level_haiku -- --ignored --nocapture`. By hand, one run, never in CI.
+#[test]
+#[ignore = "runs the real claude with the user's login (haiku, one step that edits a file)"]
+fn real_claude_edit_level_haiku() {
+    use crate::host::runtime::claude::ClaudeAdapter;
+    use crate::host::runtime::RegistryOptions;
+    let d = std::env::temp_dir().join(format!("iketerm-real-edit-level-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let work = d.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("notes.txt"), "status: broken\n").unwrap();
+    let mut registry = Registry::new();
+    registry.register(Arc::new(ClaudeAdapter::system(RegistryOptions::default())));
+    let t = Tasks::with_registry(Store::open(&d).unwrap(), EventLog::open(&d.join("events"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
+    t.role_save(&Role { id: "editor".into(), name: "Editor".into(), instruction: "You change files as asked, then say what you changed.".into(), outputs: "what changed".into(), ..Default::default() }).unwrap();
+    save(&t, "wf-edit", vec![stage("s1", Arrangement::Sequence, &[("edit", "editor", "In notes.txt in the current folder, change the word broken to fixed. Task: {{task}}")])]);
+    let run = t
+        .wfrun_start(
+            &WfRunStart {
+                workflow: "wf-edit".into(),
+                task: "Make the status fixed".into(),
+                ticket: "REAL-2".into(),
+                cwd: work.to_string_lossy().into(),
+                runtime: Some("claude".into()),
+                model: Some("claude-haiku-5-5".into()),
+                permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] }),
+                limits: Some(LimitsArg { max_turns: Some(8), max_budget_usd: None, max_seconds: Some(240) }),
+                ..Default::default()
+            },
+            "desktop",
+        )
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(600);
+    while run_state(&t, &run.id) == WfState::Running {
+        assert!(Instant::now() < end, "gave up waiting for the run");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let got = t.wfrun_get(&run.id).unwrap();
+    assert_eq!(got.state, WfState::Done, "{got:?}");
+    let text = std::fs::read_to_string(work.join("notes.txt")).unwrap();
+    assert!(text.contains("fixed") && !text.contains("broken"), "the step did not edit the file: {text:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+
 /// An adapter for fix loops: it keeps what it was asked and answers by what the prompt says. A step finds a blocker in every round before
 /// `clean_from` (rounds count from 1: "This is round N of this stage"); the fixer fixes, and a fixer called BADFIXER fails.
 struct Looped(Arc<Mutex<Vec<RunRequest>>>, u32);
@@ -526,6 +573,35 @@ fn blocker_and_high_findings_go_to_the_fixer_and_the_steps_run_again_in_the_next
     assert!(fixer.prompt.contains("The task of the whole run: Ship the login fix") && fixer.prompt.contains("Ticket: IKE-9"), "{}", fixer.prompt);
     assert!(!first.prompt.contains("This is round") && second.prompt.contains("This is round 2 of this stage"), "{}", second.prompt);
     assert_eq!(seen.lock().unwrap().len(), 4, "step, fixer, step, then the stage after");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_permissions_and_limits_of_a_run_reach_every_step_and_the_fixer() {
+    let (t, seen, d) = looped("fix-perms", 2);
+    t.workflow_save(&fixing("wf-perms", "fx", 2)).unwrap();
+    let r = t
+        .wfrun_start(
+            &WfRunStart {
+                workflow: "wf-perms".into(),
+                task: "Ship the login fix".into(),
+                cwd: d.to_string_lossy().into(),
+                runtime: Some("fake".into()),
+                model: Some("haiku".into()),
+                permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] }),
+                limits: Some(LimitsArg { max_turns: Some(7), max_budget_usd: None, max_seconds: Some(90) }),
+                ..Default::default()
+            },
+            "desktop",
+        )
+        .unwrap();
+    wait_for("the run to end", || run_state(&t, &r.id) != WfState::Running);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 4, "step, fixer, step, then the stage after");
+    for q in seen.iter() {
+        assert_eq!((q.permissions.mode.as_deref(), q.permissions.deny.clone()), (Some("acceptEdits"), vec!["Bash".to_string()]), "{:?}", q.prompt);
+        assert_eq!((q.limits.max_turns, q.limits.max_seconds, q.model.as_deref()), (Some(7), Some(90), Some("haiku")));
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
 
