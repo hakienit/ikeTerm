@@ -246,6 +246,8 @@ pub fn run() {
             pty::pty_resize,
             pty::pty_kill,
             pty_host::host_status,
+            pty_host::host_connect,
+            pty_host::host_disconnect,
             pty_host::pty_attach,
             pty_host::pty_detach,
             pty_host::quit_app,

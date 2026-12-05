@@ -115,6 +115,20 @@ Quyết định của người dùng: lần đầu nối mà khóa máy chủ SS
 - Kiểm: 4 test Rust (`remote_hosts`) và 1 test `remote::kind`; `remoteHosts.check.ts`; e2e "Settings > Remote hosts" (thêm có kiểm lỗi, thử kết nối ba kiểu, dòng khóa lần đầu, sửa giữ id, xóa có hỏi).
 - Chưa kiểm: thử kết nối với `ssh` thật (QA); chưa có chỗ chọn host khi chạy (W4).
 
+## 5e. W4a đã làm (IKE-159, 2026-12-05)
+
+Quyết định của người dùng: tách W4 làm hai (W4a lõi Rust, W4b giao diện, IKE-163); trang khóa mọi thứ bằng `(hostId, id)`, không dùng tiền tố id.
+
+- `HostLink` giữ máy này và một tập host từ xa (`Slot` mỗi host: `Remote` của W2, `LinkCore` dựng trên kết nối đang có, trạng thái). `core_for(Some(id))` kết nối lần đầu khi cần (chờ tối đa 30 giây), `None` hoặc `local` là máy này. Trạng thái `RemoteState`: `connecting`, `connected`, `retrying`, `lost`, `failed`.
+- 31 lệnh Tauri của Task, workflow, gate, plan, role, runtime nhận thêm `hostId` (tùy chọn; bỏ trống là máy này, nên trang hiện tại chạy như cũ). Terminal (`pty_*`, `execution_start`) vẫn chỉ máy này. Hai lệnh mới: `host_connect(hostId)` (nối và trả trạng thái; gọi lại sau lỗi dứt khoát thì thử lại từ đầu) và `host_disconnect(hostId)`.
+- Mọi push mang `hostId`: `task-event` và `host-lost` (máy này là `local`); sự kiện mới `host-state` `{ hostId, state, ... }` cho host từ xa (kết nối, mất, thử lại, hỏng). Mất kết nối chỉ báo cho đúng host đó. Host từ xa tắt không phát `host-stopping`; kết nối đứt là tín hiệu.
+- `LinkCore` giữ `Arc<HostClient>` và nhận push qua `handle()`; host cục bộ vẫn tự đọc (`pump`), host từ xa do `Remote` đọc rồi gọi `handle()`.
+- **`Placement.host` không đổi trên host từ xa**: ở phía nó, host đó là `local`. Máy Desktop gọi host bằng `hostId`, nên Task, run, gate trả về không cần thêm trường: trang biết mình hỏi host nào, và push mang `hostId`.
+- **Chính sách đã làm luôn (W5 còn lại phần nhập Framework và tài liệu)**: tới host từ xa, `env`, `envRemove` và `account` luôn bị bỏ (`without_local`) trong `wfrun_start`, `plan_propose`, `plan_decide`, `execution_run`; run tương tác hoặc có `argv` bị từ chối ("host từ xa không có terminal tương tác").
+- Kết thúc ứng dụng: `on_exit` ngắt mọi kết nối từ xa; host từ xa vẫn chạy.
+- Kiểm: `the_link_keeps_a_remote_host_next_to_this_one_and_tells_each_apart` (hai host, Task chỉ có ở host được gọi, `task-event` mang `hostId`, từ chối run tương tác, host từ xa tắt thì báo `lost` rồi nối lại host mới, máy này không bị đụng), hai test đơn vị (`without_local`, dạng `host-state`).
+- Chưa kiểm: nối lại bằng `ssh` thật; hợp nhất danh sách hai host ở trang (W4b); đồng bộ lại `task.list` từ trang sau `host-state connected` (W4b làm: trang tải lại khi nhận `connected` sau `lost`).
+
 ## 6. Rủi ro và điều chưa biết
 
 - Tách host khỏi Tauri: đã đo (2026-12-05): `src/host` và `src/host_proto` không gọi `tauri` trực tiếp, chỉ dùng năm mô-đun còn lại của ứng dụng (`platform`, `pty`, `agents`, `accounts`, `adapter_hook`, tổng cộng khoảng 12 chỗ). Vì cùng một crate và `tauri` là phụ thuộc bắt buộc, một target `bin` link `iketerm_lib` vẫn kéo Tauri vào; cách rẻ nhất là một feature (`gui`, mặc định bật) đặt `tauri` và các mô-đun giao diện sau `cfg`, rồi build `iketerm-host` với `--no-default-features`. Chưa thử biên dịch: W1 bắt đầu bằng việc đó, và nếu một trong năm mô-đun kéo giao diện vào thì chia W1.

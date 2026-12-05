@@ -176,7 +176,7 @@ fn a_remote_connects_loses_the_host_and_connects_again() {
         loopback(&d),
         Arc::new(move |e| {
             s.lock().unwrap().push(match e {
-                RemoteEvent::Connected => "connected".into(),
+                RemoteEvent::Connected(_) => "connected".into(),
                 RemoteEvent::Lost => "lost".into(),
                 RemoteEvent::Retrying { .. } => "retrying".into(),
                 RemoteEvent::Failed(m) => format!("failed {m}"),
@@ -196,6 +196,68 @@ fn a_remote_connects_loses_the_host_and_connects_again() {
     let local = HostClient::connect(d.as_path()).unwrap();
     let pid = local.hello.pid;
     stop(&d, &local, pid);
+}
+
+/// Collects what the page would be sent, with the payload.
+#[derive(Default)]
+struct Pushes(Mutex<Vec<(String, serde_json::Value)>>);
+impl Emit for Pushes {
+    fn emit(&self, event: &str, payload: serde_json::Value) {
+        self.0.lock().unwrap().push((event.to_string(), payload));
+    }
+}
+impl Pushes {
+    fn count(&self, event: &str, host: &str, state: Option<&str>) -> usize {
+        self.0.lock().unwrap().iter().filter(|(e, p)| e == event && p["hostId"] == host && state.is_none_or(|s| p["state"] == s)).count()
+    }
+}
+
+/// Phase 5 W4a: this machine's host and a remote host (a loop-back to a second data folder) are two hosts to one `HostLink`: a command goes to
+/// the one it names, a push says which it is from, and a remote host that ends is told apart and connected again.
+#[test]
+fn the_link_keeps_a_remote_host_next_to_this_one_and_tells_each_apart() {
+    use iketerm_lib::pty_host::HostLink;
+    let (dl, dr) = (dir("hostslocal"), dir("hostsremote"));
+    let (page, link) = (Arc::new(Pushes::default()), HostLink::default());
+    iketerm_lib::pty_host::init(&link, dl.as_path(), Path::new(EXE), page.clone());
+    link.start_remote("r1", loopback(dr.as_path())).unwrap();
+    let local = link.core_for(None).unwrap();
+    let remote = link.core_for(Some("r1")).unwrap();
+    assert_ne!(local.host_pid(), remote.host_pid(), "two hosts");
+    assert!(link.core_for(Some("local")).unwrap().host_pid() == local.host_pid());
+    // a Task made on the remote host is there, and not on this machine's: ids belong to one host
+    let cwd = dr.as_path().to_string_lossy().into_owned();
+    let task = remote.task_create(NewTask { title: "On the remote".into(), prompt: "p".into(), cwd, repo: None, legacy: None, grant: None }).unwrap();
+    assert!(remote.task_list(TaskList { observed: None, limit: None, before: None }).unwrap().iter().any(|t| t.id == task.id));
+    assert!(local.task_list(TaskList { observed: None, limit: None, before: None }).unwrap().is_empty());
+    // and what the host pushes about it says which host it is from
+    wait_for(10, "the task event of the remote host", || {
+        page.0.lock().unwrap().iter().any(|(e, p)| e == "task-event" && p["hostId"] == "r1" && p["task"]["id"] == task.id.as_str())
+    });
+    assert!(page.0.lock().unwrap().iter().all(|(e, p)| e != "task-event" || p["hostId"] == "r1"), "nothing was made here");
+    // a remote host has no terminal: an interactive run is refused here, before anything is sent
+    let refused = remote.execution_run(ExecutionStart { task: task.id.clone(), runtime: Some("claude".into()), mode: Some(RunMode::Interactive), ..Default::default() });
+    let why = refused.unwrap_err();
+    assert!(why.contains("interactive") || why.contains("tương tác"), "refused as a terminal: {why}");
+    // a host that is not in the list is no host
+    assert!(link.core_for(Some("nope")).is_err());
+
+    // the remote host ends: told as `lost` for that host only, then connected again to a new host
+    let first = remote.host_pid();
+    let direct = HostClient::connect(dr.as_path()).unwrap();
+    direct.request(Command::Shutdown(Shutdown { mode: ShutdownMode::Graceful })).unwrap();
+    drop(direct);
+    wait_for(30, "the loss and the return", || page.count("host-state", "r1", Some("lost")) >= 1 && page.count("host-state", "r1", Some("connected")) >= 2);
+    assert_eq!(page.count("host-state", "local", None), 0, "this machine's host was not touched");
+    assert_ne!(link.core_for(Some("r1")).unwrap().host_pid(), first);
+    assert!(local.sessions().is_empty() && !local.is_lost());
+    link.stop_remotes();
+    let c = HostClient::connect(dr.as_path()).unwrap();
+    let pid = c.hello.pid;
+    stop(&dr, &c, pid);
+    let c = HostClient::connect(dl.as_path()).unwrap();
+    let pid = c.hello.pid;
+    stop(&dl, &c, pid);
 }
 
 #[cfg(unix)]

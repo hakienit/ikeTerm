@@ -27,7 +27,9 @@ impl Emit for AppHandle {
 
 /// A connection to a running host, and what the page needs of it. Independent of Tauri, so tests drive it directly.
 pub struct LinkCore {
-    client: HostClient,
+    client: Arc<HostClient>,
+    /// `local`, or the id of a remote host (Phase 5): every push this link makes says which host it is from.
+    host_id: String,
     emit: Arc<dyn Emit>,
     /// Where each session's output has reached for this app, to attach again from there (W6).
     seq: Mutex<HashMap<String, u64>>,
@@ -46,6 +48,17 @@ pub struct LinkCore {
     workflows: bool,
 }
 
+/// What of this machine's environment is not sent to a remote host: the variables set and removed, and the Claude account (a path here).
+/// The remote host runs with its own environment and the account logged in there (docs/p5-remote-host-spec.md 4.5).
+fn without_local(env: &mut std::collections::BTreeMap<String, String>, env_remove: &mut Vec<String>, account: &mut Option<String>) {
+    env.clear();
+    env_remove.clear();
+    *account = None;
+}
+
+/// The id of the host of this machine, in `LinkCore::host_id` and in the `hostId` the page sends.
+pub const LOCAL: &str = "local";
+
 fn failed(e: crate::host::client::ClientError) -> String {
     use crate::host::client::ClientError::*;
     match e {
@@ -60,8 +73,21 @@ fn failed(e: crate::host::client::ClientError) -> String {
 }
 
 impl LinkCore {
-    /// Takes the connection and starts reading what the host pushes.
+    /// Takes the connection to this machine's host and starts reading what the host pushes.
     pub fn start(client: HostClient, emit: Arc<dyn Emit>, answers_queries: bool) -> Arc<LinkCore> {
+        let core = Self::build(Arc::new(client), LOCAL.into(), emit, answers_queries);
+        let c = core.clone();
+        std::thread::spawn(move || c.pump());
+        core
+    }
+
+    /// The link to a remote host, over a connection a `Remote` keeps (it reads the pushes, so there is no reader thread here, and each is given
+    /// to `handle`). A remote host runs no terminals: nothing answers a program's questions.
+    pub fn over(client: Arc<HostClient>, host_id: &str, emit: Arc<dyn Emit>) -> Arc<LinkCore> {
+        Self::build(client, host_id.into(), emit, false)
+    }
+
+    fn build(client: Arc<HostClient>, host_id: String, emit: Arc<dyn Emit>, answers_queries: bool) -> Arc<LinkCore> {
         let tasks = client.hello.caps.iter().any(|c| c == CAP_TASKS);
         // From now on the host pushes each change to a Task as it happens (`task-event`). Without the answer, Tasks still work by asking.
         if tasks {
@@ -70,28 +96,45 @@ impl LinkCore {
         let runtimes = if client.hello.caps.iter().any(|c| c == CAP_RUNTIME) { client.hello.runtimes.clone() } else { vec![] };
         let delegation = tasks && client.hello.caps.iter().any(|c| c == CAP_DELEGATION);
         let workflows = tasks && client.hello.caps.iter().any(|c| c == CAP_WORKFLOWS);
-        let core = Arc::new(LinkCore { client, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows });
-        let c = core.clone();
-        std::thread::spawn(move || c.pump());
-        core
+        Arc::new(LinkCore { client, host_id, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows })
+    }
+
+    fn remote(&self) -> bool {
+        self.host_id != LOCAL
+    }
+
+    /// What this host pushes, to the page: output and exits and state of a terminal, and every change to a Task.
+    pub fn handle(&self, event: Event) {
+        match event {
+            Event::Output { session, end, text, .. } => {
+                self.seq.lock().unwrap().insert(session.clone(), end);
+                self.emit.emit(&format!("pty-data:{session}"), Value::String(text));
+            }
+            Event::Exit { session, .. } => self.emit.emit(&format!("pty-exit:{session}"), Value::Null),
+            Event::State { session, desired, observed } => self.emit.emit(&format!("pty-state:{session}"), json!({ "desired": desired, "observed": observed })),
+            // A remote host that stops is told by the connection ending (`host-state`).
+            Event::Host { .. } if !self.remote() => self.emit.emit("host-stopping", Value::Null),
+            Event::Host { .. } => {}
+            Event::TaskEvent { kind, task, execution, gate, plan, run } => {
+                self.emit.emit("task-event", json!({ "hostId": self.host_id, "kind": kind, "task": task, "execution": execution, "gate": gate, "plan": plan, "run": run }))
+            }
+        }
+    }
+
+    /// The connection ended: nothing more is sent through this link.
+    pub fn mark_lost(&self) {
+        self.lost.store(true, Ordering::Relaxed);
     }
 
     fn pump(self: Arc<Self>) {
         loop {
             match self.client.recv_event(Duration::from_millis(500)) {
-                Ok(Event::Output { session, end, text, .. }) => {
-                    self.seq.lock().unwrap().insert(session.clone(), end);
-                    self.emit.emit(&format!("pty-data:{session}"), Value::String(text));
-                }
-                Ok(Event::Exit { session, .. }) => self.emit.emit(&format!("pty-exit:{session}"), Value::Null),
-                Ok(Event::State { session, desired, observed }) => self.emit.emit(&format!("pty-state:{session}"), json!({ "desired": desired, "observed": observed })),
-                Ok(Event::Host { .. }) => self.emit.emit("host-stopping", Value::Null),
-                Ok(Event::TaskEvent { kind, task, execution, gate, plan, run }) => self.emit.emit("task-event", json!({ "kind": kind, "task": task, "execution": execution, "gate": gate, "plan": plan, "run": run })),
+                Ok(event) => self.handle(event),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    self.lost.store(true, Ordering::Relaxed);
+                    self.mark_lost();
                     let sessions: Vec<String> = self.seq.lock().unwrap().keys().cloned().collect();
-                    self.emit.emit("host-lost", json!({ "sessions": sessions }));
+                    self.emit.emit("host-lost", json!({ "hostId": self.host_id, "sessions": sessions }));
                     return;
                 }
             }
@@ -237,7 +280,10 @@ impl LinkCore {
     }
 
     /// Starts a workflow; the host takes the start from this link only (it said `desktop`). The runtime the steps run on must be one the host has.
-    pub fn wfrun_start(&self, a: WfRunStart) -> Result<WorkflowRun, String> {
+    pub fn wfrun_start(&self, mut a: WfRunStart) -> Result<WorkflowRun, String> {
+        if self.remote() {
+            without_local(&mut a.env, &mut a.env_remove, &mut a.account);
+        }
         let client = self.workflowed()?;
         self.runtime_known(a.runtime.as_deref().unwrap_or("claude"))?;
         client.call::<WfRunOk>(Command::WfRunStart(a)).map(|o| o.run).map_err(failed)
@@ -276,7 +322,10 @@ impl LinkCore {
     }
 
     /// Asks an agent to propose a Plan for a Task. Answers with the run; the Plan arrives as `plan.proposed` and `plan_list` has it.
-    pub fn plan_propose(&self, a: PlanPropose) -> Result<Execution, String> {
+    pub fn plan_propose(&self, mut a: PlanPropose) -> Result<Execution, String> {
+        if self.remote() {
+            without_local(&mut a.env, &mut a.env_remove, &mut a.account);
+        }
         let client = self.delegated()?;
         self.runtime_known(a.runtime.as_deref().unwrap_or("claude"))?;
         client.call::<ExecutionOk>(Command::PlanPropose(a)).map(|o| o.execution).map_err(failed)
@@ -291,7 +340,10 @@ impl LinkCore {
     }
 
     /// Approves or rejects a Plan; approving starts it. The runtime the steps run on must be one the host has.
-    pub fn plan_decide(&self, a: PlanDecide) -> Result<Plan, String> {
+    pub fn plan_decide(&self, mut a: PlanDecide) -> Result<Plan, String> {
+        if self.remote() {
+            without_local(&mut a.env, &mut a.env_remove, &mut a.account);
+        }
         let client = self.delegated()?;
         if a.approve {
             self.runtime_known(a.runtime.as_deref().unwrap_or("claude"))?;
@@ -353,7 +405,14 @@ impl LinkCore {
 
     /// Starts a run of a runtime (`start.runtime` is not `terminal`). Refused here, with the reason, when the host has no runtimes or not
     /// this one: nothing is sent to a host that would not know the command.
-    pub fn execution_run(&self, start: ExecutionStart) -> Result<Execution, String> {
+    pub fn execution_run(&self, mut start: ExecutionStart) -> Result<Execution, String> {
+        if self.remote() {
+            // a remote host runs agents with no terminal, and with nothing of this machine's environment or account
+            if start.mode == Some(RunMode::Interactive) || !start.argv.is_empty() {
+                return Err(crate::lang::tr("host từ xa không có terminal tương tác; chạy ở chế độ headless", "a remote host has no interactive terminal; run headless"));
+            }
+            without_local(&mut start.env, &mut start.env_remove, &mut start.account);
+        }
         let client = self.tasks()?;
         let Some(runtime) = start.runtime.as_deref().filter(|r| *r != "terminal") else {
             return Err("a run of a runtime names its runtime".into());
@@ -416,13 +475,66 @@ pub struct HostLink {
     changed: Condvar,
     /// The user chose to leave the sessions running when the app ends.
     choice: AtomicU8,
+    /// The remote hosts that were used, by host id (Phase 5): each connects the first time it is asked for, and is kept up.
+    remotes: Mutex<HashMap<String, Arc<Slot>>>,
+    /// Where the data folder is and where pushes go: set by `init`, read when a remote host is started.
+    context: Mutex<Option<(std::path::PathBuf, Arc<dyn Emit>)>>,
 }
 
 impl Default for HostLink {
     fn default() -> Self {
-        HostLink { state: Mutex::new(State_::Starting), changed: Condvar::new(), choice: AtomicU8::new(CHOSE_NONE) }
+        HostLink {
+            state: Mutex::new(State_::Starting),
+            changed: Condvar::new(),
+            choice: AtomicU8::new(CHOSE_NONE),
+            remotes: Mutex::new(HashMap::new()),
+            context: Mutex::new(None),
+        }
     }
 }
+
+/// Where a remote host's connection is, as the page is told (`host-state`) and `host_connect` answers.
+#[derive(Clone, Serialize, Debug, PartialEq)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum RemoteState {
+    Connecting,
+    Connected,
+    /// A try failed and another comes after `seconds`.
+    Retrying { attempt: u32, seconds: u64, error: String },
+    /// The connection ended; the next try is on its way.
+    Lost,
+    /// A try failed for good (a refused key, another protocol, no `iketerm-host` there): no more tries until `host_connect` is asked again.
+    Failed { message: String },
+}
+
+struct SlotState {
+    state: RemoteState,
+    core: Option<Arc<LinkCore>>,
+}
+
+/// One remote host: its connection (`Remote`), the link made over it while it is up, and where it is.
+struct Slot {
+    inner: Mutex<SlotState>,
+    changed: Condvar,
+    remote: Mutex<Option<crate::host::remote::Remote>>,
+}
+
+impl Slot {
+    fn set(&self, host_id: &str, emit: &dyn Emit, state: RemoteState, core: Option<Arc<LinkCore>>) {
+        {
+            let mut i = self.inner.lock().unwrap();
+            i.state = state.clone();
+            i.core = core;
+        }
+        self.changed.notify_all();
+        let mut payload = serde_json::to_value(&state).unwrap_or(Value::Null);
+        payload["hostId"] = Value::String(host_id.into());
+        emit.emit("host-state", payload);
+    }
+}
+
+/// How long a command waits for a remote host that is connecting (a first ssh, a host being started there).
+const REMOTE_WAIT: Duration = Duration::from_secs(30);
 
 impl HostLink {
     pub fn set_down(&self, reason: String) {
@@ -456,6 +568,115 @@ impl HostLink {
         self.connected().ok()
     }
 
+    /// The link to host `host`: this machine's when none is named (or `local`), else the remote host of that id, connected first if it was not
+    /// asked for before.
+    pub fn core_for(&self, host: Option<&str>) -> Result<Arc<LinkCore>, String> {
+        match host {
+            None | Some("") | Some(LOCAL) => self.connected(),
+            Some(id) => self.remote_core(id),
+        }
+    }
+
+    /// Starts keeping a connection to a remote host: from the list in Settings by `host_connect` and `core_for`, from a spec given by a test.
+    pub fn start_remote(&self, id: &str, spec: crate::host::remote::HostSpec) -> Result<(), String> {
+        let emit = self.context.lock().unwrap().as_ref().map(|c| c.1.clone()).ok_or_else(|| crate::lang::tr("ikeTerm chưa khởi động xong", "ikeTerm has not finished starting"))?;
+        let mut remotes = self.remotes.lock().unwrap();
+        if remotes.contains_key(id) {
+            return Ok(());
+        }
+        let slot = Arc::new(Slot { inner: Mutex::new(SlotState { state: RemoteState::Connecting, core: None }), changed: Condvar::new(), remote: Mutex::new(None) });
+        let (s, host_id) = (slot.clone(), id.to_string());
+        let remote = crate::host::remote::Remote::start(
+            spec,
+            Arc::new(move |event| {
+                use crate::host::remote::RemoteEvent as E;
+                match event {
+                    E::Connected(client) => s.set(&host_id, &*emit, RemoteState::Connected, Some(LinkCore::over(client, &host_id, emit.clone()))),
+                    E::Host(e) => {
+                        let core = s.inner.lock().unwrap().core.clone();
+                        if let Some(core) = core {
+                            core.handle(e);
+                        }
+                    }
+                    E::Lost => {
+                        if let Some(core) = s.inner.lock().unwrap().core.clone() {
+                            core.mark_lost();
+                        }
+                        s.set(&host_id, &*emit, RemoteState::Lost, None);
+                    }
+                    E::Retrying { attempt, seconds, error } => s.set(&host_id, &*emit, RemoteState::Retrying { attempt, seconds, error }, None),
+                    E::Failed(message) => s.set(&host_id, &*emit, RemoteState::Failed { message }, None),
+                }
+            }),
+        );
+        *slot.remote.lock().unwrap() = Some(remote);
+        remotes.insert(id.to_string(), slot);
+        Ok(())
+    }
+
+    fn slot(&self, id: &str) -> Result<Arc<Slot>, String> {
+        if let Some(s) = self.remotes.lock().unwrap().get(id) {
+            return Ok(s.clone());
+        }
+        let dir = self.context.lock().unwrap().as_ref().map(|c| c.0.clone()).ok_or_else(|| crate::lang::tr("ikeTerm chưa khởi động xong", "ikeTerm has not finished starting"))?;
+        let host = crate::remote_hosts::load(&dir).into_iter().find(|h| h.id == id).ok_or_else(|| crate::lang::tr(format!("không có host {id}"), format!("no host {id}")))?;
+        self.start_remote(id, host.spec())?;
+        self.remotes.lock().unwrap().get(id).cloned().ok_or_else(|| "host not started".to_string())
+    }
+
+    /// The link to a remote host, waiting for a connection that is being made, and failing with why when there is none.
+    fn remote_core(&self, id: &str) -> Result<Arc<LinkCore>, String> {
+        let slot = self.slot(id)?;
+        let end = Instant::now() + REMOTE_WAIT;
+        let mut i = slot.inner.lock().unwrap();
+        loop {
+            match (&i.state, &i.core) {
+                (RemoteState::Connected, Some(core)) => return Ok(core.clone()),
+                (RemoteState::Connecting, _) => {}
+                (RemoteState::Retrying { error, seconds, .. }, _) => {
+                    return Err(crate::lang::tr(format!("chưa nối được host {id}: {error} (thử lại sau {seconds} giây)"), format!("host {id} is not connected: {error} (trying again in {seconds} s)")))
+                }
+                (RemoteState::Failed { message }, _) => return Err(message.clone()),
+                _ => return Err(crate::lang::tr(format!("host {id} đang mất kết nối, đang nối lại"), format!("host {id} lost its connection and is connecting again"))),
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(crate::lang::tr(format!("host {id} chưa nối xong"), format!("host {id} has not finished connecting")));
+            }
+            i = slot.changed.wait_timeout(i, left).unwrap().0;
+        }
+    }
+
+    /// Where a remote host's connection is, connecting it first when it was not asked for before. A host whose last try failed for good, or
+    /// that is waiting to retry, is started again from the first try.
+    pub fn connect_remote(&self, id: &str) -> Result<RemoteState, String> {
+        let slot = self.slot(id)?;
+        let again = matches!(slot.inner.lock().unwrap().state, RemoteState::Failed { .. } | RemoteState::Retrying { .. });
+        if again {
+            self.stop_remote(id);
+        }
+        let _ = self.remote_core(id);
+        let slot = self.slot(id)?;
+        let state = slot.inner.lock().unwrap().state.clone();
+        Ok(state)
+    }
+
+    /// Ends the connection to a remote host (the host there goes on).
+    pub fn stop_remote(&self, id: &str) {
+        let slot = self.remotes.lock().unwrap().remove(id);
+        if let Some(r) = slot.and_then(|s| s.remote.lock().unwrap().take()) {
+            r.stop();
+        }
+    }
+
+    /// Ends every remote connection, as the app ends. The hosts there go on.
+    pub fn stop_remotes(&self) {
+        let ids: Vec<String> = self.remotes.lock().unwrap().keys().cloned().collect();
+        for id in ids {
+            self.stop_remote(&id);
+        }
+    }
+
     fn down(&self) -> Option<String> {
         match &*self.state.lock().unwrap() {
             State_::Down(reason) => Some(reason.clone()),
@@ -467,6 +688,7 @@ impl HostLink {
 /// Connects to the host of `dir` (starting one when none runs), and says how it went in `link`.
 /// With no host to be had, the reason is kept for the page, which offers to try again.
 pub fn init(link: &HostLink, dir: &Path, exe: &Path, emit: Arc<dyn Emit>) {
+    *link.context.lock().unwrap() = Some((dir.to_path_buf(), emit.clone()));
     match ensure_host(dir, exe) {
         Ok(client) => link.set(State_::Host(LinkCore::start(client, emit, true))),
         Err(e) => {
@@ -523,37 +745,51 @@ pub fn host_status(link: State<HostLink>) -> HostStatus {
     }
 }
 
-/// The Task commands of the page. Each answers with the host's reason when there is no host, or when it has no Tasks.
+/// Connects to a remote host from the list in Settings (up to 30 seconds) and says where the connection is. Asking again after a failure for good
+/// tries again from the start.
 #[tauri::command]
-pub fn task_create(link: State<HostLink>, title: String, prompt: String, cwd: String, repo: Option<String>, legacy: Option<Legacy>, grant: Option<Grant>) -> Result<Task, String> {
-    link.connected()?.task_create(NewTask { title, prompt, cwd, repo, legacy, grant })
+pub async fn host_connect(app: AppHandle, host_id: String) -> Result<RemoteState, String> {
+    tauri::async_runtime::spawn_blocking(move || tauri::Manager::state::<HostLink>(&app).connect_remote(&host_id)).await.map_err(|e| e.to_string())?
+}
+
+/// Ends the connection to a remote host; the host there goes on.
+#[tauri::command]
+pub fn host_disconnect(link: State<HostLink>, host_id: String) {
+    link.stop_remote(&host_id);
+}
+
+/// The Task commands of the page. Each answers with the host's reason when there is no host, or when it has no Tasks.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub fn task_create(link: State<HostLink>, host_id: Option<String>, title: String, prompt: String, cwd: String, repo: Option<String>, legacy: Option<Legacy>, grant: Option<Grant>) -> Result<Task, String> {
+    link.core_for(host_id.as_deref())?.task_create(NewTask { title, prompt, cwd, repo, legacy, grant })
 }
 
 #[tauri::command]
-pub fn gate_list(link: State<HostLink>, task: Option<String>, state: Option<GateState>, limit: Option<u32>) -> Result<Vec<Gate>, String> {
-    link.connected()?.gate_list(GateList { task, state, limit })
+pub fn gate_list(link: State<HostLink>, host_id: Option<String>, task: Option<String>, state: Option<GateState>, limit: Option<u32>) -> Result<Vec<Gate>, String> {
+    link.core_for(host_id.as_deref())?.gate_list(GateList { task, state, limit })
 }
 
 /// The user's decision on a gate. The page calls this only from what the user clicked.
 #[tauri::command]
-pub fn gate_decide(link: State<HostLink>, id: String, approve: bool) -> Result<Gate, String> {
-    link.connected()?.gate_decide(&id, approve)
+pub fn gate_decide(link: State<HostLink>, host_id: Option<String>, id: String, approve: bool) -> Result<Gate, String> {
+    link.core_for(host_id.as_deref())?.gate_decide(&id, approve)
 }
 
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
-pub fn plan_propose(link: State<HostLink>, task: String, runtime: Option<String>, model: Option<String>, account: Option<String>, env: Option<std::collections::BTreeMap<String, String>>, env_remove: Option<Vec<String>>) -> Result<Execution, String> {
-    link.connected()?.plan_propose(PlanPropose { task, runtime, model, account, env: env.unwrap_or_default(), env_remove: env_remove.unwrap_or_default() })
+pub fn plan_propose(link: State<HostLink>, host_id: Option<String>, task: String, runtime: Option<String>, model: Option<String>, account: Option<String>, env: Option<std::collections::BTreeMap<String, String>>, env_remove: Option<Vec<String>>) -> Result<Execution, String> {
+    link.core_for(host_id.as_deref())?.plan_propose(PlanPropose { task, runtime, model, account, env: env.unwrap_or_default(), env_remove: env_remove.unwrap_or_default() })
 }
 
 #[tauri::command]
-pub fn plan_get(link: State<HostLink>, id: String) -> Result<Plan, String> {
-    link.connected()?.plan_get(&id)
+pub fn plan_get(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<Plan, String> {
+    link.core_for(host_id.as_deref())?.plan_get(&id)
 }
 
 #[tauri::command]
-pub fn plan_list(link: State<HostLink>, task: Option<String>, state: Option<PlanState>, limit: Option<u32>) -> Result<Vec<Plan>, String> {
-    link.connected()?.plan_list(PlanList { task, state, limit })
+pub fn plan_list(link: State<HostLink>, host_id: Option<String>, task: Option<String>, state: Option<PlanState>, limit: Option<u32>) -> Result<Vec<Plan>, String> {
+    link.core_for(host_id.as_deref())?.plan_list(PlanList { task, state, limit })
 }
 
 /// The user's decision on a proposed Plan. Approving runs it: `runtime`, `model`, `account`, `env`, `permissions` and `limits` are how every
@@ -561,7 +797,7 @@ pub fn plan_list(link: State<HostLink>, task: Option<String>, state: Option<Plan
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn plan_decide(
-    link: State<HostLink>,
+    link: State<HostLink>, host_id: Option<String>,
     id: String,
     approve: bool,
     runtime: Option<String>,
@@ -574,111 +810,111 @@ pub fn plan_decide(
     max_parallel: Option<u32>,
     placement: Option<Placement>,
 ) -> Result<Plan, String> {
-    link.connected()?.plan_decide(PlanDecide { id, approve, runtime, model, account, env: env.unwrap_or_default(), env_remove: env_remove.unwrap_or_default(), permissions, limits, max_parallel, placement })
+    link.core_for(host_id.as_deref())?.plan_decide(PlanDecide { id, approve, runtime, model, account, env: env.unwrap_or_default(), env_remove: env_remove.unwrap_or_default(), permissions, limits, max_parallel, placement })
 }
 
 #[tauri::command]
-pub fn plan_cancel(link: State<HostLink>, id: String) -> Result<Plan, String> {
-    link.connected()?.plan_cancel(&id)
+pub fn plan_cancel(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<Plan, String> {
+    link.core_for(host_id.as_deref())?.plan_cancel(&id)
 }
 
 /// The roles and workflows the host owns (Phase 4). Each answers with the host's reason when there is no host, or when it has no workflows.
 #[tauri::command]
-pub fn role_save(link: State<HostLink>, role: Role) -> Result<Role, String> {
-    link.connected()?.role_save(role)
+pub fn role_save(link: State<HostLink>, host_id: Option<String>, role: Role) -> Result<Role, String> {
+    link.core_for(host_id.as_deref())?.role_save(role)
 }
 
 #[tauri::command]
-pub fn role_list(link: State<HostLink>) -> Result<Vec<Role>, String> {
-    link.connected()?.role_list()
+pub fn role_list(link: State<HostLink>, host_id: Option<String>) -> Result<Vec<Role>, String> {
+    link.core_for(host_id.as_deref())?.role_list()
 }
 
 #[tauri::command]
-pub fn role_delete(link: State<HostLink>, id: String) -> Result<(), String> {
-    link.connected()?.role_delete(&id)
+pub fn role_delete(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
+    link.core_for(host_id.as_deref())?.role_delete(&id)
 }
 
 #[tauri::command]
-pub fn workflow_save(link: State<HostLink>, workflow: Workflow) -> Result<Workflow, String> {
-    link.connected()?.workflow_save(workflow)
+pub fn workflow_save(link: State<HostLink>, host_id: Option<String>, workflow: Workflow) -> Result<Workflow, String> {
+    link.core_for(host_id.as_deref())?.workflow_save(workflow)
 }
 
 #[tauri::command]
-pub fn workflow_get(link: State<HostLink>, id: String) -> Result<Workflow, String> {
-    link.connected()?.workflow_get(&id)
+pub fn workflow_get(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<Workflow, String> {
+    link.core_for(host_id.as_deref())?.workflow_get(&id)
 }
 
 #[tauri::command]
-pub fn workflow_list(link: State<HostLink>) -> Result<Vec<WorkflowSummary>, String> {
-    link.connected()?.workflow_list()
+pub fn workflow_list(link: State<HostLink>, host_id: Option<String>) -> Result<Vec<WorkflowSummary>, String> {
+    link.core_for(host_id.as_deref())?.workflow_list()
 }
 
 #[tauri::command]
-pub fn wfrun_delete(link: State<HostLink>, id: String) -> Result<(), String> {
-    link.connected()?.wfrun_delete(&id)
+pub fn wfrun_delete(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
+    link.core_for(host_id.as_deref())?.wfrun_delete(&id)
 }
 
 #[tauri::command]
-pub fn workflow_delete(link: State<HostLink>, id: String) -> Result<(), String> {
-    link.connected()?.workflow_delete(&id)
+pub fn workflow_delete(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
+    link.core_for(host_id.as_deref())?.workflow_delete(&id)
 }
 
 #[tauri::command]
-pub fn workflow_export(link: State<HostLink>, id: String) -> Result<WorkflowBundle, String> {
-    link.connected()?.workflow_export(&id)
+pub fn workflow_export(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<WorkflowBundle, String> {
+    link.core_for(host_id.as_deref())?.workflow_export(&id)
 }
 
 #[tauri::command]
-pub fn workflow_import(link: State<HostLink>, bundle: WorkflowBundle) -> Result<Workflow, String> {
-    link.connected()?.workflow_import(bundle)
+pub fn workflow_import(link: State<HostLink>, host_id: Option<String>, bundle: WorkflowBundle) -> Result<Workflow, String> {
+    link.core_for(host_id.as_deref())?.workflow_import(bundle)
 }
 
 /// The Desktop's Framework, once, into a host that has no workflow yet.
 #[tauri::command]
-pub fn framework_import(link: State<HostLink>, import: FrameworkImport) -> Result<ImportedOk, String> {
-    link.connected()?.framework_import(import)
+pub fn framework_import(link: State<HostLink>, host_id: Option<String>, import: FrameworkImport) -> Result<ImportedOk, String> {
+    link.core_for(host_id.as_deref())?.framework_import(import)
 }
 
 /// The user starts a workflow: `start` says what to do and how the steps run, and (in `agents`) which repo agent each role works as.
 #[tauri::command]
-pub fn wfrun_start(link: State<HostLink>, start: WfRunStart) -> Result<WorkflowRun, String> {
-    link.connected()?.wfrun_start(start)
+pub fn wfrun_start(link: State<HostLink>, host_id: Option<String>, start: WfRunStart) -> Result<WorkflowRun, String> {
+    link.core_for(host_id.as_deref())?.wfrun_start(start)
 }
 
 #[tauri::command]
-pub fn wfrun_get(link: State<HostLink>, id: String) -> Result<WorkflowRun, String> {
-    link.connected()?.wfrun_get(&id)
+pub fn wfrun_get(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<WorkflowRun, String> {
+    link.core_for(host_id.as_deref())?.wfrun_get(&id)
 }
 
 #[tauri::command]
-pub fn wfrun_list(link: State<HostLink>, workflow: Option<String>, state: Option<RunState>, limit: Option<u32>) -> Result<Vec<WorkflowRun>, String> {
-    link.connected()?.wfrun_list(WfRunList { workflow, state, limit })
+pub fn wfrun_list(link: State<HostLink>, host_id: Option<String>, workflow: Option<String>, state: Option<RunState>, limit: Option<u32>) -> Result<Vec<WorkflowRun>, String> {
+    link.core_for(host_id.as_deref())?.wfrun_list(WfRunList { workflow, state, limit })
 }
 
 #[tauri::command]
-pub fn wfrun_cancel(link: State<HostLink>, id: String) -> Result<WorkflowRun, String> {
-    link.connected()?.wfrun_cancel(&id)
+pub fn wfrun_cancel(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<WorkflowRun, String> {
+    link.core_for(host_id.as_deref())?.wfrun_cancel(&id)
 }
 
 /// The user's word that a manual stage is done (`ok`) or failed. The page calls this only from what the user clicked.
 #[tauri::command]
-pub fn wfrun_stage_done(link: State<HostLink>, id: String, stage: String, ok: bool, note: Option<String>) -> Result<WorkflowRun, String> {
-    link.connected()?.wfrun_stage_done(WfStageDone { id, stage, ok, note })
+pub fn wfrun_stage_done(link: State<HostLink>, host_id: Option<String>, id: String, stage: String, ok: bool, note: Option<String>) -> Result<WorkflowRun, String> {
+    link.core_for(host_id.as_deref())?.wfrun_stage_done(WfStageDone { id, stage, ok, note })
 }
 
 #[tauri::command]
-pub fn task_get(link: State<HostLink>, id: String) -> Result<TaskWithExecutions, String> {
-    link.connected()?.task_get(&id)
+pub fn task_get(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<TaskWithExecutions, String> {
+    link.core_for(host_id.as_deref())?.task_get(&id)
 }
 
 #[tauri::command]
-pub fn task_list(link: State<HostLink>, observed: Option<TaskObserved>, limit: Option<u32>, before: Option<String>) -> Result<Vec<Task>, String> {
-    link.connected()?.task_list(TaskList { observed, limit, before })
+pub fn task_list(link: State<HostLink>, host_id: Option<String>, observed: Option<TaskObserved>, limit: Option<u32>, before: Option<String>) -> Result<Vec<Task>, String> {
+    link.core_for(host_id.as_deref())?.task_list(TaskList { observed, limit, before })
 }
 
 #[tauri::command]
-pub fn task_cancel(link: State<HostLink>, id: String) -> Result<(), String> {
-    link.connected()?.task_cancel(&id)
+pub fn task_cancel(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
+    link.core_for(host_id.as_deref())?.task_cancel(&id)
 }
 
 /// Runs a Task: the arguments are those of `pty_spawn` (the page builds the Claude command as it does for a tab) plus the Task and the
@@ -704,8 +940,8 @@ pub fn execution_start(
 
 /// The runtimes the host can run Executions through (empty for a host that has none).
 #[tauri::command]
-pub fn runtime_list(link: State<HostLink>) -> Result<Vec<String>, String> {
-    Ok(link.connected()?.runtime_list())
+pub fn runtime_list(link: State<HostLink>, host_id: Option<String>) -> Result<Vec<String>, String> {
+    Ok(link.core_for(host_id.as_deref())?.runtime_list())
 }
 
 /// Runs a Task through a runtime (`claude`, and `fake` in debug builds). `headless` needs only the Task and what the run may do; the host
@@ -716,7 +952,7 @@ pub fn runtime_list(link: State<HostLink>) -> Result<Vec<String>, String> {
 #[tauri::command]
 pub fn execution_run(
     app: AppHandle,
-    link: State<HostLink>,
+    link: State<HostLink>, host_id: Option<String>,
     task: String,
     runtime: String,
     mode: Option<RunMode>,
@@ -733,7 +969,7 @@ pub fn execution_run(
     cwd: Option<String>,
     primary: Option<String>,
 ) -> Result<Execution, String> {
-    let core = link.connected()?;
+    let core = link.core_for(host_id.as_deref())?;
     let mut start = ExecutionStart { task, runtime: Some(runtime), mode, model, permissions, limits, resume, prompt, account: account.clone(), cwd: cwd.clone(), ..Default::default() };
     if let Some(command) = command {
         let launch = crate::pty::build_launch(&app, &command, cwd, account, primary)?;
@@ -749,8 +985,8 @@ pub fn execution_run(
 }
 
 #[tauri::command]
-pub fn execution_cancel(link: State<HostLink>, id: String) -> Result<(), String> {
-    link.connected()?.execution_cancel(&id)
+pub fn execution_cancel(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
+    link.core_for(host_id.as_deref())?.execution_cancel(&id)
 }
 
 /// Attaches the page to a session the host already runs, from where its output reached last (or the start).
@@ -804,6 +1040,8 @@ impl HostLink {
 /// When the app ends: the sessions are kept or stopped as chosen. Quitting by the system (Dock menu, `osascript`, shutdown) cannot
 /// be intercepted, so nothing was chosen: the setting decides, and "ask" keeps them running (reopening attaches again; nothing is lost).
 pub fn on_exit(link: &HostLink, action: &str) {
+    // the ssh connections end with the app; the hosts they reach go on
+    link.stop_remotes();
     let keep = match link.choice.load(Ordering::Relaxed) {
         CHOSE_KEEP => true,
         CHOSE_STOP => false,
@@ -1287,6 +1525,22 @@ mod tests {
         rt.stop();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn nothing_of_this_machines_environment_or_account_goes_to_a_remote_host() {
+        let mut env = std::collections::BTreeMap::from([("ANTHROPIC_API_KEY".to_string(), "sk-secret".to_string())]);
+        let (mut remove, mut account) = (vec!["HOME".to_string()], Some("/Users/me/.claude".to_string()));
+        without_local(&mut env, &mut remove, &mut account);
+        assert!(env.is_empty() && remove.is_empty() && account.is_none());
+    }
+
+    #[test]
+    fn the_state_of_a_remote_host_is_told_to_the_page_with_its_state_word() {
+        let v = serde_json::to_value(RemoteState::Retrying { attempt: 2, seconds: 4, error: "timed out".into() }).unwrap();
+        assert_eq!(v, json!({ "state": "retrying", "attempt": 2, "seconds": 4, "error": "timed out" }));
+        assert_eq!(serde_json::to_value(RemoteState::Connected).unwrap(), json!({ "state": "connected" }));
+        assert_eq!(serde_json::to_value(RemoteState::Failed { message: "x".into() }).unwrap(), json!({ "state": "failed", "message": "x" }));
     }
 
     #[test]

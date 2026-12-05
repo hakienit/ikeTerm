@@ -161,8 +161,8 @@ pub fn backoff(n: u32) -> u64 {
 
 /// What a `Remote` tells.
 pub enum RemoteEvent {
-    /// Connected (again): `Remote::client` has the client, so the owner can ask for what it missed (`task.list`, the event log).
-    Connected,
+    /// Connected (again), with the client: the owner can ask for what it missed (`task.list`, the event log).
+    Connected(Arc<HostClient>),
     /// What the host pushes: output, task events.
     Host(Event),
     /// The connection ended; the next try comes after the wait.
@@ -200,7 +200,7 @@ impl Remote {
                         attempt = 0;
                         let c = Arc::new(c);
                         *slot.lock().unwrap() = Some(c.clone());
-                        on(RemoteEvent::Connected);
+                        on(RemoteEvent::Connected(c.clone()));
                         loop {
                             match c.recv_event(Duration::from_millis(500)) {
                                 Ok(e) => on(RemoteEvent::Host(e)),
