@@ -84,7 +84,7 @@ Ticket: IKE-155 (W0). Epic: IKE-105. Ngày: 2026-12-05. Trạng thái: spec đã
 
 ## 6. Rủi ro và điều chưa biết
 
-- Tách host khỏi Tauri có thể kéo theo tách crate (module `host` có dùng kiểu của ứng dụng); nếu lớn, W1 chia đôi. Cần đo trước khi hứa.
+- Tách host khỏi Tauri: đã đo (2026-12-05): `src/host` và `src/host_proto` không gọi `tauri` trực tiếp, chỉ dùng năm mô-đun còn lại của ứng dụng (`platform`, `pty`, `agents`, `accounts`, `adapter_hook`, tổng cộng khoảng 12 chỗ). Vì cùng một crate và `tauri` là phụ thuộc bắt buộc, một target `bin` link `iketerm_lib` vẫn kéo Tauri vào; cách rẻ nhất là một feature (`gui`, mặc định bật) đặt `tauri` và các mô-đun giao diện sau `cfg`, rồi build `iketerm-host` với `--no-default-features`. Chưa thử biên dịch: W1 bắt đầu bằng việc đó, và nếu một trong năm mô-đun kéo giao diện vào thì chia W1.
 - OpenSSH trên Windows: có sẵn từ Windows 10, nhưng máy Windows làm host từ xa phải bật OpenSSH Server; chưa có máy để kiểm.
 - Mất mạng giữa chừng: Execution trên host từ xa vẫn chạy, nhưng gate chờ người duyệt sẽ chờ tới khi nối lại; lần chạy có `maxSeconds` vẫn tính giờ ở host.
 - Id không duy nhất giữa các host: mọi chỗ ở Desktop đang khóa bằng id Task phải đổi (W4 lớn hơn tưởng nếu có nhiều chỗ).
