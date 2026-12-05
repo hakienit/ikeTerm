@@ -630,7 +630,7 @@ impl HostLink {
         }
         let dir = self.context.lock().unwrap().as_ref().map(|c| c.0.clone()).ok_or_else(|| crate::lang::tr("ikeTerm chưa khởi động xong", "ikeTerm has not finished starting"))?;
         let host = crate::remote_hosts::load(&dir).into_iter().find(|h| h.id == id).ok_or_else(|| crate::lang::tr(format!("không có host {id}"), format!("no host {id}")))?;
-        self.start_remote(id, host.spec())?;
+        self.start_remote(id, host.run_spec())?;
         self.remotes.lock().unwrap().get(id).cloned().ok_or_else(|| "host not started".to_string())
     }
 

@@ -68,6 +68,17 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target-e2e
         run: npx tauri build --debug --no-bundle --config src-tauri/tauri.e2e.conf.json -- --features webdriver
 
+      # iketerm-host without the GUI (Phase 5): the "other machine" of e2e-real/remote.spec.ts. A debug build, so it has the fake runtime.
+      - name: Build iketerm-host (debug)
+        if: runner.os != 'macOS'
+        run: cargo build --manifest-path src-tauri/Cargo.toml --no-default-features --bin iketerm-host
+
+      - name: Build iketerm-host (debug, macOS)
+        if: runner.os == 'macOS'
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target-e2e
+        run: cargo build --manifest-path src-tauri/Cargo.toml --no-default-features --bin iketerm-host
+
       # The login registration for real (IKE-123): a systemd user unit on Linux, a Run key value on Windows. The Linux runner may have no
       # systemd user manager: then this says so and the e2e goes on.
       - name: Registration at login (Linux, real)
@@ -92,12 +103,14 @@ jobs:
         if: runner.os == 'macOS'
         env:
           APP_BINARY_PATH: ${{ github.workspace }}/src-tauri/target-e2e/debug/iketerm
+          HOST_BINARY_PATH: ${{ github.workspace }}/src-tauri/target-e2e/debug/iketerm-host
         run: npx mocha
 
       - name: Run E2E tests (Linux)
         if: runner.os == 'Linux'
         env:
           APP_BINARY_PATH: ${{ github.workspace }}/src-tauri/target/debug/iketerm
+          HOST_BINARY_PATH: ${{ github.workspace }}/src-tauri/target/debug/iketerm-host
         run: |
           xvfb-run -a -- bash -c '
             tauri-driver &
@@ -120,6 +133,7 @@ jobs:
         if: runner.os == 'Windows'
         env:
           APP_BINARY_PATH: ${{ github.workspace }}\src-tauri\target\debug\iketerm.exe
+          HOST_BINARY_PATH: ${{ github.workspace }}\src-tauri\target\debug\iketerm-host.exe
         shell: pwsh
         run: |
           $driverProc = Start-Process "$PWD\msedgedriver.exe" -ArgumentList "--port=4444", "--verbose", "--log-path=$PWD\edgedriver.log" -PassThru

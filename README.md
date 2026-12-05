@@ -79,6 +79,7 @@ The **Changes** panel lists changed files with a colored diff. Line comments go 
 - **Runtimes (in progress).** The host can run a Task's Execution through a runtime adapter: Claude Code headless (`claude -p`, no terminal) or interactive (in a host terminal, followed by hooks). Permissions default to `default`, and `bypassPermissions` is refused. There is no UI yet. Details: [`docs/p2-runtime-adapter-spec.md`](docs/p2-runtime-adapter-spec.md).
 - **Delegation (in progress).** A Task can carry a grant (the most any run of it may do: runtimes, tools, limits, folders), gates that stop for the user before a run or after its result, and a plan: an agent proposes steps, you approve the plan, and the host runs them as Tasks, a few at a time, stopping at the first failure. A grant or a decision is made only from the Desktop. There is no UI yet. Details: [`docs/p3-orchestrator-spec.md`](docs/p3-orchestrator-spec.md).
 - **Workflows on the host (in progress).** The host can run a workflow of roles: stages in order, the steps of a stage one by one or in parallel, each step a headless Claude run that must answer in a fixed shape. A stage can send its findings to a fixer and run again, end in a gate you approve, or wait for you to do it by hand. Runs go on if you close the app. Agents view, Workflows: the runs, their stages and steps, and the buttons to approve a gate, mark a manual stage done, or cancel. Roles take the repo agent you bind to them. Only Claude runs the steps, with the host's defaults for permissions and limits. Details: [`docs/p4-workflow-spec.md`](docs/p4-workflow-spec.md).
+- **Remote hosts (in progress).** Run workflows on another machine (a server, a build machine) from this app. Settings, Remote hosts: add `user@machine`, test the connection. The Run workflow dialog then has a Run on picker; the folder is a path on that machine. The app connects with your own `ssh` (keys or ssh-agent, never a password prompt, never a relaxed host-key check) to `iketerm-host proxy` there; nothing opens a network port, and nothing of this machine's environment or Claude account is sent. Remote hosts run headless agents and workflows only, no terminals. You install `iketerm-host` on that machine yourself (see [Remote machine](#remote-machine)). Details: [`docs/p5-remote-host-spec.md`](docs/p5-remote-host-spec.md).
 - **Keeps your computer awake** while an agent is busy (macOS and Windows).
 - **In-app updates.** A banner offers a newer release. One click downloads it with a progress bar, installs it, and restarts the app.
 
@@ -101,6 +102,18 @@ The **Changes** panel lists changed files with a colored diff. Line comments go 
 3. WebView2 is already part of Windows 11 and recent Windows 10. The installer fetches it when it is missing.
 
 You also need the [`claude` CLI](https://claude.com/claude-code) in your `PATH`.
+
+### Remote machine
+
+`iketerm-host` is the host alone, with no window and no GUI libraries (it runs on a server with no screen). Build it on the machine, or build it elsewhere for the same OS and copy it into the `PATH` there (CI also keeps one per OS as a build artifact for 14 days):
+
+```sh
+cd src-tauri
+cargo build --release --no-default-features --bin iketerm-host   # target/release/iketerm-host
+iketerm-host version
+```
+
+Log in once with `claude` on that machine (it runs the agents). The first time you connect, `ssh` must already know the machine's key: run `ssh user@machine true` once in a terminal (the Test connection button shows the exact line). Then add the host in Settings.
 
 ### Build from source
 
@@ -161,6 +174,7 @@ Version 0.0.3 is a personal tool in early release.
 - [`PLAN.md`](PLAN.md): scope, decisions, risks.
 - [`HANDOFF.md`](HANDOFF.md): latest working state, unverified items, pitfalls.
 - [`docs/product-goal-v2-discovery.md`](docs/product-goal-v2-discovery.md), [`docs/p0-host-spec.md`](docs/p0-host-spec.md), [`docs/p1-agent-ops-spec.md`](docs/p1-agent-ops-spec.md): the host, its event log, and the Tasks and Executions it owns (no interface for Tasks yet).
+- [`docs/p3-orchestrator-spec.md`](docs/p3-orchestrator-spec.md), [`docs/p4-workflow-spec.md`](docs/p4-workflow-spec.md), [`docs/p5-remote-host-spec.md`](docs/p5-remote-host-spec.md): delegation, workflows and remote hosts.
 - [`docs/ui-redesign-spec.md`](docs/ui-redesign-spec.md) and [`docs/ui-redesign-plan.md`](docs/ui-redesign-plan.md): the 2026-10-19 UI redesign.
 - [`docs/competitors/`](docs/competitors/): competitor research.
 - [`docs/index.html`](docs/index.html): one page with all 16 screens.

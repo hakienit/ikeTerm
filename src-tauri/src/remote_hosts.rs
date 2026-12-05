@@ -26,9 +26,32 @@ pub struct RemoteHost {
 }
 
 impl RemoteHost {
+    /// How the host is described to `ssh`: what `check` validates. Never carries a command of its own.
     pub fn spec(&self) -> HostSpec {
         HostSpec { destination: self.destination.clone(), port: self.port, identity: self.identity.clone(), host_path: self.host_path.clone(), ssh_command: None }
     }
+
+    /// `spec`, as the connection is made: in a debug build `IKETERM_TEST_SSH` (a JSON array: the program and its arguments) replaces the whole
+    /// `ssh` command, so e2e-real reaches a loop-back host with no sshd. A release build never reads it.
+    pub fn run_spec(&self) -> HostSpec {
+        HostSpec { ssh_command: test_ssh(), ..self.spec() }
+    }
+}
+
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+/// The program and arguments in the text of `IKETERM_TEST_SSH`; nothing when it is missing, not a JSON array of text, or empty.
+fn parse_test_ssh(text: Option<String>) -> Option<Vec<String>> {
+    text.and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok()).filter(|c| !c.is_empty())
+}
+
+#[cfg(debug_assertions)]
+fn test_ssh() -> Option<Vec<String>> {
+    parse_test_ssh(std::env::var("IKETERM_TEST_SSH").ok())
+}
+
+#[cfg(not(debug_assertions))]
+fn test_ssh() -> Option<Vec<String>> {
+    None
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -112,7 +135,7 @@ pub fn probe(h: &RemoteHost) -> Probe {
     if let Err(m) = check(h) {
         return failed("invalid", m);
     }
-    match remote::connect(&h.spec(), Duration::from_secs(15)) {
+    match remote::connect(&h.run_spec(), Duration::from_secs(15)) {
         Ok(c) => Probe { ok: true, kind: "ok".into(), message: String::new(), host_version: Some(c.hello.host_version.clone()), proto: Some(c.hello.proto), runtimes: c.hello.runtimes.clone(), caps: c.hello.caps.clone() },
         Err(e) => failed(remote::kind(&e.message), e.message),
     }
@@ -206,6 +229,16 @@ mod tests {
         let h: RemoteHost = serde_json::from_str(r#"{"name":"x","destination":"me@m","sshCommand":["/bin/sh"]}"#).unwrap();
         assert!(h.spec().ssh_command.is_none());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_test_command_is_a_json_array_of_text_and_is_never_in_what_is_checked_or_saved() {
+        let h = host("x", "me@m");
+        assert!(h.spec().ssh_command.is_none() && remote::command(&h.spec()).unwrap()[0] == "ssh");
+        assert_eq!(parse_test_ssh(Some(r#"["/bin/loop","proxy"]"#.into())), Some(vec!["/bin/loop".to_string(), "proxy".into()]));
+        for bad in [None, Some("not json".to_string()), Some("[]".into()), Some(r#"["a",1]"#.into()), Some(r#""ssh""#.into())] {
+            assert_eq!(parse_test_ssh(bad.clone()), None, "{bad:?}");
+        }
     }
 
     #[test]

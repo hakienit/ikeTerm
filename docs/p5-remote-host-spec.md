@@ -151,6 +151,15 @@ Phần lớn chính sách đã nằm trong W4a và W4b; W5 gom lại, thêm nh�
 - Kiểm: `the_log_has_the_host_and_what_ssh_said_in_one_clean_line_and_stays_small`; `the_link_keeps_a_remote_host_next_to_this_one...` giờ đọc `desktop.log` (có `host=r1 connected` và `lost`, không có dòng lệnh, đường dẫn tệp thực thi hay `--data-dir`).
 - Chưa kiểm: không kiểm được "không gửi env" từ phía host (host không ghi lại), chỉ ở đơn vị `without_local`; kiểm bằng ssh thật ở QA.
 
+## 5h. W6 đã làm (IKE-161, 2026-12-06)
+
+Quyết định của người dùng: cửa cho test là biến môi trường chỉ đọc ở bản debug; `RemoteHost` (và trang) vẫn không có trường lệnh.
+
+- `IKETERM_TEST_SSH` (mảng JSON: chương trình và đối số) thay **cả lệnh ssh** khi nối (`RemoteHost::run_spec`), chỉ trong bản debug (`cfg(debug_assertions)`); bản release không đọc nó. Phần kiểm và lưu (`check`, `spec`) không bao giờ thấy nó. Dạng không đọc được, rỗng, hay không phải mảng chuỗi thì coi như không có.
+- `e2e-real/remote.spec.ts` (workflow `real-app-e2e`, ba hệ điều hành; build thêm `iketerm-host` debug, `HOST_BINARY_PATH`): ứng dụng thật thêm host vào danh sách (tệp `remote-hosts.json` không có trường lệnh hay mật khẩu), "Thử kết nối" khởi động host bên kia, nối, nhập Framework theo `hostId`, chạy workflow runtime `fake` ở host đó (cwd là đường dẫn bên đó; `env` và `account` gửi thử và không sang), run chỉ có ở host kia, host kia bị kill thì ứng dụng nối lại tới host mới và đọc được run cũ, `desktop.log` có `host=<id> connected` và `lost` mà không có lệnh, đường dẫn hay thư mục dữ liệu; id lạ trả lý do; xóa host.
+- Tài liệu: README (mục Remote hosts, mục Remote machine: cài `iketerm-host`, đăng nhập `claude` bên đó, chạy `ssh user@máy true` một lần), HANDOFF.
+- Chưa kiểm: một `ssh` thật (QA, một lần `ssh localhost` trên macOS hoặc Linux); Windows với OpenSSH Server thật (chưa có máy).
+
 ## 6. Rủi ro và điều chưa biết
 
 - Tách host khỏi Tauri: đã đo (2026-12-05): `src/host` và `src/host_proto` không gọi `tauri` trực tiếp, chỉ dùng năm mô-đun còn lại của ứng dụng (`platform`, `pty`, `agents`, `accounts`, `adapter_hook`, tổng cộng khoảng 12 chỗ). Vì cùng một crate và `tauri` là phụ thuộc bắt buộc, một target `bin` link `iketerm_lib` vẫn kéo Tauri vào; cách rẻ nhất là một feature (`gui`, mặc định bật) đặt `tauri` và các mô-đun giao diện sau `cfg`, rồi build `iketerm-host` với `--no-default-features`. Chưa thử biên dịch: W1 bắt đầu bằng việc đó, và nếu một trong năm mô-đun kéo giao diện vào thì chia W1.
