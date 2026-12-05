@@ -544,3 +544,32 @@ fn a_plan_decision_a_cancel_and_a_task_of_a_step_have_their_wire_shape() {
     assert_eq!((w["plan"]["state"].as_str(), w["plan"]["decidedBy"].as_str(), w["plan"].get("steps").is_none()), (Some("running"), Some("desktop"), true));
     roundtrip(evt);
 }
+
+#[test]
+fn the_workflow_commands_have_their_wire_shape_and_read_the_desktops_framework_json() {
+    let roles = json!([{ "id": "dev", "name": "Dev", "summary": "s", "instruction": "i", "mcp": [], "avoidMcp": ["x"], "inputs": "", "outputs": "", "done": "", "keys": ["dev"], "skills": [{ "scope": "global", "name": "tdd" }], "builtin": true }]);
+    let workflows = json!([{ "id": "wf-1", "name": "Ship", "description": "", "builtin": true, "stages": [
+        { "id": "s1", "name": "Build", "arrangement": "parallel", "mode": "manual", "steps": [{ "id": "a", "role": "dev", "task": "t" }], "fixLoop": { "fixer": "dev", "max": 2 }, "gate": "G" },
+        { "id": "s2", "name": "Test", "arrangement": "sequence", "mode": "auto", "steps": [{ "id": "b", "role": "dev", "task": "t" }], "fixLoop": null, "gate": "" }] }]);
+    let c: Command = serde_json::from_value(json!({ "cmd": "framework.import", "args": { "roles": roles, "workflows": workflows } })).unwrap();
+    let Command::FrameworkImport(fi) = &c else { panic!() };
+    assert_eq!((fi.roles[0].avoid_mcp.clone(), fi.roles[0].skills.as_ref().unwrap()[0].scope.as_str(), fi.roles[0].builtin), (vec!["x".to_string()], "global", Some(true)));
+    assert_eq!((fi.workflows[0].stages[0].arrangement, fi.workflows[0].stages[0].mode, fi.workflows[0].stages[1].fix_loop.clone()), (Arrangement::Parallel, StageMode::Manual, None));
+    let req = |cmd: Command| Frame::Req(Request { id: 1, cmd });
+    assert_eq!(wire(&req(c.clone()))["cmd"], "framework.import");
+    roundtrip(req(c));
+    // a role needs only an id and a name; a field it does not know is refused, not dropped
+    let c: Command = serde_json::from_value(json!({ "cmd": "role.save", "args": { "id": "dev", "name": "Dev" } })).unwrap();
+    assert_eq!(c, Command::RoleSave(Role { id: "dev".into(), name: "Dev".into(), ..Default::default() }));
+    assert!(serde_json::from_value::<Command>(json!({ "cmd": "role.save", "args": { "id": "dev", "name": "Dev", "admin": true } })).is_err());
+    let step_extra = json!({ "id": "s", "name": "S", "arrangement": "sequence", "mode": "auto", "steps": [{ "id": "a", "role": "dev", "task": "t", "grant": {} }] });
+    assert!(serde_json::from_value::<Stage>(step_extra).is_err(), "a step cannot carry what the shape does not have");
+    for (cmd, args) in [("workflow.get", json!({ "id": "wf-1" })), ("workflow.export", json!({ "id": "wf-1" })), ("workflow.delete", json!({ "id": "wf-1" })), ("role.delete", json!({ "id": "dev" }))] {
+        let c: Command = serde_json::from_value(json!({ "cmd": cmd, "args": args })).unwrap();
+        assert_eq!(wire(&req(c))["cmd"], cmd);
+    }
+    let _: Command = serde_json::from_value(json!({ "cmd": "workflow.list", "args": {} })).unwrap();
+    let bundle = WorkflowBundle { version: SCHEMA_VERSION, workflow: serde_json::from_value(workflows[0].clone()).unwrap(), roles: vec![] };
+    roundtrip(req(Command::WorkflowImport(bundle)));
+}
+

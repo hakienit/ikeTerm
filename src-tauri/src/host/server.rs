@@ -106,7 +106,7 @@ impl Server {
             Some((id, h)) => match check_hello(&h, &self.token) {
                 Ok(()) => {
                     name = h.client.clone();
-                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string(), CAP_DELEGATION.to_string()], runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default() };
+                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string(), CAP_DELEGATION.to_string(), CAP_WORKFLOWS.to_string()], runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default() };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
                     true
                 }
@@ -166,6 +166,16 @@ impl Server {
             Command::PlanDecide(a) => answer(id, self.tasks().and_then(|t| t.decide_plan(&a, name)).map(|plan| PlanOk { plan })),
             Command::PlanCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_plan(&a.id)).map(|plan| PlanOk { plan })),
             Command::PlanList(a) => answer(id, self.tasks().and_then(|t| t.plan_list(&a)).map(|plans| PlanListOk { plans })),
+            Command::RoleSave(a) => answer(id, self.tasks().and_then(|t| t.role_save(&a)).map(|role| RoleOk { role })),
+            Command::RoleList(_) => answer(id, self.tasks().and_then(|t| t.role_list()).map(|roles| RoleListOk { roles })),
+            Command::RoleDelete(a) => answer(id, self.tasks().and_then(|t| t.role_delete(&a.id)).map(|_| Empty {})),
+            Command::WorkflowSave(a) => answer(id, self.tasks().and_then(|t| t.workflow_save(&a)).map(|workflow| WorkflowOk { workflow })),
+            Command::WorkflowGet(a) => answer(id, self.tasks().and_then(|t| t.workflow_get(&a.id)).map(|workflow| WorkflowOk { workflow })),
+            Command::WorkflowList(_) => answer(id, self.tasks().and_then(|t| t.workflow_list()).map(|workflows| WorkflowListOk { workflows })),
+            Command::WorkflowDelete(a) => answer(id, self.tasks().and_then(|t| t.workflow_delete(&a.id)).map(|_| Empty {})),
+            Command::WorkflowExport(a) => answer(id, self.tasks().and_then(|t| t.workflow_export(&a.id)).map(|bundle| BundleOk { bundle })),
+            Command::WorkflowImport(a) => answer(id, self.tasks().and_then(|t| t.workflow_import(&a)).map(|workflow| WorkflowOk { workflow })),
+            Command::FrameworkImport(a) => answer(id, self.tasks().and_then(|t| t.framework_import(&a))),
             Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),
             Command::TaskWatch(_) => match self.tasks() {
                 Ok(tasks) => {

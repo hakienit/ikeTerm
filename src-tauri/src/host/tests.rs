@@ -958,6 +958,33 @@ mod service {
     }
 
     #[test]
+    fn roles_and_workflows_are_kept_through_the_socket_exported_and_imported() {
+        use crate::host::workflow::tests::{flow, role};
+        let d = dir("library");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        assert!(c.hello.caps.iter().any(|x| x == CAP_WORKFLOWS));
+        let _: RoleOk = c.call(Command::RoleSave(role("dev"))).unwrap();
+        let roles: RoleListOk = c.call(Command::RoleList(Empty {})).unwrap();
+        assert_eq!(roles.roles.len(), 1);
+        let saved: WorkflowOk = c.call(Command::WorkflowSave(flow())).unwrap();
+        assert_eq!(saved.workflow, flow());
+        assert_eq!(code_of(c.call::<WorkflowOk>(Command::WorkflowSave(Workflow { id: "wf-2".into(), ..flow() }))), ErrorCode::Exists, "the name is taken");
+        assert_eq!(code_of(c.call::<Empty>(Command::RoleDelete(IdRef { id: "dev".into() }))), ErrorCode::InvalidArgs, "a workflow uses it");
+        let list: WorkflowListOk = c.call(Command::WorkflowList(Empty {})).unwrap();
+        assert_eq!((list.workflows.len(), list.workflows[0].steps), (1, 1));
+        let got: WorkflowOk = c.call(Command::WorkflowGet(IdRef { id: "wf-1".into() })).unwrap();
+        assert_eq!(got.workflow, flow());
+        let out: BundleOk = c.call(Command::WorkflowExport(IdRef { id: "wf-1".into() })).unwrap();
+        assert_eq!(out.bundle.version, 2);
+        let copy: WorkflowOk = c.call(Command::WorkflowImport(out.bundle.clone())).unwrap();
+        assert_eq!(copy.workflow.name, "Ship (2)");
+        assert_eq!(code_of(c.call::<ImportedOk>(Command::FrameworkImport(FrameworkImport::default()))), ErrorCode::Exists, "the host has workflows");
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+    }
+
+    #[test]
     fn a_gate_is_decided_only_by_a_connection_that_said_desktop_and_the_push_carries_the_gate() {
         let d = dir("gate");
         let rt = running(&d, 60_000);
@@ -1123,7 +1150,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");

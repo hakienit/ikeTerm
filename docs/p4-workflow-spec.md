@@ -1,0 +1,75 @@
+# Phase 4: Workflow Platform (schema chuẩn, engine riêng)
+
+Linear: IKE-143 (epic) và các gói W0 đến W5 cùng gói QA (con của IKE-143). Nguồn: `docs/product-goal-v2-discovery.md` mục 5 ("Workflow Platform: schema chuẩn, engine riêng; hợp nhất với mô hình framework hiện có"); nền: `docs/p3-orchestrator-spec.md` (Task, Grant, Gate, Plan, Orchestrator trên host).
+
+Trạng thái: **W0 xong (spec duyệt 2026-12-05).** W1 viết xong ở máy này (chờ CI). Mỗi gói hỏi spec riêng trước khi làm.
+
+## 1. Quyết định đã chốt (hỏi người dùng 2026-12-05)
+
+1. **Host sở hữu workflow, phát triển từ Framework hiện có.** Schema chuẩn là phiên bản 2 của mô hình chặng, bước theo role, vòng sửa, cổng. Lưu trong `host.db` để chạy được khi app đóng. Desktop sửa qua lệnh host, có xuất và nhập JSON. Workflow cũ trong Framework được nhập sang.
+2. **Engine mới dùng lại Task, Grant, Gate của Phase 3.** Một WorkflowRun chạy từng chặng: mỗi bước là một Task cộng một Execution headless, tuần tự hoặc song song; vòng sửa do engine điều khiển; cổng giữa chặng là Gate. Plan do agent đề xuất (Phase 3) giữ nguyên, không đổi.
+3. **Workflow của repo (`.claude/workflows/*.js`) giữ nguyên cách chạy hiện tại:** chỉ đọc, chạy qua tab Claude của người dùng. Engine mới chỉ chạy workflow do ikeTerm sở hữu. Không ghi vào `.claude/` của repo.
+4. **Mỗi bước trả kết quả có cấu trúc** như script hiện tại: `summary`, `findings` theo mức (blocker, high, medium, low), `trace` (branch, commit, mr, liveTest, báo cáo). Dùng `--json-schema`. Engine đọc findings blocker và high để điều khiển vòng sửa, và trace để truy vết theo ticket. Phụ thuộc vào việc `--json-schema` chạy qua `claude.cmd` trên Windows, việc chưa kiểm từ Phase 3.
+
+## 2. Hiện trạng đã kiểm
+
+- Desktop có mô hình Framework (`src/lib/framework.ts`): `Role` (hướng dẫn, đầu vào, đầu ra, khi nào xong, MCP nên và không nên dùng, kỹ năng, từ khoá tìm agent của repo), `FrameworkWorkflow` gồm `Stage` (`arrangement`: sequence hoặc parallel; `mode`: auto hoặc manual; `steps`; `fixLoop`: fixer và số vòng tối đa; `gate`: nhãn), `Binding` (agent của repo đại diện cho một role).
+- Chặng `auto` hiện chạy bằng một script Workflow của Claude Code, do `src/lib/stageScript.ts` sinh ra (`stageScript`), trong tab Claude của người dùng. Một Job (`src/lib/jobs.ts`) giữ workflow, role và agent lúc bắt đầu; trạng thái từng chặng đọc từ bản ghi chạy của Claude Code, tìm theo tên `ike-<job>-<n>`. Cổng là một giá trị script trả về, người dùng duyệt bằng lời của mình, ikeTerm chỉ điền sẵn prompt (`src/lib/gates.ts`).
+- Mẫu `{{task}}`, `{{ticket}}`, `{{prev}}` trong việc của bước. `{{prev}}` là kết quả của chặng trước.
+- Host có Task, Execution, Grant, Gate (before_run, after_result), Plan, Orchestrator, adapter Claude chạy headless với `--json-schema` (Phase 3). Chạy headless không có tab: một Execution không có tab terminal.
+- Chưa có: nơi lưu workflow trên host, engine chạy chặng, vòng sửa, cổng giữa chặng ở host, ràng buộc role với agent của repo ở phía host.
+
+## 3. Khái niệm
+
+- **Workflow (v2):** tên, mô tả, danh sách chặng, danh sách role dùng. Dữ liệu thuần, không có mã.
+- **WorkflowRun:** một lần chạy một workflow cho một việc (`task`, `ticket`, repo, thư mục). Giữ bản sao của workflow và role lúc bắt đầu (sửa workflow sau đó không đổi lần chạy đang diễn ra). Mỗi bước tạo Task con, như bước của Plan.
+- **Chặng:** chạy các bước, tuần tự hoặc song song; nếu có `fixLoop` thì findings blocker và high chuyển cho fixer rồi chạy lại các bước, tối đa `max` lần. Kết thúc: `DONE`, `FAILED` (một bước không trả gì), `DEFECTS_LEFT` (còn blocker sau vòng cuối), hoặc `GATE` (chặng có cổng).
+- **Cổng chặng:** một Gate do host tạo khi chặng có nhãn cổng; chỉ Desktop quyết (`gate.decide`), như Phase 3.
+
+## 4. Gói việc (mỗi gói một ticket con của IKE-143)
+
+Đề xuất; mỗi gói sẽ hỏi lại chi tiết trước khi làm, và thứ tự có thể đổi khi hỏi.
+
+| Gói | Nội dung | Xong khi |
+| --- | --- | --- |
+| W0 | Spec này; ticket cho các gói | spec được duyệt, ticket đã tạo |
+| W1 | Schema v2 và nơi lưu trên host: bảng workflow và role (migration 8), kiểm tra hợp lệ, lệnh `workflow.*` và `role.*`, nhập từ Framework, xuất và nhập JSON | test đơn vị, một host thật trong `host_process` |
+| W2 | Engine lõi: WorkflowRun, chặng tuần tự và song song, bước thành Task + Execution headless với `--json-schema`, `{{task}}`, `{{ticket}}`, `{{prev}}`, prompt role (hướng dẫn, đầu vào, đầu ra, khi nào xong, gợi ý MCP, kỹ năng) | test đơn vị với adapter giả, một test haiku thật có tên |
+| W3 | Vòng sửa, cổng chặng, chặng thủ công, tổng hợp trace, kết quả chặng | test đơn vị, host thật |
+| W4 | Ràng buộc role với agent của repo (`--agent`), cầu Desktop: lệnh Tauri và kiểu TS, nhập Framework hiện có | test link, kiểu TS |
+| W5 | Kiểm thật: kịch bản `e2e-real` với adapter giả, tài liệu (HANDOFF, README, spec) | CI ba hệ xanh, `real-app-e2e` xanh |
+| QA | Review và security độc lập, kiểm tay, một test Claude thật cho cả workflow | báo cáo ghi đã kiểm và chưa kiểm |
+
+Mỗi gói: tạo ticket trước khi làm, commit có mã ticket, đóng khi CI xanh và ghi cả phần chưa kiểm. Chỉ phát hành khi người dùng nói.
+
+## 4b. Quyết định thêm theo từng gói
+
+### W1: schema v2 và nơi lưu (hỏi 2026-12-05, IKE-145)
+
+- **Host thắng.** Desktop nhập Framework sang host một lần, khi host chưa có workflow nào; sau đó sửa đều qua host. `framework.json` giữ nguyên làm bản sao, không ghi thêm. Không đồng bộ hai chiều.
+- **Kỹ năng của role: host lưu tham chiếu** (`scope`, `name`), engine (W2) đọc tệp lúc chạy một bước, từ `~/.claude/skills` hoặc thư viện ikeTerm; tệp không có thì bỏ qua và ghi lại. Host chỉ đọc, không ghi.
+- **Xuất và nhập JSON:** `{version: 2, workflow, roles}`, một workflow và các role nó dùng. Nhập kiểm tra hợp lệ rồi tạo mới (đặt tên khác nếu trùng, không ghi đè). Không có ràng buộc agent của repo, vì nó thuộc từng máy (W4).
+
+**Đã làm (2026-12-05, IKE-145).** Host có cap `workflows` và các lệnh `role.save`, `role.list`, `role.delete`, `workflow.save`, `workflow.get`, `workflow.list`, `workflow.delete`, `workflow.export`, `workflow.import`, `framework.import`. Kiểu dữ liệu ở `src-tauri/src/host_proto/workflow.rs`, kiểm tra hợp lệ ở `host/workflow.rs`, lệnh ở `host/tasks/workflows.rs`, bảng `wf_roles` và `wf_workflows` ở migration 8.
+
+- Mỗi role và workflow lưu dạng JSON. Tên workflow là duy nhất, không phân biệt hoa thường. Sửa là `save` với cùng `id` (thay thế, giữ chỗ cũ).
+- Giới hạn, kiểm ở cửa vào: id là chữ, số, `-`, `_` (tối đa 64); tối đa 64 role và 200 workflow; một role tối đa 12 KiB (chỉ dẫn 8 KiB) để cả danh sách role luôn vừa một khung 1 MiB; một workflow tối đa 30 chặng, mỗi chặng 20 bước, việc của bước 8 KiB, cả workflow 256 KiB; vòng sửa 1 đến 5 lần; `model` và `effort` là một từ, không bao giờ là cờ; tên kỹ năng không có dấu `/`, `\`, `:` hay `.` ở đầu (engine sẽ tìm tệp theo tên đó).
+- Một bước và một fixer chỉ gọi được role có trong host. Xoá role đang được workflow dùng bị từ chối (`InvalidArgs`, nêu workflow). `workflow.list` chỉ trả tóm tắt (số chặng, số bước), nên luôn nhỏ.
+- Mọi thay đổi chạy tuần tự qua một khoá, để không xoá được role trong lúc lưu workflow dùng nó.
+- `workflow.import` luôn tạo workflow mới (id mới), tên trùng thì thêm số `(2)`, `(3)`. Role cùng id nhưng khác nội dung vào dưới id mới và workflow trỏ theo; role giống hệt thì dùng lại. Không ghi đè gì. Bundle phiên bản khác 2, hoặc gọi role mà host không có và bundle không mang, bị từ chối.
+- `framework.import` chỉ chạy khi host chưa có workflow nào, tất cả hoặc không gì (một phần hỏng thì không nhập gì); role đã có trên host giữ nguyên.
+- Cả `deny_unknown_fields`: một trường lạ bị từ chối, không bị bỏ qua (một bước không thể mang `grant`).
+- Nhật ký chỉ có id và số đếm (`role.saved`, `workflow.saved`, `workflow.imported`, `framework.imported`), không có tên hay chỉ dẫn của người dùng.
+- Chưa có: đẩy sự kiện cho Desktop khi workflow đổi (chỉ Desktop sửa, nên chưa cần), và chưa có chỗ nào dùng workflow để chạy (W2).
+
+## 5. Rủi ro và điều chưa biết
+
+- `--json-schema` qua `claude.cmd` trên Windows chưa kiểm (từ Phase 3); engine phụ thuộc vào nó nhiều hơn Plan. Có thể cần cách truyền schema khác trên Windows.
+- Hai nguồn sự thật trong thời gian chuyển: Framework của Desktop và workflow trên host. W1 phải nói rõ cái nào thắng sau khi nhập.
+- Kết quả do agent viết là đầu vào không tin cậy cho bước sau (như W6 của Phase 3): engine ghi chúng là dữ liệu, không phải chỉ thị.
+- Chi phí: mỗi bước và mỗi vòng sửa tốn token; `maxBudgetUsd` của Grant áp cho từng Execution, chưa có ngân sách cho cả lần chạy.
+- Một chặng tương tác (người dùng làm tay trong tab) nằm ngoài engine: chặng `manual` chỉ chờ người dùng đánh dấu xong.
+
+## 6. Không làm trong Phase 4
+
+Remote host (Phase 5), SDK mở rộng (Phase 6), bot, API và webhook (Phase 7), dịch workflow của repo sang schema, tự duyệt cổng thay người dùng, ghi file vào repo, giao diện đầy đủ cho workflow (ngoài lệnh Tauri và kiểu; hỏi lại ở W4), thử lại tự động.

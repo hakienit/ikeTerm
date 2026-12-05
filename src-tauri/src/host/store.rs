@@ -101,7 +101,19 @@ const MIGRATIONS: &[&str] = &["
  ALTER TABLE plan_steps ADD COLUMN note TEXT;
  ALTER TABLE tasks ADD COLUMN plan_id TEXT;
  ALTER TABLE tasks ADD COLUMN step_key TEXT;
- CREATE UNIQUE INDEX tasks_step ON tasks(plan_id, step_key) WHERE plan_id IS NOT NULL;"];
+ CREATE UNIQUE INDEX tasks_step ON tasks(plan_id, step_key) WHERE plan_id IS NOT NULL;",
+// Phase 4: the roles and workflows (schema version 2) the host owns. Each is kept as its JSON; a workflow's name is unique without case.
+"CREATE TABLE wf_roles (
+    id TEXT PRIMARY KEY,
+    json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+ );
+ CREATE TABLE wf_workflows (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+ );"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -149,11 +161,15 @@ pub fn db_path(dir: &Path) -> PathBuf {
     dir.join("host.db")
 }
 
-fn new_id(prefix: &str) -> Result<String, String> {
+pub(super) fn new_id(prefix: &str) -> Result<String, String> {
     let mut b = [0u8; 6];
     // "host.db" first: `from_store` in tasks.rs takes the host's own failures for `internal`, not for the asker's fault.
     getrandom::fill(&mut b).map_err(|e| format!("host.db: no random id: {e}"))?;
     Ok(format!("{prefix}-{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()))
+}
+
+fn parse_json<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, String> {
+    serde_json::from_str(json).map_err(|e| format!("host.db holds a role or workflow it cannot read: {e}"))
 }
 
 fn db_err(e: rusqlite::Error) -> String {
@@ -560,6 +576,66 @@ impl Store {
         let list = from.iter().map(|s| format!("'{}'", s.as_str())).collect::<Vec<_>>().join(",");
         let n = self.conn.lock().unwrap().execute(&format!("UPDATE plans SET state = ?2 WHERE id = ?1 AND state IN ({list})"), params![id, to.as_str()]).map_err(db_err)?;
         Ok(n > 0)
+    }
+
+    // Roles and workflows (Phase 4, W1). Each is its JSON; `host/workflow.rs` says what is sound before anything is kept.
+
+    pub fn wf_role_get(&self, id: &str) -> Result<Option<Role>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT json FROM wf_roles WHERE id = ?1", [id], |r| r.get::<_, String>(0)).optional().map_err(db_err)?.map(|j| parse_json(&j)).transpose()
+    }
+
+    /// In the order they were first kept.
+    pub fn wf_roles(&self) -> Result<Vec<Role>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT json FROM wf_roles ORDER BY rowid").map_err(db_err)?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(db_err)?.collect::<Result<Vec<_>, _>>().map_err(db_err)?;
+        rows.iter().map(|j| parse_json(j)).collect()
+    }
+
+    pub fn wf_role_delete(&self, id: &str) -> Result<bool, String> {
+        let c = self.conn.lock().unwrap();
+        Ok(c.execute("DELETE FROM wf_roles WHERE id = ?1", [id]).map_err(db_err)? > 0)
+    }
+
+    pub fn wf_workflow_get(&self, id: &str) -> Result<Option<Workflow>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT json FROM wf_workflows WHERE id = ?1", [id], |r| r.get::<_, String>(0)).optional().map_err(db_err)?.map(|j| parse_json(&j)).transpose()
+    }
+
+    pub fn wf_workflows(&self) -> Result<Vec<Workflow>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT json FROM wf_workflows ORDER BY rowid").map_err(db_err)?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(db_err)?.collect::<Result<Vec<_>, _>>().map_err(db_err)?;
+        rows.iter().map(|j| parse_json(j)).collect()
+    }
+
+    pub fn wf_workflow_delete(&self, id: &str) -> Result<bool, String> {
+        let c = self.conn.lock().unwrap();
+        Ok(c.execute("DELETE FROM wf_workflows WHERE id = ?1", [id]).map_err(db_err)? > 0)
+    }
+
+    /// Keeps roles and workflows together, or none of them: replacing what has the same `id`. Two workflows cannot have the same name.
+    pub fn wf_apply(&self, roles: &[Role], workflows: &[Workflow]) -> Result<(), String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let now = now_iso();
+        for r in roles {
+            let json = serde_json::to_string(r).map_err(|e| e.to_string())?;
+            tx.execute("INSERT INTO wf_roles (id, json, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at", params![r.id, json, now]).map_err(db_err)?;
+        }
+        for w in workflows {
+            let json = serde_json::to_string(w).map_err(|e| e.to_string())?;
+            tx.execute(
+                "INSERT INTO wf_workflows (id, name, json, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET name = excluded.name, json = excluded.json, updated_at = excluded.updated_at",
+                params![w.id, w.name.trim(), json, now],
+            )
+            .map_err(|e| match e {
+                rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => format!("the name {} is used by another workflow", w.name.trim()),
+                e => db_err(e),
+            })?;
+        }
+        tx.commit().map_err(db_err)
     }
 
     /// The Plans that are approved or running: the ones a host that has just started has lost.
@@ -1119,6 +1195,46 @@ mod tests {
         assert!(!s.gate_decide("gt-none", GateState::Approved, "desktop").unwrap());
         assert_eq!(s.gates_list(Some(&t.id), Some(GateState::Pending), 10).unwrap().len(), 2);
         assert_eq!(s.gates_list(None, None, 10).unwrap().len(), 3);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_database_of_phase_three_is_brought_to_the_workflow_library_with_its_tasks_unchanged() {
+        let d = dir("phase4-w1");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for m in &MIGRATIONS[..7] {
+                c.execute_batch(m).unwrap();
+            }
+            c.pragma_update(None, "user_version", 7).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-1', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+        }
+        let s = Store::open(&d).unwrap();
+        assert_eq!(s.task_get("tk-1").unwrap().unwrap().title, "t");
+        assert!(s.wf_roles().unwrap().is_empty() && s.wf_workflows().unwrap().is_empty(), "the library starts empty");
+        let v: usize = Connection::open(db_path(&d)).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, MIGRATIONS.len());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn roles_and_workflows_are_kept_together_or_not_at_all_and_a_name_is_kept_once_without_case() {
+        use crate::host::workflow::tests::{flow, role};
+        let d = dir("wf-apply");
+        let s = Store::open(&d).unwrap();
+        s.wf_apply(&[role("dev")], &[flow()]).unwrap();
+        assert_eq!(s.wf_workflow_get("wf-1").unwrap().unwrap(), flow());
+        // a second workflow with the same name in another case fails, and the role written with it is not kept
+        let twin = Workflow { id: "wf-2".into(), name: "SHIP".into(), ..flow() };
+        let err = s.wf_apply(&[role("qa")], &[twin]).unwrap_err();
+        assert!(err.contains("used by another"), "{err}");
+        assert!(s.wf_role_get("qa").unwrap().is_none(), "the transaction was undone");
+        // the same id replaces, and keeps its place
+        s.wf_apply(&[role("qa")], &[]).unwrap();
+        s.wf_apply(&[Role { name: "Dev 2".into(), ..role("dev") }], &[]).unwrap();
+        assert_eq!(s.wf_roles().unwrap().iter().map(|r| (r.id.as_str(), r.name.as_str())).collect::<Vec<_>>(), [("dev", "Dev 2"), ("qa", "Role qa")]);
+        assert!(s.wf_workflow_delete("wf-1").unwrap() && !s.wf_workflow_delete("wf-1").unwrap());
+        assert!(s.wf_role_delete("qa").unwrap());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

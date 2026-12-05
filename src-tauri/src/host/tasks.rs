@@ -9,6 +9,7 @@ use super::runtime::{HookEvent, Limits, Outcome, Permissions, Registry, Registry
 use super::grant::{self, Effective};
 use super::plan;
 mod orchestrator;
+mod workflows;
 use orchestrator::PlanRun;
 use super::store::{ExecutionPatch, Store};
 use super::time::now_iso;
@@ -41,6 +42,8 @@ pub struct Tasks {
     sched: Mutex<()>,
     /// How the steps of each Plan that was approved run. Only memory.
     plan_runs: Mutex<HashMap<String, PlanRun>>,
+    /// One change of the roles and workflows at a time (see `workflows.rs`), so a role cannot be deleted while a workflow that uses it is saved.
+    library: Mutex<()>,
     /// This `Tasks`, for the sinks it gives the adapters (they outlive the call that made them).
     me: Weak<Tasks>,
 }
@@ -147,7 +150,7 @@ impl Tasks {
     }
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.
@@ -2157,6 +2160,152 @@ mod tests {
             let flag = RuntimeEventArgs { session_id: Some("--dangerously-skip-permissions".into()), ..ev(&last_run(&t, &task.id).id, "SessionStart") };
             assert_eq!(t.runtime_event(&flag).unwrap_err().code, ErrorCode::InvalidArgs, "a session id cannot be a flag");
             assert_eq!(t.runtime_event(&ev(&last_run(&t, &task.id).id, &"x".repeat(65))).unwrap_err().code, ErrorCode::InvalidArgs);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    mod library {
+        use super::*;
+        use crate::host::workflow::tests::{flow, role};
+
+        fn with_roles(t: &Tasks) {
+            t.role_save(&role("dev")).unwrap();
+            t.role_save(&role("qa")).unwrap();
+        }
+
+        #[test]
+        fn a_role_is_kept_listed_replaced_and_deleted_unless_a_workflow_uses_it() {
+            let (t, log, d) = rig("lib-role");
+            let mut dev = role("dev");
+            dev.instruction = "SECRET-WORDS write the code".into();
+            t.role_save(&dev).unwrap();
+            t.role_save(&role("qa")).unwrap();
+            assert_eq!(t.role_list().unwrap().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["dev", "qa"]);
+            dev.name = "Developer".into();
+            t.role_save(&dev).unwrap();
+            assert_eq!(t.role_list().unwrap()[0].name, "Developer", "saving again replaces, in the same place");
+            assert_eq!(t.role_save(&Role { id: "../x".into(), ..role("x") }).unwrap_err().code, ErrorCode::InvalidArgs);
+            t.workflow_save(&flow()).unwrap();
+            let used = t.role_delete("dev").unwrap_err();
+            assert_eq!(used.code, ErrorCode::InvalidArgs);
+            assert!(used.message.contains("wf-1"), "{}", used.message);
+            t.role_delete("qa").unwrap();
+            assert_eq!(t.role_delete("qa").unwrap_err().code, ErrorCode::NotFound);
+            t.workflow_delete("wf-1").unwrap();
+            t.role_delete("dev").unwrap();
+            let logged = serde_json::to_string(&log.tail(0, 200)).unwrap();
+            assert!(logged.contains("role.saved") && logged.contains("role.deleted"));
+            assert!(!logged.contains("SECRET-WORDS") && !logged.contains("Developer"), "the log has ids, not the user's words");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_workflow_is_checked_against_the_roles_the_host_has_and_its_name_is_its_own() {
+            let (t, _, d) = rig("lib-wf");
+            assert!(t.workflow_save(&flow()).unwrap_err().message.contains("not there"), "no role dev yet");
+            with_roles(&t);
+            let saved = t.workflow_save(&Workflow { name: "  Ship  ".into(), ..flow() }).unwrap();
+            assert_eq!(saved.name, "Ship", "the name is kept trimmed");
+            let other = Workflow { id: "wf-2".into(), name: "SHIP".into(), ..flow() };
+            assert_eq!(t.workflow_save(&other).unwrap_err().code, ErrorCode::Exists, "a name is taken without regard to case");
+            t.workflow_save(&Workflow { description: "changed".into(), ..flow() }).unwrap();
+            assert_eq!(t.workflow_get("wf-1").unwrap().description, "changed", "the same id replaces");
+            t.workflow_save(&Workflow { id: "wf-2".into(), name: "Other".into(), ..flow() }).unwrap();
+            let list = t.workflow_list().unwrap();
+            assert_eq!(list.iter().map(|w| (w.id.as_str(), w.stages, w.steps)).collect::<Vec<_>>(), [("wf-1", 1, 1), ("wf-2", 1, 1)]);
+            assert_eq!(t.workflow_get("wf-none").unwrap_err().code, ErrorCode::NotFound);
+            assert_eq!(t.workflow_delete("wf-none").unwrap_err().code, ErrorCode::NotFound);
+            t.workflow_delete("wf-2").unwrap();
+            assert_eq!(t.workflow_list().unwrap().len(), 1);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn roles_and_workflows_are_still_there_when_the_host_starts_again() {
+            let (t, _, d) = rig("lib-restart");
+            with_roles(&t);
+            t.workflow_save(&flow()).unwrap();
+            let again = Store::open(&d).unwrap();
+            assert_eq!(again.wf_roles().unwrap().len(), 2);
+            assert_eq!(again.wf_workflow_get("wf-1").unwrap().unwrap(), flow());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn an_exported_workflow_comes_in_as_a_new_one_and_nothing_is_overwritten() {
+            let (t, _, d) = rig("lib-bundle");
+            with_roles(&t);
+            t.workflow_save(&flow()).unwrap();
+            let bundle = t.workflow_export("wf-1").unwrap();
+            assert_eq!((bundle.version, bundle.roles.iter().map(|r| r.id.as_str()).collect::<Vec<_>>()), (SCHEMA_VERSION, vec!["dev"]), "only the roles it uses");
+            // the same bundle again: the role is the same, so it is reused; the name gets a number; the id is new
+            let one = t.workflow_import(&bundle).unwrap();
+            let two = t.workflow_import(&bundle).unwrap();
+            assert_eq!((one.name.as_str(), two.name.as_str()), ("Ship (2)", "Ship (3)"));
+            assert!(one.id != "wf-1" && one.id != two.id);
+            assert_eq!(t.role_list().unwrap().len(), 2);
+            // a role of the same id that differs comes in under a new id, and the workflow follows it; the host's role is untouched
+            let mut changed = bundle.clone();
+            changed.roles[0].instruction = "another way".into();
+            let three = t.workflow_import(&changed).unwrap();
+            let new_role = three.stages[0].steps[0].role.clone();
+            assert_ne!(new_role, "dev");
+            assert_eq!(three.stages[0].fix_loop.as_ref().unwrap().fixer, new_role, "the fixer follows too");
+            assert_eq!(t.role_list().unwrap().iter().find(|r| r.id == "dev").unwrap().instruction, "");
+            assert_eq!(t.role_list().unwrap().iter().find(|r| r.id == new_role).unwrap().instruction, "another way");
+            // a bundle that names a role it does not carry and the host lacks, or of another version, is refused
+            let mut missing = bundle.clone();
+            missing.roles.clear();
+            t.role_delete("qa").unwrap();
+            t.workflow_delete("wf-1").unwrap();
+            for id in [&one.id, &two.id, &three.id] {
+                t.workflow_delete(id).unwrap();
+            }
+            t.role_delete("dev").unwrap();
+            assert!(t.workflow_import(&missing).unwrap_err().message.contains("not there"));
+            let old = WorkflowBundle { version: 1, ..bundle };
+            assert!(t.workflow_import(&old).unwrap_err().message.contains("version"));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn the_framework_comes_in_once_and_the_hosts_own_roles_stay() {
+            let (t, log, d) = rig("lib-framework");
+            let mut mine = role("dev");
+            mine.instruction = "the host's own".into();
+            t.role_save(&mine).unwrap();
+            let fi = FrameworkImport { roles: vec![role("dev"), role("qa")], workflows: vec![flow()] };
+            let done = t.framework_import(&fi).unwrap();
+            assert_eq!((done.roles, done.workflows), (1, 1), "dev was there already");
+            assert_eq!(t.role_list().unwrap().iter().find(|r| r.id == "dev").unwrap().instruction, "the host's own");
+            assert_eq!(t.workflow_get("wf-1").unwrap(), flow());
+            assert_eq!(t.framework_import(&fi).unwrap_err().code, ErrorCode::Exists, "once");
+            assert!(serde_json::to_string(&log.tail(0, 200)).unwrap().contains("framework.imported"));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_framework_with_one_bad_part_comes_in_as_nothing() {
+            let (t, _, d) = rig("lib-framework-bad");
+            let bad = Workflow { id: "wf-2".into(), name: "Broken".into(), stages: vec![], ..flow() };
+            let fi = FrameworkImport { roles: vec![role("dev"), role("qa")], workflows: vec![flow(), bad] };
+            assert!(t.framework_import(&fi).unwrap_err().message.contains("wf-2"));
+            assert!(t.role_list().unwrap().is_empty() && t.workflow_list().unwrap().is_empty(), "all or nothing");
+            let twin = Workflow { id: "wf-9".into(), name: "ship".into(), ..flow() };
+            let fi = FrameworkImport { roles: vec![role("dev")], workflows: vec![flow(), twin] };
+            assert!(t.framework_import(&fi).unwrap_err().message.contains("another has"));
+            assert!(t.workflow_list().unwrap().is_empty());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn the_counts_are_bounded() {
+            let (t, _, d) = rig("lib-bounds");
+            for i in 0..crate::host::workflow::ROLES_MAX {
+                t.role_save(&role(&format!("r{i}"))).unwrap();
+            }
+            assert!(t.role_save(&role("one-more")).unwrap_err().message.contains("at most"));
+            t.role_save(&role("r0")).unwrap();
             let _ = std::fs::remove_dir_all(&d);
         }
     }

@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
+use super::workflow::{FrameworkImport, Role, Workflow, WorkflowBundle};
 use std::collections::BTreeMap;
 
 /// Protocol version. A change of meaning of a command or a removed field raises it; an added optional field does not.
@@ -91,6 +92,31 @@ pub enum Command {
     /// Stops a Plan: its steps that have not started will not, and the runs of those that are going are cancelled.
     #[serde(rename = "plan.cancel")]
     PlanCancel(IdRef),
+    /// Roles and workflows (Phase 4, W1), under the cap "workflows". `save` makes or replaces by `id`.
+    #[serde(rename = "role.save")]
+    RoleSave(Role),
+    #[serde(rename = "role.list")]
+    RoleList(Empty),
+    /// Refused while a workflow uses the role.
+    #[serde(rename = "role.delete")]
+    RoleDelete(IdRef),
+    #[serde(rename = "workflow.save")]
+    WorkflowSave(Workflow),
+    #[serde(rename = "workflow.get")]
+    WorkflowGet(IdRef),
+    #[serde(rename = "workflow.list")]
+    WorkflowList(Empty),
+    #[serde(rename = "workflow.delete")]
+    WorkflowDelete(IdRef),
+    /// A workflow and the roles it uses, as JSON of the schema version 2.
+    #[serde(rename = "workflow.export")]
+    WorkflowExport(IdRef),
+    /// Makes a new workflow (and the roles it needs that the host lacks) from a bundle; nothing is overwritten.
+    #[serde(rename = "workflow.import")]
+    WorkflowImport(WorkflowBundle),
+    /// The Desktop's Framework, once: refused when the host has a workflow already.
+    #[serde(rename = "framework.import")]
+    FrameworkImport(FrameworkImport),
 }
 
 /// The cap a host lists in `hello` when it handles the Task commands.
@@ -99,6 +125,8 @@ pub const CAP_TASKS: &str = "tasks";
 pub const CAP_RUNTIME: &str = "runtime";
 /// The cap of a host that holds Grants and Gates (Phase 3).
 pub const CAP_DELEGATION: &str = "delegation";
+/// The cap of a host that holds roles and workflows (Phase 4).
+pub const CAP_WORKFLOWS: &str = "workflows";
 /// The `client` of a `hello` that may decide a Gate.
 pub const CLIENT_DESKTOP: &str = "desktop";
 
