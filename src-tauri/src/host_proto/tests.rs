@@ -601,7 +601,7 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
         ended_at: None,
         decided_by: "desktop".into(),
         trace: RunTrace { branch: Some("b1".into()), live_test: Some("pass".into()), ..Default::default() },
-        stages: vec![RunStage { id: "s1".into(), name: "Build".into(), state: StepState::Running, note: None, steps: vec![RunStep { id: "a".into(), role: "dev".into(), task: Some("tk-2".into()), state: StepState::Running, note: None }] }],
+        stages: vec![RunStage { id: "s1".into(), name: "Build".into(), state: StepState::Running, round: 1, note: None, steps: vec![RunStep { id: "a".into(), role: "dev".into(), task: Some("tk-2".into()), state: StepState::Running, note: None }] }],
     };
     let w = serde_json::to_value(&run).unwrap();
     assert_eq!((w["workflowId"].as_str(), w["state"].as_str(), w["trace"]["liveTest"].as_str(), w["trace"].get("commit").is_none(), w.get("endedAt").is_none()), (Some("wf-1"), Some("running"), Some("pass"), true, true));
@@ -611,7 +611,31 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
     assert_eq!(wire(&evt)["run"]["stages"], json!([]));
     roundtrip(evt);
     let mut t = sample_task();
-    t.run = Some(RunLink { run: "wr-1".into(), stage: "s1".into(), step: "a".into() });
-    assert_eq!(serde_json::to_value(&t).unwrap()["run"], json!({ "run": "wr-1", "stage": "s1", "step": "a" }));
+    t.run = Some(RunLink { run: "wr-1".into(), stage: "s1".into(), step: "a".into(), round: 2 });
+    assert_eq!(serde_json::to_value(&t).unwrap()["run"], json!({ "run": "wr-1", "stage": "s1", "step": "a", "round": 2 }));
     assert!(serde_json::to_value(sample_task()).unwrap().get("run").is_none());
+}
+
+#[test]
+fn the_stage_done_command_the_stage_gate_and_defects_left_have_their_wire_shape() {
+    let req = |cmd: Command| Frame::Req(Request { id: 1, cmd });
+    let c: Command = serde_json::from_value(json!({ "cmd": "wfrun.stage_done", "args": { "id": "wr-1", "stage": "s2", "ok": false, "note": "refused" } })).unwrap();
+    assert_eq!(c, Command::WfRunStageDone(WfStageDone { id: "wr-1".into(), stage: "s2".into(), ok: false, note: Some("refused".into()) }));
+    assert_eq!(wire(&req(c.clone()))["cmd"], "wfrun.stage_done");
+    roundtrip(req(c));
+    let c: Command = serde_json::from_value(json!({ "cmd": "wfrun.stage_done", "args": { "id": "wr-1", "stage": "s2", "ok": true } })).unwrap();
+    assert!(matches!(c, Command::WfRunStageDone(WfStageDone { note: None, .. })));
+    assert!(serde_json::from_value::<Command>(json!({ "cmd": "wfrun.stage_done", "args": { "id": "wr-1", "stage": "s2", "ok": true, "force": 1 } })).is_err());
+    // a gate that ends a stage says which run and stage; one of a Task says nothing of them
+    let gate = Gate { id: "gt-1".into(), task_id: "tk-1".into(), kind: GateKind::Stage, state: GateState::Pending, execution: None, created_at: "t".into(), decided_at: None, decided_by: None, run: Some("wr-1".into()), stage: Some("s1".into()), label: Some("Review".into()) };
+    let w = serde_json::to_value(&gate).unwrap();
+    assert_eq!((w["kind"].as_str(), w["run"].as_str(), w["stage"].as_str(), w["label"].as_str()), (Some("stage"), Some("wr-1"), Some("s1"), Some("Review")));
+    let plain = Gate { kind: GateKind::BeforeRun, run: None, stage: None, label: None, ..gate };
+    let w = serde_json::to_value(&plain).unwrap();
+    assert!(w.get("run").is_none() && w.get("stage").is_none() && w.get("label").is_none());
+    assert_eq!(serde_json::from_value::<Gate>(w).unwrap(), plain, "a gate of Phase 3 reads as before");
+    // a stage that ran out of fixes is `defects_left`, and a Task made before rounds were is in round 0
+    assert_eq!(serde_json::to_value(StepState::DefectsLeft).unwrap(), "defects_left");
+    assert_eq!(serde_json::from_value::<RunLink>(json!({ "run": "r", "stage": "s", "step": "a" })).unwrap().round, 0);
+    assert_eq!(serde_json::from_value::<RunStage>(json!({ "id": "s", "name": "S", "state": "defects_left", "steps": [] })).unwrap().round, 0);
 }

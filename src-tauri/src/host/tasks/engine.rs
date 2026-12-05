@@ -11,7 +11,11 @@
 //! - A step is a Task under the Grant of the root Task (less its `before_run` gate: starting the run took its place), with the full prompt
 //!   built here: the role, its skills, the step's task and what the stage before said. A step that fails, is cancelled, or answers in a shape
 //!   that does not fit fails its stage and the run; steps not started are skipped and steps going are left to end. Nothing is retried.
-//! - The fix loop, the gate and the manual mode of a stage are W3: a workflow that has one is not started yet.
+//! - A stage may have a fix loop (W3): when its steps have all succeeded and some finding is a blocker or high, the fixer (a Role) gets the
+//!   findings and fixes, and the steps run again in the next round, at most `max` times; blockers left after that end the stage as
+//!   `defects_left`. A step has one Task for each round, and the fixer's Task is the step `.fix`.
+//! - A stage may end in a gate (W3): a `stage` Gate made for the root Task, decided by the Desktop. A stage that is `manual` runs nothing: it
+//!   waits for the Desktop to say it is done (`wfrun.stage_done`).
 //!
 //! Lock order: `sched` is taken before `starting`, always (the Plan engine's rule).
 use super::*;
@@ -21,6 +25,8 @@ use crate::host::workflow::{self as wf};
 use crate::host_proto::RunState as WfState;
 use std::collections::BTreeMap;
 
+/// The step id of the fixer of a stage's fix loop in the Tasks of a run (never a step id of a workflow: those have no dot).
+pub const FIXER: &str = ".fix";
 const TASK_MAX: usize = 16 * 1024;
 const TICKET_MAX: usize = 200;
 const NOTE_MAX: usize = 300;
@@ -103,22 +109,6 @@ enum Flow {
     Broken { going: bool },
 }
 
-/// What the engine cannot run yet (W3), as the reason a run is refused.
-fn unsupported(w: &Workflow) -> Option<String> {
-    for s in &w.stages {
-        if s.mode == StageMode::Manual {
-            return Some(format!("stage {} is manual: the host does not run manual stages yet", s.id));
-        }
-        if !s.gate.trim().is_empty() {
-            return Some(format!("stage {} ends in a gate: the host does not run stage gates yet", s.id));
-        }
-        if s.fix_loop.is_some() {
-            return Some(format!("stage {} has a fix loop: the host does not run fix loops yet", s.id));
-        }
-    }
-    None
-}
-
 impl Tasks {
     /// The user starts a workflow. The run starts at once and goes on without the client.
     pub fn wfrun_start(&self, a: &WfRunStart, client: &str) -> Result<WorkflowRun, ErrorBody> {
@@ -129,9 +119,6 @@ impl Tasks {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
         }
         let workflow = self.workflow_get(&a.workflow)?;
-        if let Some(why) = unsupported(&workflow) {
-            return Err(bad(why));
-        }
         let job = a.task.trim();
         if job.is_empty() || job.len() > TASK_MAX {
             return Err(bad(format!("the task is 1 to {TASK_MAX} bytes")));
@@ -229,6 +216,12 @@ impl Tasks {
                 let _ = self.store.wfstep_set(id, &st.id, &p.id, state, None);
             }
             if !ended(st.state) {
+                // the fixer of the stage's fix loop may be going
+                if let Ok(Some(t)) = self.store.task_of_run_step(id, &st.id, FIXER, st.round)
+                    && matches!(of_task(&t), StepState::Pending | StepState::Running)
+                {
+                    let _ = self.cancel_task(&t.id);
+                }
                 let _ = self.store.wfstage_set(id, &st.id, StepState::Cancelled, None);
             }
         }
@@ -293,10 +286,7 @@ impl Tasks {
     /// One pass over the first stage that has not succeeded.
     fn stage_pass(&self, root: &Task, run: &WorkflowRun, ctx: &RunCtx, stages: &mut [RunStage], si: usize, trace: &mut RunTrace) -> Flow {
         let Some(def) = ctx.workflow.stages.iter().find(|s| s.id == stages[si].id) else {
-            let why = "the stage is not in the workflow";
-            self.set_at(root, run, &stages[si].id.clone(), None, StepState::Failed, Some(why));
-            stages[si].state = StepState::Failed;
-            return Flow::Broken { going: false };
+            return self.stage_fail(root, run, stages, si, StepState::Failed, "the stage is not in the workflow");
         };
         // Where each step stands is what the Task made for it says. A step that has ended is not read again.
         for pi in 0..stages[si].steps.len() {
@@ -310,6 +300,9 @@ impl Tasks {
                 self.set_at(root, run, &sid, Some(&pid), now, None);
                 stages[si].steps[pi].state = now;
             }
+        }
+        if def.mode == StageMode::Manual {
+            return self.manual_pass(root, run, stages, si, def, trace);
         }
         // A step that succeeded must have answered in the shape asked for.
         let mut results: Vec<Option<StepResult>> = vec![None; stages[si].steps.len()];
@@ -328,24 +321,8 @@ impl Tasks {
         }
         let mut broken = stages[si].steps.iter().any(|p| matches!(p.state, StepState::Failed | StepState::Cancelled | StepState::Skipped));
         if !broken {
-            let ready = if si == 0 { Ready::Yes } else { self.stage_ready(&stages[si - 1]) };
-            match ready {
-                Ready::Held => return Flow::Wait,
-                Ready::Blocked => {
-                    let sid = stages[si].id.clone();
-                    for pi in 0..stages[si].steps.len() {
-                        let pid = stages[si].steps[pi].id.clone();
-                        self.set_at(root, run, &sid, Some(&pid), StepState::Skipped, Some("the user rejected the gate of the stage before"));
-                        stages[si].steps[pi].state = StepState::Skipped;
-                    }
-                    return Flow::Broken { going: false };
-                }
-                Ready::Yes => {}
-            }
-            if stages[si].state == StepState::Pending {
-                let sid = stages[si].id.clone();
-                self.set_at(root, run, &sid, None, StepState::Running, None);
-                stages[si].state = StepState::Running;
+            if let Err(flow) = self.enter_stage(root, run, stages, si) {
+                return flow;
             }
             let prev = if si == 0 { "(nothing: this is the first stage)".to_string() } else { self.prev_for(&stages[si - 1], ctx) };
             let mut going = stages[si].steps.iter().filter(|p| p.state == StepState::Running).count();
@@ -370,7 +347,7 @@ impl Tasks {
                         self.set_at(root, run, &sid, Some(&pid), StepState::Running, None);
                         stages[si].steps[pi].state = StepState::Running;
                         // a run that ended before this was read stops the pass as well: no new step after a failure
-                        if let Ok(Some(t)) = self.store.task_of_run_step(&run.id, &sid, &pid)
+                        if let Ok(Some(t)) = self.store.task_of_run_step(&run.id, &sid, &pid, stages[si].round)
                             && matches!(t.observed, TaskObserved::Failed | TaskObserved::Cancelled)
                         {
                             let now = of_task(&t);
@@ -405,22 +382,180 @@ impl Tasks {
             return Flow::Broken { going: stages[si].steps.iter().any(|p| p.state == StepState::Running) };
         }
         if stages[si].steps.iter().all(|p| p.state == StepState::Succeeded) {
-            for r in results.iter().flatten() {
-                steprun::merge_trace(trace, &r.trace);
-            }
-            let _ = self.store.wfrun_trace_set(&run.id, trace);
-            let sid = stages[si].id.clone();
-            self.set_at(root, run, &sid, None, StepState::Succeeded, None);
-            stages[si].state = StepState::Succeeded;
-            return Flow::Next;
+            return self.after_steps(root, run, ctx, stages, si, def, trace, &results);
         }
         Flow::Wait
+    }
+
+    /// The stage may start when the stage before lets it (its `after_result` gates): then it is `running`. `Err` is where the pass ends instead.
+    fn enter_stage(&self, root: &Task, run: &WorkflowRun, stages: &mut [RunStage], si: usize) -> Result<(), Flow> {
+        let ready = if si == 0 { Ready::Yes } else { self.stage_ready(&stages[si - 1]) };
+        match ready {
+            Ready::Held => return Err(Flow::Wait),
+            Ready::Blocked => {
+                let sid = stages[si].id.clone();
+                for pi in 0..stages[si].steps.len() {
+                    let pid = stages[si].steps[pi].id.clone();
+                    self.set_at(root, run, &sid, Some(&pid), StepState::Skipped, Some("the user rejected the gate of the stage before"));
+                    stages[si].steps[pi].state = StepState::Skipped;
+                }
+                return Err(Flow::Broken { going: false });
+            }
+            Ready::Yes => {}
+        }
+        if stages[si].state == StepState::Pending {
+            let sid = stages[si].id.clone();
+            self.set_at(root, run, &sid, None, StepState::Running, None);
+            stages[si].state = StepState::Running;
+        }
+        Ok(())
+    }
+
+    /// A manual stage runs nothing: it waits for `wfrun.stage_done`, which marks its steps done.
+    fn manual_pass(&self, root: &Task, run: &WorkflowRun, stages: &mut [RunStage], si: usize, def: &Stage, trace: &mut RunTrace) -> Flow {
+        if let Err(flow) = self.enter_stage(root, run, stages, si) {
+            return flow;
+        }
+        if stages[si].steps.iter().all(|p| p.state == StepState::Succeeded) {
+            return self.finish_stage(root, run, stages, si, def, trace, &[]);
+        }
+        Flow::Wait
+    }
+
+    /// Every step of the stage has succeeded with an answer that fits. With a fix loop, blocker and high findings go to the fixer first.
+    #[allow(clippy::too_many_arguments)]
+    fn after_steps(&self, root: &Task, run: &WorkflowRun, ctx: &RunCtx, stages: &mut [RunStage], si: usize, def: &Stage, trace: &mut RunTrace, results: &[Option<StepResult>]) -> Flow {
+        if let Some(fl) = &def.fix_loop {
+            let mut blocking: Vec<(String, steprun::Finding)> = vec![];
+            for (p, r) in stages[si].steps.iter().zip(results) {
+                let name = ctx.roles.iter().find(|x| x.id == p.role).map_or(p.role.clone(), |x| x.name.clone());
+                blocking.extend(r.iter().flat_map(|r| r.blocking()).map(|f| (name.clone(), f.clone())));
+            }
+            if !blocking.is_empty() {
+                if stages[si].round >= fl.max {
+                    let note = format!("{} blocker or high findings are left after {} rounds of fixes", blocking.len(), stages[si].round);
+                    return self.stage_fail(root, run, stages, si, StepState::DefectsLeft, &note);
+                }
+                return self.fix_pass(root, run, ctx, stages, si, fl, &blocking, trace);
+            }
+        }
+        self.finish_stage(root, run, stages, si, def, trace, results)
+    }
+
+    /// The fixer of the stage's fix loop: made and run once for each round; when it has succeeded the steps run again in the next round.
+    #[allow(clippy::too_many_arguments)]
+    fn fix_pass(&self, root: &Task, run: &WorkflowRun, ctx: &RunCtx, stages: &mut [RunStage], si: usize, fl: &FixLoop, blocking: &[(String, steprun::Finding)], trace: &mut RunTrace) -> Flow {
+        let (sid, round) = (stages[si].id.clone(), stages[si].round);
+        let task = match self.store.task_of_run_step(&run.id, &sid, FIXER, round) {
+            Ok(t) => t,
+            Err(e) => return self.stage_fail(root, run, stages, si, StepState::Failed, &cut_text(&e, NOTE_MAX)),
+        };
+        let Some(task) = task else {
+            let text = steprun::fix_text(&stages[si].name, round, blocking, &ctx.task, &ctx.ticket);
+            return match self.launch_task(root, run, ctx, &stages[si], FIXER, &fl.fixer, &text, "") {
+                Launch::Started => Flow::Wait,
+                Launch::Failed(why) => self.stage_fail(root, run, stages, si, StepState::Failed, &why),
+            };
+        };
+        match of_task(&task) {
+            StepState::Pending | StepState::Running => Flow::Wait,
+            StepState::Succeeded => match self.answer_of(&task.id) {
+                Err(why) => self.stage_fail(root, run, stages, si, StepState::Failed, &format!("the fixer: {why}")),
+                Ok(r) => {
+                    steprun::merge_trace(trace, &r.trace);
+                    let _ = self.store.wfrun_trace_set(&run.id, trace);
+                    if let Err(e) = self.store.wfstage_next_round(&run.id, &sid) {
+                        return self.stage_fail(root, run, stages, si, StepState::Failed, &cut_text(&e, NOTE_MAX));
+                    }
+                    self.announce_run("wfrun.round", root, run, Some((&sid, None, StepState::Running)));
+                    // the steps are `pending` again: the next pass starts them
+                    self.kick_run(&run.id);
+                    Flow::Wait
+                }
+            },
+            _ => self.stage_fail(root, run, stages, si, StepState::Failed, "the fixer did not go through"),
+        }
+    }
+
+    /// The steps are done (and fixed): the stage ends, after its gate if it has one.
+    #[allow(clippy::too_many_arguments)]
+    fn finish_stage(&self, root: &Task, run: &WorkflowRun, stages: &mut [RunStage], si: usize, def: &Stage, trace: &mut RunTrace, results: &[Option<StepResult>]) -> Flow {
+        for r in results.iter().flatten() {
+            steprun::merge_trace(trace, &r.trace);
+        }
+        let _ = self.store.wfrun_trace_set(&run.id, trace);
+        let sid = stages[si].id.clone();
+        if !def.gate.trim().is_empty() {
+            match self.store.gate_ensure_stage(&root.id, &run.id, &sid, def.gate.trim()) {
+                Err(e) => return self.stage_fail(root, run, stages, si, StepState::Failed, &cut_text(&e, NOTE_MAX)),
+                Ok((gate, made)) => {
+                    if made {
+                        self.announce_gate("gate.created", root, &gate);
+                    }
+                    match gate.state {
+                        GateState::Pending => return Flow::Wait,
+                        GateState::Rejected => return self.stage_fail(root, run, stages, si, StepState::Failed, "the user rejected the gate of the stage"),
+                        GateState::Approved => {}
+                    }
+                }
+            }
+        }
+        self.set_at(root, run, &sid, None, StepState::Succeeded, None);
+        stages[si].state = StepState::Succeeded;
+        Flow::Next
+    }
+
+    /// The stage ends as `state` (failed, or `defects_left`) with a note; the run fails with it.
+    fn stage_fail(&self, root: &Task, run: &WorkflowRun, stages: &mut [RunStage], si: usize, state: StepState, note: &str) -> Flow {
+        let sid = stages[si].id.clone();
+        self.set_at(root, run, &sid, None, state, Some(note));
+        stages[si].state = state;
+        Flow::Broken { going: false }
+    }
+
+    /// The user says a manual stage is done or failed. Only the Desktop may.
+    pub fn wfrun_stage_done(&self, a: &WfStageDone, client: &str) -> Result<WorkflowRun, ErrorBody> {
+        if client != CLIENT_DESKTOP {
+            return Err(err(ErrorCode::Forbidden, "a manual stage is closed by the Desktop"));
+        }
+        let note = a.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+        if note.is_some_and(|n| n.len() > NOTE_MAX || n.chars().any(|c| c.is_control())) {
+            return Err(bad(format!("the note is one line of up to {NOTE_MAX} bytes")));
+        }
+        let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+        let run = self.wfrun_get(&a.id)?;
+        if run.state != WfState::Running {
+            return Err(err(ErrorCode::Exists, format!("run {} has ended already ({})", run.id, run.state.as_str())));
+        }
+        let ctx = self.wf_runs.lock().unwrap().get(&run.id).cloned().ok_or_else(|| bad("the host restarted: this run does not go on"))?;
+        let si = run.stages.iter().position(|s| s.id == a.stage).ok_or_else(|| err(ErrorCode::NotFound, format!("run {} has no stage {}", run.id, a.stage)))?;
+        if !ctx.workflow.stages.iter().any(|s| s.id == a.stage && s.mode == StageMode::Manual) {
+            return Err(bad(format!("stage {} is not a manual stage", a.stage)));
+        }
+        if run.stages[si].state != StepState::Running {
+            return Err(bad(format!("stage {} is not waiting for you ({})", a.stage, run.stages[si].state.as_str())));
+        }
+        let root = self.task(&run.task_id)?;
+        let (state, why) = if a.ok { (StepState::Succeeded, "done by hand") } else { (StepState::Failed, "the user said the stage failed") };
+        for p in &run.stages[si].steps {
+            self.set_at(&root, &run, &a.stage, Some(&p.id), state, Some(why));
+        }
+        if a.ok {
+            self.kick_run(&run.id);
+        } else {
+            let mut stages = run.stages.clone();
+            self.stage_fail(&root, &run, &mut stages, si, StepState::Failed, note.unwrap_or(why));
+            self.fail_run(&root, &run, &mut stages, si);
+        }
+        self.wfrun_get(&run.id)
     }
 
     /// The stage ends the run as failed: it is `failed`, the stages after it are `skipped`.
     fn fail_run(&self, root: &Task, run: &WorkflowRun, stages: &mut [RunStage], si: usize) {
         let sid = stages[si].id.clone();
-        self.set_at(root, run, &sid, None, StepState::Failed, Some("a step did not go through"));
+        if !matches!(stages[si].state, StepState::Failed | StepState::DefectsLeft) {
+            self.set_at(root, run, &sid, None, StepState::Failed, Some("a step did not go through"));
+        }
         for later in stages.iter().skip(si + 1) {
             for p in &later.steps {
                 let _ = self.store.wfstep_set(&run.id, &later.id, &p.id, StepState::Skipped, Some("an earlier stage did not go through"));
@@ -460,7 +595,13 @@ impl Tasks {
     fn stage_ready(&self, before: &RunStage) -> Ready {
         let mut ready = Ready::Yes;
         for p in &before.steps {
-            let Some(task) = p.task.as_deref().and_then(|id| self.task(id).ok()) else { return Ready::Blocked };
+            let Some(task) = p.task.as_deref().and_then(|id| self.task(id).ok()) else {
+                // a step of a manual stage was done by hand: there is no result to look at
+                if p.state == StepState::Succeeded {
+                    continue;
+                }
+                return Ready::Blocked;
+            };
             if !task.grant.as_ref().is_some_and(|g| g.gates.contains(&GateKind::AfterResult)) {
                 continue;
             }
@@ -477,9 +618,11 @@ impl Tasks {
 
     /// What a step answered: the final text of the latest run of its Task, read.
     fn step_answer(&self, p: &RunStep) -> Result<StepResult, String> {
-        let text = p
-            .task
-            .as_deref()
+        self.answer_of(p.task.as_deref().ok_or("the step gave no answer")?)
+    }
+
+    fn answer_of(&self, task: &str) -> Result<StepResult, String> {
+        let text = Some(task)
             .and_then(|id| self.store.executions_of(id).ok())
             .and_then(|runs| runs.into_iter().last())
             .and_then(|e| e.result)
@@ -501,28 +644,42 @@ impl Tasks {
         steprun::prev_text(&said)
     }
 
-    /// Starts a step: makes its Task (once), with the prompt built here, and runs it.
+    /// Starts a step: makes its Task (once for a round), with the prompt built here, and runs it.
     #[allow(clippy::too_many_arguments)]
     fn launch_step(&self, root: &Task, run: &WorkflowRun, ctx: &RunCtx, stage: &RunStage, step: &RunStep, task_text: &str, prev: &str) -> Launch {
-        let child = match self.store.task_of_run_step(&run.id, &stage.id, &step.id) {
+        let filled = steprun::fill(task_text, &ctx.task, &ctx.ticket, prev);
+        // after a fix the steps look again, and are told so
+        let extra = if stage.round > 0 { format!("This is round {} of this stage. The fixer changed the work after the round before: check it again.", stage.round + 1) } else { String::new() };
+        self.launch_task(root, run, ctx, stage, &step.id, &step.role, &filled, &extra)
+    }
+
+    /// Makes and runs the Task of a step, or of the fixer (`FIXER`), for the round the stage is in. A Task made already is not made again.
+    #[allow(clippy::too_many_arguments)]
+    fn launch_task(&self, root: &Task, run: &WorkflowRun, ctx: &RunCtx, stage: &RunStage, step_id: &str, role_id: &str, task_text: &str, extra: &str) -> Launch {
+        let round = stage.round;
+        let child = match self.store.task_of_run_step(&run.id, &stage.id, step_id, round) {
             Ok(Some(t)) => t,
             Ok(None) => {
-                let Some(role) = ctx.roles.iter().find(|r| r.id == step.role) else { return Launch::Failed("the role of the step is not in the workflow".into()) };
+                let Some(role) = ctx.roles.iter().find(|r| r.id == role_id) else { return Launch::Failed("the role of the step is not in the workflow".into()) };
                 let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
                 let (skills, missing) = steprun::read_skills(role.skills.as_deref().unwrap_or(&[]), self.store.dir(), home.as_deref());
                 if !missing.is_empty() {
-                    let _ = self.log.append(None, "wfrun.skills_missing", json!({ "run": run.id, "stage": stage.id, "step": step.id, "skills": missing }));
+                    let _ = self.log.append(None, "wfrun.skills_missing", json!({ "run": run.id, "stage": stage.id, "step": step_id, "round": round, "skills": missing }));
                 }
-                let filled = steprun::fill(task_text, &ctx.task, &ctx.ticket, prev);
-                let prompt = steprun::step_prompt(role, &skills, &filled, "");
+                let prompt = steprun::step_prompt(role, &skills, task_text, extra);
                 // The Grant of the root Task, less its `before_run` gate: starting the run took that gate's place.
                 let grant = root.grant.clone().map(|mut g| {
                     g.gates.retain(|k| *k != GateKind::BeforeRun);
                     g
                 });
-                let title = cut_text(&format!("{} / {} / {}", run.name, stage.name, role.name), 200);
+                let what = match (step_id == FIXER, round) {
+                    (true, r) => format!(" (fix {})", r + 1),
+                    (false, 0) => String::new(),
+                    (false, r) => format!(" (round {})", r + 1),
+                };
+                let title = cut_text(&format!("{} / {} / {}{what}", run.name, stage.name, role.name), 200);
                 let new = NewTask { title, prompt, cwd: root.cwd.clone(), repo: root.repo.clone(), legacy: None, grant };
-                let link = RunLink { run: run.id.clone(), stage: stage.id.clone(), step: step.id.clone() };
+                let link = RunLink { run: run.id.clone(), stage: stage.id.clone(), step: step_id.to_string(), round };
                 match self.store.task_create_for(&new, None, Some(&link)) {
                     Ok(t) => {
                         self.announce("task.created", &t, None);

@@ -1014,7 +1014,7 @@ mod service {
         // the Task of a step says which step it is for, and a client cannot start a run on it
         let step_task = run.stages[0].steps[0].task.clone().unwrap();
         let got: TaskWithExecutions = desktop.call(Command::TaskGet(IdRef { id: step_task.clone() })).unwrap();
-        assert_eq!(got.task.run, Some(RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into() }));
+        assert_eq!(got.task.run, Some(RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into(), round: 0 }));
         assert_eq!(code_of(desktop.call::<ExecutionOk>(Command::ExecutionStart(ExecutionStart { task: step_task, runtime: Some("fake".into()), ..Default::default() }))), ErrorCode::Forbidden);
         // a list has the runs without their stages; any client may cancel, and an ended run stays as it ended
         let list: WfRunListOk = hook.call(Command::WfRunList(WfRunList { workflow: Some("wf-1".into()), ..Default::default() })).unwrap();

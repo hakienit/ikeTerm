@@ -45,8 +45,9 @@ text_enum!(
 );
 
 text_enum!(
-    /// Where a Gate stops a Task: before its first run, or after a run that succeeded.
-    GateKind { BeforeRun = "before_run", AfterResult = "after_result" }
+    /// Where a Gate stops a Task: before its first run, or after a run that succeeded. `stage` (Phase 4): the end of a stage of a workflow
+    /// run, made by the engine for the root Task of the run; a Grant cannot ask for it.
+    GateKind { BeforeRun = "before_run", AfterResult = "after_result", Stage = "stage" }
 );
 text_enum!(
     /// What the user decided about a Gate.
@@ -59,8 +60,9 @@ text_enum!(
 );
 
 text_enum!(
-    /// Where a step of a Plan stands. `skipped`: never started, because an earlier step failed or its gate was rejected.
-    StepState { Pending = "pending", Running = "running", Succeeded = "succeeded", Failed = "failed", Skipped = "skipped", Cancelled = "cancelled" }
+    /// Where a step of a Plan stands. `skipped`: never started, because an earlier step failed or its gate was rejected. `defects_left` (a
+    /// stage of a workflow run only): its fix loop ended with blocker or high findings still there.
+    StepState { Pending = "pending", Running = "running", Succeeded = "succeeded", Failed = "failed", Skipped = "skipped", Cancelled = "cancelled", DefectsLeft = "defects_left" }
 );
 
 text_enum!(
@@ -179,6 +181,13 @@ pub struct Gate {
     pub decided_at: Option<String>,
     /// The client name the decision came from (`desktop`).
     pub decided_by: Option<String>,
+    /// For `stage`: the run, the stage it ends, and the label the workflow gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// One piece of a Plan: a run of an agent that may start when every step in `depends_on` has succeeded. It has no grant of its own: a step
@@ -236,7 +245,11 @@ pub struct PlanLink {
 pub struct RunLink {
     pub run: String,
     pub stage: String,
+    /// The id of a step of the stage, or `.fix` for the fixer of its fix loop.
     pub step: String,
+    /// The round of the stage's fix loop the Task was made in; 0 for the first.
+    #[serde(default)]
+    pub round: u32,
 }
 
 /// What an agent proposed for a Task, checked by the host (`host/plan.rs`) and kept. A list leaves out the steps; `plan.get` has them.

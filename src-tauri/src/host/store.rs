@@ -152,7 +152,16 @@ const MIGRATIONS: &[&str] = &["
  ALTER TABLE tasks ADD COLUMN run_id TEXT;
  ALTER TABLE tasks ADD COLUMN run_stage TEXT;
  ALTER TABLE tasks ADD COLUMN run_step TEXT;
- CREATE UNIQUE INDEX tasks_run_step ON tasks(run_id, run_stage, run_step) WHERE run_id IS NOT NULL;"];
+ CREATE UNIQUE INDEX tasks_run_step ON tasks(run_id, run_stage, run_step) WHERE run_id IS NOT NULL;",
+// Phase 4, W3: the round of a stage's fix loop (a step has one Task for each round), and the gate that ends a stage.
+"ALTER TABLE tasks ADD COLUMN run_round INTEGER NOT NULL DEFAULT 0;
+DROP INDEX tasks_run_step;
+CREATE UNIQUE INDEX tasks_run_step ON tasks(run_id, run_stage, run_step, run_round) WHERE run_id IS NOT NULL;
+ALTER TABLE wf_run_stages ADD COLUMN round INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE gates ADD COLUMN run_id TEXT;
+ALTER TABLE gates ADD COLUMN run_stage TEXT;
+ALTER TABLE gates ADD COLUMN label TEXT;
+CREATE UNIQUE INDEX gates_stage ON gates(run_id, run_stage) WHERE kind = 'stage';"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -244,25 +253,26 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
 
 fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
     let Some(mut run) = c.query_row(&format!("{RUN_SELECT} WHERE id = ?1"), [id], run_row).optional().map_err(db_err)? else { return Ok(None) };
-    let mut stages = c.prepare("SELECT stage, name, state, note FROM wf_run_stages WHERE run_id = ?1 ORDER BY ord").map_err(db_err)?;
+    let mut stages = c.prepare("SELECT stage, name, state, note, round FROM wf_run_stages WHERE run_id = ?1 ORDER BY ord").map_err(db_err)?;
     let mut steps = c
         .prepare(
-            "SELECT step, role, state, note, (SELECT id FROM tasks WHERE run_id = wf_run_steps.run_id AND run_stage = wf_run_steps.stage AND run_step = wf_run_steps.step)
+            "SELECT step, role, state, note, (SELECT id FROM tasks WHERE run_id = wf_run_steps.run_id AND run_stage = wf_run_steps.stage AND run_step = wf_run_steps.step
+                     AND run_round = (SELECT round FROM wf_run_stages WHERE run_id = wf_run_steps.run_id AND stage = wf_run_steps.stage))
              FROM wf_run_steps WHERE run_id = ?1 AND stage = ?2 ORDER BY ord",
         )
         .map_err(db_err)?;
     let heads = stages
-        .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, word(r, 2, StepState::parse)?, r.get::<_, Option<String>>(3)?)))
+        .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, word(r, 2, StepState::parse)?, r.get::<_, Option<String>>(3)?, r.get::<_, u32>(4)?)))
         .map_err(db_err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_err)?;
-    for (stage, name, state, note) in heads {
+    for (stage, name, state, note, round) in heads {
         let list = steps
             .query_map(params![id, stage], |r| Ok(RunStep { id: r.get(0)?, role: r.get(1)?, state: word(r, 2, StepState::parse)?, note: r.get(3)?, task: r.get(4)? }))
             .map_err(db_err)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(db_err)?;
-        run.stages.push(RunStage { id: stage, name, state, note, steps: list });
+        run.stages.push(RunStage { id: stage, name, state, round, note, steps: list });
     }
     Ok(Some(run))
 }
@@ -360,8 +370,8 @@ impl Store {
             .lock()
             .unwrap()
             .execute(
-                "INSERT INTO tasks (id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                "INSERT INTO tasks (id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step, run_round)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                 params![
                     task.id,
                     task.title,
@@ -379,7 +389,8 @@ impl Store {
                     task.plan.as_ref().map(|p| &p.step),
                     task.run.as_ref().map(|l| &l.run),
                     task.run.as_ref().map(|l| &l.stage),
-                    task.run.as_ref().map(|l| &l.step)
+                    task.run.as_ref().map(|l| &l.step),
+                    task.run.as_ref().map_or(0, |l| l.round)
                 ],
             )
             .map_err(db_err)?;
@@ -768,9 +779,32 @@ impl Store {
         self.conn.lock().unwrap().execute("UPDATE wf_runs SET trace = ?2 WHERE id = ?1", params![id, json]).map(|_| ()).map_err(db_err)
     }
 
-    pub fn task_of_run_step(&self, run: &str, stage: &str, step: &str) -> Result<Option<Task>, String> {
+    /// The Task of a step (or of `.fix`, the fixer) in a round of its stage's fix loop.
+    pub fn task_of_run_step(&self, run: &str, stage: &str, step: &str, round: u32) -> Result<Option<Task>, String> {
         let c = self.conn.lock().unwrap();
-        c.query_row(&format!("{TASK_SELECT} WHERE run_id = ?1 AND run_stage = ?2 AND run_step = ?3"), params![run, stage, step], task_row).optional().map_err(db_err)
+        c.query_row(&format!("{TASK_SELECT} WHERE run_id = ?1 AND run_stage = ?2 AND run_step = ?3 AND run_round = ?4"), params![run, stage, step, round], task_row).optional().map_err(db_err)
+    }
+
+    /// The fix loop goes on to its next round: the stage's round goes up and its steps are `pending` again, together or not at all.
+    pub fn wfstage_next_round(&self, run: &str, stage: &str) -> Result<(), String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        tx.execute("UPDATE wf_run_stages SET round = round + 1 WHERE run_id = ?1 AND stage = ?2", params![run, stage]).map_err(db_err)?;
+        tx.execute("UPDATE wf_run_steps SET state = 'pending', note = NULL WHERE run_id = ?1 AND stage = ?2", params![run, stage]).map_err(db_err)?;
+        tx.commit().map_err(db_err)
+    }
+
+    /// The gate that ends a stage of a run, made `pending` for the root Task of the run when there is none. True when this call made it.
+    pub fn gate_ensure_stage(&self, task_id: &str, run: &str, stage: &str, label: &str) -> Result<(Gate, bool), String> {
+        let c = self.conn.lock().unwrap();
+        let made = c
+            .execute(
+                "INSERT OR IGNORE INTO gates (id, task_id, kind, state, created_at, run_id, run_stage, label) VALUES (?1, ?2, 'stage', 'pending', ?3, ?4, ?5, ?6)",
+                params![new_id("gt")?, task_id, now_iso(), run, stage, label],
+            )
+            .map_err(db_err)?;
+        let gate = c.query_row(&format!("{GATE_SELECT} WHERE kind = 'stage' AND run_id = ?1 AND run_stage = ?2"), params![run, stage], gate_row).map_err(db_err)?;
+        Ok((gate, made > 0))
     }
 
     // Roles and workflows (Phase 4, W1). Each is its JSON; `host/workflow.rs` says what is sound before anything is kept.
@@ -872,8 +906,8 @@ fn plan_row(r: &Row) -> rusqlite::Result<Plan> {
     })
 }
 
-const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step FROM tasks";
-const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by FROM gates";
+const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step, run_round FROM tasks";
+const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by, run_id, run_stage, label FROM gates";
 const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
     runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied,
     outcome, failure, limit_kind, limit_resets_at, run_phase FROM executions";
@@ -910,7 +944,7 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
             .transpose()?,
         plan: r.get::<_, Option<String>>(12)?.zip(r.get::<_, Option<String>>(13)?).map(|(plan, step)| PlanLink { plan, step }),
         run: match (r.get::<_, Option<String>>(14)?, r.get::<_, Option<String>>(15)?, r.get::<_, Option<String>>(16)?) {
-            (Some(run), Some(stage), Some(step)) => Some(RunLink { run, stage, step }),
+            (Some(run), Some(stage), Some(step)) => Some(RunLink { run, stage, step, round: r.get(17)? }),
             _ => None,
         },
     })
@@ -926,6 +960,9 @@ fn gate_row(r: &Row) -> rusqlite::Result<Gate> {
         created_at: r.get(5)?,
         decided_at: r.get(6)?,
         decided_by: r.get(7)?,
+        run: r.get(8)?,
+        stage: r.get(9)?,
+        label: r.get(10)?,
     })
 }
 
@@ -1479,12 +1516,12 @@ mod tests {
         let got = s.wfrun_get(&run.id).unwrap().unwrap();
         assert_eq!((got.stages[0].state, got.stages[0].steps[0].state, got.stages[0].steps[0].note.as_deref(), got.trace.branch.as_deref()), (StepState::Running, StepState::Failed, Some("boom"), Some("b1")));
         // a Task for a step: found again by the step, listed with its link, and two cannot be made for one step
-        let link = RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into() };
+        let link = RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into(), round: 0 };
         let new = NewTask { title: "step".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None };
         let child = s.task_create_for(&new, None, Some(&link)).unwrap();
         assert!(s.task_create_for(&new, None, Some(&link)).is_err(), "one Task for a step");
-        assert_eq!(s.task_of_run_step(&run.id, "s1", "a").unwrap().unwrap().id, child.id);
-        assert!(s.task_of_run_step(&run.id, "s1", "b").unwrap().is_none());
+        assert_eq!(s.task_of_run_step(&run.id, "s1", "a", 0).unwrap().unwrap().id, child.id);
+        assert!(s.task_of_run_step(&run.id, "s1", "b", 0).unwrap().is_none());
         assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().stages[0].steps[0].task, Some(child.id.clone()));
         assert_eq!(s.task_get(&child.id).unwrap().unwrap().run, Some(link));
         // a move happens once, from the states given, and stamps the end; a list is newest first, without stages, and can be cut
@@ -1498,6 +1535,73 @@ mod tests {
         assert_eq!(s.wfruns_list(Some("wf-1"), None, 10).unwrap().len(), 1);
         assert_eq!(s.wfruns_list(None, Some(RunState::Running), 10).unwrap()[0].id, second.id);
         assert_eq!(s.wfruns_open().unwrap(), [second.id]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_database_of_the_runs_is_brought_to_the_fix_loop_with_its_runs_and_gates_unchanged() {
+        let d = dir("phase4-w3");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for m in &MIGRATIONS[..9] {
+                c.execute_batch(m).unwrap();
+            }
+            c.pragma_update(None, "user_version", 9).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at, run_id, run_stage, run_step) VALUES ('tk-1', 't', 'p', '/', 'active', 'new', 'x', 'x', 'wr-1', 's1', 'a')", []).unwrap();
+            c.execute("INSERT INTO gates (id, task_id, kind, state, created_at) VALUES ('gt-1', 'tk-1', 'before_run', 'pending', 'x')", []).unwrap();
+        }
+        let s = Store::open(&d).unwrap();
+        let t = s.task_get("tk-1").unwrap().unwrap();
+        assert_eq!(t.run, Some(RunLink { run: "wr-1".into(), stage: "s1".into(), step: "a".into(), round: 0 }), "an old Task is in round 0");
+        let g = s.gate_get("gt-1").unwrap().unwrap();
+        assert_eq!((g.kind, g.run, g.stage, g.label), (GateKind::BeforeRun, None, None, None));
+        let v: usize = Connection::open(db_path(&d)).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, MIGRATIONS.len());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_stage_goes_to_its_next_round_with_its_steps_pending_and_a_step_has_a_task_for_each_round() {
+        let d = dir("wf-round");
+        let s = Store::open(&d).unwrap();
+        let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }).unwrap();
+        let stages = vec![("s1".to_string(), "Build".to_string(), vec![("a".to_string(), "dev".to_string())]), ("s2".to_string(), "Ship".to_string(), vec![("c".to_string(), "dev".to_string())])];
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", stages: &stages }).unwrap();
+        let new = NewTask { title: "step".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None };
+        let link = |step: &str, round: u32| RunLink { run: run.id.clone(), stage: "s1".into(), step: step.into(), round };
+        let first = s.task_create_for(&new, None, Some(&link("a", 0))).unwrap();
+        s.wfstep_set(&run.id, "s1", "a", StepState::Succeeded, Some("ok")).unwrap();
+        s.wfstep_set(&run.id, "s2", "c", StepState::Succeeded, None).unwrap();
+        assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().stages[0].steps[0].task, Some(first.id.clone()));
+        s.wfstage_next_round(&run.id, "s1").unwrap();
+        let got = s.wfrun_get(&run.id).unwrap().unwrap();
+        assert_eq!((got.stages[0].round, got.stages[0].steps[0].state, got.stages[0].steps[0].note.clone(), got.stages[0].steps[0].task.clone()), (1, StepState::Pending, None, None), "the step starts over: no Task in this round yet");
+        assert_eq!((got.stages[1].round, got.stages[1].steps[0].state), (0, StepState::Succeeded), "another stage is left as it is");
+        // one Task for a step in a round: a second round has its own, the fixer too, and a round cannot have two
+        let second = s.task_create_for(&new, None, Some(&link("a", 1))).unwrap();
+        s.task_create_for(&new, None, Some(&link(".fix", 0))).unwrap();
+        assert!(s.task_create_for(&new, None, Some(&link("a", 1))).is_err());
+        assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().stages[0].steps[0].task, Some(second.id.clone()));
+        assert_eq!(s.task_of_run_step(&run.id, "s1", "a", 0).unwrap().unwrap().id, first.id);
+        assert_eq!(s.task_of_run_step(&run.id, "s1", ".fix", 0).unwrap().unwrap().run.unwrap().round, 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_gate_that_ends_a_stage_is_made_once_and_belongs_to_the_run() {
+        let d = dir("wf-stage-gate");
+        let s = Store::open(&d).unwrap();
+        let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }).unwrap();
+        let (g, made) = s.gate_ensure_stage(&root.id, "wr-1", "s1", "Review").unwrap();
+        assert!(made && g.kind == GateKind::Stage && g.state == GateState::Pending);
+        assert_eq!((g.task_id.as_str(), g.run.as_deref(), g.stage.as_deref(), g.label.as_deref()), (root.id.as_str(), Some("wr-1"), Some("s1"), Some("Review")));
+        let (again, made) = s.gate_ensure_stage(&root.id, "wr-1", "s1", "Review").unwrap();
+        assert!(!made && again.id == g.id, "asking again finds the gate");
+        let (other, made) = s.gate_ensure_stage(&root.id, "wr-1", "s2", "Ship?").unwrap();
+        assert!(made && other.id != g.id);
+        assert_eq!(s.gates_list(Some(&root.id), None, 10).unwrap().len(), 2);
+        // decided once, like any gate
+        assert!(s.gate_decide(&g.id, GateState::Approved, "desktop").unwrap() && !s.gate_decide(&g.id, GateState::Rejected, "desktop").unwrap());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

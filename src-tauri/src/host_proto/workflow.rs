@@ -218,6 +218,9 @@ pub struct RunStage {
     pub id: String,
     pub name: String,
     pub state: StepState,
+    /// The round of the fix loop the stage is in: 0 for the first run of its steps.
+    #[serde(default)]
+    pub round: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     pub steps: Vec<RunStep>,
@@ -278,6 +281,19 @@ pub struct WfRunStart {
     pub max_parallel: Option<u32>,
     #[serde(default)]
     pub grant: Option<Grant>,
+}
+
+/// `wfrun.stage_done`: the user says a manual stage is done (`ok`) or failed.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WfStageDone {
+    /// The run.
+    pub id: String,
+    pub stage: String,
+    pub ok: bool,
+    /// Why, when `ok` is false; kept as the note of the stage.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
-use super::workflow::{FrameworkImport, Role, WfRunList, WfRunStart, Workflow, WorkflowBundle, WorkflowRun};
+use super::workflow::{FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
 
 /// Protocol version. A change of meaning of a command or a removed field raises it; an added optional field does not.
@@ -127,6 +127,9 @@ pub enum Command {
     /// Stops a run: the steps that have not started will not, and the runs that are going are cancelled.
     #[serde(rename = "wfrun.cancel")]
     WfRunCancel(IdRef),
+    /// The user says a manual stage is done or failed (a client that said `desktop` only).
+    #[serde(rename = "wfrun.stage_done")]
+    WfRunStageDone(WfStageDone),
 }
 
 /// The cap a host lists in `hello` when it handles the Task commands.

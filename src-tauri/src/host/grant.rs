@@ -29,6 +29,9 @@ pub fn validate(g: &Grant) -> Result<(), String> {
     if lists.iter().any(|l| l.len() > LIST_MAX || l.iter().any(|w| !plain(w))) || g.dirs.len() > LIST_MAX || g.modes.len() > 3 || g.gates.len() > 2 {
         return Err(format!("a grant holds lists of at most {LIST_MAX} plain words of at most {WORD_MAX} bytes"));
     }
+    if g.gates.contains(&GateKind::Stage) {
+        return Err("a grant has no stage gate: a workflow asks for those".into());
+    }
     if g.model.as_deref().is_some_and(|m| !plain(m)) {
         return Err("the model of a grant is a plain word".into());
     }

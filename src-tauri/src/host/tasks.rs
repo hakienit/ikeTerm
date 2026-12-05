@@ -436,8 +436,11 @@ impl Tasks {
         let gate = self.store.gate_get(&gate.id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::Internal, "host.db: the gate is gone"))?;
         let task = self.task(&gate.task_id)?;
         self.announce_gate("gate.decided", &task, &gate);
-        // a step of a Plan may have been waiting for it
+        // a step of a Plan may have been waiting for it, and so may a stage of a run
         self.kick_for(&task);
+        if let Some(run) = &gate.run {
+            self.kick_run(run);
+        }
         Ok(gate)
     }
 

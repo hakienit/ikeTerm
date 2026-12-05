@@ -2,7 +2,7 @@
 
 Linear: IKE-143 (epic) và các gói W0 đến W5 cùng gói QA (con của IKE-143). Nguồn: `docs/product-goal-v2-discovery.md` mục 5 ("Workflow Platform: schema chuẩn, engine riêng; hợp nhất với mô hình framework hiện có"); nền: `docs/p3-orchestrator-spec.md` (Task, Grant, Gate, Plan, Orchestrator trên host).
 
-Trạng thái: **W0 và W1 xong (CI xanh).** W2 viết xong ở máy này (chờ CI). Mỗi gói hỏi spec riêng trước khi làm.
+Trạng thái: **W0, W1, W2 xong (CI xanh).** W3 viết xong ở máy này (chờ CI). Mỗi gói hỏi spec riêng trước khi làm.
 
 ## 1. Quyết định đã chốt (hỏi người dùng 2026-12-05)
 
@@ -74,9 +74,24 @@ Mỗi gói: tạo ticket trước khi làm, commit có mã ticket, đóng khi CI
 - **Bước hỏng** (thất bại, bị huỷ, hay kết quả sai) làm hỏng chặng và lần chạy: bước chưa bắt đầu là `skipped`, các chặng sau là `skipped`, bước đang chạy song song được để chạy hết rồi mới kết thúc lần chạy là `failed`. Không thử lại.
 - **Grant:** bước chạy dưới Grant của Task gốc trừ cổng `before_run` (bắt đầu lần chạy thay cổng đó). Cổng `after_result` của các bước chặng trước giữ chặng sau lại tới khi người dùng duyệt; bị từ chối thì chặng sau `skipped` và lần chạy `failed`. Cổng của bước cuối không giữ gì.
 - **Adapter:** `RunRequest.tools_only` (mới) thay cho việc `--tools` đi kèm `--json-schema`: chỉ đề xuất Plan đặt nó, nên bước workflow có schema mà vẫn sửa được. `start_run` nhận `Purpose` (`Plain`, `Proposal`, `Step`).
-- **Chưa làm (W3):** vòng sửa, cổng chặng, chặng thủ công. Workflow có một trong ba thứ đó bị `wfrun.start` từ chối (`invalid_args`, nêu chặng), không bị bỏ qua lặng lẽ.
+- **Vòng sửa, cổng chặng, chặng thủ công:** làm ở W3 (mục dưới). Ở W2 workflow có một trong ba thứ đó bị `wfrun.start` từ chối, không bị bỏ qua lặng lẽ.
 - **Nhật ký và push:** chỉ id, trạng thái, id chặng và bước (`wfrun.started`, `wfrun.step`, `wfrun.done`, `wfrun.failed`, `wfrun.cancelled`); không có prompt, kết quả hay ghi chú. Push `task_event` mang trường `run` (lần chạy không có chặng).
 - **Test:** đơn vị với adapter giả (thứ tự, giới hạn song song, `{{prev}}` và điền mẫu, hỏng, huỷ, khởi động lại, cổng, từ chối), migration 8 sang 9, kiểu dây, một host thật qua socket, và `real_claude_whole_workflow_haiku` (đánh dấu `ignored`, chạy tay ở gói QA).
+
+### W3: vòng sửa, cổng chặng, chặng thủ công (hỏi 2026-12-05, IKE-147)
+
+- **Vòng sửa.** Khi mọi bước của chặng đã thành công với kết quả đúng schema, nếu chặng có `fixLoop` và còn finding `blocker` hoặc `high`, một bước fixer (role `fixLoop.fixer`) nhận các finding đó và sửa; xong thì cả chặng chạy lại ở vòng kế tiếp. Tối đa `max` vòng sửa (1 đến 5): vòng 0 là lần chạy đầu, nên chặng chạy các bước tối đa `max + 1` lần.
+  - Fixer là một Task có liên kết `step = ".fix"` (id này không bao giờ là id bước của workflow vì không có dấu chấm). Mỗi bước có một Task cho mỗi vòng: `RunLink.round` (mặc định 0), cột `tasks.run_round`, chỉ mục duy nhất theo `(run, stage, step, round)`.
+  - Lời fixer nhận do host dựng (`steprun::fix_text`): các finding blocker và high kèm tên role, là dữ liệu chứ không phải chỉ thị, cắt 4 KiB mỗi finding và 16 KiB tổng, kèm lời người dùng và ticket. Các bước của vòng sau nhận thêm dòng "This is round N of this stage. The fixer changed the work after the round before: check it again."
+  - `RunStage.round` cho biết vòng đang chạy. Sang vòng sau, trạng thái các bước của chặng về `pending` và `wfrun` hiện Task của vòng đó (chưa có thì rỗng). Trace gộp thêm trace của fixer.
+  - Fixer thất bại, bị huỷ, hay trả kết quả sai schema thì chặng `failed` (ghi chú "the fixer did not go through" hoặc lý do) và lần chạy `failed`.
+- **Hết vòng mà còn blocker hoặc high:** chặng có trạng thái mới `defects_left` (thêm vào `StepState`, chỉ dùng cho chặng), ghi chú nêu số finding còn lại và số vòng; các chặng sau `skipped`; lần chạy `failed`.
+- **Cổng chặng.** Chặng có nhãn `gate` thì khi các bước (và vòng sửa) xong, host tạo một Gate loại mới `stage` gắn vào Task gốc của lần chạy, kèm `run`, `stage`, `label` (cột mới trong `gates`, chỉ mục duy nhất theo `(run_id, run_stage)`). Chặng ở trạng thái `running` tới khi Desktop quyết bằng `gate.decide` (như mọi gate, client khác nhận `forbidden`). Duyệt thì chặng `succeeded` và chặng sau chạy; từ chối thì chặng `failed` ("the user rejected the gate of the stage"), chặng sau `skipped`, lần chạy `failed`. Một Grant không xin được gate này (`grant::validate` từ chối `stage`).
+- **Chặng thủ công (`manual`).** Host không chạy gì: chặng ở trạng thái `running` và không có Task. Desktop gọi `wfrun.stage_done {id, stage, ok, note?}` (chỉ client nói `desktop`; chặng phải là `manual` và đang `running`, lần chạy phải còn chạy). `ok`: các bước thành `succeeded` với ghi chú "done by hand", rồi chặng đi tiếp (qua cổng chặng nếu có). Không `ok`: các bước `failed`, chặng `failed` với ghi chú của người dùng, các chặng sau `skipped`, lần chạy `failed`. Chặng sau chặng thủ công không đợi kết quả `after_result` mà chặng thủ công chưa bao giờ tạo.
+- **Huỷ** lần chạy huỷ cả Task fixer đang chạy. **Trace** vẫn gộp theo thứ tự, giá trị sau thay giá trị trước (W2); W3 chỉ thêm trace của fixer.
+- **Migration 10:** `tasks.run_round`, `wf_run_stages.round`, `gates.run_id/run_stage/label`.
+- **Chưa làm:** Desktop gọi các lệnh này (W4); vòng sửa chỉ gửi finding blocker và high cho fixer, không cho người dùng chọn mức; không thử lại bước thất bại ở giữa vòng.
+- **Test:** vòng sửa thành công, hết vòng còn lỗi, fixer hỏng; cổng chặng duyệt và từ chối; chặng thủ công xong, hỏng, sai người gọi, sai chặng; chặng thủ công kèm cổng; migration 9 sang 10; vòng và cổng ở store; kiểu dây (`stage_done`, `Gate`, `defects_left`).
 
 ## 5. Rủi ro và điều chưa biết
 
