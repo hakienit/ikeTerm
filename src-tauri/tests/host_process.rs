@@ -252,6 +252,12 @@ fn the_link_keeps_a_remote_host_next_to_this_one_and_tells_each_apart() {
     assert_ne!(link.core_for(Some("r1")).unwrap().host_pid(), first);
     assert!(local.sessions().is_empty() && !local.is_lost());
     link.stop_remotes();
+    // the Desktop's log says which host and what happened, and holds nothing of how it was reached
+    let log = std::fs::read_to_string(dl.as_path().join("desktop.log")).unwrap();
+    for what in ["host=r1 connected", "host=r1 lost"] {
+        assert!(log.contains(what), "{what} in {log}");
+    }
+    assert!(!log.contains("proxy") && !log.contains(env!("CARGO_BIN_EXE_iketerm-host")) && !log.contains("--data-dir"), "no command line: {log}");
     let c = HostClient::connect(dr.as_path()).unwrap();
     let pid = c.hello.pid;
     stop(&dr, &c, pid);

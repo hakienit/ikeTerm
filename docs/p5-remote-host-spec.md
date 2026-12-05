@@ -140,6 +140,17 @@ Quyết định của người dùng: ô chọn host chỉ ở hộp thoại Ch�
 - Kiểm: `workflows.check.ts` (khóa theo host, gộp, sự kiện), e2e "two hosts" (cùng id `wr-1` trên hai host là hai dòng, `wfrun_get` gửi `hostId`, push từ host từ xa chỉ đổi dòng của nó, nhập Framework một lần, `wfrun_start` có `hostId` và cwd gõ tay, không `agents`/`env`/`account`, mất rồi nối lại thì đọc lại run, thử lại sau N giây + nút Nối lại).
 - Chưa kiểm: một host từ xa thật qua ssh; gate quyết định trên host từ xa từ giao diện (đường `decide(hostId, ...)` có, e2e chưa có); màn Agents/Task board vẫn chỉ máy này.
 
+## 5g. W5 đã làm (IKE-160, 2026-12-05)
+
+Phần lớn chính sách đã nằm trong W4a và W4b; W5 gom lại, thêm nhật ký và viết rõ danh tính.
+
+- **Môi trường và tài khoản của máy này không sang host từ xa.** `without_local` (W4a) bỏ `env`, `envRemove`, `account` trong `wfrun_start`, `plan_propose`, `plan_decide`, `execution_run` khi `hostId` là host từ xa; run tương tác hoặc có `argv` bị từ chối. Claude trên máy kia dùng tài khoản đã đăng nhập ở đó. Đường dẫn trong Grant (`dirs`) và `cwd` là đường dẫn **trên máy từ xa**; host kiểm tra, Desktop không.
+- **Framework nhập theo từng host, có hỏi** (W4b): nút "Nhập Framework vào host này"; host đã có workflow thì từ chối (`exists`), không phải lỗi. Mỗi host từ xa có role và workflow riêng; không đồng bộ hai chiều.
+- **Nhật ký của Desktop** `<dữ liệu>/desktop.log` (`host::remote::log_event`): mỗi dòng `thời-điểm host=<id> <sự-kiện> [chi tiết]` cho `connecting`, `connected`, `lost`, `retrying` (kèm lần thử và điều ssh nói, đã lọc), `failed`. Không có dòng lệnh ssh, môi trường, đường dẫn khóa hay thứ người dùng gõ cho một lần chạy; bỏ ký tự điều khiển, tối đa 400 ký tự mỗi chi tiết; vượt 1 MiB thì cắt bỏ nửa cũ.
+- **Danh tính `desktop` qua SSH.** Host cho `gate_decide`, quyết định Plan, ghi role, workflow và Framework, và xóa run chỉ với máy khách khai tên `desktop` trong `hello`; tên này **tự khai**, không phải bằng chứng. Qua SSH điều đó không thêm quyền: ai chạy được `ssh user@máy iketerm-host proxy` đã là người dùng đó trên máy đó (khóa SSH), tức đã đọc được `host.json` và socket, và vốn làm được mọi lệnh. `proxy` điền token của máy đó; token không đi qua mạng. Muốn phân quyền giữa nhiều người dùng, cần mô hình khác (không nằm trong Phase 5).
+- Kiểm: `the_log_has_the_host_and_what_ssh_said_in_one_clean_line_and_stays_small`; `the_link_keeps_a_remote_host_next_to_this_one...` giờ đọc `desktop.log` (có `host=r1 connected` và `lost`, không có dòng lệnh, đường dẫn tệp thực thi hay `--data-dir`).
+- Chưa kiểm: không kiểm được "không gửi env" từ phía host (host không ghi lại), chỉ ở đơn vị `without_local`; kiểm bằng ssh thật ở QA.
+
 ## 6. Rủi ro và điều chưa biết
 
 - Tách host khỏi Tauri: đã đo (2026-12-05): `src/host` và `src/host_proto` không gọi `tauri` trực tiếp, chỉ dùng năm mô-đun còn lại của ứng dụng (`platform`, `pty`, `agents`, `accounts`, `adapter_hook`, tổng cộng khoảng 12 chỗ). Vì cùng một crate và `tauri` là phụ thuộc bắt buộc, một target `bin` link `iketerm_lib` vẫn kéo Tauri vào; cách rẻ nhất là một feature (`gui`, mặc định bật) đặt `tauri` và các mô-đun giao diện sau `cfg`, rồi build `iketerm-host` với `--no-default-features`. Chưa thử biên dịch: W1 bắt đầu bằng việc đó, và nếu một trong năm mô-đun kéo giao diện vào thì chia W1.

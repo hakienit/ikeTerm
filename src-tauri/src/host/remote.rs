@@ -8,6 +8,7 @@ use super::client::{ClientError, HostClient};
 use crate::host_proto::*;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Child, Command as Proc, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -151,6 +152,25 @@ pub fn kind(message: &str) -> &'static str {
         "proto"
     } else {
         "network"
+    }
+}
+
+/// The Desktop's own log of remote hosts, `<data>/desktop.log`: when, which host (its id), what happened, and what ssh said, tidied. Never the ssh
+/// command line, the environment, a key path or anything the user typed for a run. One line each, the file cut to its last half past 1 MiB.
+pub fn log_event(dir: &Path, host_id: &str, what: &str, detail: &str) {
+    use std::io::Write;
+    const MAX: u64 = 1 << 20;
+    let clean = |s: &str, n: usize| s.chars().filter(|c| !c.is_control()).take(n).collect::<String>();
+    let line = format!("{} host={} {}{}{}\n", super::time::now_iso(), clean(host_id, 64), clean(what, 32), if detail.is_empty() { "" } else { " " }, clean(detail, 400));
+    let file = dir.join("desktop.log");
+    let big = std::fs::metadata(&file).is_ok_and(|m| m.len() > MAX);
+    if let Some(text) = big.then(|| std::fs::read_to_string(&file).ok()).flatten() {
+        let keep = text.char_indices().map(|(i, _)| i).find(|i| *i >= text.len() / 2).unwrap_or(0);
+        let tail = text[keep..].split_once('\n').map_or("", |x| x.1);
+        let _ = std::fs::write(&file, tail);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
+        let _ = f.write_all(line.as_bytes());
     }
 }
 
@@ -311,6 +331,30 @@ mod tests {
         ] {
             assert_eq!(kind(m), k, "{m}");
         }
+    }
+
+    #[test]
+    fn the_log_has_the_host_and_what_ssh_said_in_one_clean_line_and_stays_small() {
+        let d = std::env::temp_dir().join(format!("iketerm-desktop-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        log_event(&d, "h1", "retrying", "Permission denied (publickey).\x1b[31m\nsecond line");
+        log_event(&d, "h1", "connected", "");
+        let text = std::fs::read_to_string(d.join("desktop.log")).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(lines[0].contains(" host=h1 retrying Permission denied (publickey).[31msecond line"), "{}", lines[0]);
+        assert!(lines[1].ends_with(" host=h1 connected"), "{}", lines[1]);
+        assert!(!text.contains('\x1b') && !text.contains("ssh -"), "no escape and no command line");
+        // past 1 MiB the older half goes
+        for _ in 0..3000 {
+            log_event(&d, "h1", "lost", &"x".repeat(400));
+        }
+        log_event(&d, "h1", "last", "");
+        let len = std::fs::metadata(d.join("desktop.log")).unwrap().len();
+        assert!(len < (1 << 20) + 1000, "{len}");
+        assert!(std::fs::read_to_string(d.join("desktop.log")).unwrap().trim_end().ends_with("host=h1 last"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

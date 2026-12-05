@@ -520,13 +520,23 @@ struct Slot {
 }
 
 impl Slot {
-    fn set(&self, host_id: &str, emit: &dyn Emit, state: RemoteState, core: Option<Arc<LinkCore>>) {
+    fn set(&self, host_id: &str, emit: &dyn Emit, log: Option<&Path>, state: RemoteState, core: Option<Arc<LinkCore>>) {
         {
             let mut i = self.inner.lock().unwrap();
             i.state = state.clone();
             i.core = core;
         }
         self.changed.notify_all();
+        if let Some(dir) = log {
+            let (what, detail) = match &state {
+                RemoteState::Connecting => ("connecting", String::new()),
+                RemoteState::Connected => ("connected", String::new()),
+                RemoteState::Lost => ("lost", String::new()),
+                RemoteState::Retrying { attempt, error, .. } => ("retrying", format!("attempt {attempt}: {error}")),
+                RemoteState::Failed { message } => ("failed", message.clone()),
+            };
+            crate::host::remote::log_event(dir, host_id, what, &detail);
+        }
         let mut payload = serde_json::to_value(&state).unwrap_or(Value::Null);
         payload["hostId"] = Value::String(host_id.into());
         emit.emit("host-state", payload);
@@ -579,7 +589,7 @@ impl HostLink {
 
     /// Starts keeping a connection to a remote host: from the list in Settings by `host_connect` and `core_for`, from a spec given by a test.
     pub fn start_remote(&self, id: &str, spec: crate::host::remote::HostSpec) -> Result<(), String> {
-        let emit = self.context.lock().unwrap().as_ref().map(|c| c.1.clone()).ok_or_else(|| crate::lang::tr("ikeTerm chưa khởi động xong", "ikeTerm has not finished starting"))?;
+        let (log, emit) = self.context.lock().unwrap().as_ref().map(|c| (Some(c.0.clone()), c.1.clone())).ok_or_else(|| crate::lang::tr("ikeTerm chưa khởi động xong", "ikeTerm has not finished starting"))?;
         let mut remotes = self.remotes.lock().unwrap();
         if remotes.contains_key(id) {
             return Ok(());
@@ -591,7 +601,7 @@ impl HostLink {
             Arc::new(move |event| {
                 use crate::host::remote::RemoteEvent as E;
                 match event {
-                    E::Connected(client) => s.set(&host_id, &*emit, RemoteState::Connected, Some(LinkCore::over(client, &host_id, emit.clone()))),
+                    E::Connected(client) => s.set(&host_id, &*emit, log.as_deref(), RemoteState::Connected, Some(LinkCore::over(client, &host_id, emit.clone()))),
                     E::Host(e) => {
                         let core = s.inner.lock().unwrap().core.clone();
                         if let Some(core) = core {
@@ -602,10 +612,10 @@ impl HostLink {
                         if let Some(core) = s.inner.lock().unwrap().core.clone() {
                             core.mark_lost();
                         }
-                        s.set(&host_id, &*emit, RemoteState::Lost, None);
+                        s.set(&host_id, &*emit, log.as_deref(), RemoteState::Lost, None);
                     }
-                    E::Retrying { attempt, seconds, error } => s.set(&host_id, &*emit, RemoteState::Retrying { attempt, seconds, error }, None),
-                    E::Failed(message) => s.set(&host_id, &*emit, RemoteState::Failed { message }, None),
+                    E::Retrying { attempt, seconds, error } => s.set(&host_id, &*emit, log.as_deref(), RemoteState::Retrying { attempt, seconds, error }, None),
+                    E::Failed(message) => s.set(&host_id, &*emit, log.as_deref(), RemoteState::Failed { message }, None),
                 }
             }),
         );
